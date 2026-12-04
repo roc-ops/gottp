@@ -925,14 +925,15 @@
     /**
      * renameTemplateInputs rewrites the names in the template's input="…"
      * (or '…') attributes by renames ([[from, to]]), each comma-separated
-     * name matched whole; nothing else in the template changes.
+     * name matched whole; nothing else in the template changes (an
+     * attribute such as data-input= or myinput= isn't input=).
      */
     function renameTemplateInputs(template, renames) {
         const map = new Map(renames || []);
         if (map.size === 0) {
             return String(template || '');
         }
-        return String(template || '').replace(/\binput(\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (m, eq, dq, sq) => {
+        return String(template || '').replace(/(?<=\s)input(\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (m, eq, dq, sq) => {
             const list = dq !== undefined ? dq : sq;
             const q = dq !== undefined ? '"' : "'";
             const out = list.split(',').map(part => {
@@ -966,7 +967,9 @@
             const base = proposeInputName(tab) || 'input';
             let name = base;
             for (let i = 2; used.has(name); i++) {
-                name = `${base}-${i}`;
+                // The suffix fits the limit: the base gives way to it.
+                const suffix = `-${i}`;
+                name = base.slice(0, MAX_SAMPLE_NAME_BYTES - suffix.length) + suffix;
             }
             used.add(name);
             return { tab, name, command: '', text: String(text || '') };

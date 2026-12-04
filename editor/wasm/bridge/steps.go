@@ -870,7 +870,7 @@ func NewParser(files Files, opts NewParserOptions) (Written, *Response) {
 		if strings.TrimSpace(f[1]) == "" {
 			return nil, &Response{Error: f[0] + " is required"}
 		}
-		if err := checkName(f[0], f[1], "folders are named after it"); err != nil {
+		if err := checkTitleName(f[0], f[1]); err != nil {
 			return nil, &Response{Error: err.Error()}
 		}
 	}
@@ -944,12 +944,9 @@ func newMultiInputParser(files Files, opts NewParserOptions) (Written, *Response
 		if strings.TrimSpace(f[1]) == "" {
 			return nil, &Response{Error: f[0] + " is required"}
 		}
-		if err := checkName(f[0], f[1], "folders are named after it"); err != nil {
+		if err := checkTitleName(f[0], f[1]); err != nil {
 			return nil, &Response{Error: err.Error()}
 		}
-	}
-	if err := checkCleanName("the name", opts.Name, "folders are named after it"); err != nil {
-		return nil, &Response{Error: err.Error()}
 	}
 	if len(opts.Inputs) < parser.MinInputs {
 		return nil, &Response{Error: fmt.Sprintf("a multi-input parser declares at least %d inputs (input name: full command)", parser.MinInputs)}
@@ -998,16 +995,39 @@ func newMultiInputParser(files Files, opts NewParserOptions) (Written, *Response
 	})
 }
 
+// checkTitleName checks one of the names a new parser's folders are named
+// after (the platform, the software version, the command or name) as
+// given and cleaned, as gottp parser new does: a software version's
+// cleaned form skips the address rule, as the guard does for a version
+// folder (#487: 9.12.4.37 makes 9-12-4-37).
+func checkTitleName(what, name string) error {
+	const hint = "folders are named after it"
+	if err := checkName(what, name, hint); err != nil {
+		return err
+	}
+	skip := ""
+	if what == "the software version" {
+		skip = guard.KindIPv4
+	}
+	return checkCleanNameSkip(what, name, hint, skip)
+}
+
 // checkCleanName is checkName on name's cleaned form, when it differs:
 // the guard flags the dashed forms cleanup makes of addresses and host
 // names (#487), so "10 1 2 3" is refused as 10-1-2-3 would be, as the
 // gottp command's guardName does.
 func checkCleanName(what, name, hint string) error {
+	return checkCleanNameSkip(what, name, hint, "")
+}
+
+// checkCleanNameSkip is checkCleanName leaving out findings of the kind
+// skip (the gottp command's guardVersionName, with guard.KindIPv4).
+func checkCleanNameSkip(what, name, hint, skip string) error {
 	clean := parser.CleanName(name)
 	if clean == "" || clean == name {
 		return nil
 	}
-	return checkName(what, clean, hint)
+	return checkNameSkip(what, clean, hint, skip)
 }
 
 // merge is a's files with b's over them (b's replace a's at the same
@@ -1053,6 +1073,11 @@ func guardNew(fsys fs.FS, files []parser.File) (*guard.Result, error) {
 // masked preview; hint says what to do instead, as the gottp command's
 // does.
 func checkName(what, name, hint string) error {
+	return checkNameSkip(what, name, hint, "")
+}
+
+// checkNameSkip is checkName leaving out findings of the kind skip.
+func checkNameSkip(what, name, hint, skip string) error {
 	for _, el := range strings.FieldsFunc(name, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if el == "." || el == ".." {
 			continue
@@ -1065,8 +1090,10 @@ func checkName(what, name, hint string) error {
 		if err != nil {
 			return fmt.Errorf("%s can't be checked by the sample guard (%v); %s", what, err, hint)
 		}
-		if len(g.Findings) > 0 {
-			f := g.Findings[0]
+		for _, f := range g.Findings {
+			if f.Kind == skip {
+				continue
+			}
 			return fmt.Errorf("%s looks like %s %s (%q): names must not identify a device or a network; %s", what, article(f.Kind), f.Kind, f.Preview, hint)
 		}
 	}

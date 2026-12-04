@@ -126,6 +126,21 @@ test('scratchProposal: one tab is a single-command parser; several are inputs na
     assert.equal(steps.proposeInputName('...'), '');
 });
 
+test('renameTemplateInputs rewrites only input= attributes, never data-input= or another name ending in input; a suffixed proposed name fits the limit', () => {
+    const t = '<group name="a" data-input="My Tab" input="My Tab">\n{{ x }}\n</group>\n<group name="b" myinput="My Tab">\n{{ y }}\n</group>\n';
+    const out = steps.renameTemplateInputs(t, [['My Tab', 'my-tab']]);
+    assert.match(out, / data-input="My Tab" input="my-tab"/);
+    assert.match(out, /myinput="My Tab"/);
+    // A tab name at the limit, twice: the -2 name still fits it.
+    const long = 'a'.repeat(250);
+    const p = steps.scratchProposal({ template: '', inputs: { [long]: 'one\n', [long.toUpperCase()]: 'two\n' } });
+    for (const i of p.inputs) {
+        assert.ok(new TextEncoder().encode(i.name).length <= 200, `${i.name.length} bytes`);
+    }
+    assert.notEqual(p.inputs[0].name, p.inputs[1].name);
+    assert.match(p.inputs[1].name, /-2$/);
+});
+
 test('the capture of a multi-input parser can be anonymized from a guard finding, and its failures name it in Problems', () => {
     const cap = { file: 'p/v/x/samples/edge-1/interfaces.txt', line: 1, column: 7, kind: 'ipv4', preview: '192.0.x.x' };
     assert.equal(dialogs.canAnonymize(cap), true);

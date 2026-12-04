@@ -270,6 +270,9 @@ func TestNewMultiInputParserRefusals(t *testing.T) {
 		{"no name", func(o *bridge.NewParserOptions) { o.Name = "" }, "the name is required"},
 		{"dotted host name", func(o *bridge.NewParserOptions) { o.Name = "rtr1.corp-lab.zz joined" }, "hostname"},
 		{"dashed address", func(o *bridge.NewParserOptions) { o.Name = "arp 10 1 2 3" }, "ipv4"},
+		{"dashed address platform", func(o *bridge.NewParserOptions) { o.Platform = "edge 10 1 2 3" }, "ipv4"},
+		{"dashed host name platform", func(o *bridge.NewParserOptions) { o.Platform = "rtr1 corp-lab zz" }, "hostname"},
+		{"dashed host name version", func(o *bridge.NewParserOptions) { o.SoftwareVersion = "rtr1 corp-lab zz" }, "hostname"},
 		{"dashed host name input", func(o *bridge.NewParserOptions) {
 			o.Inputs = map[string]string{"rtr1-corp-lab-zz": "show ip arp", "version": "show version"}
 		}, "hostname"},
@@ -289,10 +292,17 @@ func TestNewMultiInputParserRefusals(t *testing.T) {
 			if w != nil || got.Result != nil || !strings.Contains(got.Error+problemText(got.Problems), tc.want) {
 				t.Errorf("got %d files, %+v; want an error holding %q", len(w), got, tc.want)
 			}
-			if strings.Contains(got.Error, "rtr1.corp-lab.zz") || strings.Contains(got.Error, "10-1-2-3") {
+			if strings.Contains(got.Error, "rtr1.corp-lab.zz") || (tc.name != "dashed host name input" && strings.Contains(got.Error, "rtr1-corp-lab-zz")) || strings.Contains(got.Error, "10-1-2-3") {
 				t.Errorf("unmasked name in %q", got.Error)
 			}
 		})
+	}
+	// A version's cleaned form keeps the guard's version-folder exemption
+	// from the address rule, as gottp parser new's --version does.
+	v := newMultiOpts()
+	v.SoftwareVersion = "edge 10 1 2 3"
+	if _, resp := bridge.NewParser(multiFiles(t), v); decode(t, resp).Error != "" {
+		t.Errorf("refused a version whose cleaned form is a dotted-quad-like version: %+v", decode(t, resp))
 	}
 	// A single-command parser can't take a first sample set.
 	o := bridge.NewParserOptions{Platform: "Example OS", SoftwareVersion: "1.2(3)A", Command: "show ip arp", Template: "{{ x }}\n", Created: testAt,

@@ -354,18 +354,20 @@ test('a capture edit: failures mark its tab and its lines, and Save writes the s
     tabs.onSelectCapture('interfaces');
     assert.equal(inputEditor.getValue(), 'Gi0/0 192.0.2.1 up\nnot an interface line at all\n');
 
-    // The change set: every capture of the edited set, the unedited one
-    // with its bytes as read.
+    // The change set: the edited capture, and the set's unedited ones as
+    // its reads (refused whole when any changed on disk; not rewritten).
     const changed = lib.changedFiles(MULTI);
-    assert.deepEqual(plain(changed.map(x => x.path)), [IFACES, VERSION]);
-    assert.equal(dec(changed[1].data), before);
+    assert.deepEqual(plain(changed.map(x => x.path)), [IFACES]);
+    assert.deepEqual(plain(lib.changeSetOf(MULTI).reads), [VERSION]);
     inputEditor.setValue('Gi0/0 192.0.2.1 up\nGi0/9 203.0.113.9 down\n');
+    env.dir.writes.length = 0;
     await lib.saveCurrent();
     assert.equal(lib.isUnsaved(MULTI), false);
     assert.equal(dec(await store.readFile(IFACES)), 'Gi0/0 192.0.2.1 up\nGi0/9 203.0.113.9 down\n');
     assert.equal(dec(await store.readFile(VERSION)), before);
+    assert.ok(!env.dir.writes.some(w => w.endsWith('version.txt')), env.dir.writes.join(','));
     const hist = await store.history();
-    assert.equal(hist.at(-1).reason, `edit ${MULTI}: samples/edge-1/interfaces.txt, samples/edge-1/version.txt`);
+    assert.equal(hist.at(-1).reason, `edit ${MULTI}: samples/edge-1/interfaces.txt`);
     // The check of the saved library: edge-1 now differs from its
     // approved output, and its set and capture tabs say so.
     assert.equal(tabs.samples.find(s => s.name === 'edge-1').mark, '✗');
@@ -379,6 +381,52 @@ test('a capture edit: failures mark its tab and its lines, and Save writes the s
     assert.equal((await store.history()).at(-1).reason, `approve sample edge-1 of ${MULTI}`);
     await lib.runVerdict();
     assert.equal(tabs.samples.find(s => s.name === 'edge-1').mark, '✓');
+});
+
+test('a set edit whose sibling capture changed on disk is refused as a conflict, and saves once the library is reloaded', async t => {
+    const { bridge, skip } = await engine();
+    if (!bridge) return t.skip(skip);
+    const env = await setup(bridge);
+    const { lib, inputEditor, dir, store } = env;
+    const conflicts = [];
+    lib.showConflictDialog = paths => conflicts.push(plain(paths));
+    await open(env);
+    inputEditor.setValue('Gi0/7 192.0.2.7 up\n');
+    // Another program rewrites the set's other capture.
+    const theirs = 'Example OS Software, Version 1.2(3)A\nuptime is 9 days\n';
+    await dir.put(VERSION, enc(theirs));
+    await lib.saveCurrent();
+    assert.deepEqual(conflicts, [[VERSION]]);
+    assert.equal(lib.isUnsaved(MULTI), true, 'the edit is kept');
+    assert.equal(dec(await store.readFile(IFACES)), dec(readLibrary()[IFACES]));
+    // Reload takes the new version.txt; the edit of interfaces stays and
+    // now saves, leaving version.txt as the other program wrote it.
+    await lib.reload();
+    assert.equal(lib.isUnsaved(MULTI), true);
+    await lib.saveCurrent();
+    assert.equal(conflicts.length, 1, JSON.stringify(conflicts));
+    assert.equal(lib.isUnsaved(MULTI), false);
+    assert.equal(dec(await store.readFile(IFACES)), 'Gi0/7 192.0.2.7 up\n');
+    assert.equal(dec(await store.readFile(VERSION)), theirs);
+});
+
+test('capture marks come from failures only: a warning outside every capture leaves a passing set ✓', async t => {
+    const { bridge, skip } = await engine();
+    if (!bridge) return t.skip(skip);
+    const env = await setup(bridge);
+    const { ctx, lib, tabs } = env;
+    const real = ctx.wasmBridge;
+    ctx.wasmBridge = new Proxy({}, {
+        get: (_, k) => async (...args) => {
+            const res = await real[k](...args);
+            if (k === 'engineParseInputs' && res.result) {
+                res.result.warnings = (res.result.warnings || []).concat([{ rule: 'some-warning', message: 'a warning of the parser' }]);
+            }
+            return res;
+        },
+    });
+    await open(env);
+    assert.deepEqual(plain(tabs.captures.map(c => [c.name, c.mark])), [['interfaces', '✓'], ['version', '✓']]);
 });
 
 test('Save of a multi-input parser is refused while the gottp command holds the library write lock', async t => {
@@ -549,9 +597,46 @@ test('Generate is off on a multi-input parser with a note; Infer schema binds a 
     assert.deepEqual(plain(changed.sort()), [`${MULTI}/schema.yang`, `${MULTI}/template.ttp`]);
     await lib.runVerdict();
     assert.match(lib.ui.verdict.text(), /Gate 1 and gate 2 pass on edge-1/);
+    // Away to another parser and back: the bound schema is the parser's
+    // unsaved edit, as its yang= template is, and the panel shows it again.
+    const bound = plain(panel.schema);
+    lib.selectParser(SINGLE);
+    panel.contextChanged();
+    assert.equal(panel.schema, null);
+    lib.selectParser(MULTI);
+    panel.contextChanged();
+    assert.deepEqual(plain(panel.schema), bound);
+    assert.deepEqual(plain(lib.changedFiles(MULTI).map(f => f.path).sort()), [`${MULTI}/schema.yang`, `${MULTI}/template.ttp`]);
+    assert.equal(lib.schemaNote(lib.current), null);
     await lib.saveCurrent();
-    assert.equal(dec(await store.readFile(`${MULTI}/schema.yang`)), panel.schema.schema);
+    assert.equal(dec(await store.readFile(`${MULTI}/schema.yang`)), bound.schema);
+    assert.match(dec(await store.readFile(`${MULTI}/template.ttp`)), /yang=/);
     assert.equal(lib.isUnsaved(MULTI), false);
+});
+
+test('a multi-input template with yang= bindings and no schema is noted', async t => {
+    const { bridge, skip } = await engine();
+    if (!bridge) return t.skip(skip);
+    const env = await setup(bridge);
+    const { ctx, lib } = env;
+    await open(env);
+    const panel = Object.create(ctx.EditorGenerate.GeneratePanel.prototype);
+    Object.assign(panel, { app: env.app, engine: ctx.wasmBridge, busy: false, schema: null, current: null, schemaCheck: null, contextKey: `lib:${MULTI}`, ui: null, applying: false });
+    panel.setStatus = () => {};
+    panel.render = () => {};
+    panel.recheck = () => {};
+    env.app.generate = panel;
+    assert.equal(lib.schemaNote(lib.current), null);
+    await panel.inferSchema();
+    assert.ok(panel.schema);
+    assert.equal(lib.schemaNote(lib.current), null);
+    // Unbinding drops the schema but leaves the template's yang= bindings.
+    panel.unbindSchema();
+    assert.deepEqual(plain(lib.changedFiles(MULTI).map(f => f.path)), [`${MULTI}/template.ttp`]);
+    const note = lib.schemaNote(lib.current);
+    assert.ok(note, 'a note');
+    assert.match(note.text, /yang=/);
+    assert.match(note.text, /no schema\.yang/);
 });
 
 test('a single-command parser beside it opens and edits as before', async t => {

@@ -57,10 +57,10 @@
 
     /**
      * captureMarks are the capture tabs' marks from a parse of the open set:
-     * ✗ on each capture a failure (or warning that is a failure's) names
-     * with Failure.input, ✓ on the others when no failure is outside every
-     * capture, and none while one is (a parser-level failure says nothing
-     * of a capture's own lines).
+     * ✗ on each capture a failure names with Failure.input, ✓ on the
+     * others when no failure is outside every capture, and none while one
+     * is (a parser-level failure says nothing of a capture's own lines).
+     * Only failures: a warning neither fails a capture nor clears its ✓.
      */
     function captureMarks(inputs, failures) {
         const bad = new Set(failures.filter(f => f.input).map(f => f.input));
@@ -70,6 +70,11 @@
             out[n] = bad.has(n) ? '✗' : unplaced ? '' : '✓';
         }
         return out;
+    }
+
+    /** bindsYang: the template has a yang= attribute (a group bound to a schema path). */
+    function bindsYang(template) {
+        return /(?<=\s)yang\s*=/.test(template || '');
     }
 
     /**
@@ -796,8 +801,11 @@
         draftOf(path) {
             if (!this.drafts.has(path)) {
                 // captures: a multi-input parser's edited captures, by set
-                // and input ({set: {input: text}}).
-                this.drafts.set(path, { template: null, samples: {}, captures: {} });
+                // and input ({set: {input: text}}). schema: the schema
+                // Infer schema bound for a multi-input parser ({module,
+                // schema}), kept with the template's yang= edits until
+                // saved or unbound, whatever parser is open meanwhile.
+                this.drafts.set(path, { template: null, samples: {}, captures: {}, schema: null });
             }
             return this.drafts.get(path);
         }
@@ -893,9 +901,33 @@
         }
 
         /**
-         * boundSchema is the schema the Generate panel's Infer schema bound
-         * for a multi-input parser, when it differs from its schema.yang:
-         * saved with the parser (Save), and checked by the verdict. null
+         * draftSchema is the schema the Generate panel's Infer schema bound
+         * for the multi-input parser at path ({module, schema}), kept in
+         * its draft, or null.
+         */
+        draftSchema(path) {
+            const d = this.drafts.get(path);
+            return (d && d.schema) || null;
+        }
+
+        /**
+         * setDraftSchema keeps (or, with null, drops) the schema Infer
+         * schema bound for the multi-input parser at path, as an unsaved
+         * edit of the parser beside its template's.
+         */
+        setDraftSchema(path, bound) {
+            if (bound) {
+                this.draftOf(path).schema = { module: bound.module, schema: bound.schema };
+            } else if (this.drafts.has(path)) {
+                this.drafts.get(path).schema = null;
+            }
+            this.updateTreeMarks();
+        }
+
+        /**
+         * boundSchema is the schema Infer schema bound for a multi-input
+         * parser (its draft's), when it differs from its schema.yang: saved
+         * with the parser (Save), and checked by the verdict. null
          * otherwise, and always for a single-command parser, whose bound
          * schema the Generate panel saves.
          */
@@ -903,8 +935,7 @@
             if (!isMultiInput(entry)) {
                 return null;
             }
-            const gen = this.app.generate;
-            const bound = gen && typeof gen.boundSchemaFor === 'function' ? gen.boundSchemaFor(entry.parser.path) : null;
+            const bound = this.draftSchema(entry.parser.path);
             if (!bound || bound.schema === (this.fileText(entry.schema) || '')) {
                 return null;
             }
@@ -912,15 +943,17 @@
         }
 
         /**
-         * multiChangedFiles is changedFiles for a multi-input parser: the
-         * template and a bound schema when they differ, and, for each set
-         * with an edited capture, every capture of the set (the unedited
-         * ones with their bytes as read), so a set is always saved whole,
-         * as one change set, and refused whole when any of its captures
-         * changed on disk since.
+         * multiChangeSet is changeSetOf for a multi-input parser: as files,
+         * the template and a bound schema when they differ and each edited
+         * capture; as reads, the unedited captures of each set with an
+         * edited one. A set is saved as one change set, refused whole when
+         * any of its captures changed on disk since it was read, and its
+         * unedited captures aren't rewritten. Once the library is reloaded,
+         * their new contents are what the save is made from.
          */
-        multiChangedFiles(entry, d) {
+        multiChangeSet(entry, d) {
             const out = [];
+            const reads = [];
             if (d.template !== null && d.template !== (this.fileText(entry.template) || '')) {
                 out.push({ path: entry.template, data: enc(d.template) });
             }
@@ -939,22 +972,30 @@
                     continue;
                 }
                 for (const n of inputs) {
-                    const p = s.inputs[n];
-                    out.push({ path: p, data: edited(n) ? enc(c[n]) : (this.files.get(p) || new Uint8Array(0)) });
+                    if (edited(n)) {
+                        out.push({ path: s.inputs[n], data: enc(c[n]) });
+                    } else {
+                        reads.push(s.inputs[n]);
+                    }
                 }
             }
-            return out;
+            return { files: out, reads };
         }
 
-        /** changedFiles lists a parser's edited files that differ from the library. */
-        changedFiles(path) {
+        /**
+         * changeSetOf is what Save writes for a parser: {files, reads}, its
+         * edited files that differ from the library, and the files they were
+         * made from that aren't written (a multi-input parser's unedited
+         * captures of an edited set).
+         */
+        changeSetOf(path) {
             const entry = this.loaded && this.loaded.parsers.find(p => p.parser.path === path);
-            const d = this.drafts.get(path) || (isMultiInput(entry) && this.boundSchema(entry) !== null ? { template: null, samples: {}, captures: {} } : null);
+            const d = this.drafts.get(path);
             if (!entry || !d) {
-                return [];
+                return { files: [], reads: [] };
             }
             if (isMultiInput(entry)) {
-                return this.multiChangedFiles(entry, d);
+                return this.multiChangeSet(entry, d);
             }
             const out = [];
             if (d.template !== null && d.template !== (this.fileText(entry.template) || '')) {
@@ -965,7 +1006,12 @@
                     out.push({ path: s.path, data: enc(d.samples[s.name]) });
                 }
             }
-            return out;
+            return { files: out, reads: [] };
+        }
+
+        /** changedFiles lists a parser's edited files that differ from the library. */
+        changedFiles(path) {
+            return this.changeSetOf(path).files;
         }
 
         isUnsaved(path) {
@@ -973,11 +1019,7 @@
         }
 
         unsavedParsers() {
-            const paths = new Set(this.drafts.keys());
-            if (this.current && isMultiInput(this.current)) {
-                paths.add(this.current.parser.path); // a bound schema, with no draft
-            }
-            return [...paths].filter(p => this.isUnsaved(p));
+            return [...this.drafts.keys()].filter(p => this.isUnsaved(p));
         }
 
         selectParser(path) {
@@ -1001,6 +1043,14 @@
                 // comments to its YANG parser); a schema it can't read gets
                 // the command stem, and gate 2 says what's wrong.
                 yang[entry.schema_module || this.app.extractYANGModuleName(schema, entry.parser.command_stem)] = schema;
+            }
+            // A multi-input parser's bound schema, unsaved, is its module.
+            const drafted = multi ? this.draftSchema(path) : null;
+            if (drafted) {
+                for (const k of Object.keys(yang)) {
+                    delete yang[k];
+                }
+                yang[drafted.module] = drafted.schema;
             }
             this.app.state.yangModules = yang;
             this.app.updateYANGModulesList();
@@ -1254,7 +1304,7 @@
             box.replaceChildren(this.renderFailures(failures, r.warnings, r.passed ? 'pass' : 'fail', hasSchema, r));
             if (multi) {
                 // Each capture tab marked from the set's failures.
-                this.app.inputTabs.setCaptureMarks(captureMarks(inputNamesOf(entry), failures.concat(r.warnings || [])));
+                this.app.inputTabs.setCaptureMarks(captureMarks(inputNamesOf(entry), failures));
             }
             const problem = multi
                 ? (this.capture === null ? null : this.captureProblem(entry, this.sample, this.capture))
@@ -1297,8 +1347,13 @@
         schemaNote(entry) {
             if (isMultiInput(entry)) {
                 // The verdict checks a multi-input parser's bound schema
-                // itself (boundSchema), and Save saves it: nothing to note.
-                return null;
+                // itself (boundSchema), and Save saves it: nothing to note
+                // unless its template binds yang= paths with no schema at
+                // all (none saved, none bound: unbound since Infer schema).
+                return entry.schema || this.draftSchema(entry.parser.path) || !bindsYang(this.templateText(entry)) ? null : {
+                    short: 'no schema.yang',
+                    text: 'The template binds yang= paths, but the parser has no schema.yang and no schema is bound, so its verdict runs no gate 2. Infer schema in the Generate panel binds one (Save parser writes it with the template), or remove the yang= bindings.',
+                };
             }
             const gen = this.app.generate;
             const bound = gen && typeof gen.boundSchemaFor === 'function' ? gen.boundSchemaFor(entry.parser.path) : null;
@@ -1476,13 +1531,13 @@
                 return;
             }
             const path = this.current.parser.path;
-            const files = this.changedFiles(path);
+            const { files, reads } = this.changeSetOf(path);
             if (files.length === 0) {
                 this.notify('Nothing to save', 'info');
                 return;
             }
             const names = files.map(f => f.path.slice(path.length + 1)).join(', ');
-            const changeSet = { reason: `edit ${path}: ${names}`, files };
+            const changeSet = { reason: `edit ${path}: ${names}`, files, reads };
             this.busy = true;
             try {
                 try {
@@ -1617,6 +1672,9 @@
                 }
                 if (paths.includes(entry.template)) {
                     d.template = null;
+                }
+                if (paths.includes(`${entry.parser.path}/schema.yang`)) {
+                    d.schema = null;
                 }
                 for (const s of entry.samples) {
                     if (s.path && paths.includes(s.path)) {

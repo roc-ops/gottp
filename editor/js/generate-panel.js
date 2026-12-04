@@ -517,6 +517,18 @@
             return this.schema && this.contextKey === key && this.contextKeyNow() === key ? this.schema : null;
         }
 
+        /**
+         * draftSchemaNow is the schema library mode keeps bound for the open
+         * multi-input parser (its draft's, until saved or unbound), or null:
+         * the panel shows it again when that parser is opened again.
+         */
+        draftSchemaNow() {
+            const e = this.entry();
+            const lib = this.app.library;
+            if (!e || !e.multi_input || !lib || typeof lib.draftSchema !== 'function') return null;
+            return lib.draftSchema(e.parser.path);
+        }
+
         /** schemaChanged tells library mode the bound schema changed: its verdict says what it checks. */
         schemaChanged() {
             const lib = this.app.library;
@@ -533,10 +545,10 @@
                 this.candidates = [];
                 this.current = null;
                 this.baseline = null;
-                this.schema = null;
+                this.schema = this.draftSchemaNow();
                 this.schemaCheck = null;
                 this.setProblems(null);
-                if (hadSchema) this.schemaChanged();
+                if (hadSchema || this.schema) this.schemaChanged();
             }
             this.render();
         }
@@ -768,6 +780,9 @@
                 this.current = null;
                 this.schemaCheck = null;
                 this.schema = { module: r.module, schema: r.schema };
+                // Kept in the parser's draft with its yang= template edits,
+                // so a switch of parser keeps both until Save writes them.
+                if (typeof lib.setDraftSchema === 'function') lib.setDraftSchema(entry.parser.path, this.schema);
                 this.app.state.yangModules = Object.assign({}, this.app.state.yangModules || {}, { [r.module]: r.schema });
                 if (typeof this.app.updateYANGModulesList === 'function') this.app.updateYANGModulesList();
                 this.setTemplate(r.template);
@@ -783,6 +798,8 @@
         unbindSchema() {
             if (!this.schema || this.busy) return;
             const mod = this.schema.module;
+            const e = this.entry();
+            if (e && e.multi_input && typeof this.app.library.setDraftSchema === 'function') this.app.library.setDraftSchema(e.parser.path, null);
             this.schema = null;
             this.schemaCheck = null;
             if (this.app.state.yangModules && this.app.state.yangModules[mod] !== undefined) {
