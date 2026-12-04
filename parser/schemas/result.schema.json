@@ -391,25 +391,18 @@
       }
     },
     "change": {
-      "description": "parser.Change: one file approve or stamp writes, against the file there now. gottp approve withholds a multi-input parser's (the result then has guard_note): such a change has lines_added and lines_removed in place of data, previous and differences.",
+      "description": "parser.Change: one file approve or stamp writes, against the file there now.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "status"],
-      "allOf": [
-        {"if": {"properties": {"status": {"const": "new"}}}, "then": {"not": {"required": ["previous"]}}},
-        {"if": {"required": ["lines_added"]},
-         "then": {"required": ["lines_removed"], "allOf": [{"not": {"required": ["data"]}}, {"not": {"required": ["previous"]}}, {"not": {"required": ["differences"]}}]},
-         "else": {"required": ["data"], "allOf": [{"not": {"required": ["lines_removed"]}}]}}
-      ],
+      "required": ["path", "status", "data"],
+      "if": {"properties": {"status": {"const": "new"}}}, "then": {"not": {"required": ["previous"]}},
       "properties": {
         "path": {"type": "string", "minLength": 1},
         "sample": {"description": "The sample whose approved output this is; absent for a manifest.", "type": "string", "minLength": 1},
         "status": {"description": "new: no such file yet; changed: its bytes differ; unchanged: it already holds exactly these bytes and isn't written.", "enum": ["new", "changed", "unchanged"]},
         "differences": {"description": "For a changed approved output, the differences from the current approved output to the new one; empty when only formatting changed or the current one isn't JSON.", "type": "array", "items": {"$ref": "#/$defs/difference"}},
         "previous": {"description": "The file's current text.", "type": "string"},
-        "data": {"description": "The file's new text.", "type": "string"},
-        "lines_added": {"description": "A withheld change (gottp approve on a multi-input parser): how many lines the file's diff adds.", "type": "integer", "minimum": 0},
-        "lines_removed": {"description": "A withheld change: how many lines the file's diff removes.", "type": "integer", "minimum": 0}
+        "data": {"description": "The file's new text.", "type": "string"}
       }
     },
     "approve_result": {
@@ -435,7 +428,6 @@
         "samples": {"description": "The gates' results on the samples being approved; never a compare.", "type": "array", "items": {"$ref": "#/$defs/sample_result"}},
         "reports": {"type": "array", "items": {"$ref": "#/$defs/failure_report"}},
         "changes": {"description": "When the gates passed: each sample's approved output, then the stamped manifest when anything is written.", "type": "array", "items": {"$ref": "#/$defs/change"}},
-        "guard_note": {"description": "gottp approve on a multi-input parser: why each change's texts are withheld (until the sample guard checks sample sets); its changes have line counts in place of data, previous and differences.", "type": "string", "minLength": 1},
         "capture_warnings": {
           "description": "When the gates passed on a model-made template (provenance generator heuristic, model or hybrid): each captured variable whose values look like ones the sample guard flags but that has neither a name the guard's field layer recognises nor a sensitive: tag. Never a value; never blocks.",
           "type": "array",
@@ -522,8 +514,11 @@
                   "type": "object",
                   "additionalProperties": false,
                   "required": ["module", "parser", "submodule", "template"],
+                  "allOf": [{"if": {"required": ["name"]}, "then": {"required": ["inputs"]}}, {"if": {"required": ["inputs"]}, "then": {"required": ["name"]}}],
                   "properties": {
+                    "inputs": {"description": "A multi-input parser's inputs: each input name its template routes with input= mapped to the full command whose captured output feeds it. Absent for a single-command parser.", "type": "object", "minProperties": 2, "additionalProperties": {"type": "string", "minLength": 1}},
                     "module": {"type": "string", "minLength": 1},
+                    "name": {"description": "A multi-input parser's name. Absent for a single-command parser.", "type": "string", "minLength": 1},
                     "parser": {"type": "string", "minLength": 1},
                     "submodule": {"type": "string", "minLength": 1},
                     "template": {"type": "string", "minLength": 1}

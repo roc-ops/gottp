@@ -292,6 +292,9 @@ func (s *server) readParserIn(v *view, id library.ID) (*reply, error) {
 	if dir := s.needsApproval(p); dir != "" {
 		return &reply{needsApproval: dir}, nil
 	}
+	if p.Manifest.MultiInput() {
+		return &reply{multiInput: p.Dir}, nil
+	}
 	out := &readResult{Anonymized: v.anonymized, FormatVersion: parser.ResultFormatVersion, Kind: KindParser, LibraryDigest: v.digest, LibraryID: v.id, Manifest: string(p.ManifestData), Parser: ref(p), Samples: []readSample{}, Schema: string(p.Schema), Template: string(p.Template)}
 	for _, w := range v.withheld {
 		if path.Dir(path.Dir(w)) == p.Dir {
@@ -643,6 +646,13 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 			res.Parsers[i] = unapprovedOnly(c)
 		}
 	}
+	// A multi-input parser's failure reports carry its sets of captures,
+	// which MCP doesn't return yet (MultiInputMessage).
+	for _, c := range res.Parsers {
+		if c.Parser.Name != "" && len(c.Reports) > 0 {
+			return nil, &fixedError{msg: MultiInputReportsMessage + " (parser " + c.Parser.Path + ")"}
+		}
+	}
 	res.Problems = v.scrubProblems(res.Problems)
 	// A run whose selection holds a parser left out of the anonymized
 	// copy didn't test all of it: it never passes.
@@ -790,6 +800,11 @@ func (s *server) draftFor(ctx context.Context, idArg string, template, schema *s
 	}
 	if (template != nil || needSample) && s.withholdsSamples(v, p.Dir) {
 		return nil, withheld(p.Dir)
+	}
+	if p.Manifest.MultiInput() && s.needsApproval(p) == "" {
+		// Its samples are never served yet (MultiInputMessage), so
+		// nothing runs over them.
+		return nil, &fixedError{msg: MultiInputMessage + " (parser " + p.Dir + ")"}
 	}
 	d := &draft{p: p, fsys: v.fsys, stored: p, storedFS: v.fsys, id: v.id, digest: v.digest, inLibrary: true, approval: s.needsApproval(p)}
 	if template == nil || d.approval != "" {

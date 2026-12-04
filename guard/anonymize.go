@@ -71,7 +71,9 @@ type AnonymizeOptions struct {
 	Key []byte
 	// Paths selects the samples to anonymize: files or folders relative
 	// to the root, as Options.Paths selects files to scan. A sample is
-	// selected when its samples/<name>.txt is. Empty selects every sample.
+	// selected when its samples/<name>.txt is; a multi-input parser's
+	// sample set when its folder, samples/<name>/, or any of its captures
+	// is (a set is anonymized whole). Empty selects every sample.
 	Paths []string
 	// By is the person anonymizing, recorded as accepted_by of the fakes'
 	// entries in guard.yaml; At is when (RFC 3339). Both required.
@@ -217,11 +219,16 @@ type AnonymizeReportEntry struct {
 	// Original and Anonymized are the sample's text before and after,
 	// Output the anonymized sample's output, and Differences how it
 	// differs from what it must equal (check parse).
-	Original    string              `json:"original,omitempty"`
-	Anonymized  string              `json:"anonymized,omitempty"`
-	Expected    json.RawMessage     `json:"expected,omitempty"`
-	Output      json.RawMessage     `json:"output,omitempty"`
-	Differences []parser.Difference `json:"differences,omitempty"`
+	Original   string `json:"original,omitempty"`
+	Anonymized string `json:"anonymized,omitempty"`
+	// OriginalInputs and AnonymizedInputs are a multi-input parser's
+	// sample set before and after, input name to capture text, in place
+	// of Original and Anonymized.
+	OriginalInputs   map[string]string   `json:"original_inputs,omitempty"`
+	AnonymizedInputs map[string]string   `json:"anonymized_inputs,omitempty"`
+	Expected         json.RawMessage     `json:"expected,omitempty"`
+	Output           json.RawMessage     `json:"output,omitempty"`
+	Differences      []parser.Difference `json:"differences,omitempty"`
 	// Findings are what the re-scan still flags (check rescan), with their
 	// values.
 	Findings []ReportFinding `json:"findings,omitempty"`
@@ -246,7 +253,10 @@ type selSample struct {
 // Anonymize replaces the findings in the selected samples of fsys (a
 // library or a standalone parser folder), their version evidence and their
 // approved outputs with fakes made from opts.Key (see Anonymizer), the same
-// fake for the same value everywhere. It finds them as Scan does, by
+// fake for the same value everywhere: a multi-input parser's sample set is
+// anonymized whole, so a host name in two of its captures gets one fake,
+// and a version taken from one of its captures (version_source: input) is
+// anonymized once, as that capture. It finds them as Scan does, by
 // pattern and by sensitive variable; a value every finding of which an
 // acceptance in guard.yaml covers is kept. Each value is replaced where it
 // was found (in an approved output: at the JSON Pointer the guard flagged).
@@ -267,9 +277,10 @@ type selSample struct {
 //
 // Every anonymization is self-checked, and refused when a check fails:
 //
-//  1. each anonymized sample must pass its gates and parse to its approved
-//     output with every replaced value substituted, numbers included (an
-//     unapproved sample: to its output now, substituted the same way); and
+//  1. each anonymized sample (a set: parsed as one, ParseInputs) must pass
+//     its gates and parse to its approved output with every replaced value
+//     substituted, numbers included (an unapproved sample: to its output
+//     now, substituted the same way); and
 //  2. the guard, re-run over the anonymized files, must find nothing that
 //     an acceptance doesn't cover.
 //
@@ -483,10 +494,6 @@ func (r *anonRun) selectSamples(sel []string, selected func(string) bool) []selS
 				"the parser doesn't load: "+maskQuoted(msg))
 			continue
 		}
-		if p.Manifest.MultiInput() {
-			r.fail(AnonymizeReportEntry{Path: dir, Check: CheckLoad, Message: MultiInputMessage}, MultiInputMessage)
-			continue
-		}
 		r.parsers[dir] = p
 		loaded = append(loaded, p)
 	}
@@ -499,7 +506,7 @@ func (r *anonRun) selectSamples(sel []string, selected func(string) bool) []selS
 		n, anon := 0, 0
 		for _, p := range loaded {
 			for _, s := range p.Samples {
-				if under(name, s.Path) {
+				if sampleIn(&s, func(f string) bool { return under(name, f) }) {
 					n++
 					if s.Meta.Anonymized {
 						anon++
@@ -519,13 +526,13 @@ func (r *anonRun) selectSamples(sel []string, selected func(string) bool) []selS
 		}
 		chosen := map[string]bool{}
 		for _, s := range p.Samples {
-			if !selected(s.Path) {
+			if !sampleIn(&s, selected) {
 				continue
 			}
 			if s.Meta.Anonymized {
 				var named []string
 				for _, name := range sel {
-					if under(name, s.Path) && onlyAnonymized[name] {
+					if sampleIn(&s, func(f string) bool { return under(name, f) }) && onlyAnonymized[name] {
 						named = append(named, name)
 					}
 				}
@@ -610,16 +617,41 @@ func (r *anonRun) selectSources(from []string) {
 			p.Limits = r.opts.Limits
 			r.parsers[dir] = p
 		}
-		if p.Manifest.MultiInput() {
-			r.fail(AnonymizeReportEntry{Path: dir, Check: CheckLoad, Message: MultiInputMessage}, MultiInputMessage)
-			continue
-		}
 		for _, s := range p.Samples {
-			if in(s.Path) && !chosen[s.Path] {
+			if sampleIn(&s, in) && !chosen[s.Path] {
 				r.sources = append(r.sources, selSample{p: p, s: s})
 			}
 		}
 	}
+}
+
+// sampleIn reports whether in selects the sample s: its file, or for a
+// multi-input parser its set's folder or any of its captures. A set is
+// anonymized whole (one mapping over its captures, and the anonymized
+// mark is the set's), so selecting one capture selects the set.
+func sampleIn(s *parser.Sample, in func(string) bool) bool {
+	if in(s.Path) {
+		return true
+	}
+	for _, f := range s.Files() {
+		if in(f) {
+			return true
+		}
+	}
+	return false
+}
+
+// sampleTexts are the text files of a sample (its one file, or each
+// capture of a set) with their data.
+func sampleTexts(s *parser.Sample) []parser.File {
+	if s.Inputs == nil {
+		return []parser.File{{Path: s.Path, Data: s.Text}}
+	}
+	out := make([]parser.File, len(s.Inputs))
+	for i, in := range s.Inputs {
+		out[i] = parser.File{Path: in.Path, Data: in.Text}
+	}
+	return out
 }
 
 func derefInt(p *int) int {
@@ -644,17 +676,15 @@ func (r *anonRun) collect() bool {
 	seen := map[string]bool{}
 	byDir := map[string][]string{}
 	for _, ss := range append(append([]selSample(nil), r.samples...), r.sources...) {
-		for _, f := range []struct {
-			path string
-			data []byte
-		}{{ss.s.Path, ss.s.Text}, {ss.s.ExpectedPath, ss.s.Expected}, {ss.s.VersionEvidencePath, ss.s.VersionEvidence}} {
-			if f.path == "" || seen[f.path] {
+		files := append(sampleTexts(&ss.s), parser.File{Path: ss.s.ExpectedPath, Data: ss.s.Expected}, parser.File{Path: ss.s.VersionEvidencePath, Data: ss.s.VersionEvidence})
+		for _, f := range files {
+			if f.Path == "" || seen[f.Path] {
 				continue
 			}
-			seen[f.path] = true
-			s.patternFile(f.path, f.data)
+			seen[f.Path] = true
+			s.patternFile(f.Path, f.Data)
 		}
-		byDir[ss.p.Dir] = append(byDir[ss.p.Dir], ss.s.Path)
+		byDir[ss.p.Dir] = append(byDir[ss.p.Dir], ss.s.Files()...)
 		if ss.s.ExpectedPath != "" {
 			byDir[ss.p.Dir] = append(byDir[ss.p.Dir], ss.s.ExpectedPath)
 		}
@@ -716,19 +746,16 @@ func (r *anonRun) collect() bool {
 		return false
 	}
 	for _, ss := range append(append([]selSample(nil), r.samples...), r.sources...) {
-		for _, f := range []struct {
-			path string
-			data []byte
-		}{{ss.s.Path, ss.s.Text}, {ss.s.VersionEvidencePath, ss.s.VersionEvidence}} {
-			if f.path == "" {
+		for _, f := range append(sampleTexts(&ss.s), parser.File{Path: ss.s.VersionEvidencePath, Data: ss.s.VersionEvidence}) {
+			if f.Path == "" {
 				continue
 			}
-			for _, w := range PromptHosts(string(f.data)) {
-				if _, ok := open[w]; ok || accepted[w] || idx.valueAccepted(w, f.path) {
+			for _, w := range PromptHosts(string(f.Data)) {
+				if _, ok := open[w]; ok || accepted[w] || idx.valueAccepted(w, f.Path) {
 					continue
 				}
 				open[w] = KindHostname
-				r.where[w] = f.path
+				r.where[w] = f.Path
 			}
 		}
 	}
@@ -831,7 +858,9 @@ func (r *anonRun) collect() bool {
 	r.at = map[string][]occ{}
 	data := map[string][]byte{}
 	for _, ss := range r.samples {
-		data[ss.s.Path] = ss.s.Text
+		for _, f := range sampleTexts(&ss.s) {
+			data[f.Path] = f.Data
+		}
 		if ss.s.VersionEvidencePath != "" {
 			data[ss.s.VersionEvidencePath] = ss.s.VersionEvidence
 		}
@@ -1315,8 +1344,10 @@ func (r *anonRun) mapJSON(dir string, data []byte) ([]byte, map[string]bool, []s
 // must, builds the files, and re-runs the guard over them.
 func (r *anonRun) selfCheck() bool {
 	type anonSample struct {
-		ss       selSample
-		text     []byte
+		ss selSample
+		// texts are the anonymized sample texts, as sampleTexts lists
+		// the originals: its one text, or each capture of a set.
+		texts    []parser.File
 		evidence []byte
 		used     map[string]bool
 		output   json.RawMessage
@@ -1335,9 +1366,18 @@ func (r *anonRun) selfCheck() bool {
 		}
 	}
 	for _, ss := range r.samples {
-		text, used, left := r.rewrite(string(ss.s.Text), r.at[ss.s.Path])
-		leftover(ss.s.Path, left)
-		a := &anonSample{ss: ss, text: []byte(text), used: used}
+		// One mapping over the whole set: a value in two captures gets
+		// one fake.
+		a := &anonSample{ss: ss, used: map[string]bool{}}
+		for _, f := range sampleTexts(&ss.s) {
+			text, used, left := r.rewrite(string(f.Data), r.at[f.Path])
+			leftover(f.Path, left)
+			a.texts = append(a.texts, parser.File{Path: f.Path, Data: []byte(text)})
+			for k := range used {
+				a.used[k] = true
+			}
+		}
+		used := a.used
 		if ss.s.VersionEvidencePath != "" {
 			ev, u, left := r.rewrite(string(ss.s.VersionEvidence), r.at[ss.s.VersionEvidencePath])
 			leftover(ss.s.VersionEvidencePath, left)
@@ -1355,15 +1395,23 @@ func (r *anonRun) selfCheck() bool {
 			anonParsers[ss.p.Dir] = q
 		}
 		for i := range q.Samples {
-			if q.Samples[i].Name == ss.s.Name {
-				q.Samples[i].Text = a.text
+			if q.Samples[i].Name != ss.s.Name {
+				continue
 			}
+			if q.Samples[i].Inputs == nil {
+				q.Samples[i].Text = a.texts[0].Data
+				continue
+			}
+			inputs := append([]parser.SampleInput(nil), q.Samples[i].Inputs...)
+			for j := range inputs {
+				inputs[j].Text = a.texts[j].Data
+			}
+			q.Samples[i].Inputs = inputs
 		}
 	}
 	for _, a := range all {
 		s := a.ss.s
-		opts := &parser.ParseOptions{ExpectEmpty: s.Meta.ExpectEmpty.All}
-		orig, err := a.ss.p.Parse(s.Name, s.Text, opts)
+		orig, err := parseSample(a.ss.p, &s, sampleTexts(&s))
 		if err != nil {
 			msg := "the parser can't run its gates: " + err.Error()
 			r.fail(AnonymizeReportEntry{Path: s.Path, Check: CheckBaseline, Message: msg}, maskQuoted(msg))
@@ -1371,14 +1419,18 @@ func (r *anonRun) selfCheck() bool {
 		}
 		if !orig.Passed || orig.Output == nil {
 			msg := "the sample doesn't pass its gates now, so nothing can prove the anonymized one still parses the same: fix the parser first (gottp parse shows why)"
-			r.fail(AnonymizeReportEntry{Path: s.Path, Check: CheckBaseline, Message: msg, Original: string(s.Text), Output: orig.Output}, msg)
+			e := AnonymizeReportEntry{Path: s.Path, Check: CheckBaseline, Message: msg, Output: orig.Output}
+			e.setTexts(&s, sampleTexts(&s), nil)
+			r.fail(e, msg)
 			continue
 		}
 		want := []byte(orig.Output)
 		if s.Expected != nil {
 			if ds, err := parser.Compare(s.Expected, orig.Output); err != nil || len(ds) > 0 {
 				msg := "the sample doesn't parse to its approved output now, so nothing can prove the anonymized one does: fix it or approve it first (gottp test shows the difference)"
-				r.fail(AnonymizeReportEntry{Path: s.Path, Check: CheckBaseline, Message: msg, Original: string(s.Text), Expected: jsonOrNil(s.Expected), Output: orig.Output, Differences: ds}, msg)
+				e := AnonymizeReportEntry{Path: s.Path, Check: CheckBaseline, Message: msg, Expected: jsonOrNil(s.Expected), Output: orig.Output, Differences: ds}
+				e.setTexts(&s, sampleTexts(&s), nil)
+				r.fail(e, msg)
 				continue
 			}
 			want = s.Expected
@@ -1395,13 +1447,14 @@ func (r *anonRun) selfCheck() bool {
 			r.fail(AnonymizeReportEntry{Path: s.Path, Check: CheckParse, Message: msg}, maskQuoted(msg))
 			continue
 		}
-		an, err := anonParsers[a.ss.p.Dir].Parse(s.Name, a.text, opts)
+		an, err := parseSample(anonParsers[a.ss.p.Dir], &s, a.texts)
 		if err != nil {
 			msg := "the parser can't run its gates on the anonymized sample: " + err.Error()
 			r.fail(AnonymizeReportEntry{Path: s.Path, Check: CheckParse, Message: msg}, maskQuoted(msg))
 			continue
 		}
-		entry := AnonymizeReportEntry{Path: s.Path, Check: CheckParse, Original: string(s.Text), Anonymized: string(a.text), Expected: mapped, Output: an.Output}
+		entry := AnonymizeReportEntry{Path: s.Path, Check: CheckParse, Expected: mapped, Output: an.Output}
+		entry.setTexts(&s, sampleTexts(&s), a.texts)
 		if !an.Passed || an.Output == nil {
 			var rules []string
 			for _, f := range append(append([]parser.Failure(nil), an.Failures...), an.Sample.Gate1.Failures...) {
@@ -1435,8 +1488,10 @@ func (r *anonRun) selfCheck() bool {
 	byDir := map[string][]string{}
 	for _, a := range all {
 		s := a.ss.s
-		if !bytes.Equal(a.text, s.Text) {
-			newFiles[s.Path] = a.text
+		for i, f := range sampleTexts(&s) {
+			if !bytes.Equal(a.texts[i].Data, f.Data) {
+				newFiles[f.Path] = a.texts[i].Data
+			}
 		}
 		if s.VersionEvidencePath != "" && !bytes.Equal(a.evidence, s.VersionEvidence) {
 			newFiles[s.VersionEvidencePath] = a.evidence
@@ -1491,7 +1546,7 @@ func (r *anonRun) selfCheck() bool {
 	var scope []string
 	for _, a := range all {
 		s := a.ss.s
-		for _, p := range []string{s.Path, s.ExpectedPath, s.VersionEvidencePath} {
+		for _, p := range append(s.Files(), s.ExpectedPath, s.VersionEvidencePath) {
 			if p != "" {
 				scope = append(scope, p)
 			}
@@ -1549,6 +1604,45 @@ func (r *anonRun) selfCheck() bool {
 		return a.Sample < b.Sample
 	})
 	return true
+}
+
+// parseSample runs p's gates on the sample s with texts in place of its
+// own (sampleTexts' order): Parse for a single text, ParseInputs for a
+// multi-input parser's set, each with the sample's expect-empty marks.
+func parseSample(p *parser.Parser, s *parser.Sample, texts []parser.File) (*parser.ParseResult, error) {
+	if s.Inputs == nil {
+		return p.Parse(s.Name, texts[0].Data, &parser.ParseOptions{ExpectEmpty: s.Meta.ExpectEmpty.All})
+	}
+	set := make(map[string][]byte, len(s.Inputs))
+	for i, in := range s.Inputs {
+		set[in.Input] = texts[i].Data
+	}
+	return p.ParseInputs(s.Name, set, &parser.ParseOptions{ExpectEmptyInputs: s.Meta.ExpectEmpty.Inputs})
+}
+
+// setTexts records the sample s's texts before (orig) and after (anon,
+// nil when there is none), as sampleTexts lists them, in the local report
+// entry: Original and Anonymized for a single text, or by input for a
+// multi-input parser's set (each capture's file is named for its input).
+func (e *AnonymizeReportEntry) setTexts(s *parser.Sample, orig, anon []parser.File) {
+	if s.Inputs == nil {
+		e.Original = string(orig[0].Data)
+		if anon != nil {
+			e.Anonymized = string(anon[0].Data)
+		}
+		return
+	}
+	byInput := func(files []parser.File) map[string]string {
+		out := make(map[string]string, len(files))
+		for _, f := range files {
+			out[strings.TrimSuffix(path.Base(f.Path), ".txt")] = string(f.Data)
+		}
+		return out
+	}
+	e.OriginalInputs = byInput(orig)
+	if anon != nil {
+		e.AnonymizedInputs = byInput(anon)
+	}
 }
 
 // sampleFiles returns the anonymized samples, version evidence and approved

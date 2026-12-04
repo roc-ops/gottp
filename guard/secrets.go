@@ -220,8 +220,18 @@ func unenclose(v string) (string, int) {
 // guard's own (guardSecretRules). As in
 // Netconan, runs of whitespace are read as one space; columns are mapped
 // back to the line as written. With templateVars (a template's text), a
-// value holding "{{" is a template variable, not a secret.
+// placeholder ({{ … }}) is template syntax, not a secret
+// (templateSecretHits).
 func secretHits(line string, templateVars bool) []hit {
+	if templateVars {
+		return templateSecretHits(line)
+	}
+	return scanSecrets(line, false)
+}
+
+// scanSecrets runs the rules over one line. With skipVars, a value holding
+// "{{" is (part of) a template variable and is dropped.
+func scanSecrets(line string, skipVars bool) []hit {
 	// Collapse whitespace, remembering where each byte came from.
 	var b strings.Builder
 	var origin []int
@@ -267,7 +277,7 @@ func secretHits(line string, templateVars bool) []hit {
 				raw := text[s:e]
 				lead := len(raw) - len(strings.TrimLeft(raw, " "))
 				v, head := unenclose(strings.TrimSpace(raw))
-				if v == "" || (templateVars && strings.Contains(v, "{{")) {
+				if v == "" || (skipVars && strings.Contains(v, "{{")) {
 					continue
 				}
 				col := s + lead + head

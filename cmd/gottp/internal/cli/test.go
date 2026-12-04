@@ -101,23 +101,12 @@ func (e *env) printTest(res *library.TestResult) {
 	var unapproved []string
 	for i := range res.Parsers {
 		c := &res.Parsers[i]
-		// A multi-input parser's failures show only where each is, and
-		// its diffs only their line counts, then MultiInputFailureNote.
-		multi := c.Parser.Name != ""
-		describe := describerFor(c)
-		withheld := false
-		note := func() {
-			if withheld {
-				fmt.Fprintf(w, "  Note: %s\n", MultiInputFailureNote)
-			}
-		}
+		describe := describerFor(c.Parser.Name != "")
 		if c.Unapproved {
 			fmt.Fprintf(w, "--   %s (unapproved: its template was generated, by a model or the heuristic generator, and no person has approved it; neither pass nor fail until gottp approve)\n", c.Parser.Path)
 			for _, f := range c.Warnings {
 				fmt.Fprintf(w, "  WARN %s\n", describe(f))
-				withheld = multi
 			}
-			note()
 			continue
 		}
 		for _, s := range c.Samples {
@@ -133,7 +122,6 @@ func (e *env) printTest(res *library.TestResult) {
 		case failed:
 			fmt.Fprintf(w, "FAIL %s\n", c.Parser.Path)
 			e.printCheckFailures(c)
-			withheld = multi
 		case c.Passed:
 			fmt.Fprintf(w, "ok   %s (%d %s)\n", c.Parser.Path, len(c.Samples), plural(len(c.Samples), "sample", "samples"))
 		default:
@@ -141,9 +129,7 @@ func (e *env) printTest(res *library.TestResult) {
 		}
 		for _, f := range c.Warnings {
 			fmt.Fprintf(w, "  WARN %s\n", describe(f))
-			withheld = multi
 		}
-		note()
 	}
 	if len(unapproved) > 0 {
 		fmt.Fprintf(w, "\nUnapproved (no approved output yet; each counts as a failure):\n")
@@ -173,22 +159,11 @@ func (e *env) printTest(res *library.TestResult) {
 	fmt.Fprintln(w)
 }
 
-// describerFor returns how c's failures are written on a line: in full,
-// or for a multi-input parser only where each is (describeWithheld).
-func describerFor(c *parser.CheckResult) func(parser.Failure) string {
-	if c.Parser.Name != "" {
-		return describeWithheld
-	}
-	return describeFailure
-}
-
 // printCheckFailures lists a failing parser's failures, each sample's
-// under it, with a diff for each compare failure. For a multi-input
-// parser it writes only where each failure is and the diff's line counts;
-// the caller prints MultiInputFailureNote.
+// under it, with a diff for each compare failure.
 func (e *env) printCheckFailures(c *parser.CheckResult) {
 	w := e.inv.Stdout
-	describe := describerFor(c)
+	describe := describerFor(c.Parser.Name != "")
 	for _, f := range c.Failures {
 		fmt.Fprintf(w, "  FAIL %s\n", describe(f))
 	}
@@ -223,9 +198,8 @@ func (e *env) printCheckFailures(c *parser.CheckResult) {
 }
 
 // printDiff writes the unified diff of the pretty-printed approved output
-// and output, indented under its failure. A multi-input parser's diff can
-// quote its captures' values, so for it only the line counts are written,
-// naming the sample set's folder.
+// and output, indented under its failure. A multi-input parser's output
+// is named by its sample set's folder.
 func (e *env) printDiff(c *parser.CheckResult, sample string, rep *parser.FailureReport) {
 	want, err1 := pretty(rep.ApprovedOutput)
 	got, err2 := pretty(rep.Output)
@@ -233,12 +207,11 @@ func (e *env) printDiff(c *parser.CheckResult, sample string, rep *parser.Failur
 		return
 	}
 	expected := c.Parser.Path + "/expected/" + sample + ".json"
+	output := c.Parser.Path + "/samples/" + sample + ".txt (output)"
 	if c.Parser.Name != "" {
-		added, removed := diffCounts(want, got)
-		fmt.Fprintf(e.inv.Stdout, "    %s vs %s/samples/%s/ (output): +%d -%d %s\n", expected, c.Parser.Path, sample, added, removed, plural(added+removed, "line", "lines"))
-		return
+		output = c.Parser.Path + "/samples/" + sample + "/ (output)"
 	}
-	d, minimal := udiff.Unified(expected, c.Parser.Path+"/samples/"+sample+".txt (output)", want, got, diffContext)
+	d, minimal := udiff.Unified(expected, output, want, got, diffContext)
 	if !minimal {
 		fmt.Fprintf(e.inv.Stdout, "    (the outputs differ too much for a shortest diff; some changed regions are shown whole)\n")
 	}
