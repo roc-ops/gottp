@@ -558,6 +558,7 @@ var xmlBreakCases = []struct {
 	// a comment, a processing instruction or CDATA.
 	{"XML declaration", "<?xml version=\"1.0\"?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
 	{"XML declaration with encoding", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
+	{"PI named xml:", "<?xml:foo a?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
 	{"xml processing instruction, upper case", "<?XML foo?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
 	{"xml processing instruction, mixed case, no data", "<?xMl?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
 	{"xml-stylesheet processing instruction", "<?xml-stylesheet href=\"a\"?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), false},

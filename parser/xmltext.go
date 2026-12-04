@@ -116,7 +116,9 @@ func xmlTextProblems(text string) []xmlTextProblem {
 			if end := strings.IndexAny(target, " \t\r\n?"); end >= 0 {
 				target = target[:end]
 			}
-			if strings.EqualFold(target, "xml") {
+			// "xml:..." is also refused: expat reads the target as
+			// "xml" followed by a bad token, so TTP can't load it.
+			if lt := strings.ToLower(target); lt == "xml" || strings.HasPrefix(lt, "xml:") {
 				// TTP reads the template inside a <template> wrapper,
 				// where a declaration is never at the start (#577).
 				add(fmt.Sprintf("<?%s ...?> is an XML declaration (or a processing instruction named xml, which XML reserves)", target), "delete it")
