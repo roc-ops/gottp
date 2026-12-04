@@ -641,3 +641,165 @@ test('normalizeSamples names samples validly and distinctly', () => {
         { name: 'sample-4', text: 'd', expect_empty: true },
     ]);
 });
+
+// -------------------------------------------------- allowlist v4 (#561)
+
+test('legendPairs reads a legend line as gate 1 checks it', () => {
+    const { legendPairs } = gc._internal;
+    assert.deepEqual(legendPairs('Codes: L - local, C - connected, S - static'), [
+        { key: 'L', meaning: 'local' }, { key: 'C', meaning: 'connected' }, { key: 'S', meaning: 'static' }]);
+    assert.deepEqual(legendPairs('       IA - OSPF inter area, + - replicated route   '), [
+        { key: 'IA', meaning: 'OSPF inter area' }, { key: '+', meaning: 'replicated route' }]);
+    assert.deepEqual(legendPairs('* - active   D - dynamic   S - static'), [
+        { key: '*', meaning: 'active' }, { key: 'D', meaning: 'dynamic' }, { key: 'S', meaning: 'static' }]);
+    assert.deepEqual(legendPairs('o - ODR, P - periodic downloaded static route'), [
+        { key: 'o', meaning: 'ODR' }, { key: 'P', meaning: 'periodic downloaded static route' }]);
+    // No " - " between words: no pair.
+    assert.deepEqual(legendPairs('Gateway of last resort is not set'), []);
+    assert.deepEqual(legendPairs('a-b c-d'), []);
+    // A meaning ends where the legend's entry ends: at "," or ";", or two
+    // or more blanks, before the next "KEY - ", or at the line's end
+    // (#570 review).
+    assert.deepEqual(legendPairs('Codes: C - connected route - x, L - local'), [
+        { key: 'C', meaning: 'connected route - x' }, { key: 'L', meaning: 'local' }]);
+    assert.deepEqual(legendPairs('Codes: S - Switch - Layer 2, L - local'), [
+        { key: 'S', meaning: 'Switch - Layer 2' }, { key: 'L', meaning: 'local' }]);
+    assert.deepEqual(legendPairs('        U - in use      N - not in use, no aggregation'), [
+        { key: 'U', meaning: 'in use' }, { key: 'N', meaning: 'not in use, no aggregation' }]);
+    assert.deepEqual(legendPairs('        I - stand-alone s - suspended'), [
+        { key: 'I', meaning: 'stand-alone s - suspended' }]);
+    assert.deepEqual(legendPairs('Codes: C - connected; L - local,'), [
+        { key: 'C', meaning: 'connected' }, { key: 'L', meaning: 'local' }]);
+    assert.deepEqual(legendPairs('Q: U - Untagged, T - Tagged'), [
+        { key: 'U', meaning: 'Untagged' }, { key: 'T', meaning: 'Tagged' }]);
+});
+
+test('legendTables names no table after a one-letter label', () => {
+    const text = `Codes: * - Default VLAN, G - GVRP VLANs, R - Remote Port Mirroring VLANs, P - Primary, C - Community, I - Isolated
+       O - Openflow
+Q: U - Untagged, T - Tagged
+   x - Dot1x untagged, X - Dot1x tagged
+   G - GVRP tagged, M - Vlan-stack, H - VSN tagged
+
+    NUM    Status    Description                     Q Ports
+*   1      Active                                    U Po1(Te 0/0)
+    10     Active                                    T Te 0/1
+    20     Active                                    U Te 0/2
+`;
+    const tpl = gc.heuristicTemplate([{ name: 'v', text }]);
+    assert.match(tpl, /<lookup name="(codes|legend)" load="json">\n\{"U":"Untagged","T":"Tagged",/);
+    assert.doesNotMatch(tpl, /<lookup name="q"|lookup\("q"/);
+});
+
+const LEGEND_ROUTES = `Route codes
+   C - connected, L - local, S - static
+   O - OSPF, B - BGP
+
+C    192.0.2.0/24 is directly connected, Ethernet0
+L    192.0.2.1/32 is directly connected, Ethernet0
+C    198.51.100.0/24 is directly connected, Ethernet1
+L    198.51.100.1/32 is directly connected, Ethernet1
+`;
+
+test('heuristicTemplate reads a code column through a lookup built from the legend it ignores', withEngine(async (t, bridge) => {
+    const samples = [{ name: 'r1', text: LEGEND_ROUTES }];
+    const tpl = gc.heuristicTemplate(samples);
+    assert.match(tpl, /<lookup name="legend" load="json">\n\{"C":"connected","L":"local","S":"static"\}\n<\/lookup>/);
+    assert.match(tpl, /\{\{ col1 \| lookup\("legend", add_field="col1_meaning"\) \}\}/);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '');
+    assert.equal(r.allowlistVersion, 4);
+    assert.ok(r.gate1.passed, JSON.stringify(r.gate1.failures));
+    const rows = JSON.stringify(r.samples[0].output);
+    assert.match(rows, /"col1":"C"[^}]*"col1_meaning":"connected"|"col1_meaning":"connected"[^}]*"col1":"C"/);
+    assert.match(rows, /"col1_meaning":"local"/);
+}));
+
+test('heuristicTemplate makes no lookup from a legend line a data line reads', () => {
+    // "Codes: ..." is a label: value line, read as data: its pairs are not
+    // the void group's, so gate 1 wouldn't allow them.
+    const tpl = gc.heuristicTemplate([{ name: 'r1', text: 'Codes: C - connected, L - local\n\nC    192.0.2.0/24 is directly connected, Ethernet0\nL    192.0.2.1/32 is directly connected, Ethernet0\n' }]);
+    assert.doesNotMatch(tpl, /<lookup|lookup\(/);
+});
+
+// #570 review 2: a meaning that holds what reads as the next entry (a
+// tab, or ", KEY - " / ", TWO WORDS - ", or the same after two blanks;
+// #570 review 3) is one gate 1 refuses, so the heuristic drops the pair.
+const LEGEND_SWALLOW = `Codes: S - static, E - EGP
+       C - connected, L - local, B - BGP, B I - iBGP, R - RIP\tD - EIGRP, O - OSPF, M - mobile  I A - inter area
+
+C    192.0.2.0/24 is directly connected, Ethernet0
+L    192.0.2.1/32 is directly connected, Ethernet0
+C    198.51.100.0/24 is directly connected, Ethernet1
+L    198.51.100.1/32 is directly connected, Ethernet1
+`;
+
+test('heuristicTemplate drops a legend pair whose meaning swallows the next entry', withEngine(async (t, bridge) => {
+    const samples = [{ name: 'r1', text: LEGEND_SWALLOW }];
+    const tpl = gc.heuristicTemplate(samples);
+    const table = /<lookup name="(\w+)" load="json">\n(.*)\n<\/lookup>/.exec(tpl);
+    assert.ok(table, tpl);
+    const pairs = JSON.parse(table[2]);
+    assert.equal(pairs.C, 'connected');
+    assert.equal(pairs.L, 'local');
+    assert.equal(pairs.O, 'OSPF');
+    assert.equal(pairs.B, undefined);
+    assert.equal(pairs.R, undefined);
+    assert.equal(pairs.M, undefined);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '');
+    assert.deepEqual(r.gate1.failures.filter(f => f.rule === 'allowlist'), []);
+}));
+
+// #570 review 2: show port-channel summary's legend, read as data by a
+// group, has a column of "-": "-" is a key itself ("- - Out-of-Sync"), but
+// that column is the legend's dashes, not a code.
+const LEGEND_DASH_COLUMN = `Flags
+------------------------ ---------------------------- -------------------------
+   a - LACP Active            p - LACP Passive           * - static fallback
+   F - Fallback enabled       f - Fallback configured    ^ - individual fallback
+   U - In Use                 D - Down
+   + - In-Sync                - - Out-of-Sync            i - incompatible with agg
+   P - bundled in Po          s - suspended              G - Aggregable
+   I - Individual             S - ShortTimeout           w - wait for agg
+
+Number of channels in use: 2
+Number of aggregators: 2
+
+   Port-Channel       Protocol    Ports
+------------------ ------------- -----------------
+   Po1(U)             LACP(a)     Et1(PG+) Et2(PG+)
+   Po2(U)             LACP(a)     Et3(PG+) Et4(PG+)
+`;
+
+test('heuristicTemplate adds no lookup on a legend\'s own dash column', withEngine(async (t, bridge) => {
+    const samples = [
+        { name: 'a', text: LEGEND_DASH_COLUMN },
+        { name: 'b', text: LEGEND_DASH_COLUMN.replace('D - Down\n', 'D - Down\n   C - Transmit disabled      M - Exceeds maximum weight\n') },
+    ];
+    const tpl = gc.heuristicTemplate(samples);
+    assert.doesNotMatch(tpl, /<lookup|lookup\(/);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '');
+    assert.deepEqual(r.gate1.failures.filter(f => f.rule === 'allowlist'), []);
+}));
+
+const OPT_MAC_TABLE = `Address          Age  MAC Address     State       Interface
+192.0.2.1          5  02aa.bbcc.0001  Reachable   Gi0/1
+192.0.2.2          -                  Incomplete  Gi0/2
+192.0.2.3         10  02aa.bbcc.0003  Reachable   Gi0/3
+`;
+
+test('heuristicTemplate writes an optional MAC as a <vars> regex with its alternation', withEngine(async (t, bridge) => {
+    const samples = [{ name: 'arp', text: OPT_MAC_TABLE }];
+    const tpl = gc.heuristicTemplate(samples);
+    assert.match(tpl, /^<vars>\nOPT_MAC = "\(\?:\(\?:\[0-9a-fA-F\]\{2\}\[:\.-\]\)\{5\}\[0-9a-fA-F\]\{2\}\|\(\?:\[0-9a-fA-F\]\{4\}\[:\.-\]\)\{2\}\[0-9a-fA-F\]\{4\}\)\?"\n<\/vars>\n/);
+    assert.match(tpl, /\{\{ mac_address \| re\("OPT_MAC"\) \}\}/);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '');
+    assert.ok(r.gate1.passed, JSON.stringify(r.gate1.failures));
+    assert.equal(r.unmatched, 0);
+    const out = JSON.stringify(r.samples[0].output);
+    assert.match(out, /"mac_address":"02aa.bbcc.0001"/);
+    assert.match(out, /"mac_address":""/);
+}));

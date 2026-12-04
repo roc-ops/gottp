@@ -26,7 +26,8 @@ const exampleLibrary = "../editor/testdata/example-library"
 // #477 slice 2) is the latest, so a human-made parser that records no
 // allowlist version is checked against it and its results say
 // allowlist_version 3 (version 3 allows a single-command parser exactly
-// what version 2 does).
+// what version 2 does), and now version 4 (#561), which adds only legend
+// lookups and named regexes, which these templates don't use.
 const exampleGolden = "testdata/example-library.golden.json"
 
 // v1EdgeLibrary is a library of single-command parsers with a sample
