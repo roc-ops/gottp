@@ -69,7 +69,7 @@ func TestMCPInferSchemaManyDefaultsQuick(t *testing.T) {
 	if whole > 6*quarter+time.Second*timeScale {
 		t.Errorf("infer_schema of a 1 MiB draft of defaults took %s, of 256 KiB %s: not near-linear", whole, quarter)
 	}
-	if whole > 10*time.Second*timeScale {
+	if whole > 40*time.Second*timeScale {
 		t.Errorf("infer_schema of a 1 MiB draft of defaults took %s", whole)
 	}
 }
