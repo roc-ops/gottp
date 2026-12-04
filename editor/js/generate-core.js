@@ -2379,7 +2379,7 @@
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
                 const R = lines[j];
-                if (R && (R.kind === 'text' || R.kind === 'data') && !R.kv && R.tokens.length >= L.tokens.length && !sentence(R) && alignedCount(L, R) === L.tokens.length) L.overRows = true;
+                if (R && R.kind === 'data' && !R.kv && R.tokens.length >= L.tokens.length && !sentence(R) && alignedCount(L, R) === L.tokens.length) L.overRows = true;
             }
         }));
         const inSample = new Set();
