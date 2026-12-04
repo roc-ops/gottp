@@ -189,6 +189,28 @@ test('a duration and a clock two or more spaces apart are two values (#514)', ()
     assert.deepEqual(spans('up 1 day,  2 hours'), []);
 });
 
+test('only a timezone joins a date-time, not any capitalised word after it (#514)', () => {
+    const { valueTokens, tokensOf } = gc._internal;
+    const spans = l => valueTokens(l, tokensOf(l)).filter(t => t.span).map(t => t.text);
+    // Words after a date-time that are no timezone stay words.
+    assert.deepEqual(spans('Dec  4 07:09:20 CORE link up'), ['Dec  4 07:09:20']);
+    assert.deepEqual(spans('2026-12-04 07:08:17 ACK'), ['2026-12-04 07:08:17']);
+    assert.deepEqual(spans('12/04/2026 07:08:17 DOWN'), ['12/04/2026 07:08:17']);
+    assert.deepEqual(spans('18   online  2000-01-01 00:00:00 2000-01-01 00:00:00 ONT is reset'), ['2000-01-01 00:00:00', '2000-01-01 00:00:00']);
+    assert.deepEqual(spans('Last change 2026-12-04 07:08:17 LAST'), ['2026-12-04 07:08:17']);
+    // Timezones do.
+    for (const z of ['UTC', 'GMT', 'Z', 'EST', 'EDT', 'PDT', 'MSK', 'CEST', 'JST', 'AEST', 'NZDT', '+05:30']) {
+        assert.deepEqual(spans(`at 2026-12-04 07:08:17 ${z} now`), [`2026-12-04 07:08:17 ${z}`], z);
+    }
+    // A zone after the year when the clock is first (cisco_ios show ip
+    // bgp summary).
+    assert.deepEqual(spans('452 networks peaked at 17:06:38 Apr 5 2025 UTC (4d12h ago)'), ['17:06:38 Apr 5 2025 UTC']);
+    // A comma after the day: "Dec 4, 2026 07:08:17".
+    assert.deepEqual(spans('Last reset Dec 4, 2026 07:08:17 by user'), ['Dec 4, 2026 07:08:17']);
+    // …but not a count after a date ("May 3, 1000 packets").
+    assert.deepEqual(spans('since May 3, 1000 packets'), []);
+});
+
 // ------------------------------------------------------------- #516
 
 // cisco_ios show interfaces: counter sentences, two interfaces.
@@ -270,6 +292,26 @@ test('a bracket or comma glued to a value is literal, but a bracket paired insid
     assert.ok(out.includes(':12') && out.includes(':13'), out);
 }));
 
+test('a lone number before words is no counter: its name is not the words after it (#516)', () => {
+    // cisco_nxos show access-lists: sequence numbers.
+    const acl = ['IP access list copp-acl', '        10 permit tcp any neq finger any ack psh rst fin', '        20 permit eigrp any any',
+        '        30 deny ip any any log', 'IP access list mgmt', '        10 permit ip 192.0.2.0/24 any', ''].join('\n');
+    const tpl = gc.heuristicTemplate(acl);
+    const names = vars(tpl);
+    ['permit_tcp_any', 'permit_eigrp_any', 'deny_any_log', 'deny_ip_any'].forEach(n => assert.ok(!names.some(x => x.startsWith(n)), `${n} is a name:\n${tpl}`));
+    // A counter sentence still names each value from the words after it.
+    const ctr = gc.heuristicTemplate('Gi0/1 is up\n  5 input errors, 0 CRC\n  12 packets dropped;\nGi0/2 is up\n  7 input errors, 1 CRC\n  14 packets dropped;\n');
+    ['input_errors', 'crc', 'packets_dropped'].forEach(n => assert.ok(vars(ctr).includes(n), `${n} missing:\n${ctr}`));
+});
+
+test('pps units with a scale are units; a label-less date-time is named timestamp (#516, #514)', () => {
+    const tpl = gc.heuristicTemplate('Port 1\n  input rate 0 kpps, 0 Mpps\nPort 2\n  input rate 5 kpps, 6 Mpps\n');
+    assert.ok(vars(tpl).includes('input_rate_mpps'), tpl);
+    assert.ok(!vars(tpl).includes('mpps'), tpl);
+    const ts = gc.heuristicTemplate(ROUTE_TIMES);
+    assert.ok(vars(ts).includes('timestamp') && !vars(ts).includes('value'), ts);
+});
+
 // ------------------------------------------------------------- #518
 
 test('a digit-free line that varies between records is data: the varying word is captured (#518)', withEngine(async (t, bridge) => {
@@ -286,6 +328,60 @@ test('a digit-free line the same everywhere stays in the void group (#518)', () 
     const tpl = gc.heuristicTemplate(text);
     assert.ok(voidLines(tpl).some(l => l.startsWith('Interface status report')), tpl);
 });
+
+// Two headers in one sample led by one word ("VLAN Name …" and "VLAN
+// Type …", cisco_ios show vlan; huawei_smartax display ont info's
+// "Port-type Port-ID …" headers): each sits over a dashed separator, so
+// each keeps its header role. A first draft read them as one varying
+// "VLAN {{ vlan | ORPHRASE }}" line and the rows as col1….
+const TWO_HEADERS = [
+    `VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+1    default                          active    Gi0/1, Gi0/2
+10   users                            active    Gi0/3
+
+VLAN Type  SAID       MTU   Parent RingNo
+---- ----- ---------- ----- ------ ------
+1    enet  100001     1500  -      -
+10   enet  100010     1500  -      -
+
+VLAN Type  SAID       MTU   Parent BridgeNo
+---- ----- ---------- ----- ------ --------
+1002 fddi  101002     1500  -      -
+`,
+    `VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+1    default                          active    Gi0/4
+20   voice                            active    Gi0/5
+
+VLAN Type  SAID       MTU   Parent RingNo
+---- ----- ---------- ----- ------ ------
+1    enet  100001     1500  -      -
+20   enet  100020     1500  -      -
+`,
+];
+const PORT_HEADERS = `  Port-type Port-ID  DownstreamMode  MismatchPolicy
+  -----------------------------------------------------------------------------
+  ETH             1  operation       discard
+  ETH             2  operation       discard
+  -----------------------------------------------------------------------------
+  Port-type Port-ID Dscp-mapping-table-index Classification-profile-id
+  -----------------------------------------------------------------------------
+  ETH       1       0                        -
+  ETH       2       0                        -
+  -----------------------------------------------------------------------------
+`;
+
+test('a line over a dashed separator keeps its header role though another header shares its first word (#518)', withEngine(async (t, bridge) => {
+    for (const samples of [TWO_HEADERS, [PORT_HEADERS]]) {
+        const tpl = gc.heuristicTemplate(samples);
+        const names = vars(tpl);
+        assert.ok(!names.some(n => /^col\d+$/.test(n)), tpl);
+        assert.ok(samples === TWO_HEADERS ? ['type', 'said', 'mtu'].every(n => names.includes(n)) : names.includes('downstreammode'), tpl);
+        assert.ok(!/ORPHRASE/.test(tpl), tpl);
+        await check(bridge, samples, tpl);
+    }
+}));
 
 // Status words in a varying line: a field is named from its label, never
 // from a value ("Up", "Full", "connected").

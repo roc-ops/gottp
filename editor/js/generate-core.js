@@ -407,7 +407,15 @@
     const DATE = /^(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[-/][A-Za-z]{3,9}[-/]\d{2,4}|[A-Za-z]{3,9}[-/]\d{1,2}[-/]\d{2,4})$/;
     // A compact duration ("22w0d", "1d02h", "6w6d").
     const COMPACT = /^\d+[ywdhms](?:\d+[ywdhms])+$/;
-    const ZONE = /^(?:[A-Z]{3,5}|[+-]\d{2}:?\d{2})$/;
+    // A timezone: a known abbreviation, an "…ST"/"…DT" form ("AEST",
+    // "NZDT") that is no common word, or an offset ("+05:30"). Any other
+    // capitalised word after a date-time ("CORE", "ACK", "ONT", "DOWN")
+    // is not part of it.
+    const ZONES = new Set(['UTC', 'UT', 'GMT', 'Z', 'ZULU', 'UCT', 'EST', 'EDT', 'CST', 'CDT', 'MST', 'MDT', 'PST', 'PDT', 'AKST', 'AKDT', 'HST', 'AST', 'ADT', 'NST', 'NDT',
+        'MSK', 'WET', 'WEST', 'BST', 'IST', 'CET', 'CEST', 'MET', 'MEST', 'EET', 'EEST', 'SAST', 'JST', 'KST', 'HKT', 'SGT', 'PHT', 'WIB', 'ICT', 'PKT', 'GST',
+        'AEST', 'AEDT', 'ACST', 'ACDT', 'AWST', 'NZST', 'NZDT', 'ART', 'BRT', 'CLT', 'COT', 'PET', 'VET']);
+    const NOT_ZONE = new Set(['LAST', 'LIST', 'LOST', 'HOST', 'POST', 'MOST', 'TEST', 'BEST', 'REST', 'FAST', 'PAST', 'CAST', 'COST', 'DIST', 'JUST', 'MUST', 'EAST', 'FIRST', 'BURST', 'WORST']);
+    const isZone = w => ZONES.has(w) || (/^[A-Z]{1,3}[SD]T$/.test(w) && !NOT_ZONE.has(w)) || /^[+-]\d{2}:?\d{2}$/.test(w);
 
     /** wordClass is a sample word's class for spanAt: 'wd', 'mon', 'num', 'year', 'clock', 'date', 'compact', 'zone', 'unit' or ''. */
     function wordClass(w) {
@@ -416,7 +424,7 @@
             const low = w.replace(/[.,]$/, '').toLowerCase();
             if (WEEKDAYS.has(low)) return 'wd';
             if (MONTHS.has(low)) return 'mon';
-            if (ZONE.test(w)) return 'zone';
+            if (isZone(w)) return 'zone';
             if (TIME_UNIT.test(w.replace(/,$/, ''))) return 'unit';
             return '';
         }
@@ -424,7 +432,7 @@
         if (CLOCK.test(w.replace(/,$/, ''))) return 'clock';
         if (DATE.test(w)) return 'date';
         if (COMPACT.test(w)) return 'compact';
-        if (ZONE.test(w)) return 'zone';
+        if (isZone(w)) return 'zone';
         return '';
     }
 
@@ -457,7 +465,8 @@
             let j = k + 1;
             if (cls(j) === 'zone') j++;
             if (cls(j) === 'wd') j++;
-            if (cls(j) === 'mon' && cls(j + 1) === 'num' && cls(j + 2) === 'year') return { end: j + 3, kind: 'time' };
+            // "… Apr 5 2025 UTC": a zone may follow the year.
+            if (cls(j) === 'mon' && cls(j + 1) === 'num' && cls(j + 2) === 'year') return { end: j + 3 + (!comma(j + 2) && cls(j + 3) === 'zone' ? 1 : 0), kind: 'time' };
             return null;
         }
         // [weekday] month day [year] [clock] [zone] [year], with a year or
@@ -468,7 +477,9 @@
         if (cls(k) === 'mon' && cls(k + 1) === 'num') {
             let j = k + 2;
             let full = false;
-            if (!comma(k + 1) && cls(j) === 'year') {
+            // "Dec 4, 2026 07:08:17": the day may carry a comma when a year
+            // and a clock follow.
+            if (cls(j) === 'year' && (!comma(k + 1) || (!comma(j) && cls(j + 1) === 'clock'))) {
                 full = true;
                 j++;
             }
@@ -517,7 +528,7 @@
         case 'mon': re = '[A-Za-z]{3,9}\\.?'; break;
         case 'num': case 'year': case 'int': re = '\\d+'; break;
         case 'clock': re = '[*.]?\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\.\\d+)?(?:[AP]M)?'; break;
-        case 'zone': re = /\d/.test(core) ? '[+-]\\d{2}:?\\d{2}' : '[A-Z]{3,5}'; break;
+        case 'zone': re = /\d/.test(core) ? '[+-]\\d{2}:?\\d{2}' : '[A-Z]{1,5}'; break;
         case 'unit': re = '[A-Za-z]+'; break;
         case 'compact': re = '\\d+[a-z](?:\\d+[a-z])+'; break;
         default: re = shapeOf(core);
@@ -1772,7 +1783,7 @@
     // the label words before it ("MTU 1500 bytes" → mtu_bytes), or with
     // the label of the sentence's segment before when it has none
     // ("input rate 0 bits/sec, 0 packets/sec" → input_rate_packets_sec).
-    const UNIT_WORD = /^(?:[kmgt]?(?:bits?|bytes?|bps)|[a-z%]+\/[a-z]+|%|dbm?v?|dbi|m?w|m?v|ma|[mun]?secs?|ms|us|ns|seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|years?|pps|[kmg]?hz|rpm|celsius|degrees?|kb|mb|gb|tb)$/i;
+    const UNIT_WORD = /^(?:[kmgt]?(?:bits?|bytes?|bps)|[a-z%]+\/[a-z]+|%|dbm?v?|dbi|m?w|m?v|ma|[mun]?secs?|ms|us|ns|seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|years?|[kmg]?pps|[kmg]?hz|rpm|celsius|degrees?|kb|mb|gb|tb)$/i;
     // A time unit after a number that starts a longer phrase: "5 minute
     // input rate" (#516).
     // The singular only: "20 minutes and 20 seconds" is no interval.
@@ -1834,6 +1845,11 @@
         const out = new Map();
         let label = [];
         const clean = ws => ws.filter(w => w && w.length > 1 && !STOPWORDS.has(w.toLowerCase()));
+        // The words after a value name it only in a counter sentence: two
+        // or more values ("0 input errors, 0 CRC"), or words that end a
+        // "," or ";" segment. A lone number before words ("10 permit tcp
+        // any …", an ACL's sequence number) keeps the old name.
+        const sentence = to => vars.length >= 2 || (to > 0 && parts[to - 1].lit !== undefined && /[,;]$/.test(parts[to - 1].lit));
         vars.forEach((idx, n) => {
             const prevVar = n > 0 && seg[vars[n - 1]] === seg[idx];
             const nextVar = n + 1 < vars.length && seg[vars[n + 1]] === seg[idx];
@@ -1867,7 +1883,7 @@
                 // counts ("MTU 1500 bytes", "Received 0 broadcasts").
                 words = before.concat(numeric && after.length === 1 ? after : []);
                 label = before;
-            } else if (after.length) {
+            } else if (after.length && sentence(to)) {
                 words = after.every(w => UNIT_WORD.test(w)) && label.length ? label.concat(after) : after;
             }
             out.set(idx, nameOf(words));
@@ -1949,6 +1965,9 @@
             const hi = Math.max(...n);
             re = `\\S+(?: +\\S+){${lo - 1},${hi - 1}}`;
         }
+        // A label-less date-time or duration is named for its kind.
+        const kinds = new Set(ws.map(w => (w.span ? (w.span.kind === 'time' ? 'timestamp' : 'duration') : '')));
+        if (kinds.size === 1 && !kinds.has('')) part.spanName = [...kinds][0];
         return Object.assign(part, { type: 're', re, span: true });
     }
 
@@ -2049,7 +2068,7 @@
                         }
                     }
                     const next = snake(nameWord(parts[idx + 1]));
-                    want = prev || (VALUE_WORDS.has(leadName) ? '' : leadName) || (next && !STOPWORDS.has(next) ? next : '') || cluster.fallbackName || 'value';
+                    want = prev || (VALUE_WORDS.has(leadName) ? '' : leadName) || (next && !STOPWORDS.has(next) ? next : '') || cluster.fallbackName || p.spanName || 'value';
                 }
                 if (shared.has(want) && !inLine.has(shared.get(want))) {
                     p.name = shared.get(want);
@@ -2301,11 +2320,18 @@
             const y = b.split(' ');
             return (x.length === y.length && 2 * x.filter((w, k) => w === y[k]).length >= x.length) || (x.length >= 3 && y.length >= 3 && x[1] === y[1] && /^(?:is|are|was|=)$/.test(x[1]));
         };
+        // A line directly over a dashed separator is a header ("VLAN Name
+        // Status Ports" and "VLAN Type SAID MTU …" in one sample, or
+        // huawei's "Port-type Port-ID …" headers): it keeps that role, and
+        // neither varies nor makes another line vary.
+        all.forEach(lines => lines.forEach((L, i) => {
+            if (L.kind === 'text' && lines[i + 1] && lines[i + 1].kind === 'sep' && /-{3}|={3}/.test(lines[i + 1].body)) L.overSep = true;
+        }));
         const inSample = new Set();
         all.forEach(lines => {
             const seen = new Map();
             lines.forEach(L => {
-                if (L.kind !== 'text' || L.tokens.length < 2) return;
+                if (L.kind !== 'text' || L.tokens.length < 2 || L.overSep) return;
                 const b = L.body.replace(/\s+/g, ' ');
                 if (!seen.has(key(L))) seen.set(key(L), new Set());
                 const prior = seen.get(key(L));
@@ -2313,7 +2339,7 @@
                 if (prior.size < 8) prior.add(b);
             });
         });
-        const variesInSample = L => L.tokens.length >= 2 && isAnchor(L.tokens[0].text) && inSample.has(key(L));
+        const variesInSample = L => !L.overSep && L.tokens.length >= 2 && isAnchor(L.tokens[0].text) && inSample.has(key(L));
         // Headers: two or more words, and the next line (past separators)
         // has two or more words starting or ending where the header's do.
         // The aligned lines under a header are rows, even with no digit.
