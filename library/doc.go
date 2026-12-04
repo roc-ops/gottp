@@ -25,6 +25,11 @@
 // fs.FS, and ImportZip loads it and returns its files. Both are person
 // steps too.
 //
+// Library.ParsersFor is the lookup index: the parsers of a platform and
+// software version runnable with the commands a caller has captured, single-
+// command and multi-input alike; (*parser.Parser).InputsFrom builds each
+// one's engine inputs from the captures.
+//
 // The package reads through io/fs.FS and never writes. Init returns the files
 // a new library needs for the caller to write.
 package library
