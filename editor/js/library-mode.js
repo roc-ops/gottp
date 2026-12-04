@@ -802,8 +802,8 @@
             if (!this.drafts.has(path)) {
                 // captures: a multi-input parser's edited captures, by set
                 // and input ({set: {input: text}}). schema: the schema
-                // Infer schema bound for a multi-input parser ({module,
-                // schema}), kept with the template's yang= edits until
+                // Infer schema bound for the parser ({module, schema}),
+                // kept with the template's yang= edits until
                 // saved or unbound, whatever parser is open meanwhile.
                 this.drafts.set(path, { template: null, samples: {}, captures: {}, schema: null });
             }
@@ -902,8 +902,8 @@
 
         /**
          * draftSchema is the schema the Generate panel's Infer schema bound
-         * for the multi-input parser at path ({module, schema}), kept in
-         * its draft, or null.
+         * for the parser at path ({module, schema}), kept in its draft, or
+         * null.
          */
         draftSchema(path) {
             const d = this.drafts.get(path);
@@ -912,8 +912,11 @@
 
         /**
          * setDraftSchema keeps (or, with null, drops) the schema Infer
-         * schema bound for the multi-input parser at path, as an unsaved
-         * edit of the parser beside its template's.
+         * schema bound for the parser at path, as an unsaved edit of the
+         * parser beside its template's (single-command and multi-input
+         * alike, #536). The verdict checks the parser as edited, so it runs
+         * again when the parser is open; the Generate panel calls this once
+         * per bind or unbind, after it has put the yang= template in place.
          */
         setDraftSchema(path, bound) {
             if (bound) {
@@ -922,19 +925,18 @@
                 this.drafts.get(path).schema = null;
             }
             this.updateTreeMarks();
+            if (this.isOpen() && this.current && this.current.parser.path === path) {
+                clearTimeout(this.verdictTimer);
+                this.runVerdict();
+            }
         }
 
         /**
-         * boundSchema is the schema Infer schema bound for a multi-input
-         * parser (its draft's), when it differs from its schema.yang: saved
-         * with the parser (Save), and checked by the verdict. null
-         * otherwise, and always for a single-command parser, whose bound
-         * schema the Generate panel saves.
+         * boundSchema is the schema Infer schema bound for a parser (its
+         * draft's), when it differs from its schema.yang: saved with the
+         * parser by Save parser, and checked by the verdict. null otherwise.
          */
         boundSchema(entry) {
-            if (!isMultiInput(entry)) {
-                return null;
-            }
             const bound = this.draftSchema(entry.parser.path);
             if (!bound || bound.schema === (this.fileText(entry.schema) || '')) {
                 return null;
@@ -1001,6 +1003,10 @@
             if (d.template !== null && d.template !== (this.fileText(entry.template) || '')) {
                 out.push({ path: entry.template, data: enc(d.template) });
             }
+            const schema = this.boundSchema(entry);
+            if (schema !== null) {
+                out.push({ path: `${entry.parser.path}/schema.yang`, data: enc(schema) });
+            }
             for (const s of entry.samples) {
                 if (Object.prototype.hasOwnProperty.call(d.samples, s.name) && d.samples[s.name] !== (this.fileText(s.path) || '')) {
                     out.push({ path: s.path, data: enc(d.samples[s.name]) });
@@ -1044,8 +1050,8 @@
                 // the command stem, and gate 2 says what's wrong.
                 yang[entry.schema_module || this.app.extractYANGModuleName(schema, entry.parser.command_stem)] = schema;
             }
-            // A multi-input parser's bound schema, unsaved, is its module.
-            const drafted = multi ? this.draftSchema(path) : null;
+            // A bound schema, unsaved, is its module.
+            const drafted = this.draftSchema(path);
             if (drafted) {
                 for (const k of Object.keys(yang)) {
                     delete yang[k];
@@ -1338,29 +1344,19 @@
         }
 
         /**
-         * schemaNote says, while the Generate panel has a schema bound for
-         * this parser that isn't its saved schema.yang, that the verdict
-         * checks the saved one (#494): {short, text}, or null. The verdict
-         * itself is unchanged: it is the saved parser's, which approvals
-         * are for.
+         * schemaNote is the verdict's schema note (#494): {short, text}, or
+         * null. The verdict checks the parser as edited, a schema Infer
+         * schema bound included (boundSchema), and Save parser saves it
+         * with the template, for single-command and multi-input parsers
+         * alike (#536). So there is nothing to note unless the template
+         * binds yang= paths with no schema at all (none saved, none bound:
+         * unbound since Infer schema).
          */
         schemaNote(entry) {
-            if (isMultiInput(entry)) {
-                // The verdict checks a multi-input parser's bound schema
-                // itself (boundSchema), and Save saves it: nothing to note
-                // unless its template binds yang= paths with no schema at
-                // all (none saved, none bound: unbound since Infer schema).
-                return entry.schema || this.draftSchema(entry.parser.path) || !bindsYang(this.templateText(entry)) ? null : {
-                    short: 'no schema.yang',
-                    text: 'The template binds yang= paths, but the parser has no schema.yang and no schema is bound, so its verdict runs no gate 2. Infer schema in the Generate panel binds one (Save parser writes it with the template), or remove the yang= bindings.',
-                };
-            }
-            const gen = this.app.generate;
-            const bound = gen && typeof gen.boundSchemaFor === 'function' ? gen.boundSchemaFor(entry.parser.path) : null;
-            if (!bound || !root.EditorGenerate) {
-                return null;
-            }
-            return root.EditorGenerate.boundSchemaNote(bound, entry.schema ? this.fileText(entry.schema) : null);
+            return entry.schema || this.draftSchema(entry.parser.path) || !bindsYang(this.templateText(entry)) ? null : {
+                short: 'no schema.yang',
+                text: 'The template binds yang= paths, but the parser has no schema.yang and no schema is bound, so its verdict runs no gate 2. Infer schema in the Generate panel binds one (Save parser writes it with the template), or remove the yang= bindings.',
+            };
         }
 
         /**
@@ -1389,9 +1385,10 @@
 
         /**
          * schemaBindingChanged: the Generate panel bound or unbound a
-         * schema. The verdict doesn't change (it is the saved parser's), so
-         * only its note and the Problems row are redone, never the engine
-         * run: a parser switch with a schema bound runs the verdict once.
+         * schema, or showed another parser's. Only the note and the
+         * Problems row are redone here, never the engine run: a parser
+         * switch runs the verdict once, and a bind or unbind runs it through
+         * setDraftSchema.
          */
         schemaBindingChanged() {
             const entry = this.current;
@@ -1551,7 +1548,9 @@
                     } else if (err instanceof PartialWriteError) {
                         await this.partlySaved(path, files, err);
                     } else {
-                        this.notify(`Save failed, nothing was saved: ${err.message}`, 'error');
+                        // A failed write put back (WriteFailedError) and a
+                        // held lock say "nothing was saved" themselves.
+                        this.notify(/nothing was saved/.test(err.message) ? `Save failed: ${err.message}` : `Save failed, nothing was saved: ${err.message}`, 'error');
                     }
                     return;
                 }
@@ -1580,25 +1579,38 @@
         }
 
         /**
-         * partlySaved handles a save that wrote some files and not others:
-         * the written files are the library's now (their edits are saved),
-         * the others keep their unsaved edits, and the person is shown both
-         * lists.
+         * partlySaved handles a save that failed part way and couldn't be
+         * put back whole: the written files are the library's now (as on
+         * disk), the others keep their unsaved edits, and the person is
+         * shown what was left changed (each file the rollback couldn't put
+         * back, with why), what is saved and what isn't. Only a file the
+         * parser's manifest names counts as saved (#541): one the parser
+         * already had, or any written file once its manifest was written.
+         * A new file written before a manifest that failed is left on disk
+         * but isn't part of the parser, so it is listed as not saved.
          */
         async partlySaved(path, files, err) {
+            const manifestWritten = err.written.includes(`${path}/manifest.yaml`);
+            const named = p => manifestWritten || this.files.has(p);
+            const saved = err.written.filter(named);
             for (const f of files) {
                 if (err.written.includes(f.path)) {
                     this.files.set(f.path, f.data);
                 }
             }
+            const notSaved = err.failed.concat(err.written.filter(p => !saved.includes(p) && !err.failed.some(f => f.path === p))
+                .map(p => ({ path: p, message: 'written, but the manifest doesn\'t name it' })));
             const body = document.getElementById('library-conflict-body');
             const list = (paths) => el('ul', {}, ...paths.map(p => el('li', {}, el('code', { text: p.path || p }), p.message ? document.createTextNode(`: ${p.message}`) : null)));
+            const unrestored = err.unrestored || [];
             body.replaceChildren(
                 el('p', { class: 'lib-fail-text', text: `The save of ${path} was only partly done.` }),
-                el('p', { text: err.written.length ? 'Saved:' : 'Nothing was saved.' }),
-                err.written.length ? list(err.written) : null,
+                unrestored.length ? el('p', { text: 'Left changed; couldn\'t be put back (the save failed, and these files on disk no longer hold what they did):' }) : null,
+                unrestored.length ? list(unrestored) : null,
+                el('p', { text: saved.length ? 'Saved (the parser\'s manifest names these, so they are part of it now):' : 'Nothing was saved.' }),
+                saved.length ? list(saved) : null,
                 el('p', { text: 'Not saved (your edits of these are kept, so you can save again):' }),
-                list(err.failed),
+                list(notSaved),
                 el('div', { class: 'modal-actions' }, el('button', {
                     class: 'button-primary',
                     text: 'Close',

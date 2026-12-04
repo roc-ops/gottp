@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
-	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
 )
 
 type toolCall struct {
