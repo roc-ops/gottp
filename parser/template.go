@@ -208,8 +208,17 @@ type templateXML struct {
 	// the tags that are groups: not in a comment, <doc>, <vars> or any
 	// other tag's body.
 	groupTags map[int]bool
+	// vars and lookups are the <vars> (or <variables>, <v>) and <lookup>
+	// tags, in order.
+	vars, lookups []xmlTag
 	// err is set when the template isn't XML gate 1 can read.
 	err error
+}
+
+// xmlTag is a tag's 1-based line and attributes, by lowercase name.
+type xmlTag struct {
+	line  int
+	attrs map[string]string
 }
 
 type xmlTemplateTag struct {
@@ -253,6 +262,17 @@ func readTemplateXML(text string) *templateXML {
 					tag.attrs = append(tag.attrs, a.Name.Local)
 				}
 				out.templates = append(out.templates, tag)
+			}
+			if name == "vars" || name == "variables" || name == "v" || name == "lookup" {
+				tag := xmlTag{line: line, attrs: map[string]string{}}
+				for _, a := range t.Attr {
+					tag.attrs[strings.ToLower(a.Name.Local)] = a.Value
+				}
+				if name == "lookup" {
+					out.lookups = append(out.lookups, tag)
+				} else {
+					out.vars = append(out.vars, tag)
+				}
 			}
 			if name == "group" {
 				inGroups := true

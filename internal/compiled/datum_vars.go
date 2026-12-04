@@ -190,6 +190,14 @@ var varGetters = map[string]func(text string) interface{}{
 	},
 }
 
+// IsVarGetter reports whether name is one of TTP's variable functions
+// (gethostname, getfilename, get_time, ...): a <vars> variable whose value
+// is that name gets the function's result in place of its text.
+func IsVarGetter(name string) bool {
+	_, ok := varGetters[name]
+	return ok
+}
+
 // getHostname is TTP's gethostname (input.Hostname): the hostname, or
 // False.
 func getHostname(text string) interface{} {

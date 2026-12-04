@@ -239,6 +239,46 @@ Interface              IP-Address      OK? Method Status    Protocol {{ _start_ 
 </group>`,
 		data: "Interface              IP-Address      OK? Method Status    Protocol\nGigabitEthernet0/0     192.0.2.1       YES manual up        up\nInterfaceVlan10        203.0.113.1     YES NVRAM  up        up\n",
 	},
+	// Version 4 (#561): a lookup built from the sample's own legend, read
+	// with add_field so the code stays and a code missing from the
+	// legend (X) passes through.
+	"tag:lookup": {
+		template: `<lookup name="route_codes" load="python">
+{"L": "local", "C": "connected", "S": "static", "IA": "OSPF inter area", "+": "replicated route"}
+</lookup>
+<group void="">
+Codes: L - local, C - connected, S - static {{ _start_ }}
+       IA - OSPF inter area, + - replicated route {{ _start_ }}
+Gateway of last resort is not set {{ _start_ }}
+</group>
+<group name="routes*" method="table">
+{{ code | re("[A-Z]+") | lookup("route_codes", add_field="protocol") }}  {{ prefix | PREFIX }} is directly connected, {{ interface }}
+{{ code | re("[A-Z]+") | lookup("route_codes", add_field="protocol") }}  {{ prefix | PREFIX }} [{{ distance | DIGIT }}/{{ metric | DIGIT }}] via {{ next_hop | IP }}
+</group>`,
+		data: "Codes: L - local, C - connected, S - static\n       IA - OSPF inter area, + - replicated route\nGateway of last resort is not set\n\nC        192.0.2.0/24 is directly connected, Gi0/0\nL        192.0.2.1/32 is directly connected, Gi0/0\nS        198.51.100.0/24 [1/0] via 192.0.2.254\nX        203.0.113.0/24 [1/0] via 192.0.2.254\n",
+	},
+	"fn:lookup": {
+		template: `<lookup name="port_flags" load="json">
+{"D": "dynamic", "S": "static"}
+</lookup>
+<group void="">
+Flags: D - dynamic, S - static {{ _start_ }}
+</group>
+<group name="ports*">
+{{ port | re("Gi\\S+") }} {{ vlan | DIGIT }} {{ flag | re("[A-Z]") | lookup("port_flags", add_field="flag_name") }}
+</group>`,
+		data: "Flags: D - dynamic, S - static\nGi0/1 10 D\nGi0/2 20 S\nGi0/3 30 P\n",
+	},
+	// A named regex with "|", which can't be written inline.
+	"tag:vars": {
+		template: `<vars>
+STATE = "up|down|administratively down"
+</vars>
+<group name="interfaces*">
+{{ name | re("Gi\\S+") }} is {{ state | re("STATE") }}, line protocol is {{ protocol | re("STATE") }}
+</group>`,
+		data: "Gi0/0 is up, line protocol is up\nGi0/1 is administratively down, line protocol is down\nGi0/2 is down, line protocol is down\nGi0/3 is testing, line protocol is down\n",
+	},
 }
 
 // allowlistFeatures returns every feature of every template allowlist
