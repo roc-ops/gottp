@@ -119,8 +119,8 @@ type listParser struct {
 	// command its capture comes from.
 	Inputs          map[string]string `json:"inputs,omitempty"`
 	Path            string            `json:"path"`
-	Samples         int    `json:"samples"`
-	SoftwareVersion string `json:"software_version"`
+	Samples         int               `json:"samples"`
+	SoftwareVersion string            `json:"software_version"`
 	// Status is pass, fail or unapproved.
 	Status string `json:"status"`
 }
@@ -168,7 +168,7 @@ func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
 	}
 	// The runner's passed: false whenever a parser is model-made and
 	// unapproved, as gottp test says.
-	out := &listResult{Anonymized: v.anonymized, FormatVersion: parser.ResultFormatVersion, Kind: KindParsers, LibraryDigest: v.digest, LibraryID: v.id, Passed: tr.Passed && len(v.leftOut) == 0, Platforms: []listPlatform{}, Problems: v.scrubProblems(tr.Problems), Withheld: v.withheld, LeftOut: v.leftOut}
+	out := &listResult{Anonymized: v.anonymized, FormatVersion: parser.ResultFormatVersion, Kind: KindParsers, LibraryDigest: v.digest, LibraryID: v.id, Passed: tr.Passed && len(v.leftOut) == 0 && len(v.withheld) == 0, Platforms: []listPlatform{}, Problems: v.scrubProblems(tr.Problems), Withheld: v.withheld, LeftOut: v.leftOut}
 	plats := map[string]*listPlatform{}
 	versions := map[string]*listVersion{}
 	platform := func(dir string) *listPlatform {
@@ -385,7 +385,7 @@ func (s *server) readParserIn(v *view, id library.ID) (*reply, error) {
 // --- parse ---
 
 type parseInput struct {
-	Parser      string  `json:"parser,omitempty" jsonschema:"the parser id, <platform>/<software_version>/<command_stem>; may be left out with a draft template and sample text"`
+	Parser string  `json:"parser,omitempty" jsonschema:"the parser id, <platform>/<software_version>/<command_stem>; may be left out with a draft template and sample text"`
 	Sample string  `json:"sample,omitempty" jsonschema:"the name of one of the parser's samples (or sample sets); give sample, text or inputs"`
 	Text   *string `json:"text,omitempty" jsonschema:"sample text you supply yourself, for a single-command parser; give sample, text or inputs"`
 	// Inputs is a set of captures for a multi-input parser.
@@ -738,14 +738,26 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 	}
 	res.Problems = v.scrubProblems(res.Problems)
 	// A run whose selection holds a parser left out of the anonymized
-	// copy didn't test all of it: it never passes.
-	for _, d := range v.leftOut {
+	// copy, or a withheld sample, didn't test all of it: it never passes.
+	// Each withheld sample gets a problem with a fixed message (its path
+	// is in the withheld list list_parsers serves).
+	selected := func(f string) bool {
 		in := len(paths) == 0
 		for _, p := range paths {
-			in = in || p == "." || strings.HasPrefix(d, p+"/")
+			in = in || p == "." || f == p || strings.HasPrefix(f, p+"/")
 		}
-		if in {
+		return in
+	}
+	for _, d := range v.leftOut {
+		if selected(d) {
 			res.Passed = false
+		}
+	}
+	for _, w := range v.withheld {
+		if selected(w) {
+			res.Passed = false
+			p, msg := v.scrub(w, WithheldSampleMessage)
+			res.Problems = append(res.Problems, parser.Problem{Path: p, Message: msg})
 		}
 	}
 	// The runner's digest is the real one, of the view it ran on: every
