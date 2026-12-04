@@ -753,10 +753,13 @@
             used.add(name);
             c.name = name;
         });
+        // Rows of one word per column take them in order: a short value's
+        // next word can start under a longer value of another row.
+        const byIndex = byPosition || rows.every(r => r.tokens.length === cols.length);
         const cellRows = rows.map(r => {
             const cells = {};
             r.tokens.forEach((t, k) => {
-                const c = byPosition ? cols[k] : cols.find(col => t.start >= col.start && t.start < col.end) || cols[cols.length - 1];
+                const c = byIndex ? cols[k] : cols.find(col => t.start >= col.start && t.start < col.end) || cols[cols.length - 1];
                 (cells[c.name] = cells[c.name] || []).push(t.text);
             });
             return { line: r, cells };
@@ -781,7 +784,10 @@
      * - A column of the rows' (a run of positions every row has a space
      *   either side of) that no header word is over or next to, its words
      *   two or more spaces from their neighbours, is a column of its own,
-     *   with no name.
+     *   with no name. Such columns one space apart ("* >" over "* #") are
+     *   tried as one. Words wholly left of the first column (status
+     *   codes before "Network"), in half the rows or more, are a column of
+     *   their own too.
      *
      * Returns [{start, end, words}] left to right.
      */
@@ -826,9 +832,25 @@
             const b = r.tokens[k + 1];
             return (!a || inside(a, c) || t.start - a.end >= 2) && (!b || inside(b, c) || b.start - t.end >= 2);
         }));
+        // Words wholly left of the first header column (a status code
+        // before "Network": " *> 10.0.0.0/8") are a column of
+        // their own, not part of the first one, when half the rows or more
+        // have them (a rare flag before a glued value is no column).
+        const first = out.reduce((a, b) => (b.start < a.start ? b : a), out[0]);
+        const lefts = first ? rows.map(r => r.tokens.filter(t => t.end < first.start)) : [];
+        const left = lefts.flat();
+        if (lefts.filter(ts => ts.length).length * 2 >= rows.length && left.length) out.push({ start: left.reduce((m, t) => Math.min(m, t.start), Infinity), end: left.reduce((m, t) => Math.max(m, t.end), 0), words: [] });
         const heads = out.slice();
+        // Row columns one space apart ("* >" over "* #") are tried as one.
+        const unheaded = [];
         rowColumns(rows).cols.forEach(c => {
-            if (heads.every(h => gap(h, c) >= 2) && apart(c)) out.push({ start: c.start, end: c.end, words: [] });
+            if (!heads.every(h => gap(h, c) >= 2)) return;
+            const prev = unheaded[unheaded.length - 1];
+            if (prev && c.start - prev.end < 2) prev.end = c.end;
+            else unheaded.push({ start: c.start, end: c.end });
+        });
+        unheaded.forEach(c => {
+            if (apart(c)) out.push({ start: c.start, end: c.end, words: [] });
         });
         return out.sort((a, b) => a.start - b.start);
     }
@@ -981,7 +1003,10 @@
             if (p.lit !== undefined) return xmlText(p.lit);
             const reArg = re => ` | re("${xmlText(re.replace(/\\/g, '\\\\'))}")`;
             let cap;
-            if (p.opt) cap = reArg(`(?:${p.type === 're' ? p.re : OPT[p.type]})?`);
+            // A rest-of-line value that may be empty has its optional
+            // pattern already (OPT_TEXT_RE).
+            if (p.opt && p.rest) cap = reArg(p.re);
+            else if (p.opt) cap = reArg(`(?:${p.type === 're' ? p.re : OPT[p.type]})?`);
             else if (p.type === 'cell' && p.words) cap = reArg(cellRegex(p.words));
             else cap = p.type === 're' ? reArg(p.re) : CAPTURE[p.type];
             // A key with a digit is captured (gate 1 wants every digit
@@ -1842,35 +1867,158 @@
         }
         // One template line per shape: the indent and the first and last
         // columns a row has (#513). A column between them that some row of
-        // the shape leaves empty is optional, so an empty cell never shifts
-        // the values after it, and rows with empty cells are no table of
-        // their own. The first and last column can't be optional: the line's
-        // indent and its end are where they are.
+        // the shape leaves empty is optional, so rows with empty cells are
+        // no table of their own. The first and last column can't be
+        // optional: the line's indent and its end are where they are.
         const shapes = new Map();
+        const all = [];
+        const setOf = new Map(); // row → its sample's column names
         cols.forEach(c => c.rows.forEach(r => {
+            setOf.set(r, c.names.join(','));
             const at = c.names.map((n, k) => (r.cells[n] ? k : -1)).filter(k => k >= 0);
             if (at.length === 0) return;
+            all.push(r);
             // (Samples whose columns differ keep their own lines.)
             const key = `${r.line.indent}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}`;
-            if (!shapes.has(key)) shapes.set(key, { indent: r.line.indent, names: c.names.slice(at[0], at[at.length - 1] + 1), rows: [], src: [] });
-            const sh = shapes.get(key);
-            sh.rows.push(r);
-            sh.src.push(r.line);
+            if (!shapes.has(key)) shapes.set(key, { indent: r.line.indent, names: c.names.slice(at[0], at[at.length - 1] + 1), rows: [] });
+            shapes.get(key).rows.push(r);
         }));
-        // The widest shapes first: of two lines of the group that match one
-        // sample line, TTP keeps the first.
-        [...shapes.values()].sort((a, b) => b.names.length - a.names.length).forEach(sh => {
-            const order = sh.names.filter(n => sh.rows.some(r => r.cells[n]));
+        const lineOf = (indent, names, rows) => {
+            const order = names.filter(n => rows.some(r => r.cells[n]));
             const parts = order.map(n => {
                 if (lits.has(n)) return { lit: lits.get(n) };
                 const p = { name: uniqueNameOnce(g, n), type: types.get(n) };
-                if (!sh.rows.every(r => r.cells[n])) p.opt = true;
+                if (!rows.every(r => r.cells[n])) p.opt = true;
                 return p;
             });
-            g.lines.push({ indent: sh.indent, parts, src: sh.src });
+            return { indent, parts, src: rows.map(r => r.line), rows, cols: order };
+        };
+        // An optional cell must not shift the values after it (#513): an
+        // optional part tried first with a value takes the next column's
+        // ("name=notconnect, status=1"), and a line with optional parts
+        // also reads rows of narrower shapes ("duplex=8, type=a-1000"). A
+        // line's own rows that it misreads go on a line of their exact
+        // columns; a row of another line it misreads sends the rows that
+        // left the skipped columns empty there too. Those lines have no
+        // optional parts: two of one word count are a double match gate 1
+        // reports, not a shift.
+        const lines = [...shapes.values()].map(sh => lineOf(sh.indent, sh.names, sh.rows));
+        const exact = new Map();
+        const toExact = r => {
+            const present = setOf.get(r).split(',').filter(n => r.cells[n]);
+            const key = `${r.line.indent}|${present.join(',')}`;
+            if (!exact.has(key)) exact.set(key, { indent: r.line.indent, names: present, rows: [] });
+            exact.get(key).rows.push(r);
+        };
+        // Rows sliced at other columns (another sample's) aren't judged:
+        // their cells are another reading, not the right one.
+        const misread = (tl, r) => {
+            if (setOf.get(r) !== setOf.get(tl.rows[0])) return null;
+            const caps = simMatch(tl, r.line.raw);
+            if (caps === null) return null;
+            const vars = tl.parts.map((p, k) => (p.lit === undefined ? tl.cols[k] : null)).filter(n => n !== null);
+            const extra = Object.keys(r.cells).some(n => !tl.cols.includes(n));
+            const bad = extra || vars.some((n, k) => caps[k] !== (r.cells[n] || []).join(' '));
+            return bad ? vars.filter((n, k) => caps[k] === '') : null;
+        };
+        if (!(budget && budget.out)) {
+            for (let li = 0; li < lines.length; li++) {
+                let tl = lines[li];
+                for (let changed = true; changed && tl.parts.some(p => p.opt);) {
+                    changed = false;
+                    const own = tl.rows.filter(r => misread(tl, r) !== null);
+                    const skipped = new Set();
+                    all.forEach(r => {
+                        if (tl.rows.includes(r)) return;
+                        const m = misread(tl, r);
+                        if (m) m.forEach(n => skipped.add(n));
+                    });
+                    const out = new Set(own.concat(tl.rows.filter(r => [...skipped].some(n => tl.cols.includes(n) && !r.cells[n]))));
+                    if (out.size === 0) break;
+                    out.forEach(toExact);
+                    const keep = tl.rows.filter(r => !out.has(r));
+                    tl = lines[li] = keep.length ? lineOf(tl.indent, tl.cols, keep) : null;
+                    changed = tl !== null;
+                }
+            }
+        }
+        // Lines with the same parts are one.
+        const byKey = new Map();
+        lines.filter(Boolean).concat([...exact.values()].map(e => lineOf(e.indent, e.names, e.rows))).forEach(tl => {
+            const key = tl.indent + '|' + tl.parts.map(p => (p.lit !== undefined ? '=' + p.lit : p.name + (p.opt ? '?' : ''))).join(' ');
+            if (byKey.has(key)) byKey.set(key, lineOf(tl.indent, tl.cols, byKey.get(key).rows.concat(tl.rows)));
+            else byKey.set(key, tl);
         });
+        // The widest lines first: of two lines of the group that match one
+        // sample line, TTP keeps the first in an open record of the group.
+        const final = [...byKey.values()].sort((a, b) => b.cols.length - a.cols.length);
+        const apart = orderLines(final, all, misread);
+        const lineOut = tl => ({ indent: tl.indent, parts: tl.parts, src: tl.src });
+        final.filter(tl => !apart.has(tl)).forEach(tl => g.lines.push(lineOut(tl)));
         if (g.lines.length > 1) g.lines.forEach(markStart);
-        return g;
+        if (apart.size === 0) return g;
+        // Lines no order keeps from misreading a row are a group of their
+        // own, so gate 1 reports the double match rather than the values
+        // shifting in silence.
+        const g2 = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
+        g2.names = new Set(g.names);
+        final.filter(tl => apart.has(tl)).forEach(tl => g2.lines.push(lineOut(tl)));
+        if (g2.lines.length > 1) g2.lines.forEach(markStart);
+        return g.lines.length ? [g, g2] : g2;
+    }
+
+    /**
+     * orderLines orders a table group's lines (widest first) so that each
+     * row is read by a line that reads it as it was sliced. Of a group's
+     * lines that match one sample line, TTP keeps one: the first in an
+     * open record of the group, the last before the sample's first record.
+     * misread(tl, r) is null when tl reads row r right or doesn't match it.
+     * lines is sorted in place; returns the lines that misread a row in
+     * every order tried (one of them wins it), to be set apart.
+     */
+    function orderLines(lines, rows, misread) {
+        const apart = new Set();
+        if (lines.length < 2 || (budget && budget.out)) return apart;
+        const owner = new Map();
+        lines.forEach(tl => tl.rows.forEach(r => owner.set(r, tl)));
+        const seen = new Set();
+        const info = rows.map(r => {
+            const first = !seen.has(r.line.sample);
+            seen.add(r.line.sample);
+            const m = lines.filter(tl => simMatch(tl, r.line.raw) !== null);
+            return { r, first, m, bad: new Set(m.filter(tl => misread(tl, r) !== null)) };
+        });
+        // o before b: an edge o → b.
+        const after = new Map(lines.map(tl => [tl, new Set()]));
+        info.forEach(({ r, first, bad }) => {
+            const o = owner.get(r);
+            if (!o || bad.has(o)) return;
+            bad.forEach(b => (first ? after.get(b).add(o) : after.get(o).add(b)));
+        });
+        const ins = new Map(lines.map(tl => [tl, 0]));
+        after.forEach(set => set.forEach(tl => ins.set(tl, ins.get(tl) + 1)));
+        const order = [];
+        const left = lines.slice();
+        while (left.length) {
+            // The widest line free to go next, or, in a cycle, the widest.
+            let k = left.findIndex(tl => ins.get(tl) === 0);
+            if (k < 0) k = 0;
+            const tl = left.splice(k, 1)[0];
+            order.push(tl);
+            after.get(tl).forEach(x => ins.set(x, ins.get(x) - 1));
+        }
+        lines.splice(0, lines.length, ...order);
+        const at = new Map(order.map((tl, i) => [tl, i]));
+        info.forEach(({ r, first, m, bad }) => {
+            if (m.length === 0) return;
+            m.sort((a, b) => at.get(a) - at.get(b));
+            const win = first ? m[m.length - 1] : m[0];
+            // Only where a line reads the row right: one that misreads its
+            // own row is no better set apart.
+            const o = owner.get(r);
+            if (bad.has(win) && o && !bad.has(o)) apart.add(o);
+        });
+        return apart;
     }
 
     /**
@@ -1914,10 +2062,15 @@
                     add('flags', pre.slice(lead));
                 }
             }
+            // A key a row repeats ("tag=a tag=b") is <name>_2 the second
+            // time, so both values are kept.
+            const times = new Map();
             r.eq.pairs.forEach(pr => {
-                const n = nameOf(pr.key);
+                const k = (times.get(pr.key) || 0) + 1;
+                times.set(pr.key, k);
+                const n = k === 1 ? nameOf(pr.key) : nameOf(`${pr.key}\u0001${k}`, `${nameOf(pr.key)}_${k}`);
                 parts.push({ name: n, prefix: pr.key + '=' });
-                if (/\d/.test(pr.key)) parts[parts.length - 1].keyName = nameOf('\u0000' + pr.key, `${n}_key`);
+                if (/\d/.test(pr.key)) parts[parts.length - 1].keyName = nameOf(`\u0000${pr.key}\u0001${k}`, `${n}_key`);
                 add(n, [{ text: pr.tok.text.slice(pr.key.length + 1) }].concat(pr.toks));
             });
             const key = r.indent + '|' + parts.map(p => p.prefix || p.name).join(' ');
