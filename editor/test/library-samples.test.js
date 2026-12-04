@@ -393,6 +393,48 @@ test('New parser: writes only new files (and platform.yaml for a new platform), 
     assert.deepEqual(dir.writes, []);
 });
 
+test('Add sample and New parser: the manifest is written last, and a write failing at any point leaves the library as it was (#536)', async (t) => {
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const fresh = async () => {
+        const dir = new FakeDirectoryHandle('lib');
+        for (const [p, s] of Object.entries(LIBRARY)) {
+            await dir.put(p, s);
+        }
+        dir.writes.length = 0;
+        return dir;
+    };
+    const runs = {
+        'Add sample': ctx => steps.addSample(ctx, steps.addSampleRequest(P, { name: 'lab-3', text: SAMPLE, version: '9.0', how: 'evidence', evidence: 'Other-OS version 9.0\n' }, ['dist-1']).options),
+        'New parser': ctx => steps.newParser(ctx, steps.newParserRequest({
+            platform: 'Third OS', version: '2.0', command: 'show ip arp',
+            template: '<group name="arp*">\n{{ ip }} {{ mac }} {{ interface }}\n</group>\n',
+            sample: { name: 'lab-1', text: SAMPLE, version: '2.0', how: 'asserted' },
+        }).options, { now: () => new Date(AT) }),
+    };
+    for (const [name, run] of Object.entries(runs)) {
+        const ok = await fresh();
+        const r = await run(await context(new ls.FolderStore(ok), bridge));
+        assert.ok(['added', 'created'].includes(r.status), `${name}: ${JSON.stringify(r)}`);
+        const order = ok.writes.slice();
+        assert.ok(order.length >= 3, `${name}: ${order}`);
+        assert.match(order[order.length - 1], /\/manifest\.yaml$/, `${name}: the manifest is written last: ${order}`);
+        for (const failing of order) {
+            const dir = await fresh();
+            const before = dir.snapshot();
+            dir.failures.close.add(failing);
+            await assert.rejects(run(await context(new ls.FolderStore(dir), bridge)), err => err instanceof ls.WriteFailedError, `${name}, ${failing}`);
+            assert.deepEqual(dir.snapshot(), before, `${name}, ${failing}: the library is as it was`);
+            const files = Object.fromEntries(Object.entries(dir.snapshot().files).map(([p, x]) => [p, enc(x)]));
+            const loaded = await bridge.engineTest(files, {});
+            assert.ok(!loaded.error && loaded.result.parsers.length > 0, `${name}, ${failing}: the library loads: ${loaded.error}`);
+        }
+    }
+});
+
 test('New parser: an engine answer replacing a file or writing elsewhere is refused, writing nothing', async () => {
     const wc = await workingCopy(new FakeIndexedDB());
     const ctx = await context(wc, null);

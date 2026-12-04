@@ -1551,7 +1551,9 @@
                     } else if (err instanceof PartialWriteError) {
                         await this.partlySaved(path, files, err);
                     } else {
-                        this.notify(`Save failed, nothing was saved: ${err.message}`, 'error');
+                        // A failed write put back (WriteFailedError) and a
+                        // held lock say "nothing was saved" themselves.
+                        this.notify(/nothing was saved/.test(err.message) ? `Save failed: ${err.message}` : `Save failed, nothing was saved: ${err.message}`, 'error');
                     }
                     return;
                 }

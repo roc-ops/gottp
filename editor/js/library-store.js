@@ -26,9 +26,12 @@
  *                                file the change set touches no longer
  *                                matches, the store throws ConflictError and
  *                                writes nothing. A store that can't write the
- *                                change set whole throws PartialWriteError,
- *                                naming what it wrote. Called only by
- *                                LibrarySession, after its own checks.
+ *                                change set whole puts back what it wrote
+ *                                and throws WriteFailedError; when it can't
+ *                                put everything back, it throws
+ *                                PartialWriteError, naming what it left
+ *                                changed. Called only by LibrarySession,
+ *                                after its own checks.
  *   history()                  → Promise<ChangeSetRecord[]>: the change sets
  *                                saved through the store, oldest first
  *   status()                   → Promise<{kind, label, title?, detail?}>:
@@ -116,18 +119,61 @@
     }
 
     /**
-     * A save that wrote some of its files and not others (a folder store
-     * writes each file atomically, not the change set). written lists the
-     * paths written, failed the paths not written with why: [{path, message}].
+     * A save that failed part way and was put back: a file of the change
+     * set couldn't be written, so the files written before it were restored
+     * (new ones removed, replaced ones given their bytes back) and the
+     * library is as it was. failed is [{path, message}]: what failed, and
+     * why.
+     */
+    class WriteFailedError extends StoreError {
+        constructor(failed) {
+            super(`nothing was saved: ${failed.map(f => `${f.path} (${f.message})`).join(', ')} couldn't be written, so the files written before it were put back`);
+            this.name = 'WriteFailedError';
+            this.failed = failed;
+        }
+    }
+
+    /**
+     * A save that failed part way and couldn't be put back whole: written
+     * lists the paths left holding the change set's content, failed the
+     * paths not written with why: [{path, message}]. With unrestored
+     * ({path, message} for each of written), the store tried to put written
+     * back and couldn't.
      */
     class PartialWriteError extends StoreError {
-        constructor(written, failed) {
+        constructor(written, failed, unrestored = []) {
             const what = written.length ? `saved ${written.join(', ')}` : 'nothing was saved';
-            super(`${what}; not saved: ${failed.map(f => `${f.path} (${f.message})`).join(', ')}`);
+            const why = unrestored.length
+                ? `; the save failed and ${unrestored.map(f => `${f.path} (${f.message})`).join(', ')} couldn't be put back`
+                : '';
+            super(`${what}; not saved: ${failed.map(f => `${f.path} (${f.message})`).join(', ')}${why}`);
             this.name = 'PartialWriteError';
             this.written = written;
             this.failed = failed;
+            this.unrestored = unrestored;
         }
+    }
+
+    /** The parser manifest's file name: written last in a change set. */
+    const MANIFEST = 'manifest.yaml';
+
+    function isManifest(path) {
+        return path === MANIFEST || path.endsWith('/' + MANIFEST);
+    }
+
+    function sameBytes(a, b) {
+        if (a === null || b === null) {
+            return a === b;
+        }
+        if (a.length !== b.length) {
+            return false;
+        }
+        for (let i = 0; i < a.length; i++) {
+            if (a[i] !== b[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -180,8 +226,23 @@
     }
 
     /**
+     * writeRank orders a change set's files for writing, as the gottp
+     * command does: the files written first, then any manifest.yaml (a
+     * manifest never names a file that isn't there yet, and its stamp never
+     * changes before the files it vouches for), then the deletes (after
+     * the manifest that stops naming them).
+     */
+    function writeRank(f) {
+        if (f.data === null) {
+            return 2;
+        }
+        return isManifest(f.path) ? 1 : 0;
+    }
+
+    /**
      * normalizeChangeSet checks a change set and returns it with its files
-     * sorted by path and their data as bytes. A change set has a reason
+     * in write order (writeRank, then by path) and their data as bytes. A
+     * change set has a reason
      * (what the save was: "edit template", "approved sample edge-1") and at
      * least one file; every path is a library path, at most once. Its
      * optional reads list files the change was made from without writing
@@ -207,7 +268,7 @@
             seen.add(f.path);
             out.push({ path: f.path, data: f.data === null ? null : toBytes(f.data) });
         }
-        out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+        out.sort((a, b) => writeRank(a) - writeRank(b) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
         // reads are files the change was made from but doesn't write (an
         // approval's template and samples): the save is refused when one of
         // them changed since it was read, too.
@@ -255,6 +316,10 @@
     }
 
     // ---- Folder store (File System Access API) --------------------------
+
+    function messageOf(err) {
+        return (err && err.message) || String(err);
+    }
 
     function isNotFound(err) {
         return err && (err.name === 'NotFoundError' || err.name === 'TypeMismatchError');
@@ -308,11 +373,31 @@
             return sortPaths(out);
         }
 
-        async parentOf(path, create) {
+        /**
+         * parentOf returns path's folder handle and file name. With create,
+         * it makes missing folders and adds the path of each it made to
+         * made (outermost first), so a failed save can remove them again.
+         */
+        async parentOf(path, create, made) {
             const segs = path.split('/');
             let dir = this.dir;
-            for (const seg of segs.slice(0, -1)) {
-                dir = await dir.getDirectoryHandle(seg, { create });
+            for (let i = 0; i < segs.length - 1; i++) {
+                const seg = segs[i];
+                if (!create) {
+                    dir = await dir.getDirectoryHandle(seg);
+                    continue;
+                }
+                try {
+                    dir = await dir.getDirectoryHandle(seg);
+                } catch (err) {
+                    if (!isNotFound(err) || err.name === 'TypeMismatchError') {
+                        throw err;
+                    }
+                    dir = await dir.getDirectoryHandle(seg, { create: true });
+                    if (made) {
+                        made.push(segs.slice(0, i + 1).join('/'));
+                    }
+                }
             }
             return { dir, name: segs[segs.length - 1] };
         }
@@ -336,9 +421,15 @@
 
         /**
          * writeChangeSet writes each file atomically (a writable writes a swap
-         * file that replaces the file on close), as the gottp command does;
-         * the change set as a whole is not atomic, so a failure part way
-         * through throws PartialWriteError naming what was written.
+         * file that replaces the file on close), as the gottp command does,
+         * in the change set's order: manifest.yaml after the files it names.
+         * The change set as a whole is not atomic, so each file's bytes are
+         * read before it is written, and a failure part way through puts the
+         * files already written back (a new file and the folders made for it
+         * removed, a replaced or deleted one given its bytes back) and throws
+         * WriteFailedError: the library on disk is as it was. If a file
+         * can't be put back, it throws PartialWriteError naming what was
+         * left changed.
          *
          * The conflict check re-reads the files just before writing. The
          * File System Access API has no lock or compare-and-write, so a
@@ -369,23 +460,62 @@
                     throw new ConflictError(conflicts);
                 }
             }
-            const written = [];
-            const failed = [];
+            // What each file held before (null: no file), and the folders
+            // made for it, in write order: the failing file is last.
+            const applied = [];
             for (const f of changeSet.files) {
+                const step = { path: f.path, before: null, made: [], written: false };
                 try {
-                    await this.writeOne(f);
-                    written.push(f.path);
+                    step.before = await this.readFile(f.path);
+                    applied.push(step);
+                    await this.writeOne(f, step.made);
+                    step.written = true;
                 } catch (err) {
-                    failed.push({ path: f.path, message: (err && err.message) || String(err) });
+                    const failed = [{ path: f.path, message: messageOf(err) }];
+                    const unrestored = await this.putBack(applied);
+                    if (unrestored.length === 0) {
+                        throw new WriteFailedError(failed);
+                    }
+                    const left = applied.filter(a => a.written && unrestored.some(u => u.path === a.path)).map(a => a.path);
+                    if (left.length > 0) {
+                        const done = { ...changeSet, files: changeSet.files.filter(x => left.includes(x.path)) };
+                        this.log.push(record(done, this.now()));
+                    }
+                    throw new PartialWriteError(left, failed, unrestored);
                 }
             }
-            if (written.length > 0) {
-                const done = { ...changeSet, files: changeSet.files.filter(f => written.includes(f.path)) };
-                this.log.push(record(done, this.now()));
+            this.log.push(record(changeSet, this.now()));
+        }
+
+        /**
+         * putBack undoes the writes of a failed change set, last first: each
+         * file whose bytes changed gets its old bytes back (or is removed,
+         * when it is new), and folders made for new files are removed when
+         * empty. Returns what it couldn't put back: [{path, message}].
+         */
+        async putBack(applied) {
+            const out = [];
+            for (const a of applied.slice().reverse()) {
+                try {
+                    const now = await this.readFile(a.path);
+                    if (!sameBytes(now, a.before)) {
+                        await this.writeOne({ path: a.path, data: a.before });
+                    }
+                } catch (err) {
+                    out.push({ path: a.path, message: messageOf(err) });
+                    continue;
+                }
+                for (const d of a.made.slice().reverse()) {
+                    try {
+                        const { dir, name } = await this.parentOf(d, false);
+                        await dir.removeEntry(name);
+                    } catch (_) {
+                        // Not empty (another new file is in it) or gone: an
+                        // empty folder left behind doesn't change the library.
+                    }
+                }
             }
-            if (failed.length > 0) {
-                throw new PartialWriteError(written, failed);
-            }
+            return out;
         }
 
         /** checkLock throws LockedError while the gottp command's write lock is there. */
@@ -408,7 +538,7 @@
             throw new LockedError(holder);
         }
 
-        async writeOne(f) {
+        async writeOne(f, made) {
             if (f.data === null) {
                 try {
                     const { dir, name } = await this.parentOf(f.path, false);
@@ -420,7 +550,7 @@
                 }
                 return;
             }
-            const { dir, name } = await this.parentOf(f.path, true);
+            const { dir, name } = await this.parentOf(f.path, true, made);
             const fh = await dir.getFileHandle(name, { create: true });
             const w = await fh.createWritable();
             try {
@@ -786,9 +916,11 @@
          * reads?: [path]} (data null deletes the file). The store refuses it
          * with a ConflictError, writing nothing, when any file it touches or
          * reads changed since it was read; a StoreError refuses anything but library
-         * files. A PartialWriteError says which files were written: the
-         * session records those as saved, so the next save of them isn't
-         * taken for a conflict. Returns the change set's record.
+         * files. A WriteFailedError says the save failed and was put back:
+         * nothing is recorded. A PartialWriteError says which files were
+         * left written: the session records those as saved, so the next
+         * save of them isn't taken for a conflict. Returns the change set's
+         * record.
          */
         async save(changeSet) {
             const cs = normalizeChangeSet(changeSet);
@@ -869,6 +1001,7 @@
         StoreError,
         ConflictError,
         PartialWriteError,
+        WriteFailedError,
         LockedError,
         LOCK_FILE,
         checkExpected,
