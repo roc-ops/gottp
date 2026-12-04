@@ -4459,12 +4459,26 @@
     }
 
     /**
+     * SWALLOWED_ENTRY finds, in a meaning, what reads as the legend's next
+     * entry: a "," or ";", then one or two words, blanks, "-", blanks
+     * ("BGP, B I - iBGP"). Gate 1 refuses a meaning holding it or a tab
+     * (parser/gate1_v4.go swallowedEntryRe, the same regex; #570 review 2).
+     */
+    const SWALLOWED_ENTRY = /[,;][ \t]*[^\t\n\f\r ,;]+(?:[ \t]+[^\t\n\f\r ,;]+)?[ \t]+-[ \t]+/;
+
+    /** swallowsEntry: gate 1 refuses meaning as one entry's text. */
+    const swallowsEntry = meaning => meaning.includes('\t') || SWALLOWED_ENTRY.test(meaning);
+
+    /**
      * legendTables builds a lookup table from each legend the template's
      * void group ignores: lines with two or more "KEY - meaning" pairs that
      * no data line matches. A legend is a labelled line ("Codes: ...", the
      * table named after the label: codes) and the unlabelled lines right
      * after it, in one sample; legends of one label merge. A key with two
-     * meanings is left out of its table. Returns [{name, pairs: Map}].
+     * meanings is left out of its table, and so is a pair whose meaning
+     * holds what reads as the next entry (swallowsEntry): gate 1 refuses
+     * it, and cutting it short would give a pair the legend doesn't hold
+     * as an entry. Returns [{name, pairs: Map}].
      */
     function legendTables(ctx, all) {
         const voided = new Set(ctx.voidLines.filter(L => ctx.voidTextOf && ctx.voids.has(ctx.voidTextOf.get(L))));
@@ -4489,6 +4503,7 @@
                 }
                 const t = byName.get(name);
                 pairs.forEach(p => {
+                    if (swallowsEntry(p.meaning)) return;
                     if (t.has(p.key) && t.get(p.key) !== p.meaning) conflict.get(name).add(p.key);
                     else t.set(p.key, p.meaning);
                 });
@@ -4506,8 +4521,9 @@
      * addLookups (#561): each one-word capture whose every value in the
      * samples is a key of one legend table reads it, with
      * lookup("<table>", add_field="<capture>_meaning"): the code stays as
-     * the sample has it and its meaning is added beside it. Returns the
-     * tables some capture reads.
+     * the sample has it and its meaning is added beside it. A capture whose
+     * every value is "-" gets none. Returns the tables some capture reads,
+     * so no table is built that no capture reads.
      */
     function addLookups(ctx, groups, all) {
         ctx.groups = groups;
@@ -4537,6 +4553,10 @@
                 if (!vs) return;
                 lineVars(tl).forEach((p, k) => {
                     if (p.opt || p.join || p.rest || multiWord(p.type) || p.lookup || !vs[k] || p.name.startsWith('_')) return;
+                    // A column of "-" is a legend's own dashes (show
+                    // port-channel summary read as data), not codes, even
+                    // where "-" is a key ("- - Out-of-Sync"; #570 review 2).
+                    if (vs[k].every(v => v === '-')) return;
                     const t = tables.find(x => vs[k].every(v => x.pairs.has(v)));
                     if (!t) return;
                     let field = `${p.name}_meaning`;

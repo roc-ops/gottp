@@ -96,6 +96,8 @@ func (g *gate1) lookupStatic() {
 				at("key %q must be one word, as a legend writes it", k)
 			case strings.TrimSpace(v) == "" || v != strings.TrimSpace(v) || strings.ContainsAny(v, "\r\n"):
 				at("%q maps to %q: a meaning is the legend's text, with no leading or trailing space", k, v)
+			case strings.Contains(v, "\t") || swallowedEntryRe.MatchString(v):
+				at("%q maps to %q, which holds what reads as the legend's next entry (a tab, or \", KEY - \" after a , or ;): a meaning is one entry's text", k, v)
 			}
 		}
 	}
@@ -156,7 +158,10 @@ func (g *gate1) addFieldProblem(c *call.Call, gr *tmplGroup) string {
 
 // groupKeyKind says what in gr's records already has the key name: "a
 // variable of the group" or "a group of the group" (a child group's
-// results); "" for nothing.
+// results); "" for nothing. TTP merges a child group named "_" into its
+// parent's record, so its variables and groups count as gr's own; for a
+// "_" inside a "_", too (#570 review 2: TTP keeps that one apart, but
+// treating it as the group's is the safe side).
 func groupKeyKind(gr *tmplGroup, name string) string {
 	if gr == nil {
 		return ""
@@ -173,8 +178,24 @@ func groupKeyKind(gr *tmplGroup, name string) string {
 		if sep == "" {
 			sep = "."
 		}
-		first, _, _ := strings.Cut(ch.cg.Name, sep)
-		if strings.TrimRight(first, "*") == name {
+		// The key the child's results go under: its path's first
+		// segment, or, after a "_" (which TTP's path walk skips), the
+		// next one; none for a path of "_" alone.
+		parts := strings.Split(ch.cg.Name, sep)
+		for i := range parts {
+			parts[i] = strings.TrimRight(parts[i], "*")
+		}
+		key := parts[0]
+		if key == "_" && len(parts) == 1 {
+			if what := groupKeyKind(ch, name); what != "" {
+				return what + ` (through its child group "_", which TTP merges into it)`
+			}
+			continue
+		}
+		if key == "_" {
+			key = parts[1]
+		}
+		if key == name {
 			return "a group of the group"
 		}
 	}
@@ -222,6 +243,14 @@ func (g *gate1) legendPairs() []legendPair {
 // a semicolon, or after two or more blanks; then KEY, one word; blanks,
 // "-", blanks.
 var legendEntryRe = regexp.MustCompile(`(?:^[ \t]*(?:[A-Za-z][A-Za-z0-9 _]*:[ \t]+)?|[,;][ \t]*|[ \t]{2,})(\S+)[ \t]+-[ \t]+`)
+
+// swallowedEntryRe finds, in a meaning, what reads as the start of the
+// legend's next entry: a , or ; then one or two words, blanks, "-",
+// blanks ("BGP, B I - iBGP"; "Cluster List, LL Nexthop - Link Local
+// Nexthop"). legendEntries' one-word keys don't end such a meaning, so a
+// table holding it would give a code its neighbours' meanings too (#570
+// review 2).
+var swallowedEntryRe = regexp.MustCompile(`[,;][ \t]*[^\s,;]+(?:[ \t]+[^\s,;]+)?[ \t]+-[ \t]+`)
 
 // legendEntries reads a legend line as its KEY -> meaning entries, in
 // order. An entry starts where legendEntryRe matches, and its meaning
@@ -459,11 +488,31 @@ func namedGroup(src string) bool {
 	return false
 }
 
+// xmlEntityRe is an XML entity Python's XML parser reads with no DTD:
+// one of the five predefined ones or a character reference.
+var xmlEntityRe = regexp.MustCompile(`^&(?:lt|gt|amp|quot|apos|#[0-9]+|#x[0-9A-Fa-f]+);`)
+
+// rawAmp reports whether s has an "&" that starts no xmlEntityRe entity:
+// "a&b", "&foo;", "&amp" (#570 review 2).
+func rawAmp(s string) bool {
+	for i := strings.IndexByte(s, '&'); i >= 0; {
+		if !xmlEntityRe.MatchString(s[i:]) {
+			return true
+		}
+		j := strings.IndexByte(s[i+1:], '&')
+		if j < 0 {
+			break
+		}
+		i += 1 + j
+	}
+	return false
+}
+
 // regexStaticV4 checks, under version 4 and later, what Python TTP can't
 // read in the template's regexes: a named group in an inline re("...")
-// (a <vars> regex's is checked by varsStatic), and a raw "<" in a
-// {{ ... }} or a <vars> body, which breaks TTP's XML parse of the
-// template. Versions 1-3 keep their verdicts.
+// (a <vars> regex's is checked by varsStatic), and a raw "<", or a raw
+// "&" that starts no XML entity, in a {{ ... }} or a <vars> body, which
+// breaks TTP's XML parse of the template. Versions 1-3 keep their verdicts.
 func (g *gate1) regexStaticV4() {
 	if g.allow.Version < 4 {
 		return
@@ -473,6 +522,9 @@ func (g *gate1) regexStaticV4() {
 		for _, m := range varRe.FindAllString(l.text, -1) {
 			if strings.Contains(m, "<") {
 				g.breach(l, 0, "", "%s has a raw <, which breaks Python TTP's XML parse of the template: write &lt;", m)
+			}
+			if rawAmp(m) {
+				g.breach(l, 0, "", "%s has a raw & that starts no XML entity, which breaks Python TTP's XML parse of the template: write &amp;", m)
 			}
 		}
 		for _, v := range l.vars {
@@ -503,6 +555,9 @@ func (g *gate1) regexStaticV4() {
 			}
 			if strings.Contains(text, "<") {
 				g.breach(nil, i, g.templateLine(i), "<vars> line has a raw <, which breaks Python TTP's XML parse of the template: write &lt;")
+			}
+			if rawAmp(text) {
+				g.breach(nil, i, g.templateLine(i), "<vars> line has a raw & that starts no XML entity, which breaks Python TTP's XML parse of the template: write &amp;")
 			}
 			if end >= 0 {
 				break

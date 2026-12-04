@@ -364,3 +364,110 @@ func TestGate1V4EmptyVarsUnderV3(t *testing.T) {
 		wantPass(t, gate1(t, v3, vars+row, map[string]string{"s": stateSample}))
 	}
 }
+
+// Review of #570, round 2.
+
+// A raw & that starts no XML entity breaks Python TTP's parse of the
+// whole template, as a raw < does.
+func TestGate1V4RawAmpersand(t *testing.T) {
+	samples := map[string]string{"s": stateSample}
+	inline := func(re string) string {
+		return stateRow + "\n{{ name | re(\"Gi\\\\S+\") }} was {{ old | re(\"" + re + "\") }}"
+	}
+	for name, c := range map[string]struct{ vars, row string }{
+		"raw & in vars":         {`STATE = "up|down|administratively down|a&b"`, stateRow},
+		"raw & in inline re":    {`STATE = "up|down|administratively down"`, inline("a&b")},
+		"unknown entity":        {`STATE = "up|down|administratively down"`, inline("a&foo;b")},
+		"unterminated entity":   {`STATE = "up|down|administratively down|a&amp"`, stateRow},
+		"& at the end of vars":  {`STATE = "up|down|administratively down|&"`, stateRow},
+		"bad numeric reference": {`STATE = "up|down|administratively down|&#x;"`, stateRow},
+	} {
+		t.Run("breach "+name, func(t *testing.T) {
+			wantBreach(t, gate1(t, generatedV4, stateTemplate(c.vars, c.row), samples), "raw &")
+		})
+	}
+	for name, c := range map[string]struct{ vars, row string }{
+		"&amp; in vars":       {`STATE = "up|down|administratively down|a&amp;b"`, stateRow},
+		"&#38; in inline re":  {`STATE = "up|down|administratively down"`, inline("a&#38;b")},
+		"&#x26; in inline re": {`STATE = "up|down|administratively down"`, inline("a&#x26;b")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := gate1(t, generatedV4, stateTemplate(c.vars, c.row), samples)
+			for _, f := range res.Failures {
+				if strings.Contains(f.Message, "raw &") {
+					t.Errorf("an entity read as a raw &: %s", f.Message)
+				}
+			}
+		})
+	}
+	t.Run("v3 keeps its verdict", func(t *testing.T) {
+		v3 := "  generator: heuristic\n  allowlist_version: 3\n"
+		row := "<group name=\"interfaces*\">\n{{ name | re(\"Gi\\\\S+\") }} is {{ state | re(\"a&b\") }}\n</group>\n"
+		for _, f := range gate1(t, v3, row, samples).Failures {
+			if strings.Contains(f.Message, "raw &") {
+				t.Errorf("v3 got a v4 rule: %s", f.Message)
+			}
+		}
+	})
+}
+
+// TTP merges a group named "_" into its parent's record, so its variables
+// are the parent's keys: add_field may not name one.
+func TestGate1V4AddFieldUnderscoreChild(t *testing.T) {
+	samples := map[string]string{"r1": routeSample + " via 198.51.100.1\n"}
+	full := `{"L": "local", "C": "connected"}`
+	row := strings.Replace(routeRow, `add_field="protocol"`, `add_field="det"`, 1)
+	for name, child := range map[string]string{
+		"_ child's variable":        "<group name=\"_\">\n via {{ det | IP }}\n</group>\n",
+		"nested _ child's variable": "<group name=\"_\">\n<group name=\"_\">\n via {{ det | IP }}\n</group>\n</group>\n",
+		"_ child's group":           "<group name=\"_\">\n<group name=\"det\">\n via {{ hop | IP }}\n</group>\n</group>\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := strings.Replace(row, "</group>", child+"</group>", 1)
+			wantBreach(t, gate1(t, generatedV4, routeTemplate(full, r), samples), `add_field="det"`)
+		})
+	}
+	t.Run("a named child's variable is fine", func(t *testing.T) {
+		r := strings.Replace(row, "</group>", "<group name=\"next\">\n via {{ det | IP }}\n</group>\n</group>", 1)
+		for _, f := range gate1(t, generatedV4, routeTemplate(full, r), samples).Failures {
+			if strings.Contains(f.Message, `add_field="det"`) {
+				t.Errorf("a named child's variable read as the group's: %s", f.Message)
+			}
+		}
+	})
+}
+
+// A meaning may not hold what reads as the next entry: a tab, or
+// "<sep> KEY - " / "<sep> TWO WORDS - " after a , or ; (#570 review 2).
+func TestGate1V4LegendSwallowedEntry(t *testing.T) {
+	cases := []struct {
+		legend, table string
+		ok            bool
+	}{
+		{"Codes: B - BGP, B I - iBGP, B E - eBGP, O - OSPF", `{"B": "BGP, B I - iBGP, B E - eBGP"}`, false},
+		{"Codes: B - BGP, B I - iBGP, B E - eBGP, O - OSPF", `{"O": "OSPF"}`, true},
+		{"Codes: C-LST - Cluster List, LL Nexthop - Link Local Nexthop", `{"C-LST": "Cluster List, LL Nexthop - Link Local Nexthop"}`, false},
+		{"Codes: L - local\tC - connected", `{"L": "local\tC - connected"}`, false},
+		{"Codes: L - local; S E - static, C - connected", `{"L": "local; S E - static"}`, false},
+		{"Codes: L - local; S E - static, C - connected", `{"C": "connected"}`, true},
+		// Not entries: a phrase of three or more words, or no separator.
+		{"Flags:  U - in use      N - not in use, no aggregation", `{"N": "not in use, no aggregation"}`, true},
+		{"Codes: S - Switch - Layer 2, L - local", `{"S": "Switch - Layer 2"}`, true},
+		{"Codes: P - per-hop, see below - long, L - local", `{"P": "per-hop, see below - long"}`, false},
+		{"Codes: P - per-hop, see the note - long, L - local", `{"P": "per-hop, see the note - long"}`, true},
+	}
+	for _, c := range cases {
+		tmpl := routeLookup(c.table) + "<group void=\"\">\n" + c.legend + " {{ _start_ }}\n</group>\n" + routeRow
+		res := gate1(t, generatedV4, tmpl, map[string]string{"s": c.legend + "\nC        192.0.2.0/24 is directly connected, Gi0/0\n"})
+		if res.Passed != c.ok {
+			t.Errorf("%q with %s: passed %v, want %v:\n%s", c.legend, c.table, res.Passed, c.ok, describe(res.Failures))
+		}
+	}
+}
+
+func TestGate1V4AddFieldUnderscorePath(t *testing.T) {
+	samples := map[string]string{"r1": routeSample + " via 198.51.100.1\n"}
+	row := strings.Replace(routeRow, `add_field="protocol"`, `add_field="det"`, 1)
+	r := strings.Replace(row, "</group>", "<group name=\"_.det\">\n via {{ hop | IP }}\n</group>\n</group>", 1)
+	wantBreach(t, gate1(t, generatedV4, routeTemplate(`{"L": "local", "C": "connected"}`, r), samples), "a group of the group")
+}

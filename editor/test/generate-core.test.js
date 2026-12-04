@@ -722,6 +722,67 @@ test('heuristicTemplate makes no lookup from a legend line a data line reads', (
     assert.doesNotMatch(tpl, /<lookup|lookup\(/);
 });
 
+// #570 review 2: a meaning that holds what reads as the next entry (a
+// tab, or ", KEY - " / ", TWO WORDS - ") is one gate 1 refuses, so the
+// heuristic drops the pair.
+const LEGEND_SWALLOW = `Codes: S - static, E - EGP
+       C - connected, L - local, B - BGP, B I - iBGP, R - RIP\tD - EIGRP, O - OSPF
+
+C    192.0.2.0/24 is directly connected, Ethernet0
+L    192.0.2.1/32 is directly connected, Ethernet0
+C    198.51.100.0/24 is directly connected, Ethernet1
+L    198.51.100.1/32 is directly connected, Ethernet1
+`;
+
+test('heuristicTemplate drops a legend pair whose meaning swallows the next entry', withEngine(async (t, bridge) => {
+    const samples = [{ name: 'r1', text: LEGEND_SWALLOW }];
+    const tpl = gc.heuristicTemplate(samples);
+    const table = /<lookup name="(\w+)" load="json">\n(.*)\n<\/lookup>/.exec(tpl);
+    assert.ok(table, tpl);
+    const pairs = JSON.parse(table[2]);
+    assert.equal(pairs.C, 'connected');
+    assert.equal(pairs.L, 'local');
+    assert.equal(pairs.O, 'OSPF');
+    assert.equal(pairs.B, undefined);
+    assert.equal(pairs.R, undefined);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '');
+    assert.deepEqual(r.gate1.failures.filter(f => f.rule === 'allowlist'), []);
+}));
+
+// #570 review 2: show port-channel summary's legend, read as data by a
+// group, has a column of "-": "-" is a key itself ("- - Out-of-Sync"), but
+// that column is the legend's dashes, not a code.
+const LEGEND_DASH_COLUMN = `Flags
+------------------------ ---------------------------- -------------------------
+   a - LACP Active            p - LACP Passive           * - static fallback
+   F - Fallback enabled       f - Fallback configured    ^ - individual fallback
+   U - In Use                 D - Down
+   + - In-Sync                - - Out-of-Sync            i - incompatible with agg
+   P - bundled in Po          s - suspended              G - Aggregable
+   I - Individual             S - ShortTimeout           w - wait for agg
+
+Number of channels in use: 2
+Number of aggregators: 2
+
+   Port-Channel       Protocol    Ports
+------------------ ------------- -----------------
+   Po1(U)             LACP(a)     Et1(PG+) Et2(PG+)
+   Po2(U)             LACP(a)     Et3(PG+) Et4(PG+)
+`;
+
+test('heuristicTemplate adds no lookup on a legend\'s own dash column', withEngine(async (t, bridge) => {
+    const samples = [
+        { name: 'a', text: LEGEND_DASH_COLUMN },
+        { name: 'b', text: LEGEND_DASH_COLUMN.replace('D - Down\n', 'D - Down\n   C - Transmit disabled      M - Exceeds maximum weight\n') },
+    ];
+    const tpl = gc.heuristicTemplate(samples);
+    assert.doesNotMatch(tpl, /<lookup|lookup\(/);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '');
+    assert.deepEqual(r.gate1.failures.filter(f => f.rule === 'allowlist'), []);
+}));
+
 const OPT_MAC_TABLE = `Address          Age  MAC Address     State       Interface
 192.0.2.1          5  02aa.bbcc.0001  Reachable   Gi0/1
 192.0.2.2          -                  Incomplete  Gi0/2
