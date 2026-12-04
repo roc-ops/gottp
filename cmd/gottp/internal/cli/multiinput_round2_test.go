@@ -26,7 +26,7 @@ func TestTestMultiInputShowsFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(tmpl, append([]byte("<doc>interfaces and version</doc>\n"), b...), 0o644); err != nil {
+	if err := os.WriteFile(tmpl, append([]byte("<vars>note = \"interfaces and version\"</vars>\n"), b...), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
