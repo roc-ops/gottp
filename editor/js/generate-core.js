@@ -11,7 +11,9 @@
  *   lines (gate 1's literal exception, #540); exclude("<literal>") only
  *   to drop a fake header record; sample text never written where it reads
  *   as template syntax: "&", "<" and ">" as entities, and a word holding
- *   "{{" or "}}" captured, or ignore()d on a void line).
+ *   "{{" or "}}" captured, or ignore()d on a void line; under allowlist
+ *   version 4, lookup() with add_field of a legend the void group
+ *   ignores, and <vars> regexes read by re("NAME"), #561).
  * - checkCandidate(engine, source, template, opts): gate 1 (and gate 2 when
  *   a schema is given) from the engine itself (engineCheck and engineParse
  *   of js/wasm-bridge.js), never a re-implementation of the gates.
@@ -45,7 +47,10 @@
     // 9: date-times and durations as one value (#514), counter sentences
     //    named by segment and unit (#516), digit-free lines that vary as
     //    data (#518).
-    const GENERATOR_VERSION = 'generate-core/11';
+    // 12: allowlist version 4 (#561): a code column reads a lookup built
+    //    from the legend the void group ignores, and an optional MAC is a
+    //    <vars> regex with its alternation.
+    const GENERATOR_VERSION = 'generate-core/12';
 
     // ------------------------------------------------------------ samples
 
@@ -1483,6 +1488,9 @@
             // A rest-of-line value that may be empty has its optional
             // pattern already (OPT_TEXT_RE).
             if (p.opt && p.rest) cap = reArg(p.re);
+            // An optional MAC is SIM's MAC regex, which has "|", made
+            // optional: a <vars> regex read as re("OPT_MAC") (#561).
+            else if (p.opt && p.type === 'mac' && tl.vars) cap = ` | re("${OPT_MAC}")`;
             else if (p.opt) cap = reArg(`(?:${p.type === 're' ? p.re : OPT[p.type]})?`);
             else if (p.type === 'cell' && p.words) cap = reArg(cellRegex(p.words));
             else cap = p.type === 're' ? reArg(p.re) : CAPTURE[p.type];
@@ -1491,6 +1499,7 @@
             const pre = !p.prefix ? '' : p.keyName ? `{{ ${p.keyName}${reArg(reLiteral(p.prefix.slice(0, -1)))} }}=` : xmlText(p.prefix);
             let s = `${pre}{{ ${p.name}${cap}`;
             if (p.exclude) s += ` | exclude("${p.exclude}")`;
+            if (p.lookup) s += ` | lookup("${p.lookup.table}", add_field="${p.lookup.field}")`;
             if (p.join) s += ' | joinmatches | to_list';
             if (p.start) s += ' | _start_';
             // Text glued after the value: a closing quote, a separator (#517).
@@ -4412,6 +4421,185 @@
         groups.forEach(walk);
     }
 
+    // ------------------------------------------- legend lookups (#561)
+
+    // The name of the <vars> regex of an optional MAC (renderLine).
+    const OPT_MAC = 'OPT_MAC';
+
+    // Whitespace and non-whitespace as gate 1's Go regexp reads \s and \S
+    // (ASCII).
+    const GO_S = '[\\t\\n\\f\\r ]';
+    const GO_NS = '[^\\t\\n\\f\\r ]';
+    const reQuote = s => s.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&');
+
+    /**
+     * legendPairRe is gate 1's test of a legend pair (parser/gate1_v4.go
+     * legendPairRe): KEY at the line's start or after whitespace, "," or
+     * ";"; blanks, "-", blanks; the meaning; then the line's end, "," or
+     * ";", two blanks or a tab, or the next "KEY - " pair.
+     */
+    function legendPairRe(key, meaning) {
+        return new RegExp(`(?:^|${GO_S}|[,;])${reQuote(key)}[ \\t]+-[ \\t]+${reQuote(meaning)}(?:$|[,;]|[ \\t]{2}|\\t|[ \\t]+${GO_NS}+[ \\t]+-[ \\t])`);
+    }
+
+    /**
+     * legendPairs reads a legend line's "KEY - meaning" pairs (show ip
+     * route's "Codes: L - local, C - connected"), each one gate 1's test
+     * finds in the line: a word, a lone "-", and the meaning up to a ","
+     * or ";", two blanks or a tab, the next pair or the line's end.
+     */
+    function legendPairs(raw) {
+        const line = raw.replace(/[ \t]+$/, '');
+        const toks = [];
+        const re = /[^ \t]+/g;
+        let m;
+        while ((m = re.exec(line))) toks.push({ text: m[0], start: m.index, end: m.index + m[0].length });
+        const out = [];
+        const pairAt = j => j + 2 < toks.length && toks[j + 1].text === '-' && toks[j].text !== '-';
+        for (let i = 0; i < toks.length; i++) {
+            if (!pairAt(i)) continue;
+            const from = toks[i + 2].start;
+            let to = line.length;
+            const stop = line.slice(from).search(/[,;]|[ \t]{2}|\t/);
+            if (stop >= 0) to = from + stop;
+            for (let j = i + 3; j < toks.length; j++) {
+                if (toks[j].start >= to) break;
+                if (pairAt(j)) {
+                    to = toks[j - 1].end;
+                    break;
+                }
+            }
+            const key = toks[i].text;
+            const meaning = line.slice(from, to).trim();
+            if (!meaning || /[\r\n]/.test(meaning) || !legendPairRe(key, meaning).test(line)) continue;
+            out.push({ key, meaning });
+            while (i + 1 < toks.length && toks[i + 1].end <= to) i++;
+        }
+        return out;
+    }
+
+    /**
+     * legendTables builds a lookup table from each legend the template's
+     * void group ignores: lines with two or more "KEY - meaning" pairs that
+     * no data line matches. A legend is a labelled line ("Codes: ...", the
+     * table named after the label: codes) and the unlabelled lines right
+     * after it, in one sample; legends of one label merge. A key with two
+     * meanings is left out of its table. Returns [{name, pairs: Map}].
+     */
+    function legendTables(ctx, all) {
+        const voided = new Set(ctx.voidLines.filter(L => ctx.voidTextOf && ctx.voids.has(ctx.voidTextOf.get(L))));
+        const data = matchMap(dataEntries(ctx.groups), [...voided]);
+        const byName = new Map();
+        const conflict = new Map();
+        all.forEach(lines => {
+            let name = null;
+            let last = -2;
+            lines.forEach(L => {
+                if (!voided.has(L) || data.has(L)) return;
+                const pairs = legendPairs(L.raw);
+                if (pairs.length < 2) return;
+                const label = /^\s*([A-Za-z][A-Za-z ]*?)\s*:\s/.exec(L.raw);
+                if (label && !pairs.some(p => p.key.startsWith(label[1]))) name = snake(label[1]);
+                else if (L.index !== last + 1 || !name) name = 'legend';
+                last = L.index;
+                if (!byName.has(name)) {
+                    byName.set(name, new Map());
+                    conflict.set(name, new Set());
+                }
+                const t = byName.get(name);
+                pairs.forEach(p => {
+                    if (t.has(p.key) && t.get(p.key) !== p.meaning) conflict.get(name).add(p.key);
+                    else t.set(p.key, p.meaning);
+                });
+            });
+        });
+        const out = [];
+        byName.forEach((t, name) => {
+            conflict.get(name).forEach(k => t.delete(k));
+            if (t.size > 0 && /^[a-z_][a-z0-9_]*$/.test(name)) out.push({ name, pairs: t });
+        });
+        return out;
+    }
+
+    /**
+     * addLookups (#561): each one-word capture whose every value in the
+     * samples is a key of one legend table reads it, with
+     * lookup("<table>", add_field="<capture>_meaning"): the code stays as
+     * the sample has it and its meaning is added beside it. Returns the
+     * tables some capture reads.
+     */
+    function addLookups(ctx, groups, all) {
+        ctx.groups = groups;
+        const tables = legendTables(ctx, all);
+        if (tables.length === 0) return [];
+        const lines = all.flat().filter(L => L.kind !== 'blank');
+        const values = new Map(); // tl -> [[values of var k]]
+        matchMap(dataEntries(groups), lines).forEach((es, L) => {
+            es.forEach(e => {
+                const caps = simMatch(e.tl, L.raw);
+                if (!caps) return;
+                if (!values.has(e.tl)) values.set(e.tl, []);
+                const vs = values.get(e.tl);
+                caps.forEach((v, k) => (vs[k] = vs[k] || []).push(v));
+            });
+        });
+        const used = new Set();
+        const walk = gs => gs.forEach(g => {
+            const names = new Set();
+            const lineVars = tl => tl.parts.filter(isVar);
+            g.lines.forEach(tl => lineVars(tl).forEach(p => names.add(p.name)));
+            g.lines.forEach(tl => {
+                const vs = values.get(tl);
+                if (!vs) return;
+                lineVars(tl).forEach((p, k) => {
+                    if (p.opt || p.join || p.rest || multiWord(p.type) || p.lookup || !vs[k]) return;
+                    const t = tables.find(x => vs[k].every(v => x.pairs.has(v)));
+                    if (!t) return;
+                    let field = `${p.name}_meaning`;
+                    for (let n = 2; names.has(field); n++) field = `${p.name}_meaning_${n}`;
+                    names.add(field);
+                    p.lookup = { table: t.name, field };
+                    used.add(t);
+                });
+            });
+            walk(g.children);
+        });
+        walk(groups);
+        // One capture name reads one table under one field name on every
+        // line of its group, so a record's field doesn't change name.
+        const unify = gs => gs.forEach(g => {
+            const first = new Map();
+            g.lines.forEach(tl => tl.parts.filter(p => isVar(p) && p.lookup).forEach(p => {
+                if (!first.has(p.name)) first.set(p.name, p.lookup);
+                else if (first.get(p.name).table === p.lookup.table) p.lookup = first.get(p.name);
+            }));
+            unify(g.children);
+        });
+        unify(groups);
+        return tables.filter(t => used.has(t));
+    }
+
+    /** renderLookups writes each table as a json <lookup>, its pairs in legend order. */
+    function renderLookups(tables, out) {
+        tables.forEach(t => {
+            const obj = {};
+            t.pairs.forEach((v, k) => (obj[k] = v));
+            out.push(`<lookup name="${t.name}" load="json">`, xmlText(JSON.stringify(obj)), '</lookup>');
+        });
+    }
+
+    /** optMacVars marks the lines with an optional MAC capture, which read the OPT_MAC <vars> regex, and reports whether there is one. */
+    function optMacVars(groups) {
+        let any = false;
+        dataEntries(groups).forEach(({ tl }) => {
+            if (tl.parts.some(p => isVar(p) && p.opt && !p.rest && p.type === 'mac')) {
+                tl.vars = true;
+                any = true;
+            }
+        });
+        return any;
+    }
+
     function renderGroup(g, out) {
         if (g.lines.length === 0 && g.children.length === 0) return;
         out.push(`<group name="${g.name}${g.list ? '*' : ''}">`);
@@ -4443,6 +4631,7 @@
                 built = buildHeuristic(list);
                 guardCatchAll(built.ctx, built.groups);
                 selfCheck(built.ctx, built.groups, built.all);
+                built.tables = addLookups(built.ctx, built.groups, built.all);
             } catch (err) {
                 if (!(err instanceof BudgetExceeded)) throw err;
                 // Out of simulation steps: the same structure, built with
@@ -4459,6 +4648,8 @@
         const { ctx, groups } = built;
         renameChildren(ctx, groups);
         const out = [];
+        renderLookups(built.tables || [], out);
+        if (optMacVars(groups)) out.push('<vars>', `${OPT_MAC} = ${JSON.stringify(`(?:${SIM.mac})?`)}`, '</vars>');
         if (ctx.voids.size > 0) {
             out.push('<group void="">', ...ctx.voids.keys(), '</group>');
         }
@@ -4975,7 +5166,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { simMatch, resolveDoubles, valueTokens, tokensOf, counterNames, markSequence, lineInfo },
+        _internal: { simMatch, resolveDoubles, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;

@@ -641,3 +641,71 @@ test('normalizeSamples names samples validly and distinctly', () => {
         { name: 'sample-4', text: 'd', expect_empty: true },
     ]);
 });
+
+// -------------------------------------------------- allowlist v4 (#561)
+
+test('legendPairs reads a legend line as gate 1 checks it', () => {
+    const { legendPairs } = gc._internal;
+    assert.deepEqual(legendPairs('Codes: L - local, C - connected, S - static'), [
+        { key: 'L', meaning: 'local' }, { key: 'C', meaning: 'connected' }, { key: 'S', meaning: 'static' }]);
+    assert.deepEqual(legendPairs('       IA - OSPF inter area, + - replicated route   '), [
+        { key: 'IA', meaning: 'OSPF inter area' }, { key: '+', meaning: 'replicated route' }]);
+    assert.deepEqual(legendPairs('* - active   D - dynamic   S - static'), [
+        { key: '*', meaning: 'active' }, { key: 'D', meaning: 'dynamic' }, { key: 'S', meaning: 'static' }]);
+    assert.deepEqual(legendPairs('o - ODR, P - periodic downloaded static route'), [
+        { key: 'o', meaning: 'ODR' }, { key: 'P', meaning: 'periodic downloaded static route' }]);
+    // No " - " between words: no pair.
+    assert.deepEqual(legendPairs('Gateway of last resort is not set'), []);
+    assert.deepEqual(legendPairs('a-b c-d'), []);
+});
+
+const LEGEND_ROUTES = `Route codes
+   C - connected, L - local, S - static
+   O - OSPF, B - BGP
+
+C    192.0.2.0/24 is directly connected, Ethernet0
+L    192.0.2.1/32 is directly connected, Ethernet0
+C    198.51.100.0/24 is directly connected, Ethernet1
+L    198.51.100.1/32 is directly connected, Ethernet1
+`;
+
+test('heuristicTemplate reads a code column through a lookup built from the legend it ignores', withEngine(async (t, bridge) => {
+    const samples = [{ name: 'r1', text: LEGEND_ROUTES }];
+    const tpl = gc.heuristicTemplate(samples);
+    assert.match(tpl, /<lookup name="legend" load="json">\n\{"C":"connected","L":"local","S":"static"\}\n<\/lookup>/);
+    assert.match(tpl, /\{\{ col1 \| lookup\("legend", add_field="col1_meaning"\) \}\}/);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '');
+    assert.equal(r.allowlistVersion, 4);
+    assert.ok(r.gate1.passed, JSON.stringify(r.gate1.failures));
+    const rows = JSON.stringify(r.samples[0].output);
+    assert.match(rows, /"col1":"C"[^}]*"col1_meaning":"connected"|"col1_meaning":"connected"[^}]*"col1":"C"/);
+    assert.match(rows, /"col1_meaning":"local"/);
+}));
+
+test('heuristicTemplate makes no lookup from a legend line a data line reads', () => {
+    // "Codes: ..." is a label: value line, read as data: its pairs are not
+    // the void group's, so gate 1 wouldn't allow them.
+    const tpl = gc.heuristicTemplate([{ name: 'r1', text: 'Codes: C - connected, L - local\n\nC    192.0.2.0/24 is directly connected, Ethernet0\nL    192.0.2.1/32 is directly connected, Ethernet0\n' }]);
+    assert.doesNotMatch(tpl, /<lookup|lookup\(/);
+});
+
+const OPT_MAC_TABLE = `Address          Age  MAC Address     State       Interface
+192.0.2.1          5  02aa.bbcc.0001  Reachable   Gi0/1
+192.0.2.2          -                  Incomplete  Gi0/2
+192.0.2.3         10  02aa.bbcc.0003  Reachable   Gi0/3
+`;
+
+test('heuristicTemplate writes an optional MAC as a <vars> regex with its alternation', withEngine(async (t, bridge) => {
+    const samples = [{ name: 'arp', text: OPT_MAC_TABLE }];
+    const tpl = gc.heuristicTemplate(samples);
+    assert.match(tpl, /^<vars>\nOPT_MAC = "\(\?:\(\?:\[0-9a-fA-F\]\{2\}\[:\.-\]\)\{5\}\[0-9a-fA-F\]\{2\}\|\(\?:\[0-9a-fA-F\]\{4\}\[:\.-\]\)\{2\}\[0-9a-fA-F\]\{4\}\)\?"\n<\/vars>\n/);
+    assert.match(tpl, /\{\{ mac_address \| re\("OPT_MAC"\) \}\}/);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '');
+    assert.ok(r.gate1.passed, JSON.stringify(r.gate1.failures));
+    assert.equal(r.unmatched, 0);
+    const out = JSON.stringify(r.samples[0].output);
+    assert.match(out, /"mac_address":"02aa.bbcc.0001"/);
+    assert.match(out, /"mac_address":""/);
+}));
