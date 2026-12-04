@@ -33,18 +33,6 @@ func anonymizedCalls(t *testing.T, root string, calls ...toolCall) []toolResult 
 	return out
 }
 
-// selfCheckFails asserts r is the fixed self-check failure naming the hosts
-// parser's folder and no file path.
-func selfCheckFails(t *testing.T, what string, r toolResult) {
-	t.Helper()
-	if !r.isError || !strings.Contains(r.text, mcpserver.SelfCheckMessage+" "+hostsDir+".") {
-		t.Errorf("%s: not the self-check failure naming %s:\n%s", what, hostsDir, r.text)
-	}
-	if strings.Contains(r.text, hostsDir+"/") {
-		t.Errorf("%s: names a file path:\n%s", what, r.text)
-	}
-}
-
 // A template holding a sample's host name (in a <doc>) is served by no
 // tool: the last check covers templates, not only samples. The parser is
 // left out (round 8); list_parsers is still served.
