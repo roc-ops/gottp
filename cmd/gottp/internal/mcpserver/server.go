@@ -71,7 +71,8 @@ type Options struct {
 }
 
 // Limits on what one call may take: MaxInputBytes for each of text,
-// template and schema, and DefaultParseTimeout for each parse.
+// template and schema, for each capture of a set of inputs and for their
+// sum, and DefaultParseTimeout for each parse.
 const (
 	MaxInputBytes       = 1 << 20
 	DefaultParseTimeout = 10 * time.Second
@@ -100,22 +101,6 @@ const ApprovalMessage = "Not returned: a person must approve this parser first. 
 // tell what they hold by the reply or by how long it took. The reply ends
 // with " (parser <path>)".
 const WithheldMessage = "Not run: this parser's samples are not returned over MCP (the sample guard blocks them, or its current template was generated, by a model or the heuristic generator, and no person has approved it), so a draft template is not run against them and none of them is parsed by name: the reply, or how long it took, would tell what they hold. A person can review the parser and approve it (gottp approve) or accept safe values (gottp guard accept). A draft template with sample text you supply and no parser id can still be parsed."
-
-// MultiInputMessage is all read_parser, parse, check and infer_schema
-// return for a multi-input parser (format_version 2), before anything
-// reads its samples: MCP takes no set of captures and returns none yet
-// (#477 slice 6), so its sample sets are not served, whatever the sample
-// guard says of them. A draft template or a sample name on one gets
-// WithheldMessage, as on any parser whose samples MCP withholds.
-// list_parsers lists it and run_tests tests it, as gottp test does. The
-// reply ends with " (parser <path>)".
-const MultiInputMessage = "Not returned: this is a multi-input parser (it reads a set of captures, one per input, for each sample), and MCP doesn't take or return sets of captures yet, so nothing built from its samples is returned by read_parser, parse, check or infer_schema. list_parsers lists it and run_tests tests it. A person can work on it with the gottp command (gottp parse, gottp test, gottp approve)."
-
-// MultiInputReportsMessage is all run_tests returns when a parser it tests
-// is a multi-input parser with a failure report: the report carries the
-// set of captures, which MCP doesn't return yet (#477 slice 6). The reply
-// ends with " (parser <path>)".
-const MultiInputReportsMessage = "Not returned: a multi-input parser in this test run fails, and its failure reports carry its sets of captures, which MCP doesn't return yet. Test a selection without it (paths); a person can see its failures with gottp test."
 
 // GuardBlockMessage starts the whole of a response the sample guard
 // blocks; the paths of the files involved follow it, then GuardBlockAdvice
@@ -245,7 +230,7 @@ func newServer(opts Options) (*server, error) {
 		return nil, fmt.Errorf("mcpserver: can't make the digest key: %w", err)
 	}
 	s := &server{opts: opts, digestKey: key}
-	instr := "Tools over one gottp parser library. Parsers are named by library-relative ids, <platform>/<software_version>/<command_stem>, as list_parsers shows them. A failing parser is a successful result whose JSON holds the failure report; isError means the call itself failed or the sample guard blocked the response. Approving output, stamping, accepting guard findings, anonymizing and exporting are a person's steps and are not offered here. Text, template and schema inputs are limited to 1 MiB each, and each parse to " + opts.ParseTimeout.String() + "."
+	instr := "Tools over one gottp parser library. Parsers are named by library-relative ids, <platform>/<software_version>/<command_stem>, as list_parsers shows them. A multi-input parser (one with a name and inputs in place of a command) reads a set of captures from one device, one per input: give it inputs, {input name: capture text}, where a single-command parser takes text; its samples are sets, <parser>/samples/<set>. A failing parser is a successful result whose JSON holds the failure report; isError means the call itself failed or the sample guard blocked the response. Approving output, stamping, accepting guard findings, anonymizing and exporting are a person's steps and are not offered here. Text, template and schema inputs are limited to 1 MiB each, as is each capture of a set of inputs and their sum, and each parse to " + opts.ParseTimeout.String() + "."
 	if opts.AnonymizeKey != nil {
 		instr += " " + AnonymizedNotice
 	}
@@ -291,10 +276,6 @@ type reply struct {
 	// them) the payload would carry while its current template is
 	// model-made and unapproved: respond returns ApprovalMessage instead.
 	needsApproval string
-	// multiInput names a multi-input parser whose samples (or what is
-	// built from them) the payload would carry: respond returns
-	// MultiInputMessage instead.
-	multiInput string
 	// blockNote, when set, ends the message of a guard block.
 	blockNote string
 }
@@ -331,9 +312,6 @@ func (s *server) respond(r *reply, err error, lim *parser.Limits) *mcp.CallToolR
 	}
 	if err == nil && r.needsApproval != "" {
 		return s.errorResult(ApprovalMessage + " (parser " + r.needsApproval + ")")
-	}
-	if err == nil && r.multiInput != "" {
-		return s.errorResult(MultiInputMessage + " (parser " + r.multiInput + ")")
 	}
 	var fe *fixedError
 	if errors.As(err, &fe) {
@@ -396,7 +374,7 @@ func (s *server) guardReply(r *reply, lim *parser.Limits) ([]byte, *guard.Result
 // wouldBlock reports whether respond would block r: the guard, the
 // approval rule or a limit.
 func (s *server) wouldBlock(r *reply, lim *parser.Limits) bool {
-	if r.needsApproval != "" || r.multiInput != "" {
+	if r.needsApproval != "" {
 		return true
 	}
 	_, res, fail := s.guardReply(r, lim)
@@ -615,8 +593,8 @@ func (s *server) viewOf(raw fstest.MapFS, lim *parser.Limits) (*view, error) {
 const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed its self-check, so nothing from the library is returned. A person can see why with gottp anonymize --dry-run. The files involved:"
 
 // LeftOutMessage starts the whole of a call failure of an --anonymize
-// server for a parser left out of the anonymized copy: it doesn't load, is
-// a multi-input parser, or a file or file name of it would carry a value of a final-check kind
+// server for a parser left out of the anonymized copy: it doesn't load,
+// or a file or file name of it would carry a value of a final-check kind
 // (servedFilesCheck); the parser folder follows it. The rest of the
 // library is still served. Like SelfCheckMessage, it carries no file path,
 // preview, kind or count.
@@ -1110,6 +1088,11 @@ func (v *view) withhold(files []parser.File, left []string) error {
 			names = append(names, sm.Name)
 			for _, f := range sm.Files() {
 				delete(out, f)
+			}
+			if sm.Inputs != nil {
+				// A set's folder goes with its captures: the loader
+				// refuses a sample folder with no manifest entry.
+				delete(out, sm.Path)
 			}
 			if sm.ExpectedPath != "" {
 				delete(out, sm.ExpectedPath)

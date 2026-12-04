@@ -210,11 +210,6 @@ func (e *env) confirm(ctx context.Context, question string) (bool, error) {
 	}
 }
 
-// multiInput reports whether res is an approval of a multi-input parser.
-func multiInput(res *parser.ApproveResult) bool {
-	return res.Parser.Name != ""
-}
-
 // printChanges shows each file's diff against the file there now: a
 // unified diff, from /dev/null for a new file, or that it's unchanged.
 func (e *env) printChanges(changes []parser.Change) {
@@ -265,7 +260,7 @@ func (e *env) printCaptureWarnings(res *parser.ApproveResult) {
 // printApproveFailures lists the failures that stop an approval. A
 // multi-input parser's name the sample set (and the capture's input).
 func (e *env) printApproveFailures(res *parser.ApproveResult) {
-	describe := describerFor(multiInput(res))
+	describe := describerFor(res.Parser.MultiInput())
 	for _, f := range res.Failures {
 		e.printf("FAIL %s\n", describe(f))
 	}

@@ -101,7 +101,7 @@ func (e *env) printTest(res *library.TestResult) {
 	var unapproved []string
 	for i := range res.Parsers {
 		c := &res.Parsers[i]
-		describe := describerFor(c.Parser.Name != "")
+		describe := describerFor(c.Parser.MultiInput())
 		if c.Unapproved {
 			fmt.Fprintf(w, "--   %s (unapproved: its template was generated, by a model or the heuristic generator, and no person has approved it; neither pass nor fail until gottp approve)\n", c.Parser.Path)
 			for _, f := range c.Warnings {
@@ -163,7 +163,7 @@ func (e *env) printTest(res *library.TestResult) {
 // under it, with a diff for each compare failure.
 func (e *env) printCheckFailures(c *parser.CheckResult) {
 	w := e.inv.Stdout
-	describe := describerFor(c.Parser.Name != "")
+	describe := describerFor(c.Parser.MultiInput())
 	for _, f := range c.Failures {
 		fmt.Fprintf(w, "  FAIL %s\n", describe(f))
 	}
@@ -208,7 +208,7 @@ func (e *env) printDiff(c *parser.CheckResult, sample string, rep *parser.Failur
 	}
 	expected := c.Parser.Path + "/expected/" + sample + ".json"
 	output := c.Parser.Path + "/samples/" + sample + ".txt (output)"
-	if c.Parser.Name != "" {
+	if c.Parser.MultiInput() {
 		output = c.Parser.Path + "/samples/" + sample + "/ (output)"
 	}
 	d, minimal := udiff.Unified(expected, output, want, got, diffContext)

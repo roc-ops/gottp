@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -21,16 +22,41 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// identity is a parser's identity in its manifest.
+// identity is a parser's identity in its manifest: a single-command
+// parser's Command, or a multi-input parser's Name and Inputs (input name
+// to full command) in its place.
 type identity struct {
 	Platform, SoftwareVersion, Command string
+	Name                               string
+	Inputs                             map[string]string
+}
+
+// multiInput reports whether id is a multi-input parser's.
+func (id identity) multiInput() bool { return id.Name != "" }
+
+// title is the command, or a multi-input parser's name.
+func (id identity) title() string {
+	if id.multiInput() {
+		return id.Name
+	}
+	return id.Command
+}
+
+// sameParser reports whether id and o name the same parser: platform,
+// software version and command (or name). The inputs are not compared.
+func (id identity) sameParser(o identity) bool {
+	return id.Platform == o.Platform && id.SoftwareVersion == o.SoftwareVersion && id.Command == o.Command && id.Name == o.Name
 }
 
 func (id identity) dir() (string, error) {
-	parts := []string{parser.CleanName(id.Platform), parser.CleanName(id.SoftwareVersion), parser.CleanName(id.Command)}
-	for i, what := range []string{"platform", "software_version", "command"} {
+	what := "command"
+	if id.multiInput() {
+		what = "name"
+	}
+	parts := []string{parser.CleanName(id.Platform), parser.CleanName(id.SoftwareVersion), parser.CleanName(id.title())}
+	for i, w := range []string{"platform", "software_version", what} {
 		if parts[i] == "" {
-			return "", fmt.Errorf("%s %q has no letter or digit, so it names no folder", what, []string{id.Platform, id.SoftwareVersion, id.Command}[i])
+			return "", fmt.Errorf("%s %q has no letter or digit, so it names no folder", w, []string{id.Platform, id.SoftwareVersion, id.title()}[i])
 		}
 	}
 	return path.Join(parts...), nil
@@ -73,8 +99,11 @@ var savedFiles = map[string]bool{parser.TemplateFile: true, parser.SchemaFile: t
 // manifest is edited in place (editManifest), so comments and key order
 // stay.
 func buildFiles(old *parser.Parser, dir string, id identity, prov parser.Provenance, template string, schema *string, sensitive map[string]string) ([]parser.File, error) {
-	stem := parser.CleanName(id.Command)
+	stem := parser.CleanName(id.title())
 	want := parser.Manifest{FormatVersion: parser.FormatVersion, Platform: id.Platform, SoftwareVersion: id.SoftwareVersion, Command: id.Command, CommandStem: stem, Provenance: prov, Sensitive: sensitive}
+	if id.multiInput() {
+		want.FormatVersion, want.Name, want.Inputs = parser.MultiInputFormatVersion, id.Name, id.Inputs
+	}
 	var data []byte
 	if old != nil {
 		want.Samples = old.Manifest.Samples
@@ -278,7 +307,9 @@ func overlay(base fs.FS, files []parser.File) fs.FS {
 type saveInput struct {
 	Platform         string            `json:"platform" jsonschema:"the platform, exactly as its platform.yaml says it"`
 	SoftwareVersion  string            `json:"software_version" jsonschema:"the software version, or unknown"`
-	Command          string            `json:"command" jsonschema:"the full command, with no alias expansion"`
+	Command          string            `json:"command,omitempty" jsonschema:"a single-command parser's full command, with no alias expansion; give command, or name and inputs"`
+	Name             string            `json:"name,omitempty" jsonschema:"a multi-input parser's name, in place of command; give it with inputs"`
+	Inputs           map[string]string `json:"inputs,omitempty" jsonschema:"a multi-input parser's inputs: input name to the full command its capture comes from, at least two; an existing parser's inputs can't be changed here"`
 	Template         string            `json:"template" jsonschema:"template.ttp"`
 	Schema           *string           `json:"schema,omitempty" jsonschema:"schema.yang; left out, an existing schema stays as it is"`
 	Sensitive        map[string]string `json:"sensitive,omitempty" jsonschema:"the manifest's sensitive tags: variable path to finding kind (or none); left out, existing tags stay"`
@@ -329,6 +360,12 @@ const withheldCheck = "The check's failure reports and sample results are not re
 // gate runs, to save over a parser whose samples MCP withholds.
 const SaveWithheldMessage = "save_parser refused, nothing was written: this parser's samples are not returned over MCP (the sample guard blocks them, or its current template was generated, by a model or the heuristic generator, and no person has approved it), so it can't be saved over: being saved or refused would tell what they hold. A person can review the parser and approve it (gottp approve) or accept safe values (gottp guard accept). A new parser can be saved."
 
+// SaveInputsMessage is save_parser's refusal to change an existing
+// multi-input parser's inputs (add, remove or rename one, or change its
+// command): that changes what its stored sample sets mean, so it is a
+// person's step. The parser's path follows it.
+const SaveInputsMessage = "save_parser refused, nothing was written: it can't change a multi-input parser's inputs (add, remove or rename one, or change its command), because that changes what its stored sample sets mean. Give its inputs exactly as its manifest has them. Changing them is a person's step: a person edits the manifest and the sample sets together, or makes a new parser (gottp parser new). The parser:"
+
 // SaveGateMessage is all save_parser says when it refuses because a gate
 // fails on a sample: no sample, count, status or reason.
 const SaveGateMessage = "save_parser refused, nothing was written: a gate fails on a sample. A person can run gottp check to see which."
@@ -372,7 +409,15 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 		}
 		defer release()
 	}
-	id := identity{Platform: in.Platform, SoftwareVersion: in.SoftwareVersion, Command: in.Command}
+	switch {
+	case in.Command != "" && (in.Name != "" || in.Inputs != nil):
+		return nil, failf(nil, "give command (a single-command parser) or name and inputs (a multi-input parser), not both")
+	case in.Command == "" && in.Name == "":
+		return nil, failf(nil, "give command (a single-command parser), or name and inputs (a multi-input parser)")
+	case in.Name != "" && len(in.Inputs) == 0:
+		return nil, failf(nil, "a multi-input parser needs its inputs: input name to the full command its capture comes from, at least two")
+	}
+	id := identity{Platform: in.Platform, SoftwareVersion: in.SoftwareVersion, Command: in.Command, Name: in.Name, Inputs: in.Inputs}
 	dir, err := id.dir()
 	if err != nil {
 		return nil, failf(nil, "%v", err)
@@ -412,8 +457,11 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 		if s.withholdsSamples(v, dir) {
 			return nil, failf(nil, "%s", SaveWithheldMessage)
 		}
-		if identityOf(old.Manifest) != id {
+		if !identityOf(old.Manifest).sameParser(id) {
 			return nil, failf(raw, "the parser at %s is for %q %q %q, not this one", dir, old.Manifest.Platform, old.Manifest.SoftwareVersion, old.Manifest.Title())
+		}
+		if old.Manifest.MultiInput() && !maps.Equal(old.Manifest.Inputs, id.Inputs) {
+			return nil, failf(nil, "%s %s.", SaveInputsMessage, dir)
 		}
 	} else if _, ok := raw[dir]; ok {
 		return nil, failf(raw, "%s exists but holds no %s", dir, parser.ManifestFile)
