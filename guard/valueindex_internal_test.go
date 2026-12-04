@@ -239,3 +239,20 @@ func TestRewriteMatchesOldRewrite(t *testing.T) {
 		}
 	}
 }
+
+// The Kelvin sign (U+212A) and long s (U+017F) fold to ASCII k and s, so an
+// ASCII value must still be found where the text writes them (#551 review).
+func TestValueIndexFoldsKelvinAndLongS(t *testing.T) {
+	for _, c := range []struct{ text, value string }{
+		{"x Kaka y", "kaka"},
+		{"x KAKA y", "kaka"},
+		{"x maſſe y", "masse"},
+	} {
+		want := len(newFoldText(c.text).matches(c.value))
+		got := 0
+		newValueIndex([]string{c.value}, true).each(c.text, func(int, int, int) { got++ })
+		if want == 0 || got != want {
+			t.Errorf("%q in %q: index found %d, fold search %d", c.value, c.text, got, want)
+		}
+	}
+}
