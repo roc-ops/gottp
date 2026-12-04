@@ -524,7 +524,7 @@ test('Add sample form: a file that isn\'t text is refused, and hostile strings s
 test('New parser form: reads the identity, template and first sample; the sample\'s version starts as the parser\'s', () => {
     const { el, nodes } = fakeEl();
     const view = dialogs.newParserView(el, { platforms: ['Other-OS', 'Example OS'] });
-    assert.deepEqual(nodes.filter(n => n.tag === 'option' && n.attrs.value && !['asserted', 'evidence', 'unknown'].includes(n.attrs.value)).map(n => n.attrs.value), ['Other-OS', 'Example OS']);
+    assert.deepEqual(nodes.filter(n => n.tag === 'option' && n.attrs.value && !['asserted', 'evidence', 'unknown', 'input'].includes(n.attrs.value)).map(n => n.attrs.value), ['Other-OS', 'Example OS']);
     byId(nodes, 'lib-new-parser-platform').value = 'Other-OS';
     const version = byId(nodes, 'lib-new-parser-version');
     // The first sample starts with no version, so "how known" is unknown.
