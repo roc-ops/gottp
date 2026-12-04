@@ -4460,11 +4460,12 @@
 
     /**
      * SWALLOWED_ENTRY finds, in a meaning, what reads as the legend's next
-     * entry: a "," or ";", then one or two words, blanks, "-", blanks
-     * ("BGP, B I - iBGP"). Gate 1 refuses a meaning holding it or a tab
-     * (parser/gate1_v4.go swallowedEntryRe, the same regex; #570 review 2).
+     * entry: a "," or ";", or two or more blanks, then one or two words,
+     * blanks, "-", blanks ("BGP, B I - iBGP"; "local  S E - static"). Gate 1
+     * refuses a meaning holding it or a tab (parser/gate1_v4.go
+     * swallowedEntryRe, the same regex; #570 reviews 2 and 3).
      */
-    const SWALLOWED_ENTRY = /[,;][ \t]*[^\t\n\f\r ,;]+(?:[ \t]+[^\t\n\f\r ,;]+)?[ \t]+-[ \t]+/;
+    const SWALLOWED_ENTRY = /(?:[,;][ \t]*|[ \t]{2,})[^\t\n\f\r ,;]+(?:[ \t]+[^\t\n\f\r ,;]+)?[ \t]+-[ \t]+/;
 
     /** swallowsEntry: gate 1 refuses meaning as one entry's text. */
     const swallowsEntry = meaning => meaning.includes('\t') || SWALLOWED_ENTRY.test(meaning);

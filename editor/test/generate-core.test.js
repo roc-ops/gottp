@@ -723,10 +723,10 @@ test('heuristicTemplate makes no lookup from a legend line a data line reads', (
 });
 
 // #570 review 2: a meaning that holds what reads as the next entry (a
-// tab, or ", KEY - " / ", TWO WORDS - ") is one gate 1 refuses, so the
-// heuristic drops the pair.
+// tab, or ", KEY - " / ", TWO WORDS - ", or the same after two blanks;
+// #570 review 3) is one gate 1 refuses, so the heuristic drops the pair.
 const LEGEND_SWALLOW = `Codes: S - static, E - EGP
-       C - connected, L - local, B - BGP, B I - iBGP, R - RIP\tD - EIGRP, O - OSPF
+       C - connected, L - local, B - BGP, B I - iBGP, R - RIP\tD - EIGRP, O - OSPF, M - mobile  I A - inter area
 
 C    192.0.2.0/24 is directly connected, Ethernet0
 L    192.0.2.1/32 is directly connected, Ethernet0
@@ -745,6 +745,7 @@ test('heuristicTemplate drops a legend pair whose meaning swallows the next entr
     assert.equal(pairs.O, 'OSPF');
     assert.equal(pairs.B, undefined);
     assert.equal(pairs.R, undefined);
+    assert.equal(pairs.M, undefined);
     const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
     assert.equal(r.error, '');
     assert.deepEqual(r.gate1.failures.filter(f => f.rule === 'allowlist'), []);

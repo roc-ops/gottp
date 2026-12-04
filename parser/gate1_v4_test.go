@@ -1,7 +1,11 @@
 package parser_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"maps"
+	"os"
+	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -470,4 +474,166 @@ func TestGate1V4AddFieldUnderscorePath(t *testing.T) {
 	row := strings.Replace(routeRow, `add_field="protocol"`, `add_field="det"`, 1)
 	r := strings.Replace(row, "</group>", "<group name=\"_.det\">\n via {{ hop | IP }}\n</group>\n</group>", 1)
 	wantBreach(t, gate1(t, generatedV4, routeTemplate(`{"L": "local", "C": "connected"}`, r), samples), "a group of the group")
+}
+
+// Review of #570, round 3.
+
+// A lookup() in a "_" group adds its field to the record "_" merges
+// into: the nearest ancestor not named "_". add_field may not name a key
+// of that record: the ancestor's variables and groups, and those of all
+// its "_" descendants (Python TTP 0.10.1 gives prefix "local" for the
+// first case).
+func TestGate1V4AddFieldFromUnderscoreChild(t *testing.T) {
+	samples := map[string]string{"s": routeSample + " via 198.51.100.1 L\n"}
+	lk := routeLookup(`{"L": "local", "C": "connected"}`) + routeLegend
+	parent := "<group name=\"routes*\">\n{{ code | re(\"[A-Z]+\") }} {{ prefix | PREFIX }} is directly connected, {{ interface }}\n"
+	child := func(field string) string {
+		return " via {{ hop | IP }} {{ c2 | re(\"[A-Z]\") | lookup(\"route_codes\", add_field=\"" + field + "\") }}\n"
+	}
+	for name, c := range map[string]struct{ tmpl, field string }{
+		"parent's variable":                 {parent + "<group name=\"_\">\n" + child("prefix") + "</group>\n</group>\n", "prefix"},
+		"parent's variable from a _*":       {parent + "<group name=\"_*\">\n" + child("interface") + "</group>\n</group>\n", "interface"},
+		"parent's variable from a nested _": {parent + "<group name=\"_\">\n<group name=\"_\">\n" + child("code") + "</group>\n</group>\n</group>\n", "code"},
+		"sibling _'s variable":              {parent + "<group name=\"_\">\n" + child("note") + "</group>\n<group name=\"_\">\n Note {{ note }}\n</group>\n</group>\n", "note"},
+		"parent's group":                    {parent + "<group name=\"_\">\n" + child("hops") + "</group>\n<group name=\"hops\">\n Hop {{ h }}\n</group>\n</group>\n", "hops"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantBreach(t, gate1(t, generatedV4, lk+c.tmpl, samples), `add_field="`+c.field+`"`)
+		})
+	}
+	t.Run("a new field is fine", func(t *testing.T) {
+		tmpl := lk + parent + "<group name=\"_\">\n" + child("meaning") + "</group>\n</group>\n"
+		for _, f := range gate1(t, generatedV4, tmpl, samples).Failures {
+			if strings.Contains(f.Message, "add_field") {
+				t.Errorf("a new field refused: %s", f.Message)
+			}
+		}
+	})
+	t.Run("a named ancestor's variable is fine", func(t *testing.T) {
+		tmpl := lk + parent + "<group name=\"next\">\n" + child("prefix") + "</group>\n</group>\n"
+		for _, f := range gate1(t, generatedV4, tmpl, samples).Failures {
+			if strings.Contains(f.Message, "add_field") {
+				t.Errorf("a named child's record read as its parent's: %s", f.Message)
+			}
+		}
+	})
+}
+
+// xmlBreakCases are templates whose only possible XML defect is a raw
+// "<", "&", "]]>" or character, or a character reference, anywhere
+// outside comments and CDATA. broken says whether Python's XML parser
+// (which TTP reads a template with) rejects it.
+var xmlBreakCases = []struct {
+	name, tmpl string
+	broken     bool
+}{
+	{"text line &", "<vars>\nSTATE = \"up|down|administratively down\"\n</vars>\n<group name=\"interfaces*\">\nR&D " + stateRow + "\n</group>\n", true},
+	{"text line &amp;", "<vars>\nSTATE = \"up|down|administratively down\"\n</vars>\n<group name=\"interfaces*\">\nR&amp;D " + stateRow + "\n</group>\n", false},
+	{"void legend &", routeLookup(`{"L": "local", "C": "connected"}`) + "<group void=\"\">\nCodes: L - local, C - connected, R&D - x {{ _start_ }}\n</group>\n" + routeRow, true},
+	{"group attribute &", "<vars>\nSTATE = \"up|down|administratively down\"\n</vars>\n<group name=\"a&b*\">\n" + stateRow + "\n</group>\n", true},
+	{"group attribute <", "<vars>\nSTATE = \"up|down|administratively down\"\n</vars>\n<group name=\"a<b*\">\n" + stateRow + "\n</group>\n", true},
+	{"group attribute &amp;", "<vars>\nSTATE = \"up|down|administratively down\"\n</vars>\n<group name=\"a&amp;b*\">\n" + stateRow + "\n</group>\n", false},
+	{"doc &", "<doc>\nR&D\n</doc>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), true},
+	{"& after </vars>", "<vars>\nSTATE = \"up|down|administratively down\"\n</vars> & \n<group name=\"interfaces*\">\n" + stateRow + "\n</group>\n", true},
+	{"< before a letter inline", stateTemplate(`STATE = "up|down|administratively down"`, stateRow+" {{ x | re(\"a<b\") }}"), true},
+	{"< before a letter in vars", stateTemplate(`STATE = "up|down|administratively down|a<b"`, stateRow), true},
+	{"text line <", "<vars>\nSTATE = \"up|down|administratively down\"\n</vars>\n<group name=\"interfaces*\">\n<3 " + stateRow + "\n</group>\n", true},
+	{"&#99999999; inline", stateTemplate(`STATE = "up|down|administratively down"`, stateRow+" {{ x | re(\"a&#99999999;b\") }}"), true},
+	{"&#xD800; inline", stateTemplate(`STATE = "up|down|administratively down"`, stateRow+" {{ x | re(\"a&#xD800;b\") }}"), true},
+	{"&#xFFFE; inline", stateTemplate(`STATE = "up|down|administratively down"`, stateRow+" {{ x | re(\"a&#xFFFE;b\") }}"), true},
+	{"&#x110000; inline", stateTemplate(`STATE = "up|down|administratively down"`, stateRow+" {{ x | re(\"a&#x110000;b\") }}"), true},
+	{"&#0; in vars", stateTemplate(`STATE = "up|down|administratively down|a&#0;b"`, stateRow), true},
+	{"&#x1; in vars", stateTemplate(`STATE = "up|down|administratively down|a&#x1;b"`, stateRow), true},
+	{"&#XA; in vars", stateTemplate(`STATE = "up|down|administratively down|a&#XA;b"`, stateRow), true},
+	{"&#x9; in vars", stateTemplate(`STATE = "up|down|administratively down|a&#x9;b"`, stateRow), false},
+	{"&#x1F600; inline", stateTemplate(`STATE = "up|down|administratively down"`, stateRow+" {{ x | re(\"a&#x1F600;b\") }}"), false},
+	{"&#0065; inline", stateTemplate(`STATE = "up|down|administratively down"`, stateRow+" {{ x | re(\"a&#0065;b\") }}"), false},
+	{"raw control character", stateTemplate(`STATE = "up|down|administratively down"`, "\x01"+stateRow), true},
+	{"]]> in a line", stateTemplate(`STATE = "up|down|administratively down"`, stateRow+" {{ x | re(\"[]]>\") }}"), true},
+	{"& in a comment", "<!-- R&D <notes> -->\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), false},
+	{"& in CDATA", "<vars><![CDATA[\nSTATE = \"up|down|administratively down|a&b<c\"\n]]></vars>\n<group name=\"interfaces*\">\n" + stateRow + "\n</group>\n", false},
+	{"> in a line", stateTemplate(`STATE = "up|down|administratively down|->"`, stateRow), false},
+	{"processing instruction", "<?note R&D?>\n" + stateTemplate(`STATE = "up|down|administratively down"`, stateRow), false},
+}
+
+// Under version 4, a raw "<", "&", "]]>" or character, or a character
+// reference XML doesn't allow, anywhere in the template but a comment or
+// CDATA breaks Python TTP's XML parse of the template. (gottp's own XML
+// reading already refuses a raw character XML doesn't allow and "]]>".)
+func TestGate1V4XMLText(t *testing.T) {
+	samples := map[string]string{"s": stateSample + "R&D Gi0/0 is up\n"}
+	for _, c := range xmlBreakCases {
+		t.Run(c.name, func(t *testing.T) {
+			res := gate1(t, generatedV4, c.tmpl, samples)
+			got := false
+			for _, f := range res.Failures {
+				// gottp's own XML reading refuses some (rule compile).
+				if strings.Contains(f.Message, "breaks Python TTP's XML parse") || f.Rule == parser.RuleCompile {
+					got = true
+				}
+			}
+			if got != c.broken {
+				t.Errorf("XML breach %v, want %v:\n%s", got, c.broken, describe(res.Failures))
+			}
+		})
+	}
+	t.Run("v3 keeps its verdict", func(t *testing.T) {
+		v3 := "  generator: heuristic\n  allowlist_version: 3\n"
+		row := "<group name=\"interfaces*\">\nR&D {{ name | re(\"Gi\\\\S+\") }} is {{ state | re(\"a&#xD800;b\") }}\n</group>\n"
+		for _, f := range gate1(t, v3, row, samples).Failures {
+			if strings.Contains(f.Message, "breaks Python TTP's XML parse") {
+				t.Errorf("v3 got a v4 rule: %s", f.Message)
+			}
+		}
+	})
+}
+
+// TestGate1V4XMLTextDifferential checks xmlBreakCases' broken against
+// Python's XML parser, reading each template as TTP does (with
+// GOTTP_PYTHON).
+func TestGate1V4XMLTextDifferential(t *testing.T) {
+	py := os.Getenv("GOTTP_PYTHON")
+	if py == "" {
+		t.Skip("GOTTP_PYTHON is not set")
+	}
+	script := `import json, sys
+import xml.etree.ElementTree as ET
+out = []
+for t in json.load(sys.stdin):
+    try:
+        ET.XML("<template>\n{}\n</template>".format(t))
+        out.append(False)
+    except ET.ParseError:
+        out.append(True)
+print(json.dumps(out))
+`
+	var tmpls []string
+	for _, c := range xmlBreakCases {
+		tmpls = append(tmpls, c.tmpl)
+	}
+	in, _ := json.Marshal(tmpls)
+	cmd := exec.Command(py, "-I", "-c", script)
+	cmd.Stdin = bytes.NewReader(in)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("python: %v", err)
+	}
+	var broken []bool
+	if err := json.Unmarshal(out, &broken); err != nil {
+		t.Fatalf("python output %q: %v", out, err)
+	}
+	for i, c := range xmlBreakCases {
+		if broken[i] != c.broken {
+			t.Errorf("%s: Python's XML parser rejects it: %v, the case says %v", c.name, broken[i], c.broken)
+		}
+	}
+}
+
+// A meaning holding two or more blanks then "KEY - " holds the next
+// entry, as legendEntries reads it.
+func TestGate1V4LegendSwallowedAfterBlanks(t *testing.T) {
+	legend := "Codes: L - local  S E - static, C - connected"
+	tmpl := routeLookup(`{"L": "local  S E - static"}`) + "<group void=\"\">\n" + legend + " {{ _start_ }}\n</group>\n" + routeRow
+	res := gate1(t, generatedV4, tmpl, map[string]string{"s": legend + "\nC        192.0.2.0/24 is directly connected, Gi0/0\n"})
+	wantBreach(t, res, "next entry")
 }
