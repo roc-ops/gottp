@@ -152,11 +152,24 @@ func TestGate1V4LegendPairForms(t *testing.T) {
 		{"Codes: C - connected, L - local", `{"C": "connected", "L": "local"}`, true},
 		{"Codes: C - connected   L - local", `{"C": "connected", "L": "local"}`, true},
 		{"Codes: C - connected; L - local", `{"C": "connected", "L": "local"}`, true},
-		{"Codes: C  -  connected L - local", `{"C": "connected", "L": "local"}`, true},
+		{"Codes: C  -  connected  L - local", `{"C": "connected", "L": "local"}`, true},
+		{"Codes: C  -  connected L - local", `{"C": "connected", "L": "local"}`, false},
 		{"Codes: C-connected, L - local", `{"C": "connected"}`, false},
 		{"Codes: C - connected route, L - local", `{"C": "connected"}`, false},
 		{"Codes: XC - connected, L - local", `{"C": "connected"}`, false},
 		{"Codes: C - connected, L - local", `{"c": "connected"}`, false},
+		// A meaning ends where the legend's entry ends (#570 review).
+		{"Codes: C - connected route - x, L - local", `{"C": "connected", "L": "local"}`, false},
+		{"Codes: C - connected route - x, L - local", `{"C": "connected route - x", "L": "local"}`, true},
+		{"Codes: C - connected, L - local", `{"C": "connected, L - local"}`, false},
+		{"Codes: S - Switch - Layer 2, L - local", `{"S": "Switch - Layer 2", "L": "local"}`, true},
+		{"Codes: S - Switch - Layer 2, L - local", `{"S": "Switch"}`, false},
+		{"Flags:  U - in use      N - not in use, no aggregation", `{"U": "in use", "N": "not in use, no aggregation"}`, true},
+		{"Flags:  U - in use      N - not in use, no aggregation", `{"N": "not in use"}`, false},
+		{"        I - stand-alone s - suspended", `{"I": "stand-alone"}`, false},
+		{"Codes: C - connected, L - local,", `{"L": "local"}`, true},
+		{"Codes: C - connected; L - local", `{"C": "connected"}`, true},
+		{"Codes: C - connected L - local", `{"C": "connected"}`, false},
 	}
 	for _, c := range cases {
 		tmpl := routeLookup(c.table) + "<group void=\"\">\n" + c.legend + " {{ _start_ }}\n</group>\n" + routeRow
@@ -205,7 +218,7 @@ func TestGate1V4NamedRegexes(t *testing.T) {
 		"pattern name":               {`WORD = "up|down|administratively down"`, `{{ name | re("Gi\\S+") }} is {{ state | re("WORD") }}`, "pattern or function name"},
 		"go-only unicode class":      {`STATE = "\\pL+(?: \\pL+)?"`, stateRow, "does not compile in both"},
 		"go-only end of text":        {`STATE = "(?:up|down|administratively down)\\z"`, stateRow, "does not compile in both"},
-		"go-only named group":        {`STATE = "(?<s>up|down|administratively down)"`, stateRow, "does not compile in both"},
+		"go-only named group":        {`STATE = "(?<s>up|down|administratively down)"`, stateRow, "named group"},
 		"global flag mid-line":       {`STATE = "(?i)up|down|administratively down"`, stateRow, "does not compile in both"},
 		"python-only lookahead":      {`STATE = "(?=[a-z])(?:up|down|administratively down)"`, stateRow, ""},
 		"var used as a pattern name": {`STATE = "up|down|administratively down"`, `{{ name | re("Gi\\S+") }} is {{ state | STATE }}`, "STATE is not on the template allowlist"},
@@ -266,5 +279,88 @@ func TestGate1V4OlderVersionsUnchanged(t *testing.T) {
 	}
 	if v4.TagConditions["lookup"] != "sample-legend" || v4.TagConditions["vars"] != "named-regexes" || v4.Conditions["lookup"] != "add-field" {
 		t.Errorf("v4 conditions: tags %v, functions %v", v4.TagConditions, v4.Conditions)
+	}
+}
+
+// Review of #570, round 1.
+func TestGate1V4AddFieldNames(t *testing.T) {
+	samples := map[string]string{"r1": routeSample}
+	full := `{"L": "local", "C": "connected"}`
+	row := func(field string) string {
+		return strings.Replace(routeRow, `add_field="protocol"`, `add_field="`+field+`"`, 1)
+	}
+	for field, mention := range map[string]string{
+		// TTP adds the field after the capture's value: add_field naming
+		// the capture itself replaces the code with its meaning.
+		"code":      "a variable of the group",
+		"prefix":    "a variable of the group",
+		"interface": "a variable of the group",
+		"_line_":    "reserved",
+		"_meaning":  "reserved",
+	} {
+		t.Run(field, func(t *testing.T) {
+			wantBreach(t, gate1(t, generatedV4, routeTemplate(full, row(field)), samples), mention)
+		})
+	}
+	t.Run("a child group's name", func(t *testing.T) {
+		r := strings.Replace(row("hops"), "</group>", "<group name=\"hops\">\n via {{ hop | IP }}\n</group>\n</group>", 1)
+		wantBreach(t, gate1(t, generatedV4, routeTemplate(full, r), samples), "a group of the group")
+	})
+	t.Run("a variable of another group is fine", func(t *testing.T) {
+		r := row("note") + "<group name=\"notes\">\nNote: {{ note | ORPHRASE }}\n</group>\n"
+		wantPass(t, gate1(t, generatedV4, routeTemplate(full, r), samples))
+	})
+}
+
+func TestGate1V4NamedGroupsAndXML(t *testing.T) {
+	samples := map[string]string{"s": stateSample}
+	breaches := map[string]struct{ vars, row, mention string }{
+		"named group in vars":           {`STATE = "(?P&lt;extra&gt;up)|down|administratively down"`, stateRow, "named group"},
+		"named group reusing a capture": {`STATE = "(?P&lt;name&gt;up)|down|administratively down"`, stateRow, "named group"},
+		"go named group in vars":        {`STATE = "(?&lt;s&gt;up)|down|administratively down"`, stateRow, "named group"},
+		"named group in inline re":      {`STATE = "up|down|administratively down"`, stateRow + "\n{{ name | re(\"Gi\\\\S+\") }} was {{ old | re(\"(?P&lt;w&gt;[a-z]+)\") }}", "named group"},
+		"raw < in vars":                 {`STATE = "up|down|administratively down|<3"`, stateRow, "raw <"},
+		"raw < in inline re":            {`STATE = "up|down|administratively down"`, stateRow + "\n{{ name | re(\"Gi\\\\S+\") }} was {{ old | re(\"[a-z<]+\") }}", "raw <"},
+		"var read through a group name": {`STATE = "up|down|administratively down"`, stateRow, "group attribute"},
+	}
+	for name, c := range breaches {
+		t.Run("breach "+name, func(t *testing.T) {
+			tmpl := stateTemplate(c.vars, c.row)
+			if strings.Contains(name, "group name") {
+				tmpl = strings.Replace(tmpl, `name="interfaces*"`, `name="{{ STATE }}*"`, 1)
+			}
+			wantBreach(t, gate1(t, generatedV4, tmpl, samples), c.mention)
+		})
+	}
+	t.Run("lookbehind is no named group", func(t *testing.T) {
+		res := gate1(t, generatedV4, stateTemplate(`STATE = "up|down|administratively down"`, stateRow+"\n{{ name | re(\"Gi\\\\S+\") }} was {{ old | re(\"(?&lt;=x)y\") }}"), samples)
+		for _, f := range res.Failures {
+			if strings.Contains(f.Message, "named group") {
+				t.Errorf("lookbehind read as a named group: %s", f.Message)
+			}
+		}
+	})
+	t.Run("raw > is fine", func(t *testing.T) {
+		wantPass(t, gate1(t, generatedV4, stateTemplate(`STATE = "up|down|administratively down|->"`, stateRow), samples))
+	})
+	t.Run("v3 keeps its verdict on an inline named group", func(t *testing.T) {
+		v3 := "  generator: heuristic\n  allowlist_version: 3\n"
+		row := "<group name=\"interfaces*\">\n{{ name | re(\"Gi\\\\S+\") }} is {{ state | re(\"(?P&lt;st&gt;[a-z]+(?: [a-z]+)?)\") }}\n</group>\n"
+		res := gate1(t, v3, row, samples)
+		for _, f := range res.Failures {
+			if strings.Contains(f.Message, "named group") || strings.Contains(f.Message, "raw <") {
+				t.Errorf("v3 got a v4 rule: %s", f.Message)
+			}
+		}
+	})
+}
+
+// An empty or comment-only <vars> keeps its version 1-3 verdict: no
+// breach (it holds no variable).
+func TestGate1V4EmptyVarsUnderV3(t *testing.T) {
+	v3 := "  generator: heuristic\n  allowlist_version: 3\n"
+	row := "<group name=\"interfaces*\">\n{{ name | re(\"Gi\\\\S+\") }} is {{ state | ORPHRASE }}\n</group>\n"
+	for _, vars := range []string{"<vars>\n</vars>\n", "<vars>\n# nothing\n</vars>\n"} {
+		wantPass(t, gate1(t, v3, vars+row, map[string]string{"s": stateSample}))
 	}
 }

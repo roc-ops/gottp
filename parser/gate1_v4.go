@@ -117,9 +117,9 @@ func pyTypeName(v any) string {
 	return fmt.Sprintf("%T", v)
 }
 
-// addFieldProblem says what is wrong with c, a lookup() call, under the
-// add-field condition, or returns "".
-func (g *gate1) addFieldProblem(c *call.Call) string {
+// addFieldProblem says what is wrong with c, a lookup() call of a
+// variable of gr, under the add-field condition, or returns "".
+func (g *gate1) addFieldProblem(c *call.Call, gr *tmplGroup) string {
 	const form = `lookup("NAME", add_field="FIELD")`
 	if c == nil || len(c.Args) != 1 || len(c.BareWords) != 0 || !(&callArgs{c}).quotedFirst() {
 		return "needs the form " + form + ", with NAME one quoted <lookup> name"
@@ -138,6 +138,13 @@ func (g *gate1) addFieldProblem(c *call.Call) string {
 		return "replaces the captured code with its meaning, which is not on the template allowlist: add the meaning beside it with " + form
 	case !ok || !addFieldRe.MatchString(c.Text) || !identRe.MatchString(f):
 		return "add_field needs a quoted field name (letters, digits and _): " + form
+	case strings.HasPrefix(f, "_"):
+		return fmt.Sprintf("add_field=%q: a name starting with _ is reserved for TTP's own names (_line_, _start_, ...): name the field with a letter first", f)
+	}
+	if what := groupKeyKind(gr, f); what != "" {
+		// TTP adds the field after the variable's value, in the same
+		// record: it would replace that key's value (#570 review).
+		return fmt.Sprintf("add_field=%q is the name of %s, whose value the meaning would replace: name the field something else", f, what)
 	}
 	for _, lk := range g.legendLookups() {
 		if lk.Name == name {
@@ -145,6 +152,33 @@ func (g *gate1) addFieldProblem(c *call.Call) string {
 		}
 	}
 	return fmt.Sprintf("%q names no <lookup> of the template", name)
+}
+
+// groupKeyKind says what in gr's records already has the key name: "a
+// variable of the group" or "a group of the group" (a child group's
+// results); "" for nothing.
+func groupKeyKind(gr *tmplGroup, name string) string {
+	if gr == nil {
+		return ""
+	}
+	for _, l := range gr.lines {
+		for _, v := range l.vars {
+			if v.name == name {
+				return "a variable of the group"
+			}
+		}
+	}
+	for _, ch := range gr.children {
+		sep := ch.cg.PathChar
+		if sep == "" {
+			sep = "."
+		}
+		first, _, _ := strings.Cut(ch.cg.Name, sep)
+		if strings.TrimRight(first, "*") == name {
+			return "a group of the group"
+		}
+	}
+	return ""
 }
 
 // quotedFirst reports whether the call's one positional argument is a
@@ -164,7 +198,6 @@ func (a *callArgs) quotedFirst() bool {
 // legendPair is one KEY -> meaning pair of a legend lookup.
 type legendPair struct {
 	lookup, key, meaning string
-	re                   *regexp.Regexp
 }
 
 // legendPairs lists every text pair of every legend lookup, by lookup in
@@ -178,26 +211,55 @@ func (g *gate1) legendPairs() []legendPair {
 			if !ok || strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
 				continue // already a breach
 			}
-			out = append(out, legendPair{lookup: lk.Name, key: k, meaning: v, re: legendPairRe(k, v)})
+			out = append(out, legendPair{lookup: lk.Name, key: k, meaning: v})
 		}
 	}
 	return out
 }
 
-// legendPairRe matches "KEY - meaning" in a legend line: KEY at the line's
-// start or after whitespace, a comma or a semicolon; one or more blanks,
-// "-" and one or more blanks; then the meaning, followed by the line's end,
-// a comma, a semicolon, two blanks or a tab, or the next "KEY - " pair.
-func legendPairRe(key, meaning string) *regexp.Regexp {
-	return regexp.MustCompile(`(?:^|[\s,;])` + regexp.QuoteMeta(key) + `[ \t]+-[ \t]+` + regexp.QuoteMeta(meaning) + `(?:$|[,;]|[ \t]{2}|\t|[ \t]+\S+[ \t]+-[ \t])`)
+// legendEntryRe finds where a legend entry starts, "KEY - ": at the line's
+// start (after blanks and perhaps a "Label:" of words), after a comma or
+// a semicolon, or after two or more blanks; then KEY, one word; blanks,
+// "-", blanks.
+var legendEntryRe = regexp.MustCompile(`(?:^[ \t]*(?:[A-Za-z][A-Za-z0-9 _]*:[ \t]+)?|[,;][ \t]*|[ \t]{2,})(\S+)[ \t]+-[ \t]+`)
+
+// legendEntries reads a legend line as its KEY -> meaning entries, in
+// order. An entry starts where legendEntryRe matches, and its meaning
+// runs to where the next entry starts, or to the line's end; the blanks,
+// commas and semicolons it ends with are not part of it. So a meaning
+// ends where the legend's entry ends: "C - connected route - x, L - local"
+// gives C "connected route - x", and "N - not in use, no aggregation"
+// gives N "not in use, no aggregation". The editor's Generate heuristic
+// reads legends with the same rule (legendPairs in generate-core.js).
+func legendEntries(line string) [][2]string {
+	line = strings.TrimRight(line, " \t\r")
+	ms := legendEntryRe.FindAllStringSubmatchIndex(line, -1)
+	var out [][2]string
+	for i, m := range ms {
+		end := len(line)
+		if i+1 < len(ms) {
+			end = ms[i+1][0]
+		}
+		meaning := strings.TrimRight(line[m[1]:end], " \t,;")
+		if meaning == "" {
+			continue
+		}
+		out = append(out, [2]string{line[m[2]:m[3]], meaning})
+	}
+	return out
 }
 
-// legendIn reports whether a line sample ignored holds the pair; any
-// sample for "".
+// legendIn reports whether a line sample ignored holds the pair as one of
+// its entries (legendEntries); any sample for "".
 func (g *gate1) legendIn(sample string, p legendPair) bool {
 	for _, ig := range g.ignored {
-		if (sample == "" || ig.sample == sample) && p.re.MatchString(strings.TrimRight(ig.text, " \t")) {
-			return true
+		if sample != "" && ig.sample != sample {
+			continue
+		}
+		for _, e := range legendEntries(ig.text) {
+			if e[0] == p.key && e[1] == p.meaning {
+				return true
+			}
 		}
 	}
 	return false
@@ -298,6 +360,23 @@ func (g *gate1) varsStatic() {
 			named[k] = true
 		}
 	}
+	// A group attribute's {{ NAME }} (a dynamic path: name="{{ NAME }}*")
+	// reads a variable too, putting its value in the results.
+	g.eachGroup(func(gr *tmplGroup) {
+		vals := []string{gr.cg.Name}
+		for _, a := range sortedKeys(gr.cg.Attributes) {
+			vals = append(vals, gr.cg.Attributes[a])
+		}
+		seen := map[string]bool{}
+		for _, val := range vals {
+			for _, m := range attrVarRe.FindAllStringSubmatch(val, -1) {
+				if _, isVar := ct.Vars[m[1]]; isVar && !seen[m[1]] {
+					seen[m[1]] = true
+					g.breach(nil, gr.tagLine, g.templateLine(gr.tagLine), "group attribute %q reads the <vars> variable %s, which is allowed only as re(\"%s\")", val, m[1], m[1])
+				}
+			}
+		}
+	})
 	n := tagLine()
 	for _, name := range sortedKeys(ct.Vars) {
 		if named[name] {
@@ -319,7 +398,10 @@ func (g *gate1) varsStatic() {
 		case isPatternName(name) || indicatorNames[name] || g.allow.allowsFunction(name) || name == "ignore":
 			at("the name is a pattern or function name, which TTP would read as this regex wherever it is used: rename it")
 		}
-		if err := pyre.CheckInline(val); err != nil {
+		switch err := pyre.CheckInline(val); {
+		case namedGroup(val):
+			at("regex %q has a named group, which Python TTP rejects or reads as a field of its own: use (?:...)", val)
+		case err != nil:
 			at("regex %q does not compile in both gottp and Python TTP: %v", val, err)
 		}
 		if reUses[name] == 0 {
@@ -338,5 +420,93 @@ func (g *gate1) ignoredNeeds(fn func(in func(sample string) bool)) {
 	})
 	for _, p := range g.legendPairs() {
 		fn(func(s string) bool { return g.legendIn(s, p) })
+	}
+}
+
+// xmlCommentRe is an XML comment on one line.
+var xmlCommentRe = regexp.MustCompile(`<!--.*?-->`)
+
+// attrVarRe finds a {{ NAME }} in a group attribute, as TTP's form_path
+// reads one.
+var attrVarRe = regexp.MustCompile(`\{\{\s*(\S+?)\s*\}\}`)
+
+// namedGroup reports whether the regex src defines a named group,
+// (?P<name>...) or Go's (?<name>...): Python TTP joins a re() regex into
+// its line's regex, whose groups are the line's variables, so a named
+// group there is a redefinition error or a field of its own.
+func namedGroup(src string) bool {
+	inClass := false
+	for i := 0; i < len(src); i++ {
+		switch c := src[i]; {
+		case c == '\\':
+			i++
+		case inClass:
+			inClass = c != ']'
+		case c == '[':
+			inClass = true
+			if i+1 < len(src) && src[i+1] == '^' {
+				i++
+			}
+			if i+1 < len(src) && src[i+1] == ']' {
+				i++
+			}
+		case strings.HasPrefix(src[i:], "(?P<"):
+			return true
+		case strings.HasPrefix(src[i:], "(?<") && i+3 < len(src) && src[i+3] != '=' && src[i+3] != '!':
+			return true
+		}
+	}
+	return false
+}
+
+// regexStaticV4 checks, under version 4 and later, what Python TTP can't
+// read in the template's regexes: a named group in an inline re("...")
+// (a <vars> regex's is checked by varsStatic), and a raw "<" in a
+// {{ ... }} or a <vars> body, which breaks TTP's XML parse of the
+// template. Versions 1-3 keep their verdicts.
+func (g *gate1) regexStaticV4() {
+	if g.allow.Version < 4 {
+		return
+	}
+	ct := g.info.compiled
+	g.eachLine(func(l *tmplLine) {
+		for _, m := range varRe.FindAllString(l.text, -1) {
+			if strings.Contains(m, "<") {
+				g.breach(l, 0, "", "%s has a raw <, which breaks Python TTP's XML parse of the template: write &lt;", m)
+			}
+		}
+		for _, v := range l.vars {
+			for _, c := range v.calls {
+				if c.Name != "re" || len(c.Strs) == 0 {
+					continue
+				}
+				if _, isVar := ct.Vars[c.Strs[0]]; isVar {
+					continue
+				}
+				if namedGroup(c.Strs[0]) {
+					g.breach(l, 0, "", "{{ %s }}: regex %q has a named group, which Python TTP rejects or reads as a field of its own: use (?:...)", v.text, c.Strs[0])
+				}
+			}
+		}
+	})
+	for _, t := range g.info.xml.vars {
+		for i := t.line; i >= 1 && i <= len(g.info.lines); i++ {
+			text := g.info.lines[i-1]
+			if i == t.line {
+				// The body starts after the opening tag.
+				_, text, _ = strings.Cut(text, ">")
+			}
+			text = xmlCommentRe.ReplaceAllString(text, "")
+			end := strings.Index(strings.ToLower(text), "</v")
+			if end >= 0 {
+				text = text[:end]
+			}
+			if strings.Contains(text, "<") {
+				g.breach(nil, i, g.templateLine(i), "<vars> line has a raw <, which breaks Python TTP's XML parse of the template: write &lt;")
+			}
+			if end >= 0 {
+				break
+			}
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -17,7 +18,11 @@ var inlineCases = []struct {
 	{`[A-Za-z]+`, true, true},
 	{`\d+(?:\.\d+)?`, true, true},
 	{`(?i:up|down)`, true, true},
+	// A named group compiles when its name isn't the line's, but
+	// CheckInline refuses every one (namedInline).
 	{`(?P<state>up)`, true, true},
+	{`(?P<code>up)`, true, false}, // the line's own group name
+	{`(?P<v>up)`, true, false},
 	{`a\Z`, true, true},
 	// Go-only syntax pyre keeps: Python rejects it.
 	{`\pL+`, true, false},
@@ -40,10 +45,14 @@ var inlineCases = []struct {
 	{`\q`, false, false},
 }
 
+// namedInline reports whether re has a (?P<name>...) group, which
+// CheckInline refuses even where Python compiles it.
+func namedInline(re string) bool { return strings.Contains(re, "(?P<") }
+
 func TestCheckInline(t *testing.T) {
 	for _, c := range inlineCases {
 		err := CheckInline(c.re)
-		if want := c.goOK && c.py; (err == nil) != want {
+		if want := c.goOK && c.py && !namedInline(c.re); (err == nil) != want {
 			t.Errorf("CheckInline(%q) = %v, want ok %v", c.re, err, want)
 		}
 		if _, err := Compile(c.re); (err == nil) != c.goOK {

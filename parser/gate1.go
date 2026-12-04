@@ -379,10 +379,13 @@ func (g *gate1) allowlistStatic() {
 			g.breach(nil, n, g.templateLine(n), "tag <%s> is not on the template allowlist", name)
 		}
 	}
-	tag("vars", len(ct.Vars) > 0 || len(ct.VarsWithName) > 0 || len(g.info.xml.vars) > 0)
+	// Under version 4 a <vars> holding no variable is checked too
+	// (varsStatic); versions 1-3 keep their verdict on it (#570 review).
+	tag("vars", len(ct.Vars) > 0 || len(ct.VarsWithName) > 0 || (g.allow.Version >= 4 && len(g.info.xml.vars) > 0))
 	tag("lookup", len(ct.Lookups) > 0)
 	g.lookupStatic()
 	g.varsStatic()
+	g.regexStaticV4()
 	tag("input", len(ct.Inputs) > 0)
 	tag("output", len(ct.Outputs) > 0)
 	tag("macro", len(ct.Macros) > 0)
@@ -456,7 +459,7 @@ func (g *gate1) allowlistStatic() {
 						g.breach(l, 0, "", "{{ %s }}: %s needs one quoted string argument written inline", v.text, fn)
 					}
 				case conditionAddField:
-					if msg := g.addFieldProblem(args[i].c); msg != "" {
+					if msg := g.addFieldProblem(args[i].c, l.group); msg != "" {
 						g.breach(l, 0, "", "{{ %s }}: %s %s", v.text, fn, msg)
 					}
 				case conditionIgnoredHeaderText:

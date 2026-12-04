@@ -657,6 +657,38 @@ test('legendPairs reads a legend line as gate 1 checks it', () => {
     // No " - " between words: no pair.
     assert.deepEqual(legendPairs('Gateway of last resort is not set'), []);
     assert.deepEqual(legendPairs('a-b c-d'), []);
+    // A meaning ends where the legend's entry ends: at "," or ";", or two
+    // or more blanks, before the next "KEY - ", or at the line's end
+    // (#570 review).
+    assert.deepEqual(legendPairs('Codes: C - connected route - x, L - local'), [
+        { key: 'C', meaning: 'connected route - x' }, { key: 'L', meaning: 'local' }]);
+    assert.deepEqual(legendPairs('Codes: S - Switch - Layer 2, L - local'), [
+        { key: 'S', meaning: 'Switch - Layer 2' }, { key: 'L', meaning: 'local' }]);
+    assert.deepEqual(legendPairs('        U - in use      N - not in use, no aggregation'), [
+        { key: 'U', meaning: 'in use' }, { key: 'N', meaning: 'not in use, no aggregation' }]);
+    assert.deepEqual(legendPairs('        I - stand-alone s - suspended'), [
+        { key: 'I', meaning: 'stand-alone s - suspended' }]);
+    assert.deepEqual(legendPairs('Codes: C - connected; L - local,'), [
+        { key: 'C', meaning: 'connected' }, { key: 'L', meaning: 'local' }]);
+    assert.deepEqual(legendPairs('Q: U - Untagged, T - Tagged'), [
+        { key: 'U', meaning: 'Untagged' }, { key: 'T', meaning: 'Tagged' }]);
+});
+
+test('legendTables names no table after a one-letter label', () => {
+    const text = `Codes: * - Default VLAN, G - GVRP VLANs, R - Remote Port Mirroring VLANs, P - Primary, C - Community, I - Isolated
+       O - Openflow
+Q: U - Untagged, T - Tagged
+   x - Dot1x untagged, X - Dot1x tagged
+   G - GVRP tagged, M - Vlan-stack, H - VSN tagged
+
+    NUM    Status    Description                     Q Ports
+*   1      Active                                    U Po1(Te 0/0)
+    10     Active                                    T Te 0/1
+    20     Active                                    U Te 0/2
+`;
+    const tpl = gc.heuristicTemplate([{ name: 'v', text }]);
+    assert.match(tpl, /<lookup name="(codes|legend)" load="json">\n\{"U":"Untagged","T":"Tagged",/);
+    assert.doesNotMatch(tpl, /<lookup name="q"|lookup\("q"/);
 });
 
 const LEGEND_ROUTES = `Route codes

@@ -4426,55 +4426,35 @@
     // The name of the <vars> regex of an optional MAC (renderLine).
     const OPT_MAC = 'OPT_MAC';
 
-    // Whitespace and non-whitespace as gate 1's Go regexp reads \s and \S
-    // (ASCII).
-    const GO_S = '[\\t\\n\\f\\r ]';
-    const GO_NS = '[^\\t\\n\\f\\r ]';
-    const reQuote = s => s.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&');
-
     /**
-     * legendPairRe is gate 1's test of a legend pair (parser/gate1_v4.go
-     * legendPairRe): KEY at the line's start or after whitespace, "," or
-     * ";"; blanks, "-", blanks; the meaning; then the line's end, "," or
-     * ";", two blanks or a tab, or the next "KEY - " pair.
+     * LEGEND_ENTRY finds where a legend entry starts, as gate 1 reads it
+     * (parser/gate1_v4.go legendEntryRe, the same regex): at the line's
+     * start (after blanks and perhaps a "Label:" of words), after "," or
+     * ";", or after two or more blanks; then KEY, one word (Go's \S, ASCII
+     * whitespace); blanks, "-", blanks.
      */
-    function legendPairRe(key, meaning) {
-        return new RegExp(`(?:^|${GO_S}|[,;])${reQuote(key)}[ \\t]+-[ \\t]+${reQuote(meaning)}(?:$|[,;]|[ \\t]{2}|\\t|[ \\t]+${GO_NS}+[ \\t]+-[ \\t])`);
-    }
+    const LEGEND_ENTRY = /(?:^[ \t]*(?:[A-Za-z][A-Za-z0-9 _]*:[ \t]+)?|[,;][ \t]*|[ \t]{2,})([^\t\n\f\r ]+)[ \t]+-[ \t]+/g;
 
     /**
-     * legendPairs reads a legend line's "KEY - meaning" pairs (show ip
-     * route's "Codes: L - local, C - connected"), each one gate 1's test
-     * finds in the line: a word, a lone "-", and the meaning up to a ","
-     * or ";", two blanks or a tab, the next pair or the line's end.
+     * legendPairs reads a legend line's "KEY - meaning" entries (show ip
+     * route's "Codes: L - local, C - connected") by gate 1's rule
+     * (legendEntries in parser/gate1_v4.go): a meaning runs to where the
+     * next entry starts, or to the line's end, less the blanks, commas
+     * and semicolons it ends with. So it ends where the legend's entry
+     * ends: "N - not in use, no aggregation" is one entry.
      */
     function legendPairs(raw) {
-        const line = raw.replace(/[ \t]+$/, '');
-        const toks = [];
-        const re = /[^ \t]+/g;
+        const line = raw.replace(/[ \t\r]+$/, '');
+        const ms = [];
+        const re = new RegExp(LEGEND_ENTRY.source, 'g');
         let m;
-        while ((m = re.exec(line))) toks.push({ text: m[0], start: m.index, end: m.index + m[0].length });
+        while ((m = re.exec(line))) ms.push({ start: m.index, end: m.index + m[0].length, key: m[1] });
         const out = [];
-        const pairAt = j => j + 2 < toks.length && toks[j + 1].text === '-' && toks[j].text !== '-';
-        for (let i = 0; i < toks.length; i++) {
-            if (!pairAt(i)) continue;
-            const from = toks[i + 2].start;
-            let to = line.length;
-            const stop = line.slice(from).search(/[,;]|[ \t]{2}|\t/);
-            if (stop >= 0) to = from + stop;
-            for (let j = i + 3; j < toks.length; j++) {
-                if (toks[j].start >= to) break;
-                if (pairAt(j)) {
-                    to = toks[j - 1].end;
-                    break;
-                }
-            }
-            const key = toks[i].text;
-            const meaning = line.slice(from, to).trim();
-            if (!meaning || /[\r\n]/.test(meaning) || !legendPairRe(key, meaning).test(line)) continue;
-            out.push({ key, meaning });
-            while (i + 1 < toks.length && toks[i + 1].end <= to) i++;
-        }
+        ms.forEach((x, i) => {
+            const to = i + 1 < ms.length ? ms[i + 1].start : line.length;
+            const meaning = line.slice(x.end, to).replace(/[ \t,;]+$/, '');
+            if (meaning) out.push({ key: x.key, meaning });
+        });
         return out;
     }
 
@@ -4499,7 +4479,8 @@
                 const pairs = legendPairs(L.raw);
                 if (pairs.length < 2) return;
                 const label = /^\s*([A-Za-z][A-Za-z ]*?)\s*:\s/.exec(L.raw);
-                if (label && !pairs.some(p => p.key.startsWith(label[1]))) name = snake(label[1]);
+                // A one-letter label ("Q:") names no table (#570 review).
+                if (label && !pairs.some(p => p.key.startsWith(label[1]))) name = snake(label[1]).length > 1 ? snake(label[1]) : 'legend';
                 else if (L.index !== last + 1 || !name) name = 'legend';
                 last = L.index;
                 if (!byName.has(name)) {
@@ -4548,11 +4529,14 @@
             const names = new Set();
             const lineVars = tl => tl.parts.filter(isVar);
             g.lines.forEach(tl => lineVars(tl).forEach(p => names.add(p.name)));
+            // A child group's results key is one of the record's too
+            // (gate 1 refuses add_field naming either, #570 review).
+            g.children.forEach(c => names.add(c.name));
             g.lines.forEach(tl => {
                 const vs = values.get(tl);
                 if (!vs) return;
                 lineVars(tl).forEach((p, k) => {
-                    if (p.opt || p.join || p.rest || multiWord(p.type) || p.lookup || !vs[k]) return;
+                    if (p.opt || p.join || p.rest || multiWord(p.type) || p.lookup || !vs[k] || p.name.startsWith('_')) return;
                     const t = tables.find(x => vs[k].every(v => x.pairs.has(v)));
                     if (!t) return;
                     let field = `${p.name}_meaning`;

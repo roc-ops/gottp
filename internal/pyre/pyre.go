@@ -204,7 +204,9 @@ func compile(src string, matchOnly bool) (*Regexp, error) {
 // accepts compiles in Python, except for the Go-only syntax pyre keeps
 // (\p{...}, \P{...}, \z, (?<name>...)) and global flags, which Python
 // accepts only at the very start of the whole pattern: CheckInline rejects
-// those too. It returns nil when src compiles in both.
+// those too, and every named group (?P<name>...), since the line's regex
+// names its groups after the line's variables. It returns nil when src
+// compiles in both.
 func CheckInline(src string) error {
 	if _, err := translate(src, outInline); err != nil {
 		return err

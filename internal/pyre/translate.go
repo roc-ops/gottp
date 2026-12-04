@@ -33,7 +33,8 @@ const (
 	// and Go's \b and \B are read as Python's Unicode ones.
 	outVM
 	// outInline rejects the Go-only syntax pyre otherwise keeps (\p{...},
-	// \P{...}, \z, (?<name>...)) and every global flag, for CheckInline.
+	// \P{...}, \z, (?<name>...)), every global flag and every named
+	// group, for CheckInline.
 	outInline
 )
 
@@ -355,6 +356,12 @@ func (t *translator) group(start int) error {
 	case c == 'P':
 		switch {
 		case t.match('<'):
+			if t.inline {
+				// TTP's line regex names its groups after the line's
+				// variables: a named group there is a redefinition
+				// error or a field of its own.
+				return t.fail(start, "named group (?P<...>) inside a TTP line's regex, whose named groups are its variables: write (?:...)")
+			}
 			name, err := t.groupName(start, '>')
 			if err != nil {
 				return err
