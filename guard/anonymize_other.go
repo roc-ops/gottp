@@ -16,7 +16,9 @@ import (
 // as the guard's copy search does (copyFindings over otherParserFile, for
 // the values copySought takes), with the replaced values in place of the
 // samples' values, and judges each copy against the guard.yaml files as
-// that search's findings are.
+// that search's findings are. A label prefix of a longer name the run
+// replaces (labelOf) is accepted where it stands inside an accepted copy
+// of that name.
 func (r *anonRun) otherFileCopies() {
 	var values []sampleValue
 	for v := range r.mapping {
@@ -54,11 +56,32 @@ func (r *anonRun) otherFileCopies() {
 		}
 		sub.copyFindings(f, data, dir, nil)
 	}
+	// A label prefix of a longer name (labelOf) inherits the name's
+	// acceptance where it stands inside an accepted copy of the name in
+	// the same file: the guard reports the name there, not the label.
 	type key struct{ file, value string }
+	acceptedNames := map[key][][2]int{}
+	for i := range sub.findings {
+		f := &sub.findings[i]
+		if len(r.labelOf) > 0 && sub.accepted(f) {
+			k := key{f.File, f.value}
+			acceptedNames[k] = append(acceptedNames[k], f.copySpan)
+		}
+	}
+	insideAccepted := func(f *Finding) bool {
+		for _, name := range r.labelOf[f.value] {
+			for _, sp := range acceptedNames[key{f.File, name}] {
+				if sp[0] <= f.copySpan[0] && f.copySpan[1] <= sp[1] {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	seen := map[key]bool{}
 	for i := range sub.findings {
 		f := sub.findings[i]
-		if seen[key{f.File, f.value}] || sub.accepted(&f) {
+		if seen[key{f.File, f.value}] || sub.accepted(&f) || insideAccepted(&f) {
 			continue
 		}
 		seen[key{f.File, f.value}] = true

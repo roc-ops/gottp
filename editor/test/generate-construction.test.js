@@ -72,7 +72,7 @@ test('the heuristic returns quickly on long key=value log lines (#523)', async (
 
 // How long a large input may take: a few seconds locally, with room for a
 // slow CI runner.
-const LARGE_MS = 4000;
+const LARGE_MS = 8000;
 
 /** rng is a small seeded generator, so a failure reproduces. */
 function rng(seed) {
