@@ -40,7 +40,10 @@
     // 8: several "label: value" pairs on one line, quoted values, and the
     //    lines of a repeated block in its group (#517); labels right-aligned
     //    on their colon at one level, and tables under a "Label:" line (#515).
-    const GENERATOR_VERSION = 'generate-core/8';
+    // 9: date-times and durations as one value (#514), counter sentences
+    //    named by segment and unit (#516), digit-free lines that vary as
+    //    data (#518).
+    const GENERATOR_VERSION = 'generate-core/9';
 
     // ------------------------------------------------------------ samples
 
@@ -386,11 +389,244 @@
         return out;
     }
 
+    // ------------------------------------------------- values of words (#514)
+
+    // A date-time or duration is one value, whatever its spaces (#514):
+    // "2021-08-31 08:48:11 MSK", "Tue May 10 09:18:37.433 UTC",
+    // "Thu 27-Jan-11 12:07", "154 days, 19:16", "0 d, 0 h, 11 m, 54 s".
+    // Each word of the sample is one of these classes; spanAt reads a run
+    // of them that makes a date-time or a duration.
+    const MONTHS = new Set(['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec', 'january', 'february', 'march', 'april', 'june', 'july', 'august', 'september', 'october', 'november', 'december']);
+    const WEEKDAYS = new Set(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']);
+    // A duration's unit word.
+    const TIME_UNIT = /^(?:y|yrs?|years?|w|wks?|weeks?|d|days?|h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?)$/i;
+    // A clock time, maybe after a "*" or "." (an NTP sync mark).
+    const CLOCK = /^[*.]?\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:[AP]M)?$/;
+    // A date of numbers and maybe a month name ("2021-08-31", "08/31/2021",
+    // "27-Jan-11", "aug/16/1970").
+    const DATE = /^(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[-/][A-Za-z]{3,9}[-/]\d{2,4}|[A-Za-z]{3,9}[-/]\d{1,2}[-/]\d{2,4})$/;
+    // A compact duration ("22w0d", "1d02h", "6w6d").
+    const COMPACT = /^\d+[ywdhms](?:\d+[ywdhms])+$/;
+    // A timezone: a listed abbreviation, or an offset ("+05:30", "UTC+8",
+    // "GMT-05:00"). Any other capitalised word after a date-time ("CORE",
+    // "ACK", "ONT", "DOWN", "RST", "MCAST") is not part of it.
+    const ZONES = new Set(['UTC', 'UT', 'GMT', 'Z', 'ZULU', 'UCT', 'EST', 'EDT', 'CST', 'CDT', 'MST', 'MDT', 'PST', 'PDT', 'AKST', 'AKDT', 'HST', 'AST', 'ADT', 'NST', 'NDT',
+        'MSK', 'MSD', 'WET', 'WEST', 'BST', 'IST', 'CET', 'CEST', 'MET', 'MEST', 'EET', 'EEST', 'SAST', 'CAT', 'EAT', 'WAT', 'JST', 'KST', 'HKT', 'SGT', 'PHT', 'WIB', 'ICT', 'PKT', 'GST',
+        'AEST', 'AEDT', 'ACST', 'ACDT', 'AWST', 'NZST', 'NZDT', 'ART', 'BRT', 'BRA', 'BRST', 'AMT', 'CLT', 'COT', 'PET', 'VET', 'UYT', 'PYT', 'BOT', 'ECT', 'IDT', 'TRT']);
+    const OFFSET = /^(?:UTC|GMT)?[+-]\d{1,2}(?::?\d{2})?$/;
+    const isZone = w => ZONES.has(w) || (OFFSET.test(w) && (/^[A-Z]/.test(w) || /^[+-]\d{2}:?\d{2}$/.test(w)));
+
+    /** wordClass is a sample word's class for spanAt: 'wd', 'mon', 'num', 'year', 'clock', 'date', 'compact', 'zone', 'unit' or ''. */
+    function wordClass(w) {
+        if (!/\d/.test(w)) {
+            if (!/^[A-Za-z]+[.,]?$/.test(w)) return '';
+            const low = w.replace(/[.,]$/, '').toLowerCase();
+            if (WEEKDAYS.has(low)) return 'wd';
+            if (MONTHS.has(low)) return 'mon';
+            if (isZone(w)) return 'zone';
+            if (TIME_UNIT.test(w.replace(/,$/, ''))) return 'unit';
+            return '';
+        }
+        if (/^\d+,?$/.test(w)) return w.length - (w.endsWith(',') ? 1 : 0) === 4 ? 'year' : w.length - (w.endsWith(',') ? 1 : 0) <= 2 ? 'num' : 'int';
+        if (CLOCK.test(w.replace(/,$/, ''))) return 'clock';
+        if (DATE.test(w)) return 'date';
+        if (COMPACT.test(w)) return 'compact';
+        if (isZone(w)) return 'zone';
+        return '';
+    }
+
+    // A line that may hold a span: a clock, a date, a compact duration, a
+    // number before a time unit, or a weekday or month name (a quick test
+    // before the words are read).
+    const MAY_SPAN = /\d:\d\d|\d[-/.][\dA-Za-z]+[-/.]\d|[A-Za-z]{3}[-/]\d|\d[ywdhms]\d|\d,? +(?:y|yrs?|years?|w|wks?|weeks?|d|days?|h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?)\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,? +\d/i;
+
+    // The longest span of words spanAt reads.
+    const MAX_SPAN = 12;
+
+    /**
+     * spanAt reads a date-time or duration from word i of count words
+     * (word(k) is {core, cls}: the word without a bracket before it or a
+     * bracket after it, and its class; gap(k) is the spaces before word
+     * k): {end (exclusive), kind ('time', 'duration' or 'compact')}, or
+     * null. It needs two or more words; one word is one value already.
+     */
+    function spanAt(word, count, i, gap) {
+        // A span's words are one space apart (a table's columns are two or
+        // more: "4w2d      00:01:41" is two values), but for a day padded
+        // to two places after its month ("Mon Jan  2 16:12:20").
+        const close = k => gap(k) === 1 || (gap(k) === 2 && word(k).cls === 'num' && word(k).core.length === 1 && word(k - 1).cls === 'mon');
+        const cls = k => (k < count && k < i + MAX_SPAN && (k === i || (close(k) && cls(k - 1) !== null)) ? word(k).cls : null);
+        // Words glued to a comma end a date-time but not a duration's parts.
+        const comma = k => /,$/.test(word(k).core);
+        let k = i;
+        // A clock first: "18:57:38.347 UTC Mon Oct 19 2015".
+        if (cls(k) === 'clock' && !comma(k)) {
+            let j = k + 1;
+            if (cls(j) === 'zone') j++;
+            if (cls(j) === 'wd') j++;
+            // "… Apr 5 2025 UTC": a zone may follow the year.
+            if (cls(j) === 'mon' && cls(j + 1) === 'num' && cls(j + 2) === 'year') return { end: j + 3 + (!comma(j + 2) && cls(j + 3) === 'zone' ? 1 : 0), kind: 'time' };
+            return null;
+        }
+        // [weekday] month day [year] [clock] [zone] [year], with a year or
+        // a clock: "Tue May 10 09:18:37.433 UTC", "JAN  1 2000".
+        // [weekday] date [clock] [zone]: "Thu 27-Jan-11 12:07",
+        // "2021-08-31 08:48:11 MSK".
+        if (cls(k) === 'wd' && !comma(k) && (cls(k + 1) === 'mon' || cls(k + 1) === 'date')) k++;
+        if (cls(k) === 'mon' && cls(k + 1) === 'num') {
+            let j = k + 2;
+            let full = false;
+            // "Dec 4, 2026 07:08:17": the day may carry a comma when a year
+            // and a clock follow.
+            if (cls(j) === 'year' && (!comma(k + 1) || (!comma(j) && cls(j + 1) === 'clock'))) {
+                full = true;
+                j++;
+            }
+            if (!comma(j - 1) && cls(j) === 'clock') {
+                full = true;
+                j++;
+                const zoned = !comma(j - 1) && cls(j) === 'zone';
+                if (zoned) j++;
+                if (!comma(j - 1) && cls(j) === 'year') {
+                    j++;
+                    // "Thu Dec 4 07:09:20 2026 CDT": a zone after the year.
+                    if (!zoned && !comma(j - 1) && cls(j) === 'zone') j++;
+                }
+            }
+            return full ? { end: j, kind: 'time' } : null;
+        }
+        if (cls(k) === 'date' && !comma(k) && cls(k + 1) === 'clock') {
+            let j = k + 2;
+            if (!comma(j - 1) && cls(j) === 'zone') j++;
+            return { end: j, kind: 'time' };
+        }
+        if (k !== i) return null;
+        // A compact duration and a clock: "22w0d 19:16".
+        if (cls(k) === 'compact' && !comma(k) && cls(k + 1) === 'clock') return { end: k + 2, kind: 'compact' };
+        // Numbers with time units, then maybe a clock: "154 days, 19:16",
+        // "0 d, 0 h, 11 m, 54 s", "1 week, 3 days, 16 hours".
+        let j = k;
+        let n = 0;
+        while ((cls(j) === 'num' || cls(j) === 'int') && !comma(j) && cls(j + 1) === 'unit') {
+            n++;
+            j += 2;
+            if (!comma(j - 1)) break;
+        }
+        if (n >= 1 && comma(j - 1) && cls(j) === 'clock') {
+            n++;
+            j++;
+        }
+        // The last part's comma is no part of the duration.
+        return n >= 2 ? { end: j, kind: 'duration' } : null;
+    }
+
+    /** shapeOf is a word's shape as a regex: each run of digits "\d+", of letters "[A-Za-z]+", other characters escaped. */
+    const shapeOf = w => w.replace(/\d+|[A-Za-z]+|[^\dA-Za-z]/g, s => (/\d/.test(s) ? '\\d+' : /[A-Za-z]/.test(s) ? '[A-Za-z]+' : (s === '|' ? '\\x7c' : s === '"' ? '\\x22' : s.replace(/[.*+?^${}()[\]\\]/g, '\\$&'))));
+
+    /** classRe is the regex of a span's word (a word of valueTokens), its "," optional. */
+    function classRe(w) {
+        const core = w.core.replace(/,$/, '');
+        let re;
+        switch (w.cls) {
+        case 'wd': re = '[A-Za-z]{3,9}'; break;
+        case 'mon': re = '[A-Za-z]{3,9}\\.?'; break;
+        case 'num': case 'year': case 'int': re = '\\d+'; break;
+        case 'clock': re = '[*.]?\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\.\\d+)?(?:[AP]M)?'; break;
+        // (No "|" in a pattern: it would split the capture's functions.)
+        case 'zone': re = /\d/.test(core) ? '(?:[A-Z]{3})?[+-]\\d{1,2}(?::?\\d{2})?' : '[A-Z]{1,5}'; break;
+        case 'unit': re = '[A-Za-z]+'; break;
+        case 'compact': re = '\\d+[a-z](?:\\d+[a-z])+'; break;
+        default: re = shapeOf(core);
+        }
+        return re + ',?';
+    }
+
+    // A duration of numbers with time units, maybe a clock last: one
+    // pattern for every length ("3 days, 4 hours" and "1 year, 2 weeks, …").
+    const DURATION_RE = '\\d+ +[A-Za-z]+(?:,? +\\d+ +[A-Za-z]+){0,6}(?:,? +\\d{1,2}:\\d{2}(?::\\d{2})?)?';
+
+    /**
+     * valueTokens is a line's words (tokensOf) with each date-time or
+     * duration of two or more words joined into one (#514): {text, start,
+     * end, span: {kind, pre, suf, re}}, text the raw text from its first
+     * word to its last, pre a bracket glued before it, suf a "," or bracket
+     * glued after it, re its words' pattern (classRe, one space or more
+     * between them).
+     */
+    function valueTokens(raw, tokens) {
+        if (tokens.length < 2 || !MAY_SPAN.test(raw)) return tokens;
+        // Each word's brackets, separator and class, worked out when
+        // spanAt first asks.
+        const words = new Array(tokens.length);
+        const word = k => {
+            if (!words[k]) {
+                const t = tokens[k].text;
+                const m = t.match(/^([([]?)(.*?)([)\]]?[,;]?)$/);
+                const w = m[2] ? { core: m[2], pre: m[1], suf: m[3] } : { core: t, pre: '', suf: '' };
+                // A comma inside a span is a word's own ("days,"): classes
+                // read the core with it, so spanAt sees it.
+                if (w.suf.endsWith(',') && !/^[)\]]/.test(w.suf)) {
+                    w.core += ',';
+                    w.suf = w.suf.slice(0, -1);
+                }
+                w.cls = wordClass(w.core);
+                words[k] = w;
+            }
+            return words[k];
+        };
+        // A span starts at a word with a digit or a weekday or month name.
+        const mayStart = t => /\d/.test(t) || /^[A-Za-z]{3,9}[.,]?$/.test(t);
+        const out = [];
+        for (let i = 0; i < tokens.length;) {
+            // A bracket opens a span only on its first word, and closes it
+            // only on its last.
+            const sp = mayStart(tokens[i].text) && (word(i).suf === '' || word(i).suf === ',') ? spanAt(word, tokens.length, i, k => tokens[k].start - tokens[k - 1].end) : null;
+            let ok = !!sp;
+            for (let k = i; ok && k < sp.end; k++) ok = (k === i || word(k).pre === '') && (k === sp.end - 1 || word(k).suf === '');
+            if (!ok) {
+                out.push(tokens[i]);
+                i++;
+                continue;
+            }
+            const first = tokens[i];
+            const last = tokens[sp.end - 1];
+            const text = raw.slice(first.start, last.end);
+            let suf = word(sp.end - 1).suf;
+            // The last word's comma ends the value.
+            if (/,$/.test(word(sp.end - 1).core)) suf = ',' + suf;
+            const re = words.slice(i, sp.end).map(classRe).join(' +');
+            out.push({ text, start: first.start, end: last.end, span: { kind: sp.kind, pre: word(i).pre, suf, re } });
+            i = sp.end;
+        }
+        return out;
+    }
+
+    /**
+     * markSequence sets seqNo on the lines of a sequence-numbered list
+     * ("10 match community blue", "20 set local-preference 200"): two or
+     * more lines in a row at one indent, each led by a number, the
+     * numbers multiples of five that rise. The words after such a number
+     * are the line's rule, not its name (#516).
+     */
+    function markSequence(lines) {
+        const lead = L => (L.kind !== 'blank' && L.tokens.length >= 2 && /^\d+$/.test(L.tokens[0].text) ? Number(L.tokens[0].text) : -1);
+        for (let i = 0; i < lines.length;) {
+            let j = i + 1;
+            const n = lead(lines[i]);
+            if (n > 0 && n % 5 === 0) {
+                while (j < lines.length && lines[j].indent === lines[i].indent && lead(lines[j]) > lead(lines[j - 1]) && lead(lines[j]) % 5 === 0) j++;
+                if (j - i >= 2) for (let k = i; k < j; k++) lines[k].seqNo = true;
+            }
+            i = j;
+        }
+    }
+
     /** lineInfo describes one sample line. */
     function lineInfo(raw, sample, index) {
         const indent = raw.match(/^\s*/)[0];
         const body = raw.slice(indent.length).replace(/\s+$/, '');
         const info = { raw: raw.replace(/\s+$/, ''), sample, index, indent, body, tokens: tokensOf(raw) };
+        info.vtokens = valueTokens(info.raw, info.tokens);
         if (!body) info.kind = 'blank';
         else if (isSeparatorLine(body)) info.kind = 'sep';
         else {
@@ -512,7 +748,7 @@
                 // rows of data that aren't label: value lines.
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
-                const rows = depth < 3 && L.tokens.length >= 2 ? tableRows(lines, j) : [];
+                const rows = depth < 3 && L.tokens.length >= 2 && !L.notHeader ? tableRows(lines, j) : [];
                 if (rows.length > 0) {
                     items.push({ kind: 'void', line: L });
                     for (let k = i + 1; k < j; k++) items.push({ kind: 'sep', line: lines[k] });
@@ -734,8 +970,13 @@
      * makes data). Returns {lines, headers, span}, lines being the header and
      * separator lines in order, or null.
      */
-    function findStack(lines, i, bodies) {
+    function findStack(lines, i, bodies, vary) {
         if (lines[i].kind !== 'text') return null;
+        // A line in a run of its own shape after a data line or one that
+        // varies ("user-group ReadWrite", then "auth-protocol sha" and
+        // "priv-protocol aes") is no header (#518).
+        const P = i > 0 ? lines[i - 1] : null;
+        if (P && (P.kind === 'data' || (bodies && P.kind === 'text' && varies(P, bodies))) && P.indent === lines[i].indent && P.tokens.length === lines[i].tokens.length && !P.kv && sameStarts(P, lines[i])) return null;
         let j = i;
         while (j < lines.length && j - i < MAX_STACK && (lines[j].kind === 'text' || lines[j].kind === 'sep')) j++;
         const headers = lines.slice(i, j).filter(l => l.kind === 'text');
@@ -744,6 +985,7 @@
         if (!lines[j] || !lines[j].hasDigit) return null;
         if (headers.some(h => /[:;]|\.\./.test(h.body))) return null;
         if (bodies && headers.slice(0, -1).some(h => varies(h, bodies))) return null;
+        if (vary && headers.some(vary)) return null;
         const rows = stackRows(lines, j);
         if (rows.length === 0 || !aligned(bottom, rows[0])) return null;
         const { cols } = rowColumns(rows);
@@ -1345,7 +1587,7 @@
                 if (p.lit !== undefined) p.lit.split(/[ \t]+/).filter(Boolean).forEach(w => parts.push({ lit: w }));
                 else parts.push(p);
             });
-            sp = { of: tl.parts, n: tl.parts.length, parts, fixed: parts.filter(p => !multiWord(p.type) && !p.rest && !p.opt).length, need: parts.filter(p => !p.opt).length };
+            sp = { of: tl.parts, n: tl.parts.length, parts, fixed: parts.filter(p => !multiWord(p.type) && !p.rest && !p.opt && !p.span).length, need: parts.filter(p => !p.opt).length };
             simPartsOf.set(tl, sp);
         }
         return sp;
@@ -1465,6 +1707,26 @@
                         return true;
                     }
                 }
+            } else if (p.span) {
+                // A date-time or duration (#514): words from ti, the
+                // longest first (its greedy pattern), at most MAX_SPAN, with
+                // the text glued before and after it.
+                const pre = p.prefix || '';
+                const suf = p.suffix || '';
+                if (toks[ti].text.startsWith(pre)) {
+                    const from = toks[ti].start + pre.length;
+                    const pat = shapeRegex(p.re);
+                    for (let e = Math.min(toks.length, ti + MAX_SPAN); e > ti; e--) {
+                        spend(1);
+                        const to = toks[e - 1].end - suf.length;
+                        if (to <= from || !toks[e - 1].text.endsWith(suf)) continue;
+                        const text = s.raw.slice(from, to);
+                        if (pat.test(text) && go(pi + 1, e)) {
+                            caps.push(text);
+                            return true;
+                        }
+                    }
+                }
             } else if (p.rest) {
                 // The rest of the line (a padded label's whole value, #509):
                 // words separated by spaces, or nothing when it may be empty.
@@ -1538,38 +1800,256 @@
     // The most words a statement value's name takes from its segment.
     const SEGMENT_WORDS = 3;
 
+    // Words that are values, never names (#518): states, modes, "none".
+    const VALUE_WORDS = new Set(['up', 'down', 'full', 'half', 'auto', 'connected', 'notconnect', 'disabled', 'enabled', 'disable', 'enable', 'none', 'true', 'false', 'yes',
+        'on', 'off', 'active', 'inactive', 'unknown', 'never', 'ok', 'administratively', 'unsupported', 'supported', 'unset']);
+    // A unit word: what a number measures or counts by (#516): "bytes",
+    // "Kbit/sec", "usec", "%", "dBm". A unit names its number only with
+    // the label words before it ("MTU 1500 bytes" → mtu_bytes), or with
+    // the label of the sentence's segment before when it has none
+    // ("input rate 0 bits/sec, 0 packets/sec" → input_rate_packets_sec).
+    const UNIT_WORD = /^(?:[kmgt]?(?:bits?|bytes?|bps)|[a-z%]+\/[a-z]+|%|dbm?v?|dbi|m?w|m?v|ma|[mun]?secs?|ms|us|ns|seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|years?|[kmg]?pps|[kmg]?hz|rpm|celsius|degrees?|kb|mb|gb|tb)$/i;
+    // A time unit after a number that starts a longer phrase: "5 minute
+    // input rate" (#516).
+    // The singular only: "20 minutes and 20 seconds" is no interval.
+    const INTERVAL_UNIT = /^(?:second|minute|hour|sec|min)$/i;
+
+    /** nameWord is a literal part's word for a name (brackets and a trailing ",.:;" dropped), or '' (no literal, a number, a value word). */
+    function nameWord(q) {
+        if (!q || q.lit === undefined) return '';
+        const w = q.lit.replace(/^[([]+/, '').replace(/[)\],.:;]+$/, '');
+        if (!/^[A-Za-z%][A-Za-z_/%-]*$/.test(w) || VALUE_WORDS.has(w.toLowerCase())) return '';
+        return w;
+    }
+
+    const nameOf = words => snake(words.map(w => (w === '%' ? 'percent' : w)).join(' '));
+
+    /**
+     * segmentsOf is each part's segment of a sentence (#516): a "," ";" "|"
+     * or closing bracket ends one (after the word it's glued to), and an
+     * opening bracket starts one ("Received 0 broadcasts (7 multicasts)").
+     */
+    function segmentsOf(parts) {
+        let seg = 0;
+        return parts.map((p, idx) => {
+            const head = p.lit !== undefined ? p.lit : p.prefix || '';
+            const tail = p.lit !== undefined ? p.lit : p.suffix || '';
+            // A word in brackets of its own ("(c)") is one word of the segment.
+            const whole = p.lit !== undefined && /^[([].*[)\]][,;]?$/.test(p.lit);
+            if (idx > 0 && /^[([]/.test(head) && !whole) seg++;
+            const s = seg;
+            if (/[;,|]$/.test(tail) || (/[)\]]$/.test(tail) && !whole)) seg++;
+            return s;
+        });
+    }
+
+    /**
+     * counterNames names the values of a sentence (#516), each from the
+     * words of its own segment: the label words before it (less a unit
+     * word that belongs to the value before), plus, for a number that is
+     * the segment's last value, the one word after it, else the words
+     * after it when there are none before ("MTU 1500 bytes" → mtu_bytes,
+     * "0 input errors" → input_errors, "Received 0 broadcasts" →
+     * received_broadcasts). A segment of a number and a unit only takes
+     * the label of the segment before ("0 packets/sec" → input_rate_
+     * packets_sec). "5 minute input rate" names the 5 load_interval.
+     * Returns, per part index, the name wanted, or '' when the segment
+     * has no word to give.
+     */
+    // An ACL rule's action after its sequence number ("10 permit tcp any
+    // …"): the words after the number are the rule, not its name.
+    const ACL_ACTION = /^(?:permit|deny|remark|evaluate|dynamic|reflect)$/i;
+
+    function counterNames(parts, opts = {}) {
+        const seg = segmentsOf(parts);
+        const vars = [];
+        // A captured unit right after a number is that number's: it is
+        // named <number's name>_unit, and is no value of the segment.
+        const units = new Map(); // unit part index → number part index
+        parts.forEach((p, i) => {
+            if (p.lit !== undefined) return;
+            if (p.unit && i > 0 && ['int', 'sint', 'float'].includes(parts[i - 1].type) && seg[i - 1] === seg[i]) units.set(i, i - 1);
+            else vars.push(i);
+        });
+        const out = new Map();
+        let label = [];
+        const clean = ws => ws.filter(w => w && w.length > 1 && !STOPWORDS.has(w.toLowerCase()));
+        // The words after a value name it ("135 unknown protocol drops"),
+        // but for an ACL rule's sequence number ("10 permit tcp any …") or
+        // the number leading a line of a sequence-numbered list (opts.seq,
+        // "20 set local-preference 200"): those words are the rule.
+        const ruleAfter = (idx, at) => (ACL_ACTION.test(nameWord(parts[at]) || '') && parts.slice(0, idx).every(p => p.lit === undefined || !/[A-Za-z]/.test(p.lit))) || (opts.seq && idx === vars[0] && idx === 0);
+        vars.forEach((idx, n) => {
+            const prevVar = n > 0 && seg[vars[n - 1]] === seg[idx];
+            const nextVar = n + 1 < vars.length && seg[vars[n + 1]] === seg[idx];
+            let from = idx;
+            while (from > 0 && seg[from - 1] === seg[idx] && parts[from - 1].lit !== undefined) from--;
+            let before = parts.slice(from, idx).map(nameWord);
+            // The word right after the value before is its unit.
+            if (prevVar && before.length && UNIT_WORD.test(before[0])) before = before.slice(1);
+            before = clean(before).slice(-SEGMENT_WORDS);
+            // A captured unit after the number: the words after it.
+            const unitVar = units.has(idx + 1);
+            let to = idx + (unitVar ? 2 : 1);
+            const at = to;
+            while (to < parts.length && seg[to] === seg[idx] && parts[to].lit !== undefined) to++;
+            const afterAll = parts.slice(at, to).map(nameWord);
+            const numeric = ['int', 'sint', 'float'].includes(parts[idx].type);
+            if (numeric && (nextVar || unitVar) && afterAll.length > 0 && (unitVar || (afterAll.length > 1 && INTERVAL_UNIT.test(afterAll[0]))) && before.length === 0 &&
+                (!unitVar || parts[idx + 1].interval)) {
+                out.set(idx, 'load_interval');
+                return;
+            }
+            // "up 154 days, 19:16": the time up.
+            if (parts[idx].span && before.length === 0 && /^up$/i.test(nameWord(parts[idx - 1]) || (parts[idx - 1] && parts[idx - 1].lit) || '')) {
+                out.set(idx, 'uptime');
+                return;
+            }
+            const after = clean(nextVar ? (UNIT_WORD.test(afterAll[0] || '') ? [afterAll[0]] : []) : afterAll).slice(0, SEGMENT_WORDS);
+            // A number opening a bracket, before a plural or a unit and
+            // more words: the words after name it ("(988 matches)",
+            // "(updated 3 seconds ago)"). A unit alone keeps its label
+            // ("(max data segment is 1460 bytes)", "RX 12 (3 KB)").
+            const bracketed = numeric && after.length > 0 && (/^[([]/.test(parts[idx].prefix || '') || (from < idx && /^[([]/.test(parts[from].lit || ''))) &&
+                !after.every(w => UNIT_WORD.test(w)) && (UNIT_WORD.test(after[0]) || /[a-z]s$/i.test(after[0]));
+            let words = [];
+            if (bracketed) {
+                words = after;
+            } else if (before.length) {
+                // A number takes the one word after it that says what it
+                // counts ("MTU 1500 bytes", "Received 0 broadcasts").
+                words = before.concat(numeric && after.length === 1 ? after : []);
+                label = before;
+            } else if (after.length && !ruleAfter(idx, at)) {
+                words = after.every(w => UNIT_WORD.test(w)) && label.length ? label.concat(after) : after;
+            }
+            out.set(idx, nameOf(words));
+        });
+        units.forEach((num, idx) => out.set(idx, out.get(num) ? `${out.get(num)}_unit` : ''));
+        return out;
+    }
+
+    // A word's brackets and separator glued to it: "(", "ARPA,", "sec)".
+    const AFFIX = /^([([]?)(.*?)([)\]]?[,;]?)$/;
+    const balanced = w => (w.match(/\(/g) || []).length === (w.match(/\)/g) || []).length && (w.match(/\[/g) || []).length === (w.match(/\]/g) || []).length;
+
+    /**
+     * affixOf splits a word into {pre, core, suf}: a bracket glued before
+     * it, a bracket and "," or ";" glued after it. A bracket stays in the
+     * value when it pairs with one inside it ("9.9(0.0)", "Gi0/1(uplink)").
+     */
+    function affixOf(text) {
+        const m = text.match(AFFIX);
+        if (!m[2] || /^[([]?[)\]]?[,;]?$/.test(text)) return { pre: '', suf: '', core: text };
+        let [, pre, core, suf] = m;
+        if (!balanced(core)) {
+            // Give the brackets back, the closing one first.
+            const close = suf.match(/^[)\]]/);
+            if (close && balanced(core + close[0])) {
+                core += close[0];
+                suf = suf.slice(1);
+            } else if (pre && balanced(pre + core)) {
+                core = pre + core;
+                pre = '';
+            } else {
+                core = pre + core + (close ? close[0] : '');
+                pre = '';
+                if (close) suf = suf.slice(1);
+            }
+        }
+        return { pre, suf, core };
+    }
+
+    /**
+     * capturePart is the capture of the words toks (one per line, in one
+     * place): a date-time or duration (#514) is one value of its pattern;
+     * a bracket or separator glued to every word is literal text around
+     * the capture ("({{ x }}", "{{ encapsulation }},"); else the words'
+     * type.
+     */
+    function capturePart(toks) {
+        const ws = toks.map(t => {
+            if (t.span) return { pre: t.span.pre, suf: t.span.suf, core: t.text.slice(t.span.pre.length, t.text.length - t.span.suf.length), span: t.span };
+            return affixOf(t.text);
+        });
+        const samePre = ws.every(w => w.pre === ws[0].pre);
+        const sameSuf = ws.every(w => w.suf === ws[0].suf);
+        const pre = samePre ? ws[0].pre : '';
+        const suf = sameSuf ? ws[0].suf : '';
+        const cores = ws.map(w => (samePre ? '' : w.pre) + w.core + (sameSuf ? '' : w.suf));
+        const part = {};
+        if (pre) part.prefix = pre;
+        if (suf) part.suffix = suf;
+        if (!ws.some(w => w.span)) {
+            // Unit words that differ ("Kbit/sec", "Kbit"; "5 minute", "30
+            // second"): the unit of the number before (counterNames).
+            if (cores.every(c => UNIT_WORD.test(c))) {
+                part.unit = true;
+                if (cores.every(c => INTERVAL_UNIT.test(c))) part.interval = true;
+            }
+            // A label-less compact duration ("3d04h") is named for its
+            // kind, as a span is.
+            if (cores.every(c => COMPACT.test(c))) part.spanName = 'duration';
+            return Object.assign(part, { type: colType(cores.map(tokType)) });
+        }
+        let re;
+        const res = ws.map((w, k) => (w.span && samePre && sameSuf ? w.span.re : cores[k].split(/ +/).map(x => shapeOf(x) + ',?').join(' +')));
+        const n = cores.map(c => c.split(/ +/).length);
+        if (ws.every(w => w.span && w.span.kind === 'duration')) re = DURATION_RE;
+        else if (res.every(r => r === res[0])) re = res[0];
+        else if (n.every(x => x === n[0])) {
+            const cols = res.map(r => r.split(' +'));
+            re = cols[0].map((c, k) => (cols.every(x => x[k] === c) ? c : '\\S+')).join(' +');
+        } else {
+            const lo = Math.min(...n);
+            const hi = Math.max(...n);
+            re = `\\S+(?: +\\S+){${lo - 1},${hi - 1}}`;
+        }
+        // A label-less date-time or duration is named for its kind.
+        const kinds = new Set(ws.map(w => (w.span ? (w.span.kind === 'time' ? 'timestamp' : 'duration') : '')));
+        if (kinds.size === 1 && !kinds.has('')) part.spanName = [...kinds][0];
+        return Object.assign(part, { type: 're', re, span: true });
+    }
+
     /**
      * stmtLines turns a cluster of statement lines (one key) into template
      * lines: words the same in every line stay literal, everything else is
-     * captured, and digit-bearing tokens are always captured. Lines whose
-     * word counts differ keep their lead literal and capture the rest as one
+     * captured, and digit-bearing tokens are always captured. A date-time
+     * or duration is one word here (valueTokens, #514). Lines whose word
+     * counts differ keep their lead literal and capture the rest as one
      * ORPHRASE (anchored by the lead).
      */
     function stmtLines(group, cluster) {
         if (cluster.kv && !cluster.noPairs && cluster.lines.some(l => l.pairs)) return pairLines(group, cluster);
+        // Date-times and durations as one word (#514), unless that makes
+        // lines of one word count differ ("MON JAN 01 2001 00:00:00" and
+        // "MON JAN 01 2001  00:00:00", a clock one or two spaces after).
+        const count = f => new Set(cluster.lines.map(l => f(l).length)).size;
+        const merged = count(l => l.vtokens || l.tokens) === 1 || count(l => l.tokens) !== 1;
+        const toksOf = l => (merged && l.vtokens) || l.tokens;
         const first = cluster.lines[0];
         const leadLen = cluster.leadLen;
         const leadName = snake(cluster.leadText) || '';
-        const counts = new Set(cluster.lines.map(l => l.tokens.length));
+        const counts = new Set(cluster.lines.map(l => toksOf(l).length));
         const out = [];
-        const leadParts = first.tokens.slice(0, leadLen).map(t => ({ lit: t.text }));
+        const leadParts = toksOf(first).slice(0, leadLen).map(t => ({ lit: t.text }));
         // A label: value line seen once can't tell fixed words from values:
         // its whole value is captured.
-        if (cluster.kv && cluster.lines.length === 1 && first.tokens.length > leadLen) counts.add(-1);
-        const anchored = first.tokens.slice(0, leadLen).some(t => isAnchor(t.text));
+        if (cluster.kv && cluster.lines.length === 1 && toksOf(first).length > leadLen) counts.add(-1);
+        const anchored = toksOf(first).slice(0, leadLen).some(t => isAnchor(t.text));
         if (counts.size > 1 && leadLen > 0 && anchored) {
-            const rest = cluster.lines.map(l => l.tokens.slice(leadLen).map(t => t.text));
+            const rest = cluster.lines.map(l => toksOf(l).slice(leadLen));
             if (rest.every(r => r.length > 0)) {
                 const multi = rest.some(r => r.length > 1);
-                const type = multi ? 'phrase' : colType(rest.map(r => tokType(r[0])));
-                out.push({ indent: first.indent, parts: leadParts.concat([{ name: uniqueName(group, leadName), type }]), from: cluster, src: cluster.lines });
+                const cap = multi ? { type: 'phrase' } : capturePart(rest.map(r => r[0]));
+                out.push({ indent: first.indent, parts: leadParts.concat([Object.assign({ name: uniqueName(group, leadName) }, cap)]), from: cluster, src: cluster.lines });
                 return out;
             }
             // Some lines have nothing after the lead: split by count.
         }
         const byCount = new Map();
         cluster.lines.forEach(l => {
-            const k = l.tokens.length;
+            const k = toksOf(l).length;
             if (!byCount.has(k)) byCount.set(k, []);
             byCount.get(k).push(l);
         });
@@ -1578,15 +2058,16 @@
         const shared = new Map();
         byCount.forEach(ls => {
             const inLine = new Set();
-            const n = ls[0].tokens.length;
+            const n = toksOf(ls[0]).length;
             const parts = [];
             for (let p = 0; p < n; p++) {
-                const vals = ls.map(l => l.tokens[p].text);
+                const toks = ls.map(l => toksOf(l)[p]);
+                const vals = toks.map(t => t.text);
                 const constant = vals.every(v => v === vals[0]);
-                if (p < leadLen || (constant && !/\d/.test(vals[0]) && !UNSAFE.test(vals[0]))) {
+                if (p < leadLen || (constant && !/\d/.test(vals[0]) && !UNSAFE.test(vals[0]) && !toks[0].span)) {
                     parts.push({ lit: vals[0] });
                 } else {
-                    parts.push({ type: colType(vals.map(tokType)), vals });
+                    parts.push(capturePart(toks));
                 }
             }
             if (!parts.some(p => p.lit === undefined)) {
@@ -1596,51 +2077,39 @@
                 const rest = parts.splice(from);
                 if (rest.length > 1 && !parts.some(q => isAnchor(q.lit))) {
                     // No word to anchor a phrase: capture each word.
-                    rest.forEach((q, k) => parts.push({ type: colType(ls.map(l => tokType(l.tokens[from + k].text))), vals: [] }));
+                    rest.forEach((q, k) => parts.push(capturePart(ls.map(l => toksOf(l)[from + k]))));
+                } else if (rest.length > 1) {
+                    parts.push({ type: 'phrase' });
                 } else {
-                    const vals = ls.map(l => l.tokens.slice(from).map(t => t.text).join(' '));
-                    parts.push({ type: rest.length > 1 ? 'phrase' : colType(vals.map(tokType)), vals });
+                    parts.push(capturePart(ls.map(l => toksOf(l)[from])));
                 }
             }
-            // Names: the label of a label: value line; the words before the
-            // value in its own segment, with the unit word after a number
-            // ("MTU 1500 bytes," → mtu_bytes); else the word after a number
-            // ("5 minute", "12 no buffer"); else the nearest literal word
-            // before; else the lead.
-            const nvars = parts.filter(p => p.lit === undefined).length;
+            // Names: from the value's own segment of the sentence
+            // (counterNames, #516), prefixed with the label of a label:
+            // value line; else the nearest literal word before; else the
+            // lead.
+            const named = counterNames(parts, { seq: ls.every(l => l.seqNo) });
+            let firstVar = true;
             parts.forEach((p, idx) => {
                 if (p.lit !== undefined) return;
-                const word = s => s && s.lit !== undefined && /^[A-Za-z][A-Za-z_-]*[,.:;]?$/.test(s.lit) ? snake(s.lit) : '';
-                const next = word(parts[idx + 1]);
-                // The segment: back to the previous value or a ";", "," or "|"
-                // ("online cm 3 ; offline cm 0" → online_cm, offline_cm), at
-                // most SEGMENT_WORDS words, stop words left out.
-                const seg = [];
-                for (let b = idx - 1; b >= 0 && seg.length < SEGMENT_WORDS; b--) {
-                    const q = parts[b];
-                    if (q.lit === undefined || /[;,|]$/.test(q.lit)) break;
-                    const w = word(q);
-                    if (w && !STOPWORDS.has(w) && w.length > 1) seg.unshift(w);
+                let want = named.get(idx) || '';
+                if (cluster.kv) {
+                    if (firstVar || !want) want = leadName || want;
+                    else if (leadName && !want.startsWith(leadName)) want = `${leadName}_${want}`;
                 }
-                // A word after a number is its unit when it ends the segment
-                // ("2 weeks,", "3 days" at the end); one followed by another
-                // value labels that value ("used 4 free 12").
-                const after = parts[idx + 2];
-                const unit = next && ['int', 'sint', 'float'].includes(p.type) &&
-                    (!after || /[;,|]$/.test(parts[idx + 1].lit) || (after.lit !== undefined && /^[;,|]/.test(after.lit))) ? next : '';
-                let prev = '';
-                for (let b = idx - 1; b >= 0; b--) {
-                    const w = word(parts[b]);
-                    if (w && !STOPWORDS.has(w) && w.length > 1) {
-                        prev = w;
-                        break;
+                firstVar = false;
+                if (!want) {
+                    let prev = '';
+                    for (let b = idx - 1; b >= 0; b--) {
+                        const w = snake(nameWord(parts[b]));
+                        if (w && !STOPWORDS.has(w) && w.length > 1) {
+                            prev = w;
+                            break;
+                        }
                     }
+                    const next = snake(nameWord(parts[idx + 1]));
+                    want = prev || (VALUE_WORDS.has(leadName) ? '' : leadName) || (next && !STOPWORDS.has(next) ? next : '') || cluster.fallbackName || p.spanName || 'value';
                 }
-                let want;
-                if (cluster.kv) want = nvars > 1 && next && p.type !== 'word' ? `${leadName}_${next}` : leadName;
-                else if (seg.length || unit) want = seg.concat(unit ? [unit] : []).join('_');
-                else if (next && ['int', 'sint', 'float'].includes(p.type)) want = next;
-                else want = prev || leadName || (next && !STOPWORDS.has(next) ? next : '') || cluster.fallbackName || 'value';
                 if (shared.has(want) && !inLine.has(shared.get(want))) {
                     p.name = shared.get(want);
                 } else {
@@ -1648,7 +2117,6 @@
                     if (!shared.has(want)) shared.set(want, p.name);
                 }
                 inLine.add(p.name);
-                delete p.vals;
             });
             out.push({ indent: ls[0].indent, parts, from: cluster, src: ls });
         });
@@ -1802,15 +2270,19 @@
     /** clusterKey groups statement lines that one template line should match. */
     function stmtKey(L) {
         if (L.kv) {
-            const leadTokens = tokensOf(L.raw).findIndex(t => t.text.includes(L.kv.sep));
+            const leadTokens = (L.vtokens || tokensOf(L.raw)).findIndex(t => t.text.includes(L.kv.sep));
             const leadLen = leadTokens + 1;
             return { key: `kv|${L.indent}|${L.kv.label}|${L.kv.sep}`, leadLen, leadText: L.kv.label, kv: true };
         }
-        const t0 = L.tokens[0].text;
-        if (!/\d/.test(t0) && !UNSAFE.test(t0)) {
+        // A date-time or duration is one word (#514): a line led by one
+        // ("Tue May 10 …") is keyed by its type, not by its weekday.
+        const toks = L.vtokens || L.tokens;
+        const t0 = toks[0].text;
+        if (!toks[0].span && !/\d/.test(t0) && !UNSAFE.test(t0)) {
             return { key: `w|${L.indent}|${t0}`, leadLen: 1, leadText: t0.replace(/[,.:;]$/, '') };
         }
-        return { key: `t|${L.indent}|${L.tokens.map(t => tokType(t.text)).join(',')}`, leadLen: 0, leadText: '' };
+        // Led by a date-time: "v|", a heading line as a word is (stmtGroups).
+        return { key: `${toks[0].span ? 'v' : 't'}|${L.indent}|${toks.map(t => (t.span ? t.span.kind : tokType(t.text))).join(',')}`, leadLen: 0, leadText: '' };
     }
 
     function addCluster(clusters, L, order) {
@@ -1830,6 +2302,7 @@
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set() };
         const all = samples.map(s => splitLines(s.text).map((raw, i) => lineInfo(raw, s.name, i)));
         all.forEach(markPadded);
+        all.forEach(markSequence);
         // A label padded in one place is one everywhere (one group matches
         // it), also where its words are further apart ("PCB      Version :").
         const padded = new Set(all.flat().filter(L => L.pkv).map(pkvKey));
@@ -1871,6 +2344,57 @@
      * stay ignorable text.
      */
     function promoteText(all) {
+        const key = L => `${L.indent}|${L.tokens[0].text}`;
+        // A line whose words differ between its occurrences in one sample
+        // (same first word, same indent) holds values (#518): it is data,
+        // not a header over the line below it ("Encapsulation ARPA,
+        // loopback not set" over "5 minute input rate …"), nor a stacked
+        // header line. Two such lines are one line with values when they
+        // have the same word count and at least half their words in the
+        // same places, or "<label> is <value>" ("type is 10Gbase-SR", "type
+        // is Fabric Extender Transceiver"). Tables led by
+        // one word ("Mod Card Type …", "Mod MAC Address …") have headers of
+        // their own, and a header can differ between samples (its widths, a
+        // column renamed in another version).
+        const alike = (a, b) => {
+            const x = a.split(' ');
+            const y = b.split(' ');
+            return (x.length === y.length && 2 * x.filter((w, k) => w === y[k]).length >= x.length) || (x.length >= 3 && y.length >= 3 && x[1] === y[1] && /^(?:is|are|was|=)$/.test(x[1]));
+        };
+        // A line directly over a dashed separator is a header ("VLAN Name
+        // Status Ports" and "VLAN Type SAID MTU …" in one sample, or
+        // huawei's "Port-type Port-ID …" headers): it keeps that role, and
+        // neither varies nor makes another line vary.
+        // Two digit-free lines that each head aligned rows (past
+        // separators) are not alike either ("Port Name Status Vlan" and
+        // "Port Name Speed Duplex", each over its rows): three or more
+        // words, each starting or ending where a word of the row below
+        // does, no ":" and no word glued to "," or ";" in the line or the
+        // row (not "[VRF: DMZ]", "description test one" over "service
+        // tcp …", "Encapsulation ARPA, loopback not set").
+        const sentence = X => X.tokens.some(t => /[,;]$/.test(t.text));
+        all.forEach(lines => lines.forEach((L, i) => {
+            if (L.kind === 'text' && lines[i + 1] && lines[i + 1].kind === 'sep' && /-{3}|={3}/.test(lines[i + 1].body)) L.overSep = true;
+            if (L.kind === 'text' && L.tokens.length >= 3 && !sentence(L) && !L.body.includes(':')) {
+                let j = i + 1;
+                while (j < lines.length && lines[j].kind === 'sep') j++;
+                const R = lines[j];
+                if (R && R.kind === 'data' && !R.kv && R.tokens.length >= L.tokens.length && !sentence(R) && alignedCount(L, R) === L.tokens.length) L.overRows = true;
+            }
+        }));
+        const inSample = new Set();
+        all.forEach(lines => {
+            const seen = new Map();
+            lines.forEach(L => {
+                if (L.kind !== 'text' || L.tokens.length < 2 || L.overSep) return;
+                const b = L.body.replace(/\s+/g, ' ');
+                if (!seen.has(key(L))) seen.set(key(L), new Map());
+                const prior = seen.get(key(L));
+                if (!prior.has(b) && [...prior].some(([o, rows]) => !(rows && L.overRows) && alike(o, b))) inSample.add(key(L));
+                if (prior.size < 8) prior.set(b, (prior.get(b) !== false) && !!L.overRows);
+            });
+        });
+        const variesInSample = L => !L.overSep && L.tokens.length >= 2 && isAnchor(L.tokens[0].text) && inSample.has(key(L));
         // Headers: two or more words, and the next line (past separators)
         // has two or more words starting or ending where the header's do.
         // The aligned lines under a header are rows, even with no digit.
@@ -1882,7 +2406,7 @@
         const textAll = textBodies(all);
         all.forEach(lines => {
             for (let i = 0; i < lines.length; i++) {
-                const st = findStack(lines, i, textAll);
+                const st = findStack(lines, i, textAll, variesInSample);
                 if (!st) continue;
                 lines[i].stack = st;
                 st.headers.forEach(h => headers.add(h));
@@ -1895,13 +2419,30 @@
                 if (H.kind !== 'text' || H.tokens.length < 2 || headers.has(H)) continue;
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
+                // (Lines led by the header's own word are its records', as
+                // "ip-info interface wan-br" over "ip-info mtu 9216".)
+                if (variesInSample(H) && !(lines[j] && lines[j].tokens.length && lines[j].tokens[0].text === H.tokens[0].text)) {
+                    H.notHeader = true;
+                    continue;
+                }
+                // A line in a run of its own shape, after a data line or
+                // one that varies ("user-version  3", "user-group
+                // ReadWrite", then "auth-protocol sha"), is one more line of
+                // the run, not a header over the rest, and data (#518).
+                const P = i > 0 ? lines[i - 1] : null;
+                if (P && P.indent === H.indent && P.tokens.length === H.tokens.length && (P.kind === 'data' || P.notHeader || (P.kind === 'text' && variesInSample(P))) && !P.kv && sameStarts(P, H)) {
+                    // A row of that run: data ("SCALABLE_SERVICES_PKG  No  -
+                    // Unused  -" under "VDC_LICENSES  No  0  Unused  -").
+                    H.notHeader = true;
+                    H.kind = 'data';
+                    continue;
+                }
                 const isRow = R => R && (R.kind === 'text' || R.kind === 'data') && !R.kv && R.tokens.length >= 2 && aligned(H, R);
                 if (!isRow(lines[j])) continue;
                 headers.add(H);
                 for (; isRow(lines[j]); j++) lines[j].kind = 'data';
             }
         });
-        const key = L => `${L.indent}|${L.tokens[0].text}`;
         const dataKeys = new Set();
         const bodies = new Map();
         all.forEach(lines => lines.forEach(L => {
@@ -1917,11 +2458,22 @@
         }));
     }
 
-    /** aligned: two or more of H's words start or end where one of R's words does. */
-    function aligned(H, R) {
+
+    /** sameStarts: every word of A starts where B's word in its place does (two rows of one run, #518). */
+    function sameStarts(A, B) {
+        return A.tokens.length === B.tokens.length && A.tokens.every((t, k) => t.start === B.tokens[k].start);
+    }
+
+    /** alignedCount is how many of H's words start or end where one of R's words does. */
+    function alignedCount(H, R) {
         const starts = new Set(R.tokens.map(t => t.start));
         const ends = new Set(R.tokens.map(t => t.end));
-        return H.tokens.filter(t => starts.has(t.start) || ends.has(t.end)).length >= 2;
+        return H.tokens.filter(t => starts.has(t.start) || ends.has(t.end)).length;
+    }
+
+    /** aligned: two or more of H's words start or end where one of R's words does. */
+    function aligned(H, R) {
+        return alignedCount(H, R) >= 2;
     }
 
     function groupName(ctx, want) {
@@ -2159,14 +2711,15 @@
         // Split each run where a line repeats or a known start appears:
         // every distinct first line of a block starts its own group.
         const blocks = new Map(); // start key → {keys:Set, list}
-        nonEmpty.forEach(run => {
+        nonEmpty.forEach((run, r) => {
             let cur = null;
             let seen = new Set();
             run.forEach(k => {
                 if (!cur || seen.has(k) || (blocks.has(k) && cur.start !== k)) {
-                    if (!blocks.has(k)) blocks.set(k, { start: k, keys: new Set([k]), list: false, count: 0, seen: new Map() });
+                    if (!blocks.has(k)) blocks.set(k, { start: k, keys: new Set([k]), list: false, count: 0, seen: new Map(), runs: new Map() });
                     cur = blocks.get(k);
                     cur.count++;
+                    cur.runs.set(r, (cur.runs.get(r) || 0) + 1);
                     seen = new Set();
                 }
                 cur.keys.add(k);
@@ -2187,7 +2740,10 @@
             if (owner.has(k) && owner.get(k) === k) return;
             const n = b.seen.get(k);
             const was = owner.has(k) ? blocks.get(owner.get(k)) : null;
-            if (k === b.start || !was || (was.count === 1 && !was.start.startsWith('t|') && b.count > 1 && was.keys.has(b.start) && n > most.get(k))) {
+            // A date-time heading ("v|", #514) is one key in every sample:
+            // once in each is once.
+            const once = was && (was.count === 1 || (was.start.startsWith('v|') && [...was.runs.values()].every(c => c === 1)));
+            if (k === b.start || !was || (once && !was.start.startsWith('t|') && b.count > 1 && was.keys.has(b.start) && n > most.get(k))) {
                 owner.set(k, b.start);
                 most.set(k, n);
             }
@@ -2670,6 +3226,13 @@
         return out.length && UNIT_PART.lastIndex === v.length && out[out.length - 1].sep === '' ? out : null;
     }
 
+    /** isDuration: the unitParts of a value are two or more numbers with time units ("0 d, 0 h, 11 m, 54 s", #514). */
+    function isDuration(parts) {
+        return !!parts && parts.length >= 2 && parts.every(x => /^\d+$/.test(x.num) && TIME_UNIT.test(x.unit));
+    }
+
+
+
     const isNumber = t => ['int', 'sint', 'float'].includes(tokType(t));
 
     /**
@@ -2694,7 +3257,10 @@
         const vals = occ.map(o => o.value);
         if (vals.some(v => v === '')) return { kind: 'text', opt: true };
         if (vals.every(v => !/\s/.test(v))) return { kind: 'one', type: colType(vals.map(tokType)) };
+        // A duration ("0 d, 0 h, 11 m, 54 s") is one value (#514), not a
+        // field per unit.
         const parts = vals.map(unitParts);
+        if (parts.every(isDuration)) return { kind: 'text', opt: false };
         const skeleton = p => p && p.map(x => `${x.unit}${x.sep}`).join('|');
         if (parts[0] && parts[0].length > 1 && parts.every(p => skeleton(p) === skeleton(parts[0]))) {
             return {
@@ -2935,7 +3501,10 @@
                     if (vars.some((p, i) => p.exclude && m[i + 1] && m[i + 1].includes(p.exclude))) return;
                     for (let i = 0; i < vars.length; i++) {
                         const v = m[i + 1];
-                        if (v && !vars[i].exclude && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v)) {
+                        // Not on a capture with text glued to it ("[{{ name }}]",
+                        // #516): the word would be its brackets' inside, as
+                        // the capture of "[onboard]" was not before.
+                        if (v && !vars[i].exclude && !vars[i].prefix && !vars[i].suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v)) {
                             vars[i].exclude = v.split(' ')[0];
                             break;
                         }
@@ -3932,7 +4501,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { simMatch, resolveDoubles },
+        _internal: { simMatch, resolveDoubles, valueTokens, tokensOf, counterNames, markSequence, lineInfo },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;

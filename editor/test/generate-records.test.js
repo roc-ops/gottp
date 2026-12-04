@@ -68,8 +68,9 @@ test('padded "label   :value" lines are label/value lines named from the label (
     assert.match(tpl, /^Prim Sid :\{\{ prim_sid \| DIGIT \| to_int \}\}$/m, tpl);
     // Values with a unit are split into typed parts named from the label
     // and the unit; an indented sub-label is named with its parent label.
+    // A duration ("0 d, 0 h, 11 m, 54 s") is one value (#514).
     ['total_us_data_packets', 'total_us_data_bytes', 'total_us_data_us_v6data_packets', 'total_us_data_us_v6data_bytes',
-        'total_time_online_d', 'total_time_online_h', 'total_time_online_m', 'total_time_online_s', 'errors_crcs', 'errors_hcses']
+        'total_time_online', 'errors_crcs', 'errors_hcses']
         .forEach(n => assert.ok(names.has(n), `${n} missing:\n${tpl}`));
     assert.match(line(tpl, 'total_us_data_packets'), /^Total US Data :\{\{ total_us_data_packets \| DIGIT \| to_int \}\} packets,\{\{ total_us_data_bytes \| DIGIT \| to_int \}\} bytes$/);
     // No name taken from a value, no col<n>, no _2.._n fixed to one
@@ -126,8 +127,7 @@ test('the issue sample passes gate 1 and parses into two records with the same k
     assert.equal(a.total_us_data_packets, 1075);
     assert.equal(a.total_us_data_bytes, 196224);
     assert.equal(a.total_us_data_us_v6data_packets, 5);
-    assert.equal(a.total_time_online_m, 11);
-    assert.equal(a.total_time_online_s, 54);
+    assert.equal(a.total_time_online, '0 d, 0 h, 11 m, 54 s');
 }));
 
 test('one record only gives one group of label fields that passes gate 1 (#509)', withEngine(async (t, bridge) => {
@@ -204,7 +204,9 @@ test('label: value lines (no padding before the colon) are built as before (#509
         '<group name="hostnames*">',
         'Hostname: {{ hostname | re("\\\\S*\\\\d\\\\S*") }}',
         'Uptime: {{ uptime | DIGIT | to_int }} days',
-        'Model: {{ model_rev | re("\\\\S*\\\\d\\\\S*") }} rev {{ model | DIGIT | to_int }}',
+        // The value after the label is named from it, the one after
+        // "rev" from both (#516; it was the other way round).
+        'Model: {{ model | re("\\\\S*\\\\d\\\\S*") }} rev {{ model_rev | DIGIT | to_int }}',
         '</group>',
         '<group name="device_name">',
         'Device name = {{ device_name }}',
