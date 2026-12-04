@@ -43,7 +43,7 @@
     // 9: date-times and durations as one value (#514), counter sentences
     //    named by segment and unit (#516), digit-free lines that vary as
     //    data (#518).
-    const GENERATOR_VERSION = 'generate-core/10';
+    const GENERATOR_VERSION = 'generate-core/11';
 
     // ------------------------------------------------------------ samples
 
@@ -3478,8 +3478,13 @@
      * value or followed by a space), in the order the labels come in, each
      * named from its label; an indented label (a sub-label) is named with
      * the label above it ("Total US Data" / "US v6Data" →
-     * total_us_data_us_v6data). A label word with a digit is captured
-     * (<field>_label): gate 1 wants every digit captured.
+     * total_us_data_us_v6data). A label word with a digit ("802.1P",
+     * "v6Data") is literal text when its template line labels two or more
+     * sample lines and no other label of the record type differs from it in
+     * its digits alone (#540): gate 1 counts its digits as covered then. A
+     * word on one line only, or one that varies ("ONT IP 0" / "ONT IP 1",
+     * which TTP's literal, its digit runs \d+, wouldn't tell apart), is
+     * captured as the label's own text (<field>_label).
      */
     function recordLines(g, rt) {
         // The labels in order, as a linked list (key → the next key): a new
@@ -3517,19 +3522,30 @@
         });
         const keys = [];
         for (let k = first; k !== undefined; k = after.get(k)) keys.push(k);
+        // Labels by their digit-masked form: two in one form differ in
+        // their digits alone.
+        const digitForm = k => k.replace(/\d+/g, '0');
+        const masked = new Map();
+        keys.forEach(k => masked.set(digitForm(k), (masked.get(digitForm(k)) || 0) + 1));
         const out = [];
         keys.forEach(k => {
             const ls = occ.get(k);
             const label = ls[0].pkv.label;
             const base = snake((parentOf.has(k) ? parentOf.get(k) + ' ' : '') + label) || 'value';
-            // Names first, shared by both colon forms.
-            const labelParts = label.split(' ').map(w => (/\d/.test(w) ? { name: uniqueName(g, `${base}_label`), type: 're', re: reLiteral(w) } : { lit: w }));
+            const words = label.split(' ');
+            const varies = masked.get(digitForm(k)) > 1;
+            // Names first, shared by both colon forms; a label field only
+            // when a form captures the label.
+            const sides = [true, false].map(glued => ls.filter(L => L.pkv.glued === glued));
+            const literal = src => !varies && src.length >= 2;
+            const captured = sides.some(src => src.length > 0 && !literal(src));
+            const labelNames = words.map(w => (captured && /\d/.test(w) ? uniqueName(g, `${base}_label`) : null));
             const spec = valueSpec(ls.map(L => L.pkv));
             const names = specNames(g, base, spec);
-            [true, false].forEach(glued => {
-                const src = ls.filter(L => L.pkv.glued === glued);
+            [true, false].forEach((glued, f) => {
+                const src = sides[f];
                 if (src.length === 0) return;
-                const parts = labelParts.map(p => Object.assign({}, p));
+                const parts = words.map((w, i) => (/\d/.test(w) && !literal(src) ? { name: labelNames[i], type: 're', re: reLiteral(w) } : { lit: w }));
                 if (!glued) parts.push({ lit: ':' });
                 parts.push(...specParts(spec, names, glued ? ':' : undefined));
                 out.push({ indent: ls[0].indent, parts, src, from: rt, key: k });

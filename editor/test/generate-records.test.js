@@ -178,9 +178,11 @@ test('labels with "-", "/", "(…)" and digits name their fields (#509)', withEn
     const tpl = gc.heuristicTemplate(BLANKS);
     const names = new Set(vars(tpl));
     ['interface', 'cfg_max_ipv6_pd_cpe', 'n_802_1p', 'rx_tx_rate_kbps', 'cpe_ip', 'description'].forEach(n => assert.ok(names.has(n), `${n}:\n${tpl}`));
-    // A label word with a digit is captured (gate 1: every digit is), as
-    // the label's own text.
-    assert.match(tpl, /^\{\{ n_802_1p_label \| re\("802\\\\\.1P"\) \}\} :\{\{ n_802_1p \| DIGIT \| to_int \}\}$/m, tpl);
+    // A label word with a digit that is the same on every line it labels
+    // (two records here) is literal text, not a field (#540): gate 1
+    // counts its digits as covered.
+    assert.match(tpl, /^802\.1P :\{\{ n_802_1p \| DIGIT \| to_int \}\}$/m, tpl);
+    assert.ok(!names.has('n_802_1p_label'), tpl);
     const r = await check(bridge, BLANKS, tpl);
     const recs = records(r.samples[0].output, 'interfaces');
     assert.deepEqual(recs.map(x => x.cfg_max_ipv6_pd_cpe), [16, 8]);
@@ -359,3 +361,35 @@ test('many label/value blocks each before a small table build in near-linear tim
     const table = 'Port   Status   Speed\nge1    up       fast\nge2    down     slow\n';
     nearLinear(n => Array.from({ length: n }, (_, i) => `Name ${letters(i)}      :v\n\n${table}`).join('\n'), 2000);
 });
+
+// #540: a digit-bearing label word is literal text only when its template
+// line labels two or more sample lines, all with that word, and no other
+// label differs from it in its digits alone.
+test('a digit-bearing label word on one line only, or that varies, stays a capture (#540)', withEngine(async (t, bridge) => {
+    // One record: "802.1P" labels one line, so gate 1 would read it as a
+    // value written into the template.
+    const one = BLANKS.split('\n\n')[0] + '\n';
+    const tpl1 = gc.heuristicTemplate(one);
+    assert.ok(line(tpl1, 'n_802_1p_label'), tpl1);
+    const r1 = await check(bridge, one, tpl1);
+    assert.equal(r1.gate1.passed, true, JSON.stringify(r1.gate1.failures));
+
+    // "ONT IP 0" / "ONT IP 1" in two records: the labels differ in their
+    // digits, which TTP's literal (\d+) wouldn't tell apart.
+    const rec = n => `Interface      :eth0/${n}\nONT IP 0       :192.0.2.${n}\nONT IP 1       :198.51.100.${n}\n`;
+    const ont = rec(1) + '\n' + rec(2);
+    const tpl2 = gc.heuristicTemplate(ont);
+    assert.ok(line(tpl2, 'ont_ip_0_label'), tpl2);
+    assert.ok(line(tpl2, 'ont_ip_1_label'), tpl2);
+    const r2 = await check(bridge, ont, tpl2);
+    assert.equal(r2.gate1.passed, true, JSON.stringify(r2.gate1.failures));
+    assert.equal(r2.unmatched, 0, tpl2);
+}));
+
+test('a constant digit-bearing label in two records is literal and passes gate 1 (#540)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(BLANKS);
+    assert.ok(!/_label\b/.test(tpl), tpl);
+    const r = await check(bridge, BLANKS, tpl);
+    assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures));
+    assert.equal(r.unmatched, 0, tpl);
+}));

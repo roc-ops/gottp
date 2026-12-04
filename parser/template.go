@@ -472,6 +472,19 @@ func (l *tmplLine) hasAnchorWord() bool {
 	return false
 }
 
+// literalText is the line's text outside its variables, as gottp
+// compiled it (XML entities decoded), each capturing variable a NUL and
+// each indicator ({{ _start_ }}, which matches no text) removed.
+func (l *tmplLine) literalText() string {
+	return varRe.ReplaceAllStringFunc(l.src, func(m string) string {
+		vs := lexVars(m)
+		if len(vs) == 1 && !vs[0].captures() && !vs[0].has("_line_") {
+			return ""
+		}
+		return "\x00"
+	})
+}
+
 // literalWord reports whether tok is a word of two or more letters with no
 // digit.
 func literalWord(tok string) bool {
