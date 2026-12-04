@@ -629,7 +629,7 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 					lits = append(lits, dataLines[k])
 				}
 			}
-			if len(lits) > 0 && hasLetter(tok) {
+			if len(lits) > 0 && literalWordFree(line, loc, free) {
 				f := Failure{Rule: RuleUncapturedDigits, Message: fmt.Sprintf("digit-bearing token %q is literal text of a template line that matched this text on one sample line only, so it may be a value written into the template: capture it, or give a sample where the line matches again with the same text", tok), Sample: sample, Input: c.label, Lines: []int{n}, TemplateLine: lits[0].number, TemplateText: lits[0].text}
 				g.literal = append(g.literal, literalToken{lits, f})
 				continue
@@ -941,4 +941,33 @@ func (g *gate1) inputRouting() {
 			g.fail(Failure{Rule: RuleInputRouting, Message: fmt.Sprintf("declared input %q (%s) is read by no top-level group, so its captures are never parsed: route a group to it with input=%q, or remove the input from %s", name, m.Inputs[name], name, ManifestFile)})
 		}
 	}
+}
+
+var wordSepRe = regexp.MustCompile(`[^A-Za-z0-9.\-]+`)
+var macDotRe = regexp.MustCompile(`^[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}$|^0[xX][0-9A-Fa-f]+$`)
+
+// literalWordFree: each uncaptured digit sits in a word (a run of letters,
+// digits, "." and "-") that has a letter and is not a MAC or 0x number.
+func literalWordFree(line string, loc []int, free []int) bool {
+	tok := line[loc[0]:loc[1]]
+	seps := wordSepRe.FindAllStringIndex(tok, -1)
+	start := 0
+	bounds := [][2]int{}
+	for _, sp := range seps {
+		bounds = append(bounds, [2]int{start, sp[0]})
+		start = sp[1]
+	}
+	bounds = append(bounds, [2]int{start, len(tok)})
+	for _, f := range free {
+		at := f - loc[0]
+		for _, b := range bounds {
+			if b[0] <= at && at < b[1] {
+				w := tok[b[0]:b[1]]
+				if !hasLetter(w) || macDotRe.MatchString(w) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }

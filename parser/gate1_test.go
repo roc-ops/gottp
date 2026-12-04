@@ -795,10 +795,12 @@ func TestGate1UncapturedDigitsLiteralWord(t *testing.T) {
 	}
 }
 
-// The literal exception covers words only: a token with a letter (802.1P,
-// v6Data, IPv4, TR069, 3DES). A token of digits and punctuation alone is a
-// value however many lines repeat it, so it stays an uncaptured-digits
-// failure with the plain message (#540 review).
+// The literal exception covers words only: each uncaptured digit must sit in
+// a word (a run of letters, digits, "." and "-") with a letter that isn't a
+// dotted MAC or 0x number (802.1P, v6Data, IPv4, TR069, 3DES). Digits and
+// punctuation alone, or a value glued to a label (MTU:1500, Gi0/1, an IPv6
+// address, a MAC), are values however many lines repeat them, so they stay
+// uncaptured-digits failures with the plain message (#540 review).
 func TestGate1UncapturedDigitsLiteralNumber(t *testing.T) {
 	cases := []struct {
 		name, tmpl string
@@ -810,6 +812,15 @@ func TestGate1UncapturedDigitsLiteralNumber(t *testing.T) {
 		{"table row", "<group name=\"r*\" method=\"table\">\n{{ name }} 1 {{ status }}\n</group>\n", map[string]string{"s": "eth0 1 up\neth1 1 down\n"}},
 		{"one line as two samples", "<group name=\"r*\">\nslot 1/0 {{ status }}\n</group>\n", map[string]string{"a": "slot 1/0 up\n", "b": "slot 1/0 up\n"}},
 		{"Layer 2", "<group name=\"r*\">\nLayer 2 {{ status }}\n</group>\n", map[string]string{"s": "Layer 2 up\nLayer 2 down\n"}},
+		{"glued key value", "<group name=\"r*\">\n{{ name }} MTU:1500 {{ status }}\n</group>\n", map[string]string{"s": "eth0 MTU:1500 up\neth1 MTU:1500 down\n"}},
+		{"glued assignment", "<group name=\"r*\">\n{{ name }} ip=192.0.2.1 {{ status }}\n</group>\n", map[string]string{"s": "eth0 ip=192.0.2.1 up\neth1 ip=192.0.2.1 down\n"}},
+		{"interface", "<group name=\"r*\">\n{{ name }} Gi0/1 {{ status }}\n</group>\n", map[string]string{"s": "eth0 Gi0/1 up\neth1 Gi0/1 down\n"}},
+		{"long interface", "<group name=\"r*\">\n{{ name }} Te1/0/1 {{ status }}\n</group>\n", map[string]string{"s": "eth0 Te1/0/1 up\neth1 Te1/0/1 down\n"}},
+		{"IPv6", "<group name=\"r*\">\n{{ name }} 2001:db8::1 {{ status }}\n</group>\n", map[string]string{"s": "eth0 2001:db8::1 up\neth1 2001:db8::1 down\n"}},
+		{"dotted MAC", "<group name=\"r*\">\n{{ name }} 001b.ed6b.2000 {{ status }}\n</group>\n", map[string]string{"s": "eth0 001b.ed6b.2000 up\neth1 001b.ed6b.2000 down\n"}},
+		{"colon MAC", "<group name=\"r*\">\n{{ name }} aa:bb:cc:00:11:22 {{ status }}\n</group>\n", map[string]string{"s": "eth0 aa:bb:cc:00:11:22 up\neth1 aa:bb:cc:00:11:22 down\n"}},
+		{"hex number", "<group name=\"r*\">\n{{ name }} 0x1F {{ status }}\n</group>\n", map[string]string{"s": "eth0 0x1F up\neth1 0x1F down\n"}},
+		{"version", "<group name=\"r*\">\n{{ name }} 15.2(4)M3 {{ status }}\n</group>\n", map[string]string{"s": "eth0 15.2(4)M3 up\neth1 15.2(4)M3 down\n"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -822,7 +833,7 @@ func TestGate1UncapturedDigitsLiteralNumber(t *testing.T) {
 		})
 	}
 	// Words with a letter on two lines still pass.
-	for _, w := range []string{"v6Data", "IPv4", "TR069", "3DES"} {
+	for _, w := range []string{"v6Data", "IPv4", "TR069", "3DES", "802.1P", "Encryption-3DES-AES", "TR-069", "Option60"} {
 		tmpl := "<group name=\"r*\">\nName :{{ name | _start_ }}\n" + w + " :{{ v | DIGIT }}\n</group>\n"
 		wantPass(t, gate1(t, generatedV2, tmpl, map[string]string{"s": "Name :a\n" + w + " :1\nName :b\n" + w + " :2\n"}))
 	}
