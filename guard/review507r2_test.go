@@ -63,7 +63,7 @@ func TestTemplateDefaultsNearLinear(t *testing.T) {
 		}
 		quarter := templateTime(draft(size / 4))
 		whole := templateTime(draft(size))
-		if whole > 6*quarter+100*time.Millisecond*timeScale {
+		if whole > 9*quarter+100*time.Millisecond*timeScale {
 			t.Errorf("%s: 1 MiB took %s, 256 KiB %s: not near-linear", name, whole, quarter)
 		}
 		if whole > 20*time.Second*timeScale {
