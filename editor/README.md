@@ -205,8 +205,16 @@ were.
 * **Saved**: workspaces, Export/Import and the page's saved state keep
   every input (`inputs` is a `{name: text}` map, as before).
 * **Library mode**: the tabs are the open parser's samples, marked ✓, ○ or
-  ✗ as the check left them; each sample is tested on its own. There is no
-  **+** or ⋯ there. Parsers that read several commands are #477.
+  ✗ as the check left them; each sample is tested on its own. **+** adds a
+  sample; samples have no ⋯ menu.
+* **A multi-input parser** (one that reads several commands, #477): a
+  **sample-set picker** comes first in the strip, each set marked ✓, ○ or
+  ✗; the tabs are the open set's **captures**, one per declared input, each
+  marked ✗ when the check of the set found a failure in it (✓ otherwise).
+  The parse is of the whole set, each capture under its input's name, so
+  source-map marks, unmatched counts and click-to-source work per capture,
+  and clicking an output value or a Problems row shows its capture.
+  **+** adds a sample set.
 
 ### Problems
 

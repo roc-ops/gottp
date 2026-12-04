@@ -231,6 +231,12 @@
      * sample mode only when onAddSample is set (Part 5b's "Add sample"), and
      * samples have no ⋯ menu.
      *
+     * A multi-input parser (showCaptures): a sample-set picker (a select)
+     * comes first, then one tab per capture of the open set, one per
+     * declared input, in the same shared model; "+" adds a sample set. The
+     * active key is then the shown capture's input name, so the parse,
+     * the source map's decorations and click-to-source are the capture's.
+     *
      * opts: {container, editor, onChange(inputs), onSwitch(name),
      * notify(msg, type), template(): string, confirm(msg): boolean,
      * beforeSwitch()}. onChange gets the whole map after a tab action.
@@ -254,6 +260,10 @@
             this.selectedSample = null;
             this.onSelectSample = null;
             this.libraryModel = null;
+            // A multi-input parser's captures (showCaptures), or null.
+            this.captures = null;
+            this.selectedCapture = null;
+            this.onSelectCapture = null;
             // The hook Part 5b sets to add a sample from "+" in library mode.
             this.onAddSample = null;
             this.menu = null;
@@ -294,13 +304,22 @@
             this.render();
         }
 
-        /** The selected tab's name: the input's, or in library mode the sample's. */
+        /**
+         * The selected tab's name: the input's, in library mode the
+         * sample's, and for a multi-input parser the shown capture's input.
+         */
         activeName() {
+            if (this.isCaptureMode()) {
+                return this.selectedCapture;
+            }
             return this.sampleMode ? this.selectedSample : this.active;
         }
 
         /** The key of state.inputs the editor's text goes in. */
         activeKey() {
+            if (this.isCaptureMode()) {
+                return this.selectedCapture;
+            }
             return this.sampleMode ? DEFAULT_INPUT : this.active;
         }
 
@@ -308,8 +327,30 @@
             return this.sampleMode;
         }
 
-        /** select shows the named tab: an input, or in library mode a sample. */
+        /** isCaptureMode: the tabs are a multi-input parser's captures. */
+        isCaptureMode() {
+            return this.sampleMode && this.captures !== null;
+        }
+
+        /**
+         * hasTab is whether name is a tab that select(name) shows: a
+         * scratch input, or a capture of the open sample set.
+         */
+        hasTab(name) {
+            if (this.isCaptureMode()) {
+                return this.captures.some(c => c.name === name);
+            }
+            return !this.sampleMode && this.models.has(name);
+        }
+
+        /** select shows the named tab: an input, or in library mode a sample (or a capture). */
         select(name) {
+            if (this.isCaptureMode()) {
+                if (name !== this.selectedCapture && this.onSelectCapture && this.hasTab(name)) {
+                    this.onSelectCapture(name);
+                }
+                return;
+            }
             if (this.sampleMode) {
                 if (name !== this.selectedSample && this.onSelectSample && this.samples.some(s => s.name === name)) {
                     this.onSelectSample(name);
@@ -345,6 +386,9 @@
 
         /** The scratch input's model (for decorations), or null. */
         modelOf(name) {
+            if (this.isCaptureMode()) {
+                return name === this.selectedCapture ? this.libraryModel : null;
+            }
             if (this.sampleMode) {
                 return name === DEFAULT_INPUT ? this.libraryModel : null;
             }
@@ -364,6 +408,50 @@
          * library mode's selectSample.
          */
         showSamples(samples, selected, onSelect) {
+            this.enterSampleMode();
+            this.captures = null;
+            this.selectedCapture = null;
+            this.onSelectCapture = null;
+            this.samples = Array.isArray(samples) ? samples.slice() : [];
+            this.selectedSample = selected;
+            this.onSelectSample = onSelect || null;
+            this.render();
+        }
+
+        /**
+         * showCaptures makes the tabs a multi-input parser's open sample
+         * set: sets ({name, mark}) fill the set picker, selectedSet is the
+         * open set and onSelectSet(name) opens another; captures ({name,
+         * mark}, one per declared input) are the tabs, selectedCapture the
+         * shown one and onSelectCapture(name) shows another.
+         */
+        showCaptures(sets, selectedSet, onSelectSet, captures, selectedCapture, onSelectCapture) {
+            this.enterSampleMode();
+            this.samples = Array.isArray(sets) ? sets.slice() : [];
+            this.selectedSample = selectedSet;
+            this.onSelectSample = onSelectSet || null;
+            this.captures = Array.isArray(captures) ? captures.slice() : [];
+            this.selectedCapture = selectedCapture;
+            this.onSelectCapture = onSelectCapture || null;
+            this.render();
+        }
+
+        /** setCaptureMarks replaces the capture tabs' marks ({input: mark}). */
+        setCaptureMarks(marks) {
+            if (!this.isCaptureMode()) {
+                return;
+            }
+            this.captures = this.captures.map(c => ({ name: c.name, mark: (marks && marks[c.name]) || '' }));
+            this.render();
+        }
+
+        markCapture(name) {
+            this.selectedCapture = name;
+            this.render();
+        }
+
+        /** enterSampleMode puts the shared library model in the editor, once. */
+        enterSampleMode() {
             if (!this.sampleMode) {
                 this.closeMenu();
                 const cur = this.models.get(this.active);
@@ -378,10 +466,6 @@
                 this.sampleMode = true;
                 this.counts = {};
             }
-            this.samples = Array.isArray(samples) ? samples.slice() : [];
-            this.selectedSample = selected;
-            this.onSelectSample = onSelect || null;
-            this.render();
         }
 
         markSelected(name) {
@@ -400,6 +484,9 @@
             this.samples = [];
             this.selectedSample = null;
             this.onSelectSample = null;
+            this.captures = null;
+            this.selectedCapture = null;
+            this.onSelectCapture = null;
             this.counts = {};
             if (inputs && !sameInputs(this.values(), normalizeSavedInputs(inputs))) {
                 this.setInputs(inputs, this.active);
@@ -562,7 +649,12 @@
                 return;
             }
             const tabs = [];
-            if (this.sampleMode) {
+            if (this.isCaptureMode()) {
+                tabs.push(this.setPicker());
+                for (const cap of this.captures) {
+                    tabs.push(this.tab(cap.name, `${cap.mark ? cap.mark + ' ' : ''}${cap.name}`, cap.name === this.selectedCapture, false));
+                }
+            } else if (this.sampleMode) {
                 for (const s of this.samples) {
                     tabs.push(this.tab(s.name, `${s.mark ? s.mark + ' ' : ''}${s.name}`, s.name === this.selectedSample, false));
                 }
@@ -576,13 +668,14 @@
                 plus.type = 'button';
                 plus.className = 'input-tab-add';
                 plus.textContent = '+';
-                plus.title = this.sampleMode ? 'Add sample' : 'New input';
+                plus.title = this.isCaptureMode() ? 'Add sample set' : this.sampleMode ? 'Add sample' : 'New input';
                 plus.setAttribute('aria-label', plus.title);
                 plus.addEventListener('click', () => this.add());
                 tabs.push(plus);
             }
             c.replaceChildren(...tabs);
             c.classList.toggle('sample-tabs', this.sampleMode);
+            c.classList.toggle('capture-tabs', this.isCaptureMode());
             const sel = c.querySelector('.input-tab.active');
             if (sel && typeof sel.scrollIntoView === 'function') {
                 sel.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -598,7 +691,7 @@
             b.className = 'input-tab-label';
             b.setAttribute('role', 'tab');
             b.setAttribute('aria-selected', active ? 'true' : 'false');
-            b.title = this.sampleMode ? `Sample ${name}` : `Input ${name}`;
+            b.title = this.isCaptureMode() ? `Capture of input ${name} in sample set ${this.selectedSample}` : this.sampleMode ? `Sample ${name}` : `Input ${name}`;
             const text = document.createElement('span');
             text.textContent = label;
             b.append(text);
@@ -627,6 +720,42 @@
                 wrap.append(menu);
             }
             return wrap;
+        }
+
+        /**
+         * setPicker is the sample-set picker of a multi-input parser: a
+         * select of its sets, each with its check mark, the open one
+         * selected. Choosing one opens it.
+         */
+        setPicker() {
+            const sel = document.createElement('select');
+            sel.className = 'input-set-picker format-select';
+            sel.title = 'Sample set: its captures are the tabs';
+            sel.setAttribute('aria-label', 'Sample set');
+            if (this.samples.length === 0) {
+                const o = document.createElement('option');
+                o.value = '';
+                o.textContent = 'no sample sets';
+                sel.append(o);
+                sel.disabled = true;
+            }
+            for (const s of this.samples) {
+                const o = document.createElement('option');
+                o.value = s.name;
+                o.textContent = `${s.mark ? s.mark + ' ' : ''}${s.name}`;
+                if (s.name === this.selectedSample) {
+                    o.selected = true;
+                }
+                sel.append(o);
+            }
+            sel.value = this.selectedSample === null ? '' : this.selectedSample;
+            sel.addEventListener('change', () => {
+                const name = sel.value;
+                if (name !== this.selectedSample && this.onSelectSample && this.samples.some(s => s.name === name)) {
+                    this.onSelectSample(name);
+                }
+            });
+            return sel;
         }
 
         openMenu(name, anchor) {

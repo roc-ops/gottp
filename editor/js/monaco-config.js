@@ -853,7 +853,8 @@ function inputItemInOutput() {
  * in the engine's order). It returns true when the tab changed.
  */
 function followOutputToInput(position) {
-    if (typeof app === 'undefined' || !app || !app.inputTabs || app.inputTabs.isSampleMode()) {
+    // The scratch pad's input tabs, or a multi-input parser's captures.
+    if (typeof app === 'undefined' || !app || !app.inputTabs || (app.inputTabs.isSampleMode() && !app.inputTabs.isCaptureMode())) {
         return false;
     }
     const order = app.problemSources ? app.problemSources.inputOrder : null;
@@ -865,7 +866,7 @@ function followOutputToInput(position) {
     const text = model.getValue();
     const item = outputTemplateIndexAt(text, position.lineNumber);
     const name = EditorInputs.inputAtOutputItem(order, item, scanJSONIndex(text).itemStarts.length, Array.isArray(sm.TemplateNames));
-    if (!name || name === app.inputTabs.activeName() || !app.inputTabs.names().includes(name)) {
+    if (!name || name === app.inputTabs.activeName() || !app.inputTabs.hasTab(name)) {
         return false;
     }
     app.inputTabs.select(name);

@@ -658,6 +658,21 @@ type AddSampleOptions struct {
 	// checked by the sample guard first, before cleanup turns an address
 	// or a dotted host name into something the guard no longer sees.
 	SourceName string `json:"source_name"`
+
+	// Inputs are a multi-input parser's sample set, in place of Text:
+	// every declared input's name to its capture, written byte for byte
+	// to samples/<Name>/<input>.txt (gottp sample add --input). Name is
+	// then typed, never taken from a file.
+	Inputs map[string]string `json:"inputs"`
+	// VersionInput names the input whose capture in the set is its
+	// version evidence, with VersionSource "input" (gottp sample add
+	// --version-input). SoftwareVersion is then the parser's (empty is
+	// taken to be).
+	VersionInput string `json:"version_input"`
+	// ExpectEmptyInputs lists the inputs whose capture in the set
+	// legitimately has nothing to record (gottp sample add
+	// --expect-empty-input).
+	ExpectEmptyInputs []string `json:"expect_empty_inputs"`
 }
 
 // AddSampleResult is what `gottp sample add --format json` prints, after
@@ -677,7 +692,16 @@ type AddSampleResult struct {
 // builds it from its flags: an empty version is unknown, a known one says
 // how it is known, and evidence goes only with version_source evidence.
 func sampleRequest(opts AddSampleOptions) (*parser.AddSampleRequest, error) {
-	if base := sourceBase(opts.SourceName); base != "" && parser.CleanName(base) == opts.Name {
+	multi := opts.Inputs != nil
+	switch {
+	case multi && opts.Text != "":
+		return nil, errors.New("a sample set is given as inputs (each declared input's capture), with no text")
+	case multi && opts.ExpectEmpty:
+		return nil, errors.New("a sample set is marked expect-empty by input: list the inputs under expect_empty_inputs")
+	case !multi && (opts.VersionInput != "" || opts.ExpectEmptyInputs != nil):
+		return nil, errors.New("version_input and expect_empty_inputs are for a multi-input parser's sample set, given as inputs")
+	}
+	if base := sourceBase(opts.SourceName); !multi && base != "" && parser.CleanName(base) == opts.Name {
 		if err := checkName("the sample file's name", base, "type another name"); err != nil {
 			return nil, err
 		}
@@ -689,8 +713,29 @@ func sampleRequest(opts AddSampleOptions) (*parser.AddSampleRequest, error) {
 		return nil, err
 	}
 	req := &parser.AddSampleRequest{Name: opts.Name, Text: []byte(opts.Text), SoftwareVersion: opts.SoftwareVersion, ExpectEmpty: opts.ExpectEmpty}
+	if multi {
+		req.Text = nil
+		req.Inputs = make(map[string][]byte, len(opts.Inputs))
+		for name, text := range opts.Inputs {
+			req.Inputs[name] = []byte(text)
+		}
+		req.ExpectEmptyInputs = append([]string{}, opts.ExpectEmptyInputs...)
+	}
 	src := opts.VersionSource
 	switch {
+	case src == parser.VersionFromInput || opts.VersionInput != "":
+		switch {
+		case !multi:
+			return nil, errors.New("version_source input takes the version from a capture of a multi-input parser's sample set")
+		case src != parser.VersionFromInput:
+			return nil, fmt.Errorf("version_input names the capture that shows the version: version_source is input, not %q", src)
+		case opts.VersionInput == "":
+			return nil, errors.New("version_source input needs version_input: the input whose capture shows the version")
+		case opts.Evidence != nil:
+			return nil, errors.New("version_source input takes the version from the set's own capture: give no version evidence text")
+		}
+		req.VersionSource, req.VersionInput = src, opts.VersionInput
+		return req, nil
 	case opts.SoftwareVersion == "" || opts.SoftwareVersion == parser.UnknownSoftwareVersion:
 		if src != "" && src != parser.VersionUnknown {
 			return nil, fmt.Errorf("version_source %s says how a software version is known: give the version too", src)
@@ -772,11 +817,20 @@ func AddSample(files Files, opts AddSampleOptions) (Written, *Response) {
 type NewParserOptions struct {
 	Platform        string `json:"platform"`
 	SoftwareVersion string `json:"software_version"`
-	Command         string `json:"command"`
-	Template        string `json:"template"`
+	// Command is a single-command parser's command. A multi-input parser
+	// has Name and Inputs in its place (gottp parser new --name --input).
+	Command string `json:"command"`
+	// Name is a multi-input parser's name, which a person chooses; its
+	// cleaned form names the parser folder.
+	Name string `json:"name"`
+	// Inputs are a multi-input parser's inputs: input name to the full
+	// command its capture comes from, at least two.
+	Inputs   map[string]string `json:"inputs"`
+	Template string            `json:"template"`
 	// Created is when the parser was made (RFC 3339); empty is now.
 	Created string `json:"created"`
-	// Sample is the parser's first sample, or nil; its Parser is ignored.
+	// Sample is the parser's first sample (for a multi-input parser, its
+	// first sample set, with Inputs), or nil; its Parser is ignored.
 	Sample *AddSampleOptions `json:"sample"`
 }
 
@@ -805,6 +859,12 @@ type NewParserResult struct {
 func NewParser(files Files, opts NewParserOptions) (Written, *Response) {
 	if err := files.Check(); err != nil {
 		return nil, &Response{Error: err.Error()}
+	}
+	if opts.Name != "" || opts.Inputs != nil {
+		return newMultiInputParser(files, opts)
+	}
+	if opts.Sample != nil && opts.Sample.Inputs != nil {
+		return nil, &Response{Error: "a first sample set (inputs) is for a multi-input parser: give name and inputs in place of command"}
 	}
 	for _, f := range [3][2]string{{"the platform", opts.Platform}, {"the software version", opts.SoftwareVersion}, {"the command", opts.Command}} {
 		if strings.TrimSpace(f[1]) == "" {
@@ -864,6 +924,90 @@ func NewParser(files Files, opts NewParserOptions) (Written, *Response) {
 		r.Sample = req.Name
 	}
 	return written(out), result(r)
+}
+
+// newMultiInputParser is NewParser for a multi-input parser, what `gottp
+// parser new --name <name> --input <input>="<command>"...` writes: the
+// manifest (format_version 2) and template, platform.yaml for a new
+// platform, and, with a first sample set, its captures (and version
+// evidence) in the same files. The engine refuses a name that cleans to
+// one of its own commands' cleaned forms, two inputs with one command
+// once cleaned, and fewer than two inputs. As the gottp command does, the
+// name and each input name are checked by the sample guard as given and
+// cleaned (#487: the dashed forms of addresses and host names), since
+// they name a folder and capture files.
+func newMultiInputParser(files Files, opts NewParserOptions) (Written, *Response) {
+	if opts.Command != "" {
+		return nil, &Response{Error: "give a command (a single-command parser) or a name and inputs (a multi-input parser), not both"}
+	}
+	for _, f := range [3][2]string{{"the platform", opts.Platform}, {"the software version", opts.SoftwareVersion}, {"the name", opts.Name}} {
+		if strings.TrimSpace(f[1]) == "" {
+			return nil, &Response{Error: f[0] + " is required"}
+		}
+		if err := checkName(f[0], f[1], "folders are named after it"); err != nil {
+			return nil, &Response{Error: err.Error()}
+		}
+	}
+	if err := checkCleanName("the name", opts.Name, "folders are named after it"); err != nil {
+		return nil, &Response{Error: err.Error()}
+	}
+	if len(opts.Inputs) < parser.MinInputs {
+		return nil, &Response{Error: fmt.Sprintf("a multi-input parser declares at least %d inputs (input name: full command)", parser.MinInputs)}
+	}
+	names := make([]string, 0, len(opts.Inputs))
+	for n := range opts.Inputs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		what := fmt.Sprintf("input %q", n)
+		if err := checkName(what, n, "choose another input name"); err != nil {
+			return nil, &Response{Error: err.Error()}
+		}
+		if err := checkCleanName(what, n, "choose another input name"); err != nil {
+			return nil, &Response{Error: err.Error()}
+		}
+	}
+	created, err := timeOr(opts.Created)
+	if err != nil {
+		return nil, &Response{Error: fmt.Sprintf("created: %v", err)}
+	}
+	req := &library.NewParserRequest{
+		Platform: opts.Platform, SoftwareVersion: opts.SoftwareVersion, Name: opts.Name, Inputs: opts.Inputs, Template: opts.Template, Created: created,
+	}
+	if opts.Sample != nil {
+		if opts.Sample.Inputs == nil {
+			return nil, &Response{Error: "a multi-input parser's first sample is a sample set: give its captures as inputs"}
+		}
+		if req.Sample, err = sampleRequest(*opts.Sample); err != nil {
+			return nil, &Response{Error: fmt.Sprintf("the first sample set: %v", err)}
+		}
+	}
+	fsys := files.FS()
+	res, err := library.NewParser(fsys, req)
+	if err != nil {
+		return nil, failure(err)
+	}
+	g, err := guardNew(fsys, res.Files)
+	if err != nil {
+		return nil, &Response{Error: err.Error()}
+	}
+	return written(res.Files), result(NewParserResult{
+		Files: res.Paths, FormatVersion: res.FormatVersion, Guard: g, Kind: res.Kind, LibraryDigest: res.LibraryDigest,
+		LibraryID: res.LibraryID, NewPlatform: res.NewPlatform, Parser: res.Parser, Sample: res.Sample,
+	})
+}
+
+// checkCleanName is checkName on name's cleaned form, when it differs:
+// the guard flags the dashed forms cleanup makes of addresses and host
+// names (#487), so "10 1 2 3" is refused as 10-1-2-3 would be, as the
+// gottp command's guardName does.
+func checkCleanName(what, name, hint string) error {
+	clean := parser.CleanName(name)
+	if clean == "" || clean == name {
+		return nil
+	}
+	return checkName(what, clean, hint)
 }
 
 // merge is a's files with b's over them (b's replace a's at the same

@@ -136,7 +136,9 @@
 
     /** canAnonymize says whether the anonymizer rewrites a finding's file. */
     function canAnonymize(f) {
-        return !f.report && f.line > 0 && /\/(samples\/[^/]+\.txt|expected\/[^/]+\.json|evidence\/[^/]+\.txt)$/.test(f.file);
+        // A multi-input parser's capture (samples/<set>/<input>.txt) too:
+        // selecting one capture anonymizes its whole set.
+        return !f.report && f.line > 0 && /\/(samples\/[^/]+(\/[^/]+)?\.txt|expected\/[^/]+\.json|evidence\/[^/]+\.txt)$/.test(f.file);
     }
 
     /**
@@ -423,7 +425,176 @@
                 }
             }
         };
-        return { node, read, startVersion };
+        /** setText fills the sample's text, as if loaded (kept as given). */
+        const setText = (t) => {
+            loaded = { text: String(t), fileName: '' };
+            text.value = String(t);
+        };
+        return { node, read, startVersion, setText };
+    }
+
+    /**
+     * captureBox is one capture's text box: a file to load (kept byte for
+     * byte, as sampleFields keeps a sample) or text to paste, and, unless
+     * opts.noExpectEmpty, its "expect empty" tick. Returns {node, read,
+     * set}: read() gives {text, expectEmpty, fileName}; set(text) fills it.
+     */
+    function captureBox(el, opts) {
+        const id = opts.idPrefix;
+        const text = el('textarea', { class: 'lib-input lib-textarea lib-capture-text', id: `${id}-text`, rows: '5', placeholder: opts.placeholder || 'paste the command\'s output here, or load a file', spellcheck: 'false' });
+        const file = el('input', { type: 'file', id: `${id}-file`, accept: '.txt,.log,text/plain', 'aria-label': `Load the ${opts.input || ''} capture from a file` });
+        const fileNote = el('span', { class: 'lib-muted', text: '' });
+        const expectEmpty = el('input', { type: 'checkbox', id: `${id}-expect-empty` });
+        let loaded = null;
+        text.addEventListener('input', () => {
+            loaded = null;
+            fileNote.textContent = '';
+        });
+        file.addEventListener('change', async () => {
+            const f = file.files && file.files[0];
+            if (!f || typeof opts.loadText !== 'function') {
+                return;
+            }
+            const r = await opts.loadText(f, `the ${opts.input} capture`);
+            if (r.error) {
+                file.value = '';
+                if (opts.notify) {
+                    opts.notify(r.error);
+                }
+                return;
+            }
+            loaded = { text: r.text, fileName: f.name };
+            text.value = r.text;
+            fileNote.textContent = ` ${f.name}, kept byte for byte (typing here replaces it)`;
+        });
+        const node = el('div', { class: 'lib-capture' },
+            el('div', { class: 'lib-field' }, file, fileNote),
+            text,
+            opts.noExpectEmpty ? null : el('label', { class: 'lib-field' }, expectEmpty, el('span', { text: ` expect empty (${opts.input}'s command legitimately prints nothing to record)` })));
+        const read = () => ({ text: loaded ? loaded.text : text.value, expectEmpty: !!expectEmpty.checked, fileName: loaded ? loaded.fileName : '' });
+        const set = (t) => {
+            loaded = { text: String(t), fileName: '' };
+            text.value = String(t);
+        };
+        return { node, read, set, expectEmpty };
+    }
+
+    /**
+     * versionHowSelect is the "how the version is known" choice of a
+     * sample set: asserted, an evidence file, the set's own capture of one
+     * of the parser's inputs ("from the <input> capture", value
+     * input:<name>, version_source input), or unknown.
+     */
+    function versionHowSelect(el, id, inputNames) {
+        return el('select', { class: 'format-select', id, 'aria-label': 'How the version is known' },
+            el('option', { value: '', text: 'choose…' }),
+            ...inputNames.map(n => el('option', { value: `input:${n}`, text: `from the ${n} capture (the set's own)` })),
+            el('option', { value: 'asserted', text: 'asserted (a person says so)' }),
+            el('option', { value: 'evidence', text: 'from an evidence file (confirmed)' }),
+            el('option', { value: 'unknown', text: 'unknown (no version)' }));
+    }
+
+    /** howOf reads versionHowSelect's value as {how, versionInput}. */
+    function howOf(value) {
+        return value.startsWith('input:') ? { how: 'input', versionInput: value.slice('input:'.length) } : { how: value, versionInput: '' };
+    }
+
+    /**
+     * setFields are a multi-input parser's sample set fields: its name, one
+     * capture box per declared input (opts.inputs: input name → command,
+     * shown in opts.inputNames' order), each with "expect empty", and how
+     * the version is known, with a "from the <input> capture" choice per
+     * input (the version is then the parser's, opts.version). Returns
+     * {node, read}: read() gives setOptions' form ({name, captures,
+     * expectEmpty, how, versionInput, version, evidence}).
+     */
+    function setFields(el, opts = {}) {
+        const id = opts.idPrefix || 'lib-set';
+        const names = opts.inputNames || Object.keys(opts.inputs || {}).sort();
+        const name = el('input', { type: 'text', class: 'lib-input', id: `${id}-name`, placeholder: 'a set name such as edge-3 (lowercase letters, digits, . _ -); never a host name', autocomplete: 'off', spellcheck: 'false' });
+        const boxes = {};
+        const rows = names.map(n => {
+            boxes[n] = captureBox(el, Object.assign({}, opts, { idPrefix: `${id}-input-${n}`, input: n, placeholder: `paste the output of ${(opts.inputs || {})[n] || n} here, or load a file` }));
+            return el('fieldset', { class: 'lib-capture-field' },
+                el('legend', {}, el('code', { text: n }), el('span', { class: 'lib-muted', text: ` ← ${(opts.inputs || {})[n] || ''}` })),
+                boxes[n].node);
+        });
+        const how = versionHowSelect(el, `${id}-how`, names);
+        const known = opts.version && opts.version !== 'unknown';
+        // The version is a capture's when an input is named for it, such
+        // as version; otherwise the person chooses, as for Add sample.
+        const guess = names.find(n => /version/.test(n));
+        how.value = !known ? 'unknown' : guess ? `input:${guess}` : '';
+        const version = el('input', { type: 'text', class: 'lib-input', id: `${id}-version`, value: known ? opts.version : '', placeholder: 'software version, such as 9.0', autocomplete: 'off', spellcheck: 'false' });
+        const versionBox = el('label', { class: 'lib-field' }, el('span', { text: 'Software version: ' }), version);
+        const inputNote = el('p', { class: 'lib-muted', text: '' });
+        const evidence = el('input', { type: 'file', id: `${id}-evidence`, accept: '.txt,.log,text/plain' });
+        const evidenceNote = el('span', { class: 'lib-muted', text: '' });
+        const evidenceBox = el('label', { class: 'lib-field' }, el('span', { text: 'Version evidence (such as show version output): ' }), evidence, evidenceNote);
+        let evidenceText = null;
+        const sync = () => {
+            const h = howOf(how.value);
+            evidenceBox.hidden = h.how !== 'evidence';
+            versionBox.hidden = h.how === 'unknown' || h.how === 'input';
+            inputNote.hidden = h.how !== 'input';
+            inputNote.textContent = h.how === 'input' ? `The set's ${h.versionInput} capture is its version evidence (version_source input): its version is the parser's, ${opts.version || 'unknown'}.` : '';
+        };
+        how.addEventListener('change', sync);
+        sync();
+        evidence.addEventListener('change', async () => {
+            const f = evidence.files && evidence.files[0];
+            if (!f || typeof opts.loadText !== 'function') {
+                return;
+            }
+            const r = await opts.loadText(f, 'the version evidence');
+            evidenceText = r.error ? null : r.text;
+            evidenceNote.textContent = r.error ? '' : ` ${f.name}`;
+            if (r.error && opts.notify) {
+                opts.notify(r.error);
+            }
+        });
+        const node = el('div', { class: 'lib-sample-fields lib-set-fields' },
+            el('label', { class: 'lib-field' }, el('span', { text: 'Set name: ' }), name),
+            el('p', { class: 'lib-muted', text: `One capture per input, all from one device at one time (${names.length} input${names.length === 1 ? '' : 's'}).` }),
+            ...rows,
+            el('label', { class: 'lib-field' }, el('span', { text: 'How the version is known: ' }), how),
+            inputNote,
+            versionBox,
+            evidenceBox);
+        const read = () => {
+            const h = howOf(how.value);
+            const captures = {};
+            const expectEmpty = [];
+            for (const n of names) {
+                const r = boxes[n].read();
+                captures[n] = r.text;
+                if (r.expectEmpty) {
+                    expectEmpty.push(n);
+                }
+            }
+            return {
+                name: name.value,
+                captures,
+                expectEmpty,
+                how: h.how,
+                versionInput: h.versionInput,
+                version: h.how === 'unknown' ? '' : h.how === 'input' ? (opts.version || '') : version.value,
+                evidence: h.how === 'evidence' ? evidenceText : null,
+            };
+        };
+        return { node, read };
+    }
+
+    /**
+     * addSetView is Add sample on a multi-input parser (opts.parser):
+     * setFields and what adding does. Returns {node, read}.
+     */
+    function addSetView(el, opts = {}) {
+        const fields = setFields(el, Object.assign({ idPrefix: 'lib-add-set' }, opts));
+        const node = el('div', { class: 'lib-add-sample' },
+            el('p', { text: `Add a sample set to ${opts.parser || 'the parser'}: one capture of each input's command, from one device. It is saved to the library with its manifest entry, unapproved: approving its output is a separate step. The sample guard then marks any address, MAC or host name it finds, to accept or anonymize before the library leaves this machine.` }),
+            fields.node);
+        return { node, read: fields.read };
     }
 
     /**
@@ -455,6 +626,9 @@
         const command = el('input', { type: 'text', class: 'lib-input', id: 'lib-new-parser-command', placeholder: 'the full command, such as show ip arp (no alias)', autocomplete: 'off', spellcheck: 'false' });
         const template = el('textarea', { class: 'lib-input lib-textarea', id: 'lib-new-parser-template', rows: '8', spellcheck: 'false', placeholder: 'the template (template.ttp)', text: opts.template || '' });
         const templateFile = el('input', { type: 'file', id: 'lib-new-parser-template-file', accept: '.ttp,.txt,text/plain' });
+        if (opts.template) {
+            template.value = opts.template;
+        }
         // A loaded template is kept byte for byte, as gottp parser new
         // writes its --template file (the text area would turn CRLF into
         // LF); typing replaces it.
@@ -481,28 +655,145 @@
         const sample = sampleFields(el, Object.assign({}, opts, { idPrefix: 'lib-new-parser-sample', version: '' }));
         // The first sample's version starts as the parser's.
         version.addEventListener('change', () => sample.startVersion(version.value));
+        const start = opts.start || null;
+        if (start && start.kind === 'single' && start.text) {
+            sample.setText(start.text);
+        }
+
+        // What the parser reads: one command, or several (a multi-input
+        // parser: a name and its Inputs rows, input name → full command).
+        const multi = !!(start && start.kind === 'multi');
+        const kindOne = el('input', { type: 'radio', name: 'lib-new-parser-kind', id: 'lib-new-parser-kind-one', value: 'single', checked: !multi });
+        const kindMulti = el('input', { type: 'radio', name: 'lib-new-parser-kind', id: 'lib-new-parser-kind-multi', value: 'multi', checked: multi });
+        const name = el('input', { type: 'text', class: 'lib-input', id: 'lib-new-parser-name', placeholder: 'what it joins, such as interfaces with version (its folder is the cleaned name)', autocomplete: 'off', spellcheck: 'false' });
+        const rowsBox = el('div', { class: 'lib-input-rows', id: 'lib-new-parser-inputs' });
+        const rows = []; // {node, name, command, capture}
+        let rowSeq = 0;
+        const removeRow = (r) => {
+            const i = rows.indexOf(r);
+            if (i >= 0) {
+                rows.splice(i, 1);
+                rowsBox.replaceChildren(...rows.map(x => x.node));
+            }
+        };
+        const addRow = (init = {}) => {
+            const n = ++rowSeq;
+            const r = {};
+            r.name = el('input', { type: 'text', class: 'lib-input lib-input-name', id: `lib-new-parser-input-${n}-name`, value: init.name || '', placeholder: 'input name, such as version', 'aria-label': `Input ${n} name`, autocomplete: 'off', spellcheck: 'false' });
+            r.command = el('input', { type: 'text', class: 'lib-input lib-input-command', id: `lib-new-parser-input-${n}-command`, value: init.command || '', placeholder: 'the full command, such as show version (no alias)', 'aria-label': `Input ${n} command`, autocomplete: 'off', spellcheck: 'false' });
+            r.capture = captureBox(el, Object.assign({}, opts, { idPrefix: `lib-new-parser-input-${n}`, input: init.name || `input ${n}`, placeholder: 'its capture for the first sample set (optional): paste, or load a file' }));
+            if (init.text) {
+                r.capture.set(init.text);
+            }
+            const remove = el('button', { type: 'button', class: 'button-secondary lib-input-remove', text: '×', title: 'Remove this input', 'aria-label': `Remove input ${n}`, onclick: () => removeRow(r) });
+            r.node = el('fieldset', { class: 'lib-input-row' },
+                el('div', { class: 'lib-field lib-input-pair' }, r.name, el('span', { class: 'lib-muted', text: ' → ' }), r.command, remove),
+                el('details', { class: 'lib-first-capture', open: init.text ? true : undefined },
+                    el('summary', { text: 'Capture for the first sample set' }),
+                    r.capture.node));
+            rows.push(r);
+            rowsBox.append(r.node);
+            return r;
+        };
+        const addInput = el('button', { type: 'button', class: 'button-secondary', id: 'lib-new-parser-add-input', text: '+ Add input', onclick: () => addRow() });
+        for (const init of multi ? start.inputs : [{}, {}]) {
+            addRow(init);
+        }
+        const setName = el('input', { type: 'text', class: 'lib-input', id: 'lib-new-parser-set-name', placeholder: 'the first sample set\'s name, such as lab-1; never a host name', autocomplete: 'off', spellcheck: 'false' });
+        const setHow = el('select', { class: 'format-select', id: 'lib-new-parser-set-how', 'aria-label': 'How the first sample set\'s version is known' },
+            el('option', { value: 'unknown', text: 'unknown (no version)' }),
+            el('option', { value: 'input', text: 'from one of its captures (the version input below)' }),
+            el('option', { value: 'asserted', text: 'asserted: the software version above (a person says so)' }),
+            el('option', { value: 'evidence', text: 'from an evidence file (confirmed)' }));
+        setHow.value = 'unknown';
+        const setVersionInput = el('input', { type: 'text', class: 'lib-input', id: 'lib-new-parser-set-version-input', placeholder: 'the input whose capture shows the version, such as version', autocomplete: 'off', spellcheck: 'false' });
+        const setVersionInputBox = el('label', { class: 'lib-field', hidden: true }, el('span', { text: 'Version input: ' }), setVersionInput);
+        const setEvidence = el('input', { type: 'file', id: 'lib-new-parser-set-evidence', accept: '.txt,.log,text/plain' });
+        const setEvidenceBox = el('label', { class: 'lib-field', hidden: true }, el('span', { text: 'Version evidence: ' }), setEvidence);
+        let setEvidenceText = null;
+        setHow.addEventListener('change', () => {
+            setVersionInputBox.hidden = setHow.value !== 'input';
+            setEvidenceBox.hidden = setHow.value !== 'evidence';
+        });
+        setEvidence.addEventListener('change', async () => {
+            const f = setEvidence.files && setEvidence.files[0];
+            if (!f || typeof opts.loadText !== 'function') {
+                return;
+            }
+            const r = await opts.loadText(f, 'the version evidence');
+            setEvidenceText = r.error ? null : r.text;
+            if (r.error && opts.notify) {
+                opts.notify(r.error);
+            }
+        });
+        const renamedNote = multi && start.renamed && start.renamed.length
+            ? el('p', { class: 'lib-muted', text: `Input names follow the sample name rule, so these scratch pad tabs were renamed, here and in the template's input=: ${start.renamed.map(([a, b]) => `${a} → ${b}`).join(', ')}.` })
+            : null;
+        const multiBox = el('div', { class: 'lib-multi-fields', hidden: !multi },
+            el('label', { class: 'lib-field' }, el('span', { text: 'Name: ' }), name),
+            el('div', { class: 'lib-field' }, el('span', { text: 'Inputs (input name → full command; at least two): ' })),
+            renamedNote,
+            rowsBox,
+            el('div', { class: 'lib-field' }, addInput),
+            el('details', { class: 'lib-first-sample', open: multi && start.inputs.some(i => i.text) ? true : undefined },
+                el('summary', { text: 'First sample set (optional): the captures above' }),
+                el('label', { class: 'lib-field' }, el('span', { text: 'Set name: ' }), setName),
+                el('label', { class: 'lib-field' }, el('span', { text: 'How its version is known: ' }), setHow),
+                setVersionInputBox,
+                setEvidenceBox));
+        const commandBox = el('label', { class: 'lib-field', hidden: multi }, el('span', { text: 'Command: ' }), command);
+        const sampleBox = el('details', { class: 'lib-first-sample', hidden: multi, open: start && start.kind === 'single' && start.text ? true : undefined },
+            el('summary', { text: 'First sample (optional)' }),
+            sample.node);
+        const syncKind = () => {
+            const m = kindMulti.checked;
+            multiBox.hidden = !m;
+            commandBox.hidden = m;
+            sampleBox.hidden = m;
+        };
+        kindOne.addEventListener('change', syncKind);
+        kindMulti.addEventListener('change', syncKind);
         const node = el('div', { class: 'lib-new-parser' },
-            el('p', { text: 'Create a new, human-made parser (provenance generator human). Its folders are named from the platform, software version and command; the engine refuses a parser that exists already, under any spelling.' }),
+            el('p', { text: 'Create a new, human-made parser (provenance generator human). Its folders are named from the platform, software version and command (or, for a parser that reads several commands, its name); the engine refuses a parser that exists already, under any spelling.' }),
             el('label', { class: 'lib-field' }, el('span', { text: 'Platform: ' }), platform),
             datalist,
             el('label', { class: 'lib-field' }, el('span', { text: 'Software version: ' }), version),
-            el('label', { class: 'lib-field' }, el('span', { text: 'Command: ' }), command),
+            el('div', { class: 'lib-field', role: 'radiogroup', 'aria-label': 'What the parser reads' },
+                el('label', {}, kindOne, el('span', { text: ' one command' })),
+                el('label', {}, kindMulti, el('span', { text: ' several commands from one device (a multi-input parser)' }))),
+            commandBox,
+            multiBox,
             el('div', { class: 'lib-field' }, el('span', { text: 'Template: ' }), templateFile),
             template,
-            el('details', { class: 'lib-first-sample' },
-                el('summary', { text: 'First sample (optional)' }),
-                sample.node));
-        const read = () => ({
-            platform: platform.value,
-            version: version.value,
-            command: command.value,
-            template: loadedTemplate !== null ? loadedTemplate : template.value,
-            sample: sample.read(),
-        });
+            sampleBox);
+        const read = () => {
+            const base = {
+                platform: platform.value,
+                version: version.value,
+                template: loadedTemplate !== null ? loadedTemplate : template.value,
+            };
+            if (!kindMulti.checked) {
+                return Object.assign(base, { command: command.value, sample: sample.read() });
+            }
+            return Object.assign(base, {
+                kind: 'multi',
+                name: name.value,
+                inputs: rows.map(r => {
+                    const c = r.capture.read();
+                    return { name: r.name.value, command: r.command.value, text: c.text, expectEmpty: c.expectEmpty };
+                }),
+                sample: {
+                    name: setName.value,
+                    how: setHow.value,
+                    versionInput: setHow.value === 'input' ? setVersionInput.value : '',
+                    evidence: setHow.value === 'evidence' ? setEvidenceText : null,
+                },
+            });
+        };
         return { node, read };
     }
 
-    const api = { verdictOf, approveView, approveFailuresView, blockView, anonymizeRefusedView, failuresView, canAnonymize, anonymizePath, where, guardDialogOptions, sameFinding, sampleFields, addSampleView, newParserView };
+    const api = { verdictOf, approveView, approveFailuresView, blockView, anonymizeRefusedView, failuresView, canAnonymize, anonymizePath, where, guardDialogOptions, sameFinding, sampleFields, addSampleView, newParserView, captureBox, setFields, addSetView, howOf };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     } else {

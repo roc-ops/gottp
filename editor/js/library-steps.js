@@ -638,36 +638,139 @@
         if (text.includes('\u0000')) {
             return { error: 'The sample holds a NUL byte.' };
         }
-        const version = form.version || '';
-        const hasEvidence = form.evidence !== undefined && form.evidence !== null;
         const o = { name, text, expect_empty: !!form.expectEmpty };
         if (form.sourceName) {
             o.source_name = String(form.sourceName);
         }
+        const err = versionOptions(o, form);
+        return err ? { error: err } : { options: o };
+    }
+
+    /**
+     * versionOptions sets o's software_version, version_source and
+     * evidence from a form's version, how and evidence, as gottp sample
+     * add does from --version, --evidence and --asserted: no version is
+     * unknown, a version says how it is known, and evidence goes only with
+     * 'evidence'. It returns why it can't, or ''.
+     */
+    function versionOptions(o, form) {
+        const version = form.version || '';
+        const hasEvidence = form.evidence !== undefined && form.evidence !== null;
         if (version === '' || version === 'unknown') {
             if (hasEvidence || form.how === 'asserted' || form.how === 'evidence') {
-                return { error: 'Evidence and "asserted" say how a software version is known: give the version too, or choose unknown.' };
+                return 'Evidence and "asserted" say how a software version is known: give the version too, or choose unknown.';
             }
             o.software_version = 'unknown';
             o.version_source = 'unknown';
-            return { options: o };
+            return '';
         }
         o.software_version = version;
         if (form.how === 'evidence') {
             if (!hasEvidence) {
-                return { error: `Load the version evidence file (such as show version output) that confirms ${version}, or say the version is asserted.` };
+                return `Load the version evidence file (such as show version output) that confirms ${version}, or say the version is asserted.`;
             }
             o.version_source = 'evidence';
             o.evidence = String(form.evidence);
         } else if (form.how === 'asserted') {
             if (hasEvidence) {
-                return { error: 'Give version evidence or say the version is asserted, not both.' };
+                return 'Give version evidence or say the version is asserted, not both.';
             }
             o.version_source = 'asserted';
         } else {
-            return { error: `Say how software version ${version} is known: from an evidence file (confirmed) or asserted (a person says so).` };
+            return `Say how software version ${version} is known: from an evidence file (confirmed) or asserted (a person says so).`;
         }
-        return { options: o };
+        return '';
+    }
+
+    /** compareNames orders names as Go's sort.Strings does (by code point). */
+    function compareNames(a, b) {
+        const x = Array.from(a, c => c.codePointAt(0));
+        const y = Array.from(b, c => c.codePointAt(0));
+        for (let i = 0; i < x.length && i < y.length; i++) {
+            if (x[i] !== y[i]) {
+                return x[i] - y[i];
+            }
+        }
+        return x.length - y.length;
+    }
+
+    /**
+     * inputNamesOf is a multi-input parser's declared input names (its
+     * entry's inputs: name → command), sorted as the engine sorts them.
+     */
+    function inputNamesOf(entry) {
+        return Object.keys((entry && entry.inputs) || {}).sort(compareNames);
+    }
+
+    /**
+     * setOptions builds the engine's options for one new sample set of a
+     * multi-input parser from the Add sample form ({name, captures: {input:
+     * text}, expectEmpty: [input], how, versionInput, version, evidence};
+     * how is 'input' (the set's own capture of versionInput shows the
+     * version), 'evidence', 'asserted' or 'unknown'), as gottp sample add
+     * --name --input... builds them: every declared input (inputNames) has
+     * a capture, an empty one only when listed under expect empty, and the
+     * version is the parser's when it comes from a capture. Nothing is
+     * trimmed: each capture goes to the engine as typed or loaded, byte
+     * for byte. {options} or {error}.
+     */
+    function setOptions(form, existing, inputNames) {
+        const name = form.name || '';
+        const bad = checkSampleName(name, existing);
+        if (bad) {
+            return { error: bad.replace(/^A sample needs/, 'A sample set needs').replace(/a sample /, 'a sample set ') };
+        }
+        const names = inputNames || [];
+        const empty = [...new Set(form.expectEmpty || [])].sort(compareNames);
+        for (const e of empty) {
+            if (!names.includes(e)) {
+                return { error: `"${e}" is not one of the parser's inputs (${names.join(', ')}).` };
+            }
+        }
+        const captures = form.captures || {};
+        const inputs = {};
+        for (const n of names) {
+            const v = captures[n];
+            const text = v === undefined || v === null ? '' : String(v);
+            if (text.includes('\u0000')) {
+                return { error: `The ${n} capture holds a NUL byte.` };
+            }
+            if (!empty.includes(n) && isBlank(text)) {
+                return { error: `The ${n} capture is empty: paste or load it, or tick "expect empty" for ${n} when its command legitimately prints nothing to record.` };
+            }
+            inputs[n] = text;
+        }
+        const o = { name, inputs, expect_empty_inputs: empty };
+        if (form.how === 'input') {
+            const vi = form.versionInput || '';
+            if (!names.includes(vi)) {
+                return { error: 'Choose the input whose capture shows the software version.' };
+            }
+            if (isBlank(inputs[vi])) {
+                return { error: `The ${vi} capture is empty, so it can't show the software version.` };
+            }
+            if (form.evidence !== undefined && form.evidence !== null) {
+                return { error: `The version comes from the ${vi} capture: give no evidence file too.` };
+            }
+            o.software_version = form.version && form.version !== 'unknown' ? form.version : '';
+            o.version_source = 'input';
+            o.version_input = vi;
+            return { options: o };
+        }
+        const err = versionOptions(o, form);
+        return err ? { error: err } : { options: o };
+    }
+
+    /**
+     * addSetRequest is the engine's options for Add sample on a
+     * multi-input parser: {options: {parser, ...setOptions}} or {error}.
+     */
+    function addSetRequest(parserDir, form, existing, inputNames) {
+        if (!parserDir) {
+            return { error: 'Open a parser to add a sample set to.' };
+        }
+        const r = setOptions(form, existing, inputNames);
+        return r.error ? r : { options: Object.assign({ parser: parserDir }, r.options) };
     }
 
     /**
@@ -691,6 +794,9 @@
      * is trimmed, as for gottp parser new's flags.
      */
     function newParserRequest(form) {
+        if (form.kind === 'multi') {
+            return multiParserRequest(form);
+        }
         const o = {
             platform: form.platform || '',
             software_version: form.version || '',
@@ -714,6 +820,159 @@
             o.sample = r.options;
         }
         return { options: o };
+    }
+
+    /**
+     * multiParserRequest is newParserRequest for a multi-input parser
+     * ({kind: 'multi', platform, version, name, template, inputs: [{name,
+     * command, text, expectEmpty}], sample: {name, how, versionInput,
+     * evidence}}): the parser's name in place of a command, and its
+     * Inputs rows (input name → full command), each with its capture of
+     * the optional first sample set. It refuses what gottp parser new
+     * refuses before it writes: fewer than two inputs, a bad or repeated
+     * input name, two inputs with one command once cleaned, and a name
+     * that cleans to one of its own commands' cleaned forms. The engine
+     * still decides (and checks the names with the sample guard). The
+     * first set is used when it has a name or any capture, and its version
+     * is the parser's. {options} or {error}.
+     */
+    function multiParserRequest(form) {
+        const o = {
+            platform: form.platform || '',
+            software_version: form.version || '',
+            name: form.name || '',
+            inputs: {},
+            template: form.template || '',
+        };
+        for (const [k, what] of [['platform', 'the platform'], ['software_version', 'the software version (or unknown)'], ['name', 'a name that says what it joins (such as interfaces with version)']]) {
+            if (o[k] === '') {
+                return { error: `A new parser needs ${what}.` };
+            }
+        }
+        const rows = form.inputs || [];
+        if (rows.length < MIN_INPUTS) {
+            return { error: `A multi-input parser reads at least ${MIN_INPUTS} commands: give each an Inputs row (input name → full command).` };
+        }
+        const byCommand = new Map(); // cleaned command → input
+        for (let i = 0; i < rows.length; i++) {
+            const n = rows[i].name || '';
+            const c = rows[i].command || '';
+            if (n === '') {
+                return { error: `Inputs row ${i + 1} needs an input name.` };
+            }
+            if (!SAMPLE_NAME_RE.test(n)) {
+                return { error: `Input name "${n}" must start with a lowercase letter or digit and hold only lowercase letters, digits, '.', '_' and '-' (it names the capture files samples/<set>/${n}.txt and the template's input=).` };
+            }
+            if (Object.prototype.hasOwnProperty.call(o.inputs, n)) {
+                return { error: `Input ${n} is given twice.` };
+            }
+            if (c === '') {
+                return { error: `Input ${n} needs its full command (no alias).` };
+            }
+            const cc = cleanName(c);
+            if (cc === '') {
+                return { error: `Input ${n}'s command "${c}" has no letter or digit.` };
+            }
+            if (byCommand.has(cc)) {
+                return { error: `Inputs ${byCommand.get(cc)} and ${n} have one command once cleaned (${cc}): each input is a different command.` };
+            }
+            byCommand.set(cc, n);
+            o.inputs[n] = c;
+        }
+        const stem = cleanName(o.name);
+        if (stem === '') {
+            return { error: 'The parser\'s name has no letter or digit: its folder is named after it.' };
+        }
+        if (byCommand.has(stem)) {
+            const n = byCommand.get(stem);
+            return { error: `The name "${o.name}" cleans to ${stem}, the cleaned form of input ${n}'s command "${o.inputs[n]}": choose a name that says what the parser joins, so it can't be taken for a single-command parser of that command.` };
+        }
+        if (isBlank(o.template)) {
+            return { error: 'A new parser needs a template.' };
+        }
+        const s = form.sample || {};
+        const used = (s.name || '') !== '' || rows.some(r => (r.text || '') !== '' || r.expectEmpty);
+        if (used) {
+            const captures = {};
+            for (const r of rows) {
+                captures[r.name] = r.text || '';
+            }
+            const r = setOptions({
+                name: s.name || '', captures, expectEmpty: rows.filter(x => x.expectEmpty).map(x => x.name),
+                how: s.how, versionInput: s.versionInput, version: s.how === 'unknown' ? '' : o.software_version, evidence: s.evidence,
+            }, [], Object.keys(o.inputs).sort(compareNames));
+            if (r.error) {
+                return { error: `First sample set: ${r.error}` };
+            }
+            o.sample = r.options;
+        }
+        return { options: o };
+    }
+
+    /** The fewest inputs a multi-input parser declares (parser.MinInputs). */
+    const MIN_INPUTS = 2;
+
+    /**
+     * proposeInputName is an input name for a scratch pad tab: the tab's
+     * name lowercased, every run of characters the input name rule doesn't
+     * allow one '-', and no leading '.', '_' or '-'. Empty when nothing is
+     * left.
+     */
+    function proposeInputName(tab) {
+        return String(tab || '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, MAX_SAMPLE_NAME_BYTES);
+    }
+
+    /**
+     * renameTemplateInputs rewrites the names in the template's input="…"
+     * (or '…') attributes by renames ([[from, to]]), each comma-separated
+     * name matched whole; nothing else in the template changes.
+     */
+    function renameTemplateInputs(template, renames) {
+        const map = new Map(renames || []);
+        if (map.size === 0) {
+            return String(template || '');
+        }
+        return String(template || '').replace(/\binput(\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (m, eq, dq, sq) => {
+            const list = dq !== undefined ? dq : sq;
+            const q = dq !== undefined ? '"' : "'";
+            const out = list.split(',').map(part => {
+                const name = part.trim();
+                return map.has(name) ? part.replace(name, map.get(name)) : part;
+            }).join(',');
+            return `input${eq}${q}${out}${q}`;
+        });
+    }
+
+    /**
+     * scratchProposal is what "Save scratch pad as parser" proposes from
+     * the scratch pad ({template, inputs: {tab: text}}): with one tab, a
+     * single-command parser whose first sample is the tab's text ({kind:
+     * 'single', template, text}); with more, a multi-input parser with one
+     * input per tab ({kind: 'multi', template, inputs: [{tab, name,
+     * command: '', text}], renamed: [[tab, name]]}). An input is named
+     * after its tab (proposeInputName; a repeat gets -2, -3, …), and its
+     * command is left for the person; the first sample set is the tabs'
+     * texts. A tab whose name changes is renamed in the template's input=
+     * too, so the template still routes each capture.
+     */
+    function scratchProposal(scratch) {
+        const tabs = Object.entries((scratch && scratch.inputs) || {});
+        const template = String((scratch && scratch.template) || '');
+        if (tabs.length <= 1) {
+            return { kind: 'single', template, text: tabs.length ? String(tabs[0][1] || '') : '' };
+        }
+        const used = new Set();
+        const inputs = tabs.map(([tab, text]) => {
+            const base = proposeInputName(tab) || 'input';
+            let name = base;
+            for (let i = 2; used.has(name); i++) {
+                name = `${base}-${i}`;
+            }
+            used.add(name);
+            return { tab, name, command: '', text: String(text || '') };
+        });
+        const renamed = inputs.filter(i => i.name !== i.tab).map(i => [i.tab, i.name]);
+        return { kind: 'multi', template: renameTemplateInputs(template, renamed), inputs, renamed };
     }
 
     /**
@@ -747,7 +1006,11 @@
         const r = res.result;
         const out = written(res.files);
         const dir = options.parser;
-        const may = [`${dir}/manifest.yaml`, `${dir}/samples/${options.name}.txt`, `${dir}/evidence/${options.name}-version.txt`];
+        // A sample set writes one capture per declared input, in its folder.
+        const sampleFiles = options.inputs
+            ? Object.keys(options.inputs).map(i => `${dir}/samples/${options.name}/${i}.txt`)
+            : [`${dir}/samples/${options.name}.txt`];
+        const may = [`${dir}/manifest.yaml`, ...sampleFiles, `${dir}/evidence/${options.name}-version.txt`];
         const paths = out.map(f => f.path);
         const bad = outsideWrites(paths, dir).concat(paths.filter(p => !may.includes(p) || (p !== may[0] && ctx.files.has(p))));
         if (bad.length > 0 || r.parser !== dir || r.sample !== options.name) {
@@ -816,6 +1079,14 @@
         sampleOptions,
         addSampleRequest,
         newParserRequest,
+        setOptions,
+        addSetRequest,
+        multiParserRequest,
+        inputNamesOf,
+        compareNames,
+        proposeInputName,
+        renameTemplateInputs,
+        scratchProposal,
         outsideWrites,
         addSample,
         newParser,
