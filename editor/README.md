@@ -110,13 +110,13 @@ The editor includes a powerful source map visualization feature for debugging te
   - Violet whole-line bands show each group match's line range: its own lines and its child groups' lines, from the first to the last (unmatched lines between them included). Where another group's record overlaps the range (say a `system` group with `hostname` at the top and `domain name` at the bottom, and interfaces between), the bands break around each other: a matched line is tinted only for its own record and that record's parents, an unmatched line for the innermost range it lies in, and each band carries on after the other in its own shade. Sibling records under the same parent alternate between two shades, each record's first line has a thin top edge and each later piece of a broken record a dashed one, and nested groups stack (deeper groups read darker)
   - Amber highlights show which parts of each line matched
   - Blue highlights show individual variable matches
-  - Hovering shows a grey highlight with an outline, drawn over the bands, matches and variables (each kind of highlight has its own Monaco `zIndex`, `HighlightColors.DECORATION_Z`)
+  - Hovering shows a grey highlight with an outline, drawn over the bands, matches and variables (each kind of highlight has its own Monaco `zIndex`, `HighlightColors.DECORATION_Z`, all below Monaco's find matches so what ⌘F/Ctrl+F finds shows on top)
 * **Bidirectional Navigation**:
   - Click on a match in the input editor to highlight the corresponding result in the output
   - Click on a property in the output editor to highlight the corresponding input line
   - Hover over matches to see tooltips with group names and result paths
 * **Customizable Colors**: Adjust each highlight's colour and opacity in the ⚙ Settings panel; the swatch beside each shows the colour as the editor draws it (at that opacity over the current theme's editor background). Colours are kept per theme: a change applies to the theme you are in, and **Reset to theme defaults** drops that theme's changes
-* **Palettes**: each theme has its own default palette, chosen so that editor text over every highlight, and every stack of them (group bands nested three deep under a match, a variable and the hover), keeps at least 4.5:1 contrast (layers stacked in the order the editor draws them: band, match, variable, hover), the line markers keep 3:1 against the gutter, and the highlights stay distinct from each other and from what they sit on, also under protanopia, deuteranopia and tritanopia simulation. `editor/test/palette.test.js` checks this; `node editor/test/palette-check.js` prints the numbers:
+* **Palettes**: each theme has its own default palette, chosen so that editor text over every highlight, and every stack of them (group bands nested three deep under a match, a variable and the hover), keeps at least 4.5:1 contrast (layers stacked in the order the editor draws them: band, match, variable, hover; with Monaco's own hover tint under them where the pointer is, as on a hovered output group name), the line markers keep 3:1 against the gutter, and the highlights stay distinct from each other and from what they sit on, also under protanopia, deuteranopia and tritanopia simulation. `editor/test/palette.test.js` checks this; `node editor/test/palette-check.js` prints the numbers:
 
   | Control | Dark | Light |
   |---|---|---|
@@ -125,8 +125,8 @@ The editor includes a powerful source map visualization feature for debugging te
   | Group Highlight (alternate records at half) | `#8a5cc9` 45% | `#6639ba` 40% |
   | Match Highlight | `#7a4e00` 60% | `#e3b341` 60% |
   | Variable Highlight | `#0b4f9e` 45% | `#54aeff` 35% |
-  | Hover Highlight | `#6a6a6a` 40% | `#6e7781` 35% |
-  | Group Name Highlight (output) | `#7a4e00` 60% | `#e3b341` 40% |
+  | Hover Highlight | `#6a6a6a` 40% | `#6e7781` 30% |
+  | Group Name Highlight (output) | `#7a4e00` 60% | `#f2cc60` 30% |
 * **On by default**: source maps are on unless you turn them off in ⚙ Settings (a setting stored before they became the default is ignored once)
 
 ### Export/Import

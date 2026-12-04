@@ -601,6 +601,22 @@ test('decoration layers draw group < match < variable < hover', () => {
     assert.ok(z.outputGroupHighlight < z.hoverHighlight, 'output group name under hover');
 });
 
+test('decoration layers are drawn under Monaco\'s find matches', () => {
+    // Monaco 0.45.0 (editor/index.html loads it from the CDN) gives its
+    // find matches zIndex 10 (findMatch) and the current one 13
+    // (currentFindMatch), in vs/editor/contrib/find/browser/findDecorations:
+    // a highlight at those or above hides what Ctrl/⌘F found. Pinned here,
+    // so a Monaco upgrade rechecks them.
+    const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '../index.html'), 'utf8');
+    assert.match(html, /monaco-editor@0\.45\.0\//, 'Monaco version changed: recheck its find-match zIndex values');
+    const MONACO_FIND_MATCH_Z = 10;
+    const MONACO_CURRENT_FIND_MATCH_Z = 13;
+    for (const [key, z] of Object.entries(hc.DECORATION_Z)) {
+        assert.ok(z > 0, `${key} (${z}) is above Monaco's own decorations without a zIndex`);
+        assert.ok(z < MONACO_FIND_MATCH_Z && z < MONACO_CURRENT_FIND_MATCH_Z, `${key} (${z}) is not under Monaco's find matches`);
+    }
+});
+
 test('every source-map decoration in monaco-config.js sets its zIndex from DECORATION_Z', () => {
     // Monaco sorts a line's decorations by zIndex, then class name: without
     // a zIndex, source-map-hover-highlight sorts before (under) the match

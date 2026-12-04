@@ -41,7 +41,7 @@ for (const theme of hc.THEME_NAMES) {
     });
 
     test(`${theme}: highlights and stacks stay distinct, also under colour-blindness simulation`, () => {
-        for (const p of r.pairs) {
+        for (const p of [...r.pairs, ...r.outputPairs]) {
             for (const v of pc.VISIONS) {
                 assert.ok(p[v] >= MIN_DIFFERENCE, `${p.a} / ${p.b} under ${v}: ${p[v].toFixed(3)}`);
             }
@@ -77,4 +77,33 @@ test('with the hover drawn under the match (no zIndex), dark stacks lose it', ()
     const r = pc.check(hc.DEFAULT_PALETTES.dark, 'dark', { z });
     const worst = Math.min(...r.pairs.filter(p => p.b.endsWith('+ hover')).flatMap(p => pc.VISIONS.map(v => p[v])));
     assert.ok(worst < MIN_DIFFERENCE, `worst hover difference ${worst.toFixed(3)}`);
+});
+
+test('a hovered output group name is checked as drawn: Monaco\'s hover tint, the group name, the hover', () => {
+    // #575 re-check: the pointer is over the text, so a :hover rule on the
+    // key never applies; Monaco tints the hovered key (its
+    // editor.hoverHighlightBackground, no zIndex: drawn first) and the
+    // editor draws the hover highlight over the group name.
+    assert.deepEqual(hc.THEMES.dark.monacoHoverTint, { color: '#264f78', opacity: 64 / 255 * 100 });
+    assert.deepEqual(hc.THEMES.light.monacoHoverTint, { color: '#add6ff', opacity: 38 / 255 * 100 });
+    for (const theme of hc.THEME_NAMES) {
+        const colors = hc.DEFAULT_PALETTES[theme];
+        const r = pc.check(colors, theme);
+        const hovered = r.output.find(x => x.name === 'group name (hovered)');
+        assert.ok(hovered, `${theme}: no hovered group name`);
+        const t = hc.THEMES[theme];
+        let c = pc.rgb01(t.background);
+        for (const e of [t.monacoHoverTint, colors.outputGroupHighlight, colors.hoverHighlight]) {
+            c = pc.over(pc.rgb01(e.color), e.opacity / 100, c);
+        }
+        assert.equal(hovered.color, pc.toHex(c));
+        assert.equal(hovered.contrast, pc.contrast(pc.rgb01(t.outputKey), c));
+    }
+});
+
+test('the output group name has no :hover rule (it never applies)', () => {
+    for (const theme of hc.THEME_NAMES) {
+        const rule = hc.sourceMapColorRules(hc.DEFAULT_PALETTES[theme]).find(x => x.key === 'outputGroupHighlight');
+        assert.ok(rule && !rule.css.includes(':hover'), rule && rule.css);
+    }
 });

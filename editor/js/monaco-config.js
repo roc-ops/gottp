@@ -364,14 +364,14 @@ async function initMonacoEditor() {
                             const line = model.getLineContent(position.lineNumber);
                             const pathSegs = parseResultPath(resultPath);
                             const lastKey = pathSegs.length > 0 ? pathSegs[pathSegs.length - 1].key : '';
-                            const keyMatch = line.match(jsonKeyRegExp(lastKey));
-                            if (keyMatch) {
-                                const keyStart = keyMatch.index + 1;
-                                const keyEnd = keyMatch.index + keyMatch[0].length - 3;
+                            // The key, quotes included, as its group-name
+                            // decoration (source-map-clickable-key).
+                            const keyColumns = jsonKeyColumns(line, lastKey);
+                            if (keyColumns) {
                                 // Clear and set output hover decorations
                                 currentOutputHoverDecorations.length = 0;
                                 const outputHoverDecs = outputEditor.deltaDecorations([], [{
-                                    range: new monaco.Range(position.lineNumber, keyStart, position.lineNumber, keyEnd + 1),
+                                    range: new monaco.Range(position.lineNumber, keyColumns.startColumn, position.lineNumber, keyColumns.endColumn),
                                     options: {
                                         className: 'source-map-hover-highlight',
                                         zIndex: decorationZ('hoverHighlight'),
@@ -2112,8 +2112,8 @@ function findResultPathAtPosition(model, position) {
     let bestKey = null;
     
     while ((match = jsonKeyRegex.exec(line)) !== null) {
-        const keyStart = match.index + 1; // After opening quote
-        const keyEnd = match.index + match[0].length - 3; // Before ":"
+        const keyStart = match.index + 1; // The opening quote
+        const keyEnd = match.index + match[0].length - 1; // The closing quote
         
         if (column >= keyStart && column <= keyEnd) {
             const key = decodeJSONKey(match[1]);

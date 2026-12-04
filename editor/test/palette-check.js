@@ -79,6 +79,7 @@ function difference(a, b, vision = 'normal') {
  * in the order listed; bands nest, a child record's band (listed after)
  * on its parent's.
  */
+const MONACO_HOVER = 'monacoHoverTint';
 const STACKS = {
     'background': [],
     'group band': [['groupHighlight', 1]],
@@ -99,6 +100,18 @@ const STACKS = {
     'band + match + hover': [['groupHighlight', 1], ['matchHighlight', 1], ['hoverHighlight', 1]],
     'band + match + variable + hover': [['groupHighlight', 1], ['matchHighlight', 1], ['variableHighlight', 1], ['hoverHighlight', 1]],
     '3 bands + match + variable + hover': [['groupHighlight', 1], ['groupHighlight', 1], ['groupHighlight', 1], ['matchHighlight', 1], ['variableHighlight', 1], ['hoverHighlight', 1]],
+    // The pointer on an input match or variable (they have hover messages).
+    'Monaco hover + 3 bands + match + variable': [[MONACO_HOVER, 1], ['groupHighlight', 1], ['groupHighlight', 1], ['groupHighlight', 1], ['matchHighlight', 1], ['variableHighlight', 1]],
+};
+
+/**
+ * The output's group-name key (THEMES outputKey text) as drawn: alone,
+ * and with the pointer on it (Monaco's hover tint, the group name and the
+ * hover highlight).
+ */
+const OUTPUT_STACKS = {
+    'group name': [['outputGroupHighlight', 1]],
+    'group name (hovered)': [[MONACO_HOVER, 1], ['outputGroupHighlight', 1], ['hoverHighlight', 1]],
 };
 
 /**
@@ -124,10 +137,14 @@ const DISTINCT = [
  * layers of one control keep their order).
  */
 function stackColor(layers, colors, theme, z = hc.DECORATION_Z) {
-    const bg = rgb01(hc.THEMES[theme].background);
+    const t = hc.THEMES[theme];
+    const bg = rgb01(t.background);
+    // Monaco's hover tint has no zIndex: drawn under every highlight.
+    const entry = key => (key === MONACO_HOVER ? t.monacoHoverTint : colors[key]);
+    const zOf = key => (key === MONACO_HOVER ? 0 : z[key]);
     return [...layers]
-        .sort((a, b) => z[a[0]] - z[b[0]])
-        .reduce((acc, [key, f]) => over(rgb01(colors[key].color), Math.min(1, colors[key].opacity / 100 * f), acc), bg);
+        .sort((a, b) => zOf(a[0]) - zOf(b[0]))
+        .reduce((acc, [key, f]) => over(rgb01(entry(key).color), Math.min(1, entry(key).opacity / 100 * f), acc), bg);
 }
 
 /** Every stack's colour (stackColor), by name. */
@@ -142,8 +159,9 @@ function stackColors(colors, theme, z = hc.DECORATION_Z) {
 /**
  * The palette's numbers in theme: each stack's colour and its text
  * contrast; each line marker's contrast against the gutter; the output's
- * group-name highlight (and its hover, at 1.5 times) under the JSON key
- * colour; each DISTINCT pair's difference per vision, and the line
+ * group-name highlight, alone and hovered (OUTPUT_STACKS), under the JSON
+ * key colour; each DISTINCT pair's difference per vision, the output's
+ * (group name from background, hovered from not), and the line
  * markers'. z is the drawing order (stackColor).
  */
 function check(colors, theme, { z = hc.DECORATION_Z } = {}) {
@@ -154,19 +172,24 @@ function check(colors, theme, { z = hc.DECORATION_Z } = {}) {
     const text = Object.entries(stacks).map(([name, c]) => ({ name, color: toHex(c), contrast: contrast(fg, c) }));
     const marker = key => over(rgb01(colors[key].color), colors[key].opacity / 100, bg);
     const gutter = ['matchedGutter', 'unmatchedGutter'].map(key => ({ key, color: toHex(marker(key)), contrast: contrast(marker(key), bg) }));
-    const og = colors.outputGroupHighlight;
-    const output = [1, 1.5].map(f => {
-        const c = over(rgb01(og.color), Math.min(1, og.opacity / 100 * f), bg);
-        return { name: f === 1 ? 'group name' : 'group name (hover)', color: toHex(c), contrast: contrast(rgb01(t.outputKey), c) };
+    const output = Object.entries(OUTPUT_STACKS).map(([name, layers]) => {
+        const c = stackColor(layers, colors, theme, z);
+        return { name, color: toHex(c), contrast: contrast(rgb01(t.outputKey), c) };
     });
     const pairs = DISTINCT.map(([a, b]) => {
         const d = {};
         VISIONS.forEach(v => { d[v] = difference(stacks[a], stacks[b], v); });
         return { a, b, ...d };
     });
+    // The group name must show on the background, and the hover on it.
+    const outputPairs = [['background', bg, output[0]], ['group name', rgb01(output[0].color), output[1]]].map(([a, ca, x]) => {
+        const d = {};
+        VISIONS.forEach(v => { d[v] = difference(ca, rgb01(x.color), v); });
+        return { a: `output ${a}`, b: `output ${x.name}`, ...d };
+    });
     const markers = {};
     VISIONS.forEach(v => { markers[v] = difference(marker('matchedGutter'), marker('unmatchedGutter'), v); });
-    return { text, gutter, output, pairs, markers };
+    return { text, gutter, output, pairs, outputPairs, markers };
 }
 
 /** check's numbers as markdown, for the PR and the docs. */
@@ -180,12 +203,12 @@ function report(colors, theme) {
     lines.push('', '| Line marker | Drawn as | Contrast with gutter |', '|---|---|---|');
     r.gutter.forEach(x => lines.push(`| ${x.key} | \`${x.color}\` | ${x.contrast.toFixed(2)}:1 |`));
     lines.push('', '| Must differ (OKLab ΔE) | normal | protanopia | deuteranopia | tritanopia |', '|---|---|---|---|---|');
-    r.pairs.forEach(p => lines.push(`| ${p.a} / ${p.b} | ${VISIONS.map(v => p[v].toFixed(3)).join(' | ')} |`));
+    [...r.pairs, ...r.outputPairs].forEach(p => lines.push(`| ${p.a} / ${p.b} | ${VISIONS.map(v => p[v].toFixed(3)).join(' | ')} |`));
     lines.push(`| matched / unmatched marker | ${VISIONS.map(v => r.markers[v].toFixed(3)).join(' | ')} |`);
     return lines.join('\n');
 }
 
-module.exports = { rgb01, toHex, contrast, over, simulate, difference, VISIONS, STACKS, DISTINCT, stackColor, stackColors, check, report };
+module.exports = { rgb01, toHex, contrast, over, simulate, difference, VISIONS, STACKS, OUTPUT_STACKS, MONACO_HOVER, DISTINCT, stackColor, stackColors, check, report };
 
 if (require.main === module) {
     for (const theme of hc.THEME_NAMES) {

@@ -37,11 +37,21 @@
      * text, and the output's JSON key colour (Monaco's string.key.json:
      * #9cdcfe in vs-dark, #a31515 in vs; #0451a5 is vs's string values), on
      * which the output's Group Name Highlight is drawn. js/theme.js gives
-     * Monaco the same background and text.
+     * Monaco the same background and text. monacoHoverTint is the tint
+     * Monaco draws under a hovered decoration with a hover message (its
+     * editor.hoverHighlightBackground: #264f7840 in vs-dark, #add6ff26 in
+     * vs, which the gottp themes keep), under every highlight: a hovered
+     * output group name is that tint, the group name and the hover.
      */
     const THEMES = Object.freeze({
-        dark: Object.freeze({ background: '#1e1e1e', foreground: '#d4d4d4', outputKey: '#9cdcfe' }),
-        light: Object.freeze({ background: '#ffffff', foreground: '#1f1f1f', outputKey: '#a31515' }),
+        dark: Object.freeze({
+            background: '#1e1e1e', foreground: '#d4d4d4', outputKey: '#9cdcfe',
+            monacoHoverTint: Object.freeze({ color: '#264f78', opacity: 64 / 255 * 100 }),
+        }),
+        light: Object.freeze({
+            background: '#ffffff', foreground: '#1f1f1f', outputKey: '#a31515',
+            monacoHoverTint: Object.freeze({ color: '#add6ff', opacity: 38 / 255 * 100 }),
+        }),
     });
     const THEME_NAMES = Object.freeze(['dark', 'light']);
 
@@ -70,7 +80,9 @@
      *     red, which deuteranopia merges).
      *   - Group bands violet, matches amber, variables blue, the hover a
      *     neutral grey with an outline; the output's group names amber, as
-     *     the matches they lead to.
+     *     the matches they lead to, and their key text keeps 4.5:1 hovered
+     *     too (Monaco's hover tint, the group name and the hover: in light,
+     *     a paler amber and a lighter hover than the input's stacks need).
      * Dark tints are deep colours at a high opacity, so a stack darkens
      * rather than lightens under the light text.
      */
@@ -92,8 +104,8 @@
             groupHighlight: entry('#6639ba', 40),
             matchHighlight: entry('#e3b341', 60),
             variableHighlight: entry('#54aeff', 35),
-            hoverHighlight: entry('#6e7781', 35),
-            outputGroupHighlight: entry('#e3b341', 40),
+            hoverHighlight: entry('#6e7781', 30),
+            outputGroupHighlight: entry('#f2cc60', 30),
         }),
     });
 
@@ -139,14 +151,18 @@
      * class name (whole-line ones first): with none, the hover
      * (source-map-hover-highlight) sorted before, so under, the match and
      * variable highlights. The output's group-name keys are under its
-     * hover too. editor/test/palette-check.js stacks layers in this order.
+     * hover too. All are under Monaco's find matches (zIndex 10, the
+     * current one 13), so what Ctrl/⌘F finds shows on any highlight, and
+     * over Monaco's decorations without one, such as its hover tint
+     * (hoverHighlight). editor/test/palette-check.js stacks layers in this
+     * order.
      */
     const DECORATION_Z = Object.freeze({
-        groupHighlight: 10,
-        matchHighlight: 20,
-        outputGroupHighlight: 20,
-        variableHighlight: 30,
-        hoverHighlight: 40,
+        groupHighlight: 1,
+        matchHighlight: 2,
+        outputGroupHighlight: 2,
+        variableHighlight: 3,
+        hoverHighlight: 4,
     });
 
     /** "#rrggbb" as {r, g, b}, or null. */
@@ -238,8 +254,9 @@
                 // An outline as well, so the hover shows on any stack.
                 return `.monaco-editor .source-map-hover-highlight { ${bg(1)} box-shadow: inset 0 0 0 1px ${rgba(rgb, alpha(o, 2.5))} !important; }`;
             case 'outputGroupHighlight':
-                return `.monaco-editor .source-map-clickable-key { ${bg(1)} border-bottom: 1px dashed ${rgba(rgb, alpha(o, 2))} !important; }
-.monaco-editor .source-map-clickable-key:hover { ${bg(1.5)} border-bottom: 2px solid ${rgba(rgb, alpha(o, 2.8))} !important; }`;
+                // No :hover rule: the pointer is over the text, never the
+                // decoration; the hover highlight shows the hovered key.
+                return `.monaco-editor .source-map-clickable-key { ${bg(1)} border-bottom: 1px dashed ${rgba(rgb, alpha(o, 2))} !important; }`;
             default:
                 return null;
         }
