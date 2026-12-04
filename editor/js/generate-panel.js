@@ -168,7 +168,8 @@
         let template;
         try {
             const reply = await runner.generate(fit.messages, { signal: opts.signal });
-            template = GC.extractTemplate(reply);
+            // The heuristic's notes don't describe a model's template (#581).
+            template = GC.stripHeuristicDoc(GC.extractTemplate(reply));
         } catch (err) {
             if (isAbort(err)) {
                 throw err;

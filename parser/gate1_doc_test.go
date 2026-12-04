@@ -23,7 +23,6 @@ func TestGate1V4Doc(t *testing.T) {
 		"after blank lines and comments": "\n<!-- a parser -->\n\n" + docNote + docRoute,
 		"first in the template wrapper":  "<template>\n" + docNote + docRoute + "</template>\n",
 		"escaped text":                   "<doc>\nR&amp;D notes: a &lt; b, {{ not a variable }}\n</doc>\n" + docRoute,
-		"CDATA":                          "<doc><![CDATA[R&D: a < b]]></doc>\n" + docRoute,
 		"upper case tag":                 "<DOC>\nnotes\n</DOC>\n" + docRoute,
 	}
 	for name, tmpl := range allowed {
@@ -50,6 +49,15 @@ func TestGate1V4Doc(t *testing.T) {
 		"child tag first":     {"<doc><group name=\"x\">\na {{ b }}\n</group></doc>\n" + docRoute, "tag inside"},
 		"raw ampersand":       {"<doc>\nR&D\n</doc>\n" + docRoute, "raw &"},
 		"raw less-than":       {"<doc>\na < b\n</doc>\n" + docRoute, "raw <"},
+		// #581: gottp ends a <doc> at its first literal </doc>, even in a
+		// comment or CDATA section, and Python TTP doesn't: either can
+		// hide a group from one engine.
+		"comment":                         {"<doc>\nnotes <!-- a remark -->\n</doc>\n" + docRoute, "comment"},
+		"CDATA":                           {"<doc><![CDATA[R&D: a < b]]></doc>\n" + docRoute, "CDATA"},
+		"processing instruction":          {"<doc>\nnotes <?pi x?>\n</doc>\n" + docRoute, "processing instruction"},
+		"end tag in a comment":            {"<doc>notes <!-- </doc>\n" + docRoute + "<doc> --> x</doc>\n", "</doc"},
+		"end tag in CDATA":                {"<doc><![CDATA[ notes </doc>\n" + docRoute + "<doc><!-- ]]> --></doc>\n", "</doc"},
+		"upper case end tag in a comment": {"<DOC>notes <!-- </DOC>\n" + docRoute + "<DOC> --> x</DOC>\n", "</doc"},
 	}
 	for name, c := range breaches {
 		t.Run(name, func(t *testing.T) {

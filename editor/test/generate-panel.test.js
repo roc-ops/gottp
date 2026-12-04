@@ -291,3 +291,49 @@ test('the inferred schema binds and gives gate 2 (engineInferSchema over a scrat
     assert.ok(c.gate2 && c.gate2.passed, JSON.stringify(c.gate2));
     assert.equal(gp.saveState({ libraryOpen: true, parserOpen: true, check: c, template: res.result.template, schemaBound: true }).enabled, true);
 }));
+
+// ------------------------------------------- <doc> kept out of prompts (#581)
+
+test('a template\'s <doc> stays out of the model\'s prompt: with or without one, the prompts are identical (#581)', () => {
+    const plain = gc.heuristicTemplate(PORTS);
+    const explained = gc.heuristicTemplate(PORTS, { explain: true });
+    assert.match(explained, /^<doc>\n/);
+    const feedback = '- The user asks for a better template.';
+    for (const key of ['previous', 'draft']) {
+        const with_ = t => (key === 'previous' ? { previous: { template: t, feedback } } : { draft: t });
+        const a = gp.fitPrompt(PORTS, Object.assign({ command: 'show ports' }, with_(plain)));
+        const b = gp.fitPrompt(PORTS, Object.assign({ command: 'show ports' }, with_(explained)));
+        assert.deepEqual(b.messages, a.messages, key);
+        assert.equal(b.maxLines, a.maxLines);
+        assert.equal(b.maxSamples, a.maxSamples);
+        assert.doesNotMatch(b.messages[b.messages.length - 1].content, /<doc>|Generate heuristic/, key);
+        // In the <template> wrapper too.
+        const wrapped = gc.buildMessages(PORTS, with_('<template>\n' + explained + '</template>\n'));
+        assert.equal(wrapped[wrapped.length - 1].content, gc.buildMessages(PORTS, with_('<template>\n' + plain + '</template>\n')).at(-1).content);
+    }
+    assert.equal(gc.stripDoc('<!-- c -->\n<DOC>\nnotes\n</DOC >\n<group name="a">\nx {{ a }}\n</group>\n'), '<!-- c -->\n<group name="a">\nx {{ a }}\n</group>\n');
+    assert.equal(gc.stripDoc(plain), plain);
+});
+
+test('hybrid and refined candidates drop the heuristic\'s <doc>, never regenerating it (#581)', withEngine(async (t, bridge) => {
+    const heuristicDoc = gc.heuristicTemplate(PORTS, { explain: true }).match(/^<doc>\n[\s\S]*?\n<\/doc>\n/)[0];
+    const draft = heuristicDoc + FAILING_DRAFT;
+    // The model copies the heuristic's stamp onto its own template.
+    const runner = fakeRunner([fence('<group name="x">\n{{ a }}\n</group>\n'), fence(heuristicDoc + VLAN_GROUPS_FIX)]);
+    const res = await withDraft(draft, () => gp.generateCandidates({ engine: bridge, source: { samples: VLAN_GROUPS }, samples: VLAN_GROUPS, runner, explain: true }));
+    assert.match(res.heuristic.template, /^<doc>\n/, 'the heuristic keeps its notes');
+    const hybridPrompt = runner.calls[1].at(-1).content;
+    assert.ok(hybridPrompt.includes(FAILING_DRAFT.trim()));
+    assert.doesNotMatch(hybridPrompt, /<doc>|Generate heuristic/);
+    const hybrid = res.candidates.find(c => c.generator === 'hybrid');
+    assert.equal(hybrid.template, VLAN_GROUPS_FIX);
+
+    const refiner = fakeRunner([fence(heuristicDoc + VLAN_GROUPS_FIX)]);
+    const c = await gp.refineCandidate({ engine: bridge, source: { samples: VLAN_GROUPS }, samples: VLAN_GROUPS, runner: refiner, template: draft, generator: 'heuristic', failures: [] });
+    assert.doesNotMatch(refiner.calls[0].at(-1).content, /<doc>/);
+    assert.equal(c.template, VLAN_GROUPS_FIX);
+    // A model's own <doc> (no heuristic stamp) is kept.
+    const own = '<doc>\nmy notes\n</doc>\n' + VLAN_GROUPS_FIX;
+    const kept = await gp.refineCandidate({ engine: bridge, source: { samples: VLAN_GROUPS }, samples: VLAN_GROUPS, runner: fakeRunner([fence(own)]), template: draft, generator: 'model', failures: [] });
+    assert.equal(kept.template, own);
+}));

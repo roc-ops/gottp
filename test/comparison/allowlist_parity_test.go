@@ -495,3 +495,37 @@ func runInputsComparison(t *testing.T, template string, inputs [][2]string) {
 		}
 	}
 }
+
+// TestDocLiteralEndTagDiverges: gottp's engine ends a <doc> at its first
+// literal "</doc>", even inside a comment or CDATA section, and Python
+// TTP's XML parser doesn't, so a <doc> can hide a group from Python TTP
+// but not gottp (#581). Gate 1 refuses comments, CDATA sections and a
+// literal "</doc" in a <doc> under version 4 for that reason
+// (parser.TestGate1V4Doc). When the engine reads these as Python TTP does
+// (the follow-up issue), this test fails: then make it a RunComparison.
+func TestDocLiteralEndTagDiverges(t *testing.T) {
+	const group = "<group name=\"interfaces*\">\n{{ name | re(\"Gi\\\\S+\") }} is {{ state | ORPHRASE }}\n</group>\n"
+	const data = "Gi0/0 is up\nGi0/1 is administratively down\n"
+	forms := map[string]string{
+		"comment": "<doc>notes <!-- </doc>\n" + group + "<doc> --> x</doc>\n",
+		"CDATA":   "<doc><![CDATA[ notes </doc>\n" + group + "<doc><!-- ]]> --></doc>\n",
+	}
+	requirePythonTTP(t)
+	for name, tmpl := range forms {
+		t.Run(name, func(t *testing.T) {
+			goRes, err := runGoTTP(tmpl, data, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			py, err := runPythonTTP(tmpl, data, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gb, _ := json.Marshal(goRes)
+			pb, _ := json.Marshal(py)
+			if !strings.Contains(string(gb), `"Gi0/1"`) || strings.Contains(string(pb), `"Gi0/1"`) {
+				t.Errorf("the engines no longer diverge (gottp %s, Python TTP %s): compare them with RunComparison", gb, pb)
+			}
+		})
+	}
+}

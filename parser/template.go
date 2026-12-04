@@ -234,6 +234,16 @@ type xmlDoc struct {
 	// text is set when its body holds text that isn't blank; child is set
 	// when it holds a tag.
 	text, child bool
+	// literal names the first comment, CDATA section, processing
+	// instruction or directive in its body, or is empty; endTag is set
+	// when its body holds a literal "</doc" in any case (#581: gottp's
+	// engine ends a <doc> at the first, even inside a comment or CDATA
+	// section, where Python TTP's XML parser doesn't).
+	literal string
+	endTag  bool
+	// bodyStart is the offset, in readTemplateXML's input, just after
+	// its start tag.
+	bodyStart int
 }
 
 type xmlTemplateTag struct {
@@ -248,7 +258,8 @@ type xmlTemplateTag struct {
 func readTemplateXML(text string) *templateXML {
 	out := &templateXML{groupTags: map[int]bool{}}
 	escaped := bareLessThanRe.ReplaceAllString(text, "&lt;$1")
-	d := xml.NewDecoder(strings.NewReader("<_root_>" + escaped + "</_root_>"))
+	input := "<_root_>" + escaped + "</_root_>"
+	d := xml.NewDecoder(strings.NewReader(input))
 	d.Strict = false
 	d.Entity = xml.HTMLEntity
 	var stack []string
@@ -256,12 +267,27 @@ func readTemplateXML(text string) *templateXML {
 	// blank (a <doc> must come before both; #562).
 	var content []bool
 	doc := -1 // the open <doc>'s index in out.docs, or -1
+	// inDoc reports whether the open tag is the open <doc>.
+	inDoc := func() bool { return doc >= 0 && len(stack) > 0 && stack[len(stack)-1] == "doc" }
+	// closeDoc notes a literal "</doc" in the open <doc>'s body, which
+	// ends at end.
+	closeDoc := func(end int) {
+		dt := &out.docs[doc]
+		if end > dt.bodyStart && strings.Contains(strings.ToLower(input[dt.bodyStart:end]), "</doc") {
+			dt.endTag = true
+		}
+		doc = -1
+	}
 	seen := map[int]bool{}
 	for {
 		// Tokens are contiguous, so a token starts where the last ended.
 		line, _ := d.InputPos()
+		off := int(d.InputOffset())
 		tok, err := d.Token()
 		if err == io.EOF {
+			if doc >= 0 {
+				closeDoc(len(input))
+			}
 			break
 		}
 		if err != nil {
@@ -306,7 +332,7 @@ func readTemplateXML(text string) *templateXML {
 			}
 			if len(stack) > 0 {
 				content[len(content)-1] = true
-				if stack[len(stack)-1] == "doc" && doc >= 0 {
+				if inDoc() {
 					out.docs[doc].child = true
 				}
 			}
@@ -323,23 +349,37 @@ func readTemplateXML(text string) *templateXML {
 			content = append(content, false)
 			if name == "doc" {
 				doc = len(out.docs) - 1
+				out.docs[doc].bodyStart = int(d.InputOffset())
 			}
 		case xml.EndElement:
 			if len(stack) > 0 {
-				if stack[len(stack)-1] == "doc" {
-					doc = -1
+				if inDoc() {
+					closeDoc(off)
 				}
 				stack = stack[:len(stack)-1]
 				content = content[:len(content)-1]
+			}
+		case xml.Comment:
+			if inDoc() && out.docs[doc].literal == "" {
+				out.docs[doc].literal = "a comment"
 			}
 		case xml.ProcInst, xml.Directive:
 			if len(content) > 0 {
 				content[len(content)-1] = true
 			}
+			if inDoc() && out.docs[doc].literal == "" {
+				out.docs[doc].literal = "a processing instruction"
+				if _, ok := t.(xml.Directive); ok {
+					out.docs[doc].literal = "a directive"
+				}
+			}
 		case xml.CharData:
+			if inDoc() && out.docs[doc].literal == "" && strings.HasPrefix(input[off:], "<![CDATA[") {
+				out.docs[doc].literal = "a CDATA section"
+			}
 			if strings.TrimSpace(string(t)) != "" && len(content) > 0 {
 				content[len(content)-1] = true
-				if doc >= 0 && stack[len(stack)-1] == "doc" {
+				if inDoc() {
 					out.docs[doc].text = true
 				}
 			}

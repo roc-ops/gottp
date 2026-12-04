@@ -554,7 +554,8 @@ func (g *gate1) regexStaticV4() {
 // docStatic checks each <doc> against the top-of-template condition
 // (#562): at most one, first in the template (only blank lines and
 // comments before it, inside the optional <template> wrapper), outside
-// groups, with no attribute, holding text and no tag. Its text is for
+// groups, with no attribute, holding plain text: no tag, comment, CDATA
+// section, processing instruction or literal "</doc" (#581). Its text is for
 // people: gate 1 never reads it for meaning, only, under version 4, that
 // it doesn't break Python TTP's XML parse (regexStaticV4).
 func (g *gate1) docStatic() {
@@ -576,6 +577,14 @@ func (g *gate1) docStatic() {
 		}
 		for _, a := range sortedKeys(d.attrs) {
 			at("attribute %s= is not on the template allowlist (a <doc> has none)", a)
+		}
+		if d.literal != "" {
+			at("%s inside a <doc> is not on the template allowlist: a <doc> holds plain text (write &lt; and &amp; for a literal < and &)", d.literal)
+		}
+		if d.endTag {
+			// gottp's engine ends the <doc> at the first "</doc", even
+			// in a comment or CDATA section; Python TTP doesn't (#581).
+			at("a <doc> holds a literal \"</doc\", which gottp and Python TTP read differently: delete it, or write &lt;/doc")
 		}
 		switch {
 		case d.child:

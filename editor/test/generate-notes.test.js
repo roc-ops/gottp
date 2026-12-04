@@ -190,3 +190,39 @@ test('explanations name only groups the template holds', () => {
         noted.forEach(n => assert.ok(groups.has(n), `${fx.name}: a note names group ${n}, which the template doesn't hold:\n${tpl}`));
     }
 });
+
+// #581: a void line is labelled by what the heuristic read it as; a line it
+// read as nothing more is "other ignored lines", never a guess.
+test('explanations label continuation lines and the lines of a multi-line header by what the heuristic used', () => {
+    const routes = [
+        'V        192.0.2.0 255.255.255.0 connected by VPN (advertised), external',
+        'V        192.0.2.4 255.255.255.255 ',
+        '           connected by VPN (advertised), external',
+        'V        192.0.2.5 255.255.255.255 ',
+        '           connected by VPN (advertised), external',
+        'V        198.51.100.9 255.255.255.255 ',
+        '           connected by VPN (advertised), external',
+        '',
+    ].join('\n');
+    const doc = docOf(gc.heuristicTemplate([{ name: 'r', text: routes }], { explain: true }));
+    assert.match(doc, /continuation lines under a record's first line \(sample 1 lines 3, 5, 7\)/, doc);
+    assert.doesNotMatch(doc, /other text with no values/);
+
+    const status = [
+        '                       DETECTED           CONFIGURED',
+        'Slot/ AutoNego  Speed Duplex Hybrid  Speed   Duplex Hybrid  Trap',
+        'Port           (Mbps)         Type   (Mbps)         Mode   LinkUpDown',
+        '-----+--------+------+------+------+--------+------+------+------',
+        ' 1/1   Enable   1000   Full    NA      Auto   Auto    NA      -  ',
+        ' 1/2   Enable    -      -      -       Auto   Auto    NA      -  ',
+        ' 1/3   Enable    -      -      -       Auto   Auto    NA      -  ',
+        ' 1/25  Enable   1000   Full    NA       1000  Full    NA      -  ',
+        '',
+    ].join('\n');
+    const d2 = docOf(gc.heuristicTemplate([{ name: 's', text: status }], { explain: true }));
+    assert.match(d2, /header lines \(sample 1 line 2\)/, d2);
+    assert.match(d2, /separator lines \(sample 1 line 4\)/, d2);
+    // The heuristic read line 1 as no table's header: a neutral label.
+    assert.match(d2, /other ignored lines \(sample 1 line 1\)/, d2);
+    assert.doesNotMatch(d2, /other text with no values/);
+});
