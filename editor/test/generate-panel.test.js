@@ -55,12 +55,13 @@ const fence = t => '```ttp\n' + t + '```';
  * a space, rows of different widths) gives it rows with only a catch-all
  * ORPHRASE, which gate 1's catch-all rule rejects.
  */
+// A sample the heuristic still fails gate 1 on (double-match): ntc-templates'
+// cisco_ios show vlan group (public, Apache 2.0), split in two.
 const RAGGED = [
-    { name: 'lab-1', text: 'Pool       Free\nblue team  5 left\nred 7\n' },
-    { name: 'lab-2', text: 'Pool       Free\ngreen 12\n' },
+    { name: 'lab-1', text: 'vlan group VLAN_NAME_1 : 1\nvlan group VLAN2 : 2\nvlan group VLAN_TEST_123 : 123\n' },
+    { name: 'lab-2', text: 'vlan group MULTI_VLAN_TEST_1 : 5, 66\nvlan group MULTI_VLAN_TEST_2 : 761-763, 197, 200, 208\n' },
 ];
-const RAGGED_FIX = '<group void="">\nPool Free {{ _start_ }}\n</group>\n<group name="pools*">\n' +
-    '{{ pool | _start_ }} {{ team }} {{ free | DIGIT | to_int }} left\n{{ pool | _start_ }} {{ free | DIGIT | to_int }}\n</group>\n';
+const RAGGED_FIX = '<group name="vlan_groups*">\nvlan group {{ name | _start_ }} : {{ vlans | ORPHRASE }}\n</group>\n';
 
 const PORTS = fs.readdirSync(path.join(FIXTURES, 'interfaces-brief')).filter(f => f.endsWith('.txt')).sort()
     .map(f => ({ name: f.slice(0, -4), text: fs.readFileSync(path.join(FIXTURES, 'interfaces-brief', f), 'utf8') }));
@@ -139,7 +140,7 @@ test('a failing heuristic draft gets a hybrid: the model refines it with its gat
     const hybridPrompt = runner.calls[1][runner.calls[1].length - 1].content;
     assert.ok(hybridPrompt.includes(res.heuristic.template.trim()), 'the hybrid prompt holds the heuristic draft');
     assert.match(hybridPrompt, /Problems with it:/);
-    assert.match(hybridPrompt, /no fixed word to anchor it/);
+    assert.match(hybridPrompt, /matched by two template lines/);
     assert.deepEqual(res.candidates.map(c => c.generator).sort(), ['heuristic', 'hybrid', 'model']);
     assert.equal(res.best.generator, 'hybrid');
     assert.ok(res.best.gate1.passed, JSON.stringify(res.best.gate1.failures));
@@ -172,12 +173,12 @@ test('refineCandidate sends the failures and the note; a refined heuristic draft
     const runner = fakeRunner([fence(RAGGED_FIX)]);
     const c = await gp.refineCandidate({
         engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner, template: heur.template, generator: 'heuristic',
-        failures: heur.gate1.failures, note: 'the pool names are one or two words',
+        failures: heur.gate1.failures, note: 'the vlans are a list',
     });
     assert.equal(c.generator, 'hybrid');
     assert.ok(c.gate1.passed);
     const prompt = runner.calls[0][runner.calls[0].length - 1].content;
-    assert.match(prompt, /The user says: the pool names are one or two words/);
+    assert.match(prompt, /The user says: the vlans are a list/);
     assert.match(prompt, /Your previous template was/);
     const again = await gp.refineCandidate({ engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner: fakeRunner([fence(RAGGED_FIX)]), template: RAGGED_FIX, generator: 'model', failures: [], note: '' });
     assert.equal(again.generator, 'model');

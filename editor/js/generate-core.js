@@ -30,7 +30,10 @@
     // 2: sample text that reads as template syntax is never literal (#493).
     // 3: tag-like text is escaped literal text (#499).
     // 4: stacked table headers and statement names from their segment (#508).
-    const GENERATOR_VERSION = 'generate-core/4';
+    // 5: bounded time (#523); one group per headerless table (#520); no
+    //    catch-all or shared lines (#521); allowlisted exclude() only, and
+    //    repeated values kept (#522).
+    const GENERATOR_VERSION = 'generate-core/5';
 
     // ------------------------------------------------------------ samples
 
@@ -184,9 +187,9 @@
         return { label, sep: m[3] };
     }
 
-    /** isAnchor: a literal word that anchors a catch-all capture under gate 1 (two or more letters, no digit). */
+    /** isAnchor: a literal word that anchors a catch-all capture under gate 1 (two letters in a row, no digit: "F/S/P" is none). */
     function isAnchor(word) {
-        return (word.match(/[A-Za-z]/g) || []).length >= 2 && !/\d/.test(word);
+        return /[A-Za-z]{2}/.test(word) && !/\d/.test(word);
     }
 
     function tokensOf(raw) {
@@ -279,9 +282,10 @@
             // (A table is a group: below three levels of sections there is no room.)
             const rows = depth < 3 ? tableRows(lines, i) : [];
             if (rows.length >= 2 && !L.kv) {
-                const sig = r => r.tokens.map(t => tokType(t.text)).join(',');
+                // Rows of one shape (rowShape). The column takes the wider
+                // type of its cells (#520).
                 let k = 1;
-                while (k < rows.length && sig(rows[k]) === sig(rows[0])) k++;
+                while (k < rows.length && sameShape(rows[k], rows[0])) k++;
                 if (k >= 2) {
                     items.push({ kind: 'table', header: null, rows: rows.slice(0, k) });
                     i += k;
@@ -292,6 +296,34 @@
             i++;
         }
         return items;
+    }
+
+    /**
+     * rowShape is what rows of one headerless table share. Rows of three or
+     * more words led by a value share their word count: a cell that is a
+     * word in one row and a number in the next is the same column (#520).
+     * Other rows share every word's type, as before: "MTU 1500" and "Type
+     * 1GbT" are label value lines, and "ipv6-address: unknown" is a label
+     * (its first word ends in ":"), not a table.
+     */
+    function rowShape(r) {
+        const t0 = r.tokens[0].text;
+        if (/\d/.test(t0) && !/:$/.test(t0) && r.tokens.length >= 3) return `v|${r.tokens.length}`;
+        return 'w|' + r.tokens.map(t => tokType(t.text)).join(',');
+    }
+
+    /**
+     * sameShape: two rows of one headerless table. Their rowShape is the
+     * same, and rows led by a value also have the same first word type and
+     * differ in the type of at most a third of their words, so "1 Active
+     * Layer 3 Call(s)" and "CCB:callid=97E3, sapi=0, ces=0, ..." stay apart.
+     */
+    function sameShape(a, b) {
+        if (rowShape(a) !== rowShape(b)) return false;
+        if (!rowShape(a).startsWith('v|')) return true;
+        const ta = a.tokens.map(t => tokType(t.text));
+        const tb = b.tokens.map(t => tokType(t.text));
+        return ta[0] === tb[0] && ta.filter((t, k) => t !== tb[k]).length * 3 <= ta.length;
     }
 
     /** tableRows is the run of table rows from index j: data lines, not label: value, at one indent, not starting a section. */
@@ -598,8 +630,9 @@
     function renderLine(tl) {
         const parts = tl.parts.map(p => {
             if (p.lit !== undefined) return xmlText(p.lit);
-            let s = `{{ ${p.name}${CAPTURE[p.type]}`;
+            let s = `{{ ${p.name}${p.type === 're' ? ` | re("${p.re.replace(/\\/g, '\\\\')}")` : CAPTURE[p.type]}`;
             if (p.exclude) s += ` | exclude("${p.exclude}")`;
+            if (p.join) s += ' | joinmatches | to_list';
             if (p.start) s += ' | _start_';
             return s + ' }}';
         });
@@ -637,10 +670,108 @@
         return `{{ ignore(${q}${xmlText(re)}${q}) }}`;
     }
 
-    function simRegex(tl) {
-        const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const parts = tl.parts.map(p => (p.lit !== undefined ? esc(p.lit) : `(${SIM[p.type]})`));
-        return new RegExp('^' + esc(tl.indent) + parts.join('[ \\t]+') + '[ \\t]*$');
+    // The simulation matches template lines against sample lines token by
+    // token, never with one regex for the whole line: adjacent "\S+" and
+    // "\S+(?: \S+)*" parts in one regex backtrack exponentially on a long
+    // line they don't match (#523). Each token is tested on its own against
+    // its part's anchored pattern, and a phrase's extent is searched with a
+    // memo, so one match costs at most parts × tokens² steps.
+    const SIM_TOKEN = Object.fromEntries(Object.entries(SIM).filter(([k]) => k !== 'phrase').map(([k, v]) => [k, new RegExp(`^(?:${v})$`)]));
+
+    // The most simulation steps one heuristicTemplate call may take. Past
+    // it the heuristic stops simulating and builds a simpler template
+    // (BudgetExceeded), so it returns within a bounded time for any input.
+    const SIM_BUDGET = 1e7;
+
+    class BudgetExceeded extends Error {}
+
+    const shapeRegexes = new Map();
+    /** shapeRegex is the anchored JavaScript regex of a re() shape. */
+    function shapeRegex(re) {
+        if (!shapeRegexes.has(re)) shapeRegexes.set(re, new RegExp(`^(?:${re})$`));
+        return shapeRegexes.get(re);
+    }
+
+    // The current call's budget: {steps, limit}, or null when unlimited.
+    let budget = null;
+
+    function spend(n) {
+        if (!budget) return;
+        if (budget.out) throw new Error('simulation after the budget ran out');
+        budget.steps += n;
+        if (budget.steps > budget.limit) throw new BudgetExceeded('the heuristic ran out of simulation steps');
+    }
+
+    /** simTokens is a sample line's indent and its words, split on spaces and tabs as the simulation's separators are. */
+    function simTokens(raw) {
+        const toks = [];
+        const re = /[^ \t]+/g;
+        let m;
+        while ((m = re.exec(raw))) toks.push({ text: m[0], start: m.index, end: m.index + m[0].length });
+        return { raw, indent: toks.length ? raw.slice(0, toks[0].start) : raw, toks };
+    }
+
+    /**
+     * simMatch matches template line tl against a sample line (its raw
+     * text, trailing space removed) as TTP's line regex would: the indent
+     * exactly, each literal a whole word, each typed variable one word of
+     * its pattern, a phrase one or more words joined by single spaces
+     * (shortest first, as ORPHRASE's lazy repeat). Returns each
+     * variable's captured text in order, or null.
+     */
+    function simMatch(tl, raw) {
+        const cache = budget && budget.cache;
+        let s = cache && cache.get(raw);
+        if (!s) {
+            s = simTokens(raw);
+            if (cache) cache.set(raw, s);
+        }
+        if (s.indent !== tl.indent) return null;
+        const toks = s.toks;
+        // A literal with spaces in it is several words.
+        const parts = [];
+        tl.parts.forEach(p => {
+            if (p.lit !== undefined) p.lit.split(/[ \t]+/).filter(Boolean).forEach(w => parts.push({ lit: w }));
+            else parts.push(p);
+        });
+        if (parts.length === 0) return toks.length === 0 ? [] : null;
+        const fixed = parts.filter(p => p.type !== 'phrase').length;
+        if (toks.length < parts.length || (fixed === parts.length && toks.length !== parts.length)) return null;
+        spend(1);
+        const one = (p, t) => (p.lit !== undefined ? t.text === p.lit : (p.type === 're' ? shapeRegex(p.re) : SIM_TOKEN[p.type]).test(t.text));
+        const failed = new Set();
+        const caps = [];
+        const go = (pi, ti) => {
+            if (pi === parts.length) return ti === toks.length;
+            if (ti >= toks.length) return false;
+            const key = pi * (toks.length + 1) + ti;
+            if (failed.has(key)) return false;
+            spend(1);
+            const p = parts[pi];
+            if (p.type !== 'phrase') {
+                if (one(p, toks[ti]) && go(pi + 1, ti + 1)) {
+                    if (p.lit === undefined) caps.push(toks[ti].text);
+                    return true;
+                }
+            } else {
+                // ORPHRASE is lazy (\S+|(?:\S+ {1})+?\S+): the shortest run of
+                // single-spaced words first.
+                let end = ti + 1;
+                if (!/^\S+$/.test(toks[ti].text)) end = ti;
+                while (end > ti && end < toks.length && toks[end].start - toks[end - 1].end === 1 && s.raw[toks[end - 1].end] === ' ' && /^\S+$/.test(toks[end].text)) end++;
+                for (let e = ti + 1; e <= end; e++) {
+                    spend(1);
+                    if (go(pi + 1, e)) {
+                        caps.push(toks.slice(ti, e).map(t => t.text).join(' '));
+                        return true;
+                    }
+                }
+            }
+            failed.add(key);
+            return false;
+        };
+        if (!go(0, 0)) return null;
+        return caps.reverse();
     }
 
     /** Group: {name, list, lines: [templateLine], children: [Group], key}. */
@@ -683,7 +814,7 @@
             if (rest.every(r => r.length > 0)) {
                 const multi = rest.some(r => r.length > 1);
                 const type = multi ? 'phrase' : colType(rest.map(r => tokType(r[0])));
-                out.push({ indent: first.indent, parts: leadParts.concat([{ name: uniqueName(group, leadName), type }]) });
+                out.push({ indent: first.indent, parts: leadParts.concat([{ name: uniqueName(group, leadName), type }]), from: cluster, src: cluster.lines });
                 return out;
             }
             // Some lines have nothing after the lead: split by count.
@@ -771,7 +902,7 @@
                 inLine.add(p.name);
                 delete p.vals;
             });
-            out.push({ indent: ls[0].indent, parts });
+            out.push({ indent: ls[0].indent, parts, from: cluster, src: ls });
         });
         return out;
     }
@@ -809,7 +940,7 @@
         promoteText(all);
         const perSample = all.map(lines => structure(lines, 0));
         const top = buildLevel(ctx, perSample.map(items => [items]), 1);
-        return { ctx, groups: top };
+        return { ctx, groups: top, all };
     }
 
     /**
@@ -909,9 +1040,21 @@
         const stmts = new Map();
         const order = { n: 0 };
         const stmtRuns = []; // per instance: ordered cluster keys
+        // A statement line with the rows' shape of a headerless table at
+        // this level is a one-row instance of that table (#520): one "via"
+        // line under one route, two under the next, are one table, not a
+        // statement line and a table that both match every "via" line.
+        const rowKey = L => 'r|' + L.indent + '|' + rowShape(L);
+        const rowKeys = new Set();
+        instances.forEach(list => list.forEach(items => items.forEach(it => {
+            if (it.kind === 'table' && !it.header) rowKeys.add(rowKey(it.rows[0]));
+        })));
         instances.forEach(list => list.forEach(items => {
             const run = [];
             items.forEach(it => {
+                if (it.kind === 'stmt' && !it.line.kv && it.line.tokens.length >= 2 && rowKeys.has(rowKey(it.line))) {
+                    it = { kind: 'table', header: null, rows: [it.line] };
+                }
                 if (it.kind === 'void') addVoid(ctx, it.line, false);
                 else if (it.kind === 'sep') addVoid(ctx, it.line, true);
                 else if (it.kind === 'section') {
@@ -930,7 +1073,7 @@
                     // A header's first word and word count (each line's, when
                     // stacked): a column renamed in another software version is
                     // still the same table.
-                    const key = it.header ? 'h|' + (it.headers || [it.header]).map(h => `${h.indent}|${h.tokens[0].text}|${h.tokens.length}`).join('/') : 'r|' + it.rows[0].indent + '|' + it.rows[0].tokens.map(t => tokType(t.text)).join(',');
+                    const key = it.header ? 'h|' + (it.headers || [it.header]).map(h => `${h.indent}|${h.tokens[0].text}|${h.tokens.length}`).join('/') : rowKey(it.rows[0]);
                     if (!tables.has(key)) tables.set(key, { order: order.n++, instances: [] });
                     tables.get(key).instances.push(it);
                 } else if (it.kind === 'stmt') {
@@ -1042,7 +1185,9 @@
 
     /** markStarts marks every template line made from the start cluster as a start, when there is more than one. */
     function markStarts(g, cluster) {
-        const startLines = g.lines.filter(l => l.parts.length && cluster.lines.some(L => simRegex(l).test(L.raw)));
+        // With no simulation left (the budget ran out), the lines made from
+        // the start cluster.
+        const startLines = g.lines.filter(l => l.parts.length && (budget && budget.out ? l.from === cluster : cluster.lines.some(L => simMatch(l, L.raw))));
         if (startLines.length > 1) startLines.forEach(markStart);
     }
 
@@ -1060,7 +1205,7 @@
         if (g.lines.length === 0) {
             // A start with no value: capture its last word.
             const L = sec.starts[0];
-            g.lines = [{ indent: L.indent, parts: L.tokens.slice(0, -1).map(t => (UNSAFE.test(t.text) ? { name: uniqueName(g, 'text'), type: 'word' } : { lit: t.text })).concat([{ name: uniqueName(g, snake(L.tokens[0].text) || 'name'), type: 'word' }]) }];
+            g.lines = [{ indent: L.indent, parts: L.tokens.slice(0, -1).map(t => (UNSAFE.test(t.text) ? { name: uniqueName(g, 'text'), type: 'word' } : { lit: t.text })).concat([{ name: uniqueName(g, snake(L.tokens[0].text) || 'name'), type: 'word' }]), src: sec.starts }];
         }
         if (g.lines.length > 1) g.lines.forEach(markStart);
         const children = buildLevel(ctx, [sec.bodies], depth + 1, g);
@@ -1098,10 +1243,11 @@
             const present = Object.keys(r.cells);
             const order = c.names.filter(n => present.includes(n));
             const key = r.line.indent + '|' + order.join(',');
-            if (!shapes.has(key)) shapes.set(key, { indent: r.line.indent, order });
+            if (!shapes.has(key)) shapes.set(key, { indent: r.line.indent, order, src: [] });
+            shapes.get(key).src.push(r.line);
         }));
         shapes.forEach(s => {
-            g.lines.push({ indent: s.indent, parts: s.order.map(n => ({ name: uniqueNameOnce(g, n), type: types.get(n) })) });
+            g.lines.push({ indent: s.indent, parts: s.order.map(n => ({ name: uniqueNameOnce(g, n), type: types.get(n) })), src: s.src });
         });
         if (g.lines.length > 1) g.lines.forEach(markStart);
         return g;
@@ -1121,10 +1267,10 @@
     function placeExcludes(ctx, groups) {
         const walk = gs => gs.forEach(g => {
             g.lines.forEach(tl => {
-                const re = simRegex(tl);
                 ctx.voidLines.forEach(L => {
-                    const m = L.raw.match(re);
-                    if (!m) return;
+                    const caps = simMatch(tl, L.raw);
+                    if (!caps) return;
+                    const m = [L.raw].concat(caps);
                     const vars = tl.parts.filter(p => p.lit === undefined);
                     // One exclude per header: skip a header an exclude already drops.
                     if (vars.some((p, i) => p.exclude && m[i + 1] && m[i + 1].includes(p.exclude))) return;
@@ -1142,6 +1288,366 @@
         walk(groups);
     }
 
+    // ------------------------------------------------ construction checks
+
+    /** dataEntries is every data template line with its group, in template order. */
+    function dataEntries(groups) {
+        const out = [];
+        const walk = gs => gs.forEach(g => {
+            g.lines.forEach(tl => out.push({ tl, g }));
+            walk(g.children);
+        });
+        walk(groups);
+        return out;
+    }
+
+    const isVar = p => p.lit === undefined;
+
+    /**
+     * anchored: tl holds a literal word that anchors it under gate 1's
+     * catch-all rule: two or more letters, no digit, and not between two
+     * captures.
+     */
+    function anchored(tl) {
+        const at = tl.parts.map((p, i) => (isVar(p) ? i : -1)).filter(i => i >= 0);
+        if (at.length === 0) return true;
+        return tl.parts.some((p, i) => !isVar(p) && isAnchor(p.lit) && (i < at[0] || i > at[at.length - 1]));
+    }
+
+    /** catchAll: every capture of tl is a phrase and no literal word anchors it (gate 1's catch-all rule). */
+    function catchAll(tl) {
+        const vars = tl.parts.filter(isVar);
+        return vars.length > 0 && vars.every(p => p.type === 'phrase') && !anchored(tl);
+    }
+
+    /** lineShape is what a template line matches: its indent, literals and capture types. */
+    function lineShape(tl) {
+        return tl.indent + '|' + tl.parts.map(p => (isVar(p) ? `{${p.type}${p.re || ''}}` : p.lit)).join(' ');
+    }
+
+    function isStart(tl) {
+        return !!tl.startIndicator || tl.parts.some(p => p.start);
+    }
+
+    /**
+     * exactLines rebuilds template line tl of group g from the sample lines
+     * it was made from (tl.src), one line per indent and word count: a word
+     * the same in two or more of them stays literal, every other word is
+     * one capture of its type. A one-word line with no typed capture takes
+     * the shape of its values (shapesFor: "ACT_OUT" is
+     * [A-Za-z][A-Za-z_-]*), so it is typed (#521). A longer line with no
+     * typed capture and no literal word to anchor it, or one with nothing
+     * captured, carries no data the heuristic can match safely: its sample
+     * lines go to the void group when they hold no digit. Returns the new
+     * lines.
+     */
+    function exactLines(ctx, g, tl) {
+        const names = tl.parts.filter(isVar).map(p => p.name);
+        const by = new Map();
+        (tl.src || []).forEach(L => {
+            const k = `${L.indent}|${L.tokens.length}`;
+            if (!by.has(k)) by.set(k, []);
+            by.get(k).push(L);
+        });
+        const out = [];
+        by.forEach(ls => {
+            let v = 0;
+            const parts = ls[0].tokens.map((t, k) => {
+                const vals = ls.map(L => L.tokens[k].text);
+                // A word is fixed text only when two or more lines agree on it:
+                // a word seen once may be a value.
+                if (ls.length > 1 && vals.every(x => x === vals[0]) && !/\d/.test(vals[0]) && !UNSAFE.test(vals[0])) return { lit: vals[0] };
+                const name = v < names.length ? names[v] : uniqueName(g, names[0] || 'value');
+                v++;
+                return { name, type: colType(vals.map(tokType)) };
+            });
+            const line = { indent: ls[0].indent, parts, src: ls, from: tl.from };
+            const typed = parts.some(p => isVar(p) && p.type !== 'word');
+            if (!parts.some(isVar)) {
+                ls.forEach(L => addVoid(ctx, L, false));
+                return;
+            }
+            if (!typed && !parts.some(p => !isVar(p) && isAnchor(p.lit))) {
+                // One word with nothing to anchor it (a name on a line of its
+                // own) takes the value shape of its words ("ACT_OUT" →
+                // [A-Za-z][A-Za-z_-]*), so the line is typed. Several such
+                // words, or a word with no shape, leave the lines to the void
+                // group when they hold no digit.
+                const shaped = parts.length === 1 && parts.every((p, k) => {
+                    if (!isVar(p)) return true;
+                    const vals = ls.map(L => L.tokens[k].text);
+                    const sh = shapesFor(vals).find(x => x !== '[^\\s:]+' && vals.every(v => shapeRegex(x).test(v)));
+                    if (!sh) return false;
+                    p.type = 're';
+                    p.re = sh;
+                    return true;
+                });
+                if (!shaped) {
+                    ls.forEach(L => addVoid(ctx, L, false));
+                    return;
+                }
+            }
+            if (isStart(tl)) markStart(line);
+            out.push(line);
+        });
+        return out;
+    }
+
+    /**
+     * guardCatchAll replaces every catch-all line (only phrases, no anchor
+     * word: gate 1 fails it, and it matches any line) with exactLines
+     * (#521). It needs no simulation.
+     */
+    function guardCatchAll(ctx, groups) {
+        const walk = gs => gs.forEach(g => {
+            if (g.lines.some(catchAll)) {
+                // A rebuilt line the same as one the group has already
+                // would match the same lines twice: it is left out.
+                const seen = new Set();
+                g.lines = g.lines.flatMap(tl => (catchAll(tl) ? exactLines(ctx, g, tl) : [tl])).filter(tl => {
+                    const k = lineShape(tl);
+                    if (seen.has(k)) return false;
+                    seen.add(k);
+                    return true;
+                });
+            }
+            walk(g.children);
+        });
+        walk(groups);
+    }
+
+    /** simKeep matches tl against a sample line as simMatch does, and drops a match an exclude() drops. */
+    function simKeep(tl, raw) {
+        const caps = simMatch(tl, raw);
+        if (!caps) return null;
+        const vars = tl.parts.filter(isVar);
+        return vars.some((p, i) => p.exclude && caps[i].includes(p.exclude)) ? null : caps;
+    }
+
+    // Value shapes a word capture can take to keep off another group's
+    // lines (#521), narrowest first. None matches a run of words with spaces
+    // or the empty string, so none is a catch-all.
+    const SHAPES = ['[a-z]+', '[A-Z]+', '[A-Z][a-z]+', '[A-Za-z]+', '[A-Za-z][A-Za-z_-]*', '[^\\s\\d]+', '\\S*[A-Za-z]\\S*', '[^\\s:]+'];
+
+    /**
+     * shapesFor is the shapes to try for a word capture with these values:
+     * the word two or more different values start with ("interface=" in
+     * "interface=ether4" and "interface=lan-bridge"), then SHAPES.
+     */
+    function shapesFor(vals) {
+        let pre = vals[0] || '';
+        vals.forEach(v => {
+            while (!v.startsWith(pre)) pre = pre.slice(0, -1);
+        });
+        const m = pre.match(/^[A-Za-z][A-Za-z_-]*[=:]?/);
+        const out = [];
+        if (m && m[0].length >= 2 && new Set(vals).size > 1) out.push(m[0].replace(/[-.*+?^${}()|[\]\\]/g, '\\$&') + '\\S*');
+        return out.concat(SHAPES);
+    }
+
+    /**
+     * matchMap simulates every data template line against every sample
+     * line: per line, the entries whose line matches it (with exclude()).
+     */
+    function matchMap(entries, lines) {
+        const byIndent = new Map();
+        entries.forEach(e => {
+            if (!byIndent.has(e.tl.indent)) byIndent.set(e.tl.indent, []);
+            byIndent.get(e.tl.indent).push(e);
+        });
+        const out = new Map();
+        lines.forEach(L => {
+            const es = (byIndent.get(L.indent) || []).filter(e => e.tl.parts.length && simKeep(e.tl, L.raw));
+            if (es.length) out.set(L, es);
+        });
+        return out;
+    }
+
+    /**
+     * resolveDoubles keeps each sample line to one group where it can
+     * (#521). Where template lines of two groups match one sample line,
+     * and the line it was made from matches it in an open record (TTP
+     * keeps that match), the other group's line takes the narrowest shape
+     * (shapesFor) on its word captures that keeps every line it matches
+     * alone and drops the other group's. A line no shape separates stays:
+     * gate 1 reports the double match.
+     */
+    function resolveDoubles(groups, all) {
+        const entries = dataEntries(groups);
+        const lines = all.flat().filter(L => L.kind !== 'blank');
+        const matches = matchMap(entries, lines);
+        // The matches TTP keeps: only those can own a line.
+        const usedBy = new Map();
+        simRecords(groups, all, matches, (e, L) => {
+            if (!usedBy.has(L)) usedBy.set(L, new Set());
+            usedBy.get(L).add(e);
+        });
+        const stolen = new Map(); // entry → sample lines of other groups it matches
+        const kept = new Map(); // entry → the other sample lines it matches
+        matches.forEach((es, L) => {
+            const owners = es.filter(e => (e.tl.src || []).includes(L) && usedBy.has(L) && usedBy.get(L).has(e));
+            const ownGroups = new Set(owners.map(e => e.g));
+            es.forEach(e => {
+                const other = new Set(es.map(x => x.g)).size > 1 && owners.length > 0 && !ownGroups.has(e.g);
+                const m = other ? stolen : kept;
+                if (!m.has(e)) m.set(e, []);
+                m.get(e).push(L);
+            });
+        });
+        stolen.forEach((ls, e) => {
+            const tl = e.tl;
+            // Its own lines: every line it matches that no other group's
+            // line was made from. A shape must keep all of them.
+            const own = (kept.get(e) || []).map(L => simKeep(tl, L.raw));
+            let rest = ls.map(L => simKeep(tl, L.raw));
+            const vars = tl.parts.filter(isVar);
+            if (own.length) {
+                for (let i = 0; i < vars.length && rest.length; i++) {
+                    if (vars[i].type !== 'word') continue;
+                    let best = null;
+                    shapesFor(own.map(c => c[i])).forEach(sh => {
+                        const re = shapeRegex(sh);
+                        if (!own.every(c => re.test(c[i]))) return;
+                        const still = rest.filter(c => re.test(c[i]));
+                        if (still.length < rest.length && (!best || still.length < best.still.length)) best = { sh, still };
+                    });
+                    if (best) {
+                        vars[i].type = 're';
+                        vars[i].re = best.sh;
+                        rest = best.still;
+                    }
+                }
+            }
+        });
+    }
+
+    /**
+     * checkExcludes keeps an exclude() only where gate 1's allowlist allows
+     * it (#522): its word must be on a sample line only the void group
+     * matches. Removing one can make another line a data line, so it runs
+     * until nothing changes.
+     */
+    function checkExcludes(ctx, groups, lines) {
+        const voidKey = L => L.indent + L.tokens.map(t => t.text).join(' ');
+        const voids = new Set(ctx.voidLines.map(voidKey));
+        const entries = dataEntries(groups);
+        const excluded = () => entries.flatMap(e => e.tl.parts.filter(p => isVar(p) && p.exclude));
+        for (let round = 0; round < 8 && excluded().length; round++) {
+            const matches = matchMap(entries, lines.filter(L => voids.has(voidKey(L))));
+            const ignored = lines.filter(L => voids.has(voidKey(L)) && !matches.has(L));
+            let changed = false;
+            excluded().forEach(p => {
+                if (!ignored.some(L => L.raw.includes(p.exclude))) {
+                    delete p.exclude;
+                    changed = true;
+                }
+            });
+            if (!changed) break;
+        }
+    }
+
+    /**
+     * simRecords simulates TTP's records over every sample: a group's
+     * record opens where a start line of it matches (its first line when
+     * none is marked), when the group is top-level or a record of the group
+     * around it is open, and closes at its next start or a start of a group
+     * around it. used(e, L, record) is called for each match that lands in
+     * an open record (TTP drops the others), the record being a Map the
+     * caller may fill. Returns each group's start lines.
+     */
+    function simRecords(groups, all, matches, used) {
+        const starts = new Map();
+        const kids = new Map();
+        const parent = new Map();
+        const walk = (gs, up) => gs.forEach(g => {
+            const marked = g.lines.filter(isStart);
+            starts.set(g, new Set(marked.length ? marked : g.lines.slice(0, 1)));
+            kids.set(g, g.children);
+            parent.set(g, up);
+            walk(g.children, g);
+        });
+        walk(groups, null);
+        all.forEach(sample => {
+            const records = new Map(); // group → its open record
+            const close = g => kids.get(g).forEach(k => {
+                records.delete(k);
+                close(k);
+            });
+            sample.forEach(L => {
+                const es = matches.get(L);
+                if (!es) return;
+                es.filter(e => starts.get(e.g).has(e.tl) && (!parent.get(e.g) || records.has(parent.get(e.g)))).forEach(e => {
+                    records.set(e.g, new Map());
+                    close(e.g);
+                });
+                es.forEach(e => {
+                    if (records.has(e.g)) used(e, L, records.get(e.g));
+                });
+            });
+        });
+        return starts;
+    }
+
+    /**
+     * markRepeats finds, by simulating TTP's records, a variable that a
+     * group's record would get twice: a line that repeats inside one record
+     * (several "via" lines under one route), or two lines sharing a name.
+     * TTP keeps the first value and drops the rest (gate 1's dropped-match).
+     * Such a variable collects every value in a list (joinmatches |
+     * to_list, #522); on the lines other than the start line, when the
+     * start line holds the name too, it takes a name of its own. A record starts where a
+     * start line of its group matches (the first line when none is marked)
+     * and ends at the next one, or at a start of a group around it.
+     */
+    function markRepeats(groups, all) {
+        const entries = dataEntries(groups);
+        const matches = matchMap(entries, all.flat().filter(L => L.kind !== 'blank'));
+        const repeated = new Map();
+        const starts = simRecords(groups, all, matches, (e, L, rec) => {
+            e.tl.parts.filter(isVar).forEach(p => {
+                rec.set(p.name, (rec.get(p.name) || 0) + 1);
+                if (rec.get(p.name) > 1) {
+                    if (!repeated.has(e.g)) repeated.set(e.g, new Set());
+                    repeated.get(e.g).add(p.name);
+                }
+            });
+        });
+        repeated.forEach((names, g) => {
+            const onStart = new Set([...starts.get(g)].flatMap(tl => tl.parts.filter(isVar).map(p => p.name)));
+            // A name the start line holds too gets a name of its own on the
+            // other lines, so the start's value stays a single value.
+            const renamed = new Map();
+            g.lines.filter(tl => !starts.get(g).has(tl)).forEach(tl => tl.parts.forEach(p => {
+                if (!isVar(p) || !names.has(p.name)) return;
+                if (onStart.has(p.name)) {
+                    if (!renamed.has(p.name)) renamed.set(p.name, uniqueName(g, `${p.name}_more`));
+                    p.name = renamed.get(p.name);
+                }
+                p.join = true;
+            }));
+            // A line that repeats repeats all its values: each of them is
+            // a list.
+            g.lines.filter(tl => !starts.get(g).has(tl) && tl.parts.some(p => p.join)).forEach(tl => tl.parts.forEach(p => {
+                if (isVar(p) && !onStart.has(p.name)) p.join = true;
+            }));
+        });
+    }
+
+    /**
+     * selfCheck checks the template the heuristic built against every
+     * sample line by simulation and repairs what gate 1 would fail by
+     * construction: lines of two groups matching one sample line (#521),
+     * values a record gets twice, exclude() on a header a data line would
+     * match, and exclude() outside the allowlist (#522).
+     */
+    function selfCheck(ctx, groups, all) {
+        const lines = all.flat().filter(L => L.kind !== 'blank');
+        resolveDoubles(groups, all);
+        markRepeats(groups, all);
+        placeExcludes(ctx, groups);
+        checkExcludes(ctx, groups, lines);
+    }
+
     function renderGroup(g, out) {
         if (g.lines.length === 0 && g.children.length === 0) return;
         out.push(`<group name="${g.name}${g.list ? '*' : ''}">`);
@@ -1157,12 +1663,35 @@
      * one void group; tables, label: value blocks, statements and indented
      * sections become groups. No <template> wrapper: the engine returns
      * every top-level group without one.
+     *
+     * It returns within a bounded time for any input (#523): the
+     * simulation of template lines against sample lines takes at most
+     * opts.simBudget steps (SIM_BUDGET by default, a test may set fewer);
+     * past it the template is built again with no simulation.
      * @returns {string}
      */
-    function heuristicTemplate(samples) {
+    function heuristicTemplate(samples, opts = {}) {
         const list = normalizeSamples(samples);
-        const { ctx, groups } = buildHeuristic(list);
-        placeExcludes(ctx, groups);
+        let built;
+        budget = { steps: 0, limit: opts.simBudget || SIM_BUDGET, cache: new Map(), out: false };
+        try {
+            try {
+                built = buildHeuristic(list);
+                guardCatchAll(built.ctx, built.groups);
+                selfCheck(built.ctx, built.groups, built.all);
+            } catch (err) {
+                if (!(err instanceof BudgetExceeded)) throw err;
+                // Out of simulation steps: the same structure, built with
+                // no simulation (starts from where the lines came from, no
+                // exclude()).
+                budget.out = true;
+                built = buildHeuristic(list);
+                guardCatchAll(built.ctx, built.groups);
+            }
+        } finally {
+            budget = null;
+        }
+        const { ctx, groups } = built;
         const out = [];
         if (ctx.voids.size > 0) {
             out.push('<group void="">', ...ctx.voids.keys(), '</group>');
@@ -1679,6 +2208,8 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         modelCandidate,
         buildProvenance,
         referenceDocHash,
+        // For tests only.
+        _internal: { simMatch },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
