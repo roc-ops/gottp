@@ -152,7 +152,9 @@ Save and share complete configurations:
 * **Import**: Click "File" → "Import…" to load configuration from `gottp-config.json` file
   * Restores all exported settings automatically
 * **Workspace**: Use "File" → "Save workspace…"/"Load workspace…" for local workspace management
-  * Workspaces include all the same settings as exports
+  * Workspaces include all the same settings as exports, and load the same
+    way from "Load workspace…" and "Manage workspaces…" (YANG modules,
+    source maps on or off, and each theme's highlight colours included)
 * **Manage Workspaces**: Click "File" → "Manage workspaces…" to organize saved workspaces
 
 **Note**: The exported `gottp-config.json` file can be directly attached to GitHub issues for bug reports, making it easy to reproduce issues with all editor settings preserved.
@@ -246,6 +248,25 @@ were.
   source-map marks, unmatched counts and click-to-source work per capture,
   and clicking an output value or a Problems row shows its capture.
   **+** adds a sample set.
+* **Which input** (#566): with two or more inputs (or captures), a label at
+  the top of the Output pane names the one the Input pane shows
+  (`Output — input 2: r2_routes`, with a multi-input parser's command), and
+  each Problems row has a chip naming the input it came from; clicking the
+  chip opens that input at the line. A problem about the template itself
+  (compile, macro, allowlist, provenance, `<doc>`, XML) has a `template`
+  chip, and a difference from the approved output an `output` chip. With
+  one input there is no label and no chip.
+* **Same-command inputs** (#567): when two or more scratch inputs look like
+  captures of the same command, a hint over the Input pane offers **Merge
+  as samples of one input** (or **Dismiss**). Two inputs look alike when
+  they have the same command (and platform), when their first non-blank
+  line is a device prompt with the same command after it (`R1#show ip
+  route`, `R2# show ip route`), or when that first line is the same once
+  case, spacing and digits are set aside (a line under 8 characters, or
+  with no letter, is too common to count). Merging keeps every capture,
+  whole and in tab order, in the first input with a blank line between
+  them; the others go, `input=` attributes that named them name it, and
+  the checks run again.
 
 ### Problems
 
@@ -255,7 +276,7 @@ library open, also the engine's failures for the open parser, the
 differences from the approved output and the sample guard's findings (with
 Accept… and Anonymize…). The badge counts errors and warnings, red when
 there is an error. Click a row to go to the output value, the input line or
-the template line. In JSON and YAML, each YANG problem and each difference
+the template line; with several inputs, its chip opens its input. In JSON and YAML, each YANG problem and each difference
 from the approved output has a wavy marker on its output value; a YANG
 marker's hover links to the input line it came from. Table and CSV have no
 markers. Input locations need source maps, which are on by default: with

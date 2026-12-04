@@ -1597,6 +1597,84 @@ body:not(.library-open) .library-empty {
     font-size: 12px;
 }
 
+/* The input a Problems row came from (#566, js/input-hints.js): a chip
+   that opens that input at the row's line, or "template" / "output". */
+.problem-chip {
+    flex: none;
+    max-width: 14em;
+    margin-left: 12px;
+    padding: 0 7px;
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+    border-radius: 9px;
+    background-color: var(--bg-tertiary);
+    color: var(--text-primary);
+    cursor: pointer;
+    font: inherit;
+    font-size: 11px;
+    line-height: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.problem-chip + .problem-row {
+    padding-left: 6px;
+}
+
+.problem-chip[data-kind="template"],
+.problem-chip[data-kind="output"] {
+    color: var(--text-secondary);
+    font-style: italic;
+}
+
+.problem-chip:hover,
+.problem-chip:focus-visible {
+    border-color: var(--accent-color);
+}
+
+/* The Output pane's label: the input the Input pane shows (#566). */
+.output-input-label {
+    flex: none;
+    padding: 2px 12px;
+    overflow: hidden;
+    border-bottom: 1px solid var(--border-color);
+    background-color: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.output-input-label[hidden],
+.input-hint[hidden] {
+    display: none;
+}
+
+/* Inputs that look like captures of the same command (#567). */
+.input-hint {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 4px 8px 4px 10px;
+    border-bottom: 1px solid var(--border-color);
+    border-left: 3px solid var(--accent-color);
+    background-color: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: 12px;
+}
+
+.input-hint-text {
+    flex: 1 1 200px;
+    min-width: 0;
+}
+
+.input-hint button {
+    padding: 1px 8px;
+    font-size: 12px;
+}
+
 /* Status bar (app.js updateStatusBar) */
 .status-bar {
     display: flex;

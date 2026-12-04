@@ -266,6 +266,8 @@ class GottpEditor {
         const value = inputEditor.getValue();
         this.state.inputs[this.inputTabs.activeKey()] = value;
         this.saveStateToStorage();
+        clearTimeout(this.inputHintTimer);
+        this.inputHintTimer = setTimeout(() => this.updateInputViews(), 400);
         if (this.library) {
             this.library.onEditorChange('input');
         }
@@ -322,6 +324,7 @@ class GottpEditor {
     onInputSwitch(name) {
         this.saveStateToStorage();
         this.buildInputNavigation();
+        this.updateInputViews();
     }
 
     /**
@@ -331,6 +334,7 @@ class GottpEditor {
      * set, which the last parse already covered.
      */
     refreshInputView() {
+        this.updateInputViews();
         this.clearInputNavigation();
         if (this.state.sourceMapsEnabled && this.state.lastSourceMap) {
             this.visualizeSourceMap(this.state.lastSourceMap);
@@ -2268,6 +2272,8 @@ class GottpEditor {
         }
         const list = $('problems-list');
         if (list) {
+            // With 2+ inputs, each row names its input (#566).
+            this.problemChipNames = this.inputHintContext().names;
             list.replaceChildren(...this.problems.map(p => this.problemRow(p)));
         }
         if (typeof this.updateStatusBar === 'function') {
@@ -2296,6 +2302,17 @@ class GottpEditor {
         loc.textContent = EditorProblems.problemLocation(p);
         row.append(icon, msg, loc);
         row.addEventListener('click', () => this.jumpToProblem(p));
+        const chip = typeof EditorInputHints === 'undefined' ? null : EditorInputHints.problemChip(p, this.problemChipNames);
+        if (chip) {
+            const c = document.createElement('button');
+            c.type = 'button';
+            c.className = 'problem-chip';
+            c.dataset.kind = chip.kind;
+            c.textContent = chip.text;
+            c.title = chip.title;
+            c.addEventListener('click', () => this.jumpToChip(p, chip));
+            li.append(c);
+        }
         li.append(row);
         if (Array.isArray(p.actions) && p.actions.length && this.library) {
             const actions = document.createElement('span');
@@ -2323,6 +2340,27 @@ class GottpEditor {
         }
         const model = ed.getModel();
         return model ? model.getValue() : null;
+    }
+
+    /**
+     * jumpToChip follows a Problems row's input chip (#566): an input chip
+     * opens that input's tab at the problem's line; a template chip goes to
+     * the problem's template line (or its group's); otherwise where the row
+     * itself goes.
+     */
+    jumpToChip(p, chip) {
+        if (chip.kind === 'input') {
+            this.revealInput(chip.input, p.line || 1, p.line ? p.column || 1 : 1);
+            return;
+        }
+        if (chip.kind === 'template') {
+            const line = p.templateLine || (p.group ? EditorProblems.templateGroupLine(this.state.template, p.group) : null);
+            if (line) {
+                this.revealTemplateLine(line);
+                return;
+            }
+        }
+        this.jumpToProblem(p);
     }
 
     /** jumpToProblem goes to a problem's first available place. */
@@ -2450,6 +2488,148 @@ class GottpEditor {
             const k = Object.keys(this.state.inputs || {}).length;
             inputs.textContent = `${k} input${k === 1 ? '' : 's'}`;
         }
+        this.updateInputViews();
+    }
+
+    // ---- Which input (#566) and same-command inputs (#567) -------------
+
+    /**
+     * inputHintContext is the inputs the Output label and the Problems
+     * chips name: the scratch pad's tabs, or a multi-input parser's
+     * captures (with each input's command). A single-command parser's
+     * samples are one input: none.
+     */
+    inputHintContext() {
+        const tabs = this.inputTabs;
+        if (!tabs) {
+            return { names: [], commands: {} };
+        }
+        if (tabs.isCaptureMode()) {
+            const entry = this.library && this.library.current;
+            return { names: tabs.captures.map(c => c.name), commands: (entry && entry.inputs) || {} };
+        }
+        if (tabs.isSampleMode()) {
+            return { names: [], commands: {} };
+        }
+        return { names: tabs.names(), commands: {} };
+    }
+
+    /** updateInputViews redraws the Output pane's input label and the same-command hint. */
+    updateInputViews() {
+        if (!this.inputTabs || typeof EditorInputHints === 'undefined') {
+            return;
+        }
+        this.updateOutputLabel();
+        this.updateInputHint();
+    }
+
+    /**
+     * updateOutputLabel names, at the top of the Output pane, the input the
+     * Input pane shows (#566); hidden with one input.
+     */
+    updateOutputLabel() {
+        const el = document.getElementById('output-input-label');
+        if (!el) {
+            return;
+        }
+        const ctx = this.inputHintContext();
+        const active = this.inputTabs.activeName();
+        const label = EditorInputHints.outputLabel(ctx.names, active, ctx.commands);
+        el.hidden = !label;
+        el.textContent = label ? label.text : '';
+        const item = label ? this.inputOrdinal(active) : null;
+        el.title = !label ? '' : item !== null
+            ? `The Input pane shows ${active}: its result is item ${item + 1} of the output's list`
+            : `The Input pane shows ${active}`;
+    }
+
+    /**
+     * updateInputHint shows, over the Input pane, a hint for scratch inputs
+     * that look like captures of the same command
+     * (EditorInputHints.sameCommandGroups), with Merge and Dismiss. Only
+     * the first group not dismissed shows; a dismissed group stays
+     * dismissed for this page.
+     */
+    updateInputHint() {
+        const el = document.getElementById('input-hint');
+        if (!el) {
+            return;
+        }
+        const tabs = this.inputTabs;
+        let group = null;
+        if (!tabs.isSampleMode()) {
+            const inputs = this.state.inputs || {};
+            const list = tabs.names().map(name => ({ name, text: inputs[name] }));
+            this.dismissedInputHints = this.dismissedInputHints || new Set();
+            group = EditorInputHints.sameCommandGroups(list).find(g => !this.dismissedInputHints.has(EditorInputHints.groupKey(g))) || null;
+        }
+        const key = group ? EditorInputHints.groupKey(group) : '';
+        if (el.dataset.group === key && el.hidden === !group) {
+            return;
+        }
+        el.dataset.group = key;
+        el.hidden = !group;
+        if (!group) {
+            el.replaceChildren();
+            return;
+        }
+        const text = document.createElement('span');
+        text.className = 'input-hint-text';
+        text.textContent = `${this.listNames(group)} look like captures of the same command. Inputs are for different commands; captures of one command belong together as samples of one input.`;
+        const merge = document.createElement('button');
+        merge.type = 'button';
+        merge.className = 'button-secondary';
+        merge.textContent = 'Merge as samples of one input';
+        merge.title = `Merge into ${group[0]}: every capture is kept, one after another, and the checks run again`;
+        merge.addEventListener('click', () => this.mergeSameCommandInputs(group));
+        const dismiss = document.createElement('button');
+        dismiss.type = 'button';
+        dismiss.className = 'button-secondary';
+        dismiss.textContent = 'Dismiss';
+        dismiss.title = 'Keep them as separate inputs';
+        dismiss.addEventListener('click', () => {
+            this.dismissedInputHints.add(key);
+            this.updateInputHint();
+        });
+        el.replaceChildren(text, merge, dismiss);
+    }
+
+    /** listNames is "a and b", "a, b and c". */
+    listNames(names) {
+        return names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    }
+
+    /**
+     * mergeSameCommandInputs merges the scratch inputs group into its
+     * first (EditorInputHints.mergeInputs): every capture is kept whole,
+     * one after another, and the template's input= attributes that named
+     * the others name it. Then the checks run again.
+     */
+    mergeSameCommandInputs(group) {
+        if (this.inputTabs.isSampleMode()) {
+            return;
+        }
+        const H = EditorInputHints;
+        const inputs = this.inputTabs.values();
+        const names = group.filter(n => Object.prototype.hasOwnProperty.call(inputs, n));
+        if (names.length < 2) {
+            return;
+        }
+        const merged = H.mergeInputs(inputs, names);
+        const gone = names.slice(1);
+        const template = H.retargetTemplateInputs(this.state.template, gone, merged.name);
+        if (template !== this.state.template) {
+            templateEditor.setValue(template);
+            this.state.template = template;
+            this.state.compiledTemplate = null;
+        }
+        this.setInputs(merged.inputs, merged.name);
+        this.saveStateToStorage();
+        if (this.generate) {
+            this.generate.onInputsEdited();
+        }
+        this.showNotification(`Merged ${this.listNames(names)} into ${merged.name}`, 'success');
+        this.process();
     }
 
     /** showProblems selects the Problems tab, expanding Output if it is collapsed. */

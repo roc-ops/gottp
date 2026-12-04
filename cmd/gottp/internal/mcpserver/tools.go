@@ -94,15 +94,21 @@ func (s *server) needsApproval(p *parser.Parser) string {
 	return ""
 }
 
+// SamplesVersusInputs is what save_parser's and parse's descriptions say
+// about captures (#567): another capture of a command a parser already
+// reads is another sample of that parser (or sample set), not another
+// input. Agents otherwise add same-command captures as separate inputs.
+const SamplesVersusInputs = "Samples or inputs: an input is one command (or other source) a parser reads. Another capture of the same command (another device, another moment) is another sample of that parser (for a multi-input parser, another sample set), which a person adds with gottp sample add; never another input. Declare a second input only for a different command, and never two inputs with the same command."
+
 func (s *server) register() {
 	addTool(s, ToolListParsers, "List the library's parsers as a platform → software version → command tree, each with its command (or a multi-input parser's name and inputs) and test status (pass, fail or unapproved; a parser whose current template was generated, by a model or the heuristic generator, and no person has approved is unapproved, with no pass or fail), plus the library id and digest.", s.listParsers)
 	addTool(s, ToolReadParser, "Read one parser: its manifest, template, schema, and each sample with its text (a multi-input parser's sample set: inputs, each capture's text by input name), version evidence and approved output. A sample id, <parser>/samples/<name>, reads one sample or sample set; a single capture has no id.", s.readParser)
-	addTool(s, ToolParse, "Run gate 1 and gate 2 on one sample and return the output (never compares). The template is the stored one, or a draft you pass; the sample is one of the parser's samples, or text you pass (for a multi-input parser, inputs: one capture per declared input, {input name: text}).", s.parse)
+	addTool(s, ToolParse, "Run gate 1 and gate 2 on one sample and return the output (never compares). The template is the stored one, or a draft you pass; the sample is one of the parser's samples, or text you pass (for a multi-input parser, inputs: one capture per declared input, {input name: text}). "+SamplesVersusInputs, s.parse)
 	addTool(s, ToolCheck, "Check a stored parser, or a draft template (and schema) against a stored parser's samples: gate 1, gate 2 and the compare with each approved output. A failing parser is a successful result holding failure reports.", s.check)
 	addTool(s, ToolInferSchema, "Infer a parser's schema.yang (and the template's yang= binding) from its template, stored or draft, and the output of every sample. Returns the text; writes nothing.", s.inferSchema)
 	addTool(s, ToolRunTests, "Run the test runner over the whole library, or over the platform, software version and parser folders named. A parser whose current template was generated, by a model or the heuristic generator, and no person has approved is reported unapproved only: no sample results, failures or reports.", s.runTests)
 	if s.opts.AllowWrite {
-		addTool(s, ToolSaveParser, "Save a parser's template, schema and manifest fields (platform, software version, command, or a multi-input parser's name and inputs, model provenance, sensitive tags), creating its folder if needed. An existing multi-input parser's inputs can't be changed. Refused, before any gate runs, over an existing parser whose samples are not returned over MCP (the sample guard blocks them, or its template was generated and no person has approved it). Refused unless gate 1 and gate 2 pass on every sample the parser has (a new parser with no samples only has to compile and validate); such a refusal says only that a gate fails on a sample. May only add sensitive tags. Never writes samples, approved outputs or guard.yaml. Returns the changed files.", s.saveParser)
+		addTool(s, ToolSaveParser, "Save a parser's template, schema and manifest fields (platform, software version, command, or a multi-input parser's name and inputs, model provenance, sensitive tags), creating its folder if needed. An existing multi-input parser's inputs can't be changed. Refused, before any gate runs, over an existing parser whose samples are not returned over MCP (the sample guard blocks them, or its template was generated and no person has approved it). Refused unless gate 1 and gate 2 pass on every sample the parser has (a new parser with no samples only has to compile and validate); such a refusal says only that a gate fails on a sample. May only add sensitive tags. Never writes samples, approved outputs or guard.yaml. Returns the changed files. "+SamplesVersusInputs, s.saveParser)
 	}
 }
 
@@ -389,7 +395,7 @@ type parseInput struct {
 	Sample string  `json:"sample,omitempty" jsonschema:"the name of one of the parser's samples (or sample sets); give sample, text or inputs"`
 	Text   *string `json:"text,omitempty" jsonschema:"sample text you supply yourself, for a single-command parser; give sample, text or inputs"`
 	// Inputs is a set of captures for a multi-input parser.
-	Inputs            map[string]string `json:"inputs,omitempty" jsonschema:"a set of captures you supply yourself, for a multi-input parser: input name to capture text, one per declared input (an empty capture is a command that printed nothing); give sample, text or inputs"`
+	Inputs            map[string]string `json:"inputs,omitempty" jsonschema:"a set of captures you supply yourself, for a multi-input parser: input name to capture text, one per declared input (an empty capture is a command that printed nothing), each a different command; captures of the same command are separate samples, not inputs; give sample, text or inputs"`
 	Name              string            `json:"name,omitempty" jsonschema:"the name of the sample text or set you supply (default: input)"`
 	Template          *string           `json:"template,omitempty" jsonschema:"a draft template to use in place of the stored one"`
 	Schema            *string           `json:"schema,omitempty" jsonschema:"a draft schema.yang to use with the draft template"`
