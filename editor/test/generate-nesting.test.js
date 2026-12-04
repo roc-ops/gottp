@@ -344,6 +344,232 @@ test('a table under a "Label:" line is nested in its section and passes gate 1 (
     assert.match(rows, /"transmit_state":"Slow periodic"/, rows);
 }));
 
+// ------------------------------------------------- review round 1 (#546)
+
+test('right-aligned labels repeated under each parent stay nested under it (#515)', withEngine(async (t, bridge) => {
+    // The same labels in one colon column under each "VRF:": the run of
+    // aligned labels ends where a label comes again, so each "Peer:" is a
+    // section holding its own "AS :".
+    const text = `VRF: red
+  Peer: 192.0.2.1
+   AS : 65001
+  Peer: 192.0.2.2
+   AS : 65002
+  Peer: 192.0.2.3
+   AS : 65003
+VRF: blue
+  Peer: 192.0.2.9
+   AS : 65009
+`;
+    const tpl = gc.heuristicTemplate(text);
+    assert.equal(vars(tpl).filter(n => n === 'as').length, 1, tpl);
+    const r = await check(bridge, text, tpl);
+    const vrfs = recordsAt(r.samples[0].output, 'vrf');
+    assert.deepEqual(vrfs.map(v => v.vrf), ['red', 'blue'], JSON.stringify(r.samples[0].output));
+    assert.match(JSON.stringify(vrfs[0]), /65003/);
+    assert.doesNotMatch(JSON.stringify(vrfs[0]), /65009/);
+    assert.match(JSON.stringify(vrfs[1]), /65009/);
+}));
+
+test('aligned "Group:" and "Name:" lines repeated per group keep each name under its group (#515)', withEngine(async (t, bridge) => {
+    const text = `     Group: A
+      Name: x
+     Group: B
+      Name: y
+      Name: z
+`;
+    const tpl = gc.heuristicTemplate(text);
+    assert.match(tpl, /Group: \{\{ group \}\}\n<group/, tpl);
+    const r = await check(bridge, text, tpl);
+    const groups = recordsAt(r.samples[0].output, groupNames(tpl)[0]);
+    assert.equal(groups.length, 2, JSON.stringify(r.samples[0].output));
+    assert.doesNotMatch(JSON.stringify(groups[0]), /"z"/, JSON.stringify(groups));
+    assert.match(JSON.stringify(groups[1]), /"y".*"z"|"z".*"y"/, JSON.stringify(groups));
+}));
+
+test('a right-aligned label continued on consecutive lines stays in its block (#515)', () => {
+    // ruckus_fastiron show vlan: "Tagged Ports:" on several lines in a row
+    // is one list, not a new parent; "Untagged Ports:" isn't a section.
+    const text = `PORT-VLAN 1, Name [None], Priority level0, Off
+ Untagged Ports: None
+   Tagged Ports: (U1/M1)   1   2   3
+   Tagged Ports: (U1/M2)   5   6
+ Mac-Vlan Ports: None
+     Monitoring: Disabled
+
+PORT-VLAN 9, Name Desk, Priority level0, Off
+ Untagged Ports: (U1/M1)  13  14
+ Untagged Ports: (U1/M1)  25  26
+   Tagged Ports: (U1/M2)   1
+ Mac-Vlan Ports: None
+     Monitoring: Disabled
+`;
+    const tpl = gc.heuristicTemplate(text);
+    assert.equal(tpl.split('\n').filter(l => l.includes('Untagged Ports:')).length, 1, tpl);
+    assert.equal(tpl.split('\n').filter(l => l.includes('Tagged Ports:') && !l.includes('Untagged')).length, 1, tpl);
+    // No group nested under "Untagged Ports:" (the port lists' spacing is
+    // another limit: gate 1 fails on it before and after this change).
+    assert.match(tpl, /Untagged Ports: \{\{ untagged_ports [^\n]*\n<\/group>/, tpl);
+});
+
+test('an "Interface:" line and its right-aligned labels repeated per interface are one record each (#515)', withEngine(async (t, bridge) => {
+    const text = `Interface: Gi0/1
+    Speed: 1000
+    Mode : full
+    MTU  : 1500
+Interface: Gi0/2
+    Speed: 100
+    Mode : half
+    MTU  : 9000
+`;
+    const tpl = gc.heuristicTemplate(text);
+    assert.equal(groupNames(tpl).length, 1, tpl);
+    const r = await check(bridge, text, tpl);
+    const recs = recordsAt(r.samples[0].output, groupNames(tpl)[0]);
+    assert.deepEqual(recs.map(x => [x.interface, x.speed, x.mode, x.mtu]), [['Gi0/1', 1000, 'full', 1500], ['Gi0/2', 100, 'half', 9000]], JSON.stringify(recs));
+}));
+
+test('a "Label:value" glued after two spaces with colons in its value keeps the line readable (#517)', withEngine(async (t, bridge) => {
+    // "Mac:" is no label (its value holds colons), so "Port:"'s value would
+    // run over two spaces into it: the line is no pair line.
+    for (const text of ['Port: Gi1  Mac:de:ad:be:ef:00:01  Vlan:10\nPort: Gi2  Mac:de:ad:be:ef:00:02  Vlan:20\n',
+        'Status: up  Uptime:12:34:56  Load:5\nStatus: down  Uptime:01:02:03  Load:7\n']) {
+        const tpl = gc.heuristicTemplate(text);
+        const r = await check(bridge, text, tpl);
+        const out = JSON.stringify(r.samples[0].output);
+        assert.match(out, /de:ad:be:ef:00:02|01:02:03/, `${tpl}\n${out}`);
+    }
+}));
+
+test('a label twice on one line gives two fields (#517)', withEngine(async (t, bridge) => {
+    const text = 'Port: Gi1, Speed: 1000, Port: Gi2, Speed: 100\nPort: Gi3, Speed: 10, Port: Gi4, Speed: 1000\n';
+    const tpl = gc.heuristicTemplate(text);
+    assert.deepEqual(vars(tpl), ['port', 'speed', 'port_2', 'speed_2'], tpl);
+    const r = await check(bridge, text, tpl);
+    const recs = recordsAt(r.samples[0].output, groupNames(tpl)[0]);
+    assert.deepEqual(recs.map(x => [x.port, x.port_2]), [['Gi1', 'Gi2'], ['Gi3', 'Gi4']], JSON.stringify(recs));
+}));
+
+test('a "Label:" line holding pairs with values is no table header (#515)', () => {
+    const text = `Port: Gi1
+  Mode: access   State: up
+        vlan10   192.0.2.1
+        vlan20   192.0.2.2
+Port: Gi2
+  Mode: access   State: up
+        vlan30   192.0.2.3
+`;
+    const tpl = gc.heuristicTemplate(text);
+    assert.match(tpl, /Mode: \{\{ mode \}\} State: \{\{ state \}\}/, tpl);
+    assert.doesNotMatch(tpl, /_start_/, tpl);
+});
+
+test('a "Label:" line whose value differs between blocks is no table header (#515)', () => {
+    const text = `Policy: allow-web
+  Members:   Alpha Team   Beta Team
+             host-a       192.0.2.1     web
+             host-b       192.0.2.2     db
+Policy: deny-all
+  Members:   Gamma Team   Delta Team
+             host-c       192.0.2.3     web
+`;
+    const tpl = gc.heuristicTemplate(text);
+    assert.doesNotMatch(tpl, /Members: .*_start_/, tpl);
+    assert.ok(!vars(tpl).includes('beta_team') && !vars(tpl).includes('members_alpha_team'), tpl);
+});
+
+test('a "Label:" value in one cell is no table header, in two cells it is (#515)', () => {
+    const one = `Port: Gi1
+  Members: Alpha Team Beta
+           vlan10     192.0.2.1
+           vlan20     192.0.2.2
+Port: Gi2
+  Members: Alpha Team Beta
+           vlan30     192.0.2.3
+`;
+    const tpl = gc.heuristicTemplate(one);
+    assert.match(tpl, /Members: \{\{ members/, tpl);
+    const two = one.replace(/Alpha Team Beta/g, 'Alpha Team   Beta').replace(/vlan(\d0)     /g, 'vlan$1       ');
+    const tpl2 = gc.heuristicTemplate(two);
+    assert.match(tpl2, /Members: Alpha Team Beta \{\{ _start_ \}\}/, tpl2);
+});
+
+test('a "Label:" line is no table header when a row holds a header word in its place (#515)', () => {
+    const text = `Port: Gi1
+  Members:   Alpha   Beta     Gamma
+             vlan10  Beta     192.0.2.1
+             vlan20  web      192.0.2.2
+Port: Gi2
+  Members:   Alpha   Beta     Gamma
+             vlan30  db       192.0.2.3
+`;
+    const tpl = gc.heuristicTemplate(text);
+    assert.match(tpl, /Members: \{\{ members/, tpl);
+});
+
+test('a quoted value empty in every line keeps its quotes (#517)', withEngine(async (t, bridge) => {
+    const text = `NAME: "Fan 1", DESCR: ""
+PID: B-2 , VID: V02 , SN: X2
+
+NAME: "Fan 2", DESCR: ""
+PID: B-3 , VID: V02 , SN: X3
+`;
+    const tpl = gc.heuristicTemplate(text);
+    assert.match(tpl, /DESCR: ""|DESCR: "\{\{ descr/, tpl);
+    const r = await check(bridge, text, tpl);
+    const recs = recordsAt(r.samples[0].output, groupNames(tpl)[0]);
+    assert.deepEqual(recs.map(x => x.name), ['Fan 1', 'Fan 2'], JSON.stringify(recs));
+}));
+
+test('a label inside a quoted value is no label (#517)', withEngine(async (t, bridge) => {
+    const text = `NAME: "Slot 1, DESCR: fake", DESCR: "Real module"
+PID: A-1 , VID: V01 , SN: X1
+NAME: "Chassis", DESCR: ""
+PID: B-2 , VID: V02 , SN: X2
+`;
+    const tpl = gc.heuristicTemplate(text);
+    // One "DESCR:" per line, quoted: no unquoted form reads "fake", as well.
+    assert.deepEqual([...new Set(vars(tpl))].sort(), ['descr', 'name', 'pid', 'sn', 'vid'], tpl);
+    const r = await check(bridge, text, tpl);
+    const recs = recordsAt(r.samples[0].output, groupNames(tpl)[0]);
+    assert.deepEqual(recs.map(x => [x.name, x.descr]), [['Slot 1, DESCR: fake', 'Real module'], ['Chassis', '']], JSON.stringify(recs));
+}));
+
+test('a quoted form read by the unquoted form of its label is one template line (#517)', withEngine(async (t, bridge) => {
+    // arista_eos show interfaces: "Description: x" and "Description: \"x\"".
+    const text = `Description: uplink to core
+Description: "Test interface Et1"
+Description: spare
+`;
+    const tpl = gc.heuristicTemplate(text);
+    assert.equal(tpl.split('\n').filter(l => l.startsWith('Description:')).length, 1, tpl);
+    await check(bridge, text, tpl);
+}));
+
+test('a rest-of-line value that would read a longer form of its line is single-spaced words (#517)', withEngine(async (t, bridge) => {
+    const text = `Name: alpha beta
+Name: gamma delta  Status: up
+Name: epsilon zeta
+Name: eta theta  Status: down
+`;
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, text, tpl);
+    const recs = recordsAt(r.samples[0].output, groupNames(tpl)[0]);
+    assert.deepEqual(recs.map(x => [x.name, x.status]), [['alpha beta', undefined], ['gamma delta', 'up'], ['epsilon zeta', undefined], ['eta theta', 'down']], JSON.stringify(recs));
+}));
+
+test('a glued "label:value" is a pair only after two spaces, not after a hex label or before another colon (#517)', () => {
+    // edgecore "Disabled, scale:8M": after ", " the glued word is part of the value.
+    const scale = gc.heuristicTemplate('Policer: Disabled, scale:8M\nPolicer: Enabled, scale:16M\n');
+    assert.ok(!vars(scale).includes('scale'), scale);
+    // A hex word before a colon ("ab:12") is a value, not a label.
+    const hex = gc.heuristicTemplate('Gateway:  ab:12  Age: 5\nGateway:  cd:34  Age: 7\n');
+    assert.ok(!vars(hex).includes('ab') && vars(hex).includes('gateway'), hex);
+    // A glued value holding another colon ("slot:disk0:/x") is a value.
+    const boot = gc.heuristicTemplate('Boot:  slot:disk0:/image.bin  Mode: auto\nBoot:  slot:disk1:/other.bin  Mode: manual\n');
+    assert.ok(!vars(boot).includes('slot') && vars(boot).includes('boot'), boot);
+});
+
 // ---------------------------------------------------------------- timing
 
 /** buildMs builds text's template in a worker and returns how long it took, or rejects after limitMs. */

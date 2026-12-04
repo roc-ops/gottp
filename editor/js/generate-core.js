@@ -258,10 +258,14 @@
     function pairsOf(raw) {
         const indent = raw.length - raw.replace(/^[ \t]+/, '').length;
         const found = [];
+        // Quoted text holds no label ("Slot 1, DESCR: fake").
+        const quotes = [];
+        for (let q = raw.indexOf('"'); q >= 0; q = raw.indexOf('"', q + 1)) quotes.push(q);
+        const inQuotes = at => quotes.filter(q => q < at).length % 2 === 1;
         PAIR_LABEL.lastIndex = indent;
         let m;
         while ((m = PAIR_LABEL.exec(raw))) {
-            if (!pairStart(raw, m.index, indent)) continue;
+            if (!pairStart(raw, m.index, indent) || inQuotes(m.index)) continue;
             // A value glued to its colon only in a column layout (after two
             // or more spaces): "Disabled, scale:8M level:10" is one value.
             // Nor a MAC or time ("aa:bb:cc:dd:ff:00"): the label is no hex
@@ -303,6 +307,10 @@
         // A value before a separator that holds one itself ("external, path
         // is valid, not best reason: …") can't be told from the pairs.
         if (pairs.some(p => p.sep && !p.quoted && /[,;]/.test(p.value))) return null;
+        // Nor can a value set apart by spaces that holds two spaces itself
+        // ("Port: Gi1  Mac:de:ad:…  Vlan:10": "Mac:" is no label, so the
+        // value would run into it).
+        if (pairs.some(p => p.sep === '' && !p.quoted && / {2}/.test(p.value))) return null;
         return pairs;
     }
 
@@ -547,20 +555,44 @@
         return L.colonAt;
     }
 
+    /** colonLabel is the label before a line's label colon (colonAt ≥ 0). */
+    const colonLabel = L => L.raw.slice(0, colonAt(L)).trim();
+
     /**
      * alignRuns is, per line, how many lines the run of consecutive label
      * lines with their colon in its column holds (0 for a line with no
      * label colon). Labels right-aligned on the colon come three or more
-     * at a time; two lines can line up by chance (#515).
+     * at a time; two lines can line up by chance (#515). A run ends where
+     * one of its labels comes again after another label: labels repeated
+     * under each parent ("VRF:" over "Peer:" and "AS :" per peer) are real
+     * nesting. A label on consecutive lines ("Tagged Ports:" continued) is
+     * one list and doesn't end the run. So is
+     * a run whose first line is shallower than the rest and whose own
+     * label ends it ("Interface:" over aligned "Speed:", "Mode :" per
+     * interface, the last one too): that line is 1, so it can start a
+     * section.
      */
     function alignRuns(lines) {
         const out = new Array(lines.length).fill(0);
+        const runs = [];
         for (let i = 0; i < lines.length;) {
             let j = i + 1;
-            if (colonAt(lines[i]) >= 0) while (j < lines.length && colonAligned(lines[j - 1], lines[j])) j++;
+            if (colonAt(lines[i]) >= 0) {
+                const seen = new Set([colonLabel(lines[i])]);
+                while (j < lines.length && colonAligned(lines[j - 1], lines[j]) &&
+                    (colonLabel(lines[j]) === colonLabel(lines[j - 1]) || !seen.has(colonLabel(lines[j])))) seen.add(colonLabel(lines[j++]));
+                runs.push([i, j]);
+            }
             for (let k = i; k < j; k++) out[k] = colonAt(lines[i]) >= 0 ? j - i : 0;
             i = j;
         }
+        const key = L => `${L.indent}|${colonLabel(L)}`;
+        const shallow = ([i, j]) => lines.slice(i + 1, j).every(L => L.indent.length > lines[i].indent.length);
+        const heads = new Set(runs.filter(([i, j]) => j < lines.length && colonAligned(lines[j - 1], lines[j]) && key(lines[j]) === key(lines[i]) && shallow([i, j]))
+            .map(([i]) => key(lines[i])));
+        runs.forEach(r => {
+            if (r[1] - r[0] >= 3 && heads.has(key(lines[r[0]])) && shallow(r)) out[r[0]] = 1;
+        });
         return out;
     }
 
@@ -573,12 +605,18 @@
      * labelHeaderRows is the rows under a "Label:" line lines[i] whose
      * value is a row of column names (#515): two or more words after the
      * colon, no digit, and two or more of them starting or ending where a
-     * word of the first row does. [] when it is no such header.
+     * word of the first row does. [] when it is no such header: also when
+     * its value differs between blocks ("Members:  Alpha Team   Beta
+     * Team", then "Gamma Team   Delta Team"), or the line holds two or
+     * more "label: value" pairs with a value each ("Mode: access   State:
+     * up").
      */
     function labelHeaderRows(lines, i) {
         const L = lines[i];
         const col = colonAt(L);
-        if (col < 0) return [];
+        if (col < 0 || L.labelVaries) return [];
+        const ps = pairsOf(L.raw);
+        if (ps && ps.filter(p => p.value !== '').length >= 2) return [];
         const value = L.tokens.filter(t => t.start > col);
         // Column names: words (a bracketed unit may follow one), two or
         // more of them words of two letters, in two or more cells (set
@@ -1644,14 +1682,16 @@
         }));
         const commas = ok.some(({ ps }) => ps.some(p => p.sep));
         // A label's field names, made on first use (a value of numbers with
-        // units has several).
+        // units has several). A label that comes again on one line is
+        // another field: "<name>_2" ("Port: Gi1, Speed: 1000, Port: Gi2").
         const names = new Map();
-        const namesOf = (p, sp) => {
-            if (!names.has(p.label)) {
-                const base = snake(p.label) || 'value';
-                names.set(p.label, sp.multi ? specNames(group, base, sp.multi) : [uniqueName(group, base)]);
+        const namesOf = (p, sp, occ) => {
+            const key = `${p.label}#${occ}`;
+            if (!names.has(key)) {
+                const base = (snake(p.label) || 'value') + (occ > 0 ? `_${occ + 1}` : '');
+                names.set(key, sp.multi ? specNames(group, base, sp.multi) : [uniqueName(group, base)]);
             }
-            return names.get(p.label);
+            return names.get(key);
         };
         // A label's capture type is the same in every form; whether it may
         // be empty is the form's own (an empty value in one form must not
@@ -1695,7 +1735,10 @@
         const lines = [];
         forms.forEach(f => {
             const parts = [];
+            const occs = new Map();
             f.ps.forEach((p, k) => {
+                const occ = occs.get(p.label) || 0;
+                occs.set(p.label, occ + 1);
                 const words = p.label.split(' ');
                 let pre = p.quoted ? '"' : '';
                 if (p.glued) {
@@ -1710,18 +1753,18 @@
                 }
                 // A last label with no value in any line of the form ends
                 // the line ("VRF Name:"): no capture, which would want a
-                // space after the colon.
-                if (k === f.ps.length - 1 && f.pss.every(ps => ps[k].value === '')) return;
+                // space after the colon. A quoted one keeps its quotes ('""').
+                if (k === f.ps.length - 1 && !p.quoted && f.pss.every(ps => ps[k].value === '')) return;
                 const sp = spec(p, f.pss.some(ps => ps[k].value === ''), k === f.ps.length - 1);
                 const suf = (p.quoted ? '"' : '') + (p.sep && !p.spaceSep ? p.sep : '');
                 if (sp.multi) {
-                    const vs = specParts(sp.multi, namesOf(p, sp), pre || undefined);
+                    const vs = specParts(sp.multi, namesOf(p, sp, occ), pre || undefined);
                     const lastPart = vs[vs.length - 1];
                     if (suf && lastPart.lit !== undefined) lastPart.lit += suf;
                     else if (suf) lastPart.suffix = suf;
                     parts.push(...vs);
                 } else {
-                    const v = Object.assign({ name: namesOf(p, sp)[0] }, sp);
+                    const v = Object.assign({ name: namesOf(p, sp, occ)[0] }, sp);
                     if (pre) v.prefix = pre;
                     if (suf) v.suffix = suf;
                     parts.push(v);
@@ -1795,9 +1838,29 @@
             if (q && padded.has(`${L.indent}|${q.label}`)) setPadded(L, q);
         });
         promoteText(all);
+        markLabelValues(all);
         const perSample = all.map(lines => structure(lines, 0));
         const top = buildLevel(ctx, perSample.map(items => [items]), 1);
         return { ctx, groups: top, all };
+    }
+
+    /**
+     * markLabelValues marks label lines whose value isn't the same text
+     * everywhere their label is, at their indent, in every sample
+     * (L.labelVaries): such a value is no table header (#515).
+     */
+    function markLabelValues(all) {
+        const values = new Map();
+        const key = L => `${L.indent}|${colonLabel(L)}`;
+        const labelled = all.flat().filter(L => L.kind !== 'blank' && colonAt(L) >= 0);
+        labelled.forEach(L => {
+            const k = key(L);
+            if (!values.has(k)) values.set(k, new Set());
+            values.get(k).add(L.raw.slice(colonAt(L) + 1).trim().replace(/\s+/g, ' '));
+        });
+        labelled.forEach(L => {
+            if (values.get(key(L)).size > 1) L.labelVaries = true;
+        });
     }
 
     /**
