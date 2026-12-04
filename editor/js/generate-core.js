@@ -34,7 +34,10 @@
     //    catch-all or shared lines (#521); allowlisted exclude() only, and
     //    repeated values kept (#522).
     // 6: padded "label   :value" lines and records of them (#509).
-    const GENERATOR_VERSION = 'generate-core/6';
+    // 7: tables sliced at their header's cells, with values with spaces
+    //    and empty cells (#513); key=value rows, and header-less columns
+    //    named by their values (#519).
+    const GENERATOR_VERSION = 'generate-core/7';
 
     // ------------------------------------------------------------ samples
 
@@ -120,6 +123,16 @@
         digit: ' | re("\\\\S*\\\\d\\\\S*")',
         word: '',
         phrase: ' | ORPHRASE',
+        // A table cell (#513): words one space apart, as many as there are.
+        // Greedy, so a cell ends where two or more spaces end it, not at its
+        // first word as the lazy ORPHRASE does.
+        cell: ' | re("\\\\S+(?: \\\\S+)*")',
+        // A table cell that overflowed into the next one (#513): words with
+        // any spaces between them, as many as there are.
+        wide: ' | re("\\\\S+(?: +\\\\S+)*")',
+        // A key=value value (#519): words up to the next key= (a word with
+        // "=" in it).
+        kv: ' | re("\\\\S+(?: +[^\\\\s=]+)*")',
     };
     // The same patterns as JavaScript regexes, to predict which template
     // lines match which sample lines (only to place exclude(); the engine
@@ -134,7 +147,20 @@
         digit: '\\S*\\d\\S*',
         word: '\\S+',
         phrase: '\\S+(?: \\S+)*',
+        cell: '\\S+(?: \\S+)*',
+        wide: '\\S+(?: +\\S+)*',
+        kv: '\\S+(?: +[^\\s=]+)*',
     };
+    // An optional capture's pattern (#513): SIM's, but with no "|", which
+    // TTP reads as the end of a function even inside re()'s quotes. It has
+    // no conversion: to_float fails on the empty string.
+    const OPT = Object.assign({}, SIM, { mac: '[0-9a-fA-F]{2,4}(?:[:.-][0-9a-fA-F]{2,4}){2,5}' });
+    /** cellRegex is a table cell's pattern of lo to hi words one space apart. */
+    function cellRegex([lo, hi]) {
+        return lo === hi ? `\\S+(?: \\S+){${lo - 1}}` : `\\S+(?: \\S+){${lo - 1},${hi - 1}}`;
+    }
+    /** multiWord: a type whose capture spans several words. */
+    const multiWord = t => t === 'phrase' || t === 'cell' || t === 'wide' || t === 'kv';
 
     const RESERVED = new Set(['ignore', 'start', 'end', 'line', 'exact', 'headers', 'set', 'record']);
     const STOPWORDS = new Set(['is', 'are', 'was', 'the', 'a', 'an', 'of', 'for', 'to', 'in', 'on', 'at', 'by', 'with', 'and', 'or', 'as', 'c']);
@@ -267,8 +293,33 @@
             info.kv = kvOf(raw);
             info.hasDigit = /\d/.test(body);
             info.kind = info.hasDigit || info.kv ? 'data' : 'text';
+            if (!info.kv) info.eq = eqOf(info.tokens);
+            if (info.eq) info.kind = 'data';
         }
         return info;
+    }
+
+    // A key=value word (#519): a key of letters, digits, "-", "_", "." or
+    // "/", starting with a letter, glued to "=".
+    const EQ_KEY = /^([A-Za-z][\w./-]*)=/;
+
+    /**
+     * eqOf reads a row of key=value words (#519): up to three words before
+     * the first key= (an index, flags), then two or more key=value pairs,
+     * each value the words up to the next key= (it may hold spaces, or be
+     * empty). Returns {prefix: [token], pairs: [{key, toks}]}, or null.
+     */
+    function eqOf(tokens) {
+        const first = tokens.findIndex(t => EQ_KEY.test(t.text));
+        if (first < 0 || first > 3 || tokens.some(t => UNSAFE.test(t.text))) return null;
+        const pairs = [];
+        tokens.slice(first).forEach(t => {
+            const m = t.text.match(EQ_KEY);
+            if (m) pairs.push({ key: m[1], tok: t, toks: [] });
+            else pairs[pairs.length - 1].toks.push(t);
+        });
+        if (pairs.length < 2) return null;
+        return { prefix: tokens.slice(0, first), pairs };
     }
 
     // ---------------------------------------------------------- structure
@@ -298,6 +349,15 @@
                 let j = i + 1;
                 while (j < lines.length && lines[j].pkv) j++;
                 items.push({ kind: 'kvblock', lines: lines.slice(i, j) });
+                i = j;
+                continue;
+            }
+            // Rows of key=value words (#519): one table, whatever their keys
+            // and indent (a right-aligned index moves it).
+            if (L.eq && depth < 3) {
+                let j = i + 1;
+                while (j < lines.length && lines[j].eq) j++;
+                items.push({ kind: 'table', header: null, rows: lines.slice(i, j), eq: true });
                 i = j;
                 continue;
             }
@@ -333,7 +393,9 @@
                 if (rows.length > 0) {
                     items.push({ kind: 'void', line: L });
                     for (let k = i + 1; k < j; k++) items.push({ kind: 'sep', line: lines[k] });
-                    items.push({ kind: 'table', header: L, rows });
+                    // A rule line right under the header marks its columns (#513).
+                    const rule = j === i + 2 ? lines[i + 1] : null;
+                    items.push({ kind: 'table', header: L, rows, rule });
                     i = j + rows.length;
                     continue;
                 }
@@ -624,14 +686,17 @@
     /**
      * tableColumns splits a table's rows into columns where every row has a
      * space, names them from the header, and returns the columns and each
-     * row's cells ({name: text}).
+     * row's cells ({name: [word]}), and the columns whose cells overflowed
+     * (wide, sliceTable's only).
      *
      * header is one header line, or a stacked header's lines top to bottom
      * (#508). A column's name is the words over it on every header line, top
      * to bottom ("RxPwr" over "(dBmv)" is rxpwr_dbmv).
      *
-     * One header line: a column with no header word over it is part of the
-     * column to its left (a cell value with spaces).
+     * One header line over rows of different word counts, or with a rule
+     * line under it: sliceTable (#513). Otherwise a column with no header
+     * word over it is part of the column to its left (a cell value with
+     * spaces).
      *
      * Stacked header (stackColumns): a word that overlaps several columns
      * belongs to the one it overlaps most. A word over no column belongs to
@@ -643,7 +708,19 @@
      * row has a single space between them; else it is a column of its own,
      * col<i>.
      */
-    function tableColumns(header, rows) {
+    function tableColumns(header, rows, rule) {
+        // A one-line header over rows of different word counts (values with
+        // spaces, empty cells), or with a rule line under it: the columns
+        // are the header's (#513), when two or more of its words are words
+        // and it has two or more cells or a rule line, and no row has one
+        // of its words where it is (a legend line "e - extended", a sentence,
+        // or a row read as a header, " ip-info interface    wan-br" over
+        // " ip-info mtu   9216", is no header to slice by). Other rows of
+        // one word count keep their word positions.
+        const one = !header ? null : Array.isArray(header) ? (header.length === 1 ? header[0] : null) : header;
+        const sliceable = one && one.tokens.filter(t => isAnchor(t.text)).length >= 2 && (rule || headerCells(one).length >= 2) &&
+            !rows.some(r => r.tokens.some(t => one.tokens.some(h => h.text === t.text && overlap(h, t) > 0)));
+        if (sliceable && (rule || rows.some(r => r.tokens.length !== rows[0].tokens.length))) return sliceTable(one, rows, rule);
         const spans = rowColumns(rows);
         const byPosition = spans.byPosition;
         let cols = spans.cols;
@@ -687,16 +764,230 @@
         return { names: cols.map(c => c.name), rows: cellRows };
     }
 
+    /**
+     * headerSpans is a one-line header's columns (#513).
+     *
+     * - A rule line under the header ("---  ------  ----") of two or more
+     *   dash runs gives the columns: one per run, named from the header
+     *   words over it (a word over no run names the nearest).
+     * - Otherwise the columns are the header's cells (words one space
+     *   apart), each split before a word where the rows split it: fewer
+     *   rows have a word running across the space before it than have a
+     *   word starting under it (a value overflowing its column crosses it
+     *   in some rows), and it doesn't start with a bracket (a unit: "Age
+     *   (min)"). "Speed Type" over "auto 10/100BaseTX" is two columns;
+     *   "MAC Address" over "0211.2233.4401" is one. split lists
+     *   more places to split (header word indexes, sliceTable's).
+     * - A column of the rows' (a run of positions every row has a space
+     *   either side of) that no header word is over or next to, its words
+     *   two or more spaces from their neighbours, is a column of its own,
+     *   with no name.
+     *
+     * Returns [{start, end, words}] left to right.
+     */
+    function headerSpans(H, rows, rule, split) {
+        const words = tokensOf(H.raw);
+        const runs = rule ? tokensOf(rule.raw).filter(t => /^-+$/.test(t.text)) : [];
+        if (runs.length >= 2 && runs.length === rule.tokens.length) {
+            const out = runs.map(t => ({ start: t.start, end: t.end, words: [] }));
+            words.forEach(w => {
+                const over = out.filter(c => overlap(w, c) > 0);
+                const c = over.length ? over.reduce((x, y) => (overlap(w, y) > overlap(w, x) ? y : x)) : nearest(w, out).c;
+                c.words.push(w.text);
+            });
+            return out;
+        }
+        const out = [];
+        headerCells(H).forEach(cell => {
+            let cur = null;
+            cell.words.forEach((w, k) => {
+                // A unit in brackets stays with its word: "Age (min)".
+                if (cur && k > 0 && !/^[([]/.test(w.text)) {
+                    const p = cell.words[k - 1];
+                    const crossed = rows.filter(r => r.tokens.some(t => t.start < w.start && t.end > p.end)).length;
+                    const under = rows.filter(r => r.tokens.some(t => t.start >= w.start && t.start < w.end)).length;
+                    if (crossed < under || (split && split.has(words.findIndex(x => x.start === w.start)))) {
+                        out.push(cur);
+                        cur = null;
+                    }
+                }
+                if (!cur) cur = { start: w.start, end: w.end, words: [] };
+                cur.end = w.end;
+                cur.words.push(w.text);
+            });
+            if (cur) out.push(cur);
+        });
+        // Its words must be cells of their own: two or more spaces from the
+        // words beside them in every row.
+        const inside = (t, c) => t.start >= c.start && t.end <= c.end;
+        const apart = c => rows.every(r => r.tokens.every((t, k) => {
+            if (!inside(t, c)) return true;
+            const a = r.tokens[k - 1];
+            const b = r.tokens[k + 1];
+            return (!a || inside(a, c) || t.start - a.end >= 2) && (!b || inside(b, c) || b.start - t.end >= 2);
+        }));
+        const heads = out.slice();
+        rowColumns(rows).cols.forEach(c => {
+            if (heads.every(h => gap(h, c) >= 2) && apart(c)) out.push({ start: c.start, end: c.end, words: [] });
+        });
+        return out.sort((a, b) => a.start - b.start);
+    }
+
+    /** chunksOf is a row's runs of words one space apart. */
+    function chunksOf(r) {
+        const chunks = [];
+        r.tokens.forEach(t => {
+            const c = chunks[chunks.length - 1];
+            if (c && t.start - c[c.length - 1].end === 1) c.push(t);
+            else chunks.push([t]);
+        });
+        return chunks;
+    }
+
+    /**
+     * sliceRow cuts a table row into cells at the columns cols (#513): a
+     * cell is the text between the column boundaries, so a value with
+     * spaces is one cell and an empty cell is no cell. Returns, per
+     * column, its chunks (runs of words one space apart: a cell holds one,
+     * unless it overflowed, see below) or null.
+     *
+     * - A row with as many chunks as there are columns has one chunk per
+     *   column, in order (a cell that overflows its column pushes the ones
+     *   after it right, but each is still set apart by two spaces).
+     * - Otherwise each word belongs to the column whose header it overlaps
+     *   most; a word under no header word belongs with the chunk's words
+     *   before it, or, before the chunk's first word under one, to the
+     *   nearest column. A chunk under no header word at all belongs to the
+     *   nearest column. A chunk whose
+     *   words belong to different columns is split between them (a value
+     *   that fills its column, one space before the next: "Half Duplex
+     *   2950-S notconnect").
+     * - The overflow rule: cells keep their order. A cell that would land
+     *   in a column at or left of the previous cell's goes to the column
+     *   after that one, or, past the last column, joins the last cell.
+     */
+    function sliceRow(r, cols) {
+        const chunks = chunksOf(r);
+        const n = cols.length;
+        const cells = new Array(n).fill(null);
+        if (chunks.length === n) {
+            chunks.forEach((c, k) => {
+                cells[k] = [c];
+            });
+            return cells;
+        }
+        const best = t => {
+            let b = -1;
+            let bo = 0;
+            cols.forEach((c, k) => {
+                const o = overlap(t, c);
+                if (o > bo) {
+                    bo = o;
+                    b = k;
+                }
+            });
+            return b;
+        };
+        let last = -1;
+        chunks.forEach(ch => {
+            let ks = ch.map(best);
+            const first = ks.find(k => k >= 0);
+            if (first === undefined) {
+                const span = { start: ch[0].start, end: ch[ch.length - 1].end };
+                const near = cols.indexOf(nearest(span, cols).c);
+                ks = ks.map(() => near);
+            } else {
+                // Words before the first one under a header go to their
+                // nearest column (a right-aligned "0" just past "Age (sec)",
+                // one space before the MAC under "Hardware Addr"); the others
+                // go with the words before them.
+                let prev = -1;
+                ks = ks.map((k, i) => (k >= 0 ? (prev = k) : prev >= 0 ? prev : cols.indexOf(nearest(ch[i], cols).c)));
+            }
+            let i = 0;
+            while (i < ch.length) {
+                let j = i + 1;
+                while (j < ch.length && ks[j] === ks[i]) j++;
+                const k = ks[i] > last ? ks[i] : last + 1;
+                if (k >= n) cells[last].push(ch.slice(i, j));
+                else {
+                    cells[k] = [ch.slice(i, j)];
+                    last = k;
+                }
+                i = j;
+            }
+        });
+        return cells;
+    }
+
+    /**
+     * sliceTable is tableColumns for a one-line header (#513): the
+     * columns are headerSpans, each row's cells sliceRow's. A column with
+     * no header word is col<i>. When most of a column's cells hold two
+     * chunks (two values set apart by two spaces) and its header has two
+     * or more words, the header is split at the word over where the second
+     * chunks start, once. A cell still holding several chunks makes its
+     * column wide: words with any spaces between them (wide).
+     */
+    function sliceTable(H, rows, rule) {
+        let cols = headerSpans(H, rows, rule);
+        let sliced = rows.map(r => sliceRow(r, cols));
+        const words = tokensOf(H.raw);
+        const split = new Set();
+        cols.forEach((c, k) => {
+            const full = sliced.filter(cs => cs[k]);
+            const two = full.filter(cs => cs[k].length > 1);
+            if (c.words.length < 2 || two.length * 2 <= full.length) return;
+            const at = two.map(cs => cs[k][1][0].start).sort((x, y) => x - y)[two.length >> 1];
+            const within = words.filter(w => w.start > c.start && w.start < c.end);
+            const w = within.find(x => at >= x.start && at < x.end) || (within.length ? within.reduce((x, y) => (Math.abs(y.start - at) < Math.abs(x.start - at) ? y : x)) : null);
+            if (w) split.add(words.indexOf(w));
+        });
+        if (split.size) {
+            cols = headerSpans(H, rows, rule, split);
+            sliced = rows.map(r => sliceRow(r, cols));
+        }
+        const used = new Set();
+        cols.forEach((c, i) => {
+            let name = snake(c.words.join(' ')) || `col${i + 1}`;
+            const base = name;
+            for (let k = 2; used.has(name); k++) name = `${base}_${k}`;
+            used.add(name);
+            c.name = name;
+        });
+        const wide = new Set();
+        const cellRows = rows.map((r, i) => {
+            const cells = {};
+            sliced[i].forEach((chunks, k) => {
+                if (!chunks) return;
+                if (chunks.length > 1) wide.add(cols[k].name);
+                cells[cols[k].name] = chunks.flat().map(t => t.text);
+            });
+            return { line: r, cells };
+        });
+        return { names: cols.map(c => c.name), rows: cellRows, wide };
+    }
+
     // ------------------------------------------------------ template model
 
     /**
      * A template line is {indent, parts}, each part a literal {lit} or a
-     * variable {name, type, start?, exclude?}.
+     * variable {name, type, start?, exclude?, opt?}. An opt variable may
+     * capture nothing (an empty table cell, #513): its pattern is made
+     * optional.
      */
     function renderLine(tl) {
         const parts = tl.parts.map(p => {
             if (p.lit !== undefined) return xmlText(p.lit);
-            let s = `${p.prefix ? xmlText(p.prefix) : ''}{{ ${p.name}${p.type === 're' ? ` | re("${xmlText(p.re.replace(/\\/g, '\\\\'))}")` : CAPTURE[p.type]}`;
+            const reArg = re => ` | re("${xmlText(re.replace(/\\/g, '\\\\'))}")`;
+            let cap;
+            if (p.opt) cap = reArg(`(?:${p.type === 're' ? p.re : OPT[p.type]})?`);
+            else if (p.type === 'cell' && p.words) cap = reArg(cellRegex(p.words));
+            else cap = p.type === 're' ? reArg(p.re) : CAPTURE[p.type];
+            // A key with a digit is captured (gate 1 wants every digit
+            // captured), glued to its "=" and value (#519).
+            const pre = !p.prefix ? '' : p.keyName ? `{{ ${p.keyName}${reArg(reLiteral(p.prefix.slice(0, -1)))} }}=` : xmlText(p.prefix);
+            let s = `${pre}{{ ${p.name}${cap}`;
             if (p.exclude) s += ` | exclude("${p.exclude}")`;
             if (p.join) s += ' | joinmatches | to_list';
             if (p.start) s += ' | _start_';
@@ -742,7 +1033,7 @@
     // line they don't match (#523). Each token is tested on its own against
     // its part's anchored pattern, and a phrase's extent is searched with a
     // memo, so one match costs at most parts × tokens² steps.
-    const SIM_TOKEN = Object.fromEntries(Object.entries(SIM).filter(([k]) => k !== 'phrase').map(([k, v]) => [k, new RegExp(`^(?:${v})$`)]));
+    const SIM_TOKEN = Object.fromEntries(Object.entries(SIM).filter(([k]) => !multiWord(k)).map(([k, v]) => [k, new RegExp(`^(?:${v})$`)]));
 
     // The most simulation steps one heuristicTemplate call may take. Past
     // it the heuristic stops simulating and builds a simpler template
@@ -792,7 +1083,8 @@
     /**
      * simParts is template line tl's parts as the simulation matches them,
      * worked out once per line: a literal with spaces in it is several
-     * words. fixed is how many of them are one word each (not a phrase).
+     * words. fixed is how many of them are one word each (not a phrase,
+     * a cell or optional); need is how many words a match takes at least.
      * The variable parts are tl's own, so a change to one (its type, an
      * exclude) is seen.
      */
@@ -804,7 +1096,7 @@
                 if (p.lit !== undefined) p.lit.split(/[ \t]+/).filter(Boolean).forEach(w => parts.push({ lit: w }));
                 else parts.push(p);
             });
-            sp = { of: tl.parts, n: tl.parts.length, parts, fixed: parts.filter(p => p.type !== 'phrase' && !p.rest).length };
+            sp = { of: tl.parts, n: tl.parts.length, parts, fixed: parts.filter(p => !multiWord(p.type) && !p.rest && !p.opt).length, need: parts.filter(p => !p.opt).length };
             simPartsOf.set(tl, sp);
         }
         return sp;
@@ -815,7 +1107,9 @@
      * text, trailing space removed) as TTP's line regex would: the indent
      * exactly, each literal a whole word, each typed variable one word of
      * its pattern, a phrase one or more words joined by single spaces
-     * (shortest first, as ORPHRASE's lazy repeat). Returns each
+     * (shortest first, as ORPHRASE's lazy repeat), a table cell the same
+     * but longest first (its greedy re()), and an opt variable its
+     * pattern's words or, failing that, nothing (#513). Returns each
      * variable's captured text in order, or null.
      */
     function simMatch(tl, raw) {
@@ -825,9 +1119,9 @@
         const s = simLine(raw);
         if (s.indent !== tl.indent) return null;
         const toks = s.toks;
-        const { parts, fixed } = simParts(tl);
+        const { parts, fixed, need } = simParts(tl);
         if (parts.length === 0) return toks.length === 0 ? [] : null;
-        if (toks.length < parts.length || (fixed === parts.length && toks.length !== parts.length)) return null;
+        if (toks.length < need || (fixed === parts.length && toks.length !== parts.length)) return null;
         // A variable with a prefix (":" glued to a padded label's value,
         // #509) matches a word that starts with it, and captures the rest.
         const value = (p, t) => (p.prefix ? (t.text.startsWith(p.prefix) ? t.text.slice(p.prefix.length) : null) : t.text);
@@ -838,14 +1132,55 @@
         };
         const failed = new Set();
         const caps = [];
+        // The single-spaced run of words from ti: its end (exclusive).
+        const run = ti => {
+            let end = ti + 1;
+            if (!/^\S+$/.test(toks[ti].text)) end = ti;
+            while (end > ti && end < toks.length && toks[end].start - toks[end - 1].end === 1 && s.raw[toks[end - 1].end] === ' ' && /^\S+$/.test(toks[end].text)) end++;
+            return end;
+        };
         const go = (pi, ti) => {
             if (pi === parts.length) return ti === toks.length;
-            if (ti >= toks.length) return false;
             const key = pi * (toks.length + 1) + ti;
             if (failed.has(key)) return false;
-            spend(1);
             const p = parts[pi];
-            if (p.rest) {
+            // An opt variable may match nothing, unless text is glued to it.
+            const skip = p.opt && !p.prefix && !p.rest;
+            if (ti >= toks.length) {
+                // Only an opt variable can match no word.
+                if (skip && go(pi + 1, ti)) {
+                    caps.push('');
+                    return true;
+                }
+                failed.add(key);
+                return false;
+            }
+            spend(1);
+            if (p.prefix && p.opt && !p.rest && toks[ti].text === p.prefix) {
+                // An empty value glued to its key ("private-key= ", #519).
+                if (go(pi + 1, ti + 1)) {
+                    caps.push('');
+                    return true;
+                }
+            } else if (p.type === 'cell' || p.type === 'wide' || p.type === 'kv') {
+                // A table cell (#513): the longest run first, as its greedy
+                // re() takes; a wide one runs across any spaces; a key=value
+                // value (#519) stops before a word with "=".
+                const v = value(p, toks[ti]);
+                let end = p.type === 'wide' ? toks.length : run(ti);
+                if (p.type === 'kv') {
+                    end = ti + 1;
+                    while (end < toks.length && !toks[end].text.includes('=')) end++;
+                }
+                const [lo, hi] = p.words || [1, Infinity];
+                for (let e = Math.min(end, ti + hi); v && e >= ti + lo; e--) {
+                    spend(1);
+                    if (go(pi + 1, e)) {
+                        caps.push([v].concat(toks.slice(ti + 1, e).map(t => t.text)).join(' '));
+                        return true;
+                    }
+                }
+            } else if (p.rest) {
                 // The rest of the line (a padded label's whole value, #509):
                 // words separated by spaces, or nothing when it may be empty.
                 if (pi === parts.length - 1) {
@@ -864,9 +1199,7 @@
             } else {
                 // ORPHRASE is lazy (\S+|(?:\S+ {1})+?\S+): the shortest run of
                 // single-spaced words first.
-                let end = ti + 1;
-                if (!/^\S+$/.test(toks[ti].text)) end = ti;
-                while (end > ti && end < toks.length && toks[end].start - toks[end - 1].end === 1 && s.raw[toks[end - 1].end] === ' ' && /^\S+$/.test(toks[end].text)) end++;
+                const end = run(ti);
                 for (let e = ti + 1; e <= end; e++) {
                     spend(1);
                     if (go(pi + 1, e)) {
@@ -874,6 +1207,11 @@
                         return true;
                     }
                 }
+            }
+            // An opt variable that matched no word here may match nothing.
+            if (skip && go(pi + 1, ti)) {
+                caps.push('');
+                return true;
             }
             failed.add(key);
             return false;
@@ -1204,7 +1542,7 @@
         const rowKey = L => 'r|' + L.indent + '|' + rowShape(L);
         const firstRows = new Map();
         instances.forEach(list => list.forEach(items => items.forEach(it => {
-            if (it.kind !== 'table' || it.header) return;
+            if (it.kind !== 'table' || it.header || it.eq) return;
             const k = rowKey(it.rows[0]);
             if (!firstRows.has(k)) firstRows.set(k, []);
             firstRows.get(k).push(it.rows[0]);
@@ -1254,7 +1592,7 @@
                     // A header's first word and word count (each line's, when
                     // stacked): a column renamed in another software version is
                     // still the same table.
-                    const key = it.header ? 'h|' + (it.headers || [it.header]).map(h => `${h.indent}|${h.tokens[0].text}|${h.tokens.length}`).join('/') : rowKey(it.rows[0]);
+                    const key = it.eq ? 'eq' : it.header ? 'h|' + (it.headers || [it.header]).map(h => `${h.indent}|${h.tokens[0].text}|${h.tokens.length}`).join('/') : rowKey(it.rows[0]);
                     if (!tables.has(key)) tables.set(key, { order: order.n++, instances: [] });
                     tables.get(key).instances.push(it);
                 } else if (it.kind === 'stmt') {
@@ -1266,7 +1604,7 @@
 
         const ordered = [];
         sections.forEach(s => ordered.push({ order: s.order, build: () => sectionGroup(ctx, s, depth) }));
-        tables.forEach(t => ordered.push({ order: t.order, build: () => tableGroup(ctx, t) }));
+        tables.forEach(t => ordered.push({ order: t.order, build: () => (t.instances[0].eq ? eqGroup(ctx, t) : tableGroup(ctx, t)) }));
         // Record types of one record per occurrence that share a label are
         // one, so two groups (or two lines of the section's) don't match
         // one line. Types of several records keep their own start line.
@@ -1441,12 +1779,13 @@
 
     function tableGroup(ctx, t) {
         const header = t.instances[0].header;
-        const cols = t.instances.map(it => tableColumns(it.headers || it.header, it.rows));
+        const cols = t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule));
         // The same number of columns as the first sample's: its names.
         cols.slice(1).forEach(c => {
             if (c.names.length !== cols[0].names.length) return;
             const to = new Map(c.names.map((n, k) => [n, cols[0].names[k]]));
             c.names = cols[0].names;
+            if (c.wide) c.wide = new Set([...c.wide].map(n => to.get(n)));
             c.rows.forEach(r => {
                 r.cells = Object.fromEntries(Object.entries(r.cells).map(([n, v]) => [to.get(n), v]));
             });
@@ -1459,24 +1798,187 @@
             if (!values.has(n)) values.set(n, []);
             values.get(n).push(toks);
         })));
+        // A cell of several words makes its column a table cell: words one
+        // space apart, as many as there are; a cell that overflowed, a wide
+        // one (#513).
+        const wide = new Set(cols.flatMap(c => [...(c.wide || [])]));
         const types = new Map();
         values.forEach((vals, n) => {
-            types.set(n, vals.some(v => v.length > 1) ? 'phrase' : colType(vals.map(v => tokType(v[0]))));
+            types.set(n, wide.has(n) ? 'wide' : vals.some(v => v.length > 1) ? 'cell' : colType(vals.map(v => tokType(v[0]))));
         });
-        // One template line per shape (indent and the columns present).
+        // A table with no header (#519): connecting words in every row stay
+        // literal, and the columns are named by their values.
+        const lits = new Map(); // column name → its literal text
+        if (!header) {
+            const rows = cols.flatMap(c => c.rows);
+            const rename = new Map();
+            const used = new Set();
+            let prev = '';
+            cols[0].names.forEach(n => {
+                const vals = values.get(n) || [];
+                const one = vals.length === rows.length && vals.every(v => v.length === 1 && v[0] === vals[0][0]) ? vals[0][0] : null;
+                if (rows.length >= 2 && one !== null && literalCell(one)) {
+                    lits.set(n, one);
+                    prev = isAnchor(one) ? snake(one) : '';
+                    return;
+                }
+                const want = vals.every(v => v.length === 1) ? typeName(vals.map(v => v[0])) || prev : prev;
+                prev = '';
+                if (!want) return;
+                rename.set(n, freeName(used, want));
+            });
+            if (rename.size) {
+                cols.forEach(c => {
+                    c.names = c.names.map(n => rename.get(n) || n);
+                    c.rows.forEach(r => {
+                        r.cells = Object.fromEntries(Object.entries(r.cells).map(([n, v]) => [rename.get(n) || n, v]));
+                    });
+                });
+                rename.forEach((to, from) => {
+                    types.set(to, types.get(from));
+                    if (lits.has(from)) lits.set(to, lits.get(from));
+                });
+            }
+        }
+        // One template line per shape: the indent and the first and last
+        // columns a row has (#513). A column between them that some row of
+        // the shape leaves empty is optional, so an empty cell never shifts
+        // the values after it, and rows with empty cells are no table of
+        // their own. The first and last column can't be optional: the line's
+        // indent and its end are where they are.
         const shapes = new Map();
         cols.forEach(c => c.rows.forEach(r => {
-            const present = Object.keys(r.cells);
-            const order = c.names.filter(n => present.includes(n));
-            const key = r.line.indent + '|' + order.join(',');
-            if (!shapes.has(key)) shapes.set(key, { indent: r.line.indent, order, src: [] });
-            shapes.get(key).src.push(r.line);
+            const at = c.names.map((n, k) => (r.cells[n] ? k : -1)).filter(k => k >= 0);
+            if (at.length === 0) return;
+            // (Samples whose columns differ keep their own lines.)
+            const key = `${r.line.indent}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}`;
+            if (!shapes.has(key)) shapes.set(key, { indent: r.line.indent, names: c.names.slice(at[0], at[at.length - 1] + 1), rows: [], src: [] });
+            const sh = shapes.get(key);
+            sh.rows.push(r);
+            sh.src.push(r.line);
         }));
-        shapes.forEach(s => {
-            g.lines.push({ indent: s.indent, parts: s.order.map(n => ({ name: uniqueNameOnce(g, n), type: types.get(n) })), src: s.src });
+        // The widest shapes first: of two lines of the group that match one
+        // sample line, TTP keeps the first.
+        [...shapes.values()].sort((a, b) => b.names.length - a.names.length).forEach(sh => {
+            const order = sh.names.filter(n => sh.rows.some(r => r.cells[n]));
+            const parts = order.map(n => {
+                if (lits.has(n)) return { lit: lits.get(n) };
+                const p = { name: uniqueNameOnce(g, n), type: types.get(n) };
+                if (!sh.rows.every(r => r.cells[n])) p.opt = true;
+                return p;
+            });
+            g.lines.push({ indent: sh.indent, parts, src: sh.src });
         });
         if (g.lines.length > 1) g.lines.forEach(markStart);
         return g;
+    }
+
+    /**
+     * eqGroup is the list group of a table of key=value rows (#519): one
+     * template line per key sequence (and indent), each value captured
+     * after its key, which stays literal text glued to it ("name={{ name
+     * }}"), named from the key. A leading number ("0", "2:") is index and the other
+     * words before the first key are flags; rows with no flags leave them
+     * empty. A value with spaces is captured up to the next key=, and an
+     * empty one ("private-key= ") makes its capture optional. A key with a
+     * digit ("l2mtu=") is captured as <name>_key, as gate 1 wants every
+     * digit captured.
+     */
+    function eqGroup(ctx, t) {
+        const rows = t.instances.flatMap(it => it.rows);
+        const g = newGroup(groupName(ctx, 'entries'), true);
+        const used = new Set(['index', 'flags']);
+        const names = new Map();
+        const nameOf = (key, want) => {
+            if (!names.has(key)) names.set(key, freeName(used, want || snake(key) || 'value'));
+            return names.get(key);
+        };
+        const vals = new Map(); // name → [value tokens]
+        const add = (n, toks) => {
+            if (!vals.has(n)) vals.set(n, []);
+            vals.get(n).push(toks);
+        };
+        const index = rows.every(r => r.eq.prefix.length === 0 || /^\d+[:.]?$/.test(r.eq.prefix[0].text));
+        const shapes = new Map();
+        rows.forEach(r => {
+            const pre = r.eq.prefix;
+            const parts = [];
+            if (pre.length) {
+                const lead = index ? 1 : 0;
+                if (lead) {
+                    parts.push({ name: 'index' });
+                    add('index', [pre[0]]);
+                }
+                if (pre.length > lead) {
+                    parts.push({ name: 'flags' });
+                    add('flags', pre.slice(lead));
+                }
+            }
+            r.eq.pairs.forEach(pr => {
+                const n = nameOf(pr.key);
+                parts.push({ name: n, prefix: pr.key + '=' });
+                if (/\d/.test(pr.key)) parts[parts.length - 1].keyName = nameOf('\u0000' + pr.key, `${n}_key`);
+                add(n, [{ text: pr.tok.text.slice(pr.key.length + 1) }].concat(pr.toks));
+            });
+            const key = r.indent + '|' + parts.map(p => p.prefix || p.name).join(' ');
+            if (!shapes.has(key)) shapes.set(key, { indent: r.indent, parts, src: [] });
+            shapes.get(key).src.push(r);
+        });
+        const typeOf = n => {
+            const vs = vals.get(n);
+            const empty = vs.some(v => v[0].text === '');
+            const full = vs.filter(v => v[0].text !== '');
+            if (n === 'flags') return { type: 'cell', opt: false };
+            if (full.length === 0) return { type: 'word', opt: true };
+            // A value holding "=" itself ('message="Sent = 18"') runs to the
+            // next key it can: words with any spaces between them.
+            if (full.some(v => v.slice(1).some(x => x.text.includes('=')))) return { type: 'wide', opt: empty };
+            if (full.some(v => v.length > 1)) return { type: 'kv', opt: empty };
+            return { type: colType(full.map(v => tokType(v[0].text))), opt: empty };
+        };
+        const types = new Map([...vals.keys()].map(n => [n, typeOf(n)]));
+        [...shapes.values()].sort((a, b) => b.parts.length - a.parts.length).forEach(sh => {
+            const parts = sh.parts.map(p => Object.assign({}, p, types.get(p.name), { name: uniqueNameOnce(g, p.name) }));
+            parts.forEach(p => {
+                if (!p.opt) delete p.opt;
+                if (!p.prefix) delete p.prefix;
+            });
+            g.lines.push({ indent: sh.indent, parts, src: sh.src });
+        });
+        if (g.lines.length > 1) g.lines.forEach(markStart);
+        return g;
+    }
+
+    // Words that connect the values of a header-less row (#519): kept as
+    // literal text when every row has them in one place ("? (192.0.2.6) at
+    // 02:01:… [ether] on vlan1").
+    const CONNECTORS = new Set(['at', 'on', 'via', 'to', 'from', 'is', 'are', 'dev', 'src', 'dst', 'metric', 'proto', 'scope', 'in', 'of', 'for', 'with', 'by', 'and', 'or']);
+
+    /**
+     * literalCell: a header-less column's constant text that is no value:
+     * a connecting word, punctuation other than "-" and "*" (which stand
+     * for a value: none, or a timeout), or a word in brackets ("[ether]").
+     */
+    function literalCell(v) {
+        if (/\d/.test(v) || UNSAFE.test(v)) return false;
+        return CONNECTORS.has(v.toLowerCase()) || /^[^A-Za-z0-9*-]+$/.test(v) || /^[[(<][A-Za-z_-]+[\])>]$/.test(v);
+    }
+
+    // An interface name: letters, then numbers with "/", "." or ":"
+    // between them (Gi1/0/1, eth0, vlan3, Port-channel10).
+    const INTERFACE = /^[A-Za-z]{2}[A-Za-z-]*\d+(?:[/.:]\d+)*$/;
+
+    /**
+     * typeName names a header-less column by its values' type (#519):
+     * ip, prefix, mac or interface (an address in brackets or with a comma
+     * after it too), or '' when they have none.
+     */
+    function typeName(vals) {
+        const bare = vals.map(v => v.replace(/^[([<]+|[)\]>,;]+$/g, ''));
+        const t = colType(bare.map(tokType));
+        if (t === 'ip' || t === 'prefix' || t === 'mac') return t;
+        if (bare.every(v => INTERFACE.test(v))) return 'interface';
+        return '';
     }
 
     function uniqueNameOnce(g, n) {
@@ -1864,15 +2366,15 @@
         return tl.parts.some((p, i) => !isVar(p) && isAnchor(p.lit) && (i < at[0] || i > at[at.length - 1]));
     }
 
-    /** catchAll: every capture of tl is a phrase and no literal word anchors it (gate 1's catch-all rule). */
+    /** catchAll: every capture of tl is a phrase, a cell or optional, and no literal word anchors it (gate 1's catch-all rule). */
     function catchAll(tl) {
         const vars = tl.parts.filter(isVar);
-        return vars.length > 0 && vars.every(p => p.type === 'phrase') && !anchored(tl);
+        return vars.length > 0 && vars.every(p => multiWord(p.type) || p.opt) && !anchored(tl);
     }
 
     /** lineShape is what a template line matches: its indent, literals and capture types. */
     function lineShape(tl) {
-        return tl.indent + '|' + tl.parts.map(p => (isVar(p) ? `${p.prefix || ''}{${p.type}${p.re || ''}}` : p.lit)).join(' ');
+        return tl.indent + '|' + tl.parts.map(p => (isVar(p) ? `${p.prefix || ''}{${p.type}${p.re || ''}${p.opt ? '?' : ''}}` : p.lit)).join(' ');
     }
 
     function isStart(tl) {
@@ -2023,7 +2525,7 @@
             if (parts.length === 0) return;
             if (fixed < parts.length) {
                 if (!phrased.has(e.tl.indent)) phrased.set(e.tl.indent, []);
-                phrased.get(e.tl.indent).push({ i, min: parts.length });
+                phrased.get(e.tl.indent).push({ i, min: simParts(e.tl).need });
                 return;
             }
             const k = e.tl.indent + '\u0000' + parts.length;
@@ -2094,12 +2596,32 @@
             const vars = tl.parts.filter(isVar);
             if (own.length) {
                 for (let i = 0; i < vars.length && rest.length; i++) {
+                    // A table cell keeps to the word counts of its own values
+                    // (#513), when that drops some of the other group's lines.
+                    // One word is a word capture, narrowed further below.
+                    if (vars[i].type === 'cell' && !vars[i].opt) {
+                        const n = c => c[i].split(' ').length;
+                        const lo = Math.min(...own.map(n));
+                        const hi = Math.max(...own.map(n));
+                        const still = rest.filter(c => n(c) >= lo && n(c) <= hi);
+                        if (still.length < rest.length) {
+                            if (hi === 1) vars[i].type = 'word';
+                            else vars[i].words = [lo, hi];
+                            rest = still;
+                        }
+                    }
                     if (vars[i].type !== 'word') continue;
+                    // An optional cell (#513) is narrowed by its values that
+                    // aren't empty, and still matches nothing.
+                    const opt = !!vars[i].opt;
+                    const mine = own.filter(c => !opt || c[i] !== '');
+                    if (mine.length === 0) continue;
+                    const fits = (re, c) => (opt && c[i] === '') || re.test(c[i]);
                     let best = null;
-                    shapesFor(own.map(c => c[i])).forEach(sh => {
+                    shapesFor(mine.map(c => c[i])).forEach(sh => {
                         const re = shapeRegex(sh);
-                        if (!own.every(c => re.test(c[i]))) return;
-                        const still = rest.filter(c => re.test(c[i]));
+                        if (!mine.every(c => re.test(c[i]))) return;
+                        const still = rest.filter(c => fits(re, c));
                         // Of shapes that drop as many, the widest (the last): it keeps
                         // more of the values a new sample may bring.
                         if (still.length < rest.length && (!best || still.length <= best.still.length)) best = { sh, still };

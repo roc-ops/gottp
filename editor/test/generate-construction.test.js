@@ -138,7 +138,8 @@ test('simMatch matches as the line regex would, word by word', () => {
 
 test('past its simulation budget the heuristic still gives a template', () => {
     const t = gc.heuristicTemplate(FORTINET.join('\n') + '\n', { simBudget: 1 });
-    assert.match(t, /<group name="info">/);
+    // The key=value rows are one list group (#519).
+    assert.match(t, /<group name="entries\*">/);
     assert.equal(gc.heuristicTemplate(FORTINET.join('\n') + '\n', { simBudget: 1 }), t, 'deterministic');
 });
 
