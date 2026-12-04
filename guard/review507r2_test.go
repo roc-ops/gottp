@@ -7,10 +7,16 @@ import (
 )
 
 // templateTime is how long the template mode takes to scan text.
+// It takes the best of three runs, so a busy CI runner's pauses don't
+// make a near-linear scan look super-linear.
 func templateTime(text string) time.Duration {
-	start := time.Now()
-	modeLineHits(text, modeTemplate)
-	return time.Since(start)
+	best := time.Duration(1<<63 - 1)
+	for i := 0; i < 3; i++ {
+		start := time.Now()
+		modeLineHits(text, modeTemplate)
+		best = min(best, time.Since(start))
+	}
+	return best
 }
 
 // #507 round 2: placeholders with default(...) or set(...) on a long line
@@ -182,9 +188,13 @@ func TestYANGRound2Low(t *testing.T) {
 // aren't YANG is read as plain text once, not once per statement.
 func TestSchemaPlainStatementsNearLinear(t *testing.T) {
 	yangTime := func(text string) time.Duration {
-		start := time.Now()
-		modeLineHits(text, modeYANG)
-		return time.Since(start)
+		best := time.Duration(1<<63 - 1)
+		for i := 0; i < 3; i++ {
+			start := time.Now()
+			modeLineHits(text, modeYANG)
+			best = min(best, time.Since(start))
+		}
+		return best
 	}
 	for _, unit := range []string{"x a b; ", "zz:x a; "} {
 		schema := func(n int) string {
