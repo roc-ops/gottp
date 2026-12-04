@@ -2375,9 +2375,10 @@ class GottpEditor {
 
     /**
      * The open parser's verdict for the status bar: {kind, text, note}, or
-     * null. note ({short, text}, or null) says the verdict checks the saved
-     * schema while the Generate panel has another one bound (#494): a mark
-     * and a tooltip on the status bar, and an info row in Problems.
+     * null. note ({short, text}, or null) is the verdict's schema note
+     * (#494): the template binds yang= paths with no schema, saved or
+     * bound. A mark and a tooltip on the status bar, and an info row in
+     * Problems.
      */
     setLibraryVerdict(v) {
         this.libraryVerdict = v || null;

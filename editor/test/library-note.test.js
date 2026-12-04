@@ -1,12 +1,14 @@
-// Tests for the library verdict's schema note (#494): what the verdict
-// checks while the Generate panel has another schema bound. The real
-// library-mode.js (LibraryMode's schemaNote, showVerdict and
-// schemaBindingChanged) and app.js (GottpEditor's setLibraryVerdict,
-// updateStatusBar, renderProblems and jumpToProblem) run in a vm context on
-// a minimal fake DOM, with a fake app: the Library panel's note, the status
-// bar's mark and tooltip, the Problems info row and its click, and a bind or
-// unbind that re-notes the verdict without running it again. Run from the
-// repo root:
+// Tests for the library verdict's schema note (#494). The verdict checks
+// the parser as edited, a schema Infer schema bound (kept in the parser's
+// draft) included, for single-command and multi-input parsers alike
+// (#536): the note says only that the template binds yang= paths with no
+// schema at all. The real library-mode.js (LibraryMode's schemaNote,
+// showVerdict, setDraftSchema and schemaBindingChanged) and app.js
+// (GottpEditor's setLibraryVerdict, updateStatusBar, renderProblems and
+// jumpToProblem) run in a vm context on a minimal fake DOM, with a fake app:
+// the Library panel's note, the status bar's mark and tooltip, the Problems
+// info row and its click, a bind or unbind that runs the verdict once, and
+// a parser switch that doesn't run it again. Run from the repo root:
 //   node --test editor/test/*.test.js
 'use strict';
 const test = require('node:test');
@@ -20,6 +22,8 @@ const P = 'example-os/1-2-3-a/show-interfaces-brief';
 const OTHER = 'example-os/1-2-3-a/show-arp';
 const SAVED = 'module saved { namespace "urn:example:saved"; prefix s; }\n';
 const BOUND = { module: 'inferred', schema: 'module inferred { namespace "urn:example:inferred"; prefix i; }\n' };
+const PLAIN = '<group name="ports*">\n{{ name }} {{ state }}\n</group>\n';
+const BINDS = '<group name="ports*" yang="/inferred:ports/port">\n{{ name }} {{ state }}\n</group>\n';
 
 // ------------------------------------------------------------ fake DOM
 
@@ -117,14 +121,14 @@ function load() {
 
 /**
  * setup is a fake app (GottpEditor's own methods on a bare object) and a
- * library mode with the parser P open, whose saved schema.yang is SAVED
- * when saved is true. bound maps a parser path to the schema the Generate
- * panel has bound for it.
+ * library mode with the single-command parser P open, whose saved
+ * schema.yang is SAVED when saved is true, and whose saved template is
+ * template. bind(path, bound) is the Generate panel's bind (bound null:
+ * unbind) through library mode's draft.
  */
-function setup({ saved = true } = {}) {
+function setup({ saved = true, template = BINDS } = {}) {
     const { ctx, ids } = load();
     const opened = [];
-    const bound = {};
     const app = Object.create(ctx.GottpEditor.prototype);
     Object.assign(app, {
         state: { inputs: {}, template: '', sourceMapsEnabled: true },
@@ -132,15 +136,17 @@ function setup({ saved = true } = {}) {
         problems: [],
         renderOutputMarkers: () => {},
         shell: { openPanel: id => opened.push(id) },
-        generate: { boundSchemaFor: p => bound[p] || null },
     });
     const lib = Object.create(ctx.LibraryMode.prototype);
-    const entry = { parser: { path: P }, schema: saved ? `${P}/schema.yang` : null };
+    const entry = { parser: { path: P }, template: `${P}/template.ttp`, schema: saved ? `${P}/schema.yang` : null };
+    const files = [[`${P}/template.ttp`, new TextEncoder().encode(template)]];
+    if (saved) files.push([`${P}/schema.yang`, new TextEncoder().encode(SAVED)]);
     Object.assign(lib, {
         app,
         session: {},
         current: entry,
-        files: new Map(saved ? [[`${P}/schema.yang`, new TextEncoder().encode(SAVED)]] : []),
+        drafts: new Map(),
+        files: new Map(files),
         ui: { verdict: new FakeNode('div') },
         shownVerdict: null,
         schemaNoteEl: null,
@@ -149,10 +155,16 @@ function setup({ saved = true } = {}) {
     lib.runVerdict = () => {
         lib.runs++;
     };
+    lib.updateTreeMarks = () => {};
     app.library = lib;
+    // The Generate panel's bind or unbind: kept in the draft, then the note.
+    const bind = (path, bound) => {
+        lib.setDraftSchema(path, bound);
+        lib.schemaBindingChanged();
+    };
     // What runVerdict shows once the engine has answered.
     lib.ui.verdict.replaceChildren(new FakeNode('div'));
-    return { app, lib, entry, ids, opened, bound };
+    return { app, lib, entry, ids, opened, bind };
 }
 
 const notes = lib => lib.ui.verdict.find(n => n.className.includes('lib-schema-note'));
@@ -160,24 +172,24 @@ const noteRows = app => app.problems.filter(p => p.kind === 'library-note');
 
 // ------------------------------------------------------------ tests
 
-test('schemaNote: none with nothing bound or the saved schema bound; otherwise which schema the verdict checks', () => {
-    const { lib, entry, bound } = setup();
-    assert.equal(lib.schemaNote(entry), null, 'nothing bound');
-    bound[P] = { module: 'saved', schema: SAVED };
-    assert.equal(lib.schemaNote(entry), null, 'the saved schema is the bound one');
-    bound[P] = BOUND;
-    const n = lib.schemaNote(entry);
-    assert.equal(n.short, 'saved schema.yang');
-    assert.match(n.text, /checks the parser's saved schema\.yang, not the schema bound in the Generate panel \(inferred\)/);
-    bound[OTHER] = BOUND;
-    delete bound[P];
-    assert.equal(lib.schemaNote(entry), null, 'a schema bound for another parser');
+test('schemaNote: none while the parser has a schema (saved or bound) or binds no yang= paths; otherwise no gate 2 runs (#536)', () => {
+    const { lib, entry, bind } = setup();
+    assert.equal(lib.schemaNote(entry), null, 'a saved schema.yang');
+    bind(P, BOUND);
+    assert.equal(lib.schemaNote(entry), null, 'a bound schema, checked by the verdict as an edit: nothing to note');
+
+    const plain = setup({ saved: false, template: PLAIN });
+    assert.equal(plain.lib.schemaNote(plain.entry), null, 'no yang= bindings: nothing to check');
 
     const none = setup({ saved: false });
-    none.bound[P] = BOUND;
     const m = none.lib.schemaNote(none.entry);
     assert.equal(m.short, 'no schema.yang');
-    assert.match(m.text, /has no schema\.yang, so its verdict runs no gate 2/);
+    assert.match(m.text, /binds yang= paths, but the parser has no schema\.yang and no schema is bound, so its verdict runs no gate 2/);
+    none.bind(P, BOUND);
+    assert.equal(none.lib.schemaNote(none.entry), null, 'bound');
+    none.bind(OTHER, BOUND);
+    none.bind(P, null);
+    assert.ok(none.lib.schemaNote(none.entry), 'unbound; a schema bound for another parser is not this one\'s');
 });
 
 test('setLibraryVerdict with no note: no mark, no tooltip line, no Problems row', () => {
@@ -192,11 +204,11 @@ test('setLibraryVerdict with no note: no mark, no tooltip line, no Problems row'
 
 test('setLibraryVerdict with a note: the status bar mark and tooltip, and an info row that opens the Generate panel', () => {
     const { app, ids, opened } = setup();
-    const note = { short: 'saved schema.yang', text: 'The library verdict checks the saved schema.yang.' };
+    const note = { short: 'no schema.yang', text: 'The template binds yang= paths, but the parser has no schema.yang.' };
     app.setLibraryVerdict({ kind: 'fail', text: 'Fails on edge-1', note });
     const v = ids['status-verdict'];
-    assert.equal(v.textContent, '● Fails on edge-1 (saved schema.yang)');
-    assert.equal(v.title, 'Fails on edge-1: show the problems\nThe library verdict checks the saved schema.yang.');
+    assert.equal(v.textContent, '● Fails on edge-1 (no schema.yang)');
+    assert.equal(v.title, 'Fails on edge-1: show the problems\nThe template binds yang= paths, but the parser has no schema.yang.');
     const rows = noteRows(app);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].severity, 'info');
@@ -214,52 +226,48 @@ test('setLibraryVerdict with a note: the status bar mark and tooltip, and an inf
 });
 
 test('showVerdict puts the note in the Library panel and on the status bar', () => {
-    const { app, lib, entry, ids, bound } = setup();
-    bound[P] = BOUND;
-    lib.showVerdict(entry, 'fail', 'Fails on edge-1');
+    const { app, lib, entry, ids } = setup({ saved: false });
+    lib.showVerdict(entry, 'pass', 'Gate 1 passes on edge-1');
     assert.equal(notes(lib).length, 1);
     assert.equal(lib.ui.verdict.children[0], notes(lib)[0], 'above the failures');
-    assert.match(notes(lib)[0].textContent, /saved schema\.yang, not the schema bound/);
-    assert.equal(ids['status-verdict'].textContent, '● Fails on edge-1 (saved schema.yang)');
+    assert.match(notes(lib)[0].textContent, /no schema\.yang and no schema is bound/);
+    assert.equal(ids['status-verdict'].textContent, '● Gate 1 passes on edge-1 (no schema.yang)');
     assert.equal(noteRows(app).length, 1);
     assert.equal(lib.runs, 0);
 });
 
-test('a bind or unbind re-notes the shown verdict without running it again (#496)', () => {
-    const { app, lib, entry, ids, bound } = setup();
-    lib.showVerdict(entry, 'fail', 'Fails on edge-1');
-    assert.equal(notes(lib).length, 0);
-    // Bind: the note, the mark and the row, and no engine run.
-    bound[P] = BOUND;
-    lib.schemaBindingChanged();
-    assert.equal(lib.runs, 0, 'the verdict did not run again');
+test('a bind or unbind runs the verdict once, as the parser\'s edit, and re-notes it (#496, #536)', () => {
+    const { app, lib, entry, ids, bind } = setup({ saved: false });
+    lib.showVerdict(entry, 'pass', 'Gate 1 passes on edge-1');
     assert.equal(notes(lib).length, 1);
-    assert.equal(ids['status-verdict'].textContent, '● Fails on edge-1 (saved schema.yang)');
-    assert.equal(noteRows(app).length, 1);
-    // A second bind replaces the note rather than adding one.
-    lib.schemaBindingChanged();
-    assert.equal(notes(lib).length, 1);
-    // Unbind: all three go.
-    delete bound[P];
-    lib.schemaBindingChanged();
-    assert.equal(lib.runs, 0);
+    // Bind: the verdict runs once (it checks the bound schema), and the note goes.
+    bind(P, BOUND);
+    assert.equal(lib.runs, 1, 'the verdict ran once');
     assert.equal(notes(lib).length, 0);
-    assert.equal(ids['status-verdict'].textContent, '● Fails on edge-1');
+    assert.equal(ids['status-verdict'].textContent, '● Gate 1 passes on edge-1');
     assert.deepEqual(noteRows(app), []);
+    // Unbind: once more, and the note is back, once.
+    bind(P, null);
+    assert.equal(lib.runs, 2);
+    assert.equal(notes(lib).length, 1);
+    lib.schemaBindingChanged();
+    assert.equal(notes(lib).length, 1, 're-noting replaces the note rather than adding one');
+    assert.equal(noteRows(app).length, 1);
+    // A bind for a parser that isn't open runs nothing.
+    bind(OTHER, BOUND);
+    assert.equal(lib.runs, 2);
 });
 
-test('a parser switch with a schema bound runs the verdict once: the panel\'s unbind leaves the new parser\'s verdict alone (#496)', () => {
-    const { app, lib, entry, ids, bound } = setup();
-    bound[P] = BOUND;
-    lib.showVerdict(entry, 'fail', 'Fails on edge-1');
+test('a parser switch re-notes without running the verdict again: the old verdict stays until the new one shows (#496)', () => {
+    const { app, lib, entry, ids } = setup({ saved: false });
+    lib.showVerdict(entry, 'pass', 'Gate 1 passes on edge-1');
     assert.equal(notes(lib).length, 1);
     // Library mode opens another parser; its verdict hasn't come back yet
-    // when the Generate panel sees the switch and drops its schema.
-    lib.current = { parser: { path: OTHER }, schema: null };
-    delete bound[P];
+    // when the Generate panel sees the switch and says so.
+    lib.current = { parser: { path: OTHER }, template: `${OTHER}/template.ttp`, schema: null };
     lib.schemaBindingChanged();
     assert.equal(lib.runs, 0, 'no second run');
-    assert.equal(ids['status-verdict'].textContent, '● Fails on edge-1 (saved schema.yang)', 'the old verdict is left until the new one shows');
+    assert.equal(ids['status-verdict'].textContent, '● Gate 1 passes on edge-1 (no schema.yang)', 'the old verdict is left until the new one shows');
     // The new parser's verdict, run once by the switch, shows with no note.
     lib.ui.verdict.replaceChildren(new FakeNode('div'));
     lib.showVerdict(lib.current, 'pass', 'Gate 1 passes on arp-1');
@@ -269,9 +277,8 @@ test('a parser switch with a schema bound runs the verdict once: the panel\'s un
     assert.equal(lib.runs, 0);
 });
 
-test('with no verdict shown (closed, or an engine error), a bind does nothing', () => {
-    const { app, lib, bound } = setup();
-    bound[P] = BOUND;
+test('with no verdict shown (closed, or an engine error), a re-note does nothing', () => {
+    const { app, lib } = setup({ saved: false });
     lib.schemaBindingChanged();
     assert.equal(lib.runs, 0);
     assert.equal(notes(lib).length, 0);

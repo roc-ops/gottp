@@ -197,22 +197,6 @@ test('refineCandidate sends the failures and the note; a refined heuristic draft
     await assert.rejects(gp.refineCandidate({ engine: bridge, source: { samples: VLAN_GROUPS }, samples: VLAN_GROUPS, runner: null, template: 'x' }), /download/);
 }));
 
-// ------------------------------------------------------ bound schema
-
-test('boundSchemaNote: a note only while the bound schema differs from the parser\'s saved one (#494)', () => {
-    const bound = { module: 'gen-ports', schema: 'module gen-ports { }' };
-    assert.equal(gp.boundSchemaNote(null, 'module x { }'), null);
-    assert.equal(gp.boundSchemaNote(bound, 'module gen-ports { }'), null, 'the same schema: one verdict');
-    const other = gp.boundSchemaNote(bound, 'module x { }');
-    assert.match(other.short, /saved schema\.yang/);
-    assert.match(other.text, /checks the parser's saved schema\.yang, not the schema bound in the Generate panel \(gen-ports\)/);
-    assert.match(other.text, /Generate panel/);
-    assert.match(other.text, /approv/i);
-    const none = gp.boundSchemaNote(bound, null);
-    assert.match(none.short, /no schema\.yang/);
-    assert.match(none.text, /has no schema\.yang, so its verdict runs no gate 2/);
-});
-
 // --------------------------------------------------------------- save
 
 test('saveState: library only, a parser open, a fresh check, gate 1, gate 2 when bound, no sample edits', () => {
