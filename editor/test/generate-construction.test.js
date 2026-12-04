@@ -30,15 +30,15 @@ function withEngine(fn) {
  * {timeout: true} when it hasn't returned within ms (a hang can't be timed
  * out on the test's own thread).
  */
-function timed(samples, ms) {
+function timed(samples, ms, opts = {}) {
     return new Promise((resolve, reject) => {
         const w = new Worker(`
             const { parentPort, workerData } = require('node:worker_threads');
             const gc = require(workerData.core);
             const t0 = Date.now();
-            const tpl = gc.heuristicTemplate(workerData.samples);
+            const tpl = gc.heuristicTemplate(workerData.samples, workerData.opts);
             parentPort.postMessage({ tpl, ms: Date.now() - t0 });`,
-        { eval: true, workerData: { core: path.join(__dirname, '..', 'js', 'generate-core.js'), samples } });
+        { eval: true, workerData: { core: path.join(__dirname, '..', 'js', 'generate-core.js'), samples, opts } });
         const timer = setTimeout(() => {
             w.terminate();
             resolve({ timeout: true });
@@ -70,6 +70,10 @@ test('the heuristic returns quickly on long key=value log lines (#523)', async (
     assert.match(r.tpl, /<group /);
 });
 
+// How long a large input may take: a few seconds locally, with room for a
+// slow CI runner.
+const LARGE_MS = 4000;
+
 /** rng is a small seeded generator, so a failure reproduces. */
 function rng(seed) {
     let x = seed >>> 0;
@@ -81,23 +85,39 @@ function rng(seed) {
     };
 }
 
-test('the heuristic returns quickly on long random lines (#523)', async () => {
-    const rand = rng(523);
-    const pick = a => a[Math.floor(rand() * a.length)];
-    const words = ['up', 'down', 'eth0', 'vlan', 'Gi1/0/1', 'key=val', 'name="a b"', '12', '-3', '0.5', '192.0.2.7', 'x', 'Total', ':', '--', 'a=1', 'b="2"'];
-    const samples = [];
-    for (let s = 0; s < 3; s++) {
-        const lines = [];
-        for (let i = 0; i < 40; i++) {
-            const n = 20 + Math.floor(rand() * 60);
-            const indent = ' '.repeat(pick([0, 0, 2, 4]));
-            lines.push(indent + Array.from({ length: n }, () => pick(words)).join(rand() < 0.2 ? '  ' : ' '));
-        }
-        samples.push({ name: `fuzz-${s}`, text: lines.join('\n') + '\n' });
+/** labelLines is n statement lines, each with a label word of its own ("Lblaaa w w 2"): n template lines. */
+const labelLines = n => Array.from({ length: n }, (_, i) => `Lbl${String.fromCharCode(97 + i % 26, 97 + Math.floor(i / 26) % 26, 97 + Math.floor(i / 676) % 26)} ${'w '.repeat(i % 9)}${i}`);
+
+/** randomLines is n lines of 3 to 14 words drawn from a few shapes, seeded. */
+function randomLines(n, seed) {
+    const rand = rng(seed);
+    const words = ['up', 'Gi1/0/1', 'key=val', '12', '-', 'abc def', '192.0.2.1', 'Total:'];
+    return Array.from({ length: n }, () => Array.from({ length: 3 + Math.floor(rand() * 12) }, () => words[Math.floor(rand() * words.length)]).join(rand() < 0.3 ? '  ' : ' '));
+}
+
+// The step budget bounds the work of one simMatch call, but not the number
+// of calls: every template line against every sample line is quadratic in
+// the input, and each call has its own cost before it spends a step. Large
+// inputs must still return in a few seconds, with the simulation and
+// without it (past the budget).
+test('the heuristic returns in a few seconds on large inputs (#523)', async () => {
+    const cases = [
+        ['16,000 label lines', labelLines(16000), {}],
+        ['4,000 random lines', randomLines(4000, 777), {}],
+        ['40 random lines of 20-80 words, 3 samples', [0, 1, 2].map(s => {
+            const rand = rng(523 + s);
+            const words = ['up', 'down', 'eth0', 'vlan', 'Gi1/0/1', 'key=val', 'name="a b"', '12', '-3', '0.5', '192.0.2.7', 'x', 'Total', ':', '--', 'a=1', 'b="2"'];
+            return { name: `fuzz-${s}`, text: Array.from({ length: 40 }, () => ' '.repeat([0, 0, 2, 4][Math.floor(rand() * 4)]) + Array.from({ length: 20 + Math.floor(rand() * 60) }, () => words[Math.floor(rand() * words.length)]).join(rand() < 0.2 ? '  ' : ' ')).join('\n') + '\n' };
+        }), {}],
+        ['32,000 label lines past the budget', labelLines(32000), { simBudget: 1 }],
+    ];
+    for (const [name, lines, opts] of cases) {
+        const samples = Array.isArray(lines) && typeof lines[0] === 'string' ? lines.join('\n') + '\n' : lines;
+        const r = await timed(samples, 30000, opts);
+        assert.ok(!r.timeout, `${name}: heuristicTemplate did not return within 30 s`);
+        assert.ok(r.ms < LARGE_MS, `${name}: took ${r.ms} ms`);
+        assert.match(r.tpl, /<group /, name);
     }
-    const r = await timed(samples, 10000);
-    assert.ok(!r.timeout, 'heuristicTemplate did not return within 10 s');
-    assert.ok(r.ms < 5000, `took ${r.ms} ms`);
 });
 
 test('simMatch matches as the line regex would, word by word', () => {
@@ -120,6 +140,18 @@ test('past its simulation budget the heuristic still gives a template', () => {
     const t = gc.heuristicTemplate(FORTINET.join('\n') + '\n', { simBudget: 1 });
     assert.match(t, /<group name="info">/);
     assert.equal(gc.heuristicTemplate(FORTINET.join('\n') + '\n', { simBudget: 1 }), t, 'deterministic');
+});
+
+// The routes excerpt the #522 tests use.
+const ROUTES = 'route 10\n  via 192.0.2.1 metric 5\n  via 192.0.2.2 metric 7\nroute 20\n  via 192.0.2.3 metric 1\n';
+
+// ntc-templates' cisco_asa show access-list brief.
+const ACL = 'access-list global-acl-test-show-acl-brief; 3 elements; name hash: 0xccfef45c\n06228509 d0a2680b 00006049 6178289f\n4c8c760a d0a2680b 00000cf5 6245930b\n179f5b95 00000000 00000003 61695d26\n';
+
+test('simBudget 0 is a budget of no steps, not the default', () => {
+    const fallback = gc.heuristicTemplate(ACL, { simBudget: 1 });
+    assert.notEqual(gc.heuristicTemplate(ACL), fallback, 'the fixture must tell the fallback from a full build');
+    assert.equal(gc.heuristicTemplate(ACL, { simBudget: 0 }), fallback);
 });
 
 // ------------------------------------------------- #520 one group per table
@@ -229,9 +261,7 @@ test('a line two groups match is narrowed to a typed shape of its own values (#5
 // ------------------------------------------- #522 repeated lines kept
 
 test('a line that repeats inside one record keeps every value (#522)', withEngine(async (t, bridge) => {
-    // ntc-templates' cisco_asa show access-list brief.
-    const text = 'access-list global-acl-test-show-acl-brief; 3 elements; name hash: 0xccfef45c\n06228509 d0a2680b 00006049 6178289f\n4c8c760a d0a2680b 00000cf5 6245930b\n179f5b95 00000000 00000003 61695d26\n';
-    const { tpl, r, rules } = await check(bridge, [{ name: 'acl', text }]);
+    const { tpl, r, rules } = await check(bridge, [{ name: 'acl', text: ACL }]);
     assert.ok(!rules.has('dropped-match'), JSON.stringify(r.gate1.failures) + '\n' + tpl);
     assert.ok(r.gate1.passed, JSON.stringify(r.gate1.failures));
     const vals = JSON.stringify(r.samples[0].output);
@@ -239,9 +269,48 @@ test('a line that repeats inside one record keeps every value (#522)', withEngin
 }));
 
 test('a repeated child line under a route is a list in its record (#522)', withEngine(async (t, bridge) => {
-    const text = 'route 10\n  via 192.0.2.1 metric 5\n  via 192.0.2.2 metric 7\nroute 20\n  via 192.0.2.3 metric 1\n';
-    const { tpl, r } = await check(bridge, [{ name: 'routes', text }, { name: 'more', text: 'route 30\n  via 198.51.100.1 metric 2\n  via 198.51.100.2 metric 9\n' }]);
+    const { tpl, r } = await check(bridge, [{ name: 'routes', text: ROUTES }, { name: 'more', text: 'route 30\n  via 198.51.100.1 metric 2\n  via 198.51.100.2 metric 9\n' }]);
     assert.ok(r.gate1.passed, JSON.stringify(r.gate1.failures) + '\n' + tpl);
     const vals = JSON.stringify(r.samples.find(s => s.sample === 'routes').output);
     ['192.0.2.1', '192.0.2.2', '192.0.2.3'].forEach(v => assert.ok(vals.includes(v), `${v} missing: ${vals}`));
 }));
+
+// ------------------------------------------------ the fallback template
+
+test('the template built past the budget compiles, with no catch-all and no exclude() outside the allowlist', withEngine(async (t, bridge) => {
+    const inputs = {
+        dmvpn: DMVPN, routes: ROUTES, acl: ACL, fortinet: FORTINET.join('\n') + '\n',
+        maps: 'LIST OF MAPS\nACT_OUT\n  permit 10     CLASSIFIER           adver_subs\nLTE_SBY_OUT\n  permit 10     CLASSIFIER           adver_subs\n',
+        arp: '        outside 192.0.2.61 0211.2094.1d2b 2\n        outside 192.0.2.1 021a.300c.8000 -\n        outside 192.0.2.2 02d0.02a8.440a alias\n',
+    };
+    for (const [name, text] of Object.entries(inputs)) {
+        const samples = [{ name, text }];
+        const tpl = gc.heuristicTemplate(samples, { simBudget: 1 });
+        const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+        assert.ok(!r.error, `${name}: ${r.error}`);
+        const rules = new Set(r.gate1.failures.map(f => f.rule));
+        ['compile', 'parse', 'catch-all', 'allowlist'].forEach(rule => assert.ok(!rules.has(rule), `${name}: ${rule}: ${JSON.stringify(r.gate1.failures)}\n${tpl}`));
+    }
+}));
+
+// ------------------------------------------ statement lines and narrowing
+
+test('a statement line joins a headerless table only when it has the rows\' shape (#520)', () => {
+    const tpl = gc.heuristicTemplate('interface Gi1\n  10 up 1500 9000 0\n  20 down 1500 9000 3\ninterface Gi2\n  192.0.2.1 is directly connected now\ninterface Gi3\n  30 up 1500 9000 1\n  40 up 1500 9000 2\n');
+    assert.match(tpl, /^  \{\{ \w+ \| IP \}\} is directly connected now$/m, tpl);
+    assert.match(tpl, /^  \{\{ \w+ \| DIGIT\b/m, tpl);
+});
+
+test('narrowing takes the widest of the shapes that separate the lines equally (#521)', () => {
+    const { resolveDoubles } = gc._internal;
+    const line = raw => ({ kind: 'data', raw, indent: '', tokens: raw.split(' ').map(text => ({ text })) });
+    const own = line('port abc');
+    const other = line('port 123');
+    const word = { name: 'x', type: 'word' };
+    const a = { name: 'a', list: true, children: [], lines: [{ indent: '', parts: [{ lit: 'port' }, word], src: [own] }] };
+    const b = { name: 'b', list: true, children: [], lines: [{ indent: '', parts: [{ lit: 'port' }, { name: 'n', type: 'int' }], src: [other] }] };
+    resolveDoubles([a, b], [[own, other]]);
+    // [a-z]+ through \S*[A-Za-z]\S* all keep "abc" and drop "123".
+    assert.equal(word.type, 're');
+    assert.equal(word.re, '\\S*[A-Za-z]\\S*');
+});

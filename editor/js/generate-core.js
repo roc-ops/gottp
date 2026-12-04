@@ -266,8 +266,8 @@
                 // rows of data that aren't label: value lines.
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
-                const rows = depth < 3 ? tableRows(lines, j) : [];
-                if (L.tokens.length >= 2 && rows.length > 0) {
+                const rows = depth < 3 && L.tokens.length >= 2 ? tableRows(lines, j) : [];
+                if (rows.length > 0) {
                     items.push({ kind: 'void', line: L });
                     for (let k = i + 1; k < j; k++) items.push({ kind: 'sep', line: lines[k] });
                     items.push({ kind: 'table', header: L, rows });
@@ -280,17 +280,13 @@
             }
             // Rows with no header: two or more lines of one shape.
             // (A table is a group: below three levels of sections there is no room.)
-            const rows = depth < 3 ? tableRows(lines, i) : [];
-            if (rows.length >= 2 && !L.kv) {
-                // Rows of one shape (rowShape). The column takes the wider
-                // type of its cells (#520).
-                let k = 1;
-                while (k < rows.length && sameShape(rows[k], rows[0])) k++;
-                if (k >= 2) {
-                    items.push({ kind: 'table', header: null, rows: rows.slice(0, k) });
-                    i += k;
-                    continue;
-                }
+            // Rows of one shape (sameShape with the first). The column takes
+            // the wider type of its cells (#520).
+            const rows = depth < 3 && !L.kv ? tableRows(lines, i, r => r === L || sameShape(r, L)) : [];
+            if (rows.length >= 2) {
+                items.push({ kind: 'table', header: null, rows });
+                i += rows.length;
+                continue;
             }
             items.push({ kind: 'stmt', line: L });
             i++;
@@ -326,12 +322,19 @@
         return ta[0] === tb[0] && ta.filter((t, k) => t !== tb[k]).length * 3 <= ta.length;
     }
 
-    /** tableRows is the run of table rows from index j: data lines, not label: value, at one indent, not starting a section. */
-    function tableRows(lines, j) {
+    /**
+     * tableRows is the run of table rows from index j: data lines, not
+     * label: value, at one indent, not starting a section, and each one
+     * fits (when given) — the run stops at the first that doesn't, so a
+     * caller that keeps only rows of one shape doesn't walk the whole run
+     * from every line (#523).
+     */
+    function tableRows(lines, j, fits) {
         const rows = [];
         while (j < lines.length) {
             const r = lines[j];
             if (r.kind !== 'data' || r.kv || r.tokens.length < 2) break;
+            if (fits && !fits(r)) break;
             if (rows.length && r.indent.length !== rows[0].indent.length) break;
             const n = lines[j + 1];
             if (n && n.kind !== 'blank' && n.indent.length > r.indent.length) break;
@@ -711,6 +714,39 @@
         return { raw, indent: toks.length ? raw.slice(0, toks[0].start) : raw, toks };
     }
 
+    /** simLine is simTokens, kept for the call (its budget's cache). */
+    function simLine(raw) {
+        const cache = budget && budget.cache;
+        let s = cache && cache.get(raw);
+        if (!s) {
+            s = simTokens(raw);
+            if (cache) cache.set(raw, s);
+        }
+        return s;
+    }
+
+    const simPartsOf = new WeakMap();
+    /**
+     * simParts is template line tl's parts as the simulation matches them,
+     * worked out once per line: a literal with spaces in it is several
+     * words. fixed is how many of them are one word each (not a phrase).
+     * The variable parts are tl's own, so a change to one (its type, an
+     * exclude) is seen.
+     */
+    function simParts(tl) {
+        let sp = simPartsOf.get(tl);
+        if (!sp || sp.of !== tl.parts || sp.n !== tl.parts.length) {
+            const parts = [];
+            tl.parts.forEach(p => {
+                if (p.lit !== undefined) p.lit.split(/[ \t]+/).filter(Boolean).forEach(w => parts.push({ lit: w }));
+                else parts.push(p);
+            });
+            sp = { of: tl.parts, n: tl.parts.length, parts, fixed: parts.filter(p => p.type !== 'phrase').length };
+            simPartsOf.set(tl, sp);
+        }
+        return sp;
+    }
+
     /**
      * simMatch matches template line tl against a sample line (its raw
      * text, trailing space removed) as TTP's line regex would: the indent
@@ -720,24 +756,15 @@
      * variable's captured text in order, or null.
      */
     function simMatch(tl, raw) {
-        const cache = budget && budget.cache;
-        let s = cache && cache.get(raw);
-        if (!s) {
-            s = simTokens(raw);
-            if (cache) cache.set(raw, s);
-        }
+        // Every call is a step, also one that returns at once: the calls,
+        // not only the steps inside one, must be bounded (#523).
+        spend(1);
+        const s = simLine(raw);
         if (s.indent !== tl.indent) return null;
         const toks = s.toks;
-        // A literal with spaces in it is several words.
-        const parts = [];
-        tl.parts.forEach(p => {
-            if (p.lit !== undefined) p.lit.split(/[ \t]+/).filter(Boolean).forEach(w => parts.push({ lit: w }));
-            else parts.push(p);
-        });
+        const { parts, fixed } = simParts(tl);
         if (parts.length === 0) return toks.length === 0 ? [] : null;
-        const fixed = parts.filter(p => p.type !== 'phrase').length;
         if (toks.length < parts.length || (fixed === parts.length && toks.length !== parts.length)) return null;
-        spend(1);
         const one = (p, t) => (p.lit !== undefined ? t.text === p.lit : (p.type === 're' ? shapeRegex(p.re) : SIM_TOKEN[p.type]).test(t.text));
         const failed = new Set();
         const caps = [];
@@ -1041,18 +1068,25 @@
         const order = { n: 0 };
         const stmtRuns = []; // per instance: ordered cluster keys
         // A statement line with the rows' shape of a headerless table at
-        // this level is a one-row instance of that table (#520): one "via"
-        // line under one route, two under the next, are one table, not a
-        // statement line and a table that both match every "via" line.
+        // this level (sameShape with its first row) is a one-row instance of
+        // that table (#520): one "via" line under one route, two under the
+        // next, are one table, not a statement line and a table that both
+        // match every "via" line. The same word count alone is not enough:
+        // "192.0.2.1 is directly connected now" is no row of "10 up 1500
+        // 9000 0".
         const rowKey = L => 'r|' + L.indent + '|' + rowShape(L);
-        const rowKeys = new Set();
+        const firstRows = new Map();
         instances.forEach(list => list.forEach(items => items.forEach(it => {
-            if (it.kind === 'table' && !it.header) rowKeys.add(rowKey(it.rows[0]));
+            if (it.kind !== 'table' || it.header) return;
+            const k = rowKey(it.rows[0]);
+            if (!firstRows.has(k)) firstRows.set(k, []);
+            firstRows.get(k).push(it.rows[0]);
         })));
+        const rowOfTable = L => (firstRows.get(rowKey(L)) || []).some(r => sameShape(L, r));
         instances.forEach(list => list.forEach(items => {
             const run = [];
             items.forEach(it => {
-                if (it.kind === 'stmt' && !it.line.kv && it.line.tokens.length >= 2 && rowKeys.has(rowKey(it.line))) {
+                if (it.kind === 'stmt' && !it.line.kv && it.line.tokens.length >= 2 && rowOfTable(it.line)) {
                     it = { kind: 'table', header: null, rows: [it.line] };
                 }
                 if (it.kind === 'void') addVoid(ctx, it.line, false);
@@ -1449,18 +1483,59 @@
      * matchMap simulates every data template line against every sample
      * line: per line, the entries whose line matches it (with exclude()).
      */
-    function matchMap(entries, lines) {
-        const byIndent = new Map();
-        entries.forEach(e => {
-            if (!byIndent.has(e.tl.indent)) byIndent.set(e.tl.indent, []);
-            byIndent.get(e.tl.indent).push(e);
-        });
+    function matchMap(entries, lines, index = matchIndex(entries)) {
         const out = new Map();
         lines.forEach(L => {
-            const es = (byIndent.get(L.indent) || []).filter(e => e.tl.parts.length && simKeep(e.tl, L.raw));
+            const es = index.candidates(L).filter(e => simKeep(e.tl, L.raw));
             if (es.length) out.set(L, es);
         });
         return out;
+    }
+
+    /**
+     * matchIndex indexes data template lines by what a sample line must
+     * have for them to match it, so matchMap tries only those that can
+     * (#523): a line with no phrase by its indent, word count and first
+     * word when that is a literal; a line with a phrase by its indent and
+     * least word count. candidates(L) gives them in template order.
+     */
+    function matchIndex(entries) {
+        const exact = new Map(); // indent|words → {first: Map(word → [i]), any: [i]}
+        const phrased = new Map(); // indent → [{i, min}]
+        entries.forEach((e, i) => {
+            const { parts, fixed } = simParts(e.tl);
+            if (parts.length === 0) return;
+            if (fixed < parts.length) {
+                if (!phrased.has(e.tl.indent)) phrased.set(e.tl.indent, []);
+                phrased.get(e.tl.indent).push({ i, min: parts.length });
+                return;
+            }
+            const k = e.tl.indent + '\u0000' + parts.length;
+            if (!exact.has(k)) exact.set(k, { first: new Map(), any: [] });
+            const b = exact.get(k);
+            if (parts[0].lit !== undefined) {
+                if (!b.first.has(parts[0].lit)) b.first.set(parts[0].lit, []);
+                b.first.get(parts[0].lit).push(i);
+            } else {
+                b.any.push(i);
+            }
+        });
+        return {
+            candidates(L) {
+                const s = simLine(L.raw);
+                const n = s.toks.length;
+                const at = [];
+                const b = exact.get(s.indent + '\u0000' + n);
+                if (b) {
+                    at.push(...b.any);
+                    if (n > 0 && b.first.has(s.toks[0].text)) at.push(...b.first.get(s.toks[0].text));
+                }
+                (phrased.get(s.indent) || []).forEach(x => {
+                    if (x.min <= n) at.push(x.i);
+                });
+                return at.sort((a, c) => a - c).map(i => entries[i]);
+            },
+        };
     }
 
     /**
@@ -1509,7 +1584,9 @@
                         const re = shapeRegex(sh);
                         if (!own.every(c => re.test(c[i]))) return;
                         const still = rest.filter(c => re.test(c[i]));
-                        if (still.length < rest.length && (!best || still.length < best.still.length)) best = { sh, still };
+                        // Of shapes that drop as many, the widest (the last): it keeps
+                        // more of the values a new sample may bring.
+                        if (still.length < rest.length && (!best || still.length <= best.still.length)) best = { sh, still };
                     });
                     if (best) {
                         vars[i].type = 're';
@@ -1532,8 +1609,9 @@
         const voids = new Set(ctx.voidLines.map(voidKey));
         const entries = dataEntries(groups);
         const excluded = () => entries.flatMap(e => e.tl.parts.filter(p => isVar(p) && p.exclude));
+        const index = matchIndex(entries);
         for (let round = 0; round < 8 && excluded().length; round++) {
-            const matches = matchMap(entries, lines.filter(L => voids.has(voidKey(L))));
+            const matches = matchMap(entries, lines.filter(L => voids.has(voidKey(L))), index);
             const ignored = lines.filter(L => voids.has(voidKey(L)) && !matches.has(L));
             let changed = false;
             excluded().forEach(p => {
@@ -1673,7 +1751,7 @@
     function heuristicTemplate(samples, opts = {}) {
         const list = normalizeSamples(samples);
         let built;
-        budget = { steps: 0, limit: opts.simBudget || SIM_BUDGET, cache: new Map(), out: false };
+        budget = { steps: 0, limit: opts.simBudget === undefined ? SIM_BUDGET : opts.simBudget, cache: new Map(), out: false };
         try {
             try {
                 built = buildHeuristic(list);
@@ -2209,7 +2287,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { simMatch },
+        _internal: { simMatch, resolveDoubles },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;

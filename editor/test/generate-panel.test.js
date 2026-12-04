@@ -50,18 +50,30 @@ function fakeRunner(replies) {
 
 const fence = t => '```ttp\n' + t + '```';
 
-/**
- * A sample the heuristic draft fails gate 1 on: a ragged table (a cell with
- * a space, rows of different widths) gives it rows with only a catch-all
- * ORPHRASE, which gate 1's catch-all rule rejects.
- */
-// A sample the heuristic still fails gate 1 on (double-match): ntc-templates'
-// cisco_ios show vlan group (public, Apache 2.0), split in two.
-const RAGGED = [
+// Samples from ntc-templates' cisco_ios show vlan group (public, Apache
+// 2.0), split in two, and the template that parses them.
+const VLAN_GROUPS = [
     { name: 'lab-1', text: 'vlan group VLAN_NAME_1 : 1\nvlan group VLAN2 : 2\nvlan group VLAN_TEST_123 : 123\n' },
     { name: 'lab-2', text: 'vlan group MULTI_VLAN_TEST_1 : 5, 66\nvlan group MULTI_VLAN_TEST_2 : 761-763, 197, 200, 208\n' },
 ];
-const RAGGED_FIX = '<group name="vlan_groups*">\nvlan group {{ name | _start_ }} : {{ vlans | ORPHRASE }}\n</group>\n';
+const VLAN_GROUPS_FIX = '<group name="vlan_groups*">\nvlan group {{ name | _start_ }} : {{ vlans | ORPHRASE }}\n</group>\n';
+
+// A hand-written heuristic draft that fails gate 1 on VLAN_GROUPS: two
+// groups' lines both match "vlan group VLAN2 : 2" (double-match). The
+// pipeline tests stand it in for the heuristic's own draft (withDraft), so
+// a better heuristic doesn't leave them without a failing draft.
+const FAILING_DRAFT = '<group name="vlan_groups*">\nvlan group {{ name }} : {{ vlans | ORPHRASE }}\n</group>\n<group name="single*">\nvlan group {{ name }} : {{ vlan | DIGIT }}\n</group>\n';
+
+/** withDraft runs fn with GenerateCore.heuristicTemplate giving draft, and puts it back after. */
+async function withDraft(draft, fn) {
+    const real = gc.heuristicTemplate;
+    gc.heuristicTemplate = () => draft;
+    try {
+        return await fn();
+    } finally {
+        gc.heuristicTemplate = real;
+    }
+}
 
 const PORTS = fs.readdirSync(path.join(FIXTURES, 'interfaces-brief')).filter(f => f.endsWith('.txt')).sort()
     .map(f => ({ name: f.slice(0, -4), text: fs.readFileSync(path.join(FIXTURES, 'interfaces-brief', f), 'utf8') }));
@@ -133,8 +145,8 @@ test('a passing heuristic draft gets a model candidate and no hybrid', withEngin
 }));
 
 test('a failing heuristic draft gets a hybrid: the model refines it with its gate 1 failures', withEngine(async (t, bridge) => {
-    const runner = fakeRunner([fence('<group name="x">\n{{ a }}\n</group>\n'), fence(RAGGED_FIX)]);
-    const res = await gp.generateCandidates({ engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner });
+    const runner = fakeRunner([fence('<group name="x">\n{{ a }}\n</group>\n'), fence(VLAN_GROUPS_FIX)]);
+    const res = await withDraft(FAILING_DRAFT, () => gp.generateCandidates({ engine: bridge, source: { samples: VLAN_GROUPS }, samples: VLAN_GROUPS, runner }));
     assert.ok(!res.heuristic.gate1.passed, 'the heuristic draft fails');
     assert.equal(runner.calls.length, 2);
     const hybridPrompt = runner.calls[1][runner.calls[1].length - 1].content;
@@ -148,7 +160,7 @@ test('a failing heuristic draft gets a hybrid: the model refines it with its gat
 }));
 
 test('when every candidate fails, the best-ranked one is still given, with its failures', withEngine(async (t, bridge) => {
-    const res = await gp.generateCandidates({ engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner: null });
+    const res = await withDraft(FAILING_DRAFT, () => gp.generateCandidates({ engine: bridge, source: { samples: VLAN_GROUPS }, samples: VLAN_GROUPS, runner: null }));
     assert.equal(res.best.generator, 'heuristic');
     assert.ok(!res.best.gate1.passed);
     const rows = gp.failureRows(res.best, { 'lab-1': 'Lab 1' });
@@ -169,10 +181,10 @@ test('a model failure is a failed candidate ranked last; an abort rejects', with
 }));
 
 test('refineCandidate sends the failures and the note; a refined heuristic draft is a hybrid', withEngine(async (t, bridge) => {
-    const heur = await gc.checkCandidate(bridge, { samples: RAGGED }, gc.heuristicTemplate(RAGGED), { generator: 'heuristic' });
-    const runner = fakeRunner([fence(RAGGED_FIX)]);
+    const heur = await gc.checkCandidate(bridge, { samples: VLAN_GROUPS }, FAILING_DRAFT, { generator: 'heuristic' });
+    const runner = fakeRunner([fence(VLAN_GROUPS_FIX)]);
     const c = await gp.refineCandidate({
-        engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner, template: heur.template, generator: 'heuristic',
+        engine: bridge, source: { samples: VLAN_GROUPS }, samples: VLAN_GROUPS, runner, template: heur.template, generator: 'heuristic',
         failures: heur.gate1.failures, note: 'the vlans are a list',
     });
     assert.equal(c.generator, 'hybrid');
@@ -180,9 +192,9 @@ test('refineCandidate sends the failures and the note; a refined heuristic draft
     const prompt = runner.calls[0][runner.calls[0].length - 1].content;
     assert.match(prompt, /The user says: the vlans are a list/);
     assert.match(prompt, /Your previous template was/);
-    const again = await gp.refineCandidate({ engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner: fakeRunner([fence(RAGGED_FIX)]), template: RAGGED_FIX, generator: 'model', failures: [], note: '' });
+    const again = await gp.refineCandidate({ engine: bridge, source: { samples: VLAN_GROUPS }, samples: VLAN_GROUPS, runner: fakeRunner([fence(VLAN_GROUPS_FIX)]), template: VLAN_GROUPS_FIX, generator: 'model', failures: [], note: '' });
     assert.equal(again.generator, 'model');
-    await assert.rejects(gp.refineCandidate({ engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner: null, template: 'x' }), /download/);
+    await assert.rejects(gp.refineCandidate({ engine: bridge, source: { samples: VLAN_GROUPS }, samples: VLAN_GROUPS, runner: null, template: 'x' }), /download/);
 }));
 
 // ------------------------------------------------------ bound schema
@@ -249,8 +261,8 @@ test('provenance: the true generator, the model only for model and hybrid, the d
     };
     const hash = await gc.referenceDocHash('the doc');
     const doc = { name: 'cli-guide.txt', hash };
-    const runner = fakeRunner([fence(RAGGED_FIX), fence(RAGGED_FIX)]);
-    const res = await gp.generateCandidates({ engine: bridge, source: { samples: RAGGED }, samples: RAGGED, runner, referenceDoc: 'the doc' });
+    const runner = fakeRunner([fence(VLAN_GROUPS_FIX), fence(VLAN_GROUPS_FIX)]);
+    const res = await withDraft(FAILING_DRAFT, () => gp.generateCandidates({ engine: bridge, source: { samples: VLAN_GROUPS }, samples: VLAN_GROUPS, runner, referenceDoc: 'the doc' }));
     const hybrid = res.candidates.find(c => c.generator === 'hybrid');
     const heur = res.candidates.find(c => c.generator === 'heuristic');
     assert.ok(hybrid.docUsed && !heur.docUsed);
@@ -261,7 +273,7 @@ test('provenance: the true generator, the model only for model and hybrid, the d
     // Through the engine's save: the manifest records it, never the doc's text.
     const r = await bridge.engineSaveGenerated(files, {
         platform: 'Example OS', software_version: 'unknown', command: 'show members', template: hybrid.template, schema: null, provenance: prov,
-        samples: RAGGED.map(s => ({ name: s.name, text: s.text, expect_empty: false })), created: '2026-12-03T10:00:00Z',
+        samples: VLAN_GROUPS.map(s => ({ name: s.name, text: s.text, expect_empty: false })), created: '2026-12-03T10:00:00Z',
     });
     assert.equal(r.error, '', JSON.stringify(r.problems));
     const m = dec(r.files[`${r.result.path}/manifest.yaml`]);
