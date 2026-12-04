@@ -146,7 +146,7 @@ func addrCopyTime(kind string, n int) (time.Duration, int) {
 	return best, found
 }
 
-// #553: looking an address or MAC up by identity (addrIndex) keeps the
+// #553: looking an address or MAC up by identity (addrRuns) keeps the
 // copy search near-linear: four times the values in a file four times the
 // size take about four times as long.
 func TestCopyFindingsAddressesNearLinear(t *testing.T) {
@@ -168,6 +168,68 @@ func TestCopyFindingsAddressesNearLinear(t *testing.T) {
 			}
 			if t4 > 10*time.Second*timeScale {
 				t.Errorf("x4 took %s", t4)
+			}
+		})
+	}
+}
+
+// sameCopyTime is how long copyFindings takes to find n copies of one
+// sample address or MAC of kind in a text of n lines: as written, in
+// another spelling, and in another spelling inside a longer run that
+// isn't an address of its own (an SNMP OID, a label), in turn; the best
+// of three runs.
+func sameCopyTime(kind string, n int) (time.Duration, int) {
+	val, other, glued := "10.0.3.77", "10.0.3.077", "oid 1.3.6.1.2.1.4.20.1.1.010.0.3.77"
+	switch kind {
+	case KindIPv6:
+		val, other, glued = "fd12:3456:789a::5", "FD12:3456:789A:0::5", "node:fd12:3456:789a:0:0::5"
+	case KindMAC:
+		val, other, glued = "02:1a:2b:3c:4d:5e", "021a.2b3c.4d5e", "mac:2:1a:2b:3c:4d:5e"
+	}
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "seen on %s\n", []string{val, other, glued}[i%3])
+	}
+	data := []byte(b.String())
+	vals := []sampleValue{{FoundValue{Kind: kind, Value: val}, "ver.dev"}}
+	best, found := time.Duration(1<<63-1), 0
+	for r := 0; r < 3; r++ {
+		s := &scanner{res: &Result{}, sampleVals: map[string][]sampleValue{"p": vals}}
+		start := time.Now()
+		s.copyFindings("p/notes.md", data, "p", nil)
+		best = min(best, time.Since(start))
+		found = len(s.findings)
+	}
+	return best, found
+}
+
+// #553 round 1: many copies of one value stay near-linear too (the copies
+// found as written and by identity are merged, not each looked for in the
+// list so far, and the addresses inside a run that isn't whole are read
+// once): 5k, 20k and 80k copies, each step four times the last,
+// take about four times as long.
+func TestCopyFindingsManyCopiesNearLinear(t *testing.T) {
+	n := 5000
+	if timeScale > 1 {
+		n = 1250
+	}
+	for _, kind := range []string{KindIPv4, KindIPv6, KindMAC} {
+		t.Run(kind, func(t *testing.T) {
+			sameCopyTime(kind, n/4) // warm up
+			prev, f := sameCopyTime(kind, n)
+			if f != n {
+				t.Fatalf("found %d copies, want %d", f, n)
+			}
+			for _, m := range []int{4 * n, 16 * n} {
+				cur, f := sameCopyTime(kind, m)
+				if f != m {
+					t.Fatalf("found %d copies, want %d", f, m)
+				}
+				t.Logf("%s: %d copies %s", kind, m, cur)
+				if cur > 8*prev+50*time.Millisecond*timeScale {
+					t.Errorf("%d copies took %s, a quarter as many %s: not near-linear", m, cur, prev)
+				}
+				prev = cur
 			}
 		})
 	}

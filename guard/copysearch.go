@@ -4,6 +4,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // copyText is a text the copy search (copyFindings) reads once and looks
@@ -22,9 +24,23 @@ type copyText struct {
 	ft       *foldText
 	grams    []uint64 // gram<<32 | offset, sorted; nil until built
 	lookups  int
-	// addrs is, per address or MAC kind, where the text's tokens of that
-	// kind stand by identity (addrIndex); built on first use.
-	addrs map[string]map[string][][2]int
+	// addrs is, per address or MAC kind, the text's runs of that kind and
+	// where its addresses stand by identity (addrRuns); built on first use.
+	addrs map[string]*addrRuns
+}
+
+// addrRuns is what copySpansIn needs to know of a text's address- or
+// MAC-shaped runs of one kind (addrTokens).
+type addrRuns struct {
+	runs [][2]int // in order
+	// whole[i] is set when runs[i] is an address or MAC of the kind on its
+	// own (longAddr) standing at a word boundary, so a match inside it is
+	// part of it, not a copy.
+	whole []bool
+	// index is where each address or MAC of the kind stands, by identity:
+	// each run that is one, and, in a run that isn't whole, each stretch of
+	// it that is (the "02:1a:2b:3c:4d:5e" of "mac:02:1a:2b:3c:4d:5e").
+	index map[string][][2]int
 }
 
 // copyIndexAfter is how many values are looked up in a text the plain way
@@ -122,20 +138,23 @@ func (ct *copyText) matches(sub string) [][2]int {
 // order; within, when set, gives the text a match is judged in (a JSON
 // string among others) and its offset in ct.
 // An address or MAC is also found in any other spelling: the text's
-// address- or MAC-shaped tokens of its kind (addrTokens) are compared with
-// it by identity. A match of an address or MAC glued to more groups
-// (addrGlued: "fd12::5:1", "10.0.3.77.5") is part of another address, not
-// a copy.
+// address- or MAC-shaped runs of its kind are compared with it by
+// identity (addrRuns). A match of an address or MAC inside a longer run
+// that is itself an address or MAC of that kind, standing at a word
+// boundary ("fd12::5" in "fd12::5:1"), is part of it, not a copy; inside
+// any other run ("mac:02:1a:2b:3c:4d:5e", "1.3.6.1.4.10.0.3.77",
+// "10.0.3.77.5") it is a copy.
 func (ct *copyText) copySpansIn(v FoundValue, within func(at int) (string, int)) [][2]int {
-	var out [][2]int
+	ar := ct.addrRuns(v.Kind)
 	keep := func(m [2]int) bool {
 		text, base := ct.text, 0
 		if within != nil {
 			text, base = within(m[0])
 		}
 		s, e := m[0]-base, m[1]-base
-		return e <= len(text) && keptCopy(text, s, e, v) && !addrGlued(v.Kind, text, s, e)
+		return e <= len(text) && keptCopy(text, s, e, v) && !ar.inLonger(m)
 	}
+	var out [][2]int
 	for _, m := range ct.matches(v.Value) {
 		if keep(m) {
 			out = append(out, m)
@@ -145,37 +164,135 @@ func (ct *copyText) copySpansIn(v FoundValue, within func(at int) (string, int))
 	if id == "" {
 		return out
 	}
-	added := false
-	for _, m := range ct.addrIndex(v.Kind)[id] {
-		if !slices.Contains(out, m) && keep(m) {
+	n := len(out)
+	for _, m := range ar.index[id] {
+		if keep(m) {
 			out = append(out, m)
-			added = true
 		}
 	}
-	if added {
-		slices.SortFunc(out, func(a, b [2]int) int { return a[0] - b[0] })
+	if len(out) > n {
+		slices.SortFunc(out, func(a, b [2]int) int {
+			if a[0] != b[0] {
+				return a[0] - b[0]
+			}
+			return a[1] - b[1]
+		})
+		out = slices.Compact(out)
 	}
 	return out
 }
 
-// addrIndex returns, for kind (an address or MAC kind), where each value
-// the text's tokens of that kind (addrTokens) stand, by identity; it is
-// built once per kind.
-func (ct *copyText) addrIndex(kind string) map[string][][2]int {
+// addrRuns returns the text's runs of kind and its addresses or MACs of
+// that kind by identity (addrRuns), built once per kind; nil for any other
+// kind. The runs of a text of JSON strings joined by NULs (joinedLeaves)
+// are the strings' own, as a NUL is neither a group character nor a letter
+// or digit.
+func (ct *copyText) addrRuns(kind string) *addrRuns {
+	if kind != KindIPv4 && kind != KindIPv6 && kind != KindMAC {
+		return nil
+	}
 	if x, ok := ct.addrs[kind]; ok {
 		return x
 	}
-	x := map[string][][2]int{}
-	for _, m := range addrTokens(ct.text, kind) {
-		if id := addrIdentity(kind, ct.text[m[0]:m[1]]); id != "" {
-			x[id] = append(x[id], m)
+	x := &addrRuns{runs: addrTokens(ct.text, kind), index: map[string][][2]int{}}
+	x.whole = make([]bool, len(x.runs))
+	for i, r := range x.runs {
+		run := ct.text[r[0]:r[1]]
+		if id := addrIdentity(kind, run); id != "" {
+			x.index[id] = append(x.index[id], r)
+		}
+		x.whole[i] = longAddr(kind, run) && wordBounded(ct.text, r[0], r[1])
+		if !x.whole[i] {
+			addrStretches(ct.text, r, kind, func(m [2]int, id string) {
+				x.index[id] = append(x.index[id], m)
+			})
 		}
 	}
 	if ct.addrs == nil {
-		ct.addrs = map[string]map[string][][2]int{}
+		ct.addrs = map[string]*addrRuns{}
 	}
 	ct.addrs[kind] = x
 	return x
+}
+
+// inLonger reports whether m lies inside a longer run that is whole: an
+// address or MAC of its own the match is part of.
+func (x *addrRuns) inLonger(m [2]int) bool {
+	if x == nil {
+		return false
+	}
+	// The last run starting at or before m.
+	i, found := slices.BinarySearchFunc(x.runs, m[0], func(r [2]int, at int) int { return r[0] - at })
+	if !found {
+		i--
+	}
+	if i < 0 {
+		return false
+	}
+	r := x.runs[i]
+	return x.whole[i] && m[1] <= r[1] && r != m
+}
+
+// addrMax is the longest an address or MAC of kind is written, its
+// groups padded: "255.255.255.255", an IPv6 address with an IPv4 tail,
+// "02:1a:2b:3c:4d:5e".
+func addrMax(kind string) int {
+	switch kind {
+	case KindIPv4:
+		return 15
+	case KindIPv6:
+		return 45
+	}
+	return 17
+}
+
+// addrStretches calls found for each stretch of the run r of kind, other
+// than r itself, that is an address or MAC of the kind (addrIdentity): one
+// starting at the run's start or a group or separator's start, and ending
+// at the run's end or a group or separator's end.
+func addrStretches(text string, r [2]int, kind string, found func(m [2]int, id string)) {
+	if !strings.ContainsFunc(text[r[0]:r[1]], func(c rune) bool { return c < 0x80 && addrSep(kind, byte(c)) }) {
+		return
+	}
+	edge := func(i int) bool { // a group or separator starts or ends at i
+		return i == r[0] || i == r[1] || addrSep(kind, text[i-1]) != addrSep(kind, text[i])
+	}
+	for s := r[0]; s < r[1]; s++ {
+		if !edge(s) {
+			continue
+		}
+		for e := s + 1; e <= r[1] && e-s <= addrMax(kind); e++ {
+			if !edge(e) || s == r[0] && e == r[1] {
+				continue
+			}
+			if id := addrIdentity(kind, text[s:e]); id != "" {
+				found([2]int{s, e}, id)
+			}
+		}
+	}
+}
+
+// longAddr reports whether run, a run of kind (addrTokens), is an address
+// or MAC of that kind of its own, so a match inside it is part of it: an
+// IPv4 address (addrIdentity), an IPv6 address, or a MAC or EUI-64 (eight
+// groups of one or two hex digits split by ":" or "-", or four of four
+// split by ".").
+func longAddr(kind, run string) bool {
+	if addrIdentity(kind, run) != "" {
+		return true
+	}
+	return kind == KindMAC && (hexSplit(run, ":", 8, 1, 2) || hexSplit(run, "-", 8, 1, 2) || hexSplit(run, ".", 4, 4, 4))
+}
+
+// wordBounded reports whether text[s:e] stands at a word boundary: no
+// letter or digit right before or after it.
+func wordBounded(text string, s, e int) bool {
+	alnum := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+	if before, n := utf8.DecodeLastRuneInString(text[:s]); n > 0 && alnum(before) {
+		return false
+	}
+	after, n := utf8.DecodeRuneInString(text[e:])
+	return n == 0 || !alnum(after)
 }
 
 // addrIdentity returns the identity of s as an address or MAC of kind (the
@@ -186,6 +303,9 @@ func (ct *copyText) addrIndex(kind string) map[string][][2]int {
 func addrIdentity(kind, s string) string {
 	switch kind {
 	case KindIPv4:
+		if len(s) < 7 || len(s) > 15 || strings.Count(s, ".") != 3 {
+			return ""
+		}
 		parts := strings.Split(s, ".")
 		if len(parts) != 4 || slices.ContainsFunc(parts, func(p string) bool {
 			return len(p) < 1 || len(p) > 3 || strings.Trim(p, "0123456789") != ""
@@ -234,9 +354,9 @@ func addrGroup(kind string, c byte) bool {
 }
 
 // addrJoins reports whether sep, an addrSep of kind between prev and next
-// (0 at the text's edge), joins them into one address or MAC: "." between
-// digits (in a MAC, hex digits); ":" between hex digits, or next to
-// another ":" ("::"); "-" between hex digits.
+// (0 at the text's edge), joins them into one run: "." between digits (in
+// a MAC, hex digits); ":" between hex digits, or next to another ":"
+// ("::"); "-" between hex digits.
 func addrJoins(kind string, prev, sep, next byte) bool {
 	if sep == ':' && (prev == ':' || next == ':') {
 		return true
@@ -247,10 +367,12 @@ func addrJoins(kind string, prev, sep, next byte) bool {
 	return isHex(prev) && isHex(next)
 }
 
-// addrTokens returns where the text's address- or MAC-shaped tokens of
-// kind stand: each longest run of group characters (addrGroup) and
-// separators that join them (addrJoins), so "fd12::5:1" is one token and
-// "fd12::5" isn't in it.
+// addrTokens returns where the text's address- or MAC-shaped runs of kind
+// stand: each longest run of group characters (addrGroup) and separators
+// that join them (addrJoins), so "fd12::5:1" is one run and "fd12::5"
+// isn't in it. A run doesn't start or end inside a word: one that would
+// (the "ac:02:1a:2b:3c:4d:5e" of "mac:02:1a:2b:3c:4d:5e") still stands,
+// but isn't whole (addrRuns), so the addresses in it are copies.
 func addrTokens(text, kind string) [][2]int {
 	var out [][2]int
 	at := func(i int) byte {
@@ -281,57 +403,31 @@ func addrTokens(text, kind string) [][2]int {
 	return out
 }
 
-// addrGlued reports whether text[s:e], a match of a value of kind (an
-// address or MAC kind), is glued to more groups of an address or MAC, so
-// it is part of a longer one ("fd12::5" in "fd12::5:1" or
-// "2001:db8:fd12::5", "10.0.3.77" in "10.0.3.77.5"): a separator at
-// either side that joins it to its neighbour (addrJoins), or a value that
-// starts or ends with a separator ("::1", "fd12::") next to a group
-// character. Other kinds are never glued this way.
-func addrGlued(kind, text string, s, e int) bool {
-	if kind != KindIPv4 && kind != KindIPv6 && kind != KindMAC || s >= e {
-		return false
-	}
-	at := func(i int) byte {
-		if i < 0 || i >= len(text) {
-			return 0
-		}
-		return text[i]
-	}
-	if c := at(s - 1); addrSep(kind, c) && addrJoins(kind, at(s-2), c, text[s]) {
-		return true
-	}
-	if c := at(e); addrSep(kind, c) && addrJoins(kind, text[e-1], c, at(e+1)) {
-		return true
-	}
-	if addrSep(kind, text[s]) && addrGroup(kind, at(s-1)) {
-		return true
-	}
-	return addrSep(kind, text[e-1]) && addrGroup(kind, at(e))
+// macShaped reports whether s is a MAC in one of the spellings macBytes
+// reads: six groups of one or two hex digits split by ":", "-" or ".", or
+// three of four split by ".".
+func macShaped(s string) bool {
+	return hexSplit(s, ":", 6, 1, 2) || hexSplit(s, "-", 6, 1, 2) || hexSplit(s, ".", 6, 1, 2) || hexSplit(s, ".", 3, 4, 4)
 }
 
-// macShaped reports whether s is a MAC in one of the spellings macBytes
-// reads: six groups of one or two hex digits split by ":" or "-", or three
-// of four split by ".".
-func macShaped(s string) bool {
-	hex := func(g string, min, max int) bool {
-		if len(g) < min || len(g) > max {
-			return false
-		}
-		for _, c := range g {
-			if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
-				return false
-			}
-		}
-		return true
+// hexSplit reports whether s is n groups of min to max hex digits split
+// by sep.
+func hexSplit(s, sep string, n, min, max int) bool {
+	if len(s) < n*min+n-1 || len(s) > n*max+n-1 {
+		return false
 	}
-	for _, sep := range []string{":", "-"} {
-		if g := strings.Split(s, sep); len(g) == 6 && !slices.ContainsFunc(g, func(x string) bool { return !hex(x, 1, 2) }) {
+	g := strings.Split(s, sep)
+	return len(g) == n && !slices.ContainsFunc(g, func(x string) bool {
+		if len(x) < min || len(x) > max {
 			return true
 		}
-	}
-	g := strings.Split(s, ".")
-	return len(g) == 3 && !slices.ContainsFunc(g, func(x string) bool { return !hex(x, 4, 4) })
+		for i := 0; i < len(x); i++ {
+			if !isHex(x[i]) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // keptCopy reports whether text[s:e], a match of v in any case, is a copy

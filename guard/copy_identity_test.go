@@ -65,18 +65,82 @@ func TestAnonymizeRefusesPartlyPaddedSpellings(t *testing.T) {
 }
 
 // longer are addresses and MACs that hold a sample value's text (in some
-// spelling) glued to more groups by ":" and hex, or "." and a digit: other
-// addresses, not copies.
+// spelling) inside a longer address or MAC of the same kind that parses as
+// one and stands on its own (no letter or digit next to it): other
+// addresses, not copies (#553 round 1).
 var longer = []string{
 	"fd12:3456:789a::5:1",
 	"2001:db8:fd12:3456:789a::5",
-	"fd12:3456:789a:0:0:0:0:5:1",
-	"02:1a:2b:3c:4d:5e:ff",
-	"ff:02:1a:2b:3c:4d:5e",
-	"fe80::02:1a:2b:3c:4d:5e",
+	"FD12:3456:789A:0000::5:1",
+	"02:1a:2b:3c:4d:5e:ff:00",
 	"021a.2b3c.4d5e.ffff",
-	"10.0.3.77.5",
-	"1.10.0.3.77",
+}
+
+// gluedCopies hold a sample value (as written, or in another spelling)
+// next to more groups, where the run around it isn't an address or MAC of
+// the value's kind on its own: a label ending in a hex letter
+// ("mac:", "node:"), a word glued to the run ("…5e.Done"), an SNMP OID or a
+// dotted run, a run of the wrong length. Each is a copy, as before #553
+// (#553 round 1).
+var gluedCopies = []struct{ text, kind, real, copy string }{
+	{"mac:02:1a:2b:3c:4d:5e", guard.KindMAC, "02:1a:2b:3c:4d:5e", "02:1a:2b:3c:4d:5e"},
+	{"src:02:1a:2b:3c:4d:5e", guard.KindMAC, "02:1a:2b:3c:4d:5e", "02:1a:2b:3c:4d:5e"},
+	{"bssid:02:1a:2b:3c:4d:5e", guard.KindMAC, "02:1a:2b:3c:4d:5e", "02:1a:2b:3c:4d:5e"},
+	{"mac:2:1A:2B:3C:4D:5E", guard.KindMAC, "02:1a:2b:3c:4d:5e", "2:1A:2B:3C:4D:5E"},
+	{"02:1a:2b:3c:4d:5e.Done", guard.KindMAC, "02:1a:2b:3c:4d:5e", "02:1a:2b:3c:4d:5e"},
+	{"02:1a:2b:3c:4d:5e-eth0", guard.KindMAC, "02:1a:2b:3c:4d:5e", "02:1a:2b:3c:4d:5e"},
+	{"02:1a:2b:3c:4d:5e:ff", guard.KindMAC, "02:1a:2b:3c:4d:5e", "02:1a:2b:3c:4d:5e"},
+	{"ff:02:1a:2b:3c:4d:5e", guard.KindMAC, "02:1a:2b:3c:4d:5e", "02:1a:2b:3c:4d:5e"},
+	{"fe80::02:1a:2b:3c:4d:5e", guard.KindMAC, "02:1a:2b:3c:4d:5e", "02:1a:2b:3c:4d:5e"},
+	{"mac=02.1a.2b.3c.4d.5e", guard.KindMAC, "02:1a:2b:3c:4d:5e", "02.1a.2b.3c.4d.5e"},
+	{"node:fd12:3456:789a::5", guard.KindIPv6, "fd12:3456:789a::5", "fd12:3456:789a::5"},
+	{"id:fd12:3456:789a::5", guard.KindIPv6, "fd12:3456:789a::5", "fd12:3456:789a::5"},
+	{"vrf:fd12:3456:789a::5", guard.KindIPv6, "fd12:3456:789a::5", "fd12:3456:789a::5"},
+	{"node:FD12:3456:789A:0::5", guard.KindIPv6, "fd12:3456:789a::5", "FD12:3456:789A:0::5"},
+	{"fd12:3456:789a::5::", guard.KindIPv6, "fd12:3456:789a::5", "fd12:3456:789a::5"},
+	{"fd12:3456:789a:0:0:0:0:5:1", guard.KindIPv6, "fd12:3456:789a::5", "fd12:3456:789a:0:0:0:0:5"},
+	{"oid 1.3.6.1.2.1.4.20.1.1.10.0.3.77 ok", guard.KindIPv4, "10.0.3.77", "10.0.3.77"},
+	{"ipNetToMediaPhysAddress.3.10.0.3.77", guard.KindIPv4, "10.0.3.77", "10.0.3.77"},
+	{"ipNetToMediaPhysAddress.3.10.0.3.077", guard.KindIPv4, "10.0.3.77", "10.0.3.077"},
+	{"10.0.3.77.5", guard.KindIPv4, "10.0.3.77", "10.0.3.77"},
+	{"1.10.0.3.77", guard.KindIPv4, "10.0.3.77", "10.0.3.77"},
+	{"10.0.3.77.255.1", guard.KindIPv4, "10.0.3.77", "10.0.3.77"},
+}
+
+// Guard reports a copy (a field finding of the value's kind) for each of
+// gluedCopies in the notes.
+func TestScanGluedCopies(t *testing.T) {
+	for _, c := range gluedCopies {
+		t.Run(c.text, func(t *testing.T) {
+			res := scan(t, spellLib(t, map[string]string{anonDir + "/notes.md": "Peer " + c.text + " is up.\n"}))
+			for _, fd := range notesFindings(res) {
+				if fd.Layer == guard.LayerField && fd.Kind == c.kind {
+					return
+				}
+			}
+			t.Fatalf("no copy finding: %v", summary(res))
+		})
+	}
+}
+
+// The other-files check refuses each of gluedCopies in the notes, and says
+// how the copy is written there.
+func TestAnonymizeRefusesGluedCopies(t *testing.T) {
+	for _, c := range gluedCopies {
+		t.Run(c.text, func(t *testing.T) {
+			res := anonymizeOther(t, spellLib(t, map[string]string{anonDir + "/notes.md": "Peer " + c.text + " is up.\n"}))
+			checkRefusedFor(t, res, anonDir+"/notes.md", "notes", c.real)
+			found := false
+			for _, e := range res.Report.Failures {
+				if e.Path == anonDir+"/notes.md" && strings.Contains(e.Message, "written \""+c.copy+"\"") {
+					found = true
+				}
+			}
+			if !found && c.copy != c.real {
+				t.Errorf("the report doesn't say it is written %q there: %+v", c.copy, res.Report.Failures)
+			}
+		})
+	}
 }
 
 // Guard reports no copy (no field finding) for a longer address or MAC in
