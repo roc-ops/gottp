@@ -826,7 +826,9 @@ func withholdFor(failures []guard.AnonymizeFailure, files map[string][]string, l
 		case f.Check == guard.CheckBaseline:
 			drop[f.Path] = true
 			progress = progress || !gone[f.Path]
-		case f.Check == guard.CheckLeftover && len(files[f.Path]) > 0:
+		case (f.Check == guard.CheckLeftover || f.Check == guard.CheckSharedEvidence) && len(files[f.Path]) > 0:
+			// A shared-evidence refusal (a sample sharing evidence with a
+			// withheld one) withholds every sample sharing it.
 			for _, sp := range files[f.Path] {
 				drop[sp] = true
 				progress = progress || !gone[sp]

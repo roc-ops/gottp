@@ -168,7 +168,7 @@ func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
 	}
 	// The runner's passed: false whenever a parser is model-made and
 	// unapproved, as gottp test says.
-	out := &listResult{Anonymized: v.anonymized, FormatVersion: parser.ResultFormatVersion, Kind: KindParsers, LibraryDigest: v.digest, LibraryID: v.id, Passed: tr.Passed && len(v.leftOut) == 0, Platforms: []listPlatform{}, Problems: v.scrubProblems(tr.Problems), Withheld: v.withheld, LeftOut: v.leftOut}
+	out := &listResult{Anonymized: v.anonymized, FormatVersion: parser.ResultFormatVersion, Kind: KindParsers, LibraryDigest: v.digest, LibraryID: v.id, Passed: tr.Passed && len(v.leftOut) == 0 && len(v.withheld) == 0, Platforms: []listPlatform{}, Problems: v.scrubProblems(tr.Problems), Withheld: v.withheld, LeftOut: v.leftOut}
 	plats := map[string]*listPlatform{}
 	versions := map[string]*listVersion{}
 	platform := func(dir string) *listPlatform {

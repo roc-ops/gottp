@@ -53,6 +53,7 @@ func TestWithholdForAlwaysMakesProgress(t *testing.T) {
 		{name: "unchanged in a muted sample", fails: []guard.AnonymizeFailure{{Path: a, Check: guard.CheckUnchanged}}, left: []string{a}, muted: map[string]bool{a: true}, other: a},
 		{name: "unattributed", fails: []guard.AnonymizeFailure{{Path: ".", Check: guard.CheckUnchanged}, {Path: b, Check: guard.CheckUnchanged}}, drop: b, mute: b, other: "."},
 		{name: "other check", fails: []guard.AnonymizeFailure{{Path: a, Check: guard.CheckParse}}, other: a},
+		{name: "shared evidence with a withheld sample", fails: []guard.AnonymizeFailure{{Path: "p/evidence/shared.txt", Check: guard.CheckSharedEvidence}}, left: []string{a}, drop: a + "," + b},
 		{name: "baseline", fails: []guard.AnonymizeFailure{{Path: a, Check: guard.CheckBaseline}}, drop: a},
 		{name: "baseline already withheld", fails: []guard.AnonymizeFailure{{Path: a, Check: guard.CheckBaseline}}, left: []string{a}, drop: a, other: a},
 	} {
