@@ -70,7 +70,8 @@ class GottpEditor {
             this.layout = new EditorLayout.PaneLayout(document.getElementById('pane-area'));
             // Top bar, rail and side panels, command palette (js/shell.js).
             this.shell = new EditorShell.Shell(this);
-            this.outputTabs = new EditorShell.OutputTabs();
+            // The Output label shows on the Result tab only (#566).
+            this.outputTabs = new EditorShell.OutputTabs(() => this.updateOutputLabel());
             // The Input pane's tabs: one per named input (js/inputs.js).
             this.inputTabs = new EditorInputs.InputTabs({
                 container: document.getElementById('input-tabs'),
@@ -308,7 +309,13 @@ class GottpEditor {
     /** A tab action (add, rename, duplicate, load, delete) changed the inputs. */
     onInputsChanged(inputs) {
         // The decorations stay on their models (a renamed input keeps its
-        // model) until the next parse clears them.
+        // model) until the next parse clears them. An input the last parse
+        // had is gone (renamed or removed): its output, Problems and the
+        // Output label's item are stale, so they go (#566 review).
+        const parsed = this.problemSources.inputs;
+        if (parsed && Object.keys(parsed).some(n => !Object.prototype.hasOwnProperty.call(inputs || {}, n))) {
+            this.clearResults();
+        }
         this.state.inputs = inputs;
         this.saveStateToStorage();
         this.updateStatusBar();
@@ -1100,29 +1107,39 @@ class GottpEditor {
     // and the functionSet mechanism in wasm-bridge.js).
 
     // Export/Import
-    exportConfig() {
-        // Get word wrap settings from localStorage
-        const wordWrapSettings = {
-            input: localStorage.getItem('wordWrap_input') === 'on',
-            template: localStorage.getItem('wordWrap_template') === 'on',
-            output: localStorage.getItem('wordWrap_output') === 'on'
-        };
-        
-        const config = {
+
+    /**
+     * workspaceSnapshot is what Save workspace… stores and Export… writes:
+     * the template, inputs, variables, lookups, YANG modules, source-map
+     * setting, each theme's custom highlight colours (#573), read back at
+     * optionsVersion (customColorsFromSaved), and word wrap. Load and
+     * Import read it back the same way (applyWorkspace).
+     */
+    workspaceSnapshot() {
+        return {
             template: this.state.template,
             inputs: this.state.inputs,
             variables: this.state.variables,
             lookups: this.state.lookups,
             yangModules: this.state.yangModules,
             sourceMapsEnabled: this.state.sourceMapsEnabled,
-            // The custom highlight colours of each theme (#573).
             sourceMapColorsByTheme: this.state.customColors,
-            // How loading reads the colours (customColorsFromSaved).
             optionsVersion: EditorShell.OPTIONS_VERSION,
-            wordWrap: wordWrapSettings,
-            version: '1.0'
+            wordWrap: {
+                input: localStorage.getItem('wordWrap_input') === 'on',
+                template: localStorage.getItem('wordWrap_template') === 'on',
+                output: localStorage.getItem('wordWrap_output') === 'on'
+            }
         };
-        
+    }
+
+    /** exportConfigData is the file Export… writes: a workspace snapshot. */
+    exportConfigData() {
+        return Object.assign(this.workspaceSnapshot(), { version: '1.0' });
+    }
+
+    exportConfig() {
+        const config = this.exportConfigData();
         const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -1144,86 +1161,35 @@ class GottpEditor {
             if (!file) return;
             
             const reader = new FileReader();
-            reader.onload = async (e) => {
-                try {
-                    const config = JSON.parse(e.target.result);
-                    
-                    if (config.template) {
-                        templateEditor.setValue(config.template);
-                        this.state.template = config.template;
-                        this.state.compiledTemplate = null;
-                    }
-                    
-                    if (config.inputs) {
-                        this.setInputs(config.inputs);
-                    }
-                    
-                    if (config.variables) {
-                        this.state.variables = config.variables;
-                    }
-                    
-                    if (config.lookups) {
-                        this.state.lookups = config.lookups;
-                    }
-                    
-                    if (config.yangModules) {
-                        // Restore YANG modules to the UI (async)
-                        await this.restoreYANGModules(config.yangModules);
-                    }
-                    
-                    if (config.sourceMapsEnabled !== undefined) {
-                        this.state.sourceMapsEnabled = config.sourceMapsEnabled;
-                        // Update checkbox
-                        const sourceMapsCheckbox = document.getElementById('source-maps-enabled');
-                        if (sourceMapsCheckbox) {
-                            sourceMapsCheckbox.checked = config.sourceMapsEnabled;
-                        }
-                    }
-                    
-                    // A file before v4 has one set, the dark theme's.
-                    this.loadCustomColors(config, EditorShell.fileOptionsVersion(config));
-                    
-                    // Restore word wrap settings
-                    if (config.wordWrap) {
-                        if (config.wordWrap.input !== undefined) {
-                            localStorage.setItem('wordWrap_input', config.wordWrap.input ? 'on' : 'off');
-                            document.getElementById('input-word-wrap').checked = config.wordWrap.input;
-                            if (inputEditor) {
-                                inputEditor.updateOptions({ wordWrap: config.wordWrap.input ? 'on' : 'off' });
-                            }
-                        }
-                        if (config.wordWrap.template !== undefined) {
-                            localStorage.setItem('wordWrap_template', config.wordWrap.template ? 'on' : 'off');
-                            document.getElementById('template-word-wrap').checked = config.wordWrap.template;
-                            if (templateEditor) {
-                                templateEditor.updateOptions({ wordWrap: config.wordWrap.template ? 'on' : 'off' });
-                            }
-                        }
-                        if (config.wordWrap.output !== undefined) {
-                            localStorage.setItem('wordWrap_output', config.wordWrap.output ? 'on' : 'off');
-                            document.getElementById('output-word-wrap').checked = config.wordWrap.output;
-                            if (outputEditor) {
-                                outputEditor.updateOptions({ wordWrap: config.wordWrap.output ? 'on' : 'off' });
-                            }
-                        }
-                    }
-                    
-                    this.saveStateToStorage();
-                    this.refreshContextPanel();
-                    this.showNotification('Configuration imported', 'success');
-                    
-                    if (this.state.autoProcess) {
-                        this.process();
-                    }
-                } catch (error) {
-                    this.showNotification(`Import failed: ${error.message}`, 'error');
-                }
-            };
-            
+            reader.onload = (e) => this.importConfigText(String(e.target.result));
             reader.readAsText(file);
         };
         
         input.click();
+    }
+
+    /**
+     * importConfigText loads an exported file's text. It loads through
+     * applyWorkspace, as Load workspace… does, so Export → Import gives
+     * the state Save → Load gives (no YANG modules clears the loaded ones,
+     * no template empties the template).
+     */
+    async importConfigText(text) {
+        let config;
+        try {
+            config = JSON.parse(text);
+            if (!config || typeof config !== 'object' || Array.isArray(config)) {
+                throw new Error('not a gottp configuration');
+            }
+        } catch (error) {
+            this.showNotification(`Import failed: ${error.message}`, 'error');
+            return;
+        }
+        try {
+            await this.applyWorkspace(config, 'Configuration imported');
+        } catch (error) {
+            this.showNotification(`Import failed: ${error.message}`, 'error');
+        }
     }
     
     // Workspace Management
@@ -1231,26 +1197,7 @@ class GottpEditor {
         const name = prompt('Enter workspace name:');
         if (!name) return;
         
-        // Get word wrap settings from localStorage
-        const wordWrapSettings = {
-            input: localStorage.getItem('wordWrap_input') === 'on',
-            template: localStorage.getItem('wordWrap_template') === 'on',
-            output: localStorage.getItem('wordWrap_output') === 'on'
-        };
-        
-        const workspace = {
-            name: name,
-            template: this.state.template,
-            inputs: this.state.inputs,
-            variables: this.state.variables,
-            lookups: this.state.lookups,
-            yangModules: this.state.yangModules,
-            sourceMapsEnabled: this.state.sourceMapsEnabled,
-            sourceMapColorsByTheme: this.state.customColors,
-            optionsVersion: EditorShell.OPTIONS_VERSION,
-            wordWrap: wordWrapSettings,
-            timestamp: new Date().toISOString()
-        };
+        const workspace = Object.assign({ name }, this.workspaceSnapshot(), { timestamp: new Date().toISOString() });
         
         const workspaces = this.getWorkspaces();
         workspaces[name] = workspace;
@@ -1272,7 +1219,7 @@ class GottpEditor {
         if (!name || !workspaces[name]) {
             return Promise.resolve();
         }
-        return this.applyWorkspace(workspaces[name], name);
+        return this.applyWorkspace(workspaces[name], `Workspace "${name}" loaded`);
     }
     
     showWorkspaceManageModal() {
@@ -1336,18 +1283,24 @@ class GottpEditor {
     loadWorkspaceByName(name) {
         const workspaces = this.getWorkspaces();
         if (!workspaces[name]) return Promise.resolve();
-        return this.applyWorkspace(workspaces[name], name);
+        return this.applyWorkspace(workspaces[name], `Workspace "${name}" loaded`);
     }
     
     /**
-     * applyWorkspace restores a saved workspace: File → Load workspace… and
-     * the Manage workspaces modal both load through it, so a workspace
-     * loads the same either way (#574). It sets the template, inputs,
-     * variables and lookups; the YANG modules (none clears the ones loaded
-     * before); the source-map on/off setting; each theme's custom highlight
-     * colours, read at the workspace's optionsVersion; and word wrap.
+     * applyWorkspace restores a saved workspace or an imported file: File →
+     * Load workspace…, the Manage workspaces modal and File → Import… all
+     * load through it, so a workspace loads the same every way (#574). It
+     * sets the template (none empties it), inputs, variables and lookups;
+     * the YANG modules (none clears the ones loaded before, and the
+     * notification says so); the source-map on/off setting; each theme's
+     * custom highlight colours, read at the workspace's optionsVersion; and
+     * word wrap. The last output and its Problems are of the old inputs, so
+     * they go (clearResults). done is the notification ("Workspace "x"
+     * loaded").
      */
-    async applyWorkspace(workspace, name) {
+    async applyWorkspace(workspace, done) {
+        const hadYANG = Object.keys(this.state.yangModules || {}).length > 0;
+        const hasYANG = !!(workspace.yangModules && Object.keys(workspace.yangModules).length > 0);
         templateEditor.setValue(workspace.template || '');
         this.setInputs(workspace.inputs);
         
@@ -1358,7 +1311,7 @@ class GottpEditor {
         this.state.compiledTemplate = null;
         
         // Restore YANG modules to the UI (async)
-        if (workspace.yangModules && Object.keys(workspace.yangModules).length > 0) {
+        if (hasYANG) {
             await this.restoreYANGModules(workspace.yangModules);
         } else {
             this.updateYANGModulesList();
@@ -1394,9 +1347,10 @@ class GottpEditor {
             }
         }
         
+        this.clearResults();
         this.saveStateToStorage();
         this.refreshContextPanel();
-        this.showNotification(`Workspace "${name}" loaded`, 'success');
+        this.showNotification(hadYANG && !hasYANG ? `${done} (YANG modules cleared)` : done, 'success');
         
         if (this.state.autoProcess) {
             this.process();
@@ -1424,7 +1378,9 @@ class GottpEditor {
                 sourceMapsEnabled: this.state.sourceMapsEnabled,
                 theme: this.state.themePreference,
                 explainTemplates: this.state.explainTemplates,
-                sourceMapColorsByTheme: this.state.customColors
+                sourceMapColorsByTheme: this.state.customColors,
+                // The same-command hints dismissed (#567), the latest 200.
+                dismissedInputHints: Array.from(this.dismissedInputHints || []).slice(-200)
             }));
         } catch (e) {
             // storage unavailable: the options last for this page only
@@ -1463,6 +1419,7 @@ class GottpEditor {
         this.state.sourceMapsEnabled = options.sourceMapsEnabled;
         this.state.themePreference = options.theme;
         this.state.explainTemplates = options.explainTemplates;
+        this.dismissedInputHints = new Set(options.dismissedInputHints);
         // Saved before version 4, the colours are the dark theme's.
         const custom = HighlightColors.customColorsFromSaved(options, options.version);
         if (custom) {
@@ -2344,12 +2301,17 @@ class GottpEditor {
 
     /**
      * jumpToChip follows a Problems row's input chip (#566): an input chip
-     * opens that input's tab at the problem's line; a template chip goes to
+     * opens that input's tab at the problem's line (or says the input is
+     * gone, renamed or removed since the parse); a template chip goes to
      * the problem's template line (or its group's); otherwise where the row
      * itself goes.
      */
     jumpToChip(p, chip) {
         if (chip.kind === 'input') {
+            if (!this.inputTabs || !this.inputTabs.hasTab(chip.input)) {
+                this.showNotification(`Input "${chip.input}" no longer exists; process again to update Problems`, 'warning');
+                return;
+            }
             this.revealInput(chip.input, p.line || 1, p.line ? p.column || 1 : 1);
             return;
         }
@@ -2410,6 +2372,32 @@ class GottpEditor {
     clearParseProblems() {
         Object.assign(this.problemSources, { validationResults: null, sourceMap: null, inputs: null, inputOrder: null, compileError: null, macroMarkers: [] });
         this.renderProblems();
+    }
+
+    /**
+     * clearResults drops the last parse's output and what came of it (its
+     * Problems rows and chips, the source-map decorations and navigation,
+     * the Output label's item number) when they are of inputs that are
+     * gone: a workspace loaded or imported, an input renamed or removed
+     * (#566 review). The next parse makes them again.
+     */
+    clearResults() {
+        this.state.lastResult = null;
+        this.state.lastSourceMap = null;
+        const out = typeof getOutputEditor === 'function' ? getOutputEditor() : null;
+        const model = out && out.getModel();
+        if (model) {
+            if (this.state.outputSourceMapDecorations && this.state.outputSourceMapDecorations.length) {
+                this.state.outputSourceMapDecorations = out.deltaDecorations(this.state.outputSourceMapDecorations, []);
+            }
+            model.setValue('');
+        }
+        this.clearInputDecorations();
+        if (typeof buildSourceMapNavigationData === 'function') {
+            buildSourceMapNavigationData(null);
+        }
+        this.clearParseProblems();
+        this.updateInputViews();
     }
 
     /** Library mode's failures and warnings for the open parser (or none). */
@@ -2524,43 +2512,89 @@ class GottpEditor {
     }
 
     /**
-     * updateOutputLabel names, at the top of the Output pane, the input the
-     * Input pane shows (#566); hidden with one input.
+     * updateOutputLabel says, at the top of the Output pane's Result tab,
+     * which input the Input pane shows and which item of the output's list
+     * is its result, in the engine's order (#566): "Input a → output item 1
+     * of 2". The output holds every input's results, so the label names
+     * the item, not the pane. Hidden with one input and on the other tabs
+     * (Problems, the approved output). With child templates the items
+     * aren't one per input, so there's no item number. Clicking it shows
+     * the item.
      */
     updateOutputLabel() {
         const el = document.getElementById('output-input-label');
-        if (!el) {
+        if (!el || !this.inputTabs || typeof EditorInputHints === 'undefined') {
             return;
         }
         const ctx = this.inputHintContext();
         const active = this.inputTabs.activeName();
-        const label = EditorInputHints.outputLabel(ctx.names, active, ctx.commands);
+        const sm = this.state.lastSourceMap;
+        const order = sm && Array.isArray(sm.TemplateNames) ? null : this.problemSources.inputOrder;
+        const onResult = !this.outputTabs || this.outputTabs.current() === 'result';
+        const label = onResult ? EditorInputHints.outputLabel(ctx.names, active, ctx.commands, order) : null;
         el.hidden = !label;
         el.textContent = label ? label.text : '';
-        const item = label ? this.inputOrdinal(active) : null;
-        el.title = !label ? '' : item !== null
-            ? `The Input pane shows ${active}: its result is item ${item + 1} of the output's list`
+        this.outputLabelItem = label ? label.item : null;
+        const hasItem = !!label && label.item !== null;
+        el.classList.toggle('has-item', hasItem);
+        el.tabIndex = hasItem ? 0 : -1;
+        if (hasItem) {
+            el.setAttribute('role', 'button');
+        } else {
+            el.removeAttribute('role');
+        }
+        el.title = !label ? '' : label.item !== null
+            ? `The output lists every input's results; ${active}'s are item ${label.item + 1}. Click to show it`
             : `The Input pane shows ${active}`;
+        if (!el.dataset.wired) {
+            el.dataset.wired = '1';
+            el.addEventListener('click', () => this.revealOutputItem(this.outputLabelItem));
+            el.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    this.revealOutputItem(this.outputLabelItem);
+                }
+            });
+        }
+    }
+
+    /**
+     * revealOutputItem shows item i (0-based) of the output's list in the
+     * Result tab, when the output is JSON with that item.
+     */
+    revealOutputItem(i) {
+        if (!Number.isInteger(i) || this.state.outputFormat !== 'json' || typeof scanJSONIndex !== 'function') {
+            return;
+        }
+        const ed = typeof getOutputEditor === 'function' ? getOutputEditor() : null;
+        const model = ed && ed.getModel();
+        const start = model ? scanJSONIndex(model.getValue()).itemStarts[i] : null;
+        if (start) {
+            this.revealOutput({ line: start.line, startColumn: start.col, endColumn: start.col + 1 });
+        }
     }
 
     /**
      * updateInputHint shows, over the Input pane, a hint for scratch inputs
      * that look like captures of the same command
      * (EditorInputHints.sameCommandGroups), with Merge and Dismiss. Only
-     * the first group not dismissed shows; a dismissed group stays
-     * dismissed for this page.
+     * the first group not dismissed shows. A dismissal is this viewer's
+     * preference, kept with the editor options (saveStateToStorage), keyed
+     * by the group's input names, so it lasts across reloads. The hint's
+     * text (#input-hint-text) is the status region, not its buttons.
      */
     updateInputHint() {
         const el = document.getElementById('input-hint');
-        if (!el) {
+        const textEl = document.getElementById('input-hint-text');
+        if (!el || !textEl) {
             return;
         }
         const tabs = this.inputTabs;
+        this.dismissedInputHints = this.dismissedInputHints || new Set();
         let group = null;
         if (!tabs.isSampleMode()) {
             const inputs = this.state.inputs || {};
             const list = tabs.names().map(name => ({ name, text: inputs[name] }));
-            this.dismissedInputHints = this.dismissedInputHints || new Set();
             group = EditorInputHints.sameCommandGroups(list).find(g => !this.dismissedInputHints.has(EditorInputHints.groupKey(g))) || null;
         }
         const key = group ? EditorInputHints.groupKey(group) : '';
@@ -2569,13 +2603,13 @@ class GottpEditor {
         }
         el.dataset.group = key;
         el.hidden = !group;
+        const buttons = Array.from(el.children).filter(c => c !== textEl);
+        buttons.forEach(b => b.remove());
         if (!group) {
-            el.replaceChildren();
+            textEl.textContent = '';
             return;
         }
-        const text = document.createElement('span');
-        text.className = 'input-hint-text';
-        text.textContent = `${this.listNames(group)} look like captures of the same command. Inputs are for different commands; captures of one command belong together as samples of one input.`;
+        textEl.textContent = `${this.listNames(group)} look like captures of the same command. Inputs are for different commands; captures of one command belong together as samples of one input.`;
         const merge = document.createElement('button');
         merge.type = 'button';
         merge.className = 'button-secondary';
@@ -2588,10 +2622,12 @@ class GottpEditor {
         dismiss.textContent = 'Dismiss';
         dismiss.title = 'Keep them as separate inputs';
         dismiss.addEventListener('click', () => {
+            this.dismissedInputHints.delete(key);
             this.dismissedInputHints.add(key);
+            this.saveStateToStorage();
             this.updateInputHint();
         });
-        el.replaceChildren(text, merge, dismiss);
+        el.append(merge, dismiss);
     }
 
     /** listNames is "a and b", "a, b and c". */
@@ -2602,8 +2638,10 @@ class GottpEditor {
     /**
      * mergeSameCommandInputs merges the scratch inputs group into its
      * first (EditorInputHints.mergeInputs): every capture is kept whole,
-     * one after another, and the template's input= attributes that named
-     * the others name it. Then the checks run again.
+     * one after another, and the template's input= attributes and
+     * <input name="…"> tags that named the others name it
+     * (EditorInputHints.retargetTemplate; when its tags can't be merged,
+     * nothing is). Then the checks run again.
      */
     mergeSameCommandInputs(group) {
         if (this.inputTabs.isSampleMode()) {
@@ -2617,7 +2655,13 @@ class GottpEditor {
         }
         const merged = H.mergeInputs(inputs, names);
         const gone = names.slice(1);
-        const template = H.retargetTemplateInputs(this.state.template, gone, merged.name);
+        // The template's input= and <input name="…"> tags follow (#567 review).
+        const retargeted = H.retargetTemplate(this.state.template, gone, merged.name);
+        if (retargeted.error) {
+            this.showNotification(retargeted.error, 'error');
+            return;
+        }
+        const template = retargeted.template;
         if (template !== this.state.template) {
             templateEditor.setValue(template);
             this.state.template = template;

@@ -17,6 +17,7 @@ const vm = require('node:vm');
 const JS = path.join(__dirname, '..', 'js');
 const HighlightColors = require('../js/highlight-colors.js');
 const EditorShell = require('../js/shell.js');
+const EditorInputHints = require('../js/input-hints.js');
 
 const YANG = 'module ex { namespace "urn:example:ex"; prefix ex; }\n';
 
@@ -67,6 +68,7 @@ function load(workspaces) {
         wasmBridge: { loadYANGModule: async (name, content) => { loadedModules.push([name, content]); } },
         HighlightColors,
         EditorShell,
+        EditorInputHints,
         templateEditor: fakeEditor(),
         inputEditor: fakeEditor(),
         outputEditor: fakeEditor(),
@@ -76,7 +78,7 @@ function load(workspaces) {
     vm.runInContext(`${fs.readFileSync(path.join(JS, 'app.js'), 'utf8')}\nwindow.GottpEditor = GottpEditor;`, ctx, { filename: 'app.js' });
 
     const app = Object.create(ctx.GottpEditor.prototype);
-    const calls = { processed: 0, drawnColors: 0 };
+    const calls = { processed: 0, drawnColors: 0, notifications: [], renderedProblems: 0, inputViews: 0 };
     Object.assign(app, {
         state: {
             template: '',
@@ -90,12 +92,18 @@ function load(workspaces) {
             theme: 'dark',
             customColors: { dark: {}, light: {} },
             sourceMapColors: HighlightColors.effectiveColors({ dark: {}, light: {} }, 'dark'),
+            lastResult: [{ stale: true }],
+            lastSourceMap: { stale: true },
         },
         setInputs(inputs) { this.state.inputs = { ...inputs }; },
         saveStateToStorage() {},
         refreshContextPanel() {},
-        showNotification() {},
+        showNotification(message, type) { calls.notifications.push([message, type]); },
         updateYANGModulesList() {},
+        problemSources: { validationResults: { g: {} }, sourceMap: {}, inputs: { a: 'x' }, inputOrder: ['a', 'b'], compileError: null, macroMarkers: [] },
+        renderProblems() { calls.renderedProblems++; },
+        clearInputDecorations() {},
+        updateInputViews() { calls.inputViews++; },
         updateSourceMapColors() { calls.drawnColors++; },
         process() { calls.processed++; },
     });
@@ -190,5 +198,150 @@ test('loadWorkspace: a cancelled prompt or an unknown name loads nothing', async
     env.ctx.prompt = () => 'nope';
     await env.app.loadWorkspace();
     assert.equal(env.app.state.template, '');
+    assert.equal(env.calls.processed, 0);
+});
+
+// ---- Import from file is the same load (#574 review) -----------------------
+
+test('Export → Import gives the same state as Save → Load (#574 review)', async () => {
+    // One page with a workspace loaded: what it exports and what it saves.
+    const src = load({ ws: savedWorkspace() });
+    await src.app.loadWorkspaceByName('ws');
+    src.ctx.prompt = () => 'again';
+    src.app.saveWorkspace();
+    const saved = src.app.getWorkspaces().again;
+    const exported = src.app.exportConfigData();
+    for (const stale of [{}, { old: YANG }]) {
+        const a = load({ again: saved });
+        a.app.state.yangModules = { ...stale };
+        await a.app.loadWorkspaceByName('again');
+        const b = load({});
+        b.app.state.yangModules = { ...stale };
+        await b.app.importConfigText(JSON.stringify(exported));
+        assert.deepEqual(restored(b), restored(a));
+    }
+});
+
+test('Import: no YANG modules clears the loaded ones, and a missing template empties the template, as Load does', async () => {
+    const cfg = savedWorkspace();
+    delete cfg.yangModules;
+    delete cfg.template;
+    for (const run of [env => env.app.importConfigText(JSON.stringify(cfg)), env => env.app.loadWorkspaceByName('ws')]) {
+        const env = load({ ws: cfg });
+        env.app.state.yangModules = { old: YANG };
+        env.app.state.template = 'old template';
+        env.ctx.templateEditor.value = 'old template';
+        await run(env);
+        assert.deepEqual(JSON.parse(JSON.stringify(env.app.state.yangModules)), {});
+        assert.equal(env.app.state.template, '');
+        assert.equal(env.ctx.templateEditor.value, '');
+    }
+});
+
+test('Import: a file that is not JSON fails with a notification and changes nothing', async () => {
+    const env = load({});
+    await env.app.importConfigText('{nope');
+    assert.equal(env.calls.notifications.length, 1);
+    assert.match(env.calls.notifications[0][0], /^Import failed/);
+    assert.equal(env.calls.notifications[0][1], 'error');
+    assert.equal(env.calls.processed, 0);
+});
+
+test('the load notification says when it cleared the YANG modules', async () => {
+    const ws = savedWorkspace();
+    delete ws.yangModules;
+    const env = load({ ws });
+    env.app.state.yangModules = { old: YANG };
+    await env.app.loadWorkspaceByName('ws');
+    assert.deepEqual(env.calls.notifications.at(-1), ['Workspace "ws" loaded (YANG modules cleared)', 'success']);
+    const none = load({ ws });
+    await none.app.loadWorkspaceByName('ws');
+    assert.deepEqual(none.calls.notifications.at(-1), ['Workspace "ws" loaded', 'success'], 'nothing to clear');
+    const imp = load({});
+    imp.app.state.yangModules = { old: YANG };
+    await imp.app.importConfigText(JSON.stringify(ws));
+    assert.deepEqual(imp.calls.notifications.at(-1), ['Configuration imported (YANG modules cleared)', 'success']);
+});
+
+// ---- Stale results (#566 review) -------------------------------------------
+
+test('loading a workspace clears the last output, Problems and the Output label', async () => {
+    const env = load({ ws: savedWorkspace() });
+    env.app.state.autoProcess = false;
+    await env.app.loadWorkspaceByName('ws');
+    const ps = env.app.problemSources;
+    assert.equal(ps.inputOrder, null);
+    assert.equal(ps.inputs, null);
+    assert.equal(ps.sourceMap, null);
+    assert.equal(ps.validationResults, null);
+    assert.equal(env.app.state.lastResult, null);
+    assert.equal(env.app.state.lastSourceMap, null);
+    assert.ok(env.calls.renderedProblems > 0, 'Problems redrawn');
+    assert.ok(env.calls.inputViews > 0, 'the Output label redrawn');
+});
+
+test('renaming or removing a parsed input clears the stale results; adding one does not', () => {
+    for (const [label, next, cleared] of [
+        ['rename', { b: 'x', c: 'y' }, true],
+        ['remove', { a: 'x' }, true],
+        ['add', { a: 'x', b: 'y', c: '' }, false],
+    ]) {
+        const env = load({});
+        Object.assign(env.app, { updateStatusBar() {}, debounceProcess() {} });
+        env.app.problemSources.inputs = { a: 'x', b: 'y' };
+        env.app.problemSources.inputOrder = ['a', 'b'];
+        env.app.onInputsChanged(next);
+        assert.equal(env.app.problemSources.inputOrder === null, cleared, label);
+        assert.equal(env.app.state.lastResult === null, cleared, label);
+    }
+});
+
+test('a Problems chip for an input that no longer exists says so', () => {
+    const env = load({});
+    let revealed = 0;
+    Object.assign(env.app, {
+        inputTabs: { hasTab: n => n === 'a' },
+        revealInput() { revealed++; },
+    });
+    env.app.jumpToChip({ kind: 'unmatched', input: 'gone', line: 3 }, { kind: 'input', input: 'gone' });
+    assert.equal(revealed, 0);
+    assert.equal(env.calls.notifications.length, 1);
+    assert.match(env.calls.notifications[0][0], /"gone" no longer exists/);
+    assert.equal(env.calls.notifications[0][1], 'warning');
+    env.app.jumpToChip({ kind: 'unmatched', input: 'a', line: 3 }, { kind: 'input', input: 'a' });
+    assert.equal(revealed, 1);
+});
+
+// ---- Merge and <input> tags (#567 review) ------------------------------------
+
+function mergeEnv(template) {
+    const env = load({});
+    env.app.state.template = template;
+    env.ctx.templateEditor.value = template;
+    Object.assign(env.app, {
+        inputTabs: { isSampleMode: () => false, values: () => ({ r1: 'R1#show ip route\n', r2: 'R2#show ip route\n' }) },
+        setInputs(inputs, active) { this.state.inputs = { ...inputs }; this.state.active = active; },
+    });
+    return env;
+}
+
+test('Merge renames the merged input\'s <input name=…> tag with its input= routes', () => {
+    const env = mergeEnv('<input name="r2" groups="g"/>\n<group name="g" input="r2">\n{{ x }}\n</group>\n');
+    env.app.mergeSameCommandInputs(['r1', 'r2']);
+    assert.equal(env.app.state.template, '<input name="r1" groups="g"/>\n<group name="g" input="r1">\n{{ x }}\n</group>\n');
+    assert.equal(env.ctx.templateEditor.value, env.app.state.template);
+    assert.deepEqual(Object.keys(env.app.state.inputs), ['r1']);
+    assert.equal(env.calls.processed, 1);
+});
+
+test('Merge refuses, and changes nothing, when both inputs\' tags do more than route', () => {
+    const t = '<input name="r1" load="text">\ndata\n</input>\n<input name="r2" groups="g"/>\n';
+    const env = mergeEnv(t);
+    env.app.state.inputs = { r1: 'a', r2: 'b' };
+    env.app.mergeSameCommandInputs(['r1', 'r2']);
+    assert.equal(env.app.state.template, t);
+    assert.deepEqual(Object.keys(env.app.state.inputs), ['r1', 'r2']);
+    assert.equal(env.calls.notifications.at(-1)[1], 'error');
+    assert.match(env.calls.notifications.at(-1)[0], /by hand/);
     assert.equal(env.calls.processed, 0);
 });

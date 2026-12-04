@@ -85,12 +85,14 @@
      * their well-formed colours. theme is "system" (the default), "light"
      * or "dark". explainTemplates (the Generate heuristic's <doc> notes,
      * #562) is on unless saved off. version is the stored version (0 when
-     * there is none). Bad JSON gives the defaults.
+     * there is none). dismissedInputHints is the same-command hints (#567)
+     * this viewer dismissed, keyed by their inputs' names (input-hints.js
+     * groupKey). Bad JSON gives the defaults.
      * @param {string|null} raw
-     * @returns {{sourceMapsEnabled: boolean, version: number, theme: string, explainTemplates: boolean, sourceMapColors?: object, sourceMapColorsByTheme?: object}}
+     * @returns {{sourceMapsEnabled: boolean, version: number, theme: string, explainTemplates: boolean, dismissedInputHints: string[], sourceMapColors?: object, sourceMapColorsByTheme?: object}}
      */
     function readEditorOptions(raw) {
-        const out = { sourceMapsEnabled: true, version: 0, theme: 'system', explainTemplates: true };
+        const out = { sourceMapsEnabled: true, version: 0, theme: 'system', explainTemplates: true, dismissedInputHints: [] };
         let o = null;
         try {
             o = raw ? JSON.parse(raw) : null;
@@ -111,6 +113,10 @@
         }
         if (typeof o.explainTemplates === 'boolean') {
             out.explainTemplates = o.explainTemplates;
+        }
+        // The same-command hints dismissed (#567): input-hints.js groupKey strings.
+        if (Array.isArray(o.dismissedInputHints)) {
+            out.dismissedInputHints = o.dismissedInputHints.filter(k => typeof k === 'string');
         }
         // Only well-formed colours: the editor reads .color and .opacity.
         if (isObject(o.sourceMapColors)) {
@@ -301,7 +307,9 @@
      * go, Result is selected again.
      */
     class OutputTabs {
-        constructor() {
+        /** onSelect, when given, runs with the tab after each select. */
+        constructor(onSelect) {
+            this.onSelect = typeof onSelect === 'function' ? onSelect : null;
             this.libraryTabs = document.getElementById('library-approved-pane');
             this.actions = document.querySelector('.output-library-actions');
             this.tabs = Array.from(document.querySelectorAll('.output-tab[data-tab]'));
@@ -357,6 +365,9 @@
             }
             if (next === 'result' && typeof outputEditor !== 'undefined' && outputEditor) {
                 outputEditor.layout();
+            }
+            if (this.onSelect) {
+                this.onSelect(next);
             }
         }
     }

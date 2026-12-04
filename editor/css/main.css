@@ -1645,6 +1645,17 @@ body:not(.library-open) .library-empty {
     white-space: nowrap;
 }
 
+.output-input-label.has-item {
+    cursor: pointer;
+}
+
+.output-input-label.has-item:hover,
+.output-input-label.has-item:focus-visible {
+    color: var(--text-primary);
+    outline: none;
+    text-decoration: underline;
+}
+
 .output-input-label[hidden],
 .input-hint[hidden] {
     display: none;
