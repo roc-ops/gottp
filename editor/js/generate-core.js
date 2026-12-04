@@ -33,7 +33,8 @@
     // 5: bounded time (#523); one group per headerless table (#520); no
     //    catch-all or shared lines (#521); allowlisted exclude() only, and
     //    repeated values kept (#522).
-    const GENERATOR_VERSION = 'generate-core/5';
+    // 6: padded "label   :value" lines and records of them (#509).
+    const GENERATOR_VERSION = 'generate-core/6';
 
     // ------------------------------------------------------------ samples
 
@@ -187,6 +188,59 @@
         return { label, sep: m[3] };
     }
 
+    // label   :value (#509): a label of single-spaced words with no ":",
+    // padded with spaces up to a colon, the value glued to the colon or
+    // after a space (or nothing: an empty value).
+    const PKV = /^([ \t]*)([^:\s]+(?: [^:\s]+)*)([ \t]+):(.*)$/;
+
+    /** pkvOf reads a padded label/value line: {label, pad, col, glued, value}, or null. */
+    function pkvOf(raw) {
+        const m = raw.replace(/\s+$/, '').match(PKV);
+        if (!m) return null;
+        const label = m[2];
+        // A label word must anchor the line under gate 1's catch-all rule
+        // (or be captured: a word with a digit).
+        if (!/^[A-Za-z0-9(]/.test(label) || label.split(' ').length > 8 || UNSAFE.test(label) || !label.split(' ').some(w => isAnchor(w) || /\d/.test(w))) return null;
+        return {
+            label, pad: m[3].replace(/\t/g, '  ').length, col: m[1].length + m[2].length + m[3].length,
+            glued: !/^\s/.test(m[4]), value: m[4].trim(), raw: m[4],
+        };
+    }
+
+    /**
+     * markPadded marks a sample's padded label/value lines (L.pkv, #509):
+     * every line with a space before its colon in a run of such lines (no
+     * blank line between) where one is padded with two or more spaces
+     * ("Core Freq : 1200MHz" next to "Device   : x"). Such a line is a
+     * label/value line (kind data, L.kv set, so no table takes it as a row).
+     */
+    function markPadded(lines) {
+        let i = 0;
+        while (i < lines.length) {
+            const p = lines[i].kind === 'blank' ? null : pkvOf(lines[i].raw);
+            if (!p) {
+                i++;
+                continue;
+            }
+            const run = [[lines[i], p]];
+            let j = i + 1;
+            for (; j < lines.length; j++) {
+                const q = lines[j].kind === 'blank' ? null : pkvOf(lines[j].raw);
+                if (!q) break;
+                run.push([lines[j], q]);
+            }
+            const padded = run.some(([, q]) => q.pad >= 2);
+            if (padded) run.forEach(([L, q]) => setPadded(L, q));
+            i = j;
+        }
+    }
+
+    function setPadded(L, q) {
+        L.pkv = q;
+        L.kind = 'data';
+        L.kv = { label: q.label, sep: ':', padded: true };
+    }
+
     /** isAnchor: a literal word that anchors a catch-all capture under gate 1 (two letters in a row, no digit: "F/S/P" is none). */
     function isAnchor(word) {
         return /[A-Za-z]{2}/.test(word) && !/\d/.test(word);
@@ -236,6 +290,15 @@
             if (L.kind === 'sep') {
                 items.push({ kind: 'sep', line: L });
                 i++;
+                continue;
+            }
+            // Padded label/value lines (#509): a block of them, up to a blank
+            // or separator line or another kind of line.
+            if (L.pkv) {
+                let j = i + 1;
+                while (j < lines.length && lines[j].pkv) j++;
+                items.push({ kind: 'kvblock', lines: lines.slice(i, j) });
+                i = j;
                 continue;
             }
             // A header stacked over two or more lines (promoteText found it):
@@ -633,7 +696,7 @@
     function renderLine(tl) {
         const parts = tl.parts.map(p => {
             if (p.lit !== undefined) return xmlText(p.lit);
-            let s = `{{ ${p.name}${p.type === 're' ? ` | re("${p.re.replace(/\\/g, '\\\\')}")` : CAPTURE[p.type]}`;
+            let s = `${p.prefix ? xmlText(p.prefix) : ''}{{ ${p.name}${p.type === 're' ? ` | re("${xmlText(p.re.replace(/\\/g, '\\\\'))}")` : CAPTURE[p.type]}`;
             if (p.exclude) s += ` | exclude("${p.exclude}")`;
             if (p.join) s += ' | joinmatches | to_list';
             if (p.start) s += ' | _start_';
@@ -741,7 +804,7 @@
                 if (p.lit !== undefined) p.lit.split(/[ \t]+/).filter(Boolean).forEach(w => parts.push({ lit: w }));
                 else parts.push(p);
             });
-            sp = { of: tl.parts, n: tl.parts.length, parts, fixed: parts.filter(p => p.type !== 'phrase').length };
+            sp = { of: tl.parts, n: tl.parts.length, parts, fixed: parts.filter(p => p.type !== 'phrase' && !p.rest).length };
             simPartsOf.set(tl, sp);
         }
         return sp;
@@ -765,7 +828,14 @@
         const { parts, fixed } = simParts(tl);
         if (parts.length === 0) return toks.length === 0 ? [] : null;
         if (toks.length < parts.length || (fixed === parts.length && toks.length !== parts.length)) return null;
-        const one = (p, t) => (p.lit !== undefined ? t.text === p.lit : (p.type === 're' ? shapeRegex(p.re) : SIM_TOKEN[p.type]).test(t.text));
+        // A variable with a prefix (":" glued to a padded label's value,
+        // #509) matches a word that starts with it, and captures the rest.
+        const value = (p, t) => (p.prefix ? (t.text.startsWith(p.prefix) ? t.text.slice(p.prefix.length) : null) : t.text);
+        const one = (p, t) => {
+            if (p.lit !== undefined) return t.text === p.lit;
+            const v = value(p, t);
+            return v !== null && (p.type === 're' ? shapeRegex(p.re) : SIM_TOKEN[p.type]).test(v);
+        };
         const failed = new Set();
         const caps = [];
         const go = (pi, ti) => {
@@ -775,9 +845,20 @@
             if (failed.has(key)) return false;
             spend(1);
             const p = parts[pi];
-            if (p.type !== 'phrase') {
+            if (p.rest) {
+                // The rest of the line (a padded label's whole value, #509):
+                // words separated by spaces, or nothing when it may be empty.
+                if (pi === parts.length - 1) {
+                    const v = value(p, toks[ti]);
+                    const text = v === null ? null : s.raw.slice(toks[ti].end - v.length, toks[toks.length - 1].end);
+                    if (text !== null && (text === '' ? p.opt : /^\S/.test(text) && !/\t/.test(text))) {
+                        caps.push(text);
+                        return true;
+                    }
+                }
+            } else if (p.type !== 'phrase') {
                 if (one(p, toks[ti]) && go(pi + 1, ti + 1)) {
-                    if (p.lit === undefined) caps.push(toks[ti].text);
+                    if (p.lit === undefined) caps.push(value(p, toks[ti]));
                     return true;
                 }
             } else {
@@ -806,13 +887,29 @@
         return { name, list, lines: [], children: [] };
     }
 
+    // nextSuffix is, per set of names, the next suffix to try for each base
+    // name: a set only grows, so every suffix below it is taken, and a base
+    // wanted n times costs O(n), not O(n²) (#509).
+    const nextSuffix = new WeakMap();
+
+    /** freeName is want, or want_<k> with the smallest k ≥ 2 not in names; it adds it to names. */
+    function freeName(names, want) {
+        let name = want;
+        if (names.has(name)) {
+            if (!nextSuffix.has(names)) nextSuffix.set(names, new Map());
+            const next = nextSuffix.get(names);
+            let k = next.get(want) || 2;
+            while (names.has(`${want}_${k}`)) k++;
+            next.set(want, k + 1);
+            name = `${want}_${k}`;
+        }
+        names.add(name);
+        return name;
+    }
+
     function uniqueName(group, want) {
         group.names = group.names || new Set();
-        let name = want || 'value';
-        const base = name;
-        for (let k = 2; group.names.has(name); k++) name = `${base}_${k}`;
-        group.names.add(name);
-        return name;
+        return freeName(group.names, want || 'value');
     }
 
     // The most words a statement value's name takes from its segment.
@@ -964,6 +1061,14 @@
     function buildHeuristic(samples) {
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set() };
         const all = samples.map(s => splitLines(s.text).map((raw, i) => lineInfo(raw, s.name, i)));
+        all.forEach(markPadded);
+        // A label padded in one place is one everywhere (one group matches
+        // it), also where its words are further apart ("PCB      Version :").
+        const padded = new Set(all.flat().filter(L => L.pkv).map(pkvKey));
+        all.flat().forEach(L => {
+            const q = !L.pkv && L.kind !== 'blank' && (pkvOf(L.raw) || pkvOf(L.indent + L.body.replace(/\s+/g, ' ')));
+            if (q && padded.has(`${L.indent}|${q.label}`)) setPadded(L, q);
+        });
         promoteText(all);
         const perSample = all.map(lines => structure(lines, 0));
         const top = buildLevel(ctx, perSample.map(items => [items]), 1);
@@ -1032,11 +1137,7 @@
     }
 
     function groupName(ctx, want) {
-        let name = snake(want) || 'records';
-        const base = name;
-        for (let k = 2; ctx.groupNames.has(name); k++) name = `${base}_${k}`;
-        ctx.groupNames.add(name);
-        return name;
+        return freeName(ctx.groupNames, snake(want) || 'records');
     }
 
     function addVoid(ctx, L, sep) {
@@ -1053,6 +1154,32 @@
             ctx.voids.set(text, true);
         }
         ctx.voidLines.push(L);
+        ctx.voidTextOf = ctx.voidTextOf || new Map();
+        ctx.voidTextOf.set(L, text);
+    }
+
+    /**
+     * sepStart is the template line that starts a record at its separator
+     * line (#509), or null. It is for a list record type with a record
+     * that lacks its first label after a separator: TTP would add that
+     * record's values to the record before it, as nothing starts a new
+     * one. The separator line can start each record (as well as the first
+     * label, for a record with no separator before it) when it is the same
+     * text before every record that has one, and the void group's line for
+     * it matches no other line, which it then no longer holds: two groups
+     * must not match one line.
+     */
+    function sepStart(ctx, rt) {
+        if (!rt.records.some(r => r.missing)) return null;
+        const seps = rt.records.filter(r => r.sep).map(r => r.sep);
+        const own = new Set(seps);
+        const key = L => L.indent + L.body;
+        if (seps.some(L => key(L) !== key(seps[0]) || !ctx.voidTextOf || !ctx.voidTextOf.has(L))) return null;
+        const text = ctx.voidTextOf.get(seps[0]);
+        if (ctx.voidLines.some(L => ctx.voidTextOf.get(L) === text && !own.has(L))) return null;
+        ctx.voids.delete(text);
+        ctx.voidLines = ctx.voidLines.filter(L => !own.has(L));
+        return { indent: seps[0].indent, parts: seps[0].tokens.map(t => ({ lit: t.text })), startIndicator: true, src: seps, from: rt, key: 'sep|' + key(seps[0]) };
     }
 
     /**
@@ -1083,9 +1210,29 @@
             firstRows.get(k).push(it.rows[0]);
         })));
         const rowOfTable = L => (firstRows.get(rowKey(L)) || []).some(r => sameShape(L, r));
+        // Padded label/value records (#509): recordsOf, with the labels
+        // that start a record type after a summary block in any occurrence
+        // starting one in every occurrence, so two groups never share a
+        // label.
+        const typeStarts = new Set();
+        instances.forEach(list => list.forEach(items => recordsOf(items, new Set()).forEach((r, n) => {
+            if (n > 0 && r.summarySplit) typeStarts.add(r.key);
+        })));
+        const recordTypes = new Map(); // start key → {key, order, records: [{lines, at}]}
+        let at = 0;
         instances.forEach(list => list.forEach(items => {
             const run = [];
-            items.forEach(it => {
+            at++;
+            const recs = new Map(); // item index → the records starting in it
+            recordsOf(items, typeStarts).forEach(r => recs.set(r.item, (recs.get(r.item) || []).concat([r])));
+            items.forEach((it, idx) => {
+                if (it.kind === 'kvblock') {
+                    (recs.get(idx) || []).forEach(r => {
+                        if (!recordTypes.has(r.key)) recordTypes.set(r.key, { key: r.key, order: order.n++, records: [] });
+                        recordTypes.get(r.key).records.push({ lines: r.lines, at, start: r.key, sep: r.sep, missing: r.missing });
+                    });
+                    return;
+                }
                 if (it.kind === 'stmt' && !it.line.kv && it.line.tokens.length >= 2 && rowOfTable(it.line)) {
                     it = { kind: 'table', header: null, rows: [it.line] };
                 }
@@ -1120,6 +1267,51 @@
         const ordered = [];
         sections.forEach(s => ordered.push({ order: s.order, build: () => sectionGroup(ctx, s, depth) }));
         tables.forEach(t => ordered.push({ order: t.order, build: () => tableGroup(ctx, t) }));
+        // Record types of one record per occurrence that share a label are
+        // one, so two groups (or two lines of the section's) don't match
+        // one line. Types of several records keep their own start line.
+        // Each type's occurrences (ats) and whether it has one record in
+        // each (single) are kept as types merge, and the single merged types
+        // are indexed by label key, so a type finds the first single one
+        // sharing a label without a scan of them all (#509).
+        const merged = [];
+        const byKey = new Map(); // label key → [merged single type]
+        recordTypes.forEach(rt => {
+            rt.keySet = new Set(rt.records.flatMap(r => r.lines.map(pkvKey)));
+            rt.ats = new Set(rt.records.map(r => r.at));
+            rt.single = rt.ats.size === rt.records.length;
+            let into = null;
+            if (rt.single) {
+                rt.keySet.forEach(k => {
+                    const list = byKey.get(k);
+                    if (!list) return;
+                    // A type that is no longer single never is again.
+                    const live = list.filter(m => m.single);
+                    if (live.length !== list.length) byKey.set(k, live);
+                    live.forEach(m => {
+                        if (!into || m.mergedAt < into.mergedAt) into = m;
+                    });
+                });
+            }
+            if (!into) {
+                rt.mergedAt = merged.length;
+                merged.push(rt);
+                if (rt.single) rt.keySet.forEach(k => byKey.set(k, [rt]));
+                return;
+            }
+            into.records.push(...rt.records);
+            rt.records.forEach(r => {
+                if (into.ats.has(r.at)) into.single = false;
+                into.ats.add(r.at);
+            });
+            if (into.single) {
+                rt.keySet.forEach(k => {
+                    if (!into.keySet.has(k)) byKey.set(k, (byKey.get(k) || []).concat([into]));
+                });
+            }
+            rt.keySet.forEach(k => into.keySet.add(k));
+        });
+        merged.forEach(rt => ordered.push({ order: rt.order, build: () => recordGroup(ctx, rt, parent) }));
 
         if (stmts.size > 0) {
             if (parent) {
@@ -1293,6 +1485,330 @@
         return n;
     }
 
+    // ------------------------------------------- padded label/value records
+
+    /**
+     * recordsOf splits one occurrence's padded label/value lines (#509)
+     * into records [{key, lines, item, summarySplit}]: a record starts at
+     * the first label/value line, and again at each line with that line's
+     * label (records with or without a blank or separator line between
+     * them). A table or section closes the open record; the next
+     * label/value line starts a record of its own type. After a separator
+     * line, a label the open record already has starts the next record of
+     * its type, one missing its first label (missing; sep is the separator
+     * line before a record, when there is one). A block led by a
+     * label in typeStarts, or by a label that occurs more than once when
+     * the open record's first label occurs only once (a summary block
+     * before the records: summarySplit), starts a record type of its own.
+     * item is the index of the block the record starts in.
+     */
+    function recordsOf(items, typeStarts) {
+        const count = new Map();
+        items.forEach(it => it.kind === 'kvblock' && it.lines.forEach(L => count.set(pkvKey(L), (count.get(pkvKey(L)) || 0) + 1)));
+        const out = [];
+        let rec = null;
+        let afterSep = null;
+        items.forEach((it, idx) => {
+            if (it.kind === 'table' || it.kind === 'section') rec = null;
+            if (it.kind === 'sep') afterSep = it.line;
+            if (it.kind !== 'kvblock') return;
+            const sepBefore = afterSep;
+            afterSep = null;
+            it.lines.forEach((L, n) => {
+                const k = pkvKey(L);
+                const head = n === 0 && rec && k !== rec.key && !rec.keys.has(k);
+                const summarySplit = head && count.get(rec.key) === 1 && count.get(k) > 1;
+                // After a separator line, a label the open record has
+                // already had starts the next record of its type: the
+                // record lacks its first label, and isn't more of the one
+                // before (#509).
+                const missingFirst = n === 0 && sepBefore && rec && k !== rec.key && rec.keys.has(k);
+                if (missingFirst) {
+                    rec = { key: rec.key, lines: [], keys: new Set(), item: idx, summarySplit: false, sep: sepBefore, missing: true };
+                    out.push(rec);
+                } else if (!rec || k === rec.key || summarySplit || (head && typeStarts.has(k))) {
+                    rec = { key: k, lines: [], keys: new Set(), item: idx, summarySplit, sep: n === 0 ? sepBefore : null };
+                    out.push(rec);
+                }
+                rec.lines.push(L);
+                rec.keys.add(k);
+            });
+        });
+        return out;
+    }
+
+    /** pkvKey is what makes two padded label/value lines the same label: its indent and label. */
+    const pkvKey = L => `${L.indent}|${L.pkv.label}`;
+
+    // A value of one or more words separated by spaces (a run of
+    // per-channel values), and the same or nothing (an empty value). The
+    // line's label words anchor it under gate 1's catch-all rule.
+    const TEXT_RE = '\\S+(?: +\\S+)*';
+    const OPT_TEXT_RE = `(?:${TEXT_RE})?`;
+    // A number and its unit, then ", " or "," before the next or the end:
+    // "1075 packets,196224 bytes", "0 d, 0 h, 11 m, 54 s".
+    const UNIT_PART = /(-?\d+(?:\.\d+)?) ([A-Za-z][A-Za-z/]*)(, ?|$)/y;
+
+    /** unitParts splits a value into [{num, unit, sep}], or null when it isn't numbers with units only. */
+    function unitParts(v) {
+        const out = [];
+        UNIT_PART.lastIndex = 0;
+        let m;
+        while (UNIT_PART.lastIndex < v.length && (m = UNIT_PART.exec(v))) {
+            out.push({ num: m[1], unit: m[2], sep: m[3] });
+            if (m[3] === '') break;
+        }
+        return out.length && UNIT_PART.lastIndex === v.length && out[out.length - 1].sep === '' ? out : null;
+    }
+
+    const isNumber = t => ['int', 'sint', 'float'].includes(tokType(t));
+
+    /**
+     * valueSpec is how a label's values are captured, from every one of
+     * them (each a {value, raw} of pkvOf, raw being the text after the
+     * colon):
+     * - 'text': one field, whole (empty allowed when one is empty);
+     * - 'one': a single word in each: its type;
+     * - 'units': two or more numbers with units, the same units in each
+     *   ("1075 packets,196224 bytes"): a typed field per number;
+     * - 'split': the same words in each but for plain numbers, seen twice
+     *   or more ("46 Degree Celsius") or with only punctuation between
+     *   them ("38 : 330351 : 442", "4.34 / 4.39"): a typed field per
+     *   number, the other words literal;
+     * - 'pair': a single word, then (after two or more spaces) a second
+     *   label and its value, the same second label in each ("STALE" in
+     *   "707b-e8e9-d329      State : STALE"): a field for each.
+     * Anything else is 'text': a run of per-channel values, a list, a
+     * description with words and numbers (#509).
+     */
+    function valueSpec(occ, pairs = true) {
+        const vals = occ.map(o => o.value);
+        if (vals.some(v => v === '')) return { kind: 'text', opt: true };
+        if (vals.every(v => !/\s/.test(v))) return { kind: 'one', type: colType(vals.map(tokType)) };
+        const parts = vals.map(unitParts);
+        const skeleton = p => p && p.map(x => `${x.unit}${x.sep}`).join('|');
+        if (parts[0] && parts[0].length > 1 && parts.every(p => skeleton(p) === skeleton(parts[0]))) {
+            return {
+                kind: 'units',
+                items: parts[0].map((x, k) => ({ unit: x.unit, sep: x.sep, type: colType(parts.map(p => tokType(p[k].num))) })),
+            };
+        }
+        const pair = pairs && pairSpec(occ);
+        if (pair) return pair;
+        const toks = vals.map(v => v.split(/\s+/));
+        const n = toks[0].length;
+        if (toks.every(t => t.length === n)) {
+            const cols = toks[0].map((_, k) => toks.map(t => t[k]));
+            const lit = cols.map(c => c.every(x => x === c[0]) && !/\d/.test(c[0]) && !UNSAFE.test(c[0]));
+            // Seen once, only numbers between punctuation ("4.34 / 4.39")
+            // are clearly separate values.
+            const sure = vals.length > 1 || cols.every((c, k) => !lit[k] || /^[^\w\s]+$/.test(c[0]));
+            if (sure && lit.some(Boolean) && lit.some(x => !x) && cols.every((c, k) => lit[k] || c.every(isNumber))) {
+                return { kind: 'split', items: cols.map((c, k) => (lit[k] ? { lit: c[0] } : { type: colType(c.map(tokType)) })) };
+            }
+        }
+        return { kind: 'text', opt: false };
+    }
+
+    // A second label and value after a value: "<value>  <label> : <value>".
+    const PAIR = /^[ \t]*(\S+)[ \t]{2,}([A-Za-z][^:\s]*(?: [^:\s]+)*?)( *):( ?)[ \t]*(.*)$/;
+
+    /** pairSpec reads a value holding a second label/value ('pair' of valueSpec), or null. */
+    function pairSpec(occ) {
+        const ms = occ.map(o => o.raw.match(PAIR));
+        if (ms.some(m => !m)) return null;
+        const form = m => `${m[2]}|${m[3] ? ' ' : ''}|${m[4] ? ' ' : ''}`;
+        if (ms.some(m => form(m) !== form(ms[0]))) return null;
+        const words = ms[0][2].split(' ');
+        if (words.some(w => /\d/.test(w)) || !words.some(isAnchor) || UNSAFE.test(ms[0][2])) return null;
+        const first = valueSpec(ms.map(m => ({ value: m[1], raw: m[1] })), false);
+        if (first.kind !== 'one') return null;
+        const second = valueSpec(ms.map(m => ({ value: m[5].trim(), raw: m[4] + m[5] })), false);
+        if (second.kind === 'split') return null;
+        return { kind: 'pair', first, label: ms[0][2], padded: !!ms[0][3], glued: !ms[0][4], second };
+    }
+
+    /** specNames is the field names a value spec captures, made unique in g. */
+    function specNames(g, base, spec) {
+        switch (spec.kind) {
+        case 'units':
+            return spec.items.map(x => uniqueName(g, `${base}_${snake(x.unit)}`));
+        case 'split': {
+            // A number after words is named from them ("Total Cumulative :
+            // 331391"); the others from the label.
+            let words = [];
+            return spec.items.filter(x => {
+                if (x.lit !== undefined) {
+                    if (/[A-Za-z]/.test(x.lit)) words.push(x.lit);
+                    return false;
+                }
+                return true;
+            }).map((x, k) => {
+                const w = k > 0 ? snake(words.slice(-SEGMENT_WORDS).join(' ')) : '';
+                words = [];
+                return uniqueName(g, w || base);
+            });
+        }
+        case 'pair':
+            return specNames(g, base, spec.first).concat(specNames(g, snake(spec.label) || base, spec.second));
+        default:
+            return [uniqueName(g, base)];
+        }
+    }
+
+    /**
+     * specParts is the template parts of a value: names from specNames,
+     * prefix the text glued before the value (":" when the colon is glued
+     * to it), or undefined.
+     */
+    function specParts(spec, names, prefix) {
+        const out = [];
+        // Glue the prefix to the first part: a variable takes it, a literal
+        // starts with it.
+        const add = p => {
+            if (prefix !== undefined) {
+                if (p.lit !== undefined) p = { lit: prefix + p.lit };
+                else p.prefix = prefix;
+                prefix = undefined;
+            }
+            out.push(p);
+        };
+        if (spec.kind === 'text') {
+            add({ name: names[0], type: 're', re: spec.opt ? OPT_TEXT_RE : TEXT_RE, rest: true, opt: spec.opt });
+        } else if (spec.kind === 'one') {
+            add({ name: names[0], type: spec.type });
+        } else if (spec.kind === 'units') {
+            spec.items.forEach((x, n) => {
+                add({ name: names[n], type: x.type });
+                if (x.sep === ',') prefix = `${x.unit},`;
+                else out.push({ lit: x.unit + x.sep.trim() });
+            });
+        } else if (spec.kind === 'split') {
+            let n = 0;
+            spec.items.forEach(x => add(x.lit !== undefined ? { lit: x.lit } : { name: names[n++], type: x.type }));
+        } else {
+            const nFirst = 1; // the first value is a single word
+            out.push(...specParts(spec.first, names.slice(0, nFirst), prefix));
+            prefix = undefined;
+            const words = spec.label.split(' ');
+            let colon = ':';
+            if (!spec.padded) colon = words.pop() + ':';
+            words.forEach(w => out.push({ lit: w }));
+            if (spec.glued) out.push(...specParts(spec.second, names.slice(nFirst), colon));
+            else {
+                out.push({ lit: colon });
+                out.push(...specParts(spec.second, names.slice(nFirst)));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * reLiteral is a regex matching word literally (a label word with a
+     * digit). '"' would end re("…")'s argument and "|" would split the
+     * variable's functions, so both are written as \x escapes.
+     */
+    const reLiteral = w => w.replace(/[.*+?^${}()[\]<>\\]/g, '\\$&').replace(/"/g, '\\x22').replace(/\|/g, '\\x7c');
+
+    /**
+     * recordLines is the template lines of a padded label/value record
+     * type (#509): one line per label (and per colon form, glued to the
+     * value or followed by a space), in the order the labels come in, each
+     * named from its label; an indented label (a sub-label) is named with
+     * the label above it ("Total US Data" / "US v6Data" →
+     * total_us_data_us_v6data). A label word with a digit is captured
+     * (<field>_label): gate 1 wants every digit captured.
+     */
+    function recordLines(g, rt) {
+        // The labels in order, as a linked list (key → the next key): a new
+        // label goes right after the one before it in its record, or first.
+        // A list's indexOf and splice per line were quadratic in the labels.
+        const after = new Map();
+        let first;
+        const occ = new Map(); // key → [line]
+        const parentOf = new Map();
+        rt.records.forEach(rec => {
+            let prev;
+            // The lines before L with less indent than every line after
+            // them up to L: the last one with less indent than L is its
+            // parent (a backward scan per line was quadratic).
+            const outer = [];
+            rec.lines.forEach(L => {
+                const k = pkvKey(L);
+                while (outer.length && outer[outer.length - 1].indent.length >= L.indent.length) outer.pop();
+                const parent = outer[outer.length - 1];
+                outer.push(L);
+                if (!occ.has(k)) {
+                    occ.set(k, []);
+                    if (prev === undefined) {
+                        after.set(k, first);
+                        first = k;
+                    } else {
+                        after.set(k, after.get(prev));
+                        after.set(prev, k);
+                    }
+                    if (parent) parentOf.set(k, parent.pkv.label);
+                }
+                prev = k;
+                occ.get(k).push(L);
+            });
+        });
+        const keys = [];
+        for (let k = first; k !== undefined; k = after.get(k)) keys.push(k);
+        const out = [];
+        keys.forEach(k => {
+            const ls = occ.get(k);
+            const label = ls[0].pkv.label;
+            const base = snake((parentOf.has(k) ? parentOf.get(k) + ' ' : '') + label) || 'value';
+            // Names first, shared by both colon forms.
+            const labelParts = label.split(' ').map(w => (/\d/.test(w) ? { name: uniqueName(g, `${base}_label`), type: 're', re: reLiteral(w) } : { lit: w }));
+            const spec = valueSpec(ls.map(L => L.pkv));
+            const names = specNames(g, base, spec);
+            [true, false].forEach(glued => {
+                const src = ls.filter(L => L.pkv.glued === glued);
+                if (src.length === 0) return;
+                const parts = labelParts.map(p => Object.assign({}, p));
+                if (!glued) parts.push({ lit: ':' });
+                parts.push(...specParts(spec, names, glued ? ':' : undefined));
+                out.push({ indent: ls[0].indent, parts, src, from: rt, key: k });
+            });
+        });
+        return out;
+    }
+
+    /** pluralName is a group name's plural: "mac_address" → "mac_addresses", "interface" → "interfaces". */
+    function pluralName(n) {
+        return /(?:ss|sh|ch|x)$/.test(n) ? n + 'es' : plural(n);
+    }
+
+    /**
+     * recordGroup builds a padded label/value record type (#509): a list
+     * group named from its first label (mac_addresses*) when a sample or
+     * section has two or more such records, with _start_ on that label;
+     * else one group ("info"), or, inside a section, the section's own
+     * lines.
+     */
+    function recordGroup(ctx, rt, parent) {
+        const per = new Map();
+        rt.records.forEach(r => per.set(r.at, (per.get(r.at) || 0) + 1));
+        const list = [...per.values()].some(n => n > 1);
+        if (parent && !list) {
+            parent.lines.push(...recordLines(parent, rt));
+            return null;
+        }
+        const label = rt.records[0].lines[0].pkv.label;
+        const g = newGroup(groupName(ctx, list ? pluralName(snake(label) || 'record') : 'info'), list);
+        g.lines = recordLines(g, rt);
+        // Each record starts at its type's first label (more than one when
+        // record types were merged), not at the first line of a record that
+        // lacks it.
+        const starts = new Set(rt.records.map(r => r.start));
+        if (g.lines.length > 1) g.lines.filter(tl => starts.has(tl.key)).forEach(markStart);
+        const sep = list && sepStart(ctx, rt);
+        if (sep) g.lines.unshift(sep);
+        return g;
+    }
+
     /**
      * placeExcludes adds exclude("<word>") to a data line that would also
      * match a line the void group ignores (the fake header record), on the
@@ -1356,7 +1872,7 @@
 
     /** lineShape is what a template line matches: its indent, literals and capture types. */
     function lineShape(tl) {
-        return tl.indent + '|' + tl.parts.map(p => (isVar(p) ? `{${p.type}${p.re || ''}}` : p.lit)).join(' ');
+        return tl.indent + '|' + tl.parts.map(p => (isVar(p) ? `${p.prefix || ''}{${p.type}${p.re || ''}}` : p.lit)).join(' ');
     }
 
     function isStart(tl) {
