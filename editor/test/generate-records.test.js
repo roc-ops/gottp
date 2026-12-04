@@ -230,6 +230,17 @@ test('a table after the records stays a table of its own (#509)', withEngine(asy
     assert.deepEqual(records(r.samples[0].output, 'ports').map(x => x.port), ['Gi1/0/1', 'Gi1/0/2']);
 }));
 
+test('a padded value that may be empty is optional once, not wrapped twice (#509, #513)', withEngine(async (t, bridge) => {
+    const text = 'Interface   : Gi1/0/1\nDescription :\nSpeed       : 1000\n\nInterface   : Gi1/0/2\nDescription : uplink to core\nSpeed       : 100\n';
+    const tpl = gc.heuristicTemplate(text);
+    const l = line(tpl, 'description');
+    assert.ok(l, tpl);
+    assert.doesNotMatch(l, /\(\?:\(\?:/, tpl);
+    const r = await check(bridge, text, tpl);
+    const recs = records(r.samples[0].output, 'interfaces');
+    assert.deepEqual(recs.map(x => x.description), ['', 'uplink to core'], tpl);
+}));
+
 test('two samples of padded records give the same group and pass gate 1 (#509)', withEngine(async (t, bridge) => {
     const other = VERBOSE.replace(/4401/g, '4411').replace(/4402/g, '4412').replace(/:1531/g, ':1702');
     const samples = [{ name: 'cmts-a', text: VERBOSE }, { name: 'cmts-b', text: other }];

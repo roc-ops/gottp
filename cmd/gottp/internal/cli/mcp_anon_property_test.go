@@ -15,6 +15,7 @@ import (
 	"testing/fstest"
 
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
+	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/parser"
 )
@@ -520,8 +521,9 @@ func propCalls(sampleName string) []toolCall {
 //
 // When nothing unanonymizable was planted in the device parser, read_parser
 // must serve it with its sample, not withheld. A host name whose fake is
-// itself (planted on every fourth seed) is refused, so the parser is
-// withheld then.
+// itself (planted on every fourth seed) is refused, so the samples holding
+// it are withheld then, and the rest of the library is still served
+// (#532).
 func checkSeed(t *testing.T, seed int64) (served, setServed bool) {
 	t.Helper()
 	isolateConfig(t)
@@ -545,7 +547,10 @@ func checkSeed(t *testing.T, seed int64) (served, setServed bool) {
 	for i, c := range propCalls(sampleName) {
 		res := call(t, cs, c.tool, c.args)
 		if i == 0 {
-			served = !res.isError && strings.Contains(res.text, `"template"`)
+			// Served with its sample: a withheld sample leaves "samples"
+			// empty.
+			samples, _ := res.data["samples"].([]any)
+			served = !res.isError && strings.Contains(res.text, `"template"`) && len(samples) > 0
 		}
 		if i == 0 && os.Getenv("GOTTP_ANON_DEBUG") != "" {
 			t.Logf("SEED %d clean=%v served=%v withheld=%v planted=%s", seed, clean, served, strings.Contains(res.text, `"withheld"`), strings.Join(where, "; "))
@@ -554,6 +559,11 @@ func checkSeed(t *testing.T, seed int64) (served, setServed bool) {
 			// A re-rolled fake is some other value's fake under the same
 			// key, so two parsers anonymized apart could share it.
 			t.Errorf("seed %d: the device parser's host name %q fakes to itself, but read_parser serves it under another fake:\n%s", seed, v["hostname"], res.text)
+		}
+		if c.tool == "list_parsers" && slices.Contains(where, "self-fake hostname") && res.isError && strings.Contains(res.text, mcpserver.SelfCheckMessage) {
+			// #532: a self-fake withholds the samples holding it; the rest
+			// of the library is still served.
+			t.Errorf("seed %d: a self-fake host name fails the whole anonymized copy:\n%s", seed, res.text)
 		}
 		if i == 0 && clean && (!served || strings.Contains(res.text, `"withheld"`) || !strings.Contains(res.text, " uptime")) {
 			t.Errorf("seed %d: nothing unanonymizable was planted in %s (planted: %s), but read_parser doesn't serve it whole:\n%s", seed, propDir, strings.Join(where, "; "), res.text)

@@ -545,6 +545,23 @@ func TestMCPAnonymizeMultiInputParser(t *testing.T) {
 	} {
 		noCaptureText(t, c.tool, call(t, cs, c.tool, c.args))
 	}
+	// #533: a run whose selection holds the withheld set didn't test it,
+	// so it doesn't pass, though every sample it ran does; a run of the
+	// rest of the library still does.
+	for _, paths := range [][]string{nil, {"example-os"}, {"example-os/1-2-3-a"}, {miParser}, {miSingle, miParser}} {
+		args := map[string]any{}
+		if paths != nil {
+			args["paths"] = paths
+		}
+		r = call(t, cs, "run_tests", args)
+		if r.isError || r.data["passed"] != false || !strings.Contains(r.text, mcpserver.WithheldSampleMessage) || !strings.Contains(r.text, `"path": "`+miParser+`/samples/edge-1"`) {
+			t.Errorf("run_tests %v with a withheld set:\n%s", paths, r.text)
+		}
+		noCaptureText(t, "run_tests", r)
+	}
+	if r := call(t, cs, "run_tests", map[string]any{"paths": []string{miSingle}}); r.isError || r.data["passed"] != true || strings.Contains(r.text, mcpserver.WithheldSampleMessage) {
+		t.Errorf("run_tests of the single-command parser:\n%s", r.text)
+	}
 }
 
 func appendFile(t *testing.T, name, text string) {
@@ -569,5 +586,37 @@ func replaceIn(t *testing.T, name, old, new string) {
 	}
 	if err := os.WriteFile(name, []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// #533: a set the LLM supplies is its own, in the failure report too
+// (/report/inputs): a failing parse of it on a stored parser is served,
+// though it holds a private address the guard would block anywhere else.
+// And a standalone multi-input draft (template and inputs, no parser)
+// carries nothing from the library: its reply isn't scanned at all.
+func TestMCPLLMInputsAreTheLLMs(t *testing.T) {
+	root := multiInputLibrary(t)
+	cs := connect(t, cli.MCPConfig{Library: root})
+	const private = "10.20.30.40"
+	failing := map[string]any{"interfaces": "Gi0/5 " + private + " up\nunmatched line\n", "version": "Example OS Software, Version 1.2(3)A\nlab-sw-gamma uptime is 1 day\n"}
+	r := call(t, cs, "parse", map[string]any{"parser": miParser, "inputs": failing})
+	if r.isError || r.data["passed"] != false || r.data["report"] == nil {
+		t.Fatalf("parse of a failing set holding a private address:\n%s", r.text)
+	}
+	if inputs, _ := r.data["report"].(map[string]any)["inputs"].(map[string]any); inputs == nil || !strings.Contains(inputs["interfaces"].(string), private) {
+		t.Fatalf("the report doesn't carry the set:\n%s", r.text)
+	}
+
+	// A standalone draft: every part of its reply is the LLM's, its input
+	// names too (an input name may be digits and dots, so it can look
+	// like an address), here in the report's expect_empty_inputs, which
+	// no pointer of a stored parser's parse covers.
+	draft := "<group name=\"interfaces*\" input=\"interfaces\">\n{{ name }} {{ ip | IP }} {{ status }}\n</group>\n<group name=\"other\" input=\"" + private + "\">\n{{ x }}\n</group>\n"
+	r = call(t, cs, "parse", map[string]any{"template": draft, "inputs": map[string]any{"interfaces": failing["interfaces"], private: ""}, "expect_empty_inputs": []string{private}})
+	if r.isError || r.data["passed"] != false {
+		t.Fatalf("parse of a standalone multi-input draft:\n%s", r.text)
+	}
+	if ee, _ := r.data["report"].(map[string]any)["expect_empty_inputs"].([]any); len(ee) != 1 || ee[0] != private {
+		t.Fatalf("the report doesn't carry expect_empty_inputs:\n%s", r.text)
 	}
 }

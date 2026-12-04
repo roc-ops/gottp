@@ -103,10 +103,10 @@ func TestMCPAnonymizeLoadErrorMessages(t *testing.T) {
 	}
 }
 
-// A self-check failure other than a sample it can withhold (here a version
-// evidence shared with an already-anonymized sample) names the parser
-// folder, never a file path.
-func TestMCPAnonymizeOtherFailureNamesFolder(t *testing.T) {
+// A version evidence shared with an already-anonymized sample withholds
+// every sample sharing it (#542 review); the rest of the library is
+// served, and the reply names no evidence path.
+func TestMCPAnonymizeSharedEvidenceWithholdsSamples(t *testing.T) {
 	isolateConfig(t)
 	root := hostsLibrary(t, "")
 	writeTree(t, root, map[string]string{
@@ -117,7 +117,15 @@ func TestMCPAnonymizeOtherFailureNamesFolder(t *testing.T) {
 		hostsDir + "/evidence/shared.txt": "1.2(3)A uptime\n",
 	})
 	rs := anonymizedCalls(t, root, toolCall{"list_parsers", nil})
-	selfCheckFails(t, "list_parsers", rs[0])
+	served(t, "list_parsers", rs[0])
+	for _, want := range []string{hostsDir + "/samples/edge-1.txt", hostsDir + "/samples/edge-2.txt"} {
+		if !strings.Contains(rs[0].text, want) {
+			t.Errorf("list_parsers: %s isn't withheld:\n%s", want, rs[0].text)
+		}
+	}
+	if strings.Contains(rs[0].text, "shared.txt") {
+		t.Errorf("list_parsers names the evidence path:\n%s", rs[0].text)
+	}
 }
 
 // Serials are among the final check's kinds: a sample named after its
