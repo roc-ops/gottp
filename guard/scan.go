@@ -1367,7 +1367,7 @@ func (s *scanner) finish() {
 	// same file is masked.
 	flagged := map[string][]string{}
 	for _, f := range uniq {
-		flagged[f.File] = append(flagged[f.File], f.value)
+		flagged[f.File] = append(flagged[f.File], f.value, f.copy)
 	}
 	for i := range uniq {
 		uniq[i].Pointer = maskPointer(uniq[i].Pointer, flagged[uniq[i].File])

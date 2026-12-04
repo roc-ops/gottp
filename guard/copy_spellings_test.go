@@ -139,3 +139,22 @@ func TestAnonymizeLabelInheritsAcceptance(t *testing.T) {
 	f[anonDir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("corp-lab.zulu-labs.net", guard.KindHostname, "template.ttp")))}
 	checkRefusedFor(t, anonymizeOther(t, f), anonDir+"/notes.md", "notes", "corp-lab.zulu-labs.net")
 }
+
+// A JSON key holding another spelling (or another case) of a sample's
+// address or MAC is masked in the finding's pointer, as the value as
+// written is (#552 review).
+func TestOtherSpellingMaskedInPointer(t *testing.T) {
+	f := spellLib(t, nil)
+	for _, key := range []string{"010.000.003.077", "021a.2b3c.4d5e", "fd12:3456:789a:0:0:0:0:5", "FD12:3456:789A::5", "02:1A:2B:3C:4D:5E"} {
+		out := []guard.Outgoing{{Path: "out/doc.json", Data: []byte(`{"peers":{"` + key + `":"up"}}`), Sources: []string{anonDir + "/template.ttp"}}}
+		res, _ := guard.CheckFiles(f, out)
+		if len(res.Findings) == 0 {
+			t.Fatalf("%s: no finding", key)
+		}
+		for _, x := range res.Findings {
+			if strings.Contains(x.Pointer, key) {
+				t.Errorf("%s: pointer shows it: %q", key, x.Pointer)
+			}
+		}
+	}
+}
