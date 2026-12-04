@@ -1819,7 +1819,7 @@
                 const one = vals.length === rows.length && vals.every(v => v.length === 1 && v[0] === vals[0][0]) ? vals[0][0] : null;
                 if (rows.length >= 2 && one !== null && literalCell(one)) {
                     lits.set(n, one);
-                    prev = isAnchor(one) ? snake(one) : '';
+                    prev = isAnchor(one) && !STOPWORDS.has(one.toLowerCase()) ? snake(one) : '';
                     return;
                 }
                 const want = vals.every(v => v.length === 1) ? typeName(vals.map(v => v[0])) || prev : prev;
