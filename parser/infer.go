@@ -129,6 +129,14 @@ func yangIdent(s string) bool {
 // bound with yang=, and every other yang= is removed. The template is
 // otherwise kept byte for byte.
 //
+// A multi-input parser's schema is inferred the same way, from every
+// sample set parsed as a set of captures (each capture under its input's
+// name): its one container holds every input's top-level groups. Top-level
+// groups of different inputs are never merged: the inferrer refuses a
+// template whose top-level groups aren't each routed to exactly one
+// declared input with input= (gate 1's input-routing rule), or whose data
+// groups of different inputs share a name (gate 2's input-group-name rule).
+//
 // It fails loudly (an *InferError) on anything it can't describe: a
 // template that doesn't compile, no samples, a sample whose parse fails, a
 // group with no name or a name that isn't a plain identifier (a path, a
@@ -137,9 +145,6 @@ func yangIdent(s string) bool {
 // type, output it can't trace to a group or variable, and a schema that
 // doesn't pass gate 2.
 func (p *Parser) InferSchema(opts InferOptions) (*InferResult, error) {
-	if p.Manifest.MultiInput() {
-		return nil, ErrMultiInputUnsupported
-	}
 	if opts.NamespaceBase == "" || whitespaceRe.MatchString(opts.NamespaceBase) {
 		return nil, inferFail("the namespace base %q is empty or holds whitespace", opts.NamespaceBase)
 	}
@@ -163,6 +168,11 @@ func (p *Parser) InferSchema(opts InferOptions) (*InferResult, error) {
 	r := plain.prepare()
 	if r.compileFailure != nil {
 		return nil, inferFail("the template doesn't compile: %s", r.compileFailure.Message)
+	}
+	if p.Manifest.MultiInput() {
+		if err := r.inferRouting(); err != nil {
+			return nil, err
+		}
 	}
 	tree, err := buildInferTree(r.info)
 	if err != nil {
@@ -219,6 +229,42 @@ func (p *Parser) InferSchema(opts InferOptions) (*InferResult, error) {
 	}
 	sort.Slice(res.Files, func(i, j int) bool { return res.Files[i].Path < res.Files[j].Path })
 	return res, nil
+}
+
+// inferRouting is the schema inferrer's check of a multi-input parser's
+// routing, before it builds any list: every top-level group reads exactly
+// one declared input, the template has no <input> tag, and top-level data
+// groups of different inputs don't share a name. Otherwise two inputs'
+// records could land in one list.
+func (r *engineRun) inferRouting() error {
+	m := r.p.Manifest
+	if len(r.info.compiled.Inputs) > 0 {
+		return inferFail("the template has an <input> tag, which adds or reorders a multi-input parser's inputs, so the schema inferrer can't tell which input a group's records come from: remove it (gate 1's %s rule)", RuleInputRouting)
+	}
+	type first struct {
+		input string
+		g     *tmplGroup
+	}
+	seen := map[string]first{}
+	for _, g := range r.info.groups {
+		v, ok := inputAttr(g.cg)
+		if !ok || strings.Contains(v, ",") || m.Inputs[v] == "" {
+			return inferFail("top-level group %s (template line %d) isn't routed to exactly one declared input with input= (declared: %s), so the schema inferrer can't tell which input its records come from (gate 1's %s rule)", groupLabel(g.cg), g.tagLine, quoteAll(m.InputNames()), RuleInputRouting)
+		}
+		if g.void {
+			continue
+		}
+		name := topName(g.cg)
+		f, ok := seen[name]
+		if !ok {
+			seen[name] = first{v, g}
+			continue
+		}
+		if f.input != v {
+			return inferFail("top-level groups %s (input=%q, template line %d) and %s (input=%q, template line %d) share the name %q, so the schema inferrer would merge two inputs' records into one list: rename one (gate 2's %s rule)", groupLabel(f.g.cg), f.input, f.g.tagLine, groupLabel(g.cg), v, g.tagLine, name, RuleInputGroupName)
+		}
+	}
+	return nil
 }
 
 // filePath returns the path of the parser file name relative to the root

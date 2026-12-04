@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
 	"sort"
@@ -35,14 +36,11 @@ const (
 	BundleTemplates = "templates"
 )
 
-// SkipNoSchema, SkipUnknownVersion and SkipMultiInput are the reasons a
-// parser is left out of a schema bundle (BundleSkipped.Reason).
+// SkipNoSchema and SkipUnknownVersion are the reasons a parser is left out
+// of a schema bundle (BundleSkipped.Reason).
 const (
 	SkipNoSchema       = "the parser has no schema.yang"
 	SkipUnknownVersion = "the parser's software version is unknown"
-	// SkipMultiInput: a multi-input parser can't be checked yet, so its
-	// schema isn't proven against approved output (#477).
-	SkipMultiInput = "the parser is a multi-input parser, which schema bundles don't carry yet"
 )
 
 // BundleOptions are ExportBundle's options.
@@ -125,19 +123,28 @@ type BundleModule struct {
 	Submodules []BundleSubmodule `json:"submodules"`
 }
 
-// BundleSubmodule is a submodule of a bundle module: one command.
+// BundleSubmodule is a submodule of a bundle module: one parser.
 type BundleSubmodule struct {
 	Name     string `json:"name"`
 	Revision string `json:"revision"`
 }
 
-// BundleParser is a parser included in a bundle.
+// BundleParser is a parser included in a bundle. Its fields are declared
+// in sorted order, so bundle.yaml has sorted keys.
 type BundleParser struct {
-	Module    string `json:"module"`
-	Parser    string `json:"parser"`
-	Submodule string `json:"submodule"`
+	// Inputs is a multi-input parser's inputs: each input name its
+	// template routes with input= mapped to the full command whose
+	// captured output a consumer feeds it. Nil for a single-command
+	// parser, whose entry is then exactly as before.
+	Inputs map[string]string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
+	Module string            `json:"module" yaml:"module"`
+	// Name is a multi-input parser's name (its manifest's name); empty for
+	// a single-command parser.
+	Name      string `json:"name,omitempty" yaml:"name,omitempty"`
+	Parser    string `json:"parser" yaml:"parser"`
+	Submodule string `json:"submodule" yaml:"submodule"`
 	// Template is the rewritten template's path in the bundle folder.
-	Template string `json:"template"`
+	Template string `json:"template" yaml:"template"`
 }
 
 // BundleSkipped is a parser left out of a bundle, and why.
@@ -173,8 +180,9 @@ type bundleManifestModule struct {
 // from the library at the root of fsys, which must load cleanly. A bundle
 // has one YANG module per software version, "<platform>-<software_version>"
 // with namespace "<base>:<platform>:<software_version>" and the module name
-// as its prefix, holding one submodule per command,
-// "<module>-<command_stem>". The bundle folder <platform>/ holds yang/ (the
+// as its prefix, holding one submodule per parser,
+// "<module>-<command_stem>" (a multi-input parser is one submodule, as a
+// single-command parser is). The bundle folder <platform>/ holds yang/ (the
 // modules and submodules), templates/<platform>/<software_version>/
 // <command_stem>.ttp (each template with only yang= rewritten to name the
 // bundle module), yang-library.json (RFC 8525) and bundle.yaml (the gottp
@@ -349,8 +357,6 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 			continue
 		}
 		switch {
-		case p.Manifest.MultiInput():
-			bp.Skipped = append(bp.Skipped, BundleSkipped{Parser: p.Dir, Reason: SkipMultiInput})
 		case p.Manifest.SoftwareVersion == "unknown":
 			bp.Skipped = append(bp.Skipped, BundleSkipped{Parser: p.Dir, Reason: SkipUnknownVersion})
 		case p.Schema == nil:
@@ -582,7 +588,11 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 			tmplPath := path.Join(plat.Dir, tmplRel)
 			out.files = append(out.files, File{Path: tmplPath, Data: mb.tmpls[i]})
 			out.outgoing = append(out.outgoing, guard.Outgoing{Path: tmplPath, Data: mb.tmpls[i], Sources: []string{path.Join(p.Dir, parser.TemplateFile)}})
-			bp.Included = append(bp.Included, BundleParser{Module: module, Parser: p.Dir, Submodule: s.name, Template: tmplRel})
+			inc := BundleParser{Module: module, Parser: p.Dir, Submodule: s.name, Template: tmplRel}
+			if p.Manifest.MultiInput() {
+				inc.Name, inc.Inputs = p.Manifest.Name, maps.Clone(p.Manifest.Inputs)
+			}
+			bp.Included = append(bp.Included, inc)
 		}
 		for i, s := range mb.subs {
 			out.parsers = append(out.parsers, includedParser{p: mb.parsers[i], schema: parser.BundleSchema{Template: mb.tmpls[i], Module: module, Submodule: s.name, Files: bundleFiles}})

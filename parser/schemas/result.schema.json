@@ -514,8 +514,11 @@
                   "type": "object",
                   "additionalProperties": false,
                   "required": ["module", "parser", "submodule", "template"],
+                  "allOf": [{"if": {"required": ["name"]}, "then": {"required": ["inputs"]}}, {"if": {"required": ["inputs"]}, "then": {"required": ["name"]}}],
                   "properties": {
+                    "inputs": {"description": "A multi-input parser's inputs: each input name its template routes with input= mapped to the full command whose captured output feeds it. Absent for a single-command parser.", "type": "object", "minProperties": 2, "additionalProperties": {"type": "string", "minLength": 1}},
                     "module": {"type": "string", "minLength": 1},
+                    "name": {"description": "A multi-input parser's name. Absent for a single-command parser.", "type": "string", "minLength": 1},
                     "parser": {"type": "string", "minLength": 1},
                     "submodule": {"type": "string", "minLength": 1},
                     "template": {"type": "string", "minLength": 1}

@@ -170,7 +170,7 @@ Every error names its file, relative to the library root. `library.Load` checks 
 
 ## Multi-input parsers
 
-> **In progress.** Slices 1 to 4 of eight of [#477](https://github.com/roc-ops/gottp/issues/477) are in: gottp loads multi-input parsers, checks them (gate 1, gate 2 and the compare), parses a set of captures with them, takes the person steps on them (approve, stamp, `sample add` and `parser new`), and the sample guard and the anonymizer work over their sample sets, so exports carry them. It can't yet infer their schema, MCP still withholds them, and the editor opens them read-only.
+> **In progress.** Slices 1 to 5 of eight of [#477](https://github.com/roc-ops/gottp/issues/477) are in: gottp loads multi-input parsers, checks them (gate 1, gate 2 and the compare), parses a set of captures with them, takes the person steps on them (approve, stamp, `sample add` and `parser new`), the sample guard and the anonymizer work over their sample sets, so exports carry them, and it infers their schema and carries them in schema bundles. MCP still withholds them, and the editor opens them read-only.
 
 A multi-input parser reads the output of several commands from one device, together, into one output document. Its template routes each top-level group to exactly one input with the group attribute `input="<name>"`. The output holds one element per input, in the order the template's top-level groups first name the inputs (as gottp and Python TTP both order them; it is not the input names' order). So moving a group above another reorders the output, and the approved outputs must be approved again.
 
@@ -259,13 +259,31 @@ The loader also fails on, for a multi-input parser: a file directly under `sampl
 - **The anonymizer** anonymizes a sample set whole: selecting its folder, or any one of its captures, selects the set. One mapping covers the set's captures, its version evidence and its approved output, so a host name in `version.txt` and in `interfaces.txt` gets one fake. A version taken from a capture (`version_source: input`) is that capture, anonymized once. The self-check parses the anonymized set (`ParseInputs`, with its `expect_empty` inputs) and must reproduce the approved output with the values mapped. `anonymized: true` and `anonymizer_rules_version` mark the set in the manifest. Each capture is rewritten byte for byte but for its values (CRLF line ends and a byte order mark stay). A refusal names the capture (a `leftover`) or the set's folder (a `baseline` or `parse` failure); the local failure report holds the set's captures by input (`original_inputs`, `anonymized_inputs`). The rules version is still 2: no fake of a single-command parser's value changed.
 - **Exports:** `gottp zip export` carries a multi-input parser's sets through the guard, and `--anonymize` anonymizes them with the rest. `gottp mcp --anonymize` anonymizes them too (a set the anonymizer can't prove, because one of its captures can't be, is withheld whole), but MCP still withholds multi-input parsers (below).
 
+### Schemas and bundles of a multi-input parser
+
+- **The schema inferrer** (`(*parser.Parser).InferSchema`, `gottp schema infer <parser>`) infers a multi-input parser's schema as a single-command parser's, from its template and every sample set, each parsed as one set of captures (each under its input's name, as the check parses it). The schema's one `container <command_stem>` holds every input's top-level groups, each a list, and each outermost data group is bound with `yang=` (its `input=` is kept). Top-level groups of different inputs are never merged: before inferring anything, it refuses (an `*InferError`) a template whose top-level groups aren't each routed to exactly one declared input (gate 1's `input-routing`), or whose top-level data groups of different inputs share a name (gate 2's `input-group-name`). Groups of one input with one name are one list, as in a single-command parser. The proof is gate 2 on every sample set, so its `yang=` coverage and per-input empty checks are judged over every input's groups.
+- **Schema bundles** carry it as they carry a single-command parser ([ADR 0002](adr/0002-schema-bundle-module-per-software-version.md) holds): one submodule `<module>-<command_stem>` of its software version's module, with its one `container <command_stem>`, and its rewritten template at `templates/<platform>/<software_version>/<command_stem>.ttp` (its `input=` kept). Its folder name, the command stem, shares a namespace with single-command parsers' stems (the loader refuses a clash), so its submodule's name doesn't clash with theirs. The bundle's proof re-runs each of its sample sets against the bundle: gate 2 and the exact compare with the set's approved output. Its entry in `bundle.yaml`'s `included` (and the result's) adds its `name` and `inputs`, each input name its template routes with `input=` mapped to the full command, so a consumer knows it is a multi-input parser and which command's captured output feeds each input:
+
+  ```yaml
+  included:
+    - inputs:
+        interfaces: show interfaces brief
+        version: show version
+      module: example-os-1-2-3-a
+      name: interfaces with version
+      parser: example-os/1-2-3-a/interfaces-with-version
+      submodule: example-os-1-2-3-a-interfaces-with-version
+      template: templates/example-os/1-2-3-a/interfaces-with-version.ttp
+  ```
+
+  A single-command parser's entry has neither key, so a bundle without a multi-input parser is byte for byte what it was, and `format_version` stays 1.
+
 What gottp doesn't do with one yet:
 
-- `Captures` (one text) and `InferSchema` return `parser.ErrMultiInputUnsupported`; use `CaptureInputs` for a set.
-- **MCP** withholds it until MCP takes and returns sets of captures (slice 6), whatever the guard says of its samples: `read_parser` (for the parser or any sample id), `parse`, `check` and `infer_schema` on it return only `mcpserver.MultiInputMessage`, ending `(parser <path>)`, and a sample name or a draft template on it is refused with `WithheldMessage`, as on any parser whose samples MCP withholds (so `save_parser` refuses to save over it). `list_parsers` lists it by `name`, and `run_tests` tests it with the rest; but a run in which it fails, whose failure reports would carry its sets, returns only `mcpserver.MultiInputReportsMessage` naming it. Result documents name it with `parser.name` in place of `parser.command`.
+- `Captures` (one text) returns `parser.ErrMultiInputUnsupported`; use `CaptureInputs` for a set.
+- **MCP** withholds it until MCP takes and returns sets of captures (slice 6), whatever the guard says of its samples (and whether it has a schema): `read_parser` (for the parser or any sample id), `parse`, `check` and `infer_schema` on it return only `mcpserver.MultiInputMessage`, ending `(parser <path>)`, and a sample name or a draft template on it is refused with `WithheldMessage`, as on any parser whose samples MCP withholds (so `save_parser` refuses to save over it). `list_parsers` lists it by `name`, and `run_tests` tests it with the rest; but a run in which it fails, whose failure reports would carry its sets, returns only `mcpserver.MultiInputReportsMessage` naming it. Result documents name it with `parser.name` in place of `parser.command`.
 - **The library digest and zip import** treat sample folders as ordinary files.
-- **Schema bundles** leave it out, listed as skipped with `the parser is a multi-input parser, which schema bundles don't carry yet` (`library.SkipMultiInput`), so a multi-input parser with a `schema.yang` doesn't block its platform's bundle.
-- **The editor** lists it, by `name`, but can't open it yet: it shows `Multi-input parsers can't be opened in the editor yet (#477)` and the parser read-only (template and samples), runs no check on it, and makes no change set for it. Add sample, Approve, Generate and Save are off for it. The engine's load result marks it `multi_input: true` and gives its samples no `path`, so nothing in the editor can write over a sample folder.
+- **The editor** lists it, by `name`, but can't open it yet: it shows `Multi-input parsers can't be opened in the editor yet (#477)` and the parser read-only (template and samples), runs no check on it, and makes no change set for it. Add sample, Approve, Generate, Infer schema and Save are off for it. The engine's load result marks it `multi_input: true` and gives its samples no `path`, so nothing in the editor can write over a sample folder.
 
 ## JSON Schemas
 
@@ -462,7 +480,7 @@ Every failure, of any gate or the compare, is one `parser.Failure`: `rule`, `mes
 
 **Names.** The module is `<platform>-<software_version>-<command_stem>` and the namespace `<base>:<platform>:<software_version>:<command_stem>`, each part after the base cleaned by the folder-name rule, so a dot becomes a dash (gottp reads `.` in a `yang=` path as a separator): `Example OS` `17.3.4a` `show interfaces` gives `example-os-17-3-4a-show-interfaces`. `parser.SchemaModuleName` and `parser.SchemaNamespace` give them. The base is `InferOptions.NamespaceBase`: in a library, `(*library.Library).NamespaceBase(p)` reads it from the platform's `platform.yaml`, else `library.yaml`, else `urn:gottp:parser`. The prefix is the module name. `InferOptions.Revision` (`YYYY-MM-DD`) adds a `revision` statement; empty leaves it out. When the parser's existing `schema.yang` differs from the inferred one only in its revision, the existing revision is kept, so re-inferring an unchanged parser leaves the file as it was.
 
-**Structure.** The data sits in one `config false` container named after the command stem, so lists need no key:
+**Structure.** The data sits in one `config false` container named after the command stem, so lists need no key. A [multi-input parser](#schemas-and-bundles-of-a-multi-input-parser)'s container holds every input's top-level groups, never merging two inputs' groups:
 
 | Template | Schema |
 |---|---|
@@ -811,13 +829,12 @@ The command line keeps them in the user config folder (`os.UserConfigDir()`: `~/
 
 A **schema bundle** turns one platform's schemas into YANG modules a consumer loads, one module per software version (ADR 0002). `library.ExportBundle(fsys, opts)` builds one bundle per platform named in `opts.Platforms` (platform folders, at least one) from a library that loads cleanly. It is a person step: no MCP server offers it. It reads the library once and returns the files; it never writes, and the bundle is never written into the library.
 
-**What goes in.** Every parser of the platform, except:
+**What goes in.** Every parser of the platform, single-command and [multi-input](#schemas-and-bundles-of-a-multi-input-parser) alike, except:
 
 | Skipped (listed in `bundle.yaml` and the result, not failed) | Reason |
 |---|---|
 | a parser with no `schema.yang` | `the parser has no schema.yang` |
 | a parser whose `software_version` is `unknown` | `the parser's software version is unknown` |
-| a [multi-input parser](#multi-input-parsers), until bundles can carry one | `the parser is a multi-input parser, which schema bundles don't carry yet` |
 
 A software version with nothing left makes no module. A platform with nothing left still gets its `bundle.yaml` and `yang-library.json`.
 
@@ -826,7 +843,7 @@ A software version with nothing left makes no module. A platform with nothing le
 | | Name |
 |---|---|
 | module | `<platform>-<software_version>`, one per software version |
-| submodule | `<module>-<command_stem>`, one per command |
+| submodule | `<module>-<command_stem>`, one per parser (a [multi-input parser](#schemas-and-bundles-of-a-multi-input-parser) is one, as a single-command parser is) |
 | namespace | `<base>:<platform>:<software_version>` |
 | prefix | the module name |
 | file | `yang/<name>.yang` |
@@ -873,7 +890,7 @@ These rules compare with the previous bundle only, so **`--out` must point at th
 
 - Each template is the parser's `template.ttp` with only the module of each `yang=` rewritten: `yang="example-os-1-2-3-a-show-arp:show-arp/entries"` becomes `yang="example-os-1-2-3-a:show-arp/entries"` (`parser.RebindTemplate`). Every other byte is kept.
 - `yang-library.json` is RFC 8525's `ietf-yang-library:yang-library`: one module set named after the platform with each module, its namespace, revision and submodules (and imported modules as `import-only-module`), a schema, the operational datastore, and a `content-id` that is the SHA-256 of the YANG files.
-- `bundle.yaml` (`format_version: 1`) records the gottp version, the library's `library_id` and `library_digest`, the base namespace, the platform, the modules with their revisions and submodules, and the parsers included (with module, submodule and template) and skipped (with the reason). Keys are sorted. It holds no export time, so the same library gives the same bytes on any day.
+- `bundle.yaml` (`format_version: 1`) records the gottp version, the library's `library_id` and `library_digest`, the base namespace, the platform, the modules with their revisions and submodules, and the parsers included (with module, submodule and template, and for a [multi-input parser](#schemas-and-bundles-of-a-multi-input-parser) its `name` and `inputs`, each input mapped to its full command) and skipped (with the reason). Keys are sorted. It holds no export time, so the same library gives the same bytes on any day.
 
 **The proof.** Before returning any file, the export re-runs every included sample with its rewritten template against the bundle: `(*parser.Parser).CheckBundle` runs the parser's check with gate 2 validating against the bundle module (made of the module and all its submodules) in place of the standalone schema. Gate 2 and the exact compare with the approved output must pass (gate 1 runs too, as in any check), so an unapproved sample fails the proof. If any parser fails, the result's `proof` holds its check result with failure reports (carrying the rewritten template and the submodule), and there is no file. There is no way around the proof.
 
