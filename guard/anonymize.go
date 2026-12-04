@@ -430,6 +430,45 @@ type anonRun struct {
 	at map[string][]occ
 	// parsers are the loaded parsers by folder.
 	parsers map[string]*parser.Parser
+	// idx indexes the by-value originals and fakes, built on first use
+	// once originals is set (valueIndexes).
+	idx *anonIndexes
+}
+
+// anonIndexes are the run's value indexes (#550): rewrite and guardFile
+// look every original or fake up in a text in one pass.
+type anonIndexes struct {
+	// byValue are the by-value originals (byValue), in originals order;
+	// orig indexes them in any case.
+	byValue []string
+	orig    *valueIndex
+	// fakes are each original's fake and its case variants (caseVariants),
+	// each once; fake indexes them byte for byte.
+	fakes []string
+	fake  *valueIndex
+}
+
+func (r *anonRun) valueIndexes() *anonIndexes {
+	if r.idx != nil {
+		return r.idx
+	}
+	x := &anonIndexes{}
+	seen := map[string]bool{}
+	for _, o := range r.originals {
+		if byValue(o) {
+			x.byValue = append(x.byValue, o)
+		}
+		for _, f := range caseVariants(r.mapping[o]) {
+			if !seen[f] {
+				seen[f] = true
+				x.fakes = append(x.fakes, f)
+			}
+		}
+	}
+	x.orig = newValueIndex(x.byValue, true)
+	x.fake = newValueIndex(x.fakes, false)
+	r.idx = x
+	return x
 }
 
 // occ is one place a value stands in a text: text[start:end] == orig.
@@ -988,22 +1027,30 @@ func (r *anonRun) rewrite(text string, at []occ) (string, map[string]bool, []str
 			occs = append(occs, o)
 		}
 	}
-	ft := newFoldText(text)
-	for _, o := range r.originals {
-		if !byValue(o) {
-			continue
+	x := r.valueIndexes()
+	// The by-value copies standing on their own, in originals order, then in
+	// text order: the order ties are settled in below.
+	type hit struct{ v, s, e int }
+	var hits []hit
+	x.orig.each(text, func(v, s, e int) {
+		if bounded(text, s, e) {
+			hits = append(hits, hit{v, s, e})
 		}
+	})
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].v != hits[j].v {
+			return hits[i].v < hits[j].v
+		}
+		return hits[i].s < hits[j].s
+	})
+	for _, h := range hits {
+		o := x.byValue[h.v]
 		fake := r.mapping[o]
-		for _, m := range ft.matches(o) {
-			if !bounded(text, m[0], m[1]) {
-				continue
-			}
-			seg := text[m[0]:m[1]]
-			if seg == o {
-				occs = append(occs, occ{start: m[0], end: m[1], orig: o, rep: fake, exact: true})
-			} else {
-				occs = append(occs, occ{start: m[0], end: m[1], orig: o, rep: caseLike(seg, fake)})
-			}
+		seg := text[h.s:h.e]
+		if seg == o {
+			occs = append(occs, occ{start: h.s, end: h.e, orig: o, rep: fake, exact: true})
+		} else {
+			occs = append(occs, occ{start: h.s, end: h.e, orig: o, rep: caseLike(seg, fake)})
 		}
 	}
 	sort.SliceStable(occs, func(i, j int) bool {
@@ -1036,31 +1083,29 @@ func (r *anonRun) rewrite(text string, at []occ) (string, map[string]bool, []str
 	}
 	keep(len(text))
 	out := b.String()
+	// A by-value original is left when a copy of it in any case stands
+	// within a span copied from text: any copy when GlueChecked, else one
+	// standing on its own in out.
+	isLeft := map[int]bool{}
+	x.orig.each(out, func(v, s, e int) {
+		if isLeft[v] {
+			return
+		}
+		// The last kept span starting at or before s.
+		k := sort.Search(len(keptSpans), func(i int) bool { return keptSpans[i][0] > s }) - 1
+		if k < 0 || e > keptSpans[k][1] {
+			return
+		}
+		o := x.byValue[v]
+		if GlueChecked(r.kinds[o], o) || bounded(out, s, e) {
+			isLeft[v] = true
+		}
+	})
 	var left []string
-	for _, o := range r.originals {
-		if !byValue(o) {
-			continue
-		}
-		glued := GlueChecked(r.kinds[o], o)
-		for _, k := range keptSpans {
-			if leftIn(out, k[0], k[1], o, glued) {
-				left = append(left, o)
-				break
-			}
-		}
+	for _, v := range sortedKeys(isLeft) {
+		left = append(left, x.byValue[v])
 	}
 	return out, used, left
-}
-
-// leftIn reports whether out[from:to] holds a copy of v in any case: any
-// copy when glued, else one standing on its own in out.
-func leftIn(out string, from, to int, v string, glued bool) bool {
-	for _, m := range newFoldText(out[from:to]).matches(v) {
-		if glued || bounded(out, from+m[0], from+m[1]) {
-			return true
-		}
-	}
-	return false
 }
 
 // HoldsCopy reports whether text holds a copy of a value of the given kind
@@ -1702,30 +1747,21 @@ func (r *anonRun) guardFile(dir string, files map[string][]byte) ([]byte, error)
 	}
 	sort.Strings(names)
 	for _, p := range names {
-		text := string(files[p])
-		var leaves []jsonLeaf
-		if strings.HasSuffix(p, ".json") {
-			leaves, _ = walkJSON(files[p])
-		}
-		for _, v := range r.originals {
-			// The fake, and each case variant of it written for a copy in
-			// another case.
-			for _, fake := range caseVariants(r.mapping[v]) {
-				if !containsFake(text, leaves, fake) {
-					continue
-				}
-				k := [3]string{relTo(dir, p), KindAnonymized, fake}
-				if have[k] {
-					continue
-				}
-				have[k] = true
-				added = true
-				gf.Accepted = append(gf.Accepted, Acceptance{
-					Value: fake, Kind: KindAnonymized, Scope: k[0],
-					Reason:     fmt.Sprintf("Fake value made by the anonymizer (rules version %d).", AnonymizerRulesVersion),
-					AcceptedBy: r.opts.By, AcceptedAt: r.opts.At,
-				})
+		// Each fake, and each case variant of one written for a copy in
+		// another case, the file holds: in originals order, a fake's
+		// variants in caseVariants order.
+		for _, fake := range r.fakesIn(files[p], strings.HasSuffix(p, ".json")) {
+			k := [3]string{relTo(dir, p), KindAnonymized, fake}
+			if have[k] {
+				continue
 			}
+			have[k] = true
+			added = true
+			gf.Accepted = append(gf.Accepted, Acceptance{
+				Value: fake, Kind: KindAnonymized, Scope: k[0],
+				Reason:     fmt.Sprintf("Fake value made by the anonymizer (rules version %d).", AnonymizerRulesVersion),
+				AcceptedBy: r.opts.By, AcceptedAt: r.opts.At,
+			})
 		}
 	}
 	if !added {
@@ -1734,16 +1770,35 @@ func (r *anonRun) guardFile(dir string, files map[string][]byte) ([]byte, error)
 	return gf.Encode()
 }
 
-func containsFake(text string, leaves []jsonLeaf, fake string) bool {
-	if strings.Contains(text, fake) {
-		return true
-	}
-	for _, l := range leaves {
-		if strings.Contains(l.value, fake) {
-			return true
+// fakesIn returns the fakes (and case variants of them) a file holds, in
+// its text or, for a JSON file, in a decoded string or key: each once, in
+// the order of anonIndexes.fakes.
+func (r *anonRun) fakesIn(data []byte, isJSON bool) []string {
+	x := r.valueIndexes()
+	found := map[int]bool{}
+	add := func(v, _, _ int) { found[v] = true }
+	x.fake.each(string(data), add)
+	if isJSON {
+		leaves, _ := walkJSON(data)
+		for _, l := range leaves {
+			x.fake.each(l.value, add)
 		}
 	}
-	return false
+	var out []string
+	for _, v := range sortedKeys(found) {
+		out = append(out, x.fakes[v])
+	}
+	return out
+}
+
+// sortedKeys returns the keys of m, in order.
+func sortedKeys(m map[int]bool) []int {
+	out := make([]int, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Ints(out)
+	return out
 }
 
 // rescanValues runs the re-scan again and returns its unaccepted findings
