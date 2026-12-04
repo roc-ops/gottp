@@ -198,8 +198,8 @@ test('only a timezone joins a date-time, not any capitalised word after it (#514
     assert.deepEqual(spans('12/04/2026 07:08:17 DOWN'), ['12/04/2026 07:08:17']);
     assert.deepEqual(spans('18   online  2000-01-01 00:00:00 2000-01-01 00:00:00 ONT is reset'), ['2000-01-01 00:00:00', '2000-01-01 00:00:00']);
     assert.deepEqual(spans('Last change 2026-12-04 07:08:17 LAST'), ['2026-12-04 07:08:17']);
-    // Timezones do.
-    for (const z of ['UTC', 'GMT', 'Z', 'EST', 'EDT', 'PDT', 'MSK', 'CEST', 'JST', 'AEST', 'NZDT', '+05:30']) {
+    // Timezones do (cisco_xr ping prints "Fri Dec 22 17:30:39.512 BRA").
+    for (const z of ['UTC', 'GMT', 'Z', 'EST', 'EDT', 'PDT', 'MSK', 'CEST', 'JST', 'AEST', 'NZDT', 'BRA', 'BRT', '+05:30']) {
         assert.deepEqual(spans(`at 2026-12-04 07:08:17 ${z} now`), [`2026-12-04 07:08:17 ${z}`], z);
     }
     // A zone after the year when the clock is first (cisco_ios show ip

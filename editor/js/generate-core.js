@@ -413,7 +413,7 @@
     // is not part of it.
     const ZONES = new Set(['UTC', 'UT', 'GMT', 'Z', 'ZULU', 'UCT', 'EST', 'EDT', 'CST', 'CDT', 'MST', 'MDT', 'PST', 'PDT', 'AKST', 'AKDT', 'HST', 'AST', 'ADT', 'NST', 'NDT',
         'MSK', 'WET', 'WEST', 'BST', 'IST', 'CET', 'CEST', 'MET', 'MEST', 'EET', 'EEST', 'SAST', 'JST', 'KST', 'HKT', 'SGT', 'PHT', 'WIB', 'ICT', 'PKT', 'GST',
-        'AEST', 'AEDT', 'ACST', 'ACDT', 'AWST', 'NZST', 'NZDT', 'ART', 'BRT', 'CLT', 'COT', 'PET', 'VET']);
+        'AEST', 'AEDT', 'ACST', 'ACDT', 'AWST', 'NZST', 'NZDT', 'ART', 'BRT', 'BRA', 'BRST', 'AMT', 'CLT', 'COT', 'PET', 'VET', 'UYT', 'PYT', 'BOT', 'ECT', 'IDT', 'TRT']);
     const NOT_ZONE = new Set(['LAST', 'LIST', 'LOST', 'HOST', 'POST', 'MOST', 'TEST', 'BEST', 'REST', 'FAST', 'PAST', 'CAST', 'COST', 'DIST', 'JUST', 'MUST', 'EAST', 'FIRST', 'BURST', 'WORST']);
     const isZone = w => ZONES.has(w) || (/^[A-Z]{1,3}[SD]T$/.test(w) && !NOT_ZONE.has(w)) || /^[+-]\d{2}:?\d{2}$/.test(w);
 
