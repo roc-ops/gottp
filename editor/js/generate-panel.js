@@ -188,14 +188,15 @@
      *
      * @param {object} a {engine, source (checkCandidate's), samples
      *   ([{name, text}], for the prompt and feedback), runner (a loaded
-     *   ModelRunner, or null), command, referenceDoc, signal, onStep(text)}
+     *   ModelRunner, or null), command, referenceDoc, signal, onStep(text),
+     *   explain (the heuristic writes its <doc> of notes, #562)}
      * @returns {Promise<{candidates: Array, heuristic: object, best: object}>}
      *   candidates best first. An abort (signal) rejects with an AbortError.
      */
     async function generateCandidates(a) {
         const step = a.onStep || (() => {});
         step('Checking the heuristic draft…');
-        const heuristicTemplate = GC.heuristicTemplate(a.samples);
+        const heuristicTemplate = GC.heuristicTemplate(a.samples, { explain: !!a.explain });
         const heuristic = withMeta(await GC.checkCandidate(a.engine, a.source, heuristicTemplate, { generator: 'heuristic' }), { label: 'heuristic' });
         const out = [heuristic];
         if (a.runner) {
@@ -564,6 +565,7 @@
                 const res = await generateCandidates({
                     engine: this.engine, source: src.check, samples: src.samples, runner: this.modelState === 'ready' ? this.runner : null,
                     command: src.command, referenceDoc: doc && doc.text, signal, onStep: t => this.setStatus(t),
+                    explain: this.app.state.explainTemplates !== false,
                 });
                 this.candidates = res.candidates;
                 this.refineRound = 0;

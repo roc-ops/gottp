@@ -77,3 +77,15 @@ test('readEditorOptions reads the theme and the per-theme colours (v4, #573)', (
     // A v3 save keeps its sourceMapColors for the migration to dark.
     assert.deepEqual(S.readEditorOptions('{"v":3,"sourceMapColors":{"a":{"color":"#000000","opacity":1}}}').sourceMapColors, { a: { color: '#000000', opacity: 1 } });
 });
+
+test('readEditorOptions reads "Explain generated templates" (#562): on unless saved off', () => {
+    assert.equal(S.readEditorOptions(null).explainTemplates, true);
+    assert.equal(S.readEditorOptions('{bad').explainTemplates, true);
+    // Saves from before #562 never wrote it: on, at any version.
+    assert.equal(S.readEditorOptions('{"v":4,"theme":"light"}').explainTemplates, true);
+    assert.equal(S.readEditorOptions('{"v":4,"explainTemplates":false}').explainTemplates, false);
+    assert.equal(S.readEditorOptions('{"v":4,"explainTemplates":true}').explainTemplates, true);
+    assert.equal(S.readEditorOptions('{"v":4,"explainTemplates":"no"}').explainTemplates, true);
+    // No version bump: the key is new, so no older save holds a stale value.
+    assert.equal(S.OPTIONS_VERSION, 4);
+});

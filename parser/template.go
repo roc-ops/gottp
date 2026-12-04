@@ -211,6 +211,8 @@ type templateXML struct {
 	// vars and lookups are the <vars> (or <variables>, <v>) and <lookup>
 	// tags, in order.
 	vars, lookups []xmlTag
+	// docs are the <doc> tags, in order (#562).
+	docs []xmlDoc
 	// err is set when the template isn't XML gate 1 can read.
 	err error
 }
@@ -219,6 +221,19 @@ type templateXML struct {
 type xmlTag struct {
 	line  int
 	attrs map[string]string
+}
+
+// xmlDoc is a <doc> tag and where it stands.
+type xmlDoc struct {
+	xmlTag
+	// top is set when only blank text and comments come before it in
+	// the template, or in its one <template> wrapper.
+	top bool
+	// inGroup is set when it is inside a <group>.
+	inGroup bool
+	// text is set when its body holds text that isn't blank; child is set
+	// when it holds a tag.
+	text, child bool
 }
 
 type xmlTemplateTag struct {
@@ -237,6 +252,10 @@ func readTemplateXML(text string) *templateXML {
 	d.Strict = false
 	d.Entity = xml.HTMLEntity
 	var stack []string
+	// content[i] is set once stack[i] holds a tag, or text that isn't
+	// blank (a <doc> must come before both; #562).
+	var content []bool
+	doc := -1 // the open <doc>'s index in out.docs, or -1
 	seen := map[int]bool{}
 	for {
 		// Tokens are contiguous, so a token starts where the last ended.
@@ -274,6 +293,23 @@ func readTemplateXML(text string) *templateXML {
 					out.vars = append(out.vars, tag)
 				}
 			}
+			if name == "doc" {
+				dt := xmlDoc{xmlTag: xmlTag{line: line, attrs: map[string]string{}}, top: true}
+				for _, a := range t.Attr {
+					dt.attrs[strings.ToLower(a.Name.Local)] = a.Value
+				}
+				for i, s := range stack {
+					dt.inGroup = dt.inGroup || s == "group"
+					dt.top = dt.top && (s == "_root_" || s == "template") && (i < len(stack)-1 || !content[i])
+				}
+				out.docs = append(out.docs, dt)
+			}
+			if len(stack) > 0 {
+				content[len(content)-1] = true
+				if stack[len(stack)-1] == "doc" && doc >= 0 {
+					out.docs[doc].child = true
+				}
+			}
 			if name == "group" {
 				inGroups := true
 				for _, s := range stack {
@@ -284,11 +320,29 @@ func readTemplateXML(text string) *templateXML {
 				}
 			}
 			stack = append(stack, name)
+			content = append(content, false)
+			if name == "doc" {
+				doc = len(out.docs) - 1
+			}
 		case xml.EndElement:
 			if len(stack) > 0 {
+				if stack[len(stack)-1] == "doc" {
+					doc = -1
+				}
 				stack = stack[:len(stack)-1]
+				content = content[:len(content)-1]
+			}
+		case xml.ProcInst, xml.Directive:
+			if len(content) > 0 {
+				content[len(content)-1] = true
 			}
 		case xml.CharData:
+			if strings.TrimSpace(string(t)) != "" && len(content) > 0 {
+				content[len(content)-1] = true
+				if doc >= 0 && stack[len(stack)-1] == "doc" {
+					out.docs[doc].text = true
+				}
+			}
 			outside := true
 			for _, s := range stack {
 				if s != "_root_" && s != "template" {

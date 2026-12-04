@@ -56,6 +56,9 @@
      * 4 (#573): theme, and the custom highlight colours per theme
      * (sourceMapColorsByTheme, {dark, light}); an older sourceMapColors
      * becomes the dark theme's (HighlightColors.customColorsFromSaved).
+     * explainTemplates (#562, "Explain generated templates") came with no
+     * new version: no save before it holds the key, so it is read
+     * whenever it is a boolean, and is on otherwise.
      */
     const OPTIONS_VERSION = 4;
 
@@ -80,13 +83,14 @@
      * isn't a choice the person made. sourceMapColors (before version 4)
      * and sourceMapColorsByTheme's dark and light are passed through with
      * their well-formed colours. theme is "system" (the default), "light"
-     * or "dark". version is the stored version (0 when there is none). Bad
-     * JSON gives the defaults.
+     * or "dark". explainTemplates (the Generate heuristic's <doc> notes,
+     * #562) is on unless saved off. version is the stored version (0 when
+     * there is none). Bad JSON gives the defaults.
      * @param {string|null} raw
-     * @returns {{sourceMapsEnabled: boolean, version: number, theme: string, sourceMapColors?: object, sourceMapColorsByTheme?: object}}
+     * @returns {{sourceMapsEnabled: boolean, version: number, theme: string, explainTemplates: boolean, sourceMapColors?: object, sourceMapColorsByTheme?: object}}
      */
     function readEditorOptions(raw) {
-        const out = { sourceMapsEnabled: true, version: 0, theme: 'system' };
+        const out = { sourceMapsEnabled: true, version: 0, theme: 'system', explainTemplates: true };
         let o = null;
         try {
             o = raw ? JSON.parse(raw) : null;
@@ -104,6 +108,9 @@
         }
         if (o.theme === 'light' || o.theme === 'dark' || o.theme === 'system') {
             out.theme = o.theme;
+        }
+        if (typeof o.explainTemplates === 'boolean') {
+            out.explainTemplates = o.explainTemplates;
         }
         // Only well-formed colours: the editor reads .color and .opacity.
         if (isObject(o.sourceMapColors)) {

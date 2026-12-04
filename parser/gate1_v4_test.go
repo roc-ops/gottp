@@ -273,15 +273,15 @@ func TestGate1V4OlderVersionsUnchanged(t *testing.T) {
 	}
 	w := *v4
 	w.Version, w.Description = v3.Version, v3.Description
-	w.Tags = slices.DeleteFunc(slices.Clone(w.Tags), func(s string) bool { return s == "lookup" || s == "vars" })
+	w.Tags = slices.DeleteFunc(slices.Clone(w.Tags), func(s string) bool { return s == "lookup" || s == "vars" || s == "doc" })
 	w.TagConditions = nil
 	w.Functions = slices.DeleteFunc(slices.Clone(w.Functions), func(s string) bool { return s == "lookup" })
 	w.Conditions = maps.Clone(w.Conditions)
 	delete(w.Conditions, "lookup")
 	if !reflect.DeepEqual(&w, v3) {
-		t.Errorf("v4 is more than v3 plus lookup and vars:\n%+v\n%+v", &w, v3)
+		t.Errorf("v4 is more than v3 plus lookup, vars and doc:\n%+v\n%+v", &w, v3)
 	}
-	if v4.TagConditions["lookup"] != "sample-legend" || v4.TagConditions["vars"] != "named-regexes" || v4.Conditions["lookup"] != "add-field" {
+	if v4.TagConditions["lookup"] != "sample-legend" || v4.TagConditions["vars"] != "named-regexes" || v4.Conditions["lookup"] != "add-field" || v4.TagConditions["doc"] != "top-of-template" {
 		t.Errorf("v4 conditions: tags %v, functions %v", v4.TagConditions, v4.Conditions)
 	}
 }

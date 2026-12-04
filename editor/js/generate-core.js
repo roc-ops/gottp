@@ -13,7 +13,9 @@
  *   as template syntax: "&", "<" and ">" as entities, and a word holding
  *   "{{" or "}}" captured, or ignore()d on a void line; under allowlist
  *   version 4, lookup() with add_field of a legend the void group
- *   ignores, and <vars> regexes read by re("NAME"), #561).
+ *   ignores, and <vars> regexes read by re("NAME"), #561). With
+ *   opts.explain, a <doc> of fixed-text notes about its choices comes
+ *   first (explainNotes, #562).
  * - checkCandidate(engine, source, template, opts): gate 1 (and gate 2 when
  *   a schema is given) from the engine itself (engineCheck and engineParse
  *   of js/wasm-bridge.js), never a re-implementation of the gates.
@@ -50,7 +52,9 @@
     // 12: allowlist version 4 (#561): a code column reads a lookup built
     //    from the legend the void group ignores, and an optional MAC is a
     //    <vars> regex with its alternation.
-    const GENERATOR_VERSION = 'generate-core/12';
+    // 13: with opts.explain, a <doc> of fixed-text notes about its choices
+    //    at the top (allowlist version 4, #562).
+    const GENERATOR_VERSION = 'generate-core/13';
 
     // ------------------------------------------------------------ samples
 
@@ -4479,13 +4483,15 @@
      * meanings is left out of its table, and so is a pair whose meaning
      * holds what reads as the next entry (swallowsEntry): gate 1 refuses
      * it, and cutting it short would give a pair the legend doesn't hold
-     * as an entry. Returns [{name, pairs: Map}].
+     * as an entry. Returns [{name, pairs: Map, lines}], lines the legend
+     * lines that hold a pair of the table.
      */
     function legendTables(ctx, all) {
         const voided = new Set(ctx.voidLines.filter(L => ctx.voidTextOf && ctx.voids.has(ctx.voidTextOf.get(L))));
         const data = matchMap(dataEntries(ctx.groups), [...voided]);
         const byName = new Map();
         const conflict = new Map();
+        const from = new Map(); // name -> the legend lines read into it
         all.forEach(lines => {
             let name = null;
             let last = -2;
@@ -4501,7 +4507,9 @@
                 if (!byName.has(name)) {
                     byName.set(name, new Map());
                     conflict.set(name, new Set());
+                    from.set(name, []);
                 }
+                from.get(name).push(L);
                 const t = byName.get(name);
                 pairs.forEach(p => {
                     if (swallowsEntry(p.meaning)) return;
@@ -4513,7 +4521,9 @@
         const out = [];
         byName.forEach((t, name) => {
             conflict.get(name).forEach(k => t.delete(k));
-            if (t.size > 0 && /^[a-z_][a-z0-9_]*$/.test(name)) out.push({ name, pairs: t });
+            // The legend lines holding a pair the table keeps (#562).
+            const lines = from.get(name).filter(L => legendPairs(L.raw).some(p => t.get(p.key) === p.meaning));
+            if (t.size > 0 && /^[a-z_][a-z0-9_]*$/.test(name)) out.push({ name, pairs: t, lines });
         });
         return out;
     }
@@ -4644,6 +4654,7 @@
                 // exclude()).
                 budget.out = true;
                 built = buildHeuristic(list);
+                built.noSim = true;
                 guardCatchAll(built.ctx, built.groups);
                 guardUntyped(built.ctx, built.groups, built.all);
             }
@@ -4659,7 +4670,120 @@
             out.push('<group void="">', ...ctx.voids.keys(), '</group>');
         }
         groups.forEach(g => renderGroup(g, out));
+        if (opts.explain && out.length) {
+            out.unshift('<doc>', ...explainNotes(list, ctx, groups, built.tables || [], !!built.noSim).map(xmlText), '</doc>');
+        }
         return out.join('\n') + (out.length ? '\n' : '');
+    }
+
+    // ------------------------------------------------ explanations (#562)
+
+    /**
+     * lineList writes sample lines as "sample 1 lines 2-3, 7; sample 2
+     * line 4": each sample by its place in the list given (never its
+     * name, which may hold a host name), its lines numbered from 1, runs
+     * joined, at most 6 runs a sample and 3 samples.
+     */
+    function lineList(lines, order) {
+        const bySample = new Map();
+        lines.forEach(L => {
+            const k = order.get(L.sample);
+            if (!bySample.has(k)) bySample.set(k, new Set());
+            bySample.get(k).add(L.index + 1);
+        });
+        const keys = [...bySample.keys()].sort((a, b) => a - b);
+        const parts = keys.slice(0, 3).map(k => {
+            const ns = [...bySample.get(k)].sort((a, b) => a - b);
+            const runs = [];
+            ns.forEach(n => {
+                const r = runs[runs.length - 1];
+                if (r && r[1] === n - 1) r[1] = n;
+                else runs.push([n, n]);
+            });
+            const shown = runs.slice(0, 6).map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`));
+            if (runs.length > 6) shown.push(`and ${runs.length - 6} more runs`);
+            return `sample ${k} line${ns.length > 1 ? 's' : ''} ${shown.join(', ')}`;
+        });
+        if (keys.length > 3) parts.push(`and ${keys.length - 3} more samples`);
+        return parts.join('; ');
+    }
+
+    /** nameList joins names, at most max of them. */
+    const nameList = (ns, max = 12) => ns.slice(0, max).join(', ') + (ns.length > max ? `, and ${ns.length - max} more` : '');
+
+    /**
+     * explainNotes is the text of the <doc> heuristicTemplate writes with
+     * opts.explain (#562): fixed sentences about its choices, naming only
+     * sample line numbers and the names the template itself defines
+     * (groups, fields, tables), never a sample's text or name. What gate 1
+     * checks (a lookup's legend source) is kept apart from the heuristic's
+     * own reading of the samples. Returns its lines, as plain text.
+     */
+    function explainNotes(list, ctx, groups, tables, noSim) {
+        const order = new Map(list.map((s, i) => [s.name, i + 1]));
+        const notes = [
+            `Generated by ${GENERATOR_VERSION} (the Generate heuristic) from ${list.length} sample${list.length === 1 ? '' : 's'}: fixed text about its choices, for people. Gate 1 never reads these notes.`,
+            'Sample lines are numbered from 1, samples in the order they were given.',
+        ];
+        const vars = [];
+        const walk = (gs, fn, parent) => gs.forEach(g => {
+            fn(g, parent);
+            walk(g.children, fn, g);
+        });
+        walk(groups, g => g.lines.forEach(tl => tl.parts.filter(isVar).forEach(p => vars.push({ p, tl }))));
+        if (tables.length) {
+            notes.push('', 'Facts gate 1 checks against the samples:');
+            tables.forEach(t => {
+                const readers = [];
+                vars.forEach(({ p }) => {
+                    const r = `${p.name} reads it, adding ${p.lookup && p.lookup.field}`;
+                    if (p.lookup && p.lookup.table === t.name && !readers.includes(r)) readers.push(r);
+                });
+                notes.push(`- lookup ${t.name}: its pairs are the legend ${lineList(t.lines, order)} hold${t.lines.length === 1 ? 's' : ''}, which the void group ignores; ${readers.join('; ')}`);
+            });
+        }
+        notes.push('', "The heuristic's choices (its own reading of the samples):");
+        const kept = [...new Set(ctx.voidLines.filter(L => ctx.voidTextOf && ctx.voids.has(ctx.voidTextOf.get(L))))];
+        if (kept.length) {
+            const kinds = [['header lines', []], ['separator lines', []], ['legend lines', []], ['other text with no values', []]];
+            kept.forEach(L => {
+                const k = L.kind === 'sep' ? 1 : legendPairs(L.raw).length >= 2 ? 2 : L.overSep || L.overRows || L.stack ? 0 : 3;
+                kinds[k][1].push(L);
+            });
+            const said = kinds.filter(k => k[1].length).map(([what, ls]) => `${what} (${lineList(ls, order)})`);
+            notes.push(`- void group: ignores ${kept.length === 1 ? '1 sample line, which reaches' : `${kept.length} sample lines, which reach`} no output: ${said.join('; ')}`);
+        }
+        const macs = [...new Set(vars.filter(({ p, tl }) => tl.vars && p.opt && !p.rest && p.type === 'mac').map(({ p }) => p.name))];
+        if (macs.length) {
+            notes.push(`- <vars> ${OPT_MAC}: an optional MAC address, a regex with | written in <vars> since | can't be written inside re(); ${nameList(macs)} read${macs.length === 1 ? 's' : ''} it`);
+        }
+        // A group with no lines and no child groups isn't written
+        // (renderGroup), so no note names it.
+        const written = g => g.lines.length > 0 || g.children.length > 0;
+        walk(groups, (g, parent) => {
+            if (!written(g)) return;
+            const fields = [];
+            g.lines.forEach(tl => tl.parts.filter(isVar).forEach(p => {
+                [p.keyName, p.name, p.lookup && p.lookup.field].forEach(n => {
+                    if (n && !fields.includes(n)) fields.push(n);
+                });
+            }));
+            const kids = g.children.filter(written).map(c => c.name);
+            const where = parent ? ` (in ${parent.name})` : '';
+            const shape = g.list ? 'a list, one record per line its first line matches' : 'one record';
+            const parts = [`- group ${g.name}${where}: ${shape}`];
+            if (fields.length) parts.push(`fields ${nameList(fields)}`);
+            if (kids.length) parts.push(`groups ${nameList(kids)}`);
+            notes.push(parts.join('; '));
+        });
+        const excluded = [...new Set(vars.filter(({ p }) => p.exclude).map(({ p }) => p.name))];
+        if (excluded.length) {
+            notes.push(`- ${nameList(excluded)}: exclude() drops the record a header line the void group ignores would also make`);
+        }
+        if (noSim) {
+            notes.push('- built without checking its lines against the samples (the time limit ran out): no exclude() and no lookup; check its output');
+        }
+        return notes;
     }
 
     // ------------------------------------------------- checking candidates
@@ -4898,7 +5022,7 @@
     const SYSTEM = `You write TTP (Template Text Parser) templates that turn network device CLI output into structured data.
 
 TEMPLATE RULES (a template that breaks one is rejected)
-- Use only <group> tags (attributes name, void="" and method="table"). No <vars>, <macro>, <lookup>, <input>, <output>, <doc>. Every template line is inside a group.
+- Use only <group> tags (attributes name, void="" and method="table"). No <vars>, <macro>, <lookup>, <input>, <output>. Every template line is inside a group. One <doc> of plain-text notes may come first, before every group; it changes nothing.
 - Copy a data line from the input: keep the fixed words, replace each changing value with {{ name }}. Leading spaces must match the input exactly; runs of spaces between words match any amount of space.
 - {{ name }} matches one word. Patterns: DIGIT, WORD, IP, IPV6, PREFIX, PREFIXV6, MAC, ORPHRASE (one or more words), PHRASE, ROW, re("regex"). Types: to_int, to_float. Collecting: joinmatches, to_list.
 - Every word holding a digit on a data line must be inside a {{ variable }}. Never write a number into the template as fixed text.
