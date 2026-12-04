@@ -108,6 +108,14 @@
      */
     const PROMPT_LINE = /^([A-Za-z0-9][\w.@:/()~-]*)[#>]\s*([A-Za-z].*)$/;
 
+    /**
+     * A session-setup command a scripted capture often types before the
+     * real one ("terminal length 0", "enable", "set cli screen-length 0"):
+     * it says nothing about which command the capture is of, so textKey
+     * skips it and reads the next prompt line.
+     */
+    const SETUP_COMMAND = /^(?:en(?:a(?:b(?:le?)?)?)?|term(?:inal)?\s+(?:len(?:gth)?|width|pager|exec|mon(?:itor)?|no)\b.*|set\s+cli\b.*|screen-length\b.*|no\s+page|terminal\s+datadump)\s*$/i;
+
     /** promptCommand is the command typed after a prompt on line t, or null. */
     function promptCommand(t) {
         const m = PROMPT_LINE.exec(t);
@@ -172,6 +180,9 @@
             }
             const cmd = promptCommand(t);
             if (cmd !== null) {
+                if (SETUP_COMMAND.test(cmd.trim())) {
+                    continue;
+                }
                 return `cmd:${norm(cmd)}`;
             }
             if (inLegend && /^\s/.test(line)) {

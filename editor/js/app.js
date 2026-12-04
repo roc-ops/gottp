@@ -2625,6 +2625,14 @@ class GottpEditor {
             this.dismissedInputHints.add(key);
             this.saveStateToStorage();
             this.updateInputHint();
+            // The button is gone now; keep keyboard focus useful: the next
+            // hint's Dismiss if another group shows, else the Input editor.
+            const next = el.hidden ? null : el.querySelector('button');
+            if (next) {
+                next.focus();
+            } else if (typeof inputEditor !== 'undefined' && inputEditor && typeof inputEditor.focus === 'function') {
+                inputEditor.focus();
+            }
         });
         el.append(dismiss);
     }

@@ -241,3 +241,16 @@ test('there is no merge API any more (#567: hint only)', () => {
         assert.equal(H[k], undefined, k);
     }
 });
+
+test('textKey skips session-setup commands before the real one', () => {
+    assert.equal(H.textKey('R1#terminal length 0\nR1#show ip route\n'), 'cmd:show ip route');
+    assert.equal(H.textKey('Router>enable\nRouter#show interfaces\n'), 'cmd:show interfaces');
+    assert.equal(H.textKey('user@host> set cli screen-length 0\nuser@host> show route\n'), 'cmd:show route');
+    const groups = H.sameCommandGroups([
+        { name: 'routes', text: 'R1#terminal length 0\nR1#show ip route\nS 192.0.2.0/24 via 198.51.100.1\n' },
+        { name: 'version', text: 'R1#terminal length 0\nR1#show version\nCisco IOS Software\n' },
+    ]);
+    assert.deepEqual(groups, []);
+    // "enable" alone isn't mistaken for a longer command starting "en".
+    assert.equal(H.textKey('R1#environment status\n'), 'cmd:environment status');
+});
