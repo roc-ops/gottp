@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/roc-ops/gottp/internal/compiled"
+	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/smhook"
 )
 
@@ -63,5 +64,61 @@ interface {{ name }}
 	}
 	if !reflect.DeepEqual(unused, []string{"p"}) {
 		t.Errorf("unused matches of groups %v, want [p]", unused)
+	}
+}
+
+// An unconditional set() line (only set() variables, no text) has no regex
+// in TTP: its value is a group default. It matches no sample line, so the
+// source map has no match of it, used or unused, in a flat group, a group
+// with children or a streamed parse (#565).
+func TestSourceMapDetailSetOnlyLineMatchesNothing(t *testing.T) {
+	const input = "C        192.0.2.0/25 is directly connected, Gi0/0\nO        203.0.113.0/24 [110/2] via 198.51.100.1, 00:01:02, Gi0/1\n"
+	for name, tmpl := range map[string]string{
+		"flat": `<group name="routes*">
+{{ proto }}        {{ prefix | PREFIX }} [{{ ad | DIGIT }}/{{ metric | DIGIT }}] via {{ nexthop | IP }}, {{ age }}, {{ iface }}
+{{ mask | set("subnet_mask") }}
+</group>`,
+		"first line": `<group name="routes*">
+{{ mask | set("subnet_mask") }}
+{{ proto }}        {{ prefix | PREFIX }} is directly connected, {{ iface }}
+</group>`,
+		"record and set": `<group name="routes*">
+{{ proto | record("p") }}        {{ prefix | PREFIX }} is directly connected, {{ iface }}
+  {{ kind | set("p") }}  {{ mask | set("subnet_mask") }}
+</group>`,
+		"children": `<group name="routes*">
+{{ proto }}        {{ prefix | PREFIX }} is directly connected, {{ iface }}
+{{ mask | set("subnet_mask") }}
+<group name="via">
+{{ proto }}        {{ prefix | PREFIX }} [{{ ad | DIGIT }}/{{ metric | DIGIT }}] via {{ nexthop | IP }}, {{ age }}, {{ iface }}
+{{ kind | set("x") }}
+</group>
+</group>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ct, err := CompileTemplate(tmpl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sm, err := smhook.Parse(ct, map[string]string{"Default_Input": input}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			setOnly := func(g *compiler.CompiledGroup, i int) bool {
+				return g != nil && i >= 0 && i < len(g.Patterns) && g.Patterns[i].UnconditionalSet
+			}
+			for _, u := range sm.Unused["Default_Input"] {
+				if setOnly(u.Group, u.PatternIndex) {
+					t.Errorf("unused match of set-only line %q on line %d", u.Group.Patterns[u.PatternIndex].Original, u.Line)
+				}
+			}
+			for i, lm := range sm.Inputs["Default_Input"].Lines {
+				for _, m := range lm.Matches {
+					if d := sm.Detail[m]; d != nil && setOnly(d.Group, m.PatternIndex) {
+						t.Errorf("line %d matched set-only line %q", i, d.Group.Patterns[m.PatternIndex].Original)
+					}
+				}
+			}
+		})
 	}
 }

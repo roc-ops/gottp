@@ -324,6 +324,13 @@ func (g *gate1) templateRules() {
 			}
 			return
 		}
+		if l.cp.UnconditionalSet {
+			// A line with no text and a set() variable has no regex
+			// in TTP: it matches no input, and its set() values are
+			// group defaults, so it captures nothing (#565). set()
+			// is still off the allowlist (allowlistStatic).
+			return
+		}
 		var capturing []string
 		allCatchAll := true
 		for _, v := range l.vars {
