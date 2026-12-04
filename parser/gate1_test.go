@@ -736,3 +736,105 @@ func TestAllowlistVersions(t *testing.T) {
 		t.Error("TemplateAllowlist returns shared data")
 	}
 }
+
+// Rule 6's literal exception (#540): a digit-bearing word written as
+// literal text on a template line is covered when that template line
+// matches two or more sample lines (in one sample or across samples), so
+// the word is the same on every line it matches. A literal that matches
+// one sample line only is a value baked into the template and still fails.
+func TestGate1UncapturedDigitsLiteralWord(t *testing.T) {
+	tmpl := "<group name=\"ports*\">\nInterface :{{ name | _start_ }}\n802.1P    :{{ prio | DIGIT }}\n</group>\n"
+	two := "Interface :eth0/1\n802.1P    :5\nInterface :eth0/2\n802.1P    :0\n"
+	wantPass(t, gate1(t, generatedV2, tmpl, map[string]string{"s": two}))
+
+	// One matched line in each of two samples counts as two.
+	one := "Interface :eth0/1\n802.1P    :5\n"
+	wantPass(t, gate1(t, generatedV2, tmpl, map[string]string{"a": one, "b": strings.ReplaceAll(one, "5", "7")}))
+
+	// One matched line only: the literal fails, naming the condition.
+	res := gate1(t, generatedV2, tmpl, map[string]string{"s": one})
+	fs := wantFail(t, res, parser.RuleUncapturedDigits)
+	if len(fs) != 1 || fs[0].TemplateLine != 3 || !reflect.DeepEqual(fs[0].Lines, []int{2}) {
+		t.Fatalf("want one failure on sample line 2 from template line 3, got:\n%s", describe(fs))
+	}
+	if !strings.Contains(fs[0].Message, `"802.1P"`) || !strings.Contains(fs[0].Message, "matched this text on one sample line only") {
+		t.Errorf("message %q doesn't name the token and the condition", fs[0].Message)
+	}
+
+	// A digit in a literal glued to a capture is covered too
+	// ("Gi0/{{ port }}"), and a digit the line neither captures nor writes
+	// literally still fails, however many lines it matches.
+	wantPass(t, gate1(t, generatedV2, "<group name=\"p*\">\nGi0/{{ port | DIGIT }} {{ status }}\n</group>\n", map[string]string{"s": "Gi0/1 up\nGi0/2 down\n"}))
+	partial := gate1(t, generatedV2, "<group name=\"p*\">\nport {{ port | DIGIT }}0 {{ status }}\n</group>\n", map[string]string{"s": "port 10 up\nport 20 down\n"})
+	wantFail(t, partial, parser.RuleUncapturedDigits) // "10" has no letter: a number, not a word
+
+	// A digit matched by ignore() is not literal text: rule 3 and rule 6
+	// both fail.
+	ign := gate1(t, generatedV2, "<group name=\"p*\">\nport {{ ignore(\"\\\\d+\") }} {{ status }}\n</group>\n", map[string]string{"s": "port 1 up\nport 2 down\n"})
+	wantFail(t, ign, parser.RuleUncapturedDigits)
+	wantFail(t, ign, parser.RuleIgnoreOutsideVoid)
+
+	// TTP matches a literal digit run as any digits, so "802.1P" also
+	// matches "803.1P" and "ONT IP1" matches "ONT IP10": gate 1 compares
+	// the text. The line that differs fails, and the other then matched
+	// the literal once only, so it fails too.
+	diff := gate1(t, generatedV2, tmpl, map[string]string{"s": "Interface :eth0/1\n802.1P    :5\nInterface :eth0/2\n803.1P    :0\n"})
+	if fs := wantFail(t, diff, parser.RuleUncapturedDigits); len(fs) != 2 || !strings.Contains(fs[1].Message, "not inside a captured variable") {
+		t.Errorf("want two failures, the second not literal, got:\n%s", describe(fs))
+	}
+	ten := gate1(t, generatedV2, "<group name=\"o*\">\nONT IP1 :{{ ip | IP }}\n</group>\n", map[string]string{"s": "ONT IP1 :192.0.2.1\nONT IP10 :192.0.2.2\nONT IP1 :192.0.2.3\n"})
+	if fs := wantFail(t, ten, parser.RuleUncapturedDigits); len(fs) != 1 || !reflect.DeepEqual(fs[0].Lines, []int{2}) {
+		t.Errorf("want one failure on line 2, got:\n%s", describe(fs))
+	}
+
+	// A template line that differs per line is two template lines, each
+	// matching one line: both fail ("ONT IP 0" / "ONT IP 1" stay captures).
+	ont := gate1(t, generatedV2, "<group name=\"o\">\nONT IP 0 :{{ ip0 | IP }}\nONT IP 1 :{{ ip1 | IP }}\n</group>\n", map[string]string{"s": "ONT IP 0 :192.0.2.1\nONT IP 1 :192.0.2.2\n"})
+	if fs := wantFail(t, ont, parser.RuleUncapturedDigits); len(fs) != 2 {
+		t.Errorf("want two failures, got:\n%s", describe(fs))
+	}
+}
+
+// The literal exception covers words only: each uncaptured digit must sit in
+// a word (a run of letters, digits, "." and "-") with a letter that isn't a
+// dotted MAC or 0x number (802.1P, v6Data, IPv4, TR069, 3DES). Digits and
+// punctuation alone, or a value glued to a label (MTU:1500, Gi0/1, an IPv6
+// address, a MAC), are values however many lines repeat them, so they stay
+// uncaptured-digits failures with the plain message (#540 review).
+func TestGate1UncapturedDigitsLiteralNumber(t *testing.T) {
+	cases := []struct {
+		name, tmpl string
+		samples    map[string]string
+	}{
+		{"constant column", "<group name=\"r*\">\n{{ name }} 1500 {{ status }}\n</group>\n", map[string]string{"s": "eth0 1500 up\neth1 1500 down\n"}},
+		{"slot", "<group name=\"r*\">\nslot 1/0 {{ status }}\n</group>\n", map[string]string{"s": "slot 1/0 up\nslot 1/0 down\n"}},
+		{"repeated address", "<group name=\"r*\">\nneighbor 192.0.2.1 remote-as {{ as | DIGIT }}\n</group>\n", map[string]string{"s": "neighbor 192.0.2.1 remote-as 64500\nneighbor 192.0.2.1 remote-as 64501\n"}},
+		{"table row", "<group name=\"r*\" method=\"table\">\n{{ name }} 1 {{ status }}\n</group>\n", map[string]string{"s": "eth0 1 up\neth1 1 down\n"}},
+		{"one line as two samples", "<group name=\"r*\">\nslot 1/0 {{ status }}\n</group>\n", map[string]string{"a": "slot 1/0 up\n", "b": "slot 1/0 up\n"}},
+		{"Layer 2", "<group name=\"r*\">\nLayer 2 {{ status }}\n</group>\n", map[string]string{"s": "Layer 2 up\nLayer 2 down\n"}},
+		{"glued key value", "<group name=\"r*\">\n{{ name }} MTU:1500 {{ status }}\n</group>\n", map[string]string{"s": "eth0 MTU:1500 up\neth1 MTU:1500 down\n"}},
+		{"glued assignment", "<group name=\"r*\">\n{{ name }} ip=192.0.2.1 {{ status }}\n</group>\n", map[string]string{"s": "eth0 ip=192.0.2.1 up\neth1 ip=192.0.2.1 down\n"}},
+		{"interface", "<group name=\"r*\">\n{{ name }} Gi0/1 {{ status }}\n</group>\n", map[string]string{"s": "eth0 Gi0/1 up\neth1 Gi0/1 down\n"}},
+		{"long interface", "<group name=\"r*\">\n{{ name }} Te1/0/1 {{ status }}\n</group>\n", map[string]string{"s": "eth0 Te1/0/1 up\neth1 Te1/0/1 down\n"}},
+		{"IPv6", "<group name=\"r*\">\n{{ name }} 2001:db8::1 {{ status }}\n</group>\n", map[string]string{"s": "eth0 2001:db8::1 up\neth1 2001:db8::1 down\n"}},
+		{"dotted MAC", "<group name=\"r*\">\n{{ name }} 001b.ed6b.2000 {{ status }}\n</group>\n", map[string]string{"s": "eth0 001b.ed6b.2000 up\neth1 001b.ed6b.2000 down\n"}},
+		{"colon MAC", "<group name=\"r*\">\n{{ name }} aa:bb:cc:00:11:22 {{ status }}\n</group>\n", map[string]string{"s": "eth0 aa:bb:cc:00:11:22 up\neth1 aa:bb:cc:00:11:22 down\n"}},
+		{"hex number", "<group name=\"r*\">\n{{ name }} 0x1F {{ status }}\n</group>\n", map[string]string{"s": "eth0 0x1F up\neth1 0x1F down\n"}},
+		{"version", "<group name=\"r*\">\n{{ name }} 15.2(4)M3 {{ status }}\n</group>\n", map[string]string{"s": "eth0 15.2(4)M3 up\neth1 15.2(4)M3 down\n"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fs := wantFail(t, gate1(t, generatedV2, c.tmpl, c.samples), parser.RuleUncapturedDigits)
+			for _, f := range fs {
+				if !strings.Contains(f.Message, "not inside a captured variable") {
+					t.Errorf("message %q: want the plain uncaptured-digits message", f.Message)
+				}
+			}
+		})
+	}
+	// Words with a letter on two lines still pass.
+	for _, w := range []string{"v6Data", "IPv4", "TR069", "3DES", "802.1P", "Encryption-3DES-AES", "TR-069", "Option60"} {
+		tmpl := "<group name=\"r*\">\nName :{{ name | _start_ }}\n" + w + " :{{ v | DIGIT }}\n</group>\n"
+		wantPass(t, gate1(t, generatedV2, tmpl, map[string]string{"s": "Name :a\n" + w + " :1\nName :b\n" + w + " :2\n"}))
+	}
+}
