@@ -455,7 +455,23 @@
         return match.GroupName || '';
     }
 
+    /**
+     * The columns (1-based, endColumn exclusive) of key's first occurrence
+     * as a JSON object key ("key":) in line, from its opening quote to its
+     * closing one, or null.
+     * @param {string} line
+     * @param {string} key
+     * @returns {{startColumn: number, endColumn: number}|null}
+     */
+    function jsonKeyColumns(line, key) {
+        const quoted = JSON.stringify(String(key));
+        const re = new RegExp(quoted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:');
+        const m = re.exec(line);
+        return m ? { startColumn: m.index + 1, endColumn: m.index + 1 + quoted.length } : null;
+    }
+
     const api = {
+        jsonKeyColumns,
         matchResultPath,
         parseResultPath,
         resultPathSegments,

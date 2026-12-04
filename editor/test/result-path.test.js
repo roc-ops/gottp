@@ -267,3 +267,17 @@ test('escapeMarkdown escapes markdown in keys', () => {
     assert.equal(rp.escapeMarkdown('*a* _b_ `c` <d>'), '\\*a\\* \\_b\\_ \\`c\\` \\<d\\>');
     assert.equal(rp.escapeMarkdown('Gi0/1'), 'Gi0/1');
 });
+
+test('jsonKeyColumns covers a JSON key from its opening to its closing quote', () => {
+    // "interface" at index 8: the quotes are at columns 9 and 19, so the
+    // range is 9 to 20 (exclusive), as the output's group-name decoration.
+    const line = '        "interface": "Gi1",';
+    assert.deepEqual(rp.jsonKeyColumns(line, 'interface'), { startColumn: 9, endColumn: 20 });
+    // Whitespace before the colon is not part of the key.
+    assert.deepEqual(rp.jsonKeyColumns('  "a" : 1', 'a'), { startColumn: 3, endColumn: 6 });
+    // A key that JSON escapes is as long as it is written.
+    assert.deepEqual(rp.jsonKeyColumns('  "a\\"b": 1', 'a"b'), { startColumn: 3, endColumn: 9 });
+    // A value equal to the key is not the key.
+    assert.deepEqual(rp.jsonKeyColumns('  "x": "a", "a": 2', 'a'), { startColumn: 13, endColumn: 16 });
+    assert.equal(rp.jsonKeyColumns('  "b": 1', 'a'), null);
+});

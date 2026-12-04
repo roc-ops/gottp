@@ -22,7 +22,8 @@
  *   - Nested groups stack: a child record's range lies inside its parent's,
  *     so its lines carry both tints and read darker the deeper they are.
  * Group ranges are drawn under match and variable highlights (Monaco paints
- * whole-line decorations before the others on a line).
+ * whole-line decorations before the others on a line), and the hover over
+ * all of them (DECORATION_Z).
  *
  * Loaded as a plain script in the editor (globals) and as a CommonJS module
  * by editor/test/highlight-colors.test.js.
@@ -30,22 +31,100 @@
 (function (root) {
     'use strict';
 
-    /** The background of the editor's theme (vs-dark), which swatches blend over. */
-    const EDITOR_BACKGROUND = '#1e1e1e';
-    /** The theme's default text colour, for the swatches' sample text. */
-    const EDITOR_FOREGROUND = '#d4d4d4';
+    /**
+     * Each editor theme's colours the highlights are drawn over and tuned
+     * for (#573): the editor's background (the gutter's too), its default
+     * text, and the output's JSON key colour (Monaco's string.key.json:
+     * #9cdcfe in vs-dark, #a31515 in vs; #0451a5 is vs's string values), on
+     * which the output's Group Name Highlight is drawn. js/theme.js gives
+     * Monaco the same background and text. monacoHoverTint is the tint
+     * Monaco draws under a hovered decoration with a hover message (its
+     * editor.hoverHighlightBackground: #264f7840 in vs-dark, #add6ff26 in
+     * vs, which the gottp themes keep), under every highlight: a hovered
+     * output group name is that tint, the group name and the hover.
+     */
+    const THEMES = Object.freeze({
+        dark: Object.freeze({
+            background: '#1e1e1e', foreground: '#d4d4d4', outputKey: '#9cdcfe',
+            monacoHoverTint: Object.freeze({ color: '#264f78', opacity: 64 / 255 * 100 }),
+        }),
+        light: Object.freeze({
+            background: '#ffffff', foreground: '#1f1f1f', outputKey: '#a31515',
+            monacoHoverTint: Object.freeze({ color: '#add6ff', opacity: 38 / 255 * 100 }),
+        }),
+    });
+    const THEME_NAMES = Object.freeze(['dark', 'light']);
 
-    /** The colours (and opacities, 0–100) a new editor starts with. */
-    const DEFAULT_SOURCE_MAP_COLORS = Object.freeze({
-        // Input highlights
-        matchedGutter: Object.freeze({ color: '#89d185', opacity: 90 }),
-        unmatchedGutter: Object.freeze({ color: '#f48771', opacity: 90 }),
-        groupHighlight: Object.freeze({ color: '#c586c0', opacity: 14 }),
-        matchHighlight: Object.freeze({ color: '#ffa500', opacity: 15 }),
-        variableHighlight: Object.freeze({ color: '#007acc', opacity: 20 }),
-        hoverHighlight: Object.freeze({ color: '#007acc', opacity: 25 }),
-        // Output highlights
-        outputGroupHighlight: Object.freeze({ color: '#ffa500', opacity: 15 }),
+    /** The dark theme's background and text (the swatches' defaults). */
+    const EDITOR_BACKGROUND = THEMES.dark.background;
+    const EDITOR_FOREGROUND = THEMES.dark.foreground;
+
+    /** theme when it is a theme's name, else "dark". */
+    function themeName(theme) {
+        return THEME_NAMES.includes(theme) ? theme : 'dark';
+    }
+
+    const entry = (color, opacity) => Object.freeze({ color, opacity });
+
+    /**
+     * Each theme's highlight palette (#573): the colours (and opacities,
+     * 0-100) an editor starts with in that theme. Chosen so that, over the
+     * theme's background, every highlight and every stack of them (group
+     * bands nested three deep, under a match, a variable and the hover)
+     * keeps the theme's text at 4.5:1 or more, the line markers are 3:1 or
+     * more against the gutter, and each highlight differs from the others
+     * and from what it is stacked on, also under deuteranopia, protanopia
+     * and tritanopia simulation. editor/test/palette.test.js checks this;
+     * `node editor/test/palette-check.js` prints the numbers.
+     *   - Line markers: teal for matched, red for unmatched (not green and
+     *     red, which deuteranopia merges).
+     *   - Group bands violet, matches amber, variables blue, the hover a
+     *     neutral grey with an outline; the output's group names amber, as
+     *     the matches they lead to, and their key text keeps 4.5:1 hovered
+     *     too (Monaco's hover tint, the group name and the hover: in light,
+     *     a paler amber and a lighter hover than the input's stacks need).
+     * Dark tints are deep colours at a high opacity, so a stack darkens
+     * rather than lightens under the light text.
+     */
+    const DEFAULT_PALETTES = Object.freeze({
+        dark: Object.freeze({
+            // Input highlights
+            matchedGutter: entry('#4ec9b0', 90),
+            unmatchedGutter: entry('#f14c4c', 90),
+            groupHighlight: entry('#8a5cc9', 45),
+            matchHighlight: entry('#7a4e00', 60),
+            variableHighlight: entry('#0b4f9e', 45),
+            hoverHighlight: entry('#6a6a6a', 40),
+            // Output highlights
+            outputGroupHighlight: entry('#7a4e00', 60),
+        }),
+        light: Object.freeze({
+            matchedGutter: entry('#1b7c83', 90),
+            unmatchedGutter: entry('#d1242f', 90),
+            groupHighlight: entry('#6639ba', 40),
+            matchHighlight: entry('#e3b341', 60),
+            variableHighlight: entry('#54aeff', 35),
+            hoverHighlight: entry('#6e7781', 30),
+            outputGroupHighlight: entry('#f2cc60', 30),
+        }),
+    });
+
+    /** The dark theme's palette: the controls' keys, in order. */
+    const DEFAULT_SOURCE_MAP_COLORS = DEFAULT_PALETTES.dark;
+
+    /**
+     * The defaults before #573 (OPTIONS_VERSION 3), which every save wrote
+     * whether or not the person changed them: a saved colour equal to one
+     * of these is the old default, not a choice, and gives the new palette.
+     */
+    const V3_DEFAULTS = Object.freeze({
+        matchedGutter: entry('#89d185', 90),
+        unmatchedGutter: entry('#f48771', 90),
+        groupHighlight: entry('#c586c0', 14),
+        matchHighlight: entry('#ffa500', 15),
+        variableHighlight: entry('#007acc', 20),
+        hoverHighlight: entry('#007acc', 25),
+        outputGroupHighlight: entry('#ffa500', 15),
     });
 
     /**
@@ -63,6 +142,27 @@
         variableHighlight: ['source-map-variable-highlight'],
         hoverHighlight: ['source-map-hover-highlight'],
         outputGroupHighlight: ['source-map-clickable-key'],
+    });
+
+    /**
+     * The zIndex each control's decorations are given (monaco-config.js
+     * decorationZ), so they are drawn group band < match < variable <
+     * hover. Monaco draws a line's decorations in order of zIndex, then of
+     * class name (whole-line ones first): with none, the hover
+     * (source-map-hover-highlight) sorted before, so under, the match and
+     * variable highlights. The output's group-name keys are under its
+     * hover too. All are under Monaco's find matches (zIndex 10, the
+     * current one 13), so what Ctrl/⌘F finds shows on any highlight, and
+     * over Monaco's decorations without one, such as its hover tint
+     * (hoverHighlight). editor/test/palette-check.js stacks layers in this
+     * order.
+     */
+    const DECORATION_Z = Object.freeze({
+        groupHighlight: 1,
+        matchHighlight: 2,
+        outputGroupHighlight: 2,
+        variableHighlight: 3,
+        hoverHighlight: 4,
     });
 
     /** "#rrggbb" as {r, g, b}, or null. */
@@ -106,15 +206,16 @@
      * (blended) and the sample text's colour. kind is "gutter" for the line
      * markers (the overlay is a bar at the swatch's left edge, as in the
      * editor's gutter) and "fill" for the rest (the overlay fills it).
+     * bg and fg are the current theme's background and text (THEMES).
      */
-    function swatchStyle(entry, bg = EDITOR_BACKGROUND, key = '') {
+    function swatchStyle(entry, bg = EDITOR_BACKGROUND, key = '', fg = EDITOR_FOREGROUND) {
         const rgb = hexToRgb(entry && entry.color);
         return {
             kind: GUTTER_CONTROLS.includes(key) ? 'gutter' : 'fill',
             background: bg,
             overlay: rgb ? rgba(rgb, alpha(entry.opacity)) : 'transparent',
             blended: rgb ? blendOver(entry.color, entry.opacity, bg) : bg,
-            foreground: EDITOR_FOREGROUND,
+            foreground: fg,
         };
     }
 
@@ -150,10 +251,12 @@
             case 'variableHighlight':
                 return `.monaco-editor .source-map-variable-highlight { ${bg(1)} border-bottom: 1px solid ${rgba(rgb, alpha(o, 2))} !important; }`;
             case 'hoverHighlight':
-                return `.monaco-editor .source-map-hover-highlight { ${bg(1)} }`;
+                // An outline as well, so the hover shows on any stack.
+                return `.monaco-editor .source-map-hover-highlight { ${bg(1)} box-shadow: inset 0 0 0 1px ${rgba(rgb, alpha(o, 2.5))} !important; }`;
             case 'outputGroupHighlight':
-                return `.monaco-editor .source-map-clickable-key { ${bg(1)} border-bottom: 1px dashed ${rgba(rgb, alpha(o, 2))} !important; }
-.monaco-editor .source-map-clickable-key:hover { ${bg(1.5)} border-bottom: 2px solid ${rgba(rgb, alpha(o, 2.8))} !important; }`;
+                // No :hover rule: the pointer is over the text, never the
+                // decoration; the hover highlight shows the hovered key.
+                return `.monaco-editor .source-map-clickable-key { ${bg(1)} border-bottom: 1px dashed ${rgba(rgb, alpha(o, 2))} !important; }`;
             default:
                 return null;
         }
@@ -231,6 +334,92 @@
             }
         }
         return out;
+    }
+
+    /**
+     * saved's well-formed colours for the known keys ({color: "#rrggbb",
+     * opacity clamped to 0-100}), and only those; {} for anything else.
+     */
+    function sanitizeColors(saved) {
+        const out = {};
+        if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+            return out;
+        }
+        for (const key of Object.keys(DEFAULT_SOURCE_MAP_COLORS)) {
+            const v = saved[key];
+            if (v && typeof v === 'object' && hexToRgb(v.color) && typeof v.opacity === 'number' && Number.isFinite(v.opacity)) {
+                out[key] = { color: v.color, opacity: Math.min(100, Math.max(0, v.opacity)) };
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The colours drawn in theme: its palette (DEFAULT_PALETTES) with the
+     * person's custom colours for that theme (custom[theme], as
+     * customColorsFromSaved gives) over it. Another theme's custom colours
+     * never apply.
+     */
+    function effectiveColors(custom, theme) {
+        const t = themeName(theme);
+        return mergeSourceMapColors(DEFAULT_PALETTES[t], custom && custom[t], { migrateOldGroupDefault: false });
+    }
+
+    /**
+     * The custom colours in a set saved before #573 (sourceMapColors at
+     * OPTIONS_VERSION version, 0 for none): the dark theme's, the only one
+     * there was. A colour equal to its old default (V3_DEFAULTS; for
+     * groupHighlight before version 3, also orange at 15%, see
+     * mergeSourceMapColors) is no choice, so the new palette replaces it.
+     */
+    function migrateLegacyColors(saved, version) {
+        const out = {};
+        const colors = sanitizeColors(saved);
+        for (const [key, v] of Object.entries(colors)) {
+            if (sameColor(v, V3_DEFAULTS[key])) {
+                continue;
+            }
+            if (version < 3 && key === 'groupHighlight' && sameColor(v, OLD_GROUP_HIGHLIGHT)) {
+                continue;
+            }
+            out[key] = v;
+        }
+        return out;
+    }
+
+    /**
+     * The custom colours, by theme, in saved options or a config or
+     * workspace file written at OPTIONS_VERSION version: from
+     * sourceMapColorsByTheme ({dark, light}) at version 4 or later (or no
+     * version, when the source has it), else
+     * from the old sourceMapColors, which become the dark theme's
+     * (migrateLegacyColors). Only the themes the source carries are in the
+     * result, so a caller can keep its other themes' colours; null when it
+     * carries none.
+     * @returns {{dark?: object, light?: object}|null}
+     */
+    function customColorsFromSaved(source, version) {
+        if (!source || typeof source !== 'object') {
+            return null;
+        }
+        const v = typeof version === 'number' && Number.isFinite(version) ? version : 0;
+        const byTheme = source.sourceMapColorsByTheme;
+        // A file with no optionsVersion that carries sourceMapColorsByTheme
+        // (written by hand, or by a tool that left the version out) is read
+        // as v4: only v4 writes per-theme colours.
+        if ((v >= 4 || v === 0) && byTheme && typeof byTheme === 'object' && !Array.isArray(byTheme)) {
+            const out = {};
+            for (const t of THEME_NAMES) {
+                if (byTheme[t] && typeof byTheme[t] === 'object' && !Array.isArray(byTheme[t])) {
+                    out[t] = sanitizeColors(byTheme[t]);
+                }
+            }
+            return Object.keys(out).length ? out : null;
+        }
+        if (source.sourceMapColors && typeof source.sourceMapColors === 'object' && !Array.isArray(source.sourceMapColors)) {
+            return { dark: migrateLegacyColors(source.sourceMapColors, v) };
+        }
+        return null;
     }
 
     /**
@@ -475,10 +664,16 @@
     }
 
     const api = {
+        THEMES,
+        THEME_NAMES,
+        themeName,
         EDITOR_BACKGROUND,
         EDITOR_FOREGROUND,
+        DEFAULT_PALETTES,
         DEFAULT_SOURCE_MAP_COLORS,
+        V3_DEFAULTS,
         CONTROL_CLASSES,
+        DECORATION_Z,
         hexToRgb,
         blendOver,
         swatchStyle,
@@ -486,6 +681,10 @@
         sourceMapColorRules,
         applySourceMapColorRules,
         mergeSourceMapColors,
+        sanitizeColors,
+        effectiveColors,
+        migrateLegacyColors,
+        customColorsFromSaved,
         sourceMapGroupRanges,
         groupRangeClasses,
     };

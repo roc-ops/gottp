@@ -1,5 +1,12 @@
-/* CSS Variables for Theme */
-:root {
+/* Theme variables (#573). Dark is the default; js/theme.js marks <html>
+   with data-theme="light" or "dark" from Settings → Appearance → Theme
+   (System follows prefers-color-scheme). Every colour below the two theme
+   blocks is a variable, so each rule works in both. The editors' own
+   colours are Monaco's (js/theme.js MONACO_THEMES), the source-map
+   highlights' are highlight-colors.js's. */
+:root,
+:root[data-theme="dark"] {
+    color-scheme: dark;
     --bg-primary: #1e1e1e;
     --bg-secondary: #252526;
     --bg-tertiary: #2d2d30;
@@ -7,14 +14,57 @@
     --bg-active: #094771;
     --border-color: #3e3e42;
     --text-primary: #cccccc;
-    --text-secondary: #858585;
-    --text-muted: #6a6a6a;
+    /* Secondary and muted text keep 4.5:1 on every panel background, and
+       secondary 3:1 on --bg-active (editor/test/css.test.js). */
+    --text-secondary: #a6a6a6;
+    --text-muted: #969696;
     --accent-color: #007acc;
     --accent-hover: #005a9e;
     --error-color: #f48771;
+    --error-hover: #d66b5a;
     --success-color: #89d185;
     --warning-color: #cca700;
+    /* Text on an accent fill, and on an error, success or warning fill. */
+    --text-on-accent: #ffffff;
+    --text-on-status: #1e1e1e;
+    /* The editors' background and text (Monaco's editor.background and
+       editor.foreground), and the TTP keyword colour. */
+    --editor-bg: #1e1e1e;
+    --editor-fg: #d4d4d4;
+    --syntax-keyword: #569cd6;
+    --shadow-color: rgba(0, 0, 0, 0.3);
+    --shadow-strong: rgba(0, 0, 0, 0.5);
+    --backdrop-light: rgba(0, 0, 0, 0.35);
+    --backdrop: rgba(0, 0, 0, 0.7);
     --font-mono: 'Consolas', 'Monaco', 'Courier New', monospace;
+}
+
+:root[data-theme="light"] {
+    color-scheme: light;
+    --bg-primary: #ffffff;
+    --bg-secondary: #f3f3f3;
+    --bg-tertiary: #e8e8e8;
+    --bg-hover: #e4e4e4;
+    --bg-active: #cce4f7;
+    --border-color: #d0d0d0;
+    --text-primary: #1f1f1f;
+    --text-secondary: #5f5f5f;
+    --text-muted: #636363;
+    --accent-color: #005fb8;
+    --accent-hover: #004c93;
+    --error-color: #c42b1c;
+    --error-hover: #a82416;
+    --success-color: #1a7f37;
+    --warning-color: #8a5d00;
+    --text-on-accent: #ffffff;
+    --text-on-status: #ffffff;
+    --editor-bg: #ffffff;
+    --editor-fg: #1f1f1f;
+    --syntax-keyword: #0000ff;
+    --shadow-color: rgba(0, 0, 0, 0.12);
+    --shadow-strong: rgba(0, 0, 0, 0.2);
+    --backdrop-light: rgba(0, 0, 0, 0.2);
+    --backdrop: rgba(0, 0, 0, 0.4);
 }
 
 * {
@@ -68,7 +118,6 @@ body {
 /* Gutter markers for matched/unmatched lines - using glyph margin */
 /* Use universal selector to catch any element with these classes */
 .monaco-editor [class*="source-map-matched-gutter"] {
-    background-color: rgba(137, 209, 133, 0.9) !important; /* success-color - green */
     width: 6px !important;
     min-width: 6px !important;
     display: block !important;
@@ -77,7 +126,6 @@ body {
 }
 
 .monaco-editor [class*="source-map-unmatched-gutter"] {
-    background-color: rgba(244, 135, 113, 0.9) !important; /* error-color - red */
     width: 6px !important;
     min-width: 6px !important;
     display: block !important;
@@ -87,7 +135,6 @@ body {
 
 /* More specific selectors */
 .monaco-editor .monaco-glyph-margin .source-map-matched-gutter {
-    background-color: rgba(137, 209, 133, 0.9) !important;
     width: 6px !important;
     min-width: 6px !important;
     margin: 0 !important;
@@ -95,7 +142,6 @@ body {
 }
 
 .monaco-editor .monaco-glyph-margin .source-map-unmatched-gutter {
-    background-color: rgba(244, 135, 113, 0.9) !important;
     width: 6px !important;
     min-width: 6px !important;
     margin: 0 !important;
@@ -114,32 +160,10 @@ body {
     padding: 0 !important;
 }
 
-/* Group Highlight: whole-line ranges of group matches (highlight-colors.js
-   writes the colours each control owns; these are its defaults). */
-.monaco-editor .source-map-group-highlight {
-    background-color: rgba(197, 134, 192, 0.14) !important;
-}
-
-.monaco-editor .source-map-group-highlight-alt {
-    background-color: rgba(197, 134, 192, 0.07) !important;
-}
-
-.monaco-editor .source-map-group-highlight-start {
-    box-shadow: inset 0 1px 0 rgba(197, 134, 192, 0.56) !important;
-}
-
-.monaco-editor .source-map-match-highlight {
-    background-color: rgba(255, 165, 0, 0.15) !important; /* Orange for match highlights - reduced opacity further */
-    /* No left border - gutter markers handle the visual indicator */
-}
-
-.monaco-editor .source-map-variable-highlight {
-    background-color: rgba(0, 122, 204, 0.2) !important; /* accent-color with transparency */
-    border-bottom: 1px solid rgba(0, 122, 204, 0.4) !important;
-}
-
+/* The source-map highlights' colours (line markers above included) are
+   the current theme's palette, which highlight-colors.js writes in a
+   <style> per control (Settings → Debug); the rules here are layout. */
 .monaco-editor .source-map-hover-highlight {
-    background-color: rgba(0, 122, 204, 0.25) !important;
     border-left: 3px solid var(--accent-color) !important;
 }
 
@@ -152,14 +176,7 @@ body {
 }
 
 .monaco-editor .source-map-clickable-key {
-    background-color: rgba(0, 122, 204, 0.15) !important;
-    border-bottom: 1px dashed rgba(0, 122, 204, 0.5) !important;
     cursor: pointer !important;
-}
-
-.monaco-editor .source-map-clickable-key:hover {
-    background-color: rgba(0, 122, 204, 0.25) !important;
-    border-bottom: 2px solid rgba(0, 122, 204, 0.7) !important;
 }
 
 /* App Container */
@@ -214,7 +231,7 @@ body {
     border-radius: 3px;
     min-width: 150px;
     z-index: 1000;
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 4px 8px var(--shadow-color);
 }
 
 /* Support both hover and explicit display toggle */
@@ -329,7 +346,7 @@ body {
     justify-content: center;
     align-items: flex-start;
     padding-top: 12vh;
-    background-color: rgba(0, 0, 0, 0.35);
+    background-color: var(--backdrop-light);
 }
 
 .palette[hidden] {
@@ -341,7 +358,7 @@ body {
     background-color: var(--bg-secondary);
     border: 1px solid var(--border-color);
     border-radius: 6px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 8px 24px var(--shadow-strong);
     overflow: hidden;
 }
 
@@ -383,7 +400,7 @@ body {
 
 .action-button {
     background-color: var(--accent-color);
-    color: white;
+    color: var(--text-on-accent);
     border: none;
     padding: 6px 16px;
     border-radius: 3px;
@@ -485,7 +502,7 @@ body {
     padding: 0 3px;
     border-radius: 7px;
     background-color: var(--error-color);
-    color: #1e1e1e;
+    color: var(--text-on-status);
     font-size: 9px;
     font-weight: 700;
     line-height: 14px;
@@ -532,7 +549,7 @@ body {
     top: 0;
     bottom: 0;
     z-index: 20;
-    box-shadow: 4px 0 16px rgba(0, 0, 0, 0.5);
+    box-shadow: 4px 0 16px var(--shadow-strong);
 }
 
 .workbench[data-panel-mode="float"] .panel-divider {
@@ -792,7 +809,7 @@ body.resizing .monaco-editor {
     left: 0;
     width: 100%;
     height: 100%;
-    background-color: rgba(0, 0, 0, 0.7);
+    background-color: var(--backdrop);
     z-index: 2000;
     justify-content: center;
     align-items: center;
@@ -811,7 +828,7 @@ body.resizing .monaco-editor {
     max-height: 90vh;
     display: flex;
     flex-direction: column;
-    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 8px 16px var(--shadow-strong);
 }
 
 .modal-header {
@@ -875,7 +892,7 @@ body.resizing .monaco-editor {
 
 .button-primary {
     background-color: var(--accent-color);
-    color: white;
+    color: var(--text-on-accent);
     border: none;
     padding: 8px 16px;
     border-radius: 3px;
@@ -980,7 +997,7 @@ body.resizing .monaco-editor {
 
 .btn-edit {
     background-color: var(--accent-color);
-    color: white;
+    color: var(--text-on-accent);
 }
 
 .btn-edit:hover {
@@ -989,11 +1006,11 @@ body.resizing .monaco-editor {
 
 .btn-delete {
     background-color: var(--error-color);
-    color: white;
+    color: var(--text-on-status);
 }
 
 .btn-delete:hover {
-    background-color: #d66b5a;
+    background-color: var(--error-hover);
 }
 
 /* Notifications */
@@ -1013,7 +1030,7 @@ body.resizing .monaco-editor {
     border-radius: 4px;
     padding: 12px 16px;
     min-width: 300px;
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 4px 8px var(--shadow-color);
     animation: slideInFromBottom 0.3s ease-out;
 }
 
@@ -1087,9 +1104,9 @@ body.resizing .monaco-editor {
 
 
 /* Short tag names the parser reads as tags (app.js updateShortTagHighlights),
-   in vs-dark's keyword colour, as the Monarch grammar colours the long tags. */
+   in the theme's keyword colour, as the Monarch grammar colours the long tags. *
 .monaco-editor .ttp-short-tag {
-    color: #569cd6 !important;
+    color: var(--syntax-keyword) !important;
 }
 
 /* Parser library mode: shown only while a library is open, so the scratch
@@ -1486,7 +1503,7 @@ body:not(.library-open) .library-empty {
     margin-left: 2px;
     border-radius: 8px;
     background-color: var(--warning-color);
-    color: #1e1e1e;
+    color: var(--text-on-status);
     font-size: 10px;
     font-weight: 700;
     line-height: 16px;
@@ -1692,7 +1709,7 @@ body:not(.library-open) .library-empty {
 
 .tab-count {
     background: var(--error-color);
-    color: #1e1e1e;
+    color: var(--text-on-status);
     border-radius: 8px;
     padding: 0 5px;
     font-size: 11px;
@@ -1705,6 +1722,8 @@ body:not(.library-open) .library-empty {
     color: var(--text-secondary);
 }
 
+/* On the active tab's --bg-active, secondary text is only 4:1. */
+.input-tab.active .tab-menu,
 .tab-menu:hover,
 .input-tab-add:hover,
 .input-tab-label:hover {
@@ -1745,7 +1764,7 @@ body:not(.library-open) .library-empty {
     background-color: var(--bg-secondary);
     border: 1px solid var(--border-color);
     border-radius: 3px;
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 4px 8px var(--shadow-color);
 }
 
 .input-tab-menu button {
@@ -1943,8 +1962,8 @@ body:not(.library-open) .library-empty {
     border: 1px solid var(--border-color);
     border-radius: 3px;
     overflow: hidden;
-    background-color: #1e1e1e;
-    color: #d4d4d4;
+    background-color: var(--editor-bg);
+    color: var(--editor-fg);
     font-family: Menlo, Monaco, 'Courier New', monospace;
     font-size: 12px;
 }
@@ -1955,4 +1974,13 @@ body:not(.library-open) .library-empty {
     align-items: center;
     padding: 0 8px;
     white-space: nowrap;
+}
+
+/* Settings → Appearance → Theme */
+.options-field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--text-primary);
 }

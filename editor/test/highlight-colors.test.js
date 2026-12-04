@@ -506,3 +506,146 @@ test('of unrelated records with one span, the first in the source map is the inn
     rev.Lines[0] = { ...rev.Lines[0], Matches: [...rev.Lines[0].Matches].reverse() };
     assert.deepEqual(piecesOf(hc.sourceMapGroupRanges(rev, 3)), { a: '1-3', b: '1-1 3-3' });
 });
+
+// Per-theme palettes and custom colours (#573).
+
+test('each theme has a full palette; the dark one is DEFAULT_SOURCE_MAP_COLORS', () => {
+    assert.deepEqual(hc.THEME_NAMES, ['dark', 'light']);
+    for (const theme of hc.THEME_NAMES) {
+        assert.deepEqual(Object.keys(hc.DEFAULT_PALETTES[theme]), Object.keys(hc.CONTROL_CLASSES));
+    }
+    assert.equal(hc.DEFAULT_SOURCE_MAP_COLORS, hc.DEFAULT_PALETTES.dark);
+    assert.notDeepEqual(hc.DEFAULT_PALETTES.light, hc.DEFAULT_PALETTES.dark);
+});
+
+test('effectiveColors picks the theme\'s palette and only its custom colours', () => {
+    const custom = { dark: { matchHighlight: { color: '#123456', opacity: 30 } }, light: {} };
+    assert.deepEqual(hc.effectiveColors(custom, 'dark').matchHighlight, { color: '#123456', opacity: 30 });
+    // Dark-tuned colours don't follow into light.
+    assert.deepEqual(hc.effectiveColors(custom, 'light'), JSON.parse(JSON.stringify(hc.DEFAULT_PALETTES.light)));
+    assert.deepEqual(hc.effectiveColors(null, 'light'), JSON.parse(JSON.stringify(hc.DEFAULT_PALETTES.light)));
+    assert.deepEqual(hc.effectiveColors({}, 'nonsense'), JSON.parse(JSON.stringify(hc.DEFAULT_PALETTES.dark)));
+    // At v4 an orange 15% group is a choice.
+    const orange = { light: { groupHighlight: { color: '#ffa500', opacity: 15 } } };
+    assert.deepEqual(hc.effectiveColors(orange, 'light').groupHighlight, { color: '#ffa500', opacity: 15 });
+});
+
+test('migrateLegacyColors keeps changed colours as the dark theme\'s and drops old defaults', () => {
+    const saved = JSON.parse(JSON.stringify(hc.V3_DEFAULTS)); // what every v3 save wrote
+    saved.matchHighlight = { color: '#ff0000', opacity: 33 }; // the one the person changed
+    assert.deepEqual(hc.migrateLegacyColors(saved, 3), { matchHighlight: { color: '#ff0000', opacity: 33 } });
+    // Before v3, orange 15% Group Highlight is the pre-#569 default too.
+    assert.deepEqual(hc.migrateLegacyColors({ groupHighlight: { color: '#ffa500', opacity: 15 } }, 2), {});
+    assert.deepEqual(hc.migrateLegacyColors({ groupHighlight: { color: '#ffa500', opacity: 15 } }, 3),
+        { groupHighlight: { color: '#ffa500', opacity: 15 } });
+    assert.deepEqual(hc.migrateLegacyColors({ hoverHighlight: { color: 'blue', opacity: 1 }, x: { color: '#000000', opacity: 1 } }, 3), {});
+});
+
+test('customColorsFromSaved reads per-theme colours at v4 and migrates older sets to dark', () => {
+    const v4 = {
+        sourceMapColorsByTheme: {
+            dark: { matchHighlight: { color: '#111111', opacity: 10 } },
+            light: { matchHighlight: { color: '#eeeeee', opacity: 120 }, bad: 1 },
+        },
+        sourceMapColors: { matchHighlight: { color: '#ff0000', opacity: 1 } }, // ignored at v4
+    };
+    assert.deepEqual(hc.customColorsFromSaved(v4, 4), {
+        dark: { matchHighlight: { color: '#111111', opacity: 10 } },
+        light: { matchHighlight: { color: '#eeeeee', opacity: 100 } },
+    });
+    assert.deepEqual(hc.customColorsFromSaved({ sourceMapColorsByTheme: { light: {} } }, 4), { light: {} });
+    // A v3 file: its changed colours are the dark theme's; light is untouched.
+    assert.deepEqual(hc.customColorsFromSaved({ sourceMapColors: { variableHighlight: { color: '#00ff00', opacity: 20 } } }, 3),
+        { dark: { variableHighlight: { color: '#00ff00', opacity: 20 } } });
+    // A file from before #571 (no optionsVersion).
+    assert.deepEqual(hc.customColorsFromSaved({ sourceMapColors: { groupHighlight: { color: '#ffa500', opacity: 15 } } }, 0), { dark: {} });
+    assert.equal(hc.customColorsFromSaved({}, 4), null);
+    assert.equal(hc.customColorsFromSaved(null, 4), null);
+    assert.equal(hc.customColorsFromSaved({ sourceMapColorsByTheme: [] }, 4), null);
+});
+
+test('swatches blend over the theme they preview', () => {
+    const t = hc.THEMES.light;
+    const s = hc.swatchStyle({ color: '#000000', opacity: 50 }, t.background, 'matchHighlight', t.foreground);
+    assert.equal(s.background, '#ffffff');
+    assert.equal(s.blended, '#808080');
+    assert.equal(s.foreground, t.foreground);
+    assert.match(hc.swatchDescription('Match', { color: '#000000', opacity: 50 }, t.background), /#808080/);
+});
+
+test('the hover highlight has an outline, so it shows on any stack', () => {
+    const rule = hc.sourceMapColorRules({ hoverHighlight: { color: '#6a6a6a', opacity: 40 } })[0];
+    assert.match(rule.css, /box-shadow: inset 0 0 0 1px rgba\(106, 106, 106, 1\)/);
+});
+
+test('a file with sourceMapColorsByTheme but no optionsVersion is read as v4', () => {
+    const file = { sourceMapColorsByTheme: { light: { matchHighlight: { color: '#123456', opacity: 30 } } } };
+    assert.deepEqual(hc.customColorsFromSaved(file, 0), { light: { matchHighlight: { color: '#123456', opacity: 30 } } });
+    assert.deepEqual(hc.customColorsFromSaved(file, undefined), { light: { matchHighlight: { color: '#123456', opacity: 30 } } });
+    // With an older version stated, the old sourceMapColors still rule.
+    assert.equal(hc.customColorsFromSaved(file, 3), null);
+});
+
+test('the light theme\'s output key colour is Monaco vs\'s JSON key colour', () => {
+    // vs draws JSON keys (string.key.json) #a31515 and string values
+    // (string.value.json) #0451a5; the group-name highlight is under keys.
+    assert.equal(hc.THEMES.light.outputKey, '#a31515');
+    assert.equal(hc.THEMES.dark.outputKey, '#9cdcfe');
+});
+
+test('decoration layers draw group < match < variable < hover', () => {
+    const z = hc.DECORATION_Z;
+    assert.ok(z.groupHighlight < z.matchHighlight, 'group under match');
+    assert.ok(z.matchHighlight < z.variableHighlight, 'match under variable');
+    assert.ok(z.variableHighlight < z.hoverHighlight, 'variable under hover');
+    assert.ok(z.outputGroupHighlight < z.hoverHighlight, 'output group name under hover');
+});
+
+test('decoration layers are drawn under Monaco\'s find matches', () => {
+    // Monaco 0.45.0 (editor/index.html loads it from the CDN) gives its
+    // find matches zIndex 10 (findMatch) and the current one 13
+    // (currentFindMatch), in vs/editor/contrib/find/browser/findDecorations:
+    // a highlight at those or above hides what Ctrl/⌘F found. Pinned here,
+    // so a Monaco upgrade rechecks them.
+    const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '../index.html'), 'utf8');
+    assert.match(html, /monaco-editor@0\.45\.0\//, 'Monaco version changed: recheck its find-match zIndex values');
+    const MONACO_FIND_MATCH_Z = 10;
+    const MONACO_CURRENT_FIND_MATCH_Z = 13;
+    for (const [key, z] of Object.entries(hc.DECORATION_Z)) {
+        assert.ok(z > 0, `${key} (${z}) is above Monaco's own decorations without a zIndex`);
+        assert.ok(z < MONACO_FIND_MATCH_Z && z < MONACO_CURRENT_FIND_MATCH_Z, `${key} (${z}) is not under Monaco's find matches`);
+    }
+});
+
+test('every source-map decoration in monaco-config.js sets its zIndex from DECORATION_Z', () => {
+    // Monaco sorts a line's decorations by zIndex, then class name: without
+    // a zIndex, source-map-hover-highlight sorts before (under) the match
+    // and variable highlights.
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../js/monaco-config.js'), 'utf8');
+    const lines = src.split('\n');
+    const owners = {
+        'source-map-hover-highlight': 'hoverHighlight',
+        'source-map-match-highlight': 'matchHighlight',
+        'source-map-variable-highlight': 'variableHighlight',
+        'source-map-clickable-key': 'outputGroupHighlight',
+        'cls.band': 'groupHighlight',
+        'cls.edge': 'groupHighlight',
+    };
+    let seen = 0;
+    lines.forEach((line, i) => {
+        const m = /^\s*className: '?([a-z.-]+)'?,/.exec(line);
+        if (!m || !(m[1] in owners)) {
+            return;
+        }
+        seen++;
+        // The zIndex is in the same options object: within the next lines,
+        // before it closes.
+        const block = [];
+        for (let j = i - 4; j < i + 8 && j < lines.length; j++) {
+            block.push(lines[j]);
+        }
+        const want = `zIndex: decorationZ('${owners[m[1]]}')`;
+        assert.ok(block.some(l => l.includes(want)), `monaco-config.js:${i + 1} ${m[1]} lacks ${want}`);
+    });
+    assert.ok(seen >= 7, `found ${seen} source-map decorations`);
+});

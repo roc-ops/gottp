@@ -19,10 +19,20 @@ class GottpEditor {
             autoProcess: false, // Disabled by default to avoid issues with incomplete templates
             outputFormat: 'json',
             sourceMapsEnabled: true, // On by default (EditorShell.readEditorOptions)
-            // Each control's colour and opacity (0-100); the defaults and
-            // the CSS each one owns are in highlight-colors.js.
-            sourceMapColors: HighlightColors.mergeSourceMapColors(null, null)
+            // Settings → Appearance → Theme: "system", "light" or "dark"
+            // (js/theme.js), and the theme drawn ("light" or "dark").
+            themePreference: 'system',
+            theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+            // The person's highlight colours, by theme: only the controls
+            // they changed (HighlightColors.customColorsFromSaved).
+            customColors: { dark: {}, light: {} },
+            // Each control's colour and opacity (0-100) in the current
+            // theme: its palette with customColors over it (applyTheme).
+            // The palettes and the CSS each control owns are in
+            // highlight-colors.js.
+            sourceMapColors: null
         };
+        this.state.sourceMapColors = HighlightColors.effectiveColors(this.state.customColors, this.state.theme);
         
         this.processDebounceTimer = null;
         this.processDebounceDelay = 500;
@@ -781,6 +791,9 @@ class GottpEditor {
                 // keeps them (Process needs yangModules to be a map).
                 yangModules: this.state.yangModules || {},
                 sourceMapsEnabled: this.state.sourceMapsEnabled,
+                themePreference: this.state.themePreference,
+                theme: this.state.theme,
+                customColors: this.state.customColors,
                 sourceMapColors: this.state.sourceMapColors
             };
             // One empty Default_Input tab.
@@ -1094,9 +1107,9 @@ class GottpEditor {
             lookups: this.state.lookups,
             yangModules: this.state.yangModules,
             sourceMapsEnabled: this.state.sourceMapsEnabled,
-            sourceMapColors: this.state.sourceMapColors,
-            // Loading tells a chosen orange 15% Group Highlight from the
-            // old default by it (mergeSourceMapColors).
+            // The custom highlight colours of each theme (#573).
+            sourceMapColorsByTheme: this.state.customColors,
+            // How loading reads the colours (customColorsFromSaved).
             optionsVersion: EditorShell.OPTIONS_VERSION,
             wordWrap: wordWrapSettings,
             version: '1.0'
@@ -1159,14 +1172,8 @@ class GottpEditor {
                         }
                     }
                     
-                    if (config.sourceMapColors) {
-                        // A file without optionsVersion is from before #571:
-                        // its orange 15% Group Highlight is the old default.
-                        this.state.sourceMapColors = HighlightColors.mergeSourceMapColors(this.state.sourceMapColors, config.sourceMapColors,
-                            { migrateOldGroupDefault: EditorShell.fileOptionsVersion(config) < 3 });
-                        // Apply colors
-                        this.updateSourceMapColors();
-                    }
+                    // A file before v4 has one set, the dark theme's.
+                    this.loadCustomColors(config, EditorShell.fileOptionsVersion(config));
                     
                     // Restore word wrap settings
                     if (config.wordWrap) {
@@ -1231,7 +1238,7 @@ class GottpEditor {
             lookups: this.state.lookups,
             yangModules: this.state.yangModules,
             sourceMapsEnabled: this.state.sourceMapsEnabled,
-            sourceMapColors: this.state.sourceMapColors,
+            sourceMapColorsByTheme: this.state.customColors,
             optionsVersion: EditorShell.OPTIONS_VERSION,
             wordWrap: wordWrapSettings,
             timestamp: new Date().toISOString()
@@ -1362,11 +1369,7 @@ class GottpEditor {
             }
         }
         
-        if (workspace.sourceMapColors) {
-            this.state.sourceMapColors = HighlightColors.mergeSourceMapColors(this.state.sourceMapColors, workspace.sourceMapColors,
-                { migrateOldGroupDefault: EditorShell.fileOptionsVersion(workspace) < 3 });
-            this.updateSourceMapColors();
-        }
+        this.loadCustomColors(workspace, EditorShell.fileOptionsVersion(workspace));
         
         // Restore word wrap settings
         if (workspace.wordWrap) {
@@ -1421,7 +1424,8 @@ class GottpEditor {
             localStorage.setItem('gottp-editor-options', JSON.stringify({
                 v: EditorShell.OPTIONS_VERSION,
                 sourceMapsEnabled: this.state.sourceMapsEnabled,
-                sourceMapColors: this.state.sourceMapColors
+                theme: this.state.themePreference,
+                sourceMapColorsByTheme: this.state.customColors
             }));
         } catch (e) {
             // storage unavailable: the options last for this page only
@@ -1458,14 +1462,14 @@ class GottpEditor {
         }
         const options = EditorShell.readEditorOptions(optionsJson);
         this.state.sourceMapsEnabled = options.sourceMapsEnabled;
-        if (options.sourceMapColors) {
-            // Saved before version 3, an orange 15% Group Highlight is the
-            // old default every save wrote, not a choice.
-            this.state.sourceMapColors = HighlightColors.mergeSourceMapColors(this.state.sourceMapColors, options.sourceMapColors,
-                { migrateOldGroupDefault: options.version < 3 });
+        this.state.themePreference = options.theme;
+        // Saved before version 4, the colours are the dark theme's.
+        const custom = HighlightColors.customColorsFromSaved(options, options.version);
+        if (custom) {
+            Object.assign(this.state.customColors, custom);
         }
-        // Apply colors immediately
-        this.updateSourceMapColors();
+        // The theme and its colours, at once.
+        this.applyTheme();
         
         let stored = null;
         try {
@@ -2023,10 +2027,12 @@ class GottpEditor {
             if (!colorInput || !opacityInput || !opacityValue) {
                 return;
             }
+            // A change is the current theme's custom colour (#573).
             const updateColor = () => {
                 const color = colorInput.value;
                 const opacity = parseInt(opacityInput.value, 10);
-                this.state.sourceMapColors[control.key] = { color, opacity };
+                this.state.customColors[this.state.theme][control.key] = { color, opacity };
+                this.state.sourceMapColors = HighlightColors.effectiveColors(this.state.customColors, this.state.theme);
                 this.updateSourceMapColors();
                 this.saveStateToStorage();
             };
@@ -2034,6 +2040,31 @@ class GottpEditor {
             opacityInput.addEventListener('input', updateColor);
         });
         this.syncColorControls();
+
+        // Reset: the current theme's palette, its custom colours dropped.
+        const resetColors = document.getElementById('reset-highlight-colors');
+        if (resetColors) {
+            resetColors.addEventListener('click', () => {
+                this.state.customColors[this.state.theme] = {};
+                this.state.sourceMapColors = HighlightColors.effectiveColors(this.state.customColors, this.state.theme);
+                this.updateSourceMapColors();
+                this.saveStateToStorage();
+            });
+        }
+
+        // Appearance → Theme (#573). System follows the browser live.
+        const themeSelect = document.getElementById('theme-select');
+        if (themeSelect) {
+            themeSelect.value = this.state.themePreference;
+            themeSelect.addEventListener('change', () => this.setThemePreference(themeSelect.value));
+        }
+        if (!this.stopWatchingSystemTheme) {
+            this.stopWatchingSystemTheme = EditorTheme.watchSystemTheme(window, () => {
+                if (this.state.themePreference === 'system') {
+                    this.applyTheme();
+                }
+            });
+        }
         
         // Initialize color controls visibility
         const colorControlsDiv = document.getElementById('source-map-color-controls');
@@ -2058,9 +2089,54 @@ class GottpEditor {
     }
     
     /**
+     * setThemePreference saves the Theme setting ("system", "light" or
+     * "dark") and draws its theme.
+     */
+    setThemePreference(pref) {
+        this.state.themePreference = EditorTheme.normalizePreference(pref);
+        this.applyTheme();
+        this.saveStateToStorage();
+    }
+
+    /**
+     * applyTheme draws the theme the preference resolves to (System: the
+     * browser's): the page's colours (data-theme), the Monaco theme, and
+     * the theme's highlight colours, swatches included.
+     */
+    applyTheme() {
+        const theme = EditorTheme.resolveTheme(this.state.themePreference, EditorTheme.prefersLight(window));
+        this.state.theme = EditorTheme.applyDocumentTheme(document, theme);
+        if (typeof monaco !== 'undefined' && monaco.editor) {
+            monaco.editor.setTheme(EditorTheme.monacoThemeName(this.state.theme));
+        }
+        this.state.sourceMapColors = HighlightColors.effectiveColors(this.state.customColors, this.state.theme);
+        this.updateSourceMapColors();
+        const themeSelect = document.getElementById('theme-select');
+        if (themeSelect && themeSelect.value !== this.state.themePreference) {
+            themeSelect.value = this.state.themePreference;
+        }
+    }
+
+    /**
+     * loadCustomColors takes a config or workspace file's highlight colours
+     * (written at options version version): they replace the custom colours
+     * of each theme the file carries (a file before v4 carries the dark
+     * theme's only), and the current theme's are drawn.
+     */
+    loadCustomColors(file, version) {
+        const custom = HighlightColors.customColorsFromSaved(file, version);
+        if (!custom) {
+            return;
+        }
+        Object.assign(this.state.customColors, custom);
+        this.state.sourceMapColors = HighlightColors.effectiveColors(this.state.customColors, this.state.theme);
+        this.updateSourceMapColors();
+    }
+
+    /**
      * syncColorControls shows sourceMapColors in the Settings panel: each
      * control's colour, opacity and swatch (the colour at its opacity over
-     * the editor's background, with sample text).
+     * the current theme's editor background, with its sample text).
      */
     syncColorControls() {
         if (typeof document === 'undefined' || !document.getElementById) {
@@ -2085,7 +2161,8 @@ class GottpEditor {
                 opacityValue.textContent = `${entry.opacity}%`;
             }
             if (swatch) {
-                const s = HighlightColors.swatchStyle(entry, undefined, control.key);
+                const t = HighlightColors.THEMES[this.state.theme] || HighlightColors.THEMES.dark;
+                const s = HighlightColors.swatchStyle(entry, t.background, control.key, t.foreground);
                 swatch.style.backgroundColor = s.background;
                 swatch.style.color = s.foreground;
                 const overlay = swatch.firstElementChild;
@@ -2097,7 +2174,7 @@ class GottpEditor {
                     overlay.style.paddingLeft = s.kind === 'gutter' ? '14px' : '';
                 }
                 const label = document.getElementById(`${control.id}-label`);
-                const description = HighlightColors.swatchDescription(label ? label.textContent.trim() : control.key, entry);
+                const description = HighlightColors.swatchDescription(label ? label.textContent.trim() : control.key, entry, t.background);
                 swatch.setAttribute('aria-label', description);
                 swatch.title = description;
             }

@@ -13,6 +13,12 @@ let outputEditor = null;
 // ports.Gi\[1]), and "" is the root of the results. Text from the results
 // shown in a hover goes through escapeMarkdown.
 
+// decorationZ is the zIndex a source-map control's decorations are drawn
+// at (HighlightColors.DECORATION_Z): group band < match < variable < hover.
+function decorationZ(key) {
+    return typeof HighlightColors !== 'undefined' ? HighlightColors.DECORATION_Z[key] : 0;
+}
+
 function escapeRegExp(s) {
     return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -213,6 +219,11 @@ async function initMonacoEditor() {
             monaco.languages.register({ id: 'ttp' });
             monaco.languages.setMonarchTokensProvider('ttp', ttpLanguageDefinition);
             monaco.languages.registerCompletionItemProvider('ttp', ttpCompletionProvider);
+
+            // The light and dark themes (js/theme.js); the editors start in
+            // the one the page was marked with, app.js switches them.
+            EditorTheme.defineMonacoThemes(monaco);
+            const monacoTheme = EditorTheme.monacoThemeName(document.documentElement.dataset.theme);
             
             // Get word wrap settings from localStorage
             const inputWordWrap = getWordWrapSetting('input');
@@ -228,7 +239,7 @@ async function initMonacoEditor() {
             inputEditor = monaco.editor.create(document.getElementById('input-editor'), {
                 value: '',
                 language: 'plaintext',
-                theme: 'vs-dark',
+                theme: monacoTheme,
                 fontSize: 13,
                 fontFamily: 'Consolas, Monaco, "Courier New", monospace',
                 minimap: { enabled: false },
@@ -245,7 +256,7 @@ async function initMonacoEditor() {
             templateEditor = monaco.editor.create(document.getElementById('template-editor'), {
                 value: '',
                 language: 'ttp',
-                theme: 'vs-dark',
+                theme: monacoTheme,
                 fontSize: 13,
                 fontFamily: 'Consolas, Monaco, "Courier New", monospace',
                 minimap: { enabled: false },
@@ -273,7 +284,7 @@ async function initMonacoEditor() {
             outputEditor = monaco.editor.create(outputContainer, {
                 value: 'Results will appear here after processing...',
                 language: 'json',
-                theme: 'vs-dark',
+                theme: monacoTheme,
                 fontSize: 13,
                 fontFamily: 'Consolas, Monaco, "Courier New", monospace',
                 minimap: { enabled: false },
@@ -292,6 +303,14 @@ async function initMonacoEditor() {
                 // read-only editor unless asked: the Problems markers.
                 renderValidationDecorations: 'on'
             });
+
+            // Monaco scrolls its text itself; a native scroll of its
+            // layers would leave the text under the line numbers (#573).
+            // The container, not getDomNode(): Monaco makes a new
+            // .monaco-editor node on every setModel (the input tabs).
+            EditorLayout.pinNativeScroll(inputEditor.getContainerDomNode());
+            EditorLayout.pinNativeScroll(templateEditor.getContainerDomNode());
+            EditorLayout.pinNativeScroll(outputEditor.getContainerDomNode());
 
             // The Output markers' hover link to the input line (app.js
             // renderOutputMarkers). Without registerCommand the hover says
@@ -353,16 +372,17 @@ async function initMonacoEditor() {
                             const line = model.getLineContent(position.lineNumber);
                             const pathSegs = parseResultPath(resultPath);
                             const lastKey = pathSegs.length > 0 ? pathSegs[pathSegs.length - 1].key : '';
-                            const keyMatch = line.match(jsonKeyRegExp(lastKey));
-                            if (keyMatch) {
-                                const keyStart = keyMatch.index + 1;
-                                const keyEnd = keyMatch.index + keyMatch[0].length - 3;
+                            // The key, quotes included, as its group-name
+                            // decoration (source-map-clickable-key).
+                            const keyColumns = jsonKeyColumns(line, lastKey);
+                            if (keyColumns) {
                                 // Clear and set output hover decorations
                                 currentOutputHoverDecorations.length = 0;
                                 const outputHoverDecs = outputEditor.deltaDecorations([], [{
-                                    range: new monaco.Range(position.lineNumber, keyStart, position.lineNumber, keyEnd + 1),
+                                    range: new monaco.Range(position.lineNumber, keyColumns.startColumn, position.lineNumber, keyColumns.endColumn),
                                     options: {
                                         className: 'source-map-hover-highlight',
+                                        zIndex: decorationZ('hoverHighlight'),
                                         hoverMessage: { value: `Click to navigate to input (Group: ${escapeMarkdown(resultPath)})` }
                                     }
                                 }]);
@@ -1395,6 +1415,7 @@ function revealOutputTarget(outputEditor, targetLine, targetColumn, keyEnd, resu
         range: highlightRange,
         options: {
             className: 'source-map-hover-highlight',
+            zIndex: decorationZ('hoverHighlight'),
             isWholeLine: keyEnd === null,
             hoverMessage: { value: `Result path: ${resultPath === '' ? '(root)' : escapeMarkdown(resultPath)}` }
         }
@@ -1829,6 +1850,7 @@ function navigateResultToInput(resultPath, outputPosition = null) {
         range: highlightRange,
         options: {
             className: 'source-map-hover-highlight',
+            zIndex: decorationZ('hoverHighlight'),
             hoverMessage: { value: `Group: ${escapeMarkdown(match.groupName || 'unnamed')}, Pattern: ${match.patternIndex}${variableName ? `, Variable: ${escapeMarkdown(variableName)}` : ''}` }
         }
     }]);
@@ -1934,6 +1956,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targe
                             range: new monaco.Range(lineNumber, startCol + 1, lineNumber, endCol + 1),
                             options: {
                                 className: 'source-map-match-highlight',
+                                zIndex: decorationZ('matchHighlight'),
                                 hoverMessage: { 
                                     value: `Group: ${escapeMarkdown(match.GroupName || 'unnamed')}, Pattern: ${match.PatternIndex}${resultPath ? `, Path: ${escapeMarkdown(resultPath)}` : ''}\nClick to navigate to result` 
                                 },
@@ -1956,6 +1979,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targe
                                         range: new monaco.Range(lineNumber, varStartCol + 1, lineNumber, varEndCol + 1),
                                         options: {
                                             className: 'source-map-variable-highlight',
+                                            zIndex: decorationZ('variableHighlight'),
                                             hoverMessage: { value: `Variable: ${escapeMarkdown(varName)}` }
                                         }
                                     });
@@ -1994,6 +2018,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targe
                 options: {
                     isWholeLine: true,
                     className: cls.band,
+                    zIndex: decorationZ('groupHighlight'),
                     stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
                 }
             });
@@ -2002,6 +2027,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targe
                 options: {
                     isWholeLine: true,
                     className: cls.edge,
+                    zIndex: decorationZ('groupHighlight'),
                     stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
                 }
             });
@@ -2094,8 +2120,8 @@ function findResultPathAtPosition(model, position) {
     let bestKey = null;
     
     while ((match = jsonKeyRegex.exec(line)) !== null) {
-        const keyStart = match.index + 1; // After opening quote
-        const keyEnd = match.index + match[0].length - 3; // Before ":"
+        const keyStart = match.index + 1; // The opening quote
+        const keyEnd = match.index + match[0].length - 1; // The closing quote
         
         if (column >= keyStart && column <= keyEnd) {
             const key = decodeJSONKey(match[1]);
@@ -2397,6 +2423,7 @@ function applySourceMapOutputDecorations(sourceMap, resultData) {
                             range: new monaco.Range(lineNumber, keyStart, lineNumber, keyEnd),
                             options: {
                                 className: 'source-map-clickable-key',
+                                zIndex: decorationZ('outputGroupHighlight'),
                                 hoverMessage: { value: `Click to navigate to input (${escapeMarkdown(fullPath)})` },
                                 stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
                             }
