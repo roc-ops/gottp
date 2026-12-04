@@ -7,14 +7,13 @@ import (
 	"testing"
 
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
-	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
 )
 
 // gottp schema infer infers a multi-input parser's schema, as for a
 // single-command parser: schema.yang with one container holding every
 // input's top-level groups, and the template bound with yang=. Then the
 // parser passes gottp test once approved, its platform's bundle carries it
-// as one submodule, and MCP's infer_schema still withholds it.
+// as one submodule, and MCP's infer_schema infers it too.
 func TestSchemaInferAndBundleMultiInputCLI(t *testing.T) {
 	released(t, "v0.5.0")
 	root := multiInputLibrary(t)
@@ -72,13 +71,13 @@ func TestSchemaInferAndBundleMultiInputCLI(t *testing.T) {
 		t.Errorf("bundle.yaml:\n%s", bundle)
 	}
 
-	// MCP still withholds it (slice 6), schema and all.
+	// MCP's infer_schema infers it too (slice 6), from the stored template
+	// and from a draft.
 	cs := connect(t, cli.MCPConfig{Library: root})
 	for _, args := range []map[string]any{{"parser": miParser}, {"parser": miParser, "template": string(tmpl)}} {
 		r := call(t, cs, "infer_schema", args)
-		if !r.isError || r.data != nil || (!strings.HasPrefix(r.text, mcpserver.MultiInputMessage) && !strings.HasPrefix(r.text, mcpserver.WithheldMessage)) {
-			t.Errorf("infer_schema %v: not withheld:\n%s", args, r.text)
+		if r.isError || r.data["passed"] != true || !strings.Contains(r.text, "container interfaces-with-version") || !strings.Contains(r.text, `input=\"version\"`) {
+			t.Errorf("infer_schema %v:\n%s", args, r.text)
 		}
-		noCaptureText(t, "infer_schema", r)
 	}
 }

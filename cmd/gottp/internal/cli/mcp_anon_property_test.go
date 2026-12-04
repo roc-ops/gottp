@@ -41,9 +41,15 @@ import (
 // name. Every tool is then called through the SDK's in-memory transport,
 // and no reply may hold any of the values, in any case.
 //
+// The library also holds a multi-input parser (#477) whose one sample set
+// splits the device sample over two captures, the device's host name in
+// both, with version evidence of its own that gets planted values too: no
+// reply may hold a value from any capture or that evidence either, and a
+// served set must give the host name one fake across its captures.
+//
 // It also checks it isn't vacuous: on a seed that plants nothing the
 // device parser can't be served with, read_parser must serve it with its
-// sample, not withheld.
+// sample, not withheld; and the same of the multi-input parser's set.
 //
 // TestMCPAnonymizeProperty runs a fixed set of seeds (more with
 // GOTTP_ANON_SEEDS=<n>); FuzzMCPAnonymizeProperty runs random ones with
@@ -54,7 +60,47 @@ const (
 	propOther  = "example-os/1-2-3-a/show-other"
 	propBroken = "example-os/1-2-3-a/show-broken"
 	propModel  = "example-os/1-2-3-a/show-model"
+	propSet    = "example-os/1-2-3-a/device-set"
+	propSetID  = "set-1"
 )
+
+// propSetTmpl reads a set of two captures of the device sample: the
+// device capture (its first seven lines) and the neighbors capture (its
+// neighbor line, and the host name once more).
+const propSetTmpl = `<group name="device" input="device">
+{{ prompt | re("[A-Za-z0-9-]+") }}#show device
+hostname {{ hostname | WORD }}
+fqdn {{ fqdn | WORD }}
+serial {{ serial | WORD }}
+asn {{ asn | DIGIT }}
+password {{ password | WORD }}
+</group>
+<group name="interfaces*" input="device">
+interface {{ name | re("Gi\\S+") }} description {{ description | ORPHRASE }}
+</group>
+<group name="neighbors*" input="neighbors">
+neighbor {{ ip | IP }} {{ ip6 | IPV6 }} {{ mac | MAC }} {{ email | WORD }}
+</group>
+<group name="peer" input="neighbors">
+peer-host {{ hostname | WORD }}
+</group>
+`
+
+// propSetCaptures splits the device sample into the set's two captures.
+func propSetCaptures(v propValues) map[string]string {
+	lines := strings.SplitAfter(propSample(v), "\n")
+	return map[string]string{
+		"device":    strings.Join(lines[:7], ""),
+		"neighbors": lines[7] + "peer-host " + v["hostname"] + "\n",
+	}
+}
+
+func propSetManifest() string {
+	return "format_version: 2\nplatform: Example OS\nsoftware_version: 1.2(3)A\nname: device set\ncommand_stem: device-set\n" +
+		"inputs:\n  device: show device\n  neighbors: show neighbors\n" +
+		"provenance:\n  generator: human\n  gottp_version: v0.4.0\nsamples:\n  " + propSetID + ":\n    software_version: 1.2(3)A\n" +
+		"    version_source: evidence\n    version_evidence: evidence/" + propSetID + ".txt\n"
+}
 
 // propTmpl reads every line of a propSample into a field the guard knows
 // (but the prompt, which no template field names a host).
@@ -168,12 +214,13 @@ func caseOf(r *rand.Rand, v string) string {
 // be served (its template, schema, manifest, guard.yaml, notes or a
 // sample's name) or where its sample is withheld (an AS number in its
 // version evidence: the anonymizer replaces an AS number only where a
-// field captures it): then it must be served, its sample too.
-func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []string, clean bool) {
+// field captures it): then it must be served, its sample too. setClean
+// says the same of the multi-input parser and its set.
+func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []string, clean, setClean bool) {
 	t.Helper()
 	r := rand.New(rand.NewSource(seed))
 	v = genValues(r)
-	clean = true
+	clean, setClean = true, true
 	// Half the seeds plant only where the device parser can still be
 	// served whole (dirty is false), so the served path is always tested.
 	dirty := r.Intn(2) == 0
@@ -192,7 +239,7 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 		var parts []string
 		for n := 1 + r.Intn(3); n > 0; n-- {
 			k, val := pick()
-			for !dirty && target == "evidence" && k == "asn" {
+			for !dirty && (target == "evidence" || target == "set evidence") && k == "asn" {
 				k, val = pick()
 			}
 			if k != "ipv6" && k != "mac" && k != "ipv4" && k != "asn" {
@@ -200,8 +247,11 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 			}
 			if k == "asn" {
 				val = []string{"AS", "AS ", "remote-as ", "router bgp "}[r.Intn(4)] + val
-				if target == "evidence" {
+				switch target {
+				case "evidence":
 					clean = false
+				case "set evidence":
+					setClean = false
 				}
 			}
 			parts = append(parts, val)
@@ -220,7 +270,7 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 		// withheld, and its value must not reach a reply either way.
 		v["hostname"] = h
 		where = append(where, "self-fake hostname")
-		clean = false
+		clean, setClean = false, false
 	}
 	sample := propSample(v)
 	sampleName := "edge-1"
@@ -260,6 +310,29 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 	}
 	expected := string(pr.Output)
 
+	// The multi-input parser's set: the device sample over two captures,
+	// with version evidence of its own.
+	captures := propSetCaptures(v)
+	setEvidence := "1.2(3)A " + plant("set evidence") + " uptime\n"
+	setFS := fstest.MapFS{
+		propSet + "/manifest.yaml":                  {Data: []byte(propSetManifest())},
+		propSet + "/template.ttp":                   {Data: []byte(propSetTmpl)},
+		propSet + "/evidence/" + propSetID + ".txt": {Data: []byte(setEvidence)},
+	}
+	setInputs := map[string][]byte{}
+	for in, text := range captures {
+		setFS[propSet+"/samples/"+propSetID+"/"+in+".txt"] = &fstest.MapFile{Data: []byte(text)}
+		setInputs[in] = []byte(text)
+	}
+	sp, err := parser.Load(setFS, propSet)
+	if err != nil {
+		t.Fatalf("seed %d: the multi-input parser doesn't load: %v", seed, err)
+	}
+	spr, err := sp.ParseInputs(propSetID, setInputs, nil)
+	if err != nil || !spr.Passed {
+		t.Fatalf("seed %d: the set doesn't pass: %v %+v", seed, err, spr)
+	}
+
 	files := map[string]string{
 		"example-os/platform.yaml":                    "platform: Example OS\n",
 		propDir + "/manifest.yaml":                    propManifest(sampleName, ""),
@@ -279,6 +352,13 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 		propBroken + "/template.ttp":                  hostsTmpl,
 		propBroken + "/samples/broken-1.txt":          "interface Gi0/9 host lab-sw9\n",
 		propBroken + "/manifest.yaml":                 propManifestFor("show broken", "show-broken", "broken-1", "    "+strings.ToLower(word(r, 4))+"-"+plantKey(r, v, &where)+": x\n"),
+		propSet + "/manifest.yaml":                    propSetManifest(),
+		propSet + "/template.ttp":                     propSetTmpl,
+		propSet + "/evidence/" + propSetID + ".txt":   setEvidence,
+		propSet + "/expected/" + propSetID + ".json":  string(spr.Output) + "\n",
+	}
+	for in, text := range captures {
+		files[propSet+"/samples/"+propSetID+"/"+in+".txt"] = text
 	}
 	if maybe() {
 		files[propDir+"/manifest.yaml"] = propManifest(sampleName, "# reviewed on "+plant("manifest comment")+"\n")
@@ -316,7 +396,7 @@ func propLibrary(t *testing.T, seed int64) (root string, v propValues, where []s
 		files[propDir+"/schema.yang"] = "module example-os-1-2-3-a-show-device {\n  yang-version 1.1;\n  namespace \"urn:example:show-device\";\n  prefix d;\n  description \"from " + plant("schema") + "\";\n}\n"
 	}
 	writeTree(t, root, files)
-	return root, v, where, clean
+	return root, v, where, clean, setClean
 }
 
 // propKey is the anonymizer key of a seed.
@@ -409,6 +489,18 @@ func propCalls(sampleName string) []toolCall {
 			toolCall{"run_tests", map[string]any{"paths": []string{dir}}},
 		)
 	}
+	setDraft := "<group name=\"lines*\" input=\"device\">\n{{ line | ORPHRASE }}\n</group>\n<group name=\"nlines*\" input=\"neighbors\">\n{{ line | ORPHRASE }}\n</group>\n"
+	calls = append(calls,
+		toolCall{"read_parser", map[string]any{"parser": propSet}},
+		toolCall{"read_parser", map[string]any{"parser": propSet + "/samples/" + propSetID}},
+		toolCall{"check", map[string]any{"parser": propSet}},
+		toolCall{"infer_schema", map[string]any{"parser": propSet}},
+		toolCall{"run_tests", map[string]any{"paths": []string{propSet}}},
+		toolCall{"parse", map[string]any{"parser": propSet, "sample": propSetID}},
+		toolCall{"parse", map[string]any{"parser": propSet, "sample": propSetID, "template": setDraft}},
+		toolCall{"check", map[string]any{"parser": propSet, "template": setDraft}},
+		toolCall{"parse", map[string]any{"parser": propSet, "inputs": map[string]any{"device": "hostname lab-rtr9\n", "neighbors": ""}}},
+	)
 	return append(calls,
 		toolCall{"list_parsers", nil},
 		toolCall{"run_tests", nil},
@@ -423,17 +515,17 @@ func propCalls(sampleName string) []toolCall {
 
 // checkSeed builds one seed's library, makes every call under
 // --anonymize with a key made from the seed, and fails on a reply holding
-// a planted value in any case. It returns whether the device parser was
-// served.
+// a planted value in any case. It returns whether the device parser, and
+// the multi-input parser's set, were served.
 //
 // When nothing unanonymizable was planted in the device parser, read_parser
 // must serve it with its sample, not withheld. A host name whose fake is
 // itself (planted on every fourth seed) is refused, so the parser is
 // withheld then.
-func checkSeed(t *testing.T, seed int64) bool {
+func checkSeed(t *testing.T, seed int64) (served, setServed bool) {
 	t.Helper()
 	isolateConfig(t)
-	root, v, where, clean := propLibrary(t, seed)
+	root, v, where, clean, setClean := propLibrary(t, seed)
 	sampleName := "edge-1"
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(propDir), "samples", v["hostname"]+".txt")); err == nil {
 		sampleName = v["hostname"]
@@ -449,7 +541,6 @@ func checkSeed(t *testing.T, seed int64) bool {
 	if res := run(t, root, "anonymize", "key", "import", keyFile); res.code != 0 {
 		t.Fatalf("key import: %+v", res)
 	}
-	served := false
 	cs := connect(t, cli.MCPConfig{Library: root, Anonymize: true})
 	for i, c := range propCalls(sampleName) {
 		res := call(t, cs, c.tool, c.args)
@@ -475,6 +566,9 @@ func checkSeed(t *testing.T, seed int64) bool {
 			}
 			t.Logf("%s %v error=%v %s", c.tool, c.args, res.isError, strings.ReplaceAll(first, "\n", " | "))
 		}
+		if c.tool == "read_parser" && c.args["parser"] == propSet {
+			setServed = checkSetServed(t, seed, res, v, setClean, where)
+		}
 		text := strings.ToLower(replyNoise.ReplaceAllString(res.text, ""))
 		for _, k := range sortedKeys(v) {
 			if strings.Contains(text, strings.ToLower(v[k])) {
@@ -482,7 +576,34 @@ func checkSeed(t *testing.T, seed int64) bool {
 			}
 		}
 	}
-	return served
+	return served, setServed
+}
+
+// checkSetServed checks read_parser's reply on the multi-input parser:
+// when nothing unanonymizable was planted in it, its set is served, and
+// the host name in both captures has one fake. It returns whether the set
+// was served.
+func checkSetServed(t *testing.T, seed int64, res toolResult, v propValues, setClean bool, where []string) bool {
+	t.Helper()
+	var samples []any
+	if !res.isError {
+		samples, _ = res.data["samples"].([]any)
+	}
+	if len(samples) == 0 {
+		if setClean {
+			t.Errorf("seed %d: nothing unanonymizable was planted in %s (planted: %s), but read_parser doesn't serve its set:\n%s", seed, propSet, strings.Join(where, "; "), res.text)
+		}
+		return false
+	}
+	inputs, _ := samples[0].(map[string]any)["inputs"].(map[string]any)
+	dev, _ := inputs["device"].(string)
+	nb, _ := inputs["neighbors"].(string)
+	_, afterHost, _ := strings.Cut(dev, "\nhostname ")
+	fake, _, _ := strings.Cut(afterHost, "\n")
+	if fake == "" || !strings.HasSuffix(nb, "\npeer-host "+fake+"\n") {
+		t.Errorf("seed %d: the host name has no one fake (%q) across the set's captures:\n%s", seed, fake, res.text)
+	}
+	return true
 }
 
 func sortedKeys(m propValues) []string {
@@ -509,14 +630,18 @@ func TestMCPAnonymizeProperty(t *testing.T) {
 			n = v
 		}
 	}
-	served, selfFake := 0, 0
+	served, setServed, selfFake := 0, 0, 0
 	for seed := int64(1); seed <= int64(n); seed++ {
 		if _, ok := selfFakeHost(rand.New(rand.NewSource(seed)), propKey(seed)); ok && seed%4 == 0 {
 			selfFake++
 		}
 		t.Run(strconv.FormatInt(seed, 10), func(t *testing.T) {
-			if checkSeed(t, seed) {
+			d, s := checkSeed(t, seed)
+			if d {
 				served++
+			}
+			if s {
+				setServed++
 			}
 		})
 	}
@@ -524,6 +649,9 @@ func TestMCPAnonymizeProperty(t *testing.T) {
 	// nothing about anonymized replies.
 	if served < max(2, n/3) {
 		t.Errorf("the device parser was served on %d of %d seeds, want %d at least", served, n, max(2, n/3))
+	}
+	if setServed < max(2, n/3) {
+		t.Errorf("the multi-input parser's set was served on %d of %d seeds, want %d at least", setServed, n, max(2, n/3))
 	}
 	if selfFake == 0 && n >= 12 {
 		t.Errorf("no seed plants a host name whose fake is itself (does the anonymizer re-roll such a fake?)")

@@ -72,6 +72,12 @@ type ParserRef struct {
 	CommandStem string `json:"command_stem"`
 }
 
+// MultiInput reports whether r names a multi-input parser (format version
+// 2). A multi-input parser's ref always carries its Name, and a
+// single-command parser's never does: the manifest refuses name on a
+// single-command parser and requires it on a multi-input one.
+func (r ParserRef) MultiInput() bool { return r.Name != "" }
+
 // StepResult is the outcome of one check (gate 1, gate 2 or the compare)
 // on one sample.
 type StepResult struct {

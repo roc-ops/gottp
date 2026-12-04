@@ -63,6 +63,23 @@ func checkSize(what string, v *string) error {
 	return nil
 }
 
+// checkInputsSize refuses a set of captures one of which, or whose sum,
+// is over MaxInputBytes.
+func checkInputsSize(inputs map[string]string) error {
+	total := 0
+	for _, n := range sortedKeysOf(inputs) {
+		v := inputs[n]
+		if err := checkSize("input "+strconv.Quote(n), &v); err != nil {
+			return err
+		}
+		total += len(v)
+	}
+	if total > MaxInputBytes {
+		return failf(nil, "the inputs are %d bytes together, over the 1 MiB (%d bytes) limit on the sum of a set's captures", total, MaxInputBytes)
+	}
+	return nil
+}
+
 // needsApproval returns p's folder when responses may not carry its
 // samples or what is built from them: its template was generated (heuristic,
 // model or hybrid) and no person has approved it
@@ -78,14 +95,14 @@ func (s *server) needsApproval(p *parser.Parser) string {
 }
 
 func (s *server) register() {
-	addTool(s, ToolListParsers, "List the library's parsers as a platform → software version → command tree, each with its test status (pass, fail or unapproved; a parser whose current template was generated, by a model or the heuristic generator, and no person has approved is unapproved, with no pass or fail), plus the library id and digest.", s.listParsers)
-	addTool(s, ToolReadParser, "Read one parser: its manifest, template, schema, and each sample with its text, version evidence and approved output.", s.readParser)
-	addTool(s, ToolParse, "Run gate 1 and gate 2 on one sample and return the output (never compares). The template is the stored one, or a draft you pass; the sample is one of the parser's samples, or text you pass.", s.parse)
+	addTool(s, ToolListParsers, "List the library's parsers as a platform → software version → command tree, each with its command (or a multi-input parser's name and inputs) and test status (pass, fail or unapproved; a parser whose current template was generated, by a model or the heuristic generator, and no person has approved is unapproved, with no pass or fail), plus the library id and digest.", s.listParsers)
+	addTool(s, ToolReadParser, "Read one parser: its manifest, template, schema, and each sample with its text (a multi-input parser's sample set: inputs, each capture's text by input name), version evidence and approved output. A sample id, <parser>/samples/<name>, reads one sample or sample set; a single capture has no id.", s.readParser)
+	addTool(s, ToolParse, "Run gate 1 and gate 2 on one sample and return the output (never compares). The template is the stored one, or a draft you pass; the sample is one of the parser's samples, or text you pass (for a multi-input parser, inputs: one capture per declared input, {input name: text}).", s.parse)
 	addTool(s, ToolCheck, "Check a stored parser, or a draft template (and schema) against a stored parser's samples: gate 1, gate 2 and the compare with each approved output. A failing parser is a successful result holding failure reports.", s.check)
 	addTool(s, ToolInferSchema, "Infer a parser's schema.yang (and the template's yang= binding) from its template, stored or draft, and the output of every sample. Returns the text; writes nothing.", s.inferSchema)
 	addTool(s, ToolRunTests, "Run the test runner over the whole library, or over the platform, software version and parser folders named. A parser whose current template was generated, by a model or the heuristic generator, and no person has approved is reported unapproved only: no sample results, failures or reports.", s.runTests)
 	if s.opts.AllowWrite {
-		addTool(s, ToolSaveParser, "Save a parser's template, schema and manifest fields (platform, software version, command, model provenance, sensitive tags), creating its folder if needed. Refused, before any gate runs, over an existing parser whose samples are not returned over MCP (the sample guard blocks them, or its template was generated and no person has approved it). Refused unless gate 1 and gate 2 pass on every sample the parser has (a new parser with no samples only has to compile and validate); such a refusal says only that a gate fails on a sample. May only add sensitive tags. Never writes samples, approved outputs or guard.yaml. Returns the changed files.", s.saveParser)
+		addTool(s, ToolSaveParser, "Save a parser's template, schema and manifest fields (platform, software version, command, or a multi-input parser's name and inputs, model provenance, sensitive tags), creating its folder if needed. An existing multi-input parser's inputs can't be changed. Refused, before any gate runs, over an existing parser whose samples are not returned over MCP (the sample guard blocks them, or its template was generated and no person has approved it). Refused unless gate 1 and gate 2 pass on every sample the parser has (a new parser with no samples only has to compile and validate); such a refusal says only that a gate fails on a sample. May only add sensitive tags. Never writes samples, approved outputs or guard.yaml. Returns the changed files.", s.saveParser)
 	}
 }
 
@@ -96,9 +113,12 @@ type listInput struct{}
 type listParser struct {
 	// Command is a single-command parser's command, and Name a
 	// multi-input parser's name.
-	Name            string `json:"name,omitempty"`
-	Command         string `json:"command,omitempty"`
-	Path            string `json:"path"`
+	Name    string `json:"name,omitempty"`
+	Command string `json:"command,omitempty"`
+	// Inputs are a multi-input parser's inputs: input name to the full
+	// command its capture comes from.
+	Inputs          map[string]string `json:"inputs,omitempty"`
+	Path            string            `json:"path"`
 	Samples         int    `json:"samples"`
 	SoftwareVersion string `json:"software_version"`
 	// Status is pass, fail or unapproved.
@@ -197,7 +217,16 @@ func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
 			}
 		}
 		dir := path.Dir(c.Parser.Path)
-		version(dir).Parsers = append(version(dir).Parsers, listParser{Name: c.Parser.Name, Command: c.Parser.Command, Path: c.Parser.Path, Samples: len(c.Samples), SoftwareVersion: c.Parser.SoftwareVersion, Status: status})
+		lp := listParser{Name: c.Parser.Name, Command: c.Parser.Command, Path: c.Parser.Path, Samples: len(c.Samples), SoftwareVersion: c.Parser.SoftwareVersion, Status: status}
+		if c.Parser.MultiInput() {
+			// From the manifest alone: nothing runs.
+			if data, err := fs.ReadFile(v.fsys, path.Join(c.Parser.Path, parser.ManifestFile)); err == nil {
+				if m, err := parser.ParseManifest(data); err == nil {
+					lp.Inputs = m.Inputs
+				}
+			}
+		}
+		version(dir).Parsers = append(version(dir).Parsers, lp)
 		if p := platform(path.Dir(dir)); p.Platform == "" {
 			p.Platform = c.Parser.Platform
 		}
@@ -234,14 +263,26 @@ type readSample struct {
 	Anonymized bool `json:"anonymized,omitempty"`
 	// ApprovedOutput is expected/<name>.json as it is; absent when the
 	// sample is unapproved.
-	ApprovedOutput  *readFile `json:"approved_output,omitempty"`
-	ExpectEmpty     bool      `json:"expect_empty,omitempty"`
-	Name            string    `json:"name"`
-	Path            string    `json:"path"`
-	SoftwareVersion string    `json:"software_version"`
-	Text            string    `json:"text"`
+	ApprovedOutput *readFile `json:"approved_output,omitempty"`
+	ExpectEmpty    bool      `json:"expect_empty,omitempty"`
+	// ExpectEmptyInputs is a multi-input parser's sample set's
+	// expect_empty: the inputs whose capture legitimately has nothing to
+	// record.
+	ExpectEmptyInputs []string `json:"expect_empty_inputs,omitempty"`
+	// Inputs are a multi-input parser's sample set: each declared input's
+	// capture, by input name (an empty capture is ""), in place of Text.
+	// Path is then the set's folder.
+	Inputs          map[string]string `json:"inputs,omitempty"`
+	Name            string            `json:"name"`
+	Path            string            `json:"path"`
+	SoftwareVersion string            `json:"software_version"`
+	// Text is a single-command parser's sample text.
+	Text            *string   `json:"text,omitempty"`
 	VersionEvidence *readFile `json:"version_evidence,omitempty"`
-	VersionSource   string    `json:"version_source"`
+	// VersionInput names the input whose capture is the sample set's
+	// version evidence (version_source input).
+	VersionInput  string `json:"version_input,omitempty"`
+	VersionSource string `json:"version_source"`
 }
 
 type readResult struct {
@@ -292,9 +333,6 @@ func (s *server) readParserIn(v *view, id library.ID) (*reply, error) {
 	if dir := s.needsApproval(p); dir != "" {
 		return &reply{needsApproval: dir}, nil
 	}
-	if p.Manifest.MultiInput() {
-		return &reply{multiInput: p.Dir}, nil
-	}
 	out := &readResult{Anonymized: v.anonymized, FormatVersion: parser.ResultFormatVersion, Kind: KindParser, LibraryDigest: v.digest, LibraryID: v.id, Manifest: string(p.ManifestData), Parser: ref(p), Samples: []readSample{}, Schema: string(p.Schema), Template: string(p.Template)}
 	for _, w := range v.withheld {
 		if path.Dir(path.Dir(w)) == p.Dir {
@@ -310,14 +348,23 @@ func (s *server) readParserIn(v *view, id library.ID) (*reply, error) {
 			continue
 		}
 		if id.Sample != "" {
-			// Only this sample's files are carried.
-			for _, f := range []string{sm.Path, sm.ExpectedPath, sm.VersionEvidencePath} {
+			// Only this sample's files are carried: a set's captures.
+			for _, f := range append(sm.Files(), sm.ExpectedPath, sm.VersionEvidencePath) {
 				if f != "" {
 					sources = append(sources, f)
 				}
 			}
 		}
-		rs := readSample{Anonymized: sm.Meta.Anonymized, ExpectEmpty: sm.Meta.ExpectEmpty.All, Name: sm.Name, Path: sm.Path, SoftwareVersion: sm.Meta.SoftwareVersion, Text: string(sm.Text), VersionSource: sm.Meta.VersionSource}
+		rs := readSample{Anonymized: sm.Meta.Anonymized, ExpectEmpty: sm.Meta.ExpectEmpty.All, ExpectEmptyInputs: sm.Meta.ExpectEmpty.Inputs, Name: sm.Name, Path: sm.Path, SoftwareVersion: sm.Meta.SoftwareVersion, VersionInput: sm.Meta.VersionInput, VersionSource: sm.Meta.VersionSource}
+		if sm.Inputs != nil {
+			rs.Inputs = map[string]string{}
+			for _, c := range sm.Inputs {
+				rs.Inputs[c.Input] = string(c.Text)
+			}
+		} else {
+			text := string(sm.Text)
+			rs.Text = &text
+		}
 		if sm.ExpectedPath != "" {
 			rs.ApprovedOutput = &readFile{Path: sm.ExpectedPath, Text: string(sm.Expected)}
 		}
@@ -339,17 +386,26 @@ func (s *server) readParserIn(v *view, id library.ID) (*reply, error) {
 
 type parseInput struct {
 	Parser      string  `json:"parser,omitempty" jsonschema:"the parser id, <platform>/<software_version>/<command_stem>; may be left out with a draft template and sample text"`
-	Sample      string  `json:"sample,omitempty" jsonschema:"the name of one of the parser's samples; give sample or text"`
-	Text        *string `json:"text,omitempty" jsonschema:"sample text you supply yourself; give sample or text"`
-	Name        string  `json:"name,omitempty" jsonschema:"the name of the sample text you supply (default: input)"`
-	Template    *string `json:"template,omitempty" jsonschema:"a draft template to use in place of the stored one"`
-	Schema      *string `json:"schema,omitempty" jsonschema:"a draft schema.yang to use with the draft template"`
-	ExpectEmpty bool    `json:"expect_empty,omitempty" jsonschema:"the sample text legitimately has nothing to record"`
+	Sample string  `json:"sample,omitempty" jsonschema:"the name of one of the parser's samples (or sample sets); give sample, text or inputs"`
+	Text   *string `json:"text,omitempty" jsonschema:"sample text you supply yourself, for a single-command parser; give sample, text or inputs"`
+	// Inputs is a set of captures for a multi-input parser.
+	Inputs            map[string]string `json:"inputs,omitempty" jsonschema:"a set of captures you supply yourself, for a multi-input parser: input name to capture text, one per declared input (an empty capture is a command that printed nothing); give sample, text or inputs"`
+	Name              string            `json:"name,omitempty" jsonschema:"the name of the sample text or set you supply (default: input)"`
+	Template          *string           `json:"template,omitempty" jsonschema:"a draft template to use in place of the stored one"`
+	Schema            *string           `json:"schema,omitempty" jsonschema:"a draft schema.yang to use with the draft template"`
+	ExpectEmpty       bool              `json:"expect_empty,omitempty" jsonschema:"the sample text legitimately has nothing to record (single-command parser)"`
+	ExpectEmptyInputs []string          `json:"expect_empty_inputs,omitempty" jsonschema:"the inputs whose capture legitimately has nothing to record (multi-input parser)"`
 }
 
 func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
-	if (in.Sample == "") == (in.Text == nil) {
-		return nil, failf(nil, "give exactly one of sample (a sample of the parser) or text (sample text you supply)")
+	given := 0
+	for _, g := range []bool{in.Sample != "", in.Text != nil, in.Inputs != nil} {
+		if g {
+			given++
+		}
+	}
+	if given != 1 {
+		return nil, failf(nil, "give exactly one of sample (a sample of the parser), text (sample text you supply, for a single-command parser) or inputs (a set of captures you supply, for a multi-input parser)")
 	}
 	if in.Schema != nil && in.Template == nil {
 		return nil, failf(nil, "a draft schema needs a draft template")
@@ -359,15 +415,30 @@ func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
 			return nil, err
 		}
 	}
-	d, err := s.draftFor(ctx, in.Parser, in.Template, in.Schema, in.Sample != "")
+	if err := checkInputsSize(in.Inputs); err != nil {
+		return nil, err
+	}
+	var inputNames []string
+	if in.Inputs != nil {
+		inputNames = sortedKeysOf(in.Inputs)
+	}
+	d, err := s.draftFor(ctx, in.Parser, in.Template, in.Schema, in.Sample != "", inputNames)
 	if err != nil {
 		return nil, err
 	}
 	if d.approval != "" {
 		return &reply{needsApproval: d.approval}, nil
 	}
+	multi := d.p.Manifest.MultiInput()
+	switch {
+	case multi && in.Text != nil:
+		return nil, failf(nil, "parser %s is a multi-input parser: give inputs, a set of captures (input name to capture text, one per declared input, as list_parsers lists them), not text", d.p.Dir)
+	case !multi && in.Inputs != nil:
+		return nil, failf(nil, "parser %s is a single-command parser: give text, not inputs (a set of captures is for a multi-input parser)", d.p.Dir)
+	}
 	name, text := in.Name, []byte(nil)
-	opts := &parser.ParseOptions{ExpectEmpty: in.ExpectEmpty}
+	var inputs map[string][]byte
+	opts := &parser.ParseOptions{ExpectEmpty: in.ExpectEmpty, ExpectEmptyInputs: in.ExpectEmptyInputs}
 	var sources []string
 	if in.Sample != "" {
 		var sm *parser.Sample
@@ -381,7 +452,14 @@ func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
 		}
 		name, text = sm.Name, sm.Text
 		opts.ExpectEmpty = opts.ExpectEmpty || sm.Meta.ExpectEmpty.All
-		for _, f := range []string{sm.Path, sm.ExpectedPath, sm.VersionEvidencePath} {
+		if multi {
+			inputs = map[string][]byte{}
+			for _, c := range sm.Inputs {
+				inputs[c.Input] = c.Text
+			}
+			opts.ExpectEmptyInputs = append(opts.ExpectEmptyInputs, sm.Meta.ExpectEmpty.Inputs...)
+		}
+		for _, f := range append(sm.Files(), sm.ExpectedPath, sm.VersionEvidencePath) {
 			if f != "" {
 				sources = append(sources, f)
 			}
@@ -390,9 +468,21 @@ func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
 		if name == "" {
 			name = "input"
 		}
-		text = []byte(*in.Text)
+		if in.Text != nil {
+			text = []byte(*in.Text)
+		} else {
+			inputs = map[string][]byte{}
+			for n, c := range in.Inputs {
+				inputs[n] = []byte(c)
+			}
+		}
 	}
-	res, err := d.p.Parse(name, text, opts)
+	var res *parser.ParseResult
+	if multi {
+		res, err = d.p.ParseInputs(name, inputs, opts)
+	} else {
+		res, err = d.p.Parse(name, text, opts)
+	}
 	if err != nil {
 		return nil, failf(d.fsys, "%v", err)
 	}
@@ -415,7 +505,7 @@ func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
 	}
 	r := &reply{payload: res, fsys: d.fsys, stored: d.storedFS, sources: sources}
 	switch {
-	case !d.inLibrary && in.Text != nil:
+	case !d.inLibrary && in.Sample == "":
 		r.llm = []string{""}
 	default:
 		parserLevel := len(res.Failures)
@@ -423,10 +513,10 @@ func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
 		if res.Report != nil {
 			reportFailures = len(res.Report.Failures)
 		}
-		if in.Text != nil {
-			// The sample text, its output and its own failures are the
-			// LLM's.
-			r.llm = append(r.llm, "/sample", "/output", "/report/sample", "/report/input", "/report/output")
+		if in.Sample == "" {
+			// The sample text (or set of captures), its output and its own
+			// failures are the LLM's.
+			r.llm = append(r.llm, "/sample", "/output", "/report/sample", "/report/input", "/report/inputs", "/report/output")
 			for k := parserLevel; k < reportFailures; k++ {
 				r.llm = append(r.llm, "/report/failures/"+strconv.Itoa(k))
 			}
@@ -465,7 +555,7 @@ func (s *server) check(ctx context.Context, in checkInput) (*reply, error) {
 			return nil, err
 		}
 	}
-	d, err := s.draftFor(ctx, in.Parser, in.Template, in.Schema, false)
+	d, err := s.draftFor(ctx, in.Parser, in.Template, in.Schema, false, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -576,7 +666,7 @@ func (s *server) inferSchema(ctx context.Context, in inferInput) (*reply, error)
 	} else if t, err := time.Parse(time.DateOnly, rev); err != nil || t.Format(time.DateOnly) != rev {
 		return nil, failf(nil, "revision %q is not a date YYYY-MM-DD", rev)
 	}
-	d, err := s.draftFor(ctx, in.Parser, in.Template, nil, false)
+	d, err := s.draftFor(ctx, in.Parser, in.Template, nil, false, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -644,13 +734,6 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 	for i, c := range res.Parsers {
 		if c.Unapproved {
 			res.Parsers[i] = unapprovedOnly(c)
-		}
-	}
-	// A multi-input parser's failure reports carry its sets of captures,
-	// which MCP doesn't return yet (MultiInputMessage).
-	for _, c := range res.Parsers {
-		if c.Parser.Name != "" && len(c.Reports) > 0 {
-			return nil, &fixedError{msg: MultiInputReportsMessage + " (parser " + c.Parser.Path + ")"}
 		}
 	}
 	res.Problems = v.scrubProblems(res.Problems)
@@ -754,15 +837,17 @@ type draft struct {
 // draftFor loads the parser a call names, with the draft template and schema
 // over it when given. A draft is judged as save_parser would save it: with
 // model provenance, so the template allowlist is strict. With no parser
-// id, a draft stands alone, with no samples; needSample says the call needs
-// the parser's samples.
+// id, a draft stands alone, with no samples: a single-command parser's, or,
+// when inputs names the inputs of a set the call supplies, a multi-input
+// parser's reading those inputs. needSample says the call needs the
+// parser's samples.
 //
 // A draft or a sample name on a parser whose samples MCP withholds
 // (withholdsSamples, judged on the same read of the library as the call
 // uses) is refused with WithheldMessage before anything parses
 // the samples: the draft's reply, or how long it took, would tell what they
 // hold, and so would whether a sample name exists.
-func (s *server) draftFor(ctx context.Context, idArg string, template, schema *string, needSample bool) (*draft, error) {
+func (s *server) draftFor(ctx context.Context, idArg string, template, schema *string, needSample bool, inputs []string) (*draft, error) {
 	lim := limitsOf(ctx)
 	if idArg == "" {
 		if template == nil {
@@ -771,7 +856,16 @@ func (s *server) draftFor(ctx context.Context, idArg string, template, schema *s
 		if needSample {
 			return nil, failf(nil, "a library sample needs a parser id")
 		}
-		files, err := buildFiles(nil, ".", identity{Platform: "draft", SoftwareVersion: parser.UnknownSoftwareVersion, Command: "draft"}, draftProvenance(provenanceInput{}, "", nil), *template, schema, nil)
+		id := identity{Platform: "draft", SoftwareVersion: parser.UnknownSoftwareVersion, Command: "draft"}
+		if inputs != nil {
+			// Each input's command is made up: a draft reads no capture of
+			// the library.
+			id.Command, id.Name, id.Inputs = "", "draft", map[string]string{}
+			for _, n := range inputs {
+				id.Inputs[n] = "draft " + n
+			}
+		}
+		files, err := buildFiles(nil, ".", id, draftProvenance(provenanceInput{}, "", nil), *template, schema, nil)
 		if err != nil {
 			return nil, failf(nil, "%v", err)
 		}
@@ -801,11 +895,6 @@ func (s *server) draftFor(ctx context.Context, idArg string, template, schema *s
 	if (template != nil || needSample) && s.withholdsSamples(v, p.Dir) {
 		return nil, withheld(p.Dir)
 	}
-	if p.Manifest.MultiInput() && s.needsApproval(p) == "" {
-		// Its samples are never served yet (MultiInputMessage), so
-		// nothing runs over them.
-		return nil, &fixedError{msg: MultiInputMessage + " (parser " + p.Dir + ")"}
-	}
 	d := &draft{p: p, fsys: v.fsys, stored: p, storedFS: v.fsys, id: v.id, digest: v.digest, inLibrary: true, approval: s.needsApproval(p)}
 	if template == nil || d.approval != "" {
 		return d, nil
@@ -823,7 +912,7 @@ func (s *server) draftFor(ctx context.Context, idArg string, template, schema *s
 }
 
 func identityOf(m parser.Manifest) identity {
-	return identity{Platform: m.Platform, SoftwareVersion: m.SoftwareVersion, Command: m.Command}
+	return identity{Platform: m.Platform, SoftwareVersion: m.SoftwareVersion, Command: m.Command, Name: m.Name, Inputs: m.Inputs}
 }
 
 // withheld is the call failure WithheldMessage, for the parser at dir (the
