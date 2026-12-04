@@ -550,3 +550,48 @@ func (g *gate1) regexStaticV4() {
 		g.breach(nil, p.line, g.templateLine(p.line), "%s, which breaks Python TTP's XML parse of the template: %s", p.what, p.fix)
 	}
 }
+
+// docStatic checks each <doc> against the top-of-template condition
+// (#562): at most one, first in the template (only blank lines and
+// comments before it, inside the optional <template> wrapper), outside
+// groups, with no attribute, holding plain text: no tag, comment, CDATA
+// section, processing instruction or literal "</doc" (#581). Its text is for
+// people: gate 1 never reads it for meaning, only, under version 4, that
+// it doesn't break Python TTP's XML parse (regexStaticV4).
+func (g *gate1) docStatic() {
+	if !g.allow.allowsTag("doc") || g.allow.TagConditions["doc"] != conditionTopOfTemplate {
+		return
+	}
+	for i, d := range g.info.xml.docs {
+		at := func(format string, args ...any) {
+			g.breach(nil, d.line, g.templateLine(d.line), "<doc>: "+format, args...)
+		}
+		switch {
+		case i > 0:
+			at("a template holds at most one <doc>: put every note in the first")
+			continue
+		case d.inGroup:
+			at("a <doc> inside a group is not on the template allowlist: put it at the top of the template, before any group")
+		case !d.top:
+			at("a <doc> goes at the top of the template, before any group or other tag, with only blank lines and comments before it")
+		}
+		for _, a := range sortedKeys(d.attrs) {
+			at("attribute %s= is not on the template allowlist (a <doc> has none)", a)
+		}
+		if d.literal != "" {
+			at("%s inside a <doc> is not on the template allowlist: a <doc> holds plain text (write &lt; and &amp; for a literal < and &)", d.literal)
+		}
+		if d.endTag {
+			// gottp's engine ends the <doc> at the first "</doc", even
+			// in a comment or CDATA section; Python TTP doesn't (#581).
+			at("a <doc> holds a literal \"</doc\", which gottp and Python TTP read differently: delete it, or write &lt;/doc")
+		}
+		switch {
+		case d.child:
+			at("a tag inside a <doc> is not on the template allowlist: a <doc> holds text (write &lt; for a literal <)")
+		case !d.text:
+			// Python TTP fails on it: its text is None.
+			at("the <doc> holds no text, which Python TTP can't load: write the notes in it, or delete it")
+		}
+	}
+}

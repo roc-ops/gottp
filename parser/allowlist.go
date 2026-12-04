@@ -40,6 +40,11 @@ type Allowlist struct {
 	//	named-regexes   <vars> (no attribute but load="python") holding
 	//	                only regex strings, each compiling in gottp and
 	//	                Python TTP and used only as re("NAME")
+	//	top-of-template <doc> (no attribute), at most one, first in the
+	//	                template (only blank lines and comments before
+	//	                it, inside the optional <template> wrapper),
+	//	                outside groups, holding text and no tag; gate 1
+	//	                never reads its text for meaning (#562)
 	TagConditions map[string]string `json:"tag_conditions,omitempty"`
 	// TemplateAttributes are the allowed attributes of a <template> tag.
 	TemplateAttributes []string `json:"template_attributes"`
@@ -80,6 +85,7 @@ const (
 	conditionAddField          = "add-field"
 	conditionSampleLegend      = "sample-legend"
 	conditionNamedRegexes      = "named-regexes"
+	conditionTopOfTemplate     = "top-of-template"
 )
 
 //go:embed allowlists/*.json
@@ -129,7 +135,7 @@ func loadAllowlists() (map[int]*Allowlist, error) {
 				}
 			}
 			for tag, cond := range a.TagConditions {
-				if (tag != "lookup" || cond != conditionSampleLegend) && (tag != "vars" || cond != conditionNamedRegexes) {
+				if (tag != "lookup" || cond != conditionSampleLegend) && (tag != "vars" || cond != conditionNamedRegexes) && (tag != "doc" || cond != conditionTopOfTemplate) {
 					allowlistsErr = fmt.Errorf("%s: unknown tag condition %q for <%s>", name, cond, tag)
 					return
 				}
@@ -138,7 +144,7 @@ func loadAllowlists() (map[int]*Allowlist, error) {
 					return
 				}
 			}
-			for _, tag := range []string{"lookup", "vars"} {
+			for _, tag := range []string{"lookup", "vars", "doc"} {
 				// Only a condition makes these tags safe to allow.
 				if slices.Contains(a.Tags, tag) && a.TagConditions[tag] == "" {
 					allowlistsErr = fmt.Errorf("%s: <%s> is allowed only under a tag condition", name, tag)

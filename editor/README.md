@@ -188,6 +188,12 @@ The application features a modern, organized interface:
   tabs, Problems, the Monaco editors (TTP syntax colours tuned for each) and
   the source-map highlights (each theme has its own palette). The choice is
   saved with the editor's options.
+* **Explain generated templates**: ⚙ Settings → Generate. On (the default),
+  the ✨ Generate heuristic writes a `<doc>` of notes at the top of its
+  template: which sample lines it ignored and why, where a lookup's legend
+  came from, and the records each group makes. Off, it writes none. The
+  choice is saved with the editor's options. See `docs/PARSER_LIBRARY.md`,
+  "The Generate panel".
 
 ### Layout
 

@@ -13,7 +13,9 @@
  *   as template syntax: "&", "<" and ">" as entities, and a word holding
  *   "{{" or "}}" captured, or ignore()d on a void line; under allowlist
  *   version 4, lookup() with add_field of a legend the void group
- *   ignores, and <vars> regexes read by re("NAME"), #561).
+ *   ignores, and <vars> regexes read by re("NAME"), #561). With
+ *   opts.explain, a <doc> of fixed-text notes about its choices comes
+ *   first (explainNotes, #562).
  * - checkCandidate(engine, source, template, opts): gate 1 (and gate 2 when
  *   a schema is given) from the engine itself (engineCheck and engineParse
  *   of js/wasm-bridge.js), never a re-implementation of the gates.
@@ -50,7 +52,9 @@
     // 12: allowlist version 4 (#561): a code column reads a lookup built
     //    from the legend the void group ignores, and an optional MAC is a
     //    <vars> regex with its alternation.
-    const GENERATOR_VERSION = 'generate-core/12';
+    // 13: with opts.explain, a <doc> of fixed-text notes about its choices
+    //    at the top (allowlist version 4, #562).
+    const GENERATOR_VERSION = 'generate-core/13';
 
     // ------------------------------------------------------------ samples
 
@@ -731,7 +735,7 @@
             if (st && depth < 3 && lines[i + st.span - 1] === st.lines[st.span - 1]) {
                 const rows = stackRows(lines, i + st.span);
                 if (rows.length > 0) {
-                    st.lines.forEach(h => items.push({ kind: h.kind === 'sep' ? 'sep' : 'void', line: h }));
+                    st.lines.forEach(h => items.push({ kind: h.kind === 'sep' ? 'sep' : 'void', line: h, why: 'header' }));
                     items.push({ kind: 'table', header: st.headers[0], headers: st.headers, rows });
                     i += st.span + rows.length;
                     continue;
@@ -767,7 +771,7 @@
                 while (j < lines.length && lines[j].kind === 'sep') j++;
                 const rows = depth < 3 && L.tokens.length >= 2 && !L.notHeader ? tableRows(lines, j) : [];
                 if (rows.length > 0) {
-                    items.push({ kind: 'void', line: L });
+                    items.push({ kind: 'void', line: L, why: 'header' });
                     for (let k = i + 1; k < j; k++) items.push({ kind: 'sep', line: lines[k] });
                     // A rule line right under the header marks its columns (#513).
                     const rule = j === i + 2 ? lines[i + 1] : null;
@@ -775,7 +779,9 @@
                     i = j + rows.length;
                     continue;
                 }
-                items.push({ kind: 'void', line: L });
+                // In a section's body, it is a line under the section's
+                // first line (a continuation line, #581).
+                items.push({ kind: 'void', line: L, why: depth > 0 ? 'continuation' : 'other' });
                 i++;
                 continue;
             }
@@ -2501,7 +2507,20 @@
         return freeName(ctx.groupNames, snake(want) || 'records');
     }
 
-    function addVoid(ctx, L, sep) {
+    // VOID_WHY ranks the reasons addVoid is given, most telling first: a
+    // line voided for two keeps the first (explainNotes, #581).
+    const VOID_WHY = ['sep', 'header', 'continuation', 'other'];
+
+    /**
+     * addVoid leaves sample line L to the void group. why says what the
+     * heuristic read it as, for explainNotes: 'sep', 'header' (a table's
+     * header line), 'continuation' (a line under a section's first line)
+     * or 'other' (the default).
+     */
+    function addVoid(ctx, L, sep, why = 'other') {
+        ctx.voidWhy = ctx.voidWhy || new Map();
+        const was = ctx.voidWhy.get(L);
+        if (!was || VOID_WHY.indexOf(why) < VOID_WHY.indexOf(was)) ctx.voidWhy.set(L, why);
         let text;
         if (sep) {
             const parts = L.tokens.map(t => sepRegex(t.text));
@@ -2600,8 +2619,8 @@
                 if (it.kind === 'stmt' && !it.line.kv && it.line.tokens.length >= 2 && rowOfTable(it.line)) {
                     it = { kind: 'table', header: null, rows: [it.line] };
                 }
-                if (it.kind === 'void') addVoid(ctx, it.line, false);
-                else if (it.kind === 'sep') addVoid(ctx, it.line, true);
+                if (it.kind === 'void') addVoid(ctx, it.line, false, it.why);
+                else if (it.kind === 'sep') addVoid(ctx, it.line, true, 'sep');
                 else if (it.kind === 'section') {
                     const k = stmtKey(it.start);
                     // Starts with a lead word group by it; others by the type of
@@ -2614,7 +2633,7 @@
                     sec.bodies.push(it.body);
                 } else if (it.kind === 'table') {
                     // A stacked header's lines are void items already.
-                    if (it.header && !it.headers) addVoid(ctx, it.header, false);
+                    if (it.header && !it.headers) addVoid(ctx, it.header, false, 'header');
                     // A header's first word and word count (each line's, when
                     // stacked): a column renamed in another software version is
                     // still the same table.
@@ -4479,13 +4498,15 @@
      * meanings is left out of its table, and so is a pair whose meaning
      * holds what reads as the next entry (swallowsEntry): gate 1 refuses
      * it, and cutting it short would give a pair the legend doesn't hold
-     * as an entry. Returns [{name, pairs: Map}].
+     * as an entry. Returns [{name, pairs: Map, lines}], lines the legend
+     * lines that hold a pair of the table.
      */
     function legendTables(ctx, all) {
         const voided = new Set(ctx.voidLines.filter(L => ctx.voidTextOf && ctx.voids.has(ctx.voidTextOf.get(L))));
         const data = matchMap(dataEntries(ctx.groups), [...voided]);
         const byName = new Map();
         const conflict = new Map();
+        const from = new Map(); // name -> the legend lines read into it
         all.forEach(lines => {
             let name = null;
             let last = -2;
@@ -4501,7 +4522,9 @@
                 if (!byName.has(name)) {
                     byName.set(name, new Map());
                     conflict.set(name, new Set());
+                    from.set(name, []);
                 }
+                from.get(name).push(L);
                 const t = byName.get(name);
                 pairs.forEach(p => {
                     if (swallowsEntry(p.meaning)) return;
@@ -4513,7 +4536,9 @@
         const out = [];
         byName.forEach((t, name) => {
             conflict.get(name).forEach(k => t.delete(k));
-            if (t.size > 0 && /^[a-z_][a-z0-9_]*$/.test(name)) out.push({ name, pairs: t });
+            // The legend lines holding a pair the table keeps (#562).
+            const lines = from.get(name).filter(L => legendPairs(L.raw).some(p => t.get(p.key) === p.meaning));
+            if (t.size > 0 && /^[a-z_][a-z0-9_]*$/.test(name)) out.push({ name, pairs: t, lines });
         });
         return out;
     }
@@ -4644,6 +4669,7 @@
                 // exclude()).
                 budget.out = true;
                 built = buildHeuristic(list);
+                built.noSim = true;
                 guardCatchAll(built.ctx, built.groups);
                 guardUntyped(built.ctx, built.groups, built.all);
             }
@@ -4659,7 +4685,145 @@
             out.push('<group void="">', ...ctx.voids.keys(), '</group>');
         }
         groups.forEach(g => renderGroup(g, out));
+        if (opts.explain && out.length) {
+            out.unshift('<doc>', ...explainNotes(list, ctx, groups, built.tables || [], !!built.noSim).map(xmlText), '</doc>');
+        }
         return out.join('\n') + (out.length ? '\n' : '');
+    }
+
+    // ------------------------------------------------ explanations (#562)
+
+    // DOC_RE is a <doc> tag and its body, with the line end after it. Gate 1
+    // refuses a "</doc" inside a <doc> (#581), so its body ends at the first.
+    const DOC_RE = /<doc(?:\s[^>]*)?>[\s\S]*?<\/doc\s*>[ \t]*\n?/gi;
+    const HEURISTIC_STAMP = /Generated by generate-core\/\d+ \(the Generate heuristic\)/;
+
+    /** stripDoc is a template less its <doc> tags (#581): what goes into a model's prompt. */
+    function stripDoc(template) {
+        return String(template || '').replace(DOC_RE, '');
+    }
+
+    /**
+     * stripHeuristicDoc is a model's template less any <doc> that carries
+     * the heuristic's stamp (explainNotes): a hybrid or refined template is
+     * not the heuristic's, and its notes don't describe it (#581). A <doc>
+     * of the model's own is kept.
+     */
+    function stripHeuristicDoc(template) {
+        return String(template || '').replace(DOC_RE, d => (HEURISTIC_STAMP.test(d) ? '' : d));
+    }
+
+    /**
+     * lineList writes sample lines as "sample 1 lines 2-3, 7; sample 2
+     * line 4": each sample by its place in the list given (never its
+     * name, which may hold a host name), its lines numbered from 1, runs
+     * joined, at most 6 runs a sample and 3 samples.
+     */
+    function lineList(lines, order) {
+        const bySample = new Map();
+        lines.forEach(L => {
+            const k = order.get(L.sample);
+            if (!bySample.has(k)) bySample.set(k, new Set());
+            bySample.get(k).add(L.index + 1);
+        });
+        const keys = [...bySample.keys()].sort((a, b) => a - b);
+        const parts = keys.slice(0, 3).map(k => {
+            const ns = [...bySample.get(k)].sort((a, b) => a - b);
+            const runs = [];
+            ns.forEach(n => {
+                const r = runs[runs.length - 1];
+                if (r && r[1] === n - 1) r[1] = n;
+                else runs.push([n, n]);
+            });
+            const shown = runs.slice(0, 6).map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`));
+            if (runs.length > 6) shown.push(`and ${runs.length - 6} more runs`);
+            return `sample ${k} line${ns.length > 1 ? 's' : ''} ${shown.join(', ')}`;
+        });
+        if (keys.length > 3) parts.push(`and ${keys.length - 3} more samples`);
+        return parts.join('; ');
+    }
+
+    /** nameList joins names, at most max of them. */
+    const nameList = (ns, max = 12) => ns.slice(0, max).join(', ') + (ns.length > max ? `, and ${ns.length - max} more` : '');
+
+    /**
+     * explainNotes is the text of the <doc> heuristicTemplate writes with
+     * opts.explain (#562): fixed sentences about its choices, naming only
+     * sample line numbers and the names the template itself defines
+     * (groups, fields, tables), never a sample's text or name. What gate 1
+     * checks (a lookup's legend source) is kept apart from the heuristic's
+     * own reading of the samples. Returns its lines, as plain text.
+     */
+    function explainNotes(list, ctx, groups, tables, noSim) {
+        const order = new Map(list.map((s, i) => [s.name, i + 1]));
+        const notes = [
+            `Generated by ${GENERATOR_VERSION} (the Generate heuristic) from ${list.length} sample${list.length === 1 ? '' : 's'}: fixed text about its choices, for people. Gate 1 never reads these notes.`,
+            'Sample lines are numbered from 1, samples in the order they were given.',
+        ];
+        const vars = [];
+        const walk = (gs, fn, parent) => gs.forEach(g => {
+            fn(g, parent);
+            walk(g.children, fn, g);
+        });
+        walk(groups, g => g.lines.forEach(tl => tl.parts.filter(isVar).forEach(p => vars.push({ p, tl }))));
+        if (tables.length) {
+            notes.push('', 'Facts gate 1 checks against the samples:');
+            tables.forEach(t => {
+                const readers = [];
+                vars.forEach(({ p }) => {
+                    const r = `${p.name} reads it, adding ${p.lookup && p.lookup.field}`;
+                    if (p.lookup && p.lookup.table === t.name && !readers.includes(r)) readers.push(r);
+                });
+                notes.push(`- lookup ${t.name}: its pairs are the legend ${lineList(t.lines, order)} hold${t.lines.length === 1 ? 's' : ''}, which the void group ignores; ${readers.join('; ')}`);
+            });
+        }
+        notes.push('', "The heuristic's choices (its own reading of the samples):");
+        const kept = [...new Set(ctx.voidLines.filter(L => ctx.voidTextOf && ctx.voids.has(ctx.voidTextOf.get(L))))];
+        if (kept.length) {
+            // Each line is labelled by what the heuristic read it as
+            // (addVoid's why); a line it read as nothing more is just
+            // ignored (#581).
+            const kinds = [['header lines', []], ['separator lines', []], ['legend lines', []], ['continuation lines under a record\'s first line', []], ['other ignored lines', []]];
+            kept.forEach(L => {
+                const why = (ctx.voidWhy && ctx.voidWhy.get(L)) || 'other';
+                const k = L.kind === 'sep' || why === 'sep' ? 1 : legendPairs(L.raw).length >= 2 ? 2
+                    : why === 'header' || L.overSep || L.overRows || L.stack ? 0 : why === 'continuation' ? 3 : 4;
+                kinds[k][1].push(L);
+            });
+            const said = kinds.filter(k => k[1].length).map(([what, ls]) => `${what} (${lineList(ls, order)})`);
+            notes.push(`- void group: ignores ${kept.length === 1 ? '1 sample line, which reaches' : `${kept.length} sample lines, which reach`} no output: ${said.join('; ')}`);
+        }
+        const macs = [...new Set(vars.filter(({ p, tl }) => tl.vars && p.opt && !p.rest && p.type === 'mac').map(({ p }) => p.name))];
+        if (macs.length) {
+            notes.push(`- <vars> ${OPT_MAC}: an optional MAC address, a regex with | written in <vars> since | can't be written inside re(); ${nameList(macs)} read${macs.length === 1 ? 's' : ''} it`);
+        }
+        // A group with no lines and no child groups isn't written
+        // (renderGroup), so no note names it.
+        const written = g => g.lines.length > 0 || g.children.length > 0;
+        walk(groups, (g, parent) => {
+            if (!written(g)) return;
+            const fields = [];
+            g.lines.forEach(tl => tl.parts.filter(isVar).forEach(p => {
+                [p.keyName, p.name, p.lookup && p.lookup.field].forEach(n => {
+                    if (n && !fields.includes(n)) fields.push(n);
+                });
+            }));
+            const kids = g.children.filter(written).map(c => c.name);
+            const where = parent ? ` (in ${parent.name})` : '';
+            const shape = g.list ? 'a list, one record per line its first line matches' : 'one record';
+            const parts = [`- group ${g.name}${where}: ${shape}`];
+            if (fields.length) parts.push(`fields ${nameList(fields)}`);
+            if (kids.length) parts.push(`groups ${nameList(kids)}`);
+            notes.push(parts.join('; '));
+        });
+        const excluded = [...new Set(vars.filter(({ p }) => p.exclude).map(({ p }) => p.name))];
+        if (excluded.length) {
+            notes.push(`- ${nameList(excluded)}: exclude() drops the record a header line the void group ignores would also make`);
+        }
+        if (noSim) {
+            notes.push('- built without checking its lines against the samples (the time limit ran out): no exclude() and no lookup; check its output');
+        }
+        return notes;
     }
 
     // ------------------------------------------------- checking candidates
@@ -4898,7 +5062,7 @@
     const SYSTEM = `You write TTP (Template Text Parser) templates that turn network device CLI output into structured data.
 
 TEMPLATE RULES (a template that breaks one is rejected)
-- Use only <group> tags (attributes name, void="" and method="table"). No <vars>, <macro>, <lookup>, <input>, <output>, <doc>. Every template line is inside a group.
+- Use only <group> tags (attributes name, void="" and method="table"). No <vars>, <macro>, <lookup>, <input>, <output>. Every template line is inside a group. One <doc> of plain-text notes may come first, before every group; it changes nothing.
 - Copy a data line from the input: keep the fixed words, replace each changing value with {{ name }}. Leading spaces must match the input exactly; runs of spaces between words match any amount of space.
 - {{ name }} matches one word. Patterns: DIGIT, WORD, IP, IPV6, PREFIX, PREFIXV6, MAC, ORPHRASE (one or more words), PHRASE, ROW, re("regex"). Types: to_int, to_float. Collecting: joinmatches, to_list.
 - Every word holding a digit on a data line must be inside a {{ variable }}. Never write a number into the template as fixed text.
@@ -4997,11 +5161,13 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
             user += `Write one TTP template that parses each of these ${shown.length} outputs of the same command:\n` +
                 shown.map((s, i) => `Output ${i + 1}:\n` + fence(head(s.text, maxLines))).join('\n');
         }
+        // A template's <doc> of notes never goes into a prompt (#581): it
+        // costs the samples' room, and the model would copy its stamp.
         if (opts.draft) {
-            user += '\n\nStart from this draft template and improve it (keep what already works):\n' + fence(opts.draft, 'ttp');
+            user += '\n\nStart from this draft template and improve it (keep what already works):\n' + fence(stripDoc(opts.draft), 'ttp');
         }
         if (opts.previous) {
-            user += '\n\nYour previous template was:\n' + fence(opts.previous.template, 'ttp') +
+            user += '\n\nYour previous template was:\n' + fence(stripDoc(opts.previous.template), 'ttp') +
                 '\n\nProblems with it:\n' + opts.previous.feedback + '\n\nWrite a corrected, complete template.';
         }
         msgs.push({ role: 'user', content: user });
@@ -5148,6 +5314,8 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
     }
 
     const api = {
+        stripDoc,
+        stripHeuristicDoc,
         GENERATOR_VERSION,
         GATE1_RULES,
         GATE2_RULES,

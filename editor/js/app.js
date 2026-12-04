@@ -22,6 +22,9 @@ class GottpEditor {
             // Settings → Appearance → Theme: "system", "light" or "dark"
             // (js/theme.js), and the theme drawn ("light" or "dark").
             themePreference: 'system',
+            // Settings → Generate → Explain generated templates (#562):
+            // the heuristic writes a <doc> of notes about its choices.
+            explainTemplates: true,
             theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
             // The person's highlight colours, by theme: only the controls
             // they changed (HighlightColors.customColorsFromSaved).
@@ -792,6 +795,7 @@ class GottpEditor {
                 yangModules: this.state.yangModules || {},
                 sourceMapsEnabled: this.state.sourceMapsEnabled,
                 themePreference: this.state.themePreference,
+                explainTemplates: this.state.explainTemplates,
                 theme: this.state.theme,
                 customColors: this.state.customColors,
                 sourceMapColors: this.state.sourceMapColors
@@ -1425,6 +1429,7 @@ class GottpEditor {
                 v: EditorShell.OPTIONS_VERSION,
                 sourceMapsEnabled: this.state.sourceMapsEnabled,
                 theme: this.state.themePreference,
+                explainTemplates: this.state.explainTemplates,
                 sourceMapColorsByTheme: this.state.customColors
             }));
         } catch (e) {
@@ -1463,6 +1468,7 @@ class GottpEditor {
         const options = EditorShell.readEditorOptions(optionsJson);
         this.state.sourceMapsEnabled = options.sourceMapsEnabled;
         this.state.themePreference = options.theme;
+        this.state.explainTemplates = options.explainTemplates;
         // Saved before version 4, the colours are the dark theme's.
         const custom = HighlightColors.customColorsFromSaved(options, options.version);
         if (custom) {
@@ -2048,6 +2054,16 @@ class GottpEditor {
                 this.state.customColors[this.state.theme] = {};
                 this.state.sourceMapColors = HighlightColors.effectiveColors(this.state.customColors, this.state.theme);
                 this.updateSourceMapColors();
+                this.saveStateToStorage();
+            });
+        }
+
+        // Generate → Explain generated templates (#562).
+        const explainCheckbox = document.getElementById('explain-templates');
+        if (explainCheckbox) {
+            explainCheckbox.checked = this.state.explainTemplates !== false;
+            explainCheckbox.addEventListener('change', (e) => {
+                this.state.explainTemplates = e.target.checked;
                 this.saveStateToStorage();
             });
         }

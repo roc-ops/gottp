@@ -392,6 +392,7 @@ func (g *gate1) allowlistStatic() {
 	tag("lookup", len(ct.Lookups) > 0)
 	g.lookupStatic()
 	g.varsStatic()
+	g.docStatic()
 	g.regexStaticV4()
 	tag("input", len(ct.Inputs) > 0)
 	tag("output", len(ct.Outputs) > 0)
