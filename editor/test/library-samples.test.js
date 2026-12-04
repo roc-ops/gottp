@@ -428,7 +428,7 @@ test('Add sample and New parser: the manifest is written last, and a write faili
             dir.failures.close.add(failing);
             await assert.rejects(run(await context(new ls.FolderStore(dir), bridge)), err => err instanceof ls.WriteFailedError, `${name}, ${failing}`);
             assert.deepEqual(dir.snapshot(), before, `${name}, ${failing}: the library is as it was`);
-            const files = Object.fromEntries(Object.entries(dir.snapshot().files).map(([p, x]) => [p, enc(x)]));
+            const files = dir.snapshot().files;
             const loaded = await bridge.engineTest(files, {});
             assert.ok(!loaded.error && loaded.result.parsers.length > 0, `${name}, ${failing}: the library loads: ${loaded.error}`);
         }

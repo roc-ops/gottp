@@ -186,8 +186,9 @@ class FakeDirectoryHandle {
     }
 
     /**
-     * snapshot is the whole tree, dotfiles included: every file's text by
-     * path, and every folder's path (an empty folder left behind shows).
+     * snapshot is the whole tree, dotfiles included: every file's bytes by
+     * path (raw, so a leading BOM counts), and every folder's path (an
+     * empty folder left behind shows).
      */
     snapshot() {
         const files = {};
@@ -198,7 +199,7 @@ class FakeDirectoryHandle {
                     dirs.push(c.path());
                     walk(c);
                 } else {
-                    files[c.path()] = new TextDecoder().decode(c.data);
+                    files[c.path()] = c.data.slice();
                 }
             }
         };

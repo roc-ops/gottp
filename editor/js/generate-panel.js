@@ -511,6 +511,18 @@
             if (e && lib && typeof lib.setDraftSchema === 'function') lib.setDraftSchema(e.parser.path, this.schema);
         }
 
+        /**
+         * inferDropped reports whether the parser changed (or the library
+         * opened or closed) since an Infer schema run started at key: its
+         * result is for the parser it started on, so none of it lands on the
+         * one open now (#541).
+         */
+        inferDropped(key) {
+            if (key === this.contextKeyNow()) return false;
+            this.app.showNotification('Infer schema was dropped: the parser changed while it ran. Run it again on this parser.', 'warning');
+            return true;
+        }
+
         /** schemaChanged tells library mode the bound schema changed: its verdict says what it checks. */
         schemaChanged() {
             const lib = this.app.library;
@@ -678,12 +690,14 @@
                 this.app.showNotification('Generate a template first: the schema is inferred from it.', 'warning');
                 return;
             }
+            const key = this.contextKeyNow();
             await this.run(async () => {
                 this.setStatus('Inferring a schema…');
                 const resolved = await GC.resolveSource(this.engine, Object.assign({}, src.check, { schema: null }));
                 const files = GC.scratchFiles(resolved, template, { generator: 'human' });
                 const dir = resolved.dir || GC.SCRATCH.dir;
                 const res = await this.engine.engineInferSchema(files, dir, {});
+                if (this.inferDropped(key)) return;
                 if (res.error || !res.result) {
                     this.app.showNotification(`The schema inferrer failed: ${res.error || 'no result'}`, 'error');
                     return;
@@ -707,6 +721,8 @@
                     this.setTemplate(r.template);
                     this.keepDraftSchema();
                     const c = await GC.checkCandidate(this.engine, Object.assign({}, src.check, { schema: r.schema }), r.template, { generator: 'model' });
+                    // The schema is in this parser's draft; a switch since then leaves the check unshown.
+                    if (key !== this.contextKeyNow()) return;
                     this.schemaCheck = { template: r.template, gate2: c.error ? null : c.gate2, error: c.error };
                     const ok = !c.error && c.gate2 && c.gate2.passed;
                     if (!ok && this.ui) this.ui.schemaSection.open = true;
@@ -717,7 +733,9 @@
                 this.baseline = r.template;
                 this.setTemplate(r.template);
                 this.keepDraftSchema();
-                const c = await GC.checkCandidate(this.engine, Object.assign({}, src.check, { schema: r.schema }), r.template, { generator: this.current.generator });
+                const generator = this.current.generator;
+                const c = await GC.checkCandidate(this.engine, Object.assign({}, src.check, { schema: r.schema }), r.template, { generator });
+                if (key !== this.contextKeyNow() || !this.current) return;
                 c.docUsed = this.current.candidate.docUsed;
                 c.label = this.current.candidate.label;
                 this.current.check = c;
@@ -742,6 +760,7 @@
                 return;
             }
             const lib = this.app.library;
+            const key = this.contextKeyNow();
             await this.run(async () => {
                 this.setStatus('Inferring a schema…');
                 const files = Object.assign({}, lib.parserFiles(entry));
@@ -751,6 +770,7 @@
                 });
                 files[entry.template] = new TextEncoder().encode(template);
                 const res = await this.engine.engineInferSchema(files, entry.parser.path, {});
+                if (this.inferDropped(key)) return;
                 if (res.error || !res.result) {
                     this.app.showNotification(`The schema inferrer failed: ${res.error || 'no result'}`, 'error');
                     return;

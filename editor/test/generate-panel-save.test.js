@@ -287,3 +287,49 @@ test('the bound schema is kept in the open parser\'s draft, and library mode hea
     assert.equal(app.library.draftSchema(BRIEF), null, 'Unbind drops it from the draft');
     assert.equal(app.library.bindingChanges, 4, 'Unbind tells library mode');
 });
+
+/**
+ * switchDuringInfer makes the panel's engine switch the open parser (and
+ * tell the panel, as library mode does) while engineInferSchema is still
+ * running, as a click on another parser would.
+ */
+function switchDuringInfer(app, panel, infer) {
+    const real = panel.engine;
+    panel.engine = Object.create(real);
+    panel.engine.engineInferSchema = async (...args) => {
+        const r = infer ? await infer(...args) : await real.engineInferSchema(...args);
+        app.library.current = entryFor(app.files, ARP, 'model');
+        panel.contextChanged();
+        templateEditor.setValue(app.library.fileText(`${ARP}/template.ttp`));
+        return r;
+    };
+}
+
+test('a switch of parser while Infer schema runs drops the result: nothing lands on the new parser', async t => {
+    const s = await setup(t, 'model');
+    if (!s) return;
+    const { app, panel } = s;
+    switchDuringInfer(app, panel);
+    const arpTemplate = app.library.fileText(`${ARP}/template.ttp`);
+    await panel.inferSchema();
+    assert.equal(templateEditor.getValue(), arpTemplate, 'the new parser\'s template is untouched');
+    assert.equal(app.library.draftSchema(ARP), null, 'no schema in the new parser\'s draft');
+    assert.equal(app.library.draftSchema(BRIEF), null, 'nor in the old one\'s');
+    assert.equal(panel.schema, null, 'the panel shows the new parser\'s schema (none)');
+    assert.ok(app.notes.some(n => /parser changed/i.test(n.msg)), JSON.stringify(app.notes));
+});
+
+test('a switch of parser while a multi-input Infer schema runs drops the result', async t => {
+    const s = await setup(t, 'model');
+    if (!s) return;
+    const { app, panel } = s;
+    const bound = { module: 'invented-mod', schema: 'module invented-mod {}' };
+    switchDuringInfer(app, panel, async () => ({ result: { passed: true, module: bound.module, schema: bound.schema, template: '<group name="x">\n{{ a }}\n</group>' } }));
+    const arpTemplate = app.library.fileText(`${ARP}/template.ttp`);
+    await panel.inferMultiInputSchema(app.library.current);
+    assert.equal(templateEditor.getValue(), arpTemplate, 'the new parser\'s template is untouched');
+    assert.equal(app.library.draftSchema(ARP), null);
+    assert.equal(app.library.draftSchema(BRIEF), null);
+    assert.equal(panel.schema, null);
+    assert.ok(app.notes.some(n => /parser changed/i.test(n.msg)), JSON.stringify(app.notes));
+});

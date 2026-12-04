@@ -437,6 +437,52 @@ test('folder: a failed save that can\'t be put back says which files it left cha
     ]);
 });
 
+test('folder: a new file whose write and removal both fail is recorded as it is on disk: the next save is no conflict (#541)', async () => {
+    const dir = await folderLibrary();
+    const s = new ls.LibrarySession(new ls.FolderStore(dir, { now: fixedNow }));
+    await s.open();
+    // The sample's file is made, its write fails, and it can't be removed:
+    // it stays (empty) though it was never written.
+    dir.failures.close.add(`${P}/samples/edge-2.txt`);
+    dir.failures.removeEntry.add(`${P}/samples/edge-2.txt`);
+    const err = await s.save(addSampleChangeSet()).then(() => null, e => e);
+    assert.ok(err instanceof ls.PartialWriteError, String(err));
+    assert.deepEqual(err.written, []);
+    assert.deepEqual(err.unrestored.map(u => u.path), [`${P}/samples/edge-2.txt`]);
+    assert.ok(dir.allFiles().includes(`${P}/samples/edge-2.txt`), 'the file is still there');
+    dir.failures.close.clear();
+    dir.failures.removeEntry.clear();
+    await s.save(addSampleChangeSet());
+    assert.equal(await dir.get(`${P}/samples/edge-2.txt`), '198.51.100.7 02:00:5e:10:00:02\n');
+});
+
+test('folder: a failed save puts back a leading BOM byte for byte (#541)', async () => {
+    const dir = await folderLibrary();
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(LIBRARY[`${P}/template.ttp`])]);
+    await dir.put(`${P}/template.ttp`, bom);
+    const before = dir.snapshot();
+    const s = new ls.LibrarySession(new ls.FolderStore(dir, { now: fixedNow }));
+    await s.open();
+    dir.failures.close.add(`${P}/manifest.yaml`);
+    const err = await s.save({
+        reason: 'edit',
+        files: [
+            { path: `${P}/manifest.yaml`, data: 'mine\n' },
+            { path: `${P}/template.ttp`, data: LIBRARY[`${P}/template.ttp`] }, // the same text, no BOM
+        ],
+    }).then(() => null, e => e);
+    assert.ok(err instanceof ls.WriteFailedError, String(err));
+    assert.deepEqual(dir.snapshot(), before, 'the BOM is back');
+});
+
+test('fakes: snapshot compares raw bytes, so a dropped BOM shows', async () => {
+    const a = new FakeDirectoryHandle('a');
+    const b = new FakeDirectoryHandle('b');
+    await a.put('x.txt', new Uint8Array([0xef, 0xbb, 0xbf, 0x78]));
+    await b.put('x.txt', 'x');
+    assert.notDeepEqual(a.snapshot(), b.snapshot());
+});
+
 test('folder: a failed delete puts the deleted files back (#536)', async () => {
     const dir = await folderLibrary();
     const before = dir.snapshot();

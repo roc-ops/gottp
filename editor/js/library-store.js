@@ -912,15 +912,38 @@
         }
 
         /**
+         * recordOnDisk records paths as they are on disk now: a file a
+         * failed save left changed though it was never written whole (a new
+         * file made and not removed again, #541), so the next save of it
+         * isn't taken for a conflict. A path that can't be read keeps what
+         * was recorded.
+         */
+        async recordOnDisk(paths) {
+            for (const p of paths) {
+                let data;
+                try {
+                    data = await this.store.readFile(p);
+                } catch (_) {
+                    continue;
+                }
+                if (data === null) {
+                    this.hashes.delete(p);
+                } else {
+                    this.hashes.set(p, await hashBytes(data));
+                }
+            }
+        }
+
+        /**
          * save writes one named change set: {reason, files: [{path, data}],
          * reads?: [path]} (data null deletes the file). The store refuses it
          * with a ConflictError, writing nothing, when any file it touches or
          * reads changed since it was read; a StoreError refuses anything but library
          * files. A WriteFailedError says the save failed and was put back:
          * nothing is recorded. A PartialWriteError says which files were
-         * left written: the session records those as saved, so the next
-         * save of them isn't taken for a conflict. Returns the change set's
-         * record.
+         * left written: the session records those as saved, and any other
+         * file it couldn't put back as it is on disk, so the next save of
+         * them isn't taken for a conflict. Returns the change set's record.
          */
         async save(changeSet) {
             const cs = normalizeChangeSet(changeSet);
@@ -929,6 +952,7 @@
             } catch (err) {
                 if (err instanceof PartialWriteError) {
                     await this.recordSaved(cs.files.filter(f => err.written.includes(f.path)));
+                    await this.recordOnDisk(err.unrestored.map(u => u.path).filter(p => !err.written.includes(p)));
                 }
                 throw err;
             }

@@ -1579,25 +1579,38 @@
         }
 
         /**
-         * partlySaved handles a save that wrote some files and not others:
-         * the written files are the library's now (their edits are saved),
-         * the others keep their unsaved edits, and the person is shown both
-         * lists.
+         * partlySaved handles a save that failed part way and couldn't be
+         * put back whole: the written files are the library's now (as on
+         * disk), the others keep their unsaved edits, and the person is
+         * shown what was left changed (each file the rollback couldn't put
+         * back, with why), what is saved and what isn't. Only a file the
+         * parser's manifest names counts as saved (#541): one the parser
+         * already had, or any written file once its manifest was written.
+         * A new file written before a manifest that failed is left on disk
+         * but isn't part of the parser, so it is listed as not saved.
          */
         async partlySaved(path, files, err) {
+            const manifestWritten = err.written.includes(`${path}/manifest.yaml`);
+            const named = p => manifestWritten || this.files.has(p);
+            const saved = err.written.filter(named);
             for (const f of files) {
                 if (err.written.includes(f.path)) {
                     this.files.set(f.path, f.data);
                 }
             }
+            const notSaved = err.failed.concat(err.written.filter(p => !saved.includes(p) && !err.failed.some(f => f.path === p))
+                .map(p => ({ path: p, message: 'written, but the manifest doesn\'t name it' })));
             const body = document.getElementById('library-conflict-body');
             const list = (paths) => el('ul', {}, ...paths.map(p => el('li', {}, el('code', { text: p.path || p }), p.message ? document.createTextNode(`: ${p.message}`) : null)));
+            const unrestored = err.unrestored || [];
             body.replaceChildren(
                 el('p', { class: 'lib-fail-text', text: `The save of ${path} was only partly done.` }),
-                el('p', { text: err.written.length ? 'Saved:' : 'Nothing was saved.' }),
-                err.written.length ? list(err.written) : null,
+                unrestored.length ? el('p', { text: 'Left changed; couldn\'t be put back (the save failed, and these files on disk no longer hold what they did):' }) : null,
+                unrestored.length ? list(unrestored) : null,
+                el('p', { text: saved.length ? 'Saved (the parser\'s manifest names these, so they are part of it now):' : 'Nothing was saved.' }),
+                saved.length ? list(saved) : null,
                 el('p', { text: 'Not saved (your edits of these are kept, so you can save again):' }),
-                list(err.failed),
+                list(notSaved),
                 el('div', { class: 'modal-actions' }, el('button', {
                     class: 'button-primary',
                     text: 'Close',
