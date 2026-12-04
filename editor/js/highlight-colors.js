@@ -8,12 +8,13 @@
  * control's rule.
  *
  * Group Highlight draws a whole-line background over the line range of each
- * group match in the input: the lines from a record's first matched line to
- * its last, unmatched lines between them included. A record is the matches
- * that share a ResultPath (in one child template). To keep the ranges
- * readable:
- *   - Neighbouring records of the same group alternate between the colour at
- *     its opacity and at half of it (source-map-group-highlight-alt), and
+ * group match in the input (sourceMapGroupRanges): a record's lines and its
+ * descendants', from the first to the last, unmatched lines between them
+ * included, broken where another group's record starts inside it. A record
+ * is the matches that share a ResultPath (in one child template). To keep
+ * the ranges readable:
+ *   - Sibling records (under one parent record) alternate between the colour
+ *     at its opacity and at half of it (source-map-group-highlight-alt), and
  *     each record's first line has a thin top edge in the colour
  *     (source-map-group-highlight-start), so where one record ends and the
  *     next begins shows even between groups.
@@ -95,19 +96,31 @@
         return `#${ch('r')}${ch('g')}${ch('b')}`;
     }
 
+    /** The controls drawn as a bar in the gutter rather than a text background. */
+    const GUTTER_CONTROLS = Object.freeze(['matchedGutter', 'unmatchedGutter']);
+
     /**
      * How a control's swatch previews its colour: the editor's background
      * with the colour at its opacity over it (overlay), the result
-     * (blended) and the sample text's colour.
+     * (blended) and the sample text's colour. kind is "gutter" for the line
+     * markers (the overlay is a bar at the swatch's left edge, as in the
+     * editor's gutter) and "fill" for the rest (the overlay fills it).
      */
-    function swatchStyle(entry, bg = EDITOR_BACKGROUND) {
+    function swatchStyle(entry, bg = EDITOR_BACKGROUND, key = '') {
         const rgb = hexToRgb(entry && entry.color);
         return {
+            kind: GUTTER_CONTROLS.includes(key) ? 'gutter' : 'fill',
             background: bg,
             overlay: rgb ? rgba(rgb, alpha(entry.opacity)) : 'transparent',
             blended: rgb ? blendOver(entry.color, entry.opacity, bg) : bg,
             foreground: EDITOR_FOREGROUND,
         };
+    }
+
+    /** A swatch's text for screen readers: the colour it is drawn as. */
+    function swatchDescription(name, entry, bg = EDITOR_BACKGROUND) {
+        const blended = blendOver(entry && entry.color, entry && entry.opacity, bg) || bg;
+        return `${name} preview: drawn as ${blended} on the editor background`;
     }
 
     /** The CSS for one control, or null when its colour isn't #rrggbb. */
@@ -186,13 +199,16 @@
     }
 
     /**
-     * current with saved's well-formed colours (#rrggbb, a numeric
-     * opacity) for the known keys. A saved Group
-     * Highlight equal to its pre-#569 default (orange at 15%, which was drawn
-     * on match highlights and never on groups) gives the new default, so
-     * group ranges and matches don't share a colour.
+     * current with saved's well-formed colours (#rrggbb, a numeric opacity,
+     * clamped to 0–100) for the known keys. With migrateOldGroupDefault
+     * (the default: saved options from before OPTIONS_VERSION 3, and config
+     * and workspace files, which carry no version), a saved Group Highlight
+     * equal to its pre-#569 default (orange at 15%, which was drawn on match
+     * highlights and never on groups) gives the new default, so group ranges
+     * and matches don't share a colour. Options saved at version 3 or later
+     * pass false: orange at 15% is then a choice, and kept.
      */
-    function mergeSourceMapColors(current, saved) {
+    function mergeSourceMapColors(current, saved, { migrateOldGroupDefault = true } = {}) {
         const out = {};
         for (const key of Object.keys(DEFAULT_SOURCE_MAP_COLORS)) {
             const c = (current && current[key]) || DEFAULT_SOURCE_MAP_COLORS[key];
@@ -204,26 +220,42 @@
                 if (!v || typeof v !== 'object' || !hexToRgb(v.color) || typeof v.opacity !== 'number' || !Number.isFinite(v.opacity)) {
                     continue; // not a colour the controls can show
                 }
-                if (key === 'groupHighlight' && sameColor(v, OLD_GROUP_HIGHLIGHT)) {
+                if (migrateOldGroupDefault && key === 'groupHighlight' && sameColor(v, OLD_GROUP_HIGHLIGHT)) {
                     const d = DEFAULT_SOURCE_MAP_COLORS.groupHighlight;
                     out[key] = { color: d.color, opacity: d.opacity };
                     continue;
                 }
-                out[key] = { color: v.color, opacity: v.opacity };
+                out[key] = { color: v.color, opacity: Math.min(100, Math.max(0, v.opacity)) };
             }
         }
         return out;
     }
 
+    /** Whether path is a descendant of parent's ResultPath ("p.x" or "p[0]"). */
+    function isDescendantPath(path, parent) {
+        return !!parent && path.length > parent.length && path.startsWith(parent)
+            && (path[parent.length] === '.' || path[parent.length] === '[');
+    }
+
     /**
-     * The whole-line ranges Group Highlight draws over an input
-     * (InputSourceMap): one per group match (the matches that share a
-     * ResultPath, or the group name when it has none, in one child
-     * template), from its first matched line to its last, 1-based, clipped
-     * to lineCount. In order of start line, an enclosing range before the
-     * ranges inside it. alt is true for every other range of the same group,
-     * in line order.
-     * @returns {Array<{startLine: number, endLine: number, groupName: string, resultPath: string, alt: boolean}>}
+     * The whole-line segments Group Highlight draws over an input
+     * (InputSourceMap), 1-based and clipped to lineCount. A record is the
+     * matches that share a ResultPath (or the group name when they have
+     * none) in one child template.
+     *   - A record's range runs from its first line to its last, over its
+     *     own lines and its descendants' (records whose ResultPath starts
+     *     with its path and "." or "["), unmatched lines between included.
+     *   - The range breaks where a record of the same template that is
+     *     neither its descendant nor its ancestor starts inside it: that
+     *     record's span is left out (except the record's own and its
+     *     descendants' lines), and what is left is drawn as separate
+     *     segments of the same record.
+     *   - alt alternates between the records under one parent record (the
+     *     nearest ancestor present; top-level records share one), in order
+     *     of their first line. A record's segments share its alt; first is
+     *     true only on its first segment (which draws the top edge).
+     * In order of start line, an enclosing segment before those inside it.
+     * @returns {Array<{startLine: number, endLine: number, groupName: string, resultPath: string, alt: boolean, first: boolean}>}
      */
     function sourceMapGroupRanges(inputSourceMap, lineCount) {
         if (!inputSourceMap || !Array.isArray(inputSourceMap.Lines)) {
@@ -246,25 +278,92 @@
                 const resultPath = match.ResultPath || '';
                 const tpl = `${match.TemplateIndex || 0}\u0000${match.Template || ''}`;
                 const key = `${tpl}\u0000${resultPath || `\u0000${groupName}`}`;
-                const r = byKey.get(key);
-                if (r) {
-                    r.startLine = Math.min(r.startLine, line);
-                    r.endLine = Math.max(r.endLine, line);
-                } else {
-                    byKey.set(key, { startLine: line, endLine: line, groupName, resultPath, family: `${tpl}\u0000${groupName}` });
+                let r = byKey.get(key);
+                if (!r) {
+                    r = { tpl, groupName, resultPath, lines: new Set() };
+                    byKey.set(key, r);
+                }
+                r.lines.add(line);
+            }
+        });
+        const records = [...byKey.values()];
+        const isDesc = (d, p) => d !== p && d.tpl === p.tpl && isDescendantPath(d.resultPath, p.resultPath);
+        // Ancestors: the records at the path's prefixes ending before a
+        // "." or "[", nearest first.
+        const byPath = new Map();
+        for (const r of records) {
+            if (r.resultPath) {
+                byPath.set(`${r.tpl}\u0000${r.resultPath}`, r);
+            }
+        }
+        for (const r of records) {
+            r.ancestors = [];
+            const p = r.resultPath;
+            for (let i = p.length - 1; i > 0; i--) {
+                if (p[i] === '.' || p[i] === '[') {
+                    const a = byPath.get(`${r.tpl}\u0000${p.slice(0, i)}`);
+                    if (a && a !== r) {
+                        r.ancestors.push(a);
+                    }
+                }
+            }
+            r.all = new Set(r.lines);
+        }
+        // Each record's lines with its descendants', and its span.
+        for (const r of records) {
+            for (const a of r.ancestors) {
+                r.lines.forEach(l => a.all.add(l));
+            }
+        }
+        for (const r of records) {
+            let lo = Infinity;
+            let hi = -Infinity;
+            r.all.forEach(l => {
+                lo = Math.min(lo, l);
+                hi = Math.max(hi, l);
+            });
+            r.start = lo;
+            r.end = Math.min(hi, lineCount);
+            r.parentKey = `${r.tpl}\u0000${r.ancestors.length ? r.ancestors[0].resultPath : ''}`;
+        }
+        const live = records.filter(r => r.start <= lineCount)
+            .sort((a, b) => a.start - b.start || b.end - a.end);
+        const seen = new Map();
+        for (const r of live) {
+            const n = seen.get(r.parentKey) || 0;
+            seen.set(r.parentKey, n + 1);
+            r.alt = n % 2 === 1;
+        }
+        const out = [];
+        live.forEach((r, idx) => {
+            // Records of r's template that start inside r and aren't its
+            // descendants cut their span out of it (live is in start order).
+            const cut = new Set();
+            for (let j = idx + 1; j < live.length && live[j].start <= r.end; j++) {
+                const o = live[j];
+                if (o.start <= r.start || o.tpl !== r.tpl || isDesc(o, r) || isDesc(r, o)) {
+                    continue;
+                }
+                for (let l = o.start; l <= Math.min(o.end, r.end); l++) {
+                    if (!r.all.has(l)) {
+                        cut.add(l);
+                    }
+                }
+            }
+            let first = true;
+            let segStart = null;
+            for (let l = r.start; l <= r.end + 1; l++) {
+                const inSeg = l <= r.end && !cut.has(l);
+                if (inSeg && segStart === null) {
+                    segStart = l;
+                } else if (!inSeg && segStart !== null) {
+                    out.push({ startLine: segStart, endLine: l - 1, groupName: r.groupName, resultPath: r.resultPath, alt: r.alt, first });
+                    first = false;
+                    segStart = null;
                 }
             }
         });
-        const ranges = [...byKey.values()]
-            .filter(r => r.startLine <= lineCount)
-            .map(r => ({ ...r, endLine: Math.min(r.endLine, lineCount) }))
-            .sort((a, b) => a.startLine - b.startLine || b.endLine - a.endLine);
-        const seen = new Map();
-        return ranges.map(r => {
-            const n = seen.get(r.family) || 0;
-            seen.set(r.family, n + 1);
-            return { startLine: r.startLine, endLine: r.endLine, groupName: r.groupName, resultPath: r.resultPath, alt: n % 2 === 1 };
-        });
+        return out.sort((a, b) => a.startLine - b.startLine || b.endLine - a.endLine);
     }
 
     const api = {
@@ -275,6 +374,7 @@
         hexToRgb,
         blendOver,
         swatchStyle,
+        swatchDescription,
         sourceMapColorRules,
         applySourceMapColorRules,
         mergeSourceMapColors,

@@ -191,3 +191,110 @@ test('sourceMapGroupRanges uses the group name when a match has no ResultPath', 
     };
     assert.deepEqual(hc.sourceMapGroupRanges(sm, 3).map(x => [x.startLine, x.endLine]), [[1, 3]]);
 });
+
+// Review round 1 (#571).
+
+test('a parent range covers its descendants when the child lines come last', () => {
+    // 3 interface Gi0/1          interfaces[0]
+    // 4  description uplink      interfaces[0]
+    // 5  ip address 192.0.2.1/24 interfaces[0].ipv4[0]
+    const sm = {
+        Lines: [
+            { LineNumber: 3, Matched: true, Matches: [m('interfaces*', 'interfaces[0]')] },
+            { LineNumber: 4, Matched: true, Matches: [m('interfaces*', 'interfaces[0]')] },
+            { LineNumber: 5, Matched: true, Matches: [m('ipv4*', 'interfaces[0].ipv4[0]')] },
+        ],
+    };
+    const r = hc.sourceMapGroupRanges(sm, 6).map(x => [x.resultPath, x.startLine, x.endLine, x.first]);
+    assert.deepEqual(r, [
+        ['interfaces[0]', 4, 6, true],
+        ['interfaces[0].ipv4[0]', 6, 6, true],
+    ]);
+});
+
+test('a group whose lines are not adjacent breaks around other groups\' records', () => {
+    // 0 hostname r1                 system
+    // 1 interface Gi0/1             interfaces[0]
+    // 2  ip address 192.0.2.1/24    interfaces[0]
+    // 3 (unmatched)
+    // 4 interface Gi0/2             interfaces[1]
+    // 5 ip domain name example.net  system
+    const sm = {
+        Lines: [
+            { LineNumber: 0, Matched: true, Matches: [m('system', 'system')] },
+            { LineNumber: 1, Matched: true, Matches: [m('interfaces*', 'interfaces[0]')] },
+            { LineNumber: 2, Matched: true, Matches: [m('interfaces*', 'interfaces[0]')] },
+            { LineNumber: 3, Matched: false, Matches: [] },
+            { LineNumber: 4, Matched: true, Matches: [m('interfaces*', 'interfaces[1]')] },
+            { LineNumber: 5, Matched: true, Matches: [m('system', 'system')] },
+        ],
+    };
+    const r = hc.sourceMapGroupRanges(sm, 6).map(x => [x.resultPath, x.startLine, x.endLine, x.first, x.alt]);
+    assert.deepEqual(r, [
+        ['system', 1, 1, true, false],
+        ['interfaces[0]', 2, 3, true, true],
+        // The unmatched line between the interfaces belongs to no other
+        // record, so it stays system's.
+        ['system', 4, 4, false, false],
+        ['interfaces[1]', 5, 5, true, false],
+        ['system', 6, 6, false, false],
+    ]);
+    // The segments of one record share its shade.
+    const shades = new Set(r.filter(x => x[0] === 'system').map(x => x[4]));
+    assert.equal(shades.size, 1);
+});
+
+test('siblings alternate per parent record, restarting under each parent', () => {
+    const sm = {
+        Lines: [
+            { LineNumber: 0, Matched: true, Matches: [m('vrfs*', 'vrfs[0]')] },
+            { LineNumber: 1, Matched: true, Matches: [m('routes*', 'vrfs[0].routes[0]')] },
+            { LineNumber: 2, Matched: true, Matches: [m('routes*', 'vrfs[0].routes[1]')] },
+            { LineNumber: 3, Matched: true, Matches: [m('routes*', 'vrfs[0].routes[2]')] },
+            { LineNumber: 4, Matched: true, Matches: [m('vrfs*', 'vrfs[1]')] },
+            { LineNumber: 5, Matched: true, Matches: [m('routes*', 'vrfs[1].routes[0]')] },
+            { LineNumber: 6, Matched: true, Matches: [m('routes*', 'vrfs[1].routes[1]')] },
+        ],
+    };
+    const r = hc.sourceMapGroupRanges(sm, 7).map(x => [x.resultPath, x.alt]);
+    assert.deepEqual(r, [
+        ['vrfs[0]', false],
+        ['vrfs[0].routes[0]', false],
+        ['vrfs[0].routes[1]', true],
+        ['vrfs[0].routes[2]', false],
+        ['vrfs[1]', true],
+        // Global counting would make this true (the fourth routes record).
+        ['vrfs[1].routes[0]', false],
+        ['vrfs[1].routes[1]', true],
+    ]);
+    // Each input's map counts from the start.
+    assert.deepEqual(hc.sourceMapGroupRanges(sm, 7).map(x => x.alt), r.map(x => x[1]));
+});
+
+test('mergeSourceMapColors migrates the old group default only when asked', () => {
+    const old = { groupHighlight: { color: '#ffa500', opacity: 15 } };
+    assert.deepEqual(hc.mergeSourceMapColors(defaults(), old, { migrateOldGroupDefault: true }).groupHighlight,
+        hc.DEFAULT_SOURCE_MAP_COLORS.groupHighlight);
+    // Saved at v3 or later: orange 15% is a choice, kept across reloads.
+    assert.deepEqual(hc.mergeSourceMapColors(defaults(), old, { migrateOldGroupDefault: false }).groupHighlight,
+        { color: '#ffa500', opacity: 15 });
+});
+
+test('mergeSourceMapColors clamps opacity to 0-100', () => {
+    const merged = hc.mergeSourceMapColors(defaults(), {
+        matchHighlight: { color: '#123456', opacity: 250 },
+        variableHighlight: { color: '#123456', opacity: -5 },
+    });
+    assert.equal(merged.matchHighlight.opacity, 100);
+    assert.equal(merged.variableHighlight.opacity, 0);
+});
+
+test('swatchDescription gives the blended colour as text', () => {
+    assert.equal(hc.swatchDescription('Match Highlight', { color: '#ffa500', opacity: 15 }),
+        'Match Highlight preview: drawn as #40321a on the editor background');
+});
+
+test('gutter-marker controls preview a gutter bar', () => {
+    assert.equal(hc.swatchStyle({ color: '#89d185', opacity: 90 }, undefined, 'matchedGutter').kind, 'gutter');
+    assert.equal(hc.swatchStyle({ color: '#ffa500', opacity: 15 }, undefined, 'matchHighlight').kind, 'fill');
+});

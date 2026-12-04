@@ -1451,7 +1451,10 @@ class GottpEditor {
         const options = EditorShell.readEditorOptions(optionsJson);
         this.state.sourceMapsEnabled = options.sourceMapsEnabled;
         if (options.sourceMapColors) {
-            this.state.sourceMapColors = HighlightColors.mergeSourceMapColors(this.state.sourceMapColors, options.sourceMapColors);
+            // Saved before version 3, an orange 15% Group Highlight is the
+            // old default every save wrote, not a choice.
+            this.state.sourceMapColors = HighlightColors.mergeSourceMapColors(this.state.sourceMapColors, options.sourceMapColors,
+                { migrateOldGroupDefault: options.version < 3 });
         }
         // Apply colors immediately
         this.updateSourceMapColors();
@@ -2074,14 +2077,21 @@ class GottpEditor {
                 opacityValue.textContent = `${entry.opacity}%`;
             }
             if (swatch) {
-                const s = HighlightColors.swatchStyle(entry);
+                const s = HighlightColors.swatchStyle(entry, undefined, control.key);
                 swatch.style.backgroundColor = s.background;
                 swatch.style.color = s.foreground;
                 const overlay = swatch.firstElementChild;
                 if (overlay) {
-                    overlay.style.backgroundColor = s.overlay;
+                    // Line markers are a bar in the gutter; the rest fill
+                    // the text's background.
+                    overlay.style.backgroundColor = s.kind === 'gutter' ? 'transparent' : s.overlay;
+                    overlay.style.boxShadow = s.kind === 'gutter' ? `inset 6px 0 0 ${s.overlay}` : '';
+                    overlay.style.paddingLeft = s.kind === 'gutter' ? '14px' : '';
                 }
-                swatch.title = `Drawn as ${s.blended} on the editor's background`;
+                const label = document.getElementById(`${control.id}-label`);
+                const description = HighlightColors.swatchDescription(label ? label.textContent.trim() : control.key, entry);
+                swatch.setAttribute('aria-label', description);
+                swatch.title = description;
             }
         }
     }

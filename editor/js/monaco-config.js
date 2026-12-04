@@ -1981,9 +1981,10 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targe
     });
     
     // Group Highlight: a whole-line background over each group match's line
-    // range, alternating shades for neighbouring matches of one group and
-    // a top edge on each one's first line (highlight-colors.js). Whole-line
-    // decorations are drawn under the match and variable highlights.
+    // range (with its descendants', broken around other groups' records),
+    // alternating shades between siblings and a top edge on each record's
+    // first line (highlight-colors.js). Whole-line decorations are drawn
+    // under the match and variable highlights.
     if (typeof HighlightColors !== 'undefined') {
         HighlightColors.sourceMapGroupRanges(inputSourceMap, maxLineCount).forEach(r => {
             decorations.push({
@@ -1994,6 +1995,9 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targe
                     stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
                 }
             });
+            if (!r.first) {
+                return; // a later segment of a broken record: no top edge
+            }
             decorations.push({
                 range: new monaco.Range(r.startLine, 1, r.startLine, 1),
                 options: {
