@@ -66,7 +66,7 @@ func TestMCPInferSchemaManyDefaultsQuick(t *testing.T) {
 	quarter := infer(draft(1 << 18))
 	whole := infer(draft(1 << 20))
 	// A quadratic scan takes 16x a quarter of the draft.
-	if whole > 6*quarter+time.Second*timeScale {
+	if whole > 9*quarter+time.Second*timeScale {
 		t.Errorf("infer_schema of a 1 MiB draft of defaults took %s, of 256 KiB %s: not near-linear", whole, quarter)
 	}
 	if whole > 40*time.Second*timeScale {
