@@ -166,9 +166,11 @@ func runGoTTP(template, data string, vars map[string]interface{}, lookups map[st
 		return nil, fmt.Errorf("failed to compile template: %w", err)
 	}
 
-	// Prepare inputs
-	inputs := gottp.Inputs{
-		"Default_Input": data,
+	// Prepare inputs. python_runner.py adds no input for empty data, so
+	// the template's own inputs are all there is; do the same here.
+	inputs := gottp.Inputs{}
+	if data != "" {
+		inputs["Default_Input"] = data
 	}
 
 	// Convert vars

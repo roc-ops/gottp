@@ -89,3 +89,90 @@ func TestGate1SetLineWithTextStillMatches(t *testing.T) {
 		t.Errorf("want a catch-all failure, got:\n%s", describe(res.Failures))
 	}
 }
+
+// The edge cases of #580 are set-only lines too: a duplicate name, a set()
+// a chain() brings in from <vars> (alone or beside a capture), and a set()
+// then default(). Gate 1 gives them no catch-all or double-match failure;
+// what is off the allowlist is a warning for a person-made template.
+func TestGate1SetOnlyLineEdges(t *testing.T) {
+	const ospfSample = "O        203.0.113.0/24 [110/2] via 198.51.100.1, 00:01:02, GigabitEthernet0/1\n" +
+		"O        203.0.113.128/25 [110/3] via 198.51.100.1, 00:01:02, GigabitEthernet0/1\n"
+	const head = `<vars>
+c = "set('subnet_mask')"
+</vars>
+<group name="routes*">
+{{ proto | re("O") }}        {{ prefix | PREFIX }} [{{ ad | DIGIT }}/{{ metric | DIGIT }}] via {{ nexthop | IP }}, {{ age | re("\\d\\d:\\d\\d:\\d\\d") }}, {{ iface | WORD }}
+`
+	for name, line := range map[string]string{
+		"duplicate name":       `{{ mask | set("subnet_mask") }} {{ mask | ROW }}`,
+		"duplicate name later": `{{ mask | ROW }} {{ mask | set("subnet_mask") }}`,
+		"chain":                `{{ mask | chain("c") }}`,
+		"chain beside capture": `{{ note | ROW }} {{ mask | chain("c") }}`,
+		"set then default":     `{{ mask | set("subnet_mask") | default("none") }}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := gate1(t, humanMade, head+line+"\n</group>\n", map[string]string{"a": ospfSample})
+			if len(res.Failures) > 0 {
+				t.Errorf("want no failures, got:\n%s", describe(res.Failures))
+			}
+			for _, w := range res.Warnings {
+				if w.Rule != parser.RuleAllowlist {
+					t.Errorf("unexpected %s warning: %s", w.Rule, w.Message)
+				}
+			}
+		})
+	}
+}
+
+// A set-only line in a void group matches no input, as anywhere else:
+// rule 4 says it never matches, not that its set() variable matches any
+// text (#580).
+func TestGate1SetOnlyLineInVoidGroup(t *testing.T) {
+	res := gate1(t, humanMade, `<group name="routes*">
+{{ proto | re("O") }}        {{ prefix | PREFIX }} [{{ ad | DIGIT }}/{{ metric | DIGIT }}] via {{ nexthop | IP }}, {{ age | re("\\d\\d:\\d\\d:\\d\\d") }}, {{ iface | WORD }}
+</group>
+<group void="">
+{{ mask | set("subnet_mask") }}
+</group>
+`, map[string]string{"a": "O        203.0.113.0/24 [110/2] via 198.51.100.1, 00:01:02, GigabitEthernet0/1\n"})
+	var found bool
+	for _, f := range res.Failures {
+		if f.Rule != parser.RuleIgnorePattern {
+			t.Errorf("unexpected %s: %s", f.Rule, f.Message)
+			continue
+		}
+		found = true
+		if f.TemplateLine != 5 || !strings.Contains(f.Message, "never matches") || strings.Contains(f.Message, "matches any text") {
+			t.Errorf("ignore-pattern on line %d: %q, want line 5 saying it never matches", f.TemplateLine, f.Message)
+		}
+	}
+	if !found {
+		t.Errorf("want an ignore-pattern failure, got:\n%s", describe(res.Failures))
+	}
+}
+
+// A set-only line that already ends with {{ _start_ }} isn't told to end
+// with it (#587 review): the advice fits the line.
+func TestGate1SetOnlyLineInVoidGroupWithStart(t *testing.T) {
+	res := gate1(t, humanMade, `<group name="routes*">
+{{ proto | re("O") }}        {{ prefix | PREFIX }} [{{ ad | DIGIT }}/{{ metric | DIGIT }}] via {{ nexthop | IP }}, {{ age | re("\\d\\d:\\d\\d:\\d\\d") }}, {{ iface | WORD }}
+</group>
+<group void="">
+{{ x | set("a") }} {{ _start_ }}
+</group>
+`, map[string]string{"a": "O        203.0.113.0/24 [110/2] via 198.51.100.1, 00:01:02, GigabitEthernet0/1\n"})
+	var found bool
+	for _, f := range res.Failures {
+		if f.Rule != parser.RuleIgnorePattern {
+			t.Errorf("unexpected %s: %s", f.Rule, f.Message)
+			continue
+		}
+		found = true
+		if f.TemplateLine != 5 || !strings.Contains(f.Message, "never matches") || strings.Contains(f.Message, "end the line with") || !strings.Contains(f.Message, "before {{ _start_ }}") {
+			t.Errorf("ignore-pattern on line %d: %q, want line 5 saying it never matches and to write the text before {{ _start_ }}", f.TemplateLine, f.Message)
+		}
+	}
+	if !found {
+		t.Errorf("want an ignore-pattern failure, got:\n%s", describe(res.Failures))
+	}
+}

@@ -49,12 +49,14 @@ func TestGate1V4Doc(t *testing.T) {
 		"child tag first":     {"<doc><group name=\"x\">\na {{ b }}\n</group></doc>\n" + docRoute, "tag inside"},
 		"raw ampersand":       {"<doc>\nR&D\n</doc>\n" + docRoute, "raw &"},
 		"raw less-than":       {"<doc>\na < b\n</doc>\n" + docRoute, "raw <"},
-		// #581: gottp ends a <doc> at its first literal </doc>, even in a
-		// comment or CDATA section, and Python TTP doesn't: either can
-		// hide a group from one engine.
+		// #581: a <doc> holds plain text. Before #582, gottp ended a <doc>
+		// at its first literal </doc>, even in a comment or CDATA section,
+		// and Python TTP didn't; the engines now agree, and gate 1 still
+		// refuses these.
 		"comment":                         {"<doc>\nnotes <!-- a remark -->\n</doc>\n" + docRoute, "comment"},
 		"CDATA":                           {"<doc><![CDATA[R&D: a < b]]></doc>\n" + docRoute, "CDATA"},
 		"processing instruction":          {"<doc>\nnotes <?pi x?>\n</doc>\n" + docRoute, "processing instruction"},
+		"PI holding </doc>":               {"<doc>\nnotes <?pi </doc> ?>\n</doc>\n" + docRoute, "processing instruction"},
 		"end tag in a comment":            {"<doc>notes <!-- </doc>\n" + docRoute + "<doc> --> x</doc>\n", "</doc"},
 		"end tag in CDATA":                {"<doc><![CDATA[ notes </doc>\n" + docRoute + "<doc><!-- ]]> --></doc>\n", "</doc"},
 		"upper case end tag in a comment": {"<DOC>notes <!-- </DOC>\n" + docRoute + "<DOC> --> x</DOC>\n", "</doc"},
