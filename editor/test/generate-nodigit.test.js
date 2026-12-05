@@ -163,7 +163,10 @@ test('a varying sentence led by a value is data, not a header, and names no fiel
     assert.ok(!voidLines(tpl).some(l => /duplex|flow-control/.test(l)), tpl);
     const r = await check(bridge, DUPLEX, tpl);
     const out = JSON.stringify(r.samples.map(s => s.output));
-    ['Auto-duplex', 'Auto-speed', 'unknown', 'Half-duplex', 'unsupported'].forEach(v => assert.ok(out.includes(`"${v}"`), `${v} not captured: ${out}\n${tpl}`));
+    // The values before the first "," are one phrase, named for what
+    // every first word ends in (review of #518).
+    ['Auto-duplex, Auto-speed', 'unknown', 'Half-duplex, 10Mb/s', 'unsupported'].forEach(v => assert.ok(out.includes(`"${v}"`), `${v} not captured: ${out}\n${tpl}`));
+    assert.ok(/^ {2}\{\{ duplex \| ORPHRASE \}\}, media type is/m.test(tpl), tpl);
 }));
 
 // --------------------------------------------------- constant lines
@@ -233,4 +236,274 @@ test('sections of several kinds are one group; lines that only drop at the end s
     const out = JSON.stringify(r.samples[0].output);
     // (The load is read as a number: 0.050 is 0.05.)
     ['504776', '0.05', '0.001'].forEach(v => assert.ok(new RegExp(`:"?${v.replace('.', '\\.')}"?[,}]`).test(out), `${v}: ${out}\n${tpl}`));
+}));
+
+// ------------------------------------------------ line families (review)
+
+// Two feature lines that differ only in their label phrase ("Spanning
+// tree", "Storm control"), each in its own sample: they are two lines,
+// each feature's state its own field, never one family whose field holds
+// both features' states.
+const FEATURES = [
+    `Port1/0/1 is up
+  Spanning tree is enabled on this port
+  MTU 1500 bytes
+Port1/0/4 is up
+  Spanning tree is disabled on this port
+  MTU 1500 bytes
+`,
+    `Port1/0/2 is down
+  Storm control is disabled on this port
+  MTU 9000 bytes
+Port1/0/5 is down
+  Storm control is enabled on this port
+  MTU 9000 bytes
+`,
+];
+
+test('lines that differ only in their label phrase are two lines, not a family (#518)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(FEATURES);
+    const names = vars(tpl).concat(groupNames(tpl));
+    ['value', 'this_port', 'link', 'not', 'identifier'].forEach(n => assert.ok(!named(names, n), `${n} is a name:\n${tpl}`));
+    assert.ok(/^ {2}Spanning tree is \{\{ \w+ \}\} on this port$/m.test(tpl), tpl);
+    assert.ok(/^ {2}Storm control is \{\{ \w+ \}\} on this port$/m.test(tpl), tpl);
+    const r = await check(bridge, FEATURES, tpl);
+    const out = JSON.stringify(r.samples.map(s => s.output));
+    ['Spanning', 'Storm', 'tree', 'control'].forEach(v => assert.ok(!out.includes(`"${v}"`), `${v} captured: ${out}\n${tpl}`));
+}));
+
+// Section titles of a link-state database that differ in their first
+// words ("Router", "Summary Network"): the titles are the same in every
+// sample, so they stay literal, and their words are never values.
+const LSDB = [
+    `Router Link States (Area 7)
+
+Link ID         ADV Router      Age  Seq#
+192.0.2.1       192.0.2.1       120  0x80000002
+192.0.2.2       192.0.2.2       340  0x80000005
+
+Network Link States (Area 7)
+
+Link ID         ADV Router      Age  Seq#
+198.51.100.9    192.0.2.2       118  0x80000001
+
+Summary Network Link States (Area 7)
+
+Link ID         ADV Router      Age  Seq#
+203.0.113.0     192.0.2.1       612  0x80000003
+`,
+    `Router Link States (Area 9)
+
+Link ID         ADV Router      Age  Seq#
+192.0.2.7       192.0.2.7       20   0x80000001
+
+Summary Network Link States (Area 9)
+
+Link ID         ADV Router      Age  Seq#
+203.0.113.64    192.0.2.7       31   0x80000004
+`,
+];
+
+test('constant titles that differ in their first words stay literal (#518)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(LSDB);
+    const names = vars(tpl).concat(groupNames(tpl));
+    ['value', 'link_states', 'link'].forEach(n => assert.ok(!named(names, n), `${n} is a name:\n${tpl}`));
+    assert.ok(/^Summary Network Link States \(Area/m.test(tpl), tpl);
+    assert.ok(/^Router Link States \(Area/m.test(tpl), tpl);
+    const r = await check(bridge, LSDB, tpl);
+    const out = JSON.stringify(r.samples.map(s => s.output));
+    ['Router', 'Summary', 'Network', 'Summary Network'].forEach(v => assert.ok(!out.includes(`"${v}"`), `${v} captured: ${out}\n${tpl}`));
+}));
+
+// Two status sentences, the same in every sample, that differ in their
+// first words: literal text (void lines), not data with "not" as a field.
+const SNTP = [
+    `server           source       stratum
+192.0.2.10       Loopback 1   5
+
+broadcast client mode is not enabled
+SNTP Authentication is not enabled
+`,
+    `server           source       stratum
+198.51.100.4     Loopback 2   3
+
+ broadcast client mode is not enabled
+ SNTP Authentication is not enabled
+`,
+];
+
+test('constant sentences that differ in their first words are never a family (#518)', () => {
+    const tpl = gc.heuristicTemplate(SNTP);
+    const names = vars(tpl).concat(groupNames(tpl));
+    ['value', 'not', 'identifier', 'enabled'].forEach(n => assert.ok(!named(names, n), `${n} is a name:\n${tpl}`));
+    assert.ok(/^ ?broadcast client mode is not enabled/m.test(tpl), tpl);
+    assert.ok(/^ ?SNTP Authentication is not enabled/m.test(tpl), tpl);
+});
+
+// -------------------------------- headers and comma tails (review)
+
+// A table header led by the word of another sample's header, its
+// columns two spaces or more apart: never a statement whose value is the
+// rest of the header.
+const POWER = [
+    `Module   Available     Used     Remaining
+          (Watts)     (Watts)    (Watts)
+------   ---------   --------   ---------
+1           740.0      330.0       410.0
+Interface Admin  Oper       Power   Device              Class Max
+                            (Watts)
+--------- ------ ---------- ------- ------------------- ----- ----
+Gi1/0/1   auto   on         30.0    EXAMPLE-AP-1        4     30.0
+Gi1/0/2   auto   off        0.0     n/a                 n/a   30.0
+`,
+    `Available:370.0(w)  Used:55.6(w)  Remaining:314.4(w)
+
+Interface Admin  Oper            Power(Watts)     Device              Class
+                            From PS    To Device
+--------- ------ ---------- ---------- ---------- ------------------- -----
+
+Gi2/1     auto   off        0.0        0.0        n/a                 n/a
+Gi2/5     auto   on         16.2       15.4       Lab Phone           4
+`,
+    `Interface Admin  Priority     Oper      Power(Watts)    Device             Class Police ActConsumption
+                 (enabled )            From PS To PD
+---------------- ---------- ---------- ------- ------- ------------------- ----- ------ --------------
+
+Totals:             0 pd(s) on             0.0     0.0
+`,
+];
+
+test('a header is never read as a statement with a two-space value (#518)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(POWER);
+    assert.ok(!/^Interface Admin (Oper )?\{\{/m.test(tpl), tpl);
+    const r = await gc.checkCandidate(bridge, { samples: POWER.map((text, i) => ({ name: `s${i + 1}`, text })) }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    const out = JSON.stringify(r.samples.map(s => s.output));
+    assert.ok(!/"[^"]*(Oper|Device|Priority)[^"]*"/.test(out), `${out}\n${tpl}`);
+}));
+
+// A status sentence with a tail after a "," on some lines: the tail is no
+// part of the status word's value.
+const ADMIN = [
+    `Ethernet1/1 is up
+admin state is up, Dedicated Interface
+  MTU 1500 bytes, BW 10000000 Kbit
+Ethernet1/2 is down
+admin state is down, Dedicated Interface
+  MTU 9216 bytes, BW 10000000 Kbit
+`,
+    `Ethernet1/3 is up
+admin state is up,
+  MTU 1500 bytes, BW 1000000 Kbit
+Vlan10 is up
+admin state is up
+  MTU 1500 bytes, BW 1000000 Kbit
+`,
+];
+
+test('a status word followed by a comma tail is not captured with the tail (#518)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(ADMIN);
+    const r = await gc.checkCandidate(bridge, { samples: ADMIN.map((text, i) => ({ name: `s${i + 1}`, text })) }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    const out = JSON.stringify(r.samples.map(s => s.output));
+    assert.ok(!/"[^"]*, Dedicated Interface"/.test(out), `${out}\n${tpl}`);
+}));
+
+// ------------------------------------------- truncated cells (review)
+
+// A cell cut short with "..." is a value, not a dot-leader label: a dot
+// leader has four dots or more.
+const TRUNC = [
+    `Name              Group    AP Type  IP-Address
+----              -----    -------  ----------
+lobby-ap-north... default  315      192.0.2.5
+conference        default  315      192.0.2.6
+warehouse-east... campus   325      192.0.2.7
+`,
+];
+
+test('a cell cut short with three dots is a value, not a dot-leader label (#518)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(TRUNC);
+    const names = vars(tpl).concat(groupNames(tpl));
+    ['lobby_ap_north', 'warehouse_east', 'conference_default'].forEach(n => assert.ok(!named(names, n), `${n} is a name:\n${tpl}`));
+    const r = await check(bridge, TRUNC, tpl);
+    const out = JSON.stringify(r.samples[0].output);
+    ['lobby-ap-north...', 'warehouse-east...', 'conference'].forEach(v => assert.ok(out.includes(`"${v}"`), `${v}: ${out}\n${tpl}`));
+}));
+
+// ------------------------------------- statement value names (review)
+
+// "Line speed" with a number and unit in one interface and a word in
+// another: the value is named from its whole label, never from "line"
+// alone (which another line's value has), and the number stays a number.
+const LINESPEED = [
+    `Gigabit 0/0 is up, line protocol is up
+  Line speed 1000000 kbps
+  MTU 1500 bytes
+Gigabit 0/1 is down, line protocol is down
+  Line speed unknown
+  MTU 1500 bytes
+`,
+];
+
+test('a statement value is named from its whole label; a number with a constant unit stays a number (#518)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(LINESPEED);
+    const names = vars(tpl).concat(groupNames(tpl));
+    assert.ok(!names.some(n => /^line_value/.test(n)), tpl);
+    assert.ok(/^ {2}Line speed \{\{ line_speed_kbps \| DIGIT \| to_int \}\} kbps$/m.test(tpl), tpl);
+    assert.ok(/^ {2}Line speed \{\{ line_speed \}\}$/m.test(tpl), tpl);
+    const r = await check(bridge, LINESPEED, tpl);
+    const out = JSON.stringify(r.samples[0].output);
+    assert.ok(out.includes('"line_speed_kbps":1000000') && out.includes('"line_speed":"unknown"'), `${out}\n${tpl}`);
+}));
+
+test('a constant statement beside lines of its label with a clause after them is named from the label (#518)', () => {
+    const tpl = gc.heuristicTemplate([`Gigabit 0/0 is up, line protocol is up
+  Line speed 1000000 kbps
+Gigabit 0/1 is down, line protocol is down
+  Line speed unknown
+Gigabit 0/2 is up, line protocol is up
+  Line speed 100000 kbps, bandwidth limit 5000 kbps
+`]);
+    const names = vars(tpl).concat(groupNames(tpl));
+    assert.ok(!names.some(n => /^line_value/.test(n)), tpl);
+    assert.ok(/^ {2}Line speed \{\{ line_speed \}\}$/m.test(tpl), tpl);
+});
+
+// Lists whose first lines differ in their first word, each with entries
+// under it, two in one sample: the word is a value (the list's type), in
+// one family named from the label after it.
+const ACLS = [
+    `Standard IP access list mgmt
+    10 permit 192.0.2.1
+    20 permit 192.0.2.9
+Extended IP access list edge-in
+    10 permit tcp any host 192.0.2.5 eq www
+    20 deny ip any any
+`,
+    `Extended IP access list core-out
+    10 permit tcp any host 198.51.100.5 eq 22
+Standard IP access list ops
+    10 permit 198.51.100.7
+`,
+];
+
+test('records whose first lines differ in their first word, two in one sample, are one family (#518)', () => {
+    const tpl = gc.heuristicTemplate(ACLS);
+    assert.ok(/^\{\{ ip_access_list \}\} IP access list \{\{ \w+ \}\}$/m.test(tpl), tpl);
+    assert.ok(!/^(Standard|Extended) IP access list/m.test(tpl), tpl);
+});
+
+test('a constant status line with a clause after its comma keeps the clause literal (#518)', withEngine(async (t, bridge) => {
+    const text = `Ethernet1/1 is up
+admin state is up, Dedicated Interface
+  MTU 1500 bytes
+Ethernet1/2 is up
+admin state is up,
+  MTU 9216 bytes
+`;
+    const tpl = gc.heuristicTemplate(text);
+    const r = await gc.checkCandidate(bridge, { samples: [{ name: 's1', text }] }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    assert.ok(!/"[^"]*, Dedicated Interface"/.test(JSON.stringify(r.samples[0].output)), `${JSON.stringify(r.samples[0].output)}\n${tpl}`);
 }));

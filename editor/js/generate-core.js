@@ -90,7 +90,14 @@
     //    digit, or looks like the rows' first words, is no sentence); a
     //    header over right-aligned numbers is one table at any indent
     //    when its words are the same.
-    const GENERATOR_VERSION = 'generate-core/19';
+    // 20: data lines with no digit are data (#518): dot-leader "label....
+    //    value" lines (four dots or more), digit-free rows and statement
+    //    values, and families of lines whose differing start is a value in
+    //    one role (never a constant label phrase), the start one value
+    //    named from its label; a sentence heads no table; a statement's
+    //    value is named from its whole lead and never swallows a header
+    //    or a comma tail.
+    const GENERATOR_VERSION = 'generate-core/20';
 
     // ------------------------------------------------------------ samples
 
@@ -270,10 +277,11 @@
     const KV = /^(\s*)([A-Za-z][A-Za-z ()/_.,'-]*?)\s*([:=])\s+(\S.*)$/;
 
     // label.... value (#518): a label of words with no digit or dot,
-    // padded with a dot leader (three or more dots, glued or after one
+    // padded with a dot leader (four or more dots, glued or after one
     // space, maybe ending in ":") up to its value, which may be empty
     // ("System Contact........").
-    const DOT_KV = /^(\s*)([A-Za-z][A-Za-z ()/_,'-]*?[A-Za-z)'])( ?\.{3,}:?)(?:\s+(\S.*))?\s*$/;
+    const DOT_KV = /^(\s*)([A-Za-z][A-Za-z ()/_,'-]*?[A-Za-z)'])( ?\.{4,}:?)(?:\s+(\S.*))?\s*$/;
+    // (Three dots end a cell cut short: "lobby-ap-north...", a value.)
 
     function kvOf(body) {
         const d = body.match(DOT_KV);
@@ -2319,7 +2327,15 @@
         // "MON JAN 01 2001  00:00:00", a clock one or two spaces after).
         const count = f => new Set(cluster.lines.map(l => f(l).length)).size;
         const merged = count(l => l.vtokens || l.tokens) === 1 || count(l => l.tokens) !== 1;
-        const toksOf = l => (merged && l.vtokens) || l.tokens;
+        // A family's start (variantLines, review of #518) is one word here:
+        // one value, its whole phrase.
+        const famToks = new Map();
+        cluster.lines.forEach(l => {
+            if (!l.variantStart) return;
+            const st = l.tokens.slice(0, l.variantStart);
+            famToks.set(l, [{ text: st.map(t => t.text).join(' '), start: st[0].start, end: st[st.length - 1].end, famStart: st }].concat(l.tokens.slice(l.variantStart)));
+        });
+        const toksOf = l => famToks.get(l) || (merged && l.vtokens) || l.tokens;
         const first = cluster.lines[0];
         const leadLen = cluster.leadLen;
         const leadName = snake(cluster.leadText) || '';
@@ -2345,13 +2361,42 @@
             }
             const leadParts = toksOf(first).slice(0, lead).map(t => ({ lit: t.text }));
             const rest = cluster.lines.map(l => toksOf(l).slice(lead));
-            if (rest.every(r => r.length > 0)) {
+            // Gaps of two spaces or more in a value.
+            const gaps = r => r.filter((t, k) => k > 0 && t.start - r[k - 1].end > 1).length;
+            // Not a value of a statement (no "label:" line, review of
+            // #518): a rest with a word glued to "," or ";" before more
+            // words (a clause after the value: "up, Dedicated Interface"),
+            // or with two gaps of two spaces or more (a header's columns:
+            // "Oper       Power   Device"). Such lines are read word by
+            // word below.
+            const tail = !cluster.kv && rest.some(r => r.some((t, k) => k < r.length - 1 && /[,;]$/.test(t.text)) || gaps(r) > 1);
+            // The value is named from the whole lead ("Line speed", "admin
+            // state is": line_speed, admin_state), not its first word alone
+            // (review of #518).
+            const capName = lead > leadLen ? snake(toksOf(first).slice(0, lead).map(t => t.text).filter(w => !STOPWORDS.has(w.toLowerCase())).join(' ')) || leadName : leadName;
+            // A number and its unit on some lines, a word on the others
+            // ("Line speed 1000000 kbps", "Line speed unknown"): two lines,
+            // the number still a number. (Not a label: value line, whose
+            // lines a group may start on.)
+            const longer = rest.filter(r => r.length > 1);
+            const unitOf = r => r.slice(1).map(t => t.text).join(' ');
+            const unitTail = !cluster.kv && !tail && longer.length > 0 && longer.length < rest.length &&
+                rest.every(r => r.length === 1 ? !/\d/.test(r[0].text) : r.length === longer[0].length && /^\d+$/.test(r[0].text) && unitOf(r) === unitOf(longer[0]) && r.slice(1).every(t => isAnchor(t.text) && !/\d/.test(t.text)));
+            if (unitTail) {
+                const unit = snake(unitOf(longer[0]));
+                const num = Object.assign({ name: uniqueName(group, capName && unit ? `${capName}_${unit}` : capName) }, capturePart(longer.map(r => r[0])));
+                out.push({ indent: first.indent, parts: leadParts.concat([num], longer[0].slice(1).map(t => ({ lit: t.text }))), from: cluster, src: cluster.lines.filter((l, k) => rest[k].length > 1) });
+                const words = rest.filter(r => r.length === 1).map(r => r[0]);
+                out.push({ indent: first.indent, parts: leadParts.concat([Object.assign({ name: uniqueName(group, capName) }, capturePart(words))]), from: cluster, src: cluster.lines.filter((l, k) => rest[k].length === 1) });
+                return out;
+            }
+            if (!tail && rest.every(r => r.length > 0)) {
                 const multi = rest.some(r => r.length > 1);
                 // A value with two spaces inside ("AU  - Australia") is no
                 // phrase: the rest of the line, whatever its spaces.
-                const wide = rest.some(r => r.some((t, k) => k > 0 && t.start - r[k - 1].end > 1));
+                const wide = rest.some(r => gaps(r) > 0);
                 const cap = wide ? { type: 're', re: TEXT_RE, rest: true } : multi ? { type: 'phrase' } : capturePart(rest.map(r => r[0]));
-                out.push({ indent: first.indent, parts: leadParts.concat([Object.assign({ name: uniqueName(group, leadName) }, cap)]), from: cluster, src: cluster.lines });
+                out.push({ indent: first.indent, parts: leadParts.concat([Object.assign({ name: uniqueName(group, capName) }, cap)]), from: cluster, src: cluster.lines });
                 return out;
             }
             // Some lines have nothing after the lead: split by count.
@@ -2379,6 +2424,17 @@
                 const toks = ls.map(l => toksOf(l)[p]);
                 const vals = toks.map(t => t.text);
                 const constant = vals.every(v => v === vals[0]);
+                if (p === 0 && toks.every(t => t.famStart)) {
+                    // The family's start: one value, a phrase when any line's
+                    // has two words or more, its "," literal after it.
+                    const all = cluster.lines.map(l => famToks.get(l)[0].famStart);
+                    if (all.every(st => st.length === 1)) parts.push(capturePart(toks.map(t => t.famStart[0])));
+                    else {
+                        const comma = all.every(st => /,$/.test(st[st.length - 1].text));
+                        parts.push(Object.assign({ type: 'phrase', family: true }, comma ? { suffix: ',' } : {}));
+                    }
+                    continue;
+                }
                 if (p < leadLen || (constant && !/\d/.test(vals[0]) && !UNSAFE.test(vals[0]) && !toks[0].span && everywhere(vals[0]))) {
                     parts.push({ lit: vals[0] });
                 } else {
@@ -2386,9 +2442,28 @@
                 }
             }
             if (!parts.some(p => p.lit === undefined)) {
-                // Nothing varies: capture what follows the lead.
-                const from = Math.max(leadLen, 1);
+                // Nothing varies: capture what follows the lead, and the
+                // words after it that every line of the cluster has in their
+                // place (review of #518: "Line speed unknown" beside "Line
+                // speed 1000000 kbps" is "Line speed {{ line_speed }}").
+                let from = Math.max(leadLen, 1);
                 if (from >= n) return; // a lone word: leave it to the void group
+                const lead0 = from;
+                // (Not over a header's columns, two spaces apart.)
+                const spaced = ls.some(l => toksOf(l).some((t, k) => k > 0 && t.start - toksOf(l)[k - 1].end > 1));
+                if (!cluster.kv && !spaced && cluster.lines.length > ls.length) {
+                    const word = t => t && isAnchor(t.text) && /^[A-Za-z][A-Za-z/-]*[A-Za-z]$/.test(t.text) && !t.span;
+                    while (from < n - 1 && word(toksOf(ls[0])[from]) && cluster.lines.every(l => toksOf(l)[from] && toksOf(l)[from].text === toksOf(ls[0])[from].text)) from++;
+                }
+                const labelName = from > lead0 ? snake(parts.slice(0, from).map(q => q.lit).filter(w => !STOPWORDS.has(w.toLowerCase())).join(' ')) : '';
+                // A clause after a "," is no part of the value ("admin state
+                // is up, Dedicated Interface", review of #518): the value
+                // ends at the ",", the clause stays literal.
+                let clause = [];
+                if (!cluster.kv) {
+                    const c = parts.findIndex((q, k) => k >= from && k < n - 1 && /[,;]$/.test(q.lit));
+                    if (c >= 0) clause = parts.splice(c + 1);
+                }
                 const rest = parts.splice(from);
                 if (rest.length > 1 && !parts.some(q => isAnchor(q.lit))) {
                     // No word to anchor a phrase: capture each word.
@@ -2397,6 +2472,12 @@
                     parts.push({ type: 'phrase' });
                 } else {
                     parts.push(capturePart(ls.map(l => toksOf(l)[from])));
+                }
+                if (labelName) parts[parts.length - 1].labelName = labelName;
+                if (clause.length) {
+                    const v = parts[parts.length - 1];
+                    if (v.type === 'phrase' && /[,;]$/.test(rest[rest.length - 1].lit)) v.suffix = rest[rest.length - 1].lit.slice(-1);
+                    parts.push(...clause);
                 }
             }
             // Names: from the value's own segment of the sentence
@@ -2408,6 +2489,8 @@
             parts.forEach((p, idx) => {
                 if (p.lit !== undefined) return;
                 let want = named.get(idx) || '';
+                if (idx === 0 && ls[0].variantName) want = ls[0].variantName;
+                if (!want && p.labelName) want = p.labelName;
                 if (cluster.kv) {
                     if (firstVar || !want) want = leadName || want;
                     else if (leadName && !want.startsWith(leadName)) want = `${leadName}_${want}`;
@@ -2879,12 +2962,17 @@
         // A line's block: the line above it with a smaller indent, in its
         // sample (none at the top level).
         const blockOf = new Map();
+        // A line with lines under it (a record's first line) → its sample.
+        const headOf = new Map();
         all.forEach((lines, si) => {
             const stack = [];
             lines.forEach((L, i) => {
                 if (L.kind === 'blank') return;
                 while (stack.length && lines[stack[stack.length - 1]].indent.length >= L.indent.length) stack.pop();
-                if (stack.length) blockOf.set(L, `${si}|${stack[stack.length - 1]}`);
+                if (stack.length) {
+                    blockOf.set(L, `${si}|${stack[stack.length - 1]}`);
+                    headOf.set(lines[stack[stack.length - 1]], si);
+                }
                 stack.push(i);
             });
         });
@@ -2896,9 +2984,10 @@
             const b = words.join(' ');
             if (!byIndent.has(L.indent)) byIndent.set(L.indent, new Map());
             const m = byIndent.get(L.indent);
-            if (!m.has(b)) m.set(b, { words, lines: [], blocks: new Set() });
+            if (!m.has(b)) m.set(b, { words, lines: [], blocks: new Set(), heads: new Set() });
             m.get(b).lines.push(L);
             if (blockOf.has(L)) m.get(b).blocks.add(blockOf.get(L));
+            if (headOf.has(L)) m.get(b).heads.add(headOf.get(L));
         }));
         byIndent.forEach((m, indent) => {
             const list = [...m.values()];
@@ -2940,9 +3029,13 @@
             });
             families.forEach((fam, r) => {
                 if (fam.length < 2) return;
+                const plan = familyPlan(fam);
+                if (!plan) return;
                 const fkey = `s|${indent}|${list[r].words.join(' ')}`;
                 fam.forEach(x => x.lines.forEach(L => {
                     L.variantKey = fkey;
+                    L.variantStart = plan.starts.get(x);
+                    L.variantName = plan.name;
                     L.notHeader = true;
                     if (L.kind === 'text') L.kind = 'data';
                 }));
@@ -2950,6 +3043,104 @@
         });
     }
 
+
+    /** lcsWords is the longest common subsequence of word lists a and b, words with a digit never alike. */
+    function lcsWords(a, b) {
+        const t = a.map(() => new Array(b.length + 1).fill(0));
+        t.push(new Array(b.length + 1).fill(0));
+        for (let i = a.length - 1; i >= 0; i--) {
+            for (let j = b.length - 1; j >= 0; j--) t[i][j] = a[i] === b[j] && !/\d/.test(a[i]) ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+        }
+        const out = [];
+        for (let i = 0, j = 0; i < a.length && j < b.length;) {
+            if (a[i] === b[j] && !/\d/.test(a[i])) {
+                out.push(a[i]);
+                i++;
+                j++;
+            } else if (t[i + 1][j] >= t[i][j + 1]) i++;
+            else j++;
+        }
+        return out;
+    }
+
+    // Names a family's start never takes (review of #518): words that
+    // name nothing, or label words of the line's other values.
+    const FAMILY_BAD_NAMES = new Set(['value', 'link', 'this_port', 'not', 'identifier', 'type', 'is', 'mode', 'state', 'status']);
+
+    /**
+     * familyPlan decides whether a family of lines (variantLines, each
+     * {words, lines, blocks}) is one line, and how (review of #518). The
+     * lines share words in order; each line's start is its words before
+     * the first of them. The family is one line only when its starts are a
+     * value in one role:
+     * - two lines with different starts are in different records (blocks)
+     *   of one sample ("Full-duplex, 100Mb/s," and "Auto-duplex,
+     *   Auto-speed," in two interfaces), or both are records' first lines,
+     *   with lines under them, in one sample ("Standard IP access list
+     *   a" and "Extended IP access list b" over their entries), or
+     * - a start has a digit, where the others have words (100Mb/s and
+     *   Auto-speed).
+     * Starts that never vary within a sample and have no digit are label
+     * phrases ("Spanning tree", "Storm control"; "Router" and "Summary
+     * Network" over "Link States"): the lines stay apart, literal or each
+     * a line of its own.
+     * The whole start is one value, named from the label words that follow
+     * it on every line ("{{ x }} Link States"), up to "is" or a word with
+     * punctuation; "name" when it is the subject of "is" and has a digit
+     * in every line ("Gigabit 0/0 is up", "Loopback 1 is up", as a
+     * section start's subject is named); or, when a "," ends the start (a clause of values), from
+     * the word every first word ends in after a "-" ("Full-duplex",
+     * "Auto-duplex": duplex). No good name, no family. Returns {starts: Map
+     * member → start length in words, name} or null.
+     */
+    function familyPlan(fam) {
+        const skel = fam.slice(1).reduce((acc, x) => lcsWords(acc, x.words), fam[0].words);
+        if (skel.length < 3) return null;
+        const starts = new Map();
+        for (const x of fam) {
+            const s = x.words.indexOf(skel[0]);
+            if (s < 1) return null;
+            // Two spaces inside the start: not one phrase.
+            const toks = x.lines[0].tokens;
+            for (let k = 1; k < s; k++) if (toks[k].start - toks[k - 1].end > 1) return null;
+            starts.set(x, s);
+        }
+        const startText = x => x.words.slice(0, starts.get(x)).join(' ');
+        // A value: a digit in some start, or two starts in two records of
+        // one sample.
+        const digit = fam.some(x => x.words.slice(0, starts.get(x)).some(w => /\d/.test(w)));
+        let records = false;
+        for (let a = 0; a < fam.length && !records; a++) {
+            for (let b = a + 1; b < fam.length && !records; b++) {
+                if (startText(fam[a]) === startText(fam[b])) continue;
+                records = [...fam[a].blocks].some(ka => [...fam[b].blocks].some(kb => ka !== kb && ka.split('|')[0] === kb.split('|')[0])) ||
+                    [...fam[a].heads].some(si => fam[b].heads.has(si));
+            }
+        }
+        if (!digit && !records) return null;
+        // The name.
+        const lastOfStart = fam.map(x => x.words[starts.get(x) - 1]);
+        let name = '';
+        if (/^(is|are)$/.test(skel[0]) && fam.every(x => x.words.slice(0, starts.get(x)).some(w => /\d/.test(w)))) {
+            // The subject of a sentence, a name with a digit in every line
+            // ("Gigabit 0/0 is up", "Loopback 1 is up"): what a section
+            // start's subject is named.
+            name = 'name';
+        } else if (lastOfStart.every(w => /^[A-Za-z0-9/()-]*[A-Za-z0-9)]$/.test(w))) {
+            const label = [];
+            for (const w of skel) {
+                if (STOPWORDS.has(w.toLowerCase()) || !/^[A-Za-z][A-Za-z-]*[A-Za-z]$/.test(w)) break;
+                if (!fam.every(x => x.words[starts.get(x) + label.length] === w)) break;
+                label.push(w);
+            }
+            name = snake(label.join(' '));
+        } else if (lastOfStart.every(w => /,$/.test(w))) {
+            const tails = fam.map(x => (x.words[0].match(/^[A-Za-z]+-([A-Za-z]{3,}),?$/) || [])[1]);
+            if (tails.every(t => t && t.toLowerCase() === tails[0].toLowerCase())) name = snake(tails[0]);
+        }
+        if (!name || name.length < 3 || FAMILY_BAD_NAMES.has(name) || VALUE_WORDS.has(name) || STOPWORDS.has(name)) return null;
+        return { starts, name };
+    }
 
     /**
      * runBefore is the line before lines[i] at its indent, past lines
