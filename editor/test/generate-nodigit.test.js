@@ -816,3 +816,16 @@ test('short dot leaders and a section label line are labels (#518 review 2)', wi
     assert.deepEqual(bad, [], `${outJSON(r)}\n${tpl}`);
     ['Bridge, Router', 'Yes', 'No'].forEach(v => assert.ok(outJSON(r).includes(`"${v}"`), `${v}: ${outJSON(r)}\n${tpl}`));
 }));
+
+// A value after a second "label:" on a label line is named from that
+// label, never from the line's first label.
+test('a value after another label is named from that label (#518 review 2)', () => {
+    const tpl = gc.heuristicTemplate(`Community name: alpha
+storage-type: read-only active
+Community name: beta
+storage-type: nonvolatile active access-list: 33
+Community name: gamma
+storage-type: nonvolatile active
+`);
+    assert.ok(/access-list: \{\{ (?!storage_type )\w*access_list\b/.test(tpl), tpl);
+});

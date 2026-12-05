@@ -2562,8 +2562,16 @@
                 if (idx === 0 && ls[0].variantName) want = ls[0].variantName;
                 if (p.familyName) want = p.familyName;
                 if (!want && p.labelName) want = p.labelName;
+                // (A value after another "label:" on the line, "storage-type:
+                // nonvolatile active access-list: 10", is that label's,
+                // review 2 of #518.)
+                const ownLabel = parts.slice(leadLen, idx).some(q => q.lit !== undefined && /:$/.test(q.lit));
+                if (ownLabel) {
+                    const q = parts.slice(leadLen, idx).reverse().find(x => x.lit !== undefined && /:$/.test(x.lit));
+                    want = snake(q.lit.slice(0, -1)) || want;
+                }
                 if (cluster.kv) {
-                    if (firstVar || !want) want = leadName || want;
+                    if ((firstVar && !ownLabel) || !want) want = leadName || want;
                     else if (leadName && !want.startsWith(leadName)) want = `${leadName}_${want}`;
                 }
                 firstVar = false;
