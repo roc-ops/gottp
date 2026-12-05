@@ -293,6 +293,9 @@ func variableAction(v *pattern.MatchVariable) (PatternAction, bool) {
 // isUnconditionalSet reports whether the line is only set() variables with no
 // text to match, which TTP turns into group defaults instead of a regex.
 func isUnconditionalSet(cp *pattern.CompiledPattern) bool {
+	if cp.UnconditionalSet {
+		return true // PopulateFlags saw every use of a name (#580)
+	}
 	if strings.TrimSpace(variableSyntax.ReplaceAllString(cp.Original, "")) != "" {
 		return false
 	}

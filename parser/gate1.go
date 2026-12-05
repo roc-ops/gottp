@@ -317,6 +317,12 @@ func (g *gate1) templateRules() {
 				at(RuleIgnorePattern, "void group line has no variable, so it never matches: end it with {{ _start_ }}")
 				return
 			}
+			if l.cp.UnconditionalSet {
+				// No text and a set() variable: TTP gives the line no
+				// regex, so it ignores nothing (#580).
+				at(RuleIgnorePattern, "void group line has no text and a set() variable, so it never matches: write the text to ignore literally and end the line with {{ _start_ }}")
+				return
+			}
 			for _, v := range l.vars {
 				if msg := ignorePatternProblem(v); msg != "" {
 					at(RuleIgnorePattern, "%s", msg)
