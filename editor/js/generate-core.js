@@ -54,7 +54,11 @@
     //    <vars> regex with its alternation.
     // 13: with opts.explain, a <doc> of fixed-text notes about its choices
     //    at the top (allowlist version 4, #562).
-    const GENERATOR_VERSION = 'generate-core/13';
+    // 14: legend lines (two or more "KEY - meaning" entries, and the
+    //    one-entry lines of their legend) are the void group's, never data
+    //    rows, so no data group reads a legend and no lookup is put on one
+    //    (#576).
+    const GENERATOR_VERSION = 'generate-core/14';
 
     // ------------------------------------------------------------ samples
 
@@ -360,7 +364,7 @@
     function markPadded(lines) {
         let i = 0;
         while (i < lines.length) {
-            const p = lines[i].kind === 'blank' ? null : pkvOf(lines[i].raw);
+            const p = lines[i].kind === 'blank' || lines[i].legend ? null : pkvOf(lines[i].raw);
             if (!p) {
                 i++;
                 continue;
@@ -368,7 +372,7 @@
             const run = [[lines[i], p]];
             let j = i + 1;
             for (; j < lines.length; j++) {
-                const q = lines[j].kind === 'blank' ? null : pkvOf(lines[j].raw);
+                const q = lines[j].kind === 'blank' || lines[j].legend ? null : pkvOf(lines[j].raw);
                 if (!q) break;
                 run.push([lines[j], q]);
             }
@@ -700,6 +704,12 @@
                 i++;
                 continue;
             }
+            // A legend line (markLegends) is the void group's (#576).
+            if (L.legend) {
+                items.push({ kind: 'void', line: L, why: 'legend' });
+                i++;
+                continue;
+            }
             // Padded label/value lines (#509): a block of them, up to a blank
             // or separator line or another kind of line.
             if (L.pkv) {
@@ -994,14 +1004,14 @@
      * separator lines in order, or null.
      */
     function findStack(lines, i, bodies, vary) {
-        if (lines[i].kind !== 'text') return null;
+        if (lines[i].kind !== 'text' || lines[i].legend) return null;
         // A line in a run of its own shape after a data line or one that
         // varies ("user-group ReadWrite", then "auth-protocol sha" and
         // "priv-protocol aes") is no header (#518).
         const P = i > 0 ? lines[i - 1] : null;
         if (P && (P.kind === 'data' || (bodies && P.kind === 'text' && varies(P, bodies))) && P.indent === lines[i].indent && P.tokens.length === lines[i].tokens.length && !P.kv && sameStarts(P, lines[i])) return null;
         let j = i;
-        while (j < lines.length && j - i < MAX_STACK && (lines[j].kind === 'text' || lines[j].kind === 'sep')) j++;
+        while (j < lines.length && j - i < MAX_STACK && ((lines[j].kind === 'text' && !lines[j].legend) || lines[j].kind === 'sep')) j++;
         const headers = lines.slice(i, j).filter(l => l.kind === 'text');
         const bottom = headers[headers.length - 1];
         if (headers.length < 2 || bottom.tokens.length < 2) return null;
@@ -2328,13 +2338,14 @@
     function buildHeuristic(samples) {
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set() };
         const all = samples.map(s => splitLines(s.text).map((raw, i) => lineInfo(raw, s.name, i)));
+        all.forEach(markLegends);
         all.forEach(markPadded);
         all.forEach(markSequence);
         // A label padded in one place is one everywhere (one group matches
         // it), also where its words are further apart ("PCB      Version :").
         const padded = new Set(all.flat().filter(L => L.pkv).map(pkvKey));
         all.flat().forEach(L => {
-            const q = !L.pkv && L.kind !== 'blank' && (pkvOf(L.raw) || pkvOf(L.indent + L.body.replace(/\s+/g, ' ')));
+            const q = !L.pkv && !L.legend && L.kind !== 'blank' && (pkvOf(L.raw) || pkvOf(L.indent + L.body.replace(/\s+/g, ' ')));
             if (q && padded.has(`${L.indent}|${q.label}`)) setPadded(L, q);
         });
         promoteText(all);
@@ -2413,7 +2424,7 @@
         all.forEach(lines => {
             const seen = new Map();
             lines.forEach(L => {
-                if (L.kind !== 'text' || L.tokens.length < 2 || L.overSep) return;
+                if (L.kind !== 'text' || L.legend || L.tokens.length < 2 || L.overSep) return;
                 const b = L.body.replace(/\s+/g, ' ');
                 if (!seen.has(key(L))) seen.set(key(L), new Map());
                 const prior = seen.get(key(L));
@@ -2443,7 +2454,7 @@
         all.forEach(lines => {
             for (let i = 0; i < lines.length; i++) {
                 const H = lines[i];
-                if (H.kind !== 'text' || H.tokens.length < 2 || headers.has(H)) continue;
+                if (H.kind !== 'text' || H.legend || H.tokens.length < 2 || headers.has(H)) continue;
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
                 // (Lines led by the header's own word are its records', as
@@ -2464,7 +2475,7 @@
                     H.kind = 'data';
                     continue;
                 }
-                const isRow = R => R && (R.kind === 'text' || R.kind === 'data') && !R.kv && R.tokens.length >= 2 && aligned(H, R);
+                const isRow = R => R && (R.kind === 'text' || R.kind === 'data') && !R.legend && !R.kv && R.tokens.length >= 2 && aligned(H, R);
                 if (!isRow(lines[j])) continue;
                 headers.add(H);
                 for (; isRow(lines[j]); j++) lines[j].kind = 'data';
@@ -2480,7 +2491,7 @@
             }
         }));
         all.forEach(lines => lines.forEach(L => {
-            if (L.kind === 'text' && L.tokens.length >= 2 && !headers.has(L) && isAnchor(L.tokens[0].text) &&
+            if (L.kind === 'text' && !L.legend && L.tokens.length >= 2 && !headers.has(L) && isAnchor(L.tokens[0].text) &&
                 (dataKeys.has(key(L)) || bodies.get(key(L)).size > 1)) L.kind = 'data';
         }));
     }
@@ -2509,12 +2520,12 @@
 
     // VOID_WHY ranks the reasons addVoid is given, most telling first: a
     // line voided for two keeps the first (explainNotes, #581).
-    const VOID_WHY = ['sep', 'header', 'continuation', 'other'];
+    const VOID_WHY = ['sep', 'header', 'legend', 'continuation', 'other'];
 
     /**
      * addVoid leaves sample line L to the void group. why says what the
      * heuristic read it as, for explainNotes: 'sep', 'header' (a table's
-     * header line), 'continuation' (a line under a section's first line)
+     * header line), 'legend' (markLegends, #576), 'continuation' (a line under a section's first line)
      * or 'other' (the default).
      */
     function addVoid(ctx, L, sep, why = 'other') {
@@ -4489,6 +4500,66 @@
     /** swallowsEntry: gate 1 refuses meaning as one entry's text. */
     const swallowsEntry = meaning => meaning.includes('\t') || SWALLOWED_ENTRY.test(meaning);
 
+    // LEGEND_START: a line that starts with a legend entry, after blanks and
+    // perhaps a "Label:" of words (LEGEND_ENTRY's first branch).
+    const LEGEND_START = /^[ \t]*(?:[A-Za-z][A-Za-z0-9 _]*:[ \t]+)?[^\t\n\f\r ]+[ \t]+-[ \t]+/;
+
+    /**
+     * legendEntryCount is how many legend entries a line is made of (#576),
+     * or 0 when it isn't made of them: it starts with an entry, and every
+     * entry's meaning starts with a letter or "(" and holds no two blanks
+     * in a row. So a table row with "-" cells ("1500  -  -  0", "Full  -
+     * DIS  10000") is none: its "meanings" are "-", digits, or run on
+     * over further columns.
+     */
+    function legendEntryCount(raw) {
+        const line = raw.replace(/[ \t\r]+$/, '');
+        if (!LEGEND_START.test(line)) return 0;
+        const pairs = legendPairs(line);
+        return pairs.every(p => /^[A-Za-z(]/.test(p.meaning) && !/[ \t]{2}/.test(p.meaning)) ? pairs.length : 0;
+    }
+
+    /** isLegendLine: a line of two or more legend entries (#576). */
+    const isLegendLine = raw => legendEntryCount(raw) >= 2;
+
+    /**
+     * markLegends marks a sample's legend lines (L.legend, kind text, #576):
+     * each run of lines (no blank line between) made of legend entries
+     * that holds a line of two or more (isLegendLine), and so each line of
+     * one entry in it ("H - Hot-standby (LACP only)" under "I - stand-alone
+     * s - suspended"); and a run of one-entry lines after a legend past
+     * blank lines only (show etherchannel summary's "M - not in use, ...",
+     * "u - unsuitable for bundling"). A legend line is never data:
+     * structure() leaves it to the void group, and legendTables may read it.
+     */
+    function markLegends(lines) {
+        const counts = lines.map(L => (L.kind === 'blank' || L.kind === 'sep' ? 0 : legendEntryCount(L.raw)));
+        let i = 0;
+        let after = false; // only blank lines since a legend run
+        while (i < lines.length) {
+            if (counts[i] === 0) {
+                if (lines[i].kind !== 'blank') after = false;
+                i++;
+                continue;
+            }
+            let j = i;
+            while (j < lines.length && counts[j] > 0) j++;
+            const legend = after || counts.slice(i, j).some(n => n >= 2);
+            if (legend) {
+                for (let k = i; k < j; k++) {
+                    const L = lines[k];
+                    L.legend = true;
+                    L.kind = 'text';
+                    delete L.kv;
+                    delete L.pairs;
+                    delete L.eq;
+                }
+            }
+            after = legend;
+            i = j;
+        }
+    }
+
     /**
      * legendTables builds a lookup table from each legend the template's
      * void group ignores: lines with two or more "KEY - meaning" pairs that
@@ -4513,7 +4584,7 @@
             lines.forEach(L => {
                 if (!voided.has(L) || data.has(L)) return;
                 const pairs = legendPairs(L.raw);
-                if (pairs.length < 2) return;
+                if (pairs.length < 2 && !(L.legend && pairs.length === 1)) return;
                 const label = /^\s*([A-Za-z][A-Za-z ]*?)\s*:\s/.exec(L.raw);
                 // A one-letter label ("Q:") names no table (#570 review).
                 if (label && !pairs.some(p => p.key.startsWith(label[1]))) name = snake(label[1]).length > 1 ? snake(label[1]) : 'legend';
@@ -4786,7 +4857,7 @@
             const kinds = [['header lines', []], ['separator lines', []], ['legend lines', []], ['continuation lines under a record\'s first line', []], ['other ignored lines', []]];
             kept.forEach(L => {
                 const why = (ctx.voidWhy && ctx.voidWhy.get(L)) || 'other';
-                const k = L.kind === 'sep' || why === 'sep' ? 1 : legendPairs(L.raw).length >= 2 ? 2
+                const k = L.kind === 'sep' || why === 'sep' ? 1 : why === 'legend' || legendPairs(L.raw).length >= 2 ? 2
                     : why === 'header' || L.overSep || L.overRows || L.stack ? 0 : why === 'continuation' ? 3 : 4;
                 kinds[k][1].push(L);
             });
@@ -5339,7 +5410,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { simMatch, resolveDoubles, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs },
+        _internal: { simMatch, resolveDoubles, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;

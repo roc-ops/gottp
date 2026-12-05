@@ -704,7 +704,9 @@ L    198.51.100.1/32 is directly connected, Ethernet1
 test('heuristicTemplate reads a code column through a lookup built from the legend it ignores', withEngine(async (t, bridge) => {
     const samples = [{ name: 'r1', text: LEGEND_ROUTES }];
     const tpl = gc.heuristicTemplate(samples);
-    assert.match(tpl, /<lookup name="legend" load="json">\n\{"C":"connected","L":"local","S":"static"\}\n<\/lookup>/);
+    // The legend's second line is the void group's too, not a data group's (#576).
+    assert.match(tpl, /<lookup name="legend" load="json">\n\{"C":"connected","L":"local","S":"static","O":"OSPF","B":"BGP"\}\n<\/lookup>/);
+    assert.doesNotMatch(tpl, /<group name="cs/);
     assert.match(tpl, /\{\{ col1 \| lookup\("legend", add_field="col1_meaning"\) \}\}/);
     const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
     assert.equal(r.error, '');
@@ -715,12 +717,17 @@ test('heuristicTemplate reads a code column through a lookup built from the lege
     assert.match(rows, /"col1_meaning":"local"/);
 }));
 
-test('heuristicTemplate makes no lookup from a legend line a data line reads', () => {
-    // "Codes: ..." is a label: value line, read as data: its pairs are not
-    // the void group's, so gate 1 wouldn't allow them.
-    const tpl = gc.heuristicTemplate([{ name: 'r1', text: 'Codes: C - connected, L - local\n\nC    192.0.2.0/24 is directly connected, Ethernet0\nL    192.0.2.1/32 is directly connected, Ethernet0\n' }]);
-    assert.doesNotMatch(tpl, /<lookup|lookup\(/);
-});
+test('a "Codes:" legend line is the void group\'s, not a label: value data line, and a lookup reads it (#576)', withEngine(async (t, bridge) => {
+    // Before #576 the line was read as data, so no lookup could read it.
+    const samples = [{ name: 'r1', text: 'Codes: C - connected, L - local\n\nC    192.0.2.0/24 is directly connected, Ethernet0\nL    192.0.2.1/32 is directly connected, Ethernet0\n' }];
+    const tpl = gc.heuristicTemplate(samples);
+    assert.match(tpl, /<group void="">\nCodes: C - connected, L - local \{\{ _start_ \}\}\n<\/group>/);
+    assert.match(tpl, /<lookup name="codes" load="json">\n\{"C":"connected","L":"local"\}\n<\/lookup>/);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '');
+    assert.ok(r.gate1.passed, JSON.stringify(r.gate1.failures));
+    assert.doesNotMatch(JSON.stringify(r.samples[0].output), /connected, L/);
+}));
 
 // #570 review 2: a meaning that holds what reads as the next entry (a
 // tab, or ", KEY - " / ", TWO WORDS - ", or the same after two blanks;
@@ -784,7 +791,70 @@ test('heuristicTemplate adds no lookup on a legend\'s own dash column', withEngi
     assert.deepEqual(r.gate1.failures.filter(f => f.rule === 'allowlist'), []);
 }));
 
-const OPT_MAC_TABLE = `Address          Age  MAC Address     State       Interface
+// #576: show etherchannel summary's legend (invented ports and counts).
+// Lines of two or more "KEY - meaning" entries ("U - in use  N - not in
+// use, no aggregation", "R - Layer3  S - Layer2") were read as data rows of
+// groups of their own, and a lookup put on their key column.
+const LEGEND_ETHERCHANNEL = `Flags:  D - down        P - bundled in port-channel
+        I - stand-alone s - suspended
+        H - Hot-standby (LACP only)
+        R - Layer3      S - Layer2
+        U - in use      N - not in use, no aggregation
+        f - failed to allocate aggregator
+
+        M - not in use, no aggregation due to minimum links not met
+        u - unsuitable for bundling
+        d - default port
+
+Number of channel-groups in use: 3
+Number of aggregators:           3
+
+Group  Port-channel  Protocol    Ports
+------+-------------+-----------+-----------------------------------------------
+2      Po2(SU)         LACP      Te1/4(P)       Te2/4(P)
+5      Po5(SU)         LACP      Te1/5(P)       Te2/5(P)
+9      Po9(SU)         LACP      Te3/1(P)
+`;
+
+test('heuristicTemplate voids legend lines: no data group reads them, no lookup on them (#576)', withEngine(async (t, bridge) => {
+    const samples = [
+        { name: 'a', text: LEGEND_ETHERCHANNEL },
+        { name: 'b', text: LEGEND_ETHERCHANNEL.replace('U - in use      N - not in use, no aggregation', 'U - in use      f - failed to allocate aggregator').replace(/\n9 .*\n/, '\n') },
+    ];
+    const tpl = gc.heuristicTemplate(samples);
+    const voided = ((tpl.match(/<group void="">\n([\s\S]*?)<\/group>/) || [])[1] || '');
+    const legends = samples.flatMap(s => s.text.split('\n')).filter(l => gc._internal.legendPairs(l).length >= 2);
+    assert.ok(legends.length >= 6, legends.join('\n'));
+    // Every legend line is the void group's.
+    legends.forEach(l => assert.ok(voided.includes(l.trim().replace(/\s+/g, ' ')), `not voided: ${l}\n${tpl}`));
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '');
+    const out = JSON.stringify(r.samples.map(s => s.output));
+    // No record holds a legend's text.
+    for (const word of ['Layer3', 'Layer2', 'stand-alone', 'Hot-standby', 'in use', 'suspended']) {
+        assert.doesNotMatch(out, new RegExp(`"[^"]*${word}[^"]*"`), `${word} read as data:\n${tpl}\n${out}`);
+    }
+    // The port-channel rows are still read.
+    assert.match(out, /Po2\(SU\)/);
+    assert.match(out, /Te3\/1\(P\)/);
+}));
+
+test('a table row of "-" cells is no legend line (#576)', () => {
+    const { isLegendLine } = gc._internal;
+    assert.equal(isLegendLine('        U - in use      N - not in use, no aggregation'), true);
+    assert.equal(isLegendLine('Flags:  D - down        P - bundled in port-channel'), true);
+    assert.equal(isLegendLine('        R - Layer3      S - Layer2'), true);
+    assert.equal(isLegendLine('Codes: L - local, C - connected, S - static'), true);
+    assert.equal(isLegendLine('   + - In-Sync                - - Out-of-Sync            i - incompatible with agg'), true);
+    assert.equal(isLegendLine('        u - unsuitable for bundling'), false);
+    assert.equal(isLegendLine('1    enet  100001     1500  -      -      -        -    -        0      0'), false);
+    assert.equal(isLegendLine('  1/1/1      en    en    1000   Full     -     DIS  10000    Full     -    AUTO  en   dis'), false);
+    assert.equal(isLegendLine('111               -                    te1/0/1,te1/0/4                    -               permanent     Required'), false);
+    assert.equal(isLegendLine('       -     -  eth  02aa-bbcc-0001 dynamic  0 /1 /1   -    -           1'), false);
+    assert.equal(isLegendLine('2     -      *CE6850-48S4Q-EI    Offline  -     Unregistered -         NA'), false);
+});
+
+const OPT_MAC_TABLE = `Address         Age  MAC Address     State       Interface
 192.0.2.1          5  02aa.bbcc.0001  Reachable   Gi0/1
 192.0.2.2          -                  Incomplete  Gi0/2
 192.0.2.3         10  02aa.bbcc.0003  Reachable   Gi0/3
