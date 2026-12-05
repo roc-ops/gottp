@@ -905,6 +905,11 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 
 	// Compile patterns from group pattern text
 	if group.Pattern != "" {
+		// lastDefault holds each variable's last set() (on a set-only line)
+		// or default() value so far, in template order; setOnlyNames the
+		// variables a set-only line sets or gives a default().
+		lastDefault := make(map[string]interface{})
+		setOnlyNames := make(map[string]bool)
 		lines := splitLines(group.Pattern)
 		lineStart := 0
 		for _, line := range lines {
@@ -928,38 +933,7 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 			// The pattern engine will handle matching optional trailing whitespace
 			line = strings.TrimRight(line, " \t")
 
-			// Check for unconditional set() - variables with set() on a line with no other text
-			// Remove all {{ variable }} patterns to see if there's any text left
 			re := regexp.MustCompile(`\{\{([\S\s]+?)\}\}`)
-			lineWithoutVars := re.ReplaceAllString(line, "")
-			lineWithoutVars = strings.TrimSpace(lineWithoutVars)
-
-			// An unconditional set() (on a line with no other text) is a group
-			// default, as TTP's extract_set makes it: the variable's value is
-			// set()'s argument as Python reads it, so set(True) is a bool.
-			if lineWithoutVars == "" {
-				for _, varMatch := range re.FindAllStringSubmatch(line, -1) {
-					parts := strings.Split(varMatch[1], "|")
-					varName := strings.TrimSpace(parts[0])
-					for _, part := range call.Split(strings.Join(parts[1:], "|")) {
-						if cl, err := call.Parse(part); err == nil && cl.Name == "set" {
-							if len(cl.Args) == 0 {
-								// extract_set reads data["args"][0] (#329): a
-								// tuple when get_attributes evaluated text in
-								// the parentheses, the empty list it starts
-								// with for a bare name or set().
-								kind := "list"
-								if open := strings.Index(cl.Text, "("); open >= 0 && strings.HasSuffix(cl.Text, ")") && len(cl.Text)-open > 2 {
-									kind = "tuple"
-								}
-								return nil, fmt.Errorf("group %q, match variable %q: %s: IndexError: %s index out of range (Python TTP fails to load the template with this exception: a set() on a line without text takes its value as a positional argument)", group.Name, varName, cl.Text, kind)
-							}
-							compiled.Defaults[varName] = cl.Args[0]
-							break
-						}
-					}
-				}
-			}
 
 			// A chain() naming no variable the template is built with is
 			// dropped, as TTP's extract_chain drops it (#357).
@@ -975,12 +949,22 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 			}
 
 			// Compile pattern with access to template variables for chain() support
-			pattern, err := c.compilePatternWithVars(line, exactSpace, exact, templateVars)
+			pattern, uses, err := c.compilePatternWithVars(line, exactSpace, exact, templateVars)
 			if err != nil {
+				return nil, err
+			}
+			if err := groupDefaults(group.Name, pattern, uses, lastDefault, setOnlyNames); err != nil {
 				return nil, err
 			}
 			pattern.Tail = isTail
 			compiled.Patterns = append(compiled.Patterns, pattern)
+		}
+		// TTP updates group.defaults with each set() and default() in
+		// turn, so the last one wins (#580). A variable a set-only line
+		// touches gets its winning value here; the other default()s are
+		// read from the patterns (defaultsRecord in internal/compiled).
+		for name := range setOnlyNames {
+			compiled.Defaults[name] = lastDefault[name]
 		}
 	}
 
@@ -1003,28 +987,30 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 }
 
 // compilePatternWithVars compiles a pattern with access to template variables (for chain() support)
-func (c *Compiler) compilePatternWithVars(line string, exactSpace, exact bool, vars map[string]interface{}) (*pattern.CompiledPattern, error) {
+// It returns the pattern and every {{ variable }} of the line in template
+// order, a name used twice once per use.
+func (c *Compiler) compilePatternWithVars(line string, exactSpace, exact bool, vars map[string]interface{}) (*pattern.CompiledPattern, []*pattern.MatchVariable, error) {
 	// Extract variables with vars access
 	variables := c.patternEngine.ExtractVariablesWithVars(line, vars)
 
 	// A {{ _headers_ }} line captures its columns by position (#68).
 	regexStr, headerVars, isHeaders, err := c.patternEngine.HeadersLine(line, variables)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if isHeaders {
 		variables = headerVars
 	} else {
 		regexStr, err = c.patternEngine.GenerateRegexFromVariables(line, variables, exactSpace, exact)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
 	// Compile regex: TTP's regexes are Python's (#151).
 	compiled, err := pyre.Compile(regexStr)
 	if err != nil {
-		return nil, fmt.Errorf("failed to compile regex: %w", err)
+		return nil, nil, fmt.Errorf("failed to compile regex: %w", err)
 	}
 
 	// Create variable map and preserve order
@@ -1042,8 +1028,63 @@ func (c *Compiler) compilePatternWithVars(line string, exactSpace, exact bool, v
 		Original:      line,
 		Headers:       isHeaders,
 	}
-	cp.PopulateFlags()
-	return cp, nil
+	cp.PopulateFlagsWithUses(variables)
+	return cp, variables, nil
+}
+
+// groupDefaults records the group defaults of a compiled line in last, as
+// TTP's extract_set and extract_default do, each call replacing the one
+// before: on a line with no text (cp.UnconditionalSet) a set() makes its
+// argument, as Python reads it, the variable's default, so set(True) is a
+// bool; a default() makes its one argument the default ("None" for any
+// other number). It goes through every use of every variable in template
+// order, a name used twice once per use, and the functions a chain()
+// brings in (#580). setOnly gets each variable a set-only line sets or
+// gives a default(): CompiledPattern.Variables keeps only a name's last
+// use, so those defaults can't be read from the patterns later.
+func groupDefaults(group string, cp *pattern.CompiledPattern, uses []*pattern.MatchVariable, last map[string]interface{}, setOnly map[string]bool) error {
+	for _, v := range uses {
+		for _, f := range v.Functions {
+			switch pattern.FunctionName(f) {
+			case "default":
+				// extract_default skips these names (skip_defaults).
+				switch v.Name {
+				case pattern.IndicatorStart, pattern.IndicatorEnd, pattern.IndicatorLine, pattern.VarIgnore:
+				default:
+					var val interface{} = "None"
+					if cl, err := call.Parse(f); err == nil && len(cl.Args) == 1 {
+						val = cl.Args[0]
+					}
+					last[v.Name] = val
+					if cp.UnconditionalSet {
+						setOnly[v.Name] = true
+					}
+				}
+			case "set":
+				if !cp.UnconditionalSet {
+					continue // a conditional set(): a function of the line
+				}
+				cl, err := call.Parse(f)
+				if err != nil {
+					continue
+				}
+				if len(cl.Args) == 0 {
+					// extract_set reads data["args"][0] (#329): a
+					// tuple when get_attributes evaluated text in the
+					// parentheses, the empty list it starts with for a
+					// bare name or set().
+					kind := "list"
+					if open := strings.Index(cl.Text, "("); open >= 0 && strings.HasSuffix(cl.Text, ")") && len(cl.Text)-open > 2 {
+						kind = "tuple"
+					}
+					return fmt.Errorf("group %q, match variable %q: %s: IndexError: %s index out of range (Python TTP fails to load the template with this exception: a set() on a line without text takes its value as a positional argument)", group, v.Name, cl.Text, kind)
+				}
+				last[v.Name] = cl.Args[0]
+				setOnly[v.Name] = true
+			}
+		}
+	}
+	return nil
 }
 
 // splitLines splits text into lines, preserving empty lines
