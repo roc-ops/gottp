@@ -9,8 +9,10 @@
  *   digit-bearing token on a data line captured, or a word with a letter
  *   written as literal text on a line that matches it on two or more sample
  *   lines (gate 1's literal exception, #540); exclude("<literal>") only
- *   to drop a fake header record; sample text never written where it reads
- *   as template syntax: "&", "<" and ">" as entities, and a word holding
+ *   to drop a fake header record, two at most on one capture (#590); no
+ *   sample line matched by lines of two groups where a last check of
+ *   every line against every sample line can prevent it (#521); sample
+ *   text never written where it reads as template syntax: "&", "<" and ">" as entities, and a word holding
  *   "{{" or "}}" captured, or ignore()d on a void line; under allowlist
  *   version 4, lookup() with add_field of a legend the void group
  *   ignores, and <vars> regexes read by re("NAME"), #561). With
@@ -61,7 +63,16 @@
     //    whose keys change meaning under its label, is data, not a legend;
     //    a key with two meanings on any ignored line reads no table; no
     //    lookup on a column whose value starts a legend's two-word key.
-    const GENERATOR_VERSION = 'generate-core/14';
+    // 15: a last check of every line against every sample line (#521): a
+    //    line that matches another group's sample line is narrowed (also
+    //    a digit-bearing word), given exclude()s (several on one capture,
+    //    #590; never a word that is a value, nor on a labelled capture),
+    //    or left out when another line reads its lines (the more general
+    //    copy kept, #592 review); a value
+    //    the void group was given goes back to the data line that reads
+    //    it; a line with no anchor and no typed capture is typed from its
+    //    values (their shape, else the class of their characters).
+    const GENERATOR_VERSION = 'generate-core/15';
 
     // ------------------------------------------------------------ samples
 
@@ -189,6 +200,7 @@
     const OPT = Object.assign({}, SIM, { mac: '[0-9a-fA-F]{2,4}(?:[:.-][0-9a-fA-F]{2,4}){2,5}' });
     /** cellRegex is a table cell's pattern of lo to hi words one space apart. */
     function cellRegex([lo, hi]) {
+        if (hi === Infinity) return `\\S+(?: \\S+){${lo - 1},}`;
         return lo === hi ? `\\S+(?: \\S+){${lo - 1}}` : `\\S+(?: \\S+){${lo - 1},${hi - 1}}`;
     }
     /** multiWord: a type whose capture spans several words. */
@@ -1517,7 +1529,8 @@
             // variable for gate 1), glued to its "=" and value (#519).
             const pre = !p.prefix ? '' : p.keyName ? `{{ ${p.keyName}${reArg(reLiteral(p.prefix.slice(0, -1)))} }}=` : xmlText(p.prefix);
             let s = `${pre}{{ ${p.name}${cap}`;
-            if (p.exclude) s += ` | exclude("${p.exclude}")`;
+            // One exclude() per word (#590): a capture may drop several headers.
+            (p.exclude || []).forEach(w => (s += ` | exclude("${w}")`));
             if (p.lookup) s += ` | lookup("${p.lookup.table}", add_field="${p.lookup.field}")`;
             if (p.join) s += ' | joinmatches | to_list';
             if (p.start) s += ' | _start_';
@@ -3648,8 +3661,12 @@
      * first variable that captures a plain word there, unless that would
      * drop a line of its own that no other line reads.
      */
-    function placeExcludes(ctx, groups) {
+    function placeExcludes(ctx, groups, lines) {
         const entries = dataEntries(groups);
+        // The values data lines read where the void group ignores nothing
+        // (#592 review): a word in one of them is data somewhere.
+        let values = null;
+        const isValue = w => (values = values || dataValues(ctx, groups, lines)).some(v => v.includes(w));
         // A line the void group ignores, by its text: that text is ignored
         // wherever it is.
         const voidKey = L => L.indent + L.tokens.map(t => t.text).join(' ');
@@ -3670,15 +3687,29 @@
                     const m = [L.raw].concat(caps);
                     const vars = tl.parts.filter(p => p.lit === undefined);
                     // One exclude per header: skip a header an exclude already drops.
-                    if (vars.some((p, i) => p.exclude && m[i + 1] && m[i + 1].includes(p.exclude))) return;
-                    for (let i = 0; i < vars.length; i++) {
-                        const v = m[i + 1];
-                        // Not on a capture with text glued to it ("[{{ name }}]",
-                        // #516): the word would be its brackets' inside, as
-                        // the capture of "[onboard]" was not before.
-                        if (v && !vars[i].exclude && !vars[i].prefix && !vars[i].suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v) &&
-                            !drops(i, v.split(' ')[0])) {
-                            vars[i].exclude = v.split(' ')[0];
+                    if (vars.some((p, i) => excludes(p, m[i + 1]))) return;
+                    // The first capture with no exclude() yet, else the
+                    // first with one: its exclude()s are chained (#590),
+                    // two at most. Not for a line with a digit: it holds a
+                    // value the void group was given, no header, so only a
+                    // capture's first exclude() drops it, as before, and
+                    // anchorLines may give it back to the data line.
+                    // Chained only on a word that is no value (#592
+                    // review): the engine's exclude() drops any value
+                    // holding the word, so "State is {{ state }}" chaining
+                    // "MASTER" and "BACKUP" drops the states of every
+                    // other sample.
+                    for (const chain of /\d/.test(L.raw) ? [false] : [false, true]) {
+                        const i = vars.findIndex((p, i) => {
+                            const v = m[i + 1];
+                            // Not on a capture with text glued to it ("[{{ name }}]",
+                            // #516): the word would be its brackets' inside, as
+                            // the capture of "[onboard]" was not before.
+                            if (!(v && !!p.exclude === chain && (p.exclude || []).length < MAX_CHAIN && !p.prefix && !p.suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v) && !drops(i, v.split(' ')[0]))) return false;
+                            return !valueLike(tl, p, v.split(' ')[0], chain ? isValue : () => false);
+                        });
+                        if (i >= 0) {
+                            addExclude(vars[i], m[i + 1].split(' ')[0]);
                             break;
                         }
                     }
@@ -3687,6 +3718,37 @@
             walk(g.children);
         });
         walk(groups);
+    }
+
+    /**
+     * dataValues is every value a data line reads on a sample line the
+     * void group doesn't ignore (by its text): the words seen in a data
+     * position (#592 review).
+     */
+    function dataValues(ctx, groups, lines) {
+        const voidKey = L => L.indent + L.tokens.map(t => t.text).join(' ');
+        const voids = new Set(ctx.voidLines.map(voidKey));
+        const entries = dataEntries(groups);
+        const index = matchIndex(entries);
+        const out = new Set();
+        lines.forEach(L => {
+            if (L.kind === 'blank' || voids.has(voidKey(L))) return;
+            index.candidates(L).forEach(e => (simMatch(e.tl, L.raw) || []).forEach(v => v && out.add(v)));
+        });
+        return [...out];
+    }
+
+    /**
+     * valueLike: word w, read by capture p of tl on a line the void group
+     * ignores, is a value there, not a header (#592 review): a data line
+     * reads it (isValue), or a literal word before p labels it, so the
+     * ignored line is that label's line with another value ("State is
+     * {{ state }}" on "State is BACKUP").
+     */
+    function valueLike(tl, p, w, isValue) {
+        if (isValue(w)) return true;
+        const at = tl.parts.indexOf(p);
+        return tl.parts.slice(0, at).some(x => !isVar(x) && x.lit.split(/[ \t]+/).some(isAnchor));
     }
 
     // ------------------------------------------------ construction checks
@@ -4136,7 +4198,17 @@
         const caps = simMatch(tl, raw);
         if (!caps) return null;
         const vars = tl.parts.filter(isVar);
-        return vars.some((p, i) => p.exclude && caps[i].includes(p.exclude)) ? null : caps;
+        return vars.some((p, i) => excludes(p, caps[i])) ? null : caps;
+    }
+
+    /** excludes: capture p has an exclude() that drops a match where it reads v. */
+    function excludes(p, v) {
+        return !!p.exclude && v !== undefined && v !== null && p.exclude.some(w => v.includes(w));
+    }
+
+    /** addExclude adds exclude("<w>") to capture p, after any it has (#590). */
+    function addExclude(p, w) {
+        p.exclude = (p.exclude || []).filter(x => x !== w).concat([w]);
     }
 
     // Value shapes a word capture can take to keep off another group's
@@ -4316,13 +4388,486 @@
             const ignored = lines.filter(L => voids.has(voidKey(L)) && !matches.has(L));
             let changed = false;
             excluded().forEach(p => {
-                if (!ignored.some(L => L.raw.includes(p.exclude))) {
-                    delete p.exclude;
+                const keep = p.exclude.filter(w => ignored.some(L => L.raw.includes(w)));
+                if (keep.length < p.exclude.length) {
+                    if (keep.length) p.exclude = keep;
+                    else delete p.exclude;
                     changed = true;
                 }
             });
             if (!changed) break;
         }
+    }
+
+    // ------------------------------------------------ anchoring (#521)
+
+    // The void group, as the group of its lines in the simulation.
+    const VOID_GROUP = { name: '', void: true, lines: [], children: [] };
+
+    /**
+     * voidEntries is the void group's lines as simulation lines, one per
+     * distinct line: literal words (a digit run in one matches any digits,
+     * as TTP's does), or a separator regex per word.
+     */
+    function voidEntries(ctx) {
+        const out = [];
+        const seen = new Set();
+        const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        ctx.voidLines.forEach(L => {
+            const text = ctx.voidTextOf && ctx.voidTextOf.get(L);
+            if (!text || seen.has(text) || !ctx.voids.has(text)) return;
+            seen.add(text);
+            const sep = !text.endsWith('{{ _start_ }}');
+            const parts = L.tokens.map(t => {
+                if (sep) return { name: '_ignore', type: 're', re: sepRegex(t.text).replace(/\\\\/g, '\\') };
+                if (/\d/.test(t.text) && !UNSAFE.test(t.text)) return { name: '_ignore', type: 're', re: t.text.replace(/\d+|\D+/g, x => (/\d/.test(x) ? '\\d+' : esc(x))) };
+                return { lit: t.text };
+            });
+            out.push({ tl: { indent: L.indent, parts, src: [] }, g: VOID_GROUP, text });
+        });
+        return out;
+    }
+
+    // Shapes a digit-bearing word capture can take to keep off another
+    // line (#521), narrowest first: a word that starts with no digit, one
+    // that holds something other than digits. Each takes every word of
+    // the values' own kind ("Gi0/1", "13-02072") and none of a plain
+    // number's.
+    const DIGIT_SHAPES = ['[^\\s\\d]\\S*', '\\S*[^\\s\\d]\\S*'];
+
+    /**
+     * narrowShapes is the shapes capture p of a line may take, narrowest
+     * first, given the values it reads on its own lines: a word's value
+     * shapes (shapesFor), a digit-bearing word's prefix and its common
+     * shape when its values share one (shapeOf: "Gi\d+/\d+"), then
+     * DIGIT_SHAPES. None takes a run of words or nothing, so none is a
+     * catch-all.
+     */
+    function narrowShapes(p, vals) {
+        if (p.lit !== undefined || p.rest || p.span || p.opt || p.type === 'quoted' || p.type === 'pcell' || vals.some(v => / /.test(v))) return [];
+        if (p.type === 'word' || (p.type === 're' && (genericRe(p.re) || WEAK_SHAPES.has(p.re)))) return shapesFor(vals);
+        if (p.type !== 'digit') return [];
+        const out = shapesFor(vals).slice(0, new Set(vals).size > 1 && /^[A-Za-z]/.test(vals[0]) ? 1 : 0).filter(sh => !SHAPES.includes(sh));
+        const sh = new Set(vals.map(shapeOf));
+        if (sh.size === 1) out.push([...sh][0]);
+        return out.concat(DIGIT_SHAPES);
+    }
+
+    /**
+     * narrowLine gives tl's captures the narrowest shapes that keep every
+     * line it reads as its own (own: their captures) and drop the others
+     * (rest), as resolveDoubles does, also on digit-bearing words and on a
+     * last phrase or cell by its word counts. It changes tl only when that
+     * drops every other line, and returns whether it did.
+     */
+    function narrowLine(tl, own, rest) {
+        if (own.length === 0 || rest.length === 0) return false;
+        const vars = tl.parts.filter(isVar);
+        const saved = vars.map(p => Object.assign({}, p));
+        const restore = () => vars.forEach((p, i) => {
+            Object.keys(p).forEach(k => delete p[k]);
+            Object.assign(p, saved[i]);
+        });
+        const counted = p => (p.type === 'cell' || (p.type === 'phrase' && p === tl.parts[tl.parts.length - 1])) && !p.opt;
+        // Single words' shapes (narrowShapes), as resolveDoubles does.
+        const shapes = left => {
+            for (let i = 0; i < vars.length && left.length; i++) {
+                const p = vars[i];
+                if (counted(p)) continue;
+                const mine = own.map(c => c[i]);
+                let best = null;
+                narrowShapes(p, mine).forEach(sh => {
+                    const re = shapeRegex(sh);
+                    if (!mine.every(v => re.test(v))) return;
+                    const still = left.filter(c => re.test(c[i]));
+                    if (still.length < left.length && (!best || still.length <= best.still.length)) best = { sh, still };
+                });
+                if (best) {
+                    p.type = 're';
+                    p.re = best.sh;
+                    left = best.still;
+                }
+            }
+            return left;
+        };
+        // A last phrase's or a cell's word count: the widest range that
+        // holds its own values' counts and none of the other lines' it can
+        // drop, open above when no longer line clashes (#592 review), not
+        // the count of these values' words.
+        const counts = left => {
+            for (let i = 0; i < vars.length && left.length; i++) {
+                const p = vars[i];
+                if (!counted(p)) continue;
+                const n = v => v.split(' ').length;
+                const lo = Math.min(...own.map(c => n(c[i])));
+                const hi = Math.max(...own.map(c => n(c[i])));
+                const theirs = left.map(c => n(c[i]));
+                const below = theirs.filter(k => k < lo);
+                const above = theirs.filter(k => k > hi);
+                if (below.length + above.length === 0) continue;
+                const from = below.length ? Math.max(...below) + 1 : 1;
+                const to = above.length ? Math.min(...above) - 1 : Infinity;
+                left = left.filter(c => n(c[i]) >= lo && n(c[i]) <= hi);
+                delete p.words;
+                if (to === 1) p.type = 'word';
+                else {
+                    p.type = 'cell';
+                    p.words = [from, to];
+                }
+            }
+            return left;
+        };
+        // Narrow only as the clash needs (#592 review): shapes alone, else
+        // word counts alone, else (on a line a literal word anchors) both.
+        // A line no literal word anchors is never fitted on both: a shape
+        // of these values and a count of their words together fit it to
+        // these samples' rows ("rr_servers | re("[A-Z][a-z]+")" and a
+        // two-word "member").
+        const worded = tl.parts.some(p => !isVar(p) && p.lit.split(/[ \t]+/).some(isAnchor));
+        const tries = [l => shapes(l), l => counts(l)].concat(worded ? [l => counts(shapes(l))] : []);
+        for (const t of tries) {
+            if (t(rest).length === 0) return true;
+            restore();
+        }
+        return false;
+    }
+
+    /**
+     * excludeVoid adds exclude("<word>") to tl for each of lines (lines
+     * the void group ignores that tl matches too): on the first capture
+     * that reads a plain word there that none of its own values (own)
+     * holds. Chained when a capture already has one (#590). It changes tl
+     * only when that drops every one of lines with two new words at most,
+     * and returns whether it did.
+     */
+    function excludeVoid(tl, own, lines, isValue) {
+        const vars = tl.parts.filter(isVar);
+        const saved = vars.map(p => p.exclude && p.exclude.slice());
+        const ok = lines.every(L => {
+            const caps = simKeep(tl, L.raw);
+            if (!caps) return true;
+            for (let i = 0; i < vars.length; i++) {
+                const v = caps[i];
+                if (!v || vars[i].prefix || vars[i].suffix || !/^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v)) continue;
+                const w = v.split(' ')[0];
+                // Not a word that is a value (#592 review): one a data line
+                // reads anywhere, or the value of a label (valueLike).
+                if (own.some(c => (c[i] || '').includes(w)) || valueLike(tl, vars[i], w, isValue)) continue;
+                addExclude(vars[i], w);
+                return true;
+            }
+            return false;
+        });
+        // Two new words at most: a line that needs more matches too much
+        // to be kept off by naming what it must not read.
+        const added = vars.reduce((n, p, i) => n + (p.exclude || []).length - (saved[i] || []).length, 0);
+        if (ok && added <= MAX_NEW_EXCLUDES) return true;
+        vars.forEach((p, i) => {
+            if (saved[i]) p.exclude = saved[i];
+            else delete p.exclude;
+        });
+        return false;
+    }
+
+    const MAX_NEW_EXCLUDES = 2;
+    // The most exclude()s placeExcludes chains on one capture (#590).
+    const MAX_CHAIN = 2;
+
+    /** lineKind is a sample line's indent and the type of each of its words (tokType). */
+    function lineKind(L) {
+        return L.indent + '|' + L.tokens.map(t => tokType(t.text)).join(' ');
+    }
+
+    /** genericNames counts tl's captures named for no label: col3, value_2, name_4. */
+    function genericNames(tl) {
+        return tl.parts.filter(p => isVar(p) && /^(?:col|value|name)(?:_?\d+)?$/.test(p.name)).length;
+    }
+
+    /**
+     * litWords counts the words of tl's literal text that are no label:
+     * the sample text a line holds that a new value may not have. A label
+     * is literal text that ends in ":" or "=" ("fast processed:"); a word
+     * of punctuation ("[") is no word.
+     */
+    function litWords(tl) {
+        let n = 0;
+        let run = [];
+        const end = () => {
+            if (run.length && !/[:=]$/.test(run[run.length - 1].trim())) n += run.join(' ').split(/[ \t]+/).filter(w => /[A-Za-z0-9]/.test(w)).length;
+            run = [];
+        };
+        tl.parts.forEach(p => (isVar(p) ? end() : run.push(p.lit)));
+        end();
+        return n;
+    }
+
+    /** breadth scores how much tl's captures take: a run of words 3, a word 2, a typed value 1. */
+    function breadth(tl) {
+        return tl.parts.filter(isVar).reduce((n, p) => n + (multiWord(p.type) ? 3 : p.type === 'word' || (p.type === 're' && (genericRe(p.re) || WEAK_SHAPES.has(p.re))) ? 2 : 1), 0);
+    }
+
+    /**
+     * generalCopy: of e, a line left out as a second copy, and x, the line
+     * that reads its lines in its stead, e is the more general (#592
+     * review): fewer words of literal text ("Mau Type = {{ mau_type |
+     * ORPHRASE }}" against "Mau Type = {{ mau_type }} - Two-pair Category
+     * {{ n }} UTP half duplex mode"), else captures that take more. x then
+     * takes e's form, when that reads every line x reads (xs), at x's
+     * indent, with names none of x's group's other lines has, and neither
+     * starts a record or collects a list.
+     */
+    function generalCopy(e, x, xs) {
+        const a = litWords(e.tl);
+        const b = litWords(x.tl);
+        if (a > b || (a === b && breadth(e.tl) <= breadth(x.tl))) return false;
+        if (e.tl.indent !== x.tl.indent || [e.tl, x.tl].some(tl => tl.parts.some(p => p.start || p.join))) return false;
+        if (!xs.every(L => simKeep(e.tl, L.raw))) return false;
+        const taken = new Set(x.g.lines.filter(tl => tl !== x.tl).flatMap(tl => tl.parts.filter(isVar).map(p => p.name)));
+        return !e.tl.parts.some(p => isVar(p) && taken.has(p.name));
+    }
+
+    /**
+     * anchorLines is the last check of the lines the heuristic emits
+     * (#521): every data line and every void line is simulated against
+     * every sample line, and no sample line may be matched by lines of two
+     * groups (gate 1's double-match). A sample line belongs to the void
+     * group when the void group was given it, else to the group of the
+     * line made from it (of several, the one with the fewest generic
+     * names), else to the first line that reads it. Each line that matches
+     * another group's sample line is, in turn:
+     * - narrowed: its captures take the narrowest shapes of its own values
+     *   that drop all the other lines (narrowLine), unless those lines are
+     *   of the kind of its own (lineKind: the same table's rows, however
+     *   two groups split them);
+     * - else, when those lines are the void group's and hold a digit (a
+     *   value the void group was given), no other data line reads them
+     *   and a literal word anchors the line, they are taken from the void
+     *   group: the line reads them;
+     * - else, when those lines are the void group's, given exclude() of a
+     *   word it reads there, two new words at most (excludeVoid);
+     * - else left out, unless it opens its group's records: a data line
+     *   that owns none of the lines it reads, or whose lines another line
+     *   reads in its stead (readsAlso: a second copy of a table under
+     *   another group), and a void line that holds a digit (a value the
+     *   void group was given) whose lines data lines read;
+     * - else kept: gate 1 reports the double match.
+     * It runs until nothing changes.
+     */
+    function anchorLines(ctx, groups, all) {
+        const lines = all.flat().filter(L => L.kind !== 'blank');
+        for (let round = 0; round < 6; round++) {
+            const voidSet = new Set(ctx.voidLines);
+            const data = dataEntries(groups);
+            const entries = data.concat(voidEntries(ctx));
+            const matches = matchMap(entries, lines);
+            const reads = new Map();
+            const stolen = new Map();
+            const ownerOf = new Map();
+            const push = (m, k, v) => (m.has(k) ? m.get(k).push(v) : m.set(k, [v]));
+            matches.forEach((es, L) => {
+                es.forEach(e => push(reads, e, L));
+                if (new Set(es.map(e => e.g)).size < 2) return;
+                // Of the lines made from it, the one whose names say most
+                // (fewest generic names), the first of those.
+                const makers = es.filter(e => e.g !== VOID_GROUP && (e.tl.src || []).includes(L));
+                const maker = makers.reduce((a, e) => (!a || genericNames(e.tl) < genericNames(a.tl) ? e : a), null);
+                const owner = voidSet.has(L) ? VOID_GROUP : maker ? maker.g : (es.find(e => e.g !== VOID_GROUP) || es[0]).g;
+                ownerOf.set(L, owner);
+                es.forEach(e => {
+                    if (e.g !== owner) push(stolen, e, L);
+                });
+            });
+            if (stolen.size === 0) return;
+            let changed = false;
+            let values = null;
+            const isValue = w => (values = values || dataValues(ctx, groups, lines)).some(v => v.includes(w));
+            const gone = new Set();
+            // The matches TTP keeps (in an open record; the void group's
+            // always): only those read a line.
+            const dataMatches = new Map();
+            matches.forEach((es, L) => {
+                const d = es.filter(e => e.g !== VOID_GROUP);
+                if (d.length) dataMatches.set(L, d);
+            });
+            const used = new Map();
+            simRecords(groups, all, dataMatches, (e, L) => push(used, L, e));
+            matches.forEach((es, L) => es.forEach(e => e.g === VOID_GROUP && push(used, L, e)));
+            const keeps = (x, L) => (used.get(L) || []).includes(x);
+            const otherReads = (e, L) => (used.get(L) || []).some(x => x.g !== e.g && !gone.has(x));
+            // A line that opens its group's records, when the group has
+            // other lines or groups in it: leaving it out would leave them
+            // with no record to go in.
+            const opens = e => {
+                const marked = e.g.lines.filter(isStart);
+                return (marked.length ? marked.length === 1 && marked[0] === e.tl : e.g.lines[0] === e.tl) && (e.g.lines.length > 1 || e.g.children.length > 0);
+            };
+            // The line that reads e's lines in its stead, if any: another
+            // group's line beside e's group (in the same group, or both top
+            // level: a line of another section's record would read them
+            // into that record) that keeps every line e reads, takes no line
+            // of a third group, owns as many lines as e, collects no list
+            // (joinmatches: it would add e's lines to the record before
+            // them), and names its values
+            // no worse (no more generic names: col3, value_2), or reads only
+            // e's lines and can't be left out itself. e then adds only a
+            // second record of each line. The one with the best names.
+            const ownCount = e => reads.get(e).length - (stolen.get(e) || []).length;
+            const parentOf = new Map();
+            const walk = (gs, up) => gs.forEach(g => {
+                parentOf.set(g, up);
+                walk(g.children, g);
+            });
+            walk(groups, null);
+            const readsAlso = e => data.filter(x => x.g !== e.g && !gone.has(x) && reads.has(x) && parentOf.get(x.g) === parentOf.get(e.g) && !x.tl.parts.some(p => p.join) &&
+                (stolen.get(x) || []).every(L => ownerOf.get(L) === e.g) && ownCount(x) >= ownCount(e) &&
+                reads.get(e).every(L => keeps(x, L)) &&
+                (genericNames(x.tl) <= genericNames(e.tl) || (opens(x) && reads.get(x).every(L => (matches.get(L) || []).includes(e)))))
+                .reduce((a, x) => (!a || genericNames(x.tl) < genericNames(a.tl) ? x : a), null);
+            // Data lines first: a void line is left out only when no data
+            // line could be fixed instead.
+            const order = [...stolen.keys()].sort((a, b) => (a.g === VOID_GROUP) - (b.g === VOID_GROUP));
+            for (const e of order) {
+                if (gone.has(e)) continue;
+                const ls = stolen.get(e);
+                const theirs = new Set(ls);
+                const mine = reads.get(e).filter(L => !theirs.has(L));
+                if (e.g === VOID_GROUP) {
+                    // A void line holding a value, whose lines data lines read.
+                    if (!/\d/.test(e.text) || !reads.get(e).every(L => otherReads(e, L))) continue;
+                    ctx.voids.delete(e.text);
+                    ctx.voidLines = ctx.voidLines.filter(L => ctx.voidTextOf.get(L) !== e.text);
+                    gone.add(e);
+                    changed = true;
+                    break;
+                }
+                const own = mine.map(L => simKeep(e.tl, L.raw));
+                // Lines of one kind (each word of the same type: "gy3
+                // 65201:13 ipv4 Vl13" and "SUBNET100 100:100 ipv4 Gi0/0.100")
+                // are one table's rows, however two groups split them: a
+                // shape that tells them apart would fit only these values.
+                const kinds = new Set(mine.map(lineKind));
+                if (!ls.some(L => kinds.has(lineKind(L))) && narrowLine(e.tl, own, ls.map(L => simKeep(e.tl, L.raw)))) {
+                    changed = true;
+                    continue;
+                }
+                // Lines with a value (a digit) the void group was given,
+                // which e reads where no other data line does, when a
+                // literal word anchors e: e's, not ignored. A void line's text goes when every line the
+                // void group was given with it is one of them.
+                const worded = e.tl.parts.some(p => !isVar(p) && p.lit.split(/[ \t]+/).some(isAnchor));
+                const valued = new Set(!worded ? [] : ls.filter(L => voidSet.has(L) && /\d/.test(L.raw) && (matches.get(L) || []).every(x => x === e || x.g === VOID_GROUP)));
+                const texts = new Set([...valued].map(L => ctx.voidTextOf.get(L)));
+                ctx.voidLines.forEach(L => {
+                    if (texts.has(ctx.voidTextOf.get(L)) && !valued.has(L)) texts.delete(ctx.voidTextOf.get(L));
+                });
+                if (texts.size > 0) {
+                    const back = ctx.voidLines.filter(L => texts.has(ctx.voidTextOf.get(L)));
+                    texts.forEach(t => ctx.voids.delete(t));
+                    ctx.voidLines = ctx.voidLines.filter(L => !texts.has(ctx.voidTextOf.get(L)));
+                    e.tl.src = (e.tl.src || []).concat(back);
+                    changed = true;
+                    break;
+                }
+                if (ls.every(L => voidSet.has(L)) && excludeVoid(e.tl, own, ls, isValue)) {
+                    changed = true;
+                    continue;
+                }
+                const also = mine.length > 0 && readsAlso(e);
+                if (!opens(e) && (mine.length === 0 || also)) {
+                    e.g.lines = e.g.lines.filter(tl => tl !== e.tl);
+                    // The line that reads its lines now owns them, in the
+                    // more general form of the two (#592 review).
+                    if (also) {
+                        also.tl.src = (also.tl.src || []).concat(e.tl.src || []);
+                        if (generalCopy(e, also, reads.get(also))) also.tl.parts = e.tl.parts.map(p => Object.assign({}, p, p.exclude ? { exclude: p.exclude.slice() } : {}));
+                    }
+                    gone.add(e);
+                    changed = true;
+                    // The others' matches have changed: simulate again.
+                    break;
+                }
+            }
+            if (!changed) return;
+        }
+    }
+
+    /**
+     * charShape is the class of the characters vals' words are made of,
+     * repeated ("23" and "----" are [\d-]+, "ssh" and "ftp-client"
+     * [a-z-]+), or null when that takes any word of letters and digits
+     * with no other character, or a "|" or quote (which a re() can't hold).
+     */
+    function charShape(vals) {
+        const chars = new Set(vals.join(''));
+        if (chars.size === 0 || chars.has('|') || chars.has('"') || chars.has("'") || [...chars].some(c => /\s/.test(c))) return null;
+        let cls = '';
+        if ([...chars].some(c => /\d/.test(c))) cls += '\\d';
+        if ([...chars].some(c => /[a-z]/.test(c))) cls += 'a-z';
+        if ([...chars].some(c => /[A-Z]/.test(c))) cls += 'A-Z';
+        const other = [...chars].filter(c => !/[A-Za-z0-9]/.test(c));
+        if (other.length === 0 && cls === '\\da-zA-Z') return null;
+        other.sort().forEach(c => (cls += c === '-' ? '' : c.replace(/[[\]\\^]/g, '\\$&')));
+        if (chars.has('-')) cls += '-';
+        return `[${cls}]+`;
+    }
+
+    /**
+     * looseLine: no capture of tl is typed (each is a word, words, or a
+     * re() of any words: untypedPart) and no literal word anchors it: it
+     * matches any line of its word count (#521).
+     */
+    function looseLine(tl) {
+        const vars = tl.parts.filter(isVar);
+        return vars.length > 0 && vars.every(untypedPart) && !tl.parts.some(p => !isVar(p) && p.lit.split(/[ \t]+/).some(isAnchor));
+    }
+
+    /**
+     * anchorLoose anchors each line still loose (looseLine) after
+     * anchorLines (#521), though it matches no other group's sample line:
+     * a new sample's line of its word count would be read as its record.
+     * - Typed: each capture that reads one word on every line it reads
+     *   takes the widest strong shape those words fit (strongShapes), else
+     *   the class of their characters (charShape).
+     * - Else, when the lines it reads hold no digit, it is left out and
+     *   the lines no other line reads go to the void group: they carry no
+     *   value.
+     * - Else it is kept as it is (its lines hold values, and no shape
+     *   types them).
+     * It returns whether it changed a line, so anchorLines checks again.
+     */
+    function anchorLoose(ctx, groups, all) {
+        if (!dataEntries(groups).some(e => looseLine(e.tl))) return false;
+        let changed = false;
+        const lines = all.flat().filter(L => L.kind !== 'blank');
+        const entries = dataEntries(groups);
+        const matches = matchMap(entries, lines);
+        entries.filter(e => looseLine(e.tl)).forEach(e => {
+            const read = lines.filter(L => (matches.get(L) || []).includes(e));
+            if (read.length === 0) return;
+            const caps = read.map(L => simKeep(e.tl, L.raw));
+            let typed = false;
+            e.tl.parts.filter(isVar).forEach((p, i) => {
+                if (p.opt || p.rest || p.prefix || p.suffix || p.span) return;
+                const vals = caps.map(c => c[i]);
+                if (vals.some(v => !v || / /.test(v))) return;
+                const sh = strongShapes(vals);
+                const re = sh.length ? sh[sh.length - 1] : charShape(vals);
+                if (!re) return;
+                p.type = 're';
+                p.re = re;
+                delete p.words;
+                typed = true;
+                changed = true;
+            });
+            if (typed || read.some(L => /\d/.test(L.raw))) return;
+            const marked = e.g.lines.filter(isStart);
+            const opens = (marked.length ? marked.includes(e.tl) : e.g.lines[0] === e.tl) && (e.g.lines.length > 1 || e.g.children.length > 0);
+            if (opens) return;
+            read.filter(L => (matches.get(L) || []).every(x => x === e)).forEach(L => addVoid(ctx, L, false));
+            e.g.lines = e.g.lines.filter(tl => tl !== e.tl);
+            changed = true;
+        });
+        return changed;
     }
 
     /**
@@ -4426,7 +4971,15 @@
         // narrowed in turn.
         if (guardUntyped(ctx, groups, all)) resolveDoubles(groups, all);
         markRepeats(groups, all);
-        placeExcludes(ctx, groups);
+        placeExcludes(ctx, groups, lines);
+        checkExcludes(ctx, groups, lines);
+        // The lines as they now stand, against every sample line (#521).
+        // A line anchorLoose leaves out gives its lines to the void group:
+        // the check runs again on what it changed (#592 review).
+        for (let round = 0; round < 3; round++) {
+            anchorLines(ctx, groups, all);
+            if (!anchorLoose(ctx, groups, all)) break;
+        }
         checkExcludes(ctx, groups, lines);
     }
 
@@ -5517,7 +6070,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { simMatch, resolveDoubles, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables },
+        _internal: { simMatch, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
