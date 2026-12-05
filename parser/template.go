@@ -24,7 +24,10 @@ import (
 type templateInfo struct {
 	compiled *compiler.CompiledTemplate
 	lines    []string // the template text's lines
-	groups   []*tmplGroup
+	// unliteralLines are lines with comments, CDATA sections and
+	// processing instructions blanked out, when findGroupTag needs them.
+	unliteralLines []string
+	groups         []*tmplGroup
 	// byGroup maps each compiled group (at any depth) to its tmplGroup.
 	byGroup map[*compiler.CompiledGroup]*tmplGroup
 	// outside lists the 1-based template lines outside any group: lines
@@ -419,10 +422,19 @@ var groupTagRe = regexp.MustCompile(`(?im)<group(\s|>|/|$)`)
 // findGroupTag returns the index of the first template line at or after
 // from that starts a <group> tag, or -1. A "<group" in a comment, a <doc>
 // or <vars> is not one; when the template can't be read as XML, any
-// "<group" counts.
+// "<group" outside a comment, CDATA section or processing instruction
+// counts (#586 review).
 func (t *templateInfo) findGroupTag(from int) int {
 	if t.xml.err != nil {
-		return t.find(from, groupTagRe.MatchString)
+		if t.unliteralLines == nil {
+			t.unliteralLines = strings.Split(blankLiterals(strings.Join(t.lines, "\n")), "\n")
+		}
+		for i := from; i < len(t.unliteralLines); i++ {
+			if groupTagRe.MatchString(t.unliteralLines[i]) {
+				return i
+			}
+		}
+		return -1
 	}
 	for i := from; i < len(t.lines); i++ {
 		if t.xml.groupTags[i+1] {
@@ -430,6 +442,40 @@ func (t *templateInfo) findGroupTag(from int) int {
 		}
 	}
 	return -1
+}
+
+// blankLiterals returns text with each closed comment, CDATA section and
+// processing instruction blanked out, but its newlines, so its lines
+// stay where they are. Once one kind's end isn't found, no later one of
+// that kind is closed, so that kind is no longer looked for.
+func blankLiterals(text string) string {
+	kinds := [...]struct{ open, close string }{{"<!--", "-->"}, {"<![CDATA[", "]]>"}, {"<?", "?>"}}
+	var unclosed [len(kinds)]bool
+	b := []byte(text)
+	for i := 0; i < len(text); i++ {
+		if text[i] != '<' {
+			continue
+		}
+		for k, kind := range kinds {
+			if unclosed[k] || !strings.HasPrefix(text[i:], kind.open) {
+				continue
+			}
+			end := strings.Index(text[i+len(kind.open):], kind.close)
+			if end < 0 {
+				unclosed[k] = true
+				break
+			}
+			end += i + len(kind.open) + len(kind.close)
+			for j := i; j < end; j++ {
+				if b[j] != '\n' {
+					b[j] = ' '
+				}
+			}
+			i = end - 1
+			break
+		}
+	}
+	return string(b)
 }
 
 // find returns the index of the first template line at or after from that

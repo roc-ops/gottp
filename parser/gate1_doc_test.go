@@ -56,6 +56,7 @@ func TestGate1V4Doc(t *testing.T) {
 		"comment":                         {"<doc>\nnotes <!-- a remark -->\n</doc>\n" + docRoute, "comment"},
 		"CDATA":                           {"<doc><![CDATA[R&D: a < b]]></doc>\n" + docRoute, "CDATA"},
 		"processing instruction":          {"<doc>\nnotes <?pi x?>\n</doc>\n" + docRoute, "processing instruction"},
+		"PI holding </doc>":               {"<doc>\nnotes <?pi </doc> ?>\n</doc>\n" + docRoute, "processing instruction"},
 		"end tag in a comment":            {"<doc>notes <!-- </doc>\n" + docRoute + "<doc> --> x</doc>\n", "</doc"},
 		"end tag in CDATA":                {"<doc><![CDATA[ notes </doc>\n" + docRoute + "<doc><!-- ]]> --></doc>\n", "</doc"},
 		"upper case end tag in a comment": {"<DOC>notes <!-- </DOC>\n" + docRoute + "<DOC> --> x</DOC>\n", "</doc"},

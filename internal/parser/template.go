@@ -295,10 +295,11 @@ func escapeTemplateText(text string) (string, map[int]bool, []string) {
 	var b strings.Builder
 	b.Grow(len(text))
 	groupDepth := 0 // group tags open at i
+	lit := newLiteralScan(text)
 	for i := 0; i < len(text); i++ {
 		if text[i] == '<' {
 			// Skip CDATA sections and comments entirely — content is literal
-			if end := literalEnd(text, i); end >= 0 {
+			if end := lit.end(i, false); end >= 0 {
 				b.WriteString(text[i:end])
 				i = end - 1 // loop increments i
 				continue
@@ -310,7 +311,7 @@ func escapeTemplateText(text string) (string, map[int]bool, []string) {
 				continue
 			}
 			if groupDepth == 0 {
-				if bodyStart, bodyEnd := textBodyAt(text, i, isShort); bodyStart >= 0 {
+				if bodyStart, bodyEnd := textBodyAtScan(lit, i, isShort); bodyStart >= 0 {
 					// The body is text: every '<' in it but CDATA and
 					// comments is escaped, so the XML reader reads no
 					// tag in it.
@@ -340,38 +341,87 @@ func init() {
 	}
 }
 
-// literalEnd returns the offset just after the CDATA section or comment
-// that starts at i, or -1 when none does (or it isn't closed).
-func literalEnd(text string, i int) int {
-	endTok := ""
-	switch {
-	case strings.HasPrefix(text[i:], "<![CDATA["):
-		endTok = "]]>"
-	case strings.HasPrefix(text[i:], "<!--"):
-		endTok = "-->"
-	default:
+// literalScan finds the comments, CDATA sections and processing
+// instructions of a text. A search for one's end that fails means no
+// later one of that kind is closed either, so it remembers that, and a
+// text of many unclosed openers ("<!--<!--...") is read in linear time
+// (#586 review).
+type literalScan struct {
+	text string
+	// unclosed[k]: a search for kind k's end failed.
+	unclosed [3]bool
+}
+
+func newLiteralScan(text string) *literalScan { return &literalScan{text: text} }
+
+// literal kinds, with their openers and closers.
+var literalKinds = [3]struct{ open, close string }{
+	{"<!--", "-->"},
+	{"<![CDATA[", "]]>"},
+	{"<?", "?>"},
+}
+
+// end returns the offset just after the comment or CDATA section that
+// starts at i, or, with pi, the processing instruction (<?name ... ?>);
+// or -1 when none does or it isn't closed. A processing instruction's
+// name must start right after "<?", as Python's XML parser requires.
+func (s *literalScan) end(i int, pi bool) int {
+	text := s.text
+	if i+1 >= len(text) || text[i] != '<' {
 		return -1
 	}
-	end := strings.Index(text[i+4:], endTok)
+	k := -1
+	switch text[i+1] {
+	case '!':
+		switch {
+		case strings.HasPrefix(text[i:], "<!--"):
+			k = 0
+		case strings.HasPrefix(text[i:], "<![CDATA["):
+			k = 1
+		}
+	case '?':
+		if pi && i+2 < len(text) && isNameStart(text[i+2]) {
+			k = 2
+		}
+	}
+	if k < 0 || s.unclosed[k] {
+		return -1
+	}
+	from := i + len(literalKinds[k].open)
+	end := strings.Index(text[from:], literalKinds[k].close)
 	if end < 0 {
+		s.unclosed[k] = true
 		return -1
 	}
-	return i + 4 + end + len(endTok)
+	return from + end + len(literalKinds[k].close)
+}
+
+// isNameStart reports whether c can start an XML name: an ASCII letter,
+// '_' or ':', or a byte of a non-ASCII character.
+func isNameStart(c byte) bool {
+	return c == '_' || c == ':' || c >= 0x80 || (c|0x20 >= 'a' && c|0x20 <= 'z')
 }
 
 // textBodyAt returns the body [start, end) of the text-body tag (see
 // textBodyTags) whose start tag is at i, or -1, -1. The tag is a long tag
 // in lower case, or one in another case read as a tag (isShort: see
 // scanShortTags), that isn't self-closing; its body ends at its first own
-// end tag outside comments and CDATA sections, where Python TTP's XML
-// parser ends it (#582). A start tag without one has no body here, so the
-// XML reader reports it as not closed.
+// end tag outside comments, CDATA sections and processing instructions,
+// where Python TTP's XML parser ends it (#582; see textBodyEnd). A start
+// tag without one has no body here, so the XML reader reports it as not
+// closed.
 //
 // gottp reads a text body's '<' as text, as the short tag rules do for
 // short names (#262, #269), so documentation, macro code or an input's
 // text can hold "<group>" as a word. Python TTP reads it as a tag, and
 // fails to load the template when it isn't closed ("mismatched tag").
 func textBodyAt(text string, i int, isShort bool) (int, int) {
+	return textBodyAtScan(newLiteralScan(text), i, isShort)
+}
+
+// textBodyAtScan is textBodyAt with the text's literalScan.
+func textBodyAtScan(lit *literalScan, i int, isShort bool) (int, int) {
+	text := lit.text
 	if strings.HasPrefix(text[i:], "</") {
 		return -1, -1
 	}
@@ -387,15 +437,26 @@ func textBodyAt(text string, i int, isShort bool) (int, int) {
 	if gt < 0 || text[gt-1] == '/' {
 		return -1, -1
 	}
-	for j := gt + 1; j < len(text); {
+	if k := textBodyEnd(lit, gt+1, name); k >= 0 {
+		return gt + 1, k
+	}
+	return -1, -1
+}
+
+// textBodyEnd returns the offset of the end tag (</name>, with optional
+// whitespace before the '>') that ends a text body starting at from, or
+// -1. A "</name" in a comment, CDATA section or processing instruction is
+// text, as Python TTP's XML parser reads it (#582, #586 review). textBodyAt
+// and scanShortTags both end a body here, so they agree.
+func textBodyEnd(lit *literalScan, from int, name string) int {
+	text := lit.text
+	for j := from; j < len(text); {
 		k := strings.IndexByte(text[j:], '<')
 		if k < 0 {
 			break
 		}
 		k += j
-		// An end tag in a comment or CDATA section is text, as Python
-		// TTP's XML parser reads it (#582).
-		if end := literalEnd(text, k); end >= 0 {
+		if end := lit.end(k, true); end >= 0 {
 			j = end
 			continue
 		}
@@ -408,22 +469,25 @@ func textBodyAt(text string, i int, isShort bool) (int, int) {
 			e++
 		}
 		if e < len(text) && text[e] == '>' {
-			return gt + 1, k
+			return k
 		}
 		j = k + 2
 	}
-	return -1, -1
+	return -1
 }
 
 // writeTextBody writes a text body (see textBodyAt), with each '<'
-// escaped but those of CDATA sections and comments.
+// escaped but those of CDATA sections, comments and processing
+// instructions, which the XML reader drops as ElementTree does (#586
+// review).
 func writeTextBody(b *strings.Builder, body string) {
+	lit := newLiteralScan(body)
 	for i := 0; i < len(body); i++ {
 		if body[i] != '<' {
 			b.WriteByte(body[i])
 			continue
 		}
-		if end := literalEnd(body, i); end >= 0 {
+		if end := lit.end(i, true); end >= 0 {
 			b.WriteString(body[i:end])
 			i = end - 1
 			continue
@@ -581,6 +645,7 @@ func scanShortTags(text string) (map[int]int, []string) {
 		loose    []int                     // offsets of short names that are not well formed
 		mismatch string                    // the first nesting problem
 		inBody   []bodyName                // short start tags in skipped data bodies
+		lit      = newLiteralScan(text)
 	)
 	cover := func(from, to int) {
 		for k := from; k < to && k < len(text); k++ {
@@ -658,20 +723,19 @@ func scanShortTags(text string) (map[int]int, []string) {
 		cover(tag.start, tag.end)
 		if !closing && !tag.self && (!isShort || name != canon) && dataBodyTags[canon] {
 			// The body is text or data (Python code, documentation, an
-			// input's text, vars, a lookup table): skip to the closing tag.
-			for j := tag.end; j < len(text); j++ {
-				if strings.HasPrefix(text[j:], "</") && tagNameAt(text, j+2, []string{name}) != "" {
-					i = j - 1
-					break
-				}
+			// input's text, vars, a lookup table): skip to the closing
+			// tag, where textBodyAt ends it (#586 review), or to the end.
+			bodyEnd := textBodyEnd(lit, tag.end, name)
+			if bodyEnd < 0 {
+				bodyEnd = len(text)
+			}
+			for j := tag.end; j < bodyEnd; j++ {
 				skipped[j] = true
 				if canon != "macro" && canon != "doc" && text[j] == '<' && tagNameAt(text, j+1, shortTags) != "" {
 					inBody = append(inBody, bodyName{j, canon})
 				}
-				if j == len(text)-1 {
-					i = j
-				}
 			}
+			i = bodyEnd - 1
 		}
 	}
 

@@ -582,7 +582,7 @@ func (g *gate1) docStatic() {
 			at("%s inside a <doc> is not on the template allowlist: a <doc> holds plain text (write &lt; and &amp; for a literal < and &)", d.literal)
 		}
 		if d.endTag {
-			// A "</doc" outside a comment or CDATA section ends the
+			// A "</doc" outside a comment, CDATA section or PI ends the
 			// <doc> or breaks Python TTP's parse; inside one, gottp read
 			// it differently until #582. Gate 1 refuses it anywhere (#581).
 			at("a <doc> holds a literal \"</doc\", which gottp and Python TTP read differently: delete it, or write &lt;/doc")
