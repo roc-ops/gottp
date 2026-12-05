@@ -400,6 +400,100 @@ test('header-less rows are named by value type and the words around them, not co
     assert.deepEqual(v2.slice(0, 3), ['ip', 'mac', 'interface'], t2);
 }));
 
+test('a key=value row\'s flags never take the keys after them (#519)', withEngine(async (t, bridge) => {
+    // A row with a comment= key, and a line of rows without one: flags
+    // that may hold "=" let that line read the comment as flags.
+    const rows = [
+        ' 0  RS comment=uplink to core name=ether1 type=ether mtu=1500 link-downs=0',
+        ' 1   S name=ether2 type=ether mtu=1500 link-downs=0',
+        ' 2  R  comment=lab name=ether3 type=ether mtu=1500 link-downs=1',
+        ' 3     name=ether4 type=ether mtu=1500 link-downs=0',
+        '',
+    ].join('\n');
+    const tpl = gc.heuristicTemplate(rows);
+    const r = await check(bridge, [rows], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    const recs = records(r);
+    assert.equal(recs.length, 4, JSON.stringify(recs));
+    assert.equal(recs[0].flags, 'RS', `${tpl}\n${JSON.stringify(recs[0])}`);
+    assert.equal(recs[0].comment, 'uplink to core', JSON.stringify(recs[0]));
+    assert.ok(recs.every(x => !String(x.flags || '').includes('=')), JSON.stringify(recs));
+
+    // Words before the first key that hold "=" themselves keep it.
+    const odd = 'mtd[readflash]:device=area-a tclen=1 tcoffset=659455\nmtd[readflash]:device=area-b tclen=372 tcoffset=0\n';
+    const t2 = gc.heuristicTemplate(odd);
+    const r2 = await check(bridge, [odd], t2);
+    assert.ok(r2.gate1.passed, `${t2}\n${failures(r2)}`);
+    assert.equal(r2.unmatched, 0, t2);
+}));
+
+test('a header-less column\'s brackets and commas glued to every value are literal text (#519)', withEngine(async (t, bridge) => {
+    const arp = [
+        '? (192.0.2.6) at 02:01:02:03:04:c8 [ether]  on vlan1',
+        '? (192.0.2.10) at 02:01:02:03:04:90 [ether]  on vlan2',
+        '? (198.51.100.1) at 02:01:02:03:04:6a [ether]  on vlan3',
+        '',
+    ].join('\n');
+    const tpl = gc.heuristicTemplate(arp);
+    assert.match(tpl, /\? \(\{\{ ip \| IP \}\}\) at/, tpl);
+    const r = await check(bridge, [arp], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    assert.deepEqual(records(r).map(x => x.ip), ['192.0.2.6', '192.0.2.10', '198.51.100.1'], tpl);
+
+    // Comma-separated values (cisco_nxos show ip route's next hops).
+    const via = [
+        '192.0.2.0/24, ubest/mbest: 2/0',
+        '    *via 192.0.2.1, Eth1/1, [110/3], 5d18h, ospf-10, intra',
+        '    *via 192.0.2.5, Eth1/2, [110/3], 5d18h, ospf-10, intra',
+        '198.51.100.0/24, ubest/mbest: 1/0',
+        '    *via 192.0.2.9, Eth1/3, [110/4], 5d18h, ospf-10, intra',
+        '',
+    ].join('\n');
+    const t2 = gc.heuristicTemplate(via);
+    const r2 = await check(bridge, [via], t2);
+    assert.ok(r2.gate1.passed, `${t2}\n${failures(r2)}`);
+    const out = JSON.stringify(r2.samples[0].output);
+    assert.doesNotMatch(out, /,"[,}]/, `${t2}\n${out}`);
+    assert.match(out, /"ip":"192\.0\.2\.1"/, `${t2}\n${out}`);
+    assert.match(out, /"interface":"Eth1\/1"/, `${t2}\n${out}`);
+    // "ospf-10" is no interface name: a word, a hyphen and a number.
+    assert.doesNotMatch(out, /"interface(_\d)?":"ospf-10"/, `${t2}\n${out}`);
+}));
+
+test('header-less IPv6 addresses, prefixes and durations are named by kind, never from a value (#519)', () => {
+    const rows = [
+        '2001:db8::1  2001:db8:1::/64  5d18h     Gi0/1   ospf-10',
+        '2001:db8::2  2001:db8:2::/64  00:05:45  Gi0/2   ospf-20',
+        'fe80::1      2001:db8:3::/48  3w4d      Gi0/3   ospf-10',
+        '',
+    ].join('\n');
+    const tpl = gc.heuristicTemplate(rows);
+    const v = vars(dataLines(tpl)[0]);
+    assert.deepEqual(v.slice(0, 4), ['ip', 'prefix', 'age', 'interface'], tpl);
+    // "ospf-10" is a process, no interface name; nor is the field named "ospf".
+    assert.ok(!/interface_2|ospf/.test(v[4]), tpl);
+});
+
+test('a title between separator lines is no header for the rows under it (#519)', withEngine(async (t, bridge) => {
+    // watchguard show arp: "-- ARP Table" names no column.
+    const arp = [
+        '--',
+        '-- ARP Table',
+        '--',
+        '? (192.0.2.6) at 02:01:02:03:04:c8 [ether]  on vlan1',
+        '? (192.0.2.10) at 02:01:02:03:04:90 [ether]  on vlan2',
+        '? (198.51.100.1) at 02:01:02:03:04:6a [ether]  on vlan3',
+        '',
+    ].join('\n');
+    const tpl = gc.heuristicTemplate(arp);
+    const names = new Set(dataLines(tpl).flatMap(vars));
+    assert.ok(names.has('ip') && names.has('mac') && names.has('interface'), tpl);
+    assert.ok(!names.has('arp') && !names.has('table'), tpl);
+    const r = await check(bridge, [arp], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    assert.equal(records(r)[2].interface, 'vlan3', tpl);
+}));
+
 // ---------------------------------------------------------------- timing
 
 function timed(samples, ms) {
