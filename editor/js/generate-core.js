@@ -101,7 +101,17 @@
     //    number, not a phrase of plain words); no value holds the next
     //    "label: value" pair or a legend; a record missing its start line
     //    is no repeating line.
-    const GENERATOR_VERSION = 'generate-core/20';
+    // 21: lines of several "label : value" pairs (#601): a padded line's
+    //    pairs are each a field, read up to the gap before the next label,
+    //    a line per form when the pairs differ; a value that is a list of
+    //    "name: value" items is read item by item; a label glued to the
+    //    block's colon column joins the padded block. Repeats that are
+    //    lossless (one line, or sub-blocks nested under the start line in
+    //    step) are lists again; word-led single-spaced rows whose words
+    //    follow their first word are statements, not a header-less table;
+    //    a word between two values beside a list is literal; words of
+    //    varying count before one "label:" tail are one value.
+    const GENERATOR_VERSION = 'generate-core/21';
 
     // ------------------------------------------------------------ samples
 
@@ -400,18 +410,94 @@
     // after a space (or nothing: an empty value).
     const PKV = /^([ \t]*)([^:\s]+(?: [^:\s]+)*)([ \t]+):(.*)$/;
 
-    /** pkvOf reads a padded label/value line: {label, pad, col, glued, value}, or null. */
-    function pkvOf(raw) {
-        const m = raw.replace(/\s+$/, '').match(PKV);
+    // The same with the label glued to its colon ("Propagate MacFlush:
+    // Disabled"), a value after a space or none: one of a padded block when
+    // its colon is in the block's colon column (#601).
+    const GKV = /^([ \t]*)([^:\s]+(?: [^:\s]+)*)():( .*)?$/;
+
+    /**
+     * pkvOf reads a padded label/value line: {label, pad, col, glued,
+     * value, raw, more}, or null. With labelGlued, a label glued to its
+     * colon is read too (pad 0, labelGlued set). more is the pairs after
+     * the first one (morePairs, #601).
+     */
+    function pkvOf(raw, labelGlued = false) {
+        const text = raw.replace(/\s+$/, '');
+        const m = text.match(PKV) || (labelGlued ? text.match(GKV) : null);
         if (!m) return null;
         const label = m[2];
         // A label word must anchor the line under gate 1's catch-all rule
         // (or be captured: a word with a digit).
         if (!/^[A-Za-z0-9(]/.test(label) || label.split(' ').length > 8 || UNSAFE.test(label) || !label.split(' ').some(w => isAnchor(w) || /\d/.test(w))) return null;
-        return {
+        const rest = m[4] || '';
+        const q = {
             label, pad: m[3].replace(/\t/g, '  ').length, col: m[1].length + m[2].length + m[3].length,
-            glued: !/^\s/.test(m[4]), value: m[4].trim(), raw: m[4],
+            glued: !/^\s/.test(rest), value: rest.trim(), raw: rest,
         };
+        if (m[3] === '') {
+            // A glued label is no label of a glued value ("http://x").
+            if (!/[A-Za-z]{2}/.test(label) || /\d/.test(label)) return null;
+            q.labelGlued = true;
+        }
+        const more = morePairs(rest);
+        if (more) {
+            q.raw = rest.slice(0, more.at);
+            q.value = q.raw.trim();
+            q.more = more.pairs;
+            if (more.items) {
+                q.items = true;
+                q.glued = false;
+                q.more.forEach(p => (p.of = label));
+            }
+        }
+        return q;
+    }
+
+    // A pair after the first on a padded line (#601): two or more spaces,
+    // a label of up to five words with no digit, an optional pad before the
+    // colon, then a space or the line's end.
+    const MORE_PAIR = /( {2,})([A-Za-z][A-Za-z()/_.'+-]*(?: [A-Za-z()/_.'+-]+){0,4}?)( *):(?= |$)/g;
+    // A word ending in a colon before a space or the end: an item of a
+    // "name: value" list ("Parent: (1)none  Tunnel: (1)AES").
+    const ITEM_LABEL = /(?:^|\s)[A-Za-z][^\s:]*:(?:\s|$)/;
+
+    /**
+     * morePairs reads the pairs after a padded line's first value
+     * ("alice      Index        : 12", #601): {at (where the first
+     * value's text ends), pairs: [{label, padded, value, raw}]}, or null
+     * when there are none. Each value runs up to the gap before the next
+     * label. A value that is a list of "name: value" items is one value: a
+     * line with one splits nowhere.
+     */
+    function morePairs(rest) {
+        if (!/ {2}/.test(rest)) return null;
+        const found = [];
+        MORE_PAIR.lastIndex = 0;
+        let m;
+        while ((m = MORE_PAIR.exec(rest))) {
+            const words = m[2].split(' ');
+            if (!words.some(isAnchor) || UNSAFE.test(m[2])) continue;
+            found.push({ start: m.index, label: m[2], padded: m[3] !== '', end: m.index + m[0].length });
+        }
+        if (found.length === 0) return null;
+        const pairs = found.map((f, k) => {
+            const raw = rest.slice(f.end, k + 1 < found.length ? found[k + 1].start : rest.length);
+            return { label: f.label, padded: f.padded, value: raw.trim(), raw };
+        });
+        let first = rest.slice(0, found[0].start);
+        // A value that starts with an item's label is a list of items
+        // ("Parent: (1)none  Tunnel: (1)AES"): each item a pair, named
+        // under the line's label (of), the line's label holding no value.
+        const lead = first.match(/^ *([A-Za-z][A-Za-z()/_.'+-]*):(?= |$)/);
+        let items = false;
+        if (lead && isAnchor(lead[1]) && !UNSAFE.test(lead[1])) {
+            const raw = first.slice(lead[0].length);
+            pairs.unshift({ label: lead[1], padded: false, value: raw.trim(), raw });
+            first = '';
+            items = true;
+        }
+        if ([first].concat(pairs.map(p => p.value)).some(v => ITEM_LABEL.test(v.trim()))) return null;
+        return { at: items ? 0 : found[0].start, pairs, items };
     }
 
     /**
@@ -440,6 +526,39 @@
             if (padded) run.forEach(([L, q]) => setPadded(L, q));
             i = j;
         }
+    }
+
+    /**
+     * joinGluedLabels makes a line whose label is glued to its colon one of
+     * the padded block it sits in (#601): it has a second pair and its
+     * colon is in the column of a padded line next to it ("Propagate
+     * MacFlush: Disabled      Per Svc Hashing   : Enabled" under "Snd
+     * Flush on Fail :"), or its label is a pair after the first on padded
+     * lines (a wrapped "Is Router: TRUE").
+     */
+    function joinGluedLabels(all) {
+        const later = new Set(all.flat().filter(L => L.pkv && L.pkv.more).flatMap(L => L.pkv.more.map(p => `${L.indent}|${p.label}`)));
+        all.forEach(lines => {
+            for (let changed = true; changed;) {
+                changed = false;
+                lines.forEach((L, i) => {
+                    // A line of pairs (pairsOf) is read as such.
+                    if (L.pkv || L.pairs || L.legend || L.kind === 'blank') return;
+                    const q = pkvOf(L.raw, true);
+                    // So is a line of pairs set apart by "," or ";" ("0,
+                    // M-cast Frames  : 7,"), or one with a second label after
+                    // one space ("0x0 Bit Error Rate(since linkup): 0x0").
+                    if (!q || !q.labelGlued || /(?:[,;]| [^\s:]*[A-Za-z]{2}[^\s:]*) *[A-Za-z][^:,;]*:(?= |$)/.test(q.more ? '' : q.value)) return;
+                    const near = [lines[i - 1], lines[i + 1]].filter(N => N && N.pkv && N.indent === L.indent);
+                    // In the column only with a second pair: a lone glued
+                    // label reads as before.
+                    if ((q.more && !q.items && near.some(N => N.pkv.col === q.col)) || (near.length && later.has(`${L.indent}|${q.label}`))) {
+                        setPadded(L, q);
+                        changed = true;
+                    }
+                });
+            }
+        });
     }
 
     function setPadded(L, q) {
@@ -893,7 +1012,7 @@
             // Rows of one shape (sameShape with the first). The column takes
             // the wider type of its cells (#520).
             const rows = depth < 3 && !L.kv ? tableRows(lines, i, r => r === L || sameShape(r, L)) : [];
-            if (rows.length >= 2) {
+            if (rows.length >= 2 && !statementRows(rows)) {
                 items.push({ kind: 'table', header: null, rows });
                 i += rows.length;
                 continue;
@@ -1071,6 +1190,32 @@
         const t0 = r.tokens[0].text;
         if (/\d/.test(t0) && !/:$/.test(t0) && r.tokens.length >= 3) return `v|${r.tokens.length}`;
         return 'w|' + r.tokens.map(t => tokType(t.text)).join(',');
+    }
+
+    /**
+     * statementRows: rows of one shape with no header that are lines of
+     * two or more statements, not a table (#601): led by a word, one space
+     * between all their words (no column), and their words with no digit,
+     * in two or more places, all follow from the first and differ between
+     * rows ("NAT from <a> to <b>" / "flags idle <t> timeout <t>"). Such
+     * words are each statement's literal text, never a column's values.
+     */
+    function statementRows(rows) {
+        if (!rowShape(rows[0]).startsWith('w|') || rows.some(r => chunksOf(r).length > 1)) return false;
+        const n = rows[0].tokens.length;
+        const words = [...Array(n).keys()].filter(k => rows.every(r => !/\d/.test(r.tokens[k].text)));
+        if (words.length < 2 || words[0] !== 0) return false;
+        const skeletons = new Map(); // first word → the words with no digit
+        for (const r of rows) {
+            const sk = words.map(k => r.tokens[k].text).join(' ');
+            const was = skeletons.get(r.tokens[0].text);
+            if (was !== undefined && was !== sk) return false;
+            skeletons.set(r.tokens[0].text, sk);
+        }
+        // Every such word changes with the first: a word the same in every
+        // row ("dev", "is") is a table's connecting word, its other words
+        // values.
+        return skeletons.size >= 2 && words.every(k => new Set(rows.map(r => r.tokens[k].text)).size >= 2);
     }
 
     /**
@@ -2392,6 +2537,45 @@
             // state is": line_speed, admin_state), not its first word alone
             // (review of #518).
             const capName = lead > leadLen ? snake(toksOf(first).slice(0, lead).map(t => t.text).filter(w => !STOPWORDS.has(w.toLowerCase())).join(' ')) || leadName : leadName;
+            // A varying number of words before the same tail holding a
+            // "label:" ('"Allow <rule name>; index: 1" {', #601): the words
+            // are one value up to the tail (a "," or ";" glued to the end
+            // of every one is literal after it), the tail literal but for
+            // its values. Read by word count instead, a word of the longest
+            // name was literal text and named a field.
+            if (tail && !cluster.kv) {
+                const min = Math.min(...rest.map(r => r.length));
+                const r0 = rest[0];
+                const sameAt = k => rest.every(r => {
+                    const a = r[r.length - 1 - k].text;
+                    const b = r0[r0.length - 1 - k].text;
+                    return a === b || (/\d/.test(a) && /\d/.test(b));
+                });
+                let n = 0;
+                while (n < min - 1 && sameAt(n)) n++;
+                const mid = r => r.slice(0, r.length - n);
+                const labelled = r0.slice(r0.length - n).some(t => /^[A-Za-z][\w()/.-]*:$/.test(t.text));
+                if (n >= 2 && labelled && !rest.some(r => nextLabel(mid(r)) || mid(r).some(t => t.span))) {
+                    const ends = rest.map(r => mid(r)[mid(r).length - 1].text.slice(-1));
+                    const punct = /[,;]/.test(ends[0]) && ends.every(e => e === ends[0]) && mid(r0)[mid(r0).length - 1].text.length > 1 ? ends[0] : '';
+                    const value = { name: uniqueName(group, capName), type: 'phrase' };
+                    if (punct) value.suffix = punct;
+                    const parts = leadParts.concat([value]);
+                    for (let k = n; k > 0; k--) {
+                        const toks = rest.map(r => r[r.length - k]);
+                        const vals = toks.map(t => t.text);
+                        if (vals.every(v => v === vals[0]) && !/\d/.test(vals[0]) && !UNSAFE.test(vals[0])) {
+                            parts.push({ lit: vals[0] });
+                            continue;
+                        }
+                        const before = parts[parts.length - 1];
+                        const want = before.lit !== undefined && /:$/.test(before.lit) ? snake(before.lit.slice(0, -1)) : '';
+                        parts.push(Object.assign({ name: uniqueName(group, want || `${capName}_${n - k + 1}`) }, capturePart(toks)));
+                    }
+                    out.push({ indent: first.indent, parts, from: cluster, src: cluster.lines });
+                    return out;
+                }
+            }
             // A number and its unit on some lines, a word on the others
             // ("Line speed 1000000 kbps", "Line speed unknown"): two lines,
             // the number still a number. (Not a label: value line, whose
@@ -2458,6 +2642,30 @@
                 });
             });
         }
+        // A word between two values on some lines ("<a> to <b>") where the
+        // others of that length have a value (a list "<a>, <b>, <c>,"): two
+        // lines, the word literal on its own (#601), never captured as a
+        // value.
+        [...byCount.entries()].forEach(([k, ls]) => {
+            if (ls.length < 3 || ls.some(l => l.variantKey)) return;
+            const n = toksOf(ls[0]).length;
+            const digit = t => !!t && /\d/.test(t.text);
+            for (let p = 1; p < n - 1; p++) {
+                const w = ls.map(l => toksOf(l)[p].text);
+                const word = w.find(x => !/\d/.test(x));
+                if (!word || !isAnchor(word) || UNSAFE.test(word)) continue;
+                const withWord = ls.filter((l, i) => w[i] === word && digit(toksOf(l)[p - 1]) && digit(toksOf(l)[p + 1]));
+                const others = ls.filter((l, i) => w[i] !== word);
+                // (The others are a list: a "," ends the word before; "<a>
+                // via <b>" beside "<a> <b> via" is one line's values.)
+                const listed = l => /,$/.test(toksOf(l)[p - 1].text);
+                if (withWord.length < 2 || others.length === 0 || withWord.length + others.length !== ls.length || !others.every(l => digit(toksOf(l)[p]) && listed(l)) || withWord.some(listed)) continue;
+                byCount.delete(k);
+                byCount.set(`${k}|${word}`, withWord);
+                byCount.set(`${k}|#${p}`, others);
+                return;
+            }
+        });
         // Lines of one key with different word counts are alternatives: a
         // value in the same role keeps the same name in each.
         const shared = new Map();
@@ -2813,6 +3021,7 @@
         const varying = varyingLegendLabels(all);
         all.forEach(lines => markLegends(lines, varying));
         all.forEach(markPadded);
+        joinGluedLabels(all);
         all.forEach(markSequence);
         // A label padded in one place is one everywhere (one group matches
         // it), also where its words are further apart ("PCB      Version :").
@@ -4906,6 +5115,10 @@
         };
         if (spec.kind === 'text' && spec.phrase) {
             add({ name: names[0], type: 'phrase' });
+        } else if (spec.kind === 'cell') {
+            // A value before another pair's label (#601): words one space
+            // apart, maybe none.
+            add(spec.opt ? { name: names[0], type: 'cell', opt: true } : { name: names[0], type: 'cell' });
         } else if (spec.kind === 'text') {
             add({ name: names[0], type: 're', re: spec.opt ? OPT_TEXT_RE : TEXT_RE, rest: true, opt: spec.opt });
         } else if (spec.kind === 'one') {
@@ -4999,38 +5212,111 @@
         const masked = new Map();
         keys.forEach(k => masked.set(digitForm(k), (masked.get(digitForm(k)) || 0) + 1));
         const out = [];
+        // A label that comes after another pair on some line (#601) has
+        // one spec and one field however it comes: its values are those
+        // of every line (first on its own line or after another value).
+        // An item of a list value (morePairs) is named under its line's
+        // label: "Encryption" / "Tunnel" → encryption_tunnel.
+        const pairKey = p => (p.of ? `${p.of} ${p.label}` : p.label);
+        const laterOcc = new Map(); // label → [{value, raw}]
+        rt.records.forEach(rec => rec.lines.forEach(L => (L.pkv.more || []).forEach(p => {
+            if (!laterOcc.has(pairKey(p))) laterOcc.set(pairKey(p), []);
+            laterOcc.get(pairKey(p)).push(p);
+        })));
+        const firstOcc = new Map(); // label → [pkv] of lines it leads, no parent
+        keys.forEach(k => {
+            if (parentOf.has(k) || !laterOcc.has(occ.get(k)[0].pkv.label)) return;
+            const label = occ.get(k)[0].pkv.label;
+            firstOcc.set(label, (firstOcc.get(label) || []).concat(occ.get(k).map(L => L.pkv)));
+        });
+        const shared = new Map(); // label → {spec, names, occ}
+        const sharedOf = (label, base) => {
+            if (!shared.has(label)) {
+                const os = (firstOcc.get(label) || []).concat(laterOcc.get(label));
+                const spec = valueSpec(os);
+                shared.set(label, { spec, names: specNames(g, base, spec), occ: os });
+            }
+            return shared.get(label);
+        };
+        // A value with another pair after it ends at the gap before that
+        // pair's label: its words one space apart (a cell), unless one of
+        // its values has a gap of its own.
+        const beforeGap = (spec, os) => (spec.kind === 'text' && !spec.phrase && !os.some(o => / {2}/.test(o.value)) ? { kind: 'cell', opt: spec.opt } : spec);
+        // A form is what a line's template text depends on: its value glued
+        // to the colon or not, its label glued to the colon, and the pairs
+        // after its first one.
+        const formOf = L => `${L.pkv.glued ? 1 : 0}${L.pkv.labelGlued ? 1 : 0}${L.pkv.items ? 1 : 0}|${(L.pkv.more || []).map(p => `${p.label}${p.padded ? ' ' : ''}`).join('|')}`;
+        const mine = [];
         keys.forEach(k => {
             const ls = occ.get(k);
             const label = ls[0].pkv.label;
             const base = snake((parentOf.has(k) ? parentOf.get(k) + ' ' : '') + label) || 'value';
             const words = label.split(' ');
             const varies = masked.get(digitForm(k)) > 1;
-            const spec = valueSpec(ls.map(L => L.pkv));
-            // A colon form's parts: each digit-bearing label word a capture
-            // of its own text, or (lit) literal when it has a letter;
-            // "1/0" or "Layer 2"'s "2" is a value gate 1 wants captured.
-            const formParts = (glued, lit, labelNames, names) => {
+            const sh = !parentOf.has(k) && laterOcc.has(label) ? sharedOf(label, base) : null;
+            // A line whose value is a list of items has no value of its own.
+            const plain = ls.filter(L => !L.pkv.items).map(L => L.pkv);
+            const spec = sh ? sh.spec : valueSpec(plain);
+            const own = sh ? sh.occ : plain;
+            // A form's parts: each digit-bearing label word a capture of
+            // its own text, or (lit) literal when it has a letter; "1/0" or
+            // "Layer 2"'s "2" is a value gate 1 wants captured.
+            const formParts = (src, lit, labelNames, names) => {
+                const { glued, labelGlued } = src[0].pkv;
+                const more = src[0].pkv.more || [];
                 const parts = words.map((w, i) => (/\d/.test(w) && !(lit && litWord(w)) ? { name: labelNames[i], type: 're', re: reLiteral(w) } : { lit: w }));
-                if (!glued) parts.push({ lit: ':' });
-                parts.push(...specParts(spec, names, glued ? ':' : undefined));
+                if (labelGlued && !glued) parts[parts.length - 1].lit += ':';
+                else if (!glued) parts.push({ lit: ':' });
+                if (!src[0].pkv.items) parts.push(...specParts(more.length ? beforeGap(spec, own) : spec, names, glued ? ':' : undefined));
+                more.forEach((p, n) => {
+                    const ps = sharedOf(pairKey(p), snake(pairKey(p)) || 'value');
+                    const ws = p.label.split(' ');
+                    ws.forEach(w => parts.push({ lit: w }));
+                    if (p.padded) parts.push({ lit: ':' });
+                    else parts[parts.length - 1].lit += ':';
+                    parts.push(...specParts(n + 1 < more.length ? beforeGap(ps.spec, ps.occ) : ps.spec, ps.names));
+                });
                 return parts;
             };
+            const forms = new Map();
+            ls.forEach(L => {
+                const f = formOf(L);
+                if (!forms.has(f)) forms.set(f, []);
+                forms.get(f).push(L);
+            });
             // A form is literal when it labels two or more lines and the
             // literal line keeps an anchor word or a typed capture: a lone
             // "Encryption-3DES-AES" before a text value would be a
             // catch-all line.
-            const sides = [true, false].map(glued => ls.filter(L => L.pkv.glued === glued));
-            const literal = sides.map((src, f) => !varies && src.length >= 2 && !catchAllParts(formParts(f === 0, true, [], [])));
-            // Names first, shared by both colon forms; a label field only
-            // when a form captures the word.
-            const labelNames = words.map(w => (/\d/.test(w) && sides.some((src, f) => src.length > 0 && !(literal[f] && litWord(w))) ? uniqueName(g, `${base}_label`) : null));
-            const names = specNames(g, base, spec);
-            [true, false].forEach((glued, f) => {
-                const src = sides[f];
-                if (src.length === 0) return;
-                out.push({ indent: ls[0].indent, parts: formParts(glued, literal[f], labelNames, names), src, from: rt, key: k });
+            const sides = [...forms.values()];
+            const literal = sides.map(src => !varies && src.length >= 2 && !catchAllParts(formParts(src, true, [], [])));
+            // Names first, shared by every form; a label field only when a
+            // form captures the word.
+            const labelNames = words.map(w => (/\d/.test(w) && sides.some((src, f) => !(literal[f] && litWord(w))) ? uniqueName(g, `${base}_label`) : null));
+            const names = sh ? sh.names : plain.length ? specNames(g, base, spec) : [];
+            sides.forEach((src, f) => {
+                const tl = { indent: ls[0].indent, parts: formParts(src, literal[f], labelNames, names), src, from: rt, key: k };
+                out.push(tl);
+                mine.push(tl);
             });
         });
+        // A rest-of-line value that would read another form's line (one
+        // with more pairs after it, #601) is words one space apart instead.
+        if (!(budget && budget.out) && laterOcc.size) {
+            mine.forEach(tl => {
+                const v = tl.parts[tl.parts.length - 1];
+                if (!v.rest || v.type !== 're') return;
+                if (!mine.some(o => o !== tl && o.key === tl.key && o.src.some(L => simMatch(tl, L.raw)))) return;
+                const was = Object.assign({}, v);
+                delete v.rest;
+                delete v.re;
+                v.type = 'cell';
+                if (!tl.src.every(L => simMatch(tl, L.raw))) {
+                    Object.keys(v).forEach(x => delete v[x]);
+                    Object.assign(v, was);
+                }
+            });
+        }
         return out;
     }
 
@@ -6346,7 +6632,11 @@
         const entries = dataEntries(groups);
         const matches = matchMap(entries, all.flat().filter(L => L.kind !== 'blank'));
         const repeated = new Map();
+        const recsOf = new Map(); // group → its records (each also counts its template lines' matches)
         const starts = simRecords(groups, all, matches, (e, L, rec) => {
+            if (!recsOf.has(e.g)) recsOf.set(e.g, new Set());
+            recsOf.get(e.g).add(rec);
+            rec.set(e.tl, (rec.get(e.tl) || 0) + 1);
             e.tl.parts.filter(isVar).forEach(p => {
                 rec.set(p.name, (rec.get(p.name) || 0) + 1);
                 if (rec.get(p.name) > 1) {
@@ -6360,8 +6650,20 @@
             // repeat (six or more), a record is missing its start line, not
             // repeating a line (review 2 of #518): lists would merge two
             // records' values into one. Gate 1 fails on the dropped match.
-            const rest = new Set(g.lines.filter(tl => !starts.get(g).has(tl)).flatMap(tl => tl.parts.filter(isVar).map(p => p.name)));
-            if (rest.size >= 6 && names.size * 2 >= rest.size) return;
+            // Lists are lossless, though, when one line repeats (each list
+            // holds its values in step), or when the lines that repeat are
+            // nested under the start line and each record has each of them
+            // as often as the others: whole sub-blocks ("Global IP/Port"
+            // ... "Description" twice under one "Interface", #601).
+            const restLines = g.lines.filter(tl => !starts.get(g).has(tl));
+            const rest = new Set(restLines.flatMap(tl => tl.parts.filter(isVar).map(p => p.name)));
+            if (rest.size >= 6 && names.size * 2 >= rest.size) {
+                const again = restLines.filter(tl => tl.parts.some(p => isVar(p) && names.has(p.name)));
+                const top = Math.min(...[...starts.get(g)].map(tl => tl.indent.length));
+                const nested = restLines.every(tl => tl.indent.length > top);
+                const inStep = [...(recsOf.get(g) || [])].every(rec => again.every(tl => (rec.get(tl) || 0) === (rec.get(again[0]) || 0)));
+                if (!(again.length === 1 || (nested && inStep))) return;
+            }
             const onStart = new Set([...starts.get(g)].flatMap(tl => tl.parts.filter(isVar).map(p => p.name)));
             // A name the start line holds too gets a name of its own on the
             // other lines, so the start's value stays a single value.
