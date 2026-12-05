@@ -441,11 +441,19 @@ function wideTable(cols, n, seed) {
     return [head, ...rows].join('\n') + '\n';
 }
 
+// How long the 2,000 rows may take (#583 treatment, #576 review): about
+// 1 s on a laptop, several times that on a slow, shared CI runner. 30 s
+// still catches a hang; the ratio to 500 rows below catches a blow-up.
+// GOTTP_HEURISTIC_LARGE_MS sets a tighter bound for local runs, e.g.
+//   GOTTP_HEURISTIC_LARGE_MS=5000 node --test editor/test/generate-tables.test.js
+const WIDE_MS = Number(process.env.GOTTP_HEURISTIC_LARGE_MS) > 0 ? Number(process.env.GOTTP_HEURISTIC_LARGE_MS) : 30000;
+
 test('a wide table with many empty cells builds in bounded time (#513)', async () => {
-    const small = await timed(wideTable(40, 500, 513), 30000);
-    const large = await timed(wideTable(40, 2000, 513), 30000);
-    assert.ok(!small.timeout && !large.timeout, 'heuristicTemplate did not return within 30 s');
-    assert.ok(large.ms < 6000, `2,000 rows took ${large.ms} ms`);
+    const limit = Math.max(60000, 2 * WIDE_MS);
+    const small = await timed(wideTable(40, 500, 513), limit);
+    const large = await timed(wideTable(40, 2000, 513), limit);
+    assert.ok(!small.timeout && !large.timeout, `heuristicTemplate did not return within ${limit / 1000} s`);
+    assert.ok(large.ms < WIDE_MS, `2,000 rows took ${large.ms} ms`);
     assert.ok(large.ms < Math.max(6 * small.ms, 400), `2,000 rows took ${large.ms} ms, 500 rows ${small.ms} ms`);
     assert.match(large.tpl, /<group /);
 });

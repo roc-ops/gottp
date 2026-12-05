@@ -87,6 +87,12 @@ node --test editor/test/*.test.js   # from the repo root
 
 `editor/gottp.wasm` and `editor/wasm_exec.js` are build products, not committed (#425): CI and the Pages deploy build them. Locally, `make -C editor build` builds both (the wasm with a pinned toolchain, `-trimpath` and `-ldflags="-s -w"`, reproducible); after changing the engine or the bridge, or pulling changes to them, rebuild the wasm with `make -C editor wasm`: a local `gottp.wasm` is not rebuilt for you and the Node tests would run against the old one. Without them, the editor page says how to build them.
 
+The heuristic's timing tests (`generate-construction.test.js`, `generate-tables.test.js`) bound its time loosely by default (10 to 30 s), to catch a hang without failing on a slow, shared CI runner. For a tighter local check that also catches a slowdown, set `GOTTP_HEURISTIC_LARGE_MS` to a bound in milliseconds for each of those tests:
+
+```bash
+GOTTP_HEURISTIC_LARGE_MS=5000 node --test editor/test/*.test.js
+```
+
 Some Node tests (`editor/test/library-steps.test.js` and others through `editor/test/engine.js`) load `editor/gottp.wasm` and run the real engine, with `wasm_exec.js` from the Go toolchain the Makefile pins (`go env GOROOT` under that `GOTOOLCHAIN`). Without the wasm or without Go they are skipped and say why (with `CI` set, a missing wasm fails them instead). Rebuild the wasm before running them after an engine or bridge change.
 
 A `gottp.wasm` built without `GOTTP_VERSION` is a development build: like a development `gottp`, its editor shows an approval's diff but refuses to approve, since a stamp must name a real version. To approve in the editor, build one with a version (the Pages deploy does this with the release tag on the commit it deploys):

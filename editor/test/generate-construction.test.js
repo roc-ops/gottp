@@ -63,10 +63,17 @@ const FORTINET = [
 
 // ------------------------------------------------------------- #523 hang
 
+// How long the two log lines may take (#583 treatment, #576 review): a few
+// milliseconds on a laptop, but the #523 hang took minutes, so 10 s still
+// catches it with room for a slow, shared CI runner.
+// GOTTP_HEURISTIC_LARGE_MS sets a tighter local bound, as below.
+const LOG_MS = Number(process.env.GOTTP_HEURISTIC_LARGE_MS) > 0 ? Number(process.env.GOTTP_HEURISTIC_LARGE_MS) : 10000;
+
 test('the heuristic returns quickly on long key=value log lines (#523)', async () => {
-    const r = await timed(FORTINET.join('\n') + '\n', 5000);
-    assert.ok(!r.timeout, 'heuristicTemplate did not return within 5 s');
-    assert.ok(r.ms < 2000, `took ${r.ms} ms`);
+    const limit = Math.max(30000, 2 * LOG_MS);
+    const r = await timed(FORTINET.join('\n') + '\n', limit);
+    assert.ok(!r.timeout, `heuristicTemplate did not return within ${limit / 1000} s`);
+    assert.ok(r.ms < LOG_MS, `took ${r.ms} ms`);
     assert.match(r.tpl, /<group /);
 });
 
