@@ -4826,6 +4826,10 @@
                 return { kind: 'split', items: cols.map((c, k) => (lit[k] ? { lit: c[0] } : { type: colType(c.map(tokType)) })) };
             }
         }
+        // A value holding the next "label : value" pair after a gap ("0
+        // Total FlowIpv4 Rem Act Rts  : 0") is never the rest of the line
+        // (review 2 of #518): a phrase, which stops at the gap.
+        if (occ.some(o => LABEL_AFTER_GAP.test(o.value))) return { kind: 'text', opt: false, phrase: true };
         return { kind: 'text', opt: false };
     }
 
@@ -4892,7 +4896,9 @@
             }
             out.push(p);
         };
-        if (spec.kind === 'text') {
+        if (spec.kind === 'text' && spec.phrase) {
+            add({ name: names[0], type: 'phrase' });
+        } else if (spec.kind === 'text') {
             add({ name: names[0], type: 're', re: spec.opt ? OPT_TEXT_RE : TEXT_RE, rest: true, opt: spec.opt });
         } else if (spec.kind === 'one') {
             add({ name: names[0], type: spec.type });

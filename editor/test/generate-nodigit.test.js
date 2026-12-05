@@ -829,3 +829,17 @@ storage-type: nonvolatile active
 `);
     assert.ok(/access-list: \{\{ (?!storage_type )\w*access_list\b/.test(tpl), tpl);
 });
+
+// Labels with a digit in them, each followed after a gap by a second
+// "label : value": the first value never runs into the second label.
+const TOTALS = `Total IPv4 Rem Rts  : 12          Total IPv4 Rem Act Rts  : 10
+Total IPv6 Rem Rts  : 4           Total IPv6 Rem Act Rts  : 3
+Total FlowIpv4 Rem Rts  : 0           Total FlowIpv4 Rem Act Rts  : 0
+`;
+
+test('a label value never runs into a second label after a gap (#518 review 2)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(TOTALS);
+    const r = await gc.checkCandidate(bridge, { samples: [{ name: 's1', text: TOTALS }] }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    assert.deepEqual(strings(r.samples[0].output).filter(v => SWALLOWED.test(v)), [], tpl);
+}));
