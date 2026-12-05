@@ -76,7 +76,14 @@
     //    shapes, is one list group with a line per shape (#520), and rows
     //    with a right-aligned first column are a table (#513); the
     //    check of version 15 runs on those groups.
-    const GENERATOR_VERSION = 'generate-core/17';
+    // 17: key=value flags hold no `=`; brackets and commas glued alike to
+    //    every value of a header-less column are literal text; a title
+    //    between separators is no header; names by kind (IPv6, prefix,
+    //    `age` for durations, `interface` only for an interface shape)
+    //    (#519).
+    // 18: two labels right-aligned on their colon are one level, not a
+    //    section, when their columns show the indent is padding (#515).
+    const GENERATOR_VERSION = 'generate-core/18';
 
     // ------------------------------------------------------------ samples
 
@@ -203,8 +210,8 @@
     // no conversion: to_float fails on the empty string.
     const OPT = Object.assign({}, SIM, { mac: '[0-9a-fA-F]{2,4}(?:[:.-][0-9a-fA-F]{2,4}){2,5}' });
     /** cellRegex is a table cell's pattern of lo to hi words one space apart. */
-    function cellRegex([lo, hi], noDigit) {
-        const w = noDigit ? '[^\\s\\d]+' : '\\S+';
+    function cellRegex([lo, hi], noDigit, noEq) {
+        const w = noDigit ? '[^\\s\\d]+' : noEq ? '[^\\s=]+' : '\\S+';
         if (hi === Infinity) return `${w}(?: ${w}){${lo - 1},}`;
         return lo === hi ? `${w}(?: ${w}){${lo - 1}}` : `${w}(?: ${w}){${lo - 1},${hi - 1}}`;
     }
@@ -812,7 +819,11 @@
                     i = k + late.length;
                     continue;
                 }
-                const rows = depth < 3 && L.tokens.length >= 2 && !L.notHeader ? tableRows(lines, j, null, L) : [];
+                // A title led by a separator ("-- ARP Table" between "--"
+                // lines, #519) names no column: the rows under it are a
+                // table with no header.
+                const title = /^(?:-{2,}|={2,}|\*{2,}|#{2,}|~{2,})$/.test(L.tokens[0].text);
+                const rows = depth < 3 && L.tokens.length >= 2 && !L.notHeader && !title ? tableRows(lines, j, null, L) : [];
                 if (rows.length > 0) {
                     items.push({ kind: 'void', line: L, why: 'header' });
                     for (let k = i + 1; k < j; k++) items.push({ kind: 'sep', line: lines[k] });
@@ -1683,7 +1694,7 @@
             // optional: a <vars> regex read as re("OPT_MAC") (#561).
             else if (p.opt && p.type === 'mac' && tl.vars) cap = ` | re("${OPT_MAC}")`;
             else if (p.opt) cap = reArg(`(?:${p.type === 're' ? p.re : OPT[p.type]})?`);
-            else if (p.type === 'cell' && (p.words || p.noDigit)) cap = reArg(cellRegex(p.words || [1, Infinity], p.noDigit));
+            else if (p.type === 'cell' && (p.words || p.noDigit || p.noEq)) cap = reArg(cellRegex(p.words || [1, Infinity], p.noDigit, p.noEq));
             else cap = p.type === 're' ? reArg(p.re) : CAPTURE[p.type];
             // A key with a digit is captured (its digits are then inside a
             // variable for gate 1), glued to its "=" and value (#519).
@@ -1915,6 +1926,8 @@
                 const [lo, hi] = p.words || [1, Infinity];
                 // (A cell of words with no digit, #520, ends before one.)
                 if (p.noDigit) for (let k = ti; k < end; k++) if (/\d/.test(toks[k].text)) end = k;
+                // (A key=value row's flags, #519, end before a word with "=".)
+                if (p.noEq) for (let k = ti; k < end; k++) if (toks[k].text.includes('=')) end = k;
                 for (let e = Math.min(end, ti + hi); v && e >= ti + lo; e--) {
                     spend(1);
                     if (go(pi + 1, e)) {
@@ -3256,6 +3269,9 @@
             return values;
         };
         const info = sets.map(set => {
+            // (With no header, brackets and a "," glued to every value of
+            // a column are literal text around its capture, #519.)
+            const wraps = header ? new Map() : columnWraps(set, valuesOf(set));
             const values = valuesOf(set);
             // A cell of several words makes its column a table cell: words
             // one space apart, as many as there are; a cell that
@@ -3265,7 +3281,7 @@
             values.forEach((vals, n) => {
                 types.set(n, wide.has(n) ? 'wide' : vals.some(v => v.length > 1) ? 'cell' : colType(vals.map(v => tokType(v[0]))));
             });
-            return { set, values, types, lits: new Map(), prev: new Map() };
+            return { set, values, types, lits: new Map(), prev: new Map(), wraps };
         });
         // A table with no header (#519): connecting words in every row of a
         // set stay literal, and the columns are named by their values: one
@@ -3317,16 +3333,66 @@
                     const re = m => new Map([...m].map(([n, v]) => [rename.get(n) || n, v]));
                     x.types = re(x.types);
                     x.lits = re(x.lits);
+                    x.wraps = re(x.wraps);
                 });
             }
         }
         info.forEach(x => x.set.forEach(c => {
             c.types = x.types;
             c.lits = x.lits;
+            c.wraps = x.wraps;
             c.rows.forEach(r => {
                 r.col = c;
             });
         }));
+    }
+
+    // A value's wrapping: an opening bracket glued before it, and a closing
+    // bracket and a "," or ";" glued after it.
+    const WRAP = /^([([<]?)(.*?)([)\]>]?[,;]?)$/;
+    const CLOSE = { '(': ')', '[': ']', '<': '>' };
+
+    /**
+     * columnWraps finds a header-less set's columns whose every value is
+     * one word wrapped alike (#519): "(192.0.2.6)", "[110/3],", "Eth1/1,".
+     * The wrapping is literal text glued to the capture, so the value is
+     * the address, not "(192.0.2.6)" or "192.0.2.1,". Brackets around a
+     * value with no digit stay in it ("(active)": a tag). A column whose
+     * values are all the same ("[ether]") is left as it is when it is
+     * literal text (literalCell). Strips the wrapping from the rows' cells in place;
+     * returns name → {pre, suf}.
+     */
+    function columnWraps(set, values) {
+        const out = new Map();
+        values.forEach((vals, n) => {
+            if (vals.length < 2 || vals.some(v => v.length !== 1) || (vals.every(v => v[0] === vals[0][0]) && literalCell(vals[0][0]))) return;
+            const ms = vals.map(v => v[0].match(WRAP));
+            let [, pre, , suf] = ms[0];
+            // A word in brackets is a tag, brackets and all ("(active)");
+            // the brackets of an address or number are not its value.
+            if (pre && ms.some(m => !/\d/.test(m[2]))) {
+                if (!/[,;]$/.test(suf) || ms.some(m => m[1] !== pre)) return;
+                pre = '';
+                suf = suf.slice(-1);
+                ms.forEach(m => {
+                    m[2] = m[1] + m[2] + m[3].slice(0, -1);
+                    m[1] = '';
+                    m[3] = suf;
+                });
+            }
+            if (!pre && !suf) return;
+            // A bracket closes the one it opens, and the value is left.
+            if ((pre && !suf.startsWith(CLOSE[pre])) || (!pre && /^[)\]>]/.test(suf))) return;
+            if (ms.some(m => m[1] !== pre || m[3] !== suf || m[2] === '' || /[,;]$/.test(m[2]) || UNSAFE.test(m[2]))) return;
+            out.set(n, { pre, suf });
+        });
+        if (out.size) {
+            set.forEach(c => c.rows.forEach(r => out.forEach((w, n) => {
+                const v = r.cells[n];
+                if (v && v.length === 1) r.cells[n] = [v[0].slice(w.pre.length, v[0].length - w.suf.length)];
+            })));
+        }
+        return out;
     }
 
     /**
@@ -3628,9 +3694,13 @@
             const order = names.filter(n => rows.some(r => r.cells[n]));
             const parts = order.map(n => {
                 const lit = litOf(rows[0], n);
-                if (lit !== undefined) return { lit };
+                const w = rows[0].col.wraps && rows[0].col.wraps.get(n);
+                // (Literal text keeps the text glued around it, #519.)
+                if (lit !== undefined) return { lit: w ? w.pre + lit + w.suf : lit };
                 const p = { name: uniqueNameOnce(g, n), type: typeOf(rows[0], n) };
                 if (!rows.every(r => r.cells[n])) p.opt = true;
+                if (w && w.pre) p.prefix = w.pre;
+                if (w && w.suf) p.suffix = w.suf;
                 return p;
             });
             return { indent, parts, src: rows.map(r => r.line), rows, cols: order };
@@ -3848,7 +3918,12 @@
             const vs = vals.get(n);
             const empty = vs.some(v => v[0].text === '');
             const full = vs.filter(v => v[0].text !== '');
-            if (n === 'flags') return { type: 'cell', opt: false };
+            // Flags with no "=" in any row hold none: they never run into
+            // the key=value words after them, so a line without a row's
+            // first key can't read it as flags ("RS comment=uplink" when
+            // comment= is missing). (Words before the first key may hold
+            // one: "mtd[readflash]:device=x".)
+            if (n === 'flags') return { type: 'cell', opt: false, noEq: vs.every(v => v.every(x => !x.text.includes('='))) };
             if (full.length === 0) return { type: 'word', opt: true };
             // A value holding "=" itself ('message="Sent = 18"') runs to the
             // next key it can: words with any spaces between them.
@@ -3887,6 +3962,9 @@
     // An interface name: letters, then numbers with "/", "." or ":"
     // between them (Gi1/0/1, eth0, vlan3, Port-channel10).
     const INTERFACE = /^[A-Za-z]{2}[A-Za-z-]*\d+(?:[/.:]\d+)*$/;
+    // One to name a column by (#519): a number after a hyphen is a slot
+    // path ("ge-0/0/2.0"), so "ospf-10" and "Crc-0" name no interface.
+    const ifName = v => INTERFACE.test(v) && (!/-\d/.test(v) || v.includes('/'));
 
     /**
      * typeName names a header-less column by its values' type (#519):
@@ -3897,9 +3975,20 @@
         const bare = vals.map(v => v.replace(/^[([<]+|[)\]>,;]+$/g, ''));
         const t = colType(bare.map(tokType));
         if (t === 'ip' || t === 'prefix' || t === 'mac') return t;
-        if (bare.every(v => INTERFACE.test(v))) return 'interface';
+        // IPv6 addresses and prefixes (with IPv4 ones too).
+        if (bare.every(v => IPV4.test(v) || isIPv6(v))) return 'ip';
+        if (bare.every(v => PREFIX4.test(v) || (/\/\d{1,3}$/.test(v) && isIPv6(v.replace(/\/\d+$/, ''))))) return 'prefix';
+        if (bare.every(ifName)) return 'interface';
+        // A duration ("5d18h", "3w4d", or "00:05:45" under a day): an age.
+        if (bare.every(v => DURATION.test(v) || CLOCK.test(v)) && bare.some(v => DURATION.test(v))) return 'age';
         return '';
     }
+
+    // An IPv6 address: hex groups of up to four, with "::" or eight groups.
+    const isIPv6 = v => /^[0-9A-Fa-f:]+$/.test(v) && v.split(':').every(x => x.length <= 4) &&
+        (/::/.test(v) ? !/:::/.test(v) && (v.match(/::/g) || []).length === 1 : v.split(':').length === 8);
+    // A compact duration: numbers each with a unit letter ("5d18h", "20s").
+    const DURATION = /^(?:\d+[ywdhms])+$/;
 
     function uniqueNameOnce(g, n) {
         g.names = g.names || new Set();
