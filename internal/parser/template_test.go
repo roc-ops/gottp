@@ -3,6 +3,7 @@ package parser
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseTemplate(t *testing.T) {
@@ -239,3 +240,95 @@ func TestEscapeContentBlocks(t *testing.T) {
 	}
 }
 
+// TestTextBodyEndSkipsCommentsAndCDATA: a text body ends at its first
+// end tag outside comments and CDATA sections, as Python TTP's XML parser
+// ends it (#582); test/comparison has the cases against Python TTP.
+func TestTextBodyEndSkipsCommentsAndCDATA(t *testing.T) {
+	cases := map[string]struct{ text, body string }{
+		"comment":          {"<doc>a <!-- </doc> --> b</doc><group>", "a <!-- </doc> --> b"},
+		"CDATA":            {"<macro><![CDATA[x = \"</macro>\"]]></macro>", "<![CDATA[x = \"</macro>\"]]>"},
+		"both":             {"<vars><!-- </vars> --><![CDATA[</vars>]]></vars >", "<!-- </vars> --><![CDATA[</vars>]]>"},
+		"unclosed comment": {"<lookup name=\"l\"><!-- </lookup>", "<!-- "},
+		"other end tag":    {"<input></output><!-- x --></input>", "</output><!-- x -->"},
+		// A processing instruction is skipped too (#586 review).
+		"PI":          {"<doc>a <?pi </doc> ?> b</doc>", "a <?pi </doc> ?> b"},
+		"unclosed PI": {"<vars><?pi </vars>", "<?pi "},
+		// "<?" with no name after it starts no PI, in Python's XML
+		// parser either.
+		"not a PI": {"<macro>s = \"<?\" </macro> ?></macro>", "s = \"<?\" "},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			short, _ := scanShortTags(c.text)
+			_, isShort := short[0]
+			start, end := textBodyAt(c.text, 0, isShort)
+			if start < 0 {
+				t.Fatalf("no body in %q", c.text)
+			}
+			if got := c.text[start:end]; got != c.body {
+				t.Errorf("body %q, want %q", got, c.body)
+			}
+		})
+	}
+}
+
+// TestWriteTextBodyKeepsPIs: a text body's processing instructions reach
+// the XML reader as they are, so it drops them, as ElementTree does (#586
+// review); every other '<' is escaped.
+func TestWriteTextBodyKeepsPIs(t *testing.T) {
+	got, _ := escapeContentBlocks("<doc>a <?pi </doc> ?> b <? c</doc>")
+	if want := "<doc>a <?pi </doc> ?> b &lt;? c</doc>"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestTextBodyUnclosedLiteralsAreLinear: once a comment, CDATA section or
+// processing instruction finds no end, no later one of that kind can, so
+// a body of many unclosed ones is read in linear time (#586 review).
+func TestTextBodyUnclosedLiteralsAreLinear(t *testing.T) {
+	for _, opener := range []string{"<!--", "<![CDATA[", "<?a "} {
+		body := strings.Repeat(opener, 400_000/len(opener))
+		for _, form := range []string{"closed", "unclosed"} {
+			text := "<doc>" + body + "</doc>\n<group>\n{{ x }}\n</group>\n"
+			if form == "unclosed" {
+				text = "<doc>" + body
+			}
+			t.Run(opener+" "+form, func(t *testing.T) {
+				start := time.Now()
+				escapeContentBlocks(text)
+				if d := time.Since(start); d > 500*time.Millisecond {
+					t.Fatalf("escapeContentBlocks took %v on a 400 KB body", d)
+				}
+			})
+		}
+	}
+}
+
+// TestShortTagScanEndsTextBodyAsTextBodyAt: scanShortTags skips a text
+// body up to the end tag textBodyAt finds, not the first literal one
+// (#586 review): the <i> after a comment holding "</vars>" is in the
+// body, where TTP drops it, not a tag of its own.
+func TestShortTagScanEndsTextBodyAsTextBodyAt(t *testing.T) {
+	for _, text := range []string{
+		"<vars>\n<!-- </vars> -->\n<i>\n</vars>\n",
+		"<vars>\n<![CDATA[ </vars> ]]>\n<i>\n</vars>\n",
+		"<vars>\n<?pi </vars> ?>\n<i>\n</vars>\n",
+		"<vars>\n</vars \n<i>\n</vars>\n",
+	} {
+		start, end := textBodyAt(text, 0, false)
+		if start < 0 {
+			t.Fatalf("no body in %q", text)
+		}
+		i := strings.Index(text, "<i>")
+		if i < start || i >= end {
+			t.Fatalf("<i> not in the body of %q", text)
+		}
+		short, warnings := scanShortTags(text)
+		if _, ok := short[i]; ok {
+			t.Errorf("%q: <i> read as a tag", text)
+		}
+		if len(warnings) != 1 || !strings.Contains(warnings[0], "drops") {
+			t.Errorf("%q: warnings %q, want one that TTP drops <i> from the body", text, warnings)
+		}
+	}
+}
