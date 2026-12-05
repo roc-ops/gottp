@@ -163,10 +163,10 @@ test('a varying sentence led by a value is data, not a header, and names no fiel
     assert.ok(!voidLines(tpl).some(l => /duplex|flow-control/.test(l)), tpl);
     const r = await check(bridge, DUPLEX, tpl);
     const out = JSON.stringify(r.samples.map(s => s.output));
-    // The values before the first "," are one phrase, named for what
-    // every first word ends in (review of #518).
-    ['Auto-duplex, Auto-speed', 'unknown', 'Half-duplex, 10Mb/s', 'unsupported'].forEach(v => assert.ok(out.includes(`"${v}"`), `${v} not captured: ${out}\n${tpl}`));
-    assert.ok(/^ {2}\{\{ duplex \| ORPHRASE \}\}, media type is/m.test(tpl), tpl);
+    // The words before the shared words, each ending in ",", are a value
+    // each, named for what the words end in (review 2 of #518).
+    ['Auto-duplex', 'Auto-speed', 'unknown', 'Half-duplex', '10Mb/s', 'unsupported'].forEach(v => assert.ok(out.includes(`"${v}"`), `${v} not captured: ${out}\n${tpl}`));
+    assert.ok(/^ {2}\{\{ duplex \}\}, \{\{ speed \}\}, media type is/m.test(tpl), tpl);
 }));
 
 // --------------------------------------------------- constant lines
@@ -490,7 +490,9 @@ Standard IP access list ops
 
 test('records whose first lines differ in their first word, two in one sample, are one family (#518)', () => {
     const tpl = gc.heuristicTemplate(ACLS);
-    assert.ok(/^\{\{ ip_access_list \}\} IP access list \{\{ \w+ \}\}$/m.test(tpl), tpl);
+    // The start is the list's type, the value after the label its name
+    // (review 2 of #518).
+    assert.ok(/^\{\{ ip_access_list_type \}\} IP access list \{\{ ip_access_list \}\}$/m.test(tpl), tpl);
     assert.ok(!/^(Standard|Extended) IP access list/m.test(tpl), tpl);
 });
 
@@ -506,4 +508,311 @@ admin state is up,
     const r = await gc.checkCandidate(bridge, { samples: [{ name: 's1', text }] }, tpl, { generator: 'heuristic' });
     assert.equal(r.error, '', tpl);
     assert.ok(!/"[^"]*, Dedicated Interface"/.test(JSON.stringify(r.samples[0].output)), `${JSON.stringify(r.samples[0].output)}\n${tpl}`);
+}));
+
+// ------------------------------------------------ review round 2 (#518)
+
+/** captured: the values of every sample's output, as JSON. */
+const outJSON = r => JSON.stringify(r.samples.map(s => s.output));
+
+// Two records whose label phrase differs ("Group name is" and "IP
+// redundancy name is", "Active router is" and "Standby router is") at
+// different places in their records: labels, never one value.
+const STANDBY = `Vlan10 - Group 10
+  State is Active
+  Virtual IP address is 192.0.2.1
+  Authentication text, string "alpha"
+  Active router is 192.0.2.3, priority 110 (expires in 9.5 sec)
+  Priority 110 (configured 110)
+  Group name is "grp-vl10-1" (default)
+Vlan20 - Group 2
+  State is Standby
+  Virtual IP address is 198.51.100.1
+  Standby router is 198.51.100.4, priority 90 (expires in 8.1 sec)
+  Priority 90 (configured 90)
+  IP redundancy name is "grp-vl20-2" (default)
+`;
+
+test('label phrases that differ between records at different places are two lines (#518 review 2)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(STANDBY);
+    assert.ok(/^ {2}Group name is \{\{ \w+/m.test(tpl), tpl);
+    assert.ok(/^ {2}IP redundancy name is \{\{ \w+/m.test(tpl), tpl);
+    assert.ok(/^ {2}Active router is \{\{ \w+/m.test(tpl), tpl);
+    assert.ok(/^ {2}Standby router is \{\{ \w+/m.test(tpl), tpl);
+    const r = await check(bridge, STANDBY, tpl);
+    // ("Active" and "Standby" are the state's values.)
+    assert.ok(!/"(?!state")\w+":"(Group|IP redundancy|Active|Standby)"/.test(outJSON(r)), `${outJSON(r)}\n${tpl}`);
+}));
+
+// Lines of two sub-blocks of one record ("Input:", "Output:") that differ
+// in their label word, a number after it: two lines, the label literal.
+const COUNTERS = `Te0/0/0/1 is up
+  Input:
+     Received 15 broadcast packets, 7 multicast packets
+  Output:
+     Output 3 broadcast packets, 2 multicast packets
+Te0/0/0/2 is up
+  Input:
+     Received 9 broadcast packets, 1 multicast packets
+  Output:
+     Output 4 broadcast packets, 6 multicast packets
+`;
+
+test('a label word before a number is no value start, in sub-blocks of one record (#518 review 2)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(COUNTERS);
+    assert.ok(/^ +Received \{\{ \w+ \| DIGIT \| to_int \}\} broadcast packets/m.test(tpl), tpl);
+    assert.ok(/^ +Output \{\{ \w+ \| DIGIT \| to_int \}\} broadcast packets/m.test(tpl), tpl);
+    const r = await check(bridge, COUNTERS, tpl);
+    assert.ok(!/"(Received|Output) \d+"/.test(outJSON(r)), `${outJSON(r)}\n${tpl}`);
+}));
+
+// The Spanning tree / Storm control pair with a label word after the
+// phrase in place of "is": still two lines, the phrases never a value.
+const FEATURE_WORD = [
+    `Port1/0/1 is up
+  Spanning tree feature enabled on this port
+Port1/0/2 is up
+  Storm control feature disabled on this port
+Port1/0/3 is up
+  Spanning tree feature disabled on this port
+`,
+    `Port1/0/4 is down
+  Storm control feature enabled on this port
+Port1/0/5 is down
+  Spanning tree feature enabled on this port
+`,
+];
+
+test('a label phrase before a label word is no value start (#518 review 2)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(FEATURE_WORD);
+    assert.ok(/^ {2}Spanning tree feature \{\{ \w+ \}\} on this port$/m.test(tpl), tpl);
+    assert.ok(/^ {2}Storm control feature \{\{ \w+ \}\} on this port$/m.test(tpl), tpl);
+    const r = await check(bridge, FEATURE_WORD, tpl);
+    ['Spanning tree', 'Storm control', 'Spanning', 'Storm'].forEach(v => assert.ok(!outJSON(r).includes(`"${v}"`), `${v} captured: ${outJSON(r)}\n${tpl}`));
+}));
+
+// Titles indented under the last row of the table before them, each over a
+// table of its own: no records of a value, so the titles stay literal.
+const LSDB_INDENTED = `        OSPF Router with ID(192.0.2.1) (Process ID 1)
+
+                 Router Link States (Area 0.0.0.2)
+
+Link ID         ADV Router      Age         Seq#
+192.0.2.1       192.0.2.1       00:29:08    0x80000031
+192.0.2.2       192.0.2.2       00:29:09    0x80000066
+
+                 Net Link States (Area 0.0.0.2)
+
+Link ID         ADV Router      Age         Seq#
+198.51.100.1    192.0.2.1       00:29:08    0x80000001
+
+                 Summary Net Link States (Area 0.0.0.2)
+
+Link ID         ADV Router      Age         Seq#
+203.0.113.0     192.0.2.1       00:13:20    0x80000028
+203.0.113.64    192.0.2.2       00:09:16    0x80000054
+`;
+
+test('titles over tables are never value starts (#518 review 2)', () => {
+    const tpl = gc.heuristicTemplate(LSDB_INDENTED);
+    assert.ok(/^ +Router Link States \(Area/m.test(tpl), tpl);
+    assert.ok(/^ +Summary Net Link States \(Area/m.test(tpl), tpl);
+    assert.ok(!/\{\{ link_states/.test(tpl), tpl);
+});
+
+// Session records whose first line ("Session state is …") is missing in
+// one record: most of the record's values would repeat, so they are no
+// repeating line. No lists merge two records; gate 1 fails honestly.
+const SESSIONS = `NeighAddr          LD/RD    RH/RS   State   Int
+192.0.2.2          1/4      Up      Up      Gi0/1
+Session state is UP and using echo function with 50 ms interval.
+Session Host: Software
+OurAddr: 192.0.2.1
+Local Diag: 0, Demand mode: 0, Poll bit: 0
+MinTxInt: 50000, MinRxInt: 50000, Multiplier: 3
+Received MinRxInt: 50000, Received Multiplier: 3
+Rx Count: 1201, Rx Interval (ms) min/max/avg: 1/56/45
+Tx Count: 1305, Tx Interval (ms) min/max/avg: 1/80/46
+Uptime: 00:37:27
+NeighAddr          LD/RD    RH/RS   State   Int
+198.51.100.2       2/7      Up      Up      Gi0/2
+Session Host: Hardware
+OurAddr: 198.51.100.1
+Local Diag: 0, Demand mode: 0, Poll bit: 0
+MinTxInt: 999000, MinRxInt: 999000, Multiplier: 3
+Received MinRxInt: 999000, Received Multiplier: 3
+Rx Count: 85, Rx Interval (ms) min/max/avg: 1/996/868
+Tx Count: 86, Tx Interval (ms) min/max/avg: 1/996/859
+Uptime: 00:01:13
+NeighAddr          LD/RD    RH/RS   State   Int
+203.0.113.2        3/9      Up      Up      Gi0/3
+Session state is UP and not using echo function.
+Session Host: Software
+OurAddr: 203.0.113.1
+Local Diag: 0, Demand mode: 0, Poll bit: 0
+MinTxInt: 1000000, MinRxInt: 1000000, Multiplier: 3
+Received MinRxInt: 1000000, Received Multiplier: 3
+Rx Count: 4428, Rx Interval (ms) min/max/avg: 1/1676/880
+Tx Count: 4435, Tx Interval (ms) min/max/avg: 1/1296/876
+Uptime: 01:02:56
+`;
+
+test('a record missing its start line is no repeating line: no lists, gate 1 fails (#518 review 2)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(SESSIONS);
+    assert.ok(!/joinmatches/.test(tpl), tpl);
+    const r = await gc.checkCandidate(bridge, { samples: [{ name: 's1', text: SESSIONS }] }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    assert.ok(!r.gate1.passed, tpl);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'dropped-match'), JSON.stringify(r.gate1.failures));
+}));
+
+/** strings is every string value in a parse output, depth first. */
+function strings(v, out = []) {
+    if (Array.isArray(v)) v.forEach(x => strings(x, out));
+    else if (v && typeof v === 'object') Object.values(v).forEach(x => strings(x, out));
+    else if (typeof v === 'string') out.push(v);
+    return out;
+}
+// A value that holds the next "label: value" pair (the review's detector).
+const SWALLOWED = /\S\s{2,}[A-Za-z][\w /()-]{0,30}?\s?:\s*\S|\b[A-Za-z]+:\s+\d/;
+
+// "label: value" lines whose value is followed, two spaces or more on, by
+// more "label : value" pairs, or by a label glued to ":" after one space:
+// a value never holds the next pair.
+const PORTS = `voice-port pri
+\tport : 0   lp :  0   sense : PRI         if-state : noShutdown
+\tport : 1   lp :  1   sense : PRI         if-state : Shutdown
+\tport : 2
+Pool Total:  9196386 Used:  2367520 Free:  6828865
+ io Pool Total:    629512 Used:    629429 Free:        83
+`;
+
+test('a label: value never swallows the next pair on its line (#518 review 2)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(PORTS);
+    const r = await gc.checkCandidate(bridge, { samples: [{ name: 's1', text: PORTS }] }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    const bad = strings(r.samples[0].output).filter(v => SWALLOWED.test(v));
+    assert.deepEqual(bad, [], `${tpl}`);
+    assert.ok(/Used: \{\{ \w+ \| DIGIT/.test(tpl), tpl);
+}));
+
+// A legend after a label ("Type: S-Static   D-Dynamic"): its entries are
+// no value of one field.
+const ARP_LEGEND = [
+    `  Type: S-Static   D-Dynamic   O-Openflow   R-Rule   M-Multiport
+IP address      MAC address    VLAN     Interface    Aging Type
+192.0.2.1       0001-0002-0003 10       GE1/0/1      18    D
+192.0.2.2       0001-0002-0004 10       GE1/0/2      19    D
+`,
+    `  Type: S-Static   D-Dynamic   M-Multiport   I-Invalid
+IP address      MAC address    VLAN     Interface    Aging Type
+198.51.100.7    0001-0002-0009 20       GE1/0/7      N/A   S
+`,
+];
+
+test('a legend after a label is no value (#518 review 2)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(ARP_LEGEND);
+    const r = await gc.checkCandidate(bridge, { samples: ARP_LEGEND.map((text, i) => ({ name: `s${i}`, text })) }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    const bad = r.samples.flatMap(s => strings(s.output)).filter(v => /S-Static|D-Dynamic/.test(v));
+    assert.deepEqual(bad, [], tpl);
+}));
+
+// Two sentences behind one lead word, of one length, in every sample: two
+// lines, never one line of captured words.
+const BGP_SUMMARY = [
+    `BGP router identifier 192.0.2.1, local AS number 65001
+BGP table version is 9, main routing table version 9
+BGP activity 24/0 prefixes, 25/0 paths, scan interval 60 secs
+
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+192.0.2.2       4        65002     100     101        9    0    0 01:00:00        5
+`,
+    `BGP router identifier 198.51.100.1, local AS number 65010
+BGP table version is 790, main routing table version 790
+BGP activity 30/2 prefixes, 31/2 paths, scan interval 60 secs
+
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+198.51.100.2    4        65011     200     201      790    0    0 2d01h           7
+`,
+];
+
+test('two sentences behind one lead word are two lines (#518 review 2)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(BGP_SUMMARY);
+    assert.ok(/^BGP table version is \{\{ \w+/m.test(tpl), tpl);
+    assert.ok(/^BGP activity \{\{ \w+/m.test(tpl), tpl);
+    assert.ok(!/^BGP \{\{/m.test(tpl), tpl);
+    const r = await check(bridge, BGP_SUMMARY, tpl);
+    assert.ok(!/"(table|activity)"/.test(outJSON(r)), outJSON(r));
+}));
+
+// Header lines of two lengths that read alike: one template line.
+test('two statement lines that read alike are one line (#518 review 2)', () => {
+    // (Columns padded as a device pads them; trailing blanks kept.)
+    const tpl = gc.heuristicTemplate([
+        "server                                  source                                  stratum  version   last     receive\n198.51.100.147                           Loopback 1                              \n203.0.113.19                            Loopback 1                                 5       1      00:00:39   synced\n\nbroadcast client mode is not enabled\nSNTP Authentication is not enabled\n",
+        "server               source               stratum    version    last     receive         learn-from       interface           vrf    failed-auth-pkts\n198.51.100.147        Loopback 1           -          -                    -                -              -               Default       0         \n198.51.100.19         Loopback 1           5          4         00:00:20   synced           -              -               Default       0         \n  \n broadcast client mode is not enabled\n SNTP Authentication is not enabled\n",
+    ]);
+    const lines = tpl.split('\n').filter(l => /\{\{/.test(l) && !/_start_/.test(l));
+    assert.equal(new Set(lines).size, lines.length, tpl);
+});
+
+// A table's header over dashes, beside another table's shorter header
+// with the same first words: a header, never a statement.
+const SWITCHPORT = [
+    "Port : gi1/0/1\nPort Mode: Access\nGvrp Status: disabled\nIngress Filtering: true\nAcceptable Frame Type: all\nIngress UnTagged VLAN ( NATIVE ): 1\nProtected: Disabled\n\nPort is member in:\n\nVlan               Name               Egress rule Port Membership Type\n---- -------------------------------- ----------- --------------------\n101              users101                Tagged           Static\n102              users102                Tagged           Static\n\n\nForbidden VLANS:\nVlan               Name\n---- --------------------------------\n\n\nClassification rules:\n\nProtocol based VLANs:\n  Group ID   Vlan ID\n------------ -------\n\n\nMac based VLANs:\n  Group ID   Vlan ID\n------------ -------\n\n\nSubnet based VLANs:\n  Group ID   Vlan ID\n------------ -------\n",
+    "Added by: D-Default, S-Static, G-GVRP, R-Radius Assigned VLAN, T-Guest VLAN, V-Voice VLAN\nPort : gi1/0/1\nPort Mode: Trunk\nGvrp Status: disabled\nIngress Filtering: true\nAcceptable Frame Type: admitAll\nIngress UnTagged VLAN ( NATIVE ): 4094\nProtected: Disabled\n\nPort is member in:\n\nVlan               Name               Egress rule     Added by\n---- -------------------------------- ----------- ----------------\n130             apps_os                 Tagged           S\n4094               NULL                Untagged          S\n\n\nForbidden VLANS:\nVlan               Name\n---- --------------------------------\n\n\nClassification rules:\n\nProtocol based VLANs:\n  Group ID   Vlan ID\n------------ -------\n\n\nMac based VLANs:\n  Group ID   Vlan ID\n------------ -------\n",
+];
+
+test('a line over dashes is a header, not a statement (#518 review 2)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(SWITCHPORT);
+    assert.ok(!/^Vlan Name[^\n]*\{\{ (?!_start_)/m.test(tpl), tpl);
+    // Its rows are read under its columns.
+    assert.ok(/\{\{ egress_rule \}\} \{\{ port_membership_type \}\}/.test(tpl), tpl);
+    const r = await gc.checkCandidate(bridge, { samples: SWITCHPORT.map((text, i) => ({ name: `s${i}`, text })) }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    assert.ok(!r.samples.flatMap(s => strings(s.output)).some(v => /Egress|Membership/.test(v)), `${outJSON(r)}\n${tpl}`);
+}));
+
+// "from {{ a }} to {{ b }}": b is named from "to", never from "from".
+test('a value is never named from a word before another value (#518 review 2)', () => {
+    const tpl = gc.heuristicTemplate(`5 in use, 5 most used
+NAT from any:192.0.2.9, 192.0.2.10/31, 192.0.2.12/30,
+192.0.2.16/28, 192.0.2.32/29,
+192.0.2.44/31 to any:0.0.0.0
+flags idle 277:05:26 timeout 0:00:00
+NAT from inside:192.0.2.150 to outside:203.0.113.252 flags s idle 0:01:37 timeout 0:00:00
+`);
+    assert.ok(/ to \{\{ to\b/.test(tpl), tpl);
+    assert.ok(!/ to \{\{ from\b/.test(tpl), tpl);
+});
+
+// Dot leaders of one to three dots after a longer label, and a section's
+// "Label:" line with nothing after it: labels, never values.
+const LLDP_DETAIL = [
+    `Local port1.0.1:
+  Chassis ID ....................... 0001.0002.0003
+  System Capabilities - Supported .. Bridge, Router
+  Port & Protocol VLAN - Supported . Yes
+  Inventory Management:
+       Serial Number ............... A1
+       Model Name .................. X1
+`,
+    `Local port1.0.2:
+  Chassis ID ....................... 0001.0002.0004
+  System Capabilities - Supported .. Bridge
+  Port & Protocol VLAN - Supported . No
+  Inventory Management:
+       Serial Number ............... B2
+       Model Name .................. Y2
+`,
+];
+
+test('short dot leaders and a section label line are labels (#518 review 2)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(LLDP_DETAIL);
+    assert.ok(/^ {2}Inventory Management:/m.test(tpl), tpl);
+    const r = await check(bridge, LLDP_DETAIL, tpl);
+    const bad = r.samples.flatMap(s => strings(s.output)).filter(v => /Supported|Management:|Capabilities|Protocol VLAN/.test(v));
+    assert.deepEqual(bad, [], `${outJSON(r)}\n${tpl}`);
+    ['Bridge, Router', 'Yes', 'No'].forEach(v => assert.ok(outJSON(r).includes(`"${v}"`), `${v}: ${outJSON(r)}\n${tpl}`));
 }));
