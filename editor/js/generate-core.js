@@ -76,7 +76,14 @@
     //    shapes, is one list group with a line per shape (#520), and rows
     //    with a right-aligned first column are a table (#513); the
     //    check of version 15 runs on those groups.
-    const GENERATOR_VERSION = 'generate-core/17';
+    // 17: key=value flags hold no `=`; brackets and commas glued alike to
+    //    every value of a header-less column are literal text; a title
+    //    between separators is no header; names by kind (IPv6, prefix,
+    //    `age` for durations, `interface` only for an interface shape)
+    //    (#519).
+    // 18: two labels right-aligned on their colon are one level, not a
+    //    section, when their columns show the indent is padding (#515).
+    const GENERATOR_VERSION = 'generate-core/18';
 
     // ------------------------------------------------------------ samples
 
@@ -786,7 +793,7 @@
             const p = i > 0 && lines[i - 1].kind !== 'blank' && lines[i - 1].kind !== 'sep' ? lines[i - 1] : null;
             const outdented = depth > 0 && L.kind === 'data' && p && n && /^ +$/.test(lines[0].indent) && /^ *$/.test(L.indent) &&
                 L.indent.length === lines[0].indent.length - 1 && p.indent.length > L.indent.length && n.indent === p.indent && !/:$/.test(L.tokens[L.tokens.length - 1].text);
-            if (depth < 3 && n && !outdented && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 && !(colonAligned(L, n) && runs[i] >= 3) && !rightAligned(L, n) &&
+            if (depth < 3 && n && !outdented && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 && !(colonAligned(L, n) && runs[i] >= 3) && !paddedLabels(lines, i) && !rightAligned(L, n) &&
                 (L.kind === 'data' || (L.tokens.length >= 2 && !/\d/.test(n.tokens[0].text)))) {
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
@@ -900,6 +907,73 @@
             if (r[1] - r[0] >= 3 && heads.has(key(lines[r[0]])) && shallow(r)) out[r[0]] = 1;
         });
         return out;
+    }
+
+    /**
+     * colonCols is the columns of a label line's label colons: its first
+     * (colonAt), then each later ":" after a letter or ")" (spaces
+     * between them allowed) and before a space or the line's end, so a
+     * second column of labels ("Used:", "Packet - Total   :") counts and
+     * a colon inside a value ("scale:8M", "00:37:36") doesn't. [] for a
+     * line with no label colon.
+     */
+    function colonCols(L) {
+        if (!L.colonCols) {
+            const first = colonAt(L);
+            L.colonCols = first < 0 ? [] : [first];
+            if (first >= 0) for (const m of L.raw.slice(first + 1).matchAll(/[A-Za-z)] *:(?= |$)/g)) L.colonCols.push(first + 1 + m.index + m[0].length - 1);
+        }
+        return L.colonCols;
+    }
+
+    /** valueAt is the column where the value after a label line's first colon starts, or -1. */
+    function valueAt(L) {
+        const c = colonAt(L);
+        if (c < 0) return -1;
+        const m = L.raw.slice(c + 1).match(/^\s+(?=\S)/);
+        return m ? c + 1 + m[0].length : -1;
+    }
+
+    /**
+     * paddedLabels: the label: value line lines[i] (kvOf) and the deeper
+     * lines under it are one block of labels right-aligned on its colons (#515), not a
+     * section, even when the run of aligned labels is too short for
+     * alignRuns (two lines can line up by chance). Each deeper line, up to
+     * a blank line or one no deeper than lines[i], is a label: value line with
+     * every label colon in one of lines[i]'s colon columns and a value;
+     * and the first (n) shows it is padding:
+     *  - n and lines[i] share two or more colon columns (two columns of
+     *    labels: "Main Pool Total:  9196 Used: …" over " Aux Pool Total:
+     *    62 Used: …");
+     *  - n's colon is in one of lines[i]'s later colon columns (a right
+     *    column running on below the left one); or
+     *  - n's value starts where lines[i]'s does, and so does the value of
+     *    the line before or after them at lines[i]'s indent, a label line
+     *    with its colon elsewhere (a block of labels whose values start in
+     *    one column: " LACP Status:     Disabled", " Ingress Rate Limit:
+     *    Disabled", "  Egress Rate Limit:  Disabled").
+     * A heading with no value ("MAC address information:"), a child line
+     * whose colon matches its parent's once per parent ("Interface: Gi1"
+     * over "  Address: …"), and a section whose other lines aren't
+     * aligned ("Temp default-gateway addr:" over "Next timer fires
+     * after:" and "Retry count:") stay sections.
+     */
+    function paddedLabels(lines, i) {
+        const L = lines[i];
+        const n = lines[i + 1];
+        const cols = colonCols(L);
+        if (!n || !L.kv || cols.length === 0 || valueAt(L) < 0) return false;
+        let j = i + 1;
+        for (; j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length; j++) {
+            const c = colonCols(lines[j]);
+            if (!lines[j].kv || c.length === 0 || valueAt(lines[j]) < 0 || !c.every(x => cols.includes(x))) return false;
+        }
+        const nc = colonCols(n);
+        if (nc.filter(x => cols.includes(x)).length >= 2 || cols.indexOf(nc[0]) > 0) return true;
+        if (valueAt(n) !== valueAt(L)) return false;
+        const sibling = k => k >= 0 && k < lines.length && lines[k].kind !== 'blank' && lines[k].indent === L.indent && colonAt(lines[k]) >= 0 &&
+            colonAt(lines[k]) !== colonAt(L) && valueAt(lines[k]) === valueAt(L);
+        return sibling(i - 1) || sibling(j);
     }
 
     /** colonAligned: L and n are label lines with their colons in one column (labels right-aligned, #515). */
