@@ -63,16 +63,29 @@ const FORTINET = [
 
 // ------------------------------------------------------------- #523 hang
 
+// How long the two log lines may take (#583 treatment, #576 review): a few
+// milliseconds on a laptop, but the #523 hang took minutes, so 10 s still
+// catches it with room for a slow, shared CI runner.
+// GOTTP_HEURISTIC_LARGE_MS sets a tighter local bound, as below.
+const LOG_MS = Number(process.env.GOTTP_HEURISTIC_LARGE_MS) > 0 ? Number(process.env.GOTTP_HEURISTIC_LARGE_MS) : 10000;
+
 test('the heuristic returns quickly on long key=value log lines (#523)', async () => {
-    const r = await timed(FORTINET.join('\n') + '\n', 5000);
-    assert.ok(!r.timeout, 'heuristicTemplate did not return within 5 s');
-    assert.ok(r.ms < 2000, `took ${r.ms} ms`);
+    const limit = Math.max(30000, 2 * LOG_MS);
+    const r = await timed(FORTINET.join('\n') + '\n', limit);
+    assert.ok(!r.timeout, `heuristicTemplate did not return within ${limit / 1000} s`);
+    assert.ok(r.ms < LOG_MS, `took ${r.ms} ms`);
     assert.match(r.tpl, /<group /);
 });
 
-// How long a large input may take: a few seconds locally, with room for a
-// slow CI runner.
-const LARGE_MS = 8000;
+// How long a large input may take (#583). The #523 hang took minutes; these
+// cases take about 2 s on a laptop, but 8-9 s on a slow, shared CI runner,
+// so a bound near the laptop's time fails at random. 30 s still catches a
+// #523-class hang and leaves CI 3x the slowest time seen. For a tighter
+// local check (a slowdown, not a hang), set GOTTP_HEURISTIC_LARGE_MS, e.g.
+//   GOTTP_HEURISTIC_LARGE_MS=5000 node --test editor/test/generate-construction.test.js
+const LARGE_MS = Number(process.env.GOTTP_HEURISTIC_LARGE_MS) > 0 ? Number(process.env.GOTTP_HEURISTIC_LARGE_MS) : 30000;
+// The worker is stopped past this, so a hang fails the test instead of the run.
+const LARGE_TIMEOUT_MS = Math.max(60000, 2 * LARGE_MS);
 
 /** rng is a small seeded generator, so a failure reproduces. */
 function rng(seed) {
@@ -113,8 +126,8 @@ test('the heuristic returns in a few seconds on large inputs (#523)', async () =
     ];
     for (const [name, lines, opts] of cases) {
         const samples = Array.isArray(lines) && typeof lines[0] === 'string' ? lines.join('\n') + '\n' : lines;
-        const r = await timed(samples, 30000, opts);
-        assert.ok(!r.timeout, `${name}: heuristicTemplate did not return within 30 s`);
+        const r = await timed(samples, LARGE_TIMEOUT_MS, opts);
+        assert.ok(!r.timeout, `${name}: heuristicTemplate did not return within ${LARGE_TIMEOUT_MS / 1000} s`);
         assert.ok(r.ms < LARGE_MS, `${name}: took ${r.ms} ms`);
         assert.match(r.tpl, /<group /, name);
     }
