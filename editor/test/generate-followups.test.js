@@ -64,6 +64,8 @@ test('a value is named from the words after it only when it is a number, up to a
     assert.equal(nameOf(parts({ type: 'prefix' }, 'oob', 'UP/UP', 'Static')), '');
     assert.equal(nameOf(parts({ type: 'digit' }, 'router', 'INCOMPLETE')), '');
     assert.equal(nameOf(parts({ type: 'digit' }, 'unnumbered', 'protocol-up/link-up/admin-up')), '');
+    // A unit after any value still names it with the label before.
+    assert.deepEqual([...counterNames(parts('Input', '(normal):', '#', 'packets,', { type: 'word' }, 'bytes')).values()], ['packets', 'bytes']);
     // A number: the words stop at an all-caps word or a slash word.
     assert.equal(nameOf(parts('#', 'routes', 'BGP', 'learned')), 'routes');
     assert.equal(nameOf(parts('#', 'ports', 'up/down')), 'ports');

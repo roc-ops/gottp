@@ -2272,6 +2272,9 @@
             // cells ("1 Up Up Very long description", "192.0.2.0/24 oob
             // UP/UP Static").
             const nameAfter = [];
+            // (A unit after any value still names it with the label before:
+            // "packets, {{ input_normal_bytes }} bytes", the value maybe "-".)
+            if (!numeric && afterAll.length && afterAll.every(w => w && UNIT_WORD.test(w))) nameAfter.push(...afterAll);
             if (numeric) {
                 for (let k = at; k < to; k++) {
                     const w = afterAll[k - at];
