@@ -411,29 +411,6 @@ test('alignSets: an interface name never lines up with an uptime, nor a pair of 
     assert.equal(counters.length, 2);
 });
 
-test('an interface name never lines up with an uptime, nor a label word with a cell further off (#520)', withEngine(async (t, bridge) => {
-    const routes = [
-        'C        192.0.2.0/24 is directly connected, Serial0/0',
-        'C        192.0.2.64/26 is directly connected, Serial0/1',
-        'S        198.51.100.0/24 is directly connected, Null0',
-        'O        203.0.113.0/25 is a summary, 7w0d, Null0',
-        '',
-    ].join('\n');
-    const counters = [
-        '\t\tOutgoing calls\t\t\t\t0',
-        '\t\t\tPhysical Interface down\t\t\t0',
-        '\t\t\tCause Class 0 (normal event)\t\t0',
-        '\t\t\tCause Class 1 (normal event)\t\t0',
-        '',
-    ].join('\n');
-    for (const [name, text, apart] of [['routes', routes, ['7w0d,', 'Serial0/0']], ['counters', counters, ['down', '(normal']]]) {
-        const { r, fail } = await check(bridge, [{ name, text }]);
-        r.samples[0].output.flatMap(o => Object.values(o)).forEach(rows => fieldsOf([].concat(rows)).forEach((vals, k) => {
-            assert.ok(!(vals.includes(apart[0]) && vals.includes(apart[1])), `${name} ${k}: ${vals}\n${fail}`);
-        }));
-    }
-}));
-
 test('a row whose one cell in three or fewer leads with another kind of value still joins its run (#520)', withEngine(async (t, bridge) => {
     const text = [
         'Legends: WTR - Wait Before Up',
