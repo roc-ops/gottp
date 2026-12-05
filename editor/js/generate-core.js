@@ -2776,19 +2776,29 @@
             // other row has ("Gi1/0/9  down  1500" among rows with an
             // address, #520). A line led by a word ("O  10.0.0.0/8 …") keeps
             // its word as literal text, and one holding a date-time or
-            // duration (#514) keeps it one value.
+            // duration (#514) keeps it one value. Its cells start with a
+            // value of the kind the row's do (kindsFit), all but a third at
+            // most ("# 10" under "0"): "0 errors   0 dropped" is a counter
+            // line of two labelled values, not a row of "0   broadcast
+            // packets".
             const joins = new Set();
             const isPlain = x => x && (x.kind === 'table' ? !x.header && !x.eq : joins.has(x));
             const edge = (x, last) => (x.kind === 'table' ? x.rows[last ? x.rows.length - 1 : 0] : x.line);
             const fitsRun = (L, R, after) => L.kind === 'data' && !L.kv && L.tokens.length >= 2 && L.sample === R.sample &&
                 L.index === R.index + (after ? 1 : -1) && (L.indent === R.indent || rightAligned(L, R)) && chunksOf(L).length >= 2 && chunksOf(L).length === chunksOf(R).length &&
-                /\d/.test(L.tokens[0].text) && tokType(L.tokens[0].text) === tokType(R.tokens[0].text) && L.vtokens.length === L.tokens.length;
+                /\d/.test(L.tokens[0].text) && tokType(L.tokens[0].text) === tokType(R.tokens[0].text) && L.vtokens.length === L.tokens.length &&
+                chunksOf(L).filter((ch, k) => !kindsFit(new Set([kindOf(ch[0].text)]), new Set([kindOf(chunksOf(R)[k][0].text)]))).length * 3 <= chunksOf(L).length;
             for (let changed = true; changed;) {
                 changed = false;
                 items.forEach((x, k) => {
                     if (x.kind !== 'stmt' || joins.has(x)) return;
+                    // (Or a row of any plain run of two or more rows in the
+                    // list, as if it stood next to it: "ae0.0  up  default
+                    // untagged unblocked" before a run of the same cells.)
+                    const far = () => items.some((y, m) => y.kind === 'table' && !y.header && !y.eq && y.rows.length >= 2 &&
+                        y.rows.some(R => fitsRun(x.line, Object.assign({}, R, { index: x.line.index + (m > k ? 1 : -1) }), m < k)));
                     if ((isPlain(items[k - 1]) && fitsRun(x.line, edge(items[k - 1], true), true)) ||
-                        (isPlain(items[k + 1]) && fitsRun(x.line, edge(items[k + 1], false), false))) {
+                        (isPlain(items[k + 1]) && fitsRun(x.line, edge(items[k + 1], false), false)) || far()) {
                         joins.add(x);
                         changed = true;
                     }
@@ -3146,66 +3156,94 @@
 
     /**
      * columnTypes sets each table instance's column types (c.types) and,
-     * with no header, its literal columns (c.lits) and value-type names,
-     * over the rows of every instance in set (instances with one set of
-     * columns). Each row gets its instance (r.col).
+     * with no header, its literal columns (c.lits), over the rows of every
+     * instance in its set (instances with one set of columns), and the
+     * value-type names of the columns, once over every set of sets (one
+     * group's, #520). Each row gets its instance (r.col).
      */
-    function columnTypes(set, header) {
-        // Column types over every row of every instance.
-        const values = new Map();
-        set.forEach(c => c.rows.forEach(r => Object.entries(r.cells).forEach(([n, toks]) => {
-            if (!values.has(n)) values.set(n, []);
-            values.get(n).push(toks);
-        })));
-        // A cell of several words makes its column a table cell: words one
-        // space apart, as many as there are; a cell that overflowed, a wide
-        // one (#513).
-        const wide = new Set(set.flatMap(c => [...(c.wide || [])]));
-        const types = new Map();
-        values.forEach((vals, n) => {
-            types.set(n, wide.has(n) ? 'wide' : vals.some(v => v.length > 1) ? 'cell' : colType(vals.map(v => tokType(v[0]))));
+    function columnTypes(sets, header) {
+        // Column types over every row of every instance of a set: each set
+        // (a row shape, #520) keeps its own.
+        const valuesOf = set => {
+            const values = new Map();
+            set.forEach(c => c.rows.forEach(r => Object.entries(r.cells).forEach(([n, toks]) => {
+                if (!values.has(n)) values.set(n, []);
+                values.get(n).push(toks);
+            })));
+            return values;
+        };
+        const info = sets.map(set => {
+            const values = valuesOf(set);
+            // A cell of several words makes its column a table cell: words
+            // one space apart, as many as there are; a cell that
+            // overflowed, a wide one (#513).
+            const wide = new Set(set.flatMap(c => [...(c.wide || [])]));
+            const types = new Map();
+            values.forEach((vals, n) => {
+                types.set(n, wide.has(n) ? 'wide' : vals.some(v => v.length > 1) ? 'cell' : colType(vals.map(v => tokType(v[0]))));
+            });
+            return { set, values, types, lits: new Map(), prev: new Map() };
         });
-        // A table with no header (#519): connecting words in every row stay
-        // literal, and the columns are named by their values.
-        const lits = new Map(); // column name → its literal text
+        // A table with no header (#519): connecting words in every row of a
+        // set stay literal, and the columns are named by their values: one
+        // name per column over every set of the group (#520), so a column
+        // that holds an address in one shape and "Local" in another is one
+        // field, not ip_2 on one line and col3 on the other.
         if (!header) {
-            const rows = set.flatMap(c => c.rows);
+            info.forEach(x => {
+                const rows = x.set.flatMap(c => c.rows);
+                let prev = '';
+                x.set[0].names.forEach(n => {
+                    const vals = x.values.get(n) || [];
+                    const one = vals.length === rows.length && vals.every(v => v.length === 1 && v[0] === vals[0][0]) ? vals[0][0] : null;
+                    if (rows.length >= 2 && one !== null && literalCell(one)) {
+                        x.lits.set(n, one);
+                        prev = isAnchor(one) && !STOPWORDS.has(one.toLowerCase()) ? snake(one) : '';
+                        return;
+                    }
+                    x.prev.set(n, prev);
+                    prev = '';
+                });
+            });
+            // The columns in the order they stand: by their median start.
+            const at = new Map();
+            info.forEach(x => setPositions(x.set).forEach((p, i) => {
+                const n = x.set[0].names[i];
+                if (!at.has(n) || p.s < at.get(n)) at.set(n, p.s);
+            }));
             const rename = new Map();
             const used = new Set();
-            let prev = '';
-            set[0].names.forEach(n => {
-                const vals = values.get(n) || [];
-                const one = vals.length === rows.length && vals.every(v => v.length === 1 && v[0] === vals[0][0]) ? vals[0][0] : null;
-                if (rows.length >= 2 && one !== null && literalCell(one)) {
-                    lits.set(n, one);
-                    prev = isAnchor(one) && !STOPWORDS.has(one.toLowerCase()) ? snake(one) : '';
-                    return;
-                }
-                const want = vals.every(v => v.length === 1) ? typeName(vals.map(v => v[0])) || prev : prev;
-                prev = '';
+            [...at.keys()].sort((a, b) => at.get(a) - at.get(b)).forEach(n => {
+                const own = info.filter(x => x.prev.has(n));
+                if (own.length === 0) return;
+                const vals = own.flatMap(x => x.values.get(n) || []);
+                const prevs = new Set(own.map(x => x.prev.get(n)));
+                const prev = prevs.size === 1 ? [...prevs][0] : '';
+                const want = vals.length && vals.every(v => v.length === 1) ? typeName(vals.map(v => v[0])) || prev : prev;
                 if (!want) return;
                 rename.set(n, freeName(used, want));
             });
             if (rename.size) {
-                set.forEach(c => {
-                    c.names = c.names.map(n => rename.get(n) || n);
-                    c.rows.forEach(r => {
-                        r.cells = Object.fromEntries(Object.entries(r.cells).map(([n, v]) => [rename.get(n) || n, v]));
+                info.forEach(x => {
+                    x.set.forEach(c => {
+                        c.names = c.names.map(n => rename.get(n) || n);
+                        c.rows.forEach(r => {
+                            r.cells = Object.fromEntries(Object.entries(r.cells).map(([n, v]) => [rename.get(n) || n, v]));
+                        });
                     });
-                });
-                rename.forEach((to, from) => {
-                    types.set(to, types.get(from));
-                    if (lits.has(from)) lits.set(to, lits.get(from));
+                    const re = m => new Map([...m].map(([n, v]) => [rename.get(n) || n, v]));
+                    x.types = re(x.types);
+                    x.lits = re(x.lits);
                 });
             }
         }
-        set.forEach(c => {
-            c.types = types;
-            c.lits = lits;
+        info.forEach(x => x.set.forEach(c => {
+            c.types = x.types;
+            c.lits = x.lits;
             c.rows.forEach(r => {
                 r.col = c;
             });
-        });
+        }));
     }
 
     /**
@@ -3272,42 +3310,102 @@
     }
 
     /**
-     * alignSets names the columns of a headerless table's sets (#520: one
-     * per row shape) by where they are: each set's columns are lined up
-     * with those of the set with the most rows, in order, by their median
-     * start or end position, and take their names. A column with no match
-     * gets a name of its own. So a column keeps one name on every line of
-     * the group ("speed" is col7 whether a row's reason is "none" or "Link
-     * not connected"). Renames each instance's names and cells in place.
+     * setPositions is a headerless table set's columns' median start and
+     * end positions, in its names' order.
+     */
+    function setPositions(set) {
+        const names = set[0].names;
+        const at = names.map(() => ({ s: [], e: [] }));
+        set.forEach(c => c.rows.forEach(r => {
+            let k = 0;
+            names.forEach((n, i) => {
+                const toks = r.cells[n];
+                if (!toks || !toks.length || k >= r.line.tokens.length) return;
+                at[i].s.push(r.line.tokens[k].start);
+                k = Math.min(k + toks.length, r.line.tokens.length);
+                at[i].e.push(r.line.tokens[k - 1].end);
+            });
+        }));
+        const med = xs => (xs.length ? xs.slice().sort((a, b) => a - b)[xs.length >> 1] : -99);
+        return at.map(a => ({ s: med(a.s), e: med(a.e) }));
+    }
+
+    /**
+     * kindOf is a token's kind of value: num (a number), ip, prefix, mac,
+     * iface (an interface name: Serial0/0, Null0), digit (another value
+     * with a digit) or word.
+     */
+    function kindOf(tok) {
+        const t = tokType(tok);
+        if (t === 'digit' && INTERFACE.test(tok)) return 'iface';
+        return t === 'int' || t === 'sint' || t === 'float' ? 'num' : t;
+    }
+
+    /**
+     * setKinds is the kinds of value (kindOf) each column of a set holds; a
+     * cell of several words is a word.
+     */
+    function setKinds(set) {
+        return set[0].names.map(n => {
+            const kinds = new Set();
+            set.forEach(c => c.rows.forEach(r => {
+                const v = r.cells[n];
+                if (!v || !v.length) return;
+                kinds.add(v.length > 1 ? 'word' : kindOf(v[0]));
+            }));
+            return kinds;
+        });
+    }
+
+    /**
+     * kindsFit: two columns may be one when they hold a kind of value in
+     * common (a number and another value with a digit count as one: "3222"
+     * and "3222?"). A number never lines up with a word, an address with a
+     * word, a MAC with a number or an interface name with an uptime.
+     */
+    function kindsFit(a, b) {
+        if (a.size === 0 || b.size === 0) return true;
+        const num = k => k === 'num' || k === 'digit';
+        return [...a].some(x => b.has(x) || (num(x) && [...b].some(num)));
+    }
+
+    /**
+     * alignSets lines up the columns of a headerless table's sets (#520:
+     * one per row shape) by where they are and what they hold. The sets,
+     * most rows first, each join the first cluster whose first set (its
+     * reference) they line up with: in order, by their median start or end
+     * position, each pair of a kind (kindsFit), and every column of the
+     * narrower of the two matched. A set's columns take the names of the
+     * reference's they match, and one with no match a name of its own, so
+     * a column keeps one name on every line of its cluster ("speed" is
+     * col7 whether a row's reason is "none" or "Link not connected"). A
+     * set that lines up with no cluster's reference starts its own: a
+     * number column under another shape's word column is no match, nor is
+     * one that leaves out a column that lines up with another as well as
+     * the one it matched, or matches two columns more than SKIP apart, nor a set with a column of words and numbers
+     * both; a shape with no confident match is read as a table of its own. Renames
+     * each instance's names and cells in place; returns the clusters, each
+     * a list of sets.
      */
     function alignSets(sets) {
-        const posOf = set => {
-            const names = set[0].names;
-            const at = names.map(() => ({ s: [], e: [] }));
-            set.forEach(c => c.rows.forEach(r => {
-                let k = 0;
-                names.forEach((n, i) => {
-                    const toks = r.cells[n];
-                    if (!toks || !toks.length || k >= r.line.tokens.length) return;
-                    at[i].s.push(r.line.tokens[k].start);
-                    k = Math.min(k + toks.length, r.line.tokens.length);
-                    at[i].e.push(r.line.tokens[k - 1].end);
-                });
-            }));
-            const med = xs => (xs.length ? xs.slice().sort((a, b) => a - b)[xs.length >> 1] : -99);
-            return at.map(a => ({ s: med(a.s), e: med(a.e) }));
-        };
         const size = set => set.reduce((n, c) => n + c.rows.length, 0);
-        const ref = sets.reduce((a, b) => (size(b) > size(a) ? b : a));
-        const rp = posOf(ref);
-        const rn = ref[0].names;
-        let next = Math.max(0, ...sets.flatMap(set => set[0].names.map(n => Number((/^col(\d+)$/.exec(n) || [0, 0])[1])))) + 1;
+        const order = sets.slice().sort((a, b) => size(b) - size(a));
         const SKIP = 4;
-        sets.forEach(set => {
-            if (set === ref) return;
-            const sp = posOf(set);
+        // The names a set's columns take from ref's, or null when they
+        // don't line up.
+        // A set with a column of words and numbers both ("--" in some rows,
+        // a speed in others) was sliced by position alone: it may hold one
+        // column's values under another's in some rows, so it lines up
+        // with no other set.
+        const mixed = kinds => kinds.some(k => k.has('word') && (k.has('num') || k.has('digit') || k.has('iface')));
+        const match = (set, ref) => {
+            const sp = setPositions(set);
+            const rp = ref.pos;
+            const sk = setKinds(set);
+            if (mixed(sk) || mixed(ref.kinds)) return null;
             const sn = set[0].names;
-            const cost = (i, j) => Math.min(Math.abs(sp[i].s - rp[j].s), Math.abs(sp[i].e - rp[j].e));
+            const rn = ref.set[0].names;
+            const cost = (i, j) => (kindsFit(sk[i], ref.kinds[j]) ? Math.min(Math.abs(sp[i].s - rp[j].s), Math.abs(sp[i].e - rp[j].e)) : Infinity);
             // d[i][j]: the cheapest lining up of sn[0..i) with rn[0..j).
             const d = Array.from({ length: sn.length + 1 }, () => new Array(rn.length + 1).fill(Infinity));
             d[0][0] = 0;
@@ -3319,17 +3417,45 @@
                 }
             }
             const to = new Map();
-            for (let i = sn.length, j = rn.length; i > 0;) {
-                if (j > 0 && d[i][j] === d[i - 1][j - 1] + cost(i - 1, j - 1)) {
+            for (let i = sn.length, j = rn.length; i > 0 || j > 0;) {
+                if (i > 0 && j > 0 && d[i][j] === d[i - 1][j - 1] + cost(i - 1, j - 1)) {
                     to.set(sn[i - 1], rn[j - 1]);
                     i--;
                     j--;
-                } else if (d[i][j] === d[i - 1][j] + SKIP) {
+                } else if (i > 0 && d[i][j] === d[i - 1][j] + SKIP) {
                     i--;
                 } else j--;
             }
-            sn.forEach(n => {
-                if (!to.has(n)) to.set(n, `col${next++}`);
+            if (to.size !== Math.min(sn.length, rn.length)) return null;
+            // Each pair stands within SKIP of the other: one further off
+            // ("down" of "Physical Interface down  0" under "(normal" of
+            // "Cause Class 0 (normal event)  0") is a guess.
+            if ([...to].some(([n, m]) => cost(sn.indexOf(n), rn.indexOf(m)) > SKIP)) return null;
+            // A column left out that would line up as well with a column
+            // of the other set makes the match a guess ("Idle (Admin)":
+            // "Idle" or "(Admin)" under "558720"): no match.
+            // (As well: within SKIP, and closer than SKIP more than the
+            // other column's own match.)
+            const si = new Map(sn.map((n, i) => [n, i]));
+            const ri = new Map(rn.map((m, j) => [m, j]));
+            const by = new Map([...to].map(([n, m]) => [ri.get(m), si.get(n)]));
+            const guess = sn.some((n, i) => !to.has(n) && rn.some((m, j) => cost(i, j) <= SKIP && (!by.has(j) || cost(i, j) < cost(by.get(j), j) + SKIP))) ||
+                rn.some((m, j) => !by.has(j) && sn.some((n, i) => cost(i, j) <= SKIP && (!to.has(n) || cost(i, j) < cost(i, ri.get(to.get(n))) + SKIP)));
+            return guess ? null : to;
+        };
+        const clusters = [];
+        order.forEach(set => {
+            let to = null;
+            const into = clusters.find(cl => (to = match(set, cl.ref)));
+            if (!into) {
+                // (A column of its own is named after the reference's.)
+                const next = Math.max(0, ...set[0].names.map(n => Number((/^col(\d+)$/.exec(n) || [0, 0])[1]))) + 1;
+                clusters.push({ ref: { set, pos: setPositions(set), kinds: setKinds(set) }, sets: [set], next });
+                return;
+            }
+            into.sets.push(set);
+            set[0].names.forEach(n => {
+                if (!to.has(n)) to.set(n, `col${into.next++}`);
             });
             set.forEach(c => {
                 c.names = c.names.map(n => to.get(n));
@@ -3339,6 +3465,7 @@
                 });
             });
         });
+        return clusters.map(cl => cl.sets);
     }
 
     function tableGroup(ctx, t) {
@@ -3372,8 +3499,28 @@
             if (!sets.has(k)) sets.set(k, []);
             sets.get(k).push(c);
         });
-        if (!header && !chunked && sets.size > 1) alignSets([...sets.values()]);
-        sets.forEach(set => columnTypes(set, header));
+        // Shapes whose columns line up with no other shape's by kind are
+        // tables of their own (#520): another group each, as runs of one
+        // shape were before they were united.
+        let rest = [];
+        if (!header && !chunked && sets.size > 1) {
+            const clusters = alignSets([...sets.values()]);
+            const own = clusters.find(cl => cl.some(set => set.includes(cols[0])));
+            rest = clusters.filter(cl => cl !== own).map(cl => {
+                const mine = new Set(cl.flat());
+                return { order: Math.min(...cl.flat().map(c => cols.indexOf(c))), instances: t.instances.filter((it, i) => mine.has(cols[i])) };
+            }).sort((a, b) => a.order - b.order);
+            if (rest.length) {
+                const mine = new Set(own.flat());
+                const keep = cols.filter(c => mine.has(c));
+                cols.splice(0, cols.length, ...keep);
+                [...sets.keys()].forEach(k => {
+                    if (!own.includes(sets.get(k))) sets.delete(k);
+                });
+            }
+        }
+        if (header) sets.forEach(set => columnTypes([set], header));
+        else columnTypes([...sets.values()], header);
         const typeOf = (r, n) => r.col.types.get(n);
         const litOf = (r, n) => r.col.lits.get(n);
         // One template line per shape: the indent and the first and last
@@ -3490,7 +3637,9 @@
         // (When every line is set apart, they are the group's own lines.)
         if (g.lines.length === 0) final.forEach(tl => g.lines.push(lineOut(tl)));
         if (g.lines.length > 1) g.lines.forEach(markStart);
-        if (apart.size === 0 || apart.size === final.length) return g;
+        // (The other shapes' tables follow, each a group of its own.)
+        const withRest = out => (rest.length ? [].concat(out, ...rest.map(sub => tableGroup(ctx, sub))) : out);
+        if (apart.size === 0 || apart.size === final.length) return withRest(g);
         // Lines no order keeps from misreading a row are a group of their
         // own, so gate 1 reports the double match rather than the values
         // shifting in silence.
@@ -3498,7 +3647,7 @@
         g2.names = new Set(g.names);
         final.filter(tl => apart.has(tl)).forEach(tl => g2.lines.push(lineOut(tl)));
         if (g2.lines.length > 1) g2.lines.forEach(markStart);
-        return g.lines.length ? [g, g2] : g2;
+        return withRest(g.lines.length ? [g, g2] : g2);
     }
 
     /**
@@ -5916,7 +6065,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { simMatch, resolveDoubles, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables },
+        _internal: { simMatch, resolveDoubles, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
