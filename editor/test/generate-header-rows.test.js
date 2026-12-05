@@ -186,3 +186,63 @@ test('a header whose indent moves with its right-aligned first column is one tab
     assert.deepEqual(recs.find(x => x.pid === 3067), { pid: 3067, user: 'root', pr: 20, ni: 0, virt: 968336, res: 5421, s: 'S', cpu: 6.2, command: 'fapd' }, fail);
     assert.deepEqual(recs.find(x => x.pid === 31753), { pid: 31753, user: 'opsuser', pr: 20, ni: 0, virt: 9956, res: 5356, s: 'R', cpu: 0, command: 'top' }, fail);
 }));
+
+test('a row whose long first cell pushes its columns together stays a row of the table, not a sentence (#594 review)', withEngine(async (t, bridge) => {
+    const text = [
+        'Port         Type    Description',
+        'Et1/1        copper  uplink',
+        'Et1/2        fiber   spare',
+        'Port-channel200 copper trunk to the edge router in hall two',
+        'Et1/3        copper  camera',
+        '',
+    ].join('\n');
+    const samples = [{ name: 'long-port', text }];
+    const tpl = gc.heuristicTemplate(samples);
+    const { r, fail } = await parse(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = rows(r.samples[0].output);
+    assert.deepEqual(recs.map(x => x.port), ['Et1/1', 'Et1/2', 'Port-channel200', 'Et1/3'], fail);
+    assert.deepEqual(recs.find(x => x.port === 'Port-channel200'), { port: 'Port-channel200', type: 'copper', description: 'trunk to the edge router in hall two' }, fail);
+}));
+
+test('a line whose first cell looks like the column\'s others is not read as a sentence, though it reads as words (#594 review)', withEngine(async (t, bridge) => {
+    // (Not read as a sentence, no field is named from its words. As on
+    // the base, it is left out of the table's rows: a line of no digit
+    // under a header is text; see the PR's follow-ups.)
+    const text = [
+        'Name         State   Note',
+        'alpha        up      primary',
+        'bravo        down    spare',
+        'charlie-long-name up and waiting for the peer in hall two',
+        'delta        up      backup',
+        '',
+    ].join('\n');
+    const samples = [{ name: 'long-name', text }];
+    const tpl = gc.heuristicTemplate(samples);
+    const { r, fail } = await parse(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = rows(r.samples[0].output);
+    assert.deepEqual(recs.map(x => x.name), ['alpha', 'bravo', 'delta'], fail);
+    recs.forEach(x => assert.deepEqual(Object.keys(x).sort(), ['name', 'note', 'state'], fail));
+}));
+
+test('two tables with the same first word and word count at different indents stay two tables when their words differ (#594 review)', withEngine(async (t, bridge) => {
+    const text = [
+        '  ID  Name    Count',
+        '   7  north      30',
+        ' 340  south      40',
+        '',
+        'Owners:',
+        '    ID  Owner  Region',
+        '    k9  dana   east',
+        '    m4  erin   west',
+        '',
+    ].join('\n');
+    const samples = [{ name: 'two-tables', text }];
+    const tpl = gc.heuristicTemplate(samples);
+    const { r, fail } = await parse(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = rows(r.samples[0].output);
+    assert.deepEqual(recs.find(x => x.id === 'k9'), { id: 'k9', owner: 'dana', region: 'east' }, fail);
+    assert.ok(!recs.some(x => 'count' in x && !/^\d+$/.test(String(x.count))), `no owner row read as a count\n${fail}`);
+}));

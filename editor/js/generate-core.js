@@ -86,8 +86,10 @@
     // 19: rows under a header get the kind check (#594): a row of another
     //    sample is judged by its cells' header names, and a line that
     //    misreads a row reads no digit where its column holds none; a
-    //    sentence after a row is no row; a header over right-aligned
-    //    numbers is one table at any indent.
+    //    sentence after a row is no row (a row whose first word holds a
+    //    digit, or looks like the rows' first words, is no sentence); a
+    //    header over right-aligned numbers is one table at any indent
+    //    when its words are the same.
     const GENERATOR_VERSION = 'generate-core/19';
 
     // ------------------------------------------------------------ samples
@@ -838,7 +840,7 @@
                     i = j + rows.length;
                     // A sentence among the rows (prose, #594) is a line of
                     // its own; the rows after it are still the table's.
-                    while (i < lines.length && lines[i].kind === 'data' && lines[i].indent === rows[0].indent && prose(L, lines[i])) {
+                    while (i < lines.length && lines[i].kind === 'data' && lines[i].indent === rows[0].indent && prose(L, lines[i], rows)) {
                         const more = tableRows(lines, i + 1, null, L);
                         if (more.length === 0 || more[0].indent !== rows[0].indent) break;
                         items.push({ kind: 'stmt', line: lines[i] });
@@ -1082,7 +1084,7 @@
             if ((r.kind !== 'data' && !(rows.length && nested(r))) || r.kv || r.tokens.length < 2) break;
             if (fits && !fits(r)) break;
             // (A sentence after a row is no row: prose, #594.)
-            if (head && rows.length && prose(head, r)) break;
+            if (head && rows.length && prose(head, r, rows)) break;
             // (A right-aligned row continues the run; under a header, one
             // of two or more cells: "Input/output error" over file sizes is
             // no header to read them by.)
@@ -1108,14 +1110,24 @@
      * the header has cells, most of them lowercase words ("Session state
      * is UP and using echo function with 50 ms interval."), under a
      * header that isn't text itself (sentences: license text read as a
-     * header and its rows stays as it was).
+     * header and its rows stays as it was). A row whose long first cell
+     * pushes its columns together ("Port-channel100 copper link to the
+     * core switch") is no sentence: its first word holds a digit, or it
+     * starts where the header's first column does and looks like the
+     * first word of the rows before it (each of rows).
      */
-    function prose(head, r) {
+    function prose(head, r, rows) {
         const n = r.tokens.length;
-        const cells = headerCells(head).length;
-        if (cells < 2 || n < 5 || n <= cells || chunksOf(r).length >= 2 || sentences(head)) return false;
+        const cells = headerCells(head);
+        if (cells.length < 2 || n < 5 || n <= cells.length || chunksOf(r).length >= 2 || sentences(head)) return false;
+        const first = r.tokens[0];
+        if (/\d/.test(first.text)) return false;
+        if (rows && rows.length && first.start === cells[0].start && rows.every(x => x.tokens[0].start === first.start && looks(x.tokens[0].text) === looks(first.text))) return false;
         return lowerWords(r);
     }
+
+    /** looks is what a word looks like: its value type and the case of its first letter ("alpha" and "charlie-long-name" look alike, "Session" doesn't). */
+    const looks = t => tokType(t) + '|' + (/^[A-Z]/.test(t) ? 'A' : /^[a-z]/.test(t) ? 'a' : t[0]);
 
     // A number: digits, maybe signed, with ".", "," or ":" in them.
     const NUMBER_WORD = /^-?\d[\d.,:]*$/;
@@ -2837,14 +2849,20 @@
      * puts it, so the same header at another indent is the same table
      * (#594) when the rows of one of them are right-aligned at different
      * indents. (Other headers keep their indent: the same words one space
-     * in are often another table, sliced by other columns.) tables is
-     * buildLevel's key → {order, instances}; unites them in place.
+     * in are often another table, sliced by other columns.) Only headers
+     * of the same words are the same table: "ID Name Count" and "ID Owner
+     * Region" at other indents are two. tables is buildLevel's key →
+     * {order, instances}; unites them in place.
      */
     function uniteRightHeaders(tables) {
         const rightCol = it => !it.headers && it.rows.some((r, k) => k > 0 && NUMBER_WORD.test(r.tokens[0].text) && rightAligned(it.rows[0], r));
+        const words = it => it.header.tokens.map(t => t.text).join(' ');
         const byWords = new Map();
         [...tables.keys()].filter(k => /^h\|[^/]*$/.test(k)).forEach(k => {
-            const w = k.replace(/^h\|[^|]*\|/, '');
+            // (A key's instances share their first word and word count,
+            // not always their words: a key joins another of the same
+            // set of headers.)
+            const w = [...new Set(tables.get(k).instances.map(words))].sort().join('\n');
             if (!byWords.has(w)) byWords.set(w, []);
             byWords.get(w).push(k);
         });

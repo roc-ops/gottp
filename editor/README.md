@@ -365,6 +365,8 @@ editor/
 │   ├── generate-core.test.js # Tests for generate-core.js and generate-webllm.js (fakes; real engine)
 │   ├── generate-panel.test.js # Tests for generate-panel.js's pipeline (a fake model; real engine)
 │   └── fakes.js              # File System Access and IndexedDB fakes
+├── tools/
+│   └── mixed-kinds.js      # Generate's mixed-kind detector: compares two corpus scans (made outside the repo)
 ├── testdata/
 │   └── example-library/    # An invented parser library for tests and manual checks
 ├── wasm/

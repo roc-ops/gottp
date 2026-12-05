@@ -1,44 +1,61 @@
 // The mixed-kind detector (#594): a regression check for Generate's
 // heuristic that finds output fields holding values of more than one kind
 // (an address and a word, a number and an interface name), the mark of a
-// row read one column off. It compares two runs of the corpus scan (base
-// and head: directories of templates/<platform>__<command>.ttp), parsing
-// each command's samples with each template through the real engine.
+// row read one column off. It compares two runs of a corpus scan (base and
+// head), parsing each command's samples with each template through the
+// real engine (editor/gottp.wasm: run `make -C editor build` first).
 //
-//   node editor/test/mixed-kinds.js --base <scanDir> --head <scanDir> \
-//        [--manifest <manifest.jsonl>] [--keys <file>] [--json <out.json>]
+//   node editor/tools/mixed-kinds.js --manifest <manifest.jsonl> \
+//        --base <scanDir> --head <scanDir> [--keys <file>] [--json <out.json>]
 //
-// The manifest rows are {id, platform, command, raw, expected} (ntc's
-// test layout: expected is a YAML file with parsed_sample). With no
-// --keys, the commands whose templates differ are checked. Reading the
-// YAML needs python3 with PyYAML. Prints, per command whose mixed or
-// foreign fields grew, the head's new fields, then the totals:
+// Its inputs are made outside this repository:
+//   - The manifest is a JSON-lines file, one row per sample:
+//     {id, platform, command, raw, expected}. raw is the path of the
+//     sample's text; expected is the path of a YAML file whose
+//     parsed_sample is the list of records the sample should parse to
+//     (the layout of ntc-templates' tests). Samples of one platform and
+//     command are one command, passed together, as Generate does.
+//   - A scan directory is a run of the heuristic over those commands,
+//     made with the generator under test (by a scan script kept outside
+//     the repo): <scanDir>/templates/<platform>__<command>.ttp, one
+//     generated template per command. A command with no file there has
+//     no template.
+// --keys is a file of <platform>__<command> lines to check; with none,
+// the commands whose templates differ between base and head are checked.
+// Reading the YAML needs python3 with PyYAML. Prints, per command whose
+// mixed or foreign fields grew, the head's new fields, then the totals:
 //   - mixed fields: a field holding two or more strong kinds;
 //   - foreign kinds: kinds a field holds that the expected field it maps
 //     to (record-aligned, by majority) never holds;
 //   - new minority values: values of a field's minority kind that the
 //     base's field of that name doesn't hold.
 //
-// The functions are exported for the tests (mixed-kinds.test.js).
+// The functions are exported for the tests (editor/test/mixed-kinds.test.js).
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
 
-const MAC = /^[0-9a-fA-F]{2,4}([:.-][0-9a-fA-F]{2,4}){2,5}$/;
+// A MAC: six pairs of hex digits (00:1b:21:3a:4f:01, 00-1b-…) or three
+// groups of four (0050.56a1.0001); "01:02:03" is a time.
+const MAC = /^([0-9a-fA-F]{2}([:-])[0-9a-fA-F]{2}(\2[0-9a-fA-F]{2}){4}|[0-9a-fA-F]{4}([.:-])[0-9a-fA-F]{4}\4[0-9a-fA-F]{4})$/;
+const TIME = /^\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?$/;
 const IP4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 const IP6 = /^[0-9a-fA-F:]*::?[0-9a-fA-F:]+$/;
 const PFX = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-fA-F:]+)\/\d{1,3}$/;
-const IFC = /^[A-Za-z][A-Za-z_-]*\d+([/.:]\d+)*$/;
+// An interface: two or more letters before its number (Gi0/1,
+// Port-channel100, Bundle-Ether1.100); "a-1000" is a speed.
+const IFC = /^[A-Za-z][A-Za-z_-]*[A-Za-z]\d+([/.:]\d+)*$/;
 const NUM = /^[-+]?\d+(\.\d+)?%?$/;
 // "other" (a value with a digit of no other kind) overlaps every kind, so
 // it never makes a field mixed.
-const STRONG = new Set(['mac', 'ip', 'prefix', 'iface', 'num', 'word']);
+const STRONG = new Set(['mac', 'ip', 'prefix', 'iface', 'num', 'time', 'word']);
 
-/** kind is a value's kind: mac, ip, prefix, num, iface, word or other; null when empty. */
+/** kind is a value's kind: mac, time, ip, prefix, num, iface, word or other; null when empty. */
 function kind(x) {
     const v = String(x).trim();
     if (v === '' || ['none', 'null'].includes(v.toLowerCase())) return null;
-    if (MAC.test(v) && /[:.-]/.test(v) && !IP4.test(v)) return 'mac';
+    if (MAC.test(v)) return 'mac';
+    if (TIME.test(v)) return 'time';
     if (IP4.test(v) || (IP6.test(v) && v.includes(':') && v.length > 3)) return 'ip';
     if (PFX.test(v)) return 'prefix';
     if (NUM.test(v)) return 'num';
@@ -224,12 +241,12 @@ function arg(name, def) {
 async function main() {
     const { execFileSync } = require('node:child_process');
     const gc = require('../js/generate-core.js');
-    const { engine } = require('./engine.js');
+    const { engine } = require('../test/engine.js');
     const BASE = arg('base');
     const HEAD = arg('head');
-    const MANIFEST = arg('manifest', '/Volumes/External/Data Harbor/datasets/ttp-train/manifest.jsonl');
-    if (!BASE || !HEAD) {
-        console.error('usage: node editor/test/mixed-kinds.js --base <scanDir> --head <scanDir> [--manifest <file>] [--keys <file>] [--json <out>]');
+    const MANIFEST = arg('manifest');
+    if (!MANIFEST || !BASE || !HEAD) {
+        console.error('usage: node editor/tools/mixed-kinds.js --manifest <manifest.jsonl> --base <scanDir> --head <scanDir> [--keys <file>] [--json <out>]');
         process.exit(2);
     }
     const rows = fs.readFileSync(MANIFEST, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
