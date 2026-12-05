@@ -81,7 +81,7 @@ test('heuristicTemplate writes no <doc> unless asked', () => {
 });
 
 test('with explain, the <doc> is first and the rest of the template is unchanged', () => {
-    assert.equal(gc.GENERATOR_VERSION, 'generate-core/16');
+    assert.equal(gc.GENERATOR_VERSION, 'generate-core/17');
     for (const fx of fixtures().concat([{ name: 'legend', samples: [{ name: 'r1', text: LEGEND_ROUTES }] }])) {
         const plain = gc.heuristicTemplate(fx.samples);
         const tpl = gc.heuristicTemplate(fx.samples, { explain: true });
