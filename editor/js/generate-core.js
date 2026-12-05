@@ -83,7 +83,12 @@
     //    (#519).
     // 18: two labels right-aligned on their colon are one level, not a
     //    section, when their columns show the indent is padding (#515).
-    const GENERATOR_VERSION = 'generate-core/18';
+    // 19: rows under a header get the kind check (#594): a row of another
+    //    sample is judged by its cells' header names, and a line that
+    //    misreads a row reads no digit where its column holds none; a
+    //    sentence after a row is no row; a header over right-aligned
+    //    numbers is one table at any indent.
+    const GENERATOR_VERSION = 'generate-core/19';
 
     // ------------------------------------------------------------ samples
 
@@ -831,6 +836,15 @@
                     const rule = j === i + 2 ? lines[i + 1] : null;
                     items.push({ kind: 'table', header: L, rows, rule });
                     i = j + rows.length;
+                    // A sentence among the rows (prose, #594) is a line of
+                    // its own; the rows after it are still the table's.
+                    while (i < lines.length && lines[i].kind === 'data' && lines[i].indent === rows[0].indent && prose(L, lines[i])) {
+                        const more = tableRows(lines, i + 1, null, L);
+                        if (more.length === 0 || more[0].indent !== rows[0].indent) break;
+                        items.push({ kind: 'stmt', line: lines[i] });
+                        items.push({ kind: 'table', header: L, rows: more, rule, more: true });
+                        i += 1 + more.length;
+                    }
                     continue;
                 }
                 // In a section's body, it is a line under the section's
@@ -1067,6 +1081,8 @@
             const r = lines[j];
             if ((r.kind !== 'data' && !(rows.length && nested(r))) || r.kv || r.tokens.length < 2) break;
             if (fits && !fits(r)) break;
+            // (A sentence after a row is no row: prose, #594.)
+            if (head && rows.length && prose(head, r)) break;
             // (A right-aligned row continues the run; under a header, one
             // of two or more cells: "Input/output error" over file sizes is
             // no header to read them by.)
@@ -1078,6 +1094,27 @@
             j++;
         }
         return rows;
+    }
+
+    /** lowerWords: most of a line's words are lowercase words (a sentence's). */
+    const lowerWords = L => L.tokens.filter(t => /^[a-z][a-z'-]*[.,;:!?]?$/.test(t.text)).length * 2 > L.tokens.length;
+    /** sentences: a line reads as text: most of its words are lowercase, or a sentence ends in it ("NO WARRANTY.  You can …"). */
+    const sentences = L => lowerWords(L) || L.tokens.some((t, k) => k + 1 < L.tokens.length && /[a-z]{2}[.!?]$/i.test(t.text) && /^[A-Z][a-z]/.test(L.tokens[k + 1].text));
+
+    /**
+     * prose: line r under header head is a sentence, not a row of its
+     * table (#594): the header has two or more cells, and r is one run of
+     * single-spaced words (no two-space gap), five or more and more than
+     * the header has cells, most of them lowercase words ("Session state
+     * is UP and using echo function with 50 ms interval."), under a
+     * header that isn't text itself (sentences: license text read as a
+     * header and its rows stays as it was).
+     */
+    function prose(head, r) {
+        const n = r.tokens.length;
+        const cells = headerCells(head).length;
+        if (cells < 2 || n < 5 || n <= cells || chunksOf(r).length >= 2 || sentences(head)) return false;
+        return lowerWords(r);
     }
 
     // A number: digits, maybe signed, with ".", "," or ":" in them.
@@ -2795,6 +2832,34 @@
     }
 
     /**
+     * uniteRightHeaders: a header over a right-aligned column of numbers
+     * ("  PID" over "    1" and "29080") stands where its widest number
+     * puts it, so the same header at another indent is the same table
+     * (#594) when the rows of one of them are right-aligned at different
+     * indents. (Other headers keep their indent: the same words one space
+     * in are often another table, sliced by other columns.) tables is
+     * buildLevel's key → {order, instances}; unites them in place.
+     */
+    function uniteRightHeaders(tables) {
+        const rightCol = it => !it.headers && it.rows.some((r, k) => k > 0 && NUMBER_WORD.test(r.tokens[0].text) && rightAligned(it.rows[0], r));
+        const byWords = new Map();
+        [...tables.keys()].filter(k => /^h\|[^/]*$/.test(k)).forEach(k => {
+            const w = k.replace(/^h\|[^|]*\|/, '');
+            if (!byWords.has(w)) byWords.set(w, []);
+            byWords.get(w).push(k);
+        });
+        byWords.forEach(keys => {
+            if (keys.length < 2 || !keys.some(k => tables.get(k).instances.some(rightCol))) return;
+            keys.sort((a, b) => tables.get(a).order - tables.get(b).order);
+            const into = tables.get(keys[0]);
+            keys.slice(1).forEach(k => {
+                into.instances.push(...tables.get(k).instances);
+                tables.delete(k);
+            });
+        });
+    }
+
+    /**
      * buildLevel builds the groups for one level. instances is, per sample,
      * a list of item lists: each list is one occurrence of the enclosing
      * section's body (or the whole sample at the top level).
@@ -2946,7 +3011,7 @@
                     sec.bodies.push(it.body);
                 } else if (it.kind === 'table') {
                     // A stacked header's lines are void items already.
-                    if (it.header && !it.headers) addVoid(ctx, it.header, false, 'header');
+                    if (it.header && !it.headers && !it.more) addVoid(ctx, it.header, false, 'header');
                     // A header's first word and word count (each line's, when
                     // stacked): a column renamed in another software version is
                     // still the same table.
@@ -2960,6 +3025,8 @@
             });
             stmtRuns.push(run);
         }));
+
+        uniteRightHeaders(tables);
 
         // United headerless tables: one table, its instances in sample order.
         if (unite.size) {
@@ -3632,6 +3699,10 @@
             });
         });
         const firstName = cols[0].names[0];
+        // (A header of two or more cells that isn't text: a sentence over
+        // lines read as rows, "Configured speed auto, actual unknown", has
+        // no columns to judge them by, #594.)
+        const columned = header && headerCells(header).length >= 2 && !sentences(header);
         const g = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
         // A headerless table united from runs of other shapes (#520) has
         // one set of columns per shape: each set's columns get their types,
@@ -3728,9 +3799,18 @@
         // matches is misread: its own shape's line must win it.
         const misread = (tl, r) => {
             if (setOf.get(r) !== setOf.get(tl.rows[0])) {
+                // Under a header (#594), a row of another sample's columns
+                // is judged by its cells' names, the header's in both,
+                // when its columns are named as the line's: a line that
+                // reads its port, status and vlan as port, name and status
+                // misreads it.
+                if (columned && r.col.names.every(n => tl.rows[0].col.names.includes(n))) return judge(tl, r);
                 if (header) return null;
                 return simMatch(tl, r.line.raw) === null ? null : [];
             }
+            return judge(tl, r);
+        };
+        const judge = (tl, r) => {
             const caps = simMatch(tl, r.line.raw);
             if (caps === null) return null;
             const vars = tl.parts.map((p, k) => (p.lit === undefined ? tl.cols[k] : null)).filter(n => n !== null);
@@ -3769,6 +3849,12 @@
         // The widest lines first: of two lines of the group that match one
         // sample line, TTP keeps the first in an open record of the group.
         const final = [...byKey.values()].sort((a, b) => b.cols.length - a.cols.length);
+        // Under a header, the kinds of value a column holds (#594): a line
+        // that misreads a row reads it a column off ("status=1" for a row
+        // with no name), so its columns that hold no digit in any row take
+        // only words with no digit. A row with an empty cell is then read
+        // by its own line, not shifted into the empty column.
+        if (columned && !(budget && budget.out) && final.length > 1) narrowKinds(final, all, misread);
         // Two cells next to each other can misread a row of their own line:
         // the first, greedy, takes the next one's words ("Slow periodic
         // Collecting" | "distributing", #515). In a table of single-spaced
@@ -3801,6 +3887,31 @@
         final.filter(tl => apart.has(tl)).forEach(tl => g2.lines.push(lineOut(tl)));
         if (g2.lines.length > 1) g2.lines.forEach(markStart);
         return withRest(g.lines.length ? [g, g2] : g2);
+    }
+
+    /**
+     * narrowKinds narrows the captures of a header table's lines that
+     * misread a row (misread(tl, r) not null) to the kinds of value their
+     * columns hold (#594): a one-word column with no digit in any row of
+     * the table takes a word with no digit ([^\s\d]+). So
+     * "Twe2/0/32  monitoring  1  full  10G  SFP" (no name) is no row of
+     * the line with a name, whose status holds no number. (A cell of
+     * several words, a name or description, keeps its pattern: another
+     * sample's may hold a digit.) Changes the lines' parts in place.
+     */
+    function narrowKinds(lines, rows, misread) {
+        const digit = new Map();
+        rows.forEach(r => Object.entries(r.cells).forEach(([n, v]) => {
+            if (v && v.length) digit.set(n, digit.get(n) || v.some(w => /\d/.test(w)));
+        }));
+        lines.forEach(tl => {
+            if (!rows.some(r => misread(tl, r) !== null)) return;
+            tl.parts.forEach((p, k) => {
+                if (p.lit !== undefined || p.type !== 'word' || digit.get(tl.cols[k]) !== false) return;
+                p.type = 're';
+                p.re = '[^\\s\\d]+';
+            });
+        });
     }
 
     /**
