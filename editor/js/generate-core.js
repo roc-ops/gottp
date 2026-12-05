@@ -61,7 +61,7 @@
     //    whose keys change meaning under its label, is data, not a legend;
     //    a key with two meanings on any ignored line reads no table; no
     //    lookup on a column whose value starts a legend's two-word key.
-    const GENERATOR_VERSION = 'generate-core/14';
+    const GENERATOR_VERSION = 'generate-core/15';
 
     // ------------------------------------------------------------ samples
 
@@ -188,8 +188,10 @@
     // no conversion: to_float fails on the empty string.
     const OPT = Object.assign({}, SIM, { mac: '[0-9a-fA-F]{2,4}(?:[:.-][0-9a-fA-F]{2,4}){2,5}' });
     /** cellRegex is a table cell's pattern of lo to hi words one space apart. */
-    function cellRegex([lo, hi]) {
-        return lo === hi ? `\\S+(?: \\S+){${lo - 1}}` : `\\S+(?: \\S+){${lo - 1},${hi - 1}}`;
+    function cellRegex([lo, hi], noDigit) {
+        const w = noDigit ? '[^\\s\\d]+' : '\\S+';
+        if (hi === Infinity) return `${w}(?: ${w})*`;
+        return lo === hi ? `${w}(?: ${w}){${lo - 1}}` : `${w}(?: ${w}){${lo - 1},${hi - 1}}`;
     }
     /** multiWord: a type whose capture spans several words. */
     const multiWord = t => t === 'phrase' || t === 'cell' || t === 'wide' || t === 'kv' || t === 'quoted' || t === 'pcell';
@@ -769,7 +771,7 @@
             const p = i > 0 && lines[i - 1].kind !== 'blank' && lines[i - 1].kind !== 'sep' ? lines[i - 1] : null;
             const outdented = depth > 0 && L.kind === 'data' && p && n && /^ +$/.test(lines[0].indent) && /^ *$/.test(L.indent) &&
                 L.indent.length === lines[0].indent.length - 1 && p.indent.length > L.indent.length && n.indent === p.indent && !/:$/.test(L.tokens[L.tokens.length - 1].text);
-            if (depth < 3 && n && !outdented && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 && !(colonAligned(L, n) && runs[i] >= 3) &&
+            if (depth < 3 && n && !outdented && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 && !(colonAligned(L, n) && runs[i] >= 3) && !rightAligned(L, n) &&
                 (L.kind === 'data' || (L.tokens.length >= 2 && !/\d/.test(n.tokens[0].text)))) {
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
@@ -782,7 +784,20 @@
                 // rows of data that aren't label: value lines.
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
-                const rows = depth < 3 && L.tokens.length >= 2 && !L.notHeader ? tableRows(lines, j) : [];
+                // Its rows after other lines (promoteText's rowsFrom): those
+                // lines are read on their own, between the header and its
+                // table.
+                const k = L.rowsFrom && depth < 3 ? lines.indexOf(L.rowsFrom, j) : -1;
+                const late = k > j ? tableRows(lines, k, null, L) : [];
+                if (late.length > 0) {
+                    items.push({ kind: 'void', line: L, why: 'header' });
+                    for (let m = i + 1; m < j; m++) items.push({ kind: 'sep', line: lines[m] });
+                    items.push(...structure(lines.slice(j, k), depth));
+                    items.push({ kind: 'table', header: L, rows: late, rule: null });
+                    i = k + late.length;
+                    continue;
+                }
+                const rows = depth < 3 && L.tokens.length >= 2 && !L.notHeader ? tableRows(lines, j, null, L) : [];
                 if (rows.length > 0) {
                     items.push({ kind: 'void', line: L, why: 'header' });
                     for (let k = i + 1; k < j; k++) items.push({ kind: 'sep', line: lines[k] });
@@ -937,19 +952,65 @@
      * caller that keeps only rows of one shape doesn't walk the whole run
      * from every line (#523).
      */
-    function tableRows(lines, j, fits) {
+    function tableRows(lines, j, fits, head) {
         const rows = [];
+        // Under a header, a row indented under the first column's header
+        // cell (its first word ends before the second cell), lined up with
+        // the header, is one more row (an inventory's
+        // "  CPU", "    Xcvr 0" under "Item  Version  Part number …",
+        // #513).
+        // (Lined up: two of its words start or end where header words do,
+        // or each of its cells after the first starts where one does:
+        // "  Fan Tray 0      fan-ctrl-0 0, Front to Back …".)
+        const cells = head ? headerCells(head) : [];
+        const starts = new Set(head ? head.tokens.map(t => t.start) : []);
+        const lined = r => aligned(head, r) || (chunksOf(r).length >= 2 && chunksOf(r).slice(1).every(ch => starts.has(ch[0].start)));
+        // It has two or more cells (chunks two spaces apart): a sentence
+        // under a row ("    Neighbor is up for 5w0d") is no row. (Such a row may have no digit: "  CPU   BUILTIN
+        // BUILTIN   FPC CPU".)
+        const nested = r => cells.length >= 2 && (r.kind === 'data' || (r.kind === 'text' && !r.legend)) && !r.kv && r.tokens.length >= 2 &&
+            r.indent.length > head.indent.length && r.tokens[0].end < cells[1].start - 1 && chunksOf(r).length >= 2 && lined(r);
         while (j < lines.length) {
             const r = lines[j];
-            if (r.kind !== 'data' || r.kv || r.tokens.length < 2) break;
+            if ((r.kind !== 'data' && !(rows.length && nested(r))) || r.kv || r.tokens.length < 2) break;
             if (fits && !fits(r)) break;
-            if (rows.length && r.indent.length !== rows[0].indent.length) break;
+            // (A right-aligned row continues the run; under a header, one
+            // of two or more cells: "Input/output error" over file sizes is
+            // no header to read them by.)
+            const right = (a, b) => (!head || cells.length >= 2) && rightAligned(a, b);
+            if (rows.length && r.indent.length !== rows[0].indent.length && !right(rows[0], r) && !nested(r)) break;
             const n = lines[j + 1];
-            if (n && n.kind !== 'blank' && n.indent.length > r.indent.length) break;
+            if (n && n.kind !== 'blank' && n.indent.length > r.indent.length && !right(r, n) && !nested(n)) break;
             rows.push(r);
             j++;
         }
         return rows;
+    }
+
+    // A number: digits, maybe signed, with ".", "," or ":" in them.
+    const NUMBER_WORD = /^-?\d[\d.,:]*$/;
+
+    /**
+     * rightAligned: rows a and b, at different indents, start with a
+     * number (or a name with a digit, when their third words line up too)
+     * right-aligned in one column (their first words end in one
+     * place and their second words start or end in one place): "    7 root" and
+     * "  145 daemon" are rows of one table, not a section over a deeper
+     * line (#520).
+     */
+    function rightAligned(a, b) {
+        if (a.indent === b.indent || a.tokens.length < 2 || b.tokens.length < 2 || a.tokens[0].end !== b.tokens[0].end) return false;
+        // Rows hold another value: a number before a label ("      1831055
+        // multicast packets", "            0   unicast packets") is a
+        // counter line, not a row.
+        const values = L => L.tokens.filter(t => /\d/.test(t.text)).length >= 2;
+        if (!values(a) || !values(b)) return false;
+        const at = k => a.tokens[k].start === b.tokens[k].start || a.tokens[k].end === b.tokens[k].end;
+        if (!at(1)) return false;
+        if (NUMBER_WORD.test(a.tokens[0].text) && NUMBER_WORD.test(b.tokens[0].text)) return true;
+        // A right-aligned name ("  Te0/0/0/1", "        BE1"): its third
+        // words line up too.
+        return a.tokens.length >= 3 && b.tokens.length >= 3 && /\d/.test(a.tokens[0].text) && /\d/.test(b.tokens[0].text) && at(2);
     }
 
     // ------------------------------------------------------ table columns
@@ -1197,7 +1258,32 @@
      * row has a single space between them; else it is a column of its own,
      * col<i>.
      */
+    /** expandTabs sets a line's tabs to the next 8-column stop, as a terminal shows them. */
+    function expandTabs(raw) {
+        let out = '';
+        for (const ch of raw) out += ch === '\t' ? ' '.repeat(8 - (out.length % 8)) : ch;
+        return out;
+    }
+
     function tableColumns(header, rows, rule) {
+        // A tab inside a row ("interface1\t connected") lines its next
+        // word up with the column as a terminal shows it: the columns are
+        // read at 8-column tab stops (#513). The cells keep their lines.
+        const lineList = [].concat(header || [], rows, rule || []);
+        if (lineList.some(L => /\S[^\S\n]*\t/.test(L.raw))) {
+            const back = new Map();
+            const view = L => {
+                const raw = expandTabs(L.raw);
+                const v = Object.assign({}, L, { raw, indent: raw.match(/^\s*/)[0], tokens: tokensOf(raw) });
+                back.set(v, L);
+                return v;
+            };
+            const res = tableColumns(Array.isArray(header) ? header.map(view) : header && view(header), rows.map(view), rule && view(rule));
+            res.rows.forEach(x => {
+                x.line = back.get(x.line);
+            });
+            return res;
+        }
         // A one-line header over rows of different word counts (values with
         // spaces, empty cells), or with a rule line under it: the columns
         // are the header's (#513), when two or more of its words are words
@@ -1399,12 +1485,15 @@
             });
             return cells;
         }
-        const best = t => {
+        // A word overlapping two columns as much goes to the later one when
+        // the word before it in its chunk holds the earlier one ("cust-a
+        // 0x1853b" over "---------  ----------" is two cells, #513).
+        const best = (t, prev) => {
             let b = -1;
             let bo = 0;
             cols.forEach((c, k) => {
                 const o = overlap(t, c);
-                if (o > bo) {
+                if (o > bo || (o > 0 && o === bo && b === prev)) {
                     bo = o;
                     b = k;
                 }
@@ -1413,7 +1502,8 @@
         };
         let last = -1;
         chunks.forEach(ch => {
-            let ks = ch.map(best);
+            let ks = [];
+            ch.forEach((t, i) => ks.push(best(t, i > 0 ? ks[i - 1] : -2)));
             const first = ks.find(k => k >= 0);
             if (first === undefined) {
                 const span = { start: ch[0].start, end: ch[ch.length - 1].end };
@@ -1511,7 +1601,7 @@
             // optional: a <vars> regex read as re("OPT_MAC") (#561).
             else if (p.opt && p.type === 'mac' && tl.vars) cap = ` | re("${OPT_MAC}")`;
             else if (p.opt) cap = reArg(`(?:${p.type === 're' ? p.re : OPT[p.type]})?`);
-            else if (p.type === 'cell' && p.words) cap = reArg(cellRegex(p.words));
+            else if (p.type === 'cell' && (p.words || p.noDigit)) cap = reArg(cellRegex(p.words || [1, Infinity], p.noDigit));
             else cap = p.type === 're' ? reArg(p.re) : CAPTURE[p.type];
             // A key with a digit is captured (its digits are then inside a
             // variable for gate 1), glued to its "=" and value (#519).
@@ -1740,6 +1830,8 @@
                     while (end < toks.length && !toks[end].text.includes('=')) end++;
                 }
                 const [lo, hi] = p.words || [1, Infinity];
+                // (A cell of words with no digit, #520, ends before one.)
+                if (p.noDigit) for (let k = ti; k < end; k++) if (/\d/.test(toks[k].text)) end = k;
                 for (let e = Math.min(end, ti + hi); v && e >= ti + lo; e--) {
                     spend(1);
                     if (go(pi + 1, e)) {
@@ -2485,6 +2577,35 @@
                 for (; isRow(lines[j]); j++) lines[j].kind = 'data';
             }
         });
+        // A header over its rows in one place is a header where other data
+        // lines come between it and its rows (#513: "fc2/1 is up    Port
+        // mode is NP" lines under "Port  Name  Status …", then its rows):
+        // H.rowsFrom is its first row. Up to 16 lines may come between,
+        // none blank, each with at most half as many cells (chunks two
+        // spaces apart) as the header has: rows a column off are its rows.
+        const headerText = H => `${H.indent}|${H.body.replace(/\s+/g, ' ')}`;
+        // (Column names: two or more cells, no dot leader.)
+        const known = new Set([...headers].filter(H => H.kind === 'text' && headerCells(H).length >= 2 && !/\.{3}/.test(H.body)).map(headerText));
+        all.forEach(lines => {
+            for (let i = 0; i < lines.length; i++) {
+                const H = lines[i];
+                if (H.kind !== 'text' || H.legend || H.tokens.length < 2 || headers.has(H) || !known.has(headerText(H))) continue;
+                let j = i + 1;
+                while (j < lines.length && lines[j].kind === 'sep') j++;
+                const isRow = R => R && R.kind === 'data' && !R.legend && !R.kv && R.tokens.length >= 2 && R.indent === H.indent && aligned(H, R);
+                const n = headerCells(H).length;
+                for (let k = j; k < lines.length && k <= j + 16 && lines[k].kind === 'data'; k++) {
+                    if (!isRow(lines[k])) {
+                        if (chunksOf(lines[k]).length * 2 > n) break;
+                        continue;
+                    }
+                    headers.add(H);
+                    H.notHeader = false;
+                    H.rowsFrom = lines[k];
+                    break;
+                }
+            }
+        });
         const dataKeys = new Set();
         const bodies = new Map();
         all.forEach(lines => lines.forEach(L => {
@@ -2604,7 +2725,33 @@
             if (!firstRows.has(k)) firstRows.set(k, []);
             firstRows.get(k).push(it.rows[0]);
         })));
-        const rowOfTable = L => (firstRows.get(rowKey(L)) || []).some(r => sameShape(L, r));
+        // (Or with the shape of a table's rows right-aligned with them at
+        // another indent, #520.)
+        const rightKey = L => 'a|' + rowShape(L) + '|' + L.tokens[0].end + (NUMBER_WORD.test(L.tokens[0].text) ? '' : `|${L.tokens[1].start}|${L.tokens[2] ? L.tokens[2].start : ''}`);
+        const rightRows = new Map();
+        firstRows.forEach(rs => rs.forEach(r => {
+            if (!/\d/.test(r.tokens[0].text) || r.tokens.length < 2) return;
+            if (!rightRows.has(rightKey(r))) rightRows.set(rightKey(r), []);
+            rightRows.get(rightKey(r)).push(r);
+        }));
+        const rowOfTable = L => (firstRows.get(rowKey(L)) || []).some(r => sameShape(L, r)) ||
+            (/\d/.test(L.tokens[0].text) && (rightRows.get(rightKey(L)) || []).some(r => rightAligned(L, r) && sameShape(L, r)));
+        // Headerless tables of one run are one table (#520): two that follow
+        // each other with no line between them, at one indent (or right-
+        // aligned), whatever their rows' shapes, and two of one shape
+        // right-aligned at different indents. tableKeys unites their keys.
+        const unite = new Map();
+        const findKey = k => {
+            while (unite.has(k) && unite.get(k) !== k) k = unite.get(k);
+            return k;
+        };
+        const join = (a, b) => {
+            const x = findKey(a);
+            const y = findKey(b);
+            if (x !== y) unite.set(y, x);
+        };
+        let seq = 0;
+        const seqOf = new Map();
         // Padded label/value records (#509): recordsOf, with the labels
         // that start a record type after a summary block in any occurrence
         // starting one in every occurrence, so two groups never share a
@@ -2619,8 +2766,34 @@
         instances.forEach(list => list.forEach(items => {
             const run = [];
             const runLines = [];
+            let prevTable = null; // the item before, when a headerless table
             stmtRunLines.push(runLines);
             at++;
+            // A statement line right before or after a headerless table's
+            // row, at its indent (or right-aligned with it), with as many
+            // chunks (cells two spaces apart, two or more) as that row, both
+            // led by a value of one type, is a row of the run whose shape no
+            // other row has ("Gi1/0/9  down  1500" among rows with an
+            // address, #520). A line led by a word ("O  10.0.0.0/8 …") keeps
+            // its word as literal text, and one holding a date-time or
+            // duration (#514) keeps it one value.
+            const joins = new Set();
+            const isPlain = x => x && (x.kind === 'table' ? !x.header && !x.eq : joins.has(x));
+            const edge = (x, last) => (x.kind === 'table' ? x.rows[last ? x.rows.length - 1 : 0] : x.line);
+            const fitsRun = (L, R, after) => L.kind === 'data' && !L.kv && L.tokens.length >= 2 && L.sample === R.sample &&
+                L.index === R.index + (after ? 1 : -1) && (L.indent === R.indent || rightAligned(L, R)) && chunksOf(L).length >= 2 && chunksOf(L).length === chunksOf(R).length &&
+                /\d/.test(L.tokens[0].text) && tokType(L.tokens[0].text) === tokType(R.tokens[0].text) && L.vtokens.length === L.tokens.length;
+            for (let changed = true; changed;) {
+                changed = false;
+                items.forEach((x, k) => {
+                    if (x.kind !== 'stmt' || joins.has(x)) return;
+                    if ((isPlain(items[k - 1]) && fitsRun(x.line, edge(items[k - 1], true), true)) ||
+                        (isPlain(items[k + 1]) && fitsRun(x.line, edge(items[k + 1], false), false))) {
+                        joins.add(x);
+                        changed = true;
+                    }
+                });
+            }
             const recs = new Map(); // item index → the records starting in it
             recordsOf(items, typeStarts).forEach(r => recs.set(r.item, (recs.get(r.item) || []).concat([r])));
             items.forEach((it, idx) => {
@@ -2631,9 +2804,28 @@
                     });
                     return;
                 }
-                if (it.kind === 'stmt' && !it.line.kv && it.line.tokens.length >= 2 && rowOfTable(it.line)) {
+                if (it.kind === 'stmt' && !it.line.kv && it.line.tokens.length >= 2 && (joins.has(it) || rowOfTable(it.line))) {
                     it = { kind: 'table', header: null, rows: [it.line] };
                 }
+                const plain = it.kind === 'table' && !it.header && !it.eq;
+                if (plain) {
+                    const k = rowKey(it.rows[0]);
+                    it.setKey = rowShape(it.rows[0]);
+                    seqOf.set(it, seq++);
+                    const p = prevTable;
+                    const pl = p && p.rows[p.rows.length - 1];
+                    const r0 = it.rows[0];
+                    // (Rows of cells two spaces apart: prose lines of one
+                    // chunk are no table to unite.)
+                    if (pl && pl.sample === r0.sample && pl.index + 1 === r0.index && (pl.indent === r0.indent || rightAligned(pl, r0)) &&
+                        chunksOf(pl).length >= 2 && chunksOf(r0).length >= 2) join(rowKey(p.rows[0]), k);
+                    if (/\d/.test(r0.tokens[0].text) && r0.tokens.length >= (NUMBER_WORD.test(r0.tokens[0].text) ? 2 : 3)) {
+                        const a = rightKey(r0);
+                        if (!unite.has(a)) unite.set(a, a);
+                        join(a, k);
+                    }
+                }
+                prevTable = plain ? it : null;
                 if (it.kind === 'void') addVoid(ctx, it.line, false, it.why);
                 else if (it.kind === 'sep') addVoid(ctx, it.line, true, 'sep');
                 else if (it.kind === 'section') {
@@ -2663,6 +2855,29 @@
             stmtRuns.push(run);
         }));
 
+        // United headerless tables: one table, its instances in sample order.
+        if (unite.size) {
+            const into = new Map();
+            [...tables.keys()].forEach(k => {
+                const root = findKey(k);
+                if (root === k && !into.has(k)) return;
+                const t = tables.get(k);
+                tables.delete(k);
+                if (!into.has(root)) into.set(root, { order: t.order, instances: [] });
+                const m = into.get(root);
+                m.order = Math.min(m.order, t.order);
+                m.instances.push(...t.instances);
+            });
+            into.forEach((m, root) => {
+                if (tables.has(root)) {
+                    const t = tables.get(root);
+                    m.order = Math.min(m.order, t.order);
+                    m.instances.push(...t.instances);
+                }
+                m.instances.sort((a, b) => seqOf.get(a) - seqOf.get(b));
+                tables.set(root, m);
+            });
+        }
         const ordered = [];
         sections.forEach(s => ordered.push({ order: s.order, build: () => sectionGroup(ctx, s, depth) }));
         tables.forEach(t => ordered.push({ order: t.order, build: () => (t.instances[0].eq ? eqGroup(ctx, t) : tableGroup(ctx, t)) }));
@@ -2929,31 +3144,23 @@
         return g;
     }
 
-    function tableGroup(ctx, t) {
-        const header = t.instances[0].header;
-        const cols = t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule));
-        // The same number of columns as the first sample's: its names.
-        cols.slice(1).forEach(c => {
-            if (c.names.length !== cols[0].names.length) return;
-            const to = new Map(c.names.map((n, k) => [n, cols[0].names[k]]));
-            c.names = cols[0].names;
-            if (c.wide) c.wide = new Set([...c.wide].map(n => to.get(n)));
-            c.rows.forEach(r => {
-                r.cells = Object.fromEntries(Object.entries(r.cells).map(([n, v]) => [to.get(n), v]));
-            });
-        });
-        const firstName = cols[0].names[0];
-        const g = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
-        // Column types over every row of every sample.
+    /**
+     * columnTypes sets each table instance's column types (c.types) and,
+     * with no header, its literal columns (c.lits) and value-type names,
+     * over the rows of every instance in set (instances with one set of
+     * columns). Each row gets its instance (r.col).
+     */
+    function columnTypes(set, header) {
+        // Column types over every row of every instance.
         const values = new Map();
-        cols.forEach(c => c.rows.forEach(r => Object.entries(r.cells).forEach(([n, toks]) => {
+        set.forEach(c => c.rows.forEach(r => Object.entries(r.cells).forEach(([n, toks]) => {
             if (!values.has(n)) values.set(n, []);
             values.get(n).push(toks);
         })));
         // A cell of several words makes its column a table cell: words one
         // space apart, as many as there are; a cell that overflowed, a wide
         // one (#513).
-        const wide = new Set(cols.flatMap(c => [...(c.wide || [])]));
+        const wide = new Set(set.flatMap(c => [...(c.wide || [])]));
         const types = new Map();
         values.forEach((vals, n) => {
             types.set(n, wide.has(n) ? 'wide' : vals.some(v => v.length > 1) ? 'cell' : colType(vals.map(v => tokType(v[0]))));
@@ -2962,11 +3169,11 @@
         // literal, and the columns are named by their values.
         const lits = new Map(); // column name → its literal text
         if (!header) {
-            const rows = cols.flatMap(c => c.rows);
+            const rows = set.flatMap(c => c.rows);
             const rename = new Map();
             const used = new Set();
             let prev = '';
-            cols[0].names.forEach(n => {
+            set[0].names.forEach(n => {
                 const vals = values.get(n) || [];
                 const one = vals.length === rows.length && vals.every(v => v.length === 1 && v[0] === vals[0][0]) ? vals[0][0] : null;
                 if (rows.length >= 2 && one !== null && literalCell(one)) {
@@ -2980,7 +3187,7 @@
                 rename.set(n, freeName(used, want));
             });
             if (rename.size) {
-                cols.forEach(c => {
+                set.forEach(c => {
                     c.names = c.names.map(n => rename.get(n) || n);
                     c.rows.forEach(r => {
                         r.cells = Object.fromEntries(Object.entries(r.cells).map(([n, v]) => [rename.get(n) || n, v]));
@@ -2992,6 +3199,183 @@
                 });
             }
         }
+        set.forEach(c => {
+            c.types = types;
+            c.lits = lits;
+            c.rows.forEach(r => {
+                r.col = c;
+            });
+        });
+    }
+
+    /**
+     * chunkColumns reads a headerless table united from rows of other word
+     * counts (#520) by its chunks (words one space apart, set apart by two
+     * or more spaces), when every row has the same number of them: a chunk
+     * whose word count differs between rows is one phrase cell ("Chunk
+     * Manager", "Timers" under one process column); one of the same word
+     * count in every row is that many columns. Returns tableColumns' result
+     * per instance, or null.
+     */
+    function chunkColumns(instances) {
+        const rows = instances.flatMap(it => it.rows);
+        if (rows.length < 2 || rows.every(r => r.tokens.length === rows[0].tokens.length)) return null;
+        const chunks = new Map(rows.map(r => [r, chunksOf(r)]));
+        const n = chunks.get(rows[0]).length;
+        if (n < 2 || rows.some(r => chunks.get(r).length !== n)) return null;
+        // Per chunk: its word count when the same in every row, else a
+        // phrase, less the words before and after it that hold a digit in
+        // every row ("0 Chunk Manager", "0 Timers": a TTY number, then the
+        // process).
+        const shape = Array.from({ length: n }, (_, k) => {
+            const cs = rows.map(r => chunks.get(r)[k]);
+            const w = cs[0].length;
+            if (cs.every(c => c.length === w)) return { w };
+            const min = Math.min(...cs.map(c => c.length));
+            let lead = 0;
+            while (lead < min - 1 && cs.every(c => /\d/.test(c[lead].text))) lead++;
+            let tail = 0;
+            while (lead + tail < min - 1 && cs.every(c => /\d/.test(c[c.length - 1 - tail].text))) tail++;
+            return { w: 0, lead, tail };
+        });
+        // A phrase is anchored by the cells either side of it: never the
+        // row's first cell, which only the line's start would anchor.
+        if (shape[0].w === 0 && shape[0].lead === 0) return null;
+        // A phrase is a name ("Chunk Manager", "OSPF-1 Hello"): at most one
+        // of its words holds a digit. Words with more are a sentence
+        // ("is directly connected, 5w0d, Loopback0"), whose words stay
+        // literal text on lines of their own shapes.
+        const phraseOf = (sh, c) => c.slice(sh.lead, c.length - sh.tail);
+        if (shape.some((sh, k) => sh.w === 0 && rows.some(r => phraseOf(sh, chunks.get(r)[k]).filter(t => /\d/.test(t.text)).length > 1))) return null;
+        const names = [];
+        shape.forEach(sh => {
+            for (let i = 0; i < (sh.w || sh.lead + 1 + sh.tail); i++) names.push(`col${names.length + 1}`);
+        });
+        return instances.map(it => ({
+            names: names.slice(),
+            rows: it.rows.map(r => {
+                const cells = {};
+                let at = 0;
+                chunks.get(r).forEach((ch, k) => {
+                    const sh = shape[k];
+                    if (sh.w) {
+                        ch.forEach(t => (cells[names[at++]] = [t.text]));
+                        return;
+                    }
+                    ch.slice(0, sh.lead).forEach(t => (cells[names[at++]] = [t.text]));
+                    cells[names[at++]] = ch.slice(sh.lead, ch.length - sh.tail).map(t => t.text);
+                    ch.slice(ch.length - sh.tail).forEach(t => (cells[names[at++]] = [t.text]));
+                });
+                return { line: r, cells };
+            }),
+        }));
+    }
+
+    /**
+     * alignSets names the columns of a headerless table's sets (#520: one
+     * per row shape) by where they are: each set's columns are lined up
+     * with those of the set with the most rows, in order, by their median
+     * start or end position, and take their names. A column with no match
+     * gets a name of its own. So a column keeps one name on every line of
+     * the group ("speed" is col7 whether a row's reason is "none" or "Link
+     * not connected"). Renames each instance's names and cells in place.
+     */
+    function alignSets(sets) {
+        const posOf = set => {
+            const names = set[0].names;
+            const at = names.map(() => ({ s: [], e: [] }));
+            set.forEach(c => c.rows.forEach(r => {
+                let k = 0;
+                names.forEach((n, i) => {
+                    const toks = r.cells[n];
+                    if (!toks || !toks.length || k >= r.line.tokens.length) return;
+                    at[i].s.push(r.line.tokens[k].start);
+                    k = Math.min(k + toks.length, r.line.tokens.length);
+                    at[i].e.push(r.line.tokens[k - 1].end);
+                });
+            }));
+            const med = xs => (xs.length ? xs.slice().sort((a, b) => a - b)[xs.length >> 1] : -99);
+            return at.map(a => ({ s: med(a.s), e: med(a.e) }));
+        };
+        const size = set => set.reduce((n, c) => n + c.rows.length, 0);
+        const ref = sets.reduce((a, b) => (size(b) > size(a) ? b : a));
+        const rp = posOf(ref);
+        const rn = ref[0].names;
+        let next = Math.max(0, ...sets.flatMap(set => set[0].names.map(n => Number((/^col(\d+)$/.exec(n) || [0, 0])[1])))) + 1;
+        const SKIP = 4;
+        sets.forEach(set => {
+            if (set === ref) return;
+            const sp = posOf(set);
+            const sn = set[0].names;
+            const cost = (i, j) => Math.min(Math.abs(sp[i].s - rp[j].s), Math.abs(sp[i].e - rp[j].e));
+            // d[i][j]: the cheapest lining up of sn[0..i) with rn[0..j).
+            const d = Array.from({ length: sn.length + 1 }, () => new Array(rn.length + 1).fill(Infinity));
+            d[0][0] = 0;
+            for (let i = 0; i <= sn.length; i++) {
+                for (let j = 0; j <= rn.length; j++) {
+                    if (i > 0) d[i][j] = Math.min(d[i][j], d[i - 1][j] + SKIP);
+                    if (j > 0) d[i][j] = Math.min(d[i][j], d[i][j - 1] + SKIP);
+                    if (i > 0 && j > 0) d[i][j] = Math.min(d[i][j], d[i - 1][j - 1] + cost(i - 1, j - 1));
+                }
+            }
+            const to = new Map();
+            for (let i = sn.length, j = rn.length; i > 0;) {
+                if (j > 0 && d[i][j] === d[i - 1][j - 1] + cost(i - 1, j - 1)) {
+                    to.set(sn[i - 1], rn[j - 1]);
+                    i--;
+                    j--;
+                } else if (d[i][j] === d[i - 1][j] + SKIP) {
+                    i--;
+                } else j--;
+            }
+            sn.forEach(n => {
+                if (!to.has(n)) to.set(n, `col${next++}`);
+            });
+            set.forEach(c => {
+                c.names = c.names.map(n => to.get(n));
+                if (c.wide) c.wide = new Set([...c.wide].map(n => to.get(n)));
+                c.rows.forEach(r => {
+                    r.cells = Object.fromEntries(Object.entries(r.cells).map(([n, v]) => [to.get(n), v]));
+                });
+            });
+        });
+    }
+
+    function tableGroup(ctx, t) {
+        const header = t.instances[0].header;
+        const chunked = !header && chunkColumns(t.instances);
+        const cols = chunked || t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule));
+        // The same number of columns as the first sample's: its names.
+        cols.slice(1).forEach(c => {
+            if (c.names.length !== cols[0].names.length) return;
+            const to = new Map(c.names.map((n, k) => [n, cols[0].names[k]]));
+            c.names = cols[0].names;
+            if (c.wide) c.wide = new Set([...c.wide].map(n => to.get(n)));
+            c.rows.forEach(r => {
+                r.cells = Object.fromEntries(Object.entries(r.cells).map(([n, v]) => [to.get(n), v]));
+            });
+        });
+        const firstName = cols[0].names[0];
+        const g = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
+        // A headerless table united from runs of other shapes (#520) has
+        // one set of columns per shape: each set's columns get their types,
+        // literals and names from its own rows. A header's columns are one
+        // set: a column renamed or added in another version is still the
+        // header's.
+        const sets = new Map();
+        cols.forEach((c, i) => {
+            // (A headerless instance's set is its rows' shape, rowShape,
+            // when read by its own columns: two shapes of one word count
+            // are two sets.)
+            c.set = header ? '' : chunked ? 'chunks' : t.instances[i].setKey || '';
+            const k = c.set + '|' + (header ? '' : c.names.join(','));
+            if (!sets.has(k)) sets.set(k, []);
+            sets.get(k).push(c);
+        });
+        if (!header && !chunked && sets.size > 1) alignSets([...sets.values()]);
+        sets.forEach(set => columnTypes(set, header));
+        const typeOf = (r, n) => r.col.types.get(n);
+        const litOf = (r, n) => r.col.lits.get(n);
         // One template line per shape: the indent and the first and last
         // columns a row has (#513). A column between them that some row of
         // the shape leaves empty is optional, so rows with empty cells are
@@ -2999,22 +3383,23 @@
         // optional: the line's indent and its end are where they are.
         const shapes = new Map();
         const all = [];
-        const setOf = new Map(); // row → its sample's column names
+        const setOf = new Map(); // row → its set and its sample's column names
         cols.forEach(c => c.rows.forEach(r => {
-            setOf.set(r, c.names.join(','));
+            setOf.set(r, `${c.set}|${c.names.join(',')}`);
             const at = c.names.map((n, k) => (r.cells[n] ? k : -1)).filter(k => k >= 0);
             if (at.length === 0) return;
             all.push(r);
             // (Samples whose columns differ keep their own lines.)
-            const key = `${r.line.indent}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}`;
+            const key = `${r.line.indent}|${c.set}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}`;
             if (!shapes.has(key)) shapes.set(key, { indent: r.line.indent, names: c.names.slice(at[0], at[at.length - 1] + 1), rows: [] });
             shapes.get(key).rows.push(r);
         }));
         const lineOf = (indent, names, rows) => {
             const order = names.filter(n => rows.some(r => r.cells[n]));
             const parts = order.map(n => {
-                if (lits.has(n)) return { lit: lits.get(n) };
-                const p = { name: uniqueNameOnce(g, n), type: types.get(n) };
+                const lit = litOf(rows[0], n);
+                if (lit !== undefined) return { lit };
+                const p = { name: uniqueNameOnce(g, n), type: typeOf(rows[0], n) };
                 if (!rows.every(r => r.cells[n])) p.opt = true;
                 return p;
             });
@@ -3032,15 +3417,20 @@
         const lines = [...shapes.values()].map(sh => lineOf(sh.indent, sh.names, sh.rows));
         const exact = new Map();
         const toExact = r => {
-            const present = setOf.get(r).split(',').filter(n => r.cells[n]);
-            const key = `${r.line.indent}|${present.join(',')}`;
+            const present = r.col.names.filter(n => r.cells[n]);
+            const key = `${r.line.indent}|${r.col.set}|${present.join(',')}`;
             if (!exact.has(key)) exact.set(key, { indent: r.line.indent, names: present, rows: [] });
             exact.get(key).rows.push(r);
         };
         // Rows sliced at other columns (another sample's) aren't judged:
         // their cells are another reading, not the right one.
+        // A row of a headerless table's other shape (#520) that a line
+        // matches is misread: its own shape's line must win it.
         const misread = (tl, r) => {
-            if (setOf.get(r) !== setOf.get(tl.rows[0])) return null;
+            if (setOf.get(r) !== setOf.get(tl.rows[0])) {
+                if (header) return null;
+                return simMatch(tl, r.line.raw) === null ? null : [];
+            }
             const caps = simMatch(tl, r.line.raw);
             if (caps === null) return null;
             const vars = tl.parts.map((p, k) => (p.lit === undefined ? tl.cols[k] : null)).filter(n => n !== null);
@@ -3072,7 +3462,7 @@
         // Lines with the same parts are one.
         const byKey = new Map();
         lines.filter(Boolean).concat([...exact.values()].map(e => lineOf(e.indent, e.names, e.rows))).forEach(tl => {
-            const key = tl.indent + '|' + tl.parts.map(p => (p.lit !== undefined ? '=' + p.lit : p.name + (p.opt ? '?' : ''))).join(' ');
+            const key = tl.indent + '|' + tl.parts.map(p => (p.lit !== undefined ? '=' + p.lit : `${p.name}:${p.type}${p.opt ? '?' : ''}`)).join(' ');
             if (byKey.has(key)) byKey.set(key, lineOf(tl.indent, tl.cols, byKey.get(key).rows.concat(tl.rows)));
             else byKey.set(key, tl);
         });
@@ -3097,8 +3487,10 @@
         const apart = orderLines(final, all, misread);
         const lineOut = tl => ({ indent: tl.indent, parts: tl.parts, src: tl.src });
         final.filter(tl => !apart.has(tl)).forEach(tl => g.lines.push(lineOut(tl)));
+        // (When every line is set apart, they are the group's own lines.)
+        if (g.lines.length === 0) final.forEach(tl => g.lines.push(lineOut(tl)));
         if (g.lines.length > 1) g.lines.forEach(markStart);
-        if (apart.size === 0) return g;
+        if (apart.size === 0 || apart.size === final.length) return g;
         // Lines no order keeps from misreading a row are a group of their
         // own, so gate 1 reports the double match rather than the values
         // shifting in silence.
@@ -4271,6 +4663,13 @@
                             if (hi === 1) vars[i].type = 'word';
                             else vars[i].words = [lo, hi];
                             rest = still;
+                        }
+                        // Words with no digit, when none of its values has
+                        // one and that drops more of the other lines (#520).
+                        const digitless = c => !/\d/.test(c[i]);
+                        if (vars[i].type === 'cell' && own.every(digitless) && rest.some(c => !digitless(c))) {
+                            vars[i].noDigit = true;
+                            rest = rest.filter(digitless);
                         }
                     }
                     if (vars[i].type !== 'word') continue;
