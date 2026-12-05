@@ -2565,10 +2565,11 @@
                 // (A value after another "label:" on the line, "storage-type:
                 // nonvolatile active access-list: 10", is that label's,
                 // review 2 of #518.)
-                const ownLabel = parts.slice(leadLen, idx).some(q => q.lit !== undefined && /:$/.test(q.lit));
+                const ownLabel = cluster.kv && parts.slice(leadLen, idx).some(q => q.lit !== undefined && /:$/.test(q.lit));
                 if (ownLabel) {
                     const q = parts.slice(leadLen, idx).reverse().find(x => x.lit !== undefined && /:$/.test(x.lit));
-                    want = snake(q.lit.slice(0, -1)) || want;
+                    const lw = snake(q.lit.slice(0, -1));
+                    if (lw && !want.endsWith(lw)) want = lw;
                 }
                 if (cluster.kv) {
                     if ((firstVar && !ownLabel) || !want) want = leadName || want;
@@ -3034,11 +3035,12 @@
     /**
      * legendLike: text is two or more entries, two spaces or more apart,
      * each a short key, "-" or "=" and a word ("S-Static   D-Dynamic", "1
-     * = 802.1x …;   1+ = 802.1x use EST;"): a legend, no value.
+     * = 802.1x …;   1+ = 802.1x use EST;", "IPoE indicates IPv4-IPoE,  *
+     * indicates …"): a legend, no value.
      */
     function legendLike(text) {
         const items = text.trim().split(/\s{2,}/);
-        return items.length >= 2 && items.every(x => /^\S{1,3}(?: [-=] \S| ?[-=] ?[A-Za-z])/.test(x));
+        return items.length >= 2 && items.every(x => /^\S{1,3}(?: [-=] \S| ?[-=] ?[A-Za-z])|^\S{1,8} indicates /.test(x));
     }
 
     /** lcsLength is the length of the longest common subsequence of word lists a and b, words with a digit never alike. */

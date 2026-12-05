@@ -843,3 +843,22 @@ test('a label value never runs into a second label after a gap (#518 review 2)',
     assert.equal(r.error, '', tpl);
     assert.deepEqual(strings(r.samples[0].output).filter(v => SWALLOWED.test(v)), [], tpl);
 }));
+
+// A legend of "KEY indicates meaning" entries after a label is no value.
+const NOTES_LEGEND = [
+    `  Notes: IPoE indicates IPv4-IPoE,  * indicates transparent attribute of
+  ONT   PORT  VLAN
+  0     1     10
+`,
+    `  Notes: * indicates transparent attribute of the vlan
+  ONT   PORT  VLAN
+  1     2     20
+`,
+];
+
+test('a legend of "KEY indicates" entries is no value (#518 review 2)', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(NOTES_LEGEND);
+    const r = await gc.checkCandidate(bridge, { samples: NOTES_LEGEND.map((text, i) => ({ name: `s${i}`, text })) }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    assert.ok(!r.gate1.passed || !r.samples.flatMap(s => strings(s.output)).some(v => /indicates/.test(v)), `${outJSON(r)}\n${tpl}`);
+}));
