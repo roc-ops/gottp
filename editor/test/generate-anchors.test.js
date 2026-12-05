@@ -538,10 +538,12 @@ test('a state the same in every line is never literal text: "disabled", "timeout
 test('an exclude() never drops a line that only its own line reads (#530)', withEngine(async (t, bridge) => {
     // cisco_wlc_ssh show interface detailed, two samples: the "URL ACL"
     // line was typed from its value "Unconfigured", then excluded it.
+    // (Since #518 a dot-leader line is a label/value line: the value is
+    // read into url_acl.)
     const { tpl, r } = await run(bridge, [WLC_3, WLC_4]);
     r.samples.forEach(s => {
         const out = JSON.stringify(s.output);
-        assert.match(out, /"URL ACL\.+"/, `${s.sample}\n${tpl}\n${out}`);
+        assert.match(out, /"URL ACL\.+"|"url_acl":"Unconfigured"/, `${s.sample}\n${tpl}\n${out}`);
     });
 }));
 
