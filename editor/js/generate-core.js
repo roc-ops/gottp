@@ -2582,10 +2582,16 @@
                         // Not past another value: "from {{ a }} to {{ b }}"
                         // names b from "to", never "from" (review 2 of
                         // #518).
+                        // (A value right before it is skipped: "Feb {{ a }}
+                        // {{ b }}".)
                         if (parts[b].lit === undefined) {
+                            if (b === idx - 1) continue;
                             const w = snake(nameWord(parts[idx - 1]));
-                            if (b < idx - 1 && parts[idx - 1].lit !== undefined && /^[a-z]{2,}$/.test(w)) prev = w;
-                            break;
+                            if (parts[idx - 1].lit !== undefined && /^[a-z]{2,}$/.test(w)) {
+                                prev = w;
+                                break;
+                            }
+                            continue;
                         }
                         const w = snake(nameWord(parts[b]));
                         if (w && !STOPWORDS.has(w) && w.length > 1) {
