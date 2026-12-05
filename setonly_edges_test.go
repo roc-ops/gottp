@@ -34,6 +34,10 @@ c = "set('a')"
 {{ proto }}        {{ prefix | PREFIX }} is directly connected, {{ iface }}
 {{ x | set("a") | default("b") }}
 </group>`,
+	"set then default, duplicate name": `<group name="routes*">
+{{ proto }}        {{ prefix | PREFIX }} is directly connected, {{ iface }}
+{{ x | set("a") | default("b") }} {{ x }}
+</group>`,
 }
 
 const setOnlyEdgeInput = "C        192.0.2.0/25 is directly connected, Gi0/0\n" +

@@ -70,6 +70,34 @@ func TestSetOnlyLineEdges(t *testing.T) {
 			template: "<group name=\"routes*\">\n" + connected + "via {{ x | default(\"b\") }}\n{{ x | set(\"a\") }}\n</group>",
 			data:     routes,
 		},
+		{
+			// Review round 1: the set-only line's last use of x has no
+			// default(), so the default() must come from the use that has it.
+			name:     "set_only_then_default_duplicate_name",
+			template: "<group name=\"routes*\">\n" + connected + "{{ x | set(\"a\") | default(\"b\") }} {{ x }}\n</group>",
+			data:     routes,
+		},
+		{
+			name:     "default_set_default_last_wins",
+			template: "<group name=\"routes*\">\n" + connected + "via {{ x | default(\"b\") }}\n{{ x | set(\"a\") }}\n{{ y | set(\"q\") }} {{ x | default(\"c\") }}\n</group>",
+			data:     routes,
+		},
+		{
+			name:     "set_default_default_last_wins",
+			template: "<group name=\"routes*\">\n" + connected + "{{ x | set(\"a\") }}\nvia {{ x | default(\"b\") }}\n{{ y | set(\"q\") }} {{ x | default(\"c\") }}\n</group>",
+			data:     routes,
+		},
+		{
+			name:     "set_only_default_not_last_use",
+			template: "<group name=\"routes*\">\n" + connected + "{{ y | set(\"q\") }} {{ x | default(\"b\") }} {{ x }}\n</group>",
+			data:     routes,
+		},
+		{
+			// No set-only line: the last of two default()s still wins.
+			name:     "two_defaults_last_wins",
+			template: "<group name=\"routes*\">\n" + connected + "via {{ x | default(\"b\") }}\nfoo {{ x | default(\"c\") }}\n</group>",
+			data:     routes,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

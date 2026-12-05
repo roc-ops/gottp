@@ -150,3 +150,29 @@ func TestGate1SetOnlyLineInVoidGroup(t *testing.T) {
 		t.Errorf("want an ignore-pattern failure, got:\n%s", describe(res.Failures))
 	}
 }
+
+// A set-only line that already ends with {{ _start_ }} isn't told to end
+// with it (#587 review): the advice fits the line.
+func TestGate1SetOnlyLineInVoidGroupWithStart(t *testing.T) {
+	res := gate1(t, humanMade, `<group name="routes*">
+{{ proto | re("O") }}        {{ prefix | PREFIX }} [{{ ad | DIGIT }}/{{ metric | DIGIT }}] via {{ nexthop | IP }}, {{ age | re("\\d\\d:\\d\\d:\\d\\d") }}, {{ iface | WORD }}
+</group>
+<group void="">
+{{ x | set("a") }} {{ _start_ }}
+</group>
+`, map[string]string{"a": "O        203.0.113.0/24 [110/2] via 198.51.100.1, 00:01:02, GigabitEthernet0/1\n"})
+	var found bool
+	for _, f := range res.Failures {
+		if f.Rule != parser.RuleIgnorePattern {
+			t.Errorf("unexpected %s: %s", f.Rule, f.Message)
+			continue
+		}
+		found = true
+		if f.TemplateLine != 5 || !strings.Contains(f.Message, "never matches") || strings.Contains(f.Message, "end the line with") || !strings.Contains(f.Message, "before {{ _start_ }}") {
+			t.Errorf("ignore-pattern on line %d: %q, want line 5 saying it never matches and to write the text before {{ _start_ }}", f.TemplateLine, f.Message)
+		}
+	}
+	if !found {
+		t.Errorf("want an ignore-pattern failure, got:\n%s", describe(res.Failures))
+	}
+}

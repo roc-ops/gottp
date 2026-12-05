@@ -905,9 +905,11 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 
 	// Compile patterns from group pattern text
 	if group.Pattern != "" {
-		// defaultLast holds the variables whose last set() or default(),
-		// in template order, is a default().
-		defaultLast := make(map[string]bool)
+		// lastDefault holds each variable's last set() (on a set-only line)
+		// or default() value so far, in template order; setOnlyNames the
+		// variables a set-only line sets or gives a default().
+		lastDefault := make(map[string]interface{})
+		setOnlyNames := make(map[string]bool)
 		lines := splitLines(group.Pattern)
 		lineStart := 0
 		for _, line := range lines {
@@ -951,17 +953,18 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 			if err != nil {
 				return nil, err
 			}
-			if err := groupDefaults(group.Name, pattern, uses, compiled.Defaults, defaultLast); err != nil {
+			if err := groupDefaults(group.Name, pattern, uses, lastDefault, setOnlyNames); err != nil {
 				return nil, err
 			}
 			pattern.Tail = isTail
 			compiled.Patterns = append(compiled.Patterns, pattern)
 		}
-		// A default() after an unconditional set() of the variable wins:
-		// TTP updates group.defaults with each in turn (#580). The
-		// default() value comes from the variable's default() call.
-		for name := range defaultLast {
-			delete(compiled.Defaults, name)
+		// TTP updates group.defaults with each set() and default() in
+		// turn, so the last one wins (#580). A variable a set-only line
+		// touches gets its winning value here; the other default()s are
+		// read from the patterns (defaultsRecord in internal/compiled).
+		for name := range setOnlyNames {
+			compiled.Defaults[name] = lastDefault[name]
 		}
 	}
 
@@ -1029,14 +1032,17 @@ func (c *Compiler) compilePatternWithVars(line string, exactSpace, exact bool, v
 	return cp, variables, nil
 }
 
-// groupDefaults adds the group defaults of a compiled line to defaults, as
-// TTP's extract_set and extract_default do: on a line with no text
-// (cp.UnconditionalSet) a set() makes its argument, as Python reads it, the
-// variable's default, so set(True) is a bool. It goes through every use of
-// every variable in template order, and the functions a chain() brings in
-// (#580), and records in defaultLast the variables whose last set() or
-// default() so far is a default(), which TTP lets win.
-func groupDefaults(group string, cp *pattern.CompiledPattern, uses []*pattern.MatchVariable, defaults map[string]interface{}, defaultLast map[string]bool) error {
+// groupDefaults records the group defaults of a compiled line in last, as
+// TTP's extract_set and extract_default do, each call replacing the one
+// before: on a line with no text (cp.UnconditionalSet) a set() makes its
+// argument, as Python reads it, the variable's default, so set(True) is a
+// bool; a default() makes its one argument the default ("None" for any
+// other number). It goes through every use of every variable in template
+// order, a name used twice once per use, and the functions a chain()
+// brings in (#580). setOnly gets each variable a set-only line sets or
+// gives a default(): CompiledPattern.Variables keeps only a name's last
+// use, so those defaults can't be read from the patterns later.
+func groupDefaults(group string, cp *pattern.CompiledPattern, uses []*pattern.MatchVariable, last map[string]interface{}, setOnly map[string]bool) error {
 	for _, v := range uses {
 		for _, f := range v.Functions {
 			switch pattern.FunctionName(f) {
@@ -1045,7 +1051,14 @@ func groupDefaults(group string, cp *pattern.CompiledPattern, uses []*pattern.Ma
 				switch v.Name {
 				case pattern.IndicatorStart, pattern.IndicatorEnd, pattern.IndicatorLine, pattern.VarIgnore:
 				default:
-					defaultLast[v.Name] = true
+					var val interface{} = "None"
+					if cl, err := call.Parse(f); err == nil && len(cl.Args) == 1 {
+						val = cl.Args[0]
+					}
+					last[v.Name] = val
+					if cp.UnconditionalSet {
+						setOnly[v.Name] = true
+					}
 				}
 			case "set":
 				if !cp.UnconditionalSet {
@@ -1066,8 +1079,8 @@ func groupDefaults(group string, cp *pattern.CompiledPattern, uses []*pattern.Ma
 					}
 					return fmt.Errorf("group %q, match variable %q: %s: IndexError: %s index out of range (Python TTP fails to load the template with this exception: a set() on a line without text takes its value as a positional argument)", group, v.Name, cl.Text, kind)
 				}
-				defaults[v.Name] = cl.Args[0]
-				delete(defaultLast, v.Name)
+				last[v.Name] = cl.Args[0]
+				setOnly[v.Name] = true
 			}
 		}
 	}

@@ -189,8 +189,9 @@ func samePathKeys(a, b []string) bool {
 }
 
 // defaultsRecord is TTP's group defaults from default(): every variable of
-// group with default(), set to its default value; a name used on several
-// lines takes the first line's.
+// group with default(), set to its default value. TTP's extract_default
+// updates group.defaults with each default() in turn, so a name with
+// several takes the last one's (#580).
 func defaultsRecord(group *compiler.CompiledGroup) map[string]interface{} {
 	out := make(map[string]interface{})
 	for _, cp := range group.Patterns {
@@ -199,13 +200,9 @@ func defaultsRecord(group *compiler.CompiledGroup) map[string]interface{} {
 			if variable == nil || pattern.IsIndicatorVar(varName) {
 				continue
 			}
-			if _, done := out[varName]; done {
-				continue
-			}
 			for _, c := range variable.Calls().All {
 				if c.Name == "default" {
 					out[varName] = defaultOf(c)
-					break
 				}
 			}
 		}
