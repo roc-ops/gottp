@@ -101,16 +101,17 @@
     //    number, not a phrase of plain words); no value holds the next
     //    "label: value" pair or a legend; a record missing its start line
     //    is no repeating line.
-    // 21: older follow-ups (#557, #560): only a number is named from the
-    //    words after it, up to a capitalised value word, an all-caps word
-    //    after the first or a slash word that is no unit (a prefix with no
-    //    word is named prefix); a bracketed number with only a
-    //    unit takes the label before the bracket; a month-name date-time
-    //    reads its year before or after its clock; a log line led by a
-    //    clock among a table's rows (or left of them) is a line of its
-    //    own; repeated sub-headers one space left of their block are
-    //    sections, not slips; list group names are English plurals; a
-    //    template line of one-word parts is matched without recursion.
+    // 21: older follow-ups (#557, #560): only a number or a word with a
+    //    digit is named from the words after it, up to a capitalised
+    //    value word, an all-caps word after the first or a slash word that
+    //    is no unit (a prefix with no word is named prefix); a bracketed
+    //    number with only a unit takes the label before the bracket; a
+    //    month-name date-time reads its year before or after its clock; a
+    //    log line led by a clock among a table's rows (or left of them) is
+    //    a line of its own; repeated sub-headers one space left of their
+    //    block are sections, not slips; list group names are English
+    //    plurals; a template line of one-word parts is matched without
+    //    recursion.
     const GENERATOR_VERSION = 'generate-core/21';
 
     // ------------------------------------------------------------ samples
@@ -2265,17 +2266,18 @@
             while (to < parts.length && seg[to] === seg[idx] && parts[to].lit !== undefined) to++;
             const afterAll = parts.slice(at, to).map(nameWord);
             const numeric = ['int', 'sint', 'float'].includes(parts[idx].type);
-            // The words after a value name it only for a number, and only
-            // up to a capitalised value word, an all-caps word or a word with a slash
-            // that is no unit, or an all-caps word past the first ("0 CRC"
-            // names its number) (#557): past those they are a row's other
-            // cells ("1 Up Up Very long description", "192.0.2.0/24 oob
-            // UP/UP Static").
+            // The words after a value name it only for a number or a word
+            // with a digit ("0.00% packet loss", "33 L2 VLANs"), not an
+            // address or a plain word, and only up to a capitalised value
+            // word, a word with a slash that is no unit, or an all-caps
+            // word past the first ("0 CRC" names its number) (#557): past
+            // those they are a row's other cells ("1 Up Up Very long
+            // description", "192.0.2.0/24 oob UP/UP Static").
             const nameAfter = [];
             // (A unit after any value still names it with the label before:
             // "packets, {{ input_normal_bytes }} bytes", the value maybe "-".)
             if (!numeric && afterAll.length && afterAll.every(w => w && UNIT_WORD.test(w))) nameAfter.push(...afterAll);
-            if (numeric) {
+            if (numeric || parts[idx].type === 'digit') {
                 for (let k = at; k < to; k++) {
                     const w = afterAll[k - at];
                     const raw = (parts[k].lit || '').replace(/^[([]+/, '').replace(/[)\],.:;]+$/, '');

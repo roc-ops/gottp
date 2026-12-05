@@ -54,7 +54,7 @@ const { counterNames } = gc._internal;
 const parts = (...ws) => ws.map(w => (w === '#' ? { type: 'int' } : w === '(#' ? { type: 'int', prefix: '(' } : typeof w === 'object' ? w : { lit: w }));
 const nameOf = (ps, opts) => counterNames(ps, opts).get(ps.findIndex(p => p.lit === undefined));
 
-test('a value is named from the words after it only when it is a number, up to a value word, an all-caps word or a slash word (#557)', () => {
+test('a value is named from the words after it only when it is a number or a word with a digit, up to a value word, an all-caps word or a slash word (#557)', () => {
     // Still named from the words after.
     assert.equal(nameOf(parts('#', 'input', 'errors')), 'input_errors');
     assert.equal(nameOf(parts('#', 'unknown', 'protocol', 'drops')), 'protocol_drops');
@@ -62,8 +62,11 @@ test('a value is named from the words after it only when it is a number, up to a
     assert.equal(nameOf(parts('#', 'Up', 'Up', 'Very', 'long', 'description')), '');
     // A prefix, an address: the words after are the row's other cells.
     assert.equal(nameOf(parts({ type: 'prefix' }, 'oob', 'UP/UP', 'Static')), '');
-    assert.equal(nameOf(parts({ type: 'digit' }, 'router', 'INCOMPLETE')), '');
-    assert.equal(nameOf(parts({ type: 'digit' }, 'unnumbered', 'protocol-up/link-up/admin-up')), '');
+    assert.equal(nameOf(parts({ type: 'ip' }, 'router', 'reachable')), '');
+    // A word with a digit: up to an all-caps word past the first or a slash word.
+    assert.equal(nameOf(parts({ type: 'digit' }, 'router', 'INCOMPLETE')), 'router');
+    assert.equal(nameOf(parts({ type: 'digit' }, 'unnumbered', 'protocol-up/link-up/admin-up')), 'unnumbered');
+    assert.equal(nameOf(parts({ type: 'digit' }, 'packet', 'loss')), 'packet_loss');
     // A unit after any value still names it with the label before.
     assert.deepEqual([...counterNames(parts('Input', '(normal):', '#', 'packets,', { type: 'word' }, 'bytes')).values()], ['packets', 'bytes']);
     // A number: the words stop at an all-caps word or a slash word.
