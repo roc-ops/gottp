@@ -363,8 +363,9 @@ func literalEnd(text string, i int) int {
 // textBodyTags) whose start tag is at i, or -1, -1. The tag is a long tag
 // in lower case, or one in another case read as a tag (isShort: see
 // scanShortTags), that isn't self-closing; its body ends at its first own
-// end tag. A start tag without one has no body here, so the XML reader
-// reports it as not closed.
+// end tag outside comments and CDATA sections, where Python TTP's XML
+// parser ends it (#582). A start tag without one has no body here, so the
+// XML reader reports it as not closed.
 //
 // gottp reads a text body's '<' as text, as the short tag rules do for
 // short names (#262, #269), so documentation, macro code or an input's
@@ -387,11 +388,21 @@ func textBodyAt(text string, i int, isShort bool) (int, int) {
 		return -1, -1
 	}
 	for j := gt + 1; j < len(text); {
-		k := strings.Index(text[j:], "</"+name)
+		k := strings.IndexByte(text[j:], '<')
 		if k < 0 {
 			break
 		}
 		k += j
+		// An end tag in a comment or CDATA section is text, as Python
+		// TTP's XML parser reads it (#582).
+		if end := literalEnd(text, k); end >= 0 {
+			j = end
+			continue
+		}
+		if !strings.HasPrefix(text[k:], "</"+name) {
+			j = k + 1
+			continue
+		}
 		e := k + 2 + len(name)
 		for e < len(text) && strings.IndexByte(" \t\r\n", text[e]) >= 0 {
 			e++

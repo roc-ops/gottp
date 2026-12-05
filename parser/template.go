@@ -236,9 +236,9 @@ type xmlDoc struct {
 	text, child bool
 	// literal names the first comment, CDATA section, processing
 	// instruction or directive in its body, or is empty; endTag is set
-	// when its body holds a literal "</doc" in any case (#581: gottp's
-	// engine ends a <doc> at the first, even inside a comment or CDATA
-	// section, where Python TTP's XML parser doesn't).
+	// when its body holds a literal "</doc" in any case (#581: until
+	// #582, gottp's engine ended a <doc> at the first, even inside a
+	// comment or CDATA section, where Python TTP's XML parser doesn't).
 	literal string
 	endTag  bool
 	// bodyStart is the offset, in readTemplateXML's input, just after
