@@ -250,6 +250,13 @@ type FailureReport struct {
 	// (Classify); unknown for a report with no sample. Absent outside a
 	// test run.
 	Classification string `json:"classification,omitempty"`
+	// TemplateExcerpt and SchemaExcerpt are set only on the report of a
+	// reduced sample (guard.Reduce): the template's lines around the
+	// reproduced failure's template line, and for a gate 2 failure the
+	// schema's lines around the failing node (SchemaNodeLine), each when
+	// it can be found. See ExcerptContext.
+	TemplateExcerpt *Excerpt `json:"template_excerpt,omitempty"`
+	SchemaExcerpt   *Excerpt `json:"schema_excerpt,omitempty"`
 }
 
 // SetLibrary records the library a check ran over, in the result and in

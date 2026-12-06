@@ -114,6 +114,12 @@ type AnonymizeOptions struct {
 	// covers those files already (`gottp mcp --anonymize`, zip export with
 	// a key) leaves it off.
 	CheckOtherFiles bool
+
+	// reproduce, set by Reduce only, replaces the self-check's first step
+	// (and the baseline before it): the anonymized sample (texts, in
+	// sampleTexts' order) need not pass or match an output, only show the
+	// failure being reduced; it returns why not, with no value, or "".
+	reproduce func(s *parser.Sample, texts []parser.File) string
 }
 
 // PlacedValue is a value and the file it was found in.
@@ -1484,6 +1490,12 @@ func (r *anonRun) selfCheck() bool {
 	}
 	for _, a := range all {
 		s := a.ss.s
+		if r.opts.reproduce != nil {
+			if msg := r.opts.reproduce(&s, a.texts); msg != "" {
+				r.fail(AnonymizeReportEntry{Path: s.Path, Check: CheckParse, Message: msg}, msg)
+			}
+			continue
+		}
 		orig, err := parseSample(a.ss.p, &s, sampleTexts(&s))
 		if err != nil {
 			msg := "the parser can't run its gates: " + err.Error()
