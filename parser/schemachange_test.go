@@ -347,3 +347,117 @@ func TestClassifySchemaChangeHoles(t *testing.T) {
 		t.Fatalf("an error-message changed: %v %+v", err, got)
 	}
 }
+
+// Re-review of #672 (7de781ab): more changes that must be incompatible.
+func TestClassifySchemaChangeHolesRound2(t *testing.T) {
+	const g1 = "  grouping g1 {\n    leaf x {\n      type string;\n    }\n    leaf-list l {\n      type string;\n    }\n    container in {\n      leaf z {\n        type string;\n      }\n    }\n  }\n"
+	top := "  container top {\n    leaf a {\n      type string;\n    }\n  }\n"
+	cases := []struct{ name, old, new string }{
+		// K1: refines and augments at any depth.
+		{"g2 uses g1 with a refine; a new container uses g2",
+			g1 + "  grouping g2 {\n    uses g1 {\n      refine x {\n        mandatory true;\n      }\n    }\n  }\n" + top,
+			g1 + "  grouping g2 {\n    uses g1 {\n      refine x {\n        mandatory true;\n      }\n    }\n  }\n" + strings.Replace(top, "  }\n  }\n", "  }\n    container c {\n      uses g2;\n    }\n  }\n", 1)},
+		{"a uses g2 added to an existing container",
+			g1 + "  grouping g2 {\n    uses g1 {\n      refine x {\n        mandatory true;\n      }\n    }\n  }\n" + top,
+			g1 + "  grouping g2 {\n    uses g1 {\n      refine x {\n        mandatory true;\n      }\n    }\n  }\n" + strings.Replace(top, "  }\n  }\n", "  }\n    uses g2;\n  }\n", 1)},
+		{"a refine to min-elements one level down",
+			g1 + "  grouping g2 {\n    uses g1 {\n      refine l {\n        min-elements 1;\n      }\n    }\n  }\n" + top,
+			g1 + "  grouping g2 {\n    uses g1 {\n      refine l {\n        min-elements 1;\n      }\n    }\n  }\n" + strings.Replace(top, "  }\n  }\n", "  }\n    container c {\n      uses g2;\n    }\n  }\n", 1)},
+		{"an augment two levels down",
+			g1 + "  grouping g2 {\n    uses g1 {\n      augment in {\n        leaf y {\n          type string;\n          mandatory true;\n        }\n      }\n    }\n  }\n  grouping g3 {\n    uses g2;\n  }\n" + top,
+			g1 + "  grouping g2 {\n    uses g1 {\n      augment in {\n        leaf y {\n          type string;\n          mandatory true;\n        }\n      }\n    }\n  }\n  grouping g3 {\n    uses g2;\n  }\n" + strings.Replace(top, "  }\n  }\n", "  }\n    container c {\n      uses g3;\n    }\n  }\n", 1)},
+		{"a grouping inside the new node",
+			g1 + top,
+			g1 + strings.Replace(top, "  }\n  }\n", "  }\n    container c {\n      grouping inner {\n        uses g1 {\n          refine x {\n            mandatory true;\n          }\n        }\n      }\n      uses inner;\n    }\n  }\n", 1)},
+		// K2: a nested grouping's own refines.
+		{"a nested grouping's refine",
+			g1 + "  container top {\n    grouping inner {\n      uses g1;\n    }\n    uses inner;\n  }\n",
+			g1 + "  container top {\n    grouping inner {\n      uses g1 {\n        refine x {\n          mandatory true;\n        }\n      }\n    }\n    uses inner;\n  }\n"},
+		// K3: a data node replaced by a notification of its name.
+		{"a container replaced by a notification",
+			"  container c {\n    leaf a {\n      type string;\n    }\n  }\n",
+			"  notification c {\n    leaf a {\n      type string;\n    }\n  }\n"},
+		// K4 and S-a: if-feature or when removed from a mandatory node.
+		{"if-feature removed from a mandatory leaf",
+			"  container top {\n    leaf a {\n      if-feature f;\n      type string;\n      mandatory true;\n    }\n  }\n",
+			"  container top {\n    leaf a {\n      type string;\n      mandatory true;\n    }\n  }\n"},
+		{"if-feature removed from a container holding a mandatory leaf",
+			"  container top {\n    container c {\n      if-feature f;\n      leaf a {\n        type string;\n        mandatory true;\n      }\n    }\n  }\n",
+			"  container top {\n    container c {\n      leaf a {\n        type string;\n        mandatory true;\n      }\n    }\n  }\n"},
+		{"if-feature removed from a mandatory choice",
+			"  container top {\n    choice ch {\n      if-feature f;\n      mandatory true;\n      leaf a {\n        type string;\n      }\n    }\n  }\n",
+			"  container top {\n    choice ch {\n      mandatory true;\n      leaf a {\n        type string;\n      }\n    }\n  }\n"},
+		{"when removed from a mandatory leaf",
+			"  container top {\n    leaf b {\n      type string;\n    }\n    leaf a {\n      when \"../b = 'x'\";\n      type string;\n      mandatory true;\n    }\n  }\n",
+			"  container top {\n    leaf b {\n      type string;\n    }\n    leaf a {\n      type string;\n      mandatory true;\n    }\n  }\n"},
+		{"when removed from a container holding a mandatory leaf",
+			"  container top {\n    leaf b {\n      type string;\n    }\n    container c {\n      when \"../b = 'x'\";\n      leaf a {\n        type string;\n        mandatory true;\n      }\n    }\n  }\n",
+			"  container top {\n    leaf b {\n      type string;\n    }\n    container c {\n      leaf a {\n        type string;\n        mandatory true;\n      }\n    }\n  }\n"},
+		// S-b: extension statements and status where nothing compared them.
+		{"an extension under a uses",
+			g1 + "  container top {\n    uses g1 {\n      m:note \"one\";\n    }\n  }\n",
+			g1 + "  container top {\n    uses g1 {\n      m:note \"two\";\n    }\n  }\n"},
+		{"status on a uses",
+			g1 + "  container top {\n    uses g1;\n  }\n",
+			g1 + "  container top {\n    uses g1 {\n      status deprecated;\n    }\n  }\n"},
+		{"an extension under a typedef",
+			"  typedef t {\n    type string;\n    m:note \"one\";\n  }\n  leaf a {\n    type t;\n  }\n",
+			"  typedef t {\n    type string;\n    m:note \"two\";\n  }\n  leaf a {\n    type t;\n  }\n"},
+		{"an extension under an identity",
+			"  identity i {\n    m:note \"one\";\n  }\n",
+			"  identity i {\n    m:note \"two\";\n  }\n"},
+		{"an extension under a when",
+			"  container top {\n    leaf b {\n      type string;\n    }\n    leaf a {\n      when \"../b = 'x'\" {\n        m:note \"one\";\n      }\n      type string;\n    }\n  }\n",
+			"  container top {\n    leaf b {\n      type string;\n    }\n    leaf a {\n      when \"../b = 'x'\" {\n        m:note \"two\";\n      }\n      type string;\n    }\n  }\n"},
+		{"an extension under a default",
+			"  container top {\n    leaf a {\n      type string;\n      default \"d\" {\n        m:note \"one\";\n      }\n    }\n  }\n",
+			"  container top {\n    leaf a {\n      type string;\n      default \"d\" {\n        m:note \"two\";\n      }\n    }\n  }\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parser.ClassifySchemaChange([]byte(ccModule(tc.old)), []byte(ccModule(tc.new)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Class != parser.ChangeIncompatible {
+				t.Fatalf("class %s, want incompatible: %+v", got.Class, got.Changes)
+			}
+		})
+	}
+}
+
+// The safety net: a difference in a statement no comparison looks at (an
+// extension statement where nothing compares one, under a max-elements)
+// is incompatible, and the change names the statement.
+func TestClassifySchemaChangeNet(t *testing.T) {
+	old := ccModule("  container top {\n    leaf-list a {\n      type string;\n      max-elements 5;\n    }\n  }\n")
+	new := ccModule("  container top {\n    leaf-list a {\n      type string;\n      max-elements 5 {\n        m:note \"odd\";\n      }\n    }\n  }\n")
+	got, err := parser.ClassifySchemaChange([]byte(old), []byte(new))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Class != parser.ChangeIncompatible || !strings.Contains(got.Changes[0].Path, "max-elements 5/note odd") {
+		t.Fatalf("got %s %+v", got.Class, got.Changes)
+	}
+}
+
+// What the net must not break: layout and comments, inside a type and a
+// must too, and a new prefix, are no change; a description is a patch.
+func TestClassifySchemaChangeNetQuiet(t *testing.T) {
+	old := ccModule("  typedef t {\n    type string;\n  }\n  grouping g {\n    leaf x {\n      type string;\n    }\n  }\n  container top {\n    leaf b {\n      type t;\n    }\n    leaf a {\n      type string {\n        length \"1..8\";\n        pattern '[a-z]+';\n      }\n      must \". != 'x'\";\n    }\n    uses g;\n  }\n")
+	layout := ccModule("  typedef t { type string; }\n  grouping g { leaf x { type string; } }\n  container top {\n    leaf b { type t; }\n    leaf a {\n      // a comment\n      type string {\n        /* another */\n        length\n          \"1..8\";\n        pattern\n          '[a-z]+';\n      }\n      must\n        \". != 'x'\"; // why\n    }\n    uses g;\n  }\n")
+	got, err := parser.ClassifySchemaChange([]byte(old), []byte(layout))
+	if err != nil || got.Class != parser.ChangePatch || len(got.Changes) != 0 {
+		t.Fatalf("layout and comments: %v %s %+v", err, got.Class, got.Changes)
+	}
+	prefixed := strings.Replace(strings.Replace(strings.Replace(old, "prefix m;", "prefix mm;", 1), "type t;", "type mm:t;", 1), "uses g;", "uses mm:g;", 1)
+	got, err = parser.ClassifySchemaChange([]byte(old), []byte(prefixed))
+	if err != nil || got.Class != parser.ChangePatch {
+		t.Fatalf("a new prefix: %v %s %+v", err, got.Class, got.Changes)
+	}
+	described := strings.Replace(old, "    leaf b {\n", "    leaf b {\n      description \"B.\";\n", 1)
+	got, err = parser.ClassifySchemaChange([]byte(old), []byte(described))
+	if err != nil || got.Class != parser.ChangePatch || len(got.Changes) != 1 {
+		t.Fatalf("a description: %v %s %+v", err, got.Class, got.Changes)
+	}
+}

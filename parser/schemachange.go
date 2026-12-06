@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -105,8 +106,18 @@ func ClassifySchemaChange(old, new []byte) (*SchemaComparison, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &comparer{}
+	c := newComparer(om, nm)
 	c.module(om, nm)
+	// The safety net. When a recognised change is incompatible already,
+	// what it finds adds nothing to the class and would repeat the same
+	// statements, so it is reported only otherwise.
+	incompatible := false
+	for _, ch := range c.changes {
+		incompatible = incompatible || ch.Class == ChangeIncompatible
+	}
+	if !incompatible {
+		c.net(om.Statement(), nm.Statement())
+	}
 	out := &SchemaComparison{Class: ChangePatch, Changes: c.changes}
 	if out.Changes == nil {
 		out.Changes = []SchemaChange{}
@@ -157,11 +168,73 @@ func loadOneModule(text []byte, which string) (*yang.Module, error) {
 
 type comparer struct {
 	changes []SchemaChange
+	// The statements the comparison looked at (claim, claimTree,
+	// claimNew): the safety net (net) counts any other difference between
+	// the two statement trees as incompatible.
+	claimed, claimedTree, claimedNew map[*yang.Statement]bool
+	// oprefix and nprefix are each module's own prefix.
+	oprefix, nprefix string
+	// groupings are the new module's grouping statements anywhere, by name.
+	groupingsByName map[string][]*yang.Statement
 	// oldPaths and newPaths are every data node of each tree, by path to
 	// its kind; byName indexes the new tree's by node name, to tell a
 	// moved node.
 	oldPaths, newPaths map[string]string
 	byName             map[string][]string
+}
+
+func newComparer(om, nm *yang.Module) *comparer {
+	c := &comparer{claimed: map[*yang.Statement]bool{}, claimedTree: map[*yang.Statement]bool{}, claimedNew: map[*yang.Statement]bool{},
+		oprefix: subArg(om.Statement(), "prefix"), nprefix: subArg(nm.Statement(), "prefix"), groupingsByName: map[string][]*yang.Statement{}}
+	var walk func(s *yang.Statement)
+	walk = func(s *yang.Statement) {
+		for _, x := range s.SubStatements() {
+			if x.Keyword == "grouping" {
+				c.groupingsByName[x.Argument] = append(c.groupingsByName[x.Argument], x)
+			}
+			walk(x)
+		}
+	}
+	walk(nm.Statement())
+	return c
+}
+
+// claim marks statements (their own keyword and argument, not their
+// substatements) as compared.
+func (c *comparer) claim(ss ...*yang.Statement) {
+	for _, s := range ss {
+		if s != nil {
+			c.claimed[s] = true
+		}
+	}
+}
+
+// claimTree marks statements and everything under them as compared.
+func (c *comparer) claimTree(ss ...*yang.Statement) {
+	for _, s := range ss {
+		if s != nil {
+			c.claimedTree[s] = true
+		}
+	}
+}
+
+// claimNew marks a new definition (a new optional node, typedef,
+// grouping) as compared, but for extension statements under it: what an
+// extension means is unknown, so one there is still a difference.
+func (c *comparer) claimNew(ss ...*yang.Statement) {
+	for _, s := range ss {
+		if s != nil {
+			c.claimedNew[s] = true
+		}
+	}
+}
+
+// claimSubs claims the substatements of s with the keywords given, each
+// only itself.
+func (c *comparer) claimSubs(s *yang.Statement, kws ...string) {
+	for _, kw := range kws {
+		c.claim(subs(s, kw)...)
+	}
 }
 
 func (c *comparer) add(class, path, format string, args ...any) {
@@ -203,6 +276,10 @@ func (c *comparer) module(om, nm *yang.Module) {
 	if a, b := yangVersion(os), yangVersion(ns); a != b {
 		c.unclassified("module", fmt.Sprintf("yang-version (%s to %s)", a, b))
 	}
+	// Section 11 allows a new prefix; the net reads references through
+	// each module's own prefix as unprefixed.
+	c.claimSubs(os, "namespace", "prefix", "yang-version")
+	c.claimSubs(ns, "namespace", "prefix", "yang-version")
 
 	// The data tree.
 	oroot, nroot := yang.ToEntry(om), yang.ToEntry(nm)
@@ -255,6 +332,9 @@ func (c *comparer) module(om, nm *yang.Module) {
 		case canonical(o.s, false) != canonical(n.s, false):
 			c.patch(k, "a description or reference changed")
 		}
+		if ok {
+			c.claimTree(o.s, n.s)
+		}
 	}
 	for _, k := range sortedKeys(ndefs) {
 		if _, ok := odefs[k]; ok {
@@ -263,6 +343,7 @@ func (c *comparer) module(om, nm *yang.Module) {
 		n := ndefs[k]
 		if addable[n.kw] {
 			c.compatible(k, "a new %s %q", n.kw, n.arg)
+			c.claimNew(n.s)
 		} else {
 			c.incompatible(k, "a new %s %q: RFC 7950 section 11 doesn't allow adding one in a revision", n.kw, n.arg)
 		}
@@ -335,7 +416,15 @@ func (c *comparer) children(o, n *yang.Entry, path, prefix string) {
 	}
 	for _, name := range sortedKeys(names) {
 		oc, nc := o.Dir[name], n.Dir[name]
-		if oc != nil && skipEntry(oc) || nc != nil && skipEntry(nc) {
+		// An rpc or notification of the name is no data node: a data node
+		// it replaces was removed (it is compared as a statement).
+		if oc != nil && skipEntry(oc) {
+			oc = nil
+		}
+		if nc != nil && skipEntry(nc) {
+			nc = nil
+		}
+		if oc == nil && nc == nil {
 			continue
 		}
 		p := path + "/" + name
@@ -359,12 +448,16 @@ func (c *comparer) children(o, n *yang.Entry, path, prefix string) {
 			switch {
 			case n.Kind == yang.ChoiceEntry:
 				c.compatible(show, "a new case %q", name)
+				c.claimNew(entryStatement(nc))
 			case mandatoryNode(nc):
 				c.incompatible(show, "a new mandatory %s: data valid for the earlier revision lacks it", entryKind(nc))
-			case refinedUses(nc):
-				c.incompatible(show, "a new %s holding a uses with a refine or augment, which may make a node mandatory (the classifier doesn't apply refines or a uses' augments): it counts as incompatible", entryKind(nc))
+			case c.refined(entryStatement(nc), map[*yang.Statement]bool{}):
+				c.incompatible(show, "a new %s that brings in a grouping through a uses with a refine or augment (at any depth), which may make a node mandatory, and the classifier doesn't apply refines or a uses' augments: it counts as incompatible", entryKind(nc))
+			case c.usesReachRefined(entryStatement(n), map[*yang.Statement]bool{}):
+				c.incompatible(show, "a new %s where its parent brings in a grouping through a uses with a refine or augment (at any depth), which may make it mandatory, and the classifier doesn't apply refines or a uses' augments: it counts as incompatible", entryKind(nc))
 			default:
 				c.compatible(show, "a new optional %s", entryKind(nc))
+				c.claimNew(entryStatement(nc))
 			}
 		default:
 			c.node(oc, nc, p, prefix)
@@ -372,37 +465,61 @@ func (c *comparer) children(o, n *yang.Entry, path, prefix string) {
 	}
 }
 
-// refinedUses reports whether a new node's subtree, above any presence
-// container, brings in a grouping through a uses with a refine or an
-// augment: either can make a node mandatory, and neither is applied to the
-// entries compared.
-func refinedUses(e *yang.Entry) bool {
-	if entryKind(e) == "container" {
-		if s := entryStatement(e); s != nil && sub(s, "presence") != nil {
-			return false
+// refined reports whether a new node's statement, above any presence
+// container, has a uses with a refine or an augment, at any depth: in its
+// own subtree or in a grouping a uses there brings in (followed by name,
+// in every scope: conservative). Either can make a node mandatory, and
+// neither is applied to the entries compared.
+func (c *comparer) refined(s *yang.Statement, seen map[*yang.Statement]bool) bool {
+	if s == nil || seen[s] {
+		return false
+	}
+	seen[s] = true
+	if s.Keyword == "container" && sub(s, "presence") != nil {
+		return false
+	}
+	for _, x := range s.SubStatements() {
+		switch x.Keyword {
+		case "uses":
+			if c.usesRefinedDeep(x, seen) {
+				return true
+			}
+		case "container", "list", "choice", "case", "grouping", "augment":
+			if c.refined(x, seen) {
+				return true
+			}
 		}
 	}
-	for _, u := range e.Uses {
-		if u.Uses != nil && (len(u.Uses.Refine) > 0 || u.Uses.Augment != nil) {
-			return true
-		}
-	}
-	if s := entryStatement(e); s != nil && usesRefined(s) {
+	return false
+}
+
+// usesRefinedDeep reports whether a uses statement has a refine or an
+// augment, or brings in a grouping that refined finds one in.
+func (c *comparer) usesRefinedDeep(u *yang.Statement, seen map[*yang.Statement]bool) bool {
+	if sub(u, "refine") != nil || sub(u, "augment") != nil {
 		return true
 	}
-	for _, ch := range e.Dir {
-		if !skipEntry(ch) && refinedUses(ch) {
+	name := u.Argument
+	if i := strings.LastIndex(name, ":"); i >= 0 {
+		name = name[i+1:]
+	}
+	for _, g := range c.groupingsByName[name] {
+		if c.refined(g, seen) {
 			return true
 		}
 	}
 	return false
 }
 
-// usesRefined reports whether a statement has a uses with a refine or an
-// augment directly under it.
-func usesRefined(s *yang.Statement) bool {
+// usesReachRefined reports whether a parent statement brings in, through
+// a uses directly under it, a grouping with a refine or augment at any
+// depth: a new child that came that way may be mandatory.
+func (c *comparer) usesReachRefined(s *yang.Statement, seen map[*yang.Statement]bool) bool {
+	if s == nil {
+		return false
+	}
 	for _, u := range subs(s, "uses") {
-		if sub(u, "refine") != nil || sub(u, "augment") != nil {
+		if c.usesRefinedDeep(u, seen) {
 			return true
 		}
 	}
@@ -468,6 +585,17 @@ func (c *comparer) node(o, n *yang.Entry, path, prefix string) {
 		c.unclassified(show, "the node")
 		return
 	}
+	// What this function compares, for the net.
+	c.claim(os, ns)
+	for _, s := range []*yang.Statement{os, ns} {
+		c.claimSubs(s, "mandatory", "config", "presence", "status", "if-feature", "when", "key", "unique",
+			"min-elements", "max-elements", "ordered-by", "default", "units", "typedef", "grouping")
+		c.claimTree(subs(s, "must")...)
+	}
+	// Removing an if-feature or a when is allowed only from a node that
+	// isn't mandatory now: data valid where the node was absent must
+	// still be valid.
+	mandatory := mandatoryNode(n)
 	for _, kw := range []string{"description", "reference"} {
 		if subArg(os, kw) != subArg(ns, kw) {
 			c.patch(show, "its %s changed", kw)
@@ -505,7 +633,11 @@ func (c *comparer) node(o, n *yang.Entry, path, prefix string) {
 		}
 	}
 	for _, f := range sortedKeys(ofs) {
-		if !nfs[f] {
+		switch {
+		case nfs[f]:
+		case mandatory:
+			c.incompatible(show, "if-feature %q was removed from a mandatory node: RFC 7950 section 11 allows it only on a node that isn't mandatory, as data valid without the feature lacks the node", f)
+		default:
 			c.compatible(show, "if-feature %q was removed", f)
 		}
 	}
@@ -528,6 +660,8 @@ func (c *comparer) node(o, n *yang.Entry, path, prefix string) {
 	switch a, b := sub(os, "when"), sub(ns, "when"); {
 	case a == nil && b != nil:
 		c.incompatible(show, "when %q was added: the node may no longer exist where it did", b.Argument)
+	case a != nil && b == nil && mandatory:
+		c.incompatible(show, "its when was removed from a mandatory node (or one holding one): data valid where the condition was false lacks the node")
 	case a != nil && b == nil:
 		c.compatible(show, "its when was removed")
 	case a != nil && a.Argument != b.Argument:
@@ -581,13 +715,16 @@ func (c *comparer) otherStatements(os, ns *yang.Statement, path string, handled 
 		}
 		return out
 	}
-	if a, b := other(os), other(ns); !equalStatements(a, b) {
+	a, b := other(os), other(ns)
+	if !equalStatements(a, b) {
 		if equalStatementsMeta(a, b) {
 			c.patch(path, "a description or reference changed")
 		} else {
 			c.unclassified(path, "a statement the classifier doesn't compare ("+keywords(a, b)+")")
 		}
 	}
+	c.claimTree(a...)
+	c.claimTree(b...)
 }
 
 // nested compares the typedefs and groupings two statements define
@@ -596,6 +733,25 @@ func (c *comparer) otherStatements(os, ns *yang.Statement, path string, handled 
 // too, and those are compared only as text: then any change to them other
 // than to descriptions and references is unclassified.
 func (c *comparer) nested(os, ns *yang.Statement, path string) {
+	// The uses of every grouping defined here, and of those defined in
+	// them, are compared wherever the grouping is used or not.
+	og, ng := map[string]*yang.Statement{}, map[string]*yang.Statement{}
+	for _, x := range subs(os, "grouping") {
+		og[x.Argument] = x
+	}
+	for _, x := range subs(ns, "grouping") {
+		ng[x.Argument] = x
+	}
+	for _, name := range sortedKeys(og) {
+		if g := ng[name]; g != nil {
+			p := path + "/grouping " + name
+			c.claim(og[name], g)
+			c.claimSubs(og[name], "status")
+			c.claimSubs(g, "status")
+			c.usesOf(og[name], g, p)
+			c.nested(og[name], g, p)
+		}
+	}
 	if !hasOperation(os) && !hasOperation(ns) {
 		return
 	}
@@ -612,6 +768,8 @@ func (c *comparer) nested(os, ns *yang.Statement, path string) {
 	if !equalStatements(a, b) && !equalStatementsMeta(a, b) {
 		c.unclassified(path, "a typedef or grouping defined here, which an action or notification here may use,")
 	}
+	c.claimTree(a...)
+	c.claimTree(b...)
 }
 
 // hasOperation reports whether an action or notification is anywhere
@@ -651,6 +809,8 @@ func (c *comparer) status(path, a, b string) {
 func (c *comparer) leaf(o, n *yang.Entry, os, ns *yang.Statement, path string) {
 	c.typ(o.Type, n.Type, path, "")
 	c.typeText(leafTypeStmt(o), leafTypeStmt(n), path)
+	c.claimType(leafTypeStmt(o), map[*yang.Type]bool{})
+	c.claimType(leafTypeStmt(n), map[*yang.Type]bool{})
 	od, nd := defaults(o), defaults(n)
 	switch {
 	case len(od) == 0 && len(nd) > 0:
@@ -1000,6 +1160,16 @@ func (c *comparer) usesOf(os, ns *yang.Statement, path string) {
 	if strings.Join(sig(os), "\x01") != strings.Join(sig(ns), "\x01") {
 		c.unclassified(path, "a uses statement's refine, augment, when or if-feature")
 	}
+	for _, s := range []*yang.Statement{os, ns} {
+		for _, u := range subs(s, "uses") {
+			c.claim(u)
+			for _, x := range u.SubStatements() {
+				if keep[x.Keyword] {
+					c.claimTree(x)
+				}
+			}
+		}
+	}
 }
 
 func (c *comparer) typedefs(om, nm *yang.Module) {
@@ -1020,6 +1190,11 @@ func (c *comparer) typedefs(om, nm *yang.Module) {
 		c.typ(o.YangType, n.YangType, p, "")
 		c.typeText(o.Type, n.Type, p)
 		os, ns := o.Statement(), n.Statement()
+		c.claim(os, ns)
+		c.claimSubs(os, "status", "default", "units")
+		c.claimSubs(ns, "status", "default", "units")
+		c.claimType(o.Type, map[*yang.Type]bool{})
+		c.claimType(n.Type, map[*yang.Type]bool{})
 		for _, kw := range []string{"description", "reference"} {
 			if subArg(os, kw) != subArg(ns, kw) {
 				c.patch(p, "its %s changed", kw)
@@ -1044,6 +1219,7 @@ func (c *comparer) typedefs(om, nm *yang.Module) {
 	for _, name := range sortedKeys(nt) {
 		if ot[name] == nil {
 			c.compatible("typedef "+name, "a new typedef")
+			c.claimNew(nt[name].Statement())
 		}
 	}
 }
@@ -1071,6 +1247,9 @@ func (c *comparer) groupings(om, nm *yang.Module) {
 			}
 		}
 		c.status(p, subArg(os, "status"), subArg(ns, "status"))
+		c.claim(os, ns)
+		c.claimSubs(os, "status")
+		c.claimSubs(ns, "status")
 		c.usesOf(os, ns, p)
 		c.otherStatements(os, ns, p, groupingKeywords)
 		c.nested(os, ns, p)
@@ -1079,6 +1258,7 @@ func (c *comparer) groupings(om, nm *yang.Module) {
 	for _, name := range sortedKeys(ng) {
 		if og[name] == nil {
 			c.compatible("grouping "+name, "a new grouping")
+			c.claimNew(ng[name].Statement())
 		}
 	}
 }
@@ -1099,6 +1279,9 @@ func (c *comparer) identities(om, nm *yang.Module) {
 			continue
 		}
 		os, ns := oi[name].Statement(), n.Statement()
+		c.claim(os, ns)
+		c.claimSubs(os, "status", "base", "if-feature")
+		c.claimSubs(ns, "status", "base", "if-feature")
 		for _, kw := range []string{"description", "reference"} {
 			if subArg(os, kw) != subArg(ns, kw) {
 				c.patch(p, "its %s changed", kw)
@@ -1123,8 +1306,145 @@ func (c *comparer) identities(om, nm *yang.Module) {
 	for _, name := range sortedKeys(ni) {
 		if oi[name] == nil {
 			c.compatible("identity "+name, "a new identity")
+			c.claimNew(ni[name].Statement())
 		}
 	}
+}
+
+// claimType claims a type statement, everything under it (typ and
+// typeText compare it all), and the type statements of every typedef it
+// is derived from.
+func (c *comparer) claimType(t *yang.Type, seen map[*yang.Type]bool) {
+	if t == nil || seen[t] {
+		return
+	}
+	seen[t] = true
+	c.claimTree(t.Statement())
+	for _, m := range t.Type {
+		c.claimType(m, seen)
+	}
+	if t.YangType != nil && t.YangType.Base != nil {
+		c.claimType(t.YangType.Base, seen)
+	}
+}
+
+// netIgnored are the statements the net doesn't compare: a change to them
+// is a patch (or, for revision, no change at all).
+var netIgnored = map[string]bool{"description": true, "reference": true, "organization": true, "contact": true, "revision": true}
+
+// The states of a statement's ancestors for the net.
+const (
+	netNone = iota // nothing above claims it
+	netNew         // a new definition above claims it, but for extensions
+	netTree        // a claimTree above claims it all
+)
+
+// net is the safety net: it compares the two modules as raw statement
+// trees, as parsed, ignoring descriptions, references, organization,
+// contact and revisions (comments, whitespace and quoting are gone after
+// parsing, and references through each module's own prefix are read as
+// unprefixed). Every statement in one tree and not the other must be one
+// a comparison above looked at (claimed); any other makes the change
+// incompatible, with a change naming the statement. A false incompatible
+// is acceptable; a false compatible is not.
+func (c *comparer) net(os, ns *yang.Statement) {
+	if os.Keyword != ns.Keyword || os.Argument != ns.Argument {
+		c.incompatible("module", "the module is %s %s, not %s %s: another module", ns.Keyword, ns.Argument, os.Keyword, os.Argument)
+		return
+	}
+	c.netChildren(os, ns, os.Keyword+" "+os.Argument, netNone, netNone)
+}
+
+// netKey is a statement's keyword and argument, read through its module's
+// own prefix.
+func netKey(s *yang.Statement, prefix string) string {
+	strip := func(t string) string {
+		if prefix == "" {
+			return t
+		}
+		re := regexp.MustCompile(`(^|[^A-Za-z0-9_.\-])` + regexp.QuoteMeta(prefix) + `:`)
+		return re.ReplaceAllString(t, "$1")
+	}
+	k := strip(s.Keyword)
+	if s.HasArgument {
+		k += " " + strip(s.Argument)
+	}
+	return k
+}
+
+func (c *comparer) netChildren(o, n *yang.Statement, path string, oanc, nanc int) {
+	type item struct {
+		key string
+		s   *yang.Statement
+	}
+	list := func(s *yang.Statement, prefix string) ([]item, map[string]*yang.Statement) {
+		var out []item
+		byKey := map[string]*yang.Statement{}
+		count := map[string]int{}
+		for _, x := range s.SubStatements() {
+			if netIgnored[x.Keyword] {
+				continue
+			}
+			k := netKey(x, prefix)
+			count[k]++
+			if count[k] > 1 {
+				k = fmt.Sprintf("%s (#%d)", k, count[k])
+			}
+			out = append(out, item{k, x})
+			byKey[k] = x
+		}
+		return out, byKey
+	}
+	oi, ok := list(o, c.oprefix)
+	ni, nk := list(n, c.nprefix)
+	for _, it := range oi {
+		if ns := nk[it.key]; ns != nil {
+			c.netChildren(it.s, ns, path+"/"+it.key, c.netState(it.s, oanc), c.netState(ns, nanc))
+			continue
+		}
+		if !c.netClaimed(it.s, oanc) {
+			c.incompatible("statement "+path+"/"+it.key, "this statement was removed (or changed), and no change the classifier recognised accounts for it: it counts as incompatible")
+		}
+	}
+	for _, it := range ni {
+		if ok[it.key] != nil {
+			continue
+		}
+		if !c.netClaimed(it.s, nanc) {
+			c.incompatible("statement "+path+"/"+it.key, "this statement was added (or changed), and no change the classifier recognised accounts for it: it counts as incompatible")
+		}
+	}
+}
+
+// netState is the ancestor state for s's substatements.
+func (c *comparer) netState(s *yang.Statement, anc int) int {
+	switch {
+	case anc == netTree || c.claimedTree[s]:
+		return netTree
+	case anc == netNew || c.claimedNew[s]:
+		return netNew
+	}
+	return netNone
+}
+
+// netClaimed reports whether a statement in one tree only, and all under
+// it, was looked at.
+func (c *comparer) netClaimed(s *yang.Statement, anc int) bool {
+	state := c.netState(s, anc)
+	switch {
+	case state == netTree:
+		return true
+	case state == netNew && strings.Contains(s.Keyword, ":"):
+		return false
+	case state == netNone && !c.claimed[s]:
+		return false
+	}
+	for _, x := range s.SubStatements() {
+		if !netIgnored[x.Keyword] && !c.netClaimed(x, state) {
+			return false
+		}
+	}
+	return true
 }
 
 // canonical is a statement as text: keyword, argument and substatements
