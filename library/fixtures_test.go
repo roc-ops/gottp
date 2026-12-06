@@ -148,7 +148,7 @@ func moveDir(f fstest.MapFS, from, to string) {
 // the library f, arranged by command, as the steps that write a parser do
 // (library.Writeback).
 func placeView(f fstest.MapFS, files ...parser.File) {
-	real, err := library.Writeback(f, files)
+	real, err := library.Writeback(f, files, library.WritebackOptions{InMemory: true})
 	if err != nil {
 		panic("fixture: " + err.Error())
 	}

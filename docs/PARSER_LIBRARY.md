@@ -16,7 +16,7 @@ This page describes format version 1 of the library's folders and files, the sta
     commands/<command_stem>/         # a multi-input parser: its name, cleaned
       command.yaml                   # the command, sensitive tags, each sample's metadata
       templates.yaml                 # per template: provenance, the revision it fills
-      templates/<n>.ttp              # numbered from 1, never renumbered or reused
+      templates/<n>.ttp              # numbered from 1, never renumbered
       schema.yaml                    # optional: the published revisions' records
       schema/<n>.yang                # optional: numbered schema revisions
       guard.yaml                     # optional: accepted findings for this command
@@ -146,6 +146,8 @@ revisions:
 
 `schema.yaml` (optional) records each published revision: the `date` a schema bundle export gave it and the `sha256` of `schema/<n>.yang` as published. A revision with no entry is a draft. A published revision never changes: a change is saved as the next number.
 
+**Numbers.** A new template or revision gets the number after the highest one the command has: the highest file in `templates/` or `schema/`, and for revisions also the highest number `schema.yaml` records. Numbers are never renumbered, and a gap (a template or draft revision deleted from the middle) is never filled. Deleting the highest-numbered template, or the highest-numbered draft revision, frees its number: the next one written gets it again. A published revision's number is never given again while `schema.yaml` records it, even when its file is gone.
+
 ## `manifest.yaml`
 
 A parser folder's manifest. In a library, the loader makes each parser's manifest from `platform.yaml` (`platform`), the version list (`software_version`), `command.yaml` (the identity, `sensitive`, and the version's sample entries) and the template's entry in `templates.yaml` (`provenance`).
@@ -265,7 +267,7 @@ The loader also fails on:
 
 A problem in a command's own files (`command.yaml`, `templates.yaml`, `schema.yaml`, the numbered files) fails that command's parsers for every software version; the rest of the library loads.
 
-**A schema revision with no samples is a warning**, not a problem: no software version whose list names it has a sample of the command. `library.Library.Warnings` holds the warnings, and `gottp test --format json` lists them as `warnings`; a warning never fails the run.
+**A schema revision with no samples is a warning**, not a problem: no software version whose list names it has a sample of the command. So is **a template no version list names**: `templates/3.ttp: template 3 is unused: no version list names it, so no software version checks it`. An unused template that doesn't even compile is an error: `template 3 doesn't compile, and no version list names it, so no software version's check would report it: …`. `library.Library.Warnings` holds the warnings, and `gottp test --format json` lists them as `warnings`; a warning never fails the run.
 
 Every error names its file, relative to the library root. `library.Load` checks every parser it can, so one broken parser doesn't hide another; it returns all the problems together with the parsers that loaded cleanly.
 
@@ -867,7 +869,7 @@ A leaf is `mandatory true` when it is in every record of its list or container a
 
 | Field | Meaning |
 |---|---|
-| `Paths` | What to test: a platform, `<platform>/<software_version>`, or a parser id `<platform>/<software_version>/<command_stem>`. Empty tests the whole library. A path that isn't a cleaned library path, names a sample, or isn't a folder of the library is a `*library.PathError`, and nothing runs. |
+| `Paths` | What to test: a platform, `<platform>/<software_version>`, a parser id `<platform>/<software_version>/<command_stem>`, or a command folder `<platform>/commands/<command_stem>`, which selects the parser of every software version whose list names the command (one no list names is a `*library.PathError`). Empty tests the whole library. A path that isn't a cleaned library path, names a sample, or isn't a folder of the library is a `*library.PathError`, and nothing runs. |
 | `GottpVersion` | The version of the gottp running the tests. A parser whose stamp (`provenance.gottp_version`, the gottp version that last vouched for it) differs, or that has none, is reported as information. Empty compares no stamps. |
 | `Parallelism` | How many parsers are checked at once; 0 means `GOMAXPROCS`. It never changes the result. |
 
@@ -1159,7 +1161,7 @@ The result, `kind: guard`:
 
 A person accepts a finding in `guard.yaml`, at the library root (for the whole library) or in a parser folder (for that parser). The guard never runs on load, local display or local parsing.
 
-In a library arranged by command, a parser's `guard.yaml` is its command's, `<platform>/commands/<command_stem>/guard.yaml`: scope `parser` covers the command (every software version's parser of it), and a file scope is relative to the command folder (`samples/1-2-3-a/edge-1.txt`, `templates/1.ttp`). The root's file scopes are library paths (`example-os/commands/show-arp/templates/1.ttp`). The guard checks the library through its guard view (`library.Library.GuardView`): each parser put together as a parser folder, with every library file it holds no copy of (version lists, a template no list names) at its own path. Findings and problems name the library's own files (`library.GuardScan`); a finding in a template several software versions share is one finding.
+In a library arranged by command, a parser's `guard.yaml` is its command's, `<platform>/commands/<command_stem>/guard.yaml`: scope `parser` there covers the command (every software version's parser of it), and a file scope is relative to the command folder (`samples/1-2-3-a/edge-1.txt`, `templates/1.ttp`). gottp never writes scope `parser` there from one software version's acceptance: an acceptance of scope `parser` made on one version's parser (in its view) is saved as acceptances of that version's own files (its samples, approved outputs and evidence) and of each file it shares that holds the value (see [Writing a library](#writing-a-library)). The root's file scopes are library paths (`example-os/commands/show-arp/templates/1.ttp`). The guard checks the library through its guard view (`library.Library.GuardView`): each parser put together as a parser folder, with every library file it holds no copy of (version lists, a template no list names) at its own path. Findings and problems name the library's own files (`library.GuardScan`); a finding in a template several software versions share is one finding.
 
 ```yaml
 format_version: 1
@@ -1518,6 +1520,16 @@ Shared rules:
 - Exit codes: `0` ok, `1` a check failed, `2` the library or the invocation is broken, `3` the sample guard blocked.
 - Writes never overwrite an existing file, except where a command says so (`schema infer` rewrites the template and, with `--replace`, the schema; `approve` replaces approved outputs and the manifest; `sample add` replaces the manifest; `stamp` replaces manifests; `anonymize --in-place` replaces samples, version evidence, approved outputs, manifests and `guard.yaml`). Each file is written to a temporary file and then linked into place, or renamed over the file it replaces, so it appears whole or not at all. A command that writes several files is atomic per file, not as a set. `zip import` is atomic as a set: it renames a whole new folder into place. `--dry-run` prints the files a command would write and writes nothing.
 - **The write lock.** Every command that writes a library (`approve`, `stamp`, `sample add`, `parser new`, `schema infer`, `guard accept`, `anonymize --in-place`, `init`, and `mcp --allow-write`'s `save_parser`) first takes the library's write lock, `.gottp.lock` at the library's top (`parser.LockFile`), and holds it from before it reads the library until its last file is in place; it is released when the command ends, whether it succeeds or fails, and when it is stopped by Ctrl-C, SIGTERM or SIGHUP (a SIGKILL leaves it, to be cleared as a stale lock). An `init` that fails removes the folders it made. So two writers never interleave: the second is refused at once (exit 2, nothing written; it doesn't wait), naming the lock file and who holds it: the command, its process id, its host and since when. `approve` holds it while it asks `Type yes to approve`. A `--dry-run` and the commands that only read (`test`, `parse`, `guard`, `info`, `zip export`, `export bundle`) don't take it. The lock is created whole (a temporary file hard-linked into place) and records `command`, `pid`, `host`, `since` and a random `token`; a command removes it only while it still holds its own token. gottp never removes a lock it doesn't hold. When the holder is a process on this machine that is no longer running, the refusal says the lock is stale; on another host gottp can't tell and says so. Either way, if no gottp command is writing the library, remove the file and run the command again. `gottp info` reports a held lock the same way, on stderr, and reads only. The loader, the library digest and a zip export leave the lock out (a dotfile), and the sample guard skips it at the library's top, so a crashed command's lock never fails a check; add `.gottp.lock` to the repository's `.gitignore` so it isn't committed by accident. `zip import` doesn't take it: it writes into a new or empty folder that isn't a library yet and puts it in place with one rename.
+
+## Writing a library
+
+Until #660 writes the layout directly, the steps that write (approve, stamp, `sample add`, `parser new`, `save_parser`, the guard's acceptances, the anonymizer, the editor) write a parser folder of the view, and `library.Writeback` maps those writes onto the library's own files:
+
+- **Copy on write.** A template or revision is changed in place only when no other software version uses it, or every one that does is written in the same step with the same change (and a revision only when it isn't published). Otherwise the writing version gets an identical template or revision the command has already, or the next number, and only its version list is repointed. A template is the same when its bytes and the revision it fills are: a change of provenance alone (a stamp) updates its entry in `templates.yaml` in place, and a byte-identical template is never copied. A draft identical to a published revision is pointed at the published one.
+- **Sensitive tags are the command's.** `command.yaml` holds one set of tags for every software version. One version's write may add a tag (or drop a `none` that removed a default tag), which then tags every version; removing a tag, changing its kind, or adding a `none` is refused unless every software version of the command is written in the same step with the same tags, or the write is confirmed command-wide (`library.WritebackOptions.CommandWide`).
+- **Guard acceptances stay with their version.** A new acceptance of scope `parser` becomes acceptances of the version's own files, and of each shared file (its template and revision, `command.yaml`, `templates.yaml`, notes) that holds the value. A new acceptance of a file other software versions use too is refused unless each of them accepts the same value in the same step, or the write is confirmed command-wide.
+- **A library with load errors of its layout is never written** (a version list or command folder that doesn't add up): which versions share a file can't be told. A parser that loads but fails its checks can still be saved. `library.WritebackOptions.InMemory` maps a write that is never saved (what a guard checks, MCP's anonymized copy) even so.
+- **Interim:** `sample add` and `parser new` start the version list of a new software version from the named parser's (`based_on` it), not from the nearest version. #660 decides that.
 
 ## The MCP server
 

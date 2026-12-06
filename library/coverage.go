@@ -81,7 +81,11 @@ func Coverage(fsys fs.FS, opts *CoverageOptions) (*CoverageResult, error) {
 	}
 	snap, digest, digestErr := snapshot(fsys)
 	lib, loadErr := Load(snap)
-	sel, err := selection(lib.selectable(), opts.Paths)
+	paths, err := lib.commandSelection(opts.Paths)
+	if err != nil {
+		return nil, err
+	}
+	sel, err := selection(lib.selectable(), paths)
 	if err != nil {
 		return nil, err
 	}

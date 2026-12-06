@@ -163,7 +163,11 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 	// bytes, even if the folder changes during the run.
 	snap, digest, digestErr := snapshot(fsys)
 	lib, loadErr := Load(snap)
-	sel, err := selection(lib.selectable(), opts.Paths)
+	paths, err := lib.commandSelection(opts.Paths)
+	if err != nil {
+		return nil, err
+	}
+	sel, err := selection(lib.selectable(), paths)
 	if err != nil {
 		return nil, err
 	}

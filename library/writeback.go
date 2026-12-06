@@ -26,27 +26,85 @@ import (
 //     command, its sensitive tags, and the samples of the parser's
 //     software version), its template's entry in templates.yaml
 //     (provenance, and the revision it fills) and its version list;
-//   - template.ttp and schema.yang are written over the template and the
-//     revision the version list names, in place. A new parser gets the
-//     next template and revision numbers, or the number of an identical
-//     template or revision the command has already;
+//   - template.ttp and schema.yang are copied on write: the template or
+//     revision the version list names is changed in place only when no
+//     other software version uses it, or every one that does is written
+//     now with the same change (and a revision only when it isn't
+//     published). Otherwise the parser gets an identical template or
+//     revision the command has already, or the next number, and only its
+//     version list is repointed. A change of provenance alone (a stamp)
+//     updates the template's entry in templates.yaml in place: provenance
+//     belongs to the template, and a byte-identical template is never
+//     copied;
 //   - samples/, expected/ and evidence/ go to the command's folder for
 //     the parser's software version; guard.yaml to the command's
-//     guard.yaml, its scopes relative to the command folder.
+//     guard.yaml, its scopes relative to the command folder. A new
+//     acceptance of scope parser becomes acceptances of the parser's own
+//     files (see below).
+//
+// What every software version of a command shares is changed from one
+// version's write only when that can't weaken another version's guard,
+// unless opts confirm it (WritebackOptions.CommandWide): a sensitive tag
+// may be added command-wide, but removing or weakening one needs every
+// version of the command written with the same tags, or the confirmation;
+// a new acceptance whose value is in a template, revision or command file
+// another version uses needs every such version written with the same
+// acceptance, or the confirmation.
 //
 // Files outside the parser folders are returned as they are, except the
 // root guard.yaml, whose scopes are mapped back. A published schema
-// revision is never written: that is an error.
+// revision is never written: that is an error. A library with load
+// errors of its layout (a version list or command folder that doesn't
+// add up) is refused: which versions share a file can't be told.
 //
 // This mapping is the bridge for the steps that still write a parser
-// folder; it writes a shared template or revision in place.
-func Writeback(fsys fs.FS, files []parser.File) ([]parser.File, error) {
-	w := &writeback{a: assemble(fsys), docs: map[string]*doc{}, alloc: map[string]map[int]bool{}, written: map[string][]byte{}, entries: map[string]TemplateEntry{}}
-	return w.run(files)
+// folder, until #660 writes the layout directly.
+func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]parser.File, error) {
+	var o WritebackOptions
+	for _, x := range opts {
+		o.CommandWide = o.CommandWide || x.CommandWide
+		o.InMemory = o.InMemory || x.InMemory
+	}
+	a := assemble(fsys)
+	if len(a.problems) > 0 && !o.InMemory {
+		var msgs []string
+		for _, p := range a.problems {
+			msgs = append(msgs, p.Path+": "+p.Message)
+		}
+		return nil, fmt.Errorf("the library has load errors, so a write can't tell which software versions share a file; fix them first: %s", strings.Join(msgs, "; "))
+	}
+	return newWriteback(a, o).run(files)
+}
+
+// WritebackOptions are a write's confirmations.
+type WritebackOptions struct {
+	// CommandWide confirms that a change to what every software version
+	// of a command shares applies to all of them: removing or weakening a
+	// sensitive tag, or a guard acceptance that must cover a template,
+	// revision or command file other software versions use too.
+	CommandWide bool
+	// InMemory says the files returned are never written to the library:
+	// an in-memory copy of it (what a guard checks, an anonymized copy) or
+	// a test's fixture. A library with load errors is mapped then too,
+	// instead of refused.
+	InMemory bool
+}
+
+func newWriteback(a *assembly, o WritebackOptions) *writeback {
+	return &writeback{a: a, opts: o, docs: map[string]*doc{}, alloc: map[string]map[int]bool{}, written: map[string][]byte{}, entries: map[string]TemplateEntry{}, tags: map[string]map[string]string{}, guardVals: map[string]map[string]bool{}}
 }
 
 type writeback struct {
-	a *assembly
+	a    *assembly
+	opts WritebackOptions
+	// byDir are this write's intents, by view parser folder.
+	byDir map[string]*intent
+	// tags are each written command's sensitive tags after the write, by
+	// command folder.
+	tags map[string]map[string]string
+	// guardVals are the "<kind>\x00<value>" pairs each written parser's
+	// guard.yaml accepts, by view parser folder.
+	guardVals map[string]map[string]bool
 	// docs are the YAML files the writes change, by library path.
 	docs map[string]*doc
 	// alloc are the template ("<command dir>/t") and revision ("<command
@@ -98,7 +156,14 @@ func (w *writeback) run(files []parser.File) ([]parser.File, error) {
 		}
 		intents = append(intents, in)
 	}
+	w.byDir = map[string]*intent{}
+	for _, in := range intents {
+		w.byDir[in.vdir] = in
+	}
 	w.resolve(intents)
+	if err := w.checkTags(intents); err != nil {
+		return nil, err
+	}
 	for _, in := range intents {
 		if err := w.emit(in); err != nil {
 			return nil, err
@@ -255,6 +320,18 @@ func (w *writeback) intent(vdir string, files []parser.File) (*intent, error) {
 	if !in.hadTemplate && tmpl == nil {
 		return nil, fmt.Errorf("%s: a new parser needs its %s", vdir, parser.TemplateFile)
 	}
+	for _, f := range in.rest {
+		if f.Path != vdir+"/"+parser.GuardFile || f.Data == nil {
+			continue
+		}
+		if gf, err := guard.ParseFile(f.Data); err == nil {
+			vals := map[string]bool{}
+			for _, acc := range gf.Accepted {
+				vals[acc.Kind+"\x00"+acc.Value] = true
+			}
+			w.guardVals[vdir] = vals
+		}
+	}
 	return in, nil
 }
 
@@ -321,24 +398,27 @@ func (w *writeback) resolve(intents []*intent) {
 			in.schema, in.writeS = w.number(in, "s", in.desS, TemplateEntry{})
 		}
 	}
+	// A template is the same when its bytes and the revision it fills
+	// are: its provenance belongs to it, and a change of provenance alone
+	// (a stamp) updates its entry in place.
 	for _, in := range intents {
 		n := in.p.template
 		entry := TemplateEntry{Provenance: in.desProv, Schema: in.schema}
 		same := func(o *intent) bool {
-			return bytes.Equal(o.desT, in.desT) && sameEntry(TemplateEntry{Provenance: o.desProv, Schema: o.schema}, entry)
+			return bytes.Equal(o.desT, in.desT) && o.schema == in.schema
 		}
 		switch {
-		case n != 0 && bytes.Equal(in.desT, in.curT) && sameEntry(entry, in.curEntry):
+		case n != 0 && bytes.Equal(in.desT, in.curT) && in.curEntry.Schema == in.schema:
 			in.template = n
 		case w.identical(in, "t", in.desT, entry) != 0:
 			in.template = w.identical(in, "t", in.desT, entry)
 		case n != 0 && agree(w.users(in, "t", n), byDir, same):
 			in.template, in.writeT = n, !bytes.Equal(in.desT, in.curT)
 			w.written[fmt.Sprintf("%s/%s/%d.ttp", in.cdir, TemplatesDir, n)] = in.desT
-			w.entries[fmt.Sprintf("%s/%d", in.cdir, n)] = entry
 		default:
 			in.template, in.writeT = w.number(in, "t", in.desT, entry)
 		}
+		w.entries[fmt.Sprintf("%s/%d", in.cdir, in.template)] = entry
 	}
 }
 
@@ -371,7 +451,7 @@ func (w *writeback) identical(in *intent, kind string, data []byte, entry Templa
 			if !ok && in.tmplDoc != nil {
 				have, ok = in.tmplDoc.value.(*TemplatesConfig).Templates[n]
 			}
-			if !ok || !sameEntry(have, entry) {
+			if !ok || have.Schema != entry.Schema {
 				continue
 			}
 		}
@@ -379,7 +459,7 @@ func (w *writeback) identical(in *intent, kind string, data []byte, entry Templa
 	}
 	for n := range w.alloc[in.cdir+"/"+kind] {
 		if f, ok := w.written[fmt.Sprintf("%s/%s/%d%s", in.cdir, sub, n, ext)]; ok && bytes.Equal(f, data) {
-			if kind == "s" || sameEntry(w.entries[fmt.Sprintf("%s/%d", in.cdir, n)], entry) {
+			if kind == "s" || w.entries[fmt.Sprintf("%s/%d", in.cdir, n)].Schema == entry.Schema {
 				return n
 			}
 		}
@@ -412,7 +492,7 @@ func (w *writeback) number(in *intent, kind string, data []byte, entry TemplateE
 		if err != nil || !bytes.Equal(cur, data) {
 			continue
 		}
-		if kind == "t" && (in.tmplDoc == nil || !sameEntry(in.tmplDoc.value.(*TemplatesConfig).Templates[n], entry)) {
+		if kind == "t" && (in.tmplDoc == nil || in.tmplDoc.value.(*TemplatesConfig).Templates[n].Schema != entry.Schema) {
 			continue
 		}
 		if kind == "s" && w.published(in, n) {
@@ -423,7 +503,7 @@ func (w *writeback) number(in *intent, kind string, data []byte, entry TemplateE
 	for n := range w.alloc[key] {
 		next = max(next, n+1)
 		if f, ok := w.written[fmt.Sprintf("%s/%s/%d%s", in.cdir, sub, n, ext)]; ok && bytes.Equal(f, data) {
-			if kind == "s" || sameEntry(w.entries[fmt.Sprintf("%s/%d", in.cdir, n)], entry) {
+			if kind == "s" || w.entries[fmt.Sprintf("%s/%d", in.cdir, n)].Schema == entry.Schema {
 				return n, false
 			}
 		}
@@ -465,14 +545,12 @@ func (w *writeback) emit(in *intent) error {
 	if in.writeT {
 		w.put(fmt.Sprintf("%s/%s/%d.ttp", in.cdir, TemplatesDir, in.template), in.desT)
 	}
+	var guardData []byte
+	hasGuard := false
 	for _, f := range in.rest {
 		rel := strings.TrimPrefix(f.Path, in.vdir+"/")
 		if rel == parser.GuardFile {
-			data, err := w.commandGuard(old, p, f.Data)
-			if err != nil {
-				return err
-			}
-			w.put(in.cdir+"/"+GuardFile, data)
+			guardData, hasGuard = f.Data, true
 			continue
 		}
 		w.put(in.cdir+"/"+p.realRel(rel), f.Data)
@@ -512,7 +590,7 @@ func (w *writeback) emit(in *intent) error {
 		if cfg.CommandStem != "" && (cfg.Command != m.Command || cfg.Name != m.Name || !maps.Equal(cfg.Inputs, m.Inputs)) {
 			return fmt.Errorf("%s: %s/%s is the command %q, not %q: a command folder holds one command (and a multi-input parser's name may not be a command stem of its platform, ADR 0004)", in.vdir, in.cdir, CommandFile, commandTitle(cfg), m.Title())
 		}
-		cfg.Command, cfg.CommandStem, cfg.Name, cfg.Inputs, cfg.Sensitive = m.Command, m.CommandStem, m.Name, m.Inputs, m.Sensitive
+		cfg.Command, cfg.CommandStem, cfg.Name, cfg.Inputs, cfg.Sensitive = m.Command, m.CommandStem, m.Name, m.Inputs, w.tags[in.cdir]
 		if len(m.Samples) > 0 {
 			if cfg.Samples == nil {
 				cfg.Samples = map[string]map[string]parser.SampleMeta{}
@@ -549,6 +627,15 @@ func (w *writeback) emit(in *intent) error {
 	if want := (VersionCommand{Template: in.template, Schema: in.schema}); vl.Commands[in.stem] != want {
 		vl.Commands[in.stem] = want
 		in.listDoc.changed = true
+	}
+
+	// Last, with the files it may name written: the guard.yaml.
+	if hasGuard {
+		data, err := w.commandGuard(in, old, p, guardData)
+		if err != nil {
+			return err
+		}
+		w.put(in.cdir+"/"+GuardFile, data)
 	}
 	return nil
 }
@@ -594,8 +681,17 @@ func (w *writeback) rootGuard(data []byte) ([]byte, error) {
 
 // commandGuard maps a parser's guard.yaml as written to the view back to
 // its command's guard.yaml: the acceptances of the command's other
-// software versions are kept, and the parser's own are replaced.
-func (w *writeback) commandGuard(old, p *assembledParser, data []byte) ([]byte, error) {
+// software versions are kept, and the parser's own are replaced. An
+// acceptance the command's guard.yaml has already keeps its scope (one of
+// scope parser there covers every software version). A new one of scope
+// parser becomes acceptances of the parser's own files: its samples,
+// approved outputs and evidence, and each file it shares that holds the
+// value (its template and revision, command.yaml, templates.yaml, notes)
+// when no other software version uses that file, or every one that does
+// accepts the value in this write too, or the write is confirmed
+// command-wide. A new acceptance of a shared file is held to the same
+// rule.
+func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byte) ([]byte, error) {
 	cdir := p.commandDir()
 	gf, err := guard.ParseFile(data)
 	if err != nil {
@@ -610,9 +706,11 @@ func (w *writeback) commandGuard(old, p *assembledParser, data []byte) ([]byte, 
 			out.Accepted = append(out.Accepted, acc)
 		}
 	}
+	had := map[[3]string]bool{}
 	if cur, err := fs.ReadFile(w.a.fsys, cdir+"/"+GuardFile); err == nil {
 		if prev, err := guard.ParseFile(cur); err == nil {
 			for _, acc := range prev.Accepted {
+				had[[3]string{acc.Scope, acc.Kind, acc.Value}] = true
 				if acc.Scope == guard.ScopeLibrary || acc.Scope == guard.ScopeParser {
 					continue // the parser's view holds these: its file has them
 				}
@@ -623,12 +721,255 @@ func (w *writeback) commandGuard(old, p *assembledParser, data []byte) ([]byte, 
 		}
 	}
 	for _, acc := range gf.Accepted {
-		if acc.Scope != guard.ScopeLibrary && acc.Scope != guard.ScopeParser {
-			acc.Scope = p.realRel(acc.Scope)
+		switch acc.Scope {
+		case guard.ScopeLibrary:
+			add(acc) // misplaced: the guard reports it
+			continue
+		case guard.ScopeParser:
+			if had[[3]string{acc.Scope, acc.Kind, acc.Value}] {
+				add(acc)
+				continue
+			}
+			files, err := w.parserFiles(in, p)
+			if err != nil {
+				return nil, err
+			}
+			for _, rel := range files {
+				if !w.versionOwn(rel) && !strings.Contains(strings.ToLower(string(w.content(cdir+"/"+rel))), strings.ToLower(acc.Value)) {
+					continue // a shared file that doesn't hold the value needs no acceptance
+				}
+				if err := w.mayAccept(in, p, rel, acc); err != nil {
+					return nil, err
+				}
+				a := acc
+				a.Scope = rel
+				add(a)
+			}
+			continue
+		}
+		acc.Scope = p.realRel(acc.Scope)
+		if !had[[3]string{acc.Scope, acc.Kind, acc.Value}] {
+			if err := w.mayAccept(in, p, acc.Scope, acc); err != nil {
+				return nil, err
+			}
 		}
 		add(acc)
 	}
 	return encodeGuardFile(out)
+}
+
+// versionOwn reports whether a command-folder-relative path is one
+// software version's own: under samples/, expected/ or evidence/.
+func (w *writeback) versionOwn(rel string) bool {
+	first, _, _ := strings.Cut(rel, "/")
+	return first == parser.SamplesDir || first == parser.ExpectedDir || first == parser.EvidenceDir
+}
+
+// parserFiles returns the command-folder-relative paths of the files the
+// parser p is put together from after this write: its software version's
+// samples, approved outputs and evidence, its template and revision, and
+// the command's files the view copies into every version (command.yaml,
+// templates.yaml, notes).
+func (w *writeback) parserFiles(in *intent, p *assembledParser) ([]string, error) {
+	set := map[string]bool{
+		CommandFile:   true,
+		TemplatesFile: true,
+		fmt.Sprintf("%s/%d.ttp", TemplatesDir, p.template): true,
+	}
+	if p.schema != 0 {
+		set[fmt.Sprintf("%s/%d.yang", SchemaDir, p.schema)] = true
+	}
+	ents, _ := fs.ReadDir(w.a.fsys, in.cdir)
+	for _, e := range ents {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
+			set[e.Name()] = true
+		}
+	}
+	for _, sub := range []string{parser.SamplesDir, parser.ExpectedDir, parser.EvidenceDir} {
+		root := in.cdir + "/" + sub + "/" + p.version
+		if _, err := fs.Stat(w.a.fsys, root); err != nil {
+			continue
+		}
+		err := fs.WalkDir(w.a.fsys, root, func(f string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() {
+				set[strings.TrimPrefix(f, in.cdir+"/")] = true
+			}
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, f := range w.out {
+		if rel, ok := strings.CutPrefix(f.Path, in.cdir+"/"); ok && f.Data != nil && w.versionOwn(rel) {
+			if _, v, _ := strings.Cut(rel, "/"); strings.HasPrefix(v, p.version+"/") {
+				set[rel] = true
+			}
+		}
+	}
+	return sortedNames(set), nil
+}
+
+// content returns a library file as this write leaves it.
+func (w *writeback) content(p string) []byte {
+	for _, f := range w.out {
+		if f.Path == p {
+			return f.Data
+		}
+	}
+	if d := w.docs[p]; d != nil {
+		if data, err := encodeYAML(d.value); err == nil {
+			return data
+		}
+	}
+	data, _ := fs.ReadFile(w.a.fsys, p)
+	return data
+}
+
+// sharers returns the other software versions' parsers of in's command
+// that use the file at the command-folder-relative path rel after this
+// write: for a template or revision, those pointing at it; for
+// command.yaml, templates.yaml, guard.yaml and notes, every other
+// version of the command; none for a version's own files.
+func (w *writeback) sharers(in *intent, rel string) []string {
+	if w.versionOwn(rel) {
+		return nil
+	}
+	kind, n := "", 0
+	if t, ok := strings.CutPrefix(rel, TemplatesDir+"/"); ok {
+		kind, n = "t", numberedFile(t, ".ttp")
+	} else if r, ok := strings.CutPrefix(rel, SchemaDir+"/"); ok {
+		kind, n = "s", numberedFile(r, ".yang")
+	}
+	uses := func(tmpl, schema int) bool {
+		switch kind {
+		case "t":
+			return tmpl == n
+		case "s":
+			return schema == n
+		}
+		return true
+	}
+	set := map[string]bool{}
+	for dir, p := range w.a.parsers {
+		if dir == in.vdir || p.platform != in.plat || p.stem != in.stem || w.byDir[dir] != nil {
+			continue
+		}
+		if uses(p.template, p.schema) {
+			set[dir] = true
+		}
+	}
+	for dir, o := range w.byDir {
+		if dir != in.vdir && o.cdir == in.cdir && uses(o.template, o.schema) {
+			set[dir] = true
+		}
+	}
+	return sortedNames(set)
+}
+
+// mayAccept refuses a new acceptance of a file other software versions
+// use too, unless each of them accepts the same value in this write or
+// the write is confirmed command-wide: an acceptance from one version's
+// view must not pass another's samples unasked.
+func (w *writeback) mayAccept(in *intent, p *assembledParser, rel string, acc guard.Acceptance) error {
+	if w.opts.CommandWide {
+		return nil
+	}
+	var missing []string
+	for _, dir := range w.sharers(in, rel) {
+		if !w.guardVals[dir][acc.Kind+"\x00"+acc.Value] {
+			missing = append(missing, dir)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s/%s: accepting %s %q for %s would accept it for %s too, which share %s/%s: accept it in each of them, or confirm that it applies command-wide", in.vdir, parser.GuardFile, acc.Kind, acc.Value, p.version, strings.Join(missing, ", "), in.cdir, rel)
+}
+
+// checkTags decides each written command's sensitive tags. A command's
+// tags are every software version's: a write may add a tag (or drop a
+// "none" that removed a default one), but removing or weakening one
+// needs every software version of the command written with the same
+// tags, or the write confirmed command-wide.
+func (w *writeback) checkTags(intents []*intent) error {
+	byCmd := map[string][]*intent{}
+	var cdirs []string
+	for _, in := range intents {
+		if in.m == nil {
+			continue
+		}
+		if _, ok := byCmd[in.cdir]; !ok {
+			cdirs = append(cdirs, in.cdir)
+		}
+		byCmd[in.cdir] = append(byCmd[in.cdir], in)
+	}
+	sort.Strings(cdirs)
+	for _, cdir := range cdirs {
+		ins := byCmd[cdir]
+		var cur map[string]string
+		existing := false
+		if d := ins[0].cfgDoc; d != nil {
+			cfg := d.value.(*CommandConfig)
+			cur, existing = cfg.Sensitive, cfg.CommandStem != ""
+		}
+		want := cur
+		var from *intent
+		for _, in := range ins {
+			if maps.Equal(in.m.Sensitive, cur) {
+				continue
+			}
+			if from != nil && !maps.Equal(in.m.Sensitive, want) {
+				return fmt.Errorf("%s and %s write different sensitive tags, and %s/%s holds one set for the command", from.vdir, in.vdir, cdir, CommandFile)
+			}
+			from, want = in, in.m.Sensitive
+		}
+		w.tags[cdir] = want
+		if from == nil || !existing {
+			continue
+		}
+		weak := weakened(cur, want)
+		if len(weak) == 0 || w.opts.CommandWide {
+			continue
+		}
+		var others []string
+		for dir, p := range w.a.parsers {
+			if p.platform != from.plat || p.stem != from.stem {
+				continue
+			}
+			if o := w.byDir[dir]; o == nil || o.m == nil || !maps.Equal(o.m.Sensitive, want) {
+				others = append(others, dir)
+			}
+		}
+		if len(others) == 0 {
+			continue
+		}
+		sort.Strings(others)
+		return fmt.Errorf("%s: removing or weakening the sensitive tags %s would change them for %s too: %s/%s holds the tags of every software version of %s. Write every version with the same tags, or confirm that the change applies command-wide", from.vdir, strings.Join(weak, ", "), strings.Join(others, ", "), cdir, CommandFile, from.stem)
+	}
+	return nil
+}
+
+// weakened returns the variable paths whose tagging want weakens from
+// cur: a tag removed or changed (to "none" or another kind), or a "none"
+// added that removes a default tag. Adding a tag, or dropping a "none",
+// weakens nothing.
+func weakened(cur, want map[string]string) []string {
+	var out []string
+	for path, k := range cur {
+		nk, ok := want[path]
+		switch {
+		case !ok && k != parser.SensitiveNone, ok && nk != k && k != parser.SensitiveNone:
+			out = append(out, path)
+		}
+	}
+	for path, nk := range want {
+		if _, ok := cur[path]; !ok && nk == parser.SensitiveNone {
+			out = append(out, path)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func encodeGuardFile(gf *guard.GuardFile) ([]byte, error) {
@@ -779,7 +1120,10 @@ func RealCopy(base, before, after fs.FS) (fstest.MapFS, error) {
 			changed = append(changed, parser.File{Path: p, Data: now[p]})
 		}
 	}
-	real, err := Writeback(base, changed)
+	// An in-memory copy, never written: a library with load errors is
+	// copied too (the copy still says why), and its view's guard.yaml
+	// keeps what the view accepted.
+	real, err := newWriteback(a, WritebackOptions{CommandWide: true, InMemory: true}).run(changed)
 	if err != nil {
 		return nil, err
 	}

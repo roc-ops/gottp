@@ -243,18 +243,24 @@ func TestRunnerStampIsInformation(t *testing.T) {
 	if res.GottpVersion != "v0.4.0" {
 		t.Errorf("gottp_version = %q", res.GottpVersion)
 	}
+	// pOther shares its template with pInterfaces, and a stamp is the
+	// template's provenance: unstamping one unstamps both.
+	if len(res.Information) != 3 {
+		t.Fatalf("information = %+v", res.Information)
+	}
 	want := []library.Information{
-		{Kind: library.InfoStamp, Parser: pOther, Message: res.Information[0].Message, GottpVersion: "v0.4.0"},
-		{Kind: library.InfoStamp, Parser: pArp, Message: res.Information[1].Message, Stamp: "v0.3.0", GottpVersion: "v0.4.0"},
+		{Kind: library.InfoStamp, Parser: pInterfaces, Message: res.Information[0].Message, GottpVersion: "v0.4.0"},
+		{Kind: library.InfoStamp, Parser: pOther, Message: res.Information[1].Message, GottpVersion: "v0.4.0"},
+		{Kind: library.InfoStamp, Parser: pArp, Message: res.Information[2].Message, Stamp: "v0.3.0", GottpVersion: "v0.4.0"},
 	}
 	if !reflect.DeepEqual(res.Information, want) {
 		t.Fatalf("information = %+v\nwant %+v", res.Information, want)
 	}
-	if !strings.Contains(res.Information[1].Message, "v0.3.0") || !strings.Contains(res.Information[0].Message, "not stamped") {
+	if !strings.Contains(res.Information[2].Message, "v0.3.0") || !strings.Contains(res.Information[0].Message, "not stamped") {
 		t.Errorf("messages should say what the stamp is: %+v", res.Information)
 	}
-	if res.Summary.Information != 2 {
-		t.Errorf("summary.information = %d, want 2", res.Summary.Information)
+	if res.Summary.Information != 3 {
+		t.Errorf("summary.information = %d, want 3", res.Summary.Information)
 	}
 	// Without a gottp version to compare with, stamps aren't compared.
 	if res := runTests(t, f, nil); len(res.Information) != 0 {

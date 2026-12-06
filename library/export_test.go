@@ -14,3 +14,7 @@ func BreakRewriteForTest(rebind func(template []byte, from, to string) ([]byte, 
 	}
 	return func() { rebindTemplate, tamperModule = oldRebind, oldTamper }
 }
+
+// WeakenedTagsForTest is weakened: the variable paths whose tagging want
+// weakens from cur.
+var WeakenedTagsForTest = weakened

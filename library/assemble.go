@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing/fstest"
 
+	"github.com/roc-ops/gottp"
+
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/parser"
 	"gopkg.in/yaml.v3"
@@ -566,6 +568,30 @@ func (a *assembly) assemblePlatform(plat string) {
 				a.warn(fmt.Sprintf("%s/%s/%d.yang", c.dir, SchemaDir, n), "revision %d has no samples: no software version whose list names it has a sample of %s", n, c.stem)
 			}
 		}
+		// A template no version list names: no software version checks it.
+		// One that doesn't even compile is an error.
+		for _, n := range sortedNumbers(c.templateFiles) {
+			named := false
+			for _, l := range lists {
+				if vc, ok := l.list.Commands[c.stem]; ok && vc.Template == n {
+					named = true
+				}
+			}
+			if named {
+				continue
+			}
+			at := fmt.Sprintf("%s/%s/%d.ttp", c.dir, TemplatesDir, n)
+			text, err := fs.ReadFile(a.fsys, at)
+			if err != nil {
+				a.fail(at, "cannot read: %v", err)
+				continue
+			}
+			if _, err := gottp.CompileTemplateWithOptions(string(text), &gottp.CompileOptions{Sandbox: true}); err != nil {
+				a.fail(at, "template %d doesn't compile, and no version list names it, so no software version's check would report it: %v", n, err)
+				continue
+			}
+			a.warn(at, "template %d is unused: no version list names it, so no software version checks it", n)
+		}
 	}
 }
 
@@ -800,6 +826,9 @@ func (p *assembledParser) viewRel(rel string) (string, bool) {
 			return "", false
 		}
 		return first + "/" + r, true
+	}
+	if rest == "" && strings.HasSuffix(first, ".md") {
+		return first, true // the command's notes, copied into every version
 	}
 	return "", false
 }

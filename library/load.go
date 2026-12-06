@@ -83,6 +83,39 @@ func (l *Library) selectable() fs.FS {
 	return out
 }
 
+// commandSelection replaces each command folder among selection paths
+// (<platform>/commands/<command_stem>) with the ids of the parsers put
+// together from it, <platform>/<software_version>/<command_stem>: one for
+// every software version whose list names the command. Other paths are
+// kept as they are.
+func (l *Library) commandSelection(paths []string) ([]string, error) {
+	var out []string
+	for _, p := range paths {
+		parts := strings.Split(p, "/")
+		if len(parts) < 2 || parts[1] != CommandsDir {
+			out = append(out, p)
+			continue
+		}
+		if len(parts) != 3 {
+			return nil, &PathError{p, "a selection names a platform, a software version, a parser (<platform>/<software_version>/<command_stem>) or a command folder (<platform>/commands/<command_stem>)"}
+		}
+		var ids []string
+		if l != nil && l.asm != nil {
+			for _, lf := range l.asm.lists {
+				if _, ok := lf.list.Commands[parts[2]]; ok && lf.platform == parts[0] {
+					ids = append(ids, lf.platform+"/"+lf.folder+"/"+parts[2])
+				}
+			}
+		}
+		if len(ids) == 0 {
+			return nil, &PathError{p, "no version list names this command, so no parser is put together from it"}
+		}
+		sort.Strings(ids)
+		out = append(out, ids...)
+	}
+	return out, nil
+}
+
 // GuardView returns the file system the sample guard checks the library
 // through: the view (View), so the guard finds each parser's samples,
 // template and tags, together with every library file the view holds no

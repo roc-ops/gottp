@@ -72,7 +72,7 @@ func (f Files) editedFS(paths []string) fs.FS {
 	if len(changed) == 0 {
 		return m
 	}
-	if real, err := library.Writeback(m, changed); err == nil {
+	if real, err := library.Writeback(m, changed, library.WritebackOptions{InMemory: true}); err == nil {
 		for _, w := range real {
 			m[w.Path] = &fstest.MapFile{Data: w.Data, Mode: 0o644}
 		}

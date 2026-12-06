@@ -80,7 +80,7 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 		groups[d] = append(groups[d], f)
 	}
 	for _, d := range dirs {
-		real, err := library.Writeback(os.DirFS(root), groups[d])
+		real, err := library.Writeback(os.DirFS(root), groups[d], library.WritebackOptions{InMemory: true})
 		if err != nil {
 			// A test's deliberately broken manifest: placed as it is,
 			// so the library refuses it with the same problem.
@@ -503,7 +503,7 @@ func removeParser(t *testing.T, root, id string) {
 // template.ttp, say) into the library's own layout; nil data removes a
 // parser's schema.yang.
 func writeViewFile(root, p string, data []byte, _ ...os.FileMode) error {
-	real, err := library.Writeback(os.DirFS(root), []parser.File{{Path: p, Data: data}})
+	real, err := library.Writeback(os.DirFS(root), []parser.File{{Path: p, Data: data}}, library.WritebackOptions{InMemory: true})
 	if err != nil {
 		return err
 	}
