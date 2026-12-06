@@ -6,13 +6,17 @@
  * covers them all; what differs between them is only how the model's
  * context size is found and whether the server counts tokens:
  *
- * - Ollama: GET /api/ps → the running model's context_length (the context
- *   the server actually gives a request, often far below the model's own
- *   maximum: Ollama sizes it from the GPU's memory); else POST /api/show →
- *   serving_context_length, or num_ctx in its parameters. model_info's
- *   <arch>.context_length is the model's maximum: it caps the figure but
- *   is never taken alone, since Ollama cuts a longer prompt silently.
- *   Ollama has no tokenize endpoint.
+ * - Ollama: POST /api/show first (required: it says whether the model is
+ *   forwarded, and its maximum); then GET /api/ps → the running model's
+ *   context_length (often far below the maximum: Ollama sizes it from the
+ *   GPU's memory); else serving_context_length or num_ctx from /api/show.
+ *   model_info's <arch>.context_length is the model's maximum: it caps the
+ *   figure but is never taken alone, since Ollama cuts a longer prompt
+ *   silently. A typed size wins, capped at the maximum. Every request then
+ *   goes to Ollama's own /api/chat with options.num_ctx set to that window
+ *   (its /v1 API has no num_ctx, so each /v1 request runs at the server's
+ *   default and may reload the model smaller). Ollama has no tokenize
+ *   endpoint.
  * - LM Studio: GET /api/v1/models → the model's loaded_instances[].config
  *   .context_length (its max_context_length is the model's maximum, not
  *   what it was loaded with). LM Studio has no tokenize endpoint.
@@ -138,12 +142,14 @@
     /**
      * hardcodesLocalhostNames reports whether a browser resolves every name
      * under .localhost to loopback itself (Chrome, Edge and Firefox do).
-     * Safari asks DNS, so a name under .localhost may be anywhere.
+     * Safari, and every browser on iOS (WebKit), asks DNS, so a name under
+     * .localhost may be anywhere.
      */
     function hardcodesLocalhostNames(ua) {
         const a = String(ua === undefined ? userAgent() : ua);
-        const safari = /Safari\//.test(a) && !/Chrome\/|Chromium\/|CriOS\/|FxiOS\/|Edg\/|EdgiOS\/|OPR\/|Firefox\//.test(a);
-        return !safari;
+        // Every iOS browser (CriOS, FxiOS, EdgiOS) is WebKit underneath.
+        const webkit = /CriOS\/|FxiOS\/|EdgiOS\//.test(a) || (/Safari\//.test(a) && !/Chrome\/|Chromium\/|Edg\/|OPR\/|Firefox\//.test(a));
+        return !webkit;
     }
 
     /**
@@ -215,6 +221,42 @@
         return '';
     }
 
+    /**
+     * readCapped reads a reply's body as UTF-8 text, at most max bytes: from
+     * its stream when it has one, stopping (and cancelling it) as soon as it
+     * passes max, so a reply with no Content-Length can't fill memory; else
+     * from text(), measured in bytes. Past max it throws {code: 'too-big'}.
+     */
+    async function readCapped(res, max) {
+        const over = () => Object.assign(new Error('too big'), { code: 'too-big' });
+        const body = res.body;
+        if (body && typeof body.getReader === 'function' && typeof TextDecoder === 'function') {
+            const reader = body.getReader();
+            const dec = new TextDecoder('utf-8');
+            let n = 0;
+            let out = '';
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                n += value.byteLength;
+                if (n > max) {
+                    try {
+                        await reader.cancel();
+                    } catch (e) {
+                        // Gone already.
+                    }
+                    throw over();
+                }
+                out += dec.decode(value, { stream: true });
+            }
+            return out + dec.decode();
+        }
+        const text = await res.text();
+        const bytes = typeof TextEncoder === 'function' ? new TextEncoder().encode(text).length : text.length;
+        if (bytes > max) throw over();
+        return text;
+    }
+
     function looksModelNotFound(status, text) {
         return status === 404 || /model[^.]*not (been )?found|not found[^.]*model|no such model|model[^.]*does not exist|unknown model|failed to load model|invalid model/i.test(text);
     }
@@ -223,6 +265,17 @@
     function positive(n) {
         const v = typeof n === 'string' && /^\d+$/.test(n.trim()) ? Number(n) : n;
         return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : null;
+    }
+
+    /** ollamaMax is the model's own maximum context from /api/show's model_info (<arch>.context_length), or null. */
+    function ollamaMax(show) {
+        let max = null;
+        if (show && show.model_info && typeof show.model_info === 'object') {
+            for (const [k, v] of Object.entries(show.model_info)) {
+                if (/\.context_length$/.test(k) && positive(v)) max = positive(v);
+            }
+        }
+        return max;
     }
 
     /**
@@ -310,12 +363,12 @@
             if (Number(header('content-length')) > MAX_REPLY_BYTES) throw tooBig();
             let text = '';
             try {
-                text = await res.text();
+                text = await readCapped(res, MAX_REPLY_BYTES);
             } catch (err) {
+                if (err && err.code === 'too-big') throw tooBig();
                 if (signal && signal.aborted) throw abortError();
                 throw runnerError('connect', `The reply from ${url} broke off: ${err.message || err}`);
             }
-            if (text.length > MAX_REPLY_BYTES) throw tooBig();
             let json = null;
             let isJSON = false;
             if (text.trim()) {
@@ -375,15 +428,10 @@
          */
         async function discoverContext(server, modelsList) {
             if (server.kind === 'ollama') {
+                const show = server.show;
                 const ps = await probe(`${rootURL}/api/ps`);
                 const running = ps && Array.isArray(ps.models) ? ps.models.find(m => sameOllamaModel(m.name || m.model, model) || sameOllamaModel(m.model, model)) : null;
-                const show = await probe(`${rootURL}/api/show`, { method: 'POST', body: { model } });
-                let max = null;
-                if (show && show.model_info && typeof show.model_info === 'object') {
-                    for (const [k, v] of Object.entries(show.model_info)) {
-                        if (/\.context_length$/.test(k) && positive(v)) max = positive(v);
-                    }
-                }
+                const max = ollamaMax(show);
                 let tokens = running ? positive(running.context_length) : null;
                 let from = tokens ? 'ollama /api/ps (the running model)' : '';
                 if (!tokens && show) {
@@ -395,17 +443,14 @@
                     tokens = m ? positive(m[1]) : null;
                     if (tokens) from = 'ollama /api/show (num_ctx)';
                 }
-                // A cloud model (":cloud", "-cloud") runs on the upstream host
-                // /api/show names: Ollama forwards the prompt there. It runs
-                // with its maximum context (Ollama's cloud docs).
-                const remote = show && typeof show.remote_host === 'string' && show.remote_host.trim() ? show.remote_host.trim()
-                    : (!show && /[:-]cloud$/i.test(model) ? 'https://ollama.com' : '');
-                if (remote && !tokens && max) {
+                // A cloud model runs on the upstream host with its maximum
+                // context (Ollama's cloud docs).
+                if (runner.forwardedTo && max) {
                     tokens = max;
                     from = 'ollama /api/show (a cloud model: its maximum)';
                 }
                 if (tokens && max && tokens > max) tokens = max;
-                return { tokens, from, max, remoteHost: remote };
+                return { tokens, from, max };
             }
             if (server.kind === 'llamacpp') {
                 const props = (await probe(`${rootURL}/props`)) || server.info;
@@ -434,6 +479,59 @@
             return { tokens, from: tokens ? '/v1/models (max_model_len)' : '', max: null };
         }
 
+        /**
+         * ollamaShow reads POST /api/show for the model. Without it the panel
+         * can't know whether Ollama runs the model here or forwards it (a
+         * cloud model's remote_host), nor its context size, so a failure
+         * refuses to connect (or to run): model-not-found for a 404, else
+         * "no-show". It is read before anything goes to the model.
+         */
+        async function ollamaShow() {
+            try {
+                const show = await request(`${rootURL}/api/show`, { method: 'POST', body: { model }, timeoutMs: META_TIMEOUT_MS });
+                if (!show || typeof show !== 'object') throw runnerError('http', 'an empty reply');
+                return show;
+            } catch (err) {
+                if (err.code === 'connect' || err.code === 'timeout') throw err;
+                if (err.code === 'http' && looksModelNotFound(err.status, err.message)) {
+                    throw runnerError('model-not-found', `${baseURL} has no model named ${model}: ${err.message}`);
+                }
+                throw runnerError('no-show', `Ollama at ${baseURL} didn't describe ${model} (POST /api/show: ${err.message}). Without it the panel can't tell whether Ollama runs the model on this machine or forwards it to another host, nor its context size, so it doesn't use it.`);
+            }
+        }
+
+        /** setForwarding marks the runner as sending to the upstream host a server forwards the model to. */
+        function setForwarding(remote) {
+            runner.forwardedTo = remote;
+            runner.leavesMachine = true;
+            runner.host = hostOf(remote) || remote;
+            runner.label = `${KIND_NAMES[runner.serverKind] || 'server'}: ${model} via ${runner.host}`;
+        }
+
+        const remoteOf = show => (show && typeof show.remote_host === 'string' && show.remote_host.trim() ? show.remote_host.trim() : '');
+
+        /**
+         * ollamaChat is one request to Ollama's own POST /api/chat, which,
+         * unlike its /v1 API, takes options.num_ctx: every request names the
+         * window the panel fitted the prompt to, so a model another client
+         * loaded with another window is reloaded with this one instead of
+         * cutting the prompt; and truncate/shift false make Ollama refuse a
+         * prompt over the window instead of cutting it. Its reply is mapped to the OpenAI shape the
+         * rest of the runner reads: done_reason → finish_reason,
+         * prompt_eval_count / eval_count → usage.
+         */
+        async function ollamaChat(messages, { signal, numPredict, temperature, timeoutMs }) {
+            const options = { num_predict: numPredict, temperature };
+            if (runner.numCtx) options.num_ctx = runner.numCtx;
+            // truncate and shift false: a prompt over the window is refused
+            // (HTTP 400), never cut or shifted without a word (Ollama 0.40).
+            const res = await request(`${rootURL}/api/chat`, { method: 'POST', signal, timeoutMs, body: { model, messages, stream: false, truncate: false, shift: false, options } });
+            const content = res && res.message && typeof res.message.content === 'string' ? res.message.content : '';
+            const usage = res && (typeof res.prompt_eval_count === 'number' || typeof res.eval_count === 'number')
+                ? { prompt_tokens: res.prompt_eval_count, completion_tokens: res.eval_count } : null;
+            return { choices: [{ message: { role: 'assistant', content }, finish_reason: (res && res.done_reason) || null }], usage };
+        }
+
         const runner = {
             modelId: model,
             modelVersion: 'openai-compatible',
@@ -460,6 +558,8 @@
             contextFrom: typedContext ? 'typed in' : '',
             /** maxContextTokens: the model's own maximum, when the server gives it (a hint). */
             maxContextTokens: null,
+            /** numCtx: the window every Ollama request asks for (options.num_ctx), once loaded; null on other servers. */
+            numCtx: null,
             /** models: the ids the server listed, once loaded. */
             models: [],
 
@@ -495,15 +595,29 @@
                     const some = runner.models.slice(0, 8).join(', ') + (runner.models.length > 8 ? ', …' : '');
                     throw runnerError('model-not-found', `${baseURL} has no model named ${model}. It lists: ${some}.${server.kind === 'ollama' ? ` Pull it with "ollama pull ${model}", or pick one of these.` : ''}`);
                 }
+                if (server.kind === 'ollama') {
+                    // Before anything goes to the model: where it runs (a
+                    // cloud model is forwarded), and its maximum window.
+                    say(0.3, `Asking Ollama about ${model}…`);
+                    server.show = await ollamaShow();
+                    if (remoteOf(server.show)) setForwarding(remoteOf(server.show));
+                    const max = ollamaMax(server.show);
+                    // A typed window is asked for from the first request on.
+                    if (typedContext && !runner.forwardedTo) runner.numCtx = max ? Math.min(typedContext, max) : typedContext;
+                }
                 say(0.35, `Starting ${model} on the server (the first reply can take a while as it loads)…`);
                 try {
                     // llama-server answers 503 while it is still loading its model.
                     for (let tries = 0; ; tries++) {
                         try {
-                            await request(`${baseURL}/chat/completions`, {
-                                method: 'POST', timeoutMs: WARMUP_TIMEOUT_MS,
-                                body: { model, messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 1, temperature: 0, stream: false },
-                            });
+                            if (server.kind === 'ollama') {
+                                await ollamaChat([{ role: 'user', content: 'Reply with OK.' }], { numPredict: 1, temperature: 0, timeoutMs: WARMUP_TIMEOUT_MS });
+                            } else {
+                                await request(`${baseURL}/chat/completions`, {
+                                    method: 'POST', timeoutMs: WARMUP_TIMEOUT_MS,
+                                    body: { model, messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 1, temperature: 0, stream: false },
+                                });
+                            }
                             break;
                         } catch (err) {
                             if (!(err.code === 'http' && err.status === 503 && tries < LOADING_RETRIES)) throw err;
@@ -521,16 +635,9 @@
                 say(0.8, 'Asking the server for the model\'s context size…');
                 const ctx = await discoverContext(server, data);
                 runner.maxContextTokens = ctx.max || null;
-                if (ctx.remoteHost) {
-                    // The server on this machine sends the prompt on: the samples leave it.
-                    runner.forwardedTo = ctx.remoteHost;
-                    runner.leavesMachine = true;
-                    runner.host = hostOf(ctx.remoteHost) || ctx.remoteHost;
-                    runner.label = `${kindName}: ${model} via ${runner.host}`;
-                }
                 if (typedContext) {
-                    runner.contextTokens = typedContext;
-                    runner.contextFrom = 'typed in';
+                    runner.contextTokens = ctx.max && typedContext > ctx.max ? ctx.max : typedContext;
+                    runner.contextFrom = runner.contextTokens < typedContext ? `typed in, capped at the model's maximum` : 'typed in';
                 } else if (ctx.tokens) {
                     runner.contextTokens = ctx.tokens;
                     runner.contextFrom = ctx.from;
@@ -538,6 +645,8 @@
                     const hint = ctx.max ? ` The model itself takes up to ${ctx.max} tokens, but the server may run it with fewer.` : '';
                     throw runnerError('no-context', `${KIND_NAMES[server.kind]} at ${baseURL} doesn't report the context size ${model} runs with: type it in (Context tokens).${hint}`, { max: ctx.max || null });
                 }
+                // Ollama: every request asks for this window (num_ctx).
+                if (server.kind === 'ollama' && !runner.forwardedTo) runner.numCtx = runner.contextTokens;
                 loaded = true;
                 say(1, `${runner.label} is ready (${runner.contextTokens} tokens of context, ${runner.contextFrom}).`);
             },
@@ -553,15 +662,15 @@
                 if (!loaded) throw new Error('the model server is not connected: call load() first');
                 if (signal && signal.aborted) throw abortError();
                 let res;
+                const temperature = opts.temperature === undefined ? 0.2 : opts.temperature;
+                const budget = maxTokens || opts.maxTokens || 1024;
                 try {
-                    res = await request(`${baseURL}/chat/completions`, {
-                        method: 'POST', signal,
-                        body: {
-                            model, messages, stream: false,
-                            temperature: opts.temperature === undefined ? 0.2 : opts.temperature,
-                            max_tokens: maxTokens || opts.maxTokens || 1024,
-                        },
-                    });
+                    res = runner.serverKind === 'ollama'
+                        ? await ollamaChat(messages, { signal, numPredict: budget, temperature })
+                        : await request(`${baseURL}/chat/completions`, {
+                            method: 'POST', signal,
+                            body: { model, messages, stream: false, temperature, max_tokens: budget },
+                        });
                 } catch (err) {
                     if (err.code === 'http' && looksModelNotFound(err.status, err.message)) {
                         throw runnerError('model-not-found', `${baseURL} has no model named ${model} any more: ${err.message}`);
@@ -588,22 +697,23 @@
             },
 
             /**
-             * refreshContext reads the context size again before a run: an
-             * Ollama model may have been reloaded with a smaller window since
-             * connecting (another client's num_ctx, a restart). It returns
-             * {from, to} when contextTokens changed, else null. A typed size,
-             * or another server, is left as it is.
+             * refresh runs before each Generate or Refine. For Ollama it
+             * reads /api/show again: a model that now forwards (its
+             * remote_host) makes the runner off-machine for this run, and
+             * refresh resolves {forwardedTo}; a failed /api/show rejects, so
+             * nothing is sent. The window isn't read again: every request
+             * names it (num_ctx). Other servers: nothing to do (null).
              */
-            async refreshContext() {
-                if (!loaded || typedContext || runner.serverKind !== 'ollama' || runner.forwardedTo) return null;
-                const ps = await probe(`${rootURL}/api/ps`);
-                const running = ps && Array.isArray(ps.models) ? ps.models.find(m => sameOllamaModel(m.name || m.model, model) || sameOllamaModel(m.model, model)) : null;
-                const n = running ? positive(running.context_length) : null;
-                if (!n || n === runner.contextTokens) return null;
-                const was = runner.contextTokens;
-                runner.contextTokens = runner.maxContextTokens && n > runner.maxContextTokens ? runner.maxContextTokens : n;
-                runner.contextFrom = 'ollama /api/ps (the running model)';
-                return runner.contextTokens === was ? null : { from: was, to: runner.contextTokens };
+            async refresh() {
+                if (!loaded || runner.serverKind !== 'ollama') return null;
+                const show = await ollamaShow();
+                const remote = remoteOf(show);
+                if (remote && remote !== runner.forwardedTo) {
+                    setForwarding(remote);
+                    runner.numCtx = null;
+                    return { forwardedTo: remote };
+                }
+                return null;
             },
 
             /** listModels is the ids the server lists (GET <base>/models), sorted. */

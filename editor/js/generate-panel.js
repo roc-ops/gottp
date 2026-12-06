@@ -306,8 +306,15 @@
      * (usage.prompt_tokens) with what was sent (fit.tokens), and warns when
      * it read noticeably fewer: a sign it cut the prompt to a smaller window
      * than it reported (#608). "Noticeably" is under 90% of a tokenizer's
-     * count, or under 60% of the estimate (which guesses high on purpose);
-     * prompts under 512 tokens aren't judged.
+     * count, or under 60% of the estimate; prompts under 512 tokens aren't
+     * judged. The estimate is not one-sided: it guesses high on prose (the
+     * instructions, at three characters a token) but measured 13-14% low on
+     * route-table lines against Qwen2.5's tokenizer, so an untrimmed prompt
+     * can read anywhere from about 75% to over 100% of it. 60% stays below
+     * that spread, so the estimate's error alone doesn't fire it; what does
+     * is a prompt cut to well under what was fitted (a server window about
+     * half the size, or less). A smaller cut can go unflagged, which is why
+     * Ollama's requests also name their window (num_ctx) so it doesn't cut.
      */
     function trimWarning(fit, finish) {
         const used = finish && finish.usage && finish.usage.prompt_tokens;
@@ -509,6 +516,29 @@
         return lines.join('\n');
     }
 
+    /**
+     * sendKey is what a yes to offMachineConfirmText is remembered under:
+     * the server's scheme, host and port, and the host it forwards to, if
+     * any (a yes for one server, or one forwarding, is not a yes for another).
+     */
+    function sendKey(runner) {
+        let origin = (runner && runner.host) || '';
+        try {
+            origin = new URL(runner.baseURL).origin;
+        } catch (e) {
+            // A runner without a base URL: its host alone.
+        }
+        return runner && runner.forwardedTo ? `${origin} → ${runner.forwardedTo}` : origin;
+    }
+
+    /** sendKinds lists the kinds of text a run sends: samples always, the reference doc and the template when they go. */
+    function sendKinds(what) {
+        const kinds = ['samples'];
+        if (what && what.referenceDoc) kinds.push('reference doc');
+        if (what && what.template) kinds.push('template');
+        return kinds;
+    }
+
     /** guardTextFiles are the extra texts a prompt carries, as files the guard scans (outside any parser). */
     const PROMPT_FILES = { referenceDoc: 'generate-prompt/reference-doc.txt', template: 'generate-prompt/template.ttp' };
 
@@ -529,7 +559,12 @@
     async function offMachineCheck(engine, runner, samples, guard, opts = {}) {
         if (!runner || !runner.leavesMachine) return { passed: true, scanned: false, message: '', result: null };
         const where = destination(runner);
-        const g = guard ? { files: Object.assign({}, guard.files), paths: (guard.paths || []).slice() } : scratchGuardFiles(samples);
+        let g;
+        try {
+            g = guard ? { files: Object.assign({}, guard.files), paths: (guard.paths || []).slice() } : scratchGuardFiles(samples);
+        } catch (err) {
+            return { passed: false, scanned: false, result: null, message: `The samples would go to ${where}, off this machine, and the sample guard can't check them: ${err.message}. Nothing was sent.` };
+        }
         const enc = typeof TextEncoder === 'function' ? new TextEncoder() : null;
         for (const [key, file] of Object.entries(PROMPT_FILES)) {
             const text = opts[key];
@@ -552,8 +587,9 @@
             return { passed: false, scanned: true, result: r, message: `The samples would go to ${where}, off this machine, and the sample guard found ${what}. Nothing was sent. ${fix}` };
         }
         if (opts.confirm) {
-            const text = offMachineConfirmText(runner, opts.what || { inputs: (samples || []).map(s => s.name), referenceDoc: opts.referenceDoc ? 'pasted' : '', template: !!opts.template });
-            if (!(await opts.confirm(text, runner.host))) {
+            const what = opts.what || { inputs: (samples || []).map(s => s.name), referenceDoc: opts.referenceDoc ? 'pasted' : '', template: !!opts.template };
+            const text = offMachineConfirmText(runner, what);
+            if (!(await opts.confirm(text, sendKey(runner), sendKinds(what)))) {
                 return { passed: false, scanned: true, declined: true, result: r, message: `Nothing was sent to ${where}: you chose not to send the samples off this machine.` };
             }
         }
@@ -566,7 +602,12 @@
         const enc = typeof TextEncoder === 'function' ? new TextEncoder() : null;
         (samples || []).forEach((s, i) => {
             const name = String(s.name || `sample-${i + 1}`).replace(/[^A-Za-z0-9._-]/g, '_') || `sample-${i + 1}`;
-            files[`samples/${name}.txt`] = enc ? enc.encode(String(s.text || '')) : String(s.text || '');
+            const file = `samples/${name}.txt`;
+            if (Object.prototype.hasOwnProperty.call(files, file)) {
+                // One would hide the other from the guard.
+                throw Object.assign(new Error(`the inputs ${JSON.stringify(s.name)} and another tidy to the same name for the sample guard (${file}): rename one`), { code: 'guard-names' });
+            }
+            files[file] = enc ? enc.encode(String(s.text || '')) : String(s.text || '');
         });
         return { files, paths: [] };
     }
@@ -654,18 +695,22 @@
     }
 
     /**
-     * refreshRunnerContext asks a runner to read its context size again
-     * (ModelRunner.refreshContext: an Ollama model reloaded smaller since
-     * connecting, #608) and says so when it changed. A failed refresh keeps
-     * the size it had.
+     * refreshRunner asks a runner to check, before a run, what may have
+     * changed on its server since it connected (ModelRunner.refresh: an
+     * Ollama model that now forwards to another host, #608), and says so.
+     * It runs before the guard, so a model that now forwards is guarded and
+     * asked about as off-machine for this run. It resolves '' when the run
+     * can go on, or why it can't (the refresh failed): then nothing is sent.
      */
-    async function refreshRunnerContext(runner, step) {
-        if (!runner || typeof runner.refreshContext !== 'function') return;
+    async function refreshRunner(runner, step) {
+        if (!runner || typeof runner.refresh !== 'function') return '';
         try {
-            const ch = await runner.refreshContext();
-            if (ch) step(`The model now runs with ${ch.to} tokens of context (it had ${ch.from}): fitting the prompt to that…`);
+            const ch = await runner.refresh();
+            if (ch && ch.forwardedTo) step(`The model server now forwards ${runner.modelId} to ${runner.host}: it is off this machine for this run.`);
+            return '';
         } catch (err) {
-            // Keep the size it had.
+            if (isAbort(err)) throw err;
+            return `${String((err && err.message) || err)} Nothing was sent.`;
         }
     }
 
@@ -698,7 +743,12 @@
         const heuristic = withMeta(await GC.checkCandidate(a.engine, a.source, heuristicTemplate, { generator: 'heuristic' }), { label: 'heuristic' });
         const out = [heuristic];
         let blocked = null;
-        if (a.runner && a.runner.leavesMachine) {
+        const stale = a.runner ? await refreshRunner(a.runner, step) : '';
+        if (stale) {
+            blocked = { passed: false, scanned: false, message: stale, result: null };
+            out.push(withModel(withMeta(failedCandidate('model', stale), { label: candidateLabel('model', a.runner) }), a.runner));
+        }
+        if (a.runner && !blocked && a.runner.leavesMachine) {
             step(`Checking the samples with the sample guard before they go to ${destination(a.runner)}…`);
             const g = await offMachineCheck(a.engine, a.runner, a.samples, a.guard, { referenceDoc: a.referenceDoc, confirm: a.confirmSend, what: a.sendWhat });
             if (!g.passed) {
@@ -707,7 +757,6 @@
             }
         }
         if (a.runner && !blocked) {
-            await refreshRunnerContext(a.runner, step);
             const common = { command: a.command, referenceDoc: a.referenceDoc, signal: a.signal, contextTokens: a.contextTokens, replyTokens: a.replyTokens, onStep: step };
             step('The model is writing a template…');
             out.push(await modelRun(a.engine, a.source, a.runner, a.samples, 'model', Object.assign({ label: candidateLabel('model', a.runner) }, common)));
@@ -737,11 +786,14 @@
         if (!a.runner) {
             throw new Error('refining needs the model: download it first');
         }
+        const stale = await refreshRunner(a.runner, a.onStep || (() => {}));
+        if (stale) {
+            throw Object.assign(new Error(stale), { code: 'guard-blocked', guard: { passed: false, message: stale } });
+        }
         const g = await offMachineCheck(a.engine, a.runner, a.samples, a.guard, { referenceDoc: a.referenceDoc, template: a.template, confirm: a.confirmSend, what: a.sendWhat });
         if (!g.passed) {
             throw Object.assign(new Error(g.message), { code: 'guard-blocked', guard: g });
         }
-        await refreshRunnerContext(a.runner, a.onStep || (() => {}));
         const generator = a.generator === 'heuristic' ? 'hybrid' : (a.generator || 'model');
         const feedback = GC.buildFeedback(a.failures || [], a.note || '', { samples: a.samples });
         return modelRun(a.engine, a.source, a.runner, a.samples, generator, {
@@ -977,17 +1029,24 @@
     }
 
     /**
-     * createSendConfirmer returns confirmSend(text, host) for
+     * createSendConfirmer returns confirmSend(text, key, kinds) for
      * offMachineCheck: it asks ask(text) the first time samples would go to
-     * a host, and remembers a yes for that host until the page is reloaded
-     * (a no is asked again next time).
+     * a server (key: sendKey, its origin and any forwarding target), and
+     * again whenever a run sends a kind of text (kinds: sendKinds) the
+     * person didn't see listed when they said yes there. A yes lasts until
+     * the page is reloaded; a no is asked again next time.
      */
     function createSendConfirmer(ask) {
-        const yes = new Set();
-        return (text, host) => {
-            if (yes.has(host)) return true;
+        const seen = new Map(); // key → Set of kinds agreed to
+        return (text, key, kinds) => {
+            const agreed = seen.get(key);
+            const list = kinds || ['samples'];
+            if (agreed && list.every(k => agreed.has(k))) return true;
             const ok = !!ask(text);
-            if (ok) yes.add(host);
+            if (ok) {
+                // What the question listed: everything, as it names the reference doc and template either way.
+                seen.set(key, new Set([...(agreed || []), ...list]));
+            }
             return ok;
         };
     }
@@ -1227,7 +1286,7 @@
                     engine: this.engine, source: src.check, samples: src.samples, runner: this.modelState === 'ready' ? this.runner : null,
                     command: src.command, referenceDoc: doc && doc.text, signal, onStep: t => this.setStatus(t),
                     explain: this.app.state.explainTemplates !== false, guard: src.guard,
-                    confirmSend: (text, host) => this.confirmSend(text, host),
+                    confirmSend: (text, key, kinds) => this.confirmSend(text, key, kinds),
                     sendWhat: { inputs: src.samples.map(x => x.name), referenceDoc: doc ? doc.name : '', template: false },
                 });
                 this.candidates = res.candidates;
@@ -1261,7 +1320,7 @@
                 const c = await refineCandidate({
                     engine: this.engine, source: src.check, samples: src.samples, runner: this.runner, template, generator, failures, note,
                     command: src.command, referenceDoc: doc && doc.text, signal, round: ++this.refineRound, onStep: t => this.setStatus(t),
-                    guard: src.guard, confirmSend: (text, host) => this.confirmSend(text, host),
+                    guard: src.guard, confirmSend: (text, key, kinds) => this.confirmSend(text, key, kinds),
                     sendWhat: { inputs: src.samples.map(x => x.name), referenceDoc: doc ? doc.name : '', template: true },
                 });
                 this.candidates = GC.rankCandidates(this.candidates.concat([c]));
@@ -1279,8 +1338,8 @@
          * confirmSend asks, once per host this session, before samples go to
          * a model server on another machine (offMachineConfirmText).
          */
-        confirmSend(text, host) {
-            return this.confirmSendOnce(text, host);
+        confirmSend(text, key, kinds) {
+            return this.confirmSendOnce(text, key, kinds);
         }
 
         /** loadCandidate puts another candidate into Template, asking first when that drops edits. */
@@ -2023,6 +2082,8 @@
         candidateLabel,
         offMachineCheck,
         offMachineConfirmText,
+        sendKey,
+        sendKinds,
         createRunnerSlot,
         createSendConfirmer,
         sourceLocked,

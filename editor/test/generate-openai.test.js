@@ -57,6 +57,8 @@ function fakeServer(routes) {
     return { fetch, calls };
 }
 
+/** oreply is Ollama's own /api/chat reply (stream: false), as Ollama 0.40.21 sends it. */
+const oreply = (content, done = 'stop', prompt = 10, evalCount = 1) => ({ body: { model: 'm', message: { role: 'assistant', content }, done: true, done_reason: done, prompt_eval_count: prompt, eval_count: evalCount } });
 const reply = (content, finish = 'stop') => ({ body: { choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 1 } } });
 
 // The shapes below are from each server's API docs, and were checked
@@ -66,7 +68,7 @@ function ollama(o = {}) {
     return Object.assign({
         [`GET ${B}/v1/models`]: { body: { object: 'list', data: [{ id: 'qwen2.5-coder:14b', object: 'model', owned_by: 'library' }, { id: 'llama3.2:latest', object: 'model', owned_by: 'library' }] } },
         [`GET ${B}/api/version`]: { body: { version: '0.40.21' } },
-        [`POST ${B}/v1/chat/completions`]: reply('OK', 'length'),
+        [`POST ${B}/api/chat`]: oreply('OK', 'length'),
         [`GET ${B}/api/ps`]: { body: { models: [{ name: 'qwen2.5-coder:14b', model: 'qwen2.5-coder:14b', size_vram: 1, context_length: 8192 }] } },
         [`POST ${B}/api/show`]: { body: { parameters: 'stop "<|im_end|>"', model_info: { 'general.architecture': 'qwen2', 'qwen2.context_length': 32768 } } },
     }, o);
@@ -101,6 +103,7 @@ function llamacpp(o = {}) {
 function runnerOn(routes, opts) {
     const srv = fakeServer(routes);
     const runner = oa.createOpenAIRunner(Object.assign({ fetch: srv.fetch, origin: ORIGIN, retryDelayMs: 0 }, opts));
+    runnerOn.last = { runner, srv };
     return { runner, srv };
 }
 
@@ -141,11 +144,16 @@ test('Ollama: the model list, the running context (/api/ps) over the model\'s ma
     assert.match(runner.contextFrom, /api\/ps/);
     assert.deepEqual(runner.models, ['qwen2.5-coder:14b', 'llama3.2:latest']);
     assert.equal(runner.leavesMachine, false);
-    // The one-token warm-up loads the model before its context is read.
-    const warm = srv.calls.findIndex(c => c.url.endsWith('/v1/chat/completions'));
+    // /api/show first, then the one-token warm-up (Ollama's own /api/chat)
+    // loads the model before its context is read.
+    const show = srv.calls.findIndex(c => c.url.endsWith('/api/show'));
+    const warm = srv.calls.findIndex(c => c.url.endsWith('/api/chat'));
     const ps = srv.calls.findIndex(c => c.url.endsWith('/api/ps'));
-    assert.ok(warm >= 0 && warm < ps, srv.calls.map(c => c.url).join('\n'));
-    assert.equal(srv.calls[warm].body.max_tokens, 1);
+    assert.ok(show >= 0 && show < warm && warm < ps, srv.calls.map(c => c.url).join('\n'));
+    assert.equal(srv.calls[warm].body.options.num_predict, 1);
+    assert.ok(!srv.calls.some(c => c.url.endsWith('/v1/chat/completions')), 'Ollama is never asked through /v1');
+    // Every later request asks for the window read at connect.
+    assert.equal(runner.numCtx, 8192);
     assert.ok(srv.calls.every(c => c.targetAddressSpace === 'loopback'));
     await assert.rejects(runner.countTokens('a b c'), /no tokenize endpoint/);
     assert.ok(steps.some(s => /ready \(8192 tokens of context/.test(s)), steps.join('\n'));
@@ -226,16 +234,16 @@ test('listModels lists a server\'s models, sorted', async () => {
 
 // ------------------------------------------------------------ generate
 
-test('generate sends the messages and this call\'s reply budget, and reports finish_reason "length"', async () => {
-    const B = 'http://localhost:11434';
+test('generate sends the messages and this call\'s reply budget, and reports finish_reason "length" (llama.cpp, /v1)', async () => {
+    const B = 'http://localhost:8080';
     let sent = null;
-    const { runner } = runnerOn(ollama({
+    const { runner } = runnerOn(llamacpp({
         [`POST ${B}/v1/chat/completions`]: body => {
             if (body.max_tokens === 1) return reply('OK', 'length');
             sent = body;
             return reply('```ttp\n<group name="routes">\n', 'length');
         },
-    }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b', apiKey: 'sk-test' });
+    }), { baseURL: `${B}/v1`, model: 'm', apiKey: 'sk-test' });
     await assert.rejects(runner.generate([{ role: 'user', content: 'u' }]), /not connected/);
     await runner.load();
     let finish = null;
@@ -243,12 +251,50 @@ test('generate sends the messages and this call\'s reply budget, and reports fin
     assert.equal(text, '```ttp\n<group name="routes">\n');
     assert.equal(finish.finishReason, 'length');
     assert.equal(sent.max_tokens, 3000);
-    assert.equal(sent.model, 'qwen2.5-coder:14b');
+    assert.equal(sent.model, 'm');
     assert.equal(sent.stream, false);
     assert.deepEqual(sent.messages, [{ role: 'user', content: 'u' }]);
     // Without a per-call budget, the runner's default.
     await runner.generate([{ role: 'user', content: 'v' }]);
     assert.equal(sent.max_tokens, 1024);
+});
+
+test('Ollama: generate goes to /api/chat with num_ctx, no truncation or shift, and maps done_reason and the counts', async () => {
+    const B = 'http://localhost:11434';
+    let sent = null;
+    const { runner } = runnerOn(ollama({
+        [`POST ${B}/api/chat`]: body => {
+            if (body.options.num_predict === 1) return oreply('OK', 'length');
+            sent = body;
+            return oreply('```ttp\n<group name="routes">\n', 'length', 4054, 3000);
+        },
+    }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' });
+    await runner.load();
+    let finish = null;
+    const text = await runner.generate([{ role: 'user', content: 'u' }], { maxTokens: 3000, onFinish: f => { finish = f; } });
+    assert.equal(text, '```ttp\n<group name="routes">\n');
+    assert.deepEqual(finish, { finishReason: 'length', usage: { prompt_tokens: 4054, completion_tokens: 3000 } });
+    assert.deepEqual(sent.options, { num_predict: 3000, temperature: 0.2, num_ctx: 8192 });
+    assert.equal(sent.truncate, false);
+    assert.equal(sent.shift, false);
+    assert.equal(sent.stream, false);
+    assert.deepEqual(sent.messages, [{ role: 'user', content: 'u' }]);
+    // A prompt over the window: Ollama refuses (400) rather than cutting it, and the error says so.
+    const over = runnerOn(ollama({
+        [`POST ${B}/api/chat`]: body => (body.options.num_predict === 1 ? oreply('OK') : { status: 400, body: { error: 'the prompt is longer than the context length currently available to the model; shorten the prompt, adjust the context length in settings, or use a model with a longer context length' } }),
+    }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' }).runner;
+    await over.load();
+    await assert.rejects(over.generate([{ role: 'user', content: 'u' }]), /the prompt is longer than the context length/);
+});
+
+test('Ollama: a typed window is asked for from the first request on, capped at the model\'s maximum', async () => {
+    const B = 'http://localhost:11434';
+    const { runner, srv } = runnerOn(ollama(), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b', contextTokens: 65536 });
+    await runner.load();
+    assert.equal(runner.contextTokens, 32768);
+    assert.match(runner.contextFrom, /typed in, capped at the model's maximum/);
+    const warm = srv.calls.find(c => c.url.endsWith('/api/chat'));
+    assert.equal(warm.body.options.num_ctx, 32768);
 });
 
 test('the API key goes in an Authorization header, never in the URL', async () => {
@@ -297,13 +343,34 @@ test('a model the server doesn\'t list is "not found", with the models it has', 
     assert.ok(!srv.calls.some(c => c.url.endsWith('/chat/completions')), 'nothing generated');
 });
 
-test('a 404 for the model from chat/completions is "not found" (Ollama\'s reply)', async () => {
+test('a 404 for the model is "not found" (Ollama\'s replies: /api/show, and /v1 on other servers)', async () => {
     const B = 'http://localhost:11434';
     const { runner } = runnerOn(ollama({
         [`GET ${B}/v1/models`]: { body: { data: [] } },
-        [`POST ${B}/v1/chat/completions`]: { status: 404, body: { error: { message: 'model \'nope:1b\' not found', type: 'not_found_error' } } },
+        [`POST ${B}/api/show`]: { status: 404, body: { error: 'model \'nope:1b\' not found' } },
     }), { baseURL: `${B}/v1`, model: 'nope:1b' });
     await assert.rejects(runner.load(), err => err.code === 'model-not-found' && /has no model named nope:1b: model 'nope:1b' not found/.test(err.message));
+    const L = 'http://localhost:8000';
+    const v = runnerOn({
+        [`GET ${L}/v1/models`]: { body: { data: [] } },
+        [`POST ${L}/v1/chat/completions`]: { status: 404, body: { error: { message: 'model \'nope:1b\' not found', type: 'not_found_error' } } },
+    }, { baseURL: `${L}/v1`, model: 'nope:1b' }).runner;
+    await assert.rejects(v.load(), err => err.code === 'model-not-found');
+});
+
+test('Ollama: /api/show failing refuses to connect, saying why (item: team-model)', async () => {
+    const B = 'http://localhost:11434';
+    const { runner, srv } = runnerOn(ollama({
+        [`GET ${B}/v1/models`]: { body: { data: [{ id: 'team-model:latest' }] } },
+        [`POST ${B}/api/show`]: { status: 500, body: { error: 'internal error' } },
+    }), { baseURL: `${B}/v1`, model: 'team-model' });
+    await assert.rejects(runner.load(), err => {
+        assert.equal(err.code, 'no-show');
+        assert.match(err.message, /didn't describe team-model \(POST \/api\/show: internal error\)/);
+        assert.match(err.message, /can't tell whether Ollama runs the model on this machine or forwards it/);
+        return true;
+    });
+    assert.ok(!srv.calls.some(c => c.url.endsWith('/api/chat')), 'nothing went to the model');
 });
 
 test('another HTTP error keeps the server\'s message', async () => {
@@ -511,19 +578,47 @@ test('an Ollama cloud model (remote_host in /api/show) is off this machine, name
     const g = await gp.offMachineCheck(flagged, runner, [{ name: 'a', text: 'x' }]);
     assert.match(g.message, /would go to ollama\.com \(the model server at localhost:11434 forwards it there\), off this machine/);
     assert.match(gp.offMachineConfirmText(runner, { inputs: ['a'] }), /^Send to ollama\.com \(the model server at localhost:11434 forwards it there\), off this machine\?/);
-    // A context refresh leaves a cloud model alone.
-    assert.equal(await runner.refreshContext(), null);
+    // Nothing went to the model before /api/show said where it runs, and no num_ctx goes upstream.
+    const calls = runnerOn.last.srv.calls.map(c => c.url.replace(B, ''));
+    assert.ok(calls.indexOf('/api/show') < calls.indexOf('/api/chat'), calls.join(' '));
+    assert.equal(runner.numCtx, null);
+    // The per-run check finds nothing new.
+    assert.equal(await runner.refresh(), null);
 });
 
-test('a model named -cloud is taken as forwarded to ollama.com when /api/show doesn\'t answer', async () => {
+test('a model that starts forwarding after connecting is off this machine for the next run: guarded, and nothing sent on findings', async () => {
     const B = 'http://localhost:11434';
-    const { runner } = runnerOn(ollama({
-        [`GET ${B}/v1/models`]: { body: { data: [{ id: 'gpt-oss:120b-cloud' }] } },
-        [`POST ${B}/api/show`]: { status: 500, body: { error: 'boom' } },
-    }), { baseURL: `${B}/v1`, model: 'gpt-oss:120b-cloud', contextTokens: 32768 });
+    let remote = '';
+    const { runner, srv } = runnerOn(ollama({
+        [`POST ${B}/api/show`]: () => ({ body: Object.assign({ model_info: { 'qwen2.context_length': 32768 } }, remote ? { remote_host: remote } : {}) }),
+    }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' });
     await runner.load();
+    assert.equal(runner.leavesMachine, false);
+    remote = 'https://ollama.com:443';
+    const scans = [];
+    const flagged = { async engineGuard(files) { scans.push(Object.keys(files)); return { result: { passed: false, findings: [{ file: 'samples/a.txt', line: 1, kind: 'ipv4', preview: '10.x.x.x' }], problems: [] } }; } };
+    const before = srv.calls.filter(c => c.url.endsWith('/api/chat')).length;
+    const steps = [];
+    await assert.rejects(gp.refineCandidate({ engine: flagged, source: {}, samples: [{ name: 'a', text: 'x' }], runner, template: 't', generator: 'model', onStep: x => steps.push(x) }),
+        err => err.code === 'guard-blocked' && /would go to ollama\.com \(the model server at localhost:11434 forwards it there\)/.test(err.message));
+    assert.equal(scans.length, 1, 'the guard ran');
+    assert.equal(srv.calls.filter(c => c.url.endsWith('/api/chat')).length, before, 'nothing sent');
+    assert.ok(steps.some(x => /now forwards qwen2\.5-coder:14b to ollama\.com/.test(x)), steps.join('\n'));
     assert.equal(runner.leavesMachine, true);
-    assert.equal(runner.host, 'ollama.com');
+});
+
+test('a per-run /api/show that fails stops the run before anything is sent', async () => {
+    const B = 'http://localhost:11434';
+    let up = true;
+    const { runner, srv } = runnerOn(ollama({
+        [`POST ${B}/api/show`]: () => (up ? { body: { model_info: { 'qwen2.context_length': 32768 } } } : { status: 500, body: { error: 'internal error' } }),
+    }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' });
+    await runner.load();
+    up = false;
+    const before = srv.calls.filter(c => c.url.endsWith('/api/chat')).length;
+    await assert.rejects(gp.refineCandidate({ engine: {}, source: {}, samples: [{ name: 'a', text: 'x' }], runner, template: 't', generator: 'model' }),
+        err => err.code === 'guard-blocked' && /didn't describe qwen2\.5-coder:14b .* Nothing was sent\./.test(err.message));
+    assert.equal(srv.calls.filter(c => c.url.endsWith('/api/chat')).length, before);
 });
 
 test('the guard also scans the reference doc and the template, then asks before sending, once per host', async () => {
@@ -585,15 +680,16 @@ test('with no tokenizer, the prompt keeps a margin of 15% of the window (at leas
     const B = 'http://localhost:11434';
     let sent = null;
     const { runner } = runnerOn(ollama({
-        [`POST ${B}/v1/chat/completions`]: body => { if (body.max_tokens !== 1) sent = body; return reply('```ttp\n<group name="x">\n</group>\n```'); },
+        [`POST ${B}/api/chat`]: body => { if (body.options.num_predict !== 1) sent = body; return oreply('```ttp\n<group name="x">\n</group>\n```'); },
         [`GET ${B}/api/ps`]: { body: { models: [{ name: 'qwen2.5-coder:14b', model: 'qwen2.5-coder:14b', context_length: 4096 }] } },
     }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' });
     await runner.load();
-    const fakeEngine = { async engineGuard() { throw new Error('not called'); } };
+    const fakeEngine = {};
     // modelRun via refineCandidate, which needs no engine check before the model is asked.
     await gp.refineCandidate({ engine: fakeEngine, source: {}, samples: ROUTES, runner, template: '', generator: 'model' }).catch(() => {});
     assert.ok(sent, 'the model was asked');
-    assert.ok(gp.messagesTokens(sent.messages) + sent.max_tokens <= 4096 - gp.estimateMargin(4096), `${gp.messagesTokens(sent.messages)} + ${sent.max_tokens}`);
+    assert.ok(gp.messagesTokens(sent.messages) + sent.options.num_predict <= 4096 - gp.estimateMargin(4096), `${gp.messagesTokens(sent.messages)} + ${sent.options.num_predict}`);
+    assert.equal(sent.options.num_ctx, 4096);
 });
 
 test('trimWarning: the server read noticeably fewer prompt tokens than were sent', () => {
@@ -610,8 +706,7 @@ test('trimWarning: the server read noticeably fewer prompt tokens than were sent
 test('a candidate whose prompt the server trimmed is marked with a warning', withEngine(async (t, bridge) => {
     const B = 'http://localhost:11434';
     const { runner } = runnerOn(ollama({
-        [`POST ${B}/v1/chat/completions`]: body => (body.max_tokens === 1 ? reply('OK')
-            : { body: { choices: [{ message: { content: '```ttp\n<group name="x">\n</group>\n```' }, finish_reason: 'stop' }], usage: { prompt_tokens: 600, completion_tokens: 20 } } }),
+        [`POST ${B}/api/chat`]: body => (body.options.num_predict === 1 ? oreply('OK') : oreply('```ttp\n<group name="x">\n</group>\n```', 'stop', 600, 20)),
     }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' });
     await runner.load();
     const res = await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner });
@@ -620,27 +715,30 @@ test('a candidate whose prompt the server trimmed is marked with a warning', wit
     assert.match(gp.statusText(model), /⚠ the server may have trimmed the prompt/);
 }));
 
-test('before each Generate, Ollama\'s running context is read again, and the prompt fits the new one', withEngine(async (t, bridge) => {
+test('Ollama: another client reloading the model with another window changes nothing: every request asks for the window read at connect', withEngine(async (t, bridge) => {
+    // The re-review's case: /api/ps shows the size the last client loaded
+    // the model with. The runner must not adopt it; its requests name their own.
     const B = 'http://localhost:11434';
-    let ctx = 32768;
+    let ctx = 4096;
     const bodies = [];
     const { runner } = runnerOn(ollama({
         [`GET ${B}/api/ps`]: () => ({ body: { models: [{ name: 'qwen2.5-coder:14b', model: 'qwen2.5-coder:14b', context_length: ctx }] } }),
-        [`POST ${B}/v1/chat/completions`]: body => { if (body.max_tokens !== 1) bodies.push(body); return reply('```ttp\n<group name="x">\n</group>\n```'); },
+        [`POST ${B}/api/chat`]: body => { if (body.options.num_predict !== 1) bodies.push(body); return oreply('```ttp\n<group name="x">\n</group>\n```'); },
     }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' });
     await runner.load();
-    assert.equal(runner.contextTokens, 32768);
-    ctx = 4096; // reloaded smaller since
-    const steps = [];
-    await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner, onStep: s => steps.push(s) });
     assert.equal(runner.contextTokens, 4096);
-    assert.ok(steps.some(s => /now runs with 4096 tokens of context \(it had 32768\)/.test(s)), steps.join('\n'));
-    assert.ok(gp.messagesTokens(bodies[0].messages) + bodies[0].max_tokens <= 4096);
-    // A typed context is kept.
-    const typed = runnerOn(ollama(), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b', contextTokens: 16384 }).runner;
-    await typed.load();
-    assert.equal(await typed.refreshContext(), null);
-    assert.equal(typed.contextTokens, 16384);
+    ctx = 8192; // another client loaded it larger
+    await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner });
+    assert.equal(runner.contextTokens, 4096, 'not grown to what another client loaded');
+    assert.ok(bodies.length >= 1);
+    for (const b of bodies) {
+        assert.equal(b.options.num_ctx, 4096);
+        assert.ok(gp.messagesTokens(b.messages) + b.options.num_predict <= 4096);
+    }
+    ctx = 2048; // or smaller: still asks for its own
+    bodies.length = 0;
+    await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner });
+    assert.ok(bodies.every(b => b.options.num_ctx === 4096));
 }));
 
 // ---- switching source: the races
@@ -712,7 +810,7 @@ test('a 200 reply that isn\'t JSON, or is streamed, or is too big is an error th
     const B = 'http://localhost:11434';
     const html = runnerOn(ollama({ [`GET ${B}/v1/models`]: { body: '<!doctype html><title>Router</title>', headers: { 'Content-Type': 'text/html' } } }), { baseURL: `${B}/v1`, model: 'm' }).runner;
     await assert.rejects(html.load(), err => err.code === 'bad-reply' && /isn't JSON \(text\/html: <!doctype html>/.test(err.message));
-    const sse = runnerOn(ollama({ [`POST ${B}/v1/chat/completions`]: { body: 'data: {"choices":[]}\n\ndata: [DONE]\n', headers: { 'Content-Type': 'text/event-stream' } } }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' }).runner;
+    const sse = runnerOn(ollama({ [`POST ${B}/api/chat`]: { body: 'data: {"choices":[]}\n\ndata: [DONE]\n', headers: { 'Content-Type': 'text/event-stream' } } }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' }).runner;
     await assert.rejects(sse.load(), err => err.code === 'bad-reply' && /streamed its reply/.test(err.message));
     const big = runnerOn(ollama({ [`GET ${B}/v1/models`]: { body: '{}', headers: { 'Content-Length': String(oa.MAX_REPLY_BYTES + 1) } } }), { baseURL: `${B}/v1`, model: 'm' }).runner;
     await assert.rejects(big.load(), err => err.code === 'bad-reply' && /over 8 MB/.test(err.message));
@@ -735,4 +833,98 @@ test('a name under .localhost is this machine only where the browser hardcodes i
     const r = oa.createOpenAIRunner({ baseURL: 'http://ollama.localhost:11434/v1', model: 'm', fetch: async () => {}, userAgent: SAFARI_UA });
     assert.equal(r.leavesMachine, true);
     assert.equal(oa.isLoopback('http://[::1]:8080/v1'), true);
+});
+
+// ------------------------------------------------------------ fix round 2
+
+test('a yes is remembered per scheme, host and port and forwarding target, and asked again for a kind of text not listed', async () => {
+    const r = (baseURL, forwardedTo = '') => ({ baseURL, host: new URL(baseURL).hostname, forwardedTo });
+    assert.equal(gp.sendKey(r('http://gpu.example.net:11434/v1')), 'http://gpu.example.net:11434');
+    assert.equal(gp.sendKey(r('http://localhost:11434/v1', 'https://ollama.com:443')), 'http://localhost:11434 → https://ollama.com:443');
+    const asked = [];
+    const confirm = gp.createSendConfirmer(text => { asked.push(text); return true; });
+    const clean = { async engineGuard() { return { result: { passed: true, findings: [], problems: [] } }; } };
+    const samples = [{ name: 'lab-1', text: 'x' }];
+    const run = (runner, what) => gp.offMachineCheck(clean, Object.assign({ leavesMachine: true }, runner), samples, undefined, { confirm, what, referenceDoc: what.referenceDoc ? 'doc' : '' });
+    await run(r('http://gpu.example.net:11434/v1'), { inputs: ['lab-1'] });
+    assert.equal(asked.length, 1);
+    await run(r('http://gpu.example.net:11434/v1'), { inputs: ['lab-1'] });
+    assert.equal(asked.length, 1, 'same server, same kinds: not asked again');
+    await run(r('https://gpu.example.net:11434/v1'), { inputs: ['lab-1'] });
+    assert.equal(asked.length, 2, 'another scheme');
+    await run(r('http://gpu.example.net:8080/v1'), { inputs: ['lab-1'] });
+    assert.equal(asked.length, 3, 'another port');
+    await run(r('http://gpu.example.net:11434/v1'), { inputs: ['lab-1'], referenceDoc: 'cli-ref.txt' });
+    assert.equal(asked.length, 4, 'a reference doc added after the yes');
+    assert.match(asked[3], /the reference doc \(cli-ref\.txt\)/);
+    await run(r('http://gpu.example.net:11434/v1'), { inputs: ['lab-1'], referenceDoc: 'cli-ref.txt' });
+    assert.equal(asked.length, 4);
+    await run(r('http://gpu.example.net:11434/v1'), { inputs: ['lab-1'], template: true });
+    assert.equal(asked.length, 5, 'the template, on Refine');
+    // Forwarding to another host is another key.
+    await run(r('http://localhost:11434/v1', 'https://ollama.com:443'), { inputs: ['lab-1'] });
+    await run(r('http://localhost:11434/v1', 'https://other.example.org'), { inputs: ['lab-1'] });
+    assert.equal(asked.length, 7);
+});
+
+test('the doubled-reply retry\'s fallback room counts the wider no-tokenizer margin', withEngine(async (t, bridge) => {
+    // No tokenizer: margin = estimateMargin(ctx). Pick a window where the
+    // first reply fits, the doubled one doesn't, and the room left beside
+    // the prompt (ctx - margin - prompt) is more than the first reply.
+    const VLANS = [{ name: 'lab-1', text: 'vlan group VLAN_NAME_1 : 1\nvlan group VLAN2 : 2\n' }];
+    const FIX = '<group name="vlan_groups*">\nvlan group {{ name | _start_ }} : {{ vlans | ORPHRASE }}\n</group>\n';
+    const P = gp.fitPrompt(VLANS, { contextTokens: 3000 }).tokens;
+    const ctx = Math.ceil((P + 1024 + 300) / 0.85);
+    const margin = gp.estimateMargin(ctx);
+    assert.ok(P + 1024 + margin <= ctx && P + 2048 + margin > ctx, JSON.stringify({ P, ctx, margin }));
+    const calls = [];
+    const runner = {
+        modelId: 'm', async load() {}, async unload() {},
+        async generate(messages, { onFinish, maxTokens }) {
+            calls.push(maxTokens);
+            const first = calls.length === 1;
+            if (onFinish) onFinish({ finishReason: first ? 'length' : 'stop', usage: null });
+            return '```ttp\n' + FIX + '```';
+        },
+    };
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner, contextTokens: ctx });
+    const room = ctx - margin - P;
+    assert.deepEqual(calls, [1024, room], `the retry gets ctx - ${margin} - ${P}`);
+    assert.equal(res.candidates.find(c => c.generator === 'model').error, '');
+}));
+
+test('every iOS browser is WebKit: a name under .localhost is off-machine there', () => {
+    const ios = [
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/158.0.0.0 Mobile/15E148 Safari/604.1',
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/150.0 Mobile/15E148 Safari/605.1.15',
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 EdgiOS/150.0 Mobile/15E148 Safari/605.1.15',
+    ];
+    for (const ua of ios) assert.equal(oa.isLoopback('http://ollama.localhost:11434/v1', { ua }), false, ua);
+    assert.equal(oa.hardcodesLocalhostNames(CHROME_UA), true);
+});
+
+test('the size cap counts bytes, and a body with no Content-Length is read only up to it', async () => {
+    // Multi-byte text: under the cap in characters, over it in bytes.
+    const chars = Math.floor(oa.MAX_REPLY_BYTES / 3) + 10;
+    const wide = JSON.stringify({ data: [], pad: '€'.repeat(chars) });
+    assert.ok(wide.length < oa.MAX_REPLY_BYTES);
+    const B = 'http://localhost:11434';
+    const r1 = runnerOn(ollama({ [`GET ${B}/v1/models`]: { body: wide } }), { baseURL: `${B}/v1`, model: 'm' }).runner;
+    await assert.rejects(r1.load(), err => err.code === 'bad-reply' && /over 8 MB/.test(err.message));
+    // A streamed body: reading stops (and cancels) once past the cap.
+    let pulled = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(1024 * 1024).fill(0x20);
+    const stream = { getReader() { return { async read() { pulled++; return pulled > 50 ? { done: true } : { done: false, value: chunk }; }, async cancel() { cancelled = true; } }; } };
+    const fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, body: stream, async text() { throw new Error('read the stream'); } });
+    const r2 = oa.createOpenAIRunner({ baseURL: `${B}/v1`, model: 'm', fetch });
+    await assert.rejects(r2.listModels(), err => err.code === 'bad-reply' && /over 8 MB/.test(err.message));
+    assert.ok(pulled <= 10 && cancelled, `read ${pulled} MB before stopping`);
+});
+
+test('two input names that tidy to the same file for the guard stop the run instead of hiding one', async () => {
+    const clean = { async engineGuard() { return { result: { passed: true, findings: [], problems: [] } }; } };
+    const g = await gp.offMachineCheck(clean, { leavesMachine: true, host: 'gpu.example.net' }, [{ name: 'core rtr', text: 'a' }, { name: 'core/rtr', text: 'b' }]);
+    assert.equal(g.passed, false);
+    assert.match(g.message, /tidy to the same name for the sample guard \(samples\/core_rtr\.txt\): rename one\. Nothing was sent\./);
 });

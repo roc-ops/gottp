@@ -7535,6 +7535,11 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
      *   Optional: true when the model runs on another machine, so the
      *   samples leave this one: the panel runs the sample guard first
      *   (offMachineCheck in js/generate-panel.js, #608). host names it.
+     * @property {() => Promise<object|null>} [refresh]
+     *   Optional: called before each run, before the guard. A model server
+     *   checks what may have changed since it connected (an Ollama model
+     *   that now forwards elsewhere sets leavesMachine); rejecting stops the
+     *   run before anything is sent.
      * @property {() => Promise<void>} unload
      */
 
