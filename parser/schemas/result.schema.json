@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:gottp:schema:parser-result:1",
-  "title": "gottp engine result (check, parse, failure report, test, approve, stamp, guard, anonymize, reduce, bundle, zip export, zip import)",
-  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport), a test run over a library (library.TestResult), an approval (parser.ApproveResult), a stamp (library.StampResult), a sample guard run (guard.Result), an anonymization (guard.AnonymizeResult), a reduced sample (guard.ReduceResult), a schema bundle export (library.BundleResult), a zip export (library.ZipResult) or a zip import (library.ZipImportResult), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
+  "title": "gottp engine result (check, parse, failure report, test, approve, stamp, guard, anonymize, reduce, bundle, zip export, zip import, coverage)",
+  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport), a test run over a library (library.TestResult), an approval (parser.ApproveResult), a stamp (library.StampResult), a sample guard run (guard.Result), an anonymization (guard.AnonymizeResult), a reduced sample (guard.ReduceResult), a schema bundle export (library.BundleResult), a zip export (library.ZipResult), a zip import (library.ZipImportResult) or a coverage report (library.CoverageResult), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
   "type": "object",
   "required": ["kind", "format_version"],
   "properties": {
-    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "stamp", "guard", "anonymize", "reduce", "bundle", "zip-export", "zip-import"]},
+    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "stamp", "guard", "anonymize", "reduce", "bundle", "zip-export", "zip-import", "coverage"]},
     "format_version": {"const": 1}
   },
   "allOf": [
@@ -21,9 +21,174 @@
     {"if": {"properties": {"kind": {"const": "reduce"}}}, "then": {"$ref": "#/$defs/reduce_result"}},
     {"if": {"properties": {"kind": {"const": "bundle"}}}, "then": {"$ref": "#/$defs/bundle_result"}},
     {"if": {"properties": {"kind": {"const": "zip-export"}}}, "then": {"$ref": "#/$defs/zip_export_result"}},
-    {"if": {"properties": {"kind": {"const": "zip-import"}}}, "then": {"$ref": "#/$defs/zip_import_result"}}
+    {"if": {"properties": {"kind": {"const": "zip-import"}}}, "then": {"$ref": "#/$defs/zip_import_result"}},
+    {"if": {"properties": {"kind": {"const": "coverage"}}}, "then": {"$ref": "#/$defs/coverage_result"}}
   ],
   "$defs": {
+    "percent": {"description": "A percentage rounded to 0.1; left out when there is nothing to count it over.", "type": "number", "minimum": 0},
+    "count": {"type": "integer", "minimum": 0},
+    "coverage_line_summary": {
+      "description": "parser.LineSummary: template lines that can match and how many matched a sample line; sample lines (not whitespace only) matched by a data group's line, ignored by void groups' lines only, or unmatched.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["template_lines", "template_lines_exercised", "sample_lines", "sample_lines_matched", "sample_lines_ignored", "sample_lines_unmatched"],
+      "properties": {
+        "template_lines": {"$ref": "#/$defs/count"},
+        "template_lines_exercised": {"$ref": "#/$defs/count"},
+        "template_lines_percent": {"$ref": "#/$defs/percent"},
+        "sample_lines": {"$ref": "#/$defs/count"},
+        "sample_lines_matched": {"$ref": "#/$defs/count"},
+        "sample_lines_ignored": {"$ref": "#/$defs/count"},
+        "sample_lines_unmatched": {"$ref": "#/$defs/count"},
+        "sample_lines_matched_percent": {"$ref": "#/$defs/percent"},
+        "sample_lines_ignored_percent": {"$ref": "#/$defs/percent"}
+      }
+    },
+    "coverage_summary": {
+      "description": "parser.CoverageSummary: a parser's line summary (template lines counted once each, whatever the inputs their group reads), its samples and its schema leaves.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["template_lines", "template_lines_exercised", "sample_lines", "sample_lines_matched", "sample_lines_ignored", "sample_lines_unmatched", "samples", "samples_not_parsed", "approved_outputs", "leaves", "leaves_filled"],
+      "properties": {
+        "template_lines": {"$ref": "#/$defs/count"},
+        "template_lines_exercised": {"$ref": "#/$defs/count"},
+        "template_lines_percent": {"$ref": "#/$defs/percent"},
+        "sample_lines": {"$ref": "#/$defs/count"},
+        "sample_lines_matched": {"$ref": "#/$defs/count"},
+        "sample_lines_ignored": {"$ref": "#/$defs/count"},
+        "sample_lines_unmatched": {"$ref": "#/$defs/count"},
+        "sample_lines_matched_percent": {"$ref": "#/$defs/percent"},
+        "sample_lines_ignored_percent": {"$ref": "#/$defs/percent"},
+        "samples": {"$ref": "#/$defs/count"},
+        "samples_not_parsed": {"description": "Samples (sample sets) whose parse failed: none of their lines is counted.", "$ref": "#/$defs/count"},
+        "approved_outputs": {"description": "Samples with an approved output: the leaves are judged on these.", "$ref": "#/$defs/count"},
+        "leaves": {"$ref": "#/$defs/count"},
+        "leaves_filled": {"$ref": "#/$defs/count"},
+        "leaves_percent": {"$ref": "#/$defs/percent"}
+      }
+    },
+    "parser_coverage": {
+      "description": "parser.Coverage: what one parser's samples exercise, from the engine's source maps and the approved outputs. Sample names, line numbers and counts; never sample text.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parser", "inputs", "leaves", "summary"],
+      "properties": {
+        "parser": {"$ref": "#/$defs/parser_ref"},
+        "unapproved": {"description": "A model-made parser no person has approved, whose coverage wasn't computed (gottp mcp): inputs and leaves are empty and the summary zero.", "const": true},
+        "inputs": {
+          "description": "One entry for a single-command parser (no input), one per declared input, in name order, for a multi-input parser.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["template_lines", "samples", "summary"],
+            "properties": {
+              "input": {"type": "string", "minLength": 1},
+              "template_lines": {
+                "description": "The template lines that can match a line of this input, in template order. matches 0 is a gap.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["group", "pattern_index", "matches", "samples"],
+                  "properties": {
+                    "line": {"$ref": "#/$defs/line"},
+                    "group": {"type": "string"},
+                    "pattern_index": {"$ref": "#/$defs/count"},
+                    "void": {"const": true},
+                    "matches": {"$ref": "#/$defs/count"},
+                    "samples": {"type": "array", "items": {"type": "string", "minLength": 1}}
+                  }
+                }
+              },
+              "samples": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["sample", "lines", "matched", "ignored", "unmatched", "unmatched_lines"],
+                  "properties": {
+                    "sample": {"type": "string", "minLength": 1},
+                    "lines": {"$ref": "#/$defs/count"},
+                    "matched": {"$ref": "#/$defs/count"},
+                    "ignored": {"$ref": "#/$defs/count"},
+                    "unmatched": {"$ref": "#/$defs/count"},
+                    "unmatched_lines": {"type": "array", "items": {"$ref": "#/$defs/line"}},
+                    "not_parsed": {"const": true}
+                  }
+                }
+              },
+              "summary": {"$ref": "#/$defs/coverage_line_summary"}
+            }
+          }
+        },
+        "leaves": {
+          "description": "The schema's leaves and leaf-lists, sorted by path; empty with no schema.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "filled", "samples"],
+            "properties": {
+              "path": {"type": "string", "pattern": "^(/[^/]+)+$"},
+              "filled": {"type": "boolean"},
+              "samples": {"type": "array", "items": {"type": "string", "minLength": 1}}
+            }
+          }
+        },
+        "leaves_error": {"type": "string", "minLength": 1},
+        "summary": {"$ref": "#/$defs/coverage_summary"}
+      }
+    },
+    "coverage_result": {
+      "description": "library.CoverageResult: what the selected parsers' samples exercise (gottp coverage). The summary adds up the parsers'.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format_version", "paths", "selection_empty", "summary", "parsers", "problems"],
+      "properties": {
+        "kind": {"const": "coverage"},
+        "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
+        "paths": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "selection_empty": {"type": "boolean"},
+        "summary": {
+          "description": "library.CoverageSummary: the sums of the parsers' counts, and percentages of the sums. Unapproved parsers count in parsers and parsers_unapproved only.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["parsers", "parsers_unapproved", "template_lines", "template_lines_exercised", "sample_lines", "sample_lines_matched", "sample_lines_ignored", "sample_lines_unmatched", "samples", "samples_not_parsed", "approved_outputs", "leaves", "leaves_filled"],
+          "properties": {
+            "parsers": {"$ref": "#/$defs/count"},
+            "parsers_unapproved": {"$ref": "#/$defs/count"},
+            "template_lines": {"$ref": "#/$defs/count"},
+        "template_lines_exercised": {"$ref": "#/$defs/count"},
+        "template_lines_percent": {"$ref": "#/$defs/percent"},
+        "sample_lines": {"$ref": "#/$defs/count"},
+        "sample_lines_matched": {"$ref": "#/$defs/count"},
+        "sample_lines_ignored": {"$ref": "#/$defs/count"},
+        "sample_lines_unmatched": {"$ref": "#/$defs/count"},
+        "sample_lines_matched_percent": {"$ref": "#/$defs/percent"},
+        "sample_lines_ignored_percent": {"$ref": "#/$defs/percent"},
+            "samples": {"$ref": "#/$defs/count"},
+        "samples_not_parsed": {"description": "Samples (sample sets) whose parse failed: none of their lines is counted.", "$ref": "#/$defs/count"},
+        "approved_outputs": {"description": "Samples with an approved output: the leaves are judged on these.", "$ref": "#/$defs/count"},
+        "leaves": {"$ref": "#/$defs/count"},
+        "leaves_filled": {"$ref": "#/$defs/count"},
+        "leaves_percent": {"$ref": "#/$defs/percent"}
+          }
+        },
+        "parsers": {"type": "array", "items": {"$ref": "#/$defs/parser_coverage"}},
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "message"],
+            "properties": {"path": {"type": "string", "minLength": 1}, "message": {"type": "string", "minLength": 1}}
+          }
+        }
+      }
+    },
     "line": {"type": "integer", "minimum": 1},
     "allowlist_version": {"description": "The template allowlist version gate 1 checked against.", "type": "integer", "minimum": 1},
     "capture_set": {"description": "A multi-input parser's sample set: each input's name to its capture's text (an empty capture is \"\").", "type": "object", "minProperties": 1, "additionalProperties": {"type": "string"}},

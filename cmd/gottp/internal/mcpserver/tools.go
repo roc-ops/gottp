@@ -108,6 +108,7 @@ func (s *server) register() {
 	addTool(s, ToolCheck, "Check a stored parser, or a draft template (and schema) against a stored parser's samples: gate 1, gate 2 and the compare with each approved output. A failing parser is a successful result holding failure reports.", s.check)
 	addTool(s, ToolInferSchema, "Infer a parser's schema.yang (and the template's yang= binding) from its template, stored or draft, and the output of every sample. Returns the text; writes nothing.", s.inferSchema)
 	addTool(s, ToolRunTests, "Run the test runner over the whole library, or over the platform, software version and parser folders named. A parser whose current template was generated, by a model or the heuristic generator, and no person has approved is reported unapproved only: no sample results, failures or reports.", s.runTests)
+	addTool(s, ToolCoverage, "Report what the samples exercise, over the whole library or the platform, software version and parser folders named: each template line that can match, with how many sample lines it matched and in which samples (0 is a gap); each sample's lines as matched, ignored (by a void group) or unmatched, with the unmatched lines' numbers; each schema leaf, with whether an approved output fills it; and percentages per parser and for the selection. Counts come from the engine's own matches; never sample text. A parser whose current template was generated, by a model or the heuristic generator, and no person has approved is reported unapproved only, with no counts.", s.coverage)
 	addTool(s, ToolReduce, "Cut a failing sample down to a small anonymized sample that still shows the same failure (the same fingerprint: the same rule on the same template line or schema node), to file or to fix the template from without the original capture. The sample is one of the parser's samples, or text you pass (for a multi-input parser, inputs: one capture per declared input; a capture the failure doesn't need is dropped, left empty). fingerprint picks the failure when the sample has more than one. budget bounds the parses the search runs (at most and by default "+strconv.Itoa(guard.DefaultReduceBudget)+"); when it runs out, the smallest reproduction found is returned with budget_exhausted. The result holds the reduced sample, the failure it reproduces, counts (lines before and after, parse runs) and a failure report with the template and schema excerpts around the failure; never the text removed. A reduction that wouldn't reproduce once anonymized, or that the sample guard blocks, is an error with no sample. Writes nothing.", s.reduce)
 	if s.opts.AllowWrite {
 		addTool(s, ToolSaveParser, "Save a parser's template, schema and manifest fields (platform, software version, command, or a multi-input parser's name and inputs, model provenance, sensitive tags), creating its folder if needed. An existing multi-input parser's inputs can't be changed. Refused, before any gate runs, over an existing parser whose samples are not returned over MCP (the sample guard blocks them, or its template was generated and no person has approved it). Refused unless gate 1 and gate 2 pass on every sample the parser has (a new parser with no samples only has to compile and validate); such a refusal says only that a gate fails on a sample. May only add sensitive tags. Never writes samples, approved outputs or guard.yaml. Returns the changed files. "+SamplesVersusInputs, s.saveParser)
@@ -882,6 +883,49 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 	for i := range res.Parsers {
 		res.Parsers[i].SetLibrary(res.Parsers[i].LibraryID, v.digest)
 	}
+	return &reply{payload: res, fsys: v.fsys}, nil
+}
+
+// --- coverage ---
+
+type coverageInput struct {
+	Paths []string `json:"paths,omitempty" jsonschema:"library-relative platform, software version or parser folders to report on; empty reports on the whole library"`
+}
+
+func (s *server) coverage(ctx context.Context, in coverageInput) (*reply, error) {
+	v, err := s.readView(limitsOf(ctx))
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(in.Paths))
+	for i, p := range in.Paths {
+		paths[i] = strings.TrimPrefix(strings.TrimRight(p, "/"), "./")
+		for _, d := range v.leftOut {
+			if paths[i] == d || strings.HasPrefix(paths[i], d+"/") {
+				return nil, leftOutError(d)
+			}
+		}
+	}
+	// SkipUnapproved: a model-made, unapproved parser's coverage is built
+	// from its samples, as its check results are (see run_tests).
+	res, err := library.Coverage(v.fsys, &library.CoverageOptions{Paths: paths, Limits: v.lim, SkipUnapproved: true})
+	if err != nil {
+		return nil, failf(v.fsys, "%v", err)
+	}
+	res.Problems = v.scrubProblems(res.Problems)
+	// A withheld sample isn't in the view: the coverage leaves it out, and
+	// says so with a problem with a fixed message.
+	for _, w := range v.withheld {
+		selected := len(paths) == 0
+		for _, p := range paths {
+			selected = selected || w == p || strings.HasPrefix(w, p+"/")
+		}
+		if selected {
+			p, msg := v.scrub(w, CoverageWithheldMessage)
+			res.Problems = append(res.Problems, parser.Problem{Path: p, Message: msg})
+		}
+	}
+	res.LibraryDigest = v.digest
 	return &reply{payload: res, fsys: v.fsys}, nil
 }
 
