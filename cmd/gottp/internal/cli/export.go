@@ -19,7 +19,7 @@ import (
 
 // exportCommands are the subcommands of gottp export.
 var exportCommands = []command{
-	{"export bundle", "[--library <dir>] --out <dir> [--namespace-base <base>] [--record] [--dry-run] <platform>...", "build, prove and write the schema bundle of each platform named, outside the library (a person step)", runExportBundle},
+	{"export bundle", "[--library <dir>] --out <dir> [--namespace-base <base>] [--confirm-incompatible <module>]... [--raise <module>=<class>]... [--record] [--dry-run] <platform>...", "build, prove and write the schema bundle of each platform named, outside the library (a person step)", runExportBundle},
 }
 
 func runExport(ctx context.Context, e *env, args []string) error {
@@ -55,7 +55,10 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 	out := fl.String("out", "", "the folder to write the bundles to, one folder per platform (required; outside the library). Point it at the previous bundles: every export publishes: a revision keeps its date while the bundle there has its content, any other is dated from the export date, after its module's latest date ever exported, and no module@date ever takes other content. These guarantees hold only when --out is the previously published bundle; a new folder starts a new history. The bundle there is replaced. Only the files its bundle.yaml lists are removed; any other file there is refused")
 	base := fl.String("namespace-base", "", "the schema namespace base (default: each platform's, from platform.yaml or library.yaml)")
 	dryRun := fl.Bool("dry-run", false, "build and prove the bundles, list the files, and write nothing")
-	record := fl.Bool("record", false, "also record each draft revision the bundles publish (its date and sha256) in its command's schema.yaml in the library, never overwriting a record: re-exports then reuse the dates, and changing a recorded revision is a load error")
+	record := fl.Bool("record", false, "also record each draft revision the bundles publish (its date, sha256, based_on and revision label) in its command's schema.yaml in the library, never overwriting a record: re-exports then reuse the dates and labels, and changing a recorded revision is a load error")
+	var confirm, raise stringList
+	fl.Var(&confirm, "confirm-incompatible", "confirm, as the person exporting, every incompatible revision of the bundle `module` (<platform>-<command_stem>) this export labels: without it the export lists the changes and writes nothing; may be given more than once")
+	fl.Var(&raise, "raise", "raise the class of the revisions this export labels for a module, as `module=class` (class compatible or incompatible): a person may raise a class, never lower one; a raise to incompatible confirms it; may be given more than once")
 	pos, err := e.parse(fl, args, -1)
 	if err != nil {
 		return err
@@ -99,7 +102,18 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 		}
 		previous[p] = files
 	}
-	opts := library.BundleOptions{Platforms: platforms, NamespaceBase: *base, GottpVersion: version, Now: e.now()}
+	raises := map[string]string{}
+	for _, r := range raise {
+		m, c, ok := strings.Cut(r, "=")
+		if !ok || m == "" || (c != parser.ChangeCompatible && c != parser.ChangeIncompatible) {
+			return broken("--raise %q: give module=compatible or module=incompatible", r)
+		}
+		if o, dup := raises[m]; dup && o != c {
+			return broken("--raise names %s twice, as %s and %s", m, o, c)
+		}
+		raises[m] = c
+	}
+	opts := library.BundleOptions{Platforms: platforms, NamespaceBase: *base, GottpVersion: version, Now: e.now(), ConfirmIncompatible: confirm, Raise: raises}
 	if fi, err := os.Stat(outDir); err == nil && fi.IsDir() {
 		opts.Previous = os.DirFS(outDir)
 	}
@@ -127,6 +141,36 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 		for _, w := range res.Warnings {
 			fmt.Fprintf(e.inv.Stderr, "warning: %s: %s\n", w.Path, w.Message)
 		}
+		modules := map[string]bool{}
+		for _, b := range res.Platforms {
+			for _, m := range b.Modules {
+				modules[m.Name] = true
+			}
+		}
+		for _, m := range confirm {
+			if len(res.Problems) == 0 && !modules[m] {
+				fmt.Fprintf(e.inv.Stderr, "warning: --confirm-incompatible %s: the export has no module of that name, so it confirms nothing (a bundle module is <platform>-<command_stem>)\n", m)
+			}
+		}
+	}
+	if un := res.Unconfirmed(); len(un) > 0 && len(res.Problems) == 0 {
+		if e.format == "json" {
+			if err := e.guardedJSON(root, res, res.LibraryID, res.LibraryDigest); err != nil {
+				return err
+			}
+		} else {
+			e.printLabels(res.Labels)
+		}
+		var mods []string
+		seen := map[string]bool{}
+		for _, l := range un {
+			if !seen[l.Module] {
+				seen[l.Module] = true
+				mods = append(mods, "--confirm-incompatible "+l.Module)
+			}
+		}
+		fmt.Fprintf(e.inv.Stderr, "gottp %s: %d %s an incompatible change no one has confirmed; nothing was written. Check the changes, and if they are right, export again with %s\n", e.cmd.name, len(un), plural(len(un), "revision is", "revisions are"), strings.Join(mods, " "))
+		return &exitError{code: ExitCheckFailed}
 	}
 	if !res.Passed {
 		if e.format == "json" {
@@ -225,9 +269,12 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 	for _, f := range records {
 		e.printf("%s %s\n", verb, filepath.Join(root, filepath.FromSlash(f.Path)))
 	}
+	if len(res.Labels) > 0 {
+		e.printLabels(res.Labels)
+	}
 	if *record {
 		for _, p := range res.Publications {
-			e.printf("recorded revision %d of %s (%s) as published on %s\n", p.Revision, p.Module, p.Path, p.Date)
+			e.printf("recorded revision %d of %s (%s) as published on %s, labelled %s\n", p.Revision, p.Module, p.Path, p.Date, p.Label)
 		}
 	} else if len(res.Publications) > 0 {
 		e.printf("%d draft %s published; pass --record to record %s in schema.yaml\n", len(res.Publications), plural(len(res.Publications), "revision", "revisions"), plural(len(res.Publications), "it", "them"))
@@ -237,7 +284,11 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 		for _, m := range b.Modules {
 			e.printf("  module %s: %d %s\n", m.Name, len(m.Revisions), plural(len(m.Revisions), "revision", "revisions"))
 			for _, r := range m.Revisions {
-				e.printf("    revision %s: %s\n", r.Date, strings.Join(r.SoftwareVersions, ", "))
+				label := r.Label
+				if r.Incompatible {
+					label += ", incompatible"
+				}
+				e.printf("    revision %s (%s): %s\n", r.Date, label, strings.Join(r.SoftwareVersions, ", "))
 			}
 			if len(m.Removed) > 0 {
 				e.printf("    revisions removed since the previous bundle: %s\n", strings.Join(m.Removed, ", "))
@@ -255,6 +306,48 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 	}
 	e.printf("\nproved %d %s; the sample guard passes the bundle (%d accepted)\n", len(res.Proof), plural(len(res.Proof), "parser", "parsers"), res.Guard.Accepted)
 	return nil
+}
+
+// printLabels lists the revision labels an export gives, with the changes
+// that decided each class.
+func (e *env) printLabels(labels []library.RevisionLabel) {
+	e.printf("revision labels:\n")
+	for _, l := range labels {
+		what := l.Class
+		switch l.Class {
+		case library.LabelFirst:
+			what = "the module's first revision"
+		case parser.ChangePatch:
+			what = "a patch step on " + l.BasedOn
+		case parser.ChangeCompatible:
+			what = "a compatible change to " + l.BasedOn
+		case parser.ChangeIncompatible:
+			what = "an incompatible change"
+			if l.BasedOn != "" {
+				what += " to " + l.BasedOn
+			}
+			switch {
+			case l.Confirmed:
+				what += ", confirmed"
+			default:
+				what += ", NOT CONFIRMED"
+			}
+		}
+		if l.Raised {
+			what += " (raised by a person)"
+		}
+		e.printf("  %s@%s %s: %s\n", l.Module, l.Date, l.Label, what)
+		for _, c := range l.Changes {
+			if l.Class != parser.ChangeIncompatible && c.Class == parser.ChangePatch && l.Class != parser.ChangePatch {
+				continue
+			}
+			against := ""
+			if c.Against != "" && c.Against != l.BasedOn {
+				against = " (against " + c.Against + ")"
+			}
+			e.printf("    %s %s: %s%s\n", strings.ToUpper(c.Class), c.Path, c.Message, against)
+		}
+	}
 }
 
 // printBundleFailures lists why a bundle can't be built or proved.

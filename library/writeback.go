@@ -672,6 +672,9 @@ func (w *writeback) emit(in *intent) error {
 	p := &assembledParser{platform: in.plat, version: in.folder, stem: in.stem, template: in.template, schema: in.schema}
 	if in.writeS {
 		w.put(fmt.Sprintf("%s/%s/%d.yang", in.cdir, SchemaDir, in.schema), in.desS)
+		if err := w.recordBasedOn(in); err != nil {
+			return err
+		}
 	}
 	if in.writeT {
 		w.put(fmt.Sprintf("%s/%s/%d.ttp", in.cdir, TemplatesDir, in.template), in.desT)
@@ -770,6 +773,39 @@ func (w *writeback) emit(in *intent) error {
 		}
 		w.put(in.cdir+"/"+GuardFile, data)
 	}
+	return nil
+}
+
+// recordBasedOn records in schema.yaml, for a revision this write
+// creates, the revision the parser had before (ADR 0006: its draft's
+// based_on), which its label is classified against when it is published.
+// A parser with no revision before (a module's first) records none, and a
+// revision changed in place keeps the one it has.
+func (w *writeback) recordBasedOn(in *intent) error {
+	if in.p.schema == 0 || in.schema == in.p.schema {
+		return nil
+	}
+	p := in.cdir + "/" + RevisionsFile
+	d, err := w.load(p, func(b []byte) (any, error) { return ParseRevisionsConfig(b) })
+	if err != nil {
+		return err
+	}
+	if d == nil {
+		d = &doc{value: &RevisionsConfig{}}
+		w.docs[p] = d
+	}
+	rc := d.value.(*RevisionsConfig)
+	if _, published := rc.Revisions[in.schema]; published {
+		return nil
+	}
+	if _, ok := rc.Drafts[in.schema]; ok {
+		return nil
+	}
+	if rc.Drafts == nil {
+		rc.Drafts = map[int]Draft{}
+	}
+	rc.Drafts[in.schema] = Draft{BasedOn: in.p.schema}
+	d.changed = true
 	return nil
 }
 

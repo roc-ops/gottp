@@ -100,7 +100,13 @@ func bundleLibrary(t *testing.T) fstest.MapFS {
 }
 
 func exportOpts(platforms ...string) library.BundleOptions {
-	return library.BundleOptions{Platforms: platforms, GottpVersion: "v0.5.0", Now: exportNow}
+	// The fixtures' modules have revisions with no based_on (made before
+	// it was recorded), each incompatible: confirmed here, as a person
+	// would (ADR 0006); the labelling tests leave them unconfirmed.
+	return library.BundleOptions{Platforms: platforms, GottpVersion: "v0.5.0", Now: exportNow, ConfirmIncompatible: []string{
+		"example-os-show-arp", "example-os-show-interfaces-brief", "example-os-show-clock", "example-os-show-version",
+		"example-os-interfaces-with-version", "other-os-show-arp", "other-os-show-interfaces-brief", "other-os-show-version",
+	}}
 }
 
 // checkBundleJSON validates a bundle result's JSON against the published
@@ -275,9 +281,11 @@ gottp_version: v0.5.0
 history:
   - date: "2026-12-02"
     digest: ` + arp + `
+    label: 1.0.0
     module: example-os-show-arp
   - date: "2026-12-02"
     digest: ` + ifs + `
+    label: 1.0.0
     module: example-os-show-interfaces-brief
 included:
   - module: example-os-show-arp
@@ -305,6 +313,7 @@ modules:
       - date: "2026-12-02"
         digest: ` + arp + `
         file: yang/example-os-show-arp@2026-12-02.yang
+        label: 1.0.0
         software_versions:
           - 1-2-3-a
           - 2-0
@@ -314,6 +323,7 @@ modules:
       - date: "2026-12-02"
         digest: ` + ifs + `
         file: yang/example-os-show-interfaces-brief@2026-12-02.yang
+        label: 1.0.0
         software_versions:
           - 1-2-3-a
           - 2-0
