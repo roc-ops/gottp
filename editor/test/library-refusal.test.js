@@ -106,8 +106,9 @@ test('the refusal dialog shows the engine\'s words and each version\'s reason, a
     assert.match(d.title, /Shared template/);
     const text = d.body.text();
     assert.match(text, /may not reach example-os\/1-1\/show-arp \(fails: lab-1\)/);
-    assert.match(text, /example-os\/1-1\/show-arp.*fails \(lab-1\)/);
-    assert.match(text, /a new warning/);
+    assert.match(text, /1-1: fails \(lab-1\)/);
+    // The engine's message carries its warnings; the dialog doesn't list them twice.
+    assert.doesNotMatch(text, /a new warning/);
     assert.deepEqual(d.buttons.map(b => [b.text, b.value]), [['Save as a new template for 1-0 only', 'new-number'], ['Cancel', null]]);
 
     lib.pick = 'new-number';
@@ -121,16 +122,19 @@ test('the refusal dialog shows the engine\'s words and each version\'s reason, a
 test('a command-wide refusal asks once more before it saves; no on the second question saves nothing', async () => {
     const { ctx, lib, dialogs, saves, confirms } = setup();
     const err = new steps.WriteRefusal('removing or weakening the sensitive tags …', { kind: 'command-wide', command: 'example-os/commands/show-arp', versions: ['example-os/1-1/show-arp', 'example-os/2-0/show-arp'] }, VIEW_CS);
+    // The versions as the tree shows them (N2).
+    lib.versionName = id => ({ 'example-os/1-0/show-arp': '1.0', 'example-os/1-1/show-arp': '1.1', 'example-os/2-0/show-arp': '2.0' })[id];
     lib.pick = 'command-wide';
     ctx.confirmAnswer = false;
     assert.equal(await lib.offerRefusal(err), null);
     assert.equal(saves.length, 0);
-    assert.match(confirms[0], /every software version of example-os\/commands\/show-arp/);
-    assert.deepEqual(dialogs[0].buttons.map(b => b.value), ['command-wide', null]);
+    assert.match(confirms[0], /Apply this change to 1\.1, 2\.0 too \(example-os\/commands\/show-arp\)/);
+    assert.deepEqual(dialogs[0].buttons.map(b => [b.text, b.value]), [['Apply to 1.1, 2.0 too', 'command-wide'], ['Cancel', null]]);
     ctx.confirmAnswer = true;
     const r = await lib.offerRefusal(err);
     assert.equal(r.choice.id, 'command-wide');
-    assert.deepEqual(saves[0].writeOptions, { command_wide: true });
+    // Exactly the versions the engine named (B1).
+    assert.deepEqual(saves[0].writeOptions, { command_wide: ['example-os/1-1/show-arp', 'example-os/2-0/show-arp'] });
 });
 
 test('the tree names the versions using each template and revision; the parser pane says what is shared and the sample\'s metadata', () => {
@@ -173,4 +177,58 @@ test('the tree names the versions using each template and revision; the parser p
     assert.match(info, /schema revision 1 \(draft\)\s+, shared with 1\.0/);
     assert.match(info, /Sample lab-1: software version 1\.1 \(from version evidence \(evidence\/1-1\/lab-1-version\.txt\)\) · hardware: not recorded/);
     assert.ok(lib.ui.parserInfo.all().some(n => n.textContent === 'Edit hardware…'));
+});
+
+test('a step\'s refusal is answered while the step still holds the editor busy, so no rescan reloads the library under it (#662 review B2)', async () => {
+    const { lib, saves } = setup();
+    lib.refreshAfterSave = async () => {};
+    lib.notify = () => {};
+    lib.busy = false;
+    let busyWhileAsked = null;
+    lib.stepDialog = async () => {
+        // The person reads for a while: the step must still be busy when
+        // they answer.
+        await new Promise(r => setTimeout(r, 5));
+        busyWhileAsked = lib.busy;
+        return 'new-number';
+    };
+    // A step as library mode writes them: busy, then stepFailed in its catch.
+    const step = async () => {
+        lib.busy = true;
+        try {
+            throw sharedRefusal();
+        } catch (err) {
+            await lib.stepFailed('Accepting', err);
+        } finally {
+            lib.busy = false;
+        }
+    };
+    await step();
+    assert.equal(busyWhileAsked, true);
+    assert.equal(saves.length, 1);
+});
+
+test('the Generate panel\'s save offers the engine\'s new number when its template is shared (#662 review S2)', async () => {
+    const { ctx, lib, saves, dialogs } = setup();
+    lib.isOpen = () => true;
+    lib.stepContext = async () => ({});
+    lib.notify = () => {};
+    let refreshed = null;
+    lib.afterWrite = async (files, p) => { refreshed = p; };
+    const real = ctx.LibrarySteps.saveGenerated;
+    ctx.LibrarySteps.saveGenerated = async () => { throw sharedRefusal(); };
+    try {
+        lib.pick = null;
+        assert.deepEqual(JSON.parse(JSON.stringify(await lib.saveGenerated({}))), { status: 'cancelled' });
+        assert.equal(saves.length, 0);
+        lib.pick = 'new-number';
+        const r = await lib.saveGenerated({});
+        assert.equal(r.status, 'saved');
+        assert.equal(r.result.path, 'example-os/1-0/show-arp');
+        assert.deepEqual(saves[0].writeOptions, { new_number: true });
+        assert.equal(refreshed, 'example-os/1-0/show-arp');
+        assert.match(dialogs[1].title, /Shared template/);
+    } finally {
+        ctx.LibrarySteps.saveGenerated = real;
+    }
 });

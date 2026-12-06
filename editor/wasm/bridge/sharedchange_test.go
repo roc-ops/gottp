@@ -130,7 +130,11 @@ func TestWritebackCommandWideRefusal(t *testing.T) {
 	if _, resp := bridge.Writeback(f, change, bridge.WritebackOptions{NewNumber: true}); resp.Error == "" {
 		t.Error("a new number answered a command-wide refusal")
 	}
-	if w, resp := bridge.Writeback(f, change, bridge.WritebackOptions{CommandWide: true}); resp.Error != "" || len(w) == 0 {
+	// Confirmed for fewer versions than it reaches: refused again.
+	if _, resp := bridge.Writeback(f, change, bridge.WritebackOptions{CommandWide: []string{"example-os/1-1/show-arp"}}); resp.Error == "" {
+		t.Error("a confirmation for 1-1 alone landed a change reaching 2-0")
+	}
+	if w, resp := bridge.Writeback(f, change, bridge.WritebackOptions{CommandWide: ref.Versions}); resp.Error != "" || len(w) == 0 {
 		t.Errorf("confirmed: %v %q", w, resp.Error)
 	}
 }

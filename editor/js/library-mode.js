@@ -2021,14 +2021,12 @@
          */
         async offerRefusal(err) {
             const Steps = root.LibrarySteps;
-            const v = Steps.refusalView(err);
+            const v = Steps.refusalView(err, id => this.versionName(id));
             const newNumber = v.choices.some(c => c.id === 'new-number');
             const body = el('div', { class: 'lib-refusal' },
                 el('p', { class: 'lib-fail-text', text: v.message }),
                 v.items.length ? el('p', { text: newNumber ? 'The software versions the change reaches, and why it may not reach them:' : 'It would change them for these software versions too:' }) : null,
-                v.items.length ? el('ul', {}, ...v.items.map(i => el('li', {}, el('code', { text: i.parser }), document.createTextNode(i.parser === i.text ? '' : i.text.slice(i.parser.length))))) : null,
-                v.warnings.length ? el('p', { text: 'For information, it would also give them these warnings:' }) : null,
-                v.warnings.length ? el('ul', {}, ...v.warnings.map(w => el('li', { text: w }))) : null,
+                v.items.length ? el('ul', {}, ...v.items.map(i => el('li', { title: i.parser, text: i.text }))) : null,
                 newNumber ? el('p', { class: 'lib-muted', text: 'A new number leaves the shared one exactly as it is for every other software version: only the versions you changed are pointed at the new one. Nothing is saved until you choose.' }) : null);
             const pick = await this.stepDialog(v.title, body, v.choices.map(c => ({ text: c.label, value: c.id, primary: true }))
                 .concat([{ text: 'Cancel', value: null }]));
@@ -2036,11 +2034,14 @@
             if (!choice) {
                 return null;
             }
-            if (choice.confirm && !window.confirm(choice.confirm)) {
-                return null;
-            }
-            const record = await Steps.answerRefusal({ session: this.session }, err, choice);
-            return { record, choice };
+            const record = await Steps.answerRefusal({ session: this.session }, err, choice, q => window.confirm(q));
+            return record ? { record, choice } : null;
+        }
+
+        /** versionName is the software version of a parser id as the tree shows it (its raw form). */
+        versionName(id) {
+            const info = this.tree && Tree.parserInfo(this.tree, id);
+            return info ? info.version.software_version : String(id).split('/')[1] || id;
         }
 
         /** answerStepRefusal is offerRefusal for a person step's write (accept, approve, …). */
@@ -2056,7 +2057,7 @@
                 }
             }
             if (failed) {
-                this.stepFailed(what, failed);
+                await this.stepFailed(what, failed);
                 return;
             }
             if (!answered) {
@@ -2067,10 +2068,17 @@
             await this.refreshAfterSave(this.current && this.current.parser.path);
         }
 
-        /** stepFailed shows why a step couldn't run or write. */
-        stepFailed(what, err) {
+        /**
+         * stepFailed shows why a step couldn't run or write; a refusal the
+         * engine answers with an option opens the refusal dialog, and the
+         * promise settles when the person has answered it.
+         */
+        async stepFailed(what, err) {
             if (err instanceof root.LibrarySteps.WriteRefusal) {
-                this.answerStepRefusal(what, err);
+                // Awaited, inside the step, which keeps the editor busy:
+                // no rescan or other step changes the library while the
+                // person reads the refusal (#662 review B2).
+                await this.answerStepRefusal(what, err);
                 return;
             }
             if (err instanceof ConflictError) {
@@ -2170,7 +2178,7 @@
                     await this.afterWrite(r.files, entry.parser.path);
                 }
             } catch (err) {
-                this.stepFailed(`Setting the hardware of ${s.name}`, err);
+                await this.stepFailed(`Setting the hardware of ${s.name}`, err);
             } finally {
                 this.busy = false;
             }
@@ -2217,7 +2225,7 @@
                     break;
                 }
             } catch (err) {
-                this.stepFailed(`Approving template ${t.number}`, err);
+                await this.stepFailed(`Approving template ${t.number}`, err);
             } finally {
                 this.busy = false;
             }
@@ -2304,7 +2312,7 @@
                     await this.refreshAfterSave(this.current && this.current.parser.path);
                 }
             } catch (err) {
-                this.stepFailed('Exporting the schema bundle', err);
+                await this.stepFailed('Exporting the schema bundle', err);
             } finally {
                 this.busy = false;
             }
@@ -2352,7 +2360,7 @@
                     break;
                 }
             } catch (err) {
-                this.stepFailed(`Approving ${id}`, err);
+                await this.stepFailed(`Approving ${id}`, err);
             } finally {
                 this.busy = false;
             }
@@ -2511,7 +2519,7 @@
                     opts = root.LibrarySteps.wayOutOptions(opts, plan);
                 }
             } catch (err) {
-                this.stepFailed(`Exporting (${what})`, err);
+                await this.stepFailed(`Exporting (${what})`, err);
             } finally {
                 this.busy = false;
             }
@@ -2606,7 +2614,7 @@
                     }
                 }
             } catch (err) {
-                this.stepFailed('Sample guard', err);
+                await this.stepFailed('Sample guard', err);
             } finally {
                 this.busy = false;
             }
@@ -2665,7 +2673,7 @@
                     this.notify(`Discarded the originals and reverse mappings of ${n} anonymization${n === 1 ? '' : 's'}.`, 'success');
                 }
             } catch (err) {
-                this.stepFailed('Anonymizer key', err);
+                await this.stepFailed('Anonymizer key', err);
             }
         }
 
@@ -2675,7 +2683,7 @@
                 await root.LibrarySteps.importKey(ctx, new Uint8Array(await file.arrayBuffer()));
                 this.notify('Imported the anonymizer key for this library.', 'success');
             } catch (err) {
-                this.stepFailed('Importing the key file', err);
+                await this.stepFailed('Importing the key file', err);
             }
         }
 
@@ -2751,7 +2759,7 @@
                 }
                 this.notify(`Created library ${name.value.trim()} (id ${res.result.id})`, 'success');
             } catch (err) {
-                this.stepFailed('Creating the library', err);
+                await this.stepFailed('Creating the library', err);
             }
             this.updateMenu();
         }
@@ -2854,7 +2862,7 @@
                 this.notify(`Added sample ${r.result.sample} to ${r.result.parser}, unapproved: approve it once its output is right.${base}${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
                 await this.afterWrite(r.files, r.result.parser || dir);
             } catch (err) {
-                this.stepFailed('Adding the sample', err);
+                await this.stepFailed('Adding the sample', err);
             } finally {
                 this.busy = false;
             }
@@ -2896,7 +2904,7 @@
                 this.notify(`Added sample set ${r.result.sample} to ${dir}, unapproved: approve it once its output is right.${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
                 await this.afterWrite(r.files, dir);
             } catch (err) {
-                this.stepFailed('Adding the sample set', err);
+                await this.stepFailed('Adding the sample set', err);
             } finally {
                 this.busy = false;
             }
@@ -2961,7 +2969,7 @@
                 this.notify(`Created parser ${r.result.parser}${sample}.${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
                 await this.afterWrite(r.files, r.result.parser);
             } catch (err) {
-                this.stepFailed('Creating the parser', err);
+                await this.stepFailed('Creating the parser', err);
             } finally {
                 this.busy = false;
             }
@@ -2981,7 +2989,7 @@
                 throw new Error('no library is open');
             }
             const ctx = await this.stepContext();
-            const r = await root.LibrarySteps.saveGenerated(ctx, req, {
+            const r = await this.answeringRefusals(() => root.LibrarySteps.saveGenerated(ctx, req, {
                 showPath: (path) => this.notify(`Saving to ${path}`, 'info'),
                 confirmReplace: (res) => {
                     const prev = res.previous || {};
@@ -2993,11 +3001,51 @@
                         { text: 'Cancel', value: false },
                     ]).then(v => v === true);
                 },
-            });
+            }));
             if (r.status === 'saved') {
                 await this.afterWrite(r.files, r.result.path);
             }
             return r;
+        }
+
+        /**
+         * answeringRefusals runs a step that saves (the Generate panel's
+         * save): a refusal the engine answers with an option opens the
+         * refusal dialog, with the editor busy until it is answered (a
+         * generated template's provenance always differs, so a shared
+         * template is always refused, and a new number is the offer). It
+         * resolves the step's result, {status: 'saved', result: {path},
+         * files: []} when saved through the dialog, or {status:
+         * 'cancelled'}.
+         */
+        async answeringRefusals(step) {
+            let failed;
+            try {
+                return await step();
+            } catch (err) {
+                failed = err;
+            }
+            const wasBusy = this.busy;
+            this.busy = true;
+            try {
+                while (failed instanceof root.LibrarySteps.WriteRefusal) {
+                    const dir = root.LibrarySteps.versionsOf(failed.changeSet)[0] || '';
+                    let answered;
+                    try {
+                        answered = await this.offerRefusal(failed);
+                    } catch (err) {
+                        failed = err;
+                        continue;
+                    }
+                    if (!answered) {
+                        return { status: 'cancelled' };
+                    }
+                    return { status: 'saved', result: { path: dir }, files: [], answered };
+                }
+                throw failed;
+            } finally {
+                this.busy = wasBusy;
+            }
         }
 
         showProblemsDialog(title, error, problems) {

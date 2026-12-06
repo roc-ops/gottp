@@ -69,7 +69,8 @@ import (
 func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]parser.File, error) {
 	var o WritebackOptions
 	for _, x := range opts {
-		o.CommandWide = o.CommandWide || x.CommandWide
+		o.CommandWide = append(o.CommandWide, x.CommandWide...)
+		o.allWide = o.allWide || x.allWide
 		o.InMemory = o.InMemory || x.InMemory
 		o.NewNumber = o.NewNumber || x.NewNumber
 		o.checkWriters = o.checkWriters || x.checkWriters
@@ -122,10 +123,17 @@ func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]par
 // WritebackOptions are a write's confirmations.
 type WritebackOptions struct {
 	// CommandWide confirms that a change to what every software version
-	// of a command shares applies to all of them: removing or weakening a
-	// sensitive tag, or a guard acceptance that must cover a template,
-	// revision or command file other software versions use too.
-	CommandWide bool
+	// of a command shares (removing or weakening a sensitive tag, or a
+	// guard acceptance that must cover a template, revision or command
+	// file other software versions use too) may reach these parsers (view
+	// ids, "<platform>/<software_version>/<command_stem>"): the versions
+	// a *CommandWideError named, as a person confirmed them. A write that
+	// would reach any other version is refused, naming every version it
+	// reaches.
+	CommandWide []string
+	// allWide confirms every command-wide reach: RealCopy's in-memory
+	// copy only.
+	allWide bool
 	// InMemory says the files returned are never written to the library:
 	// an in-memory copy of it (what a guard checks, an anonymized copy) or
 	// a test's fixture. A library with load errors is mapped then too,
@@ -191,6 +199,10 @@ type writeback struct {
 	// claims are the shared templates and draft revisions this write
 	// changes in place for versions it doesn't write, by claimKey.
 	claims map[string]*claim
+	// wide are the command-wide reaches the write's checks found, each
+	// a *CommandWideError: every one is collected before the write is
+	// refused, so the refusal names every version it reaches.
+	wide []*CommandWideError
 }
 
 // doc is one YAML file of the layout, decoded, with whether a write
@@ -247,6 +259,9 @@ func (w *writeback) run(files []parser.File) ([]parser.File, error) {
 		if err := w.emit(in); err != nil {
 			return nil, err
 		}
+	}
+	if err := w.wideRefusal(); err != nil {
+		return nil, err
 	}
 	var paths []string
 	for p, d := range w.docs {
@@ -488,8 +503,8 @@ func (w *writeback) resolve(intents []*intent) {
 	// belongs to it: a new gottp_version alone updates its entry in place,
 	// for every version that uses it. A change of what vouches for it
 	// (generator, accepted, human_edited, allowlist_version, ...) is
-	// made in place only when every version that uses it is written alike,
-	// or the write is confirmed command-wide; otherwise the writing
+	// made in place only when every version that uses it is written alike
+	// (a command-wide confirmation doesn't cover it); otherwise the writing
 	// version gets its own copy, so approving one version never approves
 	// another.
 	for _, in := range intents {
@@ -500,8 +515,6 @@ func (w *writeback) resolve(intents []*intent) {
 		}
 		switch {
 		case n != 0 && bytes.Equal(in.desT, in.curT) && sameTemplateEntry(in.curEntry, entry):
-			in.template = n
-		case n != 0 && bytes.Equal(in.desT, in.curT) && in.curEntry.Schema == in.schema && w.opts.CommandWide:
 			in.template = n
 		case w.identical(in, "t", in.desT, entry) != 0:
 			in.template = w.identical(in, "t", in.desT, entry)
@@ -871,8 +884,9 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 				if !w.versionOwn(rel) && !strings.Contains(strings.ToLower(string(w.content(cdir+"/"+rel))), strings.ToLower(acc.Value)) {
 					continue // a shared file that doesn't hold the value needs no acceptance
 				}
-				if err := w.mayAccept(in, p, rel, acc); err != nil {
-					return nil, fmt.Errorf("%w. Scope parser would cover it there: accept it on %s's own files with file scope instead (samples/<name>.txt, expected/<name>.json in its parser folder)", err, p.version)
+				if cw := w.mayAccept(in, p, rel, acc); cw != nil {
+					cw.msg += fmt.Sprintf(". Scope parser would cover it there: accept it on %s's own files with file scope instead (samples/<name>.txt, expected/<name>.json in its parser folder)", p.version)
+					w.wide = append(w.wide, cw)
 				}
 				a := acc
 				a.Scope = rel
@@ -882,8 +896,8 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 		}
 		acc.Scope = p.realRel(acc.Scope)
 		if !had[[3]string{acc.Scope, acc.Kind, acc.Value}] {
-			if err := w.mayAccept(in, p, acc.Scope, acc); err != nil {
-				return nil, err
+			if cw := w.mayAccept(in, p, acc.Scope, acc); cw != nil {
+				w.wide = append(w.wide, cw)
 			}
 		}
 		add(acc)
@@ -1000,14 +1014,12 @@ func (w *writeback) sharers(in *intent, rel string) []string {
 	return sortedNames(set)
 }
 
-// mayAccept refuses a new acceptance of a file other software versions
-// use too, unless each of them accepts the same value in this write or
-// the write is confirmed command-wide: an acceptance from one version's
-// view must not pass another's samples unasked.
-func (w *writeback) mayAccept(in *intent, p *assembledParser, rel string, acc guard.Acceptance) error {
-	if w.opts.CommandWide {
-		return nil
-	}
+// mayAccept returns the command-wide reach of a new acceptance of a file
+// other software versions use too (nil when each of them accepts the same
+// value in this write): an acceptance from one version's view must not
+// pass another's samples unasked, so wideRefusal refuses it unless the
+// write is confirmed for those versions.
+func (w *writeback) mayAccept(in *intent, p *assembledParser, rel string, acc guard.Acceptance) *CommandWideError {
 	var missing []string
 	for _, dir := range w.sharers(in, rel) {
 		if !w.guardVals[dir][acc.Kind+"\x00"+acc.Value] {
@@ -1028,15 +1040,47 @@ func (w *writeback) mayAccept(in *intent, p *assembledParser, rel string, acc gu
 // (WritebackOptions.CommandWide), which is a person's confirmation: a
 // front end passes it only after asking.
 type CommandWideError struct {
-	// Command is the command folder, "<platform>/commands/<command_stem>".
+	// Command is the command folder, "<platform>/commands/<command_stem>"
+	// (several, comma-separated, when one write reaches more than one).
 	Command string
 	// Versions are the other software versions' parsers the change would
-	// reach, sorted.
+	// reach, sorted: across every check of the write, so a confirmation
+	// (WritebackOptions.CommandWide) of exactly these lands it.
 	Versions []string
 	msg      string
 }
 
 func (e *CommandWideError) Error() string { return e.msg }
+
+// wideRefusal refuses the write when a command-wide reach it collected
+// (w.wide) names a version the confirmation (WritebackOptions.CommandWide)
+// doesn't: one *CommandWideError naming every version the write reaches,
+// across all its checks, so a person confirms the whole reach or none.
+func (w *writeback) wideRefusal() error {
+	if len(w.wide) == 0 || w.opts.allWide {
+		return nil
+	}
+	ok := map[string]bool{}
+	for _, v := range w.opts.CommandWide {
+		ok[v] = true
+	}
+	all := map[string]bool{}
+	cmds := map[string]bool{}
+	var msgs []string
+	unconfirmed := false
+	for _, e := range w.wide {
+		cmds[e.Command] = true
+		msgs = append(msgs, e.msg)
+		for _, v := range e.Versions {
+			all[v] = true
+			unconfirmed = unconfirmed || !ok[v]
+		}
+	}
+	if !unconfirmed {
+		return nil
+	}
+	return &CommandWideError{Command: strings.Join(sortedNames(cmds), ", "), Versions: sortedNames(all), msg: strings.Join(msgs, "; ")}
+}
 
 // checkTags decides each written command's sensitive tags. A command's
 // tags are every software version's: a write may add a tag (or drop a
@@ -1080,7 +1124,7 @@ func (w *writeback) checkTags(intents []*intent) error {
 			continue
 		}
 		weak := weakened(cur, want)
-		if len(weak) == 0 || w.opts.CommandWide {
+		if len(weak) == 0 {
 			continue
 		}
 		var others []string
@@ -1096,7 +1140,7 @@ func (w *writeback) checkTags(intents []*intent) error {
 			continue
 		}
 		sort.Strings(others)
-		return &CommandWideError{Command: cdir, Versions: others, msg: fmt.Sprintf("%s: removing or weakening the sensitive tags %s would change them for %s too: %s/%s holds the tags of every software version of %s. Write every version with the same tags, or confirm that the change applies command-wide", from.vdir, strings.Join(weak, ", "), strings.Join(others, ", "), cdir, CommandFile, from.stem)}
+		w.wide = append(w.wide, &CommandWideError{Command: cdir, Versions: others, msg: fmt.Sprintf("%s: removing or weakening the sensitive tags %s would change them for %s too: %s/%s holds the tags of every software version of %s. Write every version with the same tags, or confirm that the change applies command-wide", from.vdir, strings.Join(weak, ", "), strings.Join(others, ", "), cdir, CommandFile, from.stem)})
 	}
 	return nil
 }
@@ -1274,7 +1318,7 @@ func RealCopy(base, before, after fs.FS) (fstest.MapFS, error) {
 	// An in-memory copy, never written: a library with load errors is
 	// copied too (the copy still says why), and its view's guard.yaml
 	// keeps what the view accepted.
-	real, err := newWriteback(a, WritebackOptions{CommandWide: true, InMemory: true}).run(changed)
+	real, err := newWriteback(a, WritebackOptions{allWide: true, InMemory: true}).run(changed)
 	if err != nil {
 		return nil, err
 	}

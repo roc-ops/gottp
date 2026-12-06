@@ -409,8 +409,10 @@ const (
 type WritebackOptions struct {
 	// CommandWide confirms a change to what every software version of a
 	// command shares (a weakened sensitive tag, an acceptance of a shared
-	// file).
-	CommandWide bool `json:"command_wide"`
+	// file) for these parsers only: the versions a CommandWideRefusal
+	// named, as the person confirmed them. A write reaching any other is
+	// refused again.
+	CommandWide []string `json:"command_wide"`
 	// NewNumber saves a change to a shared template or draft revision as
 	// a new number for the software versions written, leaving it as it is
 	// for every other version.

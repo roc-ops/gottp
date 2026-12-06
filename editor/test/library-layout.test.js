@@ -217,8 +217,13 @@ for (const kind of Object.keys(stores)) {
         // Its option, and only it.
         assert.deepEqual(v.choices.map(c => [c.id, c.label, c.options]), [['new-number', 'Save as a new template for 1-0 only', { new_number: true }]]);
         // An option the engine didn't offer is refused.
-        await assert.rejects(steps.answerRefusal(ctx, refused, { id: 'command-wide', options: { command_wide: true } }), /didn't offer/);
-        await steps.answerRefusal(ctx, refused, v.choices[0]);
+        await assert.rejects(steps.answerRefusal(ctx, refused, { id: 'command-wide', options: { command_wide: [V11] } }, async () => true), /didn't offer/);
+        // No confirmation callback, no save (#662 review S3).
+        await assert.rejects(steps.answerRefusal(ctx, refused, v.choices[0]), /needs the person's confirmation/);
+        await steps.answerRefusal(ctx, refused, v.choices[0], async () => true);
+        // What the engine decided over is read: the command folder and
+        // the version lists (#662 review S1) — the history records the
+        // save's reads as the change set's.
         const after = await ctx.session.readAll();
         assert.equal(dec(after.get(`${CMD}/templates/3.ttp`)), upper);
         assert.deepEqual(after.get(`${CMD}/templates/1.ttp`), before.get(`${CMD}/templates/1.ttp`), 'template 1 changed');
@@ -258,10 +263,18 @@ test('a weakened sensitive tag is a command-wide refusal: only a confirmed answe
     assert.deepEqual(v.items.map(i => i.parser), [V11, V20]);
     assert.equal(v.choices.length, 1);
     assert.equal(v.choices[0].id, 'command-wide');
-    // It asks once more, naming the versions it reaches.
-    assert.match(v.choices[0].confirm, /example-os\/1-1\/show-arp, example-os\/2-0\/show-arp/);
-    await assert.rejects(steps.answerRefusal(ctx, refused, { id: 'new-number', options: { new_number: true } }), /didn't offer/);
-    await steps.answerRefusal(ctx, refused, v.choices[0]);
+    // It asks once more, naming the versions it reaches, and confirms
+    // exactly those (#662 review B1).
+    assert.match(v.choices[0].confirm, /1-1, 2-0 too/);
+    assert.deepEqual(v.choices[0].options, { command_wide: [V11, V20] });
+    assert.deepEqual(steps.refusalView(refused, id => ({ [V11]: '1.1', [V20]: '2.0' })[id]).choices[0].label, 'Apply to 1.1, 2.0 too');
+    await assert.rejects(steps.answerRefusal(ctx, refused, { id: 'new-number', options: { new_number: true } }, async () => true), /didn't offer/);
+    // No to the second question: nothing saved.
+    assert.equal(await steps.answerRefusal(ctx, refused, v.choices[0], async () => false), null);
+    assert.doesNotMatch(dec((await ctx.session.readAll()).get(`${CMD}/command.yaml`)), /entries\.interface: none/);
+    const asked = [];
+    await steps.answerRefusal(ctx, refused, v.choices[0], async q => { asked.push(q); return true; });
+    assert.equal(asked.length, 1);
     const after = await ctx.session.readAll();
     assert.match(dec(after.get(`${CMD}/command.yaml`)), /entries\.interface: none/);
 }));
@@ -277,9 +290,70 @@ test('toReal passes no write option unless the change set carries the person\'s 
     const tmpl = `${V20}/template.ttp`;
     await steps.toReal(spy, realOnly(ctx.files), { reason: 'x', files: [{ path: tmpl, data: enc(`${dec(ctx.files.get(tmpl))}\n`) }], reads: [] });
     assert.deepEqual(seen, [{}]);
-    const out = await steps.toReal(spy, realOnly(ctx.files), { reason: 'x', files: [{ path: tmpl, data: enc(`${dec(ctx.files.get(tmpl))}\n`) }], reads: [], writeOptions: { new_number: true } });
-    assert.deepEqual(seen[1], { new_number: true });
-    assert.equal('writeOptions' in out, false, 'the store never sees the options');
+    // A plain caller can't set the engine's options: only answering a
+    // refusal can (#662 review S3).
+    await assert.rejects(steps.toReal(spy, realOnly(ctx.files), { reason: 'x', files: [{ path: tmpl, data: enc(`${dec(ctx.files.get(tmpl))}\n`) }], reads: [], writeOptions: { new_number: true } }), /come only from answering/);
+    await assert.rejects(ctx.session.save({ reason: 'x', files: [{ path: tmpl, data: enc('x\n') }], reads: [], writeOptions: { command_wide: [V10, V11] } }), /come only from answering/);
+    assert.equal(seen.length, 1);
+    // The reads are what the engine decided over: the command folder and
+    // the version lists (#662 review S1).
+    const out = await steps.toReal(spy, realOnly(ctx.files), { reason: 'x', files: [{ path: tmpl, data: enc(`${dec(ctx.files.get(tmpl))}\n`) }], reads: [] });
+    for (const p of [`${CMD}/command.yaml`, `${CMD}/templates.yaml`, `${CMD}/samples/1-0/lab-1.txt`, 'example-os/versions/1-0.yaml', 'example-os/versions/1-1.yaml']) {
+        assert.ok(out.reads.includes(p), `${p} not read`);
+    }
+    assert.ok(!out.reads.includes('library.yaml'));
+}));
+
+test('a command-wide refusal across several checks names every version, and a confirmation of fewer is refused again (#662 review B1)', withEngine(async (t, bridge) => {
+    const files = fixture();
+    files.set(`${CMD}/notes.md`, enc('# show arp\n\nThe uplink is Gi0/1.\n'));
+    const ctx = await open('zip', bridge, files);
+    const acc = (value, scope) => enc(`format_version: 1\naccepted:\n  - value: ${value}\n    kind: hostname\n    scope: ${scope}\n    reason: lab interface name\n    accepted_by: Test Person\n    accepted_at: "2026-12-06T10:00:00Z"\n`);
+    const cs = { reason: 'accept', files: [{ path: `${V10}/guard.yaml`, data: acc('Gi0/0', 'template.ttp') }, { path: `${V20}/guard.yaml`, data: acc('Gi0/1', 'notes.md') }], reads: [] };
+    let refused = null;
+    try {
+        await ctx.session.save(cs);
+    } catch (err) {
+        refused = err;
+    }
+    assert.ok(refused instanceof steps.WriteRefusal, String(refused));
+    assert.deepEqual(refused.refusal.versions, [V10, V11]);
+    assert.match(refused.message, /templates\/1\.ttp/);
+    assert.match(refused.message, /notes\.md/);
+    const v = steps.refusalView(refused);
+    assert.deepEqual(v.choices[0].options, { command_wide: [V10, V11] });
+    await steps.answerRefusal(ctx, refused, v.choices[0], async () => true);
+    const after = await ctx.session.readAll();
+    assert.match(dec(after.get(`${CMD}/guard.yaml`)), /notes\.md/);
+}));
+
+test('a stale refusal: the reach grew while the dialog was open, so the confirmation is refused again and names the new version (#662 review B2)', withEngine(async (t, bridge) => {
+    const files = fixture();
+    files.set(`${CMD}/command.yaml`, enc(`${dec(files.get(`${CMD}/command.yaml`))}sensitive:\n  entries.interface: hostname\n`));
+    const ctx = await open('folder', bridge, files);
+    const m = `${V10}/manifest.yaml`;
+    const weak = dec(ctx.files.get(m)).replace('entries.interface: hostname', 'entries.interface: none');
+    let refused = null;
+    try {
+        await ctx.session.save({ reason: 'tags', files: [{ path: m, data: enc(weak) }], reads: [m] });
+    } catch (err) {
+        refused = err;
+    }
+    assert.deepEqual(refused.refusal.versions, [V11, V20]);
+    // Meanwhile 3.0 is started from 1.1's list: it points at the command too.
+    const add = await steps.addSample(ctx, steps.addSampleRequest(V10, { name: 'lab-3', text: '192.0.2.30 00:00:5e:00:53:09 Gi0/9\n', version: '3.0', how: 'asserted' }, ['lab-1']).options);
+    assert.equal(add.status, 'added', add.error);
+    await reread(ctx);
+    // The old answer, confirmed: the engine sees 3.0 too and refuses.
+    let again = null;
+    try {
+        await steps.answerRefusal(ctx, refused, steps.refusalView(refused).choices[0], async () => true);
+    } catch (err) {
+        again = err;
+    }
+    assert.ok(again instanceof steps.WriteRefusal, String(again));
+    assert.ok(again.refusal.versions.includes('example-os/3-0/show-arp'), JSON.stringify(again.refusal));
+    assert.doesNotMatch(dec((await ctx.session.readAll()).get(`${CMD}/command.yaml`)), /entries\.interface: none/);
 }));
 
 // ---- Hardware, approve by template, bundle export, add sample --------------

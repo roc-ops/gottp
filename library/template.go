@@ -166,7 +166,7 @@ func WriteTemplate(fsys fs.FS, r TemplateRef, template []byte, schema []byte, op
 			// change, and a change addressed to the template names none.
 			return nil, fmt.Errorf("%s: a change addressed to a template by number is for every software version that uses it, so it has no versions to give a new number: save it through the software versions that want it (their parsers, %s), with a new number", r.Path(), strings.Join(users, ", "))
 		}
-		o.CommandWide = o.CommandWide || x.CommandWide
+		o.CommandWide = append(o.CommandWide, x.CommandWide...)
 	}
 	out, err := Writeback(snap, through(users[0]), o)
 	var se *SharedChangeError

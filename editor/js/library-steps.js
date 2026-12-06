@@ -1118,6 +1118,12 @@
 
     const REFUSAL_KINDS = new Set(['shared-change', 'command-wide']);
 
+    // The change sets answerRefusal made: the only ones whose writeOptions
+    // toReal passes to the engine. A change set any other caller hands
+    // the session with writeOptions is refused, so the engine's options
+    // come only from answering a refusal (with its confirmation).
+    const answered = new WeakSet();
+
     /**
      * isViewPath reports whether p is in a parser folder of the library's
      * view: "<platform>/<software_version>/<command_stem>/<file>", the
@@ -1138,6 +1144,9 @@
      * the engine's words.
      */
     async function toReal(engine, real, changeSet) {
+        if (changeSet.writeOptions && !answered.has(changeSet)) {
+            throw new Error('write options (a new number, a command-wide confirmation) come only from answering the engine\'s refusal; nothing was saved');
+        }
         const files = changeSet.files || [];
         const view = files.filter(f => isViewPath(f.path) && f.data !== null);
         const viewReads = (changeSet.reads || []).filter(isViewPath);
@@ -1164,17 +1173,33 @@
             }
         }
         const written = new Set(out.map(f => f.path));
+        // What the engine decided over: each written command's folder and
+        // the platform's version lists (who shares what), so the save is
+        // refused as a conflict when any of it changed since it was read.
+        const decided = [];
+        for (const key of new Set(view.map(f => {
+            const [plat, , stem] = f.path.split('/');
+            return `${plat}/${stem}`;
+        }))) {
+            const [plat, stem] = key.split('/');
+            for (const p of real.keys()) {
+                if (p.startsWith(`${plat}/commands/${stem}/`) || (p.startsWith(`${plat}/versions/`) && p.endsWith('.yaml'))) {
+                    decided.push(p);
+                }
+            }
+        }
         const reads = (changeSet.reads || []).filter(p => !isViewPath(p))
-            .concat(((res.result && res.result.reads) || []).filter(p => !written.has(p)));
-        return Object.assign(plain, { files: out, reads: [...new Set(reads)] });
+            .concat(((res.result && res.result.reads) || []), decided)
+            .filter(p => !written.has(p));
+        return Object.assign(plain, { files: out, reads: [...new Set(reads)].sort() });
     }
 
-    /** versionsOf are the software versions (folders) a change set writes through, sorted. */
+    /** versionsOf are the parsers (view ids) a change set writes through, sorted. */
     function versionsOf(changeSet) {
         const out = new Set();
         for (const f of (changeSet && changeSet.files) || []) {
             if (isViewPath(f.path)) {
-                out.add(f.path.split('/')[1]);
+                out.add(f.path.split('/').slice(0, 3).join('/'));
             }
         }
         return [...out].sort(compareNames);
@@ -1182,17 +1207,20 @@
 
     /**
      * refusalView is what the editor shows of a WriteRefusal and what it
-     * offers: {title, message (the engine's words), items ([{text}]: each
-     * version and why), warnings, choices ([{id, label, options, confirm}])}.
-     * The choices are the engine's own options and nothing else: a new
-     * number for the shared-change rule, a command-wide confirmation (with
-     * a second question, confirm) for a change to what every version
-     * shares.
+     * offers: {title, message (the engine's words, its warnings included),
+     * items ([{parser, name, reason, samples, text}]: each version and
+     * why), choices ([{id, label, options, confirm}])}. The choices are the
+     * engine's own options and nothing else: a new number for the
+     * shared-change rule; for a change to what every version shares, a
+     * command-wide confirmation for exactly the versions the engine named
+     * (with a second question, confirm). nameOf(parser id) is the software
+     * version as the tree shows it (by default the id's folder).
      */
-    function refusalView(err) {
+    function refusalView(err, nameOf) {
+        const name = id => (nameOf && nameOf(id)) || String(id).split('/')[1] || id;
         const r = err.refusal || {};
-        const versions = versionsOf(err.changeSet);
-        const only = versions.length === 1 ? `${versions[0]} only` : (versions.length ? `${versions.join(', ')} only` : 'the versions you changed only');
+        const names = versionsOf(err.changeSet).map(name);
+        const only = names.length ? `${names.join(', ')} only` : 'the versions you changed only';
         if (r.kind === 'shared-change') {
             const changed = r.changed || [];
             const what = changed.some(p => /\/schema\/\d+\.yang$/.test(p)) && !changed.some(p => /\/templates\/\d+\.ttp$/.test(p))
@@ -1203,11 +1231,11 @@
                 changed,
                 items: (r.failing || []).map(f => ({
                     parser: f.parser,
+                    name: name(f.parser),
                     reason: f.reason,
                     samples: f.samples || [],
-                    text: `${f.parser}: ${f.reason}${f.samples && f.samples.length ? ` (${f.samples.join(', ')})` : ''}`,
+                    text: `${name(f.parser)}: ${f.reason}${f.samples && f.samples.length ? ` (${f.samples.join(', ')})` : ''}`,
                 })),
-                warnings: r.warnings || [],
                 choices: [{
                     id: 'new-number',
                     label: `Save as a new ${what} for ${only}`,
@@ -1217,40 +1245,51 @@
             };
         }
         if (r.kind === 'command-wide') {
-            const others = r.versions || [];
+            const others = (r.versions || []).slice();
+            const shown = others.map(name);
             return {
-                title: `This change applies to every software version of ${r.command}`,
+                title: `This change applies to other software versions of ${r.command}`,
                 message: err.message,
                 changed: [],
-                items: others.map(p => ({ parser: p, reason: 'shares it', samples: [], text: p })),
-                warnings: [],
+                items: others.map(p => ({ parser: p, name: name(p), reason: 'shares it', samples: [], text: name(p) })),
                 choices: [{
                     id: 'command-wide',
-                    label: 'Apply to every software version',
-                    options: { command_wide: true },
-                    confirm: `Apply this change to every software version of ${r.command}? It changes what ${others.join(', ')} ${others.length === 1 ? 'uses' : 'use'} too, not only the version you edited.`,
+                    label: `Apply to ${shown.join(', ')} too`,
+                    options: { command_wide: others },
+                    confirm: `Apply this change to ${shown.join(', ')} too (${r.command})? It changes what ${shown.length === 1 ? 'that software version uses' : 'those software versions use'}, not only the version you edited. If anything else would be reached when it saves, it is refused again.`,
                 }],
             };
         }
-        return { title: 'Not saved', message: err.message, changed: [], items: [], warnings: [], choices: [] };
+        return { title: 'Not saved', message: err.message, changed: [], items: [], choices: [] };
     }
 
     /**
      * answerRefusal saves a refused change set again with the person's
-     * answer: one of refusalView(err).choices. Nothing else sets a write's
-     * options, so the engine's option is only ever the person's choice in
-     * the page's own dialog. Returns the change set's record; a new
-     * refusal throws again.
+     * answer: one of refusalView(err).choices. confirm(question) is
+     * required, and is asked whenever the choice has a second question (a
+     * command-wide change): no answer, nothing saved. It is the only way a
+     * change set gets the engine's options (toReal refuses them on any
+     * other), so they are only ever the person's choice. Returns the
+     * change set's record, or null when the second question is declined;
+     * a new refusal (the reach changed since) throws again.
      */
-    async function answerRefusal(ctx, err, choice) {
-        if (!(err instanceof WriteRefusal) || !choice || !choice.options) {
+    async function answerRefusal(ctx, err, choice, confirm) {
+        if (!(err instanceof WriteRefusal) || !choice) {
             throw new Error('nothing to answer');
+        }
+        if (typeof confirm !== 'function') {
+            throw new Error('answering a refusal needs the person\'s confirmation');
         }
         const offered = refusalView(err).choices.find(c => c.id === choice.id);
         if (!offered) {
             throw new Error(`the engine didn't offer ${choice.id} for this refusal`);
         }
-        return ctx.session.save(Object.assign({}, err.changeSet, { writeOptions: offered.options }));
+        if (offered.confirm && !(await confirm(choice.confirm || offered.confirm))) {
+            return null;
+        }
+        const cs = Object.assign({}, err.changeSet, { writeOptions: offered.options });
+        answered.add(cs);
+        return ctx.session.save(cs);
     }
 
     /**

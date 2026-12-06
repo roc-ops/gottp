@@ -115,9 +115,14 @@ func TestWritebackTagChangeFromOneVersion(t *testing.T) {
 
 	// Confirmed command-wide: written, and every version loses the tag.
 	g := taggedFS(t)
-	real, err := library.Writeback(g, []parser.File{manifestWithTags(t, g, shared10, nil)}, library.WritebackOptions{CommandWide: true})
+	real, err := library.Writeback(g, []parser.File{manifestWithTags(t, g, shared10, nil)}, library.WritebackOptions{CommandWide: []string{shared11, shared20}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A confirmation that names fewer versions than the change reaches
+	// is no confirmation (#662 review B1).
+	if _, err := library.Writeback(g, []parser.File{manifestWithTags(t, g, shared10, nil)}, library.WritebackOptions{CommandWide: []string{shared11}}); err == nil {
+		t.Error("confirmed for 1-1 alone, the change reached 2-0 too")
 	}
 	apply(g, real)
 	if got := findingsByVersion(t, g); len(got) != 0 {
@@ -221,7 +226,7 @@ func TestWritebackParserScopeAcceptanceStaysWithItsVersion(t *testing.T) {
 	if _, err := library.Writeback(g, []parser.File{guardFile(t, shared10, tmpl), guardFile(t, shared11, tmpl)}); err != nil {
 		t.Errorf("accepted by every version that uses it: %v", err)
 	}
-	if _, err := library.Writeback(g, []parser.File{guardFile(t, shared10, tmpl)}, library.WritebackOptions{CommandWide: true}); err != nil {
+	if _, err := library.Writeback(g, []parser.File{guardFile(t, shared10, tmpl)}, library.WritebackOptions{CommandWide: []string{shared11}}); err != nil {
 		t.Errorf("confirmed command-wide: %v", err)
 	}
 	// 2.0's template 2 is its own.
@@ -437,11 +442,13 @@ func TestApproveOneVersionLeavesTheOtherUnapproved(t *testing.T) {
 		t.Errorf("1.1's template is %s", got)
 	}
 
-	// Both approved together, or confirmed command-wide: in place.
+	// Both approved together: in place. (A command-wide confirmation
+	// doesn't approve another version: it covers only tags and
+	// acceptances, #662 review B1.)
 	for _, c := range []struct {
 		files []string
 		opts  library.WritebackOptions
-	}{{[]string{shared10, shared11}, library.WritebackOptions{}}, {[]string{shared10}, library.WritebackOptions{CommandWide: true}}} {
+	}{{[]string{shared10, shared11}, library.WritebackOptions{}}} {
 		g := sharedFS(t)
 		replaceIn(g, sharedCmd+"/templates.yaml", "  1:\n    provenance:\n      generator: human\n      gottp_version: v0.5.0\n      accepted: \"2026-12-06T10:00:00Z\"\n",
 			fmt.Sprintf("  1:\n    provenance:\n      generator: model\n      model_id: example-model\n      created: \"2026-12-06T09:00:00Z\"\n      allowlist_version: %d\n", parser.LatestAllowlistVersion()))
@@ -464,5 +471,46 @@ func TestApproveOneVersionLeavesTheOtherUnapproved(t *testing.T) {
 		if _, ok := g[sharedCmd+"/templates/3.ttp"]; ok {
 			t.Errorf("%v %+v: copied the template", c.files, c.opts)
 		}
+	}
+}
+
+// #662 review B1: a write that reaches other versions command-wide through
+// several checks is refused naming every version it reaches (the union),
+// and a confirmation lands it only when it names all of them.
+func TestCommandWideReachAcrossChecks(t *testing.T) {
+	g := taggedFS(t)
+	g[sharedCmd+"/notes.md"] = &fstest.MapFile{Data: []byte("# show arp\n\nThe uplink is Gi0/1.\n")}
+	write := []parser.File{guardFile(t, shared10, acceptance("template.ttp", "Gi0/0")), guardFile(t, shared20, acceptance("notes.md", "Gi0/1"))}
+	_, err := library.Writeback(g, write)
+	var cw *library.CommandWideError
+	if !errors.As(err, &cw) {
+		t.Fatalf("not a CommandWideError: %v", err)
+	}
+	if got := strings.Join(cw.Versions, " "); got != "example-os/1-0/show-arp example-os/1-1/show-arp" {
+		t.Errorf("versions = %s, want the union over both acceptances", got)
+	}
+	if !strings.Contains(err.Error(), "templates/1.ttp") || !strings.Contains(err.Error(), "notes.md") {
+		t.Errorf("the refusal doesn't say both: %v", err)
+	}
+	// Confirmed for the first check's versions alone: refused.
+	if _, err := library.Writeback(g, write, library.WritebackOptions{CommandWide: []string{shared11}}); !errors.As(err, &cw) {
+		t.Errorf("confirmed for 1-1 alone: %v", err)
+	}
+	// Confirmed for the versions the refusal named: written, notes too.
+	real, err := library.Writeback(g, write, library.WritebackOptions{CommandWide: cw.Versions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guardOut := ""
+	for _, f := range real {
+		if f.Path == sharedCmd+"/guard.yaml" {
+			guardOut += string(f.Data)
+		}
+	}
+	// (Two versions' acceptances in one write to the same command's
+	// guard.yaml keep only the last version's: an existing limit of
+	// commandGuard, reported separately.)
+	if !strings.Contains(guardOut, "notes.md") {
+		t.Errorf("guard.yaml = %s", guardOut)
 	}
 }
