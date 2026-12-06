@@ -14,6 +14,9 @@ import (
 	"sort"
 	"strings"
 	"testing/fstest"
+	"unicode/utf8"
+
+	"github.com/openconfig/goyang/pkg/yang"
 
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/parser"
@@ -46,6 +49,12 @@ type RenameResult struct {
 	// results show them as unapproved; that is the only difference the
 	// rename makes to any result.
 	NeedsApproval []string `json:"needs_approval"`
+	// Review are the human-made (or human-edited) templates whose yang=
+	// bindings were rewritten, as <platform>/commands/<command_stem>/
+	// templates/<n>.ttp: the test runner still counts them as approved, so
+	// a person reviews the rewrite. A template merged away is listed as the
+	// one it merged into.
+	Review []string `json:"review"`
 	// Notes are worth knowing but change no result: a published revision
 	// no version list names any more, a new warning.
 	Notes []string `json:"notes"`
@@ -87,9 +96,15 @@ type RenamedRevision struct {
 // version-free module.
 type RenamedTemplate struct {
 	Number int `json:"number"`
-	// ApprovalReset is set when the template had provenance.accepted,
-	// which the rename removed.
+	// ApprovalReset is set for a model-made template (generated, and not
+	// edited by a person) that had provenance.accepted: the rename removed
+	// it, so the template is unapproved until a person approves it again.
 	ApprovalReset bool `json:"approval_reset"`
+	// Review is set for a human-made or human-edited template: its yang=
+	// bindings were rewritten, which the test runner doesn't ask a person
+	// to approve (it counts such a template as approved), so a person
+	// reviews it. Its provenance.accepted, if any, is removed too.
+	Review bool `json:"review"`
 }
 
 // RenameMerge is a template or revision merged into another number.
@@ -277,27 +292,33 @@ func (r *renamer) stems(plat string) []string {
 	return out
 }
 
-// acceptanceSet is the (kind, value) pairs the file-scope acceptances of
-// one command file hold, in the command's guard.yaml and the root's, as one
-// comparable string.
+// acceptanceSet is the file-scope acceptances of one command file, in the
+// command's guard.yaml and the root's, each in full (kind, value, reason,
+// who and when), as one comparable string: two files merge only when they
+// carry the same records, so a merge never drops one person's acceptance
+// for another's.
 func (r *renamer) acceptanceSet(cmd *guardDoc, cdir, rel string) string {
 	var keys []string
 	if cmd != nil {
 		for _, a := range cmd.gf.Accepted {
 			if a.Scope == rel {
-				keys = append(keys, a.Kind+"\x00"+a.Value)
+				keys = append(keys, acceptanceRecord("command", a))
 			}
 		}
 	}
 	if r.rootGuard != nil {
 		for _, a := range r.rootGuard.gf.Accepted {
 			if a.Scope == cdir+"/"+rel {
-				keys = append(keys, a.Kind+"\x00"+a.Value)
+				keys = append(keys, acceptanceRecord("root", a))
 			}
 		}
 	}
 	sort.Strings(keys)
 	return strings.Join(keys, "\n")
+}
+
+func acceptanceRecord(where string, a guard.Acceptance) string {
+	return strings.Join([]string{where, a.Kind, a.Value, a.Reason, a.AcceptedBy, a.AcceptedAt}, "\x00")
 }
 
 // moveAcceptances removes (copy false) the file-scope acceptances of the
@@ -325,6 +346,45 @@ func (r *renamer) moveAcceptances(cmd *guardDoc, cdir, from, to string, copy boo
 	}
 	edit(cmd, from, to)
 	edit(r.rootGuard, cdir+"/"+from, cdir+"/"+to)
+}
+
+// remove lists a library file to remove: only one that exists (a draft
+// made and merged away in the same rename never was written).
+func (r *renamer) remove(p string) {
+	if _, ok := r.snap[p]; ok {
+		r.removed[p] = true
+	}
+	delete(r.out, p)
+}
+
+// usedRevision reports whether a version list or a template names
+// revision n.
+func usedRevision(n int, pointers map[string]VersionCommand, entries map[int]TemplateEntry) bool {
+	for _, vc := range pointers {
+		if vc.Schema == n {
+			return true
+		}
+	}
+	for _, e := range entries {
+		if e.Schema == n {
+			return true
+		}
+	}
+	return false
+}
+
+// publishedBasedOn reports whether a publication record names revision n
+// as the one it was based on.
+func publishedBasedOn(rc *RevisionsConfig, n int) bool {
+	if rc == nil {
+		return false
+	}
+	for _, p := range rc.Revisions {
+		if p.BasedOn == n {
+			return true
+		}
+	}
+	return false
 }
 
 func revisionRel(n int) string { return fmt.Sprintf("%s/%d.yang", SchemaDir, n) }
@@ -403,6 +463,11 @@ func (r *renamer) command(plat *Platform, stem string) {
 		if old == module {
 			continue
 		}
+		if published[n] && !usedRevision(n, pointers, entries) {
+			// A published revision nothing names any more (its versions
+			// moved to a draft before) stays as it is, with no new draft.
+			continue
+		}
 		text, err := renameSchema(revs[n], old, module, namespace, stem)
 		if err != nil {
 			r.refuse("%s/%s: %v", c.dir, revisionRel(n), err)
@@ -449,6 +514,7 @@ func (r *renamer) command(plat *Platform, stem string) {
 
 	// 2. Templates filling a renamed revision: yang= rewritten, and the
 	// approval reset.
+	review := map[int]bool{}
 	for _, t := range sortedNumbers(tmpls) {
 		old, ok := from[entries[t].Schema]
 		if !ok {
@@ -464,7 +530,11 @@ func (r *renamer) command(plat *Platform, stem string) {
 		}
 		tmpls[t] = text
 		e := entries[t]
-		rt := RenamedTemplate{Number: t, ApprovalReset: e.Provenance.Accepted != ""}
+		human := !e.Provenance.Generated() || e.Provenance.HumanEdited
+		rt := RenamedTemplate{Number: t, ApprovalReset: !human && e.Provenance.Accepted != "", Review: human}
+		if human {
+			review[t] = true
+		}
 		e.Provenance.Accepted = ""
 		entries[t] = e
 		r.reset[c.dir+"/"+fmt.Sprint(t)] = true
@@ -488,7 +558,9 @@ func (r *renamer) command(plat *Platform, stem string) {
 	}
 	into := map[string]int{}
 	for _, n := range sortedNumbers(revs) {
-		if published[n] {
+		if published[n] || publishedBasedOn(c.revisions, n) {
+			// A publication record's based_on never changes, so the
+			// revision it names stays.
 			continue
 		}
 		k := revKey(n)
@@ -511,7 +583,13 @@ func (r *renamer) command(plat *Platform, stem string) {
 		}
 		delete(revs, n)
 		delete(drafts, n)
-		r.removed[c.dir+"/"+revisionRel(n)] = true
+		for m, d := range drafts {
+			if d.BasedOn == n {
+				d.BasedOn = k0
+				drafts[m] = d
+			}
+		}
+		r.remove(c.dir + "/" + revisionRel(n))
 		r.moveAcceptances(cmdGuard, c.dir, revisionRel(n), "", false)
 		rc.Merges = append(rc.Merges, RenameMerge{Kind: "revision", From: n, Into: k0})
 	}
@@ -539,12 +617,19 @@ func (r *renamer) command(plat *Platform, stem string) {
 		}
 		delete(tmpls, n)
 		delete(entries, n)
-		r.removed[c.dir+"/"+templateRel(n)] = true
+		r.remove(c.dir + "/" + templateRel(n))
 		r.moveAcceptances(cmdGuard, c.dir, templateRel(n), "", false)
 		rc.Merges = append(rc.Merges, RenameMerge{Kind: "template", From: n, Into: k0})
 		if r.reset[c.dir+"/"+fmt.Sprint(n)] {
 			r.reset[c.dir+"/"+fmt.Sprint(k0)] = true
 		}
+		if review[n] {
+			delete(review, n)
+			review[k0] = true
+		}
+	}
+	for _, t := range sortedNumbers(review) {
+		r.res.Review = append(r.res.Review, c.dir+"/"+templateRel(t))
 	}
 	if len(r.refused) > before {
 		return
@@ -642,22 +727,41 @@ func schemaNamespace(a *assembly, dir string, n int) string {
 	if err != nil {
 		return ""
 	}
-	if m := namespaceStmtRe.FindSubmatch(data); m != nil {
-		return unquoteYANG(string(m[2]))
+	stmts, err := yang.Parse(string(data), "")
+	if err != nil || len(stmts) != 1 {
+		return ""
+	}
+	for _, sub := range stmts[0].SubStatements() {
+		if sub.Keyword == "namespace" {
+			return sub.Argument
+		}
 	}
 	return ""
 }
 
-var (
-	namespaceStmtRe = regexp.MustCompile(`(\bnamespace\s+)("[^"]*"|'[^']*'|[^\s;{}"']+)(\s*;)`)
-	prefixStmtRe    = regexp.MustCompile(`(\bprefix\s+)("[^"]*"|'[^']*'|[^\s;{}"']+)(\s*;)`)
-)
-
-func unquoteYANG(s string) string {
-	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
-		return s[1 : len(s)-1]
+// stmtOffset is the byte offset in s of a statement the YANG parser read
+// at loc ("line N:C", C counting runes from 1).
+func stmtOffset(s, loc string) (int, bool) {
+	var line, col int
+	if _, err := fmt.Sscanf(loc, "line %d:%d", &line, &col); err != nil || line < 1 || col < 1 {
+		return 0, false
 	}
-	return s
+	off := 0
+	for l := 1; l < line; l++ {
+		i := strings.IndexByte(s[off:], '\n')
+		if i < 0 {
+			return 0, false
+		}
+		off += i + 1
+	}
+	for c := 1; c < col; c++ {
+		if off >= len(s) || s[off] == '\n' {
+			return 0, false
+		}
+		_, w := utf8.DecodeRuneInString(s[off:])
+		off += w
+	}
+	return off, true
 }
 
 // renameSchema renames the module of a schema file from old to module,
@@ -669,31 +773,70 @@ func unquoteYANG(s string) string {
 // compares two schemas in.
 func renameSchema(text []byte, old, module, namespace, stem string) ([]byte, error) {
 	s := string(text)
-	modRe := regexp.MustCompile(`(\bmodule\s+)("` + regexp.QuoteMeta(old) + `"|'` + regexp.QuoteMeta(old) + `'|` + regexp.QuoteMeta(old) + `)(\s*\{)`)
-	loc := modRe.FindStringSubmatchIndex(s)
-	if loc == nil {
-		return nil, fmt.Errorf("can't find the statement module %s to rename it", old)
-	}
 	if regexp.MustCompile(`(^|[^A-Za-z0-9_.\-])` + regexp.QuoteMeta(module) + `($|[^A-Za-z0-9_.\-])`).MatchString(s) {
 		return nil, fmt.Errorf("it names %s already, besides its module %s, so renaming the module to %s would be a guess; rename it by hand", module, old, module)
 	}
-	s = s[:loc[4]] + module + s[loc[5]:]
-	body := loc[4] + len(module)
-	ns := namespaceStmtRe.FindStringSubmatchIndex(s[body:])
-	if ns == nil {
-		return nil, fmt.Errorf("can't find the module's namespace statement")
+	stmts, err := yang.Parse(s, "")
+	if err != nil || len(stmts) != 1 || stmts[0].Keyword != "module" || stmts[0].Argument != old {
+		return nil, fmt.Errorf("doesn't read as the one module %s", old)
+	}
+	// Each statement is found where the YANG parser read it, never by a
+	// search that a comment could match first.
+	type edit struct {
+		start, end int
+		repl       string
+	}
+	var edits []edit
+	argOf := func(st *yang.Statement, kw string, end string) (int, int, error) {
+		at, ok := stmtOffset(s, st.Location())
+		if !ok {
+			return 0, 0, fmt.Errorf("can't find the %s statement at %s", kw, st.Location())
+		}
+		m := regexp.MustCompile(`^` + kw + `(\s+)("[^"]*"|'[^']*'|[^\s;{}"']+)\s*` + end).FindStringSubmatchIndex(s[at:])
+		if m == nil {
+			return 0, 0, fmt.Errorf("can't read the %s statement at %s plainly (a comment or a concatenated string in it?); rename it by hand", kw, st.Location())
+		}
+		return at + m[4], at + m[5], nil
+	}
+	ms, me, err := argOf(stmts[0], "module", `\{`)
+	if err != nil {
+		return nil, err
+	}
+	edits = append(edits, edit{ms, me, module})
+	var nsStmt, pxStmt *yang.Statement
+	for _, sub := range stmts[0].SubStatements() {
+		switch {
+		case sub.Keyword == "namespace" && nsStmt == nil:
+			nsStmt = sub
+		case sub.Keyword == "prefix" && pxStmt == nil:
+			pxStmt = sub
+		}
+	}
+	if nsStmt == nil || pxStmt == nil {
+		return nil, fmt.Errorf("module %s has no namespace or no prefix statement", old)
+	}
+	ns, ne, err := argOf(nsStmt, "namespace", ";")
+	if err != nil {
+		return nil, err
 	}
 	arg := quoteYANG(namespace)
-	if q := s[body+ns[4]]; q == '"' || q == '\'' {
+	if q := s[ns]; q == '"' || q == '\'' {
 		arg = string(q) + namespace + string(q)
 	}
-	s = s[:body+ns[4]] + arg + s[body+ns[5]:]
-	px := prefixStmtRe.FindStringSubmatchIndex(s[body:])
-	if px == nil {
-		return nil, fmt.Errorf("can't find the module's prefix statement")
+	edits = append(edits, edit{ns, ne, arg})
+	ownPrefix := pxStmt.Argument == old
+	if ownPrefix {
+		ps, pe, err := argOf(pxStmt, "prefix", ";")
+		if err != nil {
+			return nil, err
+		}
+		edits = append(edits, edit{ps, pe, module})
 	}
-	if unquoteYANG(s[body+px[4]:body+px[5]]) == old {
-		s = s[:body+px[4]] + module + s[body+px[5]:]
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
+	for _, e := range edits {
+		s = s[:e.start] + e.repl + s[e.end:]
+	}
+	if ownPrefix {
 		ref := regexp.MustCompile(`(^|[^A-Za-z0-9_.\-])` + regexp.QuoteMeta(old) + `:`)
 		s = ref.ReplaceAllString(s, "${1}"+module+":")
 	}
@@ -866,7 +1009,7 @@ func renameResults(ps []*parser.Parser, gottpVersion string, adjust func(*parser
 			var doc any
 			if err := json.Unmarshal(data, &doc); err == nil {
 				var class []string
-				doc = renameNeutral(doc, names[p.Dir], &class)
+				doc = renameNeutral(doc, names[p.Dir], &class, map[string]string{})
 				data, _ = json.MarshalIndent(doc, "", "  ")
 				if len(class) > 0 {
 					classes[p.Dir] = strings.Join(class, ", ")
@@ -887,22 +1030,32 @@ func renameResults(ps []*parser.Parser, gottpVersion string, adjust func(*parser
 // renameNeutral drops from a decoded result what a rename changes by its
 // nature (see renameResults), appending each classification to class in
 // order, and reads each old name in a string as its new one.
-func renameNeutral(v any, names [2][2]string, class *[]string) any {
+func renameNeutral(v any, names [2][2]string, class *[]string, fps map[string]string) any {
 	switch x := v.(type) {
 	case map[string]any:
 		if c, ok := x["classification"].(string); ok {
 			*class = append(*class, c)
 		}
-		for _, k := range []string{"fingerprint", "classification", "template_digest", "schema_digest"} {
+		for _, k := range []string{"classification", "template_digest", "schema_digest"} {
 			delete(x, k)
 		}
 		for _, k := range sortedNames(x) {
-			x[k] = renameNeutral(x[k], names, class)
+			if fp, ok := x[k].(string); ok && k == "fingerprint" {
+				// A fingerprint includes the module name, so it changes
+				// with it: each is numbered by first appearance, which
+				// keeps which failures share one, before and after.
+				if _, seen := fps[fp]; !seen {
+					fps[fp] = fmt.Sprintf("fingerprint %d", len(fps)+1)
+				}
+				x[k] = fps[fp]
+				continue
+			}
+			x[k] = renameNeutral(x[k], names, class, fps)
 		}
 		return x
 	case []any:
 		for i, e := range x {
-			x[i] = renameNeutral(e, names, class)
+			x[i] = renameNeutral(e, names, class, fps)
 		}
 		return x
 	case string:

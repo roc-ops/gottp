@@ -209,8 +209,13 @@ func TestRenameResetsApproval(t *testing.T) {
 	if want := []string{shared10, shared11}; !reflect.DeepEqual(res.NeedsApproval, want) {
 		t.Errorf("needs approval %q, want %q", res.NeedsApproval, want)
 	}
-	if want := []library.RenamedTemplate{{Number: 1, ApprovalReset: true}, {Number: 2, ApprovalReset: true}}; !reflect.DeepEqual(res.Commands[0].Templates, want) {
+	// Template 2 is human-made: the runner still counts it as approved, so
+	// it is listed for a person to review, not as an approval reset.
+	if want := []library.RenamedTemplate{{Number: 1, ApprovalReset: true}, {Number: 2, Review: true}}; !reflect.DeepEqual(res.Commands[0].Templates, want) {
 		t.Errorf("templates %+v", res.Commands[0].Templates)
+	}
+	if want := []string{sharedCmd + "/templates/2.ttp"}; !reflect.DeepEqual(res.Review, want) {
+		t.Errorf("review %q, want %q", res.Review, want)
 	}
 	g := applyRename(f, res)
 	if s := string(g[sharedCmd+"/templates.yaml"].Data); strings.Contains(s, "accepted") {
@@ -385,5 +390,93 @@ func TestRenameWithAFailingSample(t *testing.T) {
 	}
 	if after := testResults(t, applyRename(f, res)); !reflect.DeepEqual(after, before) {
 		t.Errorf("results %v, were %v", after, before)
+	}
+}
+
+// After a rename and its publication, a second rename finds nothing to do:
+// a published revision no version uses any more gets no new draft. And
+// again after the next publication.
+func TestRenameAgainAfterRecording(t *testing.T) {
+	f := sharedFS(t)
+	recordInto(t, f, mustExport(t, f, exportOpts("example-os")))
+	g := applyRename(f, rename(t, f))
+	for round := 1; round <= 2; round++ {
+		recordInto(t, g, mustExport(t, g, exportOpts("example-os")))
+		res := rename(t, g)
+		if len(res.Files) != 0 || len(res.Removed) != 0 || len(res.Commands) != 0 || len(res.Differences) != 0 {
+			t.Fatalf("round %d: a rename after recording changes %+v", round, res)
+		}
+	}
+}
+
+// Two templates that accept the same value with different records (another
+// reason, person or time) stay apart: a merge would drop one of them.
+func TestRenameKeepsDifferentAcceptanceRecordsApart(t *testing.T) {
+	f := perVersionLibrary(t)
+	withLabAddress(f)
+	other := strings.Replace(strings.Replace(renameAcceptOne, "%s", "templates/3.ttp", 1), "Test Person", "Other Person", 1)
+	f[sharedCmd+"/guard.yaml"] = &fstest.MapFile{Data: []byte(strings.Replace(renameAccept, "%s", strings.Replace(renameAcceptOne, "%s", "templates/1.ttp", 1)+other, 1))}
+	res := rename(t, f)
+	if len(res.Differences) > 0 {
+		t.Fatalf("differences: %q", res.Differences)
+	}
+	if want := []library.RenameMerge{{Kind: "revision", From: 3, Into: 1}}; !reflect.DeepEqual(res.Commands[0].Merges, want) {
+		t.Errorf("merges %+v, want only the revision", res.Commands[0].Merges)
+	}
+	g := applyRename(f, res)
+	if s := string(g[sharedCmd+"/guard.yaml"].Data); !strings.Contains(s, "Other Person") || !strings.Contains(s, "Test Person") {
+		t.Errorf("guard.yaml lost an acceptance:\n%s", s)
+	}
+}
+
+// A draft based on a revision that merges into another is then based on
+// that one, so no based_on names a revision that's gone.
+func TestRenameRepointsBasedOnAfterAMerge(t *testing.T) {
+	f := perVersionLibrary(t)
+	copyPerVersion(f, 2, 4, "2-0", "2-0")
+	tc, err := library.ParseTemplatesConfig(f[sharedCmd+"/templates.yaml"].Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(tc.Templates, 4) // revision 4 alone, unused, based on 3
+	f[sharedCmd+"/templates.yaml"] = &fstest.MapFile{Data: encodeYAML(tc)}
+	delete(f, sharedCmd+"/templates/4.ttp")
+	f[sharedCmd+"/schema.yaml"] = &fstest.MapFile{Data: []byte("drafts:\n  4:\n    based_on: 3\n")}
+	if _, err := library.Load(f); err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	res := rename(t, f)
+	if len(res.Differences) > 0 {
+		t.Fatalf("differences: %q", res.Differences)
+	}
+	g := applyRename(f, res)
+	if _, err := library.Load(g); err != nil {
+		t.Fatalf("after the rename: %v", err)
+	}
+	rc, err := library.ParseRevisionsConfig(g[sharedCmd+"/schema.yaml"].Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rc.Drafts[4].BasedOn != 1 {
+		t.Errorf("drafts: %+v", rc.Drafts)
+	}
+}
+
+// The namespace and prefix statements are found where the YANG parser read
+// them: a comment that looks like one before them is left as it is.
+func TestRenameIgnoresALookAlikeComment(t *testing.T) {
+	f := sharedFS(t)
+	p := sharedCmd + "/schema/2.yang"
+	f[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(f[p].Data), "  yang-version 1.1;\n", "  // namespace urn:x:y; prefix example-os-2-0-show-arp;\n  yang-version 1.1;\n", 1))}
+	res := rename(t, f)
+	if len(res.Differences) > 0 {
+		t.Fatalf("differences: %q", res.Differences)
+	}
+	g := applyRename(f, res)
+	s := string(g[p].Data)
+	for _, want := range []string{"// namespace urn:x:y; prefix example-os-2-0-show-arp;", `namespace "urn:gottp:parser:example-os:show-arp";`, "prefix example-os-show-arp;"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("revision 2 lacks %q:\n%s", want, s)
+		}
 	}
 }

@@ -401,9 +401,10 @@ func runSchemaRenameModules(_ context.Context, e *env, args []string) error {
 			NeedsApproval []string                 `json:"needs_approval"`
 			Notes         []string                 `json:"notes"`
 			Removed       []string                 `json:"removed"`
+			Review        []string                 `json:"review"`
 			Written       bool                     `json:"written"`
 		}{Commands: append([]library.RenamedCommand{}, res.Commands...), Differences: append([]string{}, res.Differences...), DryRun: *dryRun,
-			Files: []string{}, NeedsApproval: append([]string{}, res.NeedsApproval...), Notes: append([]string{}, res.Notes...), Removed: append([]string{}, res.Removed...), Written: written}
+			Files: []string{}, NeedsApproval: append([]string{}, res.NeedsApproval...), Notes: append([]string{}, res.Notes...), Removed: append([]string{}, res.Removed...), Review: append([]string{}, res.Review...), Written: written}
 		for _, f := range res.Files {
 			out.Files = append(out.Files, f.Path)
 		}
@@ -429,9 +430,12 @@ func runSchemaRenameModules(_ context.Context, e *env, args []string) error {
 			}
 		}
 		for _, t := range c.Templates {
-			if t.ApprovalReset {
-				e.printf("  template %d: yang= rewritten; its approval (provenance.accepted) is removed\n", t.Number)
-			} else {
+			switch {
+			case t.ApprovalReset:
+				e.printf("  template %d: yang= rewritten; its approval (provenance.accepted) is removed, so it needs a person's approval again\n", t.Number)
+			case t.Review:
+				e.printf("  template %d: binding rewritten in a human-made template; review it\n", t.Number)
+			default:
 				e.printf("  template %d: yang= rewritten\n", t.Number)
 			}
 		}
@@ -463,6 +467,9 @@ func runSchemaRenameModules(_ context.Context, e *env, args []string) error {
 	}
 	for _, p := range res.Removed {
 		e.printf("%s %s\n", remove, filepath.Join(root, filepath.FromSlash(p)))
+	}
+	if len(res.Review) > 0 {
+		e.printf("binding rewritten in a human-made template; review it: %s\n", strings.Join(res.Review, ", "))
 	}
 	if len(res.NeedsApproval) > 0 {
 		e.printf("test results and guard findings are the same, but for the approvals reset: %s %s a person's approval again (gottp approve <parser>): %s\n", plural(len(res.NeedsApproval), "this parser", "these parsers"), plural(len(res.NeedsApproval), "needs", "need"), strings.Join(res.NeedsApproval, ", "))

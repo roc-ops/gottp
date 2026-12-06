@@ -56,7 +56,8 @@ func TestSchemaRenameModulesDryRunWritesNothing(t *testing.T) {
 	for _, s := range []string{
 		"example-os/commands/show-arp: module example-os-show-arp",
 		"revision 3 renamed from example-os-1-1-show-arp",
-		"template 3: yang= rewritten; its approval (provenance.accepted) is removed",
+		"template 3: binding rewritten in a human-made template; review it",
+		"binding rewritten in a human-made template; review it: example-os/commands/show-arp/templates/1.ttp, example-os/commands/show-arp/templates/2.ttp",
 		"revision 3 merged into revision 1",
 		"template 3 merged into template 1",
 		"software version 1-1 now uses template 1, revision 1",
