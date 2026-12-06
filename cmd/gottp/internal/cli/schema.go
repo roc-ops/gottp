@@ -366,7 +366,10 @@ func runSchemaRenameModules(_ context.Context, e *env, args []string) error {
 		return err
 	}
 	defer unlock()
-	opts := &library.RenameOptions{Platforms: pos}
+	opts := &library.RenameOptions{}
+	for _, p := range pos {
+		opts.Platforms = append(opts.Platforms, strings.TrimSuffix(p, "/"))
+	}
 	if v := gottpVersion(); v != develVersion {
 		opts.GottpVersion = v
 	} else if e.format == "text" {
