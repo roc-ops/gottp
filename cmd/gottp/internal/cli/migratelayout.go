@@ -62,6 +62,8 @@ func runMigrateLayout(_ context.Context, e *env, args []string) error {
 	opts := &library.MigrateOptions{}
 	if v := gottpVersion(); v != develVersion {
 		opts.GottpVersion = v
+	} else {
+		e.printf("note: this is a development build, with no gottp version: the stamp information and the classification of failures by gottp version aren't compared. Run a release build for the real migration.\n")
 	}
 	res, err := library.MigrateLayout(os.DirFS(src), opts)
 	if err != nil {

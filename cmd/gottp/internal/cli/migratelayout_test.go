@@ -82,11 +82,11 @@ func TestMigrateLayoutRefusalWritesNothing(t *testing.T) {
 }
 
 func TestMigrateLayoutDifferenceExits1AndWritesNothing(t *testing.T) {
+	// A note in a software version folder is left behind, and the guard
+	// finding in it goes with it.
 	old := oldLayoutLibrary(t)
-	for _, v := range []string{"1-1", "2-0"} {
-		if err := os.Remove(filepath.Join(old, "example-os", v, "show-arp", "guard.yaml")); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(filepath.Join(old, "example-os", "1-1", "notes.md"), []byte("Spare: 10.44.44.44\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "new")
 	r := run(t, t.TempDir(), "library", "migrate-layout", "--out", out, old)

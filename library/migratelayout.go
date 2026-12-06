@@ -88,18 +88,28 @@ func (e *MigrateRefusedError) Error() string {
 // command's sensitive tags, its command (or name and inputs) and its
 // notes must be the same in every software version. Samples, approved
 // outputs, version evidence and their metadata move under each command's
-// samples/, expected/ and evidence/ folders by software version. Guard
-// acceptances keep their reach: a parser-scope acceptance stays
-// command-wide only when every software version of the command has it,
-// and otherwise becomes file-scope acceptances on that version's files.
+// samples/, expected/ and evidence/ folders by software version. Two
+// schemas join one revision only when the sample guard finds the same
+// values in both. Guard acceptances keep their reach: a parser-scope
+// acceptance stays command-wide only when every software version of the
+// command has it, and otherwise becomes file-scope acceptances on that
+// version's files; one that would land on a file other versions share is
+// refused unless each of them accepts the same kind and value there.
 //
-// The old library must load without problems. MigrateLayout then runs the
-// tests and the sample guard over both libraries and reports every
+// The old library must load without problems; it is read into memory
+// once. MigrateLayout then runs the tests and the sample guard over both
+// libraries (with their acceptances, and with none), checks that no
+// acceptance covers a file it didn't cover before, and reports every
 // difference in the result (Differences). A library it can't migrate
 // without guessing is a *MigrateRefusedError.
 func MigrateLayout(old fs.FS, opts *MigrateOptions) (*MigrateResult, error) {
 	if opts == nil {
 		opts = &MigrateOptions{}
+	}
+	// Planning and verifying read the same bytes.
+	old, err := oldSnapshot(old)
+	if err != nil {
+		return nil, err
 	}
 	ol, err := oldLoad(old)
 	if err != nil {
@@ -114,6 +124,11 @@ func MigrateLayout(old fs.FS, opts *MigrateOptions) (*MigrateResult, error) {
 		return nil, err
 	}
 	m := &migration{old: old, lib: ol, out: fstest.MapFS{}, res: &MigrateResult{}}
+	var pdirs []string
+	for _, p := range ol.Parsers {
+		pdirs = append(pdirs, p.Dir)
+	}
+	m.oldGuard = newGuardIndex(old, pdirs)
 	m.plan()
 	if len(m.refused) > 0 {
 		return nil, &MigrateRefusedError{Reasons: m.refused}
@@ -137,6 +152,10 @@ type migration struct {
 	// its command folder in the new library.
 	parsers map[string]*oldParser
 	dirs    map[string]string
+	// commands are each command folder's old parsers, in version order.
+	commands map[string][]*oldParser
+	// oldGuard is the old library's acceptances.
+	oldGuard *guardIndex
 }
 
 func (m *migration) refuse(format string, args ...any) {
@@ -165,7 +184,7 @@ type oldParser struct {
 }
 
 func (m *migration) plan() {
-	m.parsers, m.dirs = map[string]*oldParser{}, map[string]string{}
+	m.parsers, m.dirs, m.commands = map[string]*oldParser{}, map[string]string{}, map[string][]*oldParser{}
 	// The library root: library.yaml and notes as they are; guard.yaml
 	// once every parser's files have moved.
 	ents, err := fs.ReadDir(m.old, ".")
@@ -340,6 +359,7 @@ func (op *oldParser) newRel(rel string) (string, bool) {
 
 func (m *migration) planCommand(plat *Platform, stem string, ps []*oldParser) {
 	dir := plat.Dir + "/" + CommandsDir + "/" + stem
+	m.commands[dir] = ps
 	first := ps[0]
 	fm := first.p.Manifest
 	at := func(op *oldParser) string { return op.p.Dir + "/" + parser.ManifestFile }
@@ -375,9 +395,14 @@ func (m *migration) planCommand(plat *Platform, stem string, ps []*oldParser) {
 
 	// Revisions: schemas with the same normalised digest.
 	mc := MigratedCommand{Dir: dir, Versions: map[string]VersionCommand{}}
-	revisions := map[string]int{}
+	// Within one digest, a schema joins a revision only when the sample
+	// guard, with no acceptance, finds the same values in both files: the
+	// normalised form leaves out comments, and the revision serves the
+	// first version's file to every version that uses it.
+	revisions := map[string][]int{}
 	var revisionBytes [][]byte
 	var revisionFrom []*oldParser
+	var revisionValues []string
 	byDigest := map[string][]string{} // normalised digest -> "<folder> (<module>)"
 	for _, op := range ps {
 		if op.p.Schema == nil {
@@ -387,14 +412,25 @@ func (m *migration) planCommand(plat *Platform, stem string, ps []*oldParser) {
 		if digest != "" {
 			byDigest[digest] = append(byDigest[digest], fmt.Sprintf("%s (%s)", op.folder, module))
 		}
-		n, ok := revisions[k]
-		if !ok {
-			n = len(revisions) + 1
-			revisions[k] = n
+		values := guardValues(op.p.Schema)
+		n := 0
+		for _, c := range revisions[k] {
+			if revisionValues[c-1] == values {
+				n = c
+				break
+			}
+		}
+		if n == 0 {
+			if len(revisions[k]) > 0 {
+				m.note("%s: %s's schema is the same as %s's after normalisation, but the sample guard finds different values in the two files (in comments, say), so they stay separate revisions", dir, op.folder, revisionFrom[revisions[k][0]-1].folder)
+			}
 			revisionBytes = append(revisionBytes, op.p.Schema)
 			revisionFrom = append(revisionFrom, op)
+			revisionValues = append(revisionValues, values)
+			n = len(revisionBytes)
+			revisions[k] = append(revisions[k], n)
 		} else if src := revisionFrom[n-1]; !bytes.Equal(src.p.Schema, op.p.Schema) {
-			m.note("%s: %s's schema differs from %s's only in layout, so both use revision %d, which holds %s's file; the approval records of %s's samples name its old schema digest", dir, op.folder, src.folder, n, src.folder, op.folder)
+			m.note("%s: %s's schema differs from %s's only in what normalisation ignores (layout, comments, namespace, prefix, revision statements), so both use revision %d, which holds %s's file. The approved_with and added_with records of %s's samples name a schema digest no file has any more: a failure of one of its samples is classified regression rather than unknown, or unknown rather than drift", dir, op.folder, src.folder, n, src.folder, op.folder)
 		}
 		op.revision = n
 	}
@@ -427,7 +463,7 @@ func (m *migration) planCommand(plat *Platform, stem string, ps []*oldParser) {
 	for i, data := range revisionBytes {
 		m.put(fmt.Sprintf("%s/%s/%d.yang", dir, SchemaDir, i+1), data)
 	}
-	mc.Templates, mc.Revisions = len(templates), len(revisions)
+	mc.Templates, mc.Revisions = len(templates), len(revisionBytes)
 
 	cc := &CommandConfig{Command: fm.Command, CommandStem: stem, Inputs: fm.Inputs, Name: fm.Name, Sensitive: fm.Sensitive}
 	for _, op := range ps {
@@ -562,8 +598,9 @@ func (m *migration) writeGuard(g *guardOut, formatVersion int) {
 // file-scope acceptance of each of that version's own files (samples,
 // approved outputs, version evidence), and of each file it shares
 // (command.yaml, its template and revision, notes) whose text holds the
-// value, as Writeback does. Whether that widened anything is what the
-// guard comparison (verify) finds out.
+// value. An acceptance that lands on a shared file, by any route, is
+// refused unless every version sharing the file accepts the same kind and
+// value there in the old library (mayAccept, as Writeback's).
 func (m *migration) commandGuard(dir string, ps []*oldParser) {
 	g := newGuardOut(dir + "/" + GuardFile)
 	parsed := make([]*guard.GuardFile, len(ps))
@@ -597,7 +634,7 @@ func (m *migration) commandGuard(dir string, ps []*oldParser) {
 		for _, a := range parsed[i].Accepted {
 			switch a.Scope {
 			case guard.ScopeLibrary:
-				m.add(g, a, from)
+				m.refuse("%s: scope library belongs in the library root's %s, not a parser's. Remove it first", from, GuardFile)
 			case guard.ScopeParser:
 				if everyVersion(a) {
 					m.add(g, a, from)
@@ -611,6 +648,9 @@ func (m *migration) commandGuard(dir string, ps []*oldParser) {
 					if shared && !strings.Contains(strings.ToLower(string(op.files[rel])), strings.ToLower(a.Value)) {
 						continue
 					}
+					if !m.mayAccept(dir, op, rel, a, from) {
+						continue
+					}
 					b := a
 					b.Scope = nr
 					m.add(g, b, from)
@@ -622,6 +662,9 @@ func (m *migration) commandGuard(dir string, ps []*oldParser) {
 					m.refuse("%s: an acceptance for %s, a path the new layout has no place for. Remove it first", from, a.Scope)
 					continue
 				}
+				if !m.mayAccept(dir, op, a.Scope, a, from) {
+					continue
+				}
 				b := a
 				b.Scope = nr
 				m.add(g, b, from)
@@ -629,6 +672,167 @@ func (m *migration) commandGuard(dir string, ps []*oldParser) {
 		}
 	}
 	m.writeGuard(g, formatVersion)
+}
+
+// mayAccept refuses an acceptance by op of its file rel (folder-relative)
+// when the file goes to a file other versions of the command share
+// (command.yaml, templates.yaml, a template, a revision, notes) and one of
+// them doesn't accept the same kind and value for its own copy in the old
+// library: the acceptance would widen to it. Each version's manifest.yaml
+// comes from command.yaml, so a one-version acceptance there is always
+// refused.
+func (m *migration) mayAccept(dir string, op *oldParser, rel string, a guard.Acceptance, from string) bool {
+	nr, shared := op.newRel(rel)
+	if !shared {
+		return true
+	}
+	var missing []string
+	for _, other := range m.commands[dir] {
+		if other == op || !sharesFile(op, other, rel) {
+			continue
+		}
+		if !m.oldGuard.covering(other.p.Dir + "/" + rel)[[2]string{a.Kind, a.Value}] {
+			missing = append(missing, other.p.Dir)
+		}
+	}
+	if len(missing) == 0 {
+		return true
+	}
+	m.refuse("%s: accepting %s %q for %s/%s would accept it for %s too, which share %s/%s in the new layout and don't accept it. Accept it in each of them, or remove it, first", from, a.Kind, a.Value, op.p.Dir, rel, strings.Join(missing, ", "), dir, nr)
+	return false
+}
+
+// sharesFile reports whether other's file rel goes to the same new file as
+// op's.
+func sharesFile(op, other *oldParser, rel string) bool {
+	switch rel {
+	case parser.TemplateFile:
+		return other.template == op.template
+	case parser.SchemaFile:
+		return other.revision == op.revision
+	}
+	return true
+}
+
+// guardValues is the values the sample guard, with no acceptance, finds in
+// a schema file on its own, as one comparable string.
+func guardValues(schema []byte) string {
+	_, vals, err := guard.ScanValues(fstest.MapFS{parser.SchemaFile: {Data: schema, Mode: 0o644}}, nil)
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	var b strings.Builder
+	for _, v := range vals {
+		fmt.Fprintf(&b, "%s\x00%s\n", v.Kind, v.Value)
+	}
+	return b.String()
+}
+
+// guardIndex is a library's acceptances in the shape of parser folders:
+// the root guard.yaml's, and each parser folder's.
+type guardIndex struct {
+	root    []guard.Acceptance
+	parsers map[string][]guard.Acceptance
+}
+
+func newGuardIndex(fsys fs.FS, pdirs []string) *guardIndex {
+	read := func(p string) []guard.Acceptance {
+		data, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return nil
+		}
+		gf, err := guard.ParseFile(data)
+		if err != nil {
+			return nil
+		}
+		return gf.Accepted
+	}
+	idx := &guardIndex{root: read(GuardFile), parsers: map[string][]guard.Acceptance{}}
+	for _, d := range pdirs {
+		idx.parsers[d] = read(d + "/" + GuardFile)
+	}
+	return idx
+}
+
+// covering returns the (kind, value) pairs an acceptance covers at file.
+func (g *guardIndex) covering(file string) map[[2]string]bool {
+	out := map[[2]string]bool{}
+	for _, a := range g.root {
+		if a.Scope == guard.ScopeLibrary || a.Scope == file {
+			out[[2]string{a.Kind, a.Value}] = true
+		}
+	}
+	if parts := strings.SplitN(file, "/", 4); len(parts) == 4 {
+		pdir := strings.Join(parts[:3], "/")
+		for _, a := range g.parsers[pdir] {
+			if a.Scope == guard.ScopeParser || a.Scope == parts[3] {
+				out[[2]string{a.Kind, a.Value}] = true
+			}
+		}
+	}
+	return out
+}
+
+// oldSnapshot reads the library at the root of fsys into memory once: every
+// folder and file but .git and the write lock, non-regular entries kept as
+// entries for the loader to report.
+func oldSnapshot(fsys fs.FS) (fstest.MapFS, error) {
+	out := fstest.MapFS{}
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		switch {
+		case p == ".":
+		case d.IsDir() && d.Name() == ".git":
+			return fs.SkipDir
+		case p == parser.LockFile:
+		case d.IsDir():
+			out[p] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+		case !d.Type().IsRegular():
+			out[p] = &fstest.MapFile{Mode: d.Type()}
+		default:
+			data, err := fs.ReadFile(fsys, p)
+			if err != nil {
+				return err
+			}
+			out[p] = &fstest.MapFile{Data: data, Mode: 0o644}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// withoutGuardFiles is a copy of fsys with every guard.yaml left out.
+func withoutGuardFiles(fsys fs.FS) fstest.MapFS {
+	out := fstest.MapFS{}
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil || p == ".":
+		case d.IsDir() && d.Name() == ".git":
+			return fs.SkipDir
+		case d.IsDir():
+			out[p] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+		case d.Name() == GuardFile:
+		case !d.Type().IsRegular():
+			out[p] = &fstest.MapFile{Mode: d.Type()}
+		default:
+			if data, err := fs.ReadFile(fsys, p); err == nil {
+				out[p] = &fstest.MapFile{Data: data, Mode: 0o644}
+			}
+		}
+		return nil
+	})
+	return out
+}
+
+// masked shows the first two characters of a value, as the guard's
+// previews do.
+func masked(v string) string {
+	if len(v) <= 2 {
+		return strings.Repeat("*", len(v))
+	}
+	return v[:2] + strings.Repeat("*", len(v)-2)
 }
 
 func containsAcceptance(as []guard.Acceptance, a guard.Acceptance) bool {
@@ -660,6 +864,9 @@ func (m *migration) rootGuard(data []byte) {
 			}
 			if nr == "" {
 				m.refuse("%s: an acceptance for %s, a path the new layout has no place for. Remove it first", GuardFile, a.Scope)
+				continue
+			}
+			if !m.mayAccept(m.dirs[op.p.Dir], op, parts[3], a, GuardFile) {
 				continue
 			}
 			a.Scope = m.dirs[op.p.Dir] + "/" + nr
@@ -709,15 +916,56 @@ func (m *migration) verify(gottpVersion string) {
 		m.res.Differences = append(m.res.Differences, fmt.Sprintf("the sample guard can't run (old library: %v; new library: %v)", oerr, nerr))
 		return
 	}
+	m.compareFindings(nl, "", og, ng)
+
+	// The same files with no acceptance at all: the values themselves.
+	orw, oerr := guard.Scan(withoutGuardFiles(m.old), nil)
+	nrw, nerr := guard.Scan(withoutGuardFiles(nl.GuardView()), nil)
+	if oerr != nil || nerr != nil {
+		m.res.Differences = append(m.res.Differences, fmt.Sprintf("the sample guard can't run without acceptances (old library: %v; new library: %v)", oerr, nerr))
+		return
+	}
+	m.compareFindings(nl, " (with no acceptance)", orw, nrw)
+
+	// Acceptance reach: whatever an acceptance covers in the new library,
+	// one of the same kind and value covers at the same path in the old.
+	var pdirs []string
+	for _, p := range append(append([]*parser.Parser(nil), nl.Parsers...), nl.unplaced...) {
+		pdirs = append(pdirs, p.Dir)
+	}
+	view := nl.GuardView()
+	newGuard := newGuardIndex(view, pdirs)
+	_ = fs.WalkDir(view, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() == GuardFile {
+			return nil
+		}
+		was := m.oldGuard.covering(p)
+		now := newGuard.covering(p)
+		var keys []string
+		for kv := range now {
+			if !was[kv] {
+				keys = append(keys, kv[0]+" "+masked(kv[1]))
+			}
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			m.res.Differences = append(m.res.Differences, fmt.Sprintf("an acceptance of %s covers %s (%s) in the new library, and none did in the old one", k, p, nl.RealPath(p)))
+		}
+		return nil
+	})
+}
+
+// compareFindings records the differences between two guard results.
+func (m *migration) compareFindings(nl *Library, how string, og, ng *guard.Result) {
 	ok, nk := guardKeys(og), guardKeys(ng)
 	for _, k := range sortedNames(ok) {
 		if d := ok[k] - nk[k]; d > 0 {
-			m.res.Differences = append(m.res.Differences, "a guard finding of the old library is gone (its acceptance would widen): "+k)
+			m.res.Differences = append(m.res.Differences, "a guard finding of the old library is gone"+how+": "+k)
 		}
 	}
 	for _, k := range sortedNames(nk) {
 		if d := nk[k] - ok[k]; d > 0 {
-			m.res.Differences = append(m.res.Differences, "a guard finding the old library doesn't have: "+nl.RealPath(strings.SplitN(k, " ", 2)[0])+" "+k)
+			m.res.Differences = append(m.res.Differences, "a guard finding the old library doesn't have"+how+": "+nl.RealPath(strings.SplitN(k, " ", 2)[0])+" "+k)
 		}
 	}
 }

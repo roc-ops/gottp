@@ -174,7 +174,7 @@ func TestMigrateLayoutSchemaLayoutOnlyMerges(t *testing.T) {
 	if c.Revisions != 2 || c.Versions["1-1"].Schema != 1 || c.Versions["1-1"].Template != 1 {
 		t.Errorf("revisions %d, 1-1 %+v; want 2 revisions with 1-1 on template 1, revision 1", c.Revisions, c.Versions["1-1"])
 	}
-	if !strings.Contains(strings.Join(res.Notes, "\n"), "1-1's schema differs from 1-0's only in layout") {
+	if !strings.Contains(strings.Join(res.Notes, "\n"), "1-1's schema differs from 1-0's only in what normalisation ignores") {
 		t.Errorf("no note about the merged layouts: %q", res.Notes)
 	}
 }
@@ -247,26 +247,69 @@ func TestMigrateLayoutRefusesABrokenLibrary(t *testing.T) {
 // a different reason: one can't be kept without dropping the other.
 func TestMigrateLayoutRefusesCollidingAcceptances(t *testing.T) {
 	old := oldFixture(t)
-	delete(old, "example-os/2-0/show-arp/guard.yaml")
 	p := "example-os/1-1/show-arp/guard.yaml"
 	old[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(old[p].Data), "invented for this fixture.", "invented for this fixture (1.1).", 1)), Mode: 0o644}
 	refused(t, old, "with a different reason, person or time")
 }
 
 // A parser-scope acceptance one version alone made, of a value in a file
-// it shares with versions that didn't accept it, would widen: the
-// migration reports the guard finding that is gone.
-func TestMigrateLayoutReportsAWidenedAcceptance(t *testing.T) {
+// it shares with versions that didn't accept it, would widen: refused.
+func TestMigrateLayoutRefusesAWidenedAcceptance(t *testing.T) {
 	old := oldFixture(t)
 	delete(old, "example-os/1-1/show-arp/guard.yaml")
 	delete(old, "example-os/2-0/show-arp/guard.yaml")
-	res := migrate(t, old)
-	if len(res.Differences) == 0 {
-		t.Fatal("no difference reported")
+	refused(t, old, "would accept it for example-os/1-1/show-arp, example-os/2-0/show-arp too, which share example-os/commands/show-arp/notes.md")
+}
+
+// planned runs the migration's planning over the fixture, for a test to
+// change the new library before verify compares it.
+func planned(t *testing.T) *migration {
+	t.Helper()
+	old, err := oldSnapshot(os.DirFS(oldLayoutFixture))
+	if err != nil {
+		t.Fatal(err)
 	}
-	all := strings.Join(res.Differences, "\n")
-	if !strings.Contains(all, "is gone") || !strings.Contains(all, "example-os/1-1/show-arp/notes.md") {
-		t.Errorf("differences don't name 1.1's lost finding:\n%s", all)
+	ol, err := oldLoad(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &migration{old: old, lib: ol, out: fstest.MapFS{}, res: &MigrateResult{}}
+	var pdirs []string
+	for _, p := range ol.Parsers {
+		pdirs = append(pdirs, p.Dir)
+	}
+	m.oldGuard = newGuardIndex(old, pdirs)
+	m.plan()
+	if len(m.refused) > 0 {
+		t.Fatal(m.refused)
+	}
+	return m
+}
+
+// verify sees an acceptance that reaches further than before, also where
+// no finding shows it.
+func TestMigrateLayoutVerifySeesAWiderAcceptance(t *testing.T) {
+	m := planned(t)
+	p := "example-os/commands/show-arp/guard.yaml"
+	s := strings.Replace(string(m.out[p].Data), "    scope: samples/1-0/README.md", "    scope: parser", 1)
+	m.out[p] = &fstest.MapFile{Data: []byte(s), Mode: 0o644}
+	m.verify("v0.5.0")
+	all := strings.Join(m.res.Differences, "\n")
+	if !strings.Contains(all, "an acceptance of ipv4 10****** covers example-os/1-1/show-arp/samples/lab-1.txt") {
+		t.Errorf("differences don't show the wider acceptance:\n%s", all)
+	}
+}
+
+// verify compares the values themselves, with no acceptance: an accepted
+// value the new library serves to another version shows.
+func TestMigrateLayoutVerifyComparesValuesWithNoAcceptance(t *testing.T) {
+	m := planned(t)
+	p := "example-os/commands/show-arp/schema/1.yang"
+	m.out[p] = &fstest.MapFile{Data: []byte("// the lab box at 10.1.2.3\n" + string(m.out[p].Data)), Mode: 0o644}
+	m.verify("v0.5.0")
+	all := strings.Join(m.res.Differences, "\n")
+	if !strings.Contains(all, "(with no acceptance)") || !strings.Contains(all, "example-os/1-1/show-arp/schema.yang") {
+		t.Errorf("differences don't show the new value:\n%s", all)
 	}
 }
 
@@ -294,5 +337,75 @@ func TestMigrateLayoutRoundTripsTheFixtures(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// appendTo appends text to a file of an in-memory library.
+func appendTo(old fstest.MapFS, p, text string) {
+	old[p] = &fstest.MapFile{Data: append(append([]byte(nil), old[p].Data...), text...), Mode: 0o644}
+}
+
+func replaceIn(t *testing.T, old fstest.MapFS, p, from, to string) {
+	t.Helper()
+	s := string(old[p].Data)
+	if !strings.Contains(s, from) {
+		t.Fatalf("%s doesn't hold %q", p, from)
+	}
+	old[p] = &fstest.MapFile{Data: []byte(strings.Replace(s, from, to, 1)), Mode: 0o644}
+}
+
+const acceptMgmt = `  - value: 10.20.30.40
+    kind: ipv4
+    scope: %s
+    reason: The management address, invented for this test.
+    accepted_by: Fixture Author
+    accepted_at: "2026-12-06T10:00:00Z"
+`
+
+// B1: one version's parser-scope acceptance of a value in its manifest
+// would land on command.yaml, which every version's manifest comes from.
+func TestMigrateLayoutRefusesOneVersionsAcceptanceOfCommandYAML(t *testing.T) {
+	for _, both := range []bool{false, true} {
+		old := oldFixture(t)
+		replaceIn(t, old, "example-os/1-0/show-arp/manifest.yaml", "hardware: EX-9000-48", `hardware: "EX-9000-48 mgmt 10.20.30.40"`)
+		if both {
+			replaceIn(t, old, "example-os/1-1/show-arp/manifest.yaml", "hardware: EX-9000-48", `hardware: "EX-9000-48 mgmt 10.20.30.40"`)
+		}
+		appendTo(old, "example-os/1-0/show-arp/guard.yaml", strings.ReplaceAll(acceptMgmt, "%s", "parser"))
+		refused(t, old, `accepting ipv4 "10.20.30.40" for example-os/1-0/show-arp/manifest.yaml would accept it for`)
+	}
+}
+
+// B1: a root file-scope acceptance of one version's manifest.yaml would
+// cover every version's.
+func TestMigrateLayoutRefusesARootAcceptanceOfOneManifest(t *testing.T) {
+	old := oldFixture(t)
+	replaceIn(t, old, "example-os/1-0/show-arp/manifest.yaml", "hardware: EX-9000-48", `hardware: "EX-9000-48 mgmt 10.20.30.40"`)
+	replaceIn(t, old, "example-os/1-1/show-arp/manifest.yaml", "hardware: EX-9000-48", `hardware: "EX-9000-48 mgmt 10.20.30.40"`)
+	appendTo(old, GuardFile, strings.ReplaceAll(acceptMgmt, "%s", "example-os/1-0/show-arp/manifest.yaml"))
+	refused(t, old, `accepting ipv4 "10.20.30.40" for example-os/1-0/show-arp/manifest.yaml would accept it for`)
+}
+
+// B2: a schema whose comment holds a value the guard finds doesn't merge
+// with one that doesn't: the merged revision would serve the comment, and
+// its acceptance, to the other version.
+func TestMigrateLayoutKeepsSchemasWithDifferentGuardValuesApart(t *testing.T) {
+	old := oldFixture(t)
+	replaceIn(t, old, "example-os/1-0/show-arp/schema.yang", "  yang-version 1.1;\n", "  // built against the lab box at 10.66.66.66\n  yang-version 1.1;\n")
+	appendTo(old, "example-os/1-0/show-arp/guard.yaml", `  - value: 10.66.66.66
+    kind: ipv4
+    scope: parser
+    reason: The lab box, invented for this test.
+    accepted_by: Fixture Author
+    accepted_at: "2026-12-06T10:00:00Z"
+`)
+	res := migrate(t, old)
+	noDifferences(t, res)
+	c := command(t, res, "example-os/commands/show-arp")
+	if c.Versions["1-0"].Schema == c.Versions["1-1"].Schema {
+		t.Errorf("1-0 and 1-1 share revision %d though only 1-0's schema names 10.66.66.66", c.Versions["1-0"].Schema)
+	}
+	if c.Revisions != 3 {
+		t.Errorf("revisions %d, want 3", c.Revisions)
 	}
 }
