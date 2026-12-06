@@ -946,6 +946,11 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 						}
 					}
 				}
+				// A chain() expands the chain()s it brings in, at any
+				// depth (#588); TTP fails to load a cycle of them.
+				if cycle := pattern.ChainCycle(varMatch[1], templateVars); cycle != nil {
+					return nil, fmt.Errorf("group %q, match variable %q: chain() brings in variable %q again (%s), so the chain never ends: Python TTP fails to load the template with RecursionError", group.Name, strings.TrimSpace(parts[0]), cycle[len(cycle)-1], strings.Join(cycle, " -> "))
+				}
 			}
 
 			// Compile pattern with access to template variables for chain() support

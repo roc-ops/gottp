@@ -191,6 +191,52 @@ func CutIndex(variables []*MatchVariable) int {
 	return -1
 }
 
+// DuplicateSetCut returns, for a template line with text whose variables
+// are uses (every {{ variable }} in template order, a name used twice once
+// per use), the index in uses Python TTP cuts the line's regex at when a
+// name's last use has set() (written, or brought in by chain()) and an
+// earlier use of the name captures before that cut, or -1 for any other
+// line (#588). TTP's regex_deleteVar ends the regex before every set()
+// variable and every _start_ or _end_ without re(), so the cut is the first
+// of them. TTP keeps a name's last use, so the value the earlier use
+// captures goes through set(), and set_func rejects it: a captured value
+// is never the line's text. CompiledPattern.SetRejects marks such a line.
+// A name whose set() comes first ("x {{ v | set(1) }} y {{ v }}") is the
+// gottp extension for text after a set() variable (#338) and gives -1.
+func DuplicateSetCut(line string, uses []*MatchVariable) int {
+	if strings.TrimSpace(variableSyntaxRe.ReplaceAllString(line, "")) == "" {
+		return -1 // no text: a set-only line, TTP's group defaults
+	}
+	cut := -1
+	for i, v := range uses {
+		if v == nil {
+			continue
+		}
+		if ((v.Name == IndicatorStart || v.Name == IndicatorEnd) && !hasReFunction(v)) || (hasFunctionNamed(v, "set") && !hasFunctionNamed(v, VarIgnore)) {
+			cut = i
+			break
+		}
+	}
+	if cut < 0 {
+		return -1
+	}
+	last := make(map[string]int, len(uses))
+	for i, v := range uses {
+		if v != nil {
+			last[v.Name] = i
+		}
+	}
+	for i, v := range uses[:cut] {
+		if v == nil || v.Name == VarIgnore || IsNonCapturingVar(v.Name) || hasFunctionNamed(v, VarIgnore) {
+			continue
+		}
+		if j := last[v.Name]; j > i && hasFunctionNamed(uses[j], "set") {
+			return cut
+		}
+	}
+	return -1
+}
+
 func hasReFunction(v *MatchVariable) bool {
 	for _, f := range v.Functions {
 		if FunctionName(f) == "re" {
@@ -276,6 +322,15 @@ type CompiledPattern struct {
 	// text to match: TTP makes them group defaults and has no regex for
 	// the line, so it calls none of its functions.
 	UnconditionalSet bool
+	// SetRejects is true for a line with text where a name's last use has
+	// set() and an earlier use captures before the line's regex is cut
+	// (DuplicateSetCut, #588). Python TTP keeps a name's last use, so the
+	// captured value goes through set(), whose check of the line's text
+	// (set_func) never passes: TTP rejects every match of the line. gottp's
+	// regex is TTP's, cut at the line's first set() variable, and every
+	// match is rejected too: the line never adds a value, and as a start
+	// line it ends its group.
+	SetRejects bool
 	// SetUncalled is true for a line with text, a set() variable and a
 	// capturing variable: TTP's check_matches calls the functions of the
 	// variables the match captured only, so it never calls that set()
@@ -350,8 +405,9 @@ func (cp *CompiledPattern) PopulateFlagsWithUses(uses []*MatchVariable) {
 	}
 
 	cp.SetMatchLine = setMatchLine(cp.Original, cp.Variables)
+	cp.SetRejects = !cp.UnconditionalSet && DuplicateSetCut(cp.Original, uses) >= 0
 	cp.SetUncalled = false
-	if !cp.UnconditionalSet {
+	if !cp.UnconditionalSet && !cp.SetRejects {
 		hasSet, captures := false, false
 		for name, v := range cp.Variables {
 			switch {
@@ -804,10 +860,8 @@ func (e *Engine) parseVariableWithVars(variableStr string, vars map[string]inter
 		// chain(var) is replaced by the functions in the variable var, at
 		// compile time as TTP's extract_chain does; an unknown variable
 		// drops it.
-		if c, err := call.Parse(funcStr); err == nil && c.Name == "chain" && len(c.Strs) > 0 {
-			if chainValue, ok := vars[c.Strs[0]]; ok {
-				variable.Functions = append(variable.Functions, e.extractFunctionsFromChainValue(chainValue)...)
-			}
+		if name, ok := chainName(funcStr); ok {
+			variable.Functions = append(variable.Functions, e.expandChain(name, vars, nil)...)
 			continue
 		}
 		variable.Functions = append(variable.Functions, funcStr)
@@ -817,6 +871,75 @@ func (e *Engine) parseVariableWithVars(variableStr string, vars map[string]inter
 	variable.Pattern = e.getPatternForVariable(variable, vars)
 
 	return variable
+}
+
+// chainName returns the variable a chain() function names, and whether
+// funcStr is such a chain().
+func chainName(funcStr string) (string, bool) {
+	if c, err := call.Parse(funcStr); err == nil && c.Name == "chain" && len(c.Strs) > 0 {
+		return c.Strs[0], true
+	}
+	return "", false
+}
+
+// expandChain returns the functions of the template variable name that a
+// chain() brings in, a chain() among them expanded in its place, at any
+// depth, as TTP's extract_chain runs each function through extract_funcs
+// again (#588). An unknown variable brings in nothing. inChain are the
+// variables being expanded around this one: a variable that brings itself
+// in again is a cycle, which TTP fails to load (RecursionError) and
+// ChainCycle reports; it brings in nothing here.
+func (e *Engine) expandChain(name string, vars map[string]interface{}, inChain []string) []string {
+	value, ok := vars[name]
+	if !ok || slices.Contains(inChain, name) {
+		return nil
+	}
+	inChain = append(inChain, name)
+	var funcs []string
+	for _, f := range e.extractFunctionsFromChainValue(value) {
+		if inner, ok := chainName(f); ok {
+			funcs = append(funcs, e.expandChain(inner, vars, inChain)...)
+			continue
+		}
+		funcs = append(funcs, f)
+	}
+	return funcs
+}
+
+// ChainCycle returns, for the inside of a {{ variable }}, the chain of
+// template variables that brings a variable in again ("c", "d", "c"), or
+// nil when its chain()s, expanded at any depth, have no cycle. Python TTP
+// fails to load a template with such a cycle (RecursionError).
+func ChainCycle(inner string, vars map[string]interface{}) []string {
+	parts := strings.Split(inner, "|")
+	e := &Engine{}
+	var walk func(name string, path []string) []string
+	walk = func(name string, path []string) []string {
+		if i := slices.Index(path, name); i >= 0 {
+			return append(slices.Clone(path[i:]), name)
+		}
+		value, ok := vars[name]
+		if !ok {
+			return nil
+		}
+		path = append(path, name)
+		for _, f := range e.extractFunctionsFromChainValue(value) {
+			if next, ok := chainName(f); ok {
+				if c := walk(next, path); c != nil {
+					return c
+				}
+			}
+		}
+		return nil
+	}
+	for _, f := range call.Split(strings.Join(parts[1:], "|")) {
+		if name, ok := chainName(f); ok {
+			if c := walk(name, nil); c != nil {
+				return c
+			}
+		}
+	}
+	return nil
 }
 
 // extractFunctionsFromChainValue extracts function strings from a chain variable value
@@ -1189,6 +1312,9 @@ func (e *Engine) generateRegex(line string, variables []*MatchVariable, exactSpa
 	regexParts := []string{indent}
 	lastEnd := 0
 	cut := CutIndex(variables)
+	if d := DuplicateSetCut(line, variables); d >= 0 {
+		cut = d // the line rejects every match (SetRejects), as in TTP
+	}
 	tail := -1
 	if !exactSpace {
 		tail = trailingDefaultRun(line, matches, variables, cut)

@@ -1253,6 +1253,9 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 	if strings.TrimSpace(variableSyntax.ReplaceAllString(cp.Original, "")) == "" {
 		return "" // an unconditional set(): a group default
 	}
+	if cp.SetRejects {
+		return setRejectsWarning(scope, cp)
+	}
 	before := ""
 	for _, name := range cp.VariableOrder {
 		v := cp.Variables[name]
@@ -1278,6 +1281,24 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 		before = name
 	}
 	return ""
+}
+
+// setRejectsWarning is the warning for a line that rejects every match
+// (pattern.CompiledPattern.SetRejects, #588): a name's last use has set()
+// and an earlier use captures.
+func setRejectsWarning(scope string, cp *pattern.CompiledPattern) string {
+	name := ""
+	seen := map[string]bool{}
+	for _, loc := range variableSyntax.FindAllStringSubmatchIndex(cp.Original, -1) {
+		n, _, _ := strings.Cut(cp.Original[loc[2]:loc[3]], "|")
+		n = strings.TrimSpace(n)
+		if seen[n] && pattern.IsSetVariable(cp.Original[loc[2]:loc[3]], cp.Variables) {
+			name = n
+			break
+		}
+		seen[n] = true
+	}
+	return fmt.Sprintf("%s, line %q: line never matches: %q is used twice and its last use has set(), so the value its first use captures goes through set(), whose check of the line's text never passes, as in Python TTP; name the set() variable differently, or drop it", scope, strings.TrimSpace(cp.Original), name)
 }
 
 // ttpVariable is Python TTP's test for a variable on a template line
@@ -1330,6 +1351,9 @@ func exactVariableWarning(lines []string) string {
 // nothing TTP matches. {{ ignore }} counts, since it still changes which
 // lines gottp matches. A set() a chain() brings in counts as set().
 func afterSet(cp *pattern.CompiledPattern) bool {
+	if cp.SetRejects {
+		return false // TTP's regex, cut at the set() variable (#588)
+	}
 	line := cp.Original
 	if strings.TrimSpace(variableSyntax.ReplaceAllString(line, "")) == "" {
 		return false // an unconditional set(): a group default
