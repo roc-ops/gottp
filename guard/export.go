@@ -343,8 +343,10 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 
 	pos := newPositions(data)
 	// A command-line prompt's device name in the texts a report carries
-	// (its input or inputs, its context samples') is a host name, as in
-	// the library's samples (promptFindings), scoped to the sample.
+	// (its input or inputs, its context samples') is a host name, and a
+	// value after a label a finding of its name's kind, as in the
+	// library's samples (promptFindings, labelFindings), scoped to the
+	// sample.
 	for _, l := range leaves {
 		if l.isKey || l.number {
 			continue
@@ -358,6 +360,9 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 		for _, ln := range strings.Split(l.value, "\n") {
 			for _, p := range linePrompts(strings.TrimSuffix(ln, "\r")) {
 				s.add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: KindHostname, Layer: LayerPattern, value: p.names[0], scopes: c.scopes, parserDir: c.parserDir})
+			}
+			for _, h := range labelHits(strings.TrimSuffix(ln, "\r")) {
+				s.add(Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: h.kind, Layer: LayerPattern, value: h.value, scopes: c.scopes, parserDir: c.parserDir})
 			}
 		}
 	}

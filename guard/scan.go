@@ -165,7 +165,9 @@ type Options struct {
 // all of a parser's samples in the parser's other selected files (its
 // template, schema, manifest, notes and version evidence: copyFindings).
 // A command-line prompt's device name in a sample or version evidence
-// (PromptHosts) is a host name finding. Dotfiles and
+// (PromptHosts) is a host name finding, and a value after a label naming
+// a sensitive variable there ("System Name: edge-1", LabelValues) a
+// finding of the name's kind. Dotfiles and
 // dot folders get the pattern layer too; only .git and a library's write lock
 // (parser.LockFile, at the top) are skipped. In file and folder names the
 // pattern layer also flags the dashed forms of addresses and host names
@@ -238,6 +240,7 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 		s.patternFile(f, data)
 		if sampleOrEvidenceFile(f) {
 			s.promptFindings(f, data)
+			s.labelFindings(f, data)
 		}
 	}
 
@@ -263,6 +266,7 @@ func Scan(fsys fs.FS, opts *Options) (*Result, error) {
 			s.fieldParser(dir, want)
 		}
 	}
+	s.flushLabels()
 	// The values the field layer flags in a parser's samples, in its
 	// other selected files.
 	for _, f := range files {
@@ -378,7 +382,8 @@ type promptValue struct {
 
 // PromptValues returns the device names in the prompts (PromptHosts) of
 // files of fsys, a sample's text or version evidence each, as host name
-// values with the file each is in, in order: the values of the samples of
+// values, and the values after their labels (LabelValues), with the file
+// each is in, in order (TextValues): the values of the samples of
 // a parser whose template must not run (a generated, unapproved one), for
 // AnonymizeOptions.Values and the final check. A name a guard.yaml of
 // fsys accepts with a scope covering its file is left out, as ScanValues
@@ -395,12 +400,12 @@ func PromptValues(fsys fs.FS, files []string) ([]PlacedValue, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, w := range PromptHosts(string(data)) {
-			if seen[w+"\x00"+f] || idx.valueAccepted(w, f) {
+		for _, v := range TextValues(string(data)) {
+			if seen[v.Value+"\x00"+f] || idx.valueAccepted(v.Value, f) {
 				continue
 			}
-			seen[w+"\x00"+f] = true
-			out = append(out, PlacedValue{Kind: KindHostname, Value: w, File: f})
+			seen[v.Value+"\x00"+f] = true
+			out = append(out, PlacedValue{Kind: v.Kind, Value: v.Value, File: f})
 		}
 	}
 	return out, nil
@@ -524,6 +529,12 @@ type scanner struct {
 	// sampleVals are the values the field layer flags in each parser's
 	// samples and approved outputs (sampleValues), by parser folder.
 	sampleVals map[string][]sampleValue
+	// labels are the findings of values after labels (labelFindings),
+	// added once the field layer ran (flushLabels); untagged are the
+	// places where a template captures a value under a variable the
+	// manifest tags none.
+	labels   []Finding
+	untagged map[labelSpan]bool
 }
 
 // problem records what the guard couldn't check. The values the message
@@ -886,6 +897,20 @@ func (s *scanner) promptFindings(name string, data []byte) {
 	}
 }
 
+// labelFindings flags the value after a label naming a sensitive variable
+// (lineLabels: "edge-1" of "System Name: edge-1") in a sample's text or
+// version evidence, with the name's kind, as ScanValues and the
+// anonymizer take it. The findings are added after the field layer runs
+// (flushLabels).
+func (s *scanner) labelFindings(name string, data []byte) {
+	text, _ := decodeText(data)
+	for i, line := range strings.Split(string(text), "\n") {
+		for _, h := range labelHits(strings.TrimSuffix(line, "\r")) {
+			s.labels = append(s.labels, Finding{File: name, Line: i + 1, Column: h.col + 1, Kind: h.kind, Layer: LayerPattern, value: h.value})
+		}
+	}
+}
+
 // patternGuardFile runs the pattern layer over a guard.yaml: every scalar
 // but the accepted values themselves (reasons and names are free text). A
 // guard.yaml that doesn't read as YAML is scanned whole, as text.
@@ -1069,6 +1094,12 @@ func (s *scanner) fieldParser(dir string, files []string) {
 					if !want[file] {
 						continue
 					}
+					if k, ok := tagKind(c.Variable, tags); ok && k == parser.SensitiveNone {
+						if s.untagged == nil {
+							s.untagged = map[labelSpan]bool{}
+						}
+						s.untagged[labelSpan{file, c.Line, c.Column, c.Value}] = true
+					}
 					s.fieldValue(Finding{File: file, Line: c.Line, Column: c.Column, Layer: LayerField, Variable: c.Variable, value: c.Value}, c.Variable, c.Name, tags)
 				}
 			}
@@ -1081,6 +1112,26 @@ func (s *scanner) fieldParser(dir string, files []string) {
 			s.fieldJSON(smp.ExpectedPath, smp.Expected, leaves, 0, tags, dyn, nil)
 		}
 	}
+}
+
+// flushLabels adds the findings of values after labels (labelFindings)
+// held back until the field layer ran: but one the parser's template
+// captures where it stands under a variable the manifest tags none (the
+// person said that value isn't sensitive).
+func (s *scanner) flushLabels() {
+	for _, f := range s.labels {
+		if !s.untagged[labelSpan{f.File, f.Line, f.Column, f.value}] {
+			s.add(f)
+		}
+	}
+	s.labels = nil
+}
+
+// labelSpan is where a value stands in a file.
+type labelSpan struct {
+	file      string
+	line, col int
+	value     string
 }
 
 // sampleValue is a value the field layer flags in a parser's samples or

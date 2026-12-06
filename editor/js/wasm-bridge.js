@@ -724,14 +724,6 @@ class GottpWasmBridge {
         return this.stepOut({ response: this.gottp.engineNewKey() });
     }
 
-    /** engineSensitiveNames: the guard's default sensitive variable names ({name: kind}). */
-    async engineSensitiveNames() {
-        if (!this.initialized) {
-            await this.init();
-        }
-        return this.stepOut({ response: this.gottp.engineSensitiveNames() });
-    }
-
     /** engineReadKey: a key file's key, as hex, or why it isn't one. */
     async engineReadKey(bytes) {
         if (!this.initialized) {

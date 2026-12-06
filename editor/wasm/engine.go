@@ -336,11 +336,6 @@ func engineNewKey(_ js.Value, _ []js.Value) any {
 	return bridge.NewKey().JSON()
 }
 
-// engineSensitiveNames() → bridge.SensitiveNames.
-func engineSensitiveNames(_ js.Value, _ []js.Value) any {
-	return bridge.SensitiveNames().JSON()
-}
-
 // engineReadKey(Uint8Array) → bridge.ReadKey.
 func engineReadKey(_ js.Value, args []js.Value) any {
 	if len(args) < 1 {

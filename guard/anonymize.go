@@ -748,6 +748,11 @@ func (r *anonRun) collect() bool {
 			}
 			seen[f.Path] = true
 			s.patternFile(f.Path, f.Data)
+			// A value after a label in a sample's text or version
+			// evidence (labelFindings) is replaced where it stands.
+			if f.Path != ss.s.ExpectedPath {
+				s.labelFindings(f.Path, f.Data)
+			}
 		}
 		byDir[ss.p.Dir] = append(byDir[ss.p.Dir], ss.s.Files()...)
 		if ss.s.ExpectedPath != "" {
@@ -762,6 +767,7 @@ func (r *anonRun) collect() bool {
 	for _, d := range dirs {
 		s.fieldParser(d, byDir[d])
 	}
+	s.flushLabels()
 	for _, p := range s.res.Problems {
 		r.fail(AnonymizeReportEntry{Path: p.Path, Check: CheckScan, Message: p.Message}, p.Message)
 	}
@@ -1848,6 +1854,10 @@ func (r *anonRun) rescanValues(fsys fs.FS, paths []string) []ReportFinding {
 		}
 		data, _ := fs.ReadFile(fsys, f)
 		s.patternFile(f, data)
+		if sampleOrEvidenceFile(f) {
+			s.promptFindings(f, data)
+			s.labelFindings(f, data)
+		}
 		if d := s.parserOf(f); d != "" {
 			byDir[d] = append(byDir[d], f)
 		}
@@ -1855,6 +1865,7 @@ func (r *anonRun) rescanValues(fsys fs.FS, paths []string) []ReportFinding {
 	for d, want := range byDir {
 		s.fieldParser(d, want)
 	}
+	s.flushLabels()
 	var out []ReportFinding
 	for i := range s.findings {
 		f := s.findings[i]

@@ -124,6 +124,7 @@ func TestPatternKindsDetected(t *testing.T) {
 		pdir + "/samples/edge-1.txt:5:5 mac pattern",
 		pdir + "/samples/edge-1.txt:6:9 email pattern",
 		pdir + "/samples/edge-1.txt:7:23 secret pattern",
+		pdir + "/samples/edge-1.txt:8:10 username pattern", // after the label "username" (#616)
 		pdir + "/samples/edge-1.txt:8:27 secret pattern",
 		pdir + "/samples/edge-1.txt:9:9 ipv6 pattern",
 		pdir + "/samples/edge-1.txt:10:6 ipv6 pattern",
@@ -303,6 +304,9 @@ func TestFieldLayerAndSensitiveTags(t *testing.T) {
 		pdir + "/expected/edge-1.json:1:34 description field interfaces.description /0/interfaces/0/description",
 		pdir + "/expected/edge-1.json:1:127 serial field interfaces.serial_no /0/interfaces/0/serial_no",
 		pdir + "/samples/edge-1.txt:2:14 description field interfaces.description",
+		// Not captured under a sensitive name, but after the label
+		// "hostname" (#616).
+		pdir + "/samples/edge-1.txt:3:11 hostname pattern",
 		pdir + "/samples/edge-1.txt:4:9 serial field interfaces.serial_no",
 	}
 	if got := summary(res); strings.Join(got, "\n") != strings.Join(want, "\n") {

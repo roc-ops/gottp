@@ -35,7 +35,15 @@ import (
 // a text-rule fake before). A sample anonymized under version 2 that holds
 // such a value in loose text is now blocked by the guard and withheld by
 // gottp mcp --anonymize until a person fixes it.
-const AnonymizerRulesVersion = 3
+//
+// Version 4 finds, in a sample's text and version evidence, the value
+// after a label naming a sensitive variable ("System Name: edge-1",
+// "hostname edge-1", "SNMPv2-MIB::sysName.0 = STRING: edge-1": LabelValues,
+// #616) though no template captures it, and replaces it with a fake of
+// its name's kind. A sample anonymized under version 3 that holds such a
+// value is now blocked by the guard until a person fixes it or accepts
+// the value.
+const AnonymizerRulesVersion = 4
 
 // Anonymizer makes fake values from one library's key: every fake is
 // derived from the value by a keyed HMAC-SHA-256, so the same value always

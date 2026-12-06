@@ -387,8 +387,8 @@ test('in a library, set_template renaming the variables doesn\'t unblock read_in
     assert.deepEqual((await tools.read_input.execute({ name: 's1' })).problems, []);
 }));
 
-test('in the scratch pad, the field layer runs: the label probe, the template at turn-on, and the current one', withEngine(async (t, bridge) => {
-    // No template at all: the label probe still finds the host name and username.
+test('in the scratch pad, the guard reads labels, the template at turn-on, and the current one', withEngine(async (t, bridge) => {
+    // No template at all: the engine's label rule still finds the host name and username.
     const bare = fakePage(bridge, { a: CONFIG });
     const r0 = await toolsOf(bare).read_input.execute({ name: 'a' });
     assert.equal(r0.blocked, true);
@@ -403,10 +403,8 @@ test('in the scratch pad, the field layer runs: the label probe, the template at
     assert.equal(r.blocked, true);
     assert.ok(!JSON.stringify(r).includes('edge-gw-acme'), JSON.stringify(r));
     c.disable();
-    // The probe is made from the inputs alone.
-    const sens = { hostname: 'hostname', username: 'username' };
-    assert.match(W.probeTemplate(CONFIG, sens).template, /hostname \{\{ hostname \| ORPHRASE \}\}/);
-    assert.equal(W.probeTemplate('{{ x }} y\nhostname {{ y }}\n', sens).template, '');
+    // The editor builds no template of its own from the inputs (#616).
+    assert.equal(W.probeTemplate, undefined);
 }));
 
 test('get_template is guarded: a heuristic draft copying digit-free host name lines, or an address', withEngine(async (t, bridge) => {
@@ -529,8 +527,8 @@ test('the guard fails closed when a library page gives no saved files', withEngi
 // ---- Review round 2 (#611) -------------------------------------------------
 
 const HOSTLINE = 'hostname edgegwacme\n';
-/** probeLibrary: a library whose saved template captures the host name under a name the guard doesn't flag. */
-function probeLibrary(sample, manifestExtra = '') {
+/** labelLibrary: a library whose saved template captures the host name under a name the guard doesn't flag. */
+function labelLibrary(sample, manifestExtra = '') {
     return {
         'library.yaml': enc('format_version: 1\nid: 01JABCDEFGHJKMNPQRSTVWXYZ0\nname: example-parsers\n'),
         'other-os/platform.yaml': enc('platform: Other-OS\n'),
@@ -558,7 +556,7 @@ test('while blocked, check_template is no oracle: a value can\'t be recovered by
     }
 }));
 
-test('the probe is built per input: a big table in one input doesn\'t hide another\'s host name', withEngine(async (t, bridge) => {
+test('each input is read whole: a big table in one input doesn\'t hide another\'s host name', withEngine(async (t, bridge) => {
     let T = '';
     for (let i = 1; i <= 250; i++) T += `Gi1/0/${i}  up  up  port ${i}\n`;
     const page = fakePage(bridge, { table: T, cfg: HOSTLINE }, { template: '<group name="x">\n{{ a }} {{ b }}\n</group>' });
@@ -567,20 +565,16 @@ test('the probe is built per input: a big table in one input doesn\'t hide anoth
     assert.equal(r.blocked, true);
     assert.ok(!JSON.stringify(r).includes('edgegwacme'));
     assert.equal((await tools.get_results.execute({})).blocked, true);
-    // Past the limit, the input is blocked, never scanned in part. Each
-    // indent is its own template line, so each is a group.
-    const sens = { hostname: 'hostname' };
-    assert.equal(W.probeTemplate('hostname a\nhostname b\n', sens).groups, 1, 'one label is one group');
+    // Many labelled lines: the engine reads them all (no group limit).
     let labels = '';
-    for (let i = 0; i < 450; i++) labels += `${' '.repeat(i)}hostname v${i}\n`;
-    const over = W.probeTemplate(labels, sens);
-    assert.equal(over.over, true);
+    for (let i = 0; i < 450; i++) labels += `${' '.repeat(i % 40)}hostname edge-v${i}\n`;
     const big = await toolsOf(fakePage(bridge, { big: labels })).read_input.execute({ name: 'big' });
     assert.equal(big.blocked, true);
-    assert.ok(big.findings.some(f => f.kind === 'unscanned'));
+    assert.equal(big.findings.filter(f => f.kind === 'hostname').length, 450);
+    assert.ok(!big.findings.some(f => f.kind === 'unscanned'));
 }));
 
-test('the probe reads Junos, LLDP and SNMP layouts', withEngine(async (t, bridge) => {
+test('the guard\'s label rule reads Junos, LLDP and SNMP layouts', withEngine(async (t, bridge) => {
     const cases = {
         'set system host-name edgegwacme\n': 'hostname',
         'system {\n    host-name edgegwacme;\n}\n': 'hostname',
@@ -603,10 +597,10 @@ test('the probe reads Junos, LLDP and SNMP layouts', withEngine(async (t, bridge
     assert.equal((await toolsOf(fakePage(bridge, { a: cdp })).read_input.execute({ name: 'a' })).blocked, undefined);
 }));
 
-test('in a library, the probe runs too: guard.yaml accepts its findings, and anonymize clears them once the variable is tagged', withEngine(async (t, bridge) => {
+test('in a library, the label rule runs too: guard.yaml accepts its findings, and anonymize clears them, tagged or not (#616)', withEngine(async (t, bridge) => {
     const SAMPLE = `${HOSTLINE}interface Gi0/1\n`;
     const path = `${P}/samples/s1.txt`;
-    const lib = { files: probeLibrary(SAMPLE), paths: { s1: path } };
+    const lib = { files: labelLibrary(SAMPLE), paths: { s1: path } };
     const page = fakePage(bridge, { s1: SAMPLE }, { library: lib });
     const tools = toolsOf(page);
     const r = await tools.read_input.execute({ name: 's1' });
@@ -620,7 +614,7 @@ test('in a library, the probe runs too: guard.yaml accepts its findings, and ano
     assert.equal((await toolsOf(p2).read_input.execute({ name: 's1' })).text, SAMPLE);
     // Anonymize replaces only what the saved template's sensitive variables
     // capture: with h tagged sensitive, it replaces the host name.
-    const tagged = probeLibrary(SAMPLE, 'sensitive:\n  sys.h: hostname\n');
+    const tagged = labelLibrary(SAMPLE, 'sensitive:\n  sys.h: hostname\n');
     const key = (await bridge.engineNewKey()).result.key;
     const an = await bridge.engineAnonymize(tagged, { paths: [path], key, by: 'Test Person', at: '2026-12-05T10:00:00Z' });
     assert.equal(an.error, '');
@@ -629,9 +623,15 @@ test('in a library, the probe runs too: guard.yaml accepts its findings, and ano
     assert.ok(!text.includes('edgegwacme'), text);
     const p3 = fakePage(bridge, { s1: text }, { library: { files: after, paths: { s1: path } } });
     assert.equal((await toolsOf(p3).read_input.execute({ name: 's1' })).text, text);
-    // Untagged, anonymize leaves it (the PR documents this).
-    const plain = await bridge.engineAnonymize(probeLibrary(SAMPLE), { paths: [path], key, by: 'Test Person', at: '2026-12-05T10:00:00Z' });
-    assert.ok(!(plain.files || {})[path]);
+    // Untagged, anonymize replaces it too: the guard flags it after its
+    // label, and the anonymizer takes what the guard flags (#616).
+    const plain = await bridge.engineAnonymize(labelLibrary(SAMPLE), { paths: [path], key, by: 'Test Person', at: '2026-12-05T10:00:00Z' });
+    assert.equal(plain.error, '');
+    const plainAfter = Object.assign({}, labelLibrary(SAMPLE), plain.files);
+    const plainText = new TextDecoder().decode(plainAfter[path]);
+    assert.ok(!plainText.includes('edgegwacme') && plainText.startsWith('hostname '), plainText);
+    const p4 = fakePage(bridge, { s1: plainText }, { library: { files: plainAfter, paths: { s1: path } } });
+    assert.equal((await toolsOf(p4).read_input.execute({ name: 's1' })).text, plainText);
 }));
 
 test('a result that didn\'t pass with no finding blocks, as does an error in any extra scan', withEngine(async (t, bridge) => {
@@ -639,13 +639,13 @@ test('a result that didn\'t pass with no finding blocks, as does an error in any
     const notPassed = fakePage(bridge, { a: CLEAN });
     notPassed.engine = fake(async () => ({ result: { passed: false, findings: [], problems: [] } }));
     assert.equal((await toolsOf(notPassed).read_input.execute({ name: 'input 1' })).blocked, true);
-    // Only the extra scans (probe, turn-on and current templates) fail.
-    for (const which of ['probe', 'template']) {
+    // Only the extra scans (as a sample, turn-on and current templates) fail.
+    for (const which of ['sample', 'template']) {
         const page = fakePage(bridge, { a: CLEAN }, { template: PASSING });
         page.engine = fake(async (files, o) => {
             const tpl = Object.keys(files).find(p => p.endsWith('/template.ttp'));
-            const isProbe = tpl && /no-label-probe-line|<group name="p1">/.test(new TextDecoder().decode(files[tpl]));
-            if (tpl && (which === 'probe' ? isProbe : !isProbe)) return { error: 'boom' };
+            const isSampleScan = tpl && /no-template-line/.test(new TextDecoder().decode(files[tpl]));
+            if (tpl && (which === 'sample' ? isSampleScan : !isSampleScan)) return { error: 'boom' };
             return bridge.engineGuard(files, o);
         });
         const r = await toolsOf(page).read_input.execute({ name: 'a' });
@@ -699,7 +699,7 @@ test('scratch pad: the agent\'s template can\'t change what a blocked result say
 test('library: the agent\'s template can\'t change what a blocked result says (no prefix oracle)', withEngine(async (t, bridge) => {
     const SAMPLE = `${HOSTLINE}interface Gi0/1\n`;
     const path = `${P}/samples/s1.txt`;
-    const lib = { files: probeLibrary(SAMPLE), paths: { s1: path } };
+    const lib = { files: labelLibrary(SAMPLE), paths: { s1: path } };
     const page = fakePage(bridge, { s1: SAMPLE }, { library: lib });
     lib.edited = () => ({ [`${P}/template.ttp`]: enc(page.st.template) });
     const tools = toolsOf(page);
@@ -707,43 +707,50 @@ test('library: the agent\'s template can\'t change what a blocked result says (n
     const miss = await answers(tools, MISS, 's1');
     assert.equal(hit.read_input.blocked, true);
     assert.deepEqual(hit, miss);
-    // Captured under the same name the probe uses: still the same answer.
+    // Captured under the name its label gives: still the same answer.
     const hit2 = await answers(tools, HIT.replace('username', 'hostname'), 's1');
     assert.deepEqual(hit2, miss);
-    // The person's note still names the line Anonymize can't reach.
+    // The person is told to accept or anonymize: Anonymize reaches it.
     const c = new W.Controller({}, page);
     await toolsOf(page, c.guard).read_input.execute({ name: 's1' });
-    assert.match(W.personNotes(c.blocked()[0].findings).join(' '), /Line 1 \(hostname\)/);
+    assert.deepEqual(W.personNotes(c.blocked()[0].findings), ['Accept each finding (Sample guard…) or anonymize the sample.']);
 }));
 
-test('library: a line the saved template doesn\'t capture survives Anonymize, and the person is told the two ways out', withEngine(async (t, bridge) => {
+test('library: a labelled line the saved template doesn\'t capture is replaced by Anonymize, and then passes (#616)', withEngine(async (t, bridge) => {
     const SAMPLE = `${HOSTLINE}interface Gi0/1\n`;
     const path = `${P}/samples/s1.txt`;
-    for (const tpl of ['<group void="">\nhostname {{ _start_ }}\n</group>\n<group name="i">\ninterface {{ name }}\n</group>\n', '<group name="i">\ninterface {{ name }}\n</group>\n']) {
-        const files = Object.assign(probeLibrary(SAMPLE), { [`${P}/template.ttp`]: enc(tpl) });
-        const key = (await bridge.engineNewKey()).result.key;
-        const an = await bridge.engineAnonymize(files, { paths: [path], key, by: 'Test Person', at: '2026-12-05T10:00:00Z' });
-        assert.equal(an.error, '');
-        const after = Object.assign({}, files, an.files || {});
-        const text = new TextDecoder().decode(after[path]);
-        assert.equal(text, SAMPLE, 'Anonymize changed the line after all');
-        const page = fakePage(bridge, { s1: text }, { library: { files: after, paths: { s1: path } } });
-        const c = new W.Controller({}, page);
-        const r = await toolsOf(page, c.guard).read_input.execute({ name: 's1' });
-        assert.equal(r.blocked, true);
-        assert.match(r.how_to_resolve, /sensitive: in manifest\.yaml, or accept it in guard\.yaml/);
-        assert.equal(JSON.stringify(r).includes('probeOnly'), false);
-        const [b] = c.blocked();
-        const notes = W.personNotes(b.findings);
-        assert.equal(notes.length, 1);
-        assert.match(notes[0], /^Line 1 \(hostname\): the saved template doesn't capture this line/);
-        assert.match(notes[0], /tagged sensitive: in manifest\.yaml/);
-        assert.match(notes[0], /accept it in guard\.yaml/);
+    // Captured under a name the guard doesn't know (h): only its label flags it.
+    const files = labelLibrary(SAMPLE);
+    // Before: blocked, with the usual note.
+    const before = fakePage(bridge, { s1: SAMPLE }, { library: { files, paths: { s1: path } } });
+    const c0 = new W.Controller({}, before);
+    const r0 = await toolsOf(before, c0.guard).read_input.execute({ name: 's1' });
+    assert.equal(r0.blocked, true);
+    assert.deepEqual(r0.findings, [{ input: 's1', line: 1, kind: 'hostname', value: '***' }]);
+    assert.doesNotMatch(r0.how_to_resolve, /stays as it is after Anonymize/);
+    assert.deepEqual(W.personNotes(c0.blocked()[0].findings), ['Accept each finding (Sample guard…) or anonymize the sample.']);
+    // Anonymize replaces it, and the agent may then read the sample.
+    const key = (await bridge.engineNewKey()).result.key;
+    const an = await bridge.engineAnonymize(files, { paths: [path], key, by: 'Test Person', at: '2026-12-05T10:00:00Z' });
+    assert.equal(an.error, '');
+    const after = Object.assign({}, files, an.files || {});
+    const text = new TextDecoder().decode(after[path]);
+    assert.ok(!text.includes('edgegwacme') && /^hostname [a-z]{10}\n/.test(text), text);
+    const page = fakePage(bridge, { s1: text }, { library: { files: after, paths: { s1: path } } });
+    assert.equal((await toolsOf(page).read_input.execute({ name: 's1' })).text, text);
+    // Captured under a variable the manifest tags none: not flagged at all.
+    const none = labelLibrary(SAMPLE, 'sensitive:\n  sys.h: none\n');
+    const p5 = fakePage(bridge, { s1: SAMPLE }, { library: { files: none, paths: { s1: path } } });
+    assert.equal((await toolsOf(p5).read_input.execute({ name: 's1' })).text, SAMPLE);
+}));
+
+test('library: an input that isn\'t a parser\'s sample is read as one too, so its labels are found (#616)', withEngine(async (t, bridge) => {
+    const SAMPLE = `${HOSTLINE}interface Gi0/1\n`;
+    const files = labelLibrary('interface Gi0/1\n');
+    for (const path of [`${P}/notes.txt`, undefined]) {
+        const page = fakePage(bridge, { s1: SAMPLE }, { library: { files, paths: { s1: path } } });
+        const r = await toolsOf(page).read_input.execute({ name: 's1' });
+        assert.equal(r.blocked, true, String(path));
+        assert.deepEqual(r.findings, [{ input: 's1', line: 1, kind: 'hostname', value: '***' }]);
     }
-    // A finding the saved template captures gets the usual note.
-    const caught = probeLibrary(SAMPLE, 'sensitive:\n  sys.h: hostname\n');
-    const p2 = fakePage(bridge, { s1: SAMPLE }, { library: { files: caught, paths: { s1: path } } });
-    const c2 = new W.Controller({}, p2);
-    await toolsOf(p2, c2.guard).read_input.execute({ name: 's1' });
-    assert.deepEqual(W.personNotes(c2.blocked()[0].findings), ['Accept each finding (Sample guard…) or anonymize the sample.']);
 }));

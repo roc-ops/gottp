@@ -67,10 +67,10 @@
     const MAX_OUTPUT_CHARS = 8000;
     const MAX_RESULTS_CHARS = 200000;
     const MAX_DOC_CHARS = 200000;
-    // The label probe's most groups (see probeTemplate).
-    const MAX_PROBES = 400;
-    // The probe's template when no line has a sensitive label: it matches nothing.
-    const NO_PROBE = '<group name="p0">\nno-label-probe-line {{ x }}\n</group>';
+    // The template of the parser an input is scanned as a sample of
+    // (asSample): it matches nothing, so the guard's text rules alone
+    // read the input.
+    const NO_MATCH = '<group name="p0">\nno-template-line {{ x }}\n</group>';
     // A flagged value shorter than this isn't looked for in a template or doc.
     const MIN_COPY = 3;
 
@@ -117,71 +117,14 @@
         return a.length === b.length && a.every((c, i) => c === b[i] || b[i] === '*' || b[i] === '#');
     }
 
-    /** normLabel turns a label word into a variable name: an SNMP MIB prefix and instance suffix, and separators, dropped. */
-    function normLabel(w) {
-        return w.replace(/^.*::/, '').replace(/(\.\d+)+$/, '').replace(/[:=]+$/, '')
-            .toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
-    }
-
-    /** A token between a label and its value: =, :, =>, is; after = an SNMP type tag (STRING:, INTEGER:, Hex-STRING:). */
-    const SEPARATOR = /^(=|:|=>|is|-+)$/i;
-    const TYPE_TAG = /^[A-Za-z][A-Za-z0-9-]*:$/;
-
     /**
-     * probeTemplate is a template the agent can't influence, made from one
-     * input's text alone, so the guard's field layer sees values that sit
-     * after a label. A label is one to three words without a digit (an SNMP
-     * MIB prefix and instance suffix aside), ending at a word with a colon;
-     * separators (=, :, =>, is, and an SNMP type tag such as STRING: after
-     * =) may follow; the rest of the line is the value. A line becomes a
-     * group when the label's last word, or its last two words joined, is a
-     * name the guard flags (sensitive: {name: kind}, guard.DefaultSensitive):
-     *   hostname edge-1                       → {{ hostname }}
-     *   set system host-name edge-1           → {{ host_name }}
-     *   System Name: edge-1                   → {{ system_name }}
-     *   SNMPv2-MIB::sysName.0 = STRING: edge-1 → {{ sysname }}
-     * A table, whose values sit under their labels (CDP neighbors), is not
-     * read. It returns {template, groups, over}: over is true past
-     * MAX_PROBES groups, when the input can't be scanned whole.
+     * sampleLike: a library path the guard reads as a sample's text or
+     * version evidence (in a samples or evidence folder, or a set's
+     * capture), where its text rules (a prompt's device name, a value
+     * after a label) run.
      */
-    function probeTemplate(text, sensitive) {
-        const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        const seen = new Set();
-        const groups = [];
-        let over = false;
-        for (const line of linesOf(text)) {
-            const m = /^(\s*)(\S.*)$/.exec(line);
-            if (!m || /\{\{|\}\}/.test(line)) continue;
-            const words = m[2].trim().split(/\s+/);
-            for (let k = 1; k <= 3 && k < words.length; k++) {
-                const label = words.slice(0, k);
-                // The label ends at a word with a colon; its words hold no digit.
-                if (label.slice(0, -1).some(w => /:$/.test(w))) break;
-                const names = label.map(normLabel);
-                if (names.some(n => !/^[a-z][a-z_]*$/.test(n))) break;
-                let v = k;
-                if (v < words.length && SEPARATOR.test(words[v])) {
-                    v++;
-                    if (words[v - 1] === '=' && v < words.length - 1 && TYPE_TAG.test(words[v])) v++;
-                }
-                if (v >= words.length) continue;
-                const cands = [names[k - 1]];
-                if (k >= 2) cands.push(`${names[k - 2]}_${names[k - 1]}`);
-                const lit = `${m[1]}${esc(words.slice(0, v).join(' '))}`;
-                for (const name of cands) {
-                    if (!Object.prototype.hasOwnProperty.call(sensitive || {}, name)) continue;
-                    const key = `${lit}\u0000${name}`;
-                    if (seen.has(key)) continue;
-                    seen.add(key);
-                    if (groups.length >= MAX_PROBES) {
-                        over = true;
-                        continue;
-                    }
-                    groups.push(`<group name="p${groups.length + 1}">\n${lit} {{ ${name} | ORPHRASE }}\n</group>`);
-                }
-            }
-        }
-        return { template: groups.join('\n'), groups: groups.length, over };
+    function sampleLike(path) {
+        return /\/(samples|evidence)\/[^/]+$/.test(String(path || '')) || /\/samples\/[^/]+\/[^/]+$/.test(String(path || ''));
     }
 
     /** parserDirOf is a sample file's parser folder (before /samples/), or ''. */
@@ -201,15 +144,20 @@
      * out.
      *
      * - In a library, each input's file (its text as given: the exact text
-     *   the tool returns) is scanned inside the library as saved, again
-     *   with the open parser's edits, and again with the input's label
-     *   probe (probeTemplate) as its parser's template. guard.yaml
-     *   acceptances apply to all, the probe's findings included.
+     *   the tool returns) is scanned inside the library as saved, and again
+     *   with the open parser's edits. guard.yaml acceptances apply to all.
+     *   As a sample's text, the guard's text rules read it too: a
+     *   prompt's device name, and a value after a label naming a sensitive
+     *   variable ("System Name: edge-1", the engine's guard.LabelValues,
+     *   #616). An input that isn't a sample or version evidence of a
+     *   parser is scanned once more as the sample of a temporary parser
+     *   (asSample), for those rules.
      * - In the scratch pad (no saved template), each input is scanned as a
      *   loose file (the pattern layer: addresses, MACs, emails, secret
-     *   lines), and as the sample of temporary parsers, for the field
-     *   layer: one with its label probe, one with the template as it was
-     *   when the tools were turned on, and one with the current template.
+     *   lines), and as the sample of temporary parsers: one whose template
+     *   matches nothing (the text rules alone), one with the template as
+     *   it was when the tools were turned on, and one with the current
+     *   template (the field layer).
      *   The person can let the agent read an input as it is (approve),
      *   until its text changes.
      * - Input names are scanned as path elements (the pattern layer reads
@@ -226,7 +174,6 @@
             this.approved = new Map(); // input name → the text the person let the agent read
             this.blocked = new Map(); // input name → {text, findings} (the last block)
             this.nameCache = null;
-            this.sensitive = null; // guard.DefaultSensitive, from the engine
         }
 
         async scan(files, paths) {
@@ -248,15 +195,6 @@
                 return { error: 'the guard didn\'t pass, with no finding' };
             }
             return { findings: r.findings, problems, passed: r.passed };
-        }
-
-        async sensitiveNames() {
-            if (!this.sensitive) {
-                const res = await this.page.engine.engineSensitiveNames();
-                if (!res || res.error || !res.result) throw new Error(`the guard's sensitive names: ${(res && res.error) || 'no result'}`);
-                this.sensitive = res.result;
-            }
-            return this.sensitive;
         }
 
         /**
@@ -315,24 +253,14 @@
                 out.error = 'the library\'s saved files are not available to scan';
                 return out;
             }
-            let sensitive;
-            try {
-                sensitive = await this.sensitiveNames();
-            } catch (err) {
-                out.error = String(err.message || err);
-                return out;
-            }
             // Each run: {files, paths, nameOf, problems: whether its problems block}.
             const runs = [];
-            const looseProbe = (i, k) => {
-                const pt = probeTemplate(i.text, sensitive);
-                if (pt.over) {
-                    out.findings.push({ input: i.name, line: 0, column: 0, kind: 'unscanned', preview: `more than ${MAX_PROBES} labelled lines: not scanned whole` });
-                }
-                // Run even with no group: the scan of a parser's sample also
-                // reads a command-line prompt's device name.
+            // The input as the sample of a parser whose template matches
+            // nothing: the guard's text rules read it (a prompt's device
+            // name, a value after a label).
+            const asSample = (i, k) => {
                 const s = { name: `input-${k + 1}`, text: i.text };
-                const files = GC.scratchFiles({ samples: [s] }, pt.groups ? pt.template : NO_PROBE, { generator: 'human' });
+                const files = GC.scratchFiles({ samples: [s] }, NO_MATCH, { generator: 'human' });
                 runs.push({ files, paths: [`${GC.SCRATCH.dir}/samples/${s.name}.txt`], nameOf: { [`${GC.SCRATCH.dir}/samples/${s.name}.txt`]: i }, problems: true });
             };
             if (g) {
@@ -350,20 +278,9 @@
                 runs.push(Object.assign(saved, { problems: true }));
                 // The edits hold the template the agent may have set.
                 if (g.edited) runs.push(Object.assign(overlay(g.edited), { problems: false, agent: true }));
-                // The label probe, inside the library: guard.yaml applies.
+                // An input the library doesn't read as a sample's text.
                 todo.forEach((i, k) => {
-                    const dir = parserDirOf(i.path);
-                    if (!dir) {
-                        looseProbe(i, k);
-                        return;
-                    }
-                    const pt = probeTemplate(i.text, sensitive);
-                    if (pt.over) {
-                        out.findings.push({ input: i.name, line: 0, column: 0, kind: 'unscanned', preview: `more than ${MAX_PROBES} labelled lines: not scanned whole` });
-                    }
-                    if (!pt.groups) return;
-                    const files = Object.assign({}, saved.files, { [`${dir}/template.ttp`]: enc(pt.template) });
-                    runs.push({ files, paths: [i.path], nameOf: { [i.path]: i }, problems: true, probe: true });
+                    if (!parserDirOf(i.path) || !sampleLike(i.path)) asSample(i, k);
                 });
             } else {
                 const loose = { files: {}, paths: [], nameOf: {}, problems: true };
@@ -374,7 +291,7 @@
                     loose.nameOf[p] = i;
                 });
                 runs.push(loose);
-                todo.forEach((i, k) => looseProbe(i, k));
+                todo.forEach((i, k) => asSample(i, k));
                 const samples = todo.map((i, k) => ({ name: `input-${k + 1}`, text: i.text }));
                 const templates = [this.baseline, this.page.template()]
                     .filter((t, k, a) => String(t || '').trim() && a.indexOf(t) === k);
@@ -414,11 +331,7 @@
                     const key = `${i.name}\u0000${f.line}\u0000${f.column}\u0000${f.kind}`;
                     if (seen.has(key)) continue;
                     seen.add(key);
-                    const found = { input: i.name, line: f.line, column: f.column, kind: f.kind, preview: f.preview };
-                    // In a library, a finding only the probe makes is one the
-                    // saved template doesn't capture: Anonymize leaves it.
-                    if (run.probe) found.probeOnly = true;
-                    dest.findings.push(found);
+                    dest.findings.push({ input: i.name, line: f.line, column: f.column, kind: f.kind, preview: f.preview });
                     const v = valueAt(i.text, f);
                     if (v !== null) dest.values.push({ value: v, kind: f.kind });
                 }
@@ -513,7 +426,7 @@
         + 'for double-match, make one of the two template lines more specific; for compile, fix the template\'s syntax at the line the message names.';
 
     const GUARDED = 'The sample guard runs first: while what would be returned holds a value that may identify a real network '
-        + '(an address, a MAC, an email, a secret line, or a value captured under a sensitive name such as a host name or username) '
+        + '(an address, a MAC, an email, a secret line, a value captured under a sensitive name such as a host name or username, or written after such a label: "hostname edge-1", "System Name: edge-1") '
         + 'that the person hasn\'t accepted or anonymized, the result is blocked: true with only the findings (each one\'s input, line and kind; the value masked) instead. '
         + 'The person must resolve them in the editor before you call again.';
 
@@ -535,8 +448,7 @@
             blocked: true,
             reason: g.error || 'The sample guard found values that may identify a real network (addresses, MACs, emails, secrets, host names, usernames), so nothing holding them is returned.',
             how_to_resolve: lib
-                ? 'Ask the person to accept each finding (Sample guard… → Accept, recorded in guard.yaml) or anonymize the sample, then call again. '
-                    + 'A line the saved template doesn\'t capture under a sensitive variable stays as it is after Anonymize: the person can capture it under a variable tagged sensitive: in manifest.yaml, or accept it in guard.yaml.'
+                ? 'Ask the person to accept each finding (Sample guard… → Accept, recorded in guard.yaml) or anonymize the sample, then call again.'
                 : 'Ask the person to anonymize the values, or to let you read the input as it is (Settings → Browser agents → Let the agent read), then call again.',
             findings: (g.findings || []).map(f => {
                 const o = f.input !== undefined ? { input: show(f.input) } : { in: f.in };
@@ -925,26 +837,12 @@
         }
     }
 
-    /**
-     * personNotes says, for the person (Settings), how to resolve an
-     * input's findings in a library. A finding only the label probe makes
-     * is on a line the saved template doesn't capture under a sensitive
-     * variable: Anonymize reports success but leaves it, so the note names
-     * the line and the two ways out.
-     */
+    /** personNotes says, for the person (Settings), how to resolve an input's findings in a library. */
     function personNotes(findings) {
-        const notes = [];
-        const probeOnly = (findings || []).filter(f => f.probeOnly);
-        if ((findings || []).some(f => !f.probeOnly)) notes.push('Accept each finding (Sample guard…) or anonymize the sample.');
-        for (const f of probeOnly) {
-            notes.push(`Line ${f.line} (${f.kind}): the saved template doesn't capture this line under a sensitive variable, so Anonymize leaves it as it is and the agent stays blocked. `
-                + 'Either capture it in the template under a variable tagged sensitive: in manifest.yaml (then Anonymize replaces it), '
-                + 'or accept it in guard.yaml (gottp guard accept, with the value, kind and your name).');
-        }
-        return notes;
+        return (findings || []).length ? ['Accept each finding (Sample guard…) or anonymize the sample.'] : [];
     }
 
-    const api = { TARGET, OFF, personNotes, modelContextOf, argsOf, buildTools, Guard, Controller, docNotes, probeTemplate, preview };
+    const api = { TARGET, OFF, personNotes, modelContextOf, argsOf, buildTools, Guard, Controller, docNotes, preview };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     } else {
