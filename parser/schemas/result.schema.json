@@ -186,7 +186,68 @@
         "warnings": {"$ref": "#/$defs/failures"},
         "sample": {"$ref": "#/$defs/sample_result"},
         "output": {"description": "The parse's output."},
-        "report": {"$ref": "#/$defs/failure_report"}
+        "report": {"$ref": "#/$defs/failure_report"},
+        "source_map": {"$ref": "#/$defs/source_map"}
+      }
+    },
+    "source_map": {
+      "description": "The source map of the parse that gave a parse result's output (gottp parse --source-map, the MCP parse tool's source_map): for each line of the sample, or of each capture of a multi-input parser's set, the template lines whose patterns matched it. It holds no sample text. Lines are 1-based; columns are 0-based byte offsets in the line, end_col exclusive.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inputs"],
+      "properties": {
+        "inputs": {
+          "description": "One entry for a single-command parser's sample; one per declared input, in input name order, for a multi-input parser's set.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["lines"],
+            "properties": {
+              "input": {"description": "The capture's input, for a multi-input parser's set; absent for a single-command parser's sample.", "type": "string", "minLength": 1},
+              "lines": {
+                "description": "One entry per line of the capture, in order (a capture ending with a newline has an empty last line).",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["line", "matched", "matches"],
+                  "properties": {
+                    "line": {"$ref": "#/$defs/line"},
+                    "matched": {"description": "A template line consumed the line: a data or void group's line, or a {{ _headers_ }} line's header row.", "type": "boolean"},
+                    "matches": {"type": "array", "items": {"$ref": "#/$defs/source_map_match"}}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "source_map_match": {
+      "description": "One template line's match of a sample line.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group", "pattern_index", "start_col", "end_col", "variables", "result_path"],
+      "properties": {
+        "group": {"description": "The name of the group whose line matched, as the template writes it (\"interfaces*\"); empty for an unnamed group.", "type": "string"},
+        "pattern_index": {"description": "The line's index among its group's lines.", "type": "integer", "minimum": 0},
+        "template_line": {"description": "The 1-based template line that matched, as gate 1 counts template lines; absent when it can't be found (a line an <extend> brought in).", "type": "integer", "minimum": 1},
+        "start_col": {"type": "integer", "minimum": 0},
+        "end_col": {"type": "integer", "minimum": 0},
+        "variables": {
+          "description": "Each variable the match captured, to its columns.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["start_col", "end_col"],
+            "properties": {"start_col": {"type": "integer", "minimum": 0}, "end_col": {"type": "integer", "minimum": 0}}
+          }
+        },
+        "result_path": {"description": "Where the match's record is in the output: keys joined by \".\", \"[n]\" for a list item, and a \".\", \"*\", \"[\" or \"\\\" inside a key escaped with \"\\\". Empty when the record isn't in the output (a void group's line, a header row, a dropped record).", "type": "string"},
+        "template": {"description": "The child template whose group matched, for a template with child <template>s.", "type": "string", "minLength": 1},
+        "template_index": {"description": "The child template's index among the children, when it isn't the first.", "type": "integer", "minimum": 1}
       }
     },
     "failure_report": {
