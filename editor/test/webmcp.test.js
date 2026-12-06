@@ -820,7 +820,7 @@ test('libraryContext gives the parser and its template and revision by their add
     assert.equal(bare.template, undefined);
 });
 
-test('no WebMCP tool saves, or takes a refused save\'s answer (a new number, a command-wide confirmation)', () => {
+test('no WebMCP tool saves or exports, or takes a refused save\'s answer (a new number, a command-wide confirmation) or an export\'s (a confirmed or raised revision label)', () => {
     const touched = [];
     const base = fakePage(null, {});
     // A page whose save-side members record any use.
@@ -831,7 +831,7 @@ test('no WebMCP tool saves, or takes a refused save\'s answer (a new number, a c
         },
     });
     const tools = W.buildTools(page, new W.Guard(page));
-    assert.deepEqual(W.WRITE_OPTIONS, ['new_number', 'command_wide']);
+    assert.deepEqual(W.WRITE_OPTIONS, ['new_number', 'command_wide', 'confirm_incompatible', 'raise']);
     for (const t of tools) {
         const props = Object.keys((t.inputSchema && t.inputSchema.properties) || {});
         for (const o of W.WRITE_OPTIONS.concat(['confirm', 'command_wide_confirmed', 'save'])) {
@@ -843,5 +843,7 @@ test('no WebMCP tool saves, or takes a refused save\'s answer (a new number, a c
     const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../js/webmcp.js'), 'utf8');
     const body = src.slice(src.indexOf('function buildTools'), src.indexOf('class Controller'));
     assert.doesNotMatch(body, /new_number|command_wide|engineWriteback|engineApprove|engineSaveGenerated|session\.save|answerRefusal/);
+    // Nor an export's revision label answers (#674).
+    assert.doesNotMatch(body, /confirm_incompatible|\braise\b|answerLabels|exportBundle|engineExportBundle|bundleExtraOptions/);
     assert.deepEqual(touched, []);
 });

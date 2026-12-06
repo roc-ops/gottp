@@ -400,14 +400,28 @@ test('the schema bundle export: a dry run shows what it would date; record is op
     const unconfirmed = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, dryRun: true, now: '2026-12-06T12:00:00Z' });
     assert.equal(unconfirmed.status, 'error');
     assert.match(unconfirmed.error, /an incompatible change no one has confirmed/);
-    const confirm = unconfirmed.result.bundle.labels.filter(l => l.incompatible && !l.confirmed).map(l => `${l.module}@${l.date}`);
+    const confirm = steps.unconfirmedLabels(unconfirmed.result).map(steps.labelKey);
     assert.equal(confirm.length, 1);
-    const extra = { confirm_incompatible: confirm };
+    // A hand-made confirmation is refused before the engine sees it
+    // (#674): only the person's answer to a dry run confirms.
+    const forged = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, dryRun: true, now: '2026-12-06T12:00:00Z', extra: { confirm_incompatible: confirm } });
+    assert.equal(forged.status, 'error');
+    assert.match(forged.error, /only from the person's answer in the export dialog/);
+    // The engine refuses a lowering, in its words.
+    const lower = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, dryRun: true, now: '2026-12-06T12:00:00Z', extra: steps.answerLabels(unconfirmed.result, { confirm: [], raise: { [confirm[0]]: 'compatible' } }) });
+    assert.equal(lower.status, 'error');
+    assert.ok((lower.result.bundle.problems || []).some(p => /may raise a class but never lower one/.test(p.message)), JSON.stringify(lower.result.bundle.problems));
+    const extra = steps.answerLabels(unconfirmed.result, { confirm, raise: {} });
+    // A confirmation names the date the export gives: a day later, the
+    // revision is dated anew and unconfirmed again.
+    const nextDay = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, dryRun: true, now: '2026-12-07T12:00:00Z', extra });
+    assert.equal(nextDay.status, 'error');
+    assert.notDeepEqual(steps.unconfirmedLabels(nextDay.result).map(steps.labelKey), confirm);
     const dry = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, dryRun: true, now: '2026-12-06T12:00:00Z', extra });
     assert.equal(dry.status, 'dry-run', dry.error);
     assert.equal(dry.result.bundle.passed, true);
     assert.equal(dry.result.bundle.publications.length, 2);
-    const real = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, now: '2026-12-06T12:00:00Z', extra });
+    const real = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, now: '2026-12-06T12:00:00Z', extra, reviewed: steps.labelsSignature(dry.result) });
     assert.equal(real.status, 'error');
     assert.match(real.error, /development build/);
     const after = await ctx.session.readAll();

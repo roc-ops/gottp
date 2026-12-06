@@ -1366,28 +1366,203 @@
         return true;
     }
 
+    // The revision label answers (confirmations and raises, #674) that
+    // answerLabels made, each with the export it answers ({platforms,
+    // record}) and whether an export that writes has used it: the only
+    // ones exportBundle passes to the engine. Any other extra naming them
+    // is refused, so they come only from the export dialog's own flow,
+    // only for revisions a dry run listed, and only for that export.
+    const labelAnswers = new WeakMap();
+    // The bundle results exportBundle itself returned, each with a frozen
+    // copy of what it listed when it returned it ({incompatible, all}:
+    // the "<module>@<date>" keys) and the export it was for: the only
+    // ones answerLabels answers, against that copy, so a change to the
+    // result afterwards changes nothing it accepts.
+    const bundleResults = new WeakMap();
+
+    /** exportOf is the export opts are for: its platforms (sorted) and record flag. */
+    function exportOf(opts) {
+        return JSON.stringify([[...(opts.platforms || [])].sort(), !!opts.record]);
+    }
+
+    /** LABEL_OPTIONS are the engine's label options only a person gives. */
+    const LABEL_OPTIONS = ['confirm_incompatible', 'raise'];
+
+    /** RAISE_CLASSES are the classes a person may ask a revision to be raised to. */
+    const RAISE_CLASSES = ['compatible', 'incompatible'];
+
+    /** labelKey is a revision label's "<module>@<date>", as the engine's options name it. */
+    function labelKey(l) {
+        return `${l.module}@${l.date}`;
+    }
+
+    /** labelsOf are a bundle export result's revision labels (bundle.labels). */
+    function labelsOf(result) {
+        return (result && result.bundle && result.bundle.labels) || [];
+    }
+
+    /**
+     * unconfirmedLabels are the result's incompatible revisions no person
+     * has confirmed (library.BundleResult.Unconfirmed): while there are
+     * any, the export writes nothing.
+     */
+    function unconfirmedLabels(result) {
+        return labelsOf(result).filter(l => l.incompatible && !l.confirmed);
+    }
+
+    /**
+     * labelsSignature is what a person reviewed of the result's labels:
+     * each revision, its label and class, whether it is raised and
+     * confirmed, and the changes that decided it. Two results with the
+     * same signature ask the person the same thing.
+     */
+    function labelsSignature(result) {
+        return JSON.stringify(labelsOf(result).map(l => [l.platform, labelKey(l), l.revisions, l.label, l.class, l.step_from || '', l.based_on || '',
+            !!l.incompatible, !!l.raised, !!l.confirmed, (l.changes || []).map(c => [c.against || '', c.class, c.path, c.message])]));
+    }
+
+    /**
+     * carryPicks are the person's picks (answerLabels' {confirm, raise})
+     * that still hold after the labels changed from before to after: a
+     * key ("<module>@<date>") names a revision by the date the export
+     * gives it, so after a later day it may name another revision. A
+     * confirmation is kept only when after lists its key for the same
+     * revision (platform and numbers) as before; a raise is dropped when
+     * after lists its key for another revision, and kept when after
+     * doesn't list it (the dialog shows it as naming none, to withdraw).
+     */
+    function carryPicks(before, after, picks) {
+        const ids = result => new Map(labelsOf(result).map(l => [labelKey(l), JSON.stringify([l.platform, l.revisions || []])]));
+        const was = ids(before);
+        const now = ids(after);
+        const incompatible = new Set(labelsOf(after).filter(l => l.incompatible).map(labelKey));
+        const same = k => was.has(k) && now.get(k) === was.get(k);
+        const raise = {};
+        for (const [k, c] of Object.entries((picks && picks.raise) || {})) {
+            if (!now.has(k) || same(k)) {
+                raise[k] = c;
+            }
+        }
+        return { confirm: ((picks && picks.confirm) || []).filter(k => same(k) && incompatible.has(k)), raise };
+    }
+
+    /**
+     * answerLabels is the person's answer to a dry run's revision labels:
+     * the export options {confirm_incompatible, raise} for exportBundle.
+     * result is a dry run exportBundle returned; picks are {confirm:
+     * [key], raise: {key: class}}, each key "<module>@<date>". A
+     * confirmation must name an incompatible revision the result lists; a
+     * raise a revision it lists, or one prior (the answer the result was
+     * checked with) raised already, so a raise the engine refused can be
+     * withdrawn. The engine decides the rest (a raise never lowers). It is
+     * the only way exportBundle takes these options.
+     */
+    function answerLabels(result, picks, prior) {
+        const listed = bundleResults.get(result);
+        if (!listed) {
+            throw new Error('revision labels are answered only from a dry run of this export');
+        }
+        if (prior && (!labelAnswers.has(prior) || labelAnswers.get(prior).export !== listed.export)) {
+            throw new Error('not an answer to a dry run of this export');
+        }
+        const priorRaise = (prior && prior.raise) || {};
+        const confirm = [];
+        for (const k of new Set((picks && picks.confirm) || [])) {
+            if (!listed.incompatible.includes(k)) {
+                throw new Error(`${k} isn't an incompatible revision this export lists, so there is nothing to confirm`);
+            }
+            confirm.push(k);
+        }
+        const raise = {};
+        for (const [k, c] of Object.entries((picks && picks.raise) || {})) {
+            if (!c) {
+                continue;
+            }
+            if (!RAISE_CLASSES.includes(c)) {
+                throw new Error(`${k}: a class is raised to compatible or incompatible, not ${c}`);
+            }
+            if (!listed.all.includes(k) && !(k in priorRaise)) {
+                throw new Error(`${k} isn't a revision this export labels`);
+            }
+            raise[k] = c;
+        }
+        const out = {};
+        if (confirm.length) {
+            out.confirm_incompatible = confirm.sort();
+        }
+        if (Object.keys(raise).length) {
+            out.raise = raise;
+        }
+        Object.freeze(out.confirm_incompatible || []);
+        Object.freeze(out.raise || {});
+        Object.freeze(out);
+        labelAnswers.set(out, { export: listed.export, written: false });
+        return out;
+    }
+
     /**
      * exportBundle is the schema bundle export (gottp export bundle): the
      * bundle zip, and with opts.record (the person's opt-in) the
      * publication records, written into schema.yaml as one change set read
      * from every library file the export read, so it lands only on the
      * library as exported. A record is never overwritten (the engine
-     * refuses). Statuses: error (with result: the engine's bundle result,
-     * guard findings and problems, when it has one), dry-run, exported
-     * (data, fileName, recorded, record).
+     * refuses). opts.extra is the person's answer to the revision labels
+     * (answerLabels; any other is refused, and so is one made for other
+     * platforms or record flag, or one an export that writes used
+     * already). opts.reviewed, when given, is the labelsSignature the
+     * person reviewed: an export that writes whose labels differ from it
+     * records and hands over nothing (an export that writes with an
+     * answer must give it). Statuses: error (with result:
+     * the engine's bundle result, guard findings, problems and labels,
+     * when it has one), dry-run, exported (data, fileName, recorded,
+     * record).
      */
     async function exportBundle(ctx, opts) {
         const options = { platforms: opts.platforms, record: !!opts.record, dry_run: !!opts.dryRun };
         if (opts.now) {
             options.now = opts.now;
         }
-        Object.assign(options, opts.extra || {});
+        const extra = opts.extra || {};
+        if (Object.keys(extra).length > 0) {
+            const bound = labelAnswers.get(extra);
+            if (!bound) {
+                return { status: 'error', error: 'confirmations and raises of revision labels come only from the person\'s answer in the export dialog; nothing was exported', problems: [] };
+            }
+            if (bound.export !== exportOf(opts)) {
+                return { status: 'error', error: 'this answer to the revision labels was given for an export of other platforms or another record choice; nothing was exported', problems: [] };
+            }
+            if (!options.dry_run) {
+                if (bound.written) {
+                    return { status: 'error', error: 'this answer to the revision labels was used for an export already; check the bundle again to answer anew. Nothing was exported', problems: [] };
+                }
+                if (typeof opts.reviewed !== 'string') {
+                    return { status: 'error', error: 'an export with confirmed or raised revision labels needs the labels the person reviewed; nothing was exported', problems: [] };
+                }
+                bound.written = true;
+            }
+            for (const o of LABEL_OPTIONS) {
+                if (extra[o] !== undefined) {
+                    options[o] = extra[o];
+                }
+            }
+        }
         const res = await ctx.engine.engineExportBundle(filesObject(ctx.files), options);
+        if (res.result && typeof res.result === 'object') {
+            const labels = labelsOf(res.result);
+            bundleResults.set(res.result, {
+                export: exportOf(opts),
+                incompatible: Object.freeze(labels.filter(l => l.incompatible).map(labelKey)),
+                all: Object.freeze(labels.map(labelKey)),
+            });
+        }
         if (res.error) {
             return Object.assign(engineError(res), { result: res.result });
         }
         if (options.dry_run) {
             return { status: 'dry-run', result: res.result };
+        }
+        if (typeof opts.reviewed === 'string' && labelsSignature(res.result) !== opts.reviewed) {
+            return { status: 'error', error: 'the export\'s revision labels differ from those the person reviewed, so nothing was recorded or handed over: check the bundle again', problems: [], result: res.result };
         }
         const out = written(res.files);
         let record = null;
@@ -1411,6 +1586,13 @@
         approveTemplate,
         setHardware,
         exportBundle,
+        answerLabels,
+        carryPicks,
+        labelKey,
+        labelsSignature,
+        unconfirmedLabels,
+        LABEL_OPTIONS,
+        RAISE_CLASSES,
         approve,
         scan,
         accept,

@@ -2245,21 +2245,35 @@
         /**
          * bundleExtraOptions are export options the bundle dialog adds to
          * the engine's request beyond platforms and the record opt-in: the
-         * place for #657's revision labels, when the engine has them. None
-         * yet.
+         * person's answer to the revision labels (#657, #674), as
+         * LibrarySteps.answerLabels made it in this dialog's flow, or
+         * nothing yet. LibrarySteps.exportBundle refuses any other.
          */
-        bundleExtraOptions() {
-            return {};
+        bundleExtraOptions(answer) {
+            return answer || {};
+        }
+
+        /** exportTime is the time an export dates new revisions by: now. */
+        exportTime() {
+            return new Date();
         }
 
         /**
          * exportBundleDialog is Export schema bundle… (gottp export bundle):
          * the platforms, and the opt-in to record the publication dates in
          * each command's schema.yaml (gottp export bundle --record). A dry
-         * run first shows what the engine would export, date and record,
-         * or its refusal as it words it; then the export hands over the
-         * bundle zip and, when opted in, writes the records as one change
-         * set.
+         * run first shows what the engine would export, date, label and
+         * record, or its refusal as it words it. Each incompatible
+         * revision is listed with the changes that decided it, for the
+         * person to confirm (and any revision's class to raise); a change
+         * of those choices checks again. Before writing, the dry run runs
+         * once more: confirmations name a revision by its date, and a new
+         * revision is dated by the day the export runs, so when the labels
+         * changed since the person reviewed them, only the choices that
+         * still name the same revision are kept (LibrarySteps.carryPicks)
+         * and the dialog checks and shows them again. Then the export hands over the bundle zip and, when opted
+         * in, writes the records as one change set. The step holds busy
+         * throughout, so nothing reloads the library under the dialog.
          */
         async exportBundleDialog() {
             if (!this.isOpen() || this.busy || !this.loaded || !this.confirmUnsavedExport('The schema bundle')) {
@@ -2283,33 +2297,81 @@
             this.busy = true;
             try {
                 const Steps = root.LibrarySteps;
-                const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
-                const opts = { platforms: choice.platforms, record: choice.record, now, extra: this.bundleExtraOptions() };
-                const dry = await Steps.exportBundle(await this.stepContext(), Object.assign({}, opts, { dryRun: true }));
-                if (dry.status === 'error') {
-                    this.stepDialog('Schema bundle: not exported', Dialogs.bundleResultView(el, dry.result, { error: dry.error, problems: dry.problems }), [{ text: 'Close', value: false, primary: true }]);
+                const stamp = () => this.exportTime().toISOString().replace(/\.\d+Z$/, 'Z');
+                const run = async (now, dryRun, answer, reviewed) => Steps.exportBundle(await this.stepContext(),
+                    { platforms: choice.platforms, record: choice.record, now, dryRun, extra: this.bundleExtraOptions(answer), reviewed });
+                const same = (x, y) => JSON.stringify([x.confirm.slice().sort(), Object.entries(x.raise).sort()]) === JSON.stringify([y.confirm.slice().sort(), Object.entries(y.raise).sort()]);
+                // answer is what the shown dry run was checked with; picks
+                // are the person's choices it was made from.
+                let answer = null;
+                let picks = { confirm: [], raise: {} };
+                let note = '';
+                let pending = null;
+                for (;;) {
+                    const dry = pending || await run(stamp(), true, answer);
+                    pending = null;
+                    const labels = (dry.result && dry.result.bundle && dry.result.bundle.labels) || [];
+                    if (dry.status === 'error' && labels.length === 0 && Object.keys(picks.raise).length === 0) {
+                        this.stepDialog('Schema bundle: not exported', Dialogs.bundleResultView(el, dry.result, { error: dry.error, problems: dry.problems, note }), [{ text: 'Close', value: false, primary: true }]);
+                        return;
+                    }
+                    const review = Dialogs.revisionLabelsView(el, labels, { answer: picks });
+                    const passed = dry.status === 'dry-run';
+                    const devel = passed && this.develBuild(dry.result);
+                    const notes = [note, devel ? 'This is a development build of the editor: it checks the bundle but exports only from an editor built with a version.' : ''].filter(Boolean).join(' ');
+                    const body = passed
+                        ? Dialogs.bundleResultView(el, dry.result, { record: choice.record, note: notes, labels: review.node })
+                        : Dialogs.bundleResultView(el, dry.result, { error: dry.error, problems: dry.problems, note: notes, labels: review.node });
+                    const buttons = passed
+                        ? [{ text: choice.record ? 'Export and record' : 'Export', value: 'export', primary: true, disabled: devel }, { text: 'Check again', value: 'check' }, { text: 'Cancel', value: false }]
+                        : [{ text: 'Check again', value: 'check', primary: true }, { text: 'Cancel', value: false }];
+                    const pick = await this.stepDialog(passed ? 'Schema bundle' : 'Schema bundle: not exported yet', body, buttons);
+                    if (pick !== 'export' && pick !== 'check') {
+                        return;
+                    }
+                    const next = review.read();
+                    if (pick === 'check' || !same(next, picks)) {
+                        picks = next;
+                        answer = Steps.answerLabels(dry.result, picks, answer);
+                        note = pick === 'export' ? 'Your choices changed since the check, so the bundle was checked again with them: review it, then export.' : '';
+                        continue;
+                    }
+                    // The labels as of now: a stale dialog never confirms
+                    // a revision the person didn't see.
+                    const now = stamp();
+                    const again = await run(now, true, answer);
+                    if (Steps.labelsSignature(again.result) !== Steps.labelsSignature(dry.result)) {
+                        // A key may name another revision now: only the
+                        // choices that still name the same one are kept,
+                        // and the bundle is checked again with them.
+                        picks = Steps.carryPicks(dry.result, again.result, picks);
+                        answer = Steps.answerLabels(again.result, picks, answer);
+                        note = 'The revisions changed since you reviewed them (a new revision is dated by the day the export runs, and a choice names that date), so nothing was exported: review them again.';
+                        continue;
+                    }
+                    if (again.status !== 'dry-run') {
+                        pending = again;
+                        note = 'The check before exporting refused the bundle, so nothing was exported.';
+                        continue;
+                    }
+                    if (choice.record && typeof this.store.ensureWritable === 'function') {
+                        await this.store.ensureWritable();
+                    }
+                    // The labels reviewed go with it: the engine's labels
+                    // for the export itself must be the same, or nothing
+                    // is recorded or handed over.
+                    const r = await run(now, false, answer, Steps.labelsSignature(dry.result));
+                    if (r.status === 'error') {
+                        this.stepDialog('Schema bundle: not exported', Dialogs.bundleResultView(el, r.result, { error: r.error, problems: r.problems }), [{ text: 'Close', value: false, primary: true }]);
+                        return;
+                    }
+                    this.download(r.data, r.fileName || 'bundle.zip', 'application/zip');
+                    this.notify(r.recorded.length ? `Exported the bundle and recorded its publications in ${r.recorded.join(', ')}` : 'Exported the bundle (no publication recorded)', 'success');
+                    if (r.recorded.length) {
+                        await this.refreshAfterSave(this.current && this.current.parser.path);
+                    }
+                    this.stepDialog('Schema bundle exported', Dialogs.bundleResultView(el, r.result, { record: choice.record }), [{ text: 'Close', value: false, primary: true }]);
                     return;
-                }
-                const develNote = this.develBuild(dry.result) ? 'This is a development build of the editor: it checks the bundle but exports only from an editor built with a version.' : '';
-                const ok = await this.stepDialog('Schema bundle', Dialogs.bundleResultView(el, dry.result, { record: choice.record, note: develNote }), [
-                    { text: choice.record ? 'Export and record' : 'Export', value: true, primary: true, disabled: this.develBuild(dry.result) },
-                    { text: 'Cancel', value: false },
-                ]);
-                if (!ok) {
-                    return;
-                }
-                if (choice.record && typeof this.store.ensureWritable === 'function') {
-                    await this.store.ensureWritable();
-                }
-                const r = await Steps.exportBundle(await this.stepContext(), opts);
-                if (r.status === 'error') {
-                    this.stepDialog('Schema bundle: not exported', Dialogs.bundleResultView(el, r.result, { error: r.error, problems: r.problems }), [{ text: 'Close', value: false, primary: true }]);
-                    return;
-                }
-                this.download(r.data, r.fileName || 'bundle.zip', 'application/zip');
-                this.notify(r.recorded.length ? `Exported the bundle and recorded its publications in ${r.recorded.join(', ')}` : 'Exported the bundle (no publication recorded)', 'success');
-                if (r.recorded.length) {
-                    await this.refreshAfterSave(this.current && this.current.parser.path);
                 }
             } catch (err) {
                 await this.stepFailed('Exporting the schema bundle', err);
