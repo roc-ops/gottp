@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,14 @@ type JSONInferOptions struct {
 	// inferred schema differs from it only in its revision, Existing is
 	// kept as it is, so re-inferring changes nothing.
 	Existing []byte
+	// MaxNodes, when more than 0, bounds the schema nodes (containers,
+	// lists, leaves and leaf-lists) the samples may give: past it the
+	// inferrer refuses.
+	MaxNodes int
+	// Limits, when not nil, bounds the run as it bounds one parse: its
+	// Context cancels it, and its ParseTimeout bounds the whole inference.
+	// Limits.Exceeded then reports the cut.
+	Limits *Limits
 }
 
 // KeyCandidate is a list's candidate key: a leaf present in every entry of
@@ -60,6 +69,12 @@ type JSONInferResult struct {
 	// KeyCandidates lists, for each list with at least one candidate,
 	// sorted by path, its candidate keys.
 	KeyCandidates []KeyCandidate
+	// SingleObjectPaths lists, sorted, the schema node path of each
+	// container: a path every sample gives as a JSON object, never as an
+	// array. A table with one row in every sample (NX-OS gives one row as
+	// an object) is one of them, written as a container: a sample with two
+	// rows makes it a list.
+	SingleObjectPaths []string
 }
 
 // ModuleName returns the module name ADR 0004 gives a command's schema:
@@ -99,10 +114,11 @@ const jsonMaxDepth = 256
 // string, or one of the inferrer's IP, IPv6, prefix and MAC typedefs when
 // every value sampled at the path is one; an integer is a uint32 when no
 // sampled value is negative, else an int32. A leaf is mandatory when it is
-// in every record of its list or container, across every sample, and the
-// container (up to the nearest list) is in every record of its parent.
-// Enums, ranges, lengths and keys are never written; each list's candidate
-// keys are reported.
+// in every record of its list or container, across every sample; a
+// container missing from some record of its parent is a presence container,
+// so its mandatory leaves bind only where it is. Enums, ranges, lengths and
+// keys are never written; each list's candidate keys, and each container
+// (a path only ever an object, perhaps a one-row table), are reported.
 //
 // It fails loudly (an *InferError) rather than guess: a sample that isn't
 // one JSON object, a duplicate member, a member name that isn't a YANG
@@ -138,7 +154,19 @@ func InferJSONSchema(samples []JSONSample, opts JSONInferOptions) (*JSONInferRes
 		}
 	}
 
-	in := &jsonInferrer{top: newJSONNode("")}
+	in := &jsonInferrer{top: newJSONNode(""), maxNodes: opts.MaxNodes}
+	if l := opts.Limits; l != nil {
+		ctx := l.Context
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if l.ParseTimeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, l.ParseTimeout)
+			defer cancel()
+		}
+		in.ctx, in.limits = ctx, l
+	}
 	decoded := make([]map[string]any, len(samples))
 	for i, s := range samples {
 		v, err := decodeJSONSample(s.Data)
@@ -165,11 +193,17 @@ func InferJSONSchema(samples []JSONSample, opts JSONInferOptions) (*JSONInferRes
 	schema := keepRevision(opts.Existing, opts.Revision, func(rev string) []byte {
 		return tree.yang(module, namespace, rev, container)
 	})
+	if err := in.cut(); err != nil {
+		return nil, err
+	}
 	if err := proveJSON(module, container, schema, samples, decoded); err != nil {
 		return nil, err
 	}
-	res := &JSONInferResult{Module: module, Namespace: namespace, Schema: schema, KeyCandidates: []KeyCandidate{}}
-	in.keys(in.top, "/"+module+":"+container, &res.KeyCandidates)
+	if err := in.cut(); err != nil {
+		return nil, err
+	}
+	res := &JSONInferResult{Module: module, Namespace: namespace, Schema: schema, KeyCandidates: []KeyCandidate{}, SingleObjectPaths: []string{}}
+	in.keys(in.top, "/"+module+":"+container, res)
 	return res, nil
 }
 
@@ -248,6 +282,24 @@ func newJSONNode(path string) *jsonNode {
 type jsonInferrer struct {
 	top    *jsonNode
 	sample string // the sample being read
+	// nodes counts the schema nodes so far, and maxNodes bounds them (0:
+	// no bound).
+	nodes, maxNodes int
+	// ctx, when set, cancels the run; limits is noted when it does.
+	ctx    context.Context
+	limits *Limits
+}
+
+// cut returns an error once in's context is done, noting it in its limits.
+func (in *jsonInferrer) cut() error {
+	if in.ctx == nil {
+		return nil
+	}
+	if err := in.ctx.Err(); err != nil {
+		in.limits.note(err)
+		return fmt.Errorf("the JSON schema inferrer was stopped: %w", err)
+	}
+	return nil
 }
 
 func (in *jsonInferrer) fail(path, format string, args ...any) error {
@@ -263,6 +315,9 @@ func pathOrRoot(p string) string {
 
 // record reads one object at n.
 func (in *jsonInferrer) record(n *jsonNode, obj map[string]any) error {
+	if err := in.cut(); err != nil {
+		return err
+	}
 	n.records++
 	for _, k := range sortedKeys(obj) {
 		at := n.path + "/" + k
@@ -280,6 +335,10 @@ func (in *jsonInferrer) record(n *jsonNode, obj map[string]any) error {
 func (in *jsonInferrer) member(n *jsonNode, k, at string, v any) error {
 	m := n.members[k]
 	if m == nil {
+		in.nodes++
+		if in.maxNodes > 0 && in.nodes > in.maxNodes {
+			return in.fail(at, "the samples give more than %d schema nodes, the most this inference takes", in.maxNodes)
+		}
 		m = &jsonMember{}
 		n.members[k] = m
 	}
@@ -289,7 +348,11 @@ func (in *jsonInferrer) member(n *jsonNode, k, at string, v any) error {
 			return nil
 		}
 		if m.kind != kind {
-			return in.fail(at, "the value is %s here but %s in sample %s: the JSON schema inferrer can't give one path two kinds of schema node", kindPhrase(kind), kindPhrase(m.kind), m.sample)
+			msg := fmt.Sprintf("the value is %s here but %s in sample %s: the JSON schema inferrer can't give one path two kinds of schema node", kindPhrase(kind), kindPhrase(m.kind), m.sample)
+			if (kind == "leaf") != (m.kind == "leaf") && kind != "node" && m.kind != "node" {
+				msg += oneRowHint
+			}
+			return in.fail(at, "%s", msg)
 		}
 		return nil
 	}
@@ -322,7 +385,7 @@ func (in *jsonInferrer) member(n *jsonNode, k, at string, v any) error {
 			}
 			switch m.kind {
 			case "leaf":
-				return in.fail(at, "the value is an empty array here but a single value in sample %s", m.sample)
+				return in.fail(at, "the value is an empty array here but a single value in sample %s"+oneRowHint, m.sample)
 			case "node":
 				m.node.array = true
 				m.node.present++
@@ -394,7 +457,7 @@ func (in *jsonInferrer) member(n *jsonNode, k, at string, v any) error {
 		return nil
 	default:
 		if m.empty != "" && m.kind == "" {
-			return in.fail(at, "the value is a single value here but an empty array in sample %s", m.empty)
+			return in.fail(at, "the value is a single value here but an empty array in sample %s"+oneRowHint, m.empty)
 		}
 		if err := setKind("leaf"); err != nil {
 			return err
@@ -406,6 +469,10 @@ func (in *jsonInferrer) member(n *jsonNode, k, at string, v any) error {
 		return in.value(m.leaf, at, val)
 	}
 }
+
+// oneRowHint ends a refusal of a path that is a single value in one
+// sample and an array in another.
+const oneRowHint = " (NX-OS gives a one-element list as a single value and a longer one as an array: if this is such a leaf-list, the JSON schema inferrer can't tell it from a value whose type changed, and refuses rather than guess)"
 
 func kindPhrase(kind string) string {
 	switch kind {
@@ -543,9 +610,9 @@ func (in *jsonInferrer) tree(n *jsonNode, parent *inferNode) (*inferNode, error)
 	out.records = n.records
 	if parent != nil && !n.array {
 		out.container = true
-		// A container missing from some record of its parent, or inside
-		// one, has no mandatory leaf: one would make it mandatory too.
-		out.noMandatory = n.present < parent.records || (parent.container && parent.noMandatory)
+		// A container missing from some record of its parent is a presence
+		// container: its mandatory leaves are required only where it is.
+		out.presence = n.present < parent.records
 	}
 	if len(n.members) == 0 {
 		what := "object"
@@ -605,8 +672,12 @@ func (l *jsonLeaf) leafType(at string) (leafType, error) {
 	return leafType{}, inferFail("%s: no value sampled here, so there is nothing to type", at)
 }
 
-// keys adds the candidate keys of every list at or under n.
-func (in *jsonInferrer) keys(n *jsonNode, path string, out *[]KeyCandidate) {
+// keys adds the candidate keys of every list at or under n, and the path of
+// every container under it, to res.
+func (in *jsonInferrer) keys(n *jsonNode, path string, res *JSONInferResult) {
+	if n != in.top && !n.array {
+		res.SingleObjectPaths = append(res.SingleObjectPaths, path)
+	}
 	if n.array && n.records > 0 {
 		var leaves []string
 		for _, k := range sortedKeys(n.members) {
@@ -616,12 +687,12 @@ func (in *jsonInferrer) keys(n *jsonNode, path string, out *[]KeyCandidate) {
 			}
 		}
 		if len(leaves) > 0 {
-			*out = append(*out, KeyCandidate{List: path, Leaves: leaves})
+			res.KeyCandidates = append(res.KeyCandidates, KeyCandidate{List: path, Leaves: leaves})
 		}
 	}
 	for _, k := range sortedKeys(n.members) {
 		if m := n.members[k]; m.node != nil {
-			in.keys(m.node, path+"/"+k, out)
+			in.keys(m.node, path+"/"+k, res)
 		}
 	}
 }

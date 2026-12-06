@@ -55,14 +55,18 @@ module nokia-sr-linux-show-interface {
         mandatory true;
       }
       container statistics {
+        presence "not in every record of its parent in the samples";
         leaf in-errors {
           type uint32;
+          mandatory true;
         }
         leaf in-octets {
           type uint32;
+          mandatory true;
         }
         leaf out-octets {
           type uint32;
+          mandatory true;
         }
       }
       list subinterfaces {

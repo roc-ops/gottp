@@ -268,13 +268,14 @@ func (e *env) runSchemaInferJSON(jf jsonInferFlags, libFlag string, replace bool
 			Path    string `json:"path"`
 		}
 		o := struct {
-			DryRun        bool                  `json:"dry_run"`
-			File          fileOut               `json:"file"`
-			KeyCandidates []parser.KeyCandidate `json:"key_candidates"`
-			Module        string                `json:"module"`
-			Namespace     string                `json:"namespace"`
-			Unchanged     bool                  `json:"unchanged"`
-		}{DryRun: dryRun, File: fileOut{Content: string(res.Schema), Path: out}, KeyCandidates: res.KeyCandidates, Module: res.Module, Namespace: res.Namespace, Unchanged: unchanged}
+			DryRun            bool                  `json:"dry_run"`
+			File              fileOut               `json:"file"`
+			KeyCandidates     []parser.KeyCandidate `json:"key_candidates"`
+			Module            string                `json:"module"`
+			Namespace         string                `json:"namespace"`
+			SingleObjectPaths []string              `json:"single_object_paths"`
+			Unchanged         bool                  `json:"unchanged"`
+		}{DryRun: dryRun, File: fileOut{Content: string(res.Schema), Path: out}, KeyCandidates: res.KeyCandidates, Module: res.Module, Namespace: res.Namespace, SingleObjectPaths: res.SingleObjectPaths, Unchanged: unchanged}
 		return e.json(o)
 	}
 	switch {
@@ -294,13 +295,20 @@ func (e *env) runSchemaInferJSON(jf jsonInferFlags, libFlag string, replace bool
 			e.printf("  %s: %s\n", k.List, strings.Join(k.Leaves, ", "))
 		}
 	}
+	if len(res.SingleObjectPaths) > 0 {
+		e.printf("containers (an object in every sample, never an array; if one is a table with one row, add a sample with two rows to make it a list):\n")
+		for _, p := range res.SingleObjectPaths {
+			e.printf("  %s\n", p)
+		}
+	}
 	return nil
 }
 
 // jsonNamespaceBase is the namespace base of a JSON-inferred schema with
-// no --namespace-base: the library's for the platform (its platform.yaml
-// override, else library.yaml's) when --library is given or the working
-// folder is in a library, else DefaultNamespaceBase.
+// no --namespace-base: when --library is given or the working folder is in
+// a library, the platform's (its platform.yaml override, else
+// library.yaml's), matched by cleaned name; a library that doesn't load or
+// has no such platform is refused. With no library, DefaultNamespaceBase.
 func (e *env) jsonNamespaceBase(libFlag, platform string) (string, error) {
 	root := ""
 	if libFlag != "" {
@@ -324,9 +332,10 @@ func (e *env) jsonNamespaceBase(libFlag, platform string) (string, error) {
 		return "", le
 	}
 	for _, p := range lib.Platforms {
-		if p.Config.Platform == platform {
+		// Matched as the module name is made: by the cleaned name.
+		if parser.CleanName(p.Config.Platform) == parser.CleanName(platform) {
 			return p.NamespaceBase(lib.Config), nil
 		}
 	}
-	return lib.Config.NamespaceBase(), nil
+	return "", broken("library %s has no platform %q (none whose cleaned name is %q), so the schema's namespace base can't be told: pass --namespace-base to give it", root, platform, parser.CleanName(platform))
 }

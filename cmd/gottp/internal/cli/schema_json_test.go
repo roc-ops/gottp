@@ -94,17 +94,40 @@ func TestSchemaInferJSONFormatAndDryRun(t *testing.T) {
 	}
 }
 
-// In a library, the namespace base is the platform's.
+// In a library, the namespace base is the platform's, matched by cleaned
+// name as the module name is made; a platform the library lacks is refused.
 func TestSchemaInferJSONLibraryNamespace(t *testing.T) {
 	root := inferLibrary(t, "", "")
 	writeTree(t, root, map[string]string{"../many.json": nxosMany})
-	r := run(t, root, "schema", "infer", "--json", "--dry-run", "--platform", "Example OS", "--command-stem", "show interface brief", "--out", "../s.yang", "../many.json")
-	if r.code != 0 || !strings.Contains(r.stdout, "namespace urn:example:os:example-os:show-interface-brief") {
+	for _, plat := range []string{"Example OS", "example-os", "example os", "EXAMPLE OS"} {
+		r := run(t, root, "schema", "infer", "--json", "--dry-run", "--platform", plat, "--command-stem", "show interface brief", "--out", "../s.yang", "../many.json")
+		if r.code != 0 || !strings.Contains(r.stdout, "module example-os-show-interface-brief, namespace urn:example:os:example-os:show-interface-brief") {
+			t.Errorf("--platform %q: %+v", plat, r)
+		}
+	}
+	r := run(t, root, "schema", "infer", "--json", "--dry-run", "--platform", "Other OS", "--command-stem", "show interface brief", "--out", "../s.yang", "../many.json")
+	if r.code != 2 || !strings.Contains(r.stderr, `no platform "Other OS"`) || !strings.Contains(r.stderr, "--namespace-base") {
+		t.Fatalf("unknown platform: %+v", r)
+	}
+	r = run(t, root, "schema", "infer", "--json", "--dry-run", "--platform", "Other OS", "--namespace-base", "urn:x", "--command-stem", "show interface brief", "--out", "../s.yang", "../many.json")
+	if r.code != 0 || !strings.Contains(r.stdout, "namespace urn:x:other-os:show-interface-brief") {
+		t.Fatalf("--namespace-base: %+v", r)
+	}
+}
+
+// A path that is an object in every sample is reported as a container.
+func TestSchemaInferJSONSingleObjectPaths(t *testing.T) {
+	dir := jsonSampleDir(t)
+	r := run(t, dir, "schema", "infer", "--json", "--dry-run", "--platform", "nxos", "--command-stem", "c", "--out", "s.yang", "one.json")
+	if r.code != 0 || !strings.Contains(r.stdout, "containers (an object in every sample, never an array;") || !strings.Contains(r.stdout, "  /nxos-c:c/TABLE_interface/ROW_interface\n") {
 		t.Fatalf("%+v", r)
 	}
-	r = run(t, root, "schema", "infer", "--json", "--dry-run", "--platform", "Other OS", "--command-stem", "show interface brief", "--out", "../s.yang", "../many.json")
-	if r.code != 0 || !strings.Contains(r.stdout, "namespace urn:gottp:parser:other-os:show-interface-brief") {
-		t.Fatalf("%+v", r)
+	r = run(t, dir, "schema", "infer", "--json", "--dry-run", "--format", "json", "--platform", "nxos", "--command-stem", "c", "--out", "s.yang", "one.json", "many.json")
+	var out struct {
+		SingleObjectPaths []string `json:"single_object_paths"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil || len(out.SingleObjectPaths) != 1 || out.SingleObjectPaths[0] != "/nxos-c:c/TABLE_interface" {
+		t.Fatalf("%v %+v", err, r)
 	}
 }
 

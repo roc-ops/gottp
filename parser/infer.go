@@ -449,11 +449,11 @@ type inferNode struct {
 	leaves   map[string]*inferLeaf
 	children map[string]*inferNode
 	// container makes the node a YANG container, not a list (the JSON
-	// inferrer's objects); noMandatory keeps the mandatory rule off its
-	// leaves (a container not present in every record of its parent, or
-	// inside one: a mandatory leaf would make it mandatory too).
-	container   bool
-	noMandatory bool
+	// inferrer's objects); presence makes it a presence container (one not
+	// in every record of its parent), so a mandatory leaf under it is
+	// required only where it is present (RFC 7950 7.5.1).
+	container bool
+	presence  bool
 	// groups are the template groups whose records the list holds.
 	groups  []*tmplGroup
 	records int
@@ -705,6 +705,9 @@ func (n *inferNode) write(b *bytes.Buffer, indent string) {
 		kw = "container"
 	}
 	fmt.Fprintf(b, "%s%s %s {\n", indent, kw, n.name)
+	if n.presence {
+		fmt.Fprintf(b, "%s  presence \"not in every record of its parent in the samples\";\n", indent)
+	}
 	n.writeBody(b, indent+"  ")
 	fmt.Fprintf(b, "%s}\n", indent)
 }
@@ -723,7 +726,7 @@ func (n *inferNode) writeBody(b *bytes.Buffer, in string) {
 		} else {
 			fmt.Fprintf(b, "%s  type %s;\n", in, l.typ.base)
 		}
-		if !l.typ.list && !n.noMandatory && n.records > 0 && l.seen == n.records {
+		if !l.typ.list && n.records > 0 && l.seen == n.records {
 			fmt.Fprintf(b, "%s  mandatory true;\n", in)
 		}
 		fmt.Fprintf(b, "%s}\n", in)

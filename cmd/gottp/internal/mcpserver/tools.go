@@ -110,7 +110,7 @@ func (s *server) register() {
 	addTool(s, ToolParse, "Run gate 1 and gate 2 on one sample and return the output (never compares). The template is the stored one, or a draft you pass; the sample is one of the parser's samples, or text you pass (for a multi-input parser, inputs: one capture per declared input, {input name: text}). With source_map, the result also maps each sample line to the template lines that matched it. "+SamplesVersusInputs, s.parse)
 	addTool(s, ToolCheck, "Check a stored parser, or a draft template (and schema) against a stored parser's samples: gate 1, gate 2 and the compare with each approved output. A failing parser is a successful result holding failure reports.", s.check)
 	addTool(s, ToolInferSchema, "Infer a parser's schema.yang (and the template's yang= binding) from its template, stored or draft, and the output of every sample. Returns the text; writes nothing.", s.inferSchema)
-	addTool(s, ToolInferSchemaJSON, "Infer a command's YANG schema from samples of its native JSON output (NX-OS | json, SR Linux | as json, EOS | json; not Junos), which you pass as {sample name: JSON text}. The schema is named as infer_schema names one (module <platform>-<command_stem>) and is proved: every sample, as it is, passes gate 2 against it. Objects become containers, arrays of objects lists (an object where another sample has an array is one entry of that list), arrays of values leaf-lists; integers become uint32 or int32, booleans boolean, strings string or an IP, prefix or MAC typedef when every value is one. It refuses, naming the path, rather than guess: a null, a non-integer number, an integer past 32 bits, a member name that isn't a YANG identifier, different JSON types at one path, a path that is only ever empty. Each list's candidate keys are reported and never written. Returns the text; writes nothing.", s.inferSchemaJSON)
+	addTool(s, ToolInferSchemaJSON, "Infer a command's YANG schema from samples of its native JSON output (NX-OS | json, SR Linux | as json, EOS | json; not Junos), which you pass as {sample name: JSON text}. The schema is named as infer_schema names one (module <platform>-<command_stem>) and is proved: every sample, as it is, passes gate 2 against it. Objects become containers, arrays of objects lists (an object where another sample has an array is one entry of that list), arrays of values leaf-lists; integers become uint32 or int32, booleans boolean, strings string or an IP, prefix or MAC typedef when every value is one. It refuses, naming the path, rather than guess: a null, a non-integer number, an integer past 32 bits, a member name that isn't a YANG identifier, different JSON types at one path, a path that is only ever empty. Each list's candidate keys are reported and never written, and so is each container (single_object_paths: a path that is an object in every sample, as a one-row table is; a sample with two rows makes it a list). Samples give at most "+strconv.Itoa(MaxJSONInferNodes)+" schema nodes. Returns the text; writes nothing.", s.inferSchemaJSON)
 	addTool(s, ToolRunTests, "Run the test runner over the whole library, or over the platform, software version and parser folders named. A parser whose current template was generated, by a model or the heuristic generator, and no person has approved is reported unapproved only: no sample results, failures or reports.", s.runTests)
 	addTool(s, ToolCoverage, "Report what the samples exercise, over the whole library or the platform, software version and parser folders named: each template line that can match, with how many sample lines it matched and in which samples (0 is a gap); each sample's lines as matched, ignored (by a void group) or unmatched, with the unmatched lines' numbers; each schema leaf, with whether an approved output fills it; and percentages per parser and for the selection. Counts come from the engine's own matches; never sample text. A parser whose current template was generated, by a model or the heuristic generator, and no person has approved is reported unapproved only, with no counts.", s.coverage)
 	addTool(s, ToolReduce, "Cut a failing sample down to a small anonymized sample that still shows the same failure (the same fingerprint: the same rule on the same template line or schema node), to file or to fix the template from without the original capture. The sample is one of the parser's samples, or text you pass (for a multi-input parser, inputs: one capture per declared input; a capture the failure doesn't need is dropped, left empty). fingerprint picks the failure when the sample has more than one. budget bounds the parses the search runs (at most and by default "+strconv.Itoa(guard.DefaultReduceBudget)+"); when it runs out, the smallest reproduction found is returned with budget_exhausted. The result holds the reduced sample, the failure it reproduces, counts (lines before and after, parse runs) and a failure report with the template and schema excerpts around the failure; never the text removed. A reduction that wouldn't reproduce once anonymized, or that the sample guard blocks, is an error with no sample. Writes nothing.", s.reduce)
@@ -842,7 +842,13 @@ type inferJSONResult struct {
 	Namespace     string                `json:"namespace,omitempty"`
 	Passed        bool                  `json:"passed"`
 	Schema        string                `json:"schema,omitempty"`
+	// SingleObjectPaths are the containers: paths every sample gives as an
+	// object, never an array (a one-row table among them).
+	SingleObjectPaths []string `json:"single_object_paths"`
 }
+
+// MaxJSONInferNodes bounds the schema nodes infer_schema_json infers.
+const MaxJSONInferNodes = 5000
 
 func (s *server) inferSchemaJSON(ctx context.Context, in inferJSONInput) (*reply, error) {
 	if in.Platform == "" || in.CommandStem == "" {
@@ -871,19 +877,22 @@ func (s *server) inferSchemaJSON(ctx context.Context, in inferJSONInput) (*reply
 		if err != nil {
 			return nil, failf(fsys, "the library doesn't load, so the schema's namespace can't be told (pass namespace_base to give it): %v", err)
 		}
-		base = lib.Config.NamespaceBase()
 		for _, p := range lib.Platforms {
-			if p.Config.Platform == in.Platform {
+			// Matched as the module name is made: by the cleaned name.
+			if parser.CleanName(p.Config.Platform) == parser.CleanName(in.Platform) {
 				base = p.NamespaceBase(lib.Config)
 			}
+		}
+		if base == "" {
+			return nil, failf(fsys, "the library has no platform %q (none whose cleaned name is %q), so the schema's namespace base can't be told: pass namespace_base to give it", in.Platform, parser.CleanName(in.Platform))
 		}
 	}
 	samples := make([]parser.JSONSample, 0, len(in.Samples))
 	for _, n := range sortedKeysOf(in.Samples) {
 		samples = append(samples, parser.JSONSample{Name: n, Data: []byte(in.Samples[n])})
 	}
-	out := &inferJSONResult{Failures: []parser.Failure{}, FormatVersion: parser.ResultFormatVersion, KeyCandidates: []parser.KeyCandidate{}, Kind: KindInferSchemaJSON, LibraryDigest: v.digest, LibraryID: v.id}
-	res, err := parser.InferJSONSchema(samples, parser.JSONInferOptions{Platform: in.Platform, CommandStem: in.CommandStem, NamespaceBase: base, Revision: rev})
+	out := &inferJSONResult{Failures: []parser.Failure{}, FormatVersion: parser.ResultFormatVersion, KeyCandidates: []parser.KeyCandidate{}, SingleObjectPaths: []string{}, Kind: KindInferSchemaJSON, LibraryDigest: v.digest, LibraryID: v.id}
+	res, err := parser.InferJSONSchema(samples, parser.JSONInferOptions{Platform: in.Platform, CommandStem: in.CommandStem, NamespaceBase: base, Revision: rev, MaxNodes: MaxJSONInferNodes, Limits: limitsOf(ctx)})
 	var ie *parser.InferError
 	switch {
 	case errors.As(err, &ie):
@@ -895,7 +904,7 @@ func (s *server) inferSchemaJSON(ctx context.Context, in inferJSONInput) (*reply
 	default:
 		out.Passed = true
 		out.Module, out.Namespace, out.Schema = res.Module, res.Namespace, string(res.Schema)
-		out.KeyCandidates = res.KeyCandidates
+		out.KeyCandidates, out.SingleObjectPaths = res.KeyCandidates, res.SingleObjectPaths
 	}
 	// Everything in the reply is built from the samples the LLM passed
 	// (and the library's namespace base, which holds no sample data).

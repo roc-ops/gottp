@@ -2,6 +2,7 @@ package parser_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"os"
@@ -189,23 +190,98 @@ func TestInferJSONSchemaTypedefs(t *testing.T) {
 	}
 }
 
-// A container not in every record of its parent has no mandatory leaf,
-// even under it: one would make the container mandatory too.
-func TestInferJSONSchemaOptionalContainer(t *testing.T) {
+// A container not in every record of its parent is a presence container
+// and keeps its mandatory leaves: they bind only where it is. Both samples
+// pass gate 2 (the inferrer's proof).
+func TestInferJSONSchemaPresenceContainer(t *testing.T) {
 	res, err := parser.InferJSONSchema([]parser.JSONSample{
+		{Name: "a", Data: []byte(`{"c":{"x":1,"y":2}}`)},
+		{Name: "b", Data: []byte(`{}`)},
+	}, jsonOpts("p", "t"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `  container t {
+    config false;
+    container c {
+      presence "not in every record of its parent in the samples";
+      leaf x {
+        type uint32;
+        mandatory true;
+      }
+      leaf y {
+        type uint32;
+        mandatory true;
+      }
+    }
+  }
+`
+	if !strings.Contains(string(res.Schema), want) {
+		t.Errorf("schema lacks\n%s\ngot:\n%s", want, res.Schema)
+	}
+
+	// Nested and in a list: a container in every record of its parent is
+	// no presence container, even inside one that is.
+	res, err = parser.InferJSONSchema([]parser.JSONSample{
 		{Name: "a", Data: []byte(`{"rows": [{"name": "x", "stats": {"in": 1, "deep": {"n": 2}}}, {"name": "y"}], "sys": {"id": "a"}}`)},
 	}, jsonOpts("p", "c"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(res.Schema)
-	for _, leaf := range []string{"in", "n"} {
-		if strings.Contains(s, "leaf "+leaf+" {\n          type uint32;\n          mandatory") || strings.Contains(s, "leaf "+leaf+" {\n            type uint32;\n            mandatory") {
-			t.Errorf("leaf %s is mandatory under an optional container:\n%s", leaf, s)
+	for _, want := range []string{
+		"container stats {\n        presence ",
+		"container deep {\n          leaf n {\n            type uint32;\n            mandatory true;",
+		"leaf in {\n          type uint32;\n          mandatory true;",
+		"container sys {\n      leaf id {\n        type string;\n        mandatory true;",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("schema lacks %q:\n%s", want, s)
 		}
 	}
-	if !strings.Contains(s, "leaf id {\n        type string;\n        mandatory true;") {
-		t.Errorf("a container in every record keeps its mandatory leaves:\n%s", s)
+}
+
+// Every container is reported: a path only ever an object, as a one-row
+// table is, written as a container.
+func TestInferJSONSchemaSingleObjectPaths(t *testing.T) {
+	res, err := parser.InferJSONSchema(readJSONSamples(t, "nxos-show-interface-brief-one.json"), jsonOpts("nxos", "show interface brief"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(res.Schema), "container ROW_interface {") {
+		t.Errorf("one-row table is not a container:\n%s", res.Schema)
+	}
+	want := []string{"/nxos-show-interface-brief:show-interface-brief/TABLE_interface", "/nxos-show-interface-brief:show-interface-brief/TABLE_interface/ROW_interface"}
+	if !reflect.DeepEqual(res.SingleObjectPaths, want) {
+		t.Errorf("single object paths %v, want %v", res.SingleObjectPaths, want)
+	}
+	// With a many-row sample the table is a list, and not reported.
+	res, err = parser.InferJSONSchema(readJSONSamples(t, "nxos-show-interface-brief-one.json", "nxos-show-interface-brief-many.json"), jsonOpts("nxos", "show interface brief"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/nxos-show-interface-brief:show-interface-brief/TABLE_interface"}; !reflect.DeepEqual(res.SingleObjectPaths, want) {
+		t.Errorf("single object paths %v, want %v", res.SingleObjectPaths, want)
+	}
+}
+
+// MaxNodes and Limits bound a run.
+func TestInferJSONSchemaBounds(t *testing.T) {
+	s := []parser.JSONSample{{Name: "a", Data: []byte(`{"a": 1, "b": 2, "c": {"d": 3}}`)}}
+	o := jsonOpts("p", "c")
+	o.MaxNodes = 3
+	if _, err := parser.InferJSONSchema(s, o); err == nil || !strings.Contains(err.Error(), "more than 3 schema nodes") {
+		t.Errorf("MaxNodes 3: %v", err)
+	}
+	o.MaxNodes = 4
+	if _, err := parser.InferJSONSchema(s, o); err != nil {
+		t.Errorf("MaxNodes 4: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	o.Limits = &parser.Limits{Context: ctx}
+	if _, err := parser.InferJSONSchema(s, o); err == nil || !o.Limits.Exceeded() {
+		t.Errorf("cancelled: %v, exceeded %v", err, o.Limits.Exceeded())
 	}
 }
 
@@ -258,7 +334,7 @@ func TestInferJSONSchemaRefuses(t *testing.T) {
 		{"string and number", []sample{{"a", []byte(`{"mtu": 1500}`)}, {"b", []byte(`{"mtu": "1500"}`)}}, []string{"sample b", "/mtu", "a string here but a number in sample a"}},
 		{"bool and string", []sample{{"a", []byte(`{"rows": [{"up": true}, {"up": "yes"}]}`)}}, []string{"/rows/up", "a string here but a boolean"}},
 		{"object and scalar", []sample{{"a", []byte(`{"t": {"r": 1}}`)}, {"b", []byte(`{"t": 1}`)}}, []string{"sample b", "/t", "single value here but an object"}},
-		{"scalar and array", []sample{{"a", []byte(`{"t": "x"}`)}, {"b", []byte(`{"t": ["x"]}`)}}, []string{"/t", "array of single values here but a single value"}},
+		{"scalar and array", []sample{{"a", []byte(`{"t": "x"}`)}, {"b", []byte(`{"t": ["x"]}`)}}, []string{"/t", "array of single values here but a single value", "NX-OS gives a one-element list"}},
 		{"empty array and scalar", []sample{{"a", []byte(`{"t": []}`)}, {"b", []byte(`{"t": "x"}`)}}, []string{"/t", "empty array in sample a"}},
 		{"scalar and empty array", []sample{{"a", []byte(`{"t": "x"}`)}, {"b", []byte(`{"t": []}`)}}, []string{"/t", "empty array here"}},
 		{"non-integer", []sample{{"a", []byte(`{"rows": [{"load": 1}, {"load": 0.25}]}`)}}, []string{"/rows/load", "0.25 is not an integer"}},
