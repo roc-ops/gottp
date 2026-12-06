@@ -361,6 +361,8 @@ func (c *comparer) children(o, n *yang.Entry, path, prefix string) {
 				c.compatible(show, "a new case %q", name)
 			case mandatoryNode(nc):
 				c.incompatible(show, "a new mandatory %s: data valid for the earlier revision lacks it", entryKind(nc))
+			case refinedUses(nc):
+				c.incompatible(show, "a new %s holding a uses with a refine or augment, which may make a node mandatory (the classifier doesn't apply refines or a uses' augments): it counts as incompatible", entryKind(nc))
 			default:
 				c.compatible(show, "a new optional %s", entryKind(nc))
 			}
@@ -368,6 +370,43 @@ func (c *comparer) children(o, n *yang.Entry, path, prefix string) {
 			c.node(oc, nc, p, prefix)
 		}
 	}
+}
+
+// refinedUses reports whether a new node's subtree, above any presence
+// container, brings in a grouping through a uses with a refine or an
+// augment: either can make a node mandatory, and neither is applied to the
+// entries compared.
+func refinedUses(e *yang.Entry) bool {
+	if entryKind(e) == "container" {
+		if s := entryStatement(e); s != nil && sub(s, "presence") != nil {
+			return false
+		}
+	}
+	for _, u := range e.Uses {
+		if u.Uses != nil && (len(u.Uses.Refine) > 0 || u.Uses.Augment != nil) {
+			return true
+		}
+	}
+	if s := entryStatement(e); s != nil && usesRefined(s) {
+		return true
+	}
+	for _, ch := range e.Dir {
+		if !skipEntry(ch) && refinedUses(ch) {
+			return true
+		}
+	}
+	return false
+}
+
+// usesRefined reports whether a statement has a uses with a refine or an
+// augment directly under it.
+func usesRefined(s *yang.Statement) bool {
+	for _, u := range subs(s, "uses") {
+		if sub(u, "refine") != nil || sub(u, "augment") != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // mandatoryNode reports whether e is a mandatory node (RFC 7950 section
@@ -510,10 +549,33 @@ func (c *comparer) node(o, n *yang.Entry, path, prefix string) {
 	}
 
 	// Anything else the node holds, as text.
+	c.otherStatements(os, ns, show, nodeKeywords)
+	c.nested(os, ns, show)
+	c.usesOf(os, ns, show)
+
+	if o.Dir != nil || n.Dir != nil {
+		c.children(o, n, path, prefix)
+	}
+}
+
+// groupingKeywords are the substatements of a grouping compared other
+// than as text: its data nodes (through its entries) and its own
+// typedefs and groupings (nested).
+var groupingKeywords = map[string]bool{
+	"description": true, "reference": true, "status": true, "uses": true,
+	"container": true, "leaf": true, "leaf-list": true, "list": true, "choice": true,
+	"anydata": true, "anyxml": true, "typedef": true, "grouping": true,
+}
+
+// otherStatements compares, as text, the substatements of two statements
+// that handled doesn't name (an action, a notification, an extension
+// statement): a change other than to descriptions and references is
+// unclassified.
+func (c *comparer) otherStatements(os, ns *yang.Statement, path string, handled map[string]bool) {
 	other := func(s *yang.Statement) []*yang.Statement {
 		var out []*yang.Statement
 		for _, x := range s.SubStatements() {
-			if !nodeKeywords[x.Keyword] {
+			if !handled[x.Keyword] {
 				out = append(out, x)
 			}
 		}
@@ -521,16 +583,46 @@ func (c *comparer) node(o, n *yang.Entry, path, prefix string) {
 	}
 	if a, b := other(os), other(ns); !equalStatements(a, b) {
 		if equalStatementsMeta(a, b) {
-			c.patch(show, "a description or reference changed")
+			c.patch(path, "a description or reference changed")
 		} else {
-			c.unclassified(show, "a statement the classifier doesn't compare ("+keywords(a, b)+")")
+			c.unclassified(path, "a statement the classifier doesn't compare ("+keywords(a, b)+")")
 		}
 	}
-	c.usesOf(os, ns, show)
+}
 
-	if o.Dir != nil || n.Dir != nil {
-		c.children(o, n, path, prefix)
+// nested compares the typedefs and groupings two statements define
+// themselves. What they define is compared where a data node uses it, but
+// an action or a notification in the statement's subtree may use them
+// too, and those are compared only as text: then any change to them other
+// than to descriptions and references is unclassified.
+func (c *comparer) nested(os, ns *yang.Statement, path string) {
+	if !hasOperation(os) && !hasOperation(ns) {
+		return
 	}
+	defs := func(s *yang.Statement) []*yang.Statement {
+		var out []*yang.Statement
+		for _, x := range s.SubStatements() {
+			if x.Keyword == "typedef" || x.Keyword == "grouping" {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	a, b := defs(os), defs(ns)
+	if !equalStatements(a, b) && !equalStatementsMeta(a, b) {
+		c.unclassified(path, "a typedef or grouping defined here, which an action or notification here may use,")
+	}
+}
+
+// hasOperation reports whether an action or notification is anywhere
+// under s.
+func hasOperation(s *yang.Statement) bool {
+	for _, x := range s.SubStatements() {
+		if x.Keyword == "action" || x.Keyword == "notification" || hasOperation(x) {
+			return true
+		}
+	}
+	return false
 }
 
 func mandatoryOf(e *yang.Entry, s *yang.Statement) bool {
@@ -558,6 +650,7 @@ func (c *comparer) status(path, a, b string) {
 // leaf compares two leaves or leaf-lists: type, default and units.
 func (c *comparer) leaf(o, n *yang.Entry, os, ns *yang.Statement, path string) {
 	c.typ(o.Type, n.Type, path, "")
+	c.typeText(leafTypeStmt(o), leafTypeStmt(n), path)
 	od, nd := defaults(o), defaults(n)
 	switch {
 	case len(od) == 0 && len(nd) > 0:
@@ -660,6 +753,72 @@ func (c *comparer) typ(o, n *yang.YangType, path, where string) {
 			c.unclassified(path, "its type"+where)
 		}
 	}
+}
+
+// leafTypeStmt is a leaf's or leaf-list's type statement, or nil.
+func leafTypeStmt(e *yang.Entry) *yang.Type {
+	if l, ok := e.Node.(*yang.Leaf); ok {
+		return l.Type
+	}
+	if l, ok := e.Node.(*yang.LeafList); ok {
+		return l.Type
+	}
+	return nil
+}
+
+// typeText compares what a type holds that typ doesn't model: a
+// pattern's modifier, an enum's or bit's if-feature or status, an
+// extension statement, anything else, through every typedef the type is
+// derived from and every union member. Any difference is unclassified.
+// Descriptions, references, error-message and error-app-tag may differ.
+func (c *comparer) typeText(o, n *yang.Type, path string) {
+	if a, b := typeUnmodeled(o, map[*yang.Type]bool{}), typeUnmodeled(n, map[*yang.Type]bool{}); a != b {
+		c.unclassified(path, "a part of its type the classifier doesn't model (a pattern's modifier, an enum's or bit's if-feature or status, an extension statement)")
+	}
+}
+
+// typeModeled are the statements inside a type that typ compares; their
+// own substatements are still searched.
+var typeModeled = map[string]bool{
+	"range": true, "length": true, "pattern": true, "enum": true, "bit": true, "value": true,
+	"position": true, "fraction-digits": true, "path": true, "require-instance": true, "base": true,
+}
+
+// typeFree may differ freely inside a type.
+var typeFree = map[string]bool{"description": true, "reference": true, "error-message": true, "error-app-tag": true}
+
+func typeUnmodeled(t *yang.Type, seen map[*yang.Type]bool) string {
+	if t == nil || seen[t] {
+		return ""
+	}
+	seen[t] = true
+	var b strings.Builder
+	if s := t.Statement(); s != nil {
+		var walk func(s *yang.Statement, where string)
+		walk = func(s *yang.Statement, where string) {
+			for _, x := range s.SubStatements() {
+				switch {
+				case x.Keyword == "type" || typeFree[x.Keyword]:
+				case typeModeled[x.Keyword]:
+					walk(x, where+"/"+x.Keyword+" "+x.Argument)
+				default:
+					b.WriteString(where + ":" + canonical(x, true) + "\n")
+				}
+			}
+		}
+		walk(s, "")
+	}
+	for i, m := range t.Type {
+		if inner := typeUnmodeled(m, seen); inner != "" {
+			b.WriteString(fmt.Sprintf("member %d{%s}", i, inner))
+		}
+	}
+	// What a typedef holds counts as if written in place, so replacing an
+	// inline type with an equal typedef is no change.
+	if t.YangType != nil && t.YangType.Base != nil && t.YangType.Base != t {
+		b.WriteString(typeUnmodeled(t.YangType.Base, seen))
+	}
+	return b.String()
 }
 
 func typeName(t *yang.YangType) string {
@@ -859,6 +1018,7 @@ func (c *comparer) typedefs(om, nm *yang.Module) {
 			continue
 		}
 		c.typ(o.YangType, n.YangType, p, "")
+		c.typeText(o.Type, n.Type, p)
 		os, ns := o.Statement(), n.Statement()
 		for _, kw := range []string{"description", "reference"} {
 			if subArg(os, kw) != subArg(ns, kw) {
@@ -912,6 +1072,8 @@ func (c *comparer) groupings(om, nm *yang.Module) {
 		}
 		c.status(p, subArg(os, "status"), subArg(ns, "status"))
 		c.usesOf(os, ns, p)
+		c.otherStatements(os, ns, p, groupingKeywords)
+		c.nested(os, ns, p)
 		c.children(yang.ToEntry(o), yang.ToEntry(n), "", p)
 	}
 	for _, name := range sortedKeys(ng) {

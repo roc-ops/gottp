@@ -259,3 +259,91 @@ func TestClassifySchemaChangeUnclassifiedIsIncompatible(t *testing.T) {
 		t.Fatal("no error for text that isn't YANG")
 	}
 }
+
+// ccModule wraps body in a module.
+func ccModule(body string) string {
+	return "module m {\n  yang-version 1.1;\n  namespace \"urn:example:m\";\n  prefix m;\n  feature f;\n  extension note {\n    argument text;\n  }\n" + body + "}\n"
+}
+
+// Review of #672: changes the classifier missed, each of which must be
+// incompatible.
+func TestClassifySchemaChangeHoles(t *testing.T) {
+	cases := []struct{ name, old, new string }{
+		// B1: what goyang drops inside a type.
+		{"pattern modifier added",
+			"  leaf a {\n    type string {\n      pattern '[a-z]+';\n    }\n  }\n",
+			"  leaf a {\n    type string {\n      pattern '[a-z]+' {\n        modifier invert-match;\n      }\n    }\n  }\n"},
+		{"if-feature on an enum",
+			"  leaf a {\n    type enumeration {\n      enum x;\n      enum y;\n    }\n  }\n",
+			"  leaf a {\n    type enumeration {\n      enum x;\n      enum y {\n        if-feature f;\n      }\n    }\n  }\n"},
+		{"if-feature on an enum in a union member",
+			"  leaf a {\n    type union {\n      type int8;\n      type enumeration {\n        enum x;\n      }\n    }\n  }\n",
+			"  leaf a {\n    type union {\n      type int8;\n      type enumeration {\n        enum x {\n          if-feature f;\n        }\n      }\n    }\n  }\n"},
+		{"if-feature on a bit",
+			"  leaf a {\n    type bits {\n      bit x;\n    }\n  }\n",
+			"  leaf a {\n    type bits {\n      bit x {\n        if-feature f;\n      }\n    }\n  }\n"},
+		{"an enum's status obsolete back to current",
+			"  leaf a {\n    type enumeration {\n      enum x {\n        status obsolete;\n      }\n    }\n  }\n",
+			"  leaf a {\n    type enumeration {\n      enum x;\n    }\n  }\n"},
+		{"an extension inside a type",
+			"  leaf a {\n    type string {\n      m:note \"one\";\n    }\n  }\n",
+			"  leaf a {\n    type string {\n      m:note \"two\";\n    }\n  }\n"},
+		{"a pattern modifier in a typedef",
+			"  typedef t {\n    type string {\n      pattern '[a-z]+';\n    }\n  }\n  leaf a {\n    type t;\n  }\n",
+			"  typedef t {\n    type string {\n      pattern '[a-z]+' {\n        modifier invert-match;\n      }\n    }\n  }\n  leaf a {\n    type t;\n  }\n"},
+		// B2: a grouping's notifications, actions and extensions.
+		{"a grouping's notification",
+			"  grouping g {\n    leaf a {\n      type string;\n    }\n    notification n {\n      leaf x {\n        type string;\n      }\n    }\n  }\n",
+			"  grouping g {\n    leaf a {\n      type string;\n    }\n    notification n {\n      leaf x {\n        type int32;\n      }\n    }\n  }\n"},
+		{"a grouping's action",
+			"  grouping g {\n    leaf a {\n      type string;\n    }\n    action go {\n      input {\n        leaf x {\n          type string;\n        }\n      }\n    }\n  }\n",
+			"  grouping g {\n    leaf a {\n      type string;\n    }\n    action go {\n      input {\n        leaf x {\n          type int32;\n        }\n      }\n    }\n  }\n"},
+		{"a grouping's extension statement",
+			"  grouping g {\n    m:note \"one\";\n    leaf a {\n      type string;\n    }\n  }\n",
+			"  grouping g {\n    m:note \"two\";\n    leaf a {\n      type string;\n    }\n  }\n"},
+		// B3: a nested typedef only a notification uses.
+		{"a nested typedef a notification uses",
+			"  container c {\n    typedef t {\n      type int8;\n    }\n    notification n {\n      leaf x {\n        type t;\n      }\n    }\n  }\n",
+			"  container c {\n    typedef t {\n      type string;\n    }\n    notification n {\n      leaf x {\n        type t;\n      }\n    }\n  }\n"},
+		// B4: a new node that brings in a mandatory node.
+		{"a new container with a refine to mandatory",
+			"  grouping g {\n    leaf x {\n      type string;\n    }\n  }\n  container top {\n    leaf a {\n      type string;\n    }\n  }\n",
+			"  grouping g {\n    leaf x {\n      type string;\n    }\n  }\n  container top {\n    leaf a {\n      type string;\n    }\n    container c {\n      uses g {\n        refine x {\n          mandatory true;\n        }\n      }\n    }\n  }\n"},
+		{"a new container with a refine to min-elements",
+			"  grouping g {\n    leaf-list l {\n      type string;\n    }\n  }\n  container top {\n    leaf a {\n      type string;\n    }\n  }\n",
+			"  grouping g {\n    leaf-list l {\n      type string;\n    }\n  }\n  container top {\n    leaf a {\n      type string;\n    }\n    container c {\n      uses g {\n        refine l {\n          min-elements 1;\n        }\n      }\n    }\n  }\n"},
+		{"a new container whose uses augments in a mandatory leaf",
+			"  grouping g {\n    container in {\n      leaf x {\n        type string;\n      }\n    }\n  }\n  container top {\n    leaf a {\n      type string;\n    }\n  }\n",
+			"  grouping g {\n    container in {\n      leaf x {\n        type string;\n      }\n    }\n  }\n  container top {\n    leaf a {\n      type string;\n    }\n    container c {\n      uses g {\n        augment in {\n          leaf y {\n            type string;\n            mandatory true;\n          }\n        }\n      }\n    }\n  }\n"},
+		{"a new refined container in a used grouping",
+			"  grouping h {\n    leaf x {\n      type string;\n    }\n  }\n  grouping g {\n    leaf a {\n      type string;\n    }\n  }\n  container top {\n    uses g;\n  }\n",
+			"  grouping h {\n    leaf x {\n      type string;\n    }\n  }\n  grouping g {\n    leaf a {\n      type string;\n    }\n    container c {\n      uses h {\n        refine x {\n          mandatory true;\n        }\n      }\n    }\n  }\n  container top {\n    uses g;\n  }\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parser.ClassifySchemaChange([]byte(ccModule(tc.old)), []byte(ccModule(tc.new)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Class != parser.ChangeIncompatible {
+				t.Fatalf("class %s, want incompatible: %+v", got.Class, got.Changes)
+			}
+		})
+	}
+	// Under a new presence container, a refined uses is optional.
+	old := ccModule("  grouping g {\n    leaf x {\n      type string;\n    }\n  }\n  container top {\n    leaf a {\n      type string;\n    }\n  }\n")
+	pres := ccModule("  grouping g {\n    leaf x {\n      type string;\n    }\n  }\n  container top {\n    leaf a {\n      type string;\n    }\n    container c {\n      presence \"on\";\n      uses g {\n        refine x {\n          mandatory true;\n        }\n      }\n    }\n  }\n")
+	got, err := parser.ClassifySchemaChange([]byte(old), []byte(pres))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Class != parser.ChangeCompatible {
+		t.Fatalf("under a new presence container: %s %+v", got.Class, got.Changes)
+	}
+	// And what may differ inside a type: an error-message, a description.
+	a := ccModule("  leaf a {\n    type string {\n      length \"1..8\" {\n        error-message \"too long\";\n      }\n    }\n  }\n")
+	b := ccModule("  leaf a {\n    type string {\n      length \"1..8\" {\n        error-message \"at most 8\";\n        description \"Short.\";\n      }\n    }\n  }\n")
+	if got, err := parser.ClassifySchemaChange([]byte(a), []byte(b)); err != nil || got.Class != parser.ChangePatch {
+		t.Fatalf("an error-message changed: %v %+v", err, got)
+	}
+}
