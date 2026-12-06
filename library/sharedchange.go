@@ -106,16 +106,15 @@ func (w *writeback) sharedOthers() map[string][]*claim {
 			if p.commandDir() != c.cdir {
 				continue
 			}
-			was, now := p.template, p.template
+			was := p.template
 			if c.kind == "s" {
-				was, now = p.schema, p.schema
+				was = p.schema
 			}
 			if was != c.n {
 				continue
 			}
 			if in := w.byDir[dir]; in != nil {
-				now = in.template
-				wants := in.desT
+				now, wants := in.template, in.desT
 				if c.kind == "s" {
 					now, wants = in.schema, in.desS
 				}

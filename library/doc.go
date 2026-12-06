@@ -25,7 +25,10 @@
 // files are allowed anywhere.
 //
 // Writeback maps files written to the view (a parser's manifest, template,
-// samples) to the library's own files; it is how the steps below write.
+// samples) to the library's own files, under the shared-change rule; it is
+// how the steps below write. A template is addressed by platform + command
+// + number (TemplateRef): WriteTemplate writes one, ApproveTemplate
+// approves every software version that uses it.
 //
 // Test is the test runner: it checks every test case of the library, or of
 // the folders selected, and returns the results in a fixed, sorted order.

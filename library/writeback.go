@@ -26,13 +26,13 @@ import (
 //     command, its sensitive tags, and the samples of the parser's
 //     software version), its template's entry in templates.yaml
 //     (provenance, and the revision it fills) and its version list;
-//   - template.ttp and schema.yang are copied on write: the template or
-//     revision the version list names is changed in place only when no
-//     other software version uses it, or every one that does is written
-//     now with the same change (and a revision only when it isn't
-//     published). Otherwise the parser gets an identical template or
-//     revision the command has already, or the next number, and only its
-//     version list is repointed. A template's provenance belongs to it:
+//   - template.ttp and schema.yang: the template or revision the version
+//     list names is changed in place when no other software version uses
+//     it, or every one that does is written now with the same change, or
+//     (the shared-change rule, below) the change passes for each of them;
+//     a published revision never is. Otherwise the parser gets an
+//     identical template or revision the command has already, or the
+//     next number, and only its version list is repointed. A template's provenance belongs to it:
 //     a new gottp_version alone (a stamp) updates its entry in
 //     templates.yaml in place, but a change of what vouches for it
 //     (accepted, generator, ...) is held to the same rule as its bytes,
@@ -58,8 +58,14 @@ import (
 // errors of its layout (a version list or command folder that doesn't
 // add up) is refused: which versions share a file can't be told.
 //
-// This mapping is the bridge for the steps that still write a parser
-// folder, until #660 writes the layout directly.
+// The shared-change rule (ADR 0005): a shared template or draft revision
+// changed for versions the write doesn't write alike is changed in place
+// only when it still passes gate 1, gate 2 and the compare for each of
+// them; otherwise Writeback returns a *SharedChangeError naming them, or,
+// with WritebackOptions.KeepFailing, keeps each of them on it as it was,
+// under a new number. A change that also approves the template (a new
+// accepted) never reaches them: the writing version gets its own copy,
+// unless confirmed command-wide.
 func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]parser.File, error) {
 	var o WritebackOptions
 	for _, x := range opts {
