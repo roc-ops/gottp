@@ -496,6 +496,12 @@ test('padded pairs: a numbered item list field never takes the next label', with
     const r = await gc.checkCandidate(bridge, { samples: [{ name: 's2', text: SW_TEST }] }, tpl, { generator: 'heuristic' });
     assert.equal(r.error, '', tpl);
     for (const v of values(r.samples[0].output)) assert.doesNotMatch(v, /Hashing|\s{2,}/, `${v}\n${tpl}`);
+    // A plain value on new data is still read ("RC4 AES128").
+    const plain = SW_TEST.replace('Encryption   : AES256                 Hashing      : SHA1', 'Encryption   : RC4 AES128\nHashing      : SHA1');
+    const r2 = await gc.checkCandidate(bridge, { samples: [{ name: 's3', text: plain }] }, tpl, { generator: 'heuristic' });
+    const [rec] = records(r2.samples[0].output, 'username');
+    assert.equal(rec.encryption, 'RC4 AES128', tpl);
+    assert.equal(rec.hashing, 'SHA1', tpl);
 }));
 
 // A value on a line of pairs never holds a label ("x Uplink :" before

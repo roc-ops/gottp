@@ -115,9 +115,11 @@
     // 22: lines of several "label : value" pairs (#601): a padded line's
     //    pairs are each a field, read up to the gap before the next label,
     //    a line per form when the pairs differ, a later label a field per
-    //    line it comes on unless it leads a line of its own; items after
-    //    a label with no value are read item by item, a list of numbered
-    //    "name: (1)value" items is one value; a label glued to the block's
+    //    line it comes on unless it leads a line of its own in no record
+    //    that has both; no value of a line of pairs holds a label; items
+    //    after a label with no value are read item by item, a list of
+    //    numbered "name: (1)value" items is one value in the list's own
+    //    shape; a label glued to the block's
     //    colon column joins the padded block. One line repeating in a
     //    record is a list again (sub-blocks repeating under the start line
     //    are not: review 1 of #602); a line once before a run of records
@@ -5112,11 +5114,10 @@
     // line's label words anchor it under gate 1's catch-all rule.
     const TEXT_RE = '\\S+(?: +\\S+)*';
     const OPT_TEXT_RE = `(?:${TEXT_RE})?`;
-    // A list of numbered items ("Parent: (1)none  Tunnel: (1)AES"), as a
-    // pattern: never "AES256   Hashing : SHA1" (review 2 of #602).
-    const ITEM_LIST_RE = '[A-Za-z][^\\s:]*: \\(\\d+\\)\\S*(?: {2,}[A-Za-z][^\\s:]*: \\(\\d+\\)\\S*)*';
-    // Words one space apart, then only such items after a gap: a plain
-    // value or a list (no "|": TTP splits a chain there).
+    // A list of numbered items ("Parent: (1)none  Tunnel: (1)AES") or a
+    // plain value, as a pattern: words one space apart, then only items
+    // "Name: (1)x" after a gap, so never "AES256   Hashing : SHA1" (review
+    // 2 of #602). (No "|": TTP splits a chain there.)
     const ITEMS_OR_WORDS_RE = '\\S+(?: \\S+)*(?: {2,}[A-Za-z][^\\s:]*: \\(\\d+\\)\\S*)*';
     // Words none of which ends in ":" (nor is one): a value that holds no
     // label "Word :" or "Word:" (review 2 of #602).
@@ -5199,9 +5200,9 @@
         // A list of numbered items is one value (review 1 of #602), read
         // in the list's own shape: as rest-of-line text it took the next
         // pair on a line of a plain value ("AES256   Hashing : SHA1",
-        // review 2). Plain values beside it are words one space apart.
+        // review 2). A plain value ("RC4 AES128") is words one space apart.
         if (occ.some(o => LABEL_AFTER_GAP.test(o.value) && !ITEM_LIST.test(o.value))) return { kind: 'text', opt: false, phrase: true };
-        if (occ.some(o => ITEM_LIST.test(o.value))) return { kind: 'text', opt: false, items: true, plain: occ.some(o => !ITEM_LIST.test(o.value)) };
+        if (occ.some(o => ITEM_LIST.test(o.value))) return { kind: 'text', opt: false, items: true };
         // A value that ends in a label ("x Uplink :") reads no word ending
         // in ":" (review 2 of #602): such a line stays unmatched.
         if (occ.some(o => LABEL_END.test(o.value))) return { kind: 'text', opt: false, noLabel: true };
@@ -5278,7 +5279,7 @@
             // apart, maybe none.
             add(spec.opt ? { name: names[0], type: 'cell', opt: true } : { name: names[0], type: 'cell' });
         } else if (spec.kind === 'text' && spec.items) {
-            add({ name: names[0], type: 're', re: spec.plain ? ITEMS_OR_WORDS_RE : ITEM_LIST_RE });
+            add({ name: names[0], type: 're', re: ITEMS_OR_WORDS_RE });
         } else if (spec.kind === 'text' && spec.noLabel) {
             add({ name: names[0], type: 're', re: NO_LABEL_RE });
         } else if (spec.kind === 'text') {
