@@ -1,0 +1,21 @@
+module p {
+  yang-version 1;
+  namespace "urn:example:p";
+  prefix p;
+  import openconfig-extensions { prefix oc-ext; }
+  typedef mac-address {
+    type string {
+      pattern '[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}';
+      oc-ext:posix-pattern '^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$';
+    }
+  }
+  container top {
+    leaf mac { type mac-address; }
+    leaf strict {
+      type string {
+        pattern '[a-z]+';
+        oc-ext:posix-pattern '^[a-c]+$';
+      }
+    }
+  }
+}

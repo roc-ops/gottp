@@ -394,6 +394,9 @@ type xCompare struct {
 func (e *xCompare) eval(c *xctx) xval {
 	l := e.l.eval(c)
 	r := e.r.eval(c)
+	if t, ok := c.identityCompare(e.op, l, r); ok {
+		return triVal(t)
+	}
 	if c.ys != nil {
 		return triVal(pyCompare(c, e.op, l, r))
 	}
@@ -923,4 +926,74 @@ func formatXPathNumber(n float64) string {
 		return strconv.FormatInt(int64(n), 10)
 	}
 	return strconv.FormatFloat(n, 'f', -1, 64)
+}
+
+// identityCompare compares identityref nodes with a string written with a
+// prefix, such as OpenConfig's when "type = 'ianaift:ethernetCsmacd'", as
+// identities: the prefix is resolved in the module the expression is
+// written in, and a node equals the string when its identity is the one
+// the string names. ok is false when the comparison isn't one of these
+// (op is not "=" or "!=", the string has no prefix or one the module
+// doesn't declare, or a node isn't an identityref leaf with a valid
+// value), and the caller compares as before.
+//
+// This is a deliberate departure from yangson, which compares the
+// node's RFC 7951 string ("iana-if-type:ethernetCsmacd", module name)
+// with the literal ("ianaift:ethernetCsmacd", prefix), so the when is
+// never true. RFC 7950 9.10.3 makes an identityref's value a qualified
+// name whose prefix is resolved where the value is written, and 6.4.1
+// makes the prefixes of an expression those of its module: both sides
+// name the same identity. Over a record (a yang= group, gate 2) it always
+// applies; over a whole instance (validate_yangson's port) only with
+// YangsonOptions.RFC7950, as validate_yangson keeps yangson's verdicts.
+func (c *xctx) identityCompare(op string, a, b xval) (tri, bool) {
+	if op != "=" && op != "!=" {
+		return triUnknown, false
+	}
+	if c.ys != nil && !c.ys.m.opts.RFC7950 {
+		return triUnknown, false
+	}
+	if a.kind != xNodes {
+		a, b = b, a
+	}
+	if a.kind != xNodes || b.kind != xString || c.module == nil {
+		return triUnknown, false
+	}
+	prefix, local, ok := strings.Cut(b.s, ":")
+	if !ok || prefix == "" || local == "" {
+		return triUnknown, false
+	}
+	m := yang.FindModuleByPrefix(c.module, prefix)
+	if m == nil {
+		return triUnknown, false
+	}
+	want := identityName{module: moduleName(m), name: local}
+	eq := op == "="
+	result := triFalse
+	for _, n := range a.nodes {
+		var id identityName
+		if c.ys != nil {
+			if n == nil || n.dummy || n.yi == nil || !n.isIdentityref() {
+				return triUnknown, false
+			}
+			v, ok := n.yi.val.(ysIdent)
+			if !ok {
+				return triUnknown, false
+			}
+			id = identityName{module: v.module, name: v.name}
+		} else {
+			if n == nil {
+				return triUnknown, false
+			}
+			v, ok := nodeIdentity(n)
+			if !ok {
+				return triUnknown, false
+			}
+			id = v
+		}
+		if (id == want) == eq {
+			result = triTrue
+		}
+	}
+	return result, true
 }

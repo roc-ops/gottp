@@ -660,6 +660,16 @@ func (p *xparser) function(fname string) (xexpr, error) {
 // declared.
 func xpathPrefixes(e xexpr) []string {
 	var out []string
+	walkXPathSteps(e, func(x *xStep) {
+		if x.qn.kind == qnName && x.qn.prefix != "" {
+			out = append(out, x.qn.prefix)
+		}
+	})
+	return out
+}
+
+// walkXPathSteps calls f with every step of e, those in predicates too.
+func walkXPathSteps(e xexpr, f func(*xStep)) {
 	var walk func(e xexpr)
 	walk = func(e xexpr) {
 		switch x := e.(type) {
@@ -689,9 +699,7 @@ func xpathPrefixes(e xexpr) []string {
 			walk(x.left)
 			walk(x.step)
 		case *xStep:
-			if x.qn.kind == qnName && x.qn.prefix != "" {
-				out = append(out, x.qn.prefix)
-			}
+			f(x)
 			for _, p := range x.preds {
 				walk(p)
 			}
@@ -702,5 +710,4 @@ func xpathPrefixes(e xexpr) []string {
 		}
 	}
 	walk(e)
-	return out
 }

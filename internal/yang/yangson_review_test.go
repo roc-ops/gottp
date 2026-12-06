@@ -16,7 +16,7 @@ import (
 // a validation scope, a content type and yangson 1.6.7's outcome (a JSON
 // string), which yangson_review_record.py records and
 // TestYangsonReviewOracle checks.
-var ysReviewDirs = []string{"m1", "m2", "m3", "m6", "m8", "s2", "x1", "f1", "r1", "a1", "g1", "u1"}
+var ysReviewDirs = []string{"m1", "m2", "m3", "m6", "m8", "s2", "x1", "f1", "r1", "a1", "g1", "u1", "p1", "d1"}
 
 type ysReviewCase struct {
 	data, scope, ctype, want string

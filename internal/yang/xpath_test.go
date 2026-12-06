@@ -107,7 +107,13 @@ var xpathCases = []struct {
 	{"not(../absent-leaf)", triUnknown},
 	{"count(../absent-leaf) = 0", triUnknown},
 	{"../d = 1.5", triTrue},
-	{"../t = 'xp:fast'", triUnknown},
+	// An identityref compared with a prefixed literal compares the
+	// identities (#634 G3), where yangson compares the strings
+	// "t-xp:fast" and "xp:fast".
+	{"../t = 'xp:fast'", triTrue},
+	{"../t != 'xp:fast'", triFalse},
+	{"../t = 'xp:eth'", triFalse},
+	{"../t = 'zz:fast'", triUnknown},
 	{"../u = 'z'", triUnknown},
 	{"../dflt = 'x'", triUnknown},
 	{"../np/v = 'x'", triUnknown},
@@ -286,8 +292,16 @@ func TestWhenXPath(t *testing.T) {
 	}
 }
 
-// The true and false cases agree with yangson: a leaf present under a
-// false when is invalid.
+// xpathYangsonDepartures are the cases gottp decides otherwise than
+// yangson on purpose: an identityref compared with a prefixed literal
+// (#634 G3, see xctx.identityCompare).
+var xpathYangsonDepartures = map[string]bool{
+	"../t = 'xp:fast'":  true,
+	"../t != 'xp:fast'": true,
+}
+
+// The true and false cases agree with yangson, except the departures: a
+// leaf present under a false when is invalid.
 func TestWhenXPathOracle(t *testing.T) {
 	py := os.Getenv("GOTTP_YANGSON_PYTHON")
 	if py == "" {
@@ -311,6 +325,12 @@ func TestWhenXPathOracle(t *testing.T) {
 	lines := runYangson(t, py, dir, "t-xp", docs)
 	for j, i := range idx {
 		c := xpathCases[i]
+		if xpathYangsonDepartures[c.expr] {
+			if yv := lines[j] == "valid"; yv == (c.want == triTrue) {
+				t.Errorf("%s: yangson says %s, as gottp does, but it is listed as a departure", c.expr, lines[j])
+			}
+			continue
+		}
 		if yv := lines[j] == "valid"; yv != (c.want == triTrue) {
 			t.Errorf("%s: yangson says %s, gottp %v", c.expr, lines[j], c.want)
 		}

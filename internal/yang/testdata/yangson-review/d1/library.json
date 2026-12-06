@@ -1,0 +1,3 @@
+{"ietf-yang-library:modules-state": {"module-set-id": "", "module": [
+  {"name": "m", "revision": "", "namespace": "urn:example:m", "conformance-type": "implement"},
+  {"name": "m-dev", "revision": "", "namespace": "urn:example:m-dev", "conformance-type": "implement"}]}}

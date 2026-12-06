@@ -107,9 +107,9 @@ func (m *YangsonModel) makeType(yt *yang.YangType, entry *yang.Entry, ns string,
 			t.bad = unsupported(format, args...)
 		}
 	}
-	if len(yt.POSIXPattern) > 0 {
-		bad("the posix-pattern of the type of node %s", entry.Name)
-	}
+	// An oc-ext:posix-pattern (goyang's POSIXPattern) is an extension
+	// statement, which yangson ignores: it checks the type's pattern
+	// statements only, and so does gottp.
 	switch yt.Kind {
 	case yang.Ystring:
 		for _, p := range yt.Pattern {
