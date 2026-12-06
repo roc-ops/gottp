@@ -1,9 +1,9 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"vlans","PatternIndex":0,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":""}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"vlans","PatternIndex":1,"Variables":{"vname":{"StartCol":6,"EndCol":9}},"ResultPath":""}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"vlans","PatternIndex":0,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"","TemplateLine":5}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"vlans","PatternIndex":1,"Variables":{"vname":{"StartCol":6,"EndCol":9}},"ResultPath":"","TemplateLine":6}]},
    {"LineNumber":3,"Matched":false,"Matches":[]}
   ]
  }

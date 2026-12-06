@@ -170,6 +170,10 @@ type ParseResult struct {
 	Output json.RawMessage `json:"output,omitempty"`
 	// Report is the failure report when a gate failed.
 	Report *FailureReport `json:"report,omitempty"`
+	// SourceMap is the source map of the parse that gave Output, with
+	// ParseOptions.SourceMap; absent without it, and when there is no
+	// output.
+	SourceMap *SourceMap `json:"source_map,omitempty"`
 }
 
 // FailureReport holds enough to reproduce a failure: the sample's text,
@@ -270,6 +274,9 @@ type ParseOptions struct {
 	// under a sample's expect_empty: gate 2 wants no record from them,
 	// and a record from every other input. ParseInputs only.
 	ExpectEmptyInputs []string
+	// SourceMap adds the source map of the parse that gives the output
+	// to the result (ParseResult.SourceMap).
+	SourceMap bool
 }
 
 func (p *Parser) ref() ParserRef { return p.Ref() }
@@ -358,7 +365,7 @@ func (p *Parser) Parse(name string, text []byte, opts *ParseOptions) (*ParseResu
 	if len(opts.ExpectEmptyInputs) > 0 {
 		return nil, errors.New("expect-empty inputs are for a multi-input parser's set of captures: a single-command parser's sample is marked with ExpectEmpty")
 	}
-	return p.parse(Sample{Name: name, Path: name, Text: text, Meta: SampleMeta{ExpectEmpty: ExpectEmpty{All: opts.ExpectEmpty}}})
+	return p.parse(Sample{Name: name, Path: name, Text: text, Meta: SampleMeta{ExpectEmpty: ExpectEmpty{All: opts.ExpectEmpty}}}, opts.SourceMap)
 }
 
 // ParseInputs is Parse for a multi-input parser: it runs gate 1 and gate 2
@@ -420,11 +427,12 @@ func (p *Parser) ParseInputs(name string, inputs map[string][]byte, opts *ParseO
 	for _, n := range names {
 		s.Inputs = append(s.Inputs, SampleInput{Input: n, Path: name + "/" + n + ".txt", Text: inputs[n]})
 	}
-	return p.parse(s)
+	return p.parse(s, opts.SourceMap)
 }
 
-// parse is Parse and ParseInputs on the ad-hoc sample s.
-func (p *Parser) parse(s Sample) (*ParseResult, error) {
+// parse is Parse and ParseInputs on the ad-hoc sample s; with sourceMap
+// the result carries the output's source map.
+func (p *Parser) parse(s Sample, sourceMap bool) (*ParseResult, error) {
 	name := s.Name
 	// Gate 1 sees the sample under a name no sample can have (manifest
 	// names start with a lowercase letter or digit), so it can't be
@@ -461,6 +469,9 @@ func (p *Parser) parse(s Sample) (*ParseResult, error) {
 	res.Sample = sr
 	if run != nil {
 		res.Output = run.output
+		if sourceMap && run.output != nil {
+			res.SourceMap = publishSourceMap(run.sourceMap, &s)
+		}
 	}
 	res.Passed = sr.Status == StatusPass
 	if !res.Passed {

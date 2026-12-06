@@ -1,15 +1,15 @@
 {
  "inputs": {
   "a": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"x","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"x[0]"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"x","PatternIndex":1,"Variables":{"ip":{"StartCol":4,"EndCol":11}},"ResultPath":"x[0]"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"x","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"x[1]"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"x","PatternIndex":1,"Variables":{"ip":{"StartCol":4,"EndCol":11}},"ResultPath":"x[1]"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"x","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"x[0]","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"x","PatternIndex":1,"Variables":{"ip":{"StartCol":4,"EndCol":11}},"ResultPath":"x[0]","TemplateLine":3}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"x","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"x[1]","TemplateLine":2}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"x","PatternIndex":1,"Variables":{"ip":{"StartCol":4,"EndCol":11}},"ResultPath":"x[1]","TemplateLine":3}]},
    {"LineNumber":4,"Matched":false,"Matches":[]}
   ],
   "b": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"x","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"x"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"x","PatternIndex":1,"Variables":{"ip":{"StartCol":4,"EndCol":11}},"ResultPath":"x"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"x","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"x","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"x","PatternIndex":1,"Variables":{"ip":{"StartCol":4,"EndCol":11}},"ResultPath":"x","TemplateLine":3}]},
    {"LineNumber":2,"Matched":false,"Matches":[]}
   ]
  }

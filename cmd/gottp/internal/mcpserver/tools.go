@@ -103,7 +103,7 @@ const SamplesVersusInputs = "Samples or inputs: an input is one command (or othe
 func (s *server) register() {
 	addTool(s, ToolListParsers, "List the library's parsers as a platform → software version → command tree, each with its command (or a multi-input parser's name and inputs) and test status (pass, fail or unapproved; a parser whose current template was generated, by a model or the heuristic generator, and no person has approved is unapproved, with no pass or fail), plus the library id and digest.", s.listParsers)
 	addTool(s, ToolReadParser, "Read one parser: its manifest, template, schema, and each sample with its text (a multi-input parser's sample set: inputs, each capture's text by input name), version evidence and approved output. A sample id, <parser>/samples/<name>, reads one sample or sample set; a single capture has no id.", s.readParser)
-	addTool(s, ToolParse, "Run gate 1 and gate 2 on one sample and return the output (never compares). The template is the stored one, or a draft you pass; the sample is one of the parser's samples, or text you pass (for a multi-input parser, inputs: one capture per declared input, {input name: text}). "+SamplesVersusInputs, s.parse)
+	addTool(s, ToolParse, "Run gate 1 and gate 2 on one sample and return the output (never compares). The template is the stored one, or a draft you pass; the sample is one of the parser's samples, or text you pass (for a multi-input parser, inputs: one capture per declared input, {input name: text}). With source_map, the result also maps each sample line to the template lines that matched it. "+SamplesVersusInputs, s.parse)
 	addTool(s, ToolCheck, "Check a stored parser, or a draft template (and schema) against a stored parser's samples: gate 1, gate 2 and the compare with each approved output. A failing parser is a successful result holding failure reports.", s.check)
 	addTool(s, ToolInferSchema, "Infer a parser's schema.yang (and the template's yang= binding) from its template, stored or draft, and the output of every sample. Returns the text; writes nothing.", s.inferSchema)
 	addTool(s, ToolRunTests, "Run the test runner over the whole library, or over the platform, software version and parser folders named. A parser whose current template was generated, by a model or the heuristic generator, and no person has approved is reported unapproved only: no sample results, failures or reports.", s.runTests)
@@ -401,6 +401,7 @@ type parseInput struct {
 	Schema            *string           `json:"schema,omitempty" jsonschema:"a draft schema.yang to use with the draft template"`
 	ExpectEmpty       bool              `json:"expect_empty,omitempty" jsonschema:"the sample text legitimately has nothing to record (single-command parser)"`
 	ExpectEmptyInputs []string          `json:"expect_empty_inputs,omitempty" jsonschema:"the inputs whose capture legitimately has nothing to record (multi-input parser)"`
+	SourceMap         bool              `json:"source_map,omitempty" jsonschema:"add the output's source map to the result: for each line of the sample (or of each capture), the template lines that matched it (template_line, 1-based), their columns and the variables' columns, and where each record is in the results (result_keys)"`
 }
 
 func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
@@ -444,7 +445,7 @@ func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
 	}
 	name, text := in.Name, []byte(nil)
 	var inputs map[string][]byte
-	opts := &parser.ParseOptions{ExpectEmpty: in.ExpectEmpty, ExpectEmptyInputs: in.ExpectEmptyInputs}
+	opts := &parser.ParseOptions{ExpectEmpty: in.ExpectEmpty, ExpectEmptyInputs: in.ExpectEmptyInputs, SourceMap: in.SourceMap}
 	var sources []string
 	if in.Sample != "" {
 		var sm *parser.Sample
@@ -520,9 +521,9 @@ func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
 			reportFailures = len(res.Report.Failures)
 		}
 		if in.Sample == "" {
-			// The sample text (or set of captures), its output and its own
-			// failures are the LLM's.
-			r.llm = append(r.llm, "/sample", "/output", "/report/sample", "/report/input", "/report/inputs", "/report/output")
+			// The sample text (or set of captures), its output, the
+			// output's source map and its own failures are the LLM's.
+			r.llm = append(r.llm, "/sample", "/output", "/source_map", "/report/sample", "/report/input", "/report/inputs", "/report/output")
 			for k := parserLevel; k < reportFailures; k++ {
 				r.llm = append(r.llm, "/report/failures/"+strconv.Itoa(k))
 			}

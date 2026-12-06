@@ -1,11 +1,7 @@
 package parser
 
 import (
-	"encoding/xml"
-	"html"
-	"io"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -14,6 +10,7 @@ import (
 	ttpparser "github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/pyre"
+	"github.com/roc-ops/gottp/internal/tmpllayout"
 )
 
 // templateInfo is the structure of a template that gate 1 and the template
@@ -24,10 +21,7 @@ import (
 type templateInfo struct {
 	compiled *compiler.CompiledTemplate
 	lines    []string // the template text's lines
-	// unliteralLines are lines with comments, CDATA sections and
-	// processing instructions blanked out, when findGroupTag needs them.
-	unliteralLines []string
-	groups         []*tmplGroup
+	groups   []*tmplGroup
 	// byGroup maps each compiled group (at any depth) to its tmplGroup.
 	byGroup map[*compiler.CompiledGroup]*tmplGroup
 	// outside lists the 1-based template lines outside any group: lines
@@ -39,7 +33,7 @@ type templateInfo struct {
 	outsideText string
 	// xml is the template read as XML: its <template> tags' attributes and
 	// the lines outside any group.
-	xml *templateXML
+	xml *tmpllayout.XML
 }
 
 type tmplGroup struct {
@@ -84,15 +78,17 @@ var indicatorNames = map[string]bool{
 
 var varRe = regexp.MustCompile(`\{\{([\S\s]+?)\}\}`)
 
-// analyzeTemplate reads the structure of text, compiled as ct.
+// analyzeTemplate reads the structure of text, compiled as ct. Where each
+// group and line stands in text is tmpllayout's, which the public source
+// map's MatchMapping.TemplateLine reads too.
 func analyzeTemplate(text string, ct *compiler.CompiledTemplate) *templateInfo {
+	layout := tmpllayout.Analyze(text, ct)
 	info := &templateInfo{
 		compiled: ct,
-		lines:    strings.Split(text, "\n"),
+		lines:    layout.Lines,
 		byGroup:  map[*compiler.CompiledGroup]*tmplGroup{},
-		xml:      readTemplateXML(text),
+		xml:      layout.XML,
 	}
-	cursor := 0
 	var build func(cg *compiler.CompiledGroup, parent *tmplGroup) *tmplGroup
 	build = func(cg *compiler.CompiledGroup, parent *tmplGroup) *tmplGroup {
 		// void comes from the group's own attribute: TTP outputs the
@@ -101,41 +97,21 @@ func analyzeTemplate(text string, ct *compiler.CompiledTemplate) *templateInfo {
 		if parent != nil {
 			g.depth = parent.depth + 1
 		}
-		if i := info.findGroupTag(cursor); i >= 0 {
-			g.tagLine = i + 1
-			cursor = i + 1
-		}
+		at := layout.Groups[cg]
+		g.tagLine = at.TagLine
 		g.lines = make([]*tmplLine, len(cg.Patterns))
-		place := func(tail bool) {
-			for i, cp := range cg.Patterns {
-				if cp.Tail != tail {
-					continue
-				}
-				src := strings.TrimSpace(cp.Original)
-				l := &tmplLine{group: g, text: src, src: src, cp: cp, vars: lexVars(cp.Original)}
-				// The compiled pattern has the line's XML entities
-				// decoded ("&amp;" is "&"); the template text doesn't.
-				// The whitespace before a nested <group> tag compiles to
-				// an empty pattern, which is on no line of its own:
-				// searching for it would match the next blank line and
-				// skip every group tag before it.
-				if src == "" {
-					g.lines[i] = l
-					continue
-				}
-				if j := info.find(cursor, func(s string) bool { return strings.TrimSpace(html.UnescapeString(s)) == src }); j >= 0 {
-					l.number = j + 1
-					l.text = strings.TrimSpace(info.lines[j])
-					cursor = j + 1
-				}
-				g.lines[i] = l
+		for i, cp := range cg.Patterns {
+			src := strings.TrimSpace(cp.Original)
+			l := &tmplLine{group: g, text: src, src: src, cp: cp, vars: lexVars(cp.Original)}
+			if n := at.PatternLines[i]; n > 0 {
+				l.number = n
+				l.text = strings.TrimSpace(info.lines[n-1])
 			}
+			g.lines[i] = l
 		}
-		place(false)
 		for _, child := range cg.Groups {
 			g.children = append(g.children, build(child, g))
 		}
-		place(true)
 		info.byGroup[cg] = g
 		return g
 	}
@@ -157,14 +133,14 @@ func analyzeTemplate(text string, ct *compiler.CompiledTemplate) *templateInfo {
 		}
 	}
 	switch {
-	case !groupTagRe.MatchString(text):
+	case !tmpllayout.GroupTagRe.MatchString(text):
 		for i, l := range info.lines {
 			if strings.TrimSpace(l) != "" {
 				info.outside = append(info.outside, i+1)
 			}
 		}
-	case info.xml.err == nil:
-		info.outside = info.xml.outside
+	case info.xml.Err == nil:
+		info.outside = info.xml.Outside
 	}
 	if warned != "" && len(info.outside) == 0 {
 		// The XML read found none (or failed): report the line gottp
@@ -197,285 +173,6 @@ func (t *templateInfo) lineOf(cg *compiler.CompiledGroup, idx int) *tmplLine {
 		return nil
 	}
 	return g.lines[idx]
-}
-
-// templateXML is a template read as XML (readTemplateXML).
-type templateXML struct {
-	// templates are the <template> tags, in order, each with its 1-based
-	// line and attribute names; nested ones have nested set.
-	templates []xmlTemplateTag
-	// outside lists the 1-based lines holding text outside any <group>,
-	// <macro>, <doc> or other tag's body.
-	outside []int
-	// groupTags holds the 1-based line each <group> tag starts on, for
-	// the tags that are groups: not in a comment, <doc>, <vars> or any
-	// other tag's body.
-	groupTags map[int]bool
-	// vars and lookups are the <vars> (or <variables>, <v>) and <lookup>
-	// tags, in order.
-	vars, lookups []xmlTag
-	// docs are the <doc> tags, in order (#562).
-	docs []xmlDoc
-	// err is set when the template isn't XML gate 1 can read.
-	err error
-}
-
-// xmlTag is a tag's 1-based line and attributes, by lowercase name.
-type xmlTag struct {
-	line  int
-	attrs map[string]string
-}
-
-// xmlDoc is a <doc> tag and where it stands.
-type xmlDoc struct {
-	xmlTag
-	// top is set when only blank text and comments come before it in
-	// the template, or in its one <template> wrapper.
-	top bool
-	// inGroup is set when it is inside a <group>.
-	inGroup bool
-	// text is set when its body holds text that isn't blank; child is set
-	// when it holds a tag.
-	text, child bool
-	// literal names the first comment, CDATA section, processing
-	// instruction or directive in its body, or is empty; endTag is set
-	// when its body holds a literal "</doc" in any case (#581: until
-	// #582, gottp's engine ended a <doc> at the first, even inside a
-	// comment or CDATA section, where Python TTP's XML parser doesn't).
-	literal string
-	endTag  bool
-	// bodyStart is the offset, in readTemplateXML's input, just after
-	// its start tag.
-	bodyStart int
-}
-
-type xmlTemplateTag struct {
-	line   int
-	attrs  []string
-	nested bool
-}
-
-// readTemplateXML reads a template's tags as XML, as Python TTP's parser
-// does, skipping comments. A bare "<" that can't start a tag ("for
-// <{{ vr }}>") is read as text, and a missing end tag is supplied.
-func readTemplateXML(text string) *templateXML {
-	out := &templateXML{groupTags: map[int]bool{}}
-	escaped := bareLessThanRe.ReplaceAllString(text, "&lt;$1")
-	input := "<_root_>" + escaped + "</_root_>"
-	d := xml.NewDecoder(strings.NewReader(input))
-	d.Strict = false
-	d.Entity = xml.HTMLEntity
-	var stack []string
-	// content[i] is set once stack[i] holds a tag, or text that isn't
-	// blank (a <doc> must come before both; #562).
-	var content []bool
-	doc := -1 // the open <doc>'s index in out.docs, or -1
-	// inDoc reports whether the open tag is the open <doc>.
-	inDoc := func() bool { return doc >= 0 && len(stack) > 0 && stack[len(stack)-1] == "doc" }
-	// closeDoc notes a literal "</doc" in the open <doc>'s body, which
-	// ends at end.
-	closeDoc := func(end int) {
-		dt := &out.docs[doc]
-		if end > dt.bodyStart && strings.Contains(strings.ToLower(input[dt.bodyStart:end]), "</doc") {
-			dt.endTag = true
-		}
-		doc = -1
-	}
-	seen := map[int]bool{}
-	for {
-		// Tokens are contiguous, so a token starts where the last ended.
-		line, _ := d.InputPos()
-		off := int(d.InputOffset())
-		tok, err := d.Token()
-		if err == io.EOF {
-			if doc >= 0 {
-				closeDoc(len(input))
-			}
-			break
-		}
-		if err != nil {
-			out.err = err
-			return out
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			name := strings.ToLower(t.Name.Local)
-			if name == "template" {
-				nested := false
-				for _, s := range stack {
-					nested = nested || s == "template"
-				}
-				tag := xmlTemplateTag{line: line, nested: nested}
-				for _, a := range t.Attr {
-					tag.attrs = append(tag.attrs, a.Name.Local)
-				}
-				out.templates = append(out.templates, tag)
-			}
-			if name == "vars" || name == "variables" || name == "v" || name == "lookup" {
-				tag := xmlTag{line: line, attrs: map[string]string{}}
-				for _, a := range t.Attr {
-					tag.attrs[strings.ToLower(a.Name.Local)] = a.Value
-				}
-				if name == "lookup" {
-					out.lookups = append(out.lookups, tag)
-				} else {
-					out.vars = append(out.vars, tag)
-				}
-			}
-			if name == "doc" {
-				dt := xmlDoc{xmlTag: xmlTag{line: line, attrs: map[string]string{}}, top: true}
-				for _, a := range t.Attr {
-					dt.attrs[strings.ToLower(a.Name.Local)] = a.Value
-				}
-				for i, s := range stack {
-					dt.inGroup = dt.inGroup || s == "group"
-					dt.top = dt.top && (s == "_root_" || s == "template") && (i < len(stack)-1 || !content[i])
-				}
-				out.docs = append(out.docs, dt)
-			}
-			if len(stack) > 0 {
-				content[len(content)-1] = true
-				if inDoc() {
-					out.docs[doc].child = true
-				}
-			}
-			if name == "group" {
-				inGroups := true
-				for _, s := range stack {
-					inGroups = inGroups && (s == "_root_" || s == "template" || s == "group")
-				}
-				if inGroups {
-					out.groupTags[line] = true
-				}
-			}
-			stack = append(stack, name)
-			content = append(content, false)
-			if name == "doc" {
-				doc = len(out.docs) - 1
-				out.docs[doc].bodyStart = int(d.InputOffset())
-			}
-		case xml.EndElement:
-			if len(stack) > 0 {
-				if inDoc() {
-					closeDoc(off)
-				}
-				stack = stack[:len(stack)-1]
-				content = content[:len(content)-1]
-			}
-		case xml.Comment:
-			if inDoc() && out.docs[doc].literal == "" {
-				out.docs[doc].literal = "a comment"
-			}
-		case xml.ProcInst, xml.Directive:
-			if len(content) > 0 {
-				content[len(content)-1] = true
-			}
-			if inDoc() && out.docs[doc].literal == "" {
-				out.docs[doc].literal = "a processing instruction"
-				if _, ok := t.(xml.Directive); ok {
-					out.docs[doc].literal = "a directive"
-				}
-			}
-		case xml.CharData:
-			if inDoc() && out.docs[doc].literal == "" && strings.HasPrefix(input[off:], "<![CDATA[") {
-				out.docs[doc].literal = "a CDATA section"
-			}
-			if strings.TrimSpace(string(t)) != "" && len(content) > 0 {
-				content[len(content)-1] = true
-				if inDoc() {
-					out.docs[doc].text = true
-				}
-			}
-			outside := true
-			for _, s := range stack {
-				if s != "_root_" && s != "template" {
-					outside = false
-				}
-			}
-			if !outside {
-				continue
-			}
-			for i, p := range strings.Split(string(t), "\n") {
-				if strings.TrimSpace(p) == "" {
-					continue
-				}
-				n := line + i
-				if !seen[n] {
-					seen[n] = true
-					out.outside = append(out.outside, n)
-				}
-			}
-		}
-	}
-	sort.Ints(out.outside)
-	return out
-}
-
-// bareLessThanRe finds a "<" that can't start a tag, a comment or an end
-// tag.
-var bareLessThanRe = regexp.MustCompile(`<([^A-Za-z_/!?]|$)`)
-
-// groupTagRe finds a "<group" that may start a <group> tag, its
-// attributes perhaps on the lines after.
-var groupTagRe = regexp.MustCompile(`(?im)<group(\s|>|/|$)`)
-
-// findGroupTag returns the index of the first template line at or after
-// from that starts a <group> tag, or -1. A "<group" in a comment, a <doc>
-// or <vars> is not one; when the template can't be read as XML, any
-// "<group" outside a comment, CDATA section or processing instruction
-// counts (#586 review).
-func (t *templateInfo) findGroupTag(from int) int {
-	if t.xml.err != nil {
-		if t.unliteralLines == nil {
-			t.unliteralLines = strings.Split(blankLiterals(strings.Join(t.lines, "\n")), "\n")
-		}
-		for i := from; i < len(t.unliteralLines); i++ {
-			if groupTagRe.MatchString(t.unliteralLines[i]) {
-				return i
-			}
-		}
-		return -1
-	}
-	for i := from; i < len(t.lines); i++ {
-		if t.xml.groupTags[i+1] {
-			return i
-		}
-	}
-	return -1
-}
-
-// blankLiterals returns text with each closed comment, CDATA section and
-// processing instruction blanked out, but its newlines, so its lines
-// stay where they are. Once one kind's end isn't found, no later one of
-// that kind is closed, so that kind is no longer looked for.
-func blankLiterals(text string) string {
-	kinds := [...]struct{ open, close string }{{"<!--", "-->"}, {"<![CDATA[", "]]>"}, {"<?", "?>"}}
-	var unclosed [len(kinds)]bool
-	b := []byte(text)
-	for i := 0; i < len(text); i++ {
-		if text[i] != '<' {
-			continue
-		}
-		for k, kind := range kinds {
-			if unclosed[k] || !strings.HasPrefix(text[i:], kind.open) {
-				continue
-			}
-			end := strings.Index(text[i+len(kind.open):], kind.close)
-			if end < 0 {
-				unclosed[k] = true
-				break
-			}
-			end += i + len(kind.open) + len(kind.close)
-			for j := i; j < end; j++ {
-				if b[j] != '\n' {
-					b[j] = ' '
-				}
-			}
-			i = end - 1
-			break
-		}
-	}
-	return string(b)
 }
 
 // find returns the index of the first template line at or after from that

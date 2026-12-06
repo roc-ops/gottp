@@ -1,10 +1,10 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":30,"GroupName":"interfaces","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":30}},"ResultPath":"interfaces[0]"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":92,"GroupName":"interfaces","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":92}},"ResultPath":"interfaces[0]"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":30,"GroupName":"interfaces","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":30}},"ResultPath":"interfaces[1]"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":18,"GroupName":"interfaces","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":18}},"ResultPath":"interfaces[1]"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":30,"GroupName":"interfaces","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":30}},"ResultPath":"interfaces[0]","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":92,"GroupName":"interfaces","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":92}},"ResultPath":"interfaces[0]","TemplateLine":3}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":30,"GroupName":"interfaces","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":30}},"ResultPath":"interfaces[1]","TemplateLine":2}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":18,"GroupName":"interfaces","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":18}},"ResultPath":"interfaces[1]","TemplateLine":3}]},
    {"LineNumber":4,"Matched":false,"Matches":[]}
   ]
  }

@@ -337,6 +337,8 @@ type sampleRun struct {
 	// parseFailure is set when the parse, or turning its output into
 	// JSON, failed.
 	parseFailure *Failure
+	// sourceMap is the parse's source map.
+	sourceMap *gottp.SourceMap
 }
 
 // run parses s, validating against the schema when it loads and the
@@ -364,6 +366,7 @@ func (r *engineRun) run(s Sample) *sampleRun {
 		return out
 	}
 	out.output = json.RawMessage(b)
+	out.sourceMap = res.SourceMap
 	if validate {
 		out.gate2 = r.validationFailures(s.Name, res.ValidationResults)
 		if s.Inputs != nil {

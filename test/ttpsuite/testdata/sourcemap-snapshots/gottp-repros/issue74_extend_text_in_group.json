@@ -1,7 +1,7 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":16,"GroupName":"bgp","PatternIndex":0,"Variables":{"asn":{"StartCol":11,"EndCol":16}},"ResultPath":"bgp"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":16,"GroupName":"bgp","PatternIndex":0,"Variables":{"asn":{"StartCol":11,"EndCol":16}},"ResultPath":"bgp","TemplateLine":2}]},
    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":18,"GroupName":"bgp","PatternIndex":1,"Variables":{"rid":{"StartCol":11,"EndCol":18}},"ResultPath":"bgp"}]},
    {"LineNumber":2,"Matched":false,"Matches":[]}
   ]

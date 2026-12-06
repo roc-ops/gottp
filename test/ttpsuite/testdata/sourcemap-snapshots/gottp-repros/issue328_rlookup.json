@@ -1,12 +1,12 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"a","PatternIndex":0,"Variables":{"a":{"StartCol":2,"EndCol":5}},"ResultPath":"a[0]"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"a","PatternIndex":0,"Variables":{"a":{"StartCol":2,"EndCol":7}},"ResultPath":"a[1]"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"a","PatternIndex":0,"Variables":{"a":{"StartCol":2,"EndCol":7}},"ResultPath":"a[2]"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"b","PatternIndex":0,"Variables":{"b":{"StartCol":2,"EndCol":5}},"ResultPath":"b"}]},
-   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"c","PatternIndex":0,"Variables":{"c":{"StartCol":2,"EndCol":15}},"ResultPath":"c[0]"}]},
-   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"c","PatternIndex":0,"Variables":{"c":{"StartCol":2,"EndCol":15}},"ResultPath":"c[1]"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"a","PatternIndex":0,"Variables":{"a":{"StartCol":2,"EndCol":5}},"ResultPath":"a[0]","TemplateLine":11}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"a","PatternIndex":0,"Variables":{"a":{"StartCol":2,"EndCol":7}},"ResultPath":"a[1]","TemplateLine":11}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"a","PatternIndex":0,"Variables":{"a":{"StartCol":2,"EndCol":7}},"ResultPath":"a[2]","TemplateLine":11}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"b","PatternIndex":0,"Variables":{"b":{"StartCol":2,"EndCol":5}},"ResultPath":"b","TemplateLine":14}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"c","PatternIndex":0,"Variables":{"c":{"StartCol":2,"EndCol":15}},"ResultPath":"c[0]","TemplateLine":17}]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"c","PatternIndex":0,"Variables":{"c":{"StartCol":2,"EndCol":15}},"ResultPath":"c[1]","TemplateLine":17}]},
    {"LineNumber":6,"Matched":false,"Matches":[]}
   ]
  }

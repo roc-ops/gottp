@@ -46,9 +46,9 @@ func (g *gate1) legendLookups() []*compiler.CompiledLookup {
 // lookupLine returns the 1-based template line of the <lookup> tag named
 // name (0 when it can't be found).
 func (g *gate1) lookupLine(name string) int {
-	for _, t := range g.info.xml.lookups {
-		if t.attrs["name"] == name {
-			return t.line
+	for _, t := range g.info.xml.Lookups {
+		if t.Attrs["name"] == name {
+			return t.Line
 		}
 	}
 	return 0
@@ -353,30 +353,30 @@ func (g *gate1) varsStatic() {
 	}
 	ct := g.info.compiled
 	tagLine := func() int {
-		if len(g.info.xml.vars) > 0 {
-			return g.info.xml.vars[0].line
+		if len(g.info.xml.Vars) > 0 {
+			return g.info.xml.Vars[0].Line
 		}
 		return 0
 	}
-	for _, t := range g.info.xml.vars {
-		for _, a := range sortedKeys(t.attrs) {
-			v := t.attrs[a]
+	for _, t := range g.info.xml.Vars {
+		for _, a := range sortedKeys(t.Attrs) {
+			v := t.Attrs[a]
 			switch {
 			case a == "load" && v == "python":
 			case a == "name":
 				// Reported with VarsWithName below.
 			case a == "load":
-				g.breach(nil, t.line, g.templateLine(t.line), "<vars load=%q>: only load=\"python\" is on the template allowlist", v)
+				g.breach(nil, t.Line, g.templateLine(t.Line), "<vars load=%q>: only load=\"python\" is on the template allowlist", v)
 			default:
-				g.breach(nil, t.line, g.templateLine(t.line), "<vars> attribute %s= is not on the template allowlist", a)
+				g.breach(nil, t.Line, g.templateLine(t.Line), "<vars> attribute %s= is not on the template allowlist", a)
 			}
 		}
 	}
 	for _, vw := range ct.VarsWithName {
 		n := tagLine()
-		for _, t := range g.info.xml.vars {
-			if t.attrs["name"] == vw.Name {
-				n = t.line
+		for _, t := range g.info.xml.Vars {
+			if t.Attrs["name"] == vw.Name {
+				n = t.Line
 			}
 		}
 		g.breach(nil, n, g.templateLine(n), "<vars name=%q> adds its variables to the results, which is not on the template allowlist: <vars> holds only regexes read by re()", vw.Name)
@@ -562,35 +562,35 @@ func (g *gate1) docStatic() {
 	if !g.allow.allowsTag("doc") || g.allow.TagConditions["doc"] != conditionTopOfTemplate {
 		return
 	}
-	for i, d := range g.info.xml.docs {
+	for i, d := range g.info.xml.Docs {
 		at := func(format string, args ...any) {
-			g.breach(nil, d.line, g.templateLine(d.line), "<doc>: "+format, args...)
+			g.breach(nil, d.Line, g.templateLine(d.Line), "<doc>: "+format, args...)
 		}
 		switch {
 		case i > 0:
 			at("a template holds at most one <doc>: put every note in the first")
 			continue
-		case d.inGroup:
+		case d.InGroup:
 			at("a <doc> inside a group is not on the template allowlist: put it at the top of the template, before any group")
-		case !d.top:
+		case !d.Top:
 			at("a <doc> goes at the top of the template, before any group or other tag, with only blank lines and comments before it")
 		}
-		for _, a := range sortedKeys(d.attrs) {
+		for _, a := range sortedKeys(d.Attrs) {
 			at("attribute %s= is not on the template allowlist (a <doc> has none)", a)
 		}
-		if d.literal != "" {
-			at("%s inside a <doc> is not on the template allowlist: a <doc> holds plain text (write &lt; and &amp; for a literal < and &)", d.literal)
+		if d.Literal != "" {
+			at("%s inside a <doc> is not on the template allowlist: a <doc> holds plain text (write &lt; and &amp; for a literal < and &)", d.Literal)
 		}
-		if d.endTag {
+		if d.EndTag {
 			// A "</doc" outside a comment, CDATA section or PI ends the
 			// <doc> or breaks Python TTP's parse; inside one, gottp read
 			// it differently until #582. Gate 1 refuses it anywhere (#581).
 			at("a <doc> holds a literal \"</doc\", which gottp and Python TTP read differently: delete it, or write &lt;/doc")
 		}
 		switch {
-		case d.child:
+		case d.Child:
 			at("a tag inside a <doc> is not on the template allowlist: a <doc> holds text (write &lt; for a literal <)")
-		case !d.text:
+		case !d.Text:
 			// Python TTP fails on it: its text is None.
 			at("the <doc> holds no text, which Python TTP can't load: write the notes in it, or delete it")
 		}

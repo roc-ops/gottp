@@ -1,12 +1,12 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf/{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf.Gi1"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf/{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf.Gi1","TemplateLine":3}]},
    {"LineNumber":1,"Matched":false,"Matches":[]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"intf/{{ name }}","PatternIndex":1,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"intf.Gi1"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf/{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf.Gi2"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"intf/{{ name }}","PatternIndex":1,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"intf.Gi1","TemplateLine":4}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf/{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf.Gi2","TemplateLine":3}]},
    {"LineNumber":4,"Matched":false,"Matches":[]},
-   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"intf/{{ name }}","PatternIndex":1,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"intf.Gi2"}]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"intf/{{ name }}","PatternIndex":1,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"intf.Gi2","TemplateLine":4}]},
    {"LineNumber":6,"Matched":false,"Matches":[]}
   ]
  }

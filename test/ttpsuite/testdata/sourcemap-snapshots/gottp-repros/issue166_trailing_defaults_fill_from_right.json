@@ -1,10 +1,10 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":61,"GroupName":"q*","PatternIndex":0,"Variables":{"asfid":{"StartCol":60,"EndCol":61},"dir":{"StartCol":9,"EndCol":11},"rate":{"StartCol":13,"EndCol":14},"sfid":{"StartCol":0,"EndCol":5}},"ResultPath":"q[0]"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":28,"GroupName":"q*","PatternIndex":0,"Variables":{"asfid":{"StartCol":27,"EndCol":28},"dir":{"StartCol":9,"EndCol":11},"rate":{"StartCol":13,"EndCol":14},"scn":{"StartCol":19,"EndCol":23},"sfid":{"StartCol":0,"EndCol":5}},"ResultPath":"q[1]"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":14,"GroupName":"q*","PatternIndex":0,"Variables":{"dir":{"StartCol":9,"EndCol":11},"rate":{"StartCol":13,"EndCol":14},"sfid":{"StartCol":0,"EndCol":5}},"ResultPath":"q[2]"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":16,"GroupName":"q*","PatternIndex":0,"Variables":{"asfid":{"StartCol":12,"EndCol":13},"dir":{"StartCol":6,"EndCol":8},"rate":{"StartCol":9,"EndCol":10},"sfid":{"StartCol":0,"EndCol":5}},"ResultPath":"q[3]"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":61,"GroupName":"q*","PatternIndex":0,"Variables":{"asfid":{"StartCol":60,"EndCol":61},"dir":{"StartCol":9,"EndCol":11},"rate":{"StartCol":13,"EndCol":14},"sfid":{"StartCol":0,"EndCol":5}},"ResultPath":"q[0]","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":28,"GroupName":"q*","PatternIndex":0,"Variables":{"asfid":{"StartCol":27,"EndCol":28},"dir":{"StartCol":9,"EndCol":11},"rate":{"StartCol":13,"EndCol":14},"scn":{"StartCol":19,"EndCol":23},"sfid":{"StartCol":0,"EndCol":5}},"ResultPath":"q[1]","TemplateLine":2}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":14,"GroupName":"q*","PatternIndex":0,"Variables":{"dir":{"StartCol":9,"EndCol":11},"rate":{"StartCol":13,"EndCol":14},"sfid":{"StartCol":0,"EndCol":5}},"ResultPath":"q[2]","TemplateLine":2}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":16,"GroupName":"q*","PatternIndex":0,"Variables":{"asfid":{"StartCol":12,"EndCol":13},"dir":{"StartCol":6,"EndCol":8},"rate":{"StartCol":9,"EndCol":10},"sfid":{"StartCol":0,"EndCol":5}},"ResultPath":"q[3]","TemplateLine":2}]},
    {"LineNumber":4,"Matched":false,"Matches":[]}
   ]
  }

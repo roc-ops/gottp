@@ -356,7 +356,7 @@ func TestChildTemplatesSourceMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := mustJSON(t, res.SourceMap); strings.Contains(s, "Template") {
+	if s := mustJSON(t, res.SourceMap); strings.Contains(s, `"Template":`) || strings.Contains(s, `"TemplateIndex":`) {
 		t.Errorf("source map of a template without child templates names a template: %s", s)
 	}
 }

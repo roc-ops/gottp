@@ -1,11 +1,11 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":12,"GroupName":"intf.{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":12}},"ResultPath":"intf.e1"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"/intf**","PatternIndex":0,"Variables":{"v":{"StartCol":6,"EndCol":8}},"ResultPath":"intf"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"/intf**","PatternIndex":0,"Variables":{"v":{"StartCol":6,"EndCol":8}},"ResultPath":"intf"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":12,"GroupName":"intf.{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":12}},"ResultPath":"intf.e2"}]},
-   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"/intf**","PatternIndex":0,"Variables":{"v":{"StartCol":6,"EndCol":8}},"ResultPath":"intf"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":12,"GroupName":"intf.{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":12}},"ResultPath":"intf.e1","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"/intf**","PatternIndex":0,"Variables":{"v":{"StartCol":6,"EndCol":8}},"ResultPath":"intf","TemplateLine":4}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"/intf**","PatternIndex":0,"Variables":{"v":{"StartCol":6,"EndCol":8}},"ResultPath":"intf","TemplateLine":4}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":12,"GroupName":"intf.{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":12}},"ResultPath":"intf.e2","TemplateLine":2}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"/intf**","PatternIndex":0,"Variables":{"v":{"StartCol":6,"EndCol":8}},"ResultPath":"intf","TemplateLine":4}]},
    {"LineNumber":5,"Matched":false,"Matches":[]}
   ]
  }

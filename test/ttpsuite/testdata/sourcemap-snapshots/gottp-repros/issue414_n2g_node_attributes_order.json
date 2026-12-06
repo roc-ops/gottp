@@ -1,16 +1,16 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"nodes*","PatternIndex":0,"Variables":{"id":{"StartCol":5,"EndCol":7},"label":{"StartCol":8,"EndCol":10}},"ResultPath":"nodes[0]"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":27,"GroupName":"Fill","PatternIndex":0,"Variables":{"color":{"StartCol":12,"EndCol":19},"color2":{"StartCol":20,"EndCol":27},"transparent":{"StartCol":6,"EndCol":11}},"ResultPath":"nodes[0].attributes.Fill"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":14,"GroupName":"Shape","PatternIndex":0,"Variables":{"type":{"StartCol":7,"EndCol":14}},"ResultPath":"nodes[0].attributes.Shape"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"ZShadow","PatternIndex":0,"Variables":{"color":{"StartCol":12,"EndCol":19},"offsetX":{"StartCol":10,"EndCol":11},"offsetY":{"StartCol":8,"EndCol":9}},"ResultPath":"nodes[0].attributes.ZShadow"}]},
-   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"AInsets","PatternIndex":0,"Variables":{"b":{"StartCol":10,"EndCol":11},"t":{"StartCol":8,"EndCol":9}},"ResultPath":"nodes[0].attributes.AInsets"}]},
-   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"nodes*","PatternIndex":0,"Variables":{"id":{"StartCol":5,"EndCol":7},"label":{"StartCol":8,"EndCol":10}},"ResultPath":"nodes[1]"}]},
-   {"LineNumber":6,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"AInsets","PatternIndex":0,"Variables":{"b":{"StartCol":10,"EndCol":11},"t":{"StartCol":8,"EndCol":9}},"ResultPath":"nodes[1].attributes.AInsets"}]},
-   {"LineNumber":7,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"ZShadow","PatternIndex":0,"Variables":{"color":{"StartCol":12,"EndCol":19},"offsetX":{"StartCol":10,"EndCol":11},"offsetY":{"StartCol":8,"EndCol":9}},"ResultPath":"nodes[1].attributes.ZShadow"}]},
-   {"LineNumber":8,"Matched":true,"Matches":[{"StartCol":0,"EndCol":26,"GroupName":"Fill","PatternIndex":0,"Variables":{"color":{"StartCol":11,"EndCol":18},"color2":{"StartCol":19,"EndCol":26},"transparent":{"StartCol":6,"EndCol":10}},"ResultPath":"nodes[1].attributes.Fill"}]},
-   {"LineNumber":9,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"links*","PatternIndex":0,"Variables":{"source":{"StartCol":5,"EndCol":7},"target":{"StartCol":8,"EndCol":10}},"ResultPath":"links[0]"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"nodes*","PatternIndex":0,"Variables":{"id":{"StartCol":5,"EndCol":7},"label":{"StartCol":8,"EndCol":10}},"ResultPath":"nodes[0]","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":27,"GroupName":"Fill","PatternIndex":0,"Variables":{"color":{"StartCol":12,"EndCol":19},"color2":{"StartCol":20,"EndCol":27},"transparent":{"StartCol":6,"EndCol":11}},"ResultPath":"nodes[0].attributes.Fill","TemplateLine":11}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":14,"GroupName":"Shape","PatternIndex":0,"Variables":{"type":{"StartCol":7,"EndCol":14}},"ResultPath":"nodes[0].attributes.Shape","TemplateLine":5}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"ZShadow","PatternIndex":0,"Variables":{"color":{"StartCol":12,"EndCol":19},"offsetX":{"StartCol":10,"EndCol":11},"offsetY":{"StartCol":8,"EndCol":9}},"ResultPath":"nodes[0].attributes.ZShadow","TemplateLine":8}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"AInsets","PatternIndex":0,"Variables":{"b":{"StartCol":10,"EndCol":11},"t":{"StartCol":8,"EndCol":9}},"ResultPath":"nodes[0].attributes.AInsets","TemplateLine":14}]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"nodes*","PatternIndex":0,"Variables":{"id":{"StartCol":5,"EndCol":7},"label":{"StartCol":8,"EndCol":10}},"ResultPath":"nodes[1]","TemplateLine":2}]},
+   {"LineNumber":6,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"AInsets","PatternIndex":0,"Variables":{"b":{"StartCol":10,"EndCol":11},"t":{"StartCol":8,"EndCol":9}},"ResultPath":"nodes[1].attributes.AInsets","TemplateLine":14}]},
+   {"LineNumber":7,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"ZShadow","PatternIndex":0,"Variables":{"color":{"StartCol":12,"EndCol":19},"offsetX":{"StartCol":10,"EndCol":11},"offsetY":{"StartCol":8,"EndCol":9}},"ResultPath":"nodes[1].attributes.ZShadow","TemplateLine":8}]},
+   {"LineNumber":8,"Matched":true,"Matches":[{"StartCol":0,"EndCol":26,"GroupName":"Fill","PatternIndex":0,"Variables":{"color":{"StartCol":11,"EndCol":18},"color2":{"StartCol":19,"EndCol":26},"transparent":{"StartCol":6,"EndCol":10}},"ResultPath":"nodes[1].attributes.Fill","TemplateLine":11}]},
+   {"LineNumber":9,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"links*","PatternIndex":0,"Variables":{"source":{"StartCol":5,"EndCol":7},"target":{"StartCol":8,"EndCol":10}},"ResultPath":"links[0]","TemplateLine":19}]},
    {"LineNumber":10,"Matched":false,"Matches":[]}
   ]
  }

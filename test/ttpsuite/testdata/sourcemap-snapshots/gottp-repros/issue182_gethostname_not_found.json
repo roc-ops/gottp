@@ -2,8 +2,8 @@
  "inputs": {
   "Default_Input": [
    {"LineNumber":0,"Matched":false,"Matches":[]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"{{ hostname }}.ifs.{{ intf }}","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":""}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"{{ hostname }}.ifs.{{ intf }}","PatternIndex":1,"Variables":{"desc":{"StartCol":13,"EndCol":15}},"ResultPath":""}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"{{ hostname }}.ifs.{{ intf }}","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"","TemplateLine":5}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"{{ hostname }}.ifs.{{ intf }}","PatternIndex":1,"Variables":{"desc":{"StartCol":13,"EndCol":15}},"ResultPath":"","TemplateLine":6}]},
    {"LineNumber":3,"Matched":false,"Matches":[]}
   ]
  }

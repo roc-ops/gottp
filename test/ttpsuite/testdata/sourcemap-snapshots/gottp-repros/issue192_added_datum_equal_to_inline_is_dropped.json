@@ -1,8 +1,8 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"intf.{{ n }}","PatternIndex":0,"Variables":{"n":{"StartCol":2,"EndCol":3}},"ResultPath":"intf.a"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"intf.{{ n }}","PatternIndex":1,"Variables":{"m":{"StartCol":2,"EndCol":3}},"ResultPath":"intf.a"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"intf.{{ n }}","PatternIndex":0,"Variables":{"n":{"StartCol":2,"EndCol":3}},"ResultPath":"intf.a","TemplateLine":5}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":3,"GroupName":"intf.{{ n }}","PatternIndex":1,"Variables":{"m":{"StartCol":2,"EndCol":3}},"ResultPath":"intf.a","TemplateLine":6}]},
    {"LineNumber":2,"Matched":false,"Matches":[]}
   ]
  }

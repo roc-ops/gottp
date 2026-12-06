@@ -2,14 +2,14 @@
  "inputs": {
   "Default_Input": [
    {"LineNumber":0,"Matched":false,"Matches":[]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces*","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces[0]","Template":"before"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":16,"GroupName":"interfaces*","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":16}},"ResultPath":"interfaces[0]","Template":"before"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces*","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces[0]","Template":"before","TemplateLine":8}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":16,"GroupName":"interfaces*","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":16}},"ResultPath":"interfaces[0]","Template":"before","TemplateLine":9}]},
    {"LineNumber":3,"Matched":false,"Matches":[]}
   ],
   "Default_Input\u00001": [
    {"LineNumber":0,"Matched":false,"Matches":[]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces*","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces[0]","Template":"after","TemplateIndex":1}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":16,"GroupName":"interfaces*","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":16}},"ResultPath":"interfaces[0]","Template":"after","TemplateIndex":1}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces*","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces[0]","Template":"after","TemplateIndex":1,"TemplateLine":18}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":16,"GroupName":"interfaces*","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":16}},"ResultPath":"interfaces[0]","Template":"after","TemplateIndex":1,"TemplateLine":19}]},
    {"LineNumber":3,"Matched":false,"Matches":[]}
   ]
  }

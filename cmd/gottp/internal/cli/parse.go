@@ -27,9 +27,13 @@ func runParse(_ context.Context, e *env, args []string) error {
 	fl.Var(&inputs, "input", "a multi-input parser's capture, as `name=file`: give one for each declared input, in place of the sample file")
 	fl.Var(&emptyInputs, "expect-empty-input", "a multi-input parser's `input` whose capture legitimately has nothing to record (as a manifest's expect_empty list marks it); may be given more than once")
 	setName := fl.String("name", "set", "the sample set's name, with --input")
+	sourceMap := fl.Bool("source-map", false, "add the output's source map to the parse result (needs --format json): for each sample line, the template lines that matched it")
 	pos, err := e.parse(fl, args, 2)
 	if err != nil {
 		return err
+	}
+	if *sourceMap && e.format != "json" {
+		return broken("--source-map adds the source map to the JSON parse result, which the sample guard checks: use it with --format json")
 	}
 	multi := len(inputs) > 0
 	switch {
@@ -100,14 +104,14 @@ func runParse(_ context.Context, e *env, args []string) error {
 	case !multi && p.Manifest.MultiInput():
 		return broken("%s is a multi-input parser: give a capture of each declared input as --input name=file (%s), not a sample file", id, strings.Join(p.Manifest.InputNames(), ", "))
 	case multi:
-		res, err = p.ParseInputs(*setName, set, &parser.ParseOptions{ExpectEmptyInputs: emptyInputs})
+		res, err = p.ParseInputs(*setName, set, &parser.ParseOptions{ExpectEmptyInputs: emptyInputs, SourceMap: *sourceMap})
 	default:
 		base := filepath.Base(samplePath)
 		name := strings.TrimSuffix(base, filepath.Ext(base))
 		if name == "" {
 			name = base // ".txt": nothing is left without the extension
 		}
-		res, err = p.Parse(name, text, &parser.ParseOptions{ExpectEmpty: *expectEmpty})
+		res, err = p.Parse(name, text, &parser.ParseOptions{ExpectEmpty: *expectEmpty, SourceMap: *sourceMap})
 	}
 	if err != nil {
 		return broken("%s: %v", id, err)

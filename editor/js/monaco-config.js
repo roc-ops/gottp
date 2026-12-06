@@ -2034,7 +2034,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targe
                                 className: 'source-map-match-highlight',
                                 zIndex: decorationZ('matchHighlight'),
                                 hoverMessage: { 
-                                    value: `Group: ${escapeMarkdown(match.GroupName || 'unnamed')}, Pattern: ${match.PatternIndex}${resultPath ? `, Path: ${escapeMarkdown(resultPath)}` : ''}\nClick to navigate to result` 
+                                    value: `Group: ${escapeMarkdown(match.GroupName || 'unnamed')}, Pattern: ${match.PatternIndex}${match.TemplateLine ? `, Template line: ${match.TemplateLine}` : ''}${resultPath ? `, Path: ${escapeMarkdown(resultPath)}` : ''}\nClick to navigate to result`
                                 },
                                 glyphMarginClassName: 'source-map-clickable',
                                 stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges

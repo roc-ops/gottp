@@ -8,6 +8,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/pattern"
+	"github.com/roc-ops/gottp/internal/pymethod"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -30,6 +31,7 @@ import (
 // descendants are matched on the whole input (tree.go).
 type smObserver struct {
 	input       string // input the current top-level group is parsing
+	data        string // that input's (processed) data
 	lineOffsets []int  // byte offset of each line of that input's (processed) data, plus a sentinel
 	matches     []*smMatch
 	// owners maps each record map stored as itself in the results to its
@@ -72,6 +74,57 @@ func (o *smObserver) addUnused(group *compiler.CompiledGroup, m *patternMatch) {
 	}
 	line, _ := o.position(m.spanStart)
 	o.unused = append(o.unused, smUnused{input: o.input, line: line, group: group, patternIdx: m.patternIdx})
+}
+
+// headerRows records each match of matches that is a table's header row
+// (#431): a {{ _headers_ }} line's match whose exclude(header) functions
+// invalidated it, and whose every column, stripped as the line's strip
+// does, is its header. No record takes it, but the line consumed the row,
+// so the source map shows the row matched by that line, with no variables
+// and no result path, as a void group's line. Any other row the excludes
+// dropped (a data row with a header's name inside its column) stays
+// unmatched: the data in it is lost, and gate 1 must say so. group gives
+// a match's group (its patternMatch.group is the id in a tree).
+func (o *smObserver) headerRows(matches []patternMatch, group func(m *patternMatch) *compiler.CompiledGroup) {
+	for i := range matches {
+		m := &matches[i]
+		if m.result != nil || m.sm == nil {
+			continue
+		}
+		g := group(m)
+		if m.patternIdx >= len(g.Patterns) || !g.Patterns[m.patternIdx].Headers || !o.isHeaderRow(g.Patterns[m.patternIdx], m.sm) {
+			continue
+		}
+		line, startCol := o.position(m.spanStart)
+		o.matches = append(o.matches, &smMatch{
+			input:      o.input,
+			line:       line,
+			startCol:   startCol,
+			endCol:     startCol + (m.spanEnd - m.spanStart),
+			group:      g,
+			patternIdx: m.patternIdx,
+			vars:       map[string]*VarRange{},
+		})
+	}
+}
+
+// isHeaderRow reports whether the {{ _headers_ }} line cp's match info is
+// the header row: each header's column, stripped, is the header.
+func (o *smObserver) isHeaderRow(cp *pattern.CompiledPattern, info *smMatchInfo) bool {
+	for k, name := range cp.VariableOrder {
+		g := k + 1
+		if g*2+1 >= len(info.idx) || info.idx[g*2] < 0 {
+			return false
+		}
+		s, e := info.idx[g*2]+info.base, info.idx[g*2+1]+info.base
+		if s < 0 || e > len(o.data) || s > e {
+			return false
+		}
+		if strings.TrimFunc(o.data[s:e], pymethod.IsSpace) != name {
+			return false
+		}
+	}
+	return len(cp.VariableOrder) > 0
 }
 
 func newSMObserver() *smObserver {
@@ -233,6 +286,7 @@ func submatchStrings(s string, loc []int) []string {
 // beginInput starts a top-level group on one input's (processed) data.
 func (o *smObserver) beginInput(input, data string) {
 	o.input = input
+	o.data = data
 	o.lineOffsets = o.lineOffsets[:0]
 	o.lineOffsets = append(o.lineOffsets, 0)
 	for i := 0; i < len(data); i++ {
@@ -484,6 +538,7 @@ func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string)
 			PatternIndex: m.patternIdx,
 			Variables:    m.vars,
 			ResultPath:   pathOf(m.rec),
+			Group:        m.group,
 		}
 		lm.Matches = append(lm.Matches, mm)
 		if o.detail {
