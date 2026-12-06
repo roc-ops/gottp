@@ -91,10 +91,14 @@ test('cutReferenceDoc cuts to the limit, at a line end near it', () => {
 
 test('fitPrompt gives the doc what the context window leaves after the samples and instructions', () => {
     const doc = Array.from({ length: 4000 }, (_, i) => `Line ${i} of the CLI reference.`).join('\n');
-    const fit = gp.fitPrompt(PORTS, { command: 'show ports', referenceDoc: doc });
+    const contextTokens = gp.MODEL.fallbackContextTokens;
+    const fit = gp.fitPrompt(PORTS, { command: 'show ports', referenceDoc: doc, contextTokens });
     assert.ok(fit.doc.given && fit.doc.used && fit.doc.cut, JSON.stringify(fit.doc));
     // The prompt and the reply fit the window, by the panel's own estimate.
-    assert.ok(fit.tokens + gp.MODEL.replyTokens <= gp.MODEL.contextTokens, `${fit.tokens} tokens`);
+    assert.ok(fit.tokens + gp.MODEL.replyTokens <= contextTokens, `${fit.tokens} tokens`);
+    assert.equal(fit.fits, true);
+    // The default window is the larger one.
+    assert.ok(gp.fitPrompt(PORTS, { command: 'show ports', referenceDoc: doc }).doc.chars > fit.doc.chars);
     // Not a flat 4000 characters: the cut follows the space left.
     const roomy = gp.fitPrompt(PORTS, { command: 'show ports', referenceDoc: doc, contextTokens: 16384 });
     assert.ok(roomy.doc.chars > fit.doc.chars + 20000, `${roomy.doc.chars} vs ${fit.doc.chars}`);
@@ -116,9 +120,10 @@ test('fitPrompt gives the doc what the context window leaves after the samples a
 
 test('fitPrompt shrinks the samples shown before the window overflows, and leaves out a doc with no room', () => {
     const big = [1, 2, 3].map(n => ({ name: `s${n}`, text: Array.from({ length: 60 }, (_, i) => `Gi0/${i} 198.51.100.${i} up up ${'x'.repeat(40)} ${n}`).join('\n') + '\n' }));
-    const fit = gp.fitPrompt(big, { referenceDoc: 'some doc text '.repeat(100) });
+    const contextTokens = gp.MODEL.fallbackContextTokens;
+    const fit = gp.fitPrompt(big, { referenceDoc: 'some doc text '.repeat(100), contextTokens });
     assert.ok(fit.maxSamples < 3 || fit.maxLines < 40, JSON.stringify({ s: fit.maxSamples, l: fit.maxLines }));
-    assert.ok(fit.tokens + gp.MODEL.replyTokens <= gp.MODEL.contextTokens || fit.maxLines === 15);
+    assert.ok(fit.tokens + gp.MODEL.replyTokens <= contextTokens || fit.maxLines === 15);
     const tiny = gp.fitPrompt(big, { referenceDoc: 'doc', contextTokens: 2200 });
     assert.equal(tiny.doc.used, false);
 });

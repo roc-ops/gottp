@@ -1,5 +1,6 @@
 // Tests for #604: a model reply cut off mid-template is a failed candidate
-// (and retried once with a smaller prompt), the prompt is fitted by the
+// (and retried once: with a doubled reply budget when it hit its token
+// limit, #607, else with a smaller prompt), the prompt is fitted by the
 // model's own tokenizer when the runner has one (else by a digit-aware
 // estimate), and a template that doesn't compile shows and ranks as such.
 // A fake ModelRunner and a fake WebLLM module; no model is downloaded.
@@ -60,7 +61,6 @@ function fakeRunner(replies, opts = {}) {
 }
 
 const fence = t => '```ttp\n' + t + '```';
-const sampleChars = messages => messages.map(m => m.content).join('').length;
 
 const ROUTES_DIR = path.join(__dirname, '..', 'testdata', 'prompt-fit');
 // A long, digit-heavy "show ip route" capture (documentation addresses).
@@ -132,11 +132,11 @@ test('a reply cut off at the token limit (finish_reason "length") is a failed ca
     const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner, onStep: s => steps.push(s) });
     const model = res.candidates.find(c => c.generator === 'model');
     assert.equal(model.template, '');
-    assert.match(model.error, /the model's reply was cut off before the template ended: the prompt left too little room/);
-    assert.match(model.error, /again after a retry/);
+    // The reply ran out, not the prompt (#607): the message names the limit.
+    assert.match(model.error, /^the model's reply was cut off before the template ended: it reached its 2048-token reply limit/);
+    assert.match(model.error, /after a retry that doubled it from 1024/);
     assert.equal(runner.calls.length, 2, 'one retry, no more');
-    assert.ok(sampleChars(runner.calls[1]) < sampleChars(runner.calls[0]), 'the retry\'s prompt is smaller');
-    assert.ok(steps.some(s => /cut off.*retrying with a smaller prompt \(2 samples, up to 40 lines each\)/.test(s)), steps.join('\n'));
+    assert.ok(steps.some(s => /reached its 1024-token limit.*retrying with room for a 2048-token reply \(3 samples, up to 40 lines each\)/.test(s)), steps.join('\n'));
     assert.equal(gp.statusText(model), `not checked: ${model.error}`);
     assert.equal(res.candidates[res.candidates.length - 1], model, 'a failed candidate ranks last');
 }));
@@ -150,8 +150,8 @@ test('a reply holding an unclosed <group> is a cut-off reply, even when the runn
     assert.equal(runner.calls.length, 2);
 }));
 
-test('a cut-off reply is retried once with a smaller prompt, and the retry\'s template is the candidate', withEngine(async (t, bridge) => {
-    const runner = fakeRunner([{ content: fence(CUT), finishReason: 'length' }, fence(VLANS_FIX)]);
+test('a reply ending with an unclosed <group> is retried once with a smaller prompt, and the retry\'s template is the candidate', withEngine(async (t, bridge) => {
+    const runner = fakeRunner([fence(CUT), fence(VLANS_FIX)]);
     const steps = [];
     const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner, onStep: s => steps.push(s) });
     const model = res.candidates.find(c => c.generator === 'model');
@@ -164,12 +164,12 @@ test('a cut-off reply is retried once with a smaller prompt, and the retry\'s te
     assert.ok(steps.some(s => /retrying with a smaller prompt/.test(s)), steps.join('\n'));
 }));
 
-test('a cut-off reply with no smaller prompt to go to fails without a retry', withEngine(async (t, bridge) => {
+test('a reply ending with an unclosed <group> and no smaller prompt to go to fails without a retry', withEngine(async (t, bridge) => {
     const one = [{ name: 'lab-1', text: 'vlan group VLAN_NAME_1 : 1\n' }];
-    const runner = fakeRunner([{ content: fence(CUT), finishReason: 'length' }]);
+    const runner = fakeRunner([fence(CUT)]);
     const res = await gp.generateCandidates({ engine: bridge, source: { samples: one }, samples: one, runner });
     const model = res.candidates.find(c => c.generator === 'model');
-    assert.match(model.error, /cut off before the template ended.*no smaller prompt/);
+    assert.match(model.error, /cut off before the template ended: a <group> was never closed \(no smaller prompt to retry with\)/);
     assert.equal(runner.calls.length, 1);
 }));
 
@@ -192,19 +192,20 @@ test('estimateTokens counts each digit as a token, the rest at three characters 
 });
 
 test('fitPrompt on a digit-heavy show ip route capture keeps the reply budget, by the model\'s tokenizer', async () => {
+    const SMALL = gp.MODEL.fallbackContextTokens;
     const doc = Array.from({ length: 400 }, (_, i) => `Route 198.51.100.${i % 256}/32 metric ${i * 10} age 00:${String(i % 60).padStart(2, '0')}:00.`).join('\n');
     // The model's window; and a larger one, which leaves room for the doc.
-    for (const [referenceDoc, contextTokens] of [[undefined, gp.MODEL.contextTokens], [doc, gp.MODEL.contextTokens], [doc, 8192]]) {
+    for (const [referenceDoc, contextTokens] of [[undefined, SMALL], [doc, SMALL], [doc, 8192]]) {
         const fit = await gp.fitPromptCounted(ROUTES, { command: 'show ip route', referenceDoc, contextTokens }, strictCount);
         assert.equal(fit.counted, true);
         const real = fit.messages.reduce((n, m) => n + strictCount(m.content) + 8, 0);
         assert.equal(fit.tokens, real);
         assert.ok(real + gp.MODEL.replyTokens <= contextTokens, `prompt ${real} tokens leaves the reply ${contextTokens - real}`);
-        if (contextTokens > gp.MODEL.contextTokens) assert.ok(fit.doc.used && fit.doc.cut, JSON.stringify(fit.doc));
+        if (contextTokens > SMALL) assert.ok(fit.doc.used && fit.doc.cut, JSON.stringify(fit.doc));
     }
     // The old chars / 3 guess picks a prompt this tokenizer counts as overflowing.
     const old = gp.fitPrompt(ROUTES, { command: 'show ip route', contextTokens: 1e6 });
-    const budget = gp.MODEL.contextTokens - gp.MODEL.replyTokens - 160;
+    const budget = SMALL - gp.MODEL.replyTokens - 160;
     const oldGuess = old.messages.reduce((n, m) => n + Math.ceil(m.content.length / 3) + 8, 0);
     const oldReal = old.messages.reduce((n, m) => n + strictCount(m.content) + 8, 0);
     assert.ok(oldGuess <= budget * 1.5 && oldReal > budget, `${oldGuess} guessed, ${oldReal} counted, budget ${budget}`);
@@ -212,23 +213,25 @@ test('fitPrompt on a digit-heavy show ip route capture keeps the reply budget, b
 
 test('fitPrompt by the estimate also keeps the reply budget on the digit-heavy capture, with a digit-heavy doc', () => {
     const doc = Array.from({ length: 400 }, (_, i) => `Route 198.51.100.${i % 256}/32 metric ${i * 10}.`).join('\n');
-    for (const contextTokens of [gp.MODEL.contextTokens, 8192]) {
+    for (const contextTokens of [gp.MODEL.fallbackContextTokens, 8192]) {
         const fit = gp.fitPrompt(ROUTES, { command: 'show ip route', referenceDoc: doc, contextTokens });
         assert.ok(fit.tokens + gp.MODEL.replyTokens <= contextTokens - 160, `${fit.tokens} tokens`);
         assert.equal(fit.tokens, gp.messagesTokens(fit.messages));
-        if (contextTokens > gp.MODEL.contextTokens) assert.ok(fit.doc.used && fit.doc.cut, JSON.stringify(fit.doc));
+        if (contextTokens > gp.MODEL.fallbackContextTokens) assert.ok(fit.doc.used && fit.doc.cut, JSON.stringify(fit.doc));
     }
 });
 
 test('the panel fits by the runner\'s tokenizer when it has one, and by the estimate when counting fails', withEngine(async (t, bridge) => {
     const counted = fakeRunner([fence(VLANS_FIX), fence(VLANS_FIX)], { countTokens: strictCount });
-    await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner: counted });
+    // The 4096-token window, where the two counts pick different prompts.
+    const contextTokens = gp.MODEL.fallbackContextTokens;
+    await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner: counted, contextTokens });
     const n = counted.calls[0].reduce((a, m) => a + strictCount(m.content) + 8, 0);
-    assert.ok(n + gp.MODEL.replyTokens <= gp.MODEL.contextTokens, `${n} tokens`);
+    assert.ok(n + gp.MODEL.replyTokens <= contextTokens, `${n} tokens`);
 
     const broken = fakeRunner([fence(VLANS_FIX), fence(VLANS_FIX)], { countTokens: () => { throw new Error('no tokenizer'); } });
-    const res = await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner: broken });
-    assert.deepEqual(broken.calls[0], gp.fitPrompt(ROUTES, {}).messages);
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner: broken, contextTokens });
+    assert.deepEqual(broken.calls[0], gp.fitPrompt(ROUTES, { contextTokens }).messages);
     assert.notDeepEqual(counted.calls[0], broken.calls[0], 'the tokenizer\'s count picks a different prompt here');
     assert.ok(res.candidates.some(c => c.generator === 'model'));
 }));
