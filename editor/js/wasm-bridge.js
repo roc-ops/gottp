@@ -560,6 +560,29 @@ class GottpWasmBridge {
         };
     }
 
+    /**
+     * engineView: the parser folders of the library's view (library.View):
+     * each software version's parser put together in memory, at
+     * <platform>/<software_version>/<command_stem>/. {files, error}.
+     */
+    async engineView(files) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return this.stepOut(this.gottp.engineView(files));
+    }
+
+    /**
+     * engineWriteback: changes written to parser folders of the view, as
+     * the library's own files to write (library.Writeback). {files, error}.
+     */
+    async engineWriteback(files, changes, reads = []) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return this.stepOut(this.gottp.engineWriteback(files, changes, JSON.stringify(reads)));
+    }
+
     /** engineLoad: the library's identity, digest and parser tree. */
     engineLoad(files) {
         return this.engineCall('engineLoad', files);

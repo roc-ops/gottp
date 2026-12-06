@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/roc-ops/gottp/library"
-	"github.com/roc-ops/gottp/parser"
 )
 
 // writeFiles writes the files an engine operation returned under root. It
@@ -113,7 +112,7 @@ func replaceFiles(root string, files []library.File, dryRun bool) error {
 	order := make([]int, 0, len(files))
 	for _, last := range []bool{false, true} {
 		for i, f := range files {
-			if (path.Base(f.Path) == parser.ManifestFile) == last {
+			if library.IsLayoutDoc(f.Path) == last {
 				order = append(order, i)
 			}
 		}
@@ -400,7 +399,7 @@ func rootWriteTemp(root *os.Root, dir string, data []byte) (name string, err err
 func manifestLast(files []library.File) []library.File {
 	var out, last []library.File
 	for _, f := range files {
-		if path.Base(f.Path) == parser.ManifestFile {
+		if library.IsLayoutDoc(f.Path) {
 			last = append(last, f)
 		} else {
 			out = append(out, f)

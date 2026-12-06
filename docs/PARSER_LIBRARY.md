@@ -1,33 +1,37 @@
 # Parser libraries
 
-A **parser library** is a folder of self-validating parsers arranged by platform, then software version, then command. A **self-validating parser** is a template, an optional schema, its samples, the approved output for each sample, and a manifest saying what it is for and how it was made. Terms are defined in [GLOSSARY.md](../GLOSSARY.md).
+A **parser library** is a folder of self-validating parsers arranged by platform, then command ([ADR 0005](adr/0005-library-arranged-by-command.md)): each command keeps its numbered templates and schema revisions and all its samples in one folder, and each software version's **version list** says which template and which revision of each command apply to it. A **self-validating parser** is a template, an optional schema, its samples, the approved output for each sample, and a manifest saying what it is for and how it was made. Terms are defined in [GLOSSARY.md](../GLOSSARY.md).
 
-This page describes format version 1 of the folders and files (and format version 2, the [multi-input parsers](#multi-input-parsers)), the rules the loader enforces, the library digest, and the `gottp` command. The Go API is in the packages `github.com/roc-ops/gottp/parser`, `github.com/roc-ops/gottp/library` and `github.com/roc-ops/gottp/guard` (the sample guard).
+This page describes format version 1 of the library's folders and files, the standalone parser folder (format version 1, and 2 for the [multi-input parsers](#multi-input-parsers)), the rules the loader enforces, the library digest, and the `gottp` command. The Go API is in the packages `github.com/roc-ops/gottp/parser`, `github.com/roc-ops/gottp/library` and `github.com/roc-ops/gottp/guard` (the sample guard).
 
 ## Layout
 
 ```
 <library>/
   library.yaml
-  guard.yaml                       # optional: accepted findings for the whole library
+  guard.yaml                         # optional: accepted findings for the whole library
   <platform>/
     platform.yaml
-    <software_version>/            # "unknown" is an ordinary software version
-      <command_stem>/              # a parser folder
-        manifest.yaml
-        template.ttp
-        schema.yang                # optional
-        guard.yaml                 # optional: accepted findings for this parser
-        samples/<name>.txt         # each sample has an entry in the manifest
-        expected/<name>.json       # the approved output for samples/<name>.txt
-        evidence/<file>.txt        # version evidence, named by a sample's version_evidence
+    versions/<software_version>.yaml # the version list: per command, its template and revision
+    commands/<command_stem>/         # a multi-input parser: its name, cleaned
+      command.yaml                   # the command, sensitive tags, each sample's metadata
+      templates.yaml                 # per template: provenance, the revision it fills
+      templates/<n>.ttp              # numbered from 1, never renumbered or reused
+      schema.yaml                    # optional: the published revisions' records
+      schema/<n>.yang                # optional: numbered schema revisions
+      guard.yaml                     # optional: accepted findings for this command
+      samples/<software_version>/<name>.txt
+      expected/<software_version>/<name>.json   # the approved output of samples/<software_version>/<name>.txt
+      evidence/<software_version>/<file>.txt    # version evidence, named by a sample's version_evidence
 ```
 
-A multi-input parser's folder holds `samples/<name>/<input>.txt` in place of `samples/<name>.txt`; see [Multi-input parsers](#multi-input-parsers).
+`unknown` is an ordinary software version: `versions/unknown.yaml`, `samples/unknown/`. A multi-input parser's samples are folders, `samples/<software_version>/<name>/<input>.txt`; see [Multi-input parsers](#multi-input-parsers).
 
-A parser folder is also valid on its own, without a library around it (`parser.Load`).
+**A parser is put together in memory.** For each software version, and each command its version list names, the loader puts the parser together from the list's template and revision, the command's `command.yaml` and that template's entry in `templates.yaml`, and the version's samples, approved outputs and version evidence. It is a parser folder in every respect (its `manifest.yaml` is made from those files, as [below](#manifestyaml) describes it) and is checked like one: gate 1, gate 2 and the approved-output compare, against exactly its own list. Two software versions may share a template and a revision; each is still checked only with its own samples. The parser's id is `<platform>/<software_version>/<command_stem>`, as the command line and MCP name it (`library.Library.View` holds the parser folders at those paths, and `Library.RealPath` maps a path in them back to the library's own file).
 
-Dotfiles and dot folders (such as `.git`) and `*.md` files are allowed anywhere and ignored by the loader. Any other file the loader doesn't expect is an error. Symlinks are an error.
+A parser folder is also valid on its own, without a library around it (`parser.Load`): for a single parser, an import, or a per-version export. The library doesn't store one; the layout by software version (`<platform>/<software_version>/<command_stem>/`) is no longer loaded.
+
+Dotfiles and dot folders (such as `.git`) and `*.md` files are allowed anywhere and ignored by the loader (a command folder's notes are its parsers' notes). Any other file the loader doesn't expect is an error. Symlinks are an error. The names `commands` and `versions` are reserved: no software version may clean to either.
 
 ## Names: the cleanup rule
 
@@ -81,7 +85,70 @@ schema:
 | `display_name` | no | A name to show. |
 | `schema.namespace_base` | no | Overrides the library's namespace base for this platform. |
 
+## The version list: `versions/<software_version>.yaml`
+
+```yaml
+software_version: 1.2(3)A
+based_on: 1.2(2)A
+commands:
+  show-arp:
+    template: 1
+    schema: 1
+  show-version:
+    template: 2
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `software_version` | yes | The raw software version; the file is named by its cleaned form. |
+| `based_on` | no | The software version the list was started from. Information only. |
+| `commands` | no | Per command folder: `template`, the number of its template, and `schema`, the number of its schema revision (left out when it fills none). |
+
+It is the library's own list, by number: it is not RFC 8525 (a [schema bundle export](#schema-bundle-export) generates those).
+
+## `command.yaml`
+
+```yaml
+command: show interfaces brief
+command_stem: show-interfaces-brief
+samples:
+  1-2-3-a:
+    edge-1:
+      software_version: 1.2(3)A
+      version_source: evidence
+      version_evidence: evidence/edge-1.txt
+      hardware: EX-9000-48
+sensitive:
+  interfaces.description: description
+```
+
+The command's identity (`command` and `command_stem`, or a [multi-input parser](#multi-input-parsers)'s `name`, `command_stem` and `inputs`), its `sensitive` tags, and each sample's metadata, by software version folder and then by sample name. A sample's entry has the fields of a [manifest's sample entry](#sample-records). Its software version folder must be the cleaned form of its `software_version`: a sample of `unknown` is in `samples/unknown/`. `hardware` (optional, free text, such as `C9300-48P`) records the device model the sample was captured on; it is shown with the sample's results (`hardware` in `gottp test --format json`) and is never used for lookup, validation, export or identity.
+
+## `templates.yaml` and `schema.yaml`
+
+```yaml
+templates:
+  1:
+    provenance:
+      generator: human
+      gottp_version: v0.5.0
+    schema: 1
+```
+
+`templates.yaml` has an entry per `templates/<n>.ttp`: the template's `provenance` (the fields of a [manifest's provenance](#manifestyaml)), and `schema`, the number of the schema revision it fills (left out for a template that fills none, such as one bound to a standard YANG model). A version list that names a template must name the revision it fills.
+
+```yaml
+revisions:
+  2:
+    date: "2026-12-01"
+    sha256: 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+```
+
+`schema.yaml` (optional) records each published revision: the `date` a schema bundle export gave it and the `sha256` of `schema/<n>.yang` as published. A revision with no entry is a draft. A published revision never changes: a change is saved as the next number.
+
 ## `manifest.yaml`
+
+A parser folder's manifest. In a library, the loader makes each parser's manifest from `platform.yaml` (`platform`), the version list (`software_version`), `command.yaml` (the identity, `sensitive`, and the version's sample entries) and the template's entry in `templates.yaml` (`provenance`).
 
 ```yaml
 format_version: 1
@@ -136,7 +203,8 @@ Identity:
 |---|---|---|
 | `software_version` | yes | The sample's software version. |
 | `version_source` | yes | How it is known: `evidence` (confirmed by version evidence), `asserted` (a person said so; unconfirmed) or `unknown` (then `software_version` is `unknown`). |
-| `version_evidence` | with `evidence` only | `evidence/<file>.txt`, the captured `show version` style output. |
+| `version_evidence` | with `evidence` only | `evidence/<file>.txt`, the captured `show version` style output (in a library, `evidence/<software_version>/<file>.txt` of the command folder). |
+| `hardware` | no | The device model the sample was captured on, free text. Information only: shown with the sample's results, never used for lookup, validation, export or identity. |
 | `anonymized` | no | `true` once the anonymizer has rewritten the sample. |
 | `anonymizer_rules_version` | exactly when `anonymized` is true | The anonymizer rules version used. |
 | `expect_empty` | no | `true` when the sample's command legitimately prints nothing to record (for example "no neighbors"). Gate 2 then wants output with no record and fails output with records. Without it, output with no record fails gate 2. |
@@ -182,17 +250,22 @@ The YAML files are decoded strictly. Each of these is an error:
 
 The loader also fails on:
 
-- a folder name that isn't the cleaned form of its field;
-- a manifest whose `platform` differs from its `platform.yaml`;
-- a parser in the wrong software version folder;
-- two different software versions in one folder that clean to the same name (a collision after cleanup);
-- a `command_stem` that isn't the cleaned form of `command` (so two parsers for one command can never sit under one software version);
-- a [multi-input parser](#multi-input-parsers)'s `name` that equals the command stem of a single-command parser on the same platform, in any software version folder: both would be one schema module, `<platform>-<command_stem>` ([ADR 0004](adr/0004-schema-identity-per-command-without-version.md)). The error is on the multi-input parser's `manifest.yaml`;
-- an unexpected file or folder;
-- a missing `library.yaml`, `platform.yaml`, `manifest.yaml` or `template.ttp`;
-- a sample without a manifest entry, or an entry without its sample; an approved output without its sample; version evidence that is missing or that no sample names;
-- a sample with `version_source: evidence` whose `software_version` disagrees with the parser's;
-- a manifest `format_version` this gottp doesn't read. Only that parser fails: the rest of the library loads.
+- a folder or file name that isn't the cleaned form of its field: a command folder and its `command_stem`, a version list and its `software_version`, a software version folder under `samples/`, `expected/` or `evidence/`;
+- **a sample's folder that disagrees with its software version**: `command.yaml: samples.1-0.lab-1: the sample's folder 1-0 disagrees with its software_version "1.1", which cleans to "1-1"`;
+- **samples for a software version whose list names no template for the command**: `<platform>/commands/<command_stem>/samples/<v>: <command_stem> has samples for software version <v>, but there is no version list <platform>/versions/<v>.yaml to name a template for them`, or `…, but <platform>/versions/<v>.yaml names no template for <command_stem>`;
+- **a list naming a template or revision that doesn't exist**: `commands.<command_stem>.template: template 7 doesn't exist (<platform>/commands/<command_stem>/templates/7.ttp not found)`, and the same for `schema`; a list naming a revision other than the one its template fills; a list naming a command with no folder;
+- **a published revision whose file changed**: `schema/1.yang: revision 1 was published on 2026-12-01 and has changed since (its sha256 no longer matches schema.yaml): a published revision never changes. Save the change as revision 3 (schema/3.yang) and point the version lists that need it there`;
+- a template with no entry in `templates.yaml`, or an entry with no template; a `templates.yaml` naming a revision that doesn't exist; a `schema.yaml` naming a revision that doesn't exist;
+- a sample's `software_version` that differs from its version list's but cleans to the same folder (a collision after cleanup);
+- a `command_stem` that isn't the cleaned form of `command` (or of a multi-input parser's `name`);
+- an unexpected file or folder, such as a folder per software version under a platform (the layout before ADR 0005);
+- a missing `library.yaml`, `platform.yaml`, `command.yaml` or `templates.yaml`;
+- a sample without an entry in `command.yaml`, or an entry without its sample; an approved output without its sample; version evidence that is missing or that no sample names;
+- a sample with `version_source: evidence` whose `software_version` disagrees with its version list's.
+
+A problem in a command's own files (`command.yaml`, `templates.yaml`, `schema.yaml`, the numbered files) fails that command's parsers for every software version; the rest of the library loads.
+
+**A schema revision with no samples is a warning**, not a problem: no software version whose list names it has a sample of the command. `library.Library.Warnings` holds the warnings, and `gottp test --format json` lists them as `warnings`; a warning never fails the run.
 
 Every error names its file, relative to the library root. `library.Load` checks every parser it can, so one broken parser doesn't hide another; it returns all the problems together with the parsers that loaded cleanly.
 
@@ -794,7 +867,7 @@ A leaf is `mandatory true` when it is in every record of its list or container a
 
 | Field | Meaning |
 |---|---|
-| `Paths` | What to test, each a library-relative folder: a platform, `<platform>/<software_version>`, or a parser `<platform>/<software_version>/<command_stem>`. Empty tests the whole library. A path that isn't a cleaned library path, names a sample, or isn't a folder of the library is a `*library.PathError`, and nothing runs. |
+| `Paths` | What to test: a platform, `<platform>/<software_version>`, or a parser id `<platform>/<software_version>/<command_stem>`. Empty tests the whole library. A path that isn't a cleaned library path, names a sample, or isn't a folder of the library is a `*library.PathError`, and nothing runs. |
 | `GottpVersion` | The version of the gottp running the tests. A parser whose stamp (`provenance.gottp_version`, the gottp version that last vouched for it) differs, or that has none, is reported as information. Empty compares no stamps. |
 | `Parallelism` | How many parsers are checked at once; 0 means `GOMAXPROCS`. It never changes the result. |
 
@@ -1085,6 +1158,8 @@ The result, `kind: guard`:
 ### `guard.yaml`: accepted findings
 
 A person accepts a finding in `guard.yaml`, at the library root (for the whole library) or in a parser folder (for that parser). The guard never runs on load, local display or local parsing.
+
+In a library arranged by command, a parser's `guard.yaml` is its command's, `<platform>/commands/<command_stem>/guard.yaml`: scope `parser` covers the command (every software version's parser of it), and a file scope is relative to the command folder (`samples/1-2-3-a/edge-1.txt`, `templates/1.ttp`). The root's file scopes are library paths (`example-os/commands/show-arp/templates/1.ttp`). The guard checks the library through its guard view (`library.Library.GuardView`): each parser put together as a parser folder, with every library file it holds no copy of (version lists, a template no list names) at its own path. Findings and problems name the library's own files (`library.GuardScan`); a finding in a template several software versions share is one finding.
 
 ```yaml
 format_version: 1
@@ -1452,6 +1527,8 @@ Shared rules:
 {"mcpServers": {"gottp": {"command": "gottp", "args": ["mcp", "--library", "/path/to/library"]}}}
 ```
 
+The server serves each parser as a parser folder of the library's view, by its id: `read_parser` and the other tools name its files `<platform>/<software_version>/<command_stem>/template.ttp` and so on, and `save_parser`'s writes go to the library's own files (`library.Writeback`), as `gottp`'s steps do.
+
 stdout is the protocol: nothing but MCP messages is written there; a start-up line and errors go to stderr. Each tool call reads the library again, so it sees changes made since (by a person, git or another program).
 
 ### Tools
@@ -1562,7 +1639,7 @@ A description's or username's words are split at white space and then at every c
 
 ## The editor
 
-The browser editor (`editor/`) opens one parser library at a time. With no library open it is the scratch pad it always was.
+The browser editor (`editor/`) opens one parser library at a time. With no library open it is the scratch pad it always was. It shows and edits each parser as one folder of the library's view (the engine's `engineView`), and its saves go to the library's own files (`engineWriteback`).
 
 **Opening.** The 📚 **Library** panel (the rail on the left; it opens by itself when a library opens) offers:
 

@@ -27,11 +27,16 @@ const SAMPLE = `192.0.2.30 ${MAC} Gi0/3\r\n198.51.100.31 02:00:5e:10:00:31 Gi0/4
 const LIBRARY = {
     'library.yaml': `format_version: 1\nid: ${ID}\nname: example-parsers\n`,
     'other-os/platform.yaml': 'platform: Other-OS\n',
-    [`${P}/manifest.yaml`]: 'format_version: 1\nplatform: Other-OS\nsoftware_version: "9.0"\ncommand: show arp\ncommand_stem: show-arp\nprovenance:\n  generator: human\nsamples:\n  dist-1:\n    software_version: "9.0"\n    version_source: asserted\n',
-    [`${P}/template.ttp`]: '<group name="arp*">\n{{ ip | IP }} {{ mac | MAC }} {{ interface | re("Gi\\\\S+") }}\n</group>\n',
-    [`${P}/samples/dist-1.txt`]: '192.0.2.10 02:00:5e:10:00:01 Gi0/0\n',
-    [`${P}/expected/dist-1.json`]: '[{"arp": [{"interface": "Gi0/0", "ip": "192.0.2.10", "mac": "02:00:5e:10:00:01"}]}]\n',
+    'other-os/versions/9-0.yaml': 'software_version: "9.0"\ncommands:\n  show-arp:\n    template: 1\n',
+    'other-os/commands/show-arp/command.yaml': 'command: show arp\ncommand_stem: show-arp\nsamples:\n  9-0:\n    dist-1:\n      software_version: "9.0"\n      version_source: asserted\n',
+    'other-os/commands/show-arp/templates.yaml': 'templates:\n  1:\n    provenance:\n      generator: human\n',
+    'other-os/commands/show-arp/templates/1.ttp': '<group name="arp*">\n{{ ip | IP }} {{ mac | MAC }} {{ interface | re("Gi\\\\S+") }}\n</group>\n',
+    'other-os/commands/show-arp/samples/9-0/dist-1.txt': '192.0.2.10 02:00:5e:10:00:01 Gi0/0\n',
+    'other-os/commands/show-arp/expected/9-0/dist-1.json': '[{"arp": [{"interface": "Gi0/0", "ip": "192.0.2.10", "mac": "02:00:5e:10:00:01"}]}]\n',
 };
+
+// PC is P's command folder in the library.
+const PC = 'other-os/commands/show-arp';
 
 function libraryMap(extra = {}) {
     return new Map(Object.entries(Object.assign({}, LIBRARY, extra)).map(([p, s]) => [p, enc(s)]));
@@ -177,21 +182,21 @@ test('Add sample: writes the sample, evidence and manifest in the parser folder 
     const req = steps.addSampleRequest(P, { name: 'lab-3', text: SAMPLE, version: '9.0', how: 'evidence', evidence: 'Other-OS version 9.0\n' }, ['dist-1']);
     const r = await steps.addSample(ctx, req.options);
     assert.equal(r.status, 'added', JSON.stringify(r));
-    assert.deepEqual(dir.writes.sort(), [`${P}/evidence/lab-3-version.txt`, `${P}/manifest.yaml`, `${P}/samples/lab-3.txt`]);
+    assert.deepEqual(dir.writes.sort(), [`${PC}/command.yaml`, `${PC}/evidence/9-0/lab-3-version.txt`, `${PC}/samples/9-0/lab-3.txt`]);
     // Byte for byte, CRLF kept.
-    assert.equal(await dir.get(`${P}/samples/lab-3.txt`), SAMPLE);
-    const manifest = await dir.get(`${P}/manifest.yaml`);
+    assert.equal(await dir.get(`${PC}/samples/9-0/lab-3.txt`), SAMPLE);
+    const manifest = await dir.get(`${PC}/command.yaml`);
     assert.match(manifest, /lab-3:\n\s+software_version: "9\.0"\n\s+version_source: evidence\n\s+version_evidence: evidence\/lab-3-version\.txt/);
-    assert.match(manifest, /generator: human/);
+    assert.match(await dir.get(`${PC}/templates.yaml`), /generator: human/);
     assert.equal(r.record.reason, `add sample lab-3 to ${P}`);
     // The guard ran over the new files and found the MACs, masked.
     assert.ok(r.result.guard.findings.length >= 2);
     for (const f of r.result.guard.findings) {
-        assert.ok(f.file.startsWith(`${P}/`));
+        assert.ok(f.file.startsWith(`${PC}/`));
         assert.equal(f.preview.includes(MAC), false);
     }
     // Unapproved: no approved output, the sample shows as unapproved.
-    await assert.rejects(dir.get(`${P}/expected/lab-3.json`), /no file/);
+    await assert.rejects(dir.get(`${PC}/expected/9-0/lab-3.json`), /no file/);
     await refreshed(ctx);
     const test1 = await bridge.engineTest(Object.fromEntries(ctx.files), { paths: [P] });
     const s = test1.result.parsers[0].samples.find(x => x.sample === 'lab-3');
@@ -219,7 +224,7 @@ test('Add sample: refused when the parser changed on disk since it was read', as
         await dir.put(p, s);
     }
     const ctx = await context(new ls.FolderStore(dir), bridge);
-    await dir.put(`${P}/template.ttp`, '<group name="other">\n{{ x }}\n</group>\n');
+    await dir.put(`${PC}/templates/1.ttp`, '<group name="other">\n{{ x }}\n</group>\n');
     dir.writes.length = 0;
     const req = steps.addSampleRequest(P, { name: 'lab-3', text: SAMPLE, how: 'unknown' }, []);
     await assert.rejects(steps.addSample(ctx, req.options), err => err instanceof ls.ConflictError);
@@ -244,13 +249,13 @@ test('Add sample: a model-made parser no person approved stays unapproved', asyn
     assert.equal(gen.status, 'saved', JSON.stringify(gen));
     const dirPath = gen.result.path;
     await refreshed(ctx);
-    const before = dec(ctx.files.get(`${dirPath}/manifest.yaml`));
+    const tmplFile = 'other-os/commands/show-ip-arp/templates.yaml';
+    const before = dec(ctx.files.get(tmplFile));
     const r = await steps.addSample(ctx, steps.addSampleRequest(dirPath, { name: 'lab-2', text: SAMPLE, version: '9.0', how: 'asserted' }, ['lab-1']).options);
     assert.equal(r.status, 'added', JSON.stringify(r));
     await refreshed(ctx);
-    const after = dec(ctx.files.get(`${dirPath}/manifest.yaml`));
-    const provenance = m => m.slice(m.indexOf('provenance:'), m.indexOf('samples:'));
-    assert.equal(provenance(after), provenance(before));
+    const after = dec(ctx.files.get(tmplFile));
+    assert.equal(after, before);
     assert.match(after, /generator: model/);
     assert.doesNotMatch(after, /accepted|gottp_version/);
     const res = await bridge.engineTest(Object.fromEntries(ctx.files), { paths: [dirPath] });
@@ -338,7 +343,8 @@ test('Add sample and New parser: a file named like an address or a dotted host n
     }
     const typed = await steps.addSample(ctx, steps.addSampleRequest(P, { name: 'lab-5', text: SAMPLE, how: 'unknown', sourceName: '10.20.30.40.txt' }, ['dist-1']).options);
     assert.equal(typed.status, 'added', JSON.stringify(typed));
-    assert.deepEqual(dir.writes.sort(), [`${P}/manifest.yaml`, `${P}/samples/lab-5.txt`]);
+    // Its software version is unknown: unknown's parser of the command.
+    assert.deepEqual(dir.writes.sort(), [`${PC}/command.yaml`, `${PC}/samples/unknown/lab-5.txt`, 'other-os/versions/unknown.yaml']);
 });
 
 test('New parser: writes only new files (and platform.yaml for a new platform), generator human, with an optional first sample', async (t) => {
@@ -357,11 +363,11 @@ test('New parser: writes only new files (and platform.yaml for a new platform), 
     const r = await steps.newParser(ctx, steps.newParserRequest({ platform: 'Other-OS', version: '9.1', command: 'show clock', template: tmpl }).options, { now: () => new Date(AT) });
     assert.equal(r.status, 'created', JSON.stringify(r));
     assert.equal(r.result.parser, 'other-os/9-1/show-clock');
-    assert.deepEqual(dir.writes.sort(), ['other-os/9-1/show-clock/manifest.yaml', 'other-os/9-1/show-clock/template.ttp']);
-    const m = await dir.get('other-os/9-1/show-clock/manifest.yaml');
+    assert.deepEqual(dir.writes.sort(), ['other-os/commands/show-clock/command.yaml', 'other-os/commands/show-clock/templates.yaml', 'other-os/commands/show-clock/templates/1.ttp', 'other-os/versions/9-1.yaml']);
+    const m = await dir.get('other-os/commands/show-clock/templates.yaml');
     assert.match(m, /generator: human/);
-    assert.match(m, /created: 2026-12-03T10:00:00Z/);
-    assert.equal(await dir.get('other-os/9-1/show-clock/template.ttp'), tmpl);
+    assert.match(m, /created: "?2026-12-03T10:00:00Z"?/);
+    assert.equal(await dir.get('other-os/commands/show-clock/templates/1.ttp'), tmpl);
 
     // A new platform gets its platform.yaml; a first sample is written in
     // the same change set, unapproved.
@@ -376,9 +382,9 @@ test('New parser: writes only new files (and platform.yaml for a new platform), 
     assert.equal(r2.status, 'created', JSON.stringify(r2));
     assert.equal(r2.result.new_platform, true);
     assert.equal(r2.result.sample, 'lab-1');
-    assert.deepEqual(dir.writes.sort(), ['third-os/2-0/show-ip-arp/manifest.yaml', 'third-os/2-0/show-ip-arp/samples/lab-1.txt', 'third-os/2-0/show-ip-arp/template.ttp', 'third-os/platform.yaml']);
+    assert.deepEqual(dir.writes.sort(), ['third-os/commands/show-ip-arp/command.yaml', 'third-os/commands/show-ip-arp/samples/2-0/lab-1.txt', 'third-os/commands/show-ip-arp/templates.yaml', 'third-os/commands/show-ip-arp/templates/1.ttp', 'third-os/platform.yaml', 'third-os/versions/2-0.yaml']);
     assert.ok(r2.result.guard.findings.length > 0);
-    assert.equal(await dir.get('third-os/2-0/show-ip-arp/samples/lab-1.txt'), SAMPLE);
+    assert.equal(await dir.get('third-os/commands/show-ip-arp/samples/2-0/lab-1.txt'), SAMPLE);
 
     // The engine's refusals come through as they are.
     dir.writes.length = 0;
@@ -421,7 +427,7 @@ test('Add sample and New parser: the manifest is written last, and a write faili
         assert.ok(['added', 'created'].includes(r.status), `${name}: ${JSON.stringify(r)}`);
         const order = ok.writes.slice();
         assert.ok(order.length >= 3, `${name}: ${order}`);
-        assert.match(order[order.length - 1], /\/manifest\.yaml$/, `${name}: the manifest is written last: ${order}`);
+        assert.match(order[order.length - 1], /\/(manifest|command|templates)\.yaml$|\/versions\/[^/]+\.yaml$/, `${name}: a file naming the others (the manifest, command.yaml, templates.yaml, a version list) is written last: ${order}`);
         for (const failing of order) {
             const dir = await fresh();
             const before = dir.snapshot();

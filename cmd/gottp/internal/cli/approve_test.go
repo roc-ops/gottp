@@ -74,7 +74,7 @@ const pythonApproved = `[
 func unapprovedLibrary(t *testing.T) string {
 	t.Helper()
 	root := testLibrary(t)
-	if err := os.Remove(filepath.Join(root, tArp, "expected", "edge-1.json")); err != nil {
+	if err := os.Remove(realFile(t, root, tArp, "expected", "edge-1.json")); err != nil {
 		t.Fatal(err)
 	}
 	return root
@@ -98,7 +98,7 @@ func TestApproveAsksBeforeWriting(t *testing.T) {
 			t.Errorf("answer %q: want the question and a refusal on stderr: %+v", answer, r)
 		}
 		// The diff is shown before the question.
-		if !strings.Contains(r.stdout, "new       "+tArp+"/expected/edge-1.json") || !strings.Contains(r.stdout, "+++ "+tArp+"/expected/edge-1.json") {
+		if !strings.Contains(r.stdout, "new       "+arpExpected) || !strings.Contains(r.stdout, "+++ "+arpExpected) {
 			t.Errorf("answer %q: want the diff of the new approved output:\n%s", answer, r.stdout)
 		}
 	}
@@ -108,7 +108,7 @@ func TestApproveAsksBeforeWriting(t *testing.T) {
 		if r.code != 0 {
 			t.Fatalf("answer %q: want exit 0, got %+v", answer, r)
 		}
-		if got := readFile(t, filepath.Join(root, tArp, "expected", "edge-1.json")); got != pythonApproved {
+		if got := viewRead(t, root, tArp, "expected", "edge-1.json"); got != pythonApproved {
 			t.Errorf("answer %q: approved output:\n%s", answer, got)
 		}
 	}
@@ -129,8 +129,8 @@ func TestApproveYesWritesDeterministicOutput(t *testing.T) {
 		if strings.Contains(r.stdout+r.stderr, "Type yes") {
 			t.Errorf("--yes must not ask: %+v", r)
 		}
-		approved := readFile(t, filepath.Join(root, tArp, "expected", "edge-1.json"))
-		manifest := readFile(t, filepath.Join(root, tArp, "manifest.yaml"))
+		approved := viewRead(t, root, tArp, "expected", "edge-1.json")
+		manifest := viewRead(t, root, tArp, "manifest.yaml")
 		if approved != pythonApproved {
 			t.Errorf("approved output:\n%s\nwant:\n%s", approved, pythonApproved)
 		}
@@ -172,7 +172,7 @@ func TestApproveDryRunListsFiles(t *testing.T) {
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
 		t.Fatalf("--dry-run wrote:\nbefore %v\nafter  %v", before, after)
 	}
-	for _, f := range []string{tArp + "/expected/edge-1.json", tArp + "/manifest.yaml"} {
+	for _, f := range []string{arpExpected, arpCmd + "/command.yaml", arpCmd + "/templates.yaml"} {
 		if !strings.Contains(r.stdout, "would write "+filepath.Join(root, filepath.FromSlash(f))) {
 			t.Errorf("--dry-run must list %s:\n%s", f, r.stdout)
 		}
@@ -190,7 +190,7 @@ func TestApproveDryRunListsFiles(t *testing.T) {
 			Status string `json:"status"`
 		} `json:"changes"`
 	}
-	if err := json.Unmarshal([]byte(r.stdout), &res); err != nil || r.code != 0 || res.Kind != "approve" || !res.Passed || len(res.Changes) != 2 || res.Changes[0].Status != "new" {
+	if err := json.Unmarshal([]byte(r.stdout), &res); err != nil || r.code != 0 || res.Kind != "approve" || !res.Passed || len(res.Changes) != 3 || res.Changes[0].Status != "new" {
 		t.Fatalf("json dry run: %v %+v", err, r)
 	}
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
@@ -206,13 +206,13 @@ func TestApproveOneSampleShowsTheDiff(t *testing.T) {
 	released(t, "v0.5.0")
 	root := testLibrary(t)
 	writeTree(t, root, map[string]string{tInterfaces + "/expected/edge-2.json": strings.Replace(pythonApproved, `"up"`, `"down"`, 1)})
-	before := readFile(t, filepath.Join(root, tInterfaces, "expected", "edge-1.json"))
+	before := viewRead(t, root, tInterfaces, "expected", "edge-1.json")
 	r := runIn(t, root, "", "approve", "--yes", tInterfaces+"/samples/edge-2")
 	if r.code != 0 {
 		t.Fatalf("want exit 0, got %+v", r)
 	}
-	want := `--- ` + tInterfaces + `/expected/edge-2.json
-+++ ` + tInterfaces + `/expected/edge-2.json
+	want := `--- example-os/commands/show-interfaces-brief/expected/1-2-3-a/edge-2.json
++++ example-os/commands/show-interfaces-brief/expected/1-2-3-a/edge-2.json
 @@ -4,7 +4,7 @@
              {
                  "ip": "192.0.2.1",
@@ -226,7 +226,7 @@ func TestApproveOneSampleShowsTheDiff(t *testing.T) {
 	if !strings.Contains(unindent(r.stdout), want) {
 		t.Errorf("want the diff\n%s\ngot:\n%s", want, r.stdout)
 	}
-	if got := readFile(t, filepath.Join(root, tInterfaces, "expected", "edge-1.json")); got != before {
+	if got := viewRead(t, root, tInterfaces, "expected", "edge-1.json"); got != before {
 		t.Errorf("approving edge-2 must leave edge-1 alone")
 	}
 }
@@ -279,22 +279,28 @@ func TestApproveInvocationErrors(t *testing.T) {
 	}
 }
 
+// arpCmd is tArp's command folder, and arpExpected its approved output.
+const (
+	arpCmd      = "example-os/commands/show-arp"
+	arpExpected = arpCmd + "/expected/1-2-3-a/edge-1.json"
+)
+
 func TestStamp(t *testing.T) {
 	released(t, "v0.5.0")
 	root := testLibrary(t)
-	before := readFile(t, filepath.Join(root, tArp, "manifest.yaml"))
+	before := viewRead(t, root, tArp, "manifest.yaml")
 	r := runIn(t, root, "", "stamp", "--dry-run", "example-os/")
-	if r.code != 0 || !strings.Contains(r.stdout, "would stamp "+tArp) || !strings.Contains(r.stdout, "would stamp "+tInterfaces) || strings.Contains(r.stdout, tOther) {
+	if r.code != 0 || !strings.Contains(r.stdout, "would stamp "+arpCmd+"/templates.yaml") || !strings.Contains(r.stdout, "would stamp example-os/commands/show-interfaces-brief/templates.yaml") || strings.Contains(r.stdout, "other-os") {
 		t.Fatalf("dry run: %+v", r)
 	}
-	if got := readFile(t, filepath.Join(root, tArp, "manifest.yaml")); got != before {
+	if got := viewRead(t, root, tArp, "manifest.yaml"); got != before {
 		t.Fatalf("--dry-run wrote")
 	}
 	r = runIn(t, root, "", "stamp", "example-os")
-	if r.code != 0 || !strings.Contains(r.stdout, "stamped "+tArp+" (gottp v0.5.0)") {
+	if r.code != 0 || !strings.Contains(r.stdout, "stamped "+arpCmd+"/templates.yaml (gottp v0.5.0)") {
 		t.Fatalf("stamp: %+v", r)
 	}
-	if got, want := readFile(t, filepath.Join(root, tArp, "manifest.yaml")), strings.Replace(before, "gottp_version: v0.4.0", "gottp_version: v0.5.0", 1); got != want {
+	if got, want := viewRead(t, root, tArp, "manifest.yaml"), strings.Replace(before, "gottp_version: v0.4.0", "gottp_version: v0.5.0", 1); got != want {
 		t.Errorf("stamped manifest:\n%s\nwant:\n%s", got, want)
 	}
 	if r := runIn(t, root, "", "stamp", "--format", "json"); r.code != 0 || !strings.Contains(r.stdout, `"kind": "stamp"`) || !strings.Contains(r.stdout, `"current": [`) {
@@ -316,7 +322,7 @@ func TestStampRefusesWhenATestFails(t *testing.T) {
 	}{
 		"compare":        {map[string]string{tArp + "/expected/edge-1.json": strings.Replace(testApproved, `"up"`, `"down"`, 1)}, nil, 1},
 		"broken library": {map[string]string{"stray.txt": "x\n"}, nil, 2},
-		"no parser":      {map[string]string{"example-os/7-0/.keep": ""}, []string{"example-os/7-0"}, 1},
+		"no parser":      {map[string]string{"example-os/versions/7-0.yaml": "software_version: \"7.0\"\n"}, []string{"example-os/7-0"}, 1},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -364,7 +370,7 @@ func TestApproveAndStampDryRunInADevelopmentBuild(t *testing.T) {
 	root := unapprovedLibrary(t)
 	before := treeSnapshot(t, root)
 	r := runIn(t, root, "", "approve", "--dry-run", tArp)
-	if r.code != 0 || !strings.Contains(r.stdout, "+  gottp_version: (devel)") || !strings.Contains(r.stdout, "would write ") || !strings.Contains(r.stderr, "development build") {
+	if r.code != 0 || !strings.Contains(r.stdout, "gottp_version: (devel)") || !strings.Contains(r.stdout, "would write ") || !strings.Contains(r.stderr, "development build") {
 		t.Errorf("approve --dry-run: %+v", r)
 	}
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
@@ -372,7 +378,7 @@ func TestApproveAndStampDryRunInADevelopmentBuild(t *testing.T) {
 	}
 	writeTree(t, root, map[string]string{tArp + "/expected/edge-1.json": testApproved + "\n"})
 	before = treeSnapshot(t, root)
-	if r := runIn(t, root, "", "stamp", "--dry-run"); r.code != 0 || !strings.Contains(r.stdout, "would stamp "+tArp+" (gottp (devel))") {
+	if r := runIn(t, root, "", "stamp", "--dry-run"); r.code != 0 || !strings.Contains(r.stdout, "would stamp "+arpCmd+"/templates.yaml (gottp (devel))") {
 		t.Errorf("stamp --dry-run: %+v", r)
 	}
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
@@ -426,7 +432,7 @@ func (r *editingReader) Read(p []byte) (int, error) {
 func TestApproveRefusesWhenFilesChangeWhileItAsks(t *testing.T) {
 	released(t, "v0.5.0")
 	root := unapprovedLibrary(t)
-	sample := filepath.Join(root, tArp, "samples", "edge-1.txt")
+	sample := realFile(t, root, tArp, "samples", "edge-1.txt")
 	edited := testSample + "Gi0/2 203.0.113.3 up\n"
 	stdin := &editingReader{edit: func() {
 		if err := os.WriteFile(sample, []byte(edited), 0o644); err != nil {
@@ -438,10 +444,10 @@ func TestApproveRefusesWhenFilesChangeWhileItAsks(t *testing.T) {
 	if r.code != 1 || !strings.Contains(r.stderr, "changed since approve read them, so nothing was written: run gottp approve again") {
 		t.Errorf("want a refusal, got %+v", r)
 	}
-	if _, err := os.Stat(filepath.Join(root, tArp, "expected", "edge-1.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(realFile(t, root, tArp, "expected", "edge-1.json")); !os.IsNotExist(err) {
 		t.Errorf("approve wrote the approved output after the sample changed: %v", err)
 	}
-	if got := readFile(t, filepath.Join(root, tArp, "manifest.yaml")); !strings.Contains(got, "gottp_version: v0.4.0") || strings.Contains(got, "accepted:") {
+	if got := viewRead(t, root, tArp, "manifest.yaml"); !strings.Contains(got, "gottp_version: v0.4.0") || strings.Contains(got, "accepted:") {
 		t.Errorf("approve rewrote the manifest after the sample changed:\n%s", got)
 	}
 	if after := treeSnapshot(t, root); len(after) != len(before) {
@@ -467,10 +473,10 @@ func readOnly(t *testing.T, dir string) {
 func TestApproveAndStampReportPartialWrites(t *testing.T) {
 	released(t, "v0.5.0")
 	root := unapprovedLibrary(t)
-	readOnly(t, filepath.Join(root, tArp))
+	readOnly(t, filepath.Join(root, arpCmd))
 	before := treeSnapshot(t, root)
 	r := runIn(t, root, "", "approve", "--yes", tArp)
-	if r.code != 2 || !strings.Contains(r.stderr, "nothing was written (not written: "+tArp+"/expected/edge-1.json, "+tArp+"/manifest.yaml)") {
+	if r.code != 2 || !strings.Contains(r.stderr, "nothing was written (not written: "+arpExpected+", "+arpCmd+"/command.yaml, "+arpCmd+"/templates.yaml)") {
 		t.Errorf("approve into a read-only folder: %+v", r)
 	}
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
@@ -479,10 +485,10 @@ func TestApproveAndStampReportPartialWrites(t *testing.T) {
 
 	released(t, "v0.6.0")
 	root = testLibrary(t)
-	readOnly(t, filepath.Join(root, tInterfaces))
+	readOnly(t, filepath.Join(root, "example-os", "commands", "show-interfaces-brief"))
 	before = treeSnapshot(t, root)
 	r = runIn(t, root, "", "stamp")
-	if r.code != 2 || !strings.Contains(r.stderr, "stamped: none; not stamped: "+tArp+", "+tInterfaces+", "+tOther) {
+	if r.code != 2 || !strings.Contains(r.stderr, "stamped: none; not stamped: "+arpCmd+"/templates.yaml, example-os/commands/show-interfaces-brief/templates.yaml, other-os/commands/show-interfaces-brief/templates.yaml") {
 		t.Errorf("stamp into a read-only folder: %+v", r)
 	}
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
@@ -503,14 +509,14 @@ func TestApproveOneSampleKeepsTheStampWhenAnotherFails(t *testing.T) {
 	if !strings.Contains(r.stdout, "The stamp is kept: the parser stays stamped by gottp v0.4.0, because not every other sample passes its test: edge-2 fails.") || !strings.Contains(r.stdout, "the stamp was kept") {
 		t.Errorf("want the reason the stamp is kept:\n%s", r.stdout)
 	}
-	m, err := parser.ParseManifest([]byte(readFile(t, filepath.Join(root, tInterfaces, "manifest.yaml"))))
+	m, err := parser.ParseManifest([]byte(viewRead(t, root, tInterfaces, "manifest.yaml")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if m.Provenance.GottpVersion != "v0.4.0" || m.Provenance.Accepted != "2026-12-02T09:30:00Z" {
 		t.Errorf("provenance = %+v, want gottp_version v0.4.0 kept and accepted set", m.Provenance)
 	}
-	if got := readFile(t, filepath.Join(root, tInterfaces, "expected", "edge-1.json")); got != pythonApproved {
+	if got := viewRead(t, root, tInterfaces, "expected", "edge-1.json"); got != pythonApproved {
 		t.Errorf("edge-1's approved output:\n%s", got)
 	}
 	test := runIn(t, root, "", "test", tInterfaces)
@@ -555,7 +561,7 @@ func TestApproveWarnsAboutUnguardedCaptures(t *testing.T) {
 	// A tag silences it.
 	root = labLibrary(t, modelProvenance)
 	writeTree(t, root, map[string]string{hostsDir + "/template.ttp": xTmpl("[a-z0-9-]+")})
-	m := readFile(t, filepath.Join(root, hostsDir, "manifest.yaml"))
+	m := viewRead(t, root, hostsDir, "manifest.yaml")
 	writeTree(t, root, map[string]string{hostsDir + "/manifest.yaml": strings.Replace(m, "samples:\n", "sensitive:\n  x: hostname\nsamples:\n", 1)})
 	if r := runIn(t, root, "no\n", "approve", hostsDir); strings.Contains(r.stderr, "warning:") || !strings.Contains(r.stderr, "Type yes") {
 		t.Fatalf("a tagged variable still warns: %+v", r)

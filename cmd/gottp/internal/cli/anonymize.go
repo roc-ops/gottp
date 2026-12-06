@@ -308,8 +308,14 @@ func runAnonymize(ctx context.Context, e *env, args []string) error {
 		return broken("library %s: %v", root, err)
 	}
 	paths, _ := selectionPaths(pos)
-	res, err := guard.Anonymize(os.DirFS(root), &guard.AnonymizeOptions{Key: key, Paths: paths, By: *by, At: at, CheckOtherFiles: true})
+	// The anonymizer reads the parsers as parser folders of the library's
+	// view; its files are mapped back to the library's own.
+	lib, _ := library.Load(os.DirFS(root))
+	res, err := guard.Anonymize(lib.GuardView(), &guard.AnonymizeOptions{Key: key, Paths: paths, By: *by, At: at, CheckOtherFiles: true})
 	if err != nil {
+		return broken("%v", err)
+	}
+	if err := lib.RealAnonymize(os.DirFS(root), res); err != nil {
 		return broken("%v", err)
 	}
 	res.SetLibrary(id, digest)
@@ -474,7 +480,7 @@ func guardFilesFirst(files []parser.File) []parser.File {
 // (exit 2), and either way nothing is written.
 func (e *env) guardCopy(root string, files []library.File, out string) error {
 	snap := guard.OverlayFS(os.DirFS(root), files)
-	res, err := guard.Scan(snap, &guard.Options{})
+	res, err := library.GuardScan(snap, &guard.Options{})
 	if err != nil {
 		return broken("the sample guard can't check the copy for --out: %v", err)
 	}

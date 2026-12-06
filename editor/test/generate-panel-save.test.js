@@ -97,8 +97,17 @@ function entryFor(files, dir, generator) {
     };
 }
 
-function fakeApp(entry) {
-    const files = readLibrary();
+/**
+ * withView adds each parser's folder of the library's view (engineView) to
+ * files, as library mode holds them beside the library's own files.
+ */
+async function withView(bridge, files) {
+    const v = await bridge.engineView(Object.fromEntries(files));
+    for (const [p, b] of Object.entries(v.files || {})) files.set(p, b);
+    return files;
+}
+
+function fakeApp(entry, files = readLibrary()) {
     const notes = [];
     const saves = [];
     const text = p => (files.has(p) ? new TextDecoder().decode(files.get(p)) : null);
@@ -144,7 +153,7 @@ async function setup(t, generator = 'model') {
         return null;
     }
     const gp = installDOM();
-    const app = fakeApp(files => entryFor(files, BRIEF, generator));
+    const app = fakeApp(files => entryFor(files, BRIEF, generator), await withView(bridge, readLibrary()));
     // Template shows the open parser's saved template, as library mode does.
     templateEditor.setValue(app.library.fileText(`${BRIEF}/template.ttp`));
     const asked = [];
@@ -253,7 +262,7 @@ test('a generated candidate saves with its own generator; a hand edit asks first
     const files = Object.fromEntries(app.files);
     const r = await s.bridge.engineSaveGenerated(files, Object.assign({ created: '2026-12-03T10:00:00Z' }, app.saves[0]));
     assert.equal(r.error, '', JSON.stringify(r.problems));
-    assert.match(new TextDecoder().decode(r.files[`${BRIEF}/manifest.yaml`]), /generator: heuristic\n/);
+    assert.match(new TextDecoder().decode(r.files['example-os/commands/show-interfaces-brief/templates.yaml']), /generator: heuristic\n/);
     const res = await s.bridge.engineTest(Object.assign({}, files, r.files), { paths: [BRIEF] });
     const p = res.result.parsers[0];
     assert.equal(p.unapproved, true);

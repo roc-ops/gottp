@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
+	"testing/fstest"
 
 	"github.com/roc-ops/gottp/parser"
 )
@@ -19,11 +20,79 @@ type Library struct {
 	// Parsers are sorted by folder, across all platforms.
 	Parsers []*parser.Parser
 
+	// Warnings are what isn't wrong but a person may want to fix, such as
+	// a schema revision with no samples, sorted by path.
+	Warnings []parser.Problem
+
 	// unplaced are the parsers that loaded cleanly under a platform folder
 	// whose platform.yaml is missing or broken. They aren't in Parsers,
 	// since their platform can't be confirmed, but the test runner still
 	// checks them.
 	unplaced []*parser.Parser
+
+	// asm is the library put together in memory: each parser's folder is
+	// in its view (View).
+	asm *assembly
+}
+
+// View returns the library as its parsers are put together in memory
+// (ADR 0005): library.yaml, the root guard.yaml, each platform.yaml, and a
+// parser folder "<platform>/<software_version>/<command_stem>" for each
+// command each version list names, in the format of a standalone parser
+// folder (package parser). Each of Parsers was loaded from it, so every
+// path a parser holds is a path in the view. RealPath maps one back to the
+// library's own files.
+func (l *Library) View() fs.FS {
+	if l == nil || l.asm == nil {
+		return fstest.MapFS{}
+	}
+	return l.asm.view
+}
+
+// RealPath maps a path in the view (View) to the library file or folder
+// it comes from: a parser's template.ttp to the template file its version
+// list names, its manifest.yaml to its command.yaml, a sample to
+// samples/<software_version>/ of its command folder, and so on. A parser
+// folder (the parser's id) and any path outside the parser folders are
+// returned as they are.
+func (l *Library) RealPath(p string) string {
+	if l == nil || l.asm == nil {
+		return p
+	}
+	return l.asm.realPath(p)
+}
+
+// selectable is the view with a folder for every parser a version list
+// names, also one that couldn't be put together (its problems say why):
+// what a selection path may name.
+func (l *Library) selectable() fs.FS {
+	out := fstest.MapFS{}
+	if l == nil || l.asm == nil {
+		return out
+	}
+	for k, v := range l.asm.view {
+		out[k] = v
+	}
+	for _, lf := range l.asm.lists {
+		for stem := range lf.list.Commands {
+			if p := lf.platform + "/" + lf.folder + "/" + stem; out[p] == nil {
+				out[p] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+			}
+		}
+	}
+	return out
+}
+
+// GuardView returns the file system the sample guard checks the library
+// through: the view (View), so the guard finds each parser's samples,
+// template and tags, together with every library file the view holds no
+// copy of (version lists, schema.yaml, a template no list names, and so
+// on) at its own path. A path in a guard result maps back with RealPath.
+func (l *Library) GuardView() fs.FS {
+	if l == nil || l.asm == nil {
+		return fstest.MapFS{}
+	}
+	return l.asm.guardView()
 }
 
 // Platform is one platform folder.
@@ -63,12 +132,33 @@ func (l *Library) NamespaceBase(p *parser.Parser) string {
 // another. On any problem it returns a *parser.LoadError listing every
 // problem sorted by path, each naming its file, together with a Library
 // holding the parsers that loaded cleanly.
+//
+// The library is arranged by command (ADR 0005): Load puts each software
+// version's parser together in memory from its version list (see View)
+// and checks it as a parser folder. Each problem names the library's own
+// file. A schema revision with no samples is a warning (Warnings), not a
+// problem.
 func Load(fsys fs.FS) (*Library, error) {
-	l := &libLoader{fsys: fsys, lib: &Library{}}
+	a := assemble(fsys)
+	l := &libLoader{fsys: a.view, lib: &Library{asm: a}}
 	l.load()
-	if len(l.problems) > 0 {
-		sort.SliceStable(l.problems, func(i, j int) bool { return l.problems[i].Path < l.problems[j].Path })
-		return l.lib, &parser.LoadError{Problems: l.problems}
+	problems := append([]*parser.Problem(nil), a.problems...)
+	seen := map[parser.Problem]bool{}
+	for _, p := range a.problems {
+		seen[*p] = true
+	}
+	for _, p := range l.problems {
+		r := a.realProblem(p)
+		if !seen[*r] {
+			seen[*r] = true
+			problems = append(problems, r)
+		}
+	}
+	l.lib.Warnings = append([]parser.Problem{}, a.warnings...)
+	sort.SliceStable(l.lib.Warnings, func(i, j int) bool { return l.lib.Warnings[i].Path < l.lib.Warnings[j].Path })
+	if len(problems) > 0 {
+		sort.SliceStable(problems, func(i, j int) bool { return problems[i].Path < problems[j].Path })
+		return l.lib, &parser.LoadError{Problems: problems}
 	}
 	return l.lib, nil
 }
@@ -138,7 +228,7 @@ func (l *libLoader) load() {
 
 func (l *libLoader) loadPlatform(dir string) {
 	versions, files := l.dirs(dir, map[string]bool{PlatformFile: true},
-		"a platform folder (expected platform.yaml and software version folders)")
+		"a platform folder (expected platform.yaml, commands/ and versions/)")
 	cfgPath := join(dir, PlatformFile)
 	var cfg *PlatformConfig
 	if !files[PlatformFile] {
@@ -241,4 +331,23 @@ func (l *libLoader) loadVersion(plat *Platform, v, vdir string) {
 			l.lib.unplaced = append(l.lib.unplaced, p)
 		}
 	}
+}
+
+// Listed reports whether a version list of the library names the parser
+// id ("<platform>/<software_version>/<command_stem>"), whether or not it
+// could be put together: one that couldn't is in the load problems.
+func (l *Library) Listed(id string) bool {
+	if l == nil || l.asm == nil {
+		return false
+	}
+	parts := strings.Split(id, "/")
+	if len(parts) != 3 {
+		return false
+	}
+	lf := l.asm.lists[parts[0]+"/"+parts[1]]
+	if lf == nil {
+		return false
+	}
+	_, ok := lf.list.Commands[parts[2]]
+	return ok
 }

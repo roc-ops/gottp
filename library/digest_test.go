@@ -67,7 +67,7 @@ func TestDigestChangesWithAnyByte(t *testing.T) {
 func TestDigestCoversPathsNotJustBytes(t *testing.T) {
 	base := digest(t, goodLibrary())
 	f := goodLibrary()
-	moveDir(f, "other-os/9-0/show-arp", "other-os/9-0/show-arp-2")
+	moveDir(f, "other-os/commands/show-arp", "other-os/commands/show-arp-2")
 	if digest(t, f) == base {
 		t.Fatal("renaming a parser folder doesn't change the digest")
 	}
@@ -94,12 +94,12 @@ func TestFileSet(t *testing.T) {
 	for _, f := range files {
 		has[f] = true
 	}
-	for _, want := range []string{"library.yaml", "guard.yaml", "README.md", "example-os/platform.yaml", "example-os/NOTES.md", "other-os/9-0/show-arp/USE.md", "other-os/9-0/show-arp/expected/edge-1.json"} {
+	for _, want := range []string{"library.yaml", "guard.yaml", "README.md", "example-os/platform.yaml", "example-os/NOTES.md", "other-os/commands/show-arp/USE.md", "other-os/commands/show-arp/expected/9-0/edge-1.json", "other-os/versions/9-0.yaml"} {
 		if !has[want] {
 			t.Errorf("file set lacks %s", want)
 		}
 	}
-	for _, not := range []string{".git/HEAD", ".gitignore", "example-os/unknown/.keep"} {
+	for _, not := range []string{".git/HEAD", ".gitignore", "example-os/versions/.keep", "example-os/commands/.DS_Store"} {
 		if has[not] {
 			t.Errorf("file set holds %s", not)
 		}

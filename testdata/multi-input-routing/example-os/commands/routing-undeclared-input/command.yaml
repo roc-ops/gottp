@@ -1,0 +1,10 @@
+command_stem: routing-undeclared-input
+inputs:
+  interfaces: show interfaces brief
+  version: show version
+name: routing undeclared input
+samples:
+  1-2-3-a:
+    edge-1:
+      software_version: 1.2(3)A
+      version_source: asserted

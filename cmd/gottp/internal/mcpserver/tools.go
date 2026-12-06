@@ -175,7 +175,11 @@ func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
 	// A model-made, unapproved parser is reported from its manifest
 	// alone: running its template would tell, by the run's time or a
 	// limit's error, what its samples hold.
-	tr, err := library.Test(v.fsys, &library.TestOptions{Limits: v.lim, SkipUnapproved: true})
+	real, err := v.real()
+	if err != nil {
+		return nil, err
+	}
+	tr, err := library.Test(real, &library.TestOptions{Limits: v.lim, SkipUnapproved: true})
 	if err != nil {
 		return nil, failf(v.fsys, "%v", err)
 	}
@@ -200,7 +204,7 @@ func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
 		versions[dir] = lv
 		return lv
 	}
-	if lib, err := library.Load(v.fsys); err == nil {
+	if lib, err := library.Load(real); err == nil {
 		for _, p := range lib.Platforms {
 			platform(p.Dir).Platform = p.Config.Platform
 			for _, ver := range p.Versions {
@@ -794,10 +798,13 @@ func (s *server) inferSchema(ctx context.Context, in inferInput) (*reply, error)
 	if d.approval != "" {
 		return &reply{needsApproval: d.approval}, nil
 	}
-	lib, err := library.Load(d.fsys)
-	if err != nil {
-		return nil, failf(d.fsys, "the library doesn't load, so the schema's namespace can't be told: %v", err)
+	libFS := d.real
+	if libFS == nil {
+		libFS = d.fsys // a draft with no parser: no library
 	}
+	// Only the namespace base is read: another parser's load problem
+	// (served apart, scrubbed) doesn't stop it.
+	lib, _ := library.Load(libFS)
 	out := &inferResult{Failures: []parser.Failure{}, FormatVersion: parser.ResultFormatVersion, Kind: KindInferSchema, LibraryDigest: d.digest, LibraryID: d.id, Parser: ref(d.p)}
 	res, err := d.p.InferSchema(parser.InferOptions{NamespaceBase: lib.NamespaceBase(d.p), Revision: rev})
 	var ie *parser.InferError
@@ -873,7 +880,12 @@ func (s *server) inferSchemaJSON(ctx context.Context, in inferJSONInput) (*reply
 	fsys := v.fsys
 	base := in.NamespaceBase
 	if base == "" {
-		lib, err := library.Load(fsys)
+		// The library on disk, arranged by command, not the view of it.
+		real, err := v.real()
+		if err != nil {
+			return nil, err
+		}
+		lib, err := library.Load(real)
 		if err != nil {
 			return nil, failf(fsys, "the library doesn't load, so the schema's namespace can't be told (pass namespace_base to give it): %v", err)
 		}
@@ -935,7 +947,11 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 		}
 	}
 	// SkipUnapproved: see list_parsers.
-	res, err := library.Test(v.fsys, &library.TestOptions{Paths: paths, GottpVersion: s.opts.Version, Limits: v.lim, SkipUnapproved: true})
+	real, err := v.real()
+	if err != nil {
+		return nil, err
+	}
+	res, err := library.Test(real, &library.TestOptions{Paths: paths, GottpVersion: s.opts.Version, Limits: v.lim, SkipUnapproved: true})
 	if err != nil {
 		return nil, failf(v.fsys, "%v", err)
 	}
@@ -1003,7 +1019,11 @@ func (s *server) coverage(ctx context.Context, in coverageInput) (*reply, error)
 	}
 	// SkipUnapproved: a model-made, unapproved parser's coverage is built
 	// from its samples, as its check results are (see run_tests).
-	res, err := library.Coverage(v.fsys, &library.CoverageOptions{Paths: paths, Limits: v.lim, SkipUnapproved: true})
+	real, err := v.real()
+	if err != nil {
+		return nil, err
+	}
+	res, err := library.Coverage(real, &library.CoverageOptions{Paths: paths, Limits: v.lim, SkipUnapproved: true})
 	if err != nil {
 		return nil, failf(v.fsys, "%v", err)
 	}
@@ -1048,6 +1068,14 @@ func loadParser(v *view, id library.ID) (*parser.Parser, error) {
 		return nil, leftOutError(dir)
 	}
 	if _, err := fs.Stat(v.fsys, path.Join(dir, parser.ManifestFile)); err != nil {
+		if v.lib.Listed(dir) {
+			// A version list names it, but its files have a problem:
+			// it couldn't be put together.
+			if v.anonymized {
+				return nil, leftOutError(dir)
+			}
+			return nil, failf(nil, "parser %s doesn't load: its library files have problems (list_parsers lists them)", dir)
+		}
 		return nil, failf(v.fsys, "no parser %s in the library", dir)
 	}
 	p, err := v.load(v.fsys, dir)
@@ -1099,6 +1127,8 @@ type draft struct {
 	// from the library.
 	inLibrary          bool
 	draft, draftSchema bool
+	// real is the view in the library's own layout (view.real).
+	real fs.FS
 }
 
 // draftFor loads the parser a call names, with the draft template and schema
@@ -1162,7 +1192,11 @@ func (s *server) draftFor(ctx context.Context, idArg string, template, schema *s
 	if (template != nil || needSample) && s.withholdsSamples(v, p.Dir) {
 		return nil, withheld(p.Dir)
 	}
-	d := &draft{p: p, fsys: v.fsys, stored: p, storedFS: v.fsys, id: v.id, digest: v.digest, inLibrary: true, approval: s.needsApproval(p)}
+	real, err := v.real()
+	if err != nil {
+		return nil, err
+	}
+	d := &draft{p: p, fsys: v.fsys, stored: p, storedFS: v.fsys, id: v.id, digest: v.digest, inLibrary: true, approval: s.needsApproval(p), real: real}
 	if template == nil || d.approval != "" {
 		return d, nil
 	}

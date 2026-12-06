@@ -158,7 +158,13 @@
     const MANIFEST = 'manifest.yaml';
 
     function isManifest(path) {
-        return path === MANIFEST || path.endsWith('/' + MANIFEST);
+        if (path === MANIFEST || path.endsWith('/' + MANIFEST)) {
+            return true;
+        }
+        // A library arranged by command (ADR 0005): the files that name
+        // the others, written after them.
+        const parts = path.split('/');
+        return /(^|\/)(command|templates|schema)\.yaml$/.test(path) || (parts.length === 3 && parts[1] === 'versions' && parts[2].endsWith('.yaml'));
     }
 
     function sameBytes(a, b) {
@@ -868,6 +874,12 @@
         constructor(store) {
             this.store = store;
             this.hashes = new Map(); // path → SHA-256 when last read or saved
+            // toReal, when set, maps a change set's files written to the
+            // parser folders of the library's view to the library's own
+            // files (the engine's Writeback); written are the files the
+            // last save wrote, as the library holds them.
+            this.toReal = null;
+            this.written = null;
         }
 
         /** open reads every library file and records its hash. */
@@ -946,16 +958,21 @@
          * them isn't taken for a conflict. Returns the change set's record.
          */
         async save(changeSet) {
+            if (this.toReal) {
+                changeSet = await this.toReal(changeSet);
+            }
             const cs = normalizeChangeSet(changeSet);
             try {
                 await this.store.writeChangeSet(cs, this.expected(cs.files.map(f => f.path).concat(cs.reads)));
             } catch (err) {
                 if (err instanceof PartialWriteError) {
+                    this.written = cs.files.filter(f => err.written.includes(f.path));
                     await this.recordSaved(cs.files.filter(f => err.written.includes(f.path)));
                     await this.recordOnDisk(err.unrestored.map(u => u.path).filter(p => !err.written.includes(p)));
                 }
                 throw err;
             }
+            this.written = cs.files;
             await this.recordSaved(cs.files);
             const history = await this.store.history();
             return history[history.length - 1];

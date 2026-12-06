@@ -13,6 +13,10 @@ const gc = require('../js/generate-core.js');
 const { WEBLLM_VERSION, WEBLLM_URL, createWebLLMRunner } = require('../js/generate-webllm.js');
 const { engine } = require('./engine.js');
 
+// templatesFile is the templates.yaml (each template's provenance) of the
+// command of parser id, in the library arranged by command (ADR 0005).
+const templatesFile = id => `${id.split('/')[0]}/commands/${id.split('/')[2]}/templates.yaml`;
+
 const enc = s => new TextEncoder().encode(s);
 const FIXTURES = path.join(__dirname, '..', 'testdata', 'generate');
 
@@ -599,7 +603,7 @@ test('the provenance goes through the engine\'s generated save', withEngine(asyn
         samples: samples.map(s => ({ name: s.name, text: s.text, expect_empty: false })), created: '2026-12-03T10:00:00Z',
     });
     assert.equal(res.error, '', JSON.stringify(res.problems));
-    const manifest = new TextDecoder().decode(res.files[`${res.result.path}/manifest.yaml`]);
+    const manifest = new TextDecoder().decode(res.files[templatesFile(res.result.path)]);
     assert.match(manifest, /model_id: example-model/);
     assert.match(manifest, /model_version: v1/);
     assert.match(manifest, new RegExp(`generator_version: ${gc.GENERATOR_VERSION}`));
@@ -617,7 +621,7 @@ test('the provenance goes through the engine\'s generated save', withEngine(asyn
         samples: samples.map(s => ({ name: s.name, text: s.text, expect_empty: false })), created: '2026-12-03T10:00:00Z',
     });
     assert.equal(res2.error, '', JSON.stringify(res2.problems));
-    const m2 = new TextDecoder().decode(res2.files[`${res2.result.path}/manifest.yaml`]);
+    const m2 = new TextDecoder().decode(res2.files[templatesFile(res2.result.path)]);
     assert.match(m2, /generator: heuristic\n/);
     assert.doesNotMatch(m2, /model_id/);
     assert.match(m2, new RegExp(`reference_doc:\\n\\s+name: guide.txt\\n\\s+hash: ${docHash}`));
@@ -630,7 +634,7 @@ test('the provenance goes through the engine\'s generated save', withEngine(asyn
         samples: [], created: '2026-12-03T10:00:00Z',
     });
     assert.equal(hyb.error, '');
-    assert.match(new TextDecoder().decode(hyb.files[`${hyb.result.path}/manifest.yaml`]), /generator: hybrid\n[\s\S]*allowlist_version: 1\n/);
+    assert.match(new TextDecoder().decode(hyb.files[templatesFile(hyb.result.path)]), /generator: hybrid\n[\s\S]*allowlist_version: 1\n/);
     for (const bad of [{ generator: 'human' }, { generator: 'model', model_id: 'm', allowlist_version: 99 }, { generator: 'hybrid' }]) {
         const r = await bridge.engineSaveGenerated(files, {
             platform: 'Example OS', software_version: 'unknown', command: 'show ports', template, schema: null, provenance: bad,

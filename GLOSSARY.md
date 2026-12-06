@@ -113,7 +113,7 @@ The structured record a self-validating parser emits when it fails: enough input
 ### Library
 
 **Parser library**:
-A versioned collection of self-validating parsers, arranged by platform, then software version, then command. Its version identity is its library digest; its format version names the folder format it follows, not the library's version.
+A versioned collection of self-validating parsers, arranged by platform, then command; each software version's version list says which of a command's templates and schema revisions apply to it, and its parser is put together from them. Its version identity is its library digest; its format version names the folder format it follows, not the library's version.
 _Avoid_: repo, catalog, collection
 
 **Library digest**:

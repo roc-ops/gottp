@@ -4,7 +4,10 @@ go 1.24.0
 
 replace github.com/roc-ops/gottp => ../..
 
-require github.com/roc-ops/gottp v0.0.0-00010101000000-000000000000
+require (
+	github.com/roc-ops/gottp v0.0.0-00010101000000-000000000000
+	gopkg.in/yaml.v3 v3.0.1
+)
 
 require (
 	github.com/dlclark/regexp2 v1.11.4 // indirect
@@ -25,5 +28,4 @@ require (
 	golang.org/x/net v0.46.0 // indirect
 	golang.org/x/sys v0.37.0 // indirect
 	golang.org/x/text v0.30.0 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

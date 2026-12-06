@@ -1,7 +1,0 @@
-format_version: 1
-platform: Other-OS
-software_version: unknown
-command: show clock
-command_stem: show-clock
-provenance:
-  generator: human

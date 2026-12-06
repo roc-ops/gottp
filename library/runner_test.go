@@ -46,15 +46,16 @@ func addRunnerParser(f fstest.MapFS, p runnerParser) {
 	if len(p.samples) > 0 {
 		m += "samples:\n"
 	}
+	var files []parser.File
 	for _, name := range sortedKeys(p.samples) {
 		m += "  " + name + ":\n    software_version: " + q(p.version) + "\n    version_source: asserted\n"
-		f[p.dir+"/samples/"+name+".txt"] = &fstest.MapFile{Data: []byte(runnerSample)}
+		files = append(files, parser.File{Path: p.dir + "/samples/" + name + ".txt", Data: []byte(runnerSample)})
 		if out := p.samples[name]; out != "" {
-			f[p.dir+"/expected/"+name+".json"] = &fstest.MapFile{Data: []byte(out + "\n")}
+			files = append(files, parser.File{Path: p.dir + "/expected/" + name + ".json", Data: []byte(out + "\n")})
 		}
 	}
-	f[p.dir+"/manifest.yaml"] = &fstest.MapFile{Data: []byte(m)}
-	f[p.dir+"/template.ttp"] = &fstest.MapFile{Data: []byte(runnerTemplate)}
+	files = append(files, parser.File{Path: p.dir + "/manifest.yaml", Data: []byte(m)}, parser.File{Path: p.dir + "/template.ttp", Data: []byte(runnerTemplate)})
+	placeView(f, files...)
 }
 
 func sortedKeys(m map[string]string) []string {
@@ -183,7 +184,7 @@ func TestRunnerPass(t *testing.T) {
 
 func TestRunnerFail(t *testing.T) {
 	f := runnerLibrary()
-	f[pIPInt+"/expected/core-1.json"] = &fstest.MapFile{Data: []byte(runnerStale)}
+	placeView(f, parser.File{Path: pIPInt + "/expected/core-1.json", Data: []byte(runnerStale)})
 	res := runTests(t, f, nil)
 	if res.Passed {
 		t.Fatal("a changed output must fail the run")
@@ -211,7 +212,7 @@ func TestRunnerFail(t *testing.T) {
 
 func TestRunnerUnapproved(t *testing.T) {
 	f := runnerLibrary()
-	delete(f, pInterfaces+"/expected/edge-2.json")
+	delete(f, realPath(f, pInterfaces+"/expected/edge-2.json"))
 	res := runTests(t, f, nil)
 	if res.Passed {
 		t.Fatal("an unapproved sample counts as a failure")
@@ -233,8 +234,8 @@ func TestRunnerUnapproved(t *testing.T) {
 
 func TestRunnerStampIsInformation(t *testing.T) {
 	f := runnerLibrary()
-	replaceIn(f, pArp+"/manifest.yaml", "gottp_version: v0.4.0", "gottp_version: v0.3.0")
-	replaceIn(f, pOther+"/manifest.yaml", "  gottp_version: v0.4.0\n", "")
+	replaceInView(f, pArp+"/manifest.yaml", "gottp_version: v0.4.0", "gottp_version: v0.3.0")
+	replaceInView(f, pOther+"/manifest.yaml", "  gottp_version: v0.4.0\n", "")
 	res := runTests(t, f, &library.TestOptions{GottpVersion: "v0.4.0"})
 	if !res.Passed {
 		t.Fatalf("a stamp from another gottp version is information, not a failure: %+v", res)
@@ -297,13 +298,13 @@ func TestRunnerPathSelection(t *testing.T) {
 // good parsers are still checked.
 func TestRunnerBrokenParserBesideGoodOnes(t *testing.T) {
 	f := runnerLibrary()
-	f[pIPInt+"/stray.bin"] = &fstest.MapFile{Data: []byte("x")}
-	replaceIn(f, pArp+"/manifest.yaml", "command: show arp", "comand: show arp")
+	f["example-os/commands/show-ip-interface/stray.bin"] = &fstest.MapFile{Data: []byte("x")}
+	replaceIn(f, "other-os/commands/show-arp/command.yaml", "command: show arp", "comand: show arp")
 	res := runTests(t, f, nil)
 	if res.Passed {
 		t.Fatal("a broken library doesn't pass")
 	}
-	if len(res.Problems) != 2 || res.Problems[0].Path != pIPInt+"/stray.bin" || !strings.HasPrefix(res.Problems[1].Path, pArp) {
+	if len(res.Problems) != 2 || res.Problems[0].Path != "example-os/commands/show-ip-interface/stray.bin" || res.Problems[1].Path != "other-os/commands/show-arp/command.yaml" {
 		t.Fatalf("problems = %+v", res.Problems)
 	}
 	if want := []string{pInterfaces, pOther}; !reflect.DeepEqual(paths(res), want) {
@@ -347,7 +348,7 @@ func TestRunnerOrderIsStableUnderParallelism(t *testing.T) {
 		stem := "show-x" + string(rune('a'+i))
 		addRunnerParser(f, runnerParser{"other-os/9-0/" + stem, "Other-OS", "9.0", "show x" + string(rune('a'+i)), stem, "v0.4.0", map[string]string{"edge-1": runnerApproved, "edge-2": ""}})
 	}
-	f[pIPInt+"/expected/core-1.json"] = &fstest.MapFile{Data: []byte(runnerStale)}
+	placeView(f, parser.File{Path: pIPInt + "/expected/core-1.json", Data: []byte(runnerStale)})
 	var first []byte
 	for i, par := range []int{1, 8, 3, 16, 8, 8, 2, 0} {
 		res := runTests(t, f, &library.TestOptions{Parallelism: par, GottpVersion: "v0.5.0"})
@@ -371,7 +372,7 @@ func TestRunnerOrderIsStableUnderParallelism(t *testing.T) {
 func TestRunnerSelectionMatchingNothingFails(t *testing.T) {
 	f := runnerLibrary()
 	f["empty-os/platform.yaml"] = &fstest.MapFile{Data: []byte("platform: Empty OS\n")}
-	f["example-os/3-0"] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+	f["example-os/versions/3-0.yaml"] = &fstest.MapFile{Data: []byte("software_version: \"3.0\"\n")}
 	for _, sel := range [][]string{{"empty-os"}, {"example-os/3-0"}, {"empty-os", "example-os/3-0"}} {
 		res := runTests(t, f, &library.TestOptions{Paths: sel})
 		if res.Passed || !res.SelectionEmpty || len(res.Parsers) != 0 || len(res.Problems) != 0 {
@@ -500,9 +501,9 @@ func TestRunnerModelMadeUnapproved(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := runnerLibrary()
-			replaceIn(f, pArp+"/manifest.yaml", "  generator: human\n  gottp_version: v0.4.0\n", tc.provenance)
+			replaceInView(f, pArp+"/manifest.yaml", "  generator: human\n  gottp_version: v0.4.0\n", tc.provenance)
 			if tc.stale {
-				f[pArp+"/expected/edge-1.json"] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
+				placeView(f, parser.File{Path: pArp + "/expected/edge-1.json", Data: []byte(runnerStale + "\n")})
 			}
 			res := runTests(t, f, nil)
 			c := checkFor(t, res, pArp)
@@ -550,7 +551,7 @@ func TestModelMadeUnapproved(t *testing.T) {
 	}
 	// A person's approval makes it approved.
 	f := runnerLibrary()
-	replaceIn(f, pArp+"/manifest.yaml", "  generator: human\n", "  generator: model\n  model_id: example-model\n  allowlist_version: 2\n  accepted: \"2026-12-03T10:00:00Z\"\n")
+	replaceInView(f, pArp+"/manifest.yaml", "  generator: human\n", "  generator: model\n  model_id: example-model\n  allowlist_version: 2\n  accepted: \"2026-12-03T10:00:00Z\"\n")
 	if c := checkFor(t, runTests(t, f, nil), pArp); c.Unapproved || !c.Passed {
 		t.Errorf("an approved model-made parser passes, got %+v", c)
 	}
@@ -561,8 +562,8 @@ func TestModelMadeUnapproved(t *testing.T) {
 // template.
 func TestRunnerSkipUnapproved(t *testing.T) {
 	f := runnerLibrary()
-	replaceIn(f, pArp+"/manifest.yaml", "  generator: human\n  gottp_version: v0.4.0\n", "  generator: hybrid\n  model_id: example-model\n  allowlist_version: 2\n")
-	f[pArp+"/expected/edge-1.json"] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
+	replaceInView(f, pArp+"/manifest.yaml", "  generator: human\n  gottp_version: v0.4.0\n", "  generator: hybrid\n  model_id: example-model\n  allowlist_version: 2\n")
+	placeView(f, parser.File{Path: pArp + "/expected/edge-1.json", Data: []byte(runnerStale + "\n")})
 	ran := runTests(t, f, nil)
 	skipped := runTests(t, f, &library.TestOptions{SkipUnapproved: true})
 	if ran.Summary != skipped.Summary || ran.Passed != skipped.Passed {

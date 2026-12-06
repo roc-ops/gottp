@@ -84,7 +84,7 @@
     "kind": "test",
     "format_version": 1,
     "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-    "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+    "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
     "gottp_version": "v0.0.0-golden",
     "paths": [],
     "selection_empty": false,
@@ -106,7 +106,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-        "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+        "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
         "parser": {
           "path": "example-os/1-2-3-a/show-arp",
           "platform": "Example OS",
@@ -131,7 +131,7 @@
               "failures": [
                 {
                   "rule": "output-mismatch",
-                  "message": "the output differs from the approved output example-os/1-2-3-a/show-arp/expected/core-1.json in 1 place",
+                  "message": "the output differs from the approved output example-os/commands/show-arp/expected/1-2-3-a/core-1.json in 1 place",
                   "sample": "core-1",
                   "differences": [
                     {
@@ -153,7 +153,7 @@
             "kind": "failure-report",
             "format_version": 1,
             "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-            "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+            "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
             "parser": {
               "path": "example-os/1-2-3-a/show-arp",
               "platform": "Example OS",
@@ -202,7 +202,7 @@
             "failures": [
               {
                 "rule": "output-mismatch",
-                "message": "the output differs from the approved output example-os/1-2-3-a/show-arp/expected/core-1.json in 1 place",
+                "message": "the output differs from the approved output example-os/commands/show-arp/expected/1-2-3-a/core-1.json in 1 place",
                 "sample": "core-1",
                 "differences": [
                   {
@@ -225,7 +225,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-        "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+        "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
         "parser": {
           "path": "example-os/1-2-3-a/show-interfaces-brief",
           "platform": "Example OS",
@@ -274,7 +274,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-        "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+        "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
         "parser": {
           "path": "other-os/9-0/show-arp",
           "platform": "Other-OS",
@@ -306,7 +306,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-        "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+        "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
         "parser": {
           "path": "other-os/unknown/show-clock",
           "platform": "Other-OS",
@@ -330,7 +330,7 @@
             "kind": "failure-report",
             "format_version": 1,
             "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-            "library_digest": "sha256:008fb53a586c1461ce5939951050b5839bc37bf90c22a56af1c460748a41c9d1",
+            "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
             "parser": {
               "path": "other-os/unknown/show-clock",
               "platform": "Other-OS",

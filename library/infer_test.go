@@ -3,7 +3,6 @@ package library_test
 import (
 	"strings"
 	"testing"
-	"testing/fstest"
 
 	"github.com/roc-ops/gottp/library"
 	"github.com/roc-ops/gottp/parser"
@@ -30,8 +29,8 @@ func TestInferSchemaInALibrary(t *testing.T) {
 		if !strings.HasPrefix(file.Path, p.Dir+"/") {
 			t.Errorf("file %s is not in the parser folder", file.Path)
 		}
-		f[file.Path] = &fstest.MapFile{Data: file.Data}
 	}
+	placeView(f, res.Files...)
 	lib, err = library.Load(f)
 	if err != nil {
 		t.Fatalf("library with the inferred files doesn't load: %v", err)

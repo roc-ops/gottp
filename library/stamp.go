@@ -82,10 +82,17 @@ func Stamp(fsys fs.FS, opts *StampOptions) (*StampResult, error) {
 		res.Refused = true
 		return res, nil
 	}
+	lib, err := Load(snap)
+	if err != nil {
+		return nil, err
+	}
+	view := lib.View()
+	var files []parser.File
+	var changes []parser.Change
 	for _, c := range test.Parsers {
 		dir := c.Parser.Path
 		path := join(dir, parser.ManifestFile)
-		data, err := fs.ReadFile(snap, path)
+		data, err := fs.ReadFile(view, path)
 		if err != nil {
 			return nil, err
 		}
@@ -101,8 +108,13 @@ func Stamp(fsys fs.FS, opts *StampOptions) (*StampResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		res.Changes = append(res.Changes, parser.Change{Path: path, Status: parser.ChangeChanged, Previous: string(data), Data: string(stamped)})
-		res.Files = append(res.Files, parser.File{Path: path, Data: stamped})
+		changes = append(changes, parser.Change{Path: path, Status: parser.ChangeChanged, Previous: string(data), Data: string(stamped)})
+		files = append(files, parser.File{Path: path, Data: stamped})
+	}
+	if len(files) > 0 {
+		if res.Files, res.Changes, err = realChanges(snap, lib, files, changes); err != nil {
+			return nil, err
+		}
 	}
 	return res, nil
 }

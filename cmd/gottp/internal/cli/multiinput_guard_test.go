@@ -45,15 +45,15 @@ func TestZipExportMultiInput(t *testing.T) {
 	if r := run(t, root, "zip", "export", "--out", out); r.code != 0 {
 		t.Fatalf("zip export: %+v", r)
 	}
-	if files := zipText(t, out); files[miParser+"/samples/edge-1/version.txt"] == "" {
+	if files := zipText(t, out); files[miCmd+"/samples/1-2-3-a/edge-1/version.txt"] == "" {
 		t.Fatalf("the zip lacks the set's capture: %v", files)
 	}
 
-	replaceIn(t, filepath.Join(root, miParser, "samples", "edge-1", "interfaces.txt"), "192.0.2.1", "10.20.30.40")
-	replaceIn(t, filepath.Join(root, miParser, "expected", "edge-1.json"), "192.0.2.1", "10.20.30.40")
+	replaceIn(t, realFile(t, root, miParser, "samples", "edge-1", "interfaces.txt"), "192.0.2.1", "10.20.30.40")
+	replaceIn(t, realFile(t, root, miParser, "expected", "edge-1.json"), "192.0.2.1", "10.20.30.40")
 	out2 := filepath.Join(t.TempDir(), "lib.zip")
 	r := run(t, root, "zip", "export", "--out", out2)
-	if r.code != 3 || !strings.Contains(r.stdout+r.stderr, miParser+"/samples/edge-1/interfaces.txt:1:") || strings.Contains(r.stdout+r.stderr, "10.20.30.40") {
+	if r.code != 3 || !strings.Contains(r.stdout+r.stderr, miCmd+"/samples/1-2-3-a/edge-1/interfaces.txt:1:") || strings.Contains(r.stdout+r.stderr, "10.20.30.40") {
 		t.Fatalf("zip export with a private address: %+v", r)
 	}
 	if _, err := os.Stat(out2); err == nil {
@@ -72,11 +72,11 @@ func TestZipExportMultiInput(t *testing.T) {
 			t.Errorf("%s holds the private address", p)
 		}
 	}
-	if !strings.Contains(files[miParser+"/manifest.yaml"], "anonymized: true") {
-		t.Errorf("the set isn't marked anonymized:\n%s", files[miParser+"/manifest.yaml"])
+	if !strings.Contains(files[miCmd+"/command.yaml"], "anonymized: true") {
+		t.Errorf("the set isn't marked anonymized:\n%s", files[miCmd+"/command.yaml"])
 	}
 	// The library itself is unchanged.
-	if b, _ := os.ReadFile(filepath.Join(root, miParser, "samples", "edge-1", "interfaces.txt")); !strings.Contains(string(b), "10.20.30.40") {
+	if b, _ := os.ReadFile(realFile(t, root, miParser, "samples", "edge-1", "interfaces.txt")); !strings.Contains(string(b), "10.20.30.40") {
 		t.Error("zip export --anonymize changed the library")
 	}
 }
@@ -87,7 +87,7 @@ func TestZipExportMultiInput(t *testing.T) {
 // nothing written).
 func TestTestReportsMultiInput(t *testing.T) {
 	root := multiInputLibrary(t)
-	tmpl := filepath.Join(root, miParser, "template.ttp")
+	tmpl := realFile(t, root, miParser, "template.ttp")
 	replaceIn(t, tmpl, ` input="version"`, "")
 	out := filepath.Join(t.TempDir(), "reports.json")
 	r := run(t, root, "test", "--reports", out)
@@ -99,7 +99,7 @@ func TestTestReportsMultiInput(t *testing.T) {
 		t.Fatalf("reports = %s, %v", b, err)
 	}
 
-	replaceIn(t, filepath.Join(root, miParser, "samples", "edge-2", "version.txt"), "1.2(3)A", "1.2(3)A 10.20.30.40")
+	replaceIn(t, realFile(t, root, miParser, "samples", "edge-2", "version.txt"), "1.2(3)A", "1.2(3)A 10.20.30.40")
 	out2 := filepath.Join(t.TempDir(), "reports.json")
 	r = run(t, root, "test", "--reports", out2)
 	if r.code != 3 || strings.Contains(r.stdout+r.stderr, "10.20.30.40") {

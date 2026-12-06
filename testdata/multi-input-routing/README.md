@@ -17,3 +17,7 @@ and every host name is made up.
 `show-version` is the single-command control: its `input="version"` names no
 capture, so gate 1 gives an `allowlist` warning and an `unmatched-line`
 failure, as before multi-input parsers, and no `input-routing` failure.
+
+The library is arranged by command (ADR 0005); each parser is the command
+of that name in `example-os/commands/`, listed in
+`example-os/versions/1-2-3-a.yaml`.

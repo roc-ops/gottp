@@ -11,6 +11,7 @@ import (
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
 	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
 	"github.com/roc-ops/gottp/guard"
+	"github.com/roc-ops/gottp/library"
 )
 
 const (
@@ -60,7 +61,7 @@ func noCaptureText(t *testing.T, what string, r toolResult) {
 // parse taking inputs (a set of captures) in place of text.
 func TestMCPServesMultiInputParser(t *testing.T) {
 	root := multiInputLibrary(t)
-	if res, err := guard.Scan(os.DirFS(root), nil); err != nil || !res.Passed {
+	if res, err := library.GuardScan(os.DirFS(root), nil); err != nil || !res.Passed {
 		t.Fatalf("the fixture doesn't pass the guard, so this test proves nothing: %v %+v", err, res)
 	}
 	cs := connect(t, cli.MCPConfig{Library: root})
@@ -150,7 +151,7 @@ func TestMCPServesMultiInputParser(t *testing.T) {
 		t.Fatalf("parse failing inputs:\n%s", r.text)
 	}
 	// A draft over the stored parser runs over its sets.
-	tmpl, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(miParser), "template.ttp"))
+	tmpl, err := os.ReadFile(realFile(t, root, filepath.FromSlash(miParser), "template.ttp"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +213,7 @@ func findParser(t *testing.T, data map[string]any, dir string) map[string]any {
 // a single-command parser's: run_tests no longer withholds the whole run.
 func TestMCPServesMultiInputFailureReports(t *testing.T) {
 	root := multiInputLibrary(t)
-	tmpl := filepath.Join(root, filepath.FromSlash(miParser), "template.ttp")
+	tmpl := realFile(t, root, filepath.FromSlash(miParser), "template.ttp")
 	b, err := os.ReadFile(tmpl)
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +232,7 @@ func TestMCPServesMultiInputFailureReports(t *testing.T) {
 	}
 	// A report quoting a value the guard blocks is blocked, as for any
 	// parser.
-	appendFile(t, filepath.Join(root, filepath.FromSlash(miParser), "manifest.yaml"), "sensitive:\n  ver.dev: hostname\n")
+	appendView(t, root, miParser+"/manifest.yaml", "sensitive:\n  ver.dev: hostname\n")
 	r = call(t, cs, "run_tests", nil)
 	if !r.isError || !strings.HasPrefix(r.text, mcpserver.GuardBlockMessage) {
 		t.Fatalf("run_tests with a blocked capture:\n%s", r.text)
@@ -285,10 +286,7 @@ func TestMCPSaveParserMultiInput(t *testing.T) {
 	if r.isError || r.data["saved"] != true || r.data["created"] != true || r.data["path"] != "example-os/1-2-3-a/arp-with-macs" {
 		t.Fatalf("save_parser new multi-input parser:\n%s", r.text)
 	}
-	m, err := os.ReadFile(filepath.Join(root, "example-os", "1-2-3-a", "arp-with-macs", "manifest.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := viewRead(t, root, "example-os", "1-2-3-a", "arp-with-macs", "manifest.yaml")
 	for _, want := range []string{"format_version: 2\n", "name: arp with macs\n", "command_stem: arp-with-macs\n", "  arp: show ip arp\n", "  macs: show mac address-table\n", "generator: model\n"} {
 		if !strings.Contains(string(m), want) {
 			t.Errorf("manifest.yaml has no %q:\n%s", want, m)
@@ -300,7 +298,7 @@ func TestMCPSaveParserMultiInput(t *testing.T) {
 
 	// The fixture's own template saved over it, with its inputs as they
 	// are: the gates pass on its sets.
-	tmpl, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(miParser), "template.ttp"))
+	tmpl, err := os.ReadFile(realFile(t, root, filepath.FromSlash(miParser), "template.ttp"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,11 +328,8 @@ func TestMCPSaveParserMultiInput(t *testing.T) {
 	if r.isError || r.data["saved"] != true || r.data["created"] != false || r.data["previous_recorded"] != true {
 		t.Fatalf("save_parser over the multi-input parser:\n%s", r.text)
 	}
-	m, err = os.ReadFile(filepath.Join(root, filepath.FromSlash(miParser), "manifest.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(m), "version_input: version") || !strings.Contains(string(m), "expect_empty: [interfaces]") || !strings.Contains(string(m), "generator: model") {
+	m = viewRead(t, root, miParser, "manifest.yaml")
+	if !strings.Contains(string(m), "version_input: version") || !strings.Contains(string(m), "expect_empty:\n      - interfaces") || !strings.Contains(string(m), "generator: model") {
 		t.Errorf("manifest.yaml after the save:\n%s", m)
 	}
 	// Now model-made and unapproved: a second save over it is refused up
@@ -359,21 +354,17 @@ type capturePlant struct {
 // name put in the interfaces capture, tagged sensitive.
 func plantCapture(t *testing.T, root, input string) capturePlant {
 	t.Helper()
-	dir := filepath.Join(root, filepath.FromSlash(miParser))
-	tmpl, err := os.ReadFile(filepath.Join(dir, "template.ttp"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	tmpl := viewRead(t, root, miParser, "template.ttp")
 	switch input {
 	case "version":
-		appendFile(t, filepath.Join(dir, "manifest.yaml"), "sensitive:\n  ver.dev: hostname\n")
+		appendView(t, root, viewPath(miParser, "manifest.yaml"), "sensitive:\n  ver.dev: hostname\n")
 		return capturePlant{input, "lab-rtr-alpha", func(first string) string {
 			return strings.Replace(string(tmpl), "{{ dev }}", `{{ dev | re("`+first+`[a-z0-9-]+") }}`, 1)
 		}}
 	default:
-		replaceIn(t, filepath.Join(dir, "samples", "edge-1", "interfaces.txt"), "198.51.100.7 down", "198.51.100.7 lab-sw-beta9")
-		replaceIn(t, filepath.Join(dir, "expected", "edge-1.json"), `"status": "down"`, `"status": "lab-sw-beta9"`)
-		appendFile(t, filepath.Join(dir, "manifest.yaml"), "sensitive:\n  interfaces.status: hostname\n")
+		replaceInView(t, root, viewPath(miParser, "samples", "edge-1", "interfaces.txt"), "198.51.100.7 down", "198.51.100.7 lab-sw-beta9")
+		replaceInView(t, root, viewPath(miParser, "expected", "edge-1.json"), `"status": "down"`, `"status": "lab-sw-beta9"`)
+		appendView(t, root, viewPath(miParser, "manifest.yaml"), "sensitive:\n  interfaces.status: hostname\n")
 		return capturePlant{input, "lab-sw-beta9", func(first string) string {
 			return strings.Replace(string(tmpl), "{{ status }}", `{{ status | re("`+first+`[a-z0-9-]+") }}`, 1)
 		}}
@@ -391,7 +382,7 @@ func TestMCPMultiInputCaptureOracle(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			root := multiInputLibrary(t)
 			pl := plantCapture(t, root, input)
-			if res, err := guard.Scan(os.DirFS(root), &guard.Options{Paths: []string{miParser + "/samples/edge-1/" + input + ".txt"}}); err != nil || res.Passed {
+			if res, err := library.GuardScan(os.DirFS(root), &guard.Options{Paths: []string{miParser + "/samples/edge-1/" + input + ".txt"}}); err != nil || res.Passed {
 				t.Fatalf("the guard doesn't block the %s capture, so this test proves nothing: %v %+v", input, err, res)
 			}
 			cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true})
@@ -470,12 +461,11 @@ func TestMCPMultiInputCaptureOracle(t *testing.T) {
 func TestMCPAnonymizeMultiInputParser(t *testing.T) {
 	isolateConfig(t)
 	root := multiInputLibrary(t)
-	dir := filepath.Join(root, filepath.FromSlash(miParser))
 	// The device's host name is in both captures of edge-1 (and in its
 	// approved output), tagged sensitive under both variables.
-	appendFile(t, filepath.Join(dir, "manifest.yaml"), "sensitive:\n  ver.dev: hostname\n  interfaces.status: hostname\n")
-	replaceIn(t, filepath.Join(dir, "samples", "edge-1", "interfaces.txt"), "198.51.100.7 down", "198.51.100.7 lab-rtr-alpha")
-	replaceIn(t, filepath.Join(dir, "expected", "edge-1.json"), `"status": "down"`, `"status": "lab-rtr-alpha"`)
+	appendView(t, root, viewPath(miParser, "manifest.yaml"), "sensitive:\n  ver.dev: hostname\n  interfaces.status: hostname\n")
+	replaceInView(t, root, viewPath(miParser, "samples", "edge-1", "interfaces.txt"), "198.51.100.7 down", "198.51.100.7 lab-rtr-alpha")
+	replaceInView(t, root, viewPath(miParser, "expected", "edge-1.json"), `"status": "down"`, `"status": "lab-rtr-alpha"`)
 	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
 		t.Fatalf("key new: %+v", r)
 	}
@@ -515,10 +505,9 @@ func TestMCPAnonymizeMultiInputParser(t *testing.T) {
 	// set (both captures, its approved output) is withheld.
 	isolateConfig(t)
 	root = multiInputLibrary(t)
-	dir = filepath.Join(root, filepath.FromSlash(miParser))
-	appendFile(t, filepath.Join(dir, "manifest.yaml"), "sensitive:\n  ver.dev: hostname\n")
-	replaceIn(t, filepath.Join(dir, "samples", "edge-1", "interfaces.txt"), "198.51.100.7 down", "198.51.100.7 lab-rtr-alphax")
-	replaceIn(t, filepath.Join(dir, "expected", "edge-1.json"), `"status": "down"`, `"status": "lab-rtr-alphax"`)
+	appendView(t, root, viewPath(miParser, "manifest.yaml"), "sensitive:\n  ver.dev: hostname\n")
+	replaceInView(t, root, viewPath(miParser, "samples", "edge-1", "interfaces.txt"), "198.51.100.7 down", "198.51.100.7 lab-rtr-alphax")
+	replaceInView(t, root, viewPath(miParser, "expected", "edge-1.json"), `"status": "down"`, `"status": "lab-rtr-alphax"`)
 	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
 		t.Fatalf("key new: %+v", r)
 	}
@@ -561,17 +550,6 @@ func TestMCPAnonymizeMultiInputParser(t *testing.T) {
 	}
 	if r := call(t, cs, "run_tests", map[string]any{"paths": []string{miSingle}}); r.isError || r.data["passed"] != true || strings.Contains(r.text, mcpserver.WithheldSampleMessage) {
 		t.Errorf("run_tests of the single-command parser:\n%s", r.text)
-	}
-}
-
-func appendFile(t *testing.T, name, text string) {
-	t.Helper()
-	b, err := os.ReadFile(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(name, append(b, text...), 0o644); err != nil {
-		t.Fatal(err)
 	}
 }
 

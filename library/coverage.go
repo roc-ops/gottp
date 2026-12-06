@@ -80,7 +80,8 @@ func Coverage(fsys fs.FS, opts *CoverageOptions) (*CoverageResult, error) {
 		opts = &CoverageOptions{}
 	}
 	snap, digest, digestErr := snapshot(fsys)
-	sel, err := selection(snap, opts.Paths)
+	lib, loadErr := Load(snap)
+	sel, err := selection(lib.selectable(), opts.Paths)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +90,7 @@ func Coverage(fsys fs.FS, opts *CoverageOptions) (*CoverageResult, error) {
 		Paths: sel, Parsers: []parser.Coverage{}, Problems: []parser.Problem{},
 		LibraryDigest: digest,
 	}
-	lib, err := Load(snap)
+	err = loadErr
 	var le *parser.LoadError
 	switch {
 	case errors.As(err, &le):

@@ -191,7 +191,7 @@ func TestTestBrokenLibraryExit2(t *testing.T) {
 	root := testLibrary(t)
 	writeTree(t, root, map[string]string{tArp + "/stray.bin": "x"})
 	r := runTest(t, root)
-	if r.code != 2 || !strings.Contains(r.stderr, tArp+"/stray.bin") {
+	if r.code != 2 || !strings.Contains(r.stderr, "example-os/commands/show-arp/stray.bin") {
 		t.Fatalf("want exit 2 naming the file, got %+v", r)
 	}
 	if !strings.Contains(r.stdout, "ok   "+tInterfaces) || !strings.Contains(r.stdout, "ok   "+tOther) {
@@ -374,8 +374,7 @@ func TestTestPathErrorMessages(t *testing.T) {
 // unapproved, never ok or FAIL, even when a sample fails.
 func TestTestModelMadeUnapprovedParser(t *testing.T) {
 	root := testLibrary(t)
-	m := filepath.Join(root, tArp, "manifest.yaml")
-	data := readFile(t, m)
+	data := viewRead(t, root, tArp, "manifest.yaml")
 	data = strings.Replace(data, "  generator: human\n  gottp_version: v0.4.0\n", "  generator: model\n  model_id: example-model\n  allowlist_version: 2\n", 1)
 	writeTree(t, root, map[string]string{
 		tArp + "/manifest.yaml":        data,
@@ -419,11 +418,21 @@ func TestTestModelMadeUnapprovedParser(t *testing.T) {
 // every generated save needs a person's approval.
 func TestTestHeuristicUnapprovedParser(t *testing.T) {
 	root := testLibrary(t)
-	m := filepath.Join(root, tArp, "manifest.yaml")
-	data := strings.Replace(readFile(t, m), "  generator: human\n  gottp_version: v0.4.0\n", "  generator: heuristic\n  generator_version: generate-core/1\n  allowlist_version: 2\n", 1)
+	data := strings.Replace(viewRead(t, root, tArp, "manifest.yaml"), "  generator: human\n  gottp_version: v0.4.0\n", "  generator: heuristic\n  generator_version: generate-core/1\n  allowlist_version: 2\n", 1)
 	writeTree(t, root, map[string]string{tArp + "/manifest.yaml": data})
 	r := runTest(t, root)
 	if r.code != 1 || strings.Contains(r.stdout, "ok   "+tArp) || !strings.Contains(r.stdout, "--   "+tArp+" (unapproved: its template was generated") {
 		t.Fatalf("want the heuristic parser unapproved and the run failing, got %+v", r)
+	}
+}
+
+// A schema revision with no samples is a warning: listed, and the run
+// still passes.
+func TestTestPrintsWarnings(t *testing.T) {
+	root := testLibrary(t)
+	writeTree(t, root, map[string]string{"example-os/commands/show-arp/schema/1.yang": "module example-os-show-arp {\n  yang-version 1.1;\n  namespace \"urn:example:arp\";\n  prefix arp;\n}\n"})
+	r := runTest(t, root)
+	if r.code != 0 || !strings.Contains(r.stdout, "Warnings (not failures):\n  example-os/commands/show-arp/schema/1.yang: revision 1 has no samples") {
+		t.Fatalf("want the warning and a pass: %+v", r)
 	}
 }

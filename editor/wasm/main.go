@@ -756,6 +756,8 @@ func main() {
 		"shortTagSpans":              js.FuncOf(shortTagSpans),
 		// The engine's stateless parser library calls (package bridge).
 		"engineLoad":        js.FuncOf(engineLoad),
+		"engineView":        js.FuncOf(engineView),
+		"engineWriteback":   js.FuncOf(engineWriteback),
 		"engineTest":        js.FuncOf(engineTest),
 		"engineCheck":       js.FuncOf(engineCheck),
 		"engineParse":       js.FuncOf(engineParse),

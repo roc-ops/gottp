@@ -159,8 +159,10 @@ func TestImportZipRoundTrip(t *testing.T) {
 }
 
 const (
-	zDir  = "example-os/1-2-3-a/show-interfaces"
-	zTmpl = "<group name=\"interfaces*\">\ninterface {{ name | re(\"Gi\\\\S+\") }} host {{ hostname | re(\"[a-z0-9-]+\") }} ip {{ ip | IP }} mac {{ mac | MAC }}\n</group>\n"
+	zDir = "example-os/1-2-3-a/show-interfaces"
+	// zTemplate is zDir's template file in the library.
+	zTemplate = "example-os/commands/show-interfaces/templates/1.ttp"
+	zTmpl     = "<group name=\"interfaces*\">\ninterface {{ name | re(\"Gi\\\\S+\") }} host {{ hostname | re(\"[a-z0-9-]+\") }} ip {{ ip | IP }} mac {{ mac | MAC }}\n</group>\n"
 )
 
 var zKey = bytes.Repeat([]byte{0x5a}, guard.KeySize)
@@ -172,15 +174,13 @@ var realValues = []string{"10.0.3.77", "172.20.1.9", "02:1a:2b:3c:4d:5e", "core-
 // locally administered MAC and invented host names: the guard blocks it.
 func blockedLibrary(t *testing.T) fstest.MapFS {
 	t.Helper()
-	f := fstest.MapFS{
-		"library.yaml":             {Data: []byte(libraryYAML)},
-		"example-os/platform.yaml": {Data: []byte("platform: Example OS\n")},
+	v := fstest.MapFS{
 		zDir + "/manifest.yaml": {Data: []byte("format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show interfaces\ncommand_stem: show-interfaces\nprovenance:\n  generator: human\nsamples:\n" +
 			"  edge-1:\n    software_version: 1.2(3)A\n    version_source: asserted\n")},
 		zDir + "/template.ttp":       {Data: []byte(zTmpl)},
 		zDir + "/samples/edge-1.txt": {Data: []byte("interface Gi0/0 host core-rtr1 ip 10.0.3.77 mac 02:1a:2b:3c:4d:5e\ninterface Gi0/1 host edge-sw2 ip 172.20.1.9 mac 02:1a:2b:3c:4d:5e\n")},
 	}
-	p, err := parser.Load(f, zDir)
+	p, err := parser.Load(v, zDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,12 @@ func blockedLibrary(t *testing.T) fstest.MapFS {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f[zDir+"/expected/edge-1.json"] = &fstest.MapFile{Data: data}
+	v[zDir+"/expected/edge-1.json"] = &fstest.MapFile{Data: data}
+	f := fstest.MapFS{
+		"library.yaml":             {Data: []byte(libraryYAML)},
+		"example-os/platform.yaml": {Data: []byte("platform: Example OS\n")},
+	}
+	placeAll(f, v)
 	return f
 }
 
@@ -230,11 +235,12 @@ func TestExportZipHonoursAcceptances(t *testing.T) {
 	// Accept every real value, by kind, for the whole library.
 	kinds := map[string]string{"10.0.3.77": "ipv4", "172.20.1.9": "ipv4", "02:1a:2b:3c:4d:5e": "mac", "core-rtr1": "hostname", "edge-sw2": "hostname"}
 	for _, v := range realValues {
-		gf, err := guard.Accept(f, guard.AcceptRequest{File: zDir + "/samples/edge-1.txt", Value: v, Kind: kinds[v], Reason: "lab values", By: "Test Person", At: "2026-12-02T10:00:00Z", Scope: "library"})
+		lib, _ := library.Load(f)
+		gf, err := guard.Accept(lib.GuardView(), guard.AcceptRequest{File: zDir + "/samples/edge-1.txt", Value: v, Kind: kinds[v], Reason: "lab values", By: "Test Person", At: "2026-12-02T10:00:00Z", Scope: "library"})
 		if err != nil {
 			t.Fatalf("accept %s: %v", v, err)
 		}
-		f[gf.Path] = &fstest.MapFile{Data: gf.Data}
+		placeView(f, gf)
 	}
 	ok := exportZip(t, f, nil)
 	if ok.Anonymized || ok.Guard.Accepted == 0 || ok.Digest != digest(t, f) {
@@ -273,7 +279,8 @@ func TestExportZipAnonymizesOnABlockWithAKey(t *testing.T) {
 	if _, err := library.Load(back); err != nil {
 		t.Errorf("the anonymized zip doesn't load: %v", err)
 	}
-	if g, err := guard.Scan(back, nil); err != nil || !g.Passed {
+	backLib, _ := library.Load(back)
+	if g, err := guard.Scan(backLib.GuardView(), nil); err != nil || !g.Passed {
 		t.Errorf("the anonymized zip doesn't pass the guard: %v %+v", err, g)
 	}
 	tr, err := library.Test(back, nil)
@@ -321,7 +328,7 @@ func TestExportZipStillBlockedAfterAnonymizing(t *testing.T) {
 // never in the template, so the copy's re-scan alone can't see it.
 func TestExportZipTemplateCopyBlocksAfterAnonymizing(t *testing.T) {
 	f := blockedLibrary(t)
-	f[zDir+"/template.ttp"] = &fstest.MapFile{Data: []byte(zTmpl + "<doc>\nCaptured on core-rtr1.\n</doc>\n")}
+	placeView(f, parser.File{Path: zDir + "/template.ttp", Data: []byte(zTmpl + "<doc>\nCaptured on core-rtr1.\n</doc>\n")})
 	_, err := library.ExportZip(f, nil)
 	blocked, ok := guard.IsBlocked(err)
 	if !ok {
@@ -329,7 +336,7 @@ func TestExportZipTemplateCopyBlocksAfterAnonymizing(t *testing.T) {
 	}
 	inTemplate := 0
 	for _, fd := range blocked.Findings {
-		if fd.File == zDir+"/template.ttp" {
+		if fd.File == zTemplate {
 			inTemplate++
 		}
 	}
@@ -345,7 +352,7 @@ func TestExportZipTemplateCopyBlocksAfterAnonymizing(t *testing.T) {
 		t.Fatalf("no zip: %+v", res)
 	}
 	checkResultJSON(t, res)
-	if len(blocked.Findings) != 1 || blocked.Findings[0].File != zDir+"/template.ttp" || strings.Contains(blocked.Findings[0].Preview, "core-rtr1") {
+	if len(blocked.Findings) != 1 || blocked.Findings[0].File != zTemplate || strings.Contains(blocked.Findings[0].Preview, "core-rtr1") {
 		t.Errorf("the template's copy blocks: %+v", blocked.Findings)
 	}
 }

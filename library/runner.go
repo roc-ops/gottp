@@ -21,10 +21,10 @@ const InfoStamp = "stamp"
 
 // TestOptions are Test's options. The zero value tests the whole library.
 type TestOptions struct {
-	// Paths selects what to test, each a library-relative folder: a
-	// platform, "<platform>/<software_version>" or a parser
-	// ("<platform>/<software_version>/<command_stem>"). Empty means the
-	// whole library.
+	// Paths selects what to test, each a platform,
+	// "<platform>/<software_version>" or a parser id
+	// ("<platform>/<software_version>/<command_stem>"), as the library's
+	// view (Library.View) names them. Empty means the whole library.
 	Paths []string
 	// GottpVersion is the version of the gottp running the tests. A parser
 	// whose stamp (its manifest's provenance.gottp_version) differs is
@@ -93,6 +93,10 @@ type TestResult struct {
 	// such as a stamp from another gottp version. Sorted by parser, then
 	// kind.
 	Information []Information `json:"information"`
+	// Warnings are the library's load warnings (Library.Warnings), such
+	// as a schema revision with no samples, sorted by path; absent when
+	// there are none. A warning never fails the run.
+	Warnings []parser.Problem `json:"warnings,omitempty"`
 }
 
 // TestSummary counts a test run. An unapproved sample counts as neither
@@ -126,8 +130,8 @@ type Information struct {
 	GottpVersion string `json:"gottp_version,omitempty"`
 }
 
-// PathError is a selection path that isn't a library-relative folder of
-// the library. It makes the invocation broken.
+// PathError is a selection path that names no platform, software
+// version or parser of the library. It makes the invocation broken.
 type PathError struct {
 	Path   string
 	Reason string
@@ -158,7 +162,8 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 	// The library is read once: the checks and the digest see the same
 	// bytes, even if the folder changes during the run.
 	snap, digest, digestErr := snapshot(fsys)
-	sel, err := selection(snap, opts.Paths)
+	lib, loadErr := Load(snap)
+	sel, err := selection(lib.selectable(), opts.Paths)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +174,10 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 		Problems: []parser.Problem{}, Information: []Information{},
 		LibraryDigest: digest,
 	}
-	lib, err := Load(snap)
+	err = loadErr
+	if lib != nil && len(lib.Warnings) > 0 {
+		res.Warnings = append([]parser.Problem{}, lib.Warnings...)
+	}
 	var le *parser.LoadError
 	switch {
 	case errors.As(err, &le):
@@ -227,6 +235,9 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 			markUnapproved(c.res)
 		}
 		p.Classify(c.res, opts.GottpVersion)
+		if lib.asm != nil {
+			lib.asm.realCheck(c.res)
+		}
 		c.res.SetLibrary(res.LibraryID, res.LibraryDigest)
 		res.Parsers = append(res.Parsers, *c.res)
 		if opts.GottpVersion != "" {
@@ -316,7 +327,7 @@ func unapprovedFromManifest(p *parser.Parser) checked {
 		Samples: []parser.SampleResult{}, Reports: []parser.FailureReport{},
 	}
 	for _, s := range p.Samples {
-		c.Samples = append(c.Samples, parser.SampleResult{Sample: s.Name, Unapproved: s.ExpectedPath == "", Gate1: parser.StepResult{Failures: []parser.Failure{}}})
+		c.Samples = append(c.Samples, parser.SampleResult{Sample: s.Name, Hardware: s.Meta.Hardware, Unapproved: s.ExpectedPath == "", Gate1: parser.StepResult{Failures: []parser.Failure{}}})
 	}
 	markUnapproved(c)
 	return checked{res: c}

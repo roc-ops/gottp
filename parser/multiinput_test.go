@@ -19,7 +19,7 @@ import (
 // multiInputDir is the multi-input fixture parser, in a library of
 // invented parsers.
 const (
-	multiInputLibrary = "../testdata/multi-input-library"
+	multiInputLibrary = "testdata/parser-folders/multi-input-library"
 	multiInputDir     = "example-os/1-2-3-a/interfaces-with-version"
 )
 

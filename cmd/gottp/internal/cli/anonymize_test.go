@@ -87,6 +87,9 @@ const (
 	aText = "interface Gi0/0 host core-rtr1 ip 10.0.3.77 mac 02:1a:2b:3c:4d:5e\ninterface Gi0/1 host edge-sw2 ip 10.0.4.8 mac 02:1a:2b:3c:4d:6f\n"
 )
 
+// aSampleReal is the file of aDir's sample edge-1 in the library.
+const aSampleReal = "example-os/commands/show-interfaces/samples/1-2-3-a/edge-1.txt"
+
 // anonLibrary is a library with one parser whose two samples hold private
 // addresses, locally administered MACs and invented host names, approved.
 func anonLibrary(t *testing.T) string {
@@ -104,7 +107,7 @@ func anonLibrary(t *testing.T) string {
 		aDir + "/samples/edge-2.txt": "interface Gi0/5 host core-rtr1 ip 172.20.1.9 mac 02:1a:2b:3c:4d:5e\n",
 	}
 	writeTree(t, root, files)
-	p, err := parser.Load(os.DirFS(root), aDir)
+	p, err := viewParser(root, aDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +227,7 @@ func TestAnonymizeInPlace(t *testing.T) {
 	if len(runs) != 1 {
 		t.Fatalf("runs %v", runs)
 	}
-	orig, err := os.ReadFile(filepath.Join(runs[0], "files", filepath.FromSlash(aDir+"/samples/edge-1.txt")))
+	orig, err := os.ReadFile(filepath.Join(runs[0], "files", filepath.FromSlash(aSampleReal)))
 	if err != nil || string(orig) != aText {
 		t.Fatalf("original sample: %v %q", err, orig)
 	}
@@ -236,7 +239,7 @@ func TestAnonymizeInPlace(t *testing.T) {
 		t.Fatalf("mapping: %v %s", err, data)
 	}
 	if runtime.GOOS != "windows" {
-		for _, p := range []string{runs[0], filepath.Join(runs[0], "mapping.json"), filepath.Join(runs[0], "files", filepath.FromSlash(aDir+"/samples/edge-1.txt"))} {
+		for _, p := range []string{runs[0], filepath.Join(runs[0], "mapping.json"), filepath.Join(runs[0], "files", filepath.FromSlash(aSampleReal))} {
 			want := fs.FileMode(0o600)
 			if fi, _ := os.Stat(p); fi.IsDir() {
 				want = 0o700
@@ -351,7 +354,7 @@ func TestAnonymizeRefusalWritesALocalReport(t *testing.T) {
 	// The template only reads host names of one shape: anonymizing them
 	// changes the parse.
 	writeTree(t, root, map[string]string{aDir + "/template.ttp": strings.Replace(aTmpl, `re("[a-z0-9-]+")`, `re("(?:core-rtr1|edge-sw2)")`, 1)})
-	if !strings.Contains(string(mustRead(t, filepath.Join(root, aDir, "template.ttp"))), "core-rtr1|edge-sw2") {
+	if !strings.Contains(string([]byte(viewRead(t, root, aDir, "template.ttp"))), "core-rtr1|edge-sw2") {
 		t.Fatal("fixture edit didn't apply")
 	}
 	r := runNoWrite(t, root, "anonymize", "--in-place", "--by", "Test Person")
@@ -427,8 +430,8 @@ func TestAnonymizeKeyExportImport(t *testing.T) {
 	}
 	out2 := filepath.Join(t.TempDir(), "b")
 	run(t, root, "anonymize", "--out", out2, "--by", "Test Person", "--discard-originals")
-	a := mustRead(t, filepath.Join(out1, aDir, "samples", "edge-1.txt"))
-	b := mustRead(t, filepath.Join(out2, aDir, "samples", "edge-1.txt"))
+	a := mustRead(t, filepath.Join(out1, filepath.FromSlash(aSampleReal)))
+	b := mustRead(t, filepath.Join(out2, filepath.FromSlash(aSampleReal)))
 	if string(a) != string(b) || string(a) == aText {
 		t.Fatalf("other fakes with the imported key:\n%s\n%s", a, b)
 	}
@@ -516,7 +519,7 @@ func TestAnonymizeOutIsGuarded(t *testing.T) {
 	writeTree(t, root, map[string]string{
 		aDir + "/samples/edge-3.txt": "interface Gi0/9 host spare-sw9 ip 10.1.2.3 mac 02:1a:2b:3c:4d:7a\n",
 	})
-	manifest := string(mustRead(t, filepath.Join(root, aDir, "manifest.yaml"))) + "  edge-3:\n    software_version: 1.2(3)A\n    version_source: asserted\n"
+	manifest := string([]byte(viewRead(t, root, aDir, "manifest.yaml"))) + "  edge-3:\n    software_version: 1.2(3)A\n    version_source: asserted\n"
 	writeTree(t, root, map[string]string{aDir + "/manifest.yaml": manifest})
 	out := filepath.Join(t.TempDir(), "copy")
 	r := runNoWrite(t, root, "anonymize", "--out", out, "--by", "Test Person", aDir+"/samples/edge-1.txt", aDir+"/samples/edge-2.txt")
@@ -577,7 +580,7 @@ func TestAnonymizeRenameFailureSaysWhereTheOriginalsAre(t *testing.T) {
 	if r := runNoWrite(t, root, "guard"); r.code != 3 {
 		t.Fatalf("guard after the failure: %+v", r)
 	}
-	if _, err := os.Stat(filepath.Join(runs[0], "files", filepath.FromSlash(aDir+"/samples/edge-1.txt"))); err != nil {
+	if _, err := os.Stat(filepath.Join(runs[0], "files", filepath.FromSlash(aSampleReal))); err != nil {
 		t.Fatalf("the original sample isn't stored: %v", err)
 	}
 }

@@ -2,6 +2,7 @@ package bridge_test
 
 import (
 	"encoding/json"
+	"io/fs"
 	"reflect"
 	"strings"
 	"testing"
@@ -69,11 +70,11 @@ func TestAddSampleEqualsEngine(t *testing.T) {
 			w, resp := bridge.AddSample(files(t), opts)
 			got := addSampleResult(t, resp)
 			sameFiles(t, w, want.Files)
-			if got.Kind != library.KindSampleAdd || got.Parser != pArpPass || got.Sample != req.Name || got.LibraryDigest != want.LibraryDigest || got.LibraryID != want.LibraryID || strings.Join(got.Files, ",") != strings.Join(want.Paths, ",") {
+			if got.Kind != library.KindSampleAdd || got.Parser != want.Parser || got.Sample != req.Name || got.LibraryDigest != want.LibraryDigest || got.LibraryID != want.LibraryID || strings.Join(got.Files, ",") != strings.Join(want.Paths, ",") {
 				t.Errorf("result %+v, engine %+v", got, want)
 			}
 			for _, f := range w {
-				if !strings.HasPrefix(f.Path, pArpPass+"/") || strings.Contains(f.Path, "/expected/") {
+				if !strings.HasPrefix(f.Path, "other-os/") || strings.Contains(f.Path, "/expected/") {
 					t.Errorf("writes %s", f.Path)
 				}
 			}
@@ -82,7 +83,7 @@ func TestAddSampleEqualsEngine(t *testing.T) {
 				t.Fatal("no guard result")
 			}
 			after := withFiles(files(t), w)
-			wantGuard, err := guard.Scan(after.FS(), &guard.Options{Paths: want.Paths})
+			wantGuard, err := library.GuardScan(after.FS(), &guard.Options{Paths: want.Paths})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +91,7 @@ func TestAddSampleEqualsEngine(t *testing.T) {
 				t.Errorf("guard: %d findings, want %d", len(got.Guard.Findings), len(wantGuard.Findings))
 			}
 			for _, f := range got.Guard.Findings {
-				if !strings.HasPrefix(f.File, pArpPass+"/") {
+				if !strings.HasPrefix(f.File, "other-os/commands/show-arp/samples/") {
 					t.Errorf("guard finding outside the new files: %s", f.File)
 				}
 			}
@@ -108,7 +109,7 @@ func TestAddSampleRefusals(t *testing.T) {
 		opts bridge.AddSampleOptions
 		want string
 	}{
-		{"clash", bridge.AddSampleOptions{Parser: pArpPass, Name: "dist-1", Text: newSampleText, VersionSource: "unknown"}, "already has a sample dist-1"},
+		{"clash", bridge.AddSampleOptions{Parser: pArpPass, Name: "dist-1", Text: newSampleText, SoftwareVersion: "9.0", VersionSource: "asserted"}, "already has a sample dist-1"},
 		{"dotdot", bridge.AddSampleOptions{Parser: pArpPass, Name: "..", Text: newSampleText}, "must start with"},
 		{"slash", bridge.AddSampleOptions{Parser: pArpPass, Name: "a/b", Text: newSampleText}, "must start with"},
 		{"escape", bridge.AddSampleOptions{Parser: pArpPass, Name: "../../x", Text: newSampleText}, "must start with"},
@@ -161,13 +162,8 @@ func TestAddSampleKeepsModelParserUnapproved(t *testing.T) {
 	lib := withFiles(files(t), gen)
 	w, resp := bridge.AddSample(lib, bridge.AddSampleOptions{Parser: g.Path, Name: "lab-2", Text: newSampleText, SoftwareVersion: "9.0", VersionSource: "asserted"})
 	addSampleResult(t, resp)
-	var manifest []byte
-	for _, f := range w {
-		if strings.HasSuffix(f.Path, "/manifest.yaml") {
-			manifest = f.Data
-		}
-	}
-	before := lib[g.Path+"/manifest.yaml"]
+	manifest := viewFile(t, withFiles(lib, w), g.Path+"/manifest.yaml")
+	before := viewFile(t, lib, g.Path+"/manifest.yaml")
 	mb, err := parser.ParseManifest(before)
 	if err != nil {
 		t.Fatal(err)
@@ -207,12 +203,7 @@ func TestNewParserEqualsEngine(t *testing.T) {
 			if got.Kind != library.KindParserNew || got.Parser != want.Parser || got.NewPlatform != want.NewPlatform || got.Guard == nil || got.Sample != "" {
 				t.Errorf("result %+v, engine %+v", got, want)
 			}
-			var m *parser.Manifest
-			for _, f := range w {
-				if strings.HasSuffix(f.Path, "/manifest.yaml") {
-					m, err = parser.ParseManifest(f.Data)
-				}
-			}
+			m, err := parser.ParseManifest(viewFile(t, withFiles(files(t), w), want.Parser+"/manifest.yaml"))
 			if err != nil || m.Provenance.Generator != parser.GeneratorHuman {
 				t.Errorf("manifest %+v: %v", m, err)
 			}
@@ -234,8 +225,9 @@ func TestNewParserWithFirstSample(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := "other-os/9-1/show-ip-arp"
-	want := []string{dir + "/manifest.yaml", dir + "/samples/lab-1.txt", dir + "/template.ttp"}
-	if got.Parser != dir || got.Sample != "lab-1" || strings.Join(got.Files, ",") != strings.Join(want, ",") || len(w) != 3 {
+	const cmd = "other-os/commands/show-ip-arp"
+	want := []string{cmd + "/command.yaml", cmd + "/samples/9-1/lab-1.txt", cmd + "/templates.yaml", cmd + "/templates/1.ttp", "other-os/versions/9-1.yaml"}
+	if got.Parser != dir || got.Sample != "lab-1" || strings.Join(got.Files, ",") != strings.Join(want, ",") || len(w) != 5 {
 		t.Fatalf("result %+v, %d files", got, len(w))
 	}
 	if len(got.Guard.Findings) == 0 {
@@ -369,4 +361,15 @@ func TestAddSampleChecksTheFilesOwnName(t *testing.T) {
 	if _, resp := bridge.AddSample(files(t), bridge.AddSampleOptions{Parser: pArpPass, Name: "lab-3", Text: newSampleText, SourceName: "Lab 3.txt"}); decode(t, resp).Error != "" {
 		t.Errorf("Lab 3.txt: %s", decode(t, resp).Error)
 	}
+}
+
+// viewFile reads a file of the library's view (library.View) of f.
+func viewFile(t *testing.T, f bridge.Files, p string) []byte {
+	t.Helper()
+	lib, _ := library.Load(f.FS())
+	data, err := fs.ReadFile(lib.View(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

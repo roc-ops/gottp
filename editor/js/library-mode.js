@@ -119,6 +119,31 @@
         return d ? d.replace(/^sha256:/, '').slice(0, 12) : '';
     }
 
+    /**
+     * isViewPath: a path of a parser's folder of the library's view,
+     * <platform>/<software_version>/<command_stem>/<file>. A library is
+     * arranged by command (ADR 0005); the engine puts each software
+     * version's parser together in memory (engineView), and the editor
+     * holds those folders beside the library's own files, to show and edit
+     * a parser as one folder. Its edits are written to the library's own
+     * files (engineWriteback).
+     */
+    function isViewPath(p) {
+        const parts = p.split('/');
+        return parts.length >= 4 && parts[1] !== 'commands' && parts[1] !== 'versions' && !parts[1].startsWith('.');
+    }
+
+    /** realOnly is a Map of the library's own files: files without the view. */
+    function realOnly(files) {
+        const out = new Map();
+        for (const [p, b] of files) {
+            if (!isViewPath(p)) {
+                out.set(p, b);
+            }
+        }
+        return out;
+    }
+
     function filesObject(map) {
         const o = {};
         for (const [p, b] of map) {
@@ -607,6 +632,7 @@
             this.putScratchAside();
             this.store = store;
             this.session = new LibrarySession(store);
+            this.session.toReal = cs => this.realChangeSet(cs);
             try {
                 this.files = await this.session.open();
             } catch (err) {
@@ -637,8 +663,71 @@
             return true;
         }
 
+        /**
+         * withView makes files the library's own files, with what the last
+         * save wrote, and each parser's folder of the library's view
+         * (engineView) beside them.
+         */
+        async withView() {
+            if (this.session && !this.session.toReal) {
+                this.session.toReal = cs => this.realChangeSet(cs);
+            }
+            const real = realOnly(this.files);
+            const written = this.session && this.session.written;
+            if (written) {
+                for (const f of written) {
+                    if (f.data === null) {
+                        real.delete(f.path);
+                    } else if (!isViewPath(f.path)) {
+                        real.set(f.path, f.data);
+                    }
+                }
+                this.session.written = null;
+            }
+            const view = await wasmBridge.engineView(filesObject(real));
+            if (view.files) {
+                for (const [p, b] of Object.entries(view.files)) {
+                    real.set(p, b);
+                }
+            }
+            this.files = real;
+        }
+
+        /**
+         * realChangeSet maps a change set's files written to parser folders
+         * of the library's view to the library's own files (engineWriteback):
+         * what the session writes.
+         */
+        async realChangeSet(changeSet) {
+            const files = changeSet.files || [];
+            const view = files.filter(f => isViewPath(f.path) && f.data !== null);
+            const viewReads = (changeSet.reads || []).filter(isViewPath);
+            if (view.length === 0 && viewReads.length === 0) {
+                return changeSet;
+            }
+            const changes = {};
+            for (const f of view) {
+                changes[f.path] = typeof f.data === 'string' ? new TextEncoder().encode(f.data) : f.data;
+            }
+            const res = await wasmBridge.engineWriteback(filesObject(realOnly(this.files)), changes, viewReads);
+            if (res.error) {
+                throw new Error(res.error);
+            }
+            const out = files.filter(f => !isViewPath(f.path));
+            for (const [path, data] of Object.entries(res.files || {})) {
+                if (!out.some(f => f.path === path)) {
+                    out.push({ path, data });
+                }
+            }
+            const written = new Set(out.map(f => f.path));
+            const reads = (changeSet.reads || []).filter(p => !isViewPath(p))
+                .concat(((res.result && res.result.reads) || []).filter(p => !written.has(p)));
+            return Object.assign({}, changeSet, { files: out, reads: [...new Set(reads)] });
+        }
+
         /** refresh asks the engine for the tree, the digest and the test results. */
         async refresh() {
+            await this.withView();
             const files = filesObject(this.files);
             const load = await wasmBridge.engineLoad(files);
             if (load.error) {

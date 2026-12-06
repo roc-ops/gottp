@@ -17,11 +17,14 @@ const miTemplate = "<group name=\"arp*\" input=\"arp\">\n{{ ip }} {{ mac }}\n</g
 // approve and stamp run over a multi-input parser's sample sets on the
 // fixture library: one approved output per set, a passing test, and a
 // stamp that changes only gottp_version.
+// miCmd is miParser's command folder.
+const miCmd = "example-os/commands/interfaces-with-version"
+
 func TestApproveAndStampMultiInputCLI(t *testing.T) {
 	released(t, "v0.5.0")
 	root := multiInputLibrary(t)
 	r := runIn(t, root, "", "approve", "--dry-run", miParser)
-	if r.code != 0 || !strings.Contains(r.stdout, "new       "+miParser+"/expected/edge-2.json") || strings.Contains(r.stdout+r.stderr, "multi-input-unsupported") {
+	if r.code != 0 || !strings.Contains(r.stdout, "new       "+miCmd+"/expected/1-2-3-a/edge-2.json") || strings.Contains(r.stdout+r.stderr, "multi-input-unsupported") {
 		t.Fatalf("approve --dry-run: %+v", r)
 	}
 	r = runIn(t, root, "yes\n", "approve", miParser)
@@ -61,7 +64,7 @@ func TestSampleAddMultiInput(t *testing.T) {
 		t.Fatalf("sample add: %+v", r)
 	}
 	for _, f := range []string{"samples/edge-3/interfaces.txt", "samples/edge-3/version.txt", "manifest.yaml"} {
-		if !strings.Contains(r.stdout, "wrote "+filepath.Join(root, miParser, filepath.FromSlash(f))) {
+		if !strings.Contains(r.stdout, "wrote "+realFile(t, root, miParser, filepath.FromSlash(f))) {
 			t.Errorf("stdout doesn't list %s:\n%s", f, r.stdout)
 		}
 	}
@@ -71,7 +74,7 @@ func TestSampleAddMultiInput(t *testing.T) {
 		t.Errorf("want the guard's verdict on the set:\n%s", r.stdout)
 	}
 	for f, want := range map[string]string{"interfaces.txt": intf, "version.txt": ver} {
-		got, err := os.ReadFile(filepath.Join(root, miParser, "samples", "edge-3", f))
+		got, err := os.ReadFile(realFile(t, root, miParser, "samples", "edge-3", f))
 		if err != nil || string(got) != want {
 			t.Errorf("%s = %q, %v; want %q", f, got, err, want)
 		}
@@ -99,11 +102,13 @@ func TestSampleAddMultiInput(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(r.stdout, "guard_note") || doc.Sample != "edge-4" || len(doc.Files) != 3 || !doc.Guard.Passed {
+	if strings.Contains(r.stdout, "guard_note") || doc.Sample != "edge-4" || len(doc.Files) != 4 || !doc.Guard.Passed {
 		t.Errorf("json = %+v", doc)
 	}
-	p = loadParser(t, root, miParser)
-	if m := p.Samples[3].Meta; !reflect.DeepEqual(m.ExpectEmpty.Inputs, []string{"interfaces", "version"}) || m.VersionSource != parser.VersionAsserted {
+	// A sample of software version 2.0 goes to 2.0's parser of the
+	// command, made on the same template.
+	p = loadParser(t, root, "example-os/2-0/interfaces-with-version")
+	if m := p.Samples[0].Meta; !reflect.DeepEqual(m.ExpectEmpty.Inputs, []string{"interfaces", "version"}) || m.VersionSource != parser.VersionAsserted {
 		t.Errorf("edge-4 = %+v", m)
 	}
 }
@@ -135,7 +140,7 @@ func TestSampleAddMultiInputRefusals(t *testing.T) {
 		"version-input and --version": {append([]string{miParser, "--name", "x", "--version-input", "version", "--version", "1.2(3)A"}, ok...), "give it alone"},
 		"version-input undeclared":    {append([]string{miParser, "--name", "x", "--version-input", "arp"}, ok...), `version input "arp"`},
 		"name the guard flags":        {append([]string{miParser, "--name", "rtr1.example-campus.zz"}, ok...), "looks like"},
-		"name clash":                  {append([]string{miParser, "--name", "edge-1"}, ok...), "already has a sample edge-1"},
+		"name clash":                  {append([]string{miParser, "--name", "edge-1", "--version", "1.2(3)A", "--asserted"}, ok...), "already has a sample edge-1"},
 		"set on a v1 parser":          {append([]string{miSingle, "--name", "x"}, ok...), "a set of captures is for a multi-input parser"},
 		"file on a v2 parser":         {[]string{miParser, intf}, "not one text"},
 	}

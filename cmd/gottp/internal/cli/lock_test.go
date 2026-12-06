@@ -148,7 +148,7 @@ func TestTwoWritersOneRefused(t *testing.T) {
 	if r.code != 2 || !strings.Contains(r.stderr, "being written by gottp approve") || !strings.Contains(r.stderr, lock) {
 		t.Errorf("the second writer: %+v", r)
 	}
-	if _, err := os.Stat(filepath.Join(root, tInterfaces, "samples", "edge-9.txt")); err == nil {
+	if _, err := os.Stat(realFile(t, root, tInterfaces, "samples", "edge-9.txt")); err == nil {
 		t.Error("the refused writer wrote")
 	}
 	io.WriteString(pw, "yes\n")

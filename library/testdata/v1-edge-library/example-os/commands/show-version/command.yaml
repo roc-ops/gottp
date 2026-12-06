@@ -1,0 +1,7 @@
+command: show version
+command_stem: show-version
+samples:
+  1-2-3-a:
+    core-1:
+      software_version: 1.2(3)A
+      version_source: guessed

@@ -31,9 +31,10 @@ func coverageLibrary() fstest.MapFS {
 		"example-os/platform.yaml": {Data: []byte("platform: Example OS\n")},
 	}
 	d := coverageParser + "/"
-	f[d+"manifest.yaml"] = &fstest.MapFile{Data: []byte("format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show interfaces brief\ncommand_stem: show-interfaces-brief\nprovenance:\n  generator: human\n" +
+	v := fstest.MapFS{}
+	v[d+"manifest.yaml"] = &fstest.MapFile{Data: []byte("format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show interfaces brief\ncommand_stem: show-interfaces-brief\nprovenance:\n  generator: human\n" +
 		"samples:\n  edge-1:\n    software_version: 1.2(3)A\n    version_source: asserted\n  edge-2:\n    software_version: 1.2(3)A\n    version_source: asserted\n")}
-	f[d+"template.ttp"] = &fstest.MapFile{Data: []byte(`<group name="interfaces*" yang="ex-sib:interfaces/interface">
+	v[d+"template.ttp"] = &fstest.MapFile{Data: []byte(`<group name="interfaces*" yang="ex-sib:interfaces/interface">
 {{ name }} {{ ip | IP }} {{ status }}
 Description: {{ description | ORPHRASE }}
 </group>
@@ -41,7 +42,7 @@ Description: {{ description | ORPHRASE }}
 Interface IP Status {{ _start_ }}
 </group>
 `)}
-	f[d+"schema.yang"] = &fstest.MapFile{Data: []byte(`module ex-sib {
+	v[d+"schema.yang"] = &fstest.MapFile{Data: []byte(`module ex-sib {
   yang-version 1.1;
   namespace "urn:example:parsers:ex-sib";
   prefix sib;
@@ -60,9 +61,10 @@ Interface IP Status {{ _start_ }}
   }
 }
 `)}
-	f[d+"samples/edge-1.txt"] = &fstest.MapFile{Data: []byte("Interface IP Status\n" + coverageName + " 192.0.2.1 up\nGi0/1 198.51.100.2 down\n%% " + coverageMarker + " %%\n\n")}
-	f[d+"expected/edge-1.json"] = &fstest.MapFile{Data: []byte(`[{"interfaces": [{"ip": "192.0.2.1", "name": "` + coverageName + `", "status": "up"}, {"ip": "198.51.100.2", "name": "Gi0/1", "status": "down"}]}]` + "\n")}
-	f[d+"samples/edge-2.txt"] = &fstest.MapFile{Data: []byte("Gi0/2 203.0.113.9 up\n")}
+	v[d+"samples/edge-1.txt"] = &fstest.MapFile{Data: []byte("Interface IP Status\n" + coverageName + " 192.0.2.1 up\nGi0/1 198.51.100.2 down\n%% " + coverageMarker + " %%\n\n")}
+	v[d+"expected/edge-1.json"] = &fstest.MapFile{Data: []byte(`[{"interfaces": [{"ip": "192.0.2.1", "name": "` + coverageName + `", "status": "up"}, {"ip": "198.51.100.2", "name": "Gi0/1", "status": "down"}]}]` + "\n")}
+	v[d+"samples/edge-2.txt"] = &fstest.MapFile{Data: []byte("Gi0/2 203.0.113.9 up\n")}
+	placeAll(f, v)
 	return f
 }
 
@@ -156,8 +158,8 @@ func TestCoverageReportsGapsExactly(t *testing.T) {
 // A parser with no schema reports no leaves, and no leaf percentage.
 func TestCoverageNoSchemaNoLeaves(t *testing.T) {
 	f := coverageLibrary()
-	delete(f, coverageParser+"/schema.yang")
-	replaceIn(f, coverageParser+"/template.ttp", ` yang="ex-sib:interfaces/interface"`, "")
+	placeView(f, parser.File{Path: coverageParser + "/schema.yang"}) // no schema
+	replaceInView(f, coverageParser+"/template.ttp", ` yang="ex-sib:interfaces/interface"`, "")
 	res, _ := runCoverage(t, f, nil)
 	c := res.Parsers[0]
 	if len(c.Leaves) != 0 || c.Summary.Leaves != 0 || c.Summary.LeavesPercent != nil || res.Summary.LeavesPercent != nil {
@@ -263,7 +265,7 @@ func TestCoverageSelection(t *testing.T) {
 // its template: unapproved, with no details, and out of the summary.
 func TestCoverageSkipUnapproved(t *testing.T) {
 	f := coverageLibrary()
-	replaceIn(f, coverageParser+"/manifest.yaml", "  generator: human\n", "  generator: model\n  model_id: example-model\n  created: 2026-12-01T10:00:00Z\n  allowlist_version: 2\n")
+	replaceInView(f, coverageParser+"/manifest.yaml", "  generator: human\n", "  generator: model\n  model_id: example-model\n  created: 2026-12-01T10:00:00Z\n  allowlist_version: 2\n")
 	res, _ := runCoverage(t, f, &library.CoverageOptions{SkipUnapproved: true})
 	c := res.Parsers[0]
 	if !c.Unapproved || len(c.Inputs) != 0 || len(c.Leaves) != 0 || c.Summary != (parser.CoverageSummary{}) {
@@ -284,14 +286,15 @@ func js(v any) string {
 func TestCoverageLeavesThroughNestedGroups(t *testing.T) {
 	f := coverageLibrary()
 	d := coverageParser + "/"
-	f[d+"template.ttp"] = &fstest.MapFile{Data: []byte(`<group name="system" yang="ex-sib:system">
+	v := fstest.MapFS{}
+	v[d+"template.ttp"] = &fstest.MapFile{Data: []byte(`<group name="system" yang="ex-sib:system">
 hostname {{ hostname }}
 <group name="users*">
 user {{ uname }}
 </group>
 </group>
 `)}
-	f[d+"schema.yang"] = &fstest.MapFile{Data: []byte(`module ex-sib {
+	v[d+"schema.yang"] = &fstest.MapFile{Data: []byte(`module ex-sib {
   yang-version 1.1;
   namespace "urn:example:parsers:ex-sib";
   prefix sib;
@@ -306,9 +309,10 @@ user {{ uname }}
   }
 }
 `)}
-	f[d+"samples/edge-1.txt"] = &fstest.MapFile{Data: []byte("hostname lab-zq1\nuser ops\n")}
-	f[d+"expected/edge-1.json"] = &fstest.MapFile{Data: []byte(`[{"system": {"hostname": "lab-zq1", "users": [{"uname": "ops"}]}}]` + "\n")}
-	f[d+"samples/edge-2.txt"] = &fstest.MapFile{Data: []byte("hostname lab-zq2\n")}
+	v[d+"samples/edge-1.txt"] = &fstest.MapFile{Data: []byte("hostname lab-zq1\nuser ops\n")}
+	v[d+"expected/edge-1.json"] = &fstest.MapFile{Data: []byte(`[{"system": {"hostname": "lab-zq1", "users": [{"uname": "ops"}]}}]` + "\n")}
+	v[d+"samples/edge-2.txt"] = &fstest.MapFile{Data: []byte("hostname lab-zq2\n")}
+	placeAll(f, v)
 	res, _ := runCoverage(t, f, nil)
 	want := []parser.LeafCoverage{
 		{Path: "/system/hostname", Filled: true, Samples: []string{"edge-1"}},

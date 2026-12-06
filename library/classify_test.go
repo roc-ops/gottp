@@ -29,9 +29,9 @@ func clsLibrary() fstest.MapFS {
 		"library.yaml":             {Data: []byte(libraryYAML)},
 		"example-os/platform.yaml": {Data: []byte("platform: Example OS\n")},
 	}
-	f[clsDir+"/manifest.yaml"] = &fstest.MapFile{Data: []byte("format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\n" +
-		"command: show interfaces brief\ncommand_stem: show-interfaces-brief\nprovenance:\n  generator: human\n")}
-	f[clsDir+"/template.ttp"] = &fstest.MapFile{Data: []byte(runnerTemplate)}
+	placeView(f, parser.File{Path: clsDir + "/manifest.yaml", Data: []byte("format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\n" +
+		"command: show interfaces brief\ncommand_stem: show-interfaces-brief\nprovenance:\n  generator: human\n")},
+		parser.File{Path: clsDir + "/template.ttp", Data: []byte(runnerTemplate)})
 	return f
 }
 
@@ -118,7 +118,7 @@ func TestClassifyRegressionAfterTemplateEdit(t *testing.T) {
 	if got := classes(t, f, "v0.4.0"); len(got) != 0 {
 		t.Fatalf("before the edit, failing: %v", got)
 	}
-	f[clsDir+"/template.ttp"] = &fstest.MapFile{Data: []byte(clsEdited)}
+	placeView(f, parser.File{Path: clsDir + "/template.ttp", Data: []byte(clsEdited)})
 	wantClass(t, classes(t, f, "v0.4.0"), "edge-1", parser.ClassRegression)
 	// The template changed since approval whatever version runs, or none.
 	wantClass(t, classes(t, f, ""), "edge-1", parser.ClassRegression)
@@ -130,7 +130,7 @@ func TestClassifyRegressionAfterEngineChangeAlone(t *testing.T) {
 	clsApprove(t, f, "edge-1", "v0.4.0")
 	// The same template, but the output no longer matches the approved
 	// output: as a new engine giving other output would.
-	f[clsDir+"/expected/edge-1.json"] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
+	placeView(f, parser.File{Path: clsDir + "/expected/edge-1.json", Data: []byte(runnerStale + "\n")})
 	wantClass(t, classes(t, f, "v0.5.0"), "edge-1", parser.ClassRegression)
 	// Nothing the records show changed since approval: the template and
 	// the engine are the ones that made the approved output. They can't
@@ -177,7 +177,7 @@ func TestClassifyNeverApprovedUsedToPassIsUnknown(t *testing.T) {
 	if st := res.Parsers[0].Samples[0].Status; st != parser.StatusUnapproved {
 		t.Fatalf("before the edit edge-1 is %s, want unapproved", st)
 	}
-	f[clsDir+"/template.ttp"] = &fstest.MapFile{Data: []byte(clsEdited)}
+	placeView(f, parser.File{Path: clsDir + "/template.ttp", Data: []byte(clsEdited)})
 	wantClass(t, classes(t, f, "v0.4.0"), "edge-1", parser.ClassUnknown)
 }
 
@@ -188,9 +188,10 @@ func TestClassifyOldLibraryIsUnknown(t *testing.T) {
 	// An approved sample failing after a template edit, and a new,
 	// never-approved sample failing gate 1 with the template untouched
 	// since: with the records these would be regression and drift.
-	replaceIn(f, pIPInt+"/manifest.yaml", "samples:\n", "samples:\n  edge-9:\n    software_version: 1.2(3)A\n    version_source: asserted\n")
-	f[pIPInt+"/samples/edge-9.txt"] = &fstest.MapFile{Data: []byte(clsBadSample)}
-	f[pInterfaces+"/template.ttp"] = &fstest.MapFile{Data: []byte(clsEdited)}
+	replaceInView(f, pIPInt+"/manifest.yaml", "samples:\n", "samples:\n  edge-9:\n    software_version: 1.2(3)A\n    version_source: asserted\n")
+	placeView(f,
+		parser.File{Path: pIPInt + "/samples/edge-9.txt", Data: []byte(clsBadSample)},
+		parser.File{Path: pInterfaces + "/template.ttp", Data: []byte(clsEdited)})
 	res := runTests(t, f, &library.TestOptions{GottpVersion: "v0.4.0"})
 	n := 0
 	for _, c := range res.Parsers {
@@ -220,15 +221,16 @@ func TestClassifyContradictoryRecordsAreUnknown(t *testing.T) {
 	f := clsLibrary()
 	clsAdd(t, f, "edge-1", clsBadSample, "v0.4.0")
 	digest := parser.TemplateDigest([]byte(runnerTemplate))
-	replaceIn(f, clsDir+"/manifest.yaml", "    added_with:\n", "    approved_with:\n      template_digest: "+digest+"\n      gottp_version: v0.4.0\n    added_with:\n")
+	replaceInView(f, clsDir+"/manifest.yaml", "    added_with:\n", "    approved_with:\n      template_digest: "+digest+"\n      gottp_version: v0.4.0\n    added_with:\n")
 	wantClass(t, classes(t, f, "v0.4.0"), "edge-1", parser.ClassUnknown)
 
 	// An approved output with no approval record (a file put there by
 	// hand, or approved before the records existed).
 	g := clsLibrary()
 	clsAdd(t, g, "edge-1", runnerSample, "v0.4.0")
-	g[clsDir+"/expected/edge-1.json"] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
-	g[clsDir+"/template.ttp"] = &fstest.MapFile{Data: []byte(clsEdited)}
+	placeView(g,
+		parser.File{Path: clsDir + "/expected/edge-1.json", Data: []byte(runnerStale + "\n")},
+		parser.File{Path: clsDir + "/template.ttp", Data: []byte(clsEdited)})
 	wantClass(t, classes(t, g, "v0.4.0"), "edge-1", parser.ClassUnknown)
 }
 
@@ -236,7 +238,7 @@ func TestClassifyContradictoryRecordsAreUnknown(t *testing.T) {
 func TestClassifySchemaChangeIsNotDrift(t *testing.T) {
 	f := clsLibrary()
 	clsAdd(t, f, "edge-2", clsBadSample, "v0.4.0")
-	f[clsDir+"/schema.yang"] = &fstest.MapFile{Data: []byte("module example { namespace \"urn:example\"; prefix ex; }\n")}
+	placeView(f, parser.File{Path: clsDir + "/schema.yang", Data: []byte("module example { namespace \"urn:example\"; prefix ex; }\n")})
 	got := classes(t, f, "v0.4.0")
 	if got["edge-2"] == parser.ClassDrift {
 		t.Errorf("edge-2 is drift after a schema was added: %v", got)
@@ -247,7 +249,7 @@ func TestSampleAddAndApproveRecord(t *testing.T) {
 	f := clsLibrary()
 	clsAdd(t, f, "edge-1", runnerSample, "v0.4.0")
 	digest := parser.TemplateDigest([]byte(runnerTemplate))
-	m := string(f[clsDir+"/manifest.yaml"].Data)
+	m := string(viewFile(f, clsDir+"/manifest.yaml"))
 	if !strings.Contains(m, "    added_with:\n      template_digest: "+digest+"\n      gottp_version: v0.4.0\n") {
 		t.Errorf("sample add's manifest has no added_with record:\n%s", m)
 	}
@@ -255,7 +257,7 @@ func TestSampleAddAndApproveRecord(t *testing.T) {
 		t.Errorf("sample add recorded an approval:\n%s", m)
 	}
 	clsApprove(t, f, "edge-1", "v0.5.0")
-	m = string(f[clsDir+"/manifest.yaml"].Data)
+	m = string(viewFile(f, clsDir+"/manifest.yaml"))
 	if !strings.Contains(m, "    approved_with:\n      template_digest: "+digest+"\n      gottp_version: v0.5.0\n") {
 		t.Errorf("approve's manifest has no approved_with record:\n%s", m)
 	}
@@ -274,9 +276,9 @@ func TestSampleAddAndApproveRecord(t *testing.T) {
 	// After a template edit that keeps the output, approving records the
 	// new template, though no approved output changes.
 	edited := strings.Replace(runnerTemplate, "</group>", "</group>\n", 1)
-	f[clsDir+"/template.ttp"] = &fstest.MapFile{Data: []byte(edited)}
+	placeView(f, parser.File{Path: clsDir + "/template.ttp", Data: []byte(edited)})
 	clsApprove(t, f, "edge-1", "v0.5.0")
-	m = string(f[clsDir+"/manifest.yaml"].Data)
+	m = string(viewFile(f, clsDir+"/manifest.yaml"))
 	if !strings.Contains(m, "    approved_with:\n      template_digest: "+parser.TemplateDigest([]byte(edited))+"\n") {
 		t.Errorf("re-approval didn't record the new template:\n%s", m)
 	}

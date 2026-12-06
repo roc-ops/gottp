@@ -143,6 +143,12 @@ func (e *env) printTest(res *library.TestResult) {
 			fmt.Fprintf(w, "  %s: %s\n", in.Parser, in.Message)
 		}
 	}
+	if len(res.Warnings) > 0 {
+		fmt.Fprintf(w, "\nWarnings (not failures):\n")
+		for _, wn := range res.Warnings {
+			fmt.Fprintf(w, "  %s: %s\n", wn.Path, wn.Message)
+		}
+	}
 	if res.SelectionEmpty {
 		fmt.Fprintf(w, "\nNo parser matched %s: nothing was checked, so the run fails.\n", strings.Join(res.Paths, ", "))
 	}

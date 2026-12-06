@@ -57,6 +57,41 @@ func filesCall(args []js.Value, call func(bridge.Files) *bridge.Response) any {
 	return call(f).JSON()
 }
 
+// engineView(files) → bridge.View: {response, files} as a step returns
+// them, files the parser folders of the library's view.
+func engineView(_ js.Value, args []js.Value) any {
+	if len(args) < 1 {
+		return argError(fmt.Errorf("missing argument: files"))
+	}
+	return stepCall(args[:1], &struct{}{}, func(f bridge.Files) (bridge.Written, []byte, *bridge.Secrets, *bridge.Response) {
+		w, r := bridge.View(f)
+		return w, nil, nil, r
+	})
+}
+
+// engineWriteback(files, changes, readsJSON?) → bridge.Writeback: changes
+// (path → Uint8Array, at paths of the view) as the library's own files to
+// write, and the reads (paths) as the library's own files.
+func engineWriteback(_ js.Value, args []js.Value) any {
+	if len(args) < 2 {
+		return argError(fmt.Errorf("missing argument: changes"))
+	}
+	changes, err := jsFiles(args[1])
+	if err != nil {
+		return map[string]any{"response": argError(err), "files": js.Null(), "data": js.Null(), "secrets": js.Null()}
+	}
+	var reads []string
+	if len(args) >= 3 && args[2].Type() == js.TypeString && args[2].String() != "" {
+		if err := json.Unmarshal([]byte(args[2].String()), &reads); err != nil {
+			return map[string]any{"response": argError(fmt.Errorf("reads: %w", err)), "files": js.Null(), "data": js.Null(), "secrets": js.Null()}
+		}
+	}
+	return stepCall(args[:1], &struct{}{}, func(f bridge.Files) (bridge.Written, []byte, *bridge.Secrets, *bridge.Response) {
+		w, r := bridge.Writeback(f, changes, reads...)
+		return w, nil, nil, r
+	})
+}
+
 // engineLoad(files) → bridge.Load.
 func engineLoad(_ js.Value, args []js.Value) any {
 	return filesCall(args, bridge.Load)

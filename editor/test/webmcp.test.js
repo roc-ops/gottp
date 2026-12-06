@@ -527,15 +527,33 @@ test('the guard fails closed when a library page gives no saved files', withEngi
 // ---- Review round 2 (#611) -------------------------------------------------
 
 const HOSTLINE = 'hostname edgegwacme\n';
-/** labelLibrary: a library whose saved template captures the host name under a name the guard doesn't flag. */
-function labelLibrary(sample, manifestExtra = '') {
-    return {
+/**
+ * labelLibrary: a library whose saved template captures the host name under
+ * a name the guard doesn't flag, as the editor holds it: the library's own
+ * files (arranged by command, ADR 0005) and each parser's folder of its
+ * view (engineView).
+ */
+async function labelLibrary(bridge, sample, manifestExtra = '') {
+    return viewed(bridge, {
         'library.yaml': enc('format_version: 1\nid: 01JABCDEFGHJKMNPQRSTVWXYZ0\nname: example-parsers\n'),
         'other-os/platform.yaml': enc('platform: Other-OS\n'),
-        [`${P}/manifest.yaml`]: enc(`format_version: 1\nplatform: Other-OS\nsoftware_version: "9.0"\ncommand: show run\ncommand_stem: show-run\nprovenance:\n  generator: human\n${manifestExtra}samples:\n  s1:\n    software_version: "9.0"\n    version_source: asserted\n`),
-        [`${P}/template.ttp`]: enc('<group name="sys">\nhostname {{ h }}\n</group>\n<group name="intf">\ninterface {{ name }}\n</group>\n'),
-        [`${P}/samples/s1.txt`]: enc(sample),
-    };
+        'other-os/versions/9-0.yaml': enc('software_version: "9.0"\ncommands:\n  show-run:\n    template: 1\n'),
+        'other-os/commands/show-run/command.yaml': enc(`command: show run\ncommand_stem: show-run\n${manifestExtra}samples:\n  9-0:\n    s1:\n      software_version: "9.0"\n      version_source: asserted\n`),
+        'other-os/commands/show-run/templates.yaml': enc('templates:\n  1:\n    provenance:\n      generator: human\n'),
+        'other-os/commands/show-run/templates/1.ttp': enc('<group name="sys">\nhostname {{ h }}\n</group>\n<group name="intf">\ninterface {{ name }}\n</group>\n'),
+        'other-os/commands/show-run/samples/9-0/s1.txt': enc(sample),
+    });
+}
+
+/** viewed is files with each parser's folder of their view put together again (engineView). */
+async function viewed(bridge, files) {
+    const out = {};
+    for (const [p, b] of Object.entries(files)) {
+        const parts = p.split('/');
+        if (!(parts.length >= 4 && parts[1] !== 'commands' && parts[1] !== 'versions')) out[p] = b;
+    }
+    const v = await bridge.engineView(out);
+    return Object.assign(out, v.files || {});
 }
 
 test('while blocked, check_template is no oracle: a value can\'t be recovered by trying templates', withEngine(async (t, bridge) => {
@@ -600,7 +618,7 @@ test('the guard\'s label rule reads Junos, LLDP and SNMP layouts', withEngine(as
 test('in a library, the label rule runs too: guard.yaml accepts its findings, and anonymize clears them, tagged or not (#616)', withEngine(async (t, bridge) => {
     const SAMPLE = `${HOSTLINE}interface Gi0/1\n`;
     const path = `${P}/samples/s1.txt`;
-    const lib = { files: labelLibrary(SAMPLE), paths: { s1: path } };
+    const lib = { files: await labelLibrary(bridge, SAMPLE), paths: { s1: path } };
     const page = fakePage(bridge, { s1: SAMPLE }, { library: lib });
     const tools = toolsOf(page);
     const r = await tools.read_input.execute({ name: 's1' });
@@ -609,25 +627,25 @@ test('in a library, the label rule runs too: guard.yaml accepts its findings, an
     // Accepted in guard.yaml: it passes.
     const acc = await bridge.engineGuardAccept(lib.files, { file: path, value: 'edgegwacme', kind: 'hostname', reason: 'lab', by: 'Test Person', at: '2026-12-05T10:00:00Z', scope: 'file' });
     assert.equal(acc.error, '');
-    const accepted = Object.assign({}, lib.files, acc.files);
+    const accepted = await viewed(bridge, Object.assign({}, lib.files, acc.files));
     const p2 = fakePage(bridge, { s1: SAMPLE }, { library: { files: accepted, paths: { s1: path } } });
     assert.equal((await toolsOf(p2).read_input.execute({ name: 's1' })).text, SAMPLE);
     // Anonymize replaces only what the saved template's sensitive variables
     // capture: with h tagged sensitive, it replaces the host name.
-    const tagged = labelLibrary(SAMPLE, 'sensitive:\n  sys.h: hostname\n');
+    const tagged = await labelLibrary(bridge, SAMPLE, 'sensitive:\n  sys.h: hostname\n');
     const key = (await bridge.engineNewKey()).result.key;
     const an = await bridge.engineAnonymize(tagged, { paths: [path], key, by: 'Test Person', at: '2026-12-05T10:00:00Z' });
     assert.equal(an.error, '');
-    const after = Object.assign({}, tagged, an.files);
+    const after = await viewed(bridge, Object.assign({}, tagged, an.files));
     const text = new TextDecoder().decode(after[path]);
     assert.ok(!text.includes('edgegwacme'), text);
     const p3 = fakePage(bridge, { s1: text }, { library: { files: after, paths: { s1: path } } });
     assert.equal((await toolsOf(p3).read_input.execute({ name: 's1' })).text, text);
     // Untagged, anonymize replaces it too: the guard flags it after its
     // label, and the anonymizer takes what the guard flags (#616).
-    const plain = await bridge.engineAnonymize(labelLibrary(SAMPLE), { paths: [path], key, by: 'Test Person', at: '2026-12-05T10:00:00Z' });
+    const plain = await bridge.engineAnonymize(await labelLibrary(bridge, SAMPLE), { paths: [path], key, by: 'Test Person', at: '2026-12-05T10:00:00Z' });
     assert.equal(plain.error, '');
-    const plainAfter = Object.assign({}, labelLibrary(SAMPLE), plain.files);
+    const plainAfter = await viewed(bridge, Object.assign({}, await labelLibrary(bridge, SAMPLE), plain.files));
     const plainText = new TextDecoder().decode(plainAfter[path]);
     assert.ok(!plainText.includes('edgegwacme') && plainText.startsWith('hostname '), plainText);
     const p4 = fakePage(bridge, { s1: plainText }, { library: { files: plainAfter, paths: { s1: path } } });
@@ -699,7 +717,7 @@ test('scratch pad: the agent\'s template can\'t change what a blocked result say
 test('library: the agent\'s template can\'t change what a blocked result says (no prefix oracle)', withEngine(async (t, bridge) => {
     const SAMPLE = `${HOSTLINE}interface Gi0/1\n`;
     const path = `${P}/samples/s1.txt`;
-    const lib = { files: labelLibrary(SAMPLE), paths: { s1: path } };
+    const lib = { files: await labelLibrary(bridge, SAMPLE), paths: { s1: path } };
     const page = fakePage(bridge, { s1: SAMPLE }, { library: lib });
     lib.edited = () => ({ [`${P}/template.ttp`]: enc(page.st.template) });
     const tools = toolsOf(page);
@@ -720,7 +738,7 @@ test('library: a labelled line the saved template doesn\'t capture is replaced b
     const SAMPLE = `${HOSTLINE}interface Gi0/1\n`;
     const path = `${P}/samples/s1.txt`;
     // Captured under a name the guard doesn't know (h): only its label flags it.
-    const files = labelLibrary(SAMPLE);
+    const files = await labelLibrary(bridge, SAMPLE);
     // Before: blocked, with the usual note.
     const before = fakePage(bridge, { s1: SAMPLE }, { library: { files, paths: { s1: path } } });
     const c0 = new W.Controller({}, before);
@@ -733,20 +751,20 @@ test('library: a labelled line the saved template doesn\'t capture is replaced b
     const key = (await bridge.engineNewKey()).result.key;
     const an = await bridge.engineAnonymize(files, { paths: [path], key, by: 'Test Person', at: '2026-12-05T10:00:00Z' });
     assert.equal(an.error, '');
-    const after = Object.assign({}, files, an.files || {});
+    const after = await viewed(bridge, Object.assign({}, files, an.files || {}));
     const text = new TextDecoder().decode(after[path]);
     assert.ok(!text.includes('edgegwacme') && /^hostname [a-z]{10}\n/.test(text), text);
     const page = fakePage(bridge, { s1: text }, { library: { files: after, paths: { s1: path } } });
     assert.equal((await toolsOf(page).read_input.execute({ name: 's1' })).text, text);
     // Captured under a variable the manifest tags none: not flagged at all.
-    const none = labelLibrary(SAMPLE, 'sensitive:\n  sys.h: none\n');
+    const none = await labelLibrary(bridge, SAMPLE, 'sensitive:\n  sys.h: none\n');
     const p5 = fakePage(bridge, { s1: SAMPLE }, { library: { files: none, paths: { s1: path } } });
     assert.equal((await toolsOf(p5).read_input.execute({ name: 's1' })).text, SAMPLE);
 }));
 
 test('library: an input that isn\'t a parser\'s sample is read as one too, so its labels are found (#616)', withEngine(async (t, bridge) => {
     const SAMPLE = `${HOSTLINE}interface Gi0/1\n`;
-    const files = labelLibrary('interface Gi0/1\n');
+    const files = await labelLibrary(bridge, 'interface Gi0/1\n');
     for (const path of [`${P}/notes.txt`, undefined]) {
         const page = fakePage(bridge, { s1: SAMPLE }, { library: { files, paths: { s1: path } } });
         const r = await toolsOf(page).read_input.execute({ name: 's1' });

@@ -422,10 +422,11 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	if err != nil {
 		return nil, failf(nil, "%v", err)
 	}
-	raw, err := readTree(s.opts.Root)
+	disk, err := readTree(s.opts.Root)
 	if err != nil {
 		return nil, failf(nil, "can't read the library: %v", err)
 	}
+	raw := disk
 	// The platform must exist: platform.yaml is a person's.
 	platDir := strings.Split(dir, "/")[0]
 	pf, ok := raw[path.Join(platDir, library.PlatformFile)]
@@ -441,10 +442,13 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	}
 	// One read of the library: the withheld check, the gates and the
 	// reply all see the same bytes.
-	v, err := s.viewOf(raw, lim)
+	v, err := s.viewOf(disk, lim)
 	if err != nil {
 		return nil, err
 	}
+	// The parser is read and drafted as a parser folder of the view;
+	// the files written are the library's own (library.Writeback).
+	raw = v.raw
 	var old *parser.Parser
 	if _, ok := raw[path.Join(dir, parser.ManifestFile)]; ok {
 		if old, err = parser.Load(raw, dir); err != nil {
@@ -501,7 +505,12 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	// sample is reported in one fixed message: which sample, how many
 	// failures and why would say what the samples hold.
 	after := overlay(raw, files)
-	reasons, sampleFails, err := gateReasons(after, dir, lim)
+	realFiles, err := library.Writeback(disk, files)
+	if err != nil {
+		return nil, failf(raw, "%v", err)
+	}
+	afterLib := overlay(disk, realFiles)
+	reasons, sampleFails, err := gateReasons(after, afterLib, dir, lim)
 	if lim.Exceeded() {
 		return nil, failf(nil, "%s", s.limitMessage())
 	}
@@ -555,7 +564,7 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	// The reply is guarded before anything is written: a save whose reply
 	// the guard would block is refused.
 	out.Saved = true
-	if d, err := library.Digest(after); err == nil {
+	if d, err := library.Digest(afterLib); err == nil {
 		out.LibraryDigest = s.keyedDigest(d)
 	}
 	if s.wouldBlock(r, lim) {
@@ -564,10 +573,14 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 		return r, nil
 	}
 	if len(write) > 0 {
-		if err := s.safeTargets(raw, dir, write); err != nil {
+		realWrite, err := library.Writeback(disk, write)
+		if err != nil {
 			return nil, failf(raw, "%v", err)
 		}
-		if err := s.opts.Write(s.opts.Root, write); err != nil {
+		if err := s.safeTargets(disk, dir, realWrite); err != nil {
+			return nil, failf(raw, "%v", err)
+		}
+		if err := s.opts.Write(s.opts.Root, realWrite); err != nil {
 			return nil, failf(raw, "writing %s: %v", dir, err)
 		}
 	}
@@ -579,7 +592,7 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 // given), or (with no samples) its template doesn't compile or its schema
 // doesn't validate, or the library would no longer load. A compare
 // mismatch or an unapproved sample doesn't stop it.
-func gateReasons(fsys fs.FS, dir string, lim *parser.Limits) (reasons []string, sampleFails bool, err error) {
+func gateReasons(fsys, lib fs.FS, dir string, lim *parser.Limits) (reasons []string, sampleFails bool, err error) {
 	p, err := parser.Load(fsys, dir)
 	if err != nil {
 		return []string{fmt.Sprintf("the parser doesn't load: %v", err)}, false, nil
@@ -604,7 +617,7 @@ func gateReasons(fsys fs.FS, dir string, lim *parser.Limits) (reasons []string, 
 		}
 		reasons = append(reasons, fmt.Sprintf("%s: %s", f.Rule, f.Message))
 	}
-	if _, err := library.Load(fsys); err != nil {
+	if _, err := library.Load(lib); err != nil {
 		var le *parser.LoadError
 		if errors.As(err, &le) {
 			for _, pr := range le.Problems {
