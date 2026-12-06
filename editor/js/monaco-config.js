@@ -54,28 +54,11 @@ const ttpLanguageDefinition = {
             // Complete variable syntax only
             [/{{[^}]*}}/, 'variable'],
             
-            // Complete closing tags only
-            [/<\/template>/, 'keyword'],
-            [/<\/group>/, 'keyword'],
-            [/<\/input>/, 'keyword'],
-            [/<\/output>/, 'keyword'],
-            [/<\/vars>/, 'keyword'],
-            [/<\/lookup>/, 'keyword'],
-            [/<\/macro>/, 'keyword'],
-            
-            // Complete opening tags only (must have closing >)
-            [/<template[^>]*>/, 'keyword'],
-            [/<group[^>]*>/, 'keyword'],
-            [/<input[^>]*>/, 'keyword'],
-            [/<output[^>]*>/, 'keyword'],
-            [/<vars[^>]*>/, 'keyword'],
-            [/<lookup[^>]*>/, 'keyword'],
-            [/<macro[^>]*>/, 'keyword'],
-            [/<extend[^>]*\/?>/, 'keyword'],
-            
-            // Self-closing tags
-            [/<[a-zA-Z_][a-zA-Z0-9_]*\s*\/>/, 'keyword'],
-            
+            // Every complete tag, paired or self-closing, any name
+            // (<group …>, </doc>, <extend …/>, #615). A tag left open at the
+            // end of the line is text until it's closed.
+            [/<\/?[A-Za-z_][\w.:-]*(?:\s[^<>]*)?\/?>/, 'keyword'],
+
             // Everything else (including incomplete tags like just "<")
             [/./, 'text']
         ]
@@ -195,6 +178,92 @@ const ttpCompletionProvider = {
     }
 };
 
+// TTP folding, symbols and editing rules (#615). The scan is
+// js/ttp-folding.js (TtpFolding), loaded before this file.
+
+// ttpLanguageConfiguration: Cmd-/ comments a line out as <!-- -->, and
+// {{ }}, quotes and <!-- --> close themselves. There are no indentation
+// rules: leading whitespace on a template line is part of what it matches.
+const ttpLanguageConfiguration = {
+    comments: { blockComment: ['<!--', '-->'] },
+    brackets: [['{{', '}}'], ['<!--', '-->']],
+    autoClosingPairs: [
+        { open: '{{', close: '}}' },
+        { open: '"', close: '"' },
+        { open: "'", close: "'" },
+        { open: '<!--', close: '-->', notIn: ['comment'] },
+    ],
+    surroundingPairs: [
+        { open: '"', close: '"' },
+        { open: "'", close: "'" },
+    ],
+};
+
+// registerTtpLanguageFeatures registers the ttp language's configuration,
+// tag folding and group symbols (Cmd-Shift-O, the outline, sticky scroll).
+function registerTtpLanguageFeatures() {
+    monaco.languages.setLanguageConfiguration('ttp', ttpLanguageConfiguration);
+    const kinds = {
+        comment: monaco.languages.FoldingRangeKind.Comment,
+        region: monaco.languages.FoldingRangeKind.Region,
+    };
+    monaco.languages.registerFoldingRangeProvider('ttp', {
+        provideFoldingRanges: (model) => TtpFolding.foldingRanges(model.getValue()).map(f => (
+            f.kind ? { start: f.start, end: f.end, kind: kinds[f.kind] } : { start: f.start, end: f.end }
+        )),
+    });
+    const toSymbol = (g) => ({
+        name: g.name,
+        detail: g.path,
+        kind: monaco.languages.SymbolKind.Struct,
+        tags: [],
+        range: g.range,
+        selectionRange: g.selectionRange,
+        children: g.children.map(toSymbol),
+    });
+    monaco.languages.registerDocumentSymbolProvider('ttp', {
+        displayName: 'TTP groups',
+        provideDocumentSymbols: (model) => TtpFolding.groupSymbols(model.getValue()).map(toSymbol),
+    });
+}
+
+// addTtpEnterBetweenTags: Enter between an opening tag and its closing tag
+// (<group name="x">|</group>) puts the cursor on a new line between them,
+// at the opening line's indentation. An onEnterRules IndentOutdent entry
+// can't do this without indenting the new line one level (Monaco 0.45's
+// getEnterAction always appends a tab for it), and an indented sample line
+// matches differently, so it's a command behind a context key instead.
+function addTtpEnterBetweenTags(editor) {
+    const between = editor.createContextKey('ttpEnterBetweenTags', false);
+    const at = () => {
+        const model = editor.getModel();
+        const sel = editor.getSelection();
+        if (!model || !sel || !sel.isEmpty() || editor.getSelections().length !== 1) return null;
+        const text = model.getLineContent(sel.startLineNumber);
+        const hit = TtpFolding.enterBetweenTags(text.slice(0, sel.startColumn - 1), text.slice(sel.startColumn - 1));
+        return hit ? { sel, hit } : null;
+    };
+    const update = () => between.set(!!at());
+    editor.onDidChangeCursorSelection(update);
+    editor.onDidChangeModelContent(update);
+    editor.addCommand(monaco.KeyCode.Enter, () => {
+        const cur = at();
+        if (!cur) {
+            editor.trigger('keyboard', 'type', { text: '\n' });
+            return;
+        }
+        const { sel, hit } = cur;
+        const line = sel.startLineNumber;
+        const col = sel.startColumn;
+        editor.pushUndoStop();
+        editor.executeEdits('ttp-enter', [{
+            range: new monaco.Range(line, col, line, col + hit.removeAfter),
+            text: '\n' + hit.indent + '\n' + hit.indent,
+        }], [new monaco.Selection(line + 1, hit.indent.length + 1, line + 1, hit.indent.length + 1)]);
+        editor.pushUndoStop();
+    }, 'ttpEnterBetweenTags && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode');
+}
+
 /**
  * Get word wrap setting from localStorage
  * @param {string} editorName - Name of the editor ('input', 'template', 'output')
@@ -219,6 +288,7 @@ async function initMonacoEditor() {
             monaco.languages.register({ id: 'ttp' });
             monaco.languages.setMonarchTokensProvider('ttp', ttpLanguageDefinition);
             monaco.languages.registerCompletionItemProvider('ttp', ttpCompletionProvider);
+            registerTtpLanguageFeatures();
 
             // The light and dark themes (js/theme.js); the editors start in
             // the one the page was marked with, app.js switches them.
@@ -262,8 +332,14 @@ async function initMonacoEditor() {
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,
                 wordWrap: templateWordWrap,
-                automaticLayout: true
+                automaticLayout: true,
+                // Fold by TTP tags (ttpFoldingProvider), not indentation;
+                // the fold controls show on hover (Monaco's default).
+                foldingStrategy: 'auto',
+                // Pins the enclosing <group name=…> line while scrolling.
+                stickyScroll: { enabled: true }
             });
+            addTtpEnterBetweenTags(templateEditor);
             
             // Set up error markers listener (global event, not editor method)
             monaco.editor.onDidChangeMarkers((uris) => {

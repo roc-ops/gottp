@@ -229,6 +229,19 @@
                                 </p>
                             </div>
 
+                            <h3 style="margin-bottom: 15px;">Browser agents</h3>
+                            <div style="margin-bottom: 20px;">
+                                <label class="checkbox-label" style="display: flex; align-items: center; gap: 10px;">
+                                    <input type="checkbox" id="webmcp-enabled" style="width: auto;">
+                                    <span>Offer the editor's tools to an AI agent in this browser (WebMCP)</span>
+                                </label>
+                                <p style="margin-top: 5px; color: var(--text-secondary); font-size: 0.9em;">
+                                    An agent can then read your inputs, the template, the reference doc and the results, and change the template. Its model may run in the cloud, so what it reads can leave this machine. The sample guard first holds back what has an address, MAC, email or secret line, or a value captured under a sensitive name (a host name, username or description, for example) that hasn't been accepted or anonymized. It doesn't catch everything: a host name in free text, or in a table where values sit under their headings (CDP neighbors), can get through. In the scratch pad you can let the agent read a held-back input; that lasts for this session, until the input is edited.
+                                </p>
+                                <p id="webmcp-status" style="margin-top: 5px; color: var(--text-secondary); font-size: 0.9em;" aria-live="polite"></p>
+                                <div id="webmcp-blocked"></div>
+                            </div>
+
                             <h3 style="margin-bottom: 15px;">Debug</h3>
 
                             <!-- Source Maps Toggle -->
@@ -456,6 +469,7 @@
             <button id="status-problems" class="status-item status-button" title="Show the problems">No problems</button>
             <span id="status-inputs" class="status-item">1 input</span>
             <span id="status-timing" class="status-item"></span>
+            <button id="status-webmcp" class="status-item status-button" title="Browser agents: the editor's tools are offered to an AI agent in this browser" hidden></button>
         </footer>
     </div>
 
@@ -542,6 +556,7 @@
     <script src="js/layout.js?v=dev"></script>
     <script src="js/shell.js?v=dev"></script>
     <script src="js/highlight-colors.js?v=dev"></script>
+    <script src="js/ttp-folding.js?v=dev"></script>
     <script src="js/monaco-config.js?v=dev"></script>
     <script src="js/examples.js?v=dev"></script>
     <script src="js/library-store.js?v=dev"></script>
@@ -551,7 +566,9 @@
     <script src="js/library-mode.js?v=dev"></script>
     <script src="js/generate-core.js?v=dev"></script>
     <script src="js/generate-webllm.js?v=dev"></script>
+    <script src="js/generate-openai.js?v=dev"></script>
     <script src="js/generate-panel.js?v=dev"></script>
+    <script src="js/webmcp.js?v=dev"></script>
     <script src="js/app.js?v=dev"></script>
 </body>
 </html>

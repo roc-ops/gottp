@@ -6,15 +6,20 @@
  * and in library mode saves it as a generated, unapproved parser.
  *
  * - The heuristic (GenerateCore.heuristicTemplate) always runs.
- * - The model (Qwen2.5-Coder-3B through WebLLM, js/generate-webllm.js) is
- *   opt-in: nothing downloads until the person clicks Download. Once loaded
- *   it adds a model candidate, and a hybrid candidate (the model refining
- *   the heuristic's draft with its gate 1 failures) only when the
- *   heuristic's draft fails gate 1.
+ * - The model is opt-in, from one of two sources: in this browser
+ *   (Qwen2.5-Coder-3B through WebLLM, js/generate-webllm.js; nothing
+ *   downloads until the person clicks Download), or a model server the
+ *   person runs, through its OpenAI-compatible API (Ollama, LM Studio,
+ *   llama.cpp, vLLM: js/generate-openai.js, #608). Once loaded it adds a
+ *   model candidate, and a hybrid candidate (the model refining the
+ *   heuristic's draft with its gate 1 failures) only when the heuristic's
+ *   draft fails gate 1.
  * - Every verdict is the engine's (GenerateCore.checkCandidate); nothing
  *   here re-implements a gate.
- * - Nothing leaves the browser: the model runs locally, and the only
- *   network fetch is the model download the person asks for.
+ * - With WebLLM nothing leaves the browser: the only network fetch is the
+ *   model download the person asks for. A model server gets the prompt
+ *   (samples included); one on another machine (not loopback) gets it
+ *   only after the sample guard passes the samples (offMachineCheck).
  *
  * The pure pipeline at the top (generateCandidates, refineCandidate,
  * fitPrompt, cutReferenceDoc, saveState, ...) takes the engine and the
@@ -74,16 +79,61 @@
     const PROMPT_MARGIN_TOKENS = 160;
 
     /**
+     * ESTIMATE_MARGIN_SHARE is the margin's share of the context window when
+     * the prompt is fitted by the estimate, with no tokenizer to count it (a
+     * model server without one: Ollama, LM Studio, #608): the estimate can
+     * be wrong, and a server may trim a prompt over its window without
+     * saying so. The margin is then max(PROMPT_MARGIN_TOKENS, this share).
+     */
+    const ESTIMATE_MARGIN_SHARE = 0.15;
+
+    /** estimateMargin is the margin for a prompt fitted by the estimate in a window of contextTokens. */
+    function estimateMargin(contextTokens) {
+        return Math.max(PROMPT_MARGIN_TOKENS, Math.ceil(contextTokens * ESTIMATE_MARGIN_SHARE));
+    }
+
+    /**
      * estimateTokens guesses a text's token count when the model's own
-     * tokenizer isn't to hand: each digit is a token (Qwen2.5's tokenizer
-     * splits numbers into single digits, so addresses, counters and route
-     * tables cost far more than their length suggests, #604), and the other
-     * characters CHARS_PER_TOKEN to a token, rounding up.
+     * tokenizer isn't to hand. Calibrated against Qwen2.5's tokenizer (the
+     * models offered, #604, #608) on the editor's fixtures and generated
+     * route, MAC and IPv6 tables: real / estimate was at most 1.02 on
+     * data lines (route tables, colon and dotted MACs, IPv6, the show ip
+     * route captures) and about 0.65 on prose, an overcount, the safe side.
+     * The rules, per run of non-space characters:
+     * - each digit is a token (Qwen2.5 splits numbers into single digits);
+     * - each punctuation character is a token (. : / [ ] , - …), except a
+     *   repeat of the one before it (a ---- or ==== rule), at 1/8;
+     * - each hex letter (a-f) in an address-like run (only hex digits and
+     *   . : / [ ] ,, with a . or :, as MACs, IPv6 and hex addresses are) is a
+     *   token: there Qwen2.5 splits them one by one, where the old guess of
+     *   three characters a token undercounted MAC and IPv6 lines by 25-34%;
+     * - any other letter is 1/CHARS_PER_TOKEN of a token;
+     * and a run of whitespace is 0.2 of a token alone (it joins the next
+     * word), else 1 + 1/16 for each character after the first.
      */
     function estimateTokens(text) {
         const t = String(text || '');
-        const digits = (t.match(/[0-9]/g) || []).length;
-        return digits + Math.ceil((t.length - digits) / CHARS_PER_TOKEN);
+        let n = 0;
+        for (const run of t.split(/(\s+)/)) {
+            if (!run) continue;
+            if (/^\s/.test(run)) {
+                n += run.length === 1 ? 0.2 : 1 + (run.length - 1) / 16;
+                continue;
+            }
+            const hexy = /[:.]/.test(run) && /[a-f]/i.test(run) && /^[0-9a-f:.\/\[\],]+$/i.test(run);
+            let prev = '';
+            for (const ch of run) {
+                if (ch >= '0' && ch <= '9') {
+                    n += 1;
+                } else if (/[A-Za-z]/.test(ch)) {
+                    n += hexy && /[a-f]/i.test(ch) ? 1 : 1 / CHARS_PER_TOKEN;
+                } else {
+                    n += ch === prev ? 1 / 8 : 1;
+                }
+                prev = ch;
+            }
+        }
+        return n <= 0 ? 0 : Math.ceil(n - 1e-9);
     }
 
     /** Tokens counted for each message's chat framing (role and turn markers). */
@@ -123,6 +173,24 @@
         { maxSamples: 1, maxLines: 15 },
     ];
 
+    /**
+     * A context window at least this big (a model on a server, #608) is
+     * offered BIG_SHAPES first: every sample with all its lines, then every
+     * sample cut to 200 lines, then up to six cut to 80. The reference doc
+     * goes after, in what is left, as always.
+     */
+    const BIG_CONTEXT_TOKENS = 16384;
+    const BIG_SHAPES = [
+        { maxSamples: Infinity, maxLines: Infinity },
+        { maxSamples: Infinity, maxLines: 200 },
+        { maxSamples: 6, maxLines: 80 },
+    ];
+
+    /** shapesFor is the prompt shapes for a context window, largest first. */
+    function shapesFor(contextTokens) {
+        return contextTokens >= BIG_CONTEXT_TOKENS ? BIG_SHAPES.concat(SHAPES) : SHAPES;
+    }
+
     const promptChars = messages => messages.reduce((n, m) => n + String(m.content).length, 0);
 
     /**
@@ -135,12 +203,13 @@
     function* fitSteps(samples, opts) {
         const contextTokens = opts.contextTokens || MODEL.contextTokens;
         const reply = opts.replyTokens || MODEL.replyTokens;
-        const budget = contextTokens - reply - PROMPT_MARGIN_TOKENS;
+        const margin = opts.marginTokens || PROMPT_MARGIN_TOKENS;
+        const budget = contextTokens - reply - margin;
         const base = { command: opts.command, draft: opts.draft, previous: opts.previous };
         // The shapes to try: all of them, or (a retry) only those whose
         // prompt, before any doc, is shorter than the one that was cut off.
         const shapes = [];
-        for (const s of SHAPES) {
+        for (const s of shapesFor(contextTokens)) {
             const messages = GC.buildMessages(samples, Object.assign({}, base, s));
             const chars = promptChars(messages);
             if (opts.shorterThan === undefined || chars < opts.shorterThan) {
@@ -188,7 +257,7 @@
         }
         return {
             messages, doc, maxSamples: shape.maxSamples, maxLines: shape.maxLines, tokens, budget,
-            promptChars: pick.chars, reply, contextTokens, fits: tokens <= budget,
+            promptChars: pick.chars, reply, contextTokens, margin, fits: tokens <= budget,
         };
     }
 
@@ -199,11 +268,12 @@
      * then the reference doc cut to the tokens left, never a flat character
      * count. opts: {command, referenceDoc (text), draft, previous,
      * contextTokens, replyTokens, shorterThan (a retry: only prompts, before
-     * the doc, shorter than this many characters)}. budget is what the
-     * prompt may take: contextTokens - reply - PROMPT_MARGIN_TOKENS; fits
+     * the doc, shorter than this many characters), marginTokens (default
+     * PROMPT_MARGIN_TOKENS)}. budget is what the prompt may take:
+     * contextTokens - reply - margin; fits
      * says whether it does (when even the smallest shape is over, it is
      * still returned, with fits false).
-     * @returns {{messages, doc: {given, used, cut, chars}, maxSamples, maxLines, tokens, budget, promptChars, reply, contextTokens, fits}|null}
+     * @returns {{messages, doc: {given, used, cut, chars}, maxSamples, maxLines, tokens, budget, promptChars, reply, contextTokens, margin, fits}|null}
      *   null only when shorterThan leaves no shape.
      */
     function fitPrompt(samples, opts = {}) {
@@ -257,7 +327,37 @@
                 // The estimate still gives a prompt.
             }
         }
-        return fitPrompt(samples, opts);
+        // No tokenizer: the estimate, with a wider margin for its error (#608).
+        const contextTokens = opts.contextTokens || MODEL.contextTokens;
+        return fitPrompt(samples, runner ? Object.assign({}, opts, { marginTokens: estimateMargin(contextTokens) }) : opts);
+    }
+
+    /**
+     * trimWarning compares the prompt tokens the server says it read
+     * (usage.prompt_tokens) with what was sent (fit.tokens), and warns when
+     * it read noticeably fewer: a sign it cut the prompt to a smaller window
+     * than it reported (#608). "Noticeably" is under 90% of a tokenizer's
+     * count, or under 60% of the estimate; prompts under 512 tokens aren't
+     * judged. Why 60%: the old estimate (three characters a token past the
+     * digits) undercounted Qwen2.5 by 25-28% on route and MAC/IPv6 lines,
+     * so an untrimmed prompt could read up to 1.28 of it and a trim could
+     * hide in that. Since #608's round 3 estimateTokens counts punctuation
+     * and address hex letters as Qwen2.5 does, and measured: real / estimate
+     * at most 1.02 on data lines, 0.86-0.96 on whole prompts fitted at 16K
+     * and 32K (route, MAC and IPv6 captures), and down to about 0.66 on pure
+     * prose (the instructions, overcounted on purpose). So an untrimmed
+     * prompt reads about 0.66-1.02 of the estimate, and 60% sits below that
+     * spread: the estimate's error doesn't fire it; a prompt cut to well
+     * under what was fitted (a server window half the size, or less) does.
+     * A smaller cut can go unflagged, which is why Ollama's requests also
+     * name their window (num_ctx) and refuse an over-long prompt.
+     */
+    function trimWarning(fit, finish) {
+        const used = finish && finish.usage && finish.usage.prompt_tokens;
+        if (typeof used !== 'number' || !Number.isFinite(used) || !fit || fit.tokens < 512) return '';
+        const share = fit.counted ? 0.9 : 0.6;
+        if (used >= fit.tokens * share) return '';
+        return `the server may have trimmed the prompt: it read ${used} tokens of a prompt ${fit.counted ? 'counted' : 'estimated'} at ${fit.tokens}`;
     }
 
     /**
@@ -374,9 +474,178 @@
         return f && f.wanted ? ` (${f.wanted} didn't fit in GPU memory: ${f.reason || 'no reason given'})` : '';
     }
 
+    /** withModel records on a model candidate the model that made it, for its provenance. */
+    function withModel(c, runner) {
+        if (runner) Object.assign(c, { modelId: runner.modelId, modelVersion: runner.modelVersion });
+        return c;
+    }
+
     /** shapeText says what a prompt shape shows: "1 sample, up to 25 lines". */
     function shapeText(fit) {
-        return `${fit.maxSamples} sample${fit.maxSamples === 1 ? '' : 's'}, up to ${fit.maxLines} lines each`;
+        const samples = fit.maxSamples === Infinity ? 'every sample' : `${fit.maxSamples} sample${fit.maxSamples === 1 ? '' : 's'}`;
+        return fit.maxLines === Infinity ? `${samples}, all of its lines` : `${samples}, up to ${fit.maxLines} lines each`;
+    }
+
+    /**
+     * candidateLabel names a model candidate after what made it when the
+     * runner says ("model (ollama: qwen2.5-coder:32b)"), so a comparison
+     * later shows which model wrote which template (#608).
+     */
+    function candidateLabel(generator, runner, refined) {
+        const who = runner && runner.label;
+        if (refined) return who ? `${generator} (${who}, refined)` : `${generator} (refined)`;
+        return who ? `${generator} (${who})` : generator;
+    }
+
+    /**
+     * guardFindingsText lists up to three of the guard's findings, masked as
+     * the engine masks them: "kind preview (file:line)".
+     */
+    function guardFindingsText(result) {
+        const fs = (result && result.findings) || [];
+        const shown = fs.slice(0, 3).map(f => `${f.kind} ${f.preview} (${f.file}${f.line ? `:${f.line}` : ''})`);
+        return shown.join('; ') + (fs.length > 3 ? `; and ${fs.length - 3} more` : '');
+    }
+
+    /**
+     * destination says where a runner sends the prompt: its host, and the
+     * server that forwards it there when it does (an Ollama cloud model).
+     */
+    function destination(runner) {
+        const host = (runner && runner.host) || 'another machine';
+        if (runner && runner.forwardedTo) {
+            let via = '';
+            try {
+                via = new URL(runner.baseURL).host;
+            } catch (e) {
+                via = 'the model server';
+            }
+            return `${host} (the model server at ${via} forwards it there)`;
+        }
+        return host;
+    }
+
+    /** What the sample guard can't catch before a template exists: said wherever samples may leave the machine. */
+    const GUARD_LIMITS = 'The sample guard only matches patterns here (addresses, MACs, emails, secret lines): it does not catch host names, usernames, serial numbers or free-text descriptions.';
+
+    /**
+     * offMachineConfirmText is the question asked, once per host per
+     * session, before anything goes to a model server on another machine
+     * (#608): what is about to be sent, and what the guard can't catch.
+     * what: {inputs: [sample names], referenceDoc (its name, or ''),
+     * template (true when the template in Template is sent: Refine)}.
+     */
+    function offMachineConfirmText(runner, what) {
+        const names = (what && what.inputs) || [];
+        const lines = [
+            `Send to ${destination(runner)}, off this machine?`,
+            '',
+            'Each Generate or Refine sends:',
+            `- ${names.length === 1 ? 'the sample' : `the ${names.length} samples`}${names.length ? ` (${names.slice(0, 6).join(', ')}${names.length > 6 ? ', …' : ''})` : ''}, and a template draft made from them;`,
+            what && what.referenceDoc ? `- the reference doc (${what.referenceDoc});` : '- no reference doc;',
+            what && what.template ? '- the template in Template, with its failures and your note.' : '- the template in Template when you Refine.',
+            '',
+            `The sample guard has passed them. ${GUARD_LIMITS}`,
+            '',
+            'Send them? (Asked once for this host until the page is reloaded.)',
+        ];
+        return lines.join('\n');
+    }
+
+    /**
+     * sendKey is what a yes to offMachineConfirmText is remembered under:
+     * the server's scheme, host and port, and the host it forwards to, if
+     * any (a yes for one server, or one forwarding, is not a yes for another).
+     */
+    function sendKey(runner) {
+        let origin = (runner && runner.host) || '';
+        try {
+            origin = new URL(runner.baseURL).origin;
+        } catch (e) {
+            // A runner without a base URL: its host alone.
+        }
+        return runner && runner.forwardedTo ? `${origin} → ${runner.forwardedTo}` : origin;
+    }
+
+    /** sendKinds lists the kinds of text a run sends: samples always, the reference doc and the template when they go. */
+    function sendKinds(what) {
+        const kinds = ['samples'];
+        if (what && what.referenceDoc) kinds.push('reference doc');
+        if (what && what.template) kinds.push('template');
+        return kinds;
+    }
+
+    /** guardTextFiles are the extra texts a prompt carries, as files the guard scans (outside any parser). */
+    const PROMPT_FILES = { referenceDoc: 'generate-prompt/reference-doc.txt', template: 'generate-prompt/template.ttp' };
+
+    /**
+     * offMachineCheck runs before anything goes to a model server on
+     * another machine (a runner whose leavesMachine is true: its host isn't
+     * loopback, or the server forwards the model elsewhere, #608). It passes
+     * at once for a runner on this machine. Otherwise:
+     * 1. the sample guard (engineGuard, through the engine) scans the
+     *    samples and the other texts the prompt carries (opts.referenceDoc,
+     *    opts.template), and any finding not accepted blocks: with a
+     *    library open (guard: {files, paths}), the parser's files with its
+     *    guard.yaml and the library's; in the scratch pad, the inputs;
+     * 2. opts.confirm(text, host), when given, is asked (offMachineConfirmText):
+     *    a no blocks too. The panel asks once per host per session.
+     * @returns {Promise<{passed: boolean, scanned: boolean, declined?: boolean, message: string, result: object|null}>}
+     */
+    async function offMachineCheck(engine, runner, samples, guard, opts = {}) {
+        if (!runner || !runner.leavesMachine) return { passed: true, scanned: false, message: '', result: null };
+        const where = destination(runner);
+        let g;
+        try {
+            g = guard ? { files: Object.assign({}, guard.files), paths: (guard.paths || []).slice() } : scratchGuardFiles(samples);
+        } catch (err) {
+            return { passed: false, scanned: false, result: null, message: `The samples would go to ${where}, off this machine, and the sample guard can't check them: ${err.message}. Nothing was sent.` };
+        }
+        const enc = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+        for (const [key, file] of Object.entries(PROMPT_FILES)) {
+            const text = opts[key];
+            if (text && String(text).trim()) {
+                g.files[file] = enc ? enc.encode(String(text)) : String(text);
+                if (g.paths.length) g.paths.push(file);
+            }
+        }
+        const res = await engine.engineGuard(g.files, { paths: g.paths });
+        if (res.error || !res.result) {
+            return { passed: false, scanned: true, result: null, message: `The samples would go to ${where}, off this machine, and the sample guard couldn't check them first: ${res.error || 'no result'}. Nothing was sent.` };
+        }
+        const r = res.result;
+        if (!r.passed) {
+            const n = (r.findings || []).length;
+            const probs = (r.problems || []).length;
+            const what = [n ? `${n} finding${n === 1 ? '' : 's'} not accepted (${guardFindingsText(r)})` : '', probs ? `${probs} problem${probs === 1 ? '' : 's'} (${r.problems[0].message})` : ''].filter(Boolean).join(' and ');
+            const fix = guard ? 'Anonymize the samples or accept the findings (Library → guard), edit the reference doc or template, or use a model server on this machine (localhost).'
+                : 'Replace those values in the inputs, the reference doc or the template, or use a model server on this machine (localhost).';
+            return { passed: false, scanned: true, result: r, message: `The samples would go to ${where}, off this machine, and the sample guard found ${what}. Nothing was sent. ${fix}` };
+        }
+        if (opts.confirm) {
+            const what = opts.what || { inputs: (samples || []).map(s => s.name), referenceDoc: opts.referenceDoc ? 'pasted' : '', template: !!opts.template };
+            const text = offMachineConfirmText(runner, what);
+            if (!(await opts.confirm(text, sendKey(runner), sendKinds(what)))) {
+                return { passed: false, scanned: true, declined: true, result: r, message: `Nothing was sent to ${where}: you chose not to send the samples off this machine.` };
+            }
+        }
+        return { passed: true, scanned: true, message: '', result: r };
+    }
+
+    /** scratchGuardFiles is the scratch pad's samples as files for the guard: samples/<name>.txt. */
+    function scratchGuardFiles(samples) {
+        const files = {};
+        const enc = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+        (samples || []).forEach((s, i) => {
+            const name = String(s.name || `sample-${i + 1}`).replace(/[^A-Za-z0-9._-]/g, '_') || `sample-${i + 1}`;
+            const file = `samples/${name}.txt`;
+            if (Object.prototype.hasOwnProperty.call(files, file)) {
+                // One would hide the other from the guard.
+                throw Object.assign(new Error(`the inputs ${JSON.stringify(s.name)} and another tidy to the same name for the sample guard (${file}): rename one`), { code: 'guard-names' });
+            }
+            files[file] = enc ? enc.encode(String(s.text || '')) : String(s.text || '');
+        });
+        return { files, paths: [] };
     }
 
     /**
@@ -391,6 +660,13 @@
      * what remains; a reply that stops with a <group> never closed is
      * retried once with the next smaller prompt shape, when there is one.
      * Cut off again, it is a failed candidate with no template (#604).
+     *
+     * The prompt can also be too big for the server, which counts tokens
+     * itself (#608): Ollama refuses it (HTTP 400 "…longer than the context
+     * length…", promptTooLong), or a reply stops with the window full
+     * before its budget (windowFull). Either is retried once with a
+     * smaller prompt and the same reply budget; with none smaller left, or
+     * again, it fails saying the prompt didn't fit, in the panel's words.
      */
     async function modelRun(engine, source, runner, samples, generator, opts) {
         const step = opts.onStep || (() => {});
@@ -400,10 +676,26 @@
         const budget = await replyBudget(runner, opts);
         let fit = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: budget.reply }));
         if (!fit.fits) {
-            return withMeta(failedCandidate(generator, noRoom(fit, budget.byDraft)), { label: opts.label, round: opts.round });
+            return withModel(withMeta(failedCandidate(generator, noRoom(fit, budget.byDraft)), { label: opts.label, round: opts.round }), runner);
         }
         let template;
         let retried = null; // the first reply's budget, once retried for a "length" cut-off; true for an unclosed <group>
+        let promptRetried = false; // once retried with a smaller prompt because the server counted it too big
+        let lastFinish = null;
+        // tooBig retries once with a smaller prompt, the reply budget kept,
+        // when the server found the prompt too big for its window; it
+        // returns the failed candidate when it can't.
+        const tooBig = async (why, said) => {
+            const fail = text => withModel(withMeta(failedCandidate(generator, text), { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round }), runner);
+            const what = `the prompt didn't fit the model's ${fit.contextTokens}-token context window (${why})`;
+            if (promptRetried) return fail(`${what}, again after a retry with a smaller prompt`);
+            const smaller = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: fit.reply, shorterThan: fit.promptChars }));
+            if (!smaller || !smaller.fits) return fail(`${what}, and no smaller prompt is left to retry with`);
+            promptRetried = true;
+            fit = smaller;
+            step(`${said}: retrying with a smaller prompt (${shapeText(fit)})…`);
+            return null;
+        };
         for (;;) {
             let finish = null;
             try {
@@ -414,13 +706,27 @@
                 if (isAbort(err)) {
                     throw err;
                 }
-                return withMeta(failedCandidate(generator, err), { label: opts.label });
+                if (promptTooLong(err)) {
+                    const out = await tooBig('the server counted more tokens than estimated, and refused it',
+                        `The model server refused the ${opts.label || generator} prompt as longer than its ${fit.contextTokens}-token window (it counted more tokens than estimated)`);
+                    if (out) return out;
+                    continue;
+                }
+                return withModel(withMeta(failedCandidate(generator, err), { label: opts.label }), runner);
             }
+            lastFinish = finish;
             const atLimit = !!(finish && finish.finishReason === 'length');
             if (!atLimit && !hasUnclosedGroup(template)) {
                 break;
             }
-            const failed = why => withMeta(failedCandidate(generator, CUT_OFF + why), { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round });
+            const full = atLimit ? windowFull(fit, finish) : null;
+            if (full) {
+                const out = await tooBig(`it filled the window: the server counted ${full.prompt} prompt tokens, more than estimated, leaving ${full.reply} for the reply`,
+                    `The model's ${opts.label || generator} reply filled its ${fit.contextTokens}-token context window before the template ended (the prompt took ${full.prompt} tokens, leaving ${full.reply} of the ${fit.reply}-token reply budget)`);
+                if (out) return out;
+                continue;
+            }
+            const failed = why => withModel(withMeta(failedCandidate(generator, CUT_OFF + why), { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round }), runner);
             const limit = `: it reached its ${fit.reply}-token reply limit`;
             if (retried) {
                 return failed(atLimit
@@ -432,7 +738,7 @@
                 // or as much as the window has left beside the smallest prompt.
                 let larger = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: fit.reply * 2 }));
                 if (!larger.fits) {
-                    const room = larger.contextTokens - PROMPT_MARGIN_TOKENS - larger.tokens;
+                    const room = larger.contextTokens - larger.margin - larger.tokens;
                     if (room > fit.reply) {
                         larger = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: room }));
                     }
@@ -454,7 +760,54 @@
             step(`The model's ${opts.label || generator} reply ended with a <group> never closed: retrying with a smaller prompt (${shapeText(fit)})…`);
         }
         const c = await GC.checkCandidate(engine, source, template, { generator });
-        return withMeta(c, { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round });
+        const trimmed = trimWarning(fit, lastFinish);
+        if (trimmed) c.serverWarning = trimmed;
+        return withModel(withMeta(c, { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round }), runner);
+    }
+
+    /**
+     * promptTooLong reports whether a runner's error is the server refusing
+     * a prompt longer than its window (Ollama, with truncate off: HTTP 400
+     * "the prompt is longer than the context length currently available…").
+     */
+    function promptTooLong(err) {
+        return !!err && err.code === 'http' && err.status === 400 && /longer than the context length/i.test(String(err.message || ''));
+    }
+
+    /**
+     * windowFull says whether a reply cut off at "length" stopped because
+     * the context window filled, not its own budget: the server's usage
+     * shows fewer reply tokens than the budget, with prompt and reply
+     * together at the window. It returns {prompt, reply} (the counts), or
+     * null when the reply used its budget, or there is no usage to tell.
+     */
+    function windowFull(fit, finish) {
+        const u = finish && finish.usage;
+        const p = u && u.prompt_tokens;
+        const c = u && u.completion_tokens;
+        if (typeof p !== 'number' || typeof c !== 'number' || !Number.isFinite(p) || !Number.isFinite(c)) return null;
+        if (c >= fit.reply) return null;
+        return p + c >= fit.contextTokens - 1 ? { prompt: p, reply: c } : null;
+    }
+
+    /**
+     * refreshRunner asks a runner to check, before a run, what may have
+     * changed on its server since it connected (ModelRunner.refresh: an
+     * Ollama model that now forwards to another host, #608), and says so.
+     * It runs before the guard, so a model that now forwards is guarded and
+     * asked about as off-machine for this run. It resolves '' when the run
+     * can go on, or why it can't (the refresh failed): then nothing is sent.
+     */
+    async function refreshRunner(runner, step) {
+        if (!runner || typeof runner.refresh !== 'function') return '';
+        try {
+            const ch = await runner.refresh();
+            if (ch && ch.forwardedTo) step(`The model server now forwards ${runner.modelId} to ${runner.host}: it is off this machine for this run.`);
+            return '';
+        } catch (err) {
+            if (isAbort(err)) throw err;
+            return `${String((err && err.message) || err)} Nothing was sent.`;
+        }
     }
 
     /**
@@ -467,11 +820,17 @@
      * @param {object} a {engine, source (checkCandidate's), samples
      *   ([{name, text}], for the prompt and feedback), runner (a loaded
      *   ModelRunner, or null), command, referenceDoc, signal, onStep(text),
-     *   explain (the heuristic writes its <doc> of notes, #562),
+     *   explain (the heuristic writes its <doc> of notes, #562), guard
+     *   ({files, paths} for the sample guard when the runner's server is on
+     *   another machine; default: the samples as files, offMachineCheck),
+     *   confirmSend(text, host) and sendWhat (offMachineCheck's confirm and
+     *   what: the question asked before samples leave the machine),
      *   contextTokens (default: the runner's, else MODEL's), replyTokens
      *   (the model-only reply budget and the floor, default MODEL's)}
-     * @returns {Promise<{candidates: Array, heuristic: object, best: object}>}
-     *   candidates best first. An abort (signal) rejects with an AbortError.
+     * @returns {Promise<{candidates: Array, heuristic: object, best: object, blocked: object|null}>}
+     *   candidates best first. blocked is offMachineCheck's verdict when
+     *   the guard kept the samples from leaving the machine: no model ran.
+     *   An abort (signal) rejects with an AbortError.
      */
     async function generateCandidates(a) {
         const step = a.onStep || (() => {});
@@ -479,19 +838,33 @@
         const heuristicTemplate = GC.heuristicTemplate(a.samples, { explain: !!a.explain });
         const heuristic = withMeta(await GC.checkCandidate(a.engine, a.source, heuristicTemplate, { generator: 'heuristic' }), { label: 'heuristic' });
         const out = [heuristic];
-        if (a.runner) {
+        let blocked = null;
+        const stale = a.runner ? await refreshRunner(a.runner, step) : '';
+        if (stale) {
+            blocked = { passed: false, scanned: false, message: stale, result: null };
+            out.push(withModel(withMeta(failedCandidate('model', stale), { label: candidateLabel('model', a.runner) }), a.runner));
+        }
+        if (a.runner && !blocked && a.runner.leavesMachine) {
+            step(`Checking the samples with the sample guard before they go to ${destination(a.runner)}…`);
+            const g = await offMachineCheck(a.engine, a.runner, a.samples, a.guard, { referenceDoc: a.referenceDoc, confirm: a.confirmSend, what: a.sendWhat });
+            if (!g.passed) {
+                blocked = g;
+                out.push(withModel(withMeta(failedCandidate('model', g.message), { label: candidateLabel('model', a.runner) }), a.runner));
+            }
+        }
+        if (a.runner && !blocked) {
             const common = { command: a.command, referenceDoc: a.referenceDoc, signal: a.signal, contextTokens: a.contextTokens, replyTokens: a.replyTokens, onStep: step };
             step('The model is writing a template…');
-            out.push(await modelRun(a.engine, a.source, a.runner, a.samples, 'model', Object.assign({ label: 'model' }, common)));
+            out.push(await modelRun(a.engine, a.source, a.runner, a.samples, 'model', Object.assign({ label: candidateLabel('model', a.runner) }, common)));
             if (!heuristic.error && !heuristic.gate1.passed) {
                 step('The model is refining the heuristic draft…');
                 const feedback = GC.buildFeedback(heuristic.gate1.failures, '', { samples: a.samples });
                 out.push(await modelRun(a.engine, a.source, a.runner, a.samples, 'hybrid',
-                    Object.assign({ label: 'hybrid', previous: { template: heuristicTemplate, feedback } }, common)));
+                    Object.assign({ label: candidateLabel('hybrid', a.runner), previous: { template: heuristicTemplate, feedback } }, common)));
             }
         }
         const candidates = GC.rankCandidates(out);
-        return { candidates, heuristic, best: candidates[0] };
+        return { candidates, heuristic, best: candidates[0], blocked };
     }
 
     /**
@@ -500,16 +873,27 @@
      * refined heuristic draft is a hybrid; a model or hybrid one keeps its
      * generator.
      * @param {object} a {engine, source, samples, runner, template, generator,
-     *   failures (gate 1), note, command, referenceDoc, signal, round, onStep(text)}
+     *   failures (gate 1), note, command, referenceDoc, signal, round,
+     *   onStep(text), guard, confirmSend, sendWhat (as generateCandidates')}
+     * A model server on another machine whose samples the guard flags
+     * rejects with the guard's message (code "guard-blocked"): nothing is sent.
      */
     async function refineCandidate(a) {
         if (!a.runner) {
             throw new Error('refining needs the model: download it first');
         }
+        const stale = await refreshRunner(a.runner, a.onStep || (() => {}));
+        if (stale) {
+            throw Object.assign(new Error(stale), { code: 'guard-blocked', guard: { passed: false, message: stale } });
+        }
+        const g = await offMachineCheck(a.engine, a.runner, a.samples, a.guard, { referenceDoc: a.referenceDoc, template: a.template, confirm: a.confirmSend, what: a.sendWhat });
+        if (!g.passed) {
+            throw Object.assign(new Error(g.message), { code: 'guard-blocked', guard: g });
+        }
         const generator = a.generator === 'heuristic' ? 'hybrid' : (a.generator || 'model');
         const feedback = GC.buildFeedback(a.failures || [], a.note || '', { samples: a.samples });
         return modelRun(a.engine, a.source, a.runner, a.samples, generator, {
-            label: `${generator} (refined)`, previous: { template: a.template, feedback: feedback || '- The user asks for a better template.' },
+            label: candidateLabel(generator, a.runner, true), previous: { template: a.template, feedback: feedback || '- The user asks for a better template.' },
             command: a.command, referenceDoc: a.referenceDoc, signal: a.signal, round: a.round,
             contextTokens: a.contextTokens, replyTokens: a.replyTokens, onStep: a.onStep,
         });
@@ -606,8 +990,8 @@
         return GC.buildProvenance({
             generator: check.generator,
             runner: check.generator === 'heuristic' ? undefined : opts.runner,
-            modelId: check.generator === 'heuristic' ? undefined : opts.modelId,
-            modelVersion: check.generator === 'heuristic' ? undefined : opts.modelVersion,
+            modelId: check.generator === 'heuristic' ? undefined : (opts.modelId || check.modelId),
+            modelVersion: check.generator === 'heuristic' ? undefined : (opts.modelVersion || check.modelVersion),
             allowlistVersion: check.allowlistVersion,
             referenceDoc: check.docUsed && opts.referenceDoc ? opts.referenceDoc : undefined,
         });
@@ -623,7 +1007,7 @@
         if (GC.failsToCompile(c)) return 'doesn\'t compile';
         const g1 = c.gate1.passed ? 'gate 1 ✓' : `gate 1 ✗ ${c.gate1.failures.length}`;
         const g2 = c.gate2 ? (c.gate2.passed ? ' · gate 2 ✓' : ` · gate 2 ✗ ${c.gate2.failures.length}`) : '';
-        return `${g1}${g2} · ${c.unmatched} unmatched`;
+        return `${g1}${g2} · ${c.unmatched} unmatched${c.serverWarning ? ` · ⚠ ${c.serverWarning}` : ''}`;
     }
 
     // ------------------------------------------------------------------ DOM
@@ -640,6 +1024,132 @@
             if (c !== null && c !== undefined && c !== false) e.append(c);
         }
         return e;
+    }
+
+    /** Where the panel remembers its model-server settings (never the key: see KEY_STORE). */
+    const SETTINGS_STORE = 'gottp.generate.modelSource';
+    /** Where the API key is kept: sessionStorage, or localStorage when the person opts in. */
+    const KEY_STORE = 'gottp.generate.serverKey';
+
+    /**
+     * serverSettings tidies stored model-source settings: {source ('webllm'
+     * or 'server'), preset, baseURL, model, contextTokens, rememberKey}.
+     */
+    function serverSettings(raw) {
+        const r = raw && typeof raw === 'object' ? raw : {};
+        const str = v => (typeof v === 'string' ? v : '');
+        const n = Number(r.contextTokens);
+        return {
+            source: r.source === 'server' ? 'server' : 'webllm',
+            preset: str(r.preset) || 'ollama',
+            baseURL: str(r.baseURL) || 'http://localhost:11434/v1',
+            model: str(r.model),
+            contextTokens: Number.isInteger(n) && n > 0 ? n : null,
+            rememberKey: r.rememberKey === true,
+        };
+    }
+
+    function storageGet(kind, key) {
+        try {
+            const st = root[kind];
+            return st ? st.getItem(key) : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function storageSet(kind, key, value) {
+        try {
+            const st = root[kind];
+            if (!st) return;
+            if (value === null || value === '') st.removeItem(key);
+            else st.setItem(key, value);
+        } catch (e) {
+            // Private windows and blocked storage: settings last this page only.
+        }
+    }
+
+    async function unloadQuietly(runner) {
+        try {
+            await runner.unload();
+        } catch (err) {
+            // Best effort: it is no longer used either way.
+        }
+    }
+
+    /**
+     * createRunnerSlot holds the panel's one model (#608): current is the
+     * loaded ModelRunner, loading the one loading. use(runner, progress)
+     * unloads the current one and loads runner; when another use() or a
+     * clear() came while it loaded, its result is stale: the runner is
+     * unloaded (freeing WebLLM's GPU memory) and use() resolves
+     * {status: 'stale'} without making it current. A stale load's failure is
+     * dropped the same way. clear() unloads the current one and makes any
+     * load still running stale.
+     */
+    function createRunnerSlot() {
+        const slot = {
+            current: null,
+            loading: null,
+            async use(runner, progress) {
+                const old = slot.current;
+                slot.current = null;
+                slot.loading = runner;
+                if (old && old !== runner) await unloadQuietly(old);
+                try {
+                    await runner.load(progress);
+                } catch (err) {
+                    if (slot.loading !== runner) {
+                        await unloadQuietly(runner);
+                        return { status: 'stale' };
+                    }
+                    slot.loading = null;
+                    throw err;
+                }
+                if (slot.loading !== runner) {
+                    await unloadQuietly(runner);
+                    return { status: 'stale' };
+                }
+                slot.loading = null;
+                slot.current = runner;
+                return { status: 'ready' };
+            },
+            async clear() {
+                const c = slot.current;
+                slot.current = null;
+                slot.loading = null;
+                if (c) await unloadQuietly(c);
+            },
+        };
+        return slot;
+    }
+
+    /**
+     * createSendConfirmer returns confirmSend(text, key, kinds) for
+     * offMachineCheck: it asks ask(text) the first time samples would go to
+     * a server (key: sendKey, its origin and any forwarding target), and
+     * again whenever a run sends a kind of text (kinds: sendKinds) the
+     * person didn't see listed when they said yes there. A yes lasts until
+     * the page is reloaded; a no is asked again next time.
+     */
+    function createSendConfirmer(ask) {
+        const seen = new Map(); // key → Set of kinds agreed to
+        return (text, key, kinds) => {
+            const agreed = seen.get(key);
+            const list = kinds || ['samples'];
+            if (agreed && list.every(k => agreed.has(k))) return true;
+            const ok = !!ask(text);
+            if (ok) {
+                // What the question listed: everything, as it names the reference doc and template either way.
+                seen.set(key, new Set([...(agreed || []), ...list]));
+            }
+            return ok;
+        };
+    }
+
+    /** sourceLocked: the model source can't change while a model loads or connects, or a run is going. */
+    function sourceLocked(s) {
+        return s.modelState === 'loading' || !!s.busy;
     }
 
     function formatBytes(n) {
@@ -659,6 +1169,19 @@
             this.runnerFactory = opts.runnerFactory || (id => root.GenerateWebLLM.createWebLLMRunner(id, {
                 maxTokens: MODEL.replyTokens, contextTokens: MODEL.contextTokens, fallbackContextTokens: MODEL.fallbackContextTokens,
             }));
+            // A model server's runner (js/generate-openai.js, #608).
+            this.serverRunnerFactory = opts.serverRunnerFactory || (o => root.GenerateOpenAI.createOpenAIRunner(o));
+            let stored = null;
+            try {
+                stored = JSON.parse(storageGet('localStorage', SETTINGS_STORE) || 'null');
+            } catch (e) {
+                stored = null;
+            }
+            this.settings = serverSettings(stored);
+            this.serverModels = [];
+            this.slot = createRunnerSlot();
+            // Asks once per host this session before samples leave the machine (offMachineCheck).
+            this.confirmSendOnce = createSendConfirmer(text => this.confirm(text));
             this.confirm = opts.confirm || (msg => window.confirm(msg));
             this.body = document.querySelector('#panel-generate .panel-body');
             this.runner = null; // a loaded ModelRunner
@@ -726,7 +1249,12 @@
                 samples.forEach(s => { inputOf[s.name] = s.name; });
                 const check = { files, parserDir: entry.parser.path };
                 if (this.schema) check.schema = this.schema.schema;
-                return { samples, inputOf, check, command: entry.parser.command, key: `lib:${entry.parser.path}` };
+                // The guard's files: the check's, with the library's own
+                // guard.yaml (its acceptances), scanning the samples.
+                const guardFiles = Object.assign({}, files);
+                if (lib.files.has('guard.yaml')) guardFiles['guard.yaml'] = lib.files.get('guard.yaml');
+                const guard = { files: guardFiles, paths: [`${entry.parser.path}/samples`] };
+                return { samples, inputOf, check, guard, command: entry.parser.command, key: `lib:${entry.parser.path}` };
             }
             const inputs = this.app.inputTabs ? this.app.inputTabs.values() : (this.app.state.inputs || {});
             const { samples, inputOf } = scratchSamples(inputs);
@@ -853,12 +1381,18 @@
                 const res = await generateCandidates({
                     engine: this.engine, source: src.check, samples: src.samples, runner: this.modelState === 'ready' ? this.runner : null,
                     command: src.command, referenceDoc: doc && doc.text, signal, onStep: t => this.setStatus(t),
-                    explain: this.app.state.explainTemplates !== false,
+                    explain: this.app.state.explainTemplates !== false, guard: src.guard,
+                    confirmSend: (text, key, kinds) => this.confirmSend(text, key, kinds),
+                    sendWhat: { inputs: src.samples.map(x => x.name), referenceDoc: doc ? doc.name : '', template: false },
                 });
                 this.candidates = res.candidates;
                 this.refineRound = 0;
                 this.load(res.best, src);
                 const passed = res.best.gate1.passed;
+                if (res.blocked) {
+                    this.app.showNotification(res.blocked.message, res.blocked.declined ? 'info' : 'error');
+                    return;
+                }
                 this.app.showNotification(passed ? `Loaded the ${res.best.label} candidate: gate 1 passes.` : `Loaded the best candidate (${res.best.label}): gate 1 fails, see its failures.`, passed ? 'success' : 'warning');
             });
         }
@@ -882,6 +1416,8 @@
                 const c = await refineCandidate({
                     engine: this.engine, source: src.check, samples: src.samples, runner: this.runner, template, generator, failures, note,
                     command: src.command, referenceDoc: doc && doc.text, signal, round: ++this.refineRound, onStep: t => this.setStatus(t),
+                    guard: src.guard, confirmSend: (text, key, kinds) => this.confirmSend(text, key, kinds),
+                    sendWhat: { inputs: src.samples.map(x => x.name), referenceDoc: doc ? doc.name : '', template: true },
                 });
                 this.candidates = GC.rankCandidates(this.candidates.concat([c]));
                 if (c.error) {
@@ -892,6 +1428,14 @@
                 this.ui.note.value = '';
                 this.app.showNotification(c.gate1.passed ? 'Refined: gate 1 passes.' : `Refined: gate 1 still fails (${c.gate1.failures.length}).`, c.gate1.passed ? 'success' : 'warning');
             });
+        }
+
+        /**
+         * confirmSend asks, once per host this session, before samples go to
+         * a model server on another machine (offMachineConfirmText).
+         */
+        confirmSend(text, key, kinds) {
+            return this.confirmSendOnce(text, key, kinds);
         }
 
         /** loadCandidate puts another candidate into Template, asking first when that drops edits. */
@@ -1118,8 +1662,11 @@
                 return;
             }
             const doc = this.referenceDoc();
+            const made = this.current.candidate;
             const provenance = provenanceFor(check, {
                 runner: this.runner || undefined,
+                // The model that made the candidate, even after a switch of model.
+                modelId: made.modelId, modelVersion: made.modelVersion,
                 referenceDoc: doc && check.docUsed ? { name: doc.name, hash: await GC.referenceDocHash(doc.text) } : undefined,
             });
             const lib = this.app.library;
@@ -1159,7 +1706,7 @@
          * the space, then downloads (or opens from this origin's cache).
          */
         async downloadModel() {
-            if (this.modelState === 'loading' || this.modelState === 'ready') return;
+            if (this.modelState === 'loading' || (this.modelState === 'ready' && this.runner && this.runner.source !== 'server')) return;
             if (typeof navigator === 'undefined' || !navigator.gpu) {
                 this.app.showNotification('This browser has no WebGPU, which the model needs (use a recent Chrome or Edge).', 'error');
                 return;
@@ -1201,24 +1748,108 @@
          */
         async useRunner(runner) {
             if (!GC.isModelRunner(runner)) throw new TypeError('not a ModelRunner');
+            // One model at a time (createRunnerSlot): the one in use goes,
+            // and a load overtaken by another, or by a switch of source, is
+            // unloaded when it ends instead of becoming the panel's model.
+            this.runner = null;
             this.modelState = 'loading';
             this.loadingRunner = runner;
             this.modelProgress = { progress: 0, text: 'Starting…' };
             this.render();
             try {
-                await runner.load(p => {
+                const r = await this.slot.use(runner, p => {
+                    if (this.slot.loading !== runner) return;
                     this.modelProgress = p;
                     this.renderModel();
                 });
+                if (r.status === 'stale') return;
                 this.runner = runner;
                 this.modelState = 'ready';
-                this.app.showNotification(`${runner.modelId} is ready: Generate adds model candidates.`, 'success');
+                this.app.showNotification(`${runner.label || runner.modelId} is ready: Generate adds model candidates.`, 'success');
             } catch (err) {
                 this.modelState = 'failed';
                 this.modelProgress = { progress: 0, text: String(err.message || err) };
-                this.app.showNotification(`The model didn't load: ${err.message || err}`, 'error');
+                const server = runner.source === 'server';
+                this.app.showNotification(server ? `Couldn't use the model server: ${err.message || err}` : `The model didn't load: ${err.message || err}`, 'error');
+                if (server && err.code === 'no-context' && this.ui) this.ui.serverContext.focus();
             }
             this.render();
+        }
+
+        // ---- The model source: in this browser, or a model server --------
+
+        /** saveSettings remembers the model-source settings in this browser, and the key where the person chose. */
+        saveSettings() {
+            const ui = this.ui;
+            const ctx = Number(ui.serverContext.value);
+            this.settings = serverSettings({
+                source: ui.sourceSelect.value, preset: ui.serverPreset.value, baseURL: ui.serverURL.value.trim(),
+                model: ui.serverModel.value.trim(), contextTokens: Number.isInteger(ctx) && ctx > 0 ? ctx : null,
+                rememberKey: ui.serverRemember.checked,
+            });
+            storageSet('localStorage', SETTINGS_STORE, JSON.stringify(this.settings));
+            const key = ui.serverKey.value;
+            storageSet(this.settings.rememberKey ? 'localStorage' : 'sessionStorage', KEY_STORE, key || null);
+            storageSet(this.settings.rememberKey ? 'sessionStorage' : 'localStorage', KEY_STORE, null);
+        }
+
+        /** setSource switches between WebLLM and a model server: the model in use goes. */
+        async setSource(source) {
+            this.saveSettings();
+            // The model in use goes; a load still running is dropped when it ends.
+            this.runner = null;
+            this.loadingRunner = null;
+            this.modelState = 'none';
+            this.modelProgress = null;
+            await this.slot.clear();
+            this.render();
+        }
+
+        /** pickPreset fills the base URL of a known server. */
+        pickPreset(kind) {
+            const p = root.GenerateOpenAI && root.GenerateOpenAI.PRESETS.find(x => x.kind === kind);
+            if (p) this.ui.serverURL.value = p.baseURL;
+            this.saveSettings();
+        }
+
+        serverOptions() {
+            const ui = this.ui;
+            const ctx = Number(ui.serverContext.value);
+            return {
+                baseURL: ui.serverURL.value, model: ui.serverModel.value, apiKey: ui.serverKey.value || undefined,
+                contextTokens: Number.isInteger(ctx) && ctx > 0 ? ctx : undefined, maxTokens: MODEL.replyTokens,
+            };
+        }
+
+        /** listServerModels fills the model picker from the server's GET /v1/models. */
+        async listServerModels() {
+            const o = this.serverOptions();
+            this.saveSettings();
+            try {
+                const ids = await root.GenerateOpenAI.listModels(o.baseURL, { apiKey: o.apiKey });
+                this.serverModels = ids;
+                this.ui.serverModelList.replaceChildren(...ids.map(id => el('option', { value: id })));
+                if (!this.ui.serverModel.value && ids.length) this.ui.serverModel.value = ids[0];
+                this.saveSettings();
+                this.app.showNotification(ids.length ? `The server lists ${ids.length} model${ids.length === 1 ? '' : 's'}: pick one under Model.` : 'The server lists no models: type the model\'s name.', ids.length ? 'success' : 'warning');
+            } catch (err) {
+                this.app.showNotification(`Couldn't list the server's models: ${err.message || err}`, 'error');
+            }
+            this.render();
+        }
+
+        /** connectServer checks the connection to the model server and makes its model the panel's. */
+        async connectServer() {
+            if (this.modelState === 'loading' || this.busy) return;
+            this.saveSettings();
+            let runner;
+            try {
+                runner = this.serverRunnerFactory(this.serverOptions());
+            } catch (err) {
+                this.app.showNotification(err.message || String(err), 'warning');
+                return;
+            }
+            await this.useRunner(runner);
         }
 
         cancel() {
@@ -1235,6 +1866,8 @@
             } catch (err) {
                 if (isAbort(err)) {
                     this.app.showNotification('Cancelled.', 'info');
+                } else if (err && err.code === 'guard-blocked') {
+                    this.app.showNotification(err.message, err.guard && err.guard.declined ? 'info' : 'error');
                 } else {
                     console.error(err);
                     this.app.showNotification(`Generate failed: ${err.message || err}`, 'error');
@@ -1305,6 +1938,32 @@
             ui.modelLine = el('p', { class: 'gen-model-line' });
             ui.modelButton = el('button', { class: 'button-secondary', text: `Download model (${MODEL.sizeText})`, title: `${MODEL.label} runs in this browser (WebGPU). It downloads only when you click, once, and is cached for this site. Running it takes GPU memory for the model and ${MODEL.kvCacheText} for its ${MODEL.contextTokens}-token context window.`, onclick: () => this.downloadModel() });
             ui.progress = el('progress', { class: 'gen-progress', max: '1', value: '0', hidden: true });
+            // The model source (#608): in this browser, or a model server.
+            const st = this.settings;
+            ui.sourceSelect = el('select', { class: 'gen-input', 'aria-label': 'Model source', onchange: () => this.setSource(ui.sourceSelect.value) },
+                el('option', { value: 'webllm', text: `In this browser (${MODEL.label}, WebLLM)` }),
+                el('option', { value: 'server', text: 'A model server (Ollama, LM Studio, llama.cpp, …)' }));
+            ui.sourceSelect.value = st.source;
+            const presets = (root.GenerateOpenAI && root.GenerateOpenAI.PRESETS) || [];
+            ui.serverPreset = el('select', { class: 'gen-input', 'aria-label': 'Server', onchange: () => this.pickPreset(ui.serverPreset.value) },
+                ...presets.map(p => el('option', { value: p.kind, text: p.label })), el('option', { value: 'other', text: 'Other (OpenAI-compatible)' }));
+            ui.serverPreset.value = st.preset;
+            ui.serverURL = el('input', { type: 'url', class: 'gen-input', placeholder: 'http://localhost:11434/v1', 'aria-label': 'Base URL', value: st.baseURL, onchange: () => this.saveSettings() });
+            ui.serverModelList = el('datalist', { id: 'gen-server-models' });
+            ui.serverModel = el('input', { type: 'text', class: 'gen-input', list: 'gen-server-models', placeholder: 'Model, e.g. qwen2.5-coder:14b', 'aria-label': 'Model', value: st.model, onchange: () => this.saveSettings() });
+            ui.serverKey = el('input', { type: 'password', class: 'gen-input', placeholder: 'API key (only for a server that needs one)', 'aria-label': 'API key', autocomplete: 'off', onchange: () => this.saveSettings() });
+            ui.serverKey.value = storageGet(st.rememberKey ? 'localStorage' : 'sessionStorage', KEY_STORE) || '';
+            ui.serverRemember = el('input', { type: 'checkbox', onchange: () => this.saveSettings() });
+            ui.serverRemember.checked = st.rememberKey;
+            ui.serverContext = el('input', { type: 'number', min: '512', step: '512', class: 'gen-input', placeholder: 'Context tokens: from the server', 'aria-label': 'Context tokens', value: st.contextTokens || undefined, onchange: () => this.saveSettings() });
+            ui.serverList = el('button', { class: 'button-secondary', text: 'List models', title: 'Ask the server for its models (GET /v1/models)', onclick: () => this.listServerModels() });
+            ui.serverConnect = el('button', { class: 'button-secondary', text: 'Test connection', title: 'Connect to the server, find the model and its context size, and use it for Generate', onclick: () => this.connectServer() });
+            ui.webllmBox = el('div', {}, el('div', { class: 'gen-row' }, ui.modelButton));
+            ui.serverBox = el('div', {},
+                ui.serverPreset, ui.serverURL, ui.serverModel, ui.serverModelList, ui.serverKey,
+                el('label', { class: 'lib-muted gen-small gen-check' }, ui.serverRemember, ' Remember the key in this browser (otherwise it is kept for this tab only)'),
+                ui.serverContext,
+                el('div', { class: 'gen-row' }, ui.serverList, ui.serverConnect));
             ui.docName = el('input', { type: 'text', class: 'gen-input', placeholder: 'Name (e.g. cli-reference-17.3.txt)', 'aria-label': 'Reference doc name' });
             ui.docText = el('textarea', { class: 'gen-textarea', rows: '5', placeholder: 'Paste the vendor documentation for this command (optional). The model reads it, cut to fit its context window; only its name and hash are recorded.', 'aria-label': 'Reference doc text' });
             ui.docInfo = el('p', { class: 'lib-muted gen-small' });
@@ -1327,7 +1986,7 @@
             const section = (title, open, ...kids) => el('details', { class: 'panel-section', open: open || undefined }, el('summary', { text: title }), el('div', { class: 'panel-section-body' }, ...kids));
             this.body.replaceChildren(
                 el('div', { class: 'gen-block' }, ui.source, ui.unverified, ui.newParser),
-                section('Model', false, ui.modelLine, ui.progress, el('div', { class: 'gen-row' }, ui.modelButton)),
+                section('Model', false, ui.sourceSelect, ui.modelLine, ui.progress, ui.webllmBox, ui.serverBox),
                 section('Reference doc', false, ui.docName, ui.docText, ui.docInfo),
                 el('div', { class: 'gen-block gen-row' }, ui.generate, ui.cancel, ui.status),
                 section('Candidates', true, ui.candidates),
@@ -1353,6 +2012,17 @@
         renderModel() {
             const ui = this.ui;
             const s = this.modelState;
+            const server = ui.sourceSelect.value === 'server';
+            ui.sourceSelect.disabled = sourceLocked({ modelState: this.modelState, busy: this.busy });
+            ui.webllmBox.hidden = server;
+            ui.serverBox.hidden = !server;
+            // The palette offers a button's action only while it shows.
+            ui.serverConnect.hidden = !server;
+            if (server) {
+                ui.modelButton.hidden = true;
+                this.renderServer();
+                return;
+            }
             ui.modelButton.hidden = s === 'ready' || s === 'loading';
             ui.modelButton.textContent = s === 'failed' ? `Retry download (${MODEL.sizeText})` : `Download model (${MODEL.sizeText})`;
             ui.progress.hidden = s !== 'loading';
@@ -1361,6 +2031,24 @@
                 : s === 'loading' ? `Loading ${this.loadingLabel()}: ${(this.modelProgress && this.modelProgress.text) || ''}`
                     : s === 'failed' ? `The model didn't load: ${(this.modelProgress && this.modelProgress.text) || ''}`
                         : `Optional: ${MODEL.label} runs in this browser. Nothing downloads until you click; it is cached for this site. Without it, the heuristic still runs.`;
+        }
+
+        /** renderServer shows the model server's state under Model. */
+        renderServer() {
+            const ui = this.ui;
+            const s = this.modelState;
+            const r = this.runner;
+            ui.progress.hidden = s !== 'loading';
+            if (s === 'loading' && this.modelProgress) ui.progress.value = String(this.modelProgress.progress || 0);
+            const busy = s === 'loading' || this.busy;
+            ui.serverConnect.disabled = busy;
+            ui.serverList.disabled = busy;
+            ui.serverConnect.textContent = s === 'ready' ? 'Reconnect' : 'Test connection';
+            const off = r && r.leavesMachine ? ` The samples go to ${destination(r)}, off this machine: the sample guard checks them (with the reference doc and the template) first and blocks on findings not accepted, then the panel asks you once for this host. ${GUARD_LIMITS}` : '';
+            ui.modelLine.textContent = s === 'ready' && r ? `${r.label} at ${r.baseURL} is connected (${r.contextTokens} tokens of context, ${r.contextFrom}): Generate adds a model candidate, and a hybrid when the heuristic draft fails gate 1.${off}`
+                : s === 'loading' ? `Connecting: ${(this.modelProgress && this.modelProgress.text) || ''}`
+                    : s === 'failed' ? `Not connected: ${(this.modelProgress && this.modelProgress.text) || ''}`
+                        : 'Optional: a model on your own computer (or another you trust) through its OpenAI-compatible API. Nothing is sent until you Generate. Give the base URL and the model, then Test connection. Without it, the heuristic still runs.';
         }
 
         renderDocInfo() {
@@ -1485,6 +2173,22 @@
         fitPrompt,
         fitPromptCounted,
         replyTokensFor,
+        BIG_CONTEXT_TOKENS,
+        shapeText,
+        candidateLabel,
+        offMachineCheck,
+        offMachineConfirmText,
+        sendKey,
+        sendKinds,
+        createRunnerSlot,
+        createSendConfirmer,
+        sourceLocked,
+        trimWarning,
+        windowFull,
+        promptTooLong,
+        estimateMargin,
+        GUARD_LIMITS,
+        serverSettings,
         hasUnclosedGroup,
         CUT_OFF,
         generateCandidates,

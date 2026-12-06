@@ -2073,3 +2073,10 @@ body:not(.library-open) .library-empty {
     font-size: 13px;
     color: var(--text-primary);
 }
+
+.gen-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+}

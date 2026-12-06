@@ -129,7 +129,9 @@ test('hasUnclosedGroup spots a template cut off mid-group', () => {
 test('a reply cut off at the token limit (finish_reason "length") is a failed candidate with no template, after one retry', withEngine(async (t, bridge) => {
     const runner = fakeRunner([{ content: fence(VLANS_FIX), finishReason: 'length' }, { content: fence(VLANS_FIX), finishReason: 'length' }]);
     const steps = [];
-    const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner, onStep: s => steps.push(s) });
+    // A 6144-token window: a 1024-token first reply (#607), and room to double it
+    // beside the prompt with the no-tokenizer margin (#608).
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner, onStep: s => steps.push(s), contextTokens: 6144 });
     const model = res.candidates.find(c => c.generator === 'model');
     assert.equal(model.template, '');
     // The reply ran out, not the prompt (#607): the message names the limit.
@@ -182,10 +184,16 @@ test('refining also reports a cut-off reply as failed', withEngine(async (t, bri
 
 // ------------------------------------------------------------ prompt fit
 
-test('estimateTokens counts each digit as a token, the rest at three characters a token', () => {
+test('estimateTokens counts each digit and punctuation character as a token, hex letters in addresses too, other letters at three a token', () => {
     assert.equal(gp.estimateTokens('abcdef'), 2);
-    assert.equal(gp.estimateTokens('192.0.2.1'), 6 + 1);
+    assert.equal(gp.estimateTokens('192.0.2.1'), 6 + 3);
     assert.equal(gp.estimateTokens(''), 0);
+    // A MAC or IPv6 address: Qwen2.5 splits its hex letters one by one (#608).
+    assert.equal(gp.estimateTokens('02:00:5e:10:00:01'), 17);
+    assert.equal(gp.estimateTokens('2001:db8::1'), 11);
+    // But a word is still a word, and a ---- rule costs little past its first dash.
+    assert.equal(gp.estimateTokens('deadbeef'), 3);
+    assert.equal(gp.estimateTokens('-'.repeat(17)), 3);
     // A digit-heavy route table is estimated well above chars / 3.
     const text = ROUTES[0].text;
     assert.ok(gp.estimateTokens(text) > Math.ceil(text.length / 3) * 1.4, `${gp.estimateTokens(text)} vs ${text.length / 3}`);
@@ -204,7 +212,10 @@ test('fitPrompt on a digit-heavy show ip route capture keeps the reply budget, b
         if (contextTokens > SMALL) assert.ok(fit.doc.used && fit.doc.cut, JSON.stringify(fit.doc));
     }
     // The old chars / 3 guess picks a prompt this tokenizer counts as overflowing.
-    const old = gp.fitPrompt(ROUTES, { command: 'show ip route', contextTokens: 1e6 });
+    // (The largest of the shapes for a small window: 3 samples of 40 lines.
+    // A window of BIG_CONTEXT_TOKENS or more would get the bigger shapes, #608.)
+    const old = gp.fitPrompt(ROUTES, { command: 'show ip route', contextTokens: gp.BIG_CONTEXT_TOKENS - 1 });
+    assert.deepEqual([old.maxSamples, old.maxLines], [3, 40]);
     const budget = SMALL - gp.MODEL.replyTokens - 160;
     const oldGuess = old.messages.reduce((n, m) => n + Math.ceil(m.content.length / 3) + 8, 0);
     const oldReal = old.messages.reduce((n, m) => n + strictCount(m.content) + 8, 0);
@@ -231,8 +242,12 @@ test('the panel fits by the runner\'s tokenizer when it has one, and by the esti
 
     const broken = fakeRunner([fence(VLANS_FIX), fence(VLANS_FIX)], { countTokens: () => { throw new Error('no tokenizer'); } });
     const res = await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner: broken, contextTokens });
-    assert.deepEqual(broken.calls[0], gp.fitPrompt(ROUTES, { contextTokens }).messages);
-    assert.notDeepEqual(counted.calls[0], broken.calls[0], 'the tokenizer\'s count picks a different prompt here');
+    // By the estimate, with its wider margin (#608).
+    assert.deepEqual(broken.calls[0], gp.fitPrompt(ROUTES, { contextTokens, marginTokens: gp.estimateMargin(contextTokens) }).messages);
+    // The tokenizer's own fit, with the usual margin.
+    const byTokenizer = await gp.fitPromptCounted(ROUTES, { contextTokens, replyTokens: gp.MODEL.replyTokens }, strictCount);
+    assert.deepEqual(counted.calls[0], byTokenizer.messages);
+    assert.equal(byTokenizer.margin, 160);
     assert.ok(res.candidates.some(c => c.generator === 'model'));
 }));
 
