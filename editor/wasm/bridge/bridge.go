@@ -390,11 +390,61 @@ func View(files Files) (Written, *Response) {
 // KindWriteback is the kind of Writeback's result.
 const KindWriteback = "writeback"
 
+// Kinds of a refused Writeback's Result: the engine's refusal, typed, so
+// the editor can show it as it is and offer the engine's own option.
+const (
+	// KindSharedChange is the shared-change rule's refusal
+	// (*library.SharedChangeError): answered by a new number
+	// (WritebackOptions.NewNumber).
+	KindSharedChange = "shared-change"
+	// KindCommandWide is a change to what every software version of a
+	// command shares (*library.CommandWideError): answered only by a
+	// person's command-wide confirmation (WritebackOptions.CommandWide).
+	KindCommandWide = "command-wide"
+)
+
+// WritebackOptions are Writeback's options: the engine's own answers to
+// its refusals (library.WritebackOptions). The editor sets them only from
+// the person's choice in its own dialog, never by itself.
+type WritebackOptions struct {
+	// CommandWide confirms a change to what every software version of a
+	// command shares (a weakened sensitive tag, an acceptance of a shared
+	// file).
+	CommandWide bool `json:"command_wide"`
+	// NewNumber saves a change to a shared template or draft revision as
+	// a new number for the software versions written, leaving it as it is
+	// for every other version.
+	NewNumber bool `json:"new_number"`
+}
+
+// SharedChangeRefusal is a refused Writeback's Result for the shared-change
+// rule: the shared files, and each software version the change would reach
+// with why it may not (library.SharedChangeError).
+type SharedChangeRefusal struct {
+	Changed  []string                `json:"changed"`
+	Failing  []library.SharedFailure `json:"failing"`
+	Kind     string                  `json:"kind"`
+	Warnings []string                `json:"warnings"`
+}
+
+// CommandWideRefusal is a refused Writeback's Result for a change to what
+// every software version of a command shares (library.CommandWideError).
+type CommandWideRefusal struct {
+	// Command is the command folder.
+	Command string `json:"command"`
+	Kind    string `json:"kind"`
+	// Versions are the other software versions' parsers it would reach.
+	Versions []string `json:"versions"`
+}
+
 // Writeback maps files written to parser folders of the library's view
 // (an edited template, sample or manifest) to the library's own files
 // (library.Writeback), reading the library from files. A file at a path
-// of the library's own layout is returned as it is.
-func Writeback(files, changes Files, reads ...string) (Written, *Response) {
+// of the library's own layout is returned as it is. A refusal the engine
+// answers with an option (the shared-change rule, a command-wide change)
+// comes back as an error with a typed Result (SharedChangeRefusal,
+// CommandWideRefusal); opts carries the person's answer.
+func Writeback(files, changes Files, opts WritebackOptions, reads ...string) (Written, *Response) {
 	if err := files.Check(); err != nil {
 		return nil, &Response{Error: err.Error()}
 	}
@@ -411,9 +461,9 @@ func Writeback(files, changes Files, reads ...string) (Written, *Response) {
 	if err != nil {
 		return nil, failure(err)
 	}
-	real, err := library.Writeback(files.FS(), in)
+	real, err := library.Writeback(files.FS(), in, library.WritebackOptions{CommandWide: opts.CommandWide, NewNumber: opts.NewNumber})
 	if err != nil {
-		return nil, failure(err)
+		return nil, refusal(err)
 	}
 	// Reads are the files a change was made from: the library's own.
 	out := []string{}
@@ -428,6 +478,29 @@ func Writeback(files, changes Files, reads ...string) (Written, *Response) {
 		Kind  string   `json:"kind"`
 		Reads []string `json:"reads"`
 	}{KindWriteback, out})
+}
+
+// refusal is failure(err), with a typed Result when err is a refusal the
+// engine answers with an option.
+func refusal(err error) *Response {
+	r := failure(err)
+	var se *library.SharedChangeError
+	var cw *library.CommandWideError
+	switch {
+	case errors.As(err, &se):
+		v := SharedChangeRefusal{Changed: se.Changed, Failing: se.Failing, Kind: KindSharedChange, Warnings: se.Warnings}
+		if v.Warnings == nil {
+			v.Warnings = []string{}
+		}
+		if b, err := Marshal(v); err == nil {
+			r.Result = b
+		}
+	case errors.As(err, &cw):
+		if b, err := Marshal(CommandWideRefusal{Command: cw.Command, Kind: KindCommandWide, Versions: cw.Versions}); err == nil {
+			r.Result = b
+		}
+	}
+	return r
 }
 
 func sortedPaths(f Files) []string {

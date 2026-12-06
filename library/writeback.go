@@ -1017,8 +1017,26 @@ func (w *writeback) mayAccept(in *intent, p *assembledParser, rel string, acc gu
 	if len(missing) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s/%s: accepting %s %q for %s would accept it for %s too, which share %s/%s: accept it in each of them, or confirm that it applies command-wide", in.vdir, parser.GuardFile, acc.Kind, acc.Value, p.version, strings.Join(missing, ", "), in.cdir, rel)
+	return &CommandWideError{Command: in.cdir, Versions: missing, msg: fmt.Sprintf("%s/%s: accepting %s %q for %s would accept it for %s too, which share %s/%s: accept it in each of them, or confirm that it applies command-wide", in.vdir, parser.GuardFile, acc.Kind, acc.Value, p.version, strings.Join(missing, ", "), in.cdir, rel)}
 }
+
+// CommandWideError is a write refused because it would change what every
+// software version of a command shares (a sensitive tag removed or
+// weakened, or a guard acceptance of a file other versions use too) for
+// versions the write doesn't name. It lands only when each of them is
+// written alike, or the write is confirmed command-wide
+// (WritebackOptions.CommandWide), which is a person's confirmation: a
+// front end passes it only after asking.
+type CommandWideError struct {
+	// Command is the command folder, "<platform>/commands/<command_stem>".
+	Command string
+	// Versions are the other software versions' parsers the change would
+	// reach, sorted.
+	Versions []string
+	msg      string
+}
+
+func (e *CommandWideError) Error() string { return e.msg }
 
 // checkTags decides each written command's sensitive tags. A command's
 // tags are every software version's: a write may add a tag (or drop a
@@ -1078,7 +1096,7 @@ func (w *writeback) checkTags(intents []*intent) error {
 			continue
 		}
 		sort.Strings(others)
-		return fmt.Errorf("%s: removing or weakening the sensitive tags %s would change them for %s too: %s/%s holds the tags of every software version of %s. Write every version with the same tags, or confirm that the change applies command-wide", from.vdir, strings.Join(weak, ", "), strings.Join(others, ", "), cdir, CommandFile, from.stem)
+		return &CommandWideError{Command: cdir, Versions: others, msg: fmt.Sprintf("%s: removing or weakening the sensitive tags %s would change them for %s too: %s/%s holds the tags of every software version of %s. Write every version with the same tags, or confirm that the change applies command-wide", from.vdir, strings.Join(weak, ", "), strings.Join(others, ", "), cdir, CommandFile, from.stem)}
 	}
 	return nil
 }

@@ -1287,6 +1287,68 @@ body:not(.library-open) .library-empty {
     font-family: inherit;
 }
 
+/* The tree by command (ADR 0005): groups, templates, revisions, version lists. */
+.lib-group-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.lib-command-title {
+    color: var(--text-primary);
+}
+
+.lib-template-button {
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 13px;
+    font-family: inherit;
+}
+
+.lib-template-button:hover {
+    text-decoration: underline;
+}
+
+.lib-mini-button {
+    margin-left: 6px;
+    padding: 0 6px;
+    font-size: 11px;
+    font-family: inherit;
+    color: var(--text-primary);
+    background-color: var(--bg-hover);
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.lib-pointer {
+    padding: 0 12px 2px 26px;
+    font-size: 11px;
+}
+
+.lib-broken > .lib-label {
+    color: var(--error-color);
+}
+
+.library-parser-info {
+    margin-bottom: 6px;
+}
+
+.library-parser-info .lib-shared {
+    color: var(--warning-color);
+}
+
+.lib-sample-meta {
+    margin-top: 4px;
+}
+
+.lib-refusal ul {
+    margin: 4px 0 8px 18px;
+}
+
 .lib-parser-button:hover {
     background-color: var(--bg-hover);
 }

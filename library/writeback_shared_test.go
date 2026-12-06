@@ -95,6 +95,12 @@ func TestWritebackTagChangeFromOneVersion(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "would change them for example-os/1-1/show-arp, example-os/2-0/show-arp too") {
 			t.Errorf("%s from 1-0 alone: %v", name, err)
 		}
+		// A typed refusal, so a front end can offer the person's
+		// command-wide confirmation (#662).
+		var cw *library.CommandWideError
+		if !errors.As(err, &cw) || cw.Command != sharedCmd || strings.Join(cw.Versions, " ") != "example-os/1-1/show-arp example-os/2-0/show-arp" {
+			t.Errorf("%s from 1-0 alone: not a CommandWideError naming the others: %#v", name, cw)
+		}
 	}
 
 	// Every version written with the same tags: the change is theirs.
@@ -193,6 +199,9 @@ func TestWritebackParserScopeAcceptanceStaysWithItsVersion(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "which share example-os/commands/show-arp/notes.md") || !strings.Contains(err.Error(), "accept it on 1-0's own files with file scope instead") {
 		t.Errorf("a parser-scope value in shared notes: %v", err)
 	}
+	if cw := (*library.CommandWideError)(nil); !errors.As(err, &cw) {
+		t.Errorf("a parser-scope value in shared notes: not a CommandWideError through the added advice: %v", err)
+	}
 	// With file scope on its own sample it is written.
 	if _, err := library.Writeback(n, []parser.File{guardFile(t, shared10, acceptance("samples/lab-1.txt", "Gi0/0"))}); err != nil {
 		t.Errorf("file scope on its own sample: %v", err)
@@ -205,6 +214,9 @@ func TestWritebackParserScopeAcceptanceStaysWithItsVersion(t *testing.T) {
 	_, err = library.Writeback(g, []parser.File{guardFile(t, shared10, tmpl)})
 	if err == nil || !strings.Contains(err.Error(), "would accept it for example-os/1-1/show-arp too, which share example-os/commands/show-arp/templates/1.ttp") {
 		t.Errorf("a shared template's acceptance from 1.0 alone: %v", err)
+	}
+	if cw := (*library.CommandWideError)(nil); !errors.As(err, &cw) || strings.Join(cw.Versions, " ") != "example-os/1-1/show-arp" {
+		t.Errorf("a shared template's acceptance from 1.0 alone: not a CommandWideError: %#v", cw)
 	}
 	if _, err := library.Writeback(g, []parser.File{guardFile(t, shared10, tmpl), guardFile(t, shared11, tmpl)}); err != nil {
 		t.Errorf("accepted by every version that uses it: %v", err)

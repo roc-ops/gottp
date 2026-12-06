@@ -783,3 +783,65 @@ test('library: an input that isn\'t a parser\'s sample is read as one too, so it
         assert.deepEqual(r.findings, [{ input: 's1', line: 1, kind: 'hostname', value: '***' }]);
     }
 }));
+
+// ---- A library arranged by command (ADR 0005, #662) -----------------------
+
+test('libraryContext gives the parser and its template and revision by their addresses, with the versions sharing them', () => {
+    const Tree = require('../js/library-tree.js');
+    const loaded = {
+        platforms: [{ path: 'example-os', platform: 'Example-OS' }],
+        parsers: [{ parser: { path: 'example-os/1-0/show-arp' } }, { parser: { path: 'example-os/1-1/show-arp' } }],
+        commands: [{
+            platform: 'example-os', dir: 'example-os/commands/show-arp', command_stem: 'show-arp', command: 'show arp',
+            templates: [{ number: 1, ref: 'example-os/commands/show-arp/templates/1', path: 'example-os/commands/show-arp/templates/1.ttp', generator: 'human', users: ['example-os/1-0/show-arp', 'example-os/1-1/show-arp'] }],
+            revisions: [{ number: 1, path: 'example-os/commands/show-arp/schema/1.yang', published: { date: '2026-12-01', sha256: 'x' }, users: ['example-os/1-0/show-arp', 'example-os/1-1/show-arp'] }],
+            versions: [
+                { folder: '1-0', software_version: '1.0', parser: 'example-os/1-0/show-arp', template: 1, schema: 1, samples: [] },
+                { folder: '1-1', software_version: '1.1', parser: 'example-os/1-1/show-arp', template: 1, schema: 1, samples: [] },
+            ],
+        }],
+        version_lists: [
+            { platform: 'example-os', folder: '1-0', path: 'example-os/versions/1-0.yaml', software_version: '1.0', commands: { 'show-arp': { template: 1, schema: 1 } } },
+            { platform: 'example-os', folder: '1-1', path: 'example-os/versions/1-1.yaml', software_version: '1.1', commands: { 'show-arp': { template: 1, schema: 1 } } },
+        ],
+    };
+    const tree = Tree.build(loaded);
+    const entry = { parser: { path: 'example-os/1-1/show-arp', platform: 'Example-OS', software_version: '1.1', command: 'show arp' } };
+    const c = W.libraryContext(entry, Tree.parserInfo(tree, entry.parser.path));
+    assert.equal(c.mode, 'library');
+    assert.equal(c.parser, 'example-os/1-1/show-arp');
+    assert.equal(c.template, 'example-os/commands/show-arp/templates/1');
+    assert.deepEqual(c.template_used_by, ['1.0', '1.1']);
+    assert.equal(c.schema_revision, 'example-os/commands/show-arp/schema/1');
+    assert.equal(c.schema_revision_published, '2026-12-01');
+    assert.match(c.saving, /Only the person saves/);
+    // With no tree information, the parser alone.
+    const bare = W.libraryContext(entry, null);
+    assert.equal(bare.template, undefined);
+});
+
+test('no WebMCP tool saves, or takes a refused save\'s answer (a new number, a command-wide confirmation)', () => {
+    const touched = [];
+    const base = fakePage(null, {});
+    // A page whose save-side members record any use.
+    const page = new Proxy(base, {
+        get(target, prop) {
+            if (['save', 'session', 'writeback', 'library', 'store'].includes(String(prop))) touched.push(String(prop));
+            return target[prop];
+        },
+    });
+    const tools = W.buildTools(page, new W.Guard(page));
+    assert.deepEqual(W.WRITE_OPTIONS, ['new_number', 'command_wide']);
+    for (const t of tools) {
+        const props = Object.keys((t.inputSchema && t.inputSchema.properties) || {});
+        for (const o of W.WRITE_OPTIONS.concat(['confirm', 'command_wide_confirmed', 'save'])) {
+            assert.ok(!props.includes(o), `${t.name} takes ${o}`);
+        }
+        assert.doesNotMatch(t.name, /save|approve|write|export|accept|anonymi/, `${t.name} writes`);
+    }
+    // The tools' source never names the engine's write options or its writes.
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../js/webmcp.js'), 'utf8');
+    const body = src.slice(src.indexOf('function buildTools'), src.indexOf('class Controller'));
+    assert.doesNotMatch(body, /new_number|command_wide|engineWriteback|engineApprove|engineSaveGenerated|session\.save|answerRefusal/);
+    assert.deepEqual(touched, []);
+});
