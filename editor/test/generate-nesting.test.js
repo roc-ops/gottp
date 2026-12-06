@@ -572,6 +572,17 @@ test('a glued "label:value" is a pair only after two spaces, not after a hex lab
 
 // ---------------------------------------------------------------- timing
 
+/**
+ * bestMs is the fastest of runs buildMs timings of text (#614): a shared CI
+ * runner's noise only ever adds time, so the minimum is the closest to the
+ * real cost, and a ratio of minimums doesn't trip on one slow run.
+ */
+async function bestMs(text, limitMs, runs = 3) {
+    let best = Infinity;
+    for (let i = 0; i < runs; i++) best = Math.min(best, await buildMs(text, limitMs));
+    return best;
+}
+
 /** buildMs builds text's template in a worker and returns how long it took, or rejects after limitMs. */
 function buildMs(text, limitMs) {
     return new Promise((resolve, reject) => {
@@ -614,8 +625,8 @@ function deep(n) {
 }
 
 test('deeply nested and multi-pair input builds in bounded time (#515, #517)', async () => {
-    const small = await buildMs(deep(500), 20000);
-    const large = await buildMs(deep(2000), 20000);
+    const small = await bestMs(deep(500), 20000);
+    const large = await bestMs(deep(2000), 20000);
     assert.ok(large < 6000, `2,000 blocks took ${large} ms`);
     assert.ok(large < 6 * Math.max(small, 50), `2,000 blocks took ${large} ms, 500 took ${small} ms`);
 });
