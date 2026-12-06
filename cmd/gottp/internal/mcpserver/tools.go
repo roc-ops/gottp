@@ -401,7 +401,7 @@ type parseInput struct {
 	Schema            *string           `json:"schema,omitempty" jsonschema:"a draft schema.yang to use with the draft template"`
 	ExpectEmpty       bool              `json:"expect_empty,omitempty" jsonschema:"the sample text legitimately has nothing to record (single-command parser)"`
 	ExpectEmptyInputs []string          `json:"expect_empty_inputs,omitempty" jsonschema:"the inputs whose capture legitimately has nothing to record (multi-input parser)"`
-	SourceMap         bool              `json:"source_map,omitempty" jsonschema:"add the output's source map to the result: for each line of the sample (or of each capture), the template lines that matched it (template_line, 1-based), their columns and the variables' columns, and where each record is in the output (result_path)"`
+	SourceMap         bool              `json:"source_map,omitempty" jsonschema:"add the output's source map to the result: for each line of the sample (or of each capture), the template lines that matched it (template_line, 1-based), their columns and the variables' columns, and where each record is in the results (result_keys)"`
 }
 
 func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {

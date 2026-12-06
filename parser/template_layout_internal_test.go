@@ -3,6 +3,7 @@ package parser
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/roc-ops/gottp"
@@ -49,5 +50,26 @@ func TestTemplateLinesSkipCommentsAndExtends(t *testing.T) {
 		if n != 0 {
 			t.Errorf("extend: a's extended line has line %d, want 0 (%v)", n, got)
 		}
+	}
+}
+
+// Gate 1 reads a template line's text as gottp's compiler reads it, and
+// places no line of a template with a lone carriage return (#630 review 2).
+func TestTemplateLinesEntitiesAndCR(t *testing.T) {
+	for name, c := range map[string]struct {
+		text string
+		want []int
+	}{
+		"&nbsp; beside a comment": {"<group name=\"g\">\n{{ a }} &nbsp; x\n{{ a }}   x<!-- n -->\n</group>", []int{2, 3}},
+		"&lt beside CDATA":        {"<group name=\"g\">\n{{ a }} &lt x\n<![CDATA[{{ a }} < x]]>\n</group>", []int{2, 3}},
+		"&lt beside a comment":    {"<group name=\"g\">\n{{ a }} &lt x\n{{ a }} < x<!-- note -->\n</group>", []int{2, 3}},
+		"lone carriage return":    {"<group name=\"g\">\r{{ a }} x\r</group>\n{{ a }} x\n", []int{0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := lineNumbers(t, c.text)
+			if len(got) != 1 || !slices.Equal(got[0], c.want) {
+				t.Errorf("%v, want [%v]", got, c.want)
+			}
+		})
 	}
 }

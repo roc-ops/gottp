@@ -12,11 +12,13 @@ import (
 // SourceMap is a parse's source map in the published result format
 // (ParseResult.SourceMap, ParseOptions.SourceMap): for each line of the
 // sample, the template lines whose patterns matched it and where their
-// variables are. It holds no sample text but the keys of each record's
-// place in the results (ResultKeys), which may be values the sample held
-// (a dynamic path, <group name="by_ip.{{ ip }}">), even where a group's
-// output has reshaped the output: the sample guard checks them as it
-// checks the output.
+// variables are. It holds no sample text but names, which may be values
+// the sample held: the keys of each record's place in the results
+// (ResultKeys; a dynamic path, <group name="by_ip.{{ ip }}">) and the
+// names in Variables (a field a group macro named after a value, which the
+// #25 rename aliasing gives a span), even where a group's output has
+// reshaped the output: the sample guard checks them as it checks the
+// output.
 type SourceMap struct {
 	// Inputs holds one entry for a single-command parser's sample, and
 	// one per declared input, in input name order, for a multi-input

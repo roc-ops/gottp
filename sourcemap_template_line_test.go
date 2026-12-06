@@ -270,3 +270,41 @@ func TestSourceMapTemplateLineCommentsAndExtend(t *testing.T) {
 		t.Errorf("extend: %v, want %v", got, want)
 	}
 }
+
+// TemplateLine reads a line's text as the compiler reads it: &nbsp; and an
+// &lt with no semicolon stay as they are, a comment is no text, a CDATA
+// section is; a template with a lone carriage return, whose lines the
+// XML reader counts apart from the text's, gets no lines (#630 review 2).
+func TestSourceMapTemplateLineEntitiesAndCR(t *testing.T) {
+	for name, c := range map[string]struct {
+		template, input string
+		want            []tlMatch
+	}{
+		"&nbsp; beside a comment": {
+			"<group name=\"g\">\n{{ a }} &nbsp; x\n{{ a }}   x<!-- n -->\n</group>", "5 &nbsp; x\n6   x\n",
+			[]tlMatch{{"Default_Input", 0, "g", 2}, {"Default_Input", 1, "g", 3}},
+		},
+		"&lt beside CDATA": {
+			"<group name=\"g\">\n{{ a }} &lt x\n<![CDATA[{{ a }} < x]]>\n</group>", "5 &lt x\n6 < x\n",
+			[]tlMatch{{"Default_Input", 0, "g", 2}, {"Default_Input", 1, "g", 3}},
+		},
+		"&lt beside a comment": {
+			"<group name=\"g\">\n{{ a }} &lt x\n{{ a }} < x<!-- note -->\n</group>", "5 &lt x\n6 < x\n",
+			[]tlMatch{{"Default_Input", 0, "g", 2}, {"Default_Input", 1, "g", 3}},
+		},
+		"lone carriage return": {
+			"<group name=\"g\">\r{{ a }} x\r</group>\n{{ a }} x\n", "5 x\n",
+			[]tlMatch{{"Default_Input", 0, "g", 0}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ct, err := CompileTemplate(c.template)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := templateLines(t, ct, Inputs{"Default_Input": c.input}); !slices.Equal(got, c.want) {
+				t.Errorf("%v, want %v", got, c.want)
+			}
+		})
+	}
+}

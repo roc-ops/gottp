@@ -22,6 +22,8 @@ func TestParseSourceMapIsGuarded(t *testing.T) {
 	for name, c := range map[string]struct {
 		template, text, value string
 		inOutput              bool
+		// variable: the value is a variables key, not a result key.
+		variable bool
 	}{
 		"MAC key": {
 			template: "<group name=\"by_mac.{{ mac }}\">\n{{ name | re(\"Gi\\\\S+\") }} {{ mac | MAC }} {{ status | WORD }}\n</group>\n",
@@ -30,6 +32,12 @@ func TestParseSourceMapIsGuarded(t *testing.T) {
 		"IPv4 key past a csv output": {
 			template: "<output name=\"o1\" format=\"csv\" path=\"by_ip\" headers=\"name,status\"/>\n<group name=\"by_ip.{{ ip }}\" output=\"o1\">\n{{ name | re(\"Gi\\\\S+\") }} {{ ip | IP }} {{ status | WORD }}\n</group>\n",
 			text:     "Gi0/0 10.0.3.77 up\n", value: "10.0.3.77",
+		},
+		// A macro can make a value a field's name, which the source map's
+		// variables then name (the #25 rename aliasing).
+		"variable named by a macro, past a csv output": {
+			template: "<macro>\ndef m(data):\n    data[data[\"ip\"]] = data.pop(\"name\")\n    return data\n</macro>\n<output name=\"o1\" format=\"csv\" path=\"intf\" headers=\"status\"/>\n<group name=\"intf\" macro=\"m\" output=\"o1\">\n{{ name | re(\"Gi\\\\S+\") }} {{ ip | IP }} {{ status | WORD }}\n</group>\n",
+			text:     "Gi0/0 10.0.3.77 up\n", value: "10.0.3.77", variable: true,
 		},
 		"dotted MAC key past a csv output": {
 			template: "<output name=\"o1\" format=\"csv\" path=\"by_mac\" headers=\"name,status\"/>\n<group name=\"by_mac.{{ mac }}\" output=\"o1\">\n{{ name | re(\"Gi\\\\S+\") }} {{ mac | MAC }} {{ status | WORD }}\n</group>\n",
@@ -71,7 +79,11 @@ func TestParseSourceMapIsGuarded(t *testing.T) {
 				SourceMap json.RawMessage `json:"source_map"`
 			}
 			json.Unmarshal(b, &res)
-			if !strings.Contains(string(res.SourceMap), `"template_line":`) || !strings.Contains(string(res.SourceMap), `"result_keys":["by_`) || !strings.Contains(string(res.SourceMap), `"`+c.value+`"`) {
+			where := `"result_keys":["by_`
+			if c.variable {
+				where = `"` + c.value + `":{"start_col":`
+			}
+			if !strings.Contains(string(res.SourceMap), `"template_line":`) || !strings.Contains(string(res.SourceMap), where) || !strings.Contains(string(res.SourceMap), `"`+c.value+`"`) {
 				t.Fatalf("source map: %s", res.SourceMap)
 			}
 			if got := strings.Contains(string(res.Output), c.value); got != c.inOutput {

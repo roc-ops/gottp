@@ -55,6 +55,33 @@ type elementTree struct {
 	// without doubt: an <extend> outside a group (which adds groups the
 	// text doesn't show), or a <template> inside a child <template>.
 	doubt bool
+	// text holds, by 1-based line, the character data the XML reader gave
+	// on the line, read as gottp's compiler reads it (internal/parser
+	// xmlReader: the XML entities decoded, others such as &nbsp; kept, a
+	// CDATA section's text kept, a comment dropped).
+	text map[int]string
+	// tag, literal and pi mark the lines holding (part of) a tag, a
+	// comment or CDATA section, and a processing instruction or directive.
+	tag, literal, pi map[int]bool
+}
+
+// lineText returns the text gottp's compiler reads on line n, trimmed, or
+// ok false when it can't be told: a line holding a tag (which may be text
+// to gottp) is read raw, and only when it holds nothing the XML reader
+// changes (an entity, a comment, a CDATA section); a line holding a
+// processing instruction is never read.
+func (t *elementTree) lineText(lines []string, n int) (string, bool) {
+	switch {
+	case n < 1 || n > len(lines), t.pi[n]:
+		return "", false
+	case t.tag[n]:
+		raw := lines[n-1]
+		if strings.ContainsRune(raw, '&') || t.literal[n] {
+			return "", false
+		}
+		return strings.TrimSpace(raw), true
+	}
+	return strings.TrimSpace(t.text[n]), true
 }
 
 // childGroupTags are the tags gottp's compiler reads as a child group when
@@ -107,11 +134,17 @@ func readElements(text string) *elementTree {
 		el              *element
 		rootTmpl, child int
 	}
-	tree := &elementTree{anonymous: map[int]bool{}}
-	escaped := bareLessThanRe.ReplaceAllString(text, "&lt;$1")
-	d := xml.NewDecoder(strings.NewReader("<_root_>" + escaped + "</_root_>"))
+	tree := &elementTree{anonymous: map[int]bool{}, text: map[int]string{}, tag: map[int]bool{}, literal: map[int]bool{}, pi: map[int]bool{}}
+	input := "<_root_>" + escapeOutsideCDATA(text) + "</_root_>"
+	// As gottp's compiler reads the template: not strict, and no entity
+	// but XML's own (an unknown one, &nbsp;, stays as it is).
+	d := xml.NewDecoder(strings.NewReader(input))
 	d.Strict = false
-	d.Entity = xml.HTMLEntity
+	mark := func(set map[int]bool, from, to int) {
+		for n := from; n <= to; n++ {
+			set[n] = true
+		}
+	}
 	var stack []frame
 	var tops []topGroup
 	rootTemplates := 0
@@ -128,12 +161,31 @@ func readElements(text string) *elementTree {
 	}
 	for {
 		line, _ := d.InputPos()
+		off := int(d.InputOffset())
 		tok, err := d.Token()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return nil
+		}
+		last, _ := d.InputPos()
+		switch t := tok.(type) {
+		case xml.StartElement, xml.EndElement:
+			if len(stack) > 0 {
+				mark(tree.tag, line, last)
+			}
+		case xml.Comment:
+			mark(tree.literal, line, last)
+		case xml.ProcInst, xml.Directive:
+			mark(tree.pi, line, last)
+		case xml.CharData:
+			if strings.HasPrefix(input[off:], "<![CDATA[") {
+				mark(tree.literal, line, last)
+			}
+			for i, p := range strings.Split(string(t), "\n") {
+				tree.text[line+i] += p
+			}
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -249,4 +301,27 @@ func readElements(text string) *elementTree {
 		tree.top = append(tree.top, g.el)
 	}
 	return tree
+}
+
+// escapeOutsideCDATA writes each bare "<" of text (bareLessThanRe) as
+// &lt;, as ReadXML does, but not inside a CDATA section, whose text the
+// XML reader keeps as it is.
+func escapeOutsideCDATA(text string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(text, "<![CDATA[")
+		if i < 0 {
+			b.WriteString(bareLessThanRe.ReplaceAllString(text, "&lt;$1"))
+			return b.String()
+		}
+		b.WriteString(bareLessThanRe.ReplaceAllString(text[:i], "&lt;$1"))
+		end := strings.Index(text[i:], "]]>")
+		if end < 0 {
+			b.WriteString(text[i:])
+			return b.String()
+		}
+		end += i + len("]]>")
+		b.WriteString(text[i:end])
+		text = text[end:]
+	}
 }

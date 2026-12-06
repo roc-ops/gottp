@@ -8,7 +8,6 @@ package tmpllayout
 
 import (
 	"encoding/xml"
-	"html"
 	"io"
 	"regexp"
 	"sort"
@@ -77,10 +76,16 @@ func Analyze(text string, ct *compiler.CompiledTemplate) *Layout {
 	for _, cg := range ct.Groups {
 		add(cg)
 	}
-	if l.XML.Err != nil {
+	switch {
+	case loneCR(text):
+		// The XML reader counts a lone carriage return as a line break
+		// the text's lines don't have: no line is placed.
+	case l.XML.Err != nil:
 		l.tagLinesOnly(ct)
-	} else if tree := readElements(text); tree != nil && !tree.doubt {
-		l.place(ct, tree)
+	default:
+		if tree := readElements(text); tree != nil && !tree.doubt {
+			l.place(ct, tree)
+		}
 	}
 	if ct.Own != nil {
 		for _, cg := range ct.Own.Groups {
@@ -89,6 +94,17 @@ func Analyze(text string, ct *compiler.CompiledTemplate) *Layout {
 		l.aliasOwn(ct)
 	}
 	return l
+}
+
+// loneCR reports whether text holds a carriage return that doesn't end a
+// line ("\r\n").
+func loneCR(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\r' && (i+1 == len(text) || text[i+1] != '\n') {
+			return true
+		}
+	}
+	return false
 }
 
 // tagLinesOnly finds the groups' tag lines in a template that can't be
@@ -137,12 +153,12 @@ func (l *Layout) place(ct *compiler.CompiledTemplate, tree *elementTree) {
 			for _, el := range elems {
 				el.allOwn(anon.own)
 			}
-			l.tie(groups[0], anon)
+			l.tie(groups[0], anon, tree)
 			continue
 		}
 		if chosen, _, ok := choose(elems, len(groups)); ok {
 			for i := range groups {
-				l.tie(groups[i], chosen[i])
+				l.tie(groups[i], chosen[i], tree)
 			}
 		}
 	}
@@ -184,7 +200,7 @@ func choose(elems []*element, n int) (chosen, text []*element, ok bool) {
 }
 
 // tie places group cg at el, and its children at el's, when they agree.
-func (l *Layout) tie(cg *compiler.CompiledGroup, el *element) {
+func (l *Layout) tie(cg *compiler.CompiledGroup, el *element, tree *elementTree) {
 	if el.line > 0 && cg.Attributes["name"] != el.name {
 		return
 	}
@@ -214,10 +230,13 @@ func (l *Layout) tie(cg *compiler.CompiledGroup, el *element) {
 		}
 	}
 	sort.Ints(own)
+	// A line whose text can't be told takes no pattern; a pattern with
+	// the text it holds then has one line fewer than patterns, and gets 0.
 	lines := map[string][]int{}
 	for _, n := range own {
-		t := strings.TrimSpace(html.UnescapeString(l.Lines[n-1]))
-		lines[t] = append(lines[t], n)
+		if t, ok := tree.lineText(l.Lines, n); ok {
+			lines[t] = append(lines[t], n)
+		}
 	}
 	// Patterns by text, in template order: the group's own lines, then
 	// its lines after its children.
@@ -245,7 +264,7 @@ func (l *Layout) tie(cg *compiler.CompiledGroup, el *element) {
 		}
 	}
 	for i, child := range cg.Groups {
-		l.tie(child, children[i])
+		l.tie(child, children[i], tree)
 	}
 }
 

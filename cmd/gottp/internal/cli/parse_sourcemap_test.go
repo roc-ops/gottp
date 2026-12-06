@@ -195,3 +195,45 @@ func TestParseSourceMapKeysAreGuardedPastAGroupOutput(t *testing.T) {
 		})
 	}
 }
+
+// A macro can make a value a field's name, which the source map's
+// variables then name (the #25 rename aliasing); past a csv output the
+// value is in the map only, and the guard blocks it (#630 review 2).
+func TestParseSourceMapVariableNamedByAValueIsGuarded(t *testing.T) {
+	const value = "10.0.3.77"
+	root, _ := parseLibrary(t)
+	dir := filepath.Join(root, parseParser)
+	tmpl := `<macro>
+def m(data):
+    data[data["ip"]] = data.pop("name")
+    return data
+</macro>
+<output name="o1" format="csv" path="intf" headers="status"/>
+<group name="intf" macro="m" output="o1">
+{{ name | re("Gi\\S+") }} {{ ip | IP }} {{ status | WORD }}
+</group>
+`
+	if err := os.WriteFile(filepath.Join(dir, "template.ttp"), []byte(tmpl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "schema.yang")); err != nil {
+		t.Fatal(err)
+	}
+	sample := filepath.Join(t.TempDir(), "lab.txt")
+	if err := os.WriteFile(sample, []byte("Gi0/0 "+value+" up\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, root, "parse", "--format", "json", parseParser, sample); strings.Contains(r.stdout, value) {
+		t.Fatalf("the output holds the value; the test needs an output that doesn't: %+v", r)
+	}
+	if r := run(t, root, "parse", "--format", "json", "--source-map", parseParser, sample); r.code != 3 || strings.Contains(r.stdout+r.stderr, value) {
+		t.Fatalf("want exit 3 with the value masked: %+v", r)
+	}
+	// Accepted, the value is a variables key of the map.
+	if r := run(t, root, "guard", "accept", parseParser+"/template.ttp", "--scope", "library", "--value", value, "--kind", "ipv4", "--reason", "lab", "--by", "Test Person"); r.code != 0 {
+		t.Fatalf("accept: %+v", r)
+	}
+	if r := run(t, root, "parse", "--format", "json", "--source-map", parseParser, sample); r.code != 0 || !strings.Contains(r.stdout, `"`+value+`": {`) {
+		t.Fatalf("after accepting: %+v", r)
+	}
+}

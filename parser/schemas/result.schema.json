@@ -191,7 +191,7 @@
       }
     },
     "source_map": {
-      "description": "The source map of the parse that gave a parse result's output (gottp parse --source-map, the MCP parse tool's source_map): for each line of the sample, or of each capture of a multi-input parser's set, the template lines whose patterns matched it. It holds no sample text but its records' result_keys. Lines are 1-based; columns are 0-based byte offsets in the line, end_col exclusive.",
+      "description": "The source map of the parse that gave a parse result's output (gottp parse --source-map, the MCP parse tool's source_map): for each line of the sample, or of each capture of a multi-input parser's set, the template lines whose patterns matched it. It holds no sample text but names, and a name may be a value the sample held: a key of result_keys (a dynamic path) or of variables (a field a group macro named after a value); the sample guard checks them as it checks the output. Lines are 1-based; columns are 0-based byte offsets in the line, end_col exclusive.",
       "type": "object",
       "additionalProperties": false,
       "required": ["inputs"],
