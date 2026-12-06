@@ -1,0 +1,10 @@
+# Revision labels: YANG Semver numbers, kept in gottp's own records
+
+A schema revision gets a revision label, a `MAJOR.MINOR.PATCH` number with YANG Semver's meaning, only when a schema bundle export publishes it; drafts are unlabelled, and a module's first published revision is `1.0.0`. The schema inferrer classifies each new revision against the published revision its draft was based on (`based_on`, recorded on every draft revision): incompatible is anything RFC 7950 §11 does not allow, and anything the inferrer cannot classify; compatible is what §11 allows; description, reference, contact or organization only is a patch. A minor or patch step is taken only when the new revision is compatible with every earlier revision of that major line; otherwise it takes the next free major. A person confirms each incompatible revision at export (`gottp export bundle --confirm-incompatible <module>`, or the editor's export dialog), may raise a class but never lower one, and the MCP server never offers it. The label and the incompatible flag live in gottp's own records (the publication record in `schema.yaml` and the history in `bundle.yaml`), not in the module text: the YANG Semver and module-versioning drafts are not RFCs yet and their prefixes have changed between revisions, and writing `ysv:version` or `rev:non-backwards-compatible` into a published revision would tie every bundle to a moving draft and change the content digest. Comparing against the module's latest published revision instead was rejected: with revisions for several software versions side by side, a compatible change on one line would be labelled as a break against another.
+
+## Consequences
+
+- Revision dates are unchanged (#626): they come from the export date, only move forward, and are never reused.
+- Emitting the IETF extension statements in bundle modules is a later option once the drafts are RFCs; the classification is already theirs.
+- Adding a list key after a module's first published revision is an incompatible change.
+- The software version `unknown` is never exported, so its revisions are never labelled.
