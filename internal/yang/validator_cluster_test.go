@@ -70,21 +70,21 @@ var clusterCases = []clusterCase{
 	// #170: a non-presence container exists whenever its parent does
 	// (RFC 7950 7.5.1), so its mandatory nodes apply when it is absent.
 	{name: "absent np container", edit: set("np", nil),
-		errs: []string{"d: Required field 'd' is missing", "m: Required field 'm' is missing"}},
+		errs: []string{"d: Required field 'np/deep/d' is missing", "m: Required field 'np/m' is missing"}},
 	{name: "absent np container inside a present one", edit: set("np", map[string]interface{}{"m": "a"}),
-		errs: []string{"d: Required field 'd' is missing"}},
+		errs: []string{"d: Required field 'np/deep/d' is missing"}},
 	{name: "np container from a grouping", edit: set("gp", nil),
-		errs: []string{"m: Required field 'm' is missing"}},
+		errs: []string{"m: Required field 'gp/m' is missing"}},
 	{name: "np container from an augment", edit: set("ap", nil),
-		errs: []string{"m: Required field 'm' is missing"}},
+		errs: []string{"m: Required field 'ap/m' is missing"}},
 	{name: "config false np container", edit: set("st", nil),
-		errs: []string{"m: Required field 'm' is missing"}},
+		errs: []string{"m: Required field 'st/m' is missing"}},
 	{name: "absent presence container", edit: set("pres", nil)},
 	{name: "present presence container", edit: set("pres", map[string]interface{}{}),
-		errs: []string{"m: Required field 'm' is missing"}},
+		errs: []string{"m: Required field 'pres/m' is missing"}},
 	{name: "container with a false when", edit: set("name", "q")},
 	{name: "container with a true when", edit: set("name", "x"),
-		errs: []string{"m: Required field 'm' is missing", "wm: Required field 'wm' is missing"}},
+		errs: []string{"m: Required field 'w/m' is missing", "wm: Required field 'wm' is missing"}},
 	{name: "container under if-feature", edit: set()},
 	{name: "data under if-feature", edit: set("ff", map[string]interface{}{"m": "a"}),
 		noFeatureErrs:  []string{`ff: Field 'ff' is present, but its condition (if-feature "f") is false in item 0`},
@@ -92,9 +92,9 @@ var clusterCases = []clusterCase{
 	{name: "uses with when", edit: set("name", "q")},
 	{name: "augment with when", edit: set("name", "q")},
 	{name: "uses with a true when", edit: set("name", "y"),
-		errs: []string{"m: Required field 'm' is missing"}},
+		errs: []string{"m: Required field 'gw/m' is missing"}},
 	{name: "augment with a true when", edit: set("name", "z"),
-		errs: []string{"m: Required field 'm' is missing"}},
+		errs: []string{"m: Required field 'aw/m' is missing"}},
 	{name: "data under a false when", edit: set("name", "q", "w", map[string]interface{}{"m": "a"}),
 		errs: []string{`w: Field 'w' is present, but its condition (when "../name = 'x'") is false in item 0`}},
 	{name: "data under a false when of an augment", edit: set("name", "q", "aw", map[string]interface{}{"m": "a"}),
@@ -103,17 +103,17 @@ var clusterCases = []clusterCase{
 		yangsonInvalid: "a when on a node the record doesn't hold is unknown: another group may provide it"},
 	{name: "data under a true when", edit: set("name", "x", "w", map[string]interface{}{"m": "a"}, "wm", "v")},
 	{name: "derived identity makes a when true", edit: set("type", "t-cluster:fast-eth"),
-		errs: []string{"m: Required field 'm' is missing"}},
+		errs: []string{"m: Required field 'eth/m' is missing"}},
 	{name: "the identity itself, derived-from-or-self", edit: set("type", "t-cluster:eth", "eth", map[string]interface{}{"m": "a"})},
 	{name: "unrelated identity makes a when false", edit: set("type", "t-cluster:lag")},
 	{name: "data under a false identity when", edit: set("type", "t-cluster:lag", "eth", map[string]interface{}{"m": "a"}),
 		errs: []string{`eth: Field 'eth' is present, but its condition (when "derived-from-or-self(../type, 'tc:eth')") is false in item 0`}},
 	{name: "count and comparison true", edit: set("n", 5.0, "tags", []interface{}{"a"}),
-		errs: []string{"m: Required field 'm' is missing"}},
+		errs: []string{"m: Required field 'big/m' is missing"}},
 	{name: "count false", edit: set("n", 5.0)},
 	{name: "comparison false", edit: set("n", 3.0, "tags", []interface{}{"a"})},
 	{name: "when with a predicate", edit: set("sub", []interface{}{map[string]interface{}{"k": "x"}}),
-		errs: []string{"m: Required field 'm' is missing"}},
+		errs: []string{"m: Required field 'pw/m' is missing"}},
 	{name: "data under a when above the record", edit: set("up", map[string]interface{}{"m": "a"}),
 		yangsonInvalid: "gottp doesn't evaluate a when on data above the record: up is not allowed"},
 	{name: "case with a true when", edit: set("name", "c", "wca1", "v")},
@@ -132,7 +132,7 @@ var clusterCases = []clusterCase{
 		yangsonInvalid: "the dummy node's string value is unknown: RFC 7950 gives it none, yangson one that is not 'a'"},
 	{name: "nested uses with if-feature", edit: set()},
 	{name: "active case's np container", edit: set("a1", "v"),
-		errs: []string{"m: Required field 'm' is missing"}},
+		errs: []string{"m: Required field 'ca/m' is missing"}},
 	{name: "inactive case's np container", edit: set("b1", "v")},
 
 	// #171: keys (RFC 7950 7.8.2), min-elements and max-elements (7.7.5-6).
@@ -203,7 +203,7 @@ var clusterCases = []clusterCase{
 	// and max-elements, also of a node under the one the path starts at.
 	{name: "refined presence container, absent", edit: set("gc", nil)},
 	{name: "refined presence container, present", edit: set("gc", map[string]interface{}{}),
-		errs: []string{"m: Required field 'm' is missing"}},
+		errs: []string{"m: Required field 'gc/m' is missing"}},
 	{name: "refined mandatory false, container absent", edit: set("r2", nil)},
 	{name: "refined mandatory false, container empty", edit: set("r2", map[string]interface{}{"rc": map[string]interface{}{}})},
 	{name: "refined if-feature", edit: set("r3", nil)},
@@ -216,10 +216,10 @@ var clusterCases = []clusterCase{
 	{name: "refined presence on a descendant, outer absent", edit: set("q2", nil)},
 	{name: "refined presence on a descendant, outer present", edit: set("q2", map[string]interface{}{"outer": map[string]interface{}{}})},
 	{name: "refined presence on a descendant, inner present", edit: set("q2", map[string]interface{}{"outer": map[string]interface{}{"inner": map[string]interface{}{}}}),
-		errs: []string{"m: Required field 'm' is missing"}},
+		errs: []string{"m: Required field 'q2/outer/inner/m' is missing"}},
 	{name: "refined mandatory false on a descendant", edit: set("q3", map[string]interface{}{"outer": map[string]interface{}{"inner": map[string]interface{}{}}})},
 	{name: "outer refine overrides the inner one", edit: set("r4", map[string]interface{}{}),
-		errs: []string{"gm: Required field 'gm' is missing"}},
+		errs: []string{"gm: Required field 'r4/gm' is missing"}},
 	{name: "refine inside a grouping", edit: set("r5", map[string]interface{}{})},
 	{name: "refined choice mandatory false", edit: set("r6", map[string]interface{}{})},
 	{name: "refined if-feature on a list with min-elements", edit: set("r7", nil)},
@@ -398,9 +398,9 @@ func TestFeaturesSupported(t *testing.T) {
 	r["r7"] = map[string]interface{}{}
 	res := v.Validate(r, "t-cluster:top/item", "g")
 	want := []string{
-		"m: Required field 'm' is missing", // ff
-		"m: Required field 'm' is missing", // gf (uses g-feature { if-feature f; })
-		"m: Required field 'm' is missing", // r3/gc (refine gc { if-feature f; })
+		"m: Required field 'ff/m' is missing",    // ff
+		"m: Required field 'gf/m' is missing",    // gf (uses g-feature { if-feature f; })
+		"m: Required field 'r3/gc/m' is missing", // r3/gc (refine gc { if-feature f; })
 		"ml: Field 'ml' has 0 entries, fewer than min-elements 1",
 	}
 	var paths []string

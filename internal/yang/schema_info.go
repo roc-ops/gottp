@@ -32,9 +32,13 @@ type entryInfo struct {
 
 // requirement is a node that must exist under an absent non-presence
 // container: path is its parent's path relative to the container's parent
-// ("/c" or "/c/d"), field the node's name and msg the error.
+// ("/c" or "/c/d"), field the node's name and msg the error (empty for a
+// mandatory leaf, whose message names its path: requiredMessage).
+// readOnly is set for a node under config false, which configuration data
+// doesn't hold (RecordOptions.Config).
 type requirement struct {
 	path, field, msg string
+	readOnly         bool
 }
 
 // info returns entry's entryInfo, computing it on first use.
@@ -105,17 +109,17 @@ func (v *Validator) absentRequirements(container *yang.Entry, prefix string) []r
 		switch {
 		case child.IsChoice():
 			if p.mandatory {
-				reqs = append(reqs, requirement{prefix, name, missingChoiceMessage(child)})
+				reqs = append(reqs, requirement{prefix, name, missingChoiceMessage(child), child.ReadOnly()})
 			}
 		case child.IsCase():
 		case v.nonPresence(child):
 			reqs = append(reqs, v.absentRequirements(child, prefix+"/"+name)...)
 		case child.ListAttr != nil:
 			if p.min > 0 {
-				reqs = append(reqs, requirement{prefix, name, countMessage(name, 0, "fewer", "min-elements", p.min)})
+				reqs = append(reqs, requirement{prefix, name, countMessage(name, 0, "fewer", "min-elements", p.min), child.ReadOnly()})
 			}
 		case p.mandatory:
-			reqs = append(reqs, requirement{prefix, name, fmt.Sprintf("Required field '%s' is missing", name)})
+			reqs = append(reqs, requirement{prefix, name, "", child.ReadOnly()})
 		}
 	}
 	return reqs
