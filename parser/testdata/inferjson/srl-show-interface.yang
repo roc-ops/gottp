@@ -1,0 +1,89 @@
+module nokia-sr-linux-show-interface {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:nokia-sr-linux:show-interface";
+  prefix nokia-sr-linux-show-interface;
+
+  revision 2026-12-06;
+
+  typedef ipv4-address {
+    type string {
+      pattern '([0-9]{1,3}\.){3}[0-9]{1,3}';
+    }
+  }
+
+  typedef ipv4-prefix {
+    type string {
+      pattern '([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}';
+    }
+  }
+
+  typedef ipv6-prefix {
+    type string {
+      pattern '([a-fA-F0-9]{1,4}:|:){1,7}([a-fA-F0-9]{1,4}|:?)/[0-9]{1,3}';
+    }
+  }
+
+  container show-interface {
+    config false;
+    leaf router-id {
+      type ipv4-address;
+      mandatory true;
+    }
+    leaf system-name {
+      type string;
+      mandatory true;
+    }
+    list interfaces {
+      leaf admin-state {
+        type string;
+        mandatory true;
+      }
+      leaf last-change {
+        type string;
+        mandatory true;
+      }
+      leaf mtu {
+        type uint32;
+        mandatory true;
+      }
+      leaf name {
+        type string;
+        mandatory true;
+      }
+      leaf oper-state {
+        type string;
+        mandatory true;
+      }
+      container statistics {
+        leaf in-errors {
+          type uint32;
+        }
+        leaf in-octets {
+          type uint32;
+        }
+        leaf out-octets {
+          type uint32;
+        }
+      }
+      list subinterfaces {
+        leaf index {
+          type uint32;
+          mandatory true;
+        }
+        leaf-list ipv4-addresses {
+          type ipv4-prefix;
+        }
+        leaf-list ipv6-addresses {
+          type ipv6-prefix;
+        }
+        leaf oper-state {
+          type string;
+          mandatory true;
+        }
+        leaf vlan-id {
+          type uint32;
+        }
+      }
+    }
+  }
+}

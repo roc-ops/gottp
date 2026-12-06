@@ -17,14 +17,17 @@ import (
 	"github.com/roc-ops/gottp/parser"
 )
 
-// KindParsers, KindParser, KindInferSchema and KindSave are the kinds of the
+// KindParsers, KindParser, KindInferSchema, KindInferSchemaJSON and
+// KindSave are the kinds of the
 // results the MCP server makes itself; check, parse and test results are the
 // engine's own.
 const (
 	KindParsers     = "parsers"
 	KindParser      = "parser"
 	KindInferSchema = "infer-schema"
-	KindSave        = "save"
+	// KindInferSchemaJSON is infer_schema_json's result.
+	KindInferSchemaJSON = "infer-schema-json"
+	KindSave            = "save"
 )
 
 // addTool registers a tool. It is the only place the server registers one,
@@ -107,6 +110,7 @@ func (s *server) register() {
 	addTool(s, ToolParse, "Run gate 1 and gate 2 on one sample and return the output (never compares). The template is the stored one, or a draft you pass; the sample is one of the parser's samples, or text you pass (for a multi-input parser, inputs: one capture per declared input, {input name: text}). With source_map, the result also maps each sample line to the template lines that matched it. "+SamplesVersusInputs, s.parse)
 	addTool(s, ToolCheck, "Check a stored parser, or a draft template (and schema) against a stored parser's samples: gate 1, gate 2 and the compare with each approved output. A failing parser is a successful result holding failure reports.", s.check)
 	addTool(s, ToolInferSchema, "Infer a parser's schema.yang (and the template's yang= binding) from its template, stored or draft, and the output of every sample. Returns the text; writes nothing.", s.inferSchema)
+	addTool(s, ToolInferSchemaJSON, "Infer a command's YANG schema from samples of its native JSON output (NX-OS | json, SR Linux | as json, EOS | json; not Junos), which you pass as {sample name: JSON text}. The schema is named as infer_schema names one (module <platform>-<command_stem>) and is proved: every sample, as it is, passes gate 2 against it. Objects become containers, arrays of objects lists (an object where another sample has an array is one entry of that list), arrays of values leaf-lists; integers become uint32 or int32, booleans boolean, strings string or an IP, prefix or MAC typedef when every value is one. It refuses, naming the path, rather than guess: a null, a non-integer number, an integer past 32 bits, a member name that isn't a YANG identifier, different JSON types at one path, a path that is only ever empty. Each list's candidate keys are reported and never written. Returns the text; writes nothing.", s.inferSchemaJSON)
 	addTool(s, ToolRunTests, "Run the test runner over the whole library, or over the platform, software version and parser folders named. A parser whose current template was generated, by a model or the heuristic generator, and no person has approved is reported unapproved only: no sample results, failures or reports.", s.runTests)
 	addTool(s, ToolCoverage, "Report what the samples exercise, over the whole library or the platform, software version and parser folders named: each template line that can match, with how many sample lines it matched and in which samples (0 is a gap); each sample's lines as matched, ignored (by a void group) or unmatched, with the unmatched lines' numbers; each schema leaf, with whether an approved output fills it; and percentages per parser and for the selection. Counts come from the engine's own matches; never sample text. A parser whose current template was generated, by a model or the heuristic generator, and no person has approved is reported unapproved only, with no counts.", s.coverage)
 	addTool(s, ToolReduce, "Cut a failing sample down to a small anonymized sample that still shows the same failure (the same fingerprint: the same rule on the same template line or schema node), to file or to fix the template from without the original capture. The sample is one of the parser's samples, or text you pass (for a multi-input parser, inputs: one capture per declared input; a capture the failure doesn't need is dropped, left empty). fingerprint picks the failure when the sample has more than one. budget bounds the parses the search runs (at most and by default "+strconv.Itoa(guard.DefaultReduceBudget)+"); when it runs out, the smallest reproduction found is returned with budget_exhausted. The result holds the reduced sample, the failure it reproduces, counts (lines before and after, parse runs) and a failure report with the template and schema excerpts around the failure; never the text removed. A reduction that wouldn't reproduce once anonymized, or that the sample guard blocks, is an error with no sample. Writes nothing.", s.reduce)
@@ -814,6 +818,88 @@ func (s *server) inferSchema(ctx context.Context, in inferInput) (*reply, error)
 		r.llm = []string{"/template"}
 	}
 	return r, nil
+}
+
+// --- infer_schema_json ---
+
+type inferJSONInput struct {
+	Platform      string            `json:"platform" jsonschema:"the platform, as the library's manifests name it (the module is <platform>-<command_stem>)"`
+	CommandStem   string            `json:"command_stem" jsonschema:"the command stem, such as show-interface-brief"`
+	Samples       map[string]string `json:"samples" jsonschema:"the samples: sample name to the command's JSON output, one JSON object each"`
+	Revision      string            `json:"revision,omitempty" jsonschema:"the schema's revision date, YYYY-MM-DD (default: today, UTC)"`
+	NamespaceBase string            `json:"namespace_base,omitempty" jsonschema:"the namespace base (default: the library's for the platform)"`
+}
+
+type inferJSONResult struct {
+	Failures      []parser.Failure      `json:"failures"`
+	FormatVersion int                   `json:"format_version"`
+	KeyCandidates []parser.KeyCandidate `json:"key_candidates"`
+	Kind          string                `json:"kind"`
+	LibraryDigest string                `json:"library_digest"`
+	LibraryID     string                `json:"library_id"`
+	Message       string                `json:"message,omitempty"`
+	Module        string                `json:"module,omitempty"`
+	Namespace     string                `json:"namespace,omitempty"`
+	Passed        bool                  `json:"passed"`
+	Schema        string                `json:"schema,omitempty"`
+}
+
+func (s *server) inferSchemaJSON(ctx context.Context, in inferJSONInput) (*reply, error) {
+	if in.Platform == "" || in.CommandStem == "" {
+		return nil, failf(nil, "infer_schema_json needs a platform and a command_stem, which name the schema (module <platform>-<command_stem>)")
+	}
+	if len(in.Samples) == 0 {
+		return nil, failf(nil, "infer_schema_json needs samples: {sample name: the command's JSON output}")
+	}
+	if err := checkInputsSize(in.Samples); err != nil {
+		return nil, err
+	}
+	rev := in.Revision
+	if rev == "" {
+		rev = s.opts.Now().UTC().Format(time.DateOnly)
+	} else if t, err := time.Parse(time.DateOnly, rev); err != nil || t.Format(time.DateOnly) != rev {
+		return nil, failf(nil, "revision %q is not a date YYYY-MM-DD", rev)
+	}
+	v, err := s.readView(limitsOf(ctx))
+	if err != nil {
+		return nil, err
+	}
+	fsys := v.fsys
+	base := in.NamespaceBase
+	if base == "" {
+		lib, err := library.Load(fsys)
+		if err != nil {
+			return nil, failf(fsys, "the library doesn't load, so the schema's namespace can't be told (pass namespace_base to give it): %v", err)
+		}
+		base = lib.Config.NamespaceBase()
+		for _, p := range lib.Platforms {
+			if p.Config.Platform == in.Platform {
+				base = p.NamespaceBase(lib.Config)
+			}
+		}
+	}
+	samples := make([]parser.JSONSample, 0, len(in.Samples))
+	for _, n := range sortedKeysOf(in.Samples) {
+		samples = append(samples, parser.JSONSample{Name: n, Data: []byte(in.Samples[n])})
+	}
+	out := &inferJSONResult{Failures: []parser.Failure{}, FormatVersion: parser.ResultFormatVersion, KeyCandidates: []parser.KeyCandidate{}, Kind: KindInferSchemaJSON, LibraryDigest: v.digest, LibraryID: v.id}
+	res, err := parser.InferJSONSchema(samples, parser.JSONInferOptions{Platform: in.Platform, CommandStem: in.CommandStem, NamespaceBase: base, Revision: rev})
+	var ie *parser.InferError
+	switch {
+	case errors.As(err, &ie):
+		// The samples' failure is an answer, not a failed call.
+		out.Message = ie.Message
+		out.Failures = append(out.Failures, ie.Failures...)
+	case err != nil:
+		return nil, failf(nil, "%v", err)
+	default:
+		out.Passed = true
+		out.Module, out.Namespace, out.Schema = res.Module, res.Namespace, string(res.Schema)
+		out.KeyCandidates = res.KeyCandidates
+	}
+	// Everything in the reply is built from the samples the LLM passed
+	// (and the library's namespace base, which holds no sample data).
+	return &reply{payload: out, fsys: fsys, llm: []string{""}}, nil
 }
 
 // --- run_tests ---

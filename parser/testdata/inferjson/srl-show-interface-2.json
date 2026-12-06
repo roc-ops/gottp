@@ -1,0 +1,19 @@
+{
+  "interfaces": [
+    {
+      "name": "ethernet-1/3",
+      "admin-state": "disable",
+      "oper-state": "down",
+      "mtu": 9232,
+      "last-change": "2026-11-30T09:00:00.000Z",
+      "statistics": {
+        "in-octets": 0,
+        "out-octets": 0,
+        "in-errors": 0
+      },
+      "subinterfaces": []
+    }
+  ],
+  "system-name": "spine-x2",
+  "router-id": "198.51.100.254"
+}
