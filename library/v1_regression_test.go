@@ -29,7 +29,9 @@ const exampleLibrary = "../editor/testdata/example-library"
 // what version 2 does), and now version 4 (#561), which adds only legend
 // lookups and named regexes, which these templates don't use. And one
 // more (#621): every failure carries a fingerprint, and every failure
-// report a combined fingerprint and a template_digest.
+// report a combined fingerprint and a template_digest. And (#624): every
+// failing sample and its failure report carries a classification, unknown
+// here, as the library predates the records that could prove more.
 const exampleGolden = "testdata/example-library.golden.json"
 
 // v1EdgeLibrary is a library of single-command parsers with a sample

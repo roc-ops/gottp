@@ -183,6 +183,9 @@ func (e *env) printCheckFailures(c *parser.CheckResult) {
 		if s.Compare != nil {
 			fs = append(fs, s.Compare.Failures...)
 		}
+		if why := classMeaning[s.Classification]; why != "" {
+			fmt.Fprintf(w, "  %s is %s: %s\n", s.Sample, s.Classification, why)
+		}
 		if len(fs) == 0 {
 			fmt.Fprintf(w, "  FAIL %s: fails with the parser-level failures above\n", s.Sample)
 		}
@@ -195,6 +198,14 @@ func (e *env) printCheckFailures(c *parser.CheckResult) {
 			}
 		}
 	}
+}
+
+// classMeaning says what each classification of a failing sample means,
+// for the human output.
+var classMeaning = map[string]string{
+	parser.ClassRegression: "its output was approved, and the template, schema or gottp version has changed since",
+	parser.ClassDrift:      "added after the template's last change, by this gottp version, and never approved: device output the parser never handled",
+	parser.ClassUnknown:    "the library's records can't tell drift from regression",
 }
 
 // printDiff writes the unified diff of the pretty-printed approved output

@@ -134,3 +134,72 @@ func strTag(value string) string {
 	}
 	return "!!str"
 }
+
+// RecordApprovals returns the manifest.yaml data with each named sample's
+// approved_with set to its record (SampleRecord), as Approve writes it. As
+// with StampManifest, nothing else changes: keys keep their order,
+// comments are kept, and an approved_with the entry doesn't have yet goes
+// last in it. It writes nothing.
+//
+// It fails when data isn't a manifest the strict decoder loads, when a
+// named sample has no entry, or when the result wouldn't load as the same
+// manifest with the new records.
+func RecordApprovals(data []byte, records map[string]SampleRecord) ([]byte, error) {
+	before, err := ParseManifest(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
+	}
+	samples := mappingValue(doc.Content[0], "samples")
+	want := *before
+	want.Samples = map[string]SampleMeta{}
+	for k, v := range before.Samples {
+		want.Samples[k] = v
+	}
+	names := make([]string, 0, len(records))
+	for name := range records {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		entry := mappingValue(samples, name)
+		meta, ok := want.Samples[name]
+		if !ok || entry == nil || entry.Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("%s has no sample entry %s", ManifestFile, name)
+		}
+		rec := records[name]
+		var node yaml.Node
+		if err := node.Encode(rec); err != nil {
+			return nil, err
+		}
+		if v := mappingValue(entry, "approved_with"); v != nil {
+			node.HeadComment, node.LineComment, node.FootComment = v.HeadComment, v.LineComment, v.FootComment
+			*v = node
+		} else {
+			k := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "approved_with"}
+			entry.Content = append(entry.Content, k, &node)
+		}
+		meta.ApprovedWith = &rec
+		want.Samples[name] = meta
+	}
+	var b bytes.Buffer
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	after, err := ParseManifest(b.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("the %s with the approval records doesn't load: %w", ManifestFile, err)
+	}
+	if !reflect.DeepEqual(&want, after) {
+		return nil, fmt.Errorf("the %s with the approval records doesn't load as the same manifest", ManifestFile)
+	}
+	return b.Bytes(), nil
+}

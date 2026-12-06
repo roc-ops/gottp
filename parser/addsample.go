@@ -63,6 +63,13 @@ type AddSampleRequest struct {
 	// sample's expect_empty list. Only a listed input's capture may be
 	// empty.
 	ExpectEmptyInputs []string
+
+	// GottpVersion is the version of the gottp adding the sample, recorded
+	// with the template's and schema's digests as the entry's added_with
+	// (SampleRecord). Empty for a build with no version: the record then
+	// has none, and the test runner can't classify the sample's failures
+	// as drift.
+	GottpVersion string
 }
 
 // AddSample returns the files that add one sample to the parser:
@@ -71,6 +78,9 @@ type AddSampleRequest struct {
 // evidence/<name>-version.txt when Evidence is given, and manifest.yaml with the new entry (AddSampleEntry), sorted by path
 // and relative to the root of the fs.FS the parser was loaded from. It
 // reads only and never writes.
+//
+// The manifest entry records the parser as it is now, in added_with: the
+// template's and schema's digests and req.GottpVersion.
 //
 // Adding a sample approves nothing and changes no provenance: the sample
 // has no approved output, and a model-made parser no person approved stays
@@ -132,7 +142,7 @@ func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 	if err := NoControl("software_version", softwareVersion); err != nil {
 		return nil, err
 	}
-	meta := SampleMeta{SoftwareVersion: softwareVersion, VersionSource: req.VersionSource, ExpectEmpty: expectEmpty}
+	meta := SampleMeta{SoftwareVersion: softwareVersion, VersionSource: req.VersionSource, ExpectEmpty: expectEmpty, AddedWith: recordOf(p, req.GottpVersion)}
 	if req.VersionInput != "" && req.VersionSource != VersionFromInput {
 		return nil, fmt.Errorf("version_input %s is given but version_source is %s, not input", req.VersionInput, req.VersionSource)
 	}

@@ -167,6 +167,11 @@ func fingerprintHash(in []string) string {
 	return fingerprintPrefix + hex.EncodeToString(sum[:])[:32]
 }
 
+// TemplateDigest is "sha256:" and the SHA-256 of data, as
+// FailureReport.TemplateDigest and a sample's records (SampleRecord) write
+// a template's (or schema's) digest.
+func TemplateDigest(data []byte) string { return templateDigest(data) }
+
 // templateDigest is FailureReport.TemplateDigest of template.
 func templateDigest(template []byte) string {
 	sum := sha256.Sum256(template)

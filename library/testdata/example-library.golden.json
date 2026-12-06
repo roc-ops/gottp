@@ -144,7 +144,8 @@
                   "fingerprint": "fp1:16f7add4531e6780369a7b3552a61305"
                 }
               ]
-            }
+            },
+            "classification": "unknown"
           }
         ],
         "reports": [
@@ -215,7 +216,8 @@
               }
             ],
             "fingerprint": "fp1:1d636328339a25fba915f123de1fb3a3",
-            "template_digest": "sha256:1eed40bb569cb349cabb2893e1666768245615740a73e893d976f4014e5dbc81"
+            "template_digest": "sha256:1eed40bb569cb349cabb2893e1666768245615740a73e893d976f4014e5dbc81",
+            "classification": "unknown"
           }
         ]
       },
@@ -348,7 +350,8 @@
               }
             ],
             "fingerprint": "fp1:931ab861044866d7c21b7bef8cfbb63e",
-            "template_digest": "sha256:38b22fdc95c139c99479f73bf70d18c8da8afa1072bda3ee62cb9dd961397f75"
+            "template_digest": "sha256:38b22fdc95c139c99479f73bf70d18c8da8afa1072bda3ee62cb9dd961397f75",
+            "classification": "unknown"
           }
         ]
       }

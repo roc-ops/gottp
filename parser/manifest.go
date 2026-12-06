@@ -151,6 +151,54 @@ type SampleMeta struct {
 	// true; a multi-input parser's sample writes the list of the inputs
 	// whose capture legitimately prints nothing.
 	ExpectEmpty ExpectEmpty `yaml:"expect_empty,omitempty"`
+	// AddedWith records the parser as it was when sample add added the
+	// sample; ApprovedWith, as it was when approve last approved the
+	// sample's output. Each is absent in a library written before gottp
+	// kept them, and the test runner then classifies the sample's failures
+	// as unknown (see Classify).
+	AddedWith    *SampleRecord `yaml:"added_with,omitempty"`
+	ApprovedWith *SampleRecord `yaml:"approved_with,omitempty"`
+}
+
+// SampleRecord is what a sample's manifest entry records of the parser at
+// one moment (added_with, approved_with): the digests of its template and
+// schema, and the gottp version that ran the step. The test runner
+// compares them with the parser now to classify a failure (Classify).
+type SampleRecord struct {
+	// TemplateDigest is TemplateDigest of template.ttp. Required.
+	TemplateDigest string `yaml:"template_digest"`
+	// SchemaDigest is TemplateDigest of schema.yang's bytes; absent when
+	// the parser had no schema.
+	SchemaDigest string `yaml:"schema_digest,omitempty"`
+	// GottpVersion is the version of the gottp that ran the step. Required
+	// for approved_with; absent from added_with when the gottp that added
+	// the sample had no version (a development build).
+	GottpVersion string `yaml:"gottp_version,omitempty"`
+}
+
+// recordOf is the record of p as it is now, as gottp version.
+func recordOf(p *Parser, gottpVersion string) *SampleRecord {
+	r := &SampleRecord{TemplateDigest: TemplateDigest(p.Template), GottpVersion: gottpVersion}
+	if p.Schema != nil {
+		r.SchemaDigest = TemplateDigest(p.Schema)
+	}
+	return r
+}
+
+func (r *SampleRecord) validate(at string, versionRequired bool) error {
+	if r == nil {
+		return nil
+	}
+	if !digestRe.MatchString(r.TemplateDigest) {
+		return fmt.Errorf("%s.template_digest %q must be sha256: and 64 lowercase hex digits", at, r.TemplateDigest)
+	}
+	if r.SchemaDigest != "" && !digestRe.MatchString(r.SchemaDigest) {
+		return fmt.Errorf("%s.schema_digest %q must be sha256: and 64 lowercase hex digits", at, r.SchemaDigest)
+	}
+	if versionRequired && r.GottpVersion == "" {
+		return fmt.Errorf("%s.gottp_version is missing", at)
+	}
+	return NoControl(at+".gottp_version", r.GottpVersion)
 }
 
 // ExpectEmpty is a sample's expect_empty, which has two forms: true for a
@@ -233,6 +281,7 @@ var (
 	hashRe         = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	sampleNameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 	evidencePathRe = regexp.MustCompile(`^evidence/[a-z0-9][a-z0-9._-]*\.txt$`)
+	digestRe       = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	noSpaceRe      = regexp.MustCompile(`^\S+$`)
 )
 
@@ -515,7 +564,10 @@ func (s SampleMeta) validate(name string, m *Manifest) error {
 			return fmt.Errorf("%s.anonymizer_rules_version must be 1 or more", at)
 		}
 	}
-	return nil
+	if err := s.AddedWith.validate(at+".added_with", false); err != nil {
+		return err
+	}
+	return s.ApprovedWith.validate(at+".approved_with", true)
 }
 
 func (e ExpectEmpty) validate(at string, m *Manifest) error {

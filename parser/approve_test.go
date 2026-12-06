@@ -318,7 +318,7 @@ func TestApproveIsDeterministic(t *testing.T) {
 	}
 }
 
-// Approve changes only the stamp: generator, human_edited, the allowlist
+// Approve changes only the stamp and the sample's approved_with: generator, human_edited, the allowlist
 // version and the rest of provenance stay as they were.
 func TestApproveKeepsProvenance(t *testing.T) {
 	f := fixture{provenance: modelEdited + "  created: 2026-11-30T08:00:00Z\n", template: ifTemplate, schema: ifSchema, samples: map[string]string{"edge-1": ifSample}}
@@ -331,6 +331,10 @@ func TestApproveKeepsProvenance(t *testing.T) {
 	}
 	want := *before
 	want.Provenance.GottpVersion, want.Provenance.Accepted = "v0.5.0", approveAccepted
+	// The approved sample records what made its approved output (#624).
+	meta := want.Samples["edge-1"]
+	meta.ApprovedWith = &parser.SampleRecord{TemplateDigest: parser.TemplateDigest([]byte(ifTemplate)), SchemaDigest: parser.TemplateDigest([]byte(ifSchema)), GottpVersion: "v0.5.0"}
+	want.Samples = map[string]parser.SampleMeta{"edge-1": meta}
 	if !reflect.DeepEqual(&want, after) {
 		t.Errorf("manifest after approve = %+v\nwant %+v", after, &want)
 	}
