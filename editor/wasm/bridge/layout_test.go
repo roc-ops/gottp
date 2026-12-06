@@ -127,7 +127,20 @@ func TestExportBundleWithRecord(t *testing.T) {
 	if _, _, r := bridge.ExportBundle(f, opts); !strings.Contains(r.Error, "development build") {
 		t.Errorf("a development build exported: %q", r.Error)
 	}
+	// #657: revision 2 adds a mandatory leaf to revision 1, an
+	// incompatible change that needs a person's confirmation.
 	opts.DryRun = true
+	w0, z0, r0 := bridge.ExportBundle(f, opts)
+	if !strings.Contains(r0.Error, "an incompatible change no one has confirmed: example-os-show-arp@") || w0 != nil || z0 != nil {
+		t.Fatalf("unconfirmed: %v %d %q", w0, len(z0), r0.Error)
+	}
+	var unconfirmed bridge.BundleExportResult
+	if err := json.Unmarshal(r0.Result, &unconfirmed); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range unconfirmed.Bundle.Unconfirmed() {
+		opts.ConfirmIncompatible = append(opts.ConfirmIncompatible, l.Module+"@"+l.Date)
+	}
 	if w, z, r := bridge.ExportBundle(f, opts); r.Error != "" || w != nil || z != nil {
 		t.Errorf("dry run: %v %d %q", w, len(z), r.Error)
 	}
