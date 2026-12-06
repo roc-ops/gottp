@@ -12,9 +12,11 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const gp = require('../js/generate-panel.js');
 const gc = require('../js/generate-core.js');
-const { createWebLLMRunner } = require('../js/generate-webllm.js');
+const { createWebLLMRunner, isGPUMemoryError } = require('../js/generate-webllm.js');
 const { engine } = require('./engine.js');
 
 function withEngine(fn) {
@@ -113,9 +115,14 @@ test('the panel offers an 8192-token context window, with a 4096-token fallback,
     assert.match(gp.MODEL.kvCacheText, /300 MB/);
 });
 
-test('replyTokensFor: 1024 without a draft; a long draft\'s count × 1.5 + 128, by the tokenizer or the estimate', async () => {
-    assert.equal(await gp.replyTokensFor(null, {}), 1024);
-    assert.equal(await gp.replyTokensFor(null, { previous: { template: 'a {{ b }}\n' } }), 1024, 'a short draft keeps the floor');
+test('replyTokensFor: without a draft 2048 in an 8192-token window, else 1024; a long draft\'s count × 1.5 + 128, by the tokenizer or the estimate', async () => {
+    assert.equal(await gp.replyTokensFor(null, {}), 2048, 'no runner: the window the panel asks for');
+    assert.equal(await gp.replyTokensFor(null, { contextTokens: 8192 }), 2048);
+    assert.equal(await gp.replyTokensFor(null, { contextTokens: 16384 }), 2048);
+    assert.equal(await gp.replyTokensFor(null, { contextTokens: 4096 }), 1024);
+    assert.equal(await gp.replyTokensFor(Object.assign(fakeRunner([]), { contextTokens: 8192 }), {}), 2048);
+    assert.equal(await gp.replyTokensFor(fakeRunner([]), {}), 1024, 'a runner that reports no window: 4096');
+    assert.equal(await gp.replyTokensFor(null, { previous: { template: 'a {{ b }}\n' } }), 1024, 'a short draft keeps the 1024 floor');
     const est = routeDraft(7);
     assert.ok(gp.estimateTokens(est) > 1024, `${gp.estimateTokens(est)} tokens`);
     assert.equal(await gp.replyTokensFor(fakeRunner([]), { previous: { template: est } }), Math.ceil(gp.estimateTokens(est) * 1.5) + 128);
@@ -159,10 +166,10 @@ test('a hybrid whose draft is over 1024 tokens gets a reply budget above 1024, a
     }
 }));
 
-test('generateCandidates sizes the hybrid\'s reply by the heuristic draft, and the model-only reply stays at 1024', withEngine(async (t, bridge) => {
+test('generateCandidates sizes the hybrid\'s reply by the heuristic draft, and the model-only reply is 2048 in an 8192-token window', withEngine(async (t, bridge) => {
     // A long draft that fails gate 1 on this capture, in place of the heuristic's, so a hybrid runs.
     const draft = routeDraft(4);
-    const runner = fakeRunner([fence(ROUTES_FIX), fence(ROUTES_FIX)], { countTokens: strictCount });
+    const runner = Object.assign(fakeRunner([fence(ROUTES_FIX), fence(ROUTES_FIX)], { countTokens: strictCount }), { contextTokens: 8192 });
     const real = gc.heuristicTemplate;
     gc.heuristicTemplate = () => draft;
     let res;
@@ -173,7 +180,7 @@ test('generateCandidates sizes the hybrid\'s reply by the heuristic draft, and t
     }
     assert.ok(!res.heuristic.gate1.passed);
     assert.equal(runner.calls.length, 2);
-    assert.equal(runner.calls[0].maxTokens, 1024, 'the model-only candidate');
+    assert.equal(runner.calls[0].maxTokens, 2048, 'the model-only candidate');
     assert.ok(res.candidates.find(c => c.generator === 'hybrid' && !c.error), 'the hybrid finished');
     assert.equal(runner.calls[1].maxTokens, Math.ceil(strictCount(draft) * 1.5) + 128);
     assert.ok(runner.calls[1].maxTokens > 1024);
@@ -217,14 +224,20 @@ test('a reply cut off at its token limit is retried with double the reply budget
     assert.match(failed.error, /^the model's reply was cut off before the template ended: it reached its 2048-token reply limit \(after a retry that doubled it from 1024\)/);
     assert.doesNotMatch(failed.error, /prompt left too little room/);
 
-    // A doubled reply with no room left for the prompt: no retry, and the message says why.
+    // A doubled reply doesn't fit beside the prompt: the retry gets what the window has left, when that is more.
+    const P = gp.fitPrompt(VLANS, {}).tokens;
+    const roomy = fakeRunner([{ content: fence(VLANS_FIX), finishReason: 'length' }, fence(VLANS_FIX)]);
+    const ctx = P + 1024 + 160 + 200;
+    const res3 = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: roomy, contextTokens: ctx });
+    assert.deepEqual(roomy.calls.map(c => c.maxTokens), [1024, 1224]);
+    assert.equal(res3.candidates.find(c => c.generator === 'model').error, '');
+    // No more room than the first reply had: no retry, and the message says why.
     const tight = fakeRunner([{ content: fence(VLANS_FIX), finishReason: 'length' }]);
-    // A window with room for the prompt and a 1024-token reply, but not a 2048-token one.
-    const ctx = gp.fitPrompt(VLANS, {}).tokens + 1024 + 160 + 200;
-    const res3 = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: tight, contextTokens: ctx });
-    const t3 = res3.candidates.find(c => c.generator === 'model');
+    const ctx2 = P + 1024 + 160;
+    const res4 = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: tight, contextTokens: ctx2 });
+    const t4 = res4.candidates.find(c => c.generator === 'model');
     assert.equal(tight.calls.length, 1);
-    assert.match(t3.error, new RegExp(`it reached its 1024-token reply limit, and a 2048-token reply leaves no room for the prompt in the model's ${ctx}-token context window`));
+    assert.match(t4.error, new RegExp(`it reached its 1024-token reply limit, and a 2048-token reply leaves no room for the prompt in the model's ${ctx2}-token context window`));
 }));
 
 // ------------------------------------------------------------ the WebLLM runner
@@ -269,20 +282,66 @@ test('the WebLLM runner asks for its context window through chatOpts, and falls 
     await fb.load(p => progress.push(p.text));
     assert.deepEqual(failing.log.map(e => e[1]), [{ context_window_size: 8192 }, { context_window_size: 4096 }]);
     assert.equal(fb.contextTokens, 4096);
-    assert.ok(progress.some(s => /8192-token context window didn't load \(device lost: out of memory\).*4096/.test(s)), progress.join('\n'));
+    assert.ok(progress.some(s => /8192-token context window didn't fit in GPU memory \(device lost: out of memory\).*4096/.test(s)), progress.join('\n'));
+    assert.deepEqual(fb.contextFallback, { wanted: 8192, reason: 'device lost: out of memory' });
 
-    // Both fail: the load fails, and can be retried.
-    const dead = fakeWebLLM({ failContext: 8192 });
-    const both = createWebLLMRunner('m', { importer: async () => Object.assign({}, dead, { async CreateMLCEngine() { throw new Error('no adapter'); } }), contextTokens: 8192, fallbackContextTokens: 4096 });
-    await assert.rejects(both.load(), /no adapter/);
+    // Both fail: the load fails.
+    const both = createWebLLMRunner('m', { importer: async () => ({ async CreateMLCEngine() { throw Object.assign(new Error('lost'), { name: 'DeviceLostError' }); } }), contextTokens: 8192, fallbackContextTokens: 4096 });
+    await assert.rejects(both.load(), /lost/);
     assert.equal(both.contextTokens, null);
 
-    // Without contextTokens it passes no chatOpts, as before.
+    // Without contextTokens it passes no chatOpts, and reports the model record's window (4096 when the record doesn't say).
     const plain = fakeWebLLM();
     const p = createWebLLMRunner('m', { importer: async () => plain });
     await p.load();
     assert.deepEqual(plain.log[0], ['create', undefined]);
-    assert.equal(p.contextTokens, null);
+    assert.equal(p.contextTokens, 4096);
+    assert.equal(p.contextFallback, null);
+    const recorded = Object.assign(fakeWebLLM(), { prebuiltAppConfig: { model_list: [{ model_id: 'm', overrides: { context_window_size: 2048 } }] } });
+    const r = createWebLLMRunner('m', { importer: async () => recorded });
+    await r.load();
+    assert.equal(r.contextTokens, 2048);
+    await r.unload();
+    assert.equal(r.contextTokens, null);
+});
+
+test('the WebLLM runner falls back to the smaller window only on a GPU memory error', async () => {
+    // web-llm 0.2.89's errors, by name and message.
+    const named = (name, message) => Object.assign(new Error(message), { name });
+    const gpu = [
+        named('DeviceLostError', 'The WebGPU device was lost while loading the model. This issue often occurs due to running out of memory (OOM).'),
+        named('GPUOutOfMemoryError', 'Out of memory'),
+        new Error('Failed to execute \'createBuffer\' on \'GPUDevice\': buffer size exceeds maxBufferSize'),
+    ];
+    const other = [
+        new TypeError('Failed to fetch'),
+        named('WebGPUNotAvailableError', 'WebGPU is not supported in your current environment'),
+        named('ShaderF16SupportError', 'This model requires WebGPU extension shader-f16'),
+        new Error('no adapter'),
+    ];
+    for (const err of gpu) assert.equal(isGPUMemoryError(err), true, err.message);
+    for (const err of other) assert.equal(isGPUMemoryError(err), false, err.message);
+    for (const err of gpu) {
+        const tries = [];
+        const web = { async CreateMLCEngine(id, config, chatOpts) {
+            tries.push(chatOpts.context_window_size);
+            if (chatOpts.context_window_size === 8192) throw err;
+            return { chat: { completions: { async create() { return {}; } } }, async unload() {} };
+        } };
+        const r = createWebLLMRunner('m', { importer: async () => web, contextTokens: 8192, fallbackContextTokens: 4096 });
+        await r.load();
+        assert.deepEqual(tries, [8192, 4096]);
+        assert.equal(r.contextTokens, 4096);
+        assert.equal(r.contextFallback.reason, err.message);
+    }
+    for (const err of other) {
+        const tries = [];
+        const web = { async CreateMLCEngine(id, config, chatOpts) { tries.push(chatOpts.context_window_size); throw err; } };
+        const r = createWebLLMRunner('m', { importer: async () => web, contextTokens: 8192, fallbackContextTokens: 4096 });
+        await assert.rejects(r.load(), e => e === err);
+        assert.deepEqual(tries, [8192], `${err.message}: no retry at 4096`);
+        assert.equal(r.contextTokens, null);
+    }
 });
 
 test('the prompt fit and the reply budget read the context window from the runner (ModelRunner.contextTokens)', withEngine(async (t, bridge) => {
@@ -292,12 +351,58 @@ test('the prompt fit and the reply budget read the context window from the runne
     const no = await gp.refineCandidate({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner: small, template: draft, generator: 'heuristic', failures: [] });
     assert.equal(small.calls.length, 0);
     assert.match(no.error, /4096-token context window/);
-    // The same draft on a runner with the larger window (and one that doesn't say: MODEL's) runs.
-    for (const contextTokens of [8192, undefined]) {
+    // A runner that reports no window is taken to have 4096: the same.
+    const silent = fakeRunner([], { countTokens: strictCount });
+    const no2 = await gp.refineCandidate({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner: silent, template: draft, generator: 'heuristic', failures: [] });
+    assert.equal(silent.calls.length, 0);
+    assert.match(no2.error, /4096-token context window/);
+    // The same draft on a runner with the larger window runs.
+    for (const contextTokens of [8192, 16384]) {
         const big = Object.assign(fakeRunner([fence(ROUTES_FIX)], { countTokens: strictCount }), { contextTokens });
         const c = await gp.refineCandidate({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner: big, template: draft, generator: 'heuristic', failures: [] });
         assert.equal(c.error, '');
         const prompt = msgTokens(big.calls[0].messages, strictCount);
-        assert.ok(prompt + big.calls[0].maxTokens + 160 <= 8192);
+        assert.ok(prompt + big.calls[0].maxTokens + 160 <= contextTokens);
     }
+}));
+
+test('the draft is counted as the prompt shows it: without the heuristic\'s <doc> notes', withEngine(async (t, bridge) => {
+    // The route captures, with explainTemplates on (the editor's default): the notes are most of the draft.
+    const dir = path.join(__dirname, '..', 'testdata', 'prompt-fit');
+    const routes = fs.readdirSync(dir).filter(f => f.endsWith('.txt')).sort().map(f => ({ name: f.slice(0, -4), text: fs.readFileSync(path.join(dir, f), 'utf8') }));
+    const explained = gc.heuristicTemplate(routes, { explain: true });
+    const plain = gc.stripDoc(explained);
+    assert.ok(/<doc>/.test(explained) && strictCount(explained) > strictCount(plain) * 1.3, `${strictCount(explained)} vs ${strictCount(plain)}`);
+    const want = Math.max(1024, Math.ceil(strictCount(plain) * 1.5) + 128);
+    assert.ok(Math.ceil(strictCount(explained) * 1.5) + 128 > want, 'counting the notes would raise the budget');
+    const counter = Object.assign(fakeRunner([], { countTokens: strictCount }), { contextTokens: 8192 });
+    assert.equal(await gp.replyTokensFor(counter, { previous: { template: explained } }), want);
+    // Refine with the heuristic's template in the editor.
+    const refine = Object.assign(fakeRunner([fence(ROUTES_FIX)], { countTokens: strictCount }), { contextTokens: 8192 });
+    await gp.refineCandidate({ engine: bridge, source: { samples: routes }, samples: routes, runner: refine, template: explained, generator: 'heuristic', failures: [] });
+    assert.equal(refine.calls[0].maxTokens, want);
+    // Generate's hybrid, from a failing draft that carries notes.
+    const noted = '<doc>\n' + 'Notes on how this draft was built: each route code has its own group. '.repeat(20) + '\n</doc>\n' + routeDraft(4);
+    assert.equal(gc.stripDoc(noted).trim(), routeDraft(4).trim());
+    const gen = Object.assign(fakeRunner([fence(ROUTES_FIX), fence(ROUTES_FIX)], { countTokens: strictCount }), { contextTokens: 8192 });
+    const real = gc.heuristicTemplate;
+    gc.heuristicTemplate = () => noted;
+    let res;
+    try {
+        res = await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner: gen, explain: true });
+    } finally {
+        gc.heuristicTemplate = real;
+    }
+    assert.ok(!res.heuristic.gate1.passed);
+    assert.equal(gen.calls.length, 2);
+    assert.equal(gen.calls[1].maxTokens, Math.ceil(strictCount(routeDraft(4)) * 1.5) + 128);
+}));
+
+test('noRoom names the draft only when the draft raised the reply budget', withEngine(async (t, bridge) => {
+    // A short draft keeps the floor: the message doesn't blame it.
+    const runner = Object.assign(fakeRunner([]), { contextTokens: 1500 });
+    const c = await gp.refineCandidate({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner, template: 'a {{ b }}\n', generator: 'model', failures: [] });
+    assert.match(c.error, /^no prompt fits the model's 1500-token context window with room for a 1024-token reply: the smallest prompt is \d+ tokens$/);
+    const long = await gp.refineCandidate({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner, template: routeDraft(7), generator: 'model', failures: [] });
+    assert.match(long.error, /\(the draft it rewrites needs that much\)/);
 }));

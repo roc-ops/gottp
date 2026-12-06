@@ -38,10 +38,13 @@
      * CreateMLCEngine's chatOpts override it (applied over the record's
      * overrides). Qwen2.5-Coder-3B supports 32K; 8192 costs about 36 KB of
      * KV cache a token (36 layers × 2 KV heads × 128 dims × K and V × f16),
-     * about 300 MB (kvCacheText). When it fails to load, the runner loads
-     * with fallbackContextTokens, the record's own 4096. replyTokens is the
-     * reply budget's floor: the model-only reply's budget, and the least a
-     * draft-rewriting reply gets (replyTokensFor).
+     * about 300 MB for the whole cache (kvCacheText), about 150 MB more
+     * than at 4096. When it runs out of GPU memory, the runner loads with
+     * fallbackContextTokens, the record's own 4096; a runner that reports no
+     * window is taken to have that one too. A model-only reply's budget is
+     * largeReplyTokens in a window of contextTokens or more, else
+     * replyTokens; replyTokens is also the least a draft-rewriting reply
+     * gets (replyTokensFor).
      */
     const MODEL = {
         id: 'Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC',
@@ -52,6 +55,7 @@
         fallbackContextTokens: 4096,
         kvCacheText: 'about 300 MB',
         replyTokens: 1024,
+        largeReplyTokens: 2048,
     };
 
     /** Characters per token for text other than digits, a deliberately low guess (CLI output and code tokenize densely). */
@@ -291,32 +295,58 @@
     }
 
     /**
-     * replyTokensFor is a run's reply budget (#607). A run that rewrites a
-     * template (opts.previous.template: a hybrid's heuristic draft, or a
-     * refined candidate) must have room to write it out again, so its
-     * budget is the draft's tokens × DRAFT_REPLY_FACTOR + DRAFT_REPLY_EXTRA;
-     * never under opts.replyTokens (default MODEL.replyTokens), which is a
-     * model-only run's budget.
+     * modelReplyTokens is a model-only run's reply budget in a context window
+     * of contextTokens: MODEL.largeReplyTokens from MODEL.contextTokens up
+     * (a route table's template needs it), else MODEL.replyTokens.
      */
-    async function replyTokensFor(runner, opts) {
+    function modelReplyTokens(contextTokens) {
+        return contextTokens >= MODEL.contextTokens ? MODEL.largeReplyTokens : MODEL.replyTokens;
+    }
+
+    /**
+     * replyBudget is a run's reply budget (#607), and whether a draft raised
+     * it. A model-only run gets opts.replyTokens, else modelReplyTokens of
+     * opts.contextTokens (else the runner's window). A run that rewrites a
+     * template (opts.previous.template: a hybrid's heuristic draft, or a
+     * refined candidate) must have room to write it out again: the draft's
+     * tokens as the prompt shows it (less its <doc>, GenerateCore.stripDoc,
+     * as buildMessages puts it there) × DRAFT_REPLY_FACTOR +
+     * DRAFT_REPLY_EXTRA, never under opts.replyTokens (default
+     * MODEL.replyTokens).
+     * @returns {Promise<{reply: number, byDraft: boolean}>}
+     */
+    async function replyBudget(runner, opts) {
+        const draft = opts.previous && opts.previous.template;
+        const shown = draft ? GC.stripDoc(String(draft)) : '';
+        if (!shown.trim()) {
+            return { reply: opts.replyTokens || modelReplyTokens(opts.contextTokens || runnerContextTokens(runner)), byDraft: false };
+        }
         const floor = opts.replyTokens || MODEL.replyTokens;
-        const draft = opts.previous && opts.previous.template;
-        if (!draft || !String(draft).trim()) return floor;
-        const n = await draftTokens(runner, String(draft));
-        return Math.max(floor, Math.ceil(n * DRAFT_REPLY_FACTOR) + DRAFT_REPLY_EXTRA);
+        const need = Math.ceil((await draftTokens(runner, shown)) * DRAFT_REPLY_FACTOR) + DRAFT_REPLY_EXTRA;
+        return need > floor ? { reply: need, byDraft: true } : { reply: floor, byDraft: false };
     }
 
-    /** runnerContextTokens is a runner's context window (ModelRunner.contextTokens), else MODEL.contextTokens. */
+    /** replyTokensFor is replyBudget's reply budget alone. */
+    async function replyTokensFor(runner, opts) {
+        return (await replyBudget(runner, opts)).reply;
+    }
+
+    /**
+     * runnerContextTokens is the context window prompts are fitted to: a
+     * runner's own (ModelRunner.contextTokens); MODEL.fallbackContextTokens
+     * (4096, the safe guess) for a runner that reports none; with no runner
+     * at all, MODEL.contextTokens, the window the panel's model asks for.
+     */
     function runnerContextTokens(runner) {
-        const n = runner && runner.contextTokens;
-        return typeof n === 'number' && n > 0 ? n : MODEL.contextTokens;
+        if (!runner) return MODEL.contextTokens;
+        const n = runner.contextTokens;
+        return typeof n === 'number' && n > 0 ? n : MODEL.fallbackContextTokens;
     }
 
-    /** noRoom says that no prompt fits the context window with fit's reply budget. */
-    function noRoom(fit, opts) {
-        const draft = opts.previous && opts.previous.template;
+    /** noRoom says that no prompt fits the context window with fit's reply budget; byDraft, that the draft set that budget. */
+    function noRoom(fit, byDraft) {
         return `no prompt fits the model's ${fit.contextTokens}-token context window with room for a ${fit.reply}-token reply` +
-            (draft ? ` (the draft it rewrites needs that much): the smallest prompt is ${fit.tokens} tokens` : `: the smallest prompt is ${fit.tokens} tokens`);
+            (byDraft ? ' (the draft it rewrites needs that much)' : '') + `: the smallest prompt is ${fit.tokens} tokens`;
     }
 
     /** failedCandidate is a candidate the model couldn't produce, ranked last. */
@@ -336,6 +366,12 @@
     /** withMeta adds the panel's fields to a checked candidate: id, label, the prompt's doc use. */
     function withMeta(c, meta) {
         return Object.assign(c, { id: nextId++, label: meta.label || c.generator, docUsed: !!meta.docUsed, docCut: !!meta.docCut, round: meta.round || 0 });
+    }
+
+    /** fallbackText says why a runner loaded with a smaller window than it asked for (ModelRunner.contextFallback), or nothing. */
+    function fallbackText(runner) {
+        const f = runner && runner.contextFallback;
+        return f && f.wanted ? ` (${f.wanted} didn't fit in GPU memory: ${f.reason || 'no reason given'})` : '';
     }
 
     /** shapeText says what a prompt shape shows: "1 sample, up to 25 lines". */
@@ -361,10 +397,10 @@
         // The window the model loaded with (ModelRunner.contextTokens),
         // unless the caller gives one; MODEL's when the runner doesn't say.
         opts = Object.assign({}, opts, { contextTokens: opts.contextTokens || runnerContextTokens(runner) });
-        const replyTokens = await replyTokensFor(runner, opts);
-        let fit = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens }));
+        const budget = await replyBudget(runner, opts);
+        let fit = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: budget.reply }));
         if (!fit.fits) {
-            return withMeta(failedCandidate(generator, noRoom(fit, opts)), { label: opts.label, round: opts.round });
+            return withMeta(failedCandidate(generator, noRoom(fit, budget.byDraft)), { label: opts.label, round: opts.round });
         }
         let template;
         let retried = null; // the first reply's budget, once retried for a "length" cut-off; true for an unclosed <group>
@@ -388,12 +424,19 @@
             const limit = `: it reached its ${fit.reply}-token reply limit`;
             if (retried) {
                 return failed(atLimit
-                    ? limit + (typeof retried === 'number' ? ` (after a retry that doubled it from ${retried})` : ' (again after a retry)')
+                    ? limit + (typeof retried === 'number' ? ` (after a retry that ${fit.reply === retried * 2 ? 'doubled' : 'raised'} it from ${retried})` : ' (again after a retry)')
                     : ': a <group> was never closed (again after a retry)');
             }
             if (atLimit) {
-                // The reply, not the prompt, ran out: give it twice the room.
-                const larger = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: fit.reply * 2 }));
+                // The reply, not the prompt, ran out: give it twice the room,
+                // or as much as the window has left beside the smallest prompt.
+                let larger = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: fit.reply * 2 }));
+                if (!larger.fits) {
+                    const room = larger.contextTokens - PROMPT_MARGIN_TOKENS - larger.tokens;
+                    if (room > fit.reply) {
+                        larger = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: room }));
+                    }
+                }
                 if (!larger.fits) {
                     return failed(`${limit}, and a ${larger.reply}-token reply leaves no room for the prompt in the model's ${larger.contextTokens}-token context window`);
                 }
@@ -619,6 +662,7 @@
             this.confirm = opts.confirm || (msg => window.confirm(msg));
             this.body = document.querySelector('#panel-generate .panel-body');
             this.runner = null; // a loaded ModelRunner
+            this.loadingRunner = null; // the ModelRunner loading, for the loading line
             this.modelState = 'none'; // none | loading | ready | failed
             this.modelProgress = null;
             this.candidates = [];
@@ -1158,6 +1202,7 @@
         async useRunner(runner) {
             if (!GC.isModelRunner(runner)) throw new TypeError('not a ModelRunner');
             this.modelState = 'loading';
+            this.loadingRunner = runner;
             this.modelProgress = { progress: 0, text: 'Starting…' };
             this.render();
             try {
@@ -1293,6 +1338,18 @@
             this.ui = ui;
         }
 
+        /**
+         * loadingLabel names the model loading: the runner's model id, and
+         * for the panel's own model the window it asks for and its cost.
+         */
+        loadingLabel() {
+            const r = this.loadingRunner;
+            if (!r || r.modelId === MODEL.id) {
+                return `${MODEL.label} with a context window of ${MODEL.contextTokens} tokens (its cache takes ${MODEL.kvCacheText} of GPU memory; if that doesn't fit, it loads with ${MODEL.fallbackContextTokens} tokens)`;
+            }
+            return r.modelId;
+        }
+
         renderModel() {
             const ui = this.ui;
             const s = this.modelState;
@@ -1300,8 +1357,8 @@
             ui.modelButton.textContent = s === 'failed' ? `Retry download (${MODEL.sizeText})` : `Download model (${MODEL.sizeText})`;
             ui.progress.hidden = s !== 'loading';
             if (s === 'loading' && this.modelProgress) ui.progress.value = String(this.modelProgress.progress || 0);
-            ui.modelLine.textContent = s === 'ready' ? `${this.runner.modelId} is loaded with a context window of ${this.contextTokens()} tokens: Generate adds a model candidate, and a hybrid when the heuristic draft fails gate 1.`
-                : s === 'loading' ? `Loading ${MODEL.label} with a context window of ${MODEL.contextTokens} tokens (its cache takes ${MODEL.kvCacheText} of GPU memory; it falls back to ${MODEL.fallbackContextTokens} tokens if that fails): ${(this.modelProgress && this.modelProgress.text) || ''}`
+            ui.modelLine.textContent = s === 'ready' ? `${this.runner.modelId} is loaded with a context window of ${this.contextTokens()} tokens${fallbackText(this.runner)}: Generate adds a model candidate, and a hybrid when the heuristic draft fails gate 1.`
+                : s === 'loading' ? `Loading ${this.loadingLabel()}: ${(this.modelProgress && this.modelProgress.text) || ''}`
                     : s === 'failed' ? `The model didn't load: ${(this.modelProgress && this.modelProgress.text) || ''}`
                         : `Optional: ${MODEL.label} runs in this browser. Nothing downloads until you click; it is cached for this site. Without it, the heuristic still runs.`;
         }
@@ -1317,7 +1374,9 @@
                 this.ui.docInfo.textContent = `${doc.length} characters.`;
                 return;
             }
-            const fit = fitPrompt(src.samples, { command: src.command, referenceDoc: doc, contextTokens: this.contextTokens() });
+            // As Generate's model candidate will fit it: the same window and reply budget.
+            const contextTokens = this.contextTokens();
+            const fit = fitPrompt(src.samples, { command: src.command, referenceDoc: doc, contextTokens, replyTokens: modelReplyTokens(contextTokens) });
             this.ui.docInfo.textContent = !fit.doc.used ? `${doc.length} characters: no room left in the model's context window after the samples and instructions, so it is left out.`
                 : fit.doc.cut ? `${doc.length} characters: the first ${fit.doc.chars} fit the model's context window with the samples and instructions.`
                     : `${doc.length} characters: all of it fits the model's context window.`;
