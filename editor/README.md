@@ -372,6 +372,7 @@ editor/
 │   ├── library-mode.js     # The editor with a parser library open
 │   ├── generate-core.js    # Generation core: heuristic, engine checks, ranking, prompts, provenance
 │   ├── generate-webllm.js  # The WebLLM ModelRunner (WebLLM imported only on the person's click)
+│   ├── generate-openai.js  # The model-server ModelRunner: Ollama, LM Studio, llama.cpp, vLLM (OpenAI-compatible API, #608)
 │   ├── generate-panel.js   # The ✨ Generate panel: candidates, failures, refine, schema, save
 │   ├── ttp-folding.js      # The Template pane's tag folding, group symbols and Enter between tags
 │   └── monaco-config.js    # Monaco Editor configuration
@@ -387,6 +388,7 @@ editor/
 │   ├── inputs.test.js        # Tests for inputs.js (and routing on the real engine)
 │   ├── library-store.test.js # Tests for library-store.js
 │   ├── generate-core.test.js # Tests for generate-core.js and generate-webllm.js (fakes; real engine)
+│   ├── generate-openai.test.js # Tests for generate-openai.js (a fake fetch per server) and the panel's model-server paths
 │   ├── generate-panel.test.js # Tests for generate-panel.js's pipeline (a fake model; real engine)
 │   ├── ttp-folding.test.js   # Tests for ttp-folding.js
 │   └── fakes.js              # File System Access and IndexedDB fakes
