@@ -1258,10 +1258,9 @@ res, err := ctx.Validate(doc) // res.Valid; res.Errors: [{path, rule, message}]
 - **JSON only.** Converting XML to RFC 7951 JSON is the caller's job.
 - **Known limits.** The validator is the one behind gate 2 and `ParseWithValidation`, with the gaps tracked in [#635](https://github.com/roc-ops/gottp/issues/635). **A pass is not proof of what these leave unchecked:**
   - leafrefs aren't checked (G7): a leafref pointing at no node is accepted, and OpenConfig list keys are leafrefs;
-  - there's no config/state choice (G9): config-only data fails on a mandatory leaf under `config false`;
-  - a `when` comparing an identityref with a prefixed literal is left undecided (G3), so the node under it is accepted.
+  - there's no config/state choice (G9): config-only data fails on a mandatory leaf under `config false`.
 
-  The package itself covers G4 (64-bit values in RFC 7951 string form), G5 (a module-qualified member is matched by its local name and its subtree validated; the error path uses the local name) and, through the error's path, G10 (the message of a missing node doesn't name its path, but `Path` does). A test (`yang.TestKnownLimits`) pins each of these, so a fix shows up as a failing test that asks for this list to be updated.
+  G3 is fixed in the validator ([#634](https://github.com/roc-ops/gottp/issues/634)): a `when` or `must` comparing an identityref with a prefixed literal compares the identities (see [Gate 2](#gate-2)). The package itself covers G4 (64-bit values in RFC 7951 string form), G5 (a module-qualified member is matched by its local name and its subtree validated; the error path uses the local name) and, through the error's path, G10 (the message of a missing node doesn't name its path, but `Path` does). A test (`yang.TestKnownLimits`) pins each of these, so a fix shows up as a failing test that asks for this list to be updated.
 - **Go only.** An error's message can quote values of the validated data, so anything that serves the errors beyond the validating process (a web front end, an MCP server) must guard them as the data. gottp has no CLI or MCP command for it for that reason.
 
 ## Library digest

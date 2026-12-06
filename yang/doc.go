@@ -64,12 +64,14 @@
 //     accepted. OpenConfig list keys are leafrefs.
 //   - There is no config/state choice (G9): data holding only config fails
 //     on a mandatory leaf under config false, such as OpenConfig's state.
-//   - A when that compares an identityref with a prefixed literal is left
-//     undecided (G3), so the node under it is accepted even when the
-//     condition is false.
 //
 // The package covers these gaps of #635 itself:
 //
+//   - G3 (fixed in roc-ops/gottp#634, in the validator): a when or must
+//     that compares an identityref with a literal written with a prefix
+//     ('ianaift:ethernetCsmacd') compares the identities, the prefix
+//     resolved in the expression's module, as RFC 7950 says (yangson
+//     compares the strings, which never match).
 //   - G4: an int64 or uint64 value in RFC 7951's string form is the
 //     integer it spells.
 //   - G5: a module-qualified member ("<module>:<name>", of a module of the
