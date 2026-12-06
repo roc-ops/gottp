@@ -203,8 +203,11 @@ func TestParseStream_StartLineDefaultMatchesParse(t *testing.T) {
 		name, input  string
 		wantDefaults bool
 	}{
-		{"empty input", "", true},
+		{"newline input", "\n", true},
 		{"no match", "IP MAC Kind Tag\n", true},
+		// An empty (0-byte) input is no input, as in TTP (#470): no record
+		// of defaults.
+		{"empty input", "", false},
 		{"matched", "IP MAC Kind Tag\n10.0.0.1 aaaa.bbbb.cccc cpe t1\n10.0.0.2 aaaa.bbbb.dddd emta\n", false},
 	}
 	for _, tc := range cases {
@@ -216,6 +219,10 @@ func TestParseStream_StartLineDefaultMatchesParse(t *testing.T) {
 				}
 				if len(got) == 1 && (got[0].srcRange != [2]int{0, 0} || got[0].groupPath != "e") {
 					t.Errorf("defaults record srcRange=%v groupPath=%q, want [0 0] \"e\"", got[0].srcRange, got[0].groupPath)
+				}
+			} else if tc.input == "" {
+				if len(want) != 0 || len(got) != 0 {
+					t.Fatalf("Parse = %v, ParseStream = %v, want no records", want, got)
 				}
 			} else if len(want) != 2 {
 				t.Fatalf("Parse = %v, want 2 records", want)

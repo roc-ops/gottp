@@ -241,7 +241,8 @@ const ifNoneTemplate = "<group void=\"\">\nNo interfaces configured {{ _start_ }
 // manifest marks it expect_empty; a marked sample with records fails too.
 func TestGate2EmptyOutput(t *testing.T) {
 	cases := map[string]fixture{
-		"empty sample":          {template: ifTemplate, schema: ifSchema, samples: map[string]string{"none": ""}, expected: map[string]string{"none": "[{}]"}},
+		"empty sample":          {template: ifTemplate, schema: ifSchema, samples: map[string]string{"none": ""}, expected: map[string]string{"none": "[]"}},
+		"newline sample":        {template: ifTemplate, schema: ifSchema, samples: map[string]string{"none": "\n"}, expected: map[string]string{"none": "[{}]"}},
 		"bound group no record": {template: ifNoneTemplate, schema: ifSchema, samples: map[string]string{"none": "No interfaces configured\n"}, expected: map[string]string{"none": "[{}]"}},
 	}
 	for name, f := range cases {
@@ -276,7 +277,7 @@ func TestGate2EmptyOutput(t *testing.T) {
 	})
 	t.Run("no schema, no gate 2", func(t *testing.T) {
 		plain := strings.Replace(ifTemplate, ` yang="example-os-1-2-3-a-show-interfaces-brief:interfaces/interface"`, "", 1)
-		if res := check(t, fixture{template: plain, samples: map[string]string{"none": ""}, expected: map[string]string{"none": "[{}]"}}); !res.Passed {
+		if res := check(t, fixture{template: plain, samples: map[string]string{"none": ""}, expected: map[string]string{"none": "[]"}}); !res.Passed {
 			t.Fatalf("without a schema gate 2 doesn't apply, want pass: %+v", res.Samples)
 		}
 	})

@@ -26,7 +26,7 @@
           "Text": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "Meta": "software_version: 1.2(3)A\nversion_source: asserted\nexpect_empty: true\n",
           "ExpectedPath": "example-os/1-2-3-a/show-arp/expected/core-2.json",
-          "Expected": "501de836b88be0a82b9af264bee8fa768a66abb5ac670b802bf7f696171b0e96",
+          "Expected": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
           "EvidencePath": "",
           "Evidence": ""
         }
@@ -42,7 +42,7 @@
     "kind": "test",
     "format_version": 1,
     "library_id": "6f2c1a9e-3b7d-4c5e-8a1f-2d4b6e8c0a13",
-    "library_digest": "sha256:84bc8688482d01d9b45683f95229c283554159add7403b2243ff4b8abb387646",
+    "library_digest": "sha256:a2ea03954d966d12c1fcd0323a22ed65f21b749075015937f2fc8786b294a6a8",
     "gottp_version": "v0.0.0-golden",
     "paths": [],
     "selection_empty": false,
@@ -64,7 +64,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "6f2c1a9e-3b7d-4c5e-8a1f-2d4b6e8c0a13",
-        "library_digest": "sha256:84bc8688482d01d9b45683f95229c283554159add7403b2243ff4b8abb387646",
+        "library_digest": "sha256:a2ea03954d966d12c1fcd0323a22ed65f21b749075015937f2fc8786b294a6a8",
         "parser": {
           "path": "example-os/1-2-3-a/show-arp",
           "platform": "Example OS",
