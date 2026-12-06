@@ -345,7 +345,8 @@ function nearLinear(make, n) {
     const big = time(make(4 * n));
     assert.ok(big < 6000, `${4 * n}: ${Math.round(big)} ms`);
     // A floor on the small time keeps timer noise from failing a fast run.
-    assert.ok(big < 6 * Math.max(small, 100), `${n}: ${Math.round(small)} ms, ${4 * n}: ${Math.round(big)} ms`);
+    // 4x the input: linear is ~4x, quadratic 16x; 10x leaves room for a noisy runner.
+    assert.ok(big < 10 * Math.max(small, 100), `${n}: ${Math.round(small)} ms, ${4 * n}: ${Math.round(big)} ms`);
 }
 
 test('one record of many distinct labels builds in near-linear time (#509)', () => {

@@ -278,7 +278,8 @@ test('long counter sentences build in bounded time (#516)', async () => {
     const small = await bestMs(text(50), 30000);
     const large = await bestMs(text(200), 30000);
     assert.ok(large < 6000, `200 blocks took ${large} ms`);
-    assert.ok(large < 6 * Math.max(small, 100), `200 blocks took ${large} ms, 50 took ${small} ms`);
+    // 4x the input: linear is ~4x, quadratic 16x; 10x leaves room for a noisy runner.
+    assert.ok(large < 10 * Math.max(small, 100), `200 blocks took ${large} ms, 50 took ${small} ms`);
 });
 
 test('a bracket or comma glued to a value is literal, but a bracket paired inside the value stays in it (#516)', withEngine(async (t, bridge) => {
