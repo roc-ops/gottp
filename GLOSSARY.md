@@ -124,6 +124,10 @@ _Avoid_: library version, release, revision
 The device operating-system family a self-validating parser is keyed to, such as Cisco IOS; the top level of a parser library.
 _Avoid_: vendor (a vendor has several platforms), OS (on its own)
 
+**Hardware**:
+The device model a sample was captured on, such as a chassis or line-card type. It is recorded with the sample for information only, and never selects a template, a schema revision or a version list.
+_Avoid_: model (clashes with YANG model), platform (an OS family), SKU
+
 **Schema bundle**:
 The YANG modules generated from a parser library's schemas for one platform: one module per command (or multi-input parser), with a revision for each distinct schema, a version list for each software version, and the templates rewritten to point into it. It is always regenerated from the library, never edited or stored in it.
 _Avoid_: YANG model, schema (for the whole bundle)
