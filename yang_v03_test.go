@@ -91,7 +91,7 @@ func warningLines(vr *yang.ValidationResult) []string {
 // #345: the ethernet container exists only for an ethernet interface.
 func TestYANGWhenEvaluated(t *testing.T) {
 	vr := parseV03(t, "interface lo0\n type t-v03:loopback\ninterface eth0\n type t-v03:ethernet\n", nil)
-	wantErrors(t, vr, "speed: Required field 'speed' is missing in item 1")
+	wantErrors(t, vr, "speed: Required field 'ethernet/speed' is missing in item 1")
 
 	vr = parseV03(t, "interface eth0\n type t-v03:ethernet\n speed 10G\n", nil)
 	wantErrors(t, vr)
@@ -112,7 +112,7 @@ func TestYANGFeatures(t *testing.T) {
 	input := "interface lo0\n type t-v03:loopback\n"
 	wantErrors(t, parseV03(t, input, nil))
 	wantErrors(t, parseV03(t, input, &ParseOptions{YANGModules: &YANGModules{Features: []string{"t-v03:lldp"}}}),
-		"enabled: Required field 'enabled' is missing in item 0")
+		"enabled: Required field 'lldp/enabled' is missing in item 0")
 
 	withLLDP := input + " lldp true\n"
 	wantErrors(t, parseV03(t, withLLDP, nil))
@@ -131,7 +131,7 @@ func TestYANGFeatures(t *testing.T) {
 		t.Fatal(err)
 	}
 	vr := res.ValidationResults["interfaces.interface*"]
-	wantErrors(t, vr, "enabled: Required field 'enabled' is missing in item 0")
+	wantErrors(t, vr, "enabled: Required field 'lldp/enabled' is missing in item 0")
 	if got := warningLines(vr); len(got) != 1 || got[0] != ": YANGModules.Features names nope, which no loaded YANG module defines; ignored" {
 		t.Errorf("unknown feature warnings %q", got)
 	}

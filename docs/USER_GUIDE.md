@@ -563,10 +563,11 @@ Field 'mtu' has invalid type string in item 0, expected uint16
 Errors:
 
 - a missing key leaf of a list entry, with `ParseOptions.YANGStrictListKeys` (`List key 'name' is missing in item 0`)
-- a missing `mandatory` leaf (`Required field 'vrf' is missing in item 1`), including one inside a non-presence container the record doesn't hold, which exists whenever its parent does. An absent presence container, list or case is not required.
+- a missing `mandatory` leaf (`Required field 'vrf' is missing in item 1`), including one inside a non-presence container the record doesn't hold, which exists whenever its parent does. An absent presence container, list or case is not required. A node below the record is named by its path from the record (`Required field 'state/oper' is missing in item 0`) ([#635](https://github.com/roc-ops/gottp/issues/635))
 - `min-elements` and `max-elements` of lists and leaf-lists inside a record (`Field 'vlans' has 5 entries, more than max-elements 4 in item 0`)
 - `min-elements` and `max-elements` of the list the path names, counted per list instance in the final results (`List 'interface' has 3 entries in the results at 'interfaces.interface' of input 'in', more than its max-elements 2`); an error only where it is certain (a place can hold fewer entries than a list split across places), else a warning that says why ([#343](https://github.com/roc-ops/gottp/issues/343))
-- the type of each leaf. Integer leaves reject fractions. Integers past the int64 range, up to the uint64 maximum, are compared exactly.
+- the type of each leaf. Integer leaves reject fractions. Integers past the int64 range, up to the uint64 maximum, are compared exactly. An `int64`, `uint64` or `decimal64` value may also be a string in RFC 7951's form (`"18446744073709551615"`, `"1.25"`; no spaces or exponent) ([#635](https://github.com/roc-ops/gottp/issues/635))
+- `leafref` values: of the target's type, restrictions included, and, unless `require-instance false`, the value of a node the path selects (`Field 'name' value "x" has no leafref target: no node at ../config/name has this value (require-instance) in item 0`). Only a path that stays inside the record is decided; see Warnings ([#635](https://github.com/roc-ops/gottp/issues/635))
 - `range` (`Field 'mtu' value is out of range in item 1`), and a union member type's `range` and `length`: the value must be valid for one member type, restrictions included
 - `length`, counted in characters, not bytes: `héllo wörld` is 11 long
 - `pattern`, as a whole-value match. A pattern RE2 can't express gives a warning and is not checked.
@@ -579,7 +580,8 @@ A `uses` statement's `refine` applies: its `presence`, `mandatory`, `if-feature`
 
 Warnings:
 
-- a field the schema doesn't define (`Field 'extra' not defined in YANG schema`)
+- a field the schema doesn't define (`Field 'extra' not defined in YANG schema`). A field named `<module>:<name>`, as RFC 7951 names an augment's node, is that node, checked as such; a qualifier naming another module is not
+- a leafref whose path leaves the record (an absolute path, or `..` above it): another group or input may hold the node it points at, so gottp can't check the value, and says so (`Field 'peer' is a leafref to /if:interfaces/if:interface/if:name, which the record can't show (the path leaves the record, or the record holds only part of its data), so its value isn't checked: ...`). So does one in a record that holds only part of its data (`itemize` with child groups), where the node may come later
 - a missing key leaf of a list entry, without `YANGStrictListKeys`: one warning per list and key, counting the entries of every input (`List key 'name' is missing in 120 of 400 items (first: item 3); YANG requires it in instance data`). A nested group counts per parent result (`name[N]`). A later step often assigns the key, so it is not an error by default.
 
 Not checked:

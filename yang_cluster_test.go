@@ -170,8 +170,8 @@ func TestYANGMandatoryLeafInAbsentContainer(t *testing.T) {
 port {{ name }}
 </group>`, input, false)
 	wantErrors(t, vr["ports*"],
-		"oper: Required field 'oper' is missing in item 0",
-		"oper: Required field 'oper' is missing in item 1")
+		"oper: Required field 'state/oper' is missing in item 0",
+		"oper: Required field 'state/oper' is missing in item 1")
 	if p := vr["ports*"].Errors[0].Path; p != "t-ifs:ports/port/state" {
 		t.Errorf("error path %q, want t-ifs:ports/port/state", p)
 	}
@@ -184,7 +184,7 @@ port {{ name }}
  oper {{ oper }}
  </group>
 </group>`, input, false)
-	wantErrors(t, vr["ports*"], "oper: Required field 'oper' is missing in item 1")
+	wantErrors(t, vr["ports*"], "oper: Required field 'state/oper' is missing in item 1")
 }
 
 // #123: a union member's range decides whether a number is of that member
