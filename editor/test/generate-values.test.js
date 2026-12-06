@@ -275,8 +275,8 @@ test('a unit that differs between records is captured and named from its number 
 test('long counter sentences build in bounded time (#516)', async () => {
     const sentence = n => Array.from({ length: n }, (_, k) => `${k} counter${String.fromCharCode(97 + (k % 26))} errors`).join(', ');
     const text = k => Array.from({ length: k }, (_, i) => `Port ${i} is up\n  ${sentence(120)}\n  Uptime is 1 day, 2 hours, ${i % 60} minutes\n  Last change Tue May 22 22:32:30.765 UTC`).join('\n') + '\n';
-    const small = await buildMs(text(50), 30000);
-    const large = await buildMs(text(200), 30000);
+    const small = await bestMs(text(50), 30000);
+    const large = await bestMs(text(200), 30000);
     assert.ok(large < 6000, `200 blocks took ${large} ms`);
     assert.ok(large < 6 * Math.max(small, 100), `200 blocks took ${large} ms, 50 took ${small} ms`);
 });
@@ -514,6 +514,17 @@ test('a label-less compact duration is named duration (#514)', () => {
 });
 
 // ---------------------------------------------------------------- timing
+
+/**
+ * bestMs is the fastest of runs buildMs timings of text (#614): a shared CI
+ * runner's noise only ever adds time, so the minimum is the closest to the
+ * real cost, and a ratio of minimums doesn't trip on one slow run.
+ */
+async function bestMs(text, limitMs, runs = 3) {
+    let best = Infinity;
+    for (let i = 0; i < runs; i++) best = Math.min(best, await buildMs(text, limitMs));
+    return best;
+}
 
 /** buildMs builds text's template in a worker and returns how long it took, or rejects after limitMs. */
 function buildMs(text, limitMs) {
