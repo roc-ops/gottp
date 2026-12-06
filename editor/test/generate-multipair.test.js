@@ -266,6 +266,18 @@ test('padded pairs: a glued label with a digit in the colon column is one of the
     for (const v of values(r.samples[0].output)) assert.notEqual(v, 'IPv6:', tpl);
 }));
 
+// Seen once, its digit word is captured (gate 1 wants a digit word seen
+// once captured) as a label field of its own, its colon after it.
+test('padded pairs: one glued label with a digit keeps its colon and its value in the record', withEngine(async (t, bridge) => {
+    const one = SESSION6.split('\n\n')[0] + '\n';
+    const tpl = gc.heuristicTemplate([{ name: 's1', text: one }]);
+    assert.doesNotMatch(tpl, /undefined/, tpl);
+    const r = await check(bridge, [one], tpl);
+    const [rec] = records(r.samples[0].output, 'username');
+    assert.ok(Object.values(rec).includes('2001:db8:1234:1::5678'), tpl);
+    for (const v of values(r.samples[0].output)) assert.notEqual(v, 'IPv6:', tpl);
+}));
+
 // Later pairs of one label after different lead labels ("State" after
 // "Primary server" and after "Secondary server") are fields of their own,
 // never one list (review 1 of #602).

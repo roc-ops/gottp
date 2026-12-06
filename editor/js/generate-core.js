@@ -5416,7 +5416,13 @@
                 const { glued, labelGlued } = src[0].pkv;
                 const more = src[0].pkv.more || [];
                 const parts = words.map((w, i) => (/\d/.test(w) && !(lit && litWord(w)) ? { name: labelNames[i], type: 're', re: reLiteral(w) } : { lit: w }));
-                if (labelGlued && !glued) parts[parts.length - 1].lit += ':';
+                // A glued label's colon follows its last word, literal or
+                // captured ("Assigned {{ …_label }}:", review 1 of #602).
+                const last = parts[parts.length - 1];
+                if (labelGlued && !glued) {
+                    if (last.lit !== undefined) last.lit += ':';
+                    else last.suffix = ':';
+                }
                 else if (!glued) parts.push({ lit: ':' });
                 // A value before another pair that ends in the same "," or
                 // ";" on every line ("Mdi : AUTO,  Clock : -") has it as
