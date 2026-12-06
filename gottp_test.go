@@ -20,7 +20,7 @@ func TestCompiledTemplate_GetWarnings(t *testing.T) {
 def test(data):
     return f"{data}"
 </macro>
-<group name="test">test</group>
+<group name="test">test {{ x }}</group>
 </template>`,
 			wantWarnings:   true,
 			wantFString:    true,
@@ -34,7 +34,7 @@ def test(data):
 def test():
     return "hello" "world"
 </macro>
-<group name="test">test</group>
+<group name="test">test {{ x }}</group>
 </template>`,
 			wantWarnings:   false,
 			wantFString:    false,
@@ -47,7 +47,7 @@ def test():
 def test(data):
     return str(data) + ".txt"
 </macro>
-<group name="test">test</group>
+<group name="test">test {{ x }}</group>
 </template>`,
 			wantWarnings:   false,
 			wantFString:    false,
@@ -93,7 +93,7 @@ def test(data):
 }
 
 func TestCompiledTemplate_GetWarnings_EmptyTemplate(t *testing.T) {
-	compiled, err := CompileTemplate(`<template><group name="test">test</group></template>`)
+	compiled, err := CompileTemplate(`<template><group name="test">test {{ x }}</group></template>`)
 	if err != nil {
 		t.Fatalf("Failed to compile template: %v", err)
 	}

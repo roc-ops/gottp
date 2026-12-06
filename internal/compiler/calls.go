@@ -291,6 +291,9 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 	_, named := g.Attributes["name"]
 	scope := parser.GroupLabel(g.Name, named, parent)
 	for _, cp := range g.Patterns {
+		if w := noVariableWarning(scope, cp); w != "" {
+			c.warnings = append(c.warnings, w)
+		}
 		for _, name := range variableNames(cp) {
 			if err := c.variable(scope, cp.Variables[name]); err != nil {
 				return err
@@ -1275,6 +1278,22 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 		before = name
 	}
 	return ""
+}
+
+// ttpVariable is Python TTP's test for a variable on a template line
+// (group.get_regexes): a line it doesn't match has no variable.
+var ttpVariable = regexp.MustCompile(`{{([\S\s]+?)}}`)
+
+// noVariableWarning is the warning for a template line with no {{ }}
+// variable, or "" for another line (#430). Python TTP skips such a line, so
+// it never matches, and logs "variable not found in line"; gottp skips it
+// too. Blank lines and ## comments are no template lines, as in TTP.
+func noVariableWarning(scope string, cp *pattern.CompiledPattern) string {
+	line := strings.TrimRight(cp.Original, " \t\r\n")
+	if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimLeft(line, " \t"), "##") || ttpVariable.MatchString(line) {
+		return ""
+	}
+	return fmt.Sprintf("%s, line %q: line has no variables and never matches; add {{ _start_ }} to match it as literal text (Python TTP skips it too, and logs \"variable not found in line\")", scope, strings.TrimSpace(line))
 }
 
 // exactVariable reports whether cp has a standalone {{ _exact_ }} or
