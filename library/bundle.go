@@ -1408,6 +1408,9 @@ func PublicationFiles(fsys fs.FS, pubs []PublicationRecord) ([]File, error) {
 				continue
 			}
 			rc.Revisions[p.Revision] = rec
+			// A published revision is no draft. (#657 keeps its based_on
+			// in the record.)
+			delete(rc.Drafts, p.Revision)
 			changed = true
 		}
 		if !changed {

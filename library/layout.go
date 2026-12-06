@@ -111,10 +111,23 @@ func ParseTemplatesConfig(data []byte) (*TemplatesConfig, error) {
 }
 
 // RevisionsConfig is a command folder's schema.yaml: the publication
-// record of each published schema revision, by number. A revision with no
-// entry is a draft.
+// record of each published schema revision, by number, and what each draft
+// revision was made from. A revision with no entry under revisions is a
+// draft.
 type RevisionsConfig struct {
-	Revisions map[int]Publication `yaml:"revisions"`
+	// Drafts records, for a draft revision, the revision it was created
+	// from (ADR 0006): its label is classified against that one when it
+	// is published. A module's first revision, and a draft made before
+	// this was recorded, has no entry.
+	Drafts map[int]Draft `yaml:"drafts,omitempty"`
+	// Revisions are the publication records.
+	Revisions map[int]Publication `yaml:"revisions,omitempty"`
+}
+
+// Draft is what schema.yaml records of a draft revision.
+type Draft struct {
+	// BasedOn is the number of the revision the draft was created from.
+	BasedOn int `yaml:"based_on"`
 }
 
 // Publication is a published revision's record: the date a schema bundle
@@ -148,6 +161,17 @@ func ParseRevisionsConfig(data []byte) (*RevisionsConfig, error) {
 			return nil, fmt.Errorf("revisions.%d.date %q is missing or not a date (YYYY-MM-DD)", n, r.Date)
 		case !sha256Re.MatchString(r.SHA256):
 			return nil, fmt.Errorf("revisions.%d.sha256 %q is missing or not 64 lowercase hex digits", n, r.SHA256)
+		}
+	}
+	for _, n := range sortedNumbers(c.Drafts) {
+		d := c.Drafts[n]
+		switch _, published := c.Revisions[n]; {
+		case n < 1:
+			return nil, fmt.Errorf("drafts.%d: a revision number is 1 or more", n)
+		case published:
+			return nil, fmt.Errorf("drafts.%d: revision %d is published (it has a record under revisions), so it isn't a draft", n, n)
+		case d.BasedOn < 1 || d.BasedOn == n:
+			return nil, fmt.Errorf("drafts.%d.based_on %d: name the revision it was created from, 1 or more and not itself", n, d.BasedOn)
 		}
 	}
 	return &c, nil
