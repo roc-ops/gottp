@@ -204,7 +204,7 @@ func TestReduceUnmatchedLine(t *testing.T) {
 	if res.LinesBefore != 12 || res.LinesAfter != 1 || res.BudgetExhausted || res.ParseRuns < 2 {
 		t.Fatalf("counts: %+v", res)
 	}
-	if strings.Count(res.Input, "\n") != 1 || !strings.HasPrefix(res.Input, "% flap from ") || !strings.Contains(res.Input, "203.0.113.9") {
+	if strings.Count(res.Input, "\n") != 1 || !strings.HasPrefix(res.Input, "% ") || !strings.Contains(res.Input, " from ") || !strings.HasSuffix(res.Input, " 203.0.113.9\n") || len(res.Input) != len("% flap from lab-sw07 at 203.0.113.9\n") {
 		t.Fatalf("reduced input %q", res.Input)
 	}
 	if res.Report.Input != res.Input || res.Report.Sample != res.Sample || res.Report.ContextSamples != nil {
@@ -283,7 +283,7 @@ func TestReduceMultiInputDropsACapture(t *testing.T) {
 	if res.Failure.Rule != parser.RuleUnmatchedLine || res.Failure.Input != "interfaces" {
 		t.Fatalf("reproduces %+v", res.Failure)
 	}
-	if res.Inputs["interfaces"] != "truncated\n" || res.Inputs["version"] != "" || len(res.Inputs) != 2 {
+	if len(res.Inputs["interfaces"]) != len("truncated\n") || strings.Contains(res.Inputs["interfaces"], "truncated") || res.Inputs["version"] != "" || len(res.Inputs) != 2 {
 		t.Fatalf("reduced inputs %q", res.Inputs)
 	}
 	if len(res.DroppedInputs) != 1 || res.DroppedInputs[0] != "version" {
@@ -292,7 +292,7 @@ func TestReduceMultiInputDropsACapture(t *testing.T) {
 	if res.LinesBefore != 11 || res.LinesAfter != 1 || res.Input != "" {
 		t.Fatalf("counts %+v", res)
 	}
-	if res.Report.Inputs == nil || res.Report.Inputs["interfaces"] != "truncated\n" {
+	if res.Report.Inputs == nil || res.Report.Inputs["interfaces"] != res.Inputs["interfaces"] {
 		t.Fatalf("report inputs %q", res.Report.Inputs)
 	}
 }
@@ -385,11 +385,15 @@ func TestReduceWithoutAKeyUsesAFreshOne(t *testing.T) {
 }
 
 // TestReduceRefusesALeak: a short host name the anonymizer replaces only
-// where the template captured it still stands on the unmatched line the
-// reduction keeps: no sample.
+// where a hostname variable captured it still stands, captured by another
+// variable, on the matched line the reduction keeps: no sample.
 func TestReduceRefusesALeak(t *testing.T) {
-	f := redLib(t, nil)
-	text := redNeighbors(6, map[int]string{2: "neighbor 198.51.100.2 host sw9 state Established", 5: "% flap from sw9"})
+	// Two groups match a line with "via": a double match.
+	via := "<group name=\"via*\">\nneighbor {{ ip | IP }} host {{ hostname | re(\"[a-z0-9.-]+\") }} state {{ state | WORD }} via {{ via | WORD }}\n</group>\n" +
+		"<group name=\"gw*\">\nneighbor {{ peer | IP }} host {{ hostname | re(\"[a-z0-9.-]+\") }} state {{ state | WORD }} via {{ gateway | WORD }}\n</group>\n"
+	f := redLib(t, map[string]string{redNbrDir + "/template.ttp": redNbrTmpl + via})
+	text := redNeighbors(6, map[int]string{2: "neighbor 198.51.100.2 host sw9 state Established", 5: "neighbor 198.51.100.5 host lab-sw05 state Established via sw9"})
+	failureOf(t, f, redNbrDir, text, parser.RuleDoubleMatch)
 	res, err := guard.Reduce(f, &guard.ReduceOptions{Parser: redNbrDir, Text: []byte(text), Key: testKey})
 	var re *guard.ReduceError
 	if res != nil || !errors.As(err, &re) || re.Check != guard.ReduceCheckLeak {
@@ -398,4 +402,64 @@ func TestReduceRefusesALeak(t *testing.T) {
 	if strings.Contains(err.Error(), "sw9") {
 		t.Fatalf("the error holds the value: %v", err)
 	}
+}
+
+// Round 1 (#645): a line no template line matches keeps only vocabulary
+// words, template words and what the pattern layer reads; every other word
+// is a fake of its shape.
+func TestReduceMasksUnmatchedLines(t *testing.T) {
+	f := redLib(t, nil)
+	for _, c := range []struct {
+		line string
+		gone []string
+	}{
+		{"% BGP flap from peer edge-rtr-denver, chassis FOC2231X0QZ, cust Acme Savings Bank", []string{"rtr", "denver", "FOC2231X0QZ", "Savings"}}, // "edge", "acme" and "bank" are vocabulary words: they stay
+		{"% seen denver01 again", []string{"denver01"}},
+		{"% resolved core1.fabrikam-isp.com", []string{"core1", "fabrikam", "isp"}},
+		{"% station 001B2C3D4E5F", []string{"001B2C3D4E5F"}},
+		{"% cookie 0x0a141e28", []string{"0x0a141e28", "0a141e28"}},
+		{"% addr 10-20-30-40", []string{"10-20-30-40"}},
+		{"% name ip-10-20-30-40", []string{"10-20-30-40"}},
+		{"% flap from lab_sw03", []string{"lab_sw03", "sw03"}},
+	} {
+		// lab-sw03 is captured on line 3 (redNeighbors), lab_sw03 isn't.
+		text := redNeighbors(8, map[int]string{5: c.line})
+		for _, budget := range []int{0, 1} {
+			opts := guard.ReduceOptions{Parser: redNbrDir, Text: []byte(text), Budget: budget}
+			res := reduce(t, f, opts)
+			data, _ := json.Marshal(struct {
+				Input   string
+				Failure parser.Failure
+				Report  parser.FailureReport
+			}{res.Input, res.Failure, res.Report})
+			for _, g := range c.gone {
+				if tokenIn(string(data), g) {
+					t.Errorf("%q (budget %d): %q stands in the result:\n%s", c.line, budget, g, res.Input)
+				}
+			}
+			if budget == 1 && (!res.BudgetExhausted || res.LinesAfter != 8) {
+				t.Errorf("budget 1: %+v", res)
+			}
+		}
+	}
+}
+
+// tokenIn reports whether tok stands in s as a whole run of letters and
+// digits.
+func tokenIn(s, tok string) bool {
+	for i := 0; ; {
+		j := strings.Index(s[i:], tok)
+		if j < 0 {
+			return false
+		}
+		a, b := i+j, i+j+len(tok)
+		if (a == 0 || !alnum(s[a-1])) && (b == len(s) || !alnum(s[b])) {
+			return true
+		}
+		i = a + 1
+	}
+}
+
+func alnum(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }

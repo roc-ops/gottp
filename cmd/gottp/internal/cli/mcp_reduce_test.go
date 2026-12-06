@@ -2,7 +2,9 @@ package cli_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -20,7 +22,7 @@ func TestMCPReduce(t *testing.T) {
 	if r.isError {
 		t.Fatalf("reduce: %s", r.text)
 	}
-	if r.data["kind"] != "reduce" || r.data["input"] != "stray\n" || r.data["lines_before"] != float64(4) || r.data["library_id"] == nil {
+	if r.data["kind"] != "reduce" || !regexp.MustCompile(`^[a-z]{5}\n$`).MatchString(fmt.Sprint(r.data["input"])) || r.data["input"] == "stray\n" || r.data["lines_before"] != float64(4) || r.data["library_id"] == nil {
 		t.Fatalf("reduce: %s", r.text)
 	}
 	var doc any
@@ -60,7 +62,7 @@ func TestMCPReduceAnonymize(t *testing.T) {
 	if !strings.HasPrefix(r.text, "ANONYMIZED:") || r.meta["gottp/anonymized"] != true {
 		t.Fatalf("not labelled: %s", r.text)
 	}
-	if !strings.Contains(r.text, `"input": "% flap from `) {
+	if !strings.Contains(r.text, `"input": "% `) {
 		t.Fatalf("reduce: %s", r.text)
 	}
 	for _, v := range realValues {

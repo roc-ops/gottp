@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -32,12 +33,16 @@ func reduceSample(t *testing.T, dir string, special map[int]string) string {
 	return p
 }
 
+var totalRe = regexp.MustCompile(`^Total: \d\d interfaces\n$`)
+
 func TestReducePrintsTheReducedSample(t *testing.T) {
 	root, samples := parseLibrary(t)
 	file := reduceSample(t, samples, map[int]string{7: "Total: 12 interfaces"})
 	before := treeSnapshot(t, root)
 	r := run(t, root, "reduce", parseParser, file)
-	if r.code != 0 || r.stdout != "Total: 12 interfaces\n" {
+	// "Total" and "interfaces" are vocabulary words; the number, on a line
+	// no template line matches, is a fake of its shape.
+	if r.code != 0 || !totalRe.MatchString(r.stdout) {
 		t.Fatalf("reduce: %+v", r)
 	}
 	if !strings.Contains(r.stderr, "unmatched-line") || !strings.Contains(r.stderr, "fp1:") || !strings.Contains(r.stderr, "1 of 12 lines") {
@@ -62,7 +67,7 @@ func TestReducePrintsTheReducedSample(t *testing.T) {
 	if err := s.Validate(doc); err != nil {
 		t.Fatalf("doesn't fit the result schema: %v\n%s", err, r.stdout)
 	}
-	if doc["kind"] != "reduce" || doc["input"] != "Total: 12 interfaces\n" || doc["lines_before"] != float64(12) || doc["library_id"] == nil {
+	if doc["kind"] != "reduce" || !totalRe.MatchString(fmt.Sprint(doc["input"])) || doc["lines_before"] != float64(12) || doc["library_id"] == nil {
 		t.Fatalf("result: %s", r.stdout)
 	}
 }
@@ -132,7 +137,7 @@ func TestReduceMultiInput(t *testing.T) {
 		"ver.txt": "Example OS Software, Version 1.2(3)A\nlab-rtr-alpha uptime is 3 days\n",
 	})
 	r := run(t, root, "reduce", "example-os/1-2-3-a/interfaces-with-version", "--input", "interfaces="+filepath.Join(caps, "if.txt"), "--input", "version="+filepath.Join(caps, "ver.txt"))
-	if r.code != 0 || r.stdout != "--- input interfaces\ntruncated\n--- input version\n" || !strings.Contains(r.stderr, "doesn't need input version") {
+	if r.code != 0 || !regexp.MustCompile(`^--- input interfaces\n[a-z]{9}\n--- input version\n$`).MatchString(r.stdout) || strings.Contains(r.stdout, "truncated") || !strings.Contains(r.stderr, "doesn't need input version") {
 		t.Fatalf("reduce: %+v", r)
 	}
 }

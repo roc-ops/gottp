@@ -6,10 +6,13 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/roc-ops/gottp/parser"
 )
@@ -152,8 +155,11 @@ func (r *ReduceResult) SetLibrary(id, digest string) {
 // smallest reproduction found and saying so.
 //
 // The result is then anonymized with the anonymizer (Anonymize, the
-// input's own values replaced in it too), parsed again to confirm the
-// fingerprint still shows, checked for any value the guard finds in the
+// input's own values replaced in it too; in place of its self-check that
+// the output stays the same, the fingerprint must still show), every word
+// on a line no template line matches is replaced by a fake of its shape,
+// vocabulary and template words kept (maskUnmatched), and it is parsed
+// again to confirm the fingerprint still shows, checked for any value the guard finds in the
 // input, and run through the sample guard (CheckOutput) with the fakes
 // accepted. Any of these failing is an error and no sample: a
 // *ReduceError, or a *Blocked error for a guard block. It never returns a
@@ -493,12 +499,41 @@ func (r *reducer) shows(texts map[string][]byte) bool {
 // search reduces the captures: the seeds, then each capture, the failure's
 // first.
 func (r *reducer) search(f parser.Failure, sm *parser.SourceMap) {
-	ci := 0
+	// ci is the failure's capture; -1 when a set's failure names none
+	// (no seed then, and every capture is reduced alike).
+	ci := -1
 	for i, c := range r.caps {
 		if c.input == f.Input {
 			ci = i
 		}
 	}
+	if ci >= 0 {
+		r.seed(ci, f, sm)
+	}
+	var order []int
+	if ci >= 0 {
+		order = append(order, ci)
+	}
+	for i := range r.caps {
+		if i != ci {
+			order = append(order, i)
+		}
+	}
+	for _, i := range order {
+		if r.exhausted {
+			return
+		}
+		if r.multi && i != ci && len(r.caps[i].keep) > 0 && r.test(i, nil) {
+			r.caps[i].keep = nil
+			continue
+		}
+		r.caps[i].keep = r.ddmin(i, r.caps[i].keep)
+	}
+}
+
+// seed tries the failure's own lines of capture ci, then those with their
+// groups' lines (contextLines), as the starting point of the search.
+func (r *reducer) seed(ci int, f parser.Failure, sm *parser.SourceMap) {
 	c := r.caps[ci]
 	var seed []int
 	for _, l := range f.Lines {
@@ -516,22 +551,6 @@ func (r *reducer) search(f parser.Failure, sm *parser.SourceMap) {
 		} else if ctx := contextLines(sm, c.input, seed, f); len(ctx) > len(seed) && len(ctx) < len(c.keep) && r.test(ci, ctx) {
 			c.keep = ctx
 		}
-	}
-	order := []int{ci}
-	for i := range r.caps {
-		if i != ci {
-			order = append(order, i)
-		}
-	}
-	for _, i := range order {
-		if r.exhausted {
-			return
-		}
-		if r.multi && i != ci && len(r.caps[i].keep) > 0 && r.test(i, nil) {
-			r.caps[i].keep = nil
-			continue
-		}
-		r.caps[i].keep = r.ddmin(i, r.caps[i].keep)
 	}
 }
 
@@ -721,6 +740,11 @@ func (r *reducer) anonymize(fsys fs.FS, key []byte, texts map[string][]byte, opt
 			}
 		}
 	}
+	// The lines no template line matches: the anonymizer sees no value
+	// in them but what the pattern layer finds, so every other word goes.
+	if err := r.maskUnmatched(key, anon); err != nil {
+		return nil, nil, err
+	}
 	// No value the guard finds in the input may stand in the result.
 	var srcFiles []string
 	for _, c := range r.caps {
@@ -788,4 +812,122 @@ func leaks(text string, values []FoundValue) bool {
 		}
 	}
 	return false
+}
+
+// maskUnmatched rewrites, in place, every line of texts that no template
+// line matches in their parse (its source map shows no match): each run of
+// letters and digits on it becomes a fake of the same shape made from key
+// (Anonymizer.word: a letter stays a letter of its case, a digit a digit,
+// the length kept), unless it is a word of the vocabulary (commonWord, in
+// any case) or a word of the template, which the report carries anyway.
+// Punctuation and whitespace stay, so "edge-rtr-denver" fakes each part.
+// What the pattern layer reads (addresses, MACs, emails, secrets) stays as
+// the anonymizer left it: replaced, accepted, or never flagged. The
+// fingerprint must still reproduce on the result; if not, it is a
+// ReduceError and there is no sample.
+func (r *reducer) maskUnmatched(key []byte, texts map[string][]byte) error {
+	res, err := r.parse(texts, true)
+	if err != nil {
+		return err
+	}
+	if res.SourceMap == nil {
+		// No output, so no source map: every line counts as unmatched.
+		res.SourceMap = &parser.SourceMap{}
+	}
+	an, err := NewAnonymizer(key)
+	if err != nil {
+		return err
+	}
+	words := map[string]bool{}
+	for _, w := range strings.FieldsFunc(string(r.p.Template), func(c rune) bool { return !unicode.IsLetter(c) && !unicode.IsDigit(c) }) {
+		words[w] = true
+	}
+	keep := func(w string) bool { return words[w] || commonWord(w) }
+	changed := false
+	for _, c := range r.caps {
+		matched := map[int]bool{}
+		for _, in := range res.SourceMap.Inputs {
+			if in.Input != c.input {
+				continue
+			}
+			for _, l := range in.Lines {
+				if l.Matched || len(l.Matches) > 0 {
+					matched[l.Line] = true
+				}
+			}
+		}
+		lines := strings.Split(string(texts[c.input]), "\n")
+		for i, l := range lines {
+			if matched[i+1] || strings.TrimSpace(l) == "" {
+				continue
+			}
+			if m := an.maskLine(l, keep); m != l {
+				lines[i], changed = m, true
+			}
+		}
+		texts[c.input] = []byte(strings.Join(lines, "\n"))
+	}
+	if !changed {
+		return nil
+	}
+	if !r.shows(texts) {
+		return &ReduceError{Check: ReduceCheckAnonymize, Message: "the sample with the words of its unmatched lines replaced by fakes doesn't show the failure any more, so there is no reduction to return"}
+	}
+	return nil
+}
+
+// maskLine replaces each run of letters and digits of line that keep
+// doesn't keep by a fake of its shape (word), leaving what the pattern
+// layer reads, and addresses it never flags, as they are.
+func (a *Anonymizer) maskLine(line string, keep func(string) bool) string {
+	var spans [][2]int
+	for _, h := range patternHits(line) {
+		spans = append(spans, [2]int{h.col, h.col + len(h.value)})
+	}
+	for _, re := range []*regexp.Regexp{ipv4Re, ipv6Re, macColonRe, macDashRe, macDottedRe, macHuaweiRe, emailRe} {
+		for _, m := range re.FindAllStringIndex(line, -1) {
+			if keptAddress(line[m[0]:m[1]]) {
+				spans = append(spans, [2]int{m[0], m[1]})
+			}
+		}
+	}
+	inSpan := func(i int) int {
+		for _, sp := range spans {
+			if i >= sp[0] && i < sp[1] {
+				return sp[1]
+			}
+		}
+		return -1
+	}
+	var b strings.Builder
+	var run []rune
+	flush := func() {
+		if len(run) == 0 {
+			return
+		}
+		if w := string(run); keep(w) {
+			b.WriteString(w)
+		} else {
+			b.WriteString(a.word(run, false))
+		}
+		run = run[:0]
+	}
+	for i := 0; i < len(line); {
+		if end := inSpan(i); end > i {
+			flush()
+			b.WriteString(line[i:end])
+			i = end
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(line[i:])
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			run = append(run, r)
+		} else {
+			flush()
+			b.WriteRune(r)
+		}
+		i += size
+	}
+	flush()
+	return b.String()
 }

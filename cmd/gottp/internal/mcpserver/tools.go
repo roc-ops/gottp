@@ -556,7 +556,7 @@ type reduceInput struct {
 	Inputs            map[string]string `json:"inputs,omitempty" jsonschema:"a failing set of captures you supply yourself, for a multi-input parser: input name to capture text, one per declared input; give sample, text or inputs"`
 	Name              string            `json:"name,omitempty" jsonschema:"the reduced sample's name (default: reduced)"`
 	Fingerprint       string            `json:"fingerprint,omitempty" jsonschema:"the fingerprint (fp1:...) of the failure to reduce, as a parse result's failures carry it; needed when the sample has more than one"`
-	Budget            int               `json:"budget,omitempty" jsonschema:"the most parses the search may run (default and most: 2000)"`
+	Budget            int               `json:"budget,omitempty" jsonschema:"the most parses the search may run, 1 to 2000; 0 or left out means the default, 2000"`
 	ExpectEmpty       bool              `json:"expect_empty,omitempty" jsonschema:"the sample text legitimately has nothing to record (single-command parser)"`
 	ExpectEmptyInputs []string          `json:"expect_empty_inputs,omitempty" jsonschema:"the inputs whose capture legitimately has nothing to record (multi-input parser)"`
 }
@@ -577,7 +577,7 @@ func (s *server) reduce(ctx context.Context, in reduceInput) (*reply, error) {
 		return nil, failf(nil, "give exactly one of sample (a sample of the parser), text (sample text you supply, for a single-command parser) or inputs (a set of captures you supply, for a multi-input parser)")
 	}
 	if in.Budget < 0 || in.Budget > guard.DefaultReduceBudget {
-		return nil, failf(nil, "budget must be between 1 and %d (0 or left out is %d)", guard.DefaultReduceBudget, guard.DefaultReduceBudget)
+		return nil, failf(nil, "budget must be between 1 and %d; 0, or leaving it out, means the default, %d", guard.DefaultReduceBudget, guard.DefaultReduceBudget)
 	}
 	if err := checkSize("text", in.Text); err != nil {
 		return nil, err
