@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +18,7 @@ import (
 
 // schemaCommands are the subcommands of gottp schema.
 var schemaCommands = []command{
-	{"schema infer", "[--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <parser>", "infer schema.yang from the template and every sample's output, and write the template's yang= binding", runSchemaInfer},
+	{"schema infer", "[--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <parser>\n  gottp schema infer --json --platform <platform> --command-stem <stem> --out <file.yang> [--namespace-base <base>] [--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <sample.json>...", "infer schema.yang from the template and every sample's output, and write the template's yang= binding; with --json, infer a command's schema from samples of its native JSON output and write it to --out", runSchemaInfer},
 }
 
 func runSchema(ctx context.Context, e *env, args []string) error {
@@ -53,9 +54,22 @@ func runSchemaInfer(_ context.Context, e *env, args []string) error {
 	replace := fl.Bool("replace", false, "replace an existing schema.yang")
 	revision := fl.String("revision", "", "the schema's revision date, YYYY-MM-DD (default: today, UTC)")
 	dryRun := fl.Bool("dry-run", false, "print the files that would be written and write nothing")
-	pos, err := e.parse(fl, args, 1)
+	jf := jsonInferFlags{
+		json:          fl.Bool("json", false, "infer from samples of the command's native JSON output (files), not from a parser"),
+		platform:      fl.String("platform", "", "with --json: the platform, as manifests name it (the module is <platform>-<command_stem>)"),
+		commandStem:   fl.String("command-stem", "", "with --json: the command stem"),
+		out:           fl.String("out", "", "with --json: the schema file to write"),
+		namespaceBase: fl.String("namespace-base", "", "with --json: the namespace base (default: the library's for the platform, when there is a library, else "+library.DefaultNamespaceBase+")"),
+	}
+	pos, err := e.parse(fl, args, -1)
 	if err != nil {
 		return err
+	}
+	if *jf.json {
+		return e.runSchemaInferJSON(jf, *libFlag, *replace, *revision, *dryRun, pos)
+	}
+	if *jf.platform != "" || *jf.commandStem != "" || *jf.out != "" || *jf.namespaceBase != "" {
+		return broken("--platform, --command-stem, --out and --namespace-base go with --json")
 	}
 	if len(pos) != 1 {
 		return broken("want a parser (usage: gottp %s %s)", e.cmd.name, e.cmd.args)
@@ -169,4 +183,159 @@ func (e *env) printInferError(id string, ie *parser.InferError) {
 		fmt.Fprintf(e.inv.Stderr, "FAIL %s\n", describeFailure(f))
 	}
 	fmt.Fprintf(e.inv.Stderr, "gottp %s: %s: %s\n", e.cmd.name, id, ie.Message)
+}
+
+// jsonInferFlags are gottp schema infer's --json flags.
+type jsonInferFlags struct {
+	json                                      *bool
+	platform, commandStem, out, namespaceBase *string
+}
+
+// runSchemaInferJSON is gottp schema infer --json: the JSON schema
+// inferrer over sample files, writing the schema to --out.
+func (e *env) runSchemaInferJSON(jf jsonInferFlags, libFlag string, replace bool, revision string, dryRun bool, files []string) error {
+	if *jf.platform == "" || *jf.commandStem == "" {
+		return broken("--json needs --platform and --command-stem, which name the schema (module <platform>-<command_stem>)")
+	}
+	if *jf.out == "" {
+		return broken("--json needs --out, the schema file to write")
+	}
+	if len(files) == 0 {
+		return broken("--json needs at least one sample file of the command's JSON output")
+	}
+	if revision == "" {
+		revision = time.Now().UTC().Format(time.DateOnly)
+	} else if d, err := time.Parse(time.DateOnly, revision); err != nil || d.Format(time.DateOnly) != revision {
+		return broken("--revision %q is not a date YYYY-MM-DD", revision)
+	}
+	base := *jf.namespaceBase
+	if base == "" {
+		var err error
+		if base, err = e.jsonNamespaceBase(libFlag, *jf.platform); err != nil {
+			return err
+		}
+	}
+	out := e.abs(*jf.out)
+	var existing []byte
+	if fi, err := os.Lstat(out); err == nil {
+		if !replace {
+			return broken("refusing to overwrite %s; pass --replace to replace it", out)
+		}
+		if !fi.Mode().IsRegular() {
+			return broken("refusing to replace %s: not a regular file", out)
+		}
+		if existing, err = os.ReadFile(out); err != nil {
+			return broken("%v", err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return broken("%v", err)
+	}
+	samples := make([]parser.JSONSample, len(files))
+	for i, f := range files {
+		data, err := os.ReadFile(e.abs(f))
+		if err != nil {
+			return broken("%v", err)
+		}
+		samples[i] = parser.JSONSample{Name: filepath.ToSlash(filepath.Clean(f)), Data: data}
+	}
+
+	res, err := parser.InferJSONSchema(samples, parser.JSONInferOptions{Platform: *jf.platform, CommandStem: *jf.commandStem, NamespaceBase: base, Revision: revision, Existing: existing})
+	if err != nil {
+		var ie *parser.InferError
+		if errors.As(err, &ie) {
+			e.printInferError("the JSON samples", ie)
+			return &exitError{code: ExitCheckFailed}
+		}
+		return broken("%v", err)
+	}
+	unchanged := existing != nil && bytes.Equal(existing, res.Schema)
+	if !unchanged {
+		f := []library.File{{Path: filepath.Base(out), Data: res.Schema}}
+		dir := filepath.Dir(out)
+		if existing != nil {
+			err = replaceFiles(dir, f, dryRun)
+		} else {
+			err = writeFiles(dir, f, dryRun)
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	if e.format == "json" {
+		type fileOut struct {
+			Content string `json:"content"`
+			Path    string `json:"path"`
+		}
+		o := struct {
+			DryRun            bool                  `json:"dry_run"`
+			File              fileOut               `json:"file"`
+			KeyCandidates     []parser.KeyCandidate `json:"key_candidates"`
+			Module            string                `json:"module"`
+			Namespace         string                `json:"namespace"`
+			SingleObjectPaths []string              `json:"single_object_paths"`
+			Unchanged         bool                  `json:"unchanged"`
+		}{DryRun: dryRun, File: fileOut{Content: string(res.Schema), Path: out}, KeyCandidates: res.KeyCandidates, Module: res.Module, Namespace: res.Namespace, SingleObjectPaths: res.SingleObjectPaths, Unchanged: unchanged}
+		return e.json(o)
+	}
+	switch {
+	case unchanged:
+		e.printf("unchanged %s\n", out)
+	case dryRun:
+		e.printf("would write %s\n%s", out, res.Schema)
+	default:
+		e.printf("wrote %s\n", out)
+	}
+	e.printf("module %s, namespace %s\n", res.Module, res.Namespace)
+	if len(res.KeyCandidates) == 0 {
+		e.printf("key candidates: none (no list has a leaf present and unique in every entry)\n")
+	} else {
+		e.printf("key candidates (reported, not written):\n")
+		for _, k := range res.KeyCandidates {
+			e.printf("  %s: %s\n", k.List, strings.Join(k.Leaves, ", "))
+		}
+	}
+	if len(res.SingleObjectPaths) > 0 {
+		e.printf("containers (an object in every sample, never an array; if one is a table with one row, add a sample with two rows to make it a list):\n")
+		for _, p := range res.SingleObjectPaths {
+			e.printf("  %s\n", p)
+		}
+	}
+	return nil
+}
+
+// jsonNamespaceBase is the namespace base of a JSON-inferred schema with
+// no --namespace-base: when --library is given or the working folder is in
+// a library, the platform's (its platform.yaml override, else
+// library.yaml's), matched by cleaned name; a library that doesn't load or
+// has no such platform is refused. With no library, DefaultNamespaceBase.
+func (e *env) jsonNamespaceBase(libFlag, platform string) (string, error) {
+	root := ""
+	if libFlag != "" {
+		r, err := e.findLibrary(libFlag)
+		if err != nil {
+			return "", err
+		}
+		root = r
+	} else if r, ok := walkUp(e.inv.Dir); ok {
+		root = r
+	}
+	if root == "" {
+		return library.DefaultNamespaceBase, nil
+	}
+	lib, err := library.Load(os.DirFS(root))
+	if err != nil {
+		// A broken library may not say its platform's base: refuse rather
+		// than name the schema with the wrong one.
+		le := loadError(root, err).(*exitError)
+		le.msg += "\n(the namespace base comes from the library; pass --namespace-base to give it)"
+		return "", le
+	}
+	for _, p := range lib.Platforms {
+		// Matched as the module name is made: by the cleaned name.
+		if parser.CleanName(p.Config.Platform) == parser.CleanName(platform) {
+			return p.NamespaceBase(lib.Config), nil
+		}
+	}
+	return "", broken("library %s has no platform %q (none whose cleaned name is %q), so the schema's namespace base can't be told: pass --namespace-base to give it", root, platform, parser.CleanName(platform))
 }

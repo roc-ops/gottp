@@ -198,18 +198,9 @@ func (p *Parser) InferSchema(opts InferOptions) (*InferResult, error) {
 		return nil, err
 	}
 	namespace := SchemaNamespace(opts.NamespaceBase, p.Manifest)
-	schema := tree.yang(module, namespace, opts.Revision, container)
-	// Re-inferring a schema that changes only in its revision keeps the
-	// existing schema, revision and all.
-	if p.Schema != nil && !bytes.Equal(schema, p.Schema) {
-		old := ""
-		if m := schemaRevisionRe.FindSubmatch(p.Schema); m != nil {
-			old = string(m[1])
-		}
-		if same := tree.yang(module, namespace, old, container); bytes.Equal(same, p.Schema) {
-			schema = same
-		}
-	}
+	schema := keepRevision(p.Schema, opts.Revision, func(rev string) []byte {
+		return tree.yang(module, namespace, rev, container)
+	})
 
 	// The proof: the new template and schema pass gate 2 on every sample.
 	proved := *p
@@ -275,6 +266,24 @@ func (p *Parser) filePath(name string) string {
 		return name
 	}
 	return p.Dir + "/" + name
+}
+
+// keepRevision returns render(revision), unless existing is the same
+// schema with another revision (or none): then it returns existing, so
+// re-inferring a schema that changes only in its revision changes nothing.
+func keepRevision(existing []byte, revision string, render func(rev string) []byte) []byte {
+	schema := render(revision)
+	if existing == nil || bytes.Equal(schema, existing) {
+		return schema
+	}
+	old := ""
+	if m := schemaRevisionRe.FindSubmatch(existing); m != nil {
+		old = string(m[1])
+	}
+	if same := render(old); bytes.Equal(same, existing) {
+		return same
+	}
+	return schema
 }
 
 // Leaf types the inferrer writes.
@@ -439,6 +448,12 @@ type inferNode struct {
 	name     string
 	leaves   map[string]*inferLeaf
 	children map[string]*inferNode
+	// container makes the node a YANG container, not a list (the JSON
+	// inferrer's objects); presence makes it a presence container (one not
+	// in every record of its parent), so a mandatory leaf under it is
+	// required only where it is present (RFC 7950 7.5.1).
+	container bool
+	presence  bool
 	// groups are the template groups whose records the list holds.
 	groups  []*tmplGroup
 	records int
@@ -669,9 +684,7 @@ func (t *inferTree) yang(module, namespace, revision, container string) []byte {
 		fmt.Fprintf(&b, "\n  typedef %s {\n    type string {\n      pattern '%s';\n    }\n  }\n", td.name, td.pattern)
 	}
 	fmt.Fprintf(&b, "\n  container %s {\n    config false;\n", container)
-	for _, k := range sortedKeys(t.top.children) {
-		t.top.children[k].write(&b, "    ")
-	}
+	t.top.writeBody(&b, "    ")
 	b.WriteString("  }\n}\n")
 	return b.Bytes()
 }
@@ -685,11 +698,22 @@ func (n *inferNode) typedefs(used map[string]bool) {
 	}
 }
 
-// write writes the list n and everything in it, leaves first, each sorted
-// by name.
+// write writes the list (or container) n and everything in it.
 func (n *inferNode) write(b *bytes.Buffer, indent string) {
-	fmt.Fprintf(b, "%slist %s {\n", indent, n.name)
-	in := indent + "  "
+	kw := "list"
+	if n.container {
+		kw = "container"
+	}
+	fmt.Fprintf(b, "%s%s %s {\n", indent, kw, n.name)
+	if n.presence {
+		fmt.Fprintf(b, "%s  presence \"not in every record of its parent in the samples\";\n", indent)
+	}
+	n.writeBody(b, indent+"  ")
+	fmt.Fprintf(b, "%s}\n", indent)
+}
+
+// writeBody writes what is in n, leaves first, each sorted by name.
+func (n *inferNode) writeBody(b *bytes.Buffer, in string) {
 	for _, k := range sortedKeys(n.leaves) {
 		l := n.leaves[k]
 		kw := "leaf"
@@ -710,7 +734,6 @@ func (n *inferNode) write(b *bytes.Buffer, indent string) {
 	for _, k := range sortedKeys(n.children) {
 		n.children[k].write(b, in)
 	}
-	fmt.Fprintf(b, "%s}\n", indent)
 }
 
 // decimal64FractionDigits is the fraction-digits of every decimal64 leaf

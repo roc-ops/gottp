@@ -28,7 +28,8 @@
 // FailureReport are the engine's published result format (ResultSchema).
 // Parser.InferSchema is the schema inferrer: it derives schema.yang and the
 // template's yang= bindings from the template and every sample's output, and
-// returns them as files. Parser.Approve, a person step never offered over
+// returns them as files; InferJSONSchema derives one command's schema the
+// same way from samples of its native JSON output. Parser.Approve, a person step never offered over
 // MCP, returns the approved outputs and the stamped manifest (StampManifest)
 // to write, as an ApproveResult. Parser.InputsFrom builds the gottp.Inputs a
 // consumer parses with from captures keyed by full command. See

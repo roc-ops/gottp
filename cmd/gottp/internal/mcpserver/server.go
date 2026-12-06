@@ -122,15 +122,18 @@ const (
 	ToolParse       = "parse"
 	ToolCheck       = "check"
 	ToolInferSchema = "infer_schema"
-	ToolRunTests    = "run_tests"
-	ToolReduce      = "reduce"
-	ToolCoverage    = "coverage"
-	ToolSaveParser  = "save_parser"
+	// ToolInferSchemaJSON infers a command's schema from native JSON
+	// samples the LLM passes.
+	ToolInferSchemaJSON = "infer_schema_json"
+	ToolRunTests        = "run_tests"
+	ToolReduce          = "reduce"
+	ToolCoverage        = "coverage"
+	ToolSaveParser      = "save_parser"
 )
 
 // ToolNames returns the tools a server registers, in registration order.
 func ToolNames(allowWrite bool) []string {
-	names := []string{ToolListParsers, ToolReadParser, ToolParse, ToolCheck, ToolInferSchema, ToolRunTests, ToolCoverage, ToolReduce}
+	names := []string{ToolListParsers, ToolReadParser, ToolParse, ToolCheck, ToolInferSchema, ToolInferSchemaJSON, ToolRunTests, ToolCoverage, ToolReduce}
 	if allowWrite {
 		names = append(names, ToolSaveParser)
 	}

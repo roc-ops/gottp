@@ -1,0 +1,73 @@
+module cisco-nx-os-show-interface-brief {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:cisco-nx-os:show-interface-brief";
+  prefix cisco-nx-os-show-interface-brief;
+
+  revision 2026-12-06;
+
+  typedef ipv4-address {
+    type string {
+      pattern '([0-9]{1,3}\.){3}[0-9]{1,3}';
+    }
+  }
+
+  typedef mac-address {
+    type string {
+      pattern '([0-9a-fA-F]{2}(:|\.|-)){5}[0-9a-fA-F]{2}|([0-9a-fA-F]{4}(:|\.|-)){2}[0-9a-fA-F]{4}';
+    }
+  }
+
+  container show-interface-brief {
+    config false;
+    leaf hostname {
+      type string;
+      mandatory true;
+    }
+    leaf mac_addr {
+      type mac-address;
+      mandatory true;
+    }
+    container TABLE_interface {
+      list ROW_interface {
+        leaf admin_up {
+          type boolean;
+          mandatory true;
+        }
+        leaf eth_mtu {
+          type uint32;
+          mandatory true;
+        }
+        leaf interface {
+          type string;
+          mandatory true;
+        }
+        leaf ip_addr {
+          type ipv4-address;
+        }
+        leaf portmode {
+          type string;
+        }
+        leaf ratemode {
+          type string;
+        }
+        leaf speed {
+          type string;
+          mandatory true;
+        }
+        leaf state {
+          type string;
+          mandatory true;
+        }
+        leaf state_rsn_desc {
+          type string;
+        }
+        leaf type {
+          type string;
+        }
+        leaf vlan {
+          type string;
+        }
+      }
+    }
+  }
+}
