@@ -316,6 +316,29 @@ Each editor (Input, Template, Output) has a word wrap checkbox in its header:
 * `Ctrl/Cmd + S`: Save the open parser (library mode)
 * `Escape`: Close modals, the palette and dropdowns
 
+In the Template pane:
+
+* `Ctrl/Cmd + /`: Comment the line out as `<!-- -->`
+* `Ctrl/Cmd + Shift + O`: Go to a group (listed by name and results path, such as `interfaces.ipv4`)
+* `Enter` between `<group …>` and `</group>` on one line: the cursor goes on a new line between them, at the tag's indentation (sample lines are never indented for you; leading whitespace is part of what a template line matches)
+
+### Template folding
+
+The Template pane folds by TTP tags, not indentation (`js/ttp-folding.js`). A
+paired tag folds from its opening tag to the line before its closing tag, so
+`</group>` stays visible; nested groups fold inside their parent. A
+multi-line `<!-- … -->` folds as a comment, and `<!-- #region name -->` to
+`<!-- #endregion -->` as a region. Tags inside comments, inside `{{ … }}`
+and inside the bodies of `macro`, `doc`, `input`, `lookup`, `vars` and
+`output` (and their short names `variables`, `v`, `i`, `in`, `o`, `out`)
+don't count, and a tag opened and closed on one line doesn't fold.
+Unbalanced text still folds: a stray closing tag is ignored, an unclosed
+opening tag is dropped, and a closing tag pops to the nearest open tag of
+its name. The same scan lists the groups (`<group>`, `<g>`, `<grp>`) for
+go-to-symbol and the outline. Sticky scroll follows the outline, so it pins
+the enclosing group's line only, never `<template>`, `<macro>`, `<doc>` or
+`<lookup>`.
+
 ## Technical Details
 
 ### Architecture
@@ -350,6 +373,7 @@ editor/
 │   ├── generate-core.js    # Generation core: heuristic, engine checks, ranking, prompts, provenance
 │   ├── generate-webllm.js  # The WebLLM ModelRunner (WebLLM imported only on the person's click)
 │   ├── generate-panel.js   # The ✨ Generate panel: candidates, failures, refine, schema, save
+│   ├── ttp-folding.js      # The Template pane's tag folding, group symbols and Enter between tags
 │   └── monaco-config.js    # Monaco Editor configuration
 ├── test/
 │   ├── result-path.test.js   # Tests for result-path.js
@@ -364,6 +388,7 @@ editor/
 │   ├── library-store.test.js # Tests for library-store.js
 │   ├── generate-core.test.js # Tests for generate-core.js and generate-webllm.js (fakes; real engine)
 │   ├── generate-panel.test.js # Tests for generate-panel.js's pipeline (a fake model; real engine)
+│   ├── ttp-folding.test.js   # Tests for ttp-folding.js
 │   └── fakes.js              # File System Access and IndexedDB fakes
 ├── tools/
 │   └── mixed-kinds.js      # Generate's mixed-kind detector: compares two corpus scans (made outside the repo)

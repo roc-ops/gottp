@@ -1270,6 +1270,8 @@ The Library panel's header shows the mode (`Folder: <name>` or `Working copy`), 
 
 **Which input, and same-command inputs.** With two or more inputs (scratch tabs, or a multi-input parser's captures), the Output pane says which input the Input pane shows and which item of the output's list (in the engine's order) is its result, and every Problems row carries a chip naming its input (or `template`, or `output` for a difference from the approved output); the chip opens that input at the line. When scratch inputs look like captures of the same command, a dismissable hint says that inputs are for different commands or sources and that captures of one command belong together as samples (`gottp sample add`, or the library's Samples); it is a hint only, nothing is merged. The rule is in `editor/README.md` (Inputs) and `editor/js/input-hints.js`.
 
+**Template folding.** The Template pane folds by TTP tags, not indentation: each paired tag from its opening tag to the line before its closing tag, nested groups inside their parent, multi-line comments and `<!-- #region -->` blocks too, with sticky scroll on the enclosing group and Cmd/Ctrl+Shift+O listing the groups by results path. Leading whitespace is never added to a template line for you. The rules are in `editor/README.md` (Template folding) and `editor/js/ttp-folding.js`.
+
 The editor's storage is one store interface (`editor/js/library-store.js`) with two implementations, the folder store and the working-copy store; a git-backed store can be added as a third.
 
 ### Person steps, the guard and exports in the editor
