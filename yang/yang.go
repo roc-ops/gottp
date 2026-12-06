@@ -63,7 +63,8 @@ type Context struct {
 
 // NewContext builds a schema context from the module set modules, read
 // from fsys (see the package doc), supporting features. It reads only the
-// files the module set names, and nothing outside fsys.
+// files the module set names, and nothing outside fsys. A feature no
+// module of the set defines is an error naming it.
 func NewContext(fsys fs.FS, modules []Module, features []string) (*Context, error) {
 	if len(modules) == 0 {
 		return nil, errors.New("the module set names no module")
@@ -110,9 +111,16 @@ func NewContext(fsys fs.FS, modules []Module, features []string) (*Context, erro
 		}
 		srcs = append(srcs, iyang.Source{Name: m.Name, Content: content, Origin: fmt.Sprintf("file '%s'", m.File())})
 	}
-	ms, err := iyang.BuildModuleSet(srcs, features)
+	ms, unknown, err := iyang.BuildModuleSetFeatures(srcs, features)
 	if err != nil {
 		return nil, err
+	}
+	if len(unknown) > 0 {
+		q := make([]string, len(unknown))
+		for i, n := range unknown {
+			q[i] = fmt.Sprintf("%q", n)
+		}
+		return nil, fmt.Errorf("no module of the module set defines feature %s: a schema context supports only features its modules define", strings.Join(q, ", "))
 	}
 	c := &Context{modules: set, ms: ms, v: iyang.NewValidator(ms), roots: map[string]*goyang.Entry{}}
 	// RFC 7950 7.8.2: instance data has every list key.

@@ -1251,7 +1251,7 @@ res, err := ctx.Validate(doc) // res.Valid; res.Errors: [{path, rule, message}]
 ```
 
 - **The module set** names each module (or submodule) and its one revision, as a bundle's version list (and its `versions` entries in the bundle result) does. Each is read from the `fs.FS` at `<name>@<revision>.yang`, the bundle's file name, and nothing else is read: no other file, no network. Two revisions of one module, a module the `fs.FS` lacks, a file holding another module and a file whose latest revision isn't the one named are each an error.
-- **Features** work exactly as `gottp.YANGModules.Features`: `nil` leaves `if-feature` unevaluated; any non-nil list, even an empty one, evaluates it.
+- **Features** work as `gottp.YANGModules.Features`: `nil` leaves `if-feature` unevaluated; any non-nil list, even an empty one, evaluates it. One difference: a feature no module of the set defines is an error from `NewContext` naming it (`YANGModules` ignores it with a warning in each result).
 - **Errors** carry the instance path (`/<module>:<node>/<child>/...`, without list entry predicates; the message names an entry by index), the rule (`yang-error`, `yang-warning` or `member-name`) and the message, with JSON tags. As in gate 2, a warning (such as a member the schema doesn't define) is a failure.
 - **JSON only.** Converting XML to RFC 7951 JSON is the caller's job.
 - **Go only.** An error's message can quote values of the validated data, so anything that serves the errors beyond the validating process (a web front end, an MCP server) must guard them as the data. gottp has no CLI or MCP command for it for that reason.

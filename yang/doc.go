@@ -21,10 +21,14 @@
 // are an error, and so is a module the fs.FS lacks, a file holding another
 // module, or a file whose latest revision isn't the one named.
 //
-// The features say which YANG features the modules support, exactly as
+// The features say which YANG features the modules support, as
 // gottp.YANGModules.Features does: nil leaves if-feature unevaluated (the
 // nodes under one are checked as if they existed), and any non-nil list,
-// even an empty one, evaluates every if-feature against it.
+// even an empty one, evaluates every if-feature against it. Unlike
+// YANGModules.Features, which ignores (with a warning in each result) a
+// name no loaded module defines, so one list can serve several module
+// sets, NewContext refuses such a name with an error naming it: a context
+// is built for one module set, and the name is a mistake in it.
 //
 // The context is built by the same code that builds the schema context of
 // gottp's ParseWithValidation, and so of the parser library's gate 2, and

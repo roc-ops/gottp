@@ -198,6 +198,18 @@ func TestFeatures(t *testing.T) {
 	}
 }
 
+// A feature no module of the set defines is an error naming it, not a
+// context that fails every document.
+func TestUnknownFeature(t *testing.T) {
+	for _, features := range [][]string{{"no-such-feature"}, {"example-if:wide-stats", "example-if:no-such-feature"}, {"other-mod:wide-stats"}} {
+		_, err := yang.NewContext(testFS(), testSet, features)
+		bad := features[len(features)-1]
+		if err == nil || !strings.Contains(err.Error(), `"`+bad+`"`) {
+			t.Errorf("features %q: want an error naming %q, got %v", features, bad, err)
+		}
+	}
+}
+
 func TestTwoRevisionsOfOneModule(t *testing.T) {
 	fsys := testFS()
 	fsys["example-if@2026-01-15.yang"] = &fstest.MapFile{Data: []byte(ifModule)}

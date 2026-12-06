@@ -26,6 +26,13 @@ type Source struct {
 // It is the one way gottp builds a schema context: ParseWithValidation (so
 // gate 2) and the public yang package both use it.
 func BuildModuleSet(srcs []Source, features []string) (*ModuleSet, error) {
+	ms, _, err := BuildModuleSetFeatures(srcs, features)
+	return ms, err
+}
+
+// BuildModuleSetFeatures is BuildModuleSet, also returning the names in
+// features that no module of the set defines (ModuleSet.SetFeatures).
+func BuildModuleSetFeatures(srcs []Source, features []string) (*ModuleSet, []string, error) {
 	ms := NewModuleSet()
 	var errs []error
 	for _, s := range srcs {
@@ -42,12 +49,12 @@ func BuildModuleSet(srcs []Source, features []string) (*ModuleSet, error) {
 		}
 	}
 	if len(errs) > 0 {
-		return nil, fmt.Errorf("failed to parse some YANG modules: %v", errs)
+		return nil, nil, fmt.Errorf("failed to parse some YANG modules: %v", errs)
 	}
 	if err := ms.ProcessAllModules(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// A name no module defines is a warning in each validation's results.
-	ms.SetFeatures(features)
-	return ms, nil
+	unknown := ms.SetFeatures(features)
+	return ms, unknown, nil
 }
