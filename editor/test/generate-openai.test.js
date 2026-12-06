@@ -1207,3 +1207,36 @@ test('through Generate, a 1M-token llama.cpp window gives the reply the 16K ceil
     assert.equal(bodies[0].reasoning_effort, 'none');
     assert.doesNotMatch(res2.candidates.find(c => c.generator === 'model').error, /Let the model think/);
 }));
+
+test('a FastAPI/pydantic server refusing chat_template_kwargs (detail list, 422) connects and generates after one retry without it', async () => {
+    const B = 'http://localhost:9000';
+    const seen = [];
+    const { runner } = runnerOn(other({
+        [`POST ${B}/v1/chat/completions`]: body => {
+            seen.push('chat_template_kwargs' in body);
+            if ('chat_template_kwargs' in body) {
+                return { status: 422, body: { detail: [{ type: 'extra_forbidden', loc: ['body', 'chat_template_kwargs'], msg: 'Extra inputs are not permitted', input: { enable_thinking: false } }] } };
+            }
+            return reply(body.max_tokens === 1 ? 'OK' : '```ttp\nx {{ y }}\n```');
+        },
+    }), { baseURL: `${B}/v1`, model: 'm', contextTokens: 8192 });
+    await runner.load();
+    assert.deepEqual(runner.droppedFields, ['chat_template_kwargs']);
+    assert.deepEqual(seen, [true, false], 'connect: refused once, then without the field');
+    const text = await runner.generate([{ role: 'user', content: 'u' }], { maxTokens: 500 });
+    assert.equal(text, '```ttp\nx {{ y }}\n```');
+    assert.deepEqual(seen, [true, false, false], 'the first generate goes without it straight away');
+    // The detail list reads as a message, not a bare "HTTP 422".
+    const r2 = runnerOn(other({
+        [`POST ${B}/v1/chat/completions`]: { status: 422, body: { detail: [{ type: 'missing', loc: ['body', 'messages'], msg: 'Field required' }] } },
+    }), { baseURL: `${B}/v1`, model: 'm', contextTokens: 8192 }).runner;
+    await assert.rejects(r2.load(), /body\.messages: Field required/);
+});
+
+test('the connected line says when the server refused the thinking switch', () => {
+    assert.match(gp.thinkingLine({ thinking: false, droppedFields: [] }), /asks the server to turn the model's thinking off/);
+    assert.match(gp.thinkingLine({ thinking: true, droppedFields: ['reasoning_effort'] }), /Let the model think is on/);
+    for (const f of ['chat_template_kwargs', 'think']) {
+        assert.match(gp.thinkingLine({ thinking: false, droppedFields: [f] }), new RegExp(`refused the thinking switch \\(${f}\\), so the model may think whatever "Let the model think" says`));
+    }
+});

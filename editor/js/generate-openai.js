@@ -209,7 +209,27 @@
         return parts.join(' ');
     }
 
-    /** errorText is the message in a server's error reply (OpenAI's {error: {message}}, Ollama's {error: "..."}), or ''. */
+    /** detailItems are a FastAPI/pydantic validation reply's {detail: [{loc, msg}]} items, or []. */
+    function detailItems(body) {
+        const d = body && typeof body === 'object' ? body.detail : null;
+        return Array.isArray(d) ? d.filter(x => x && typeof x === 'object') : [];
+    }
+
+    /**
+     * errorFields are the request fields a validation reply's detail items
+     * name: the last part of each item's loc (['body', 'chat_template_kwargs']
+     * → chat_template_kwargs).
+     */
+    function errorFields(body) {
+        return detailItems(body).map(x => (Array.isArray(x.loc) && x.loc.length ? String(x.loc[x.loc.length - 1]) : '')).filter(Boolean);
+    }
+
+    /**
+     * errorText is the message in a server's error reply (OpenAI's {error:
+     * {message}}, Ollama's {error: "..."}, a string detail, or a
+     * FastAPI/pydantic detail list: each item's loc joined by "." and its
+     * msg), or ''.
+     */
     function errorText(body) {
         if (!body) return '';
         if (typeof body === 'string') return body.slice(0, 300);
@@ -218,6 +238,10 @@
         if (e && typeof e.message === 'string') return e.message;
         if (typeof body.message === 'string') return body.message;
         if (typeof body.detail === 'string') return body.detail;
+        const items = detailItems(body);
+        if (items.length) {
+            return items.map(x => [Array.isArray(x.loc) ? x.loc.join('.') : '', typeof x.msg === 'string' ? x.msg : ''].filter(Boolean).join(': ')).filter(Boolean).join('; ');
+        }
         return '';
     }
 
@@ -326,10 +350,13 @@
      * of fields, or ''. A 400 or 422 counts ("Unrecognized request argument
      * supplied: chat_template_kwargs", "Unsupported parameter:
      * 'reasoning_effort'", a validator's "extra fields not permitted"), and
-     * Ollama's "… does not support thinking" names think.
+     * Ollama's "… does not support thinking" names think. A validation
+     * reply's loc (err.fields, errorFields) names the field outright.
      */
     function rejectedField(err, fields) {
         if (!err || err.code !== 'http' || (err.status !== 400 && err.status !== 422)) return '';
+        const named = Array.isArray(err.fields) ? fields.find(f => err.fields.includes(f)) : '';
+        if (named) return named;
         const msg = String(err.message || '');
         if (fields.includes('think') && /does not support thinking/i.test(msg)) return 'think';
         return fields.find(f => new RegExp(`(^|[^A-Za-z0-9_])${f}([^A-Za-z0-9_]|$)`).test(msg)) || '';
@@ -460,7 +487,7 @@
             }
             if (!res.ok) {
                 const msg = errorText(json) || `HTTP ${res.status}`;
-                throw runnerError('http', msg, { status: res.status });
+                throw runnerError('http', msg, { status: res.status, fields: errorFields(json) });
             }
             if (/text\/event-stream/i.test(header('content-type')) || (!isJSON && /^\s*data:/.test(text))) {
                 throw runnerError('bad-reply', `${url} streamed its reply (server-sent events), though the runner asked for one JSON reply (stream: false).`);

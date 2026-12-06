@@ -505,7 +505,50 @@
     /** noRoom says that no prompt fits the context window with fit's reply budget; byDraft, that the draft set that budget; think, the thinking allowance in fit.reply. */
     function noRoom(fit, byDraft, think) {
         return `no prompt fits the model's ${fit.contextTokens}-token context window with room for a ${fit.reply - (think || 0)}-token reply` +
-            (byDraft ? ' (the draft it rewrites needs that much)' : '') + (think ? ` and ${think} tokens for thinking` : '') + `: the smallest prompt is ${fit.tokens} tokens`;
+            (byDraft ? ' (the draft it rewrites needs that much)' : '') + (think ? ` and ${think} tokens for thinking` : '') + `: the smallest prompt is ${fit.tokens} tokens.`;
+    }
+
+    /**
+     * thinkingLine is what the connected line says about thinking (#636):
+     * whether the panel asks for it off or lets the model think, and, when
+     * the server refused the switch (chat_template_kwargs or think dropped
+     * for the connection), that the model may think whatever the box says.
+     */
+    function thinkingLine(r) {
+        const dropped = (r && Array.isArray(r.droppedFields) ? r.droppedFields : []).filter(f => f === 'chat_template_kwargs' || f === 'think');
+        if (dropped.length) {
+            return `The server refused the thinking switch (${dropped.join(', ')}), so the model may think whatever "Let the model think" says.`;
+        }
+        return r && r.thinking ? 'The model may think first (Let the model think is on).' : 'The panel asks the server to turn the model\'s thinking off.';
+    }
+
+    /** thinkChars is the length of the thinking in a reply's own text (a <think> block, closed or not), 0 when none. */
+    function thinkChars(raw) {
+        const m = /<think>([\s\S]*?)(<\/think>|$)/.exec(String(raw || ''));
+        return m ? m[1].trim().length : 0;
+    }
+
+    /** replyThinking is how many tokens a reply spent thinking, by the runner's report or its own <think> text: {tokens, exact}, or null. */
+    function replyThinking(raw, finish) {
+        const n = finish && finish.reasoningTokens;
+        if (typeof n === 'number' && Number.isFinite(n) && n > 0) return { tokens: n, exact: true };
+        const c = Math.max((finish && typeof finish.reasoningChars === 'number' && finish.reasoningChars) || 0, thinkChars(raw));
+        return c > 0 ? { tokens: Math.max(1, Math.round(c / CHARS_PER_TOKEN)), exact: false } : null;
+    }
+
+    /**
+     * emptyReplyText says why a reply (not cut off) gave no template: it
+     * held thinking only, or nothing at all (#636).
+     */
+    function emptyReplyText(raw, finish) {
+        const t = replyThinking(raw, finish);
+        if (t) return `the model replied with thinking only (${t.exact ? '' : 'about '}${t.tokens} tokens) and no template.`;
+        return 'the model\'s reply was empty.';
+    }
+
+    /** offHintFor is offHint for a reply that thought, else ''. */
+    function offHintFor(raw, finish, offHint) {
+        return replyThinking(raw, finish) ? offHint : '';
     }
 
     /**
@@ -782,12 +825,15 @@
             step(`${said}: retrying with a smaller prompt (${shapeText(fit)})…`);
             return null;
         };
+        // offHint: what to do when thinking used the budget up (#636).
+        const offHint = runner.thinking === true ? ' Turning off "Let the model think" in the model-server settings leaves the whole budget for the template.' : '';
         for (;;) {
             let finish = null;
+            let raw = '';
             try {
-                const reply = await runner.generate(fit.messages, { signal: opts.signal, maxTokens: fit.reply, onFinish: f => { finish = f; } });
+                raw = await runner.generate(fit.messages, { signal: opts.signal, maxTokens: fit.reply, onFinish: f => { finish = f; } });
                 // The heuristic's notes don't describe a model's template (#581).
-                template = GC.stripHeuristicDoc(GC.extractTemplate(reply));
+                template = GC.stripHeuristicDoc(GC.extractTemplate(raw));
             } catch (err) {
                 if (isAbort(err)) {
                     throw err;
@@ -802,6 +848,11 @@
             }
             lastFinish = finish;
             const atLimit = !!(finish && finish.finishReason === 'length');
+            if (!atLimit && !template.trim()) {
+                // Nothing to check: a reply of thinking alone, or nothing (#636).
+                const meta = { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round };
+                return withModel(withMeta(failedCandidate(generator, emptyReplyText(raw, finish) + offHintFor(raw, finish, offHint)), meta), runner);
+            }
             if (!atLimit && !hasUnclosedGroup(template)) {
                 break;
             }
@@ -816,12 +867,12 @@
             // The editor's own budget ran out, not the model's: say so, with
             // the window, what went on thinking, and (thinking on) what to do.
             const thought = thinkingText(finish);
-            const offHint = atLimit && runner.thinking === true ? ' Turning off "Let the model think" in the model-server settings leaves the whole budget for the template.' : '';
+            const hint = atLimit ? offHint : '';
             const limit = `: it reached ${budgetText(fit, think)}`;
             if (retried) {
                 return failed(atLimit
-                    ? limit + (typeof retried === 'number' ? ` (after a retry that ${fit.reply - think === retried * 2 ? 'doubled' : 'raised'} it from ${retried})` : ' (again after a retry)') + thought + offHint
-                    : ': a <group> was never closed (again after a retry)');
+                    ? limit + (typeof retried === 'number' ? ` (after a retry that ${fit.reply - think === retried * 2 ? 'doubled' : 'raised'} it from ${retried})` : ' (again after a retry)') + thought + '.' + hint
+                    : ': a <group> was never closed (again after a retry).');
             }
             if (atLimit) {
                 // The reply, not the prompt, ran out: give it twice the room,
@@ -834,7 +885,7 @@
                     }
                 }
                 if (!larger.fits) {
-                    return failed(`${limit}${thought}, and a ${larger.reply - think}-token reply budget leaves no room for the prompt in the model's ${larger.contextTokens}-token context window${offHint}`);
+                    return failed(`${limit}${thought}, and a ${larger.reply - think}-token reply budget leaves no room for the prompt in the model's ${larger.contextTokens}-token context window.${hint}`);
                 }
                 retried = fit.reply - think;
                 step(`The model's ${opts.label || generator} reply reached ${budgetText(fit, think)} before the template ended${thought}: retrying with a ${larger.reply - think}-token reply budget (${shapeText(larger)})…`);
@@ -843,7 +894,7 @@
             }
             const smaller = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: fit.reply, shorterThan: fit.promptChars }));
             if (!smaller || !smaller.fits) {
-                return failed(': a <group> was never closed (no smaller prompt to retry with)');
+                return failed(': a <group> was never closed (no smaller prompt to retry with).');
             }
             retried = true;
             fit = smaller;
@@ -2050,7 +2101,8 @@
             ui.serverKey.value = storageGet(st.rememberKey ? 'localStorage' : 'sessionStorage', KEY_STORE) || '';
             ui.serverRemember = el('input', { type: 'checkbox', onchange: () => this.saveSettings() });
             ui.serverRemember.checked = st.rememberKey;
-            ui.serverThink = el('input', { type: 'checkbox', onchange: () => this.saveSettings() });
+            // A change shows at once: the connected line and the reference doc's fit both depend on it.
+            ui.serverThink = el('input', { type: 'checkbox', onchange: () => { this.saveSettings(); this.render(); } });
             ui.serverThink.checked = st.thinking;
             ui.serverContext = el('input', { type: 'number', min: '512', step: '512', class: 'gen-input', placeholder: 'Context tokens: from the server', 'aria-label': 'Context tokens', value: st.contextTokens || undefined, onchange: () => this.saveSettings() });
             ui.serverList = el('button', { class: 'button-secondary', text: 'List models', title: 'Ask the server for its models (GET /v1/models)', onclick: () => this.listServerModels() });
@@ -2144,7 +2196,7 @@
             ui.serverList.disabled = busy;
             ui.serverConnect.textContent = s === 'ready' ? 'Reconnect' : 'Test connection';
             const off = r && r.leavesMachine ? ` The samples go to ${destination(r)}, off this machine: the sample guard checks them (with the reference doc and the template) first and blocks on findings not accepted, then the panel asks you once for this host. ${GUARD_LIMITS}` : '';
-            ui.modelLine.textContent = s === 'ready' && r ? `${r.label} at ${r.baseURL} is connected (${r.contextTokens} tokens of context, ${r.contextFrom}): Generate adds a model candidate, and a hybrid when the heuristic draft fails gate 1. ${r.thinking ? 'The model may think first (Let the model think is on).' : 'The panel asks the server to turn the model\'s thinking off.'}${off}`
+            ui.modelLine.textContent = s === 'ready' && r ? `${r.label} at ${r.baseURL} is connected (${r.contextTokens} tokens of context, ${r.contextFrom}): Generate adds a model candidate, and a hybrid when the heuristic draft fails gate 1. ${thinkingLine(r)}${off}`
                 : s === 'loading' ? `Connecting: ${(this.modelProgress && this.modelProgress.text) || ''}`
                     : s === 'failed' ? `Not connected: ${(this.modelProgress && this.modelProgress.text) || ''}`
                         : 'Optional: a model on your own computer (or another you trust) through its OpenAI-compatible API. Nothing is sent until you Generate. Give the base URL and the model, then Test connection. Without it, the heuristic still runs.';
@@ -2279,6 +2331,8 @@
         localBudget,
         budgetText,
         thinkingText,
+        emptyReplyText,
+        thinkingLine,
         CHARS_PER_TOKEN,
         estimateTokens,
         messagesTokens,

@@ -406,7 +406,7 @@ test('noRoom names the draft only when the draft raised the reply budget', withE
     // A short draft keeps the floor: the message doesn't blame it.
     const runner = Object.assign(fakeRunner([]), { contextTokens: 1500 });
     const c = await gp.refineCandidate({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner, template: 'a {{ b }}\n', generator: 'model', failures: [] });
-    assert.match(c.error, /^no prompt fits the model's 1500-token context window with room for a 1024-token reply: the smallest prompt is \d+ tokens$/);
+    assert.match(c.error, /^no prompt fits the model's 1500-token context window with room for a 1024-token reply: the smallest prompt is \d+ tokens\.$/);
     const long = await gp.refineCandidate({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner, template: routeDraft(7), generator: 'model', failures: [] });
     assert.match(long.error, /\(the draft it rewrites needs that much\)/);
 }));
@@ -460,7 +460,7 @@ test('through Generate, a server runner with a 1M window asks for 16384 first, a
     const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner });
     assert.deepEqual(runner.calls.map(c => c.maxTokens), [16384, 32768]);
     const model = res.candidates.find(c => c.generator === 'model');
-    assert.match(model.error, /it reached the editor's 32768-token reply budget in the model's 1048576-token context window \(after a retry that doubled it from 16384\)$/);
+    assert.match(model.error, /it reached the editor's 32768-token reply budget in the model's 1048576-token context window \(after a retry that doubled it from 16384\)\.$/);
     // A thinking runner: the allowance rides on top, and the reply part is what doubles.
     const thinker = Object.assign(fakeRunner([{ content: '', finishReason: 'length' }, fence('<group name="a">\nvlan group {{ name }} : {{ vlans }}\n</group>\n')]), { source: 'server', contextTokens: 32768, thinking: true });
     await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: thinker });
@@ -489,4 +489,33 @@ test('a cut-off message names thinking the runner reported, and suggests turning
     assert.doesNotMatch(c, /thinking/);
     assert.equal(gp.thinkingText(null), '');
     assert.equal(gp.budgetText({ reply: 3000, contextTokens: 8192 }, 1000), 'the editor\'s 2000-token reply budget (plus 1000 tokens for thinking) in the model\'s 8192-token context window');
+}));
+
+test('a reply of thinking only, or of nothing, fails with its own message instead of being checked', withEngine(async (t, bridge) => {
+    const VLANS = [{ name: 'lab-1', text: 'vlan group VLAN_NAME_1 : 1\nvlan group VLAN2 : 2\n' }];
+    const once = (content, finish, extra) => {
+        const r = Object.assign(fakeRunner([]), { source: 'server', contextTokens: 8192 }, extra);
+        r.generate = async (messages, { onFinish, maxTokens } = {}) => {
+            r.calls.push({ maxTokens });
+            if (onFinish) onFinish(Object.assign({ finishReason: 'stop', usage: null }, finish));
+            return content;
+        };
+        return r;
+    };
+    const run = async r => {
+        const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: r });
+        assert.equal(r.calls.length, 1, 'not retried');
+        return res.candidates.find(c => c.generator === 'model');
+    };
+    // Thinking reported by the server, content empty, thinking on: the hint.
+    const a = await run(once('', { reasoningTokens: 812 }, { thinking: true }));
+    assert.equal(a.template, '');
+    assert.equal(a.error, 'the model replied with thinking only (812 tokens) and no template. Turning off "Let the model think" in the model-server settings leaves the whole budget for the template.');
+    // A <think> block in the content and nothing after it, thinking off: no hint.
+    const b = await run(once('<think>\n' + 'x'.repeat(300) + '\n</think>\n', {}));
+    assert.equal(b.error, 'the model replied with thinking only (about 100 tokens) and no template.');
+    // Nothing at all.
+    const c = await run(once('', {}, { thinking: true }));
+    assert.equal(c.error, 'the model\'s reply was empty.');
+    assert.equal(gp.statusText(c), 'not checked: the model\'s reply was empty.');
 }));
