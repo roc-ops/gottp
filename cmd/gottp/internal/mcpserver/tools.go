@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/library"
 	"github.com/roc-ops/gottp/parser"
 )
@@ -108,6 +109,7 @@ func (s *server) register() {
 	addTool(s, ToolInferSchema, "Infer a parser's schema.yang (and the template's yang= binding) from its template, stored or draft, and the output of every sample. Returns the text; writes nothing.", s.inferSchema)
 	addTool(s, ToolRunTests, "Run the test runner over the whole library, or over the platform, software version and parser folders named. A parser whose current template was generated, by a model or the heuristic generator, and no person has approved is reported unapproved only: no sample results, failures or reports.", s.runTests)
 	addTool(s, ToolCoverage, "Report what the samples exercise, over the whole library or the platform, software version and parser folders named: each template line that can match, with how many sample lines it matched and in which samples (0 is a gap); each sample's lines as matched, ignored (by a void group) or unmatched, with the unmatched lines' numbers; each schema leaf, with whether an approved output fills it; and percentages per parser and for the selection. Counts come from the engine's own matches; never sample text. A parser whose current template was generated, by a model or the heuristic generator, and no person has approved is reported unapproved only, with no counts.", s.coverage)
+	addTool(s, ToolReduce, "Cut a failing sample down to a small anonymized sample that still shows the same failure (the same fingerprint: the same rule on the same template line or schema node), to file or to fix the template from without the original capture. The sample is one of the parser's samples, or text you pass (for a multi-input parser, inputs: one capture per declared input; a capture the failure doesn't need is dropped, left empty). fingerprint picks the failure when the sample has more than one. budget bounds the parses the search runs (at most and by default "+strconv.Itoa(guard.DefaultReduceBudget)+"); when it runs out, the smallest reproduction found is returned with budget_exhausted. The result holds the reduced sample, the failure it reproduces, counts (lines before and after, parse runs) and a failure report with the template and schema excerpts around the failure; never the text removed. A reduction that wouldn't reproduce once anonymized, or that the sample guard blocks, is an error with no sample. Writes nothing.", s.reduce)
 	if s.opts.AllowWrite {
 		addTool(s, ToolSaveParser, "Save a parser's template, schema and manifest fields (platform, software version, command, or a multi-input parser's name and inputs, model provenance, sensitive tags), creating its folder if needed. An existing multi-input parser's inputs can't be changed. Refused, before any gate runs, over an existing parser whose samples are not returned over MCP (the sample guard blocks them, or its template was generated and no person has approved it). Refused unless gate 1 and gate 2 pass on every sample the parser has (a new parser with no samples only has to compile and validate); such a refusal says only that a gate fails on a sample. May only add sensitive tags. Never writes samples, approved outputs or guard.yaml. Returns the changed files. "+SamplesVersusInputs, s.saveParser)
 	}
@@ -544,6 +546,113 @@ func (s *server) parse(ctx context.Context, in parseInput) (*reply, error) {
 		}
 	}
 	return r, nil
+}
+
+// --- reduce ---
+
+type reduceInput struct {
+	Parser            string            `json:"parser" jsonschema:"the parser id, <platform>/<software_version>/<command_stem>"`
+	Sample            string            `json:"sample,omitempty" jsonschema:"the name of one of the parser's samples (or sample sets) to reduce; give sample, text or inputs"`
+	Text              *string           `json:"text,omitempty" jsonschema:"failing sample text you supply yourself, for a single-command parser; give sample, text or inputs"`
+	Inputs            map[string]string `json:"inputs,omitempty" jsonschema:"a failing set of captures you supply yourself, for a multi-input parser: input name to capture text, one per declared input; give sample, text or inputs"`
+	Name              string            `json:"name,omitempty" jsonschema:"the reduced sample's name (default: reduced)"`
+	Fingerprint       string            `json:"fingerprint,omitempty" jsonschema:"the fingerprint (fp1:...) of the failure to reduce, as a parse result's failures carry it; needed when the sample has more than one"`
+	Budget            int               `json:"budget,omitempty" jsonschema:"the most parses the search may run, 1 to 2000; 0 or left out means the default, 2000"`
+	ExpectEmpty       bool              `json:"expect_empty,omitempty" jsonschema:"the sample text legitimately has nothing to record (single-command parser)"`
+	ExpectEmptyInputs []string          `json:"expect_empty_inputs,omitempty" jsonschema:"the inputs whose capture legitimately has nothing to record (multi-input parser)"`
+}
+
+// reduce is guard.Reduce over a stored parser. An --anonymize server
+// reduces its anonymized copy's samples, with its key; another makes a
+// fresh key for each call. The result is guarded as every reply is, over
+// the view with the reduced sample and the anonymizer's acceptances of
+// its fakes, which is what guard.Reduce checked it against too.
+func (s *server) reduce(ctx context.Context, in reduceInput) (*reply, error) {
+	given := 0
+	for _, g := range []bool{in.Sample != "", in.Text != nil, in.Inputs != nil} {
+		if g {
+			given++
+		}
+	}
+	if given != 1 {
+		return nil, failf(nil, "give exactly one of sample (a sample of the parser), text (sample text you supply, for a single-command parser) or inputs (a set of captures you supply, for a multi-input parser)")
+	}
+	if in.Budget < 0 || in.Budget > guard.DefaultReduceBudget {
+		return nil, failf(nil, "budget must be between 1 and %d; 0, or leaving it out, means the default, %d", guard.DefaultReduceBudget, guard.DefaultReduceBudget)
+	}
+	if err := checkSize("text", in.Text); err != nil {
+		return nil, err
+	}
+	if err := checkInputsSize(in.Inputs); err != nil {
+		return nil, err
+	}
+	var inputNames []string
+	if in.Inputs != nil {
+		inputNames = sortedKeysOf(in.Inputs)
+	}
+	d, err := s.draftFor(ctx, in.Parser, nil, nil, in.Sample != "", inputNames)
+	if err != nil {
+		return nil, err
+	}
+	if d.approval != "" {
+		return &reply{needsApproval: d.approval}, nil
+	}
+	multi := d.p.Manifest.MultiInput()
+	switch {
+	case multi && in.Text != nil:
+		return nil, failf(nil, "parser %s is a multi-input parser: give inputs, a set of captures (input name to capture text, one per declared input, as list_parsers lists them), not text", d.p.Dir)
+	case !multi && in.Inputs != nil:
+		return nil, failf(nil, "parser %s is a single-command parser: give text, not inputs (a set of captures is for a multi-input parser)", d.p.Dir)
+	}
+	opts := &guard.ReduceOptions{
+		Parser: d.p.Dir, Name: in.Name, Fingerprint: in.Fingerprint, Budget: in.Budget,
+		ExpectEmpty: in.ExpectEmpty, ExpectEmptyInputs: in.ExpectEmptyInputs,
+		Key: s.opts.AnonymizeKey, Limits: limitsOf(ctx),
+	}
+	switch {
+	case in.Sample != "":
+		var sm *parser.Sample
+		for i := range d.p.Samples {
+			if d.p.Samples[i].Name == in.Sample {
+				sm = &d.p.Samples[i]
+			}
+		}
+		if sm == nil {
+			return nil, failf(d.fsys, "parser %s has no sample %q", d.p.Dir, in.Sample)
+		}
+		opts.ExpectEmpty = opts.ExpectEmpty || sm.Meta.ExpectEmpty.All
+		if multi {
+			opts.Inputs = map[string][]byte{}
+			for _, c := range sm.Inputs {
+				opts.Inputs[c.Input] = c.Text
+			}
+			opts.ExpectEmptyInputs = append(opts.ExpectEmptyInputs, sm.Meta.ExpectEmpty.Inputs...)
+		} else {
+			opts.Text = sm.Text
+		}
+	case in.Text != nil:
+		opts.Text = []byte(*in.Text)
+	default:
+		opts.Inputs = map[string][]byte{}
+		for n, c := range in.Inputs {
+			opts.Inputs[n] = []byte(c)
+		}
+	}
+	res, err := guard.Reduce(d.fsys, opts)
+	if blocked, ok := guard.IsBlocked(err); ok {
+		return nil, &fixedError{msg: blockedMessage(blocked, s.opts.AnonymizeKey != nil)}
+	}
+	var re *guard.ReduceError
+	if errors.As(err, &re) {
+		return nil, failf(d.fsys, "%s", re.Message)
+	}
+	if err != nil {
+		return nil, failf(d.fsys, "%v", err)
+	}
+	if d.inLibrary {
+		res.SetLibrary(d.id, d.digest)
+	}
+	return &reply{payload: res, fsys: guard.OverlayFS(d.fsys, res.Files)}, nil
 }
 
 // --- check ---

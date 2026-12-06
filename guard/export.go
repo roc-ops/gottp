@@ -300,10 +300,12 @@ func checkJSON(fsys fs.FS, name string, data []byte, reports []embeddedReport, o
 			c.scopes = []string{expected}
 		case "output":
 			c.scopes = append(append([]string{}, sampleFiles...), expected)
-		case "template":
+		case "template", "template_excerpt":
+			// An excerpt (a reduced sample's report) is lines of the file,
+			// read as the file is.
 			c.scopes = []string{in(parser.TemplateFile)}
 			c.mode = modeTemplate
-		case "schema":
+		case "schema", "schema_excerpt":
 			c.scopes = []string{in(parser.SchemaFile)}
 			c.mode = modeYANG
 		case "parser":

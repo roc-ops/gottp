@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:gottp:schema:parser-result:1",
-  "title": "gottp engine result (check, parse, failure report, test, approve, stamp, guard, anonymize, bundle, zip export, zip import, coverage)",
-  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport), a test run over a library (library.TestResult), an approval (parser.ApproveResult), a stamp (library.StampResult), a sample guard run (guard.Result), an anonymization (guard.AnonymizeResult) a schema bundle export (library.BundleResult), a zip export (library.ZipResult), a zip import (library.ZipImportResult) or a coverage report (library.CoverageResult), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
+  "title": "gottp engine result (check, parse, failure report, test, approve, stamp, guard, anonymize, reduce, bundle, zip export, zip import, coverage)",
+  "description": "The engine's one published result format, format version 1: a check result (parser.CheckResult), a gottp parse result (parser.ParseResult), a failure report (parser.FailureReport), a test run over a library (library.TestResult), an approval (parser.ApproveResult), a stamp (library.StampResult), a sample guard run (guard.Result), an anonymization (guard.AnonymizeResult), a reduced sample (guard.ReduceResult), a schema bundle export (library.BundleResult), a zip export (library.ZipResult), a zip import (library.ZipImportResult) or a coverage report (library.CoverageResult), told apart by kind. The $defs also describe gate 1 and gate 2 results (parser.Gate1Result, parser.Gate2Result) and compare differences.",
   "type": "object",
   "required": ["kind", "format_version"],
   "properties": {
-    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "stamp", "guard", "anonymize", "bundle", "zip-export", "zip-import", "coverage"]},
+    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "stamp", "guard", "anonymize", "reduce", "bundle", "zip-export", "zip-import", "coverage"]},
     "format_version": {"const": 1}
   },
   "allOf": [
@@ -18,6 +18,7 @@
     {"if": {"properties": {"kind": {"const": "stamp"}}}, "then": {"$ref": "#/$defs/stamp_result"}},
     {"if": {"properties": {"kind": {"const": "guard"}}}, "then": {"$ref": "#/$defs/guard_result"}},
     {"if": {"properties": {"kind": {"const": "anonymize"}}}, "then": {"$ref": "#/$defs/anonymize_result"}},
+    {"if": {"properties": {"kind": {"const": "reduce"}}}, "then": {"$ref": "#/$defs/reduce_result"}},
     {"if": {"properties": {"kind": {"const": "bundle"}}}, "then": {"$ref": "#/$defs/bundle_result"}},
     {"if": {"properties": {"kind": {"const": "zip-export"}}}, "then": {"$ref": "#/$defs/zip_export_result"}},
     {"if": {"properties": {"kind": {"const": "zip-import"}}}, "then": {"$ref": "#/$defs/zip_import_result"}},
@@ -457,7 +458,44 @@
         "output": {"description": "The parse's output."},
         "failures": {"type": "array", "items": {"$ref": "#/$defs/failure"}},
         "fingerprint": {"description": "The combined fingerprint of the failures: fp1: and 32 hex digits of a SHA-256 over their sorted, de-duplicated fingerprints. Absent when there are no failures.", "$ref": "#/$defs/fingerprint"},
-        "template_digest": {"description": "sha256: and the SHA-256 of template.ttp's bytes, to count a problem across template revisions; part of no fingerprint.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+        "template_digest": {"description": "sha256: and the SHA-256 of template.ttp's bytes, to count a problem across template revisions; part of no fingerprint.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "template_excerpt": {"description": "A reduced sample's report only (guard.Reduce): template.ttp's lines around the reproduced failure's template line.", "$ref": "#/$defs/excerpt"},
+        "schema_excerpt": {"description": "A reduced sample's report only (guard.Reduce), for a gate 2 failure: schema.yang's lines around the failing node.", "$ref": "#/$defs/excerpt"}
+      }
+    },
+    "excerpt": {
+      "description": "parser.Excerpt: a few lines of a file around one line, up to 3 (parser.ExcerptContext) on each side.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["line", "start_line", "text"],
+      "properties": {
+        "line": {"description": "The line the excerpt is about.", "$ref": "#/$defs/line"},
+        "start_line": {"description": "The line text starts at.", "$ref": "#/$defs/line"},
+        "text": {"description": "The lines, each ending with a newline.", "type": "string", "minLength": 1}
+      }
+    },
+    "reduce_result": {
+      "description": "guard.ReduceResult: a failing sample reduced to a small anonymized sample that reproduces one failure, by its fingerprint (gottp reduce, the MCP reduce tool). It holds the reduced sample and counts, never the text the reduction removed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format_version", "parser", "sample", "failure", "lines_before", "lines_after", "parse_runs", "budget", "budget_exhausted", "report"],
+      "properties": {
+        "kind": {"const": "reduce"},
+        "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
+        "parser": {"$ref": "#/$defs/parser_ref"},
+        "sample": {"description": "The reduced sample's name.", "type": "string", "minLength": 1},
+        "input": {"description": "A single-command parser's reduced, anonymized sample (absent when empty).", "type": "string"},
+        "inputs": {"description": "A multi-input parser's reduced, anonymized set of captures, in place of input; a dropped capture is \"\".", "$ref": "#/$defs/capture_set"},
+        "dropped_inputs": {"description": "The inputs whose capture the failure doesn't need, left empty, sorted.", "type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "failure": {"description": "The failure the reduced sample reproduces: the same fingerprint as the input's.", "$ref": "#/$defs/failure"},
+        "lines_before": {"description": "The input's lines.", "type": "integer", "minimum": 0},
+        "lines_after": {"description": "The reduced sample's lines.", "type": "integer", "minimum": 0},
+        "parse_runs": {"description": "The parses the search ran, the first of the whole input included.", "type": "integer", "minimum": 1},
+        "budget": {"description": "The search's parse budget.", "type": "integer", "minimum": 1},
+        "budget_exhausted": {"description": "True when the search wanted more parses than the budget: the sample is the smallest reproduction found, not a minimal one.", "type": "boolean"},
+        "report": {"description": "The failure report of the reduced sample, with the template and schema excerpts, and no context samples or approved output.", "$ref": "#/$defs/failure_report"}
       }
     },
     "test_result": {
