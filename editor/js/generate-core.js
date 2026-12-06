@@ -7649,14 +7649,25 @@
     }
 
     /**
+     * failsToCompile reports whether a checked candidate's template doesn't
+     * compile (a gate 1 "compile" failure). Its unmatched count is then
+     * every line, which says nothing about the template (#604).
+     */
+    function failsToCompile(r) {
+        return !!r && !r.error && !!r.gate1 && (r.gate1.failures || []).some(f => f.rule === 'compile');
+    }
+
+    /**
      * rankCandidates orders checked candidates best first: gate 1 passed;
      * then fewer unmatched lines; then more digit-bearing tokens captured;
      * then fewer groups. Ties keep the input order (heuristic, model,
-     * hybrid). A candidate the engine couldn't check comes last.
+     * hybrid). A template that doesn't compile comes after every one that
+     * does, and a candidate the engine couldn't check (or the model
+     * couldn't produce) comes last.
      */
     function rankCandidates(results) {
         const key = r => [
-            r.error ? 2 : r.gate1 && r.gate1.passed ? 0 : 1,
+            r.error ? 3 : failsToCompile(r) ? 2 : r.gate1 && r.gate1.passed ? 0 : 1,
             r.error ? Infinity : r.unmatched || 0,
             -(r.capturedDigitTokens || 0),
             r.groups === undefined ? countGroups(r.template || '') : r.groups,
@@ -7857,8 +7868,12 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
      * @property {string} [modelVersion]
      * @property {(progress?: (p: {progress: number, text: string}) => void) => Promise<void>} load
      *   Download (or open from cache) and start the model.
-     * @property {(messages: Array<{role: string, content: string}>, opts?: {signal?: AbortSignal}) => Promise<string>} generate
+     * @property {(messages: Array<{role: string, content: string}>, opts?: {signal?: AbortSignal, onFinish?: (f: {finishReason: string|null, usage: object|null}) => void}) => Promise<string>} generate
      *   The model's reply. Rejects with an AbortError when signal aborts.
+     *   onFinish (optional) gets why the reply ended: finishReason "length"
+     *   means it was cut off. A runner may never call it.
+     * @property {(text: string) => Promise<number>} [countTokens]
+     *   Optional: text's token count by the model's own tokenizer.
      * @property {() => Promise<void>} unload
      */
 
@@ -7941,6 +7956,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         scratchFiles,
         SCRATCH,
         rankCandidates,
+        failsToCompile,
         countGroups,
         digitTokens,
         buildMessages,
