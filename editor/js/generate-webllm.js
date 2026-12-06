@@ -17,6 +17,43 @@
     const WEBLLM_VERSION = '0.2.89';
     const WEBLLM_URL = `https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@${WEBLLM_VERSION}/+esm`;
 
+    /** The window a model record gives when nothing overrides it, and when the record doesn't say. */
+    const DEFAULT_CONTEXT_TOKENS = 4096;
+
+    /**
+     * isGPUMemoryError reports whether a failed load is one a smaller
+     * context window can help: the GPU ran out of memory. In web-llm 0.2.89
+     * that is a DeviceLostError (reload() throws it when the device is lost
+     * while loading, "mostly due to OOM"; a failed buffer allocation in
+     * tryCreateBuffer's out-of-memory error scope destroys the device, so it
+     * ends there too), or a WebGPU out-of-memory or buffer allocation error.
+     * Anything else (a network error, WebGPUNotAvailableError,
+     * ShaderF16SupportError, ...) is not.
+     */
+    function isGPUMemoryError(err) {
+        if (!err) return false;
+        const name = String(err.name || '');
+        if (name === 'WebGPUNotAvailableError' || name === 'WebGPUNotFoundError' || name === 'ShaderF16SupportError' || name === 'FeatureSupportError') {
+            return false;
+        }
+        if (name === 'DeviceLostError' || name === 'GPUOutOfMemoryError') return true;
+        const msg = String(err.message || err);
+        return /out of memory|\bOOM\b|device (was |is )?lost|failed to allocate|allocation fail|createBuffer|maxBufferSize|maxStorageBufferBindingSize/i.test(msg);
+    }
+
+    /** recordContextTokens is the context window web-llm's model record (or a custom appConfig's) gives modelId. */
+    function recordContextTokens(webllm, modelId, engineConfig) {
+        const lists = [engineConfig && engineConfig.appConfig, webllm && webllm.prebuiltAppConfig];
+        for (const app of lists) {
+            const rec = app && Array.isArray(app.model_list) && app.model_list.find(m => m && m.model_id === modelId);
+            if (rec) {
+                const n = rec.overrides && rec.overrides.context_window_size;
+                return typeof n === 'number' && n > 0 ? n : DEFAULT_CONTEXT_TOKENS;
+            }
+        }
+        return DEFAULT_CONTEXT_TOKENS;
+    }
+
     function abortError() {
         try {
             return new DOMException('generation aborted', 'AbortError');
@@ -34,7 +71,15 @@
      *     "web-llm@<version>"; a custom model should give its own);
      *   engineConfig: extra options for WebLLM's CreateMLCEngine (appConfig
      *     for a custom model, ...);
-     *   temperature (default 0.2), maxTokens (default 1024);
+     *   temperature (default 0.2), maxTokens (the reply budget when a
+     *     generate() call gives none; default 1024);
+     *   contextTokens: the context window to ask WebLLM for (the
+     *     context_window_size override, passed in CreateMLCEngine's chatOpts,
+     *     which web-llm 0.2.89 applies over the model record's overrides);
+     *     none keeps the model record's own;
+     *   fallbackContextTokens: the window to load with instead when loading
+     *     with contextTokens runs out of GPU memory (isGPUMemoryError: its KV
+     *     cache didn't fit); any other failure fails the load;
      *   importer: () => Promise<module>, the WebLLM module (tests pass a
      *     fake; the default imports WEBLLM_URL).
      * }
@@ -52,6 +97,15 @@
             modelId,
             modelVersion: opts.modelVersion || `web-llm@${WEBLLM_VERSION}`,
             webllmVersion: WEBLLM_VERSION,
+            /**
+             * ModelRunner.contextTokens: the window the model loaded with:
+             * contextTokens, the fallback, or (none asked for) the model
+             * record's own (4096 for the prebuilt Qwen2.5-Coder-3B); null
+             * until loaded.
+             */
+            contextTokens: null,
+            /** ModelRunner.contextFallback: {wanted, reason} when the load fell back to a smaller window; else null. */
+            contextFallback: null,
 
             /** load imports WebLLM and starts the model; progress gets {progress: 0..1, text}. */
             load(progress) {
@@ -65,12 +119,34 @@
                                 if (progress) progress({ progress: typeof r.progress === 'number' ? r.progress : 0, text: r.text || '' });
                             },
                         });
-                        const made = await webllm.CreateMLCEngine(modelId, config);
+                        const want = opts.contextTokens || 0;
+                        const fallback = opts.fallbackContextTokens || 0;
+                        let made;
+                        let window = want || null;
+                        let fellBack = null;
+                        if (!want) {
+                            made = await webllm.CreateMLCEngine(modelId, config);
+                            window = recordContextTokens(webllm, modelId, opts.engineConfig);
+                        } else {
+                            try {
+                                made = await webllm.CreateMLCEngine(modelId, config, { context_window_size: want });
+                            } catch (err) {
+                                // Only a smaller KV cache can help, so only GPU memory errors fall back.
+                                if (!fallback || fallback >= want || mine !== epoch || !isGPUMemoryError(err)) throw err;
+                                const reason = String((err && err.message) || err);
+                                if (progress) progress({ progress: 0, text: `The ${want}-token context window didn't fit in GPU memory (${reason}): loading with ${fallback} tokens instead…` });
+                                made = await webllm.CreateMLCEngine(modelId, config, { context_window_size: fallback });
+                                window = fallback;
+                                fellBack = { wanted: want, reason };
+                            }
+                        }
                         if (mine !== epoch) {
                             await made.unload();
                             throw new Error('the model was unloaded while it loaded');
                         }
                         engine = made;
+                        runner.contextTokens = window;
+                        runner.contextFallback = fellBack;
                     })().catch(err => {
                         if (mine === epoch) loading = null;
                         throw err;
@@ -80,13 +156,13 @@
             },
 
             /**
-             * generate returns the model's reply to messages; an aborted
-             * signal interrupts it. onFinish, when given, gets {finishReason,
-             * usage} from WebLLM's reply: finishReason "length" means the
-             * reply was cut off (at maxTokens, or at the end of the context
-             * window); usage has prompt_tokens and completion_tokens.
+             * generate is ModelRunner.generate (js/generate-core.js): the
+             * reply to messages, interrupted by an aborted signal, with
+             * maxTokens as WebLLM's max_tokens (else the runner's maxTokens).
+             * onFinish gets WebLLM's finish_reason, and its usage
+             * (prompt_tokens, completion_tokens).
              */
-            async generate(messages, { signal, onFinish } = {}) {
+            async generate(messages, { signal, onFinish, maxTokens } = {}) {
                 if (!engine) throw new Error('the model is not loaded: call load() first');
                 if (busy) throw new Error('the model is already generating');
                 if (signal && signal.aborted) throw abortError();
@@ -105,7 +181,7 @@
                     const reply = Promise.resolve(engine.chat.completions.create({
                         messages,
                         temperature: opts.temperature === undefined ? 0.2 : opts.temperature,
-                        max_tokens: opts.maxTokens || 1024,
+                        max_tokens: maxTokens || opts.maxTokens || 1024,
                         stream: false,
                     }));
                     // An interrupted reply may still settle; nothing waits for it then.
@@ -146,13 +222,15 @@
                 epoch++;
                 engine = null;
                 loading = null;
+                runner.contextTokens = null;
+                runner.contextFallback = null;
                 if (e) await e.unload();
             },
         };
         return runner;
     }
 
-    const api = { WEBLLM_VERSION, WEBLLM_URL, createWebLLMRunner };
+    const api = { WEBLLM_VERSION, WEBLLM_URL, DEFAULT_CONTEXT_TOKENS, createWebLLMRunner, isGPUMemoryError };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     } else {
