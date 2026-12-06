@@ -84,7 +84,7 @@
     "kind": "test",
     "format_version": 1,
     "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-    "library_digest": "sha256:f5116c22c1edbf902b87b27c5f42e7b1fd97bac82d6e75990ebbad2f5321974c",
+    "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
     "gottp_version": "v0.0.0-golden",
     "paths": [],
     "selection_empty": false,
@@ -106,7 +106,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-        "library_digest": "sha256:f5116c22c1edbf902b87b27c5f42e7b1fd97bac82d6e75990ebbad2f5321974c",
+        "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
         "parser": {
           "path": "example-os/1-2-3-a/show-arp",
           "platform": "Example OS",
@@ -153,7 +153,7 @@
             "kind": "failure-report",
             "format_version": 1,
             "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-            "library_digest": "sha256:f5116c22c1edbf902b87b27c5f42e7b1fd97bac82d6e75990ebbad2f5321974c",
+            "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
             "parser": {
               "path": "example-os/1-2-3-a/show-arp",
               "platform": "Example OS",
@@ -225,7 +225,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-        "library_digest": "sha256:f5116c22c1edbf902b87b27c5f42e7b1fd97bac82d6e75990ebbad2f5321974c",
+        "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
         "parser": {
           "path": "example-os/1-2-3-a/show-interfaces-brief",
           "platform": "Example OS",
@@ -274,7 +274,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-        "library_digest": "sha256:f5116c22c1edbf902b87b27c5f42e7b1fd97bac82d6e75990ebbad2f5321974c",
+        "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
         "parser": {
           "path": "other-os/9-0/show-arp",
           "platform": "Other-OS",
@@ -306,7 +306,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-        "library_digest": "sha256:f5116c22c1edbf902b87b27c5f42e7b1fd97bac82d6e75990ebbad2f5321974c",
+        "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
         "parser": {
           "path": "other-os/unknown/show-clock",
           "platform": "Other-OS",
@@ -330,7 +330,7 @@
             "kind": "failure-report",
             "format_version": 1,
             "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-            "library_digest": "sha256:f5116c22c1edbf902b87b27c5f42e7b1fd97bac82d6e75990ebbad2f5321974c",
+            "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
             "parser": {
               "path": "other-os/unknown/show-clock",
               "platform": "Other-OS",
