@@ -318,9 +318,11 @@ test('a counter line of two values and their labels stays a line of named fields
     ].join('\n');
     const { tpl, fail } = await check(bridge, [{ name: 'counters', text }]);
     // Each "N errors   N dropped" line keeps its labels as literal text
-    // (errors, errors_dropped), in every block it is read in.
+    // (errors, errors_dropped), in every block it is read in. (One copy
+    // since #605: a second group's copy of the line matched the same
+    // sample lines, a double match, and the anchoring pass leaves it out.)
     const lines = tpl.split('\n').filter(l => /\}\} errors \{\{/.test(l));
-    assert.ok(lines.length >= 2, fail);
+    assert.ok(lines.length >= 1, fail);
     assert.ok(lines.every(l => /\{\{ errors \|/.test(l) && /\{\{ errors_dropped \|/.test(l)), fail);
     assert.doesNotMatch(tpl, /\{\{ col1 \| DIGIT \| to_int \}\} \{\{ col2 \}\} \{\{ col3 \| DIGIT \| to_int \}\} \{\{ col4 \}\}/, fail);
 }));

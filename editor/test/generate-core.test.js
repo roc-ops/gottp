@@ -61,13 +61,18 @@ test('fixtures use only documentation IPs and locally administered MACs', () => 
 test('heuristicTemplate keeps to the generated-template rules', () => {
     for (const fx of fixtures()) {
         const t = gc.heuristicTemplate(fx.samples);
+        // Groups, and under allowlist version 4 (#561) a legend's <lookup>,
+        // read only by lookup("NAME", add_field="FIELD"): a code column's
+        // code reads its legend (#605, route-table's "Codes:" line). Gate 1
+        // checks the lookup's pairs against the legend (the tests of #561).
         const tags = t.match(/<\/?([a-z]+)/g).map(x => x.replace(/[</]/g, ''));
-        assert.deepEqual([...new Set(tags)], ['group'], `${fx.name}: tags other than <group>`);
+        assert.deepEqual([...new Set(tags)].filter(x => x !== 'lookup'), ['group'], `${fx.name}: tags other than <group> and <lookup>`);
         assert.doesNotMatch(t, /_line_|\|\s*(?:ROW|PHRASE)\b|_headers_/, fx.name);
-        assert.doesNotMatch(t, /\| *(?:replace|resub|sformat|set|strip|contains|equal|macro|record|lookup)\b/, fx.name);
-        // Every line sits inside a group.
+        assert.doesNotMatch(t, /\| *(?:replace|resub|sformat|set|strip|contains|equal|macro|record)\b/, fx.name);
+        assert.doesNotMatch(t.replace(/\| *lookup\("[a-z_]+", add_field="[a-z0-9_]+"\)/g, ''), /\| *lookup\b/, fx.name);
+        // Every line sits inside a group (a <lookup> is a table, outside them).
         let depth = 0;
-        t.split('\n').filter(Boolean).forEach(l => {
+        t.replace(/<lookup [^>]*>\n[^\n]*\n<\/lookup>\n/g, '').split('\n').filter(Boolean).forEach(l => {
             if (/^<group/.test(l)) depth++;
             else if (l === '</group>') depth--;
             else assert.ok(depth > 0, `${fx.name}: line outside a group: ${l}`);
@@ -707,14 +712,15 @@ test('heuristicTemplate reads a code column through a lookup built from the lege
     // The legend's second line is the void group's too, not a data group's (#576).
     assert.match(tpl, /<lookup name="legend" load="json">\n\{"C":"connected","L":"local","S":"static","O":"OSPF","B":"BGP"\}\n<\/lookup>/);
     assert.doesNotMatch(tpl, /<group name="cs/);
-    assert.match(tpl, /\{\{ col1 \| lookup\("legend", add_field="col1_meaning"\) \}\}/);
+    // The code column (#605): one capture of the legend keys' characters.
+    assert.match(tpl, /\{\{ protocol \| re\("\[BCLOS\]\{1,4\}\(\?: \+\[BCLOS\]\{1,3\}\)\?"\) \| lookup\("legend", add_field="protocol_meaning"\) \| _start_ \}\}/);
     const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
     assert.equal(r.error, '');
     assert.equal(r.allowlistVersion, 4);
     assert.ok(r.gate1.passed, JSON.stringify(r.gate1.failures));
     const rows = JSON.stringify(r.samples[0].output);
-    assert.match(rows, /"col1":"C"[^}]*"col1_meaning":"connected"|"col1_meaning":"connected"[^}]*"col1":"C"/);
-    assert.match(rows, /"col1_meaning":"local"/);
+    assert.match(rows, /"protocol":"C"[^}]*"protocol_meaning":"connected"|"protocol_meaning":"connected"[^}]*"protocol":"C"/);
+    assert.match(rows, /"protocol_meaning":"local"/);
 }));
 
 test('a "Codes:" legend line is the void group\'s, not a label: value data line, and a lookup reads it (#576)', withEngine(async (t, bridge) => {

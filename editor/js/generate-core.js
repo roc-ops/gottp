@@ -112,7 +112,18 @@
     //    block are sections, not slips; list group names are English
     //    plurals; a template line of one-word parts is matched without
     //    recursion.
-    const GENERATOR_VERSION = 'generate-core/21';
+    // 22: a code column (#605): rows led by a code made of the legend's
+    //    keys, of any width ("C", "S*", "O IA", "O*E2"), are one list group
+    //    with a line per shape, the code one capture reading the legend,
+    //    "[a/b]" two glued numbers (distance, metric), next-hop lines
+    //    under a row a child list group and summary lines among the rows
+    //    void; a statement's value of an address on some lines and words
+    //    on others is a line of each. The check of version 15 leaves out a
+    //    second group's copy of lines another group's start line reads
+    //    with every value (the double matches it kept: two copies of one
+    //    table's rows), when that leaves no sample line read by two groups
+    //    and none unread.
+    const GENERATOR_VERSION = 'generate-core/22';
 
     // ------------------------------------------------------------ samples
 
@@ -1810,9 +1821,10 @@
 
     /**
      * A template line is {indent, parts}, each part a literal {lit} or a
-     * variable {name, type, start?, exclude?, opt?}. An opt variable may
+     * variable {name, type, start?, exclude?, opt?, glue?}. An opt variable may
      * capture nothing (an empty table cell, #513): its pattern is made
-     * optional.
+     * optional. A glue variable is written with no space before it: it
+     * and the variable before it read one word (#605).
      */
     function renderLine(tl) {
         const parts = tl.parts.map(p => {
@@ -1841,7 +1853,9 @@
             return s + ' }}' + (p.suffix ? xmlText(p.suffix) : '');
         });
         if (tl.startIndicator) parts.push('{{ _start_ }}');
-        return tl.indent + parts.join(' ');
+        // A capture glued to the one before it (#605: "[{{ distance }}/{{
+        // metric }}]") has no space before it.
+        return tl.indent + parts.map((x, k) => (k > 0 && tl.parts[k] && tl.parts[k].glue ? '' : k > 0 ? ' ' : '') + x).join('');
     }
 
     // Literal sample text in a template is XML text, so "&", "<" and ">"
@@ -1941,7 +1955,12 @@
             const parts = [];
             tl.parts.forEach(p => {
                 if (p.lit !== undefined) p.lit.split(/[ \t]+/).filter(Boolean).forEach(w => parts.push({ lit: w }));
-                else parts.push(p);
+                else if (p.glue && parts.length && parts[parts.length - 1].lit === undefined) {
+                    // Captures glued into one word (#605): one part.
+                    const prev = parts[parts.length - 1];
+                    if (prev.compound) prev.compound.push(p);
+                    else parts[parts.length - 1] = { compound: [prev, p] };
+                } else parts.push(p);
             });
             sp = { of: tl.parts, n: tl.parts.length, parts, fixed: parts.filter(p => !multiWord(p.type) && !p.rest && !p.opt && !p.span).length, need: parts.filter(p => !p.opt).length };
             simPartsOf.set(tl, sp);
@@ -1987,6 +2006,7 @@
         };
         const one = (p, t) => {
             if (p.lit !== undefined) return t.text === p.lit;
+            if (p.compound) return compoundCaps(p, t.text) !== null;
             const v = value(p, t);
             return v !== null && (p.type === 're' ? shapeRegex(p.re) : SIM_TOKEN[p.type]).test(v);
         };
@@ -1997,7 +2017,8 @@
             for (let i = 0; i < parts.length; i++) {
                 spend(1);
                 if (!one(parts[i], toks[i])) return null;
-                if (parts[i].lit === undefined) out.push(value(parts[i], toks[i]));
+                if (parts[i].compound) out.push(...compoundCaps(parts[i], toks[i].text));
+                else if (parts[i].lit === undefined) out.push(value(parts[i], toks[i]));
             }
             return out;
         }
@@ -2111,7 +2132,9 @@
                 }
             } else if (p.type !== 'phrase') {
                 if (one(p, toks[ti]) && go(pi + 1, ti + 1)) {
-                    if (p.lit === undefined) caps.push(value(p, toks[ti]));
+                    // (caps are reversed at the end: a compound's go in last first.)
+                    if (p.compound) caps.push(...compoundCaps(p, toks[ti].text).reverse());
+                    else if (p.lit === undefined) caps.push(value(p, toks[ti]));
                     return true;
                 }
             } else {
@@ -2136,6 +2159,20 @@
         };
         if (!go(0, 0)) return null;
         return caps.reverse();
+    }
+
+    const compoundRes = new Map();
+    /**
+     * compoundCaps matches word against a compound sim part (captures
+     * glued into one word, #605), each capture its pattern with the text
+     * glued around it: the captured values in order, or null.
+     */
+    function compoundCaps(p, word) {
+        const esc = x => (x || '').replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+        const src = '^' + p.compound.map(q => `${esc(q.prefix)}(${q.type === 're' ? `(?:${q.re})` : `(?:${SIM[q.type]})`})${esc(q.suffix)}`).join('') + '$';
+        if (!compoundRes.has(src)) compoundRes.set(src, new RegExp(src));
+        const m = compoundRes.get(src).exec(word);
+        return m ? m.slice(1) : null;
     }
 
     /** Group: {name, list, lines: [templateLine], children: [Group], key}. */
@@ -2498,6 +2535,38 @@
                 out.push({ indent: first.indent, parts: leadParts.concat([num], longer[0].slice(1).map(t => ({ lit: t.text }))), from: cluster, src: cluster.lines.filter((l, k) => rest[k].length > 1) });
                 const words = rest.filter(r => r.length === 1).map(r => r[0]);
                 out.push({ indent: first.indent, parts: leadParts.concat([Object.assign({ name: uniqueName(group, capName) }, capturePart(words))]), from: cluster, src: cluster.lines.filter((l, k) => rest[k].length === 1) });
+                return out;
+            }
+            // Values on some lines, words with no digit on the others
+            // ("192.0.2.1 to network 0.0.0.0" and "not set" after
+            // "Gateway of last resort is", #605): a line for each, the
+            // values typed and named (the first from the lead), the words
+            // one capture of words with no digit under the first value's
+            // name, so neither line matches the other's and no value holds
+            // two. (Values of one word count only.)
+            const valued = rest.filter(r => r.some(t => /\d/.test(t.text)));
+            if (!cluster.kv && !tail && valued.length > 0 && valued.length < rest.length && rest.every(r => r.length > 0) &&
+                valued.every(r => r.length === valued[0].length && r.length > 1) && !rest.some(r => r.some(t => UNSAFE.test(t.text)))) {
+                const parts = leadParts.slice();
+                let firstName = '';
+                for (let j = 0; j < valued[0].length; j++) {
+                    const toks = valued.map(r => r[j]);
+                    if (!toks.some(t => /\d/.test(t.text)) && toks.every(t => t.text === toks[0].text) && j > 0) {
+                        parts.push({ lit: toks[0].text });
+                        continue;
+                    }
+                    const before = snake(nameWord(parts[parts.length - 1]));
+                    const part = Object.assign(capturePart(toks), { name: uniqueName(group, j === 0 || !before || STOPWORDS.has(before) ? capName || 'value' : before) });
+                    if (!firstName) firstName = part.name;
+                    parts.push(part);
+                }
+                const lines = cluster.lines.filter((l, k) => valued.includes(rest[k]));
+                const words = { name: firstName, type: 'cell', noDigit: true };
+                // The lines of a list group of their own: each starts a
+                // record, or one with no line of the other before it is lost.
+                if (group.list && group.lines.length === 0) parts.find(isVar).start = words.start = true;
+                out.push({ indent: first.indent, parts, from: cluster, src: lines });
+                out.push({ indent: first.indent, parts: leadParts.concat([words]), from: cluster, src: cluster.lines.filter(l => !lines.includes(l)) });
                 return out;
             }
             if (!tail && rest.every(r => r.length > 0)) {
@@ -2917,9 +2986,321 @@
         });
         promoteText(all);
         markLabelValues(all);
-        const perSample = all.map(lines => structure(lines, 0));
+        // A code column (#605): its rows are one group, read before the
+        // rest of each sample, which never sees them.
+        const coded = codeTable(ctx, all);
+        const perSample = all.map(lines => structure(coded ? lines.filter(L => !coded.taken.has(L)) : lines, 0));
         const top = buildLevel(ctx, perSample.map(items => [items]), 1);
+        if (coded) placeGroup(top, coded.group, coded.first, all);
         return { ctx, groups: top, all };
+    }
+
+    // ------------------------------------------------ code columns (#605)
+
+    /**
+     * legendKeys is every key the samples' legend lines (markLegends) give,
+     * of three characters at most, and each word of a two-word key ("B E -
+     * eBGP"): the codes a code column's rows are led by.
+     */
+    function legendKeys(all) {
+        const keys = new Set();
+        all.forEach(lines => lines.forEach(L => {
+            if (!L.legend) return;
+            legendPairs(L.raw).forEach(p => {
+                if (p.key.length <= 3) keys.add(p.key);
+            });
+            const re = new RegExp(TWO_KEYS.source, 'g');
+            let m;
+            while ((m = re.exec(L.raw))) {
+                [m[1], m[2]].forEach(w => w.length <= 3 && keys.add(w));
+                re.lastIndex = m.index + m[0].length;
+            }
+        }));
+        return keys;
+    }
+
+    // A two-word key and its "-" (as TWO_WORD_KEY finds one), both words kept.
+    const TWO_KEYS = /(?:^[ \t]*(?:[A-Za-z][A-Za-z0-9 _]*:[ \t]+)?|[,;][ \t]*|[ \t]{2,})([^\s,;:]{1,3}) ([^\s,;:-][^\s,;:]{0,2})[ \t]+-[ \t]+/;
+
+    /** madeOf: word is one or more of keys run together ("O*E2" is O, *, E2), four characters at most. */
+    function madeOf(word, keys) {
+        if (word.length > 4) return false;
+        const can = [true];
+        for (let i = 1; i <= word.length; i++) {
+            can[i] = false;
+            for (let k = 1; k <= 3 && k <= i && !can[i]; k++) can[i] = can[i - k] && keys.has(word.slice(i - k, i));
+        }
+        return can[word.length];
+    }
+
+    /**
+     * codeLength is how many words lead row L as its code (#605): its
+     * first word made of legend keys (madeOf), and the next too when it is
+     * three spaces at most after it and is made of keys ("O IA", "B E",
+     * "i L2", "O   E2"), when
+     * a word with a digit follows the code (the row's first value). 0 when
+     * L is no such row.
+     */
+    function codeLength(L, keys) {
+        if (L.kind !== 'data' || L.kv || L.pkv || L.eq || L.legend || L.tokens.length < 2 || UNSAFE.test(L.raw)) return 0;
+        const t = L.tokens;
+        if (!madeOf(t[0].text, keys)) return 0;
+        if (t.length >= 3 && t[1].start - t[0].end <= 3 && t[1].text.length <= 3 && madeOf(t[1].text, keys) && /\d/.test(t[2].text)) return 2;
+        return /\d/.test(t[1].text) ? 1 : 0;
+    }
+
+    /**
+     * codeTable reads a code column (#605): rows led by a code made of the
+     * legend's keys (codeLength), which may be one or two words of any
+     * width ("C", "S*", "O IA", "O*E2"), the rows otherwise of a few
+     * shapes. Every such row at the rows' indent, in every sample, is one
+     * list group's record: a line per shape of the words after the code
+     * (codeLines: the words with no digit literal, each value by its kind
+     * and the text glued around it), the code one capture of the legend keys'
+     * characters (one word, or two one space apart) that reads the legend
+     * (addLookups). A row's lines right under it, deeper than its first
+     * value (next hops: "[110/2] via …" under "O 203.0.113.4/30"), are
+     * records of a child list group. Lines among the rows, deeper than
+     * them, that are neither ("10.0.0.0/8 is variably subnetted, 2
+     * subnets, 2 masks": a summary over the rows after it) go to the void
+     * group, never to another record. Rows under a header line aligned
+     * with them are left to the table the header slices. Needs two rows or
+     * more. Returns
+     * {group, taken: the lines it reads or voids, first: its first row},
+     * or null.
+     */
+    function codeTable(ctx, all) {
+        const keys = legendKeys(all);
+        if (keys.size < 2) return null;
+        const rows = new Map(); // row → its code length
+        const indents = new Map();
+        all.forEach(lines => lines.forEach(L => {
+            const n = codeLength(L, keys);
+            if (n === 0) return;
+            rows.set(L, n);
+            indents.set(L.indent, (indents.get(L.indent) || 0) + 1);
+        }));
+        if (rows.size < 2) return null;
+        const indent = [...indents].sort((a, b) => b[1] - a[1])[0][0];
+        [...rows.keys()].forEach(L => L.indent !== indent && rows.delete(L));
+        if (rows.size < 2) return null;
+        // Rows under a header ("Network  Next Hop  Metric …" over BGP's
+        // status codes, or a line over a rule line over them) are a table
+        // the header slices: not a code column.
+        const headed = all.some(lines => lines.some((L, i) => {
+            if (!rows.has(L)) return false;
+            let k = i - 1;
+            while (k >= 0 && lines[k].kind === 'sep') k--;
+            const H = lines[k];
+            // (Its words over the rows' cells, or a rule line under it.)
+            return H && !rows.has(H) && H.kind === 'text' && H.tokens.length >= 2 && (alignedCount(H, L) >= 2 || k < i - 1);
+        }));
+        if (headed) return null;
+        const taken = new Set(rows.keys());
+        const under = new Map(); // row → its next-hop lines
+        const voided = [];
+        all.forEach(lines => {
+            // Next-hop lines: right under a row (or under one of its own),
+            // deeper than its first value, led by no address (a new row's).
+            let row = null;
+            lines.forEach((L, i) => {
+                if (rows.has(L)) {
+                    row = L;
+                    under.set(L, []);
+                    return;
+                }
+                const prev = lines[i - 1];
+                const t0 = L.tokens[0];
+                if (row && prev && (prev === row || under.get(row).includes(prev)) && L.kind === 'data' && !L.legend &&
+                    L.indent.length > row.tokens[rows.get(row)].start && !/^(?:ip|prefix)$/.test(tokType(t0.text))) {
+                    under.get(row).push(L);
+                    taken.add(L);
+                    return;
+                }
+                row = null;
+            });
+            // Summary lines: deeper than the rows, in a run of lines (no
+            // blank line between) that holds a row.
+            let run = [];
+            const end = () => {
+                if (run.some(L => rows.has(L))) {
+                    run.forEach(L => {
+                        if (!taken.has(L) && L.kind === 'data' && !L.legend && L.indent.length > indent.length) voided.push(L);
+                    });
+                }
+                run = [];
+            };
+            lines.forEach(L => (L.kind === 'blank' ? end() : run.push(L)));
+            end();
+        });
+        // One void line per summary shape: lines that differ only in
+        // their digits are one line to TTP, whose literal digits match any.
+        const reps = new Map();
+        voided.forEach(L => {
+            taken.add(L);
+            const k = L.indent + L.body.replace(/\d+/g, '#').replace(/\s+/g, ' ');
+            if (!reps.has(k)) {
+                reps.set(k, L);
+                addVoid(ctx, L, false);
+            } else if (ctx.voidTextOf && ctx.voidTextOf.has(reps.get(k))) {
+                ctx.voidLines.push(L);
+                ctx.voidTextOf.set(L, ctx.voidTextOf.get(reps.get(k)));
+                ctx.voidWhy.set(L, 'other');
+            }
+        });
+        const restOf = L => L.tokens.slice(rows.get(L) || 0);
+        const lead = [...rows.keys()][0];
+        const isRoute = [...rows.keys()].every(L => /^(?:ip|prefix)$/.test(tokType(affixOf(restOf(L)[0].text).core)) || isIPv6(affixOf(restOf(L)[0].text).core.replace(/\/\d+$/, '')));
+        const g = newGroup(groupName(ctx, isRoute ? 'routes' : 'rows'), true);
+        const chars = new Set([...keys].join(''));
+        const cls = `[${[...chars].sort().map(c => c.replace(/[\]\\^-]/g, '\\$&')).join('')}]`;
+        const codeRe = `${cls}{1,4}(?: +${cls}{1,3})?`;
+        const code = { name: uniqueName(g, isRoute ? 'protocol' : 'code'), type: 're', re: codeRe, span: true, code: true, start: true };
+        g.lines = codeLines(g, [...rows.keys()], restOf, code);
+        const hops = [...under.values()].flat();
+        if (hops.length) {
+            const c = newGroup(groupName(ctx, isRoute ? 'nexthops' : 'entries'), true);
+            c.lines = codeLines(c, hops, L => L.tokens, null);
+            g.children.push(c);
+        }
+        return { group: g, taken, first: lead };
+    }
+
+    /**
+     * codeLines is a line per shape of lines' words (restOf: the words
+     * after the code), each led by a copy of code (none for null). A word
+     * with no digit, the same on every line of a shape, is literal; any
+     * other is captured, named by its kind (#605): the first value a
+     * prefix (an address or prefix), "[a/b]" two glued numbers
+     * (distance/metric), an address after "via" the nexthop, a duration
+     * or clock the age, an interface name the interface; else by the word
+     * before it. A name is the same on every line, and each line's first
+     * capture starts a record.
+     */
+    function codeLines(g, lines, restOf, code) {
+        const PAIR = /^\[(\d+)\/(\d+)\](,?)$/;
+        // A value's kind in a shape: an address, "[a/b]", an age, an
+        // interface, another value with a digit.
+        const kind = v => {
+            if (PAIR.test(v)) return 'p';
+            const c = affixOf(v).core;
+            if (IPV4.test(c) || PREFIX4.test(c)) return 'a';
+            if (CLOCK.test(c) || DURATION.test(c)) return 't';
+            return ifName(c) ? 'i' : 'd';
+        };
+        const shape = L => restOf(L).map(t => (/\d/.test(t.text) || UNSAFE.test(t.text) ? `#${kind(t.text)}|${affixOf(t.text).pre}|${affixOf(t.text).suf}` : t.text));
+        const shapes = new Map();
+        lines.forEach(L => {
+            const k = L.indent + '\u0000' + shape(L).join(' ');
+            if (!shapes.has(k)) shapes.set(k, { words: shape(L), indent: L.indent, lines: [] });
+            shapes.get(k).lines.push(L);
+        });
+        // Shapes that differ in one word with no digit, both with another
+        // word of letters, are one line with that word captured ("(AMB),"
+        // and "(BLU)," after an address).
+        const list = [...shapes.values()];
+        for (let a = 0; a < list.length; a++) {
+            for (let b = a + 1; b < list.length; b++) {
+                const x = list[a];
+                const y = list[b];
+                if (!x || !y || x.indent !== y.indent || x.words.length !== y.words.length) continue;
+                const diff = x.words.map((w, k) => k).filter(k => x.words[k] !== y.words[k]);
+                const plain = k => !x.words[k].startsWith('#') && !y.words[k].startsWith('#');
+                if (diff.length !== 1 || !plain(diff[0]) || !x.words.some((w, k) => k !== diff[0] && isAnchor(w) && !w.startsWith('#'))) continue;
+                x.lines.push(...y.lines);
+                x.words = x.words.map((w, k) => (k === diff[0] ? '#' : w));
+                list[b] = null;
+                b = a;
+            }
+        }
+        const out = [];
+        list.filter(Boolean).forEach(({ lines: ls }) => {
+            const parts = code ? [Object.assign({}, code)] : [];
+            const names = new Set(code ? [code.name] : []);
+            const name = want => {
+                let n = want;
+                for (let k = 2; names.has(n); k++) n = `${want}_${k}`;
+                names.add(n);
+                uniqueNameOnce(g, n);
+                return n;
+            };
+            const n = restOf(ls[0]).length;
+            for (let j = 0; j < n; j++) {
+                const toks = ls.map(L => restOf(L)[j]);
+                const vals = toks.map(t => t.text);
+                if (!/\d/.test(vals[0]) && !UNSAFE.test(vals[0]) && vals.every(v => v === vals[0])) {
+                    parts.push({ lit: vals[0] });
+                    continue;
+                }
+                if (vals.every(v => PAIR.test(v))) {
+                    const comma = PAIR.exec(vals[0])[3];
+                    if (vals.every(v => PAIR.exec(v)[3] === comma)) {
+                        parts.push({ name: name('distance'), type: 'int', prefix: '[', suffix: '/' });
+                        parts.push({ name: name('metric'), type: 'int', suffix: `]${comma}`, glue: true });
+                        continue;
+                    }
+                }
+                const part = capturePart(toks);
+                const bare = toks.map(t => affixOf(t.text).core);
+                const kind = typeName(bare);
+                const prev = parts.length && parts[parts.length - 1].lit !== undefined ? parts[parts.length - 1].lit : '';
+                // The nearest word before it that names something ("FD is
+                // {{ x }}": fd), else the word after it (", {{ x }}
+                // successors": successors).
+                const label = () => {
+                    for (let b = parts.length - 1; b >= 0 && parts[b].lit !== undefined; b--) {
+                        const w = snake(nameWord(parts[b]));
+                        if (w && !STOPWORDS.has(w)) return w;
+                    }
+                    const after = restOf(ls[0])[j + 1];
+                    const w = after && !/\d/.test(after.text) ? snake(nameWord({ lit: after.text })) : '';
+                    return w && !STOPWORDS.has(w) ? w : '';
+                };
+                let want;
+                if (j === 0 && (kind === 'ip' || kind === 'prefix' || bare.every(v => IPV4.test(v) || PREFIX4.test(v)))) want = 'prefix';
+                else if (/^via$/i.test(prev) && (kind === 'ip' || part.type === 'ip')) want = 'nexthop';
+                else if (kind === 'age' || bare.every(v => CLOCK.test(v) || DURATION.test(v))) want = 'age';
+                else if (kind === 'interface' || bare.every(ifName)) want = 'interface';
+                else want = kind || label() || 'value';
+                // An age or an interface takes its kind's shape: a line of
+                // one never reads the other's row of its word count.
+                if (!part.span && part.type === 'digit' && want === 'age') Object.assign(part, { type: 're', re: AGE_RE });
+                if (!part.span && part.type === 'digit' && want === 'interface') Object.assign(part, { type: 're', re: IFACE_RE });
+                parts.push(Object.assign(part, { name: name(want) }));
+            }
+            const first = parts.find(isVar);
+            if (first) first.start = true;
+            out.push({ indent: ls[0].indent, parts, src: ls });
+        });
+        return out;
+    }
+
+    // A code column's age (a clock or a duration: "00:08:09", "1d18h",
+    // "2w0d") and interface name (#605): led by a digit, or by letters.
+    const AGE_RE = '\\d[\\d:.ywdhms]*';
+    const IFACE_RE = '[A-Za-z][A-Za-z-]*\\d\\S*';
+
+    /**
+     * placeGroup puts group g among the top-level groups where its first
+     * line (first) comes in the samples: before the first group whose
+     * lines start later.
+     */
+    function placeGroup(groups, g, first, all) {
+        const order = new Map();
+        all.forEach((lines, si) => lines.forEach(L => order.set(L, si * 1e6 + L.index)));
+        const at = x => {
+            let m = Infinity;
+            const walk = y => {
+                y.lines.forEach(tl => (tl.src || []).forEach(L => (m = Math.min(m, order.has(L) ? order.get(L) : Infinity))));
+                y.children.forEach(walk);
+            };
+            walk(x);
+            return m;
+        };
+        const mine = order.get(first);
+        const k = groups.findIndex(x => at(x) > mine);
+        if (k < 0) groups.push(g);
+        else groups.splice(k, 0, g);
     }
 
     /**
@@ -6163,12 +6544,34 @@
      *   reads in its stead (readsAlso: a second copy of a table under
      *   another group), and a void line that holds a digit (a value the
      *   void group was given) whose lines data lines read;
+     * - else, when none of these applies to any line, a second copy
+     *   (#605): a line whose every sample line another group's start
+     *   line reads, capturing every value it does there, is left out, as
+     *   long as it opens no group with other lines; selfCheck undoes this
+     *   unless no double match is left and no line goes unread;
      * - else kept: gate 1 reports the double match.
-     * It runs until nothing changes.
+     * It runs until nothing changes (six rounds, more while a copy left
+     * out may still pay).
      */
+    // The most rounds of anchorLines: one line is changed or left out a
+    // round, and a table's rows read by copies in several groups need one
+    // each (#605). Six without a copy left out, as before.
+    const ANCHOR_ROUNDS = 24;
+
     function anchorLines(ctx, groups, all) {
         const lines = all.flat().filter(L => L.kind !== 'blank');
-        for (let round = 0; round < 6; round++) {
+        for (let round = 0; round < ANCHOR_ROUNDS; round++) {
+            // Past the rounds the pass had before #605, only while a copy
+            // left out may still pay (selfCheck undoes the rounds when not).
+            if (round >= 6 && !ctx.restore) break;
+            // Copies left out spend at most half the simulation budget left
+            // when the first went: past that, they go back and no more go.
+            if (ctx.restore && budget && budget.steps > ctx.spareLimit) {
+                ctx.restore();
+                ctx.restore = null;
+                ctx.noSpares = true;
+                return;
+            }
             const voidSet = new Set(ctx.voidLines);
             const data = dataEntries(groups);
             const entries = data.concat(voidEntries(ctx));
@@ -6298,6 +6701,56 @@
                     changed = true;
                     // The others' matches have changed: simulate again.
                     break;
+                }
+            }
+            // Nothing above could fix the lines left (#605): of the lines
+            // still matching another group's sample line, one whose every
+            // sample line another group's line (or the void group) reads
+            // in an open record is a second copy of those lines: it is
+            // left out, and no sample line goes unread. Two groups' copies
+            // of one table's rows (lineKind) are where this is needed: no
+            // shape tells them apart. Of several, the copy that collects
+            // a list (joinmatches: a value of one record repeated from
+            // another's lines), then one that opens no group's records,
+            // then the one that owns the fewest lines, with the most
+            // generic names. A line opening a group with child groups and
+            // no other line stays: its children would have no record.
+            if (!changed && !ctx.noSpares) {
+                // (Read by a line that starts a record: a line inside a
+                // record may find it closed where the simulation has it
+                // open, as by another group's start. The void group keeps
+                // no value.)
+                const starts = x => x.g !== VOID_GROUP && (isStart(x.tl) || (!x.g.lines.some(isStart) && x.g.lines[0] === x.tl));
+                // (And it captures every value the copy does there: a line
+                // that reads it as one phrase, or as a word each, keeps the
+                // text but not the values.)
+                const keepsValues = (x, e, L) => {
+                    if (x.g === VOID_GROUP) return false;
+                    const have = new Set(simKeep(x.tl, L.raw) || []);
+                    return (simKeep(e.tl, L.raw) || []).every(v => v === '' || have.has(v));
+                };
+                const spare = e => e.g !== VOID_GROUP && reads.get(e).every(L => (used.get(L) || []).some(x => x.g !== e.g && starts(x) && keepsValues(x, e, L))) &&
+                    !(opens(e) && (e.g.lines.length > 1 || e.g.children.length > 0));
+                const rank = e => [e.tl.parts.some(p => p.join) ? 0 : 1, -genericNames(e.tl), opens(e) ? 1 : 0, ownCount(e)];
+                const before = (a, b) => {
+                    const x = rank(a);
+                    const y = rank(b);
+                    for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return x[k] < y[k];
+                    return false;
+                };
+                const drop = [...stolen.keys()].filter(spare).reduce((a, e) => (!a || before(e, a) ? e : a), null);
+                if (drop) {
+                    // (selfCheck goes back to the lines as they were before
+                    // the first copy left out when the double matches can't
+                    // all go: then it, and the rounds after it, only lost
+                    // data.)
+                    if (!ctx.restore) {
+                        ctx.restore = snapshotOf(ctx, groups);
+                        ctx.readBefore = new Set(readersOf(ctx, groups, all).keys());
+                        ctx.spareLimit = budget ? budget.steps + (budget.limit - budget.steps) / 2 : Infinity;
+                    }
+                    drop.g.lines = drop.g.lines.filter(tl => tl !== drop.tl);
+                    changed = true;
                 }
             }
             if (!changed) return;
@@ -6500,6 +6953,71 @@
             if (!anchorLoose(ctx, groups, all)) break;
         }
         checkExcludes(ctx, groups, lines);
+        // Copies anchorLines left out (#605) pay only when no sample line is
+        // read by lines of two groups any more, and every line read before
+        // the first went is read still (a row whose start line went loses
+        // its record): else the lines go back to what they were before the
+        // first.
+        if (ctx.restore) {
+            const read = readersOf(ctx, groups, all);
+            if ([...read.values()].some(gs => gs.size > 1) || [...ctx.readBefore].some(L => !read.has(L))) ctx.restore();
+        }
+        ctx.restore = null;
+        ctx.readBefore = null;
+    }
+
+    /**
+     * snapshotOf saves groups' lines (copies of them: anchorLines changes
+     * their parts in place) and ctx's void lines, and returns a function
+     * that puts them back.
+     */
+    function snapshotOf(ctx, groups) {
+        const copy = tl => Object.assign({}, tl, {
+            parts: tl.parts.map(p => Object.assign({}, p, p.exclude ? { exclude: p.exclude.slice() } : {}, p.words ? { words: p.words.slice() } : {})),
+            src: tl.src && tl.src.slice(),
+        });
+        const saved = [];
+        const walk = gs => gs.forEach(g => {
+            saved.push({ g, lines: g.lines.map(copy), children: g.children.slice() });
+            walk(g.children);
+        });
+        walk(groups);
+        const top = groups.slice();
+        const voids = new Map(ctx.voids);
+        const voidLines = ctx.voidLines.slice();
+        const voidTextOf = ctx.voidTextOf && new Map(ctx.voidTextOf);
+        return () => {
+            saved.forEach(x => {
+                x.g.lines = x.lines;
+                x.g.children = x.children;
+            });
+            groups.splice(0, groups.length, ...top);
+            ctx.voids = voids;
+            ctx.voidLines = voidLines;
+            ctx.voidTextOf = voidTextOf;
+        };
+    }
+
+    /**
+     * readersOf is, for each sample line some line reads, the groups whose
+     * lines read it (the void group's too), as anchorLines simulates it:
+     * the data matches TTP keeps (in an open record, simRecords) and the
+     * void group's.
+     */
+    function readersOf(ctx, groups, all) {
+        const lines = all.flat().filter(L => L.kind !== 'blank');
+        const voids = voidEntries(ctx);
+        const matches = matchMap(dataEntries(groups).concat(voids), lines);
+        const data = new Map();
+        matches.forEach((es, L) => {
+            const d = es.filter(e => e.g !== VOID_GROUP);
+            if (d.length) data.set(L, d);
+        });
+        const read = new Map();
+        const add = (L, g) => (read.has(L) ? read.get(L).add(g) : read.set(L, new Set([g])));
+        simRecords(groups, all, data, (e, L) => add(L, e.g));
+        matches.forEach((es, L) => es.forEach(e => e.g === VOID_GROUP && add(L, VOID_GROUP)));
+        return read;
     }
 
     /**
@@ -6833,7 +7351,11 @@
                     if (vs[k].every(v => v === '-')) return;
                     // Nor where a value starts a two-word key: "B" in
                     // "B E" rows is no "B - Other BGP Routes" (#576 review).
-                    const t = tables.find(x => vs[k].every(v => x.pairs.has(v)) && !vs[k].some(v => x.twoWord.has(v)));
+                    // A code column's code (#605) reads the legend its keys
+                    // come from, though a code of two keys ("O IA", "S*")
+                    // is no key of it: lookup() passes such a value through.
+                    const t = p.code ? tables.find(x => vs[k].some(v => [...x.pairs.keys()].some(key => v.split(/ +/).includes(key) || v.includes(key))))
+                        : tables.find(x => vs[k].every(v => x.pairs.has(v)) && !vs[k].some(v => x.twoWord.has(v)));
                     if (!t) return;
                     let field = `${p.name}_meaning`;
                     for (let n = 2; names.has(field); n++) field = `${p.name}_meaning_${n}`;
