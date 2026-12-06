@@ -262,6 +262,32 @@ test('groupPath drops path formatters', () => {
     assert.equal(F.groupPath('', '_'), '_');
 });
 
+test('tag aliases: <g> and <grp> are groups; variables, v, i, in, o, out bodies are text', () => {
+    const t = lines(
+        '<g name="interfaces">',           // 1
+        'interface {{ name }}',            // 2
+        '<grp name="ipv4*">',              // 3
+        ' ip {{ ip }}',                    // 4
+        '</grp>',                          // 5
+        '</g>',                            // 6
+    );
+    assert.deepEqual(folds(t), [[1, 5], [3, 4]]);
+    assert.deepEqual(tree(F.groupSymbols(t)), [['interfaces', 'interfaces', [['ipv4*', 'interfaces.ipv4']]]]);
+    for (const name of ['variables', 'v', 'i', 'in', 'o', 'out']) {
+        const raw = lines(
+            `<${name}>`,                   // 1
+            '<group name="not">',          // 2
+            'x < y > z',                   // 3
+            `</${name}>`,                  // 4
+            '<group name="a">',            // 5
+            'x {{ x }}',                   // 6
+            '</group>',                    // 7
+        );
+        assert.deepEqual(folds(raw), [[1, 3], [5, 6]], name);
+        assert.deepEqual(tree(F.groupSymbols(raw)), [['a', 'a']], name);
+    }
+});
+
 test('enterBetweenTags: the cursor goes between <group> and </group> with no indent', () => {
     assert.deepEqual(F.enterBetweenTags('<group name="a">', '</group>'), { indent: '', removeAfter: 0 });
     assert.deepEqual(F.enterBetweenTags('  <group name="a">', ' </group> '), { indent: '  ', removeAfter: 1 });
@@ -298,6 +324,15 @@ test('the scan is linear: a 5,000-line template and pathological text', () => {
     assert.ok(ms < 100, `5,000 lines took ${ms} ms`);
     assert.equal(F.foldingRanges(text).length, 500 * 3);
     assert.equal(F.groupSymbols(text).length, 500);
+
+    // Groups under 20k unclosed non-group tags: opening a group and a
+    // mismatched close don't walk past them.
+    const deep = '<x>\n'.repeat(20000) + lines('<group name="a">', '<y>', 'x {{ x }}', '</group>', '<g name="b">', 'y', '</g>').repeat(500);
+    let deepResult;
+    const deepMs = time(() => { deepResult = F.scanTemplate(deep); });
+    assert.ok(deepMs < 500, `20k unclosed tags then groups took ${deepMs} ms`);
+    assert.equal(deepResult.symbols.length, 1000);
+    assert.deepEqual(tree(deepResult.symbols.slice(0, 2)), [['a', 'a'], ['b', 'b']]);
 
     // Unclosed {{, <!--, raw tags and < everywhere: each is searched once.
     const n = 20000;

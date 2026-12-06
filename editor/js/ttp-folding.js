@@ -14,7 +14,8 @@
  *   to <!-- #endregion --> folds with kind "region", through the
  *   #endregion line (as Monaco and VS Code fold #region markers).
  * - groupSymbols(text): a tree of {name, detail, path, range,
- *   selectionRange, children}, one node per closed <group>; path is the
+ *   selectionRange, children}, one node per closed <group> (or <g>,
+ *   <grp>); path is the
  *   group's results path (interfaces.ipv4), with the * and ** path
  *   formatters dropped. Ranges are Monaco IRange shapes.
  * - scanTemplate(text): both at once, from one pass.
@@ -25,8 +26,9 @@
  * runs on every edit):
  * - Self-closing tags, tags inside <!-- … --> and inside {{ … }}, and tags
  *   opened and closed on one line don't fold.
- * - The bodies of macro, doc, input, lookup, vars and output are text
- *   (Python, CSV, prose, sample input): tags inside them are ignored.
+ * - The bodies of macro, doc, input, lookup, vars and output (and the
+ *   short names variables, v, i, in, o, out) are text (Python, CSV, prose,
+ *   sample input): tags inside them are ignored.
  * - Unbalanced text still folds: a stray closing tag is ignored, an
  *   unclosed opening tag is dropped, and a closing tag pops to the nearest
  *   open tag of its name, dropping the ones above it. An unclosed <!-- or
@@ -43,7 +45,12 @@
     'use strict';
 
     // Tags whose bodies are text, not template: tags inside them aren't tags.
-    const RAW_TAGS = new Set(['macro', 'doc', 'input', 'lookup', 'vars', 'output']);
+    // gottp's dataBodyTags (macro, doc, input, vars, variables, lookup), the
+    // short names of input, vars and output, and output.
+    const RAW_TAGS = new Set(['macro', 'doc', 'input', 'i', 'in', 'lookup', 'vars', 'variables', 'v', 'output', 'o', 'out']);
+
+    // <group> and its short names (gottp's groupTagNames: <g>, <grp>).
+    const GROUP_TAGS = new Set(['group', 'g', 'grp']);
 
     // The longest opening or closing tag the scan reads; past it, "<" is text.
     const MAX_TAG_CHARS = 2048;
@@ -172,12 +179,11 @@
         }
 
         // The group symbol list a closed group (or a dropped group's
-        // children) belongs to: the nearest open group below it, else roots.
-        function containerBelow(index) {
-            for (let i = index - 1; i >= 0; i--) {
-                if (stack[i].group) return stack[i].group.children;
-            }
-            return roots;
+        // children) belongs to: its entry's nearest open group below it
+        // (outer, kept on the entry when it was pushed, so no walk past
+        // unclosed non-group tags), else roots.
+        function container(entry) {
+            return entry.outer ? entry.outer.group.children : roots;
         }
 
         // drop removes stack entries from index up without folding them; a
@@ -187,7 +193,7 @@
                 const e = stack[i];
                 countOpen(e.name, -1);
                 if (e.group && e.group.children.length) {
-                    containerBelow(i).push(...e.group.children);
+                    container(e).push(...e.group.children);
                 }
             }
             stack.length = index;
@@ -286,15 +292,12 @@
                     // An unclosed raw tag is dropped; what follows it is scanned.
                     continue;
                 }
-                const entry = { name: tag.name, line: tagLine, group: null };
-                if (tag.name === 'group') {
-                    let parentPath = '';
-                    for (let i = stack.length - 1; i >= 0; i--) {
-                        if (stack[i].group) {
-                            parentPath = stack[i].group.path;
-                            break;
-                        }
-                    }
+                const top = stack.length ? stack[stack.length - 1] : null;
+                // outer: the nearest open group entry below this one.
+                const outer = top ? (top.group ? top : top.outer) : null;
+                const entry = { name: tag.name, line: tagLine, group: null, outer };
+                if (GROUP_TAGS.has(tag.name)) {
+                    const parentPath = outer ? outer.group.path : '';
                     const attrs = attributes(tag.attrs);
                     const raw = attrs.name || '';
                     const path = groupPath(parentPath, raw);
@@ -331,7 +334,7 @@
             if (open.group) {
                 open.group.range.endLineNumber = line;
                 open.group.range.endColumn = column(pos);
-                containerBelow(stack.length).push(open.group);
+                container(open).push(open.group);
             }
         }
         drop(0);
@@ -371,6 +374,7 @@
 
     const api = {
         RAW_TAGS,
+        GROUP_TAGS,
         MAX_TAG_CHARS,
         scanTemplate,
         foldingRanges,
