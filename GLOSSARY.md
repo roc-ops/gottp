@@ -23,7 +23,7 @@ One command's output within a multi-input parser's sample, stored as one file pe
 _Avoid_: sub-sample, input file
 
 **Software version**:
-The version string a device reports for its operating software; templates and schemas are keyed to it, because the same software version produces the same output shape.
+The version string a device reports for its operating software. It never names a schema: through its version list it selects which revision of each command's schema applies, because output changes between software versions without the version string predicting when.
 _Avoid_: version (when it could mean a schema revision), firmware, release
 
 **Record**:
@@ -57,7 +57,7 @@ _Avoid_: denylist, safe subset
 ### Validation
 
 **Schema**:
-An ad hoc YANG module, generated for one command on one software version, that describes the structured output a template should produce. Optional.
+An ad hoc YANG module, generated for one command on one platform, that describes the structured output a template should produce. Its name and namespace never change; it gets a new revision only when the output's shape changes. Optional.
 _Avoid_: YANG model (for a generated schema), model (ambiguous with the LLM)
 
 **Schema inferrer**:
@@ -113,8 +113,12 @@ The device operating-system family a self-validating parser is keyed to, such as
 _Avoid_: vendor (a vendor has several platforms), OS (on its own)
 
 **Schema bundle**:
-The YANG modules generated from a parser library's schemas for one platform: one module per software version, holding a submodule for each command, plus the templates rewritten to point into it. It is always regenerated from the library, never edited or stored in it.
+The YANG modules generated from a parser library's schemas for one platform: one module per command (or multi-input parser), with a revision for each distinct schema, a version list for each software version, and the templates rewritten to point into it. It is always regenerated from the library, never edited or stored in it.
 _Avoid_: YANG model, schema (for the whole bundle)
+
+**Version list**:
+For one software version of a platform, which revision of each command's schema applies.
+_Avoid_: manifest, module-set (for ours), build list
 
 **Working copy**:
 The editor's own stored copy of a parser library opened from a zip, kept in the browser until it is exported again.
