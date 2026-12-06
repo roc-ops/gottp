@@ -138,7 +138,8 @@
     //    column; a statement's value led by an address or number on some
     //    lines and words on others is a line of each. The check of version
     //    15 leaves out a second group's copy of lines that a start line
-    //    beside it (same parent, or top level) reads with every value (the
+    //    beside it (same parent, or top level) reads with every value, in
+    //    a record of the line's own (the
     //    double matches it kept: two copies of one table's rows), when that
     //    leaves no sample line read by two groups and none unread.
     const GENERATOR_VERSION = 'generate-core/23';
