@@ -68,8 +68,16 @@ _Avoid_: schema generator (ambiguous with the model)
 A YANG module published by a vendor or standards body, as distinct from a generated schema.
 
 **Revision**:
-The revision of a schema file, in the YANG sense.
+The revision of a schema file, in the YANG sense. It is a draft, unlabelled and changeable, until a schema bundle export publishes it; a published revision never changes.
 _Avoid_: version (reserved for software version)
+
+**Revision label**:
+The semantic version (`MAJOR.MINOR.PATCH`, after YANG Semver) a revision gets when it is published: a major step for an incompatible change, a minor step for a compatible addition, a patch step for a change to descriptions only. Every revision in one major line is compatible with all the earlier ones in it.
+_Avoid_: version (reserved for software version), revision date (a separate thing)
+
+**Incompatible change**:
+A schema change that can break a consumer of the earlier revision, such as a removed node, a narrowed type or a changed list key: anything RFC 7950's update rules do not allow. A person confirms it before it is published.
+_Avoid_: breaking change (fine in speech, not in docs)
 
 **Self-validating parser**:
 A template, optionally paired with a schema, plus its samples, the approved output for each sample, how it was produced, and the platform, software version and command it applies to. Its format belongs to no single consumer.
