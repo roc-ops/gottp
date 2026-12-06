@@ -1222,6 +1222,9 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 			obs.addUnused(group, &allMatches[i])
 		}
 	}
+	if obs != nil {
+		obs.headerRows(allMatches, func(*patternMatch) *compiler.CompiledGroup { return group })
+	}
 	return r.finishFlat(group, pl, fs, fr, startFound, process)
 }
 

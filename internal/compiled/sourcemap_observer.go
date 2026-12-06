@@ -74,6 +74,35 @@ func (o *smObserver) addUnused(group *compiler.CompiledGroup, m *patternMatch) {
 	o.unused = append(o.unused, smUnused{input: o.input, line: line, group: group, patternIdx: m.patternIdx})
 }
 
+// headerRows records each match of matches that is a table's header row
+// (#431): a {{ _headers_ }} line's match whose exclude(header) functions
+// invalidated it. No record takes it, but the line consumed the row, so
+// the source map shows the row matched by that line, with no variables
+// and no result path, as a void group's line. group gives a match's group
+// (its patternMatch.group is the id in a tree).
+func (o *smObserver) headerRows(matches []patternMatch, group func(m *patternMatch) *compiler.CompiledGroup) {
+	for i := range matches {
+		m := &matches[i]
+		if m.result != nil {
+			continue
+		}
+		g := group(m)
+		if m.patternIdx >= len(g.Patterns) || !g.Patterns[m.patternIdx].Headers {
+			continue
+		}
+		line, startCol := o.position(m.spanStart)
+		o.matches = append(o.matches, &smMatch{
+			input:      o.input,
+			line:       line,
+			startCol:   startCol,
+			endCol:     startCol + (m.spanEnd - m.spanStart),
+			group:      g,
+			patternIdx: m.patternIdx,
+			vars:       map[string]*VarRange{},
+		})
+	}
+}
+
 func newSMObserver() *smObserver {
 	return &smObserver{owners: make(mapTable[*smRecord])}
 }

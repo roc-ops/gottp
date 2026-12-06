@@ -417,6 +417,9 @@ func (t *treeRun) finish(inputLen int) (interface{}, []yangJob, error) {
 			t.obs.addUnused(t.groups[m.group].cg, m)
 		}
 	}
+	if t.obs != nil {
+		t.obs.headerRows(t.matches, func(m *patternMatch) *compiler.CompiledGroup { return t.groups[m.group].cg })
+	}
 	return t.result()
 }
 
