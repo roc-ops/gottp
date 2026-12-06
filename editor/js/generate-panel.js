@@ -6,15 +6,20 @@
  * and in library mode saves it as a generated, unapproved parser.
  *
  * - The heuristic (GenerateCore.heuristicTemplate) always runs.
- * - The model (Qwen2.5-Coder-3B through WebLLM, js/generate-webllm.js) is
- *   opt-in: nothing downloads until the person clicks Download. Once loaded
- *   it adds a model candidate, and a hybrid candidate (the model refining
- *   the heuristic's draft with its gate 1 failures) only when the
- *   heuristic's draft fails gate 1.
+ * - The model is opt-in, from one of two sources: in this browser
+ *   (Qwen2.5-Coder-3B through WebLLM, js/generate-webllm.js; nothing
+ *   downloads until the person clicks Download), or a model server the
+ *   person runs, through its OpenAI-compatible API (Ollama, LM Studio,
+ *   llama.cpp, vLLM: js/generate-openai.js, #608). Once loaded it adds a
+ *   model candidate, and a hybrid candidate (the model refining the
+ *   heuristic's draft with its gate 1 failures) only when the heuristic's
+ *   draft fails gate 1.
  * - Every verdict is the engine's (GenerateCore.checkCandidate); nothing
  *   here re-implements a gate.
- * - Nothing leaves the browser: the model runs locally, and the only
- *   network fetch is the model download the person asks for.
+ * - With WebLLM nothing leaves the browser: the only network fetch is the
+ *   model download the person asks for. A model server gets the prompt
+ *   (samples included); one on another machine (not loopback) gets it
+ *   only after the sample guard passes the samples (offMachineCheck).
  *
  * The pure pipeline at the top (generateCandidates, refineCandidate,
  * fitPrompt, cutReferenceDoc, saveState, ...) takes the engine and the
@@ -123,6 +128,24 @@
         { maxSamples: 1, maxLines: 15 },
     ];
 
+    /**
+     * A context window at least this big (a model on a server, #608) is
+     * offered BIG_SHAPES first: every sample with all its lines, then every
+     * sample cut to 200 lines, then up to six cut to 80. The reference doc
+     * goes after, in what is left, as always.
+     */
+    const BIG_CONTEXT_TOKENS = 16384;
+    const BIG_SHAPES = [
+        { maxSamples: Infinity, maxLines: Infinity },
+        { maxSamples: Infinity, maxLines: 200 },
+        { maxSamples: 6, maxLines: 80 },
+    ];
+
+    /** shapesFor is the prompt shapes for a context window, largest first. */
+    function shapesFor(contextTokens) {
+        return contextTokens >= BIG_CONTEXT_TOKENS ? BIG_SHAPES.concat(SHAPES) : SHAPES;
+    }
+
     const promptChars = messages => messages.reduce((n, m) => n + String(m.content).length, 0);
 
     /**
@@ -140,7 +163,7 @@
         // The shapes to try: all of them, or (a retry) only those whose
         // prompt, before any doc, is shorter than the one that was cut off.
         const shapes = [];
-        for (const s of SHAPES) {
+        for (const s of shapesFor(contextTokens)) {
             const messages = GC.buildMessages(samples, Object.assign({}, base, s));
             const chars = promptChars(messages);
             if (opts.shorterThan === undefined || chars < opts.shorterThan) {
@@ -374,9 +397,76 @@
         return f && f.wanted ? ` (${f.wanted} didn't fit in GPU memory: ${f.reason || 'no reason given'})` : '';
     }
 
+    /** withModel records on a model candidate the model that made it, for its provenance. */
+    function withModel(c, runner) {
+        if (runner) Object.assign(c, { modelId: runner.modelId, modelVersion: runner.modelVersion });
+        return c;
+    }
+
     /** shapeText says what a prompt shape shows: "1 sample, up to 25 lines". */
     function shapeText(fit) {
-        return `${fit.maxSamples} sample${fit.maxSamples === 1 ? '' : 's'}, up to ${fit.maxLines} lines each`;
+        const samples = fit.maxSamples === Infinity ? 'every sample' : `${fit.maxSamples} sample${fit.maxSamples === 1 ? '' : 's'}`;
+        return fit.maxLines === Infinity ? `${samples}, all of its lines` : `${samples}, up to ${fit.maxLines} lines each`;
+    }
+
+    /**
+     * candidateLabel names a model candidate after what made it when the
+     * runner says ("model (ollama: qwen2.5-coder:32b)"), so a comparison
+     * later shows which model wrote which template (#608).
+     */
+    function candidateLabel(generator, runner, refined) {
+        const who = runner && runner.label;
+        if (refined) return who ? `${generator} (${who}, refined)` : `${generator} (refined)`;
+        return who ? `${generator} (${who})` : generator;
+    }
+
+    /**
+     * guardFindingsText lists up to three of the guard's findings, masked as
+     * the engine masks them: "kind preview (file:line)".
+     */
+    function guardFindingsText(result) {
+        const fs = (result && result.findings) || [];
+        const shown = fs.slice(0, 3).map(f => `${f.kind} ${f.preview} (${f.file}${f.line ? `:${f.line}` : ''})`);
+        return shown.join('; ') + (fs.length > 3 ? `; and ${fs.length - 3} more` : '');
+    }
+
+    /**
+     * offMachineCheck runs the sample guard before samples go to a model
+     * server on another machine (a runner whose leavesMachine is true, its
+     * host not loopback, #608). The guard runs through the engine
+     * (engineGuard) over guard.files: with a library open, the parser's
+     * files (its guard.yaml and the library's acceptances included) with
+     * paths its samples folder; in the scratch pad, the inputs as files.
+     * It passes, without a scan, for a runner on this machine.
+     * @returns {Promise<{passed: boolean, scanned: boolean, message: string, result: object|null}>}
+     */
+    async function offMachineCheck(engine, runner, samples, guard) {
+        if (!runner || !runner.leavesMachine) return { passed: true, scanned: false, message: '', result: null };
+        const host = runner.host || 'another machine';
+        const g = guard || scratchGuardFiles(samples);
+        const res = await engine.engineGuard(g.files, { paths: g.paths || [] });
+        if (res.error || !res.result) {
+            return { passed: false, scanned: true, result: null, message: `The samples would go to ${host}, off this machine, and the sample guard couldn't check them first: ${res.error || 'no result'}. Nothing was sent.` };
+        }
+        const r = res.result;
+        if (r.passed) return { passed: true, scanned: true, message: '', result: r };
+        const n = (r.findings || []).length;
+        const probs = (r.problems || []).length;
+        const what = [n ? `${n} finding${n === 1 ? '' : 's'} not accepted (${guardFindingsText(r)})` : '', probs ? `${probs} problem${probs === 1 ? '' : 's'} (${r.problems[0].message})` : ''].filter(Boolean).join(' and ');
+        const fix = guard ? 'Anonymize the samples or accept the findings (Library → guard), or use a model server on this machine (localhost).'
+            : 'Replace those values in the inputs, or use a model server on this machine (localhost).';
+        return { passed: false, scanned: true, result: r, message: `The samples would go to ${host}, off this machine, and the sample guard found ${what}. Nothing was sent. ${fix}` };
+    }
+
+    /** scratchGuardFiles is the scratch pad's samples as files for the guard: samples/<name>.txt. */
+    function scratchGuardFiles(samples) {
+        const files = {};
+        const enc = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+        (samples || []).forEach((s, i) => {
+            const name = String(s.name || `sample-${i + 1}`).replace(/[^A-Za-z0-9._-]/g, '_') || `sample-${i + 1}`;
+            files[`samples/${name}.txt`] = enc ? enc.encode(String(s.text || '')) : String(s.text || '');
+        });
+        return { files, paths: [] };
     }
 
     /**
@@ -400,7 +490,7 @@
         const budget = await replyBudget(runner, opts);
         let fit = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: budget.reply }));
         if (!fit.fits) {
-            return withMeta(failedCandidate(generator, noRoom(fit, budget.byDraft)), { label: opts.label, round: opts.round });
+            return withModel(withMeta(failedCandidate(generator, noRoom(fit, budget.byDraft)), { label: opts.label, round: opts.round }), runner);
         }
         let template;
         let retried = null; // the first reply's budget, once retried for a "length" cut-off; true for an unclosed <group>
@@ -414,13 +504,13 @@
                 if (isAbort(err)) {
                     throw err;
                 }
-                return withMeta(failedCandidate(generator, err), { label: opts.label });
+                return withModel(withMeta(failedCandidate(generator, err), { label: opts.label }), runner);
             }
             const atLimit = !!(finish && finish.finishReason === 'length');
             if (!atLimit && !hasUnclosedGroup(template)) {
                 break;
             }
-            const failed = why => withMeta(failedCandidate(generator, CUT_OFF + why), { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round });
+            const failed = why => withModel(withMeta(failedCandidate(generator, CUT_OFF + why), { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round }), runner);
             const limit = `: it reached its ${fit.reply}-token reply limit`;
             if (retried) {
                 return failed(atLimit
@@ -454,7 +544,7 @@
             step(`The model's ${opts.label || generator} reply ended with a <group> never closed: retrying with a smaller prompt (${shapeText(fit)})…`);
         }
         const c = await GC.checkCandidate(engine, source, template, { generator });
-        return withMeta(c, { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round });
+        return withModel(withMeta(c, { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round }), runner);
     }
 
     /**
@@ -467,11 +557,15 @@
      * @param {object} a {engine, source (checkCandidate's), samples
      *   ([{name, text}], for the prompt and feedback), runner (a loaded
      *   ModelRunner, or null), command, referenceDoc, signal, onStep(text),
-     *   explain (the heuristic writes its <doc> of notes, #562),
+     *   explain (the heuristic writes its <doc> of notes, #562), guard
+     *   ({files, paths} for the sample guard when the runner's server is on
+     *   another machine; default: the samples as files, offMachineCheck),
      *   contextTokens (default: the runner's, else MODEL's), replyTokens
      *   (the model-only reply budget and the floor, default MODEL's)}
-     * @returns {Promise<{candidates: Array, heuristic: object, best: object}>}
-     *   candidates best first. An abort (signal) rejects with an AbortError.
+     * @returns {Promise<{candidates: Array, heuristic: object, best: object, blocked: object|null}>}
+     *   candidates best first. blocked is offMachineCheck's verdict when
+     *   the guard kept the samples from leaving the machine: no model ran.
+     *   An abort (signal) rejects with an AbortError.
      */
     async function generateCandidates(a) {
         const step = a.onStep || (() => {});
@@ -479,19 +573,28 @@
         const heuristicTemplate = GC.heuristicTemplate(a.samples, { explain: !!a.explain });
         const heuristic = withMeta(await GC.checkCandidate(a.engine, a.source, heuristicTemplate, { generator: 'heuristic' }), { label: 'heuristic' });
         const out = [heuristic];
-        if (a.runner) {
+        let blocked = null;
+        if (a.runner && a.runner.leavesMachine) {
+            step(`Checking the samples with the sample guard before they go to ${a.runner.host || 'the model server'}…`);
+            const g = await offMachineCheck(a.engine, a.runner, a.samples, a.guard);
+            if (!g.passed) {
+                blocked = g;
+                out.push(withModel(withMeta(failedCandidate('model', g.message), { label: candidateLabel('model', a.runner) }), a.runner));
+            }
+        }
+        if (a.runner && !blocked) {
             const common = { command: a.command, referenceDoc: a.referenceDoc, signal: a.signal, contextTokens: a.contextTokens, replyTokens: a.replyTokens, onStep: step };
             step('The model is writing a template…');
-            out.push(await modelRun(a.engine, a.source, a.runner, a.samples, 'model', Object.assign({ label: 'model' }, common)));
+            out.push(await modelRun(a.engine, a.source, a.runner, a.samples, 'model', Object.assign({ label: candidateLabel('model', a.runner) }, common)));
             if (!heuristic.error && !heuristic.gate1.passed) {
                 step('The model is refining the heuristic draft…');
                 const feedback = GC.buildFeedback(heuristic.gate1.failures, '', { samples: a.samples });
                 out.push(await modelRun(a.engine, a.source, a.runner, a.samples, 'hybrid',
-                    Object.assign({ label: 'hybrid', previous: { template: heuristicTemplate, feedback } }, common)));
+                    Object.assign({ label: candidateLabel('hybrid', a.runner), previous: { template: heuristicTemplate, feedback } }, common)));
             }
         }
         const candidates = GC.rankCandidates(out);
-        return { candidates, heuristic, best: candidates[0] };
+        return { candidates, heuristic, best: candidates[0], blocked };
     }
 
     /**
@@ -500,16 +603,23 @@
      * refined heuristic draft is a hybrid; a model or hybrid one keeps its
      * generator.
      * @param {object} a {engine, source, samples, runner, template, generator,
-     *   failures (gate 1), note, command, referenceDoc, signal, round, onStep(text)}
+     *   failures (gate 1), note, command, referenceDoc, signal, round,
+     *   onStep(text), guard (as generateCandidates')}
+     * A model server on another machine whose samples the guard flags
+     * rejects with the guard's message (code "guard-blocked"): nothing is sent.
      */
     async function refineCandidate(a) {
         if (!a.runner) {
             throw new Error('refining needs the model: download it first');
         }
+        const g = await offMachineCheck(a.engine, a.runner, a.samples, a.guard);
+        if (!g.passed) {
+            throw Object.assign(new Error(g.message), { code: 'guard-blocked', guard: g });
+        }
         const generator = a.generator === 'heuristic' ? 'hybrid' : (a.generator || 'model');
         const feedback = GC.buildFeedback(a.failures || [], a.note || '', { samples: a.samples });
         return modelRun(a.engine, a.source, a.runner, a.samples, generator, {
-            label: `${generator} (refined)`, previous: { template: a.template, feedback: feedback || '- The user asks for a better template.' },
+            label: candidateLabel(generator, a.runner, true), previous: { template: a.template, feedback: feedback || '- The user asks for a better template.' },
             command: a.command, referenceDoc: a.referenceDoc, signal: a.signal, round: a.round,
             contextTokens: a.contextTokens, replyTokens: a.replyTokens, onStep: a.onStep,
         });
@@ -606,8 +716,8 @@
         return GC.buildProvenance({
             generator: check.generator,
             runner: check.generator === 'heuristic' ? undefined : opts.runner,
-            modelId: check.generator === 'heuristic' ? undefined : opts.modelId,
-            modelVersion: check.generator === 'heuristic' ? undefined : opts.modelVersion,
+            modelId: check.generator === 'heuristic' ? undefined : (opts.modelId || check.modelId),
+            modelVersion: check.generator === 'heuristic' ? undefined : (opts.modelVersion || check.modelVersion),
             allowlistVersion: check.allowlistVersion,
             referenceDoc: check.docUsed && opts.referenceDoc ? opts.referenceDoc : undefined,
         });
@@ -642,6 +752,49 @@
         return e;
     }
 
+    /** Where the panel remembers its model-server settings (never the key: see KEY_STORE). */
+    const SETTINGS_STORE = 'gottp.generate.modelSource';
+    /** Where the API key is kept: sessionStorage, or localStorage when the person opts in. */
+    const KEY_STORE = 'gottp.generate.serverKey';
+
+    /**
+     * serverSettings tidies stored model-source settings: {source ('webllm'
+     * or 'server'), preset, baseURL, model, contextTokens, rememberKey}.
+     */
+    function serverSettings(raw) {
+        const r = raw && typeof raw === 'object' ? raw : {};
+        const str = v => (typeof v === 'string' ? v : '');
+        const n = Number(r.contextTokens);
+        return {
+            source: r.source === 'server' ? 'server' : 'webllm',
+            preset: str(r.preset) || 'ollama',
+            baseURL: str(r.baseURL) || 'http://localhost:11434/v1',
+            model: str(r.model),
+            contextTokens: Number.isInteger(n) && n > 0 ? n : null,
+            rememberKey: r.rememberKey === true,
+        };
+    }
+
+    function storageGet(kind, key) {
+        try {
+            const st = root[kind];
+            return st ? st.getItem(key) : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function storageSet(kind, key, value) {
+        try {
+            const st = root[kind];
+            if (!st) return;
+            if (value === null || value === '') st.removeItem(key);
+            else st.setItem(key, value);
+        } catch (e) {
+            // Private windows and blocked storage: settings last this page only.
+        }
+    }
+
     function formatBytes(n) {
         return n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${Math.round(n / 1e6)} MB`;
     }
@@ -659,6 +812,16 @@
             this.runnerFactory = opts.runnerFactory || (id => root.GenerateWebLLM.createWebLLMRunner(id, {
                 maxTokens: MODEL.replyTokens, contextTokens: MODEL.contextTokens, fallbackContextTokens: MODEL.fallbackContextTokens,
             }));
+            // A model server's runner (js/generate-openai.js, #608).
+            this.serverRunnerFactory = opts.serverRunnerFactory || (o => root.GenerateOpenAI.createOpenAIRunner(o));
+            let stored = null;
+            try {
+                stored = JSON.parse(storageGet('localStorage', SETTINGS_STORE) || 'null');
+            } catch (e) {
+                stored = null;
+            }
+            this.settings = serverSettings(stored);
+            this.serverModels = [];
             this.confirm = opts.confirm || (msg => window.confirm(msg));
             this.body = document.querySelector('#panel-generate .panel-body');
             this.runner = null; // a loaded ModelRunner
@@ -726,7 +889,12 @@
                 samples.forEach(s => { inputOf[s.name] = s.name; });
                 const check = { files, parserDir: entry.parser.path };
                 if (this.schema) check.schema = this.schema.schema;
-                return { samples, inputOf, check, command: entry.parser.command, key: `lib:${entry.parser.path}` };
+                // The guard's files: the check's, with the library's own
+                // guard.yaml (its acceptances), scanning the samples.
+                const guardFiles = Object.assign({}, files);
+                if (lib.files.has('guard.yaml')) guardFiles['guard.yaml'] = lib.files.get('guard.yaml');
+                const guard = { files: guardFiles, paths: [`${entry.parser.path}/samples`] };
+                return { samples, inputOf, check, guard, command: entry.parser.command, key: `lib:${entry.parser.path}` };
             }
             const inputs = this.app.inputTabs ? this.app.inputTabs.values() : (this.app.state.inputs || {});
             const { samples, inputOf } = scratchSamples(inputs);
@@ -853,12 +1021,16 @@
                 const res = await generateCandidates({
                     engine: this.engine, source: src.check, samples: src.samples, runner: this.modelState === 'ready' ? this.runner : null,
                     command: src.command, referenceDoc: doc && doc.text, signal, onStep: t => this.setStatus(t),
-                    explain: this.app.state.explainTemplates !== false,
+                    explain: this.app.state.explainTemplates !== false, guard: src.guard,
                 });
                 this.candidates = res.candidates;
                 this.refineRound = 0;
                 this.load(res.best, src);
                 const passed = res.best.gate1.passed;
+                if (res.blocked) {
+                    this.app.showNotification(res.blocked.message, 'error');
+                    return;
+                }
                 this.app.showNotification(passed ? `Loaded the ${res.best.label} candidate: gate 1 passes.` : `Loaded the best candidate (${res.best.label}): gate 1 fails, see its failures.`, passed ? 'success' : 'warning');
             });
         }
@@ -882,6 +1054,7 @@
                 const c = await refineCandidate({
                     engine: this.engine, source: src.check, samples: src.samples, runner: this.runner, template, generator, failures, note,
                     command: src.command, referenceDoc: doc && doc.text, signal, round: ++this.refineRound, onStep: t => this.setStatus(t),
+                    guard: src.guard,
                 });
                 this.candidates = GC.rankCandidates(this.candidates.concat([c]));
                 if (c.error) {
@@ -1118,8 +1291,11 @@
                 return;
             }
             const doc = this.referenceDoc();
+            const made = this.current.candidate;
             const provenance = provenanceFor(check, {
                 runner: this.runner || undefined,
+                // The model that made the candidate, even after a switch of model.
+                modelId: made.modelId, modelVersion: made.modelVersion,
                 referenceDoc: doc && check.docUsed ? { name: doc.name, hash: await GC.referenceDocHash(doc.text) } : undefined,
             });
             const lib = this.app.library;
@@ -1159,7 +1335,7 @@
          * the space, then downloads (or opens from this origin's cache).
          */
         async downloadModel() {
-            if (this.modelState === 'loading' || this.modelState === 'ready') return;
+            if (this.modelState === 'loading' || (this.modelState === 'ready' && this.runner && this.runner.source !== 'server')) return;
             if (typeof navigator === 'undefined' || !navigator.gpu) {
                 this.app.showNotification('This browser has no WebGPU, which the model needs (use a recent Chrome or Edge).', 'error');
                 return;
@@ -1201,6 +1377,16 @@
          */
         async useRunner(runner) {
             if (!GC.isModelRunner(runner)) throw new TypeError('not a ModelRunner');
+            // One model at a time: the one in use goes (WebLLM frees its GPU memory).
+            const old = this.runner;
+            this.runner = null;
+            if (old && old !== runner) {
+                try {
+                    await old.unload();
+                } catch (err) {
+                    // Best effort.
+                }
+            }
             this.modelState = 'loading';
             this.loadingRunner = runner;
             this.modelProgress = { progress: 0, text: 'Starting…' };
@@ -1212,13 +1398,98 @@
                 });
                 this.runner = runner;
                 this.modelState = 'ready';
-                this.app.showNotification(`${runner.modelId} is ready: Generate adds model candidates.`, 'success');
+                this.app.showNotification(`${runner.label || runner.modelId} is ready: Generate adds model candidates.`, 'success');
             } catch (err) {
                 this.modelState = 'failed';
                 this.modelProgress = { progress: 0, text: String(err.message || err) };
-                this.app.showNotification(`The model didn't load: ${err.message || err}`, 'error');
+                const server = runner.source === 'server';
+                this.app.showNotification(server ? `Couldn't use the model server: ${err.message || err}` : `The model didn't load: ${err.message || err}`, 'error');
+                if (server && err.code === 'no-context' && this.ui) this.ui.serverContext.focus();
             }
             this.render();
+        }
+
+        // ---- The model source: in this browser, or a model server --------
+
+        /** saveSettings remembers the model-source settings in this browser, and the key where the person chose. */
+        saveSettings() {
+            const ui = this.ui;
+            const ctx = Number(ui.serverContext.value);
+            this.settings = serverSettings({
+                source: ui.sourceSelect.value, preset: ui.serverPreset.value, baseURL: ui.serverURL.value.trim(),
+                model: ui.serverModel.value.trim(), contextTokens: Number.isInteger(ctx) && ctx > 0 ? ctx : null,
+                rememberKey: ui.serverRemember.checked,
+            });
+            storageSet('localStorage', SETTINGS_STORE, JSON.stringify(this.settings));
+            const key = ui.serverKey.value;
+            storageSet(this.settings.rememberKey ? 'localStorage' : 'sessionStorage', KEY_STORE, key || null);
+            storageSet(this.settings.rememberKey ? 'sessionStorage' : 'localStorage', KEY_STORE, null);
+        }
+
+        /** setSource switches between WebLLM and a model server: the model in use goes. */
+        async setSource(source) {
+            this.saveSettings();
+            if (this.runner || this.modelState !== 'none') {
+                const old = this.runner;
+                this.runner = null;
+                this.modelState = 'none';
+                this.modelProgress = null;
+                if (old) {
+                    try {
+                        await old.unload();
+                    } catch (err) {
+                        // Best effort.
+                    }
+                }
+            }
+            this.render();
+        }
+
+        /** pickPreset fills the base URL of a known server. */
+        pickPreset(kind) {
+            const p = root.GenerateOpenAI && root.GenerateOpenAI.PRESETS.find(x => x.kind === kind);
+            if (p) this.ui.serverURL.value = p.baseURL;
+            this.saveSettings();
+        }
+
+        serverOptions() {
+            const ui = this.ui;
+            const ctx = Number(ui.serverContext.value);
+            return {
+                baseURL: ui.serverURL.value, model: ui.serverModel.value, apiKey: ui.serverKey.value || undefined,
+                contextTokens: Number.isInteger(ctx) && ctx > 0 ? ctx : undefined, maxTokens: MODEL.replyTokens,
+            };
+        }
+
+        /** listServerModels fills the model picker from the server's GET /v1/models. */
+        async listServerModels() {
+            const o = this.serverOptions();
+            this.saveSettings();
+            try {
+                const ids = await root.GenerateOpenAI.listModels(o.baseURL, { apiKey: o.apiKey });
+                this.serverModels = ids;
+                this.ui.serverModelList.replaceChildren(...ids.map(id => el('option', { value: id })));
+                if (!this.ui.serverModel.value && ids.length) this.ui.serverModel.value = ids[0];
+                this.saveSettings();
+                this.app.showNotification(ids.length ? `The server lists ${ids.length} model${ids.length === 1 ? '' : 's'}: pick one under Model.` : 'The server lists no models: type the model\'s name.', ids.length ? 'success' : 'warning');
+            } catch (err) {
+                this.app.showNotification(`Couldn't list the server's models: ${err.message || err}`, 'error');
+            }
+            this.render();
+        }
+
+        /** connectServer checks the connection to the model server and makes its model the panel's. */
+        async connectServer() {
+            if (this.modelState === 'loading' || this.busy) return;
+            this.saveSettings();
+            let runner;
+            try {
+                runner = this.serverRunnerFactory(this.serverOptions());
+            } catch (err) {
+                this.app.showNotification(err.message || String(err), 'warning');
+                return;
+            }
+            await this.useRunner(runner);
         }
 
         cancel() {
@@ -1235,6 +1506,8 @@
             } catch (err) {
                 if (isAbort(err)) {
                     this.app.showNotification('Cancelled.', 'info');
+                } else if (err && err.code === 'guard-blocked') {
+                    this.app.showNotification(err.message, 'error');
                 } else {
                     console.error(err);
                     this.app.showNotification(`Generate failed: ${err.message || err}`, 'error');
@@ -1305,6 +1578,32 @@
             ui.modelLine = el('p', { class: 'gen-model-line' });
             ui.modelButton = el('button', { class: 'button-secondary', text: `Download model (${MODEL.sizeText})`, title: `${MODEL.label} runs in this browser (WebGPU). It downloads only when you click, once, and is cached for this site. Running it takes GPU memory for the model and ${MODEL.kvCacheText} for its ${MODEL.contextTokens}-token context window.`, onclick: () => this.downloadModel() });
             ui.progress = el('progress', { class: 'gen-progress', max: '1', value: '0', hidden: true });
+            // The model source (#608): in this browser, or a model server.
+            const st = this.settings;
+            ui.sourceSelect = el('select', { class: 'gen-input', 'aria-label': 'Model source', onchange: () => this.setSource(ui.sourceSelect.value) },
+                el('option', { value: 'webllm', text: `In this browser (${MODEL.label}, WebLLM)` }),
+                el('option', { value: 'server', text: 'A model server (Ollama, LM Studio, llama.cpp, …)' }));
+            ui.sourceSelect.value = st.source;
+            const presets = (root.GenerateOpenAI && root.GenerateOpenAI.PRESETS) || [];
+            ui.serverPreset = el('select', { class: 'gen-input', 'aria-label': 'Server', onchange: () => this.pickPreset(ui.serverPreset.value) },
+                ...presets.map(p => el('option', { value: p.kind, text: p.label })), el('option', { value: 'other', text: 'Other (OpenAI-compatible)' }));
+            ui.serverPreset.value = st.preset;
+            ui.serverURL = el('input', { type: 'url', class: 'gen-input', placeholder: 'http://localhost:11434/v1', 'aria-label': 'Base URL', value: st.baseURL, onchange: () => this.saveSettings() });
+            ui.serverModelList = el('datalist', { id: 'gen-server-models' });
+            ui.serverModel = el('input', { type: 'text', class: 'gen-input', list: 'gen-server-models', placeholder: 'Model, e.g. qwen2.5-coder:14b', 'aria-label': 'Model', value: st.model, onchange: () => this.saveSettings() });
+            ui.serverKey = el('input', { type: 'password', class: 'gen-input', placeholder: 'API key (only for a server that needs one)', 'aria-label': 'API key', autocomplete: 'off', onchange: () => this.saveSettings() });
+            ui.serverKey.value = storageGet(st.rememberKey ? 'localStorage' : 'sessionStorage', KEY_STORE) || '';
+            ui.serverRemember = el('input', { type: 'checkbox', onchange: () => this.saveSettings() });
+            ui.serverRemember.checked = st.rememberKey;
+            ui.serverContext = el('input', { type: 'number', min: '512', step: '512', class: 'gen-input', placeholder: 'Context tokens: from the server', 'aria-label': 'Context tokens', value: st.contextTokens || undefined, onchange: () => this.saveSettings() });
+            ui.serverList = el('button', { class: 'button-secondary', text: 'List models', title: 'Ask the server for its models (GET /v1/models)', onclick: () => this.listServerModels() });
+            ui.serverConnect = el('button', { class: 'button-secondary', text: 'Test connection', title: 'Connect to the server, find the model and its context size, and use it for Generate', onclick: () => this.connectServer() });
+            ui.webllmBox = el('div', {}, el('div', { class: 'gen-row' }, ui.modelButton));
+            ui.serverBox = el('div', {},
+                ui.serverPreset, ui.serverURL, ui.serverModel, ui.serverModelList, ui.serverKey,
+                el('label', { class: 'lib-muted gen-small gen-check' }, ui.serverRemember, ' Remember the key in this browser (otherwise it is kept for this tab only)'),
+                ui.serverContext,
+                el('div', { class: 'gen-row' }, ui.serverList, ui.serverConnect));
             ui.docName = el('input', { type: 'text', class: 'gen-input', placeholder: 'Name (e.g. cli-reference-17.3.txt)', 'aria-label': 'Reference doc name' });
             ui.docText = el('textarea', { class: 'gen-textarea', rows: '5', placeholder: 'Paste the vendor documentation for this command (optional). The model reads it, cut to fit its context window; only its name and hash are recorded.', 'aria-label': 'Reference doc text' });
             ui.docInfo = el('p', { class: 'lib-muted gen-small' });
@@ -1327,7 +1626,7 @@
             const section = (title, open, ...kids) => el('details', { class: 'panel-section', open: open || undefined }, el('summary', { text: title }), el('div', { class: 'panel-section-body' }, ...kids));
             this.body.replaceChildren(
                 el('div', { class: 'gen-block' }, ui.source, ui.unverified, ui.newParser),
-                section('Model', false, ui.modelLine, ui.progress, el('div', { class: 'gen-row' }, ui.modelButton)),
+                section('Model', false, ui.sourceSelect, ui.modelLine, ui.progress, ui.webllmBox, ui.serverBox),
                 section('Reference doc', false, ui.docName, ui.docText, ui.docInfo),
                 el('div', { class: 'gen-block gen-row' }, ui.generate, ui.cancel, ui.status),
                 section('Candidates', true, ui.candidates),
@@ -1353,6 +1652,16 @@
         renderModel() {
             const ui = this.ui;
             const s = this.modelState;
+            const server = ui.sourceSelect.value === 'server';
+            ui.webllmBox.hidden = server;
+            ui.serverBox.hidden = !server;
+            // The palette offers a button's action only while it shows.
+            ui.serverConnect.hidden = !server;
+            if (server) {
+                ui.modelButton.hidden = true;
+                this.renderServer();
+                return;
+            }
             ui.modelButton.hidden = s === 'ready' || s === 'loading';
             ui.modelButton.textContent = s === 'failed' ? `Retry download (${MODEL.sizeText})` : `Download model (${MODEL.sizeText})`;
             ui.progress.hidden = s !== 'loading';
@@ -1361,6 +1670,24 @@
                 : s === 'loading' ? `Loading ${this.loadingLabel()}: ${(this.modelProgress && this.modelProgress.text) || ''}`
                     : s === 'failed' ? `The model didn't load: ${(this.modelProgress && this.modelProgress.text) || ''}`
                         : `Optional: ${MODEL.label} runs in this browser. Nothing downloads until you click; it is cached for this site. Without it, the heuristic still runs.`;
+        }
+
+        /** renderServer shows the model server's state under Model. */
+        renderServer() {
+            const ui = this.ui;
+            const s = this.modelState;
+            const r = this.runner;
+            ui.progress.hidden = s !== 'loading';
+            if (s === 'loading' && this.modelProgress) ui.progress.value = String(this.modelProgress.progress || 0);
+            const busy = s === 'loading' || this.busy;
+            ui.serverConnect.disabled = busy;
+            ui.serverList.disabled = busy;
+            ui.serverConnect.textContent = s === 'ready' ? 'Reconnect' : 'Test connection';
+            const off = r && r.leavesMachine ? ` The samples go to ${r.host}, off this machine: the sample guard checks them first, and blocks while it has findings not accepted.` : '';
+            ui.modelLine.textContent = s === 'ready' && r ? `${r.label} at ${r.baseURL} is connected (${r.contextTokens} tokens of context, ${r.contextFrom}): Generate adds a model candidate, and a hybrid when the heuristic draft fails gate 1.${off}`
+                : s === 'loading' ? `Connecting: ${(this.modelProgress && this.modelProgress.text) || ''}`
+                    : s === 'failed' ? `Not connected: ${(this.modelProgress && this.modelProgress.text) || ''}`
+                        : 'Optional: a model on your own computer (or another you trust) through its OpenAI-compatible API. Nothing is sent until you Generate. Give the base URL and the model, then Test connection. Without it, the heuristic still runs.';
         }
 
         renderDocInfo() {
@@ -1485,6 +1812,11 @@
         fitPrompt,
         fitPromptCounted,
         replyTokensFor,
+        BIG_CONTEXT_TOKENS,
+        shapeText,
+        candidateLabel,
+        offMachineCheck,
+        serverSettings,
         hasUnclosedGroup,
         CUT_OFF,
         generateCandidates,

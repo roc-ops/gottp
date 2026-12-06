@@ -24,7 +24,8 @@
  * - rankCandidates(results): best candidate first.
  * - buildMessages, buildFeedback, extractTemplate: the model-facing text.
  *   The ModelRunner interface is documented below; js/generate-webllm.js
- *   implements it with WebLLM.
+ *   implements it with WebLLM, and js/generate-openai.js with a model
+ *   server's OpenAI-compatible API (#608).
  * - buildProvenance, referenceDocHash: the provenance a generated parser
  *   records (docs/PARSER_LIBRARY.md, manifest.yaml).
  *
@@ -7526,6 +7527,14 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
      *   and a runner without it uses its own default.
      * @property {(text: string) => Promise<number>} [countTokens]
      *   Optional: text's token count by the model's own tokenizer.
+     * @property {string} [label]
+     *   Optional: what made a candidate, for its name ("ollama:
+     *   qwen2.5-coder:14b" gives "model (ollama: qwen2.5-coder:14b)").
+     *   js/generate-openai.js sets it; WebLLM's candidates stay "model".
+     * @property {boolean} [leavesMachine]
+     *   Optional: true when the model runs on another machine, so the
+     *   samples leave this one: the panel runs the sample guard first
+     *   (offMachineCheck in js/generate-panel.js, #608). host names it.
      * @property {() => Promise<void>} unload
      */
 

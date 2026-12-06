@@ -204,7 +204,10 @@ test('fitPrompt on a digit-heavy show ip route capture keeps the reply budget, b
         if (contextTokens > SMALL) assert.ok(fit.doc.used && fit.doc.cut, JSON.stringify(fit.doc));
     }
     // The old chars / 3 guess picks a prompt this tokenizer counts as overflowing.
-    const old = gp.fitPrompt(ROUTES, { command: 'show ip route', contextTokens: 1e6 });
+    // (The largest of the shapes for a small window: 3 samples of 40 lines.
+    // A window of BIG_CONTEXT_TOKENS or more would get the bigger shapes, #608.)
+    const old = gp.fitPrompt(ROUTES, { command: 'show ip route', contextTokens: gp.BIG_CONTEXT_TOKENS - 1 });
+    assert.deepEqual([old.maxSamples, old.maxLines], [3, 40]);
     const budget = SMALL - gp.MODEL.replyTokens - 160;
     const oldGuess = old.messages.reduce((n, m) => n + Math.ceil(m.content.length / 3) + 8, 0);
     const oldReal = old.messages.reduce((n, m) => n + strictCount(m.content) + 8, 0);
