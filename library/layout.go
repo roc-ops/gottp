@@ -131,11 +131,24 @@ type Draft struct {
 }
 
 // Publication is a published revision's record: the date a schema bundle
-// export gave it and the SHA-256 of the file it published. A published
-// revision never changes.
+// export gave it and the SHA-256 of the file it published, and its
+// revision label (ADR 0006). A published revision never changes. Its
+// fields are declared in sorted order, so schema.yaml has sorted keys.
 type Publication struct {
+	// BasedOn is the number of the revision the draft was created from
+	// (Draft.BasedOn, kept when it is published); 0 when none was
+	// recorded.
+	BasedOn int `yaml:"based_on,omitempty"`
 	// Date is the revision date, YYYY-MM-DD.
 	Date string `yaml:"date"`
+	// Incompatible is set when the revision is an incompatible change
+	// (RFC 7950 section 11) to the one its label was classified against,
+	// and a person confirmed it. Only with a Label.
+	Incompatible bool `yaml:"incompatible,omitempty"`
+	// Label is the revision label, MAJOR.MINOR.PATCH with YANG Semver's
+	// meaning; empty for a revision published before labels were given
+	// (an export computes one, and --record adds it).
+	Label string `yaml:"label,omitempty"`
 	// SHA256 is the SHA-256 of schema/<n>.yang as published, 64 lowercase
 	// hex digits.
 	SHA256 string `yaml:"sha256"`
@@ -144,6 +157,7 @@ type Publication struct {
 var (
 	pubDateRe = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$`)
 	sha256Re  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	labelRe   = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 )
 
 // ParseRevisionsConfig strictly decodes schema.yaml.
@@ -152,6 +166,7 @@ func ParseRevisionsConfig(data []byte) (*RevisionsConfig, error) {
 	if err := strictyaml.Decode(data, &c); err != nil {
 		return nil, err
 	}
+	labels := map[string]int{}
 	for _, n := range sortedNumbers(c.Revisions) {
 		r := c.Revisions[n]
 		switch {
@@ -161,6 +176,31 @@ func ParseRevisionsConfig(data []byte) (*RevisionsConfig, error) {
 			return nil, fmt.Errorf("revisions.%d.date %q is missing or not a date (YYYY-MM-DD)", n, r.Date)
 		case !sha256Re.MatchString(r.SHA256):
 			return nil, fmt.Errorf("revisions.%d.sha256 %q is missing or not 64 lowercase hex digits", n, r.SHA256)
+		case r.Label != "" && !labelRe.MatchString(r.Label):
+			return nil, fmt.Errorf("revisions.%d.label %q is not a revision label MAJOR.MINOR.PATCH (numbers with no leading zero)", n, r.Label)
+		case r.Incompatible && r.Label == "":
+			return nil, fmt.Errorf("revisions.%d.incompatible is set with no label", n)
+		case r.BasedOn < 0 || r.BasedOn == n:
+			return nil, fmt.Errorf("revisions.%d.based_on %d: name the revision it was created from, 1 or more and not itself", n, r.BasedOn)
+		}
+		if r.Label != "" {
+			// Two numbers with one schema are one publication, with one
+			// date and one label.
+			if o, ok := labels[r.Label]; ok && c.Revisions[o].Date != r.Date {
+				return nil, fmt.Errorf("revisions %d and %d are both labelled %s: a label names one revision", o, n, r.Label)
+			}
+			labels[r.Label] = n
+		}
+	}
+	for _, n := range sortedNumbers(c.Drafts) {
+		d := c.Drafts[n]
+		switch _, published := c.Revisions[n]; {
+		case n < 1:
+			return nil, fmt.Errorf("drafts.%d: a revision number is 1 or more", n)
+		case published:
+			return nil, fmt.Errorf("drafts.%d: revision %d is published (it has a record under revisions), so it isn't a draft", n, n)
+		case d.BasedOn < 1 || d.BasedOn == n:
+			return nil, fmt.Errorf("drafts.%d.based_on %d: name the revision it was created from, 1 or more and not itself", n, d.BasedOn)
 		}
 	}
 	for _, n := range sortedNumbers(c.Drafts) {

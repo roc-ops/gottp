@@ -395,11 +395,19 @@ test('approve by template: the dry run names every version that uses it; a devel
 test('the schema bundle export: a dry run shows what it would date; record is opt-in, and a development build exports nothing', withEngine(async (t, bridge) => {
     const ctx = await open('folder', bridge);
     const before = await ctx.session.readAll();
-    const dry = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, dryRun: true, now: '2026-12-06T12:00:00Z' });
+    // #657: revision 2 is an incompatible change, which a person confirms
+    // (bundle.labels lists it) before anything is exported.
+    const unconfirmed = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, dryRun: true, now: '2026-12-06T12:00:00Z' });
+    assert.equal(unconfirmed.status, 'error');
+    assert.match(unconfirmed.error, /an incompatible change no one has confirmed/);
+    const confirm = unconfirmed.result.bundle.labels.filter(l => l.incompatible && !l.confirmed).map(l => `${l.module}@${l.date}`);
+    assert.equal(confirm.length, 1);
+    const extra = { confirm_incompatible: confirm };
+    const dry = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, dryRun: true, now: '2026-12-06T12:00:00Z', extra });
     assert.equal(dry.status, 'dry-run', dry.error);
     assert.equal(dry.result.bundle.passed, true);
     assert.equal(dry.result.bundle.publications.length, 2);
-    const real = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, now: '2026-12-06T12:00:00Z' });
+    const real = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, now: '2026-12-06T12:00:00Z', extra });
     assert.equal(real.status, 'error');
     assert.match(real.error, /development build/);
     const after = await ctx.session.readAll();

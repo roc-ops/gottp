@@ -60,7 +60,7 @@ func TestExportBundleWritesOutsideTheLibrary(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("out:\n got %q\nwant %q", got, want)
 	}
-	if !strings.Contains(r.stdout, "  module example-os-show-arp: 1 revision\n    revision 2026-12-02: 1-2-3-a\n") ||
+	if !strings.Contains(r.stdout, "  module example-os-show-arp: 1 revision\n    revision 2026-12-02 (1.0.0): 1-2-3-a\n") ||
 		!strings.Contains(r.stdout, "  version list versions/1-2-3-a.json: software version 1.2(3)A, 2 modules\n") || !strings.Contains(r.stdout, "proved 2 parsers") {
 		t.Errorf("stdout:\n%s", r.stdout)
 	}

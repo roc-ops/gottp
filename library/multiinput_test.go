@@ -599,7 +599,7 @@ func TestExportBundleProvesMultiInputSets(t *testing.T) {
 	f := multiInputBundleFS(t)
 	exp := realPath(f, multiInputParser+"/expected/edge-1.json")
 	f[exp] = &fstest.MapFile{Data: bytes.Replace(f[exp].Data, []byte(`"Gi0/0"`), []byte(`"Gi0/9"`), 1)}
-	res, err := library.ExportBundle(f, exportOpts("example-os"))
+	res, err := exportBundle(f, exportOpts("example-os"))
 	if err != nil {
 		t.Fatal(err)
 	}

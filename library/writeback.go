@@ -685,6 +685,9 @@ func (w *writeback) emit(in *intent) error {
 	p := &assembledParser{platform: in.plat, version: in.folder, stem: in.stem, template: in.template, schema: in.schema}
 	if in.writeS {
 		w.put(fmt.Sprintf("%s/%s/%d.yang", in.cdir, SchemaDir, in.schema), in.desS)
+		if err := w.recordBasedOn(in); err != nil {
+			return err
+		}
 	}
 	if in.writeT {
 		w.put(fmt.Sprintf("%s/%s/%d.ttp", in.cdir, TemplatesDir, in.template), in.desT)
@@ -784,6 +787,96 @@ func (w *writeback) emit(in *intent) error {
 		w.put(in.cdir+"/"+GuardFile, data)
 	}
 	return nil
+}
+
+// recordBasedOn records in schema.yaml, for a revision this write
+// creates, the revision it was made from (ADR 0006: its draft's
+// based_on), which its label is classified against when it is published:
+// the revision the parser had before, or, for a parser that had none (a
+// new software version of the command), the revision of the nearest
+// software version that has one, by the rule sample add uses (natural
+// sort, lower first, then higher; never unknown). A module's first
+// revision records none, and a revision changed in place keeps the one it
+// has.
+func (w *writeback) recordBasedOn(in *intent) error {
+	base := in.p.schema
+	if base == 0 {
+		base = w.nearestRevision(in)
+	}
+	if base == 0 || in.schema == base {
+		return nil
+	}
+	p := in.cdir + "/" + RevisionsFile
+	d, err := w.load(p, func(b []byte) (any, error) { return ParseRevisionsConfig(b) })
+	if err != nil {
+		return err
+	}
+	if d == nil {
+		d = &doc{value: &RevisionsConfig{}}
+		w.docs[p] = d
+	}
+	rc := d.value.(*RevisionsConfig)
+	if _, published := rc.Revisions[in.schema]; published {
+		return nil
+	}
+	if _, ok := rc.Drafts[in.schema]; ok {
+		return nil
+	}
+	if rc.Drafts == nil {
+		rc.Drafts = map[int]Draft{}
+	}
+	rc.Drafts[in.schema] = Draft{BasedOn: base}
+	d.changed = true
+	return nil
+}
+
+// nearestRevision is the revision of in's command that the nearest other
+// software version of the platform naming the command uses (seedVersion's
+// rule), or 0 when there is none, or it names no revision.
+func (w *writeback) nearestRevision(in *intent) int {
+	sv := ""
+	switch {
+	case in.m != nil:
+		sv = in.m.SoftwareVersion
+	case in.listDoc != nil:
+		sv = in.listDoc.value.(*VersionList).SoftwareVersion
+	}
+	if sv == "" || sv == parser.UnknownSoftwareVersion {
+		return 0
+	}
+	// seedVersion's rule: the lists of the platform's other versions that
+	// name the command, in folder order, the nearest by natural sort.
+	var lists []*versionListFile
+	for _, vl := range w.a.lists {
+		if vl.platform == in.plat && vl.folder != in.folder {
+			lists = append(lists, vl)
+		}
+	}
+	sort.Slice(lists, func(i, j int) bool { return lists[i].folder < lists[j].folder })
+	var lower, higher *versionListFile
+	for _, vl := range lists {
+		v := vl.list.SoftwareVersion
+		if _, names := vl.list.Commands[in.stem]; !names || v == parser.UnknownSoftwareVersion {
+			continue
+		}
+		switch {
+		case naturalLess(v, sv):
+			if lower == nil || naturalLess(lower.list.SoftwareVersion, v) {
+				lower = vl
+			}
+		case naturalLess(sv, v):
+			if higher == nil || naturalLess(v, higher.list.SoftwareVersion) {
+				higher = vl
+			}
+		}
+	}
+	if lower == nil {
+		lower = higher
+	}
+	if lower == nil {
+		return 0
+	}
+	return lower.list.Commands[in.stem].Schema
 }
 
 // put adds a file to write, once per path.
