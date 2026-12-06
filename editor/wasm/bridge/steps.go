@@ -514,14 +514,6 @@ func NewKey() *Response {
 	return result(KeyResult{Key: hex.EncodeToString(k)})
 }
 
-// SensitiveNames returns the variable names the sample guard's field layer
-// flags by default (guard.DefaultSensitive), each with its kind. The
-// editor's WebMCP label probe (#609) captures only under these names, so
-// its findings are exactly what the guard would flag.
-func SensitiveNames() *Response {
-	return result(guard.DefaultSensitive())
-}
-
 // ReadKey reads a key file's contents (guard.DecodeKey) and returns the key
 // as its hex digits, or why it isn't a key.
 func ReadKey(data []byte) *Response {

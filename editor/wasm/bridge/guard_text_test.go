@@ -60,26 +60,27 @@ func TestGuardScansLooseText(t *testing.T) {
 	}
 }
 
-// TestSensitiveNames: the names the editor's label probe captures under
-// are the guard's default sensitive names, with their kinds.
-func TestSensitiveNames(t *testing.T) {
-	var got struct {
-		Result map[string]string `json:"result"`
-		Error  string            `json:"error"`
+// TestGuardFlagsLabelValues: the value after a label naming a sensitive
+// variable in a sample's text is a finding of the engine's guard (#616),
+// whatever the template captures, so the editor's WebMCP tools and its
+// Sample guard list get it from the bridge. Loose text outside a samples
+// folder isn't read this way.
+func TestGuardFlagsLabelValues(t *testing.T) {
+	files := bridge.Files{
+		"p/samples/s1.txt": []byte("System Name: rtr-north-2\n"),
+		"inputs/1.txt":     []byte("System Name: rtr-north-2\n"),
 	}
-	if err := json.Unmarshal([]byte(bridge.SensitiveNames().JSON()), &got); err != nil {
+	var got struct {
+		Result guard.Result `json:"result"`
+		Error  string       `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(bridge.Guard(files, bridge.GuardOptions{}).JSON()), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := guard.DefaultSensitive()
-	if got.Error != "" || len(got.Result) != len(want) {
-		t.Fatalf("SensitiveNames = %v (error %q), want %v", got.Result, got.Error, want)
+	if got.Error != "" || len(got.Result.Findings) != 1 {
+		t.Fatalf("Guard = %+v (error %q), want one finding", got.Result.Findings, got.Error)
 	}
-	for k, v := range want {
-		if got.Result[k] != v {
-			t.Errorf("%s: kind %q, want %q", k, got.Result[k], v)
-		}
-	}
-	if got.Result["hostname"] != guard.KindHostname {
-		t.Errorf("hostname is %q", got.Result["hostname"])
+	if f := got.Result.Findings[0]; f.File != "p/samples/s1.txt" || f.Line != 1 || f.Column != 14 || f.Kind != guard.KindHostname || f.Preview == "rtr-north-2" {
+		t.Errorf("finding = %+v", f)
 	}
 }
