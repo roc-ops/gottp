@@ -13,9 +13,8 @@ import (
 // SharedChangeError is the shared-change rule's refusal (ADR 0005): a
 // change to a template or draft revision that other software versions
 // use too must pass gate 1, gate 2 and the approved-output compare for
-// each of them, and these fail with it. WritebackOptions.KeepFailing
-// keeps them on the template or revision as it was, under a new number,
-// and makes the change for the rest.
+// each of them, and these fail with it. WritebackOptions.NewNumber saves
+// the change as a new number instead, for the software versions written.
 type SharedChangeError struct {
 	// Changed are the shared files the change makes in place, library
 	// paths ("<platform>/commands/<command_stem>/templates/<n>.ttp"),
@@ -44,7 +43,7 @@ func (e *SharedChangeError) Error() string {
 		}
 		parts = append(parts, fmt.Sprintf("%s (%s)", f.Parser, strings.Join(f.Samples, ", ")))
 	}
-	return fmt.Sprintf("%s %s shared, and the change fails for %s, which %s it too: a change to a shared template or draft revision must pass gate 1, gate 2 and the compare for every software version that uses it. Change it so it passes for them too, or save it keeping the failing versions on it as it is, under a new number (gottp: --keep-failing; MCP save_parser: keep_failing)",
+	return fmt.Sprintf("%s %s shared, and the change fails for %s, which %s it too: a change to a shared template or draft revision must pass gate 1, gate 2 and the compare for every software version that uses it. Change it so it passes for them too, or save it as a new number for the software versions you changed, which leaves it as it is for the others (gottp: --new-number; MCP save_parser: new_number)",
 		strings.Join(e.Changed, " and "), plural(len(e.Changed), "is", "are"), strings.Join(parts, ", "), plural(len(e.Failing), "uses", "use"))
 }
 
@@ -79,7 +78,7 @@ func approves(cur, des parser.Provenance) bool {
 // isn't checked there, so the writing version gets its own number, as
 // before the rule, and no other version's view changes.
 func (w *writeback) claim(in *intent, kind string, n int, data []byte) bool {
-	if w.opts.InMemory {
+	if w.opts.InMemory || w.opts.noClaims {
 		return false
 	}
 	k := claimKey(in.cdir, kind, n)

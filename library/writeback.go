@@ -62,8 +62,8 @@ import (
 // changed for versions the write doesn't write alike is changed in place
 // only when it still passes gate 1, gate 2 and the compare for each of
 // them; otherwise Writeback returns a *SharedChangeError naming them, or,
-// with WritebackOptions.KeepFailing, keeps each of them on it as it was,
-// under a new number. A change that also approves the template (a new
+// with WritebackOptions.NewNumber, saves the change as a new number for the
+// versions written alone, and no other version changes. A change that also approves the template (a new
 // accepted) never reaches them: the writing version gets its own copy,
 // unless confirmed command-wide.
 func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]parser.File, error) {
@@ -71,8 +71,9 @@ func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]par
 	for _, x := range opts {
 		o.CommandWide = o.CommandWide || x.CommandWide
 		o.InMemory = o.InMemory || x.InMemory
-		o.KeepFailing = o.KeepFailing || x.KeepFailing
+		o.NewNumber = o.NewNumber || x.NewNumber
 		o.checkWriters = o.checkWriters || x.checkWriters
+		o.noClaims = o.noClaims || x.noClaims
 	}
 	a := assemble(fsys)
 	if len(a.problems) > 0 && !o.InMemory {
@@ -94,20 +95,14 @@ func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]par
 	if err != nil || len(failing) == 0 {
 		return out, err
 	}
-	if !o.KeepFailing {
+	if !o.NewNumber {
 		return nil, w.sharedChangeError(failing)
 	}
-	// Keep the failing versions on the template or revision as it was,
-	// under a new number; the change stays in place for the rest.
-	again := newWriteback(a, o)
-	again.moves, again.keep = map[string]bool{}, map[string]bool{}
-	for _, f := range failing {
-		again.moves[f.Parser] = true
-	}
-	for k := range w.claims {
-		again.keep[k] = true
-	}
-	return again.run(files)
+	// Saved as a new number: only the versions written are repointed to
+	// it, and the shared template or revision stays as it was for every
+	// other version.
+	o.noClaims = true
+	return newWriteback(a, o).run(files)
 }
 
 // WritebackOptions are a write's confirmations.
@@ -125,17 +120,21 @@ type WritebackOptions struct {
 	// gives the writing version its own number, and no other version's
 	// view changes.
 	InMemory bool
-	// KeepFailing answers the shared-change rule's refusal (a
+	// NewNumber answers the shared-change rule's refusal (a
 	// *SharedChangeError): a change to a shared template or draft
 	// revision that fails for another software version that uses it is
-	// made in place all the same, and each failing version is kept on the
-	// template or revision as it was, under a new number (only its version
-	// list is repointed).
-	KeepFailing bool
+	// saved as a new number, and only the software versions written are
+	// repointed to it. The shared one keeps its content for every other
+	// version, so none of them changes behaviour.
+	NewNumber bool
 	// checkWriters holds the versions the write is made through to the
 	// shared-change rule too (WriteTemplate: a change addressed to a
 	// template, not made for one version).
 	checkWriters bool
+	// noClaims changes no shared template or revision in place for a
+	// version the write doesn't write alike: the writing versions get
+	// their own number (NewNumber's second pass).
+	noClaims bool
 }
 
 func newWriteback(a *assembly, o WritebackOptions) *writeback {
@@ -178,11 +177,6 @@ type writeback struct {
 	// claims are the shared templates and draft revisions this write
 	// changes in place for versions it doesn't write, by claimKey.
 	claims map[string]*claim
-	// moves are the parsers (view folders) KeepFailing keeps on the
-	// template or revision as it was, and keep the claims of the write
-	// they failed: each of them gets a new number for what it had.
-	moves map[string]bool
-	keep  map[string]bool
 }
 
 // doc is one YAML file of the layout, decoded, with whether a write
@@ -224,33 +218,6 @@ func (w *writeback) run(files []parser.File) ([]parser.File, error) {
 		}
 		intents = append(intents, in)
 	}
-	written := map[string]bool{}
-	for _, in := range intents {
-		written[in.vdir] = true
-	}
-	for _, dir := range sortedNames(w.moves) {
-		if written[dir] {
-			continue
-		}
-		in, err := w.intent(dir, nil)
-		if err != nil {
-			return nil, err
-		}
-		intents = append(intents, in)
-	}
-	for _, in := range intents {
-		in.moved = w.moves[in.vdir]
-		// A parser kept as it was keeps the text it had of what changes.
-		if in.moved && w.keep[claimKey(in.cdir, "t", in.p.template)] {
-			in.desT = in.curT
-		}
-		if in.moved && w.keep[claimKey(in.cdir, "s", in.p.schema)] {
-			in.desS = in.curS
-		}
-	}
-	// A parser kept as it was is numbered after the change it keeps out
-	// of is in place.
-	sort.SliceStable(intents, func(i, j int) bool { return !intents[i].moved && intents[j].moved })
 	w.byDir = map[string]*intent{}
 	for _, in := range intents {
 		w.byDir[in.vdir] = in
@@ -351,8 +318,6 @@ type intent struct {
 	listDoc     *doc
 	listPath    string
 	hadTemplate bool
-	// moved is a parser KeepFailing keeps on what it had (writeback.moves).
-	moved bool
 }
 
 func (w *writeback) intent(vdir string, files []parser.File) (*intent, error) {
@@ -487,12 +452,6 @@ func (w *writeback) resolve(intents []*intent) {
 		switch {
 		case in.desS == nil:
 			in.schema = 0
-		case in.moved && n != 0 && w.keep[claimKey(in.cdir, "s", n)]:
-			if id := w.identical(in, "s", in.desS, TemplateEntry{}); id != 0 {
-				in.schema = id
-			} else {
-				in.schema, in.writeS = w.number(in, "s", in.desS, TemplateEntry{})
-			}
 		case n != 0 && bytes.Equal(in.desS, in.curS):
 			in.schema = n
 		case w.identical(in, "s", in.desS, TemplateEntry{}) != 0:
@@ -526,12 +485,6 @@ func (w *writeback) resolve(intents []*intent) {
 			return bytes.Equal(o.desT, in.desT) && sameTemplateEntry(TemplateEntry{Provenance: o.desProv, Schema: o.schema}, entry)
 		}
 		switch {
-		case in.moved && n != 0 && w.keep[claimKey(in.cdir, "t", n)]:
-			if id := w.identical(in, "t", in.desT, entry); id != 0 {
-				in.template = id
-			} else {
-				in.template, in.writeT = w.number(in, "t", in.desT, entry)
-			}
 		case n != 0 && bytes.Equal(in.desT, in.curT) && sameTemplateEntry(in.curEntry, entry):
 			in.template = n
 		case n != 0 && bytes.Equal(in.desT, in.curT) && in.curEntry.Schema == in.schema && w.opts.CommandWide:

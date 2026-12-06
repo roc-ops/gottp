@@ -1,7 +1,6 @@
 package library
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"strconv"
@@ -132,9 +131,10 @@ func sortVersions(ids []string) {
 // when schema isn't nil, the revision it fills) to the text given, read
 // from the library at the root of fsys: the change is made for every
 // software version whose list names it, held to the shared-change rule
-// (Writeback: a *SharedChangeError when it fails for one of them, unless
-// opts keep the failing ones as they were). It reads only and never
-// writes.
+// (Writeback: a *SharedChangeError when it fails for one of them). A new
+// number (WritebackOptions.NewNumber) is for the software versions that
+// want a change, so it is refused here: write through their parsers. It
+// reads only and never writes.
 func WriteTemplate(fsys fs.FS, r TemplateRef, template []byte, schema []byte, opts ...WritebackOptions) ([]File, error) {
 	snap, _, err := snapshot(fsys)
 	if err != nil {
@@ -159,28 +159,15 @@ func WriteTemplate(fsys fs.FS, r TemplateRef, template []byte, schema []byte, op
 		return files
 	}
 	o := WritebackOptions{checkWriters: true}
-	keep := false
 	for _, x := range opts {
-		o.CommandWide = o.CommandWide || x.CommandWide
-		keep = keep || x.KeepFailing
-	}
-	out, err := Writeback(snap, through(users[0]), o)
-	var se *SharedChangeError
-	if !keep || !errors.As(err, &se) {
-		return out, err
-	}
-	// Kept off the failing versions: written through one it passes for.
-	failing := map[string]bool{}
-	for _, f := range se.Failing {
-		failing[f.Parser] = true
-	}
-	for _, u := range users {
-		if !failing[u] {
-			o.KeepFailing = true
-			return Writeback(snap, through(u), o)
+		if x.NewNumber {
+			// A new number is for the software versions that want the
+			// change, and a change addressed to the template names none.
+			return nil, fmt.Errorf("%s: a change addressed to a template by number is for every software version that uses it, so it has no versions to give a new number: save it through the software versions that want it (their parsers, %s), with a new number", r.Path(), strings.Join(users, ", "))
 		}
+		o.CommandWide = o.CommandWide || x.CommandWide
 	}
-	return nil, fmt.Errorf("%w; it fails for every software version that uses %s, so none would keep it", err, r.Path())
+	return Writeback(snap, through(users[0]), o)
 }
 
 // ApproveTemplateResult is the outcome of ApproveTemplate.

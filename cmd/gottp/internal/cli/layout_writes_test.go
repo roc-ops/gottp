@@ -104,12 +104,12 @@ func TestApproveATemplate(t *testing.T) {
 }
 
 // schema infer on a shared template is held to the shared-change rule.
-func TestSchemaInferKeepFailing(t *testing.T) {
+func TestSchemaInferNewNumber(t *testing.T) {
 	root := sharedCopy(t)
 	// 1.1's sample has a second line 1.0's lacks: a schema inferred from
 	// 1.0 alone that 1.1 still validates against goes in place; this
 	// checks only that the flag is accepted and the rule runs.
-	r := run(t, root, "schema", "infer", "--replace", "--keep-failing", "--revision", "2026-12-01", "example-os/1-0/show-arp")
+	r := run(t, root, "schema", "infer", "--replace", "--new-number", "--revision", "2026-12-01", "example-os/1-0/show-arp")
 	if r.code != 0 {
 		t.Fatalf("%+v", r)
 	}
@@ -122,8 +122,9 @@ func TestSchemaInferKeepFailing(t *testing.T) {
 }
 
 // MCP save_parser: a change to a template 1.0 and 1.1 share that breaks
-// 1.1 is refused, naming 1.1; keep_failing saves it and keeps 1.1 on the
-// template as it was. template_number addresses the template itself.
+// 1.1 is refused, naming 1.1; new_number saves it as a new template for
+// 1.0 only, and template 1 stays as it was for 1.1. template_number
+// addresses the template itself.
 func TestMCPSaveParserSharedChange(t *testing.T) {
 	root := sharedCopy(t)
 	old := readFile(t, filepath.Join(root, "example-os/commands/show-arp/templates/1.ttp"))
@@ -131,24 +132,24 @@ func TestMCPSaveParserSharedChange(t *testing.T) {
 	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true})
 	args := map[string]any{"platform": "Example OS", "software_version": "1.0", "command": "show arp", "template": breaks11}
 	r := call(t, cs, "save_parser", args)
-	if !r.isError || !strings.Contains(r.text, "fails gate 1, gate 2 or the compare for example-os/1-1/show-arp") || !strings.Contains(r.text, "keep_failing") {
+	if !r.isError || !strings.Contains(r.text, "fails gate 1, gate 2 or the compare for example-os/1-1/show-arp") || !strings.Contains(r.text, "new_number") {
 		t.Fatalf("refusal: %+v", r)
 	}
 	if readFile(t, filepath.Join(root, "example-os/commands/show-arp/templates/1.ttp")) != old {
 		t.Fatal("refused, but written")
 	}
-	args["keep_failing"] = true
+	args["new_number"] = true
 	if r := call(t, cs, "save_parser", args); r.isError || r.data["saved"] != true {
-		t.Fatalf("keep_failing: %+v", r)
+		t.Fatalf("new_number: %+v", r)
 	}
 	lib, err := library.Load(os.DirFS(root))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := lib.RealPath("example-os/1-1/show-arp/template.ttp"); got != "example-os/commands/show-arp/templates/3.ttp" || readFile(t, filepath.Join(root, got)) != old {
+	if got := lib.RealPath("example-os/1-1/show-arp/template.ttp"); got != "example-os/commands/show-arp/templates/1.ttp" || readFile(t, filepath.Join(root, got)) != old {
 		t.Errorf("1.1 is on %s", got)
 	}
-	if got := lib.RealPath("example-os/1-0/show-arp/template.ttp"); got != "example-os/commands/show-arp/templates/1.ttp" {
+	if got := lib.RealPath("example-os/1-0/show-arp/template.ttp"); got != "example-os/commands/show-arp/templates/3.ttp" || readFile(t, filepath.Join(root, got)) != breaks11 {
 		t.Errorf("1.0 is on %s", got)
 	}
 

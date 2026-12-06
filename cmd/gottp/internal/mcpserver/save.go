@@ -318,7 +318,7 @@ type saveInput struct {
 	ModelVersion     string            `json:"model_version,omitempty" jsonschema:"the model's version"`
 	GeneratorVersion string            `json:"generator_version,omitempty" jsonschema:"the generator or prompt version"`
 	TemplateNumber   int               `json:"template_number,omitempty" jsonschema:"in a library arranged by command: the number of the command's template to save over (platform + command + number); the change is for every software version whose version list names it. With software_version too, that version must use it"`
-	KeepFailing      bool              `json:"keep_failing,omitempty" jsonschema:"when the template or schema revision is shared by other software versions and the change fails gate 1, gate 2 or the compare for one of them: save it all the same, keeping each failing version on it as it was, under a new number"`
+	NewNumber        bool              `json:"new_number,omitempty" jsonschema:"when the template or schema revision is shared by other software versions and the change fails gate 1, gate 2 or the compare for one of them: save the change as a new number for this software version only; the shared one stays as it was for every other version"`
 }
 
 type saveResult struct {
@@ -527,7 +527,7 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	// sample is reported in one fixed message: which sample, how many
 	// failures and why would say what the samples hold.
 	after := overlay(raw, files)
-	wopts := library.WritebackOptions{KeepFailing: in.KeepFailing}
+	wopts := library.WritebackOptions{NewNumber: in.NewNumber}
 	realFiles, err := library.Writeback(disk, files, wopts)
 	if err != nil {
 		return nil, sharedFail(raw, err)
@@ -780,7 +780,7 @@ func sharers(disk fstest.MapFS, dir string) []string {
 func sharedFail(raw fs.FS, err error) error {
 	var se *library.SharedChangeError
 	if errors.As(err, &se) {
-		return failf(nil, "save_parser refused, nothing was written: %s %s shared with other software versions, and the change fails gate 1, gate 2 or the compare for %s. A change to a shared template or schema revision must pass for every software version that uses it. Change it so it passes for them too, or pass keep_failing: true to save it and keep those versions on it as it was, under a new number", strings.Join(se.Changed, " and "), map[bool]string{true: "is", false: "are"}[len(se.Changed) == 1], strings.Join(se.FailingParsers(), ", "))
+		return failf(nil, "save_parser refused, nothing was written: %s %s shared with other software versions, and the change fails gate 1, gate 2 or the compare for %s. A change to a shared template or schema revision must pass for every software version that uses it. Change it so it passes for them too, or pass new_number: true to save it as a new number for this software version only, which leaves the shared one as it is for the others", strings.Join(se.Changed, " and "), map[bool]string{true: "is", false: "are"}[len(se.Changed) == 1], strings.Join(se.FailingParsers(), ", "))
 	}
 	return failf(raw, "%v", err)
 }
