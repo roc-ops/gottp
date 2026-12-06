@@ -3,6 +3,8 @@ package gottp
 import (
 	"encoding/json"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -238,5 +240,33 @@ func TestSourceMapTemplateLineJSONAndSaved(t *testing.T) {
 	}
 	if got := res.SourceMap.Inputs["Default_Input"].Lines[0].Matches[0].TemplateLine; got != 2 {
 		t.Errorf("Runtime: TemplateLine %d, want 2", got)
+	}
+}
+
+// TemplateLine is never a wrong line: a commented-out copy of a line is
+// not the line, and a line an <extend> brought in takes no line of the
+// template's own text (#630 review).
+func TestSourceMapTemplateLineCommentsAndExtend(t *testing.T) {
+	ct, err := CompileTemplate("<group name=\"i\">\ninterface {{ name }}\n<!--\n mtu {{ mtu }}\n-->\n mtu {{ mtu }}\n</group>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := templateLines(t, ct, Inputs{"Default_Input": "interface Gi0/1\n mtu 1500\n"})
+	if want := []tlMatch{{"Default_Input", 0, "i", 2}, {"Default_Input", 1, "i", 6}}; !slices.Equal(got, want) {
+		t.Errorf("commented-out copy: %v, want %v", got, want)
+	}
+
+	dir := t.TempDir()
+	ext := filepath.Join(dir, "ext.txt")
+	if err := os.WriteFile(ext, []byte("interface {{ name }}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ct, err = CompileTemplate("<group name=\"a\">\n<extend template=\"" + filepath.ToSlash(ext) + "\"/>\n</group>\n<group name=\"b\">\ninterface {{ name }}\n</group>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = templateLines(t, ct, Inputs{"Default_Input": "interface Gi0/1\n"})
+	if want := []tlMatch{{"Default_Input", 0, "a", 0}, {"Default_Input", 0, "b", 5}}; !slices.Equal(got, want) {
+		t.Errorf("extend: %v, want %v", got, want)
 	}
 }

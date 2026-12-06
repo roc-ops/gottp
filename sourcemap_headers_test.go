@@ -6,12 +6,14 @@ import (
 
 // #431: the {{ _headers_ }} line consumes the table's header row, so the
 // source map reports the row as matched by that line, with no variables
-// and no result path, as a void group's line is.
+// and no result path, as a void group's line is. Only a header row: one
+// whose every column, stripped, is its header.
 func TestSourceMapHeadersRowMatched(t *testing.T) {
 	tests := []struct {
 		name, template, input string
 		header                []int // 0-indexed lines that are header rows
 		data                  []int // 0-indexed lines that are data rows
+		dropped               []int // 0-indexed rows TTP drops that aren't header rows
 	}{
 		{
 			name:     "issue 431",
@@ -28,6 +30,17 @@ func TestSourceMapHeadersRowMatched(t *testing.T) {
 			input:    "Port    Name    Status\nGi0/1   up1     up\nPort    Name    Status\nGi0/2   up2     down\n",
 			header:   []int{0, 2},
 			data:     []int{1, 3},
+		},
+		{
+			// A data row with a header's name inside its column is
+			// dropped by TTP's exclude(header) too, but it is no header
+			// row: its data is lost, so it stays unmatched (#630 review).
+			name:     "rows holding a header's name",
+			template: "<group name=\"g\">\nPort      Name    Status {{ _headers_ }}\n</group>",
+			input:    "Port      Name    Status\nGi0/1     Namex   up\nGi0/2     a       Status\nxPort     b       up\nGi0/3     c       down\n",
+			header:   []int{0},
+			data:     []int{4},
+			dropped:  []int{1, 2, 3},
 		},
 		{
 			// A group with a child group runs the tree path.
@@ -60,6 +73,11 @@ func TestSourceMapHeadersRowMatched(t *testing.T) {
 				}
 				if m.StartCol != 0 || m.EndCol == 0 {
 					t.Errorf("header row %d: columns %d-%d", n, m.StartCol, m.EndCol)
+				}
+			}
+			for _, n := range tt.dropped {
+				if lm := lines[n]; lm.Matched || len(lm.Matches) != 0 {
+					t.Errorf("dropped data row %d is matched: %+v", n, lm)
 				}
 			}
 			for _, n := range tt.data {

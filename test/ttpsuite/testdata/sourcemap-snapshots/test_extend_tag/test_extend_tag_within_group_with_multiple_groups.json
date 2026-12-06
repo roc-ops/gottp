@@ -2,10 +2,10 @@
  "inputs": {
   "Default_Input": [
    {"LineNumber":0,"Matched":false,"Matches":[]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":16,"GroupName":"bgp_config","PatternIndex":0,"Variables":{"bgp_as":{"StartCol":11,"EndCol":16}},"ResultPath":"bgp_config","TemplateLine":13}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":16,"GroupName":"bgp_config","PatternIndex":0,"Variables":{"bgp_as":{"StartCol":11,"EndCol":16}},"ResultPath":"bgp_config"}]},
    {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":18,"GroupName":"config","PatternIndex":0,"Variables":{"rid":{"StartCol":11,"EndCol":18}},"ResultPath":"bgp_config.config"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":33,"GroupName":"peers","PatternIndex":0,"Variables":{"asn":{"StartCol":28,"EndCol":33},"peer":{"StartCol":10,"EndCol":17}},"ResultPath":"bgp_config.peers[0]","TemplateLine":18}]},
-   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":33,"GroupName":"peers","PatternIndex":0,"Variables":{"asn":{"StartCol":28,"EndCol":33},"peer":{"StartCol":10,"EndCol":17}},"ResultPath":"bgp_config.peers[1]","TemplateLine":18}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":33,"GroupName":"peers","PatternIndex":0,"Variables":{"asn":{"StartCol":28,"EndCol":33},"peer":{"StartCol":10,"EndCol":17}},"ResultPath":"bgp_config.peers[0]"}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":33,"GroupName":"peers","PatternIndex":0,"Variables":{"asn":{"StartCol":28,"EndCol":33},"peer":{"StartCol":10,"EndCol":17}},"ResultPath":"bgp_config.peers[1]"}]},
    {"LineNumber":5,"Matched":false,"Matches":[]},
    {"LineNumber":6,"Matched":true,"Matches":[{"StartCol":0,"EndCol":31,"GroupName":"vrf.{{ vrf }}","PatternIndex":0,"Variables":{"vrf":{"StartCol":25,"EndCol":31}},"ResultPath":"bgp_config.vrf.TEST_1"}]},
    {"LineNumber":7,"Matched":true,"Matches":[{"StartCol":0,"EndCol":31,"GroupName":"vrf.{{ vrf }}","PatternIndex":0,"Variables":{"vrf":{"StartCol":25,"EndCol":31}},"ResultPath":"bgp_config.vrf.TEST_2"}]},

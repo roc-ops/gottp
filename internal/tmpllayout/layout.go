@@ -36,17 +36,28 @@ type Group struct {
 	// TagLine is the 1-based line of the <group> tag; 0 if not found.
 	TagLine int
 	// PatternLines holds, for each of the group's patterns (by
-	// PatternIndex), its 1-based template line; 0 when it isn't found, and
-	// for the empty pattern whitespace before a nested <group> tag
-	// compiles to, which is on no line of its own.
+	// PatternIndex), its 1-based template line; 0 when it can't be placed
+	// without doubt (Analyze), and for the empty pattern whitespace before
+	// a nested <group> tag compiles to, which is on no line of its own.
 	PatternLines []int
 }
 
 // Analyze finds where the groups of ct, compiled from text, stand in text.
-// It walks the groups in template order (each group's own lines, its
-// children, then its lines after the children), each found at or after the
-// line the last one was found on: a pattern's line is the next line whose
-// text, trimmed and with XML entities decoded, is the pattern's.
+//
+// A line is placed only when it can be placed without doubt; any other is 0.
+// Each compiled group is tied to its tag in the text read as XML
+// (readElements): the top-level groups of each template in order, and each
+// group's children in order, when their counts and name attributes agree.
+// A group's patterns are then looked for among the lines of its own text
+// (not a comment, a child group or another tag): the patterns with one text
+// (trimmed, XML entities decoded) take the own lines with that text, in
+// order, only when there are as many of each. So a line inside a comment is
+// never taken, and a line an <extend> brought in never takes a line of the
+// template's own text: its text has one pattern more than lines, and every
+// pattern with that text gets 0.
+//
+// When the text can't be read as XML, the groups' tag lines are found as
+// gate 1 found them (findGroupTag), and no pattern is placed.
 func Analyze(text string, ct *compiler.CompiledTemplate) *Layout {
 	l := &Layout{
 		Lines:  strings.Split(text, "\n"),
@@ -56,47 +67,186 @@ func Analyze(text string, ct *compiler.CompiledTemplate) *Layout {
 	if ct == nil {
 		return l
 	}
-	cursor := 0
-	var build func(cg *compiler.CompiledGroup)
-	build = func(cg *compiler.CompiledGroup) {
-		g := &Group{PatternLines: make([]int, len(cg.Patterns))}
-		if i := l.findGroupTag(cursor); i >= 0 {
-			g.TagLine = i + 1
-			cursor = i + 1
-		}
-		place := func(tail bool) {
-			for i, cp := range cg.Patterns {
-				if cp.Tail != tail {
-					continue
-				}
-				src := strings.TrimSpace(cp.Original)
-				// The compiled pattern has the line's XML entities
-				// decoded ("&amp;" is "&"); the template text doesn't.
-				// The whitespace before a nested <group> tag compiles to
-				// an empty pattern, which is on no line of its own:
-				// searching for it would match the next blank line and
-				// skip every group tag before it.
-				if src == "" {
-					continue
-				}
-				if j := l.Find(cursor, func(s string) bool { return strings.TrimSpace(html.UnescapeString(s)) == src }); j >= 0 {
-					g.PatternLines[i] = j + 1
-					cursor = j + 1
-				}
-			}
-		}
-		place(false)
+	var add func(cg *compiler.CompiledGroup)
+	add = func(cg *compiler.CompiledGroup) {
+		l.Groups[cg] = &Group{PatternLines: make([]int, len(cg.Patterns))}
 		for _, child := range cg.Groups {
-			build(child)
+			add(child)
 		}
-		place(true)
-		l.Groups[cg] = g
 	}
 	for _, cg := range ct.Groups {
-		build(cg)
+		add(cg)
 	}
-	l.aliasOwn(ct)
+	if l.XML.Err != nil {
+		l.tagLinesOnly(ct)
+	} else if tree := readElements(text); tree != nil && !tree.doubt {
+		l.place(ct, tree)
+	}
+	if ct.Own != nil {
+		for _, cg := range ct.Own.Groups {
+			add(cg)
+		}
+		l.aliasOwn(ct)
+	}
 	return l
+}
+
+// tagLinesOnly finds the groups' tag lines in a template that can't be
+// read as XML, walking the groups in template order, each tag at or after
+// the last one found.
+func (l *Layout) tagLinesOnly(ct *compiler.CompiledTemplate) {
+	cursor := 0
+	var walk func(cg *compiler.CompiledGroup)
+	walk = func(cg *compiler.CompiledGroup) {
+		if i := l.findGroupTag(cursor); i >= 0 {
+			l.Groups[cg].TagLine = i + 1
+			cursor = i + 1
+		}
+		for _, child := range cg.Groups {
+			walk(child)
+		}
+	}
+	for _, cg := range ct.Groups {
+		walk(cg)
+	}
+}
+
+// place ties ct's groups to tree's and places their tags and patterns.
+func (l *Layout) place(ct *compiler.CompiledTemplate, tree *elementTree) {
+	last := len(ct.Templates)
+	for tmpl := 0; tmpl <= last; tmpl++ {
+		var groups []*compiler.CompiledGroup
+		for _, cg := range ct.Groups {
+			if cg.Template == tmpl || last == 0 {
+				groups = append(groups, cg)
+			}
+		}
+		var elems []*element
+		for _, el := range tree.top {
+			if el.tmpl == tmpl || last == 0 {
+				elems = append(elems, el)
+			}
+		}
+		if tmpl == 0 && anonymousOnly(groups, elems) {
+			// A template without groups is one implicit group: its text,
+			// and the tags in it gottp read as text.
+			anon := &element{own: map[int]bool{}}
+			for n := range tree.anonymous {
+				anon.own[n] = true
+			}
+			for _, el := range elems {
+				el.allOwn(anon.own)
+			}
+			l.tie(groups[0], anon)
+			continue
+		}
+		if chosen, _, ok := choose(elems, len(groups)); ok {
+			for i := range groups {
+				l.tie(groups[i], chosen[i])
+			}
+		}
+	}
+}
+
+// anonymousOnly reports whether groups is a template's implicit group
+// (a template without groups), elems holding no <group> tag.
+func anonymousOnly(groups []*compiler.CompiledGroup, elems []*element) bool {
+	if len(groups) != 1 || groups[0].Name != "_anonymous_" {
+		return false
+	}
+	for _, el := range elems {
+		if !el.either {
+			return false
+		}
+	}
+	return true
+}
+
+// choose returns the elements of elems that are n compiled groups: all of
+// them, or, when gottp read the tags it may read either way (element.either)
+// as text, the others, with the ones read as text. ok is false when
+// neither count is n.
+func choose(elems []*element, n int) (chosen, text []*element, ok bool) {
+	if len(elems) == n {
+		return elems, nil, true
+	}
+	for _, el := range elems {
+		if el.either {
+			text = append(text, el)
+		} else {
+			chosen = append(chosen, el)
+		}
+	}
+	if len(chosen) == n {
+		return chosen, text, true
+	}
+	return nil, nil, false
+}
+
+// tie places group cg at el, and its children at el's, when they agree.
+func (l *Layout) tie(cg *compiler.CompiledGroup, el *element) {
+	if el.line > 0 && cg.Attributes["name"] != el.name {
+		return
+	}
+	g := l.Groups[cg]
+	g.TagLine = el.line
+	if el.doubt {
+		return
+	}
+	children, text, ok := choose(el.children, len(cg.Groups))
+	if !ok {
+		// The children can't be told apart from text: neither they nor
+		// the group's lines are placed.
+		return
+	}
+	ownLines := map[int]bool{}
+	for n := range el.own {
+		ownLines[n] = true
+	}
+	for _, c := range text {
+		c.allOwn(ownLines)
+	}
+	// Own lines by text, in order.
+	var own []int
+	for n := range ownLines {
+		if n >= 1 && n <= len(l.Lines) {
+			own = append(own, n)
+		}
+	}
+	sort.Ints(own)
+	lines := map[string][]int{}
+	for _, n := range own {
+		t := strings.TrimSpace(html.UnescapeString(l.Lines[n-1]))
+		lines[t] = append(lines[t], n)
+	}
+	// Patterns by text, in template order: the group's own lines, then
+	// its lines after its children.
+	order := make([]int, 0, len(cg.Patterns))
+	for _, tail := range []bool{false, true} {
+		for i, cp := range cg.Patterns {
+			if cp.Tail == tail {
+				order = append(order, i)
+			}
+		}
+	}
+	patterns := map[string][]int{}
+	for _, i := range order {
+		// The whitespace before a nested <group> tag compiles to an
+		// empty pattern, which is on no line of its own.
+		if src := strings.TrimSpace(cg.Patterns[i].Original); src != "" {
+			patterns[src] = append(patterns[src], i)
+		}
+	}
+	for src, idx := range patterns {
+		if ns := lines[src]; len(ns) == len(idx) {
+			for k, i := range idx {
+				g.PatternLines[i] = ns[k]
+			}
+		}
+	}
+	for i, child := range cg.Groups {
+		l.tie(child, children[i])
+	}
 }
 
 // aliasOwn gives the groups of ct.Own, the template a template with child
@@ -135,7 +285,7 @@ func (l *Layout) aliasOwn(ct *compiler.CompiledTemplate) {
 
 // LineOf returns the 1-based template line of pattern idx of the compiled
 // group cg, or 0 when cg is not one of the template's groups or the line
-// wasn't found.
+// can't be placed without doubt (Analyze).
 func (l *Layout) LineOf(cg *compiler.CompiledGroup, idx int) int {
 	if l == nil {
 		return 0
@@ -145,17 +295,6 @@ func (l *Layout) LineOf(cg *compiler.CompiledGroup, idx int) int {
 		return 0
 	}
 	return g.PatternLines[idx]
-}
-
-// Find returns the index of the first template line at or after from that
-// ok accepts, or -1.
-func (l *Layout) Find(from int, ok func(string) bool) int {
-	for i := from; i < len(l.Lines); i++ {
-		if ok(l.Lines[i]) {
-			return i
-		}
-	}
-	return -1
 }
 
 // findGroupTag returns the index of the first template line at or after

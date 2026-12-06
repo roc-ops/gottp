@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestMCPParseSourceMap(t *testing.T) {
 	if sm == nil || len(sm.Inputs) != 1 || len(sm.Inputs[0].Lines) == 0 {
 		t.Fatalf("library sample: %+v", sm)
 	}
-	if m := sm.Inputs[0].Lines[0].Matches; len(m) != 1 || m[0].TemplateLine != 2 || m[0].ResultPath == "" {
+	if m := sm.Inputs[0].Lines[0].Matches; len(m) != 1 || m[0].TemplateLine != 2 || len(m[0].ResultKeys) != 2 {
 		t.Errorf("library sample line 1: %+v", sm.Inputs[0].Lines[0])
 	}
 	// Text the LLM supplies.
@@ -87,5 +88,25 @@ func TestMCPParseSourceMapWithheld(t *testing.T) {
 		if strings.Contains(r.text, v) {
 			t.Fatalf("the refusal holds %s", v)
 		}
+	}
+}
+
+// A dotted host name in a dynamic path key, past a group's csv output: the
+// pattern layer reads no host name in text, but the field layer does, by
+// the hostname variable, in the library sample it came from. A parse of
+// that sample with source_map is refused before anything parses, and the
+// refusal quotes nothing (#630 review).
+func TestMCPParseSourceMapHostNameKey(t *testing.T) {
+	const host = "core-rtr1.corp-lab.zz"
+	root := approvedLibrary(t)
+	dir := filepath.Join(root, filepath.FromSlash(mcpParser))
+	writeTree(t, dir, map[string]string{
+		"template.ttp":       "<output name=\"o1\" format=\"csv\" path=\"by_host\" headers=\"name,status\"/>\n<group name=\"by_host.{{ hostname }}\" output=\"o1\">\n{{ name | re(\"Gi\\\\S+\") }} {{ hostname | re(\"[a-z0-9.-]+\") }} {{ status | WORD }}\n</group>\n",
+		"samples/edge-1.txt": "Gi0/0 " + host + " up\n",
+	})
+	cs := connect(t, cli.MCPConfig{Library: root})
+	r := call(t, cs, "parse", map[string]any{"parser": mcpParser, "sample": "edge-1", "source_map": true})
+	if !r.isError || !strings.HasPrefix(r.text, mcpserver.WithheldMessage) || strings.Contains(r.text, host) || r.data != nil {
+		t.Fatalf("not refused: %+v", r)
 	}
 }

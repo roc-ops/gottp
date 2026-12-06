@@ -37,12 +37,12 @@ func TestParseSourceMap(t *testing.T) {
 	want := parser.SourceMapMatch{
 		Group: "interface*", PatternIndex: 0, TemplateLine: 2, StartCol: 0, EndCol: 20,
 		Variables:  map[string]parser.SourceMapSpan{"name": {0, 5}, "ip": {6, 17}, "status": {18, 20}},
-		ResultPath: "interface[0]",
+		ResultKeys: []parser.ResultKey{{Key: "interface"}, {Index: 0, IsIndex: true}},
 	}
 	if l0.Line != 1 || !l0.Matched || len(l0.Matches) != 1 || !equalMatch(l0.Matches[0], want) {
 		t.Errorf("line 1: %+v, want %+v", l0, want)
 	}
-	if l1 := sm.Inputs[0].Lines[1]; l1.Line != 2 || l1.Matches[0].TemplateLine != 2 || l1.Matches[0].ResultPath != "interface[1]" {
+	if l1 := sm.Inputs[0].Lines[1]; l1.Line != 2 || l1.Matches[0].TemplateLine != 2 || !keysAre(l1.Matches[0].ResultKeys, `["interface",1]`) {
 		t.Errorf("line 2: %+v", l1)
 	}
 	if l2 := sm.Inputs[0].Lines[2]; l2.Line != 3 || l2.Matched || l2.Matches == nil || len(l2.Matches) != 0 {
@@ -73,7 +73,7 @@ func TestParseInputsSourceMap(t *testing.T) {
 		}
 		t.Logf("%s line 1 -> template line %d: %s", in.Input, m[0].TemplateLine, tmpl[m[0].TemplateLine-1])
 	}
-	if got := sm.Inputs[0].Lines[0].Matches[0]; got.Group != "interfaces*" || got.ResultPath == "" {
+	if got := sm.Inputs[0].Lines[0].Matches[0]; got.Group != "interfaces*" || !keysAre(got.ResultKeys, `["interfaces",0]`) {
 		t.Errorf("interfaces line 1: %+v", got)
 	}
 	if got := sm.Inputs[1].Lines[0].Matches[0]; got.Group != "ver" || got.PatternIndex != 0 {
@@ -102,7 +102,7 @@ func TestParseSourceMapHeaders(t *testing.T) {
 		}
 	}
 	h := res.SourceMap.Inputs[0].Lines[0]
-	if !h.Matched || len(h.Matches) != 1 || h.Matches[0].TemplateLine != 2 || len(h.Matches[0].Variables) != 0 || h.Matches[0].ResultPath != "" {
+	if !h.Matched || len(h.Matches) != 1 || h.Matches[0].TemplateLine != 2 || len(h.Matches[0].Variables) != 0 || !keysAre(h.Matches[0].ResultKeys, `[]`) {
 		t.Errorf("header row: %+v", h)
 	}
 }
@@ -116,4 +116,10 @@ func equalMatch(a, b parser.SourceMapMatch) bool {
 // templateLines returns p's template's lines.
 func templateLines(p *parser.Parser) []string {
 	return strings.Split(string(p.Template), "\n")
+}
+
+// keysAre reports whether keys are, as JSON, want.
+func keysAre(keys []parser.ResultKey, want string) bool {
+	b, _ := json.Marshal(keys)
+	return string(b) == want
 }

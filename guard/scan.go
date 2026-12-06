@@ -18,6 +18,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/roc-ops/gottp/internal/resultpath"
 	"github.com/roc-ops/gottp/parser"
 )
 
@@ -718,7 +719,16 @@ func (s *scanner) patternJSON(name string, data []byte, leaves []jsonLeaf, ctxOf
 		if ctxOf != nil {
 			c = ctxOf(l)
 		}
-		for _, h := range textHits(l.value, c.mode) {
+		hits := textHits(l.value, c.mode)
+		if !l.isKey && isResultPath(l) {
+			// A source map's result path escapes the dots of a key
+			// (by_ip.10\.0\.3\.77), so an address in it reads as no
+			// address: each key, unescaped, is scanned too.
+			for _, seg := range resultpath.Split(l.value) {
+				hits = append(hits, textHits(seg.Key, c.mode)...)
+			}
+		}
+		for _, h := range hits {
 			f := Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value}
 			if c.scoped {
 				f.scopes, f.parserDir = c.scopes, c.parserDir
@@ -726,6 +736,16 @@ func (s *scanner) patternJSON(name string, data []byte, leaves []jsonLeaf, ctxOf
 			s.add(f)
 		}
 	}
+}
+
+// isResultPath reports whether l is a source map's result path: the value
+// of a "result_path" or "ResultPath" key (gottp.MatchMapping.ResultPath).
+func isResultPath(l jsonLeaf) bool {
+	if len(l.keys) == 0 {
+		return false
+	}
+	k := l.keys[len(l.keys)-1]
+	return k == "result_path" || k == "ResultPath"
 }
 
 // modeOf returns how the pattern layer reads a file: a parser's own

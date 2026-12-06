@@ -36,9 +36,9 @@ func TestParseSourceMapJSON(t *testing.T) {
 	if sm == nil || len(sm.Inputs) != 1 || sm.Inputs[0].Input != "" || len(sm.Inputs[0].Lines) != 3 {
 		t.Fatalf("source map: %s", r.stdout)
 	}
-	for i, path := range []string{"interface[0]", "interface[1]"} {
+	for i, keys := range []string{`["interface",0]`, `["interface",1]`} {
 		l := sm.Inputs[0].Lines[i]
-		if l.Line != i+1 || !l.Matched || len(l.Matches) != 1 || l.Matches[0].TemplateLine != 2 || l.Matches[0].ResultPath != path || l.Matches[0].Group != "interface*" {
+		if l.Line != i+1 || !l.Matched || len(l.Matches) != 1 || l.Matches[0].TemplateLine != 2 || string(mustMarshal(t, l.Matches[0].ResultKeys)) != keys || l.Matches[0].Group != "interface*" {
 			t.Errorf("line %d: %+v", i+1, l)
 		}
 		if v := l.Matches[0].Variables["ip"]; v.StartCol != 6 || v.EndCol <= v.StartCol {
@@ -141,8 +141,57 @@ func TestParseSourceMapIsGuarded(t *testing.T) {
 		t.Fatalf("accept: %+v", r)
 	}
 	r = run(t, root, "parse", "--format", "json", "--source-map", parseParser, outside)
-	// The key's dots are escaped in the path (by_ip.10\.0\.3\.77).
-	if r.code != 0 || !strings.Contains(r.stdout, `"result_path": "by_ip.`+strings.ReplaceAll(value, ".", `\\.`)+`"`) {
+	// The record's keys are in result_keys, unescaped.
+	if r.code != 0 || !strings.Contains(r.stdout, `"result_keys": [`) || !strings.Contains(r.stdout, `"`+value+`"`) {
 		t.Fatalf("after accepting: %+v", r)
+	}
+}
+
+func mustMarshal(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// A group with an output of its own can reshape its records (format="csv")
+// so a value in a dynamic path key never reaches the output; the source
+// map's result_keys still hold it, unescaped, and the guard blocks them
+// (#630 review). An IPv4 address and a dotted MAC address.
+func TestParseSourceMapKeysAreGuardedPastAGroupOutput(t *testing.T) {
+	for name, c := range map[string]struct{ group, variable, sample, value string }{
+		"ipv4":       {"by_ip.{{ ip }}", "{{ ip | IP }}", "Gi0/0 10.0.3.77 up\n", "10.0.3.77"},
+		"dotted MAC": {"by_mac.{{ mac }}", "{{ mac | MAC }}", "Gi0/0 0200.5e10.2030 up\n", "0200.5e10.2030"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, _ := parseLibrary(t)
+			dir := filepath.Join(root, parseParser)
+			tmpl := `<output name="o1" format="csv" path="` + strings.SplitN(c.group, ".", 2)[0] + `" headers="name,status"/>
+<group name="` + c.group + `" output="o1">
+{{ name | re("Gi\\S+") }} ` + c.variable + ` {{ status | WORD }}
+</group>
+`
+			if err := os.WriteFile(filepath.Join(dir, "template.ttp"), []byte(tmpl), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(dir, "schema.yang")); err != nil {
+				t.Fatal(err)
+			}
+			sample := filepath.Join(t.TempDir(), "lab.txt")
+			if err := os.WriteFile(sample, []byte(c.sample), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// Without the map, the output doesn't hold the value.
+			r := run(t, root, "parse", "--format", "json", parseParser, sample)
+			if strings.Contains(r.stdout, c.value) {
+				t.Fatalf("the output holds the value; the test needs an output that doesn't: %+v", r)
+			}
+			r = run(t, root, "parse", "--format", "json", "--source-map", parseParser, sample)
+			if r.code != 3 || strings.Contains(r.stdout+r.stderr, c.value) {
+				t.Fatalf("want exit 3 with the value masked: %+v", r)
+			}
+		})
 	}
 }

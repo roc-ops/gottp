@@ -191,7 +191,7 @@
       }
     },
     "source_map": {
-      "description": "The source map of the parse that gave a parse result's output (gottp parse --source-map, the MCP parse tool's source_map): for each line of the sample, or of each capture of a multi-input parser's set, the template lines whose patterns matched it. It holds no sample text. Lines are 1-based; columns are 0-based byte offsets in the line, end_col exclusive.",
+      "description": "The source map of the parse that gave a parse result's output (gottp parse --source-map, the MCP parse tool's source_map): for each line of the sample, or of each capture of a multi-input parser's set, the template lines whose patterns matched it. It holds no sample text but its records' result_keys. Lines are 1-based; columns are 0-based byte offsets in the line, end_col exclusive.",
       "type": "object",
       "additionalProperties": false,
       "required": ["inputs"],
@@ -228,11 +228,11 @@
       "description": "One template line's match of a sample line.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["group", "pattern_index", "start_col", "end_col", "variables", "result_path"],
+      "required": ["group", "pattern_index", "start_col", "end_col", "variables", "result_keys"],
       "properties": {
         "group": {"description": "The name of the group whose line matched, as the template writes it (\"interfaces*\"); empty for an unnamed group.", "type": "string"},
         "pattern_index": {"description": "The line's index among its group's lines.", "type": "integer", "minimum": 0},
-        "template_line": {"description": "The 1-based template line that matched, as gate 1 counts template lines; absent when it can't be found (a line an <extend> brought in).", "type": "integer", "minimum": 1},
+        "template_line": {"description": "The 1-based template line that matched, as gate 1 counts template lines; absent when it can't be placed without doubt: a line an <extend> brought in, a line whose text the group holds more or fewer times than it has patterns with that text, a group whose tags gottp reads in a way the layout can't tell. Never a line inside a comment.", "type": "integer", "minimum": 1},
         "start_col": {"type": "integer", "minimum": 0},
         "end_col": {"type": "integer", "minimum": 0},
         "variables": {
@@ -245,7 +245,11 @@
             "properties": {"start_col": {"type": "integer", "minimum": 0}, "end_col": {"type": "integer", "minimum": 0}}
           }
         },
-        "result_path": {"description": "Where the match's record is in the output: keys joined by \".\", \"[n]\" for a list item, and a \".\", \"*\", \"[\" or \"\\\" inside a key escaped with \"\\\". Empty when the record isn't in the output (a void group's line, a header row, a dropped record).", "type": "string"},
+        "result_keys": {
+          "description": "Where the match's record is in the results: its keys, unescaped, each followed by its list index (an integer) when it is an item of a list. Empty when the record isn't in the results (a void group's line, a header row, a dropped record). A group with its own output= saves its records in an item of their own, which that output may reshape, so the keys need not be in output; they may be values the sample held (a dynamic path), and the sample guard checks them.",
+          "type": "array",
+          "items": {"type": ["string", "integer"], "minimum": 0}
+        },
         "template": {"description": "The child template whose group matched, for a template with child <template>s.", "type": "string", "minLength": 1},
         "template_index": {"description": "The child template's index among the children, when it isn't the first.", "type": "integer", "minimum": 1}
       }
