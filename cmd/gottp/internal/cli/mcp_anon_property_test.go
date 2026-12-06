@@ -191,9 +191,14 @@ func propSample(v propValues) string {
 }
 
 // modelSample is the unapproved parser's sample: the device sample under
-// a prompt of its own.
+// a prompt of its own, whose "hostname" line names that prompt too. The
+// values after its labels are values the server hands the anonymizer
+// (guard.PromptValues, #616), found in no sample it anonymizes, so a
+// self-fake host name there would fail the whole copy (#532); the device
+// parser's self-fake is what this test plants.
 func modelSample(v propValues) string {
 	_, rest, _ := strings.Cut(propSample(v), "\n")
+	rest = strings.Replace(rest, "hostname "+v["hostname"]+"\n", "hostname "+v["model-prompt"]+"\n", 1)
 	return v["model-prompt"] + "#show device\n" + rest
 }
 

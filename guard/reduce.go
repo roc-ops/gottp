@@ -825,8 +825,9 @@ func leaks(text string, values []FoundValue) bool {
 // the length kept), unless it is a word of the vocabulary (commonWord, in
 // any case) or a word of the template, which the report carries anyway.
 // Punctuation and whitespace stay, so "edge-rtr-denver" fakes each part.
-// What the pattern layer reads (addresses, MACs, emails, secrets) stays as
-// the anonymizer left it: replaced, accepted, or never flagged. The
+// What the pattern layer reads (addresses, MACs, emails, secrets, and a
+// value after a label naming a sensitive variable) stays as the anonymizer
+// left it: replaced, accepted, or never flagged. The
 // fingerprint must still reproduce on the result; if not, it is a
 // ReduceError and there is no sample.
 func (r *reducer) maskUnmatched(key []byte, texts map[string][]byte) error {
@@ -882,10 +883,15 @@ func (r *reducer) maskUnmatched(key []byte, texts map[string][]byte) error {
 
 // maskLine replaces each run of letters and digits of line that keep
 // doesn't keep by a fake of its shape (word), leaving what the pattern
-// layer reads, and addresses it never flags, as they are.
+// layer reads (a label's value too), and addresses it never flags, as they
+// are.
 func (a *Anonymizer) maskLine(line string, keep func(string) bool) string {
 	var spans [][2]int
 	for _, h := range patternHits(line) {
+		spans = append(spans, [2]int{h.col, h.col + len(h.value)})
+	}
+	// A value after a label (lineLabels) is the anonymizer's too.
+	for _, h := range lineLabels(line) {
 		spans = append(spans, [2]int{h.col, h.col + len(h.value)})
 	}
 	for _, re := range []*regexp.Regexp{ipv4Re, ipv6Re, macColonRe, macDashRe, macDottedRe, macHuaweiRe, emailRe} {

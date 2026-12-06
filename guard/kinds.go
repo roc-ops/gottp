@@ -86,6 +86,19 @@ func DefaultSensitive() map[string]string {
 // it, decides ("none" removes a tag). Otherwise the variable's own name
 // decides, from the default list.
 func fieldKind(variable, name string, tags map[string]string) string {
+	kind, tagged := tagKind(variable, tags)
+	if tagged {
+		if kind == parser.SensitiveNone {
+			return ""
+		}
+		return kind
+	}
+	return defaultSensitive[strings.ToLower(name)]
+}
+
+// tagKind returns the manifest's sensitive tag of a variable path (see
+// fieldKind; "none" included) and whether one applies.
+func tagKind(variable string, tags map[string]string) (string, bool) {
 	best, kind := -1, ""
 	for key, k := range tags {
 		if key == variable || strings.HasSuffix(variable, "."+key) {
@@ -94,11 +107,5 @@ func fieldKind(variable, name string, tags map[string]string) string {
 			}
 		}
 	}
-	if best >= 0 {
-		if kind == parser.SensitiveNone {
-			return ""
-		}
-		return kind
-	}
-	return defaultSensitive[strings.ToLower(name)]
+	return kind, best >= 0
 }

@@ -55,6 +55,7 @@ func TestDotfilesScanned(t *testing.T) {
 		".hidden/dump.txt:1:6 ipv4 pattern",
 		".notes:1:6 ipv4 pattern",
 		".notes:1:22 secret pattern",
+		pdir + "/samples/.raw-capture.txt:1:10 hostname pattern", // after the label "hostname" (#616)
 		pdir + "/samples/.raw-capture.txt:1:21 ipv4 pattern",
 	}
 	if got := summary(res); strings.Join(got, "\n") != strings.Join(want, "\n") {
