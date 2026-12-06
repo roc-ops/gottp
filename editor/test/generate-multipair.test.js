@@ -172,10 +172,11 @@ test('padded pairs: a label glued to the colon column is one of the block', with
     assert.equal(rec.oper_state, 'Down', tpl);
 }));
 
-// A value that is itself a list of "name: value" items ("Parent: (1)none
-// Tunnel: (1)AES") is read item by item, each item a field named under
-// the line's label, so no value holds the next item's label; a plain
-// value of the same label is its own line.
+// A value that is a list of "name: (n)value" items ("Parent: (1)none
+// Tunnel: (1)AES") is one value, kept whole (review 1 of #602): the item
+// names are values that vary per record, never field names, and the list
+// holds no label of a next pair. A plain value of the same label is its
+// own line.
 const CIPHERS = [
     `Username     : dave                   Index        : 21
 Encryption   : Parent: (1)none  Tunnel: (1)AES-GCM-256  Datagram: (1)AES128
@@ -187,24 +188,252 @@ Hashing      : SHA1
 `,
 ];
 
-test('padded pairs: a value made of "name: value" items is read item by item', withEngine(async (t, bridge) => {
+test('padded pairs: a value made of "name: (n)value" items is one value', withEngine(async (t, bridge) => {
     const tpl = gc.heuristicTemplate([{ name: 's1', text: CIPHERS[0] }]);
     const r = await check(bridge, CIPHERS, tpl);
     const recs = records(r.samples[0].output, 'username');
     assert.equal(recs.length, 2, tpl);
-    assert.equal(recs[0].encryption_parent, '(1)none', tpl);
-    assert.equal(recs[0].encryption_tunnel, '(1)AES-GCM-256', tpl);
-    assert.equal(recs[0].hashing_datagram, '(1)SHA1', tpl);
+    assert.equal(recs[0].encryption, 'Parent: (1)none  Tunnel: (1)AES-GCM-256  Datagram: (1)AES128', tpl);
+    assert.equal(recs[0].hashing, 'Parent: (1)none  Tunnel: (1)SHA384  Datagram: (1)SHA1', tpl);
     assert.equal(recs[1].encryption, 'RC4 AES128', tpl);
     assert.equal(recs[1].hashing, 'SHA1', tpl);
-    for (const v of values(r.samples[0].output)) assert.doesNotMatch(v, /\s{2,}\S.*:/, `${v}\n${tpl}`);
+    assert.doesNotMatch(tpl, /parent|tunnel|datagram/i, tpl);
+}));
+
+// Sessions of several protocols: each record's item names differ
+// ("Parent", "Tunnel", "Datagram", "IKEv2", "IPsecOverNatT"). Each list is
+// one value; gate 1 passes.
+const IKE = `Username     : alice                  Index        : 11
+Assigned IP  : 192.0.2.10             Public IP    : 198.51.100.7
+Protocol     : Parent Tunnel Datagram
+Encryption   : Parent: (1)none  Tunnel: (1)AES256  Datagram: (1)AES256
+Hashing      : Parent: (1)none  Tunnel: (1)SHA1  Datagram: (1)SHA1
+
+Username     : bob                    Index        : 12
+Assigned IP  : 192.0.2.11             Public IP    : 198.51.100.8
+Protocol     : IKEv2 IPsecOverNatT Parent
+Encryption   : IKEv2: (1)AES256  IPsecOverNatT: (1)AES256  Parent: (1)none
+Hashing      : IKEv2: (1)SHA256  IPsecOverNatT: (1)SHA1  Parent: (1)none
+
+Username     : carol                  Index        : 13
+Assigned IP  : 192.0.2.12             Public IP    : 198.51.100.9
+Protocol     : Parent
+Encryption   : Parent: (1)none
+Hashing      : Parent: (1)none
+`;
+
+test('padded pairs: item lists whose names vary per record are one value each', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate([{ name: 's1', text: IKE }]);
+    const r = await check(bridge, [IKE], tpl);
+    const recs = records(r.samples[0].output, 'username');
+    assert.deepEqual(recs.map(x => x.encryption), [
+        'Parent: (1)none  Tunnel: (1)AES256  Datagram: (1)AES256',
+        'IKEv2: (1)AES256  IPsecOverNatT: (1)AES256  Parent: (1)none',
+        'Parent: (1)none',
+    ], tpl);
+    assert.deepEqual(recs.map(x => x.hashing), [
+        'Parent: (1)none  Tunnel: (1)SHA1  Datagram: (1)SHA1',
+        'IKEv2: (1)SHA256  IPsecOverNatT: (1)SHA1  Parent: (1)none',
+        'Parent: (1)none',
+    ], tpl);
+}));
+
+// A padded block with a lone label glued to the colon column that holds a
+// digit ("Assigned IPv6:"): one of the block, its value the record's, its
+// label never a value (review 1 of #602).
+const SESSION6 = `Session Type: Remote
+Username     : frank                  Index        : 31
+Assigned IP  : 192.0.2.31             Public IP    : 2001:db8:91::7
+Assigned IPv6: 2001:db8:1234:1::5678
+Protocol     : Parent Tunnel
+Duration     : 4h:55m:35s
+
+Username     : gina                   Index        : 32
+Assigned IP  : 192.0.2.32             Public IP    : 198.51.100.32
+Assigned IPv6: 2001:db8:1234:1::9
+Protocol     : Parent
+Duration     : 0h:01m:02s
+`;
+
+test('padded pairs: a glued label with a digit in the colon column is one of the block', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate([{ name: 's1', text: SESSION6 }]);
+    const r = await check(bridge, [SESSION6], tpl);
+    const recs = records(r.samples[0].output, 'username');
+    assert.equal(recs.length, 2, tpl);
+    const key = Object.keys(recs[0]).find(k => String(recs[0][k]) === '2001:db8:1234:1::5678');
+    assert.ok(key, tpl);
+    assert.equal(recs[1][key], '2001:db8:1234:1::9', tpl);
+    for (const v of values(r.samples[0].output)) assert.notEqual(v, 'IPv6:', tpl);
+}));
+
+// Later pairs of one label after different lead labels ("State" after
+// "Primary server" and after "Secondary server") are fields of their own,
+// never one list (review 1 of #602).
+const SERVERS = [
+    `Interface GigabitEthernet0/1
+  Primary server   : 192.0.2.1        State : up
+  Secondary server : 192.0.2.2        State : down
+  Timeout          : 30               Retries : 3
+`,
+    `Interface GigabitEthernet0/2
+  Secondary server : 192.0.2.4        State : down
+  Timeout          : 20               Retries : 5
+`,
+];
+
+test('padded pairs: a later label keeps a field per lead label', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate(SERVERS.map((text, i) => ({ name: `s${i + 1}`, text })));
+    const r = await check(bridge, SERVERS, tpl);
+    const a = records(r.samples[0].output, 'retries')[0];
+    const b = records(r.samples[1].output, 'retries')[0];
+    assert.doesNotMatch(tpl, /joinmatches/, tpl);
+    assert.equal(a.primary_server_state, 'up', tpl);
+    assert.equal(a.secondary_server_state, 'down', tpl);
+    assert.equal(b.secondary_server_state, 'down', tpl);
+    assert.equal(b.primary_server_state, undefined, tpl);
+    assert.equal(String(b.retries), '5', tpl);
+}));
+
+// A label that leads a session's line ("Hashing : SHA1") and comes after
+// another pair on the lines of the session's tunnels ("Encryption : AES
+// Hashing : none", under "Tunnel:") is two fields: the tunnels' values
+// never join the session's in one list (review 1 of #602).
+const L2L = `Connection   : peer-a
+Index        : 41                     IP Addr      : 192.0.2.41
+Encryption   : AES256
+Hashing      : SHA256
+Bytes Tx     : 1200                   Bytes Rx     : 3400
+
+Tunnel:
+  Tunnel ID    : 41.1
+  Encryption   : AES128               Hashing      : SHA1
+  Bytes Tx     : 600                  Bytes Rx     : 1700
+
+Connection   : peer-b
+Index        : 42                     IP Addr      : 192.0.2.42
+Encryption   : AES128
+Hashing      : SHA1
+Bytes Tx     : 900                    Bytes Rx     : 800
+
+Tunnel:
+  Tunnel ID    : 42.1
+  Encryption   : AES256               Hashing      : SHA384
+  Bytes Tx     : 450                  Bytes Rx     : 400
+`;
+
+test('padded pairs: a later label under a parent is no field of the label on its own line', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate([{ name: 's1', text: L2L }]);
+    const r = await gc.checkCandidate(bridge, { samples: [{ name: 's1', text: L2L }] }, tpl, { generator: 'heuristic' });
+    const sessions = records(r.samples[0].output, 'connection');
+    assert.ok(sessions.length >= 1, tpl);
+    // Each session's hashing is its own value, never a list holding a
+    // tunnel's.
+    for (const x of sessions) assert.ok(!Array.isArray(x.hashing) && !Array.isArray(x.bytes_rx), `${JSON.stringify(x)}\n${tpl}`);
+    for (const v of values(r.samples[0].output)) assert.ok(!['SHA1, SHA256'].includes(v), tpl);
+    assert.deepEqual(sessions.map(x => x.hashing), ['SHA256', 'SHA1'], tpl);
+}));
+
+// A label with no value of its own before "name: value" items, however
+// many spaces follow its colon: the items are fields under the label, and
+// the same item name under two labels is two fields (review 1 of #602).
+const COUNTERS = [
+    `Interface GigabitEthernet0/1
+  Input            :  Packets:  5      Bytes:  10
+  Output           :  Packets:  3      Bytes:  7
+  Errors           :  12
+`,
+    `Interface GigabitEthernet0/1
+  Input            : Packets: 5      Bytes: 10
+  Output           : Packets: 3      Bytes: 7
+  Errors           : 12
+`,
+    `ARP Global Settings
+Max Entries      :        4096             Pending Entries   :        256
+Timeout          :    Configured:  10 minutes    Current:  30 minutes
+Distributed mode :    Configured:  On            Current:  Off
+Locktime         :        1000 milliseconds
+`,
+];
+
+test('padded pairs: items after a label with no value, one field per label and item', withEngine(async (t, bridge) => {
+    for (const [n, text] of COUNTERS.slice(0, 2).entries()) {
+        const tpl = gc.heuristicTemplate([{ name: 's1', text }]);
+        const r = await check(bridge, [text], tpl);
+        const [rec] = records(r.samples[0].output, 'errors');
+        assert.deepEqual([rec.input_packets, rec.input_bytes, rec.output_packets, rec.output_bytes].map(String), ['5', '10', '3', '7'], `sample ${n}
+${tpl}`);
+        assert.doesNotMatch(tpl, /joinmatches/, tpl);
+    }
+    const tpl = gc.heuristicTemplate([{ name: 's1', text: COUNTERS[2] }]);
+    const r = await check(bridge, [COUNTERS[2]], tpl);
+    const [rec] = records(r.samples[0].output, 'max_entries');
+    assert.equal(rec.timeout_configured, '10 minutes', tpl);
+    assert.equal(rec.timeout_current, '30 minutes', tpl);
+    assert.equal(rec.distributed_mode_configured, 'On', tpl);
+    assert.equal(rec.distributed_mode_current, 'Off', tpl);
+    assert.doesNotMatch(tpl, /joinmatches/, tpl);
+}));
+
+// A second column of labels with a word before it after a gap ("Buffers
+// Free") is no pair of the line: no value takes that word (review 1 of
+// #602).
+const SYSTEM = `
+ Status and Counters - General System Information
+
+  System Name        : edge-sw-01
+  System Contact     : Net Ops
+  System Location    : Lab Rack 4
+
+  MAC Age Time (sec) : 300
+
+  Software revision  : K.15.06.0017         Base MAC Addr      : 0a0b0c-0d0e0f
+  ROM Version        : K.15.29              Serial Number      : SN0000TEST1
+  Allow V1 Modules   : Yes
+
+  Up Time            : 15 days              Memory   - Total   : 128,380,928
+  CPU Util (%)       : 22                              Free    : 61,999,280
+
+  IP Mgmt  - Pkts Rx : 39,808,402           Packet   - Total   : 6750
+             Pkts Tx : 4,524,902            Buffers    Free    : 5086
+                                                       Lowest  : 3416
+                                                       Missed  : 0
+`;
+
+test('padded pairs: a value never holds a word of the next column', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate([{ name: 's1', text: SYSTEM }]);
+    const r = await gc.checkCandidate(bridge, { samples: [{ name: 's1', text: SYSTEM }] }, tpl, { generator: 'heuristic' });
+    for (const v of values(r.samples[0].output)) assert.doesNotMatch(v, /\s{2,}/, `${v}\n${tpl}`);
+    for (const v of values(r.samples[0].output)) assert.doesNotMatch(v, /Buffers/, `${v}\n${tpl}`);
+}));
+
+// Pairs set apart by "," after the first value ("Mdi : AUTO,  Clock :
+// -"): the comma is literal text after the value, never part of it
+// (review 1 of #602).
+const PORTSTATE = `GigabitEthernet0/0/1 current state : UP
+Speed : 1000,     Loopback: NONE
+Duplex: FULL,     Negotiation: ENABLE
+Mdi   : AUTO,     Clock   : -
+
+GigabitEthernet0/0/2 current state : DOWN
+Speed : 100,      Loopback: NONE
+Duplex: HALF,     Negotiation: DISABLE
+Mdi   : -,        Clock   : -
+`;
+
+test('padded pairs: a "," after a value before the next pair is literal', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate([{ name: 's1', text: PORTSTATE }]);
+    const r = await gc.checkCandidate(bridge, { samples: [{ name: 's1', text: PORTSTATE }] }, tpl, { generator: 'heuristic' });
+    const recs = records(r.samples[0].output, 'mdi');
+    assert.deepEqual(recs.map(x => x.mdi), ['AUTO', '-'], tpl);
+    for (const v of values(r.samples[0].output)) assert.doesNotMatch(v, /^\S+,$/, `${v}\n${tpl}`);
 }));
 
 // ------------------------------------- lossless lists vs a missing start
 
 // Server mappings under each interface: a whole sub-block (every line of
-// it) comes twice under one interface. Its values are lists, one entry per
-// sub-block, all in step: no record's value is lost (#601).
+// it) comes twice under one interface. A record missing its start line
+// looks just the same, so the sub-blocks are never lists paired by
+// position (review 1 of #602): gate 1 fails on the dropped values instead.
 const MAPPINGS = `  Mapping Information:
   Interface  : Dialer1
     Global IP/Port     : current-interface/8080
@@ -235,15 +464,81 @@ const MAPPINGS = `  Mapping Information:
   Total :    3
 `;
 
-test('repeats: a sub-block nested under the start line twice is lists in step', withEngine(async (t, bridge) => {
-    const tpl = gc.heuristicTemplate([{ name: 's1', text: MAPPINGS }]);
-    const r = await check(bridge, [MAPPINGS], tpl);
-    const recs = records(r.samples[0].output, 'interface');
-    assert.equal(recs.length, 2, tpl);
-    const inside = Object.keys(recs[0]).find(k => /inside_ip_port$/.test(k));
-    assert.ok(inside, tpl);
-    assert.deepEqual([].concat(recs[0][inside]), ['192.0.2.24/80', '192.0.2.25/443'], tpl);
-    assert.deepEqual([].concat(recs[1][inside]), ['198.51.100.1/0'], tpl);
+// The same with one mapping missing its "Acl number" line: lists by
+// position would put the next mapping's ACL in its slot.
+const MAPPINGS_NOACL = MAPPINGS.replace('    Acl number         : 2600\n', '');
+
+test('repeats: sub-blocks repeated under the start line are no lists paired by position', withEngine(async (t, bridge) => {
+    for (const text of [MAPPINGS, MAPPINGS_NOACL]) {
+        const tpl = gc.heuristicTemplate([{ name: 's1', text }]);
+        const r = await gc.checkCandidate(bridge, { samples: [{ name: 's1', text }] }, tpl, { generator: 'heuristic' });
+        assert.equal(r.error, '', tpl);
+        assert.doesNotMatch(tpl, /joinmatches/, tpl);
+        // Never a wrong value passing gate 1: either gate 1 fails, or each
+        // mapping's ACL is its own.
+        if (r.gate1.passed) {
+            const recs = records(r.samples[0].output, 'interface');
+            for (const rec of recs) for (const v of Object.values(rec)) assert.ok(!Array.isArray(v), tpl);
+        }
+    }
+}));
+
+// Interfaces whose sub-block of addresses comes once each; one record's
+// name line is not matched by the template's start ("==[mgmt]" has no
+// digit where the others do). Its block must not join the record before
+// as lists while gate 1 passes (review 1 of #602).
+const PORTS = `== [onboard]
+        ==[dmz1]
+                mode: static
+                ip: 192.0.2.1 255.255.255.0
+                ipv6: ::/0
+                status: down
+                speed: n/a
+        ==[dmz2]
+                mode: static
+                ip: 192.0.2.65 255.255.255.0
+                ipv6: ::/0
+                status: down
+                speed: n/a
+        ==[mgmt]
+                mode: static
+                ip: 198.51.100.4 255.255.255.248
+                ipv6: ::/0
+                status: up
+                speed: 1000Mbps (Duplex: full)
+        ==[port1]
+                mode: static
+                ip: 198.51.100.17 255.255.255.240
+                ipv6: ::/0
+                status: up
+                speed: 1000Mbps (Duplex: full)
+        ==[port2]
+                mode: static
+                ip: 0.0.0.0 0.0.0.0
+                ipv6: ::/0
+                status: up
+                speed: 1000Mbps (Duplex: full)
+        ==[port3]
+                mode: static
+                ip: 203.0.113.1 255.255.255.0
+                ipv6: ::/0
+                status: up
+                speed: 100Mbps (Duplex: half)
+        ==[port4]
+                mode: static
+                ip: 0.0.0.0 0.0.0.0
+                ipv6: ::/0
+                status: down
+                speed: n/a
+`;
+
+test('repeats: a record whose start line is not matched joins no record before it', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate([{ name: 's1', text: PORTS }]);
+    const r = await gc.checkCandidate(bridge, { samples: [{ name: 's1', text: PORTS }] }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    assert.doesNotMatch(tpl, /joinmatches/, tpl);
+    const walk = v => (Array.isArray(v) ? v.forEach(walk) : v && typeof v === 'object' ? Object.values(v).forEach(x => (Array.isArray(x) && x.every(y => typeof y !== 'object') && x.length > 1 ? assert.fail(`list ${JSON.stringify(x)}\n${tpl}`) : walk(x))) : null);
+    if (r.gate1.passed) walk(r.samples[0].output);
 }));
 
 // Alert records with an optional first line: a record with no
@@ -361,6 +656,38 @@ flags idle 277:05:26 timeout 0:00:00
 NAT from any:192.0.2.0/24 to any:203.0.113.0/24
 flags idle 277:05:14 timeout 0:00:00
 `;
+
+// The same, with one translation's flags on its own line ("flags s idle"
+// after its addresses): six translations, five flags lines. Each line of
+// flags is its own translation's, never a list in the heading's record
+// paired by position (review 1 of #602).
+const XLATE6 = `6 in use, 7 most used
+Flags: D - DNS, i - dynamic, r - portmap, s - static, I - identity, T - twice
+e - extended
+NAT from any:192.0.2.2 to any:198.51.100.0/24
+flags idle 12:05:26 timeout 0:00:00
+NAT from any:192.0.2.0/24 to any:203.0.113.0/24
+flags idle 13:05:26 timeout 0:00:00
+NAT from any:192.0.2.9 to any:198.51.100.7
+flags idle 14:05:26 timeout 0:00:00
+NAT from any:192.0.2.40, 192.0.2.48/31, 192.0.2.52/30,
+192.0.2.56/29, 192.0.2.64/30,
+192.0.2.70/31 to any:0.0.0.0
+flags idle 15:05:26 timeout 0:00:00
+NAT from any:192.0.2.0/24 to any:203.0.113.0/24
+flags idle 16:05:14 timeout 0:00:00
+NAT from inside:192.0.2.150 to outside:203.0.113.252 flags s idle 0:01:37 timeout 0:00:00
+`;
+
+test('statements: a line after each record\'s start is that record\'s, not a list', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate([{ name: 's1', text: XLATE6 }]);
+    const r = await check(bridge, [XLATE6], tpl);
+    assert.doesNotMatch(tpl, /joinmatches/, tpl);
+    const recs = records(r.samples[0].output, 'nat_from');
+    assert.equal(recs.length, 6, tpl);
+    const idle = recs.map(x => Object.keys(x).filter(k => /idle/.test(k)).map(k => x[k]));
+    assert.deepEqual(idle, [['12:05:26'], ['13:05:26'], ['14:05:26'], ['15:05:26'], ['16:05:14'], ['0:01:37']], tpl);
+}));
 
 test('statements: word-led single-spaced lines are no header-less table', withEngine(async (t, bridge) => {
     const tpl = gc.heuristicTemplate([{ name: 's1', text: XLATE }]);

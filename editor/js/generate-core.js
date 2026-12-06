@@ -114,14 +114,18 @@
     //    recursion.
     // 22: lines of several "label : value" pairs (#601): a padded line's
     //    pairs are each a field, read up to the gap before the next label,
-    //    a line per form when the pairs differ; a value that is a list of
-    //    "name: value" items is read item by item; a label glued to the
-    //    block's colon column joins the padded block. Repeats that are
-    //    lossless (one line, or sub-blocks nested under the start line in
-    //    step) are lists again; word-led single-spaced rows whose words
-    //    follow their first word are statements, not a header-less table;
-    //    a word between two values beside a list is literal; words of
-    //    varying count before one "label:" tail are one value.
+    //    a line per form when the pairs differ, a later label a field per
+    //    line it comes on unless it leads a line of its own; items after
+    //    a label with no value are read item by item, a list of numbered
+    //    "name: (1)value" items is one value; a label glued to the block's
+    //    colon column joins the padded block. One line repeating in a
+    //    record is a list again (sub-blocks repeating under the start line
+    //    are not: review 1 of #602); a line once before a run of records
+    //    leaves a line repeating among them to the records; word-led
+    //    single-spaced rows whose words follow their first word are
+    //    statements, not a header-less table; a word between two values
+    //    beside a list is literal; words of varying count before one
+    //    "label:" tail are one value.
     const GENERATOR_VERSION = 'generate-core/22';
 
     // ------------------------------------------------------------ samples
@@ -453,8 +457,10 @@
             glued: !/^\s/.test(rest), value: rest.trim(), raw: rest,
         };
         if (m[3] === '') {
-            // A glued label is no label of a glued value ("http://x").
-            if (!/[A-Za-z]{2}/.test(label) || /\d/.test(label)) return null;
+            // A glued label is no label of a glued value ("http://x"). A
+            // digit in it ("Assigned IPv6:") only when asked: joinGluedLabels
+            // takes such a label in a padded block's colon column.
+            if (!/[A-Za-z]{2}/.test(label) || (/\d/.test(label) && labelGlued !== 'digit')) return null;
             q.labelGlued = true;
         }
         const more = morePairs(rest);
@@ -462,6 +468,9 @@
             q.raw = rest.slice(0, more.at);
             q.value = q.raw.trim();
             q.more = more.pairs;
+            // A later pair's lead label: a label after different leads is a
+            // field per lead (review 1 of #602).
+            q.more.forEach(p => (p.lead = label));
             if (more.items) {
                 q.items = true;
                 q.glued = false;
@@ -478,6 +487,12 @@
     // A word ending in a colon before a space or the end: an item of a
     // "name: value" list ("Parent: (1)none  Tunnel: (1)AES").
     const ITEM_LABEL = /(?:^|\s)[A-Za-z][^\s:]*:(?:\s|$)/;
+    // An item's value numbered "(1)" ("(1)AES256"): one of a list of items
+    // that is one value (review 1 of #602).
+    const ITEM_VALUE = /^\(\d+\)\S*$/;
+    // A whole value that is such a list ("Parent: (1)none  Tunnel:
+    // (1)AES"): the items two spaces or more apart. It holds no next pair.
+    const ITEM_LIST = /^[A-Za-z][^\s:]*: \(\d+\)\S*(?: {2,}[A-Za-z][^\s:]*: \(\d+\)\S*)*$/;
 
     /**
      * morePairs reads the pairs after a padded line's first value
@@ -503,9 +518,16 @@
             return { label: f.label, padded: f.padded, value: raw.trim(), raw };
         });
         let first = rest.slice(0, found[0].start);
+        // A value before a later label with a gap in it ("4,524,902
+        // Buffers    Free    :") holds a word of the next column: the line
+        // is no line of pairs (review 1 of #602).
+        if ([first].concat(pairs.slice(0, -1).map(p => p.raw)).some(v => / {2}/.test(v.trim()))) return null;
         // A value that starts with an item's label is a list of items
-        // ("Parent: (1)none  Tunnel: (1)AES"): each item a pair, named
-        // under the line's label (of), the line's label holding no value.
+        // ("Packets: 5  Bytes: 10"): each item a pair, named under the
+        // line's label (of), the line's label holding no value. So is a
+        // label with no value of its own before two or more pairs, however
+        // many spaces follow its colon ("Timeout :    Configured:  10
+        // minutes    Current:  30 minutes", review 1 of #602).
         const lead = first.match(/^ *([A-Za-z][A-Za-z()/_.'+-]*):(?= |$)/);
         let items = false;
         if (lead && isAnchor(lead[1]) && !UNSAFE.test(lead[1])) {
@@ -513,7 +535,13 @@
             pairs.unshift({ label: lead[1], padded: false, value: raw.trim(), raw });
             first = '';
             items = true;
+        } else if (first.trim() === '' && pairs.length >= 2) {
+            items = true;
         }
+        // Items numbered "(1)" ("Parent: (1)none  Tunnel: (1)AES") are
+        // one value, kept whole: their names are values that vary per
+        // record, never field names (review 1 of #602).
+        if (items && pairs.every(p => ITEM_VALUE.test(p.value))) return null;
         if ([first].concat(pairs.map(p => p.value)).some(v => ITEM_LABEL.test(v.trim()))) return null;
         return { at: items ? 0 : found[0].start, pairs, items };
     }
@@ -562,15 +590,24 @@
                 lines.forEach((L, i) => {
                     // A line of pairs (pairsOf) is read as such.
                     if (L.pkv || L.pairs || L.legend || L.kind === 'blank') return;
-                    const q = pkvOf(L.raw, true);
+                    const near = [lines[i - 1], lines[i + 1]].filter(N => N && N.pkv && N.indent === L.indent);
+                    // A lone glued label (no second pair) in the colon
+                    // column of padded lines on both sides is one of the
+                    // block, a digit in its label or not ("Assigned IPv6:",
+                    // review 1 of #602); elsewhere it reads as before.
+                    // (Not one ending in "," or ";": a line of a list
+                    // set apart by commas reads as before.)
+                    const between = x => !x.more && !/[,;]$/.test(x.value) && near.length === 2 && near.every(N => N.pkv.col === x.col);
+                    let q = pkvOf(L.raw, true);
+                    if (!q) {
+                        const d = pkvOf(L.raw, 'digit');
+                        if (d && d.labelGlued && between(d)) q = d;
+                    }
                     // So is a line of pairs set apart by "," or ";" ("0,
                     // M-cast Frames  : 7,"), or one with a second label after
                     // one space ("0x0 Bit Error Rate(since linkup): 0x0").
                     if (!q || !q.labelGlued || /(?:[,;]| [^\s:]*[A-Za-z]{2}[^\s:]*) *[A-Za-z][^:,;]*:(?= |$)/.test(q.more ? '' : q.value)) return;
-                    const near = [lines[i - 1], lines[i + 1]].filter(N => N && N.pkv && N.indent === L.indent);
-                    // In the column only with a second pair: a lone glued
-                    // label reads as before.
-                    if ((q.more && !q.items && near.some(N => N.pkv.col === q.col)) || (near.length && later.has(`${L.indent}|${q.label}`))) {
+                    if ((q.more && !q.items && near.some(N => N.pkv.col === q.col)) || between(q) || (near.length && later.has(`${L.indent}|${q.label}`))) {
                         setPadded(L, q);
                         changed = true;
                     }
@@ -4145,7 +4182,10 @@
         // first record) gives that
         // record's lines to the repeated block when they occur there more
         // often: every line of a repeated block belongs to it (#517). A
-        // block's start line is its own.
+        // block's start line is its own. So does a heading led by a value
+        // ("5 in use, 5 most used" before "NAT from …" records, each with
+        // its "flags idle …" line): kept there, the line's values were one
+        // list paired with the records by position (review 1 of #602).
         const owner = new Map();
         const most = new Map();
         blocks.forEach(b => b.keys.forEach(k => {
@@ -4155,7 +4195,7 @@
             // A date-time heading ("v|", #514) is one key in every sample:
             // once in each is once.
             const once = was && (was.count === 1 || (was.start.startsWith('v|') && [...was.runs.values()].every(c => c === 1)));
-            if (k === b.start || !was || (once && !was.start.startsWith('t|') && b.count > 1 && was.keys.has(b.start) && n > most.get(k))) {
+            if (k === b.start || !was || (once && b.count > 1 && was.keys.has(b.start) && n > most.get(k))) {
                 owner.set(k, b.start);
                 most.set(k, n);
             }
@@ -5140,7 +5180,8 @@
         // A value holding the next "label : value" pair after a gap ("0
         // Total FlowIpv4 Rem Act Rts  : 0") is never the rest of the line
         // (review 2 of #518): a phrase, which stops at the gap.
-        if (occ.some(o => LABEL_AFTER_GAP.test(o.value))) return { kind: 'text', opt: false, phrase: true };
+        // A list of numbered items is one value (review 1 of #602).
+        if (occ.some(o => LABEL_AFTER_GAP.test(o.value) && !ITEM_LIST.test(o.value))) return { kind: 'text', opt: false, phrase: true };
         return { kind: 'text', opt: false };
     }
 
@@ -5296,6 +5337,8 @@
                 }
                 prev = k;
                 occ.get(k).push(L);
+                // A later pair's line (review 1 of #602).
+                (L.pkv.more || []).forEach(p => (p.k = k));
             });
         });
         const keys = [];
@@ -5311,12 +5354,26 @@
         // of every line (first on its own line or after another value).
         // An item of a list value (morePairs) is named under its line's
         // label: "Encryption" / "Tunnel" → encryption_tunnel.
-        const pairKey = p => (p.of ? `${p.of} ${p.label}` : p.label);
+        // That holds for a label leading a line with no parent, after
+        // another pair on a line with no parent. Otherwise a later label is
+        // a field per line it comes on ("State" after "Primary server"
+        // and after "Secondary server": primary_server_state,
+        // secondary_server_state; "Bytes Rx" on a session's line and on
+        // its tunnels' lines), never one list of all (review 1 of #602).
+        const leadLabels = new Set(keys.filter(k => !parentOf.has(k)).map(k => occ.get(k)[0].pkv.label));
+        const sharedPair = p => !p.of && leadLabels.has(p.label) && !parentOf.has(p.k);
+        const pairKey = p => (p.of ? `${p.of} ${p.label}` : sharedPair(p) ? p.label : `${p.k}\u0000${p.label}`);
+        const ctxOf = p => `${parentOf.get(p.k) || ''}\u0000${p.label}`;
+        const leadsOf = new Map(); // a later label in its parent → its lead labels
         const laterOcc = new Map(); // label → [{value, raw}]
         rt.records.forEach(rec => rec.lines.forEach(L => (L.pkv.more || []).forEach(p => {
             if (!laterOcc.has(pairKey(p))) laterOcc.set(pairKey(p), []);
             laterOcc.get(pairKey(p)).push(p);
+            if (!p.of && !sharedPair(p)) leadsOf.set(ctxOf(p), (leadsOf.get(ctxOf(p)) || new Set()).add(p.lead));
         })));
+        // A later label's field is named from it, after its line's parent
+        // and, when it comes after several lead labels, after its lead.
+        const pairName = p => snake(p.of ? `${p.of} ${p.label}` : sharedPair(p) ? p.label : [parentOf.get(p.k), leadsOf.get(ctxOf(p)).size > 1 ? p.lead : '', p.label].filter(Boolean).join(' ')) || 'value';
         const firstOcc = new Map(); // label → [pkv] of lines it leads, no parent
         keys.forEach(k => {
             if (parentOf.has(k) || !laterOcc.has(occ.get(k)[0].pkv.label)) return;
@@ -5361,14 +5418,23 @@
                 const parts = words.map((w, i) => (/\d/.test(w) && !(lit && litWord(w)) ? { name: labelNames[i], type: 're', re: reLiteral(w) } : { lit: w }));
                 if (labelGlued && !glued) parts[parts.length - 1].lit += ':';
                 else if (!glued) parts.push({ lit: ':' });
-                if (!src[0].pkv.items) parts.push(...specParts(more.length ? beforeGap(spec, own) : spec, names, glued ? ':' : undefined));
+                // A value before another pair that ends in the same "," or
+                // ";" on every line ("Mdi : AUTO,  Clock : -") has it as
+                // literal text glued after it (review 1 of #602).
+                const sep = (vals, ps) => {
+                    const v = ps[ps.length - 1];
+                    const end = vals.length && vals.every(x => x.length > 1 && /[,;]$/.test(x) && x.slice(-1) === vals[0].slice(-1)) ? vals[0].slice(-1) : '';
+                    if (end && v && v.lit === undefined && !v.suffix) v.suffix = end;
+                    return ps;
+                };
+                if (!src[0].pkv.items) parts.push(...(more.length ? sep(src.map(L => L.pkv.value), specParts(beforeGap(spec, own), names, glued ? ':' : undefined)) : specParts(spec, names, glued ? ':' : undefined)));
                 more.forEach((p, n) => {
-                    const ps = sharedOf(pairKey(p), snake(pairKey(p)) || 'value');
+                    const ps = sharedOf(pairKey(p), pairName(p));
                     const ws = p.label.split(' ');
                     ws.forEach(w => parts.push({ lit: w }));
                     if (p.padded) parts.push({ lit: ':' });
                     else parts[parts.length - 1].lit += ':';
-                    parts.push(...specParts(n + 1 < more.length ? beforeGap(ps.spec, ps.occ) : ps.spec, ps.names));
+                    parts.push(...(n + 1 < more.length ? sep(src.map(L => L.pkv.more[n].value), specParts(beforeGap(ps.spec, ps.occ), ps.names)) : specParts(ps.spec, ps.names)));
                 });
                 return parts;
             };
@@ -6726,11 +6792,7 @@
         const entries = dataEntries(groups);
         const matches = matchMap(entries, all.flat().filter(L => L.kind !== 'blank'));
         const repeated = new Map();
-        const recsOf = new Map(); // group → its records (each also counts its template lines' matches)
         const starts = simRecords(groups, all, matches, (e, L, rec) => {
-            if (!recsOf.has(e.g)) recsOf.set(e.g, new Set());
-            recsOf.get(e.g).add(rec);
-            rec.set(e.tl, (rec.get(e.tl) || 0) + 1);
             e.tl.parts.filter(isVar).forEach(p => {
                 rec.set(p.name, (rec.get(p.name) || 0) + 1);
                 if (rec.get(p.name) > 1) {
@@ -6744,19 +6806,17 @@
             // repeat (six or more), a record is missing its start line, not
             // repeating a line (review 2 of #518): lists would merge two
             // records' values into one. Gate 1 fails on the dropped match.
-            // Lists are lossless, though, when one line repeats (each list
-            // holds its values in step), or when the lines that repeat are
-            // nested under the start line and each record has each of them
-            // as often as the others: whole sub-blocks ("Global IP/Port"
-            // ... "Description" twice under one "Interface", #601).
+            // Lists are lossless, though, when one line repeats: each list
+            // holds its values in step (#601). Sub-blocks that repeat in
+            // step under the start line are no exception: a record whose
+            // start line is missing (or not matched) looks just the same,
+            // and its values would join the record before it (review 1 of
+            // #602).
             const restLines = g.lines.filter(tl => !starts.get(g).has(tl));
             const rest = new Set(restLines.flatMap(tl => tl.parts.filter(isVar).map(p => p.name)));
             if (rest.size >= 6 && names.size * 2 >= rest.size) {
                 const again = restLines.filter(tl => tl.parts.some(p => isVar(p) && names.has(p.name)));
-                const top = Math.min(...[...starts.get(g)].map(tl => tl.indent.length));
-                const nested = restLines.every(tl => tl.indent.length > top);
-                const inStep = [...(recsOf.get(g) || [])].every(rec => again.every(tl => (rec.get(tl) || 0) === (rec.get(again[0]) || 0)));
-                if (!(again.length === 1 || (nested && inStep))) return;
+                if (again.length !== 1) return;
             }
             const onStart = new Set([...starts.get(g)].flatMap(tl => tl.parts.filter(isVar).map(p => p.name)));
             // A name the start line holds too gets a name of its own on the
