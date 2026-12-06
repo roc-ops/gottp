@@ -440,6 +440,97 @@ test('padded pairs: a "," after a value before the next pair is literal', withEn
     for (const v of values(r.samples[0].output)) assert.doesNotMatch(v, /^\S+,$/, `${v}\n${tpl}`);
 }));
 
+// ------------------------------------------------- review round 2 (#602)
+
+// A label on its own line ("State : up") and after another pair in the
+// same record ("Server : <ip>   State : reachable") is two fields: the
+// record holds both. One field is shared only when the two forms never
+// meet in one record (a wrapped line, as "Index" after a long user name).
+const LINKS = `Interface    : eth0
+State        : up
+Server       : 192.0.2.1              State        : reachable
+Speed        : 1000
+
+Interface    : eth1
+State        : down
+Server       : 192.0.2.2              State        : unreachable
+Speed        : 100
+`;
+
+test('padded pairs: a label on its own line and after a pair in one record is two fields', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate([{ name: 's1', text: LINKS }]);
+    const r = await check(bridge, [LINKS], tpl);
+    assert.doesNotMatch(tpl, /joinmatches/, tpl);
+    const recs = records(r.samples[0].output, 'speed');
+    assert.equal(recs.length, 2, tpl);
+    for (const x of recs) for (const v of Object.values(x)) assert.ok(!Array.isArray(v), `${JSON.stringify(x)}\n${tpl}`);
+    const vals = recs.map(x => Object.values(x).map(String));
+    assert.ok(vals[0].includes('up') && vals[0].includes('reachable') && vals[0].includes('192.0.2.1'), tpl);
+    assert.ok(vals[1].includes('down') && vals[1].includes('unreachable'), tpl);
+    // The wrapped case still shares one field (SESSIONS above: "index").
+}));
+
+// A field read as a numbered item list in training never takes the next
+// pair on a line that holds a plain value and a second pair.
+const SW_TRAIN = `Username     : alice                  Index        : 21
+Protocol     : Parent Tunnel
+Encryption   : Parent: (1)none  Tunnel: (1)AES-GCM-256
+Hashing      : Parent: (1)none  Tunnel: (1)SHA384
+Bytes Tx     : 100                    Bytes Rx     : 200
+
+Username     : bob                    Index        : 22
+Protocol     : Parent Tunnel
+Encryption   : Parent: (1)none  Tunnel: (1)AES256
+Hashing      : Parent: (1)none  Tunnel: (1)SHA1
+Bytes Tx     : 300                    Bytes Rx     : 400
+`;
+const SW_TEST = `Username     : carol                  Index        : 23
+Protocol     : IKEv2 IPsec
+Encryption   : AES256                 Hashing      : SHA1
+Bytes Tx     : 500                    Bytes Rx     : 600
+`;
+
+test('padded pairs: a numbered item list field never takes the next label', withEngine(async (t, bridge) => {
+    const tpl = gc.heuristicTemplate([{ name: 's1', text: SW_TRAIN }]);
+    await check(bridge, [SW_TRAIN], tpl);
+    const r = await gc.checkCandidate(bridge, { samples: [{ name: 's2', text: SW_TEST }] }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    for (const v of values(r.samples[0].output)) assert.doesNotMatch(v, /Hashing|\s{2,}/, `${v}\n${tpl}`);
+}));
+
+// A value on a line of pairs never holds a label ("x Uplink :" before
+// "Radio :", where "Uplink :" leads a line of its own too): the line is
+// no line of pairs, and no value ends in a label.
+const HARDWARE = [
+    ` HARDWARE DESCRIPTION
+
+  Device   : EDGE_150
+
+ Local   : x Uplink : x Radio :      Usb :     
+
+ Local   : GIGABIT ETHERNET + SWITCH ETHERNET / 4 ports
+ Uplink  : VDSL/1 Pair
+ Dsp     : 0
+`,
+    ` HARDWARE DESCRIPTION
+
+  Device   : EDGE_103
+
+ Local   : x Uplink :      Radio :      Usb :     
+
+ Local   : GIGABIT ETHERNET + SWITCH ETHERNET / 4 ports
+ Dsp     : 2
+`,
+];
+
+test('padded pairs: a value never holds or ends in a label', withEngine(async (t, bridge) => {
+    const samples = HARDWARE.map((text, i) => ({ name: `s${i + 1}`, text }));
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    for (const s of r.samples) for (const v of values(s.output)) assert.doesNotMatch(v, /(?:^|\s)[A-Za-z]\S* ?:(?:\s|$)/, `${v}\n${tpl}`);
+}));
+
 // ------------------------------------- lossless lists vs a missing start
 
 // Server mappings under each interface: a whole sub-block (every line of

@@ -487,12 +487,16 @@
     // A word ending in a colon before a space or the end: an item of a
     // "name: value" list ("Parent: (1)none  Tunnel: (1)AES").
     const ITEM_LABEL = /(?:^|\s)[A-Za-z][^\s:]*:(?:\s|$)/;
+    // A word with a space before its colon: "Uplink :" (review 2 of #602).
+    const SPACED_LABEL = /(?:^|\s)[A-Za-z][^\s:]* :(?:\s|$)/;
     // An item's value numbered "(1)" ("(1)AES256"): one of a list of items
     // that is one value (review 1 of #602).
     const ITEM_VALUE = /^\(\d+\)\S*$/;
     // A whole value that is such a list ("Parent: (1)none  Tunnel:
     // (1)AES"): the items two spaces or more apart. It holds no next pair.
     const ITEM_LIST = /^[A-Za-z][^\s:]*: \(\d+\)\S*(?: {2,}[A-Za-z][^\s:]*: \(\d+\)\S*)*$/;
+    // A value ending in a label: "x Uplink :", "IPv6:" (review 2 of #602).
+    const LABEL_END = /(?:^|\s)[A-Za-z][^\s:]* ?:$/;
 
     /**
      * morePairs reads the pairs after a padded line's first value
@@ -542,7 +546,10 @@
         // one value, kept whole: their names are values that vary per
         // record, never field names (review 1 of #602).
         if (items && pairs.every(p => ITEM_VALUE.test(p.value))) return null;
-        if ([first].concat(pairs.map(p => p.value)).some(v => ITEM_LABEL.test(v.trim()))) return null;
+        // No value of a line of pairs holds a label, glued to its colon or
+        // not ("x Uplink :" before "Radio :", review 2 of #602): the line
+        // is then no line of pairs.
+        if ([first].concat(pairs.map(p => p.value)).some(v => ITEM_LABEL.test(v.trim()) || SPACED_LABEL.test(v.trim()))) return null;
         return { at: items ? 0 : found[0].start, pairs, items };
     }
 
@@ -5105,6 +5112,15 @@
     // line's label words anchor it under gate 1's catch-all rule.
     const TEXT_RE = '\\S+(?: +\\S+)*';
     const OPT_TEXT_RE = `(?:${TEXT_RE})?`;
+    // A list of numbered items ("Parent: (1)none  Tunnel: (1)AES"), as a
+    // pattern: never "AES256   Hashing : SHA1" (review 2 of #602).
+    const ITEM_LIST_RE = '[A-Za-z][^\\s:]*: \\(\\d+\\)\\S*(?: {2,}[A-Za-z][^\\s:]*: \\(\\d+\\)\\S*)*';
+    // Words one space apart, then only such items after a gap: a plain
+    // value or a list (no "|": TTP splits a chain there).
+    const ITEMS_OR_WORDS_RE = '\\S+(?: \\S+)*(?: {2,}[A-Za-z][^\\s:]*: \\(\\d+\\)\\S*)*';
+    // Words none of which ends in ":" (nor is one): a value that holds no
+    // label "Word :" or "Word:" (review 2 of #602).
+    const NO_LABEL_RE = '\\S*[^\\s:](?: +\\S*[^\\s:])*';
     // A number and its unit, then ", " or "," before the next or the end:
     // "1075 packets,196224 bytes", "0 d, 0 h, 11 m, 54 s".
     const UNIT_PART = /(-?\d+(?:\.\d+)?) ([A-Za-z][A-Za-z/]*)(, ?|$)/y;
@@ -5180,8 +5196,15 @@
         // A value holding the next "label : value" pair after a gap ("0
         // Total FlowIpv4 Rem Act Rts  : 0") is never the rest of the line
         // (review 2 of #518): a phrase, which stops at the gap.
-        // A list of numbered items is one value (review 1 of #602).
+        // A list of numbered items is one value (review 1 of #602), read
+        // in the list's own shape: as rest-of-line text it took the next
+        // pair on a line of a plain value ("AES256   Hashing : SHA1",
+        // review 2). Plain values beside it are words one space apart.
         if (occ.some(o => LABEL_AFTER_GAP.test(o.value) && !ITEM_LIST.test(o.value))) return { kind: 'text', opt: false, phrase: true };
+        if (occ.some(o => ITEM_LIST.test(o.value))) return { kind: 'text', opt: false, items: true, plain: occ.some(o => !ITEM_LIST.test(o.value)) };
+        // A value that ends in a label ("x Uplink :") reads no word ending
+        // in ":" (review 2 of #602): such a line stays unmatched.
+        if (occ.some(o => LABEL_END.test(o.value))) return { kind: 'text', opt: false, noLabel: true };
         return { kind: 'text', opt: false };
     }
 
@@ -5254,6 +5277,10 @@
             // A value before another pair's label (#601): words one space
             // apart, maybe none.
             add(spec.opt ? { name: names[0], type: 'cell', opt: true } : { name: names[0], type: 'cell' });
+        } else if (spec.kind === 'text' && spec.items) {
+            add({ name: names[0], type: 're', re: spec.plain ? ITEMS_OR_WORDS_RE : ITEM_LIST_RE });
+        } else if (spec.kind === 'text' && spec.noLabel) {
+            add({ name: names[0], type: 're', re: NO_LABEL_RE });
         } else if (spec.kind === 'text') {
             add({ name: names[0], type: 're', re: spec.opt ? OPT_TEXT_RE : TEXT_RE, rest: true, opt: spec.opt });
         } else if (spec.kind === 'one') {
@@ -5361,7 +5388,18 @@
         // secondary_server_state; "Bytes Rx" on a session's line and on
         // its tunnels' lines), never one list of all (review 1 of #602).
         const leadLabels = new Set(keys.filter(k => !parentOf.has(k)).map(k => occ.get(k)[0].pkv.label));
-        const sharedPair = p => !p.of && leadLabels.has(p.label) && !parentOf.has(p.k);
+        // Labels that lead a line and follow another pair in one record
+        // are two fields there ("State : up" over "Server : …  State :
+        // reachable"): one field is shared only when the two forms never
+        // meet in a record, a wrapped line (review 2 of #602).
+        const together = new Set();
+        rt.records.forEach(rec => {
+            const leads = new Set(rec.lines.filter(L => !parentOf.has(pkvKey(L))).map(L => L.pkv.label));
+            rec.lines.forEach(L => (L.pkv.more || []).forEach(p => {
+                if (!p.of && leads.has(p.label)) together.add(p.label);
+            }));
+        });
+        const sharedPair = p => !p.of && leadLabels.has(p.label) && !together.has(p.label) && !parentOf.has(p.k);
         const pairKey = p => (p.of ? `${p.of} ${p.label}` : sharedPair(p) ? p.label : `${p.k}\u0000${p.label}`);
         const ctxOf = p => `${parentOf.get(p.k) || ''}\u0000${p.label}`;
         const leadsOf = new Map(); // a later label in its parent → its lead labels
