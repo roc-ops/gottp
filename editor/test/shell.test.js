@@ -96,3 +96,12 @@ test('readEditorOptions: the dismissed same-command hints (#567), strings only, 
     assert.deepEqual(S.readEditorOptions('{"v":4,"dismissedInputHints":"x"}').dismissedInputHints, []);
     assert.deepEqual(S.readEditorOptions('{"v":4,"dismissedInputHints":["[\\"a\\",\\"b\\"]",3,null]}').dismissedInputHints, ['["a","b"]']);
 });
+
+test('readEditorOptions reads Browser agents (WebMCP, #609): off unless saved on', () => {
+    assert.equal(S.readEditorOptions(null).webmcp, false);
+    assert.equal(S.readEditorOptions('{bad').webmcp, false);
+    assert.equal(S.readEditorOptions('{"v":4,"theme":"light"}').webmcp, false);
+    assert.equal(S.readEditorOptions('{"v":4,"webmcp":"yes"}').webmcp, false);
+    assert.equal(S.readEditorOptions('{"v":4,"webmcp":true}').webmcp, true);
+    assert.equal(S.readEditorOptions('{"v":4,"webmcp":false}').webmcp, false);
+});
