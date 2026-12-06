@@ -217,13 +217,13 @@ test('a reply cut off at its token limit is retried with double the reply budget
     assert.equal(model.error, '');
     assert.equal(model.template, VLANS_FIX);
     assert.deepEqual(ok.calls.map(c => c.maxTokens), [1024, 2048]);
-    assert.ok(steps.some(s => /reached its 1024-token limit.*retrying with room for a 2048-token reply/.test(s)), steps.join('\n'));
+    assert.ok(steps.some(s => /reached the editor's 1024-token reply budget in the model's 6144-token context window before the template ended: retrying with a 2048-token reply budget/.test(s)), steps.join('\n'));
 
     const cut = fakeRunner([{ content: fence(VLANS_FIX), finishReason: 'length' }, { content: fence(VLANS_FIX), finishReason: 'length' }]);
     const res2 = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: cut, contextTokens: 6144 });
     const failed = res2.candidates.find(c => c.generator === 'model');
     assert.equal(failed.template, '');
-    assert.match(failed.error, /^the model's reply was cut off before the template ended: it reached its 2048-token reply limit \(after a retry that doubled it from 1024\)/);
+    assert.match(failed.error, /^the model's reply was cut off before the template ended: it reached the editor's 2048-token reply budget in the model's 6144-token context window \(after a retry that doubled it from 1024\)/);
     assert.doesNotMatch(failed.error, /prompt left too little room/);
 
     // A doubled reply doesn't fit beside the prompt: the retry gets what the window has left, when that is more.
@@ -241,7 +241,7 @@ test('a reply cut off at its token limit is retried with double the reply budget
     const res4 = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: tight, contextTokens: ctx2 });
     const t4 = res4.candidates.find(c => c.generator === 'model');
     assert.equal(tight.calls.length, 1);
-    assert.match(t4.error, new RegExp(`it reached its 1024-token reply limit, and a 2048-token reply leaves no room for the prompt in the model's ${ctx2}-token context window`));
+    assert.match(t4.error, new RegExp(`it reached the editor's 1024-token reply budget in the model's ${ctx2}-token context window, and a 2048-token reply budget leaves no room for the prompt in the model's ${ctx2}-token context window`));
 }));
 
 // ------------------------------------------------------------ the WebLLM runner
@@ -406,7 +406,116 @@ test('noRoom names the draft only when the draft raised the reply budget', withE
     // A short draft keeps the floor: the message doesn't blame it.
     const runner = Object.assign(fakeRunner([]), { contextTokens: 1500 });
     const c = await gp.refineCandidate({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner, template: 'a {{ b }}\n', generator: 'model', failures: [] });
-    assert.match(c.error, /^no prompt fits the model's 1500-token context window with room for a 1024-token reply: the smallest prompt is \d+ tokens$/);
+    assert.match(c.error, /^no prompt fits the model's 1500-token context window with room for a 1024-token reply: the smallest prompt is \d+ tokens\.$/);
     const long = await gp.refineCandidate({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner, template: routeDraft(7), generator: 'model', failures: [] });
     assert.match(long.error, /\(the draft it rewrites needs that much\)/);
+}));
+
+// ------------------------------------------------------------ a model server's window (#636)
+
+test('localBudget scales a model server\'s reply budget with its window: 4096, 8192, 32K and 1M', () => {
+    // A 1000-token smallest prompt and a 160-token margin.
+    const at = (ctx, thinking, need) => gp.localBudget(ctx, 1000, 160, thinking, need);
+    assert.deepEqual([4096, 8192, 32768, 1048576].map(c => at(c, false).reply), [1024, 2048, 8192, 16384]);
+    assert.deepEqual([4096, 8192, 32768, 1048576].map(c => at(c, false).think), [0, 0, 0, 0], 'no thinking allowance with thinking off');
+    // Thinking on: an allowance on top, from what the window has left.
+    assert.deepEqual([4096, 8192, 32768, 1048576].map(c => at(c, true).think), [1024, 2048, 8192, 16384]);
+    assert.equal(gp.LOCAL.replyCeilingTokens, 16384);
+    // Never below today's numbers, even with no room: noRoom then says so.
+    assert.equal(gp.localBudget(8192, 8000, 160, false).reply, 2048);
+    assert.equal(gp.localBudget(8192, 8000, 160, true).think, 0);
+    // The room left after the smallest prompt, when that is under the share.
+    assert.equal(gp.localBudget(65536, 60000, 160, false).reply, 65536 - 60000 - 160);
+    // A draft's need is still the floor.
+    const d = at(32768, true, 12000);
+    assert.equal(d.reply, 12000);
+    assert.equal(d.byDraft, true);
+    assert.equal(d.think, 8192);
+    assert.equal(at(32768, false, 3000).byDraft, false);
+});
+
+test('replyTokensFor: a model server\'s run is sized by its window; WebLLM and a runner that isn\'t a server keep 2048', async () => {
+    const SAMPLES = [{ name: 'lab-1', text: 'vlan group VLAN_NAME_1 : 1\nvlan group VLAN2 : 2\n' }];
+    const server = ctx => Object.assign(fakeRunner([]), { source: 'server', contextTokens: ctx });
+    assert.equal(await gp.replyTokensFor(server(1048576), {}, SAMPLES), 16384);
+    assert.equal(await gp.replyTokensFor(server(32768), {}, SAMPLES), 8192);
+    assert.equal(await gp.replyTokensFor(server(8192), {}, SAMPLES), 2048);
+    assert.equal(await gp.replyTokensFor(server(4096), {}, SAMPLES), 1024);
+    // A typed budget still wins.
+    assert.equal(await gp.replyTokensFor(server(1048576), { replyTokens: 3000 }, SAMPLES), 3000);
+    // WebLLM's runner (no source) is unchanged, whatever its window.
+    assert.equal(await gp.replyTokensFor(Object.assign(fakeRunner([]), { contextTokens: 1048576 }), {}, SAMPLES), 2048);
+    assert.equal(await gp.replyTokensFor(Object.assign(fakeRunner([]), { contextTokens: 4096 }), {}, SAMPLES), 1024);
+    assert.equal(await gp.replyTokensFor(null, { contextTokens: 1048576 }, SAMPLES), 2048);
+    // A draft-rewriting run on a server: the draft's need, or the scaled budget when more.
+    const draft = routeDraft(7);
+    const need = Math.ceil(gp.estimateTokens(draft) * 1.5) + 128;
+    assert.equal(await gp.replyTokensFor(server(8192), { previous: { template: draft } }, SAMPLES), need);
+    assert.equal(await gp.replyTokensFor(server(1048576), { previous: { template: draft } }, SAMPLES), 16384);
+});
+
+test('through Generate, a server runner with a 1M window asks for 16384 first, and a cut-off is retried within the window', withEngine(async (t, bridge) => {
+    const VLANS = [{ name: 'lab-1', text: 'vlan group VLAN_NAME_1 : 1\nvlan group VLAN2 : 2\n' }];
+    const runner = Object.assign(fakeRunner([{ content: fence('<group name="a">\nvlan'), finishReason: 'length' }, { content: fence('<group name="a">\nvlan'), finishReason: 'length' }]), { source: 'server', contextTokens: 1048576 });
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner });
+    assert.deepEqual(runner.calls.map(c => c.maxTokens), [16384, 32768]);
+    const model = res.candidates.find(c => c.generator === 'model');
+    assert.match(model.error, /it reached the editor's 32768-token reply budget in the model's 1048576-token context window \(after a retry that doubled it from 16384\)\.$/);
+    // A thinking runner: the allowance rides on top, and the reply part is what doubles.
+    const thinker = Object.assign(fakeRunner([{ content: '', finishReason: 'length' }, fence('<group name="a">\nvlan group {{ name }} : {{ vlans }}\n</group>\n')]), { source: 'server', contextTokens: 32768, thinking: true });
+    await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: thinker });
+    assert.deepEqual(thinker.calls.map(c => c.maxTokens), [16384, 24576]);
+}));
+
+test('a cut-off message names thinking the runner reported, and suggests turning thinking off only when it is on', withEngine(async (t, bridge) => {
+    const VLANS = [{ name: 'lab-1', text: 'vlan group VLAN_NAME_1 : 1\nvlan group VLAN2 : 2\n' }];
+    const cutRunner = (extra, finish) => {
+        const r = Object.assign(fakeRunner([]), { source: 'server', contextTokens: 8192 }, extra);
+        r.generate = async (messages, { onFinish, maxTokens } = {}) => {
+            r.calls.push({ maxTokens });
+            if (onFinish) onFinish(Object.assign({ finishReason: 'length', usage: null }, finish));
+            return '<think>…';
+        };
+        return r;
+    };
+    const run = async r => (await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: r })).candidates.find(c => c.generator === 'model').error;
+    const a = await run(cutRunner({ thinking: true }, { reasoningTokens: 1900 }));
+    assert.match(a, /\(1900 tokens of it went on thinking\)/);
+    assert.match(a, /Turning off "Let the model think" in the model-server settings/);
+    const b = await run(cutRunner({}, { reasoningChars: 3000 }));
+    assert.match(b, /\(about 1000 tokens of it, 3000 characters, went on thinking\)/);
+    assert.doesNotMatch(b, /Let the model think/);
+    const c = await run(cutRunner({}, {}));
+    assert.doesNotMatch(c, /thinking/);
+    assert.equal(gp.thinkingText(null), '');
+    assert.equal(gp.budgetText({ reply: 3000, contextTokens: 8192 }, 1000), 'the editor\'s 2000-token reply budget (plus 1000 tokens for thinking) in the model\'s 8192-token context window');
+}));
+
+test('a reply of thinking only, or of nothing, fails with its own message instead of being checked', withEngine(async (t, bridge) => {
+    const VLANS = [{ name: 'lab-1', text: 'vlan group VLAN_NAME_1 : 1\nvlan group VLAN2 : 2\n' }];
+    const once = (content, finish, extra) => {
+        const r = Object.assign(fakeRunner([]), { source: 'server', contextTokens: 8192 }, extra);
+        r.generate = async (messages, { onFinish, maxTokens } = {}) => {
+            r.calls.push({ maxTokens });
+            if (onFinish) onFinish(Object.assign({ finishReason: 'stop', usage: null }, finish));
+            return content;
+        };
+        return r;
+    };
+    const run = async r => {
+        const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: r });
+        assert.equal(r.calls.length, 1, 'not retried');
+        return res.candidates.find(c => c.generator === 'model');
+    };
+    // Thinking reported by the server, content empty, thinking on: the hint.
+    const a = await run(once('', { reasoningTokens: 812 }, { thinking: true }));
+    assert.equal(a.template, '');
+    assert.equal(a.error, 'the model replied with thinking only (812 tokens) and no template. Turning off "Let the model think" in the model-server settings leaves the whole budget for the template.');
+    // A <think> block in the content and nothing after it, thinking off: no hint.
+    const b = await run(once('<think>\n' + 'x'.repeat(300) + '\n</think>\n', {}));
+    assert.equal(b.error, 'the model replied with thinking only (about 100 tokens) and no template.');
+    // Nothing at all.
+    const c = await run(once('', {}, { thinking: true }));
+    assert.equal(c.error, 'the model\'s reply was empty.');
+    assert.equal(gp.statusText(c), 'not checked: the model\'s reply was empty.');
 }));
