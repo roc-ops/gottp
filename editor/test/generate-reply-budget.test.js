@@ -226,13 +226,15 @@ test('a reply cut off at its token limit is retried with double the reply budget
 
     // A doubled reply doesn't fit beside the prompt: the retry gets what the window has left, when that is more.
     const P = gp.fitPrompt(VLANS, {}).tokens;
-    const roomy = fakeRunner([{ content: fence(VLANS_FIX), finishReason: 'length' }, fence(VLANS_FIX)]);
+    // (These runners count tokens, as the estimate does: a runner with no
+    // tokenizer gets a wider margin, ESTIMATE_MARGIN_SHARE of the window, #608.)
+    const roomy = fakeRunner([{ content: fence(VLANS_FIX), finishReason: 'length' }, fence(VLANS_FIX)], { countTokens: gp.estimateTokens });
     const ctx = P + 1024 + 160 + 200;
     const res3 = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: roomy, contextTokens: ctx });
     assert.deepEqual(roomy.calls.map(c => c.maxTokens), [1024, 1224]);
     assert.equal(res3.candidates.find(c => c.generator === 'model').error, '');
     // No more room than the first reply had: no retry, and the message says why.
-    const tight = fakeRunner([{ content: fence(VLANS_FIX), finishReason: 'length' }]);
+    const tight = fakeRunner([{ content: fence(VLANS_FIX), finishReason: 'length' }], { countTokens: gp.estimateTokens });
     const ctx2 = P + 1024 + 160;
     const res4 = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: tight, contextTokens: ctx2 });
     const t4 = res4.candidates.find(c => c.generator === 'model');

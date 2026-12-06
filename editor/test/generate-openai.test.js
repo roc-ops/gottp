@@ -40,7 +40,7 @@ function fakeServer(routes) {
     const fetch = async (url, init = {}) => {
         const method = init.method || 'GET';
         const body = init.body ? JSON.parse(init.body) : undefined;
-        calls.push({ method, url, body, headers: init.headers || {}, targetAddressSpace: init.targetAddressSpace });
+        calls.push({ method, url, body, headers: init.headers || {}, targetAddressSpace: init.targetAddressSpace, redirect: init.redirect });
         if (init.signal && init.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
         let r = routes[`${method} ${url}`];
         if (typeof r === 'function') r = r(body, calls);
@@ -48,7 +48,11 @@ function fakeServer(routes) {
         if (!r) r = { status: 404, body: { error: { message: 'File Not Found', type: 'not_found_error', code: 404 } } };
         const status = r.status || 200;
         const text = typeof r.body === 'string' ? r.body : JSON.stringify(r.body === undefined ? {} : r.body);
-        return { ok: status >= 200 && status < 300, status, async text() { return text; }, async json() { return JSON.parse(text); } };
+        const hdrs = Object.fromEntries(Object.entries(r.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
+        return {
+            ok: status >= 200 && status < 300, status, headers: { get: k => (hdrs[k.toLowerCase()] === undefined ? null : hdrs[k.toLowerCase()]) },
+            async text() { return text; }, async json() { return JSON.parse(text); },
+        };
     };
     return { fetch, calls };
 }
@@ -481,3 +485,254 @@ test('through Generate, the server gets each call\'s reply budget (#607), and a 
     const text = bodies[0].messages.map(m => m.content).join('\n');
     for (const s of ROUTES) assert.ok(text.includes(lastLine(s.text)));
 }));
+
+// ------------------------------------------------------------ fix round 1
+
+const CHROME_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+const SAFARI_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15';
+const FIREFOX_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:150.0) Gecko/20100101 Firefox/150.0';
+
+test('an Ollama cloud model (remote_host in /api/show) is off this machine, named after the host it is forwarded to', async () => {
+    const B = 'http://localhost:11434';
+    const { runner } = runnerOn(ollama({
+        [`GET ${B}/v1/models`]: { body: { data: [{ id: 'qwen3-coder:480b-cloud' }] } },
+        [`GET ${B}/api/ps`]: { body: { models: [] } },
+        [`POST ${B}/api/show`]: { body: { remote_model: 'qwen3-coder:480b', remote_host: 'https://ollama.com:443', model_info: { 'qwen3moe.context_length': 262144 } } },
+    }), { baseURL: `${B}/v1`, model: 'qwen3-coder:480b-cloud' });
+    assert.equal(runner.leavesMachine, false, 'loopback, before it is known to forward');
+    await runner.load();
+    assert.equal(runner.leavesMachine, true);
+    assert.equal(runner.host, 'ollama.com');
+    assert.equal(runner.forwardedTo, 'https://ollama.com:443');
+    assert.equal(runner.label, 'ollama: qwen3-coder:480b-cloud via ollama.com');
+    assert.equal(runner.contextTokens, 262144, 'a cloud model runs with its maximum');
+    // Every message names that host, and the server that forwards there.
+    const flagged = { async engineGuard() { return { result: { passed: false, findings: [{ file: 'samples/a.txt', line: 1, kind: 'ipv4', preview: '10.x.x.x' }], problems: [] } }; } };
+    const g = await gp.offMachineCheck(flagged, runner, [{ name: 'a', text: 'x' }]);
+    assert.match(g.message, /would go to ollama\.com \(the model server at localhost:11434 forwards it there\), off this machine/);
+    assert.match(gp.offMachineConfirmText(runner, { inputs: ['a'] }), /^Send to ollama\.com \(the model server at localhost:11434 forwards it there\), off this machine\?/);
+    // A context refresh leaves a cloud model alone.
+    assert.equal(await runner.refreshContext(), null);
+});
+
+test('a model named -cloud is taken as forwarded to ollama.com when /api/show doesn\'t answer', async () => {
+    const B = 'http://localhost:11434';
+    const { runner } = runnerOn(ollama({
+        [`GET ${B}/v1/models`]: { body: { data: [{ id: 'gpt-oss:120b-cloud' }] } },
+        [`POST ${B}/api/show`]: { status: 500, body: { error: 'boom' } },
+    }), { baseURL: `${B}/v1`, model: 'gpt-oss:120b-cloud', contextTokens: 32768 });
+    await runner.load();
+    assert.equal(runner.leavesMachine, true);
+    assert.equal(runner.host, 'ollama.com');
+});
+
+test('the guard also scans the reference doc and the template, then asks before sending, once per host', async () => {
+    const scans = [];
+    const clean = { async engineGuard(files, o) { scans.push({ files: Object.keys(files).sort(), paths: o.paths }); return { result: { passed: true, findings: [], problems: [] } }; } };
+    const runner = fakeRunner('', { leavesMachine: true, host: 'gpu.example.net' });
+    const asked = [];
+    const confirmSend = gp.createSendConfirmer(text => { asked.push(text); return true; });
+    const samples = [{ name: 'lab-1', text: 'x' }];
+    const g = await gp.offMachineCheck(clean, runner, samples, undefined, { referenceDoc: 'doc text', template: '<group name="a">\n</group>\n', confirm: confirmSend, what: { inputs: ['lab-1'], referenceDoc: 'cli-ref.txt', template: true } });
+    assert.equal(g.passed, true);
+    assert.deepEqual(scans[0].files, ['generate-prompt/reference-doc.txt', 'generate-prompt/template.ttp', 'samples/lab-1.txt']);
+    assert.equal(asked.length, 1);
+    assert.match(asked[0], /^Send to gpu\.example\.net, off this machine\?/);
+    assert.match(asked[0], /the sample \(lab-1\)/);
+    assert.match(asked[0], /the reference doc \(cli-ref\.txt\)/);
+    assert.match(asked[0], /the template in Template, with its failures and your note/);
+    assert.ok(asked[0].includes(gp.GUARD_LIMITS));
+    assert.match(gp.GUARD_LIMITS, /does not catch host names, usernames, serial numbers or free-text descriptions/);
+    // Once per host: a second run doesn't ask; another host does.
+    await gp.offMachineCheck(clean, runner, samples, undefined, { confirm: confirmSend });
+    assert.equal(asked.length, 1);
+    await gp.offMachineCheck(clean, fakeRunner('', { leavesMachine: true, host: '198.51.100.9' }), samples, undefined, { confirm: confirmSend });
+    assert.equal(asked.length, 2);
+    // Library mode: the extra files are added to the scanned paths.
+    await gp.offMachineCheck(clean, runner, samples, { files: { 'p/samples/a.txt': 'x' }, paths: ['p/samples'] }, { referenceDoc: 'doc' });
+    assert.deepEqual(scans[scans.length - 1].paths, ['p/samples', 'generate-prompt/reference-doc.txt']);
+});
+
+test('a no to the question sends nothing, and is asked again next time', withEngine(async (t, bridge) => {
+    const samples = [{ name: 'lab-1', text: 'Gateway of last resort is 192.0.2.1 to network 0.0.0.0\n' }];
+    let answers = [false, true];
+    const confirmSend = gp.createSendConfirmer(() => answers.shift());
+    const runner = fakeRunner('```ttp\n<group name="x">\n</group>\n```', { leavesMachine: true, host: 'gpu.example.net' });
+    const no = await gp.generateCandidates({ engine: bridge, source: { samples }, samples, runner, confirmSend });
+    assert.equal(runner.calls.length, 0);
+    assert.equal(no.blocked.declined, true);
+    assert.match(no.blocked.message, /Nothing was sent to gpu\.example\.net/);
+    await gp.generateCandidates({ engine: bridge, source: { samples }, samples, runner, confirmSend });
+    assert.ok(runner.calls.length >= 1);
+    assert.equal(answers.length, 0, 'asked twice: the no wasn\'t remembered');
+}));
+
+test('a private address in the reference doc or the template blocks Generate and Refine (real guard)', withEngine(async (t, bridge) => {
+    const samples = [{ name: 'lab-1', text: 'Gateway of last resort is 192.0.2.1 to network 0.0.0.0\n' }];
+    const runner = fakeRunner('```ttp\n<group name="x">\n</group>\n```', { leavesMachine: true, host: 'gpu.example.net' });
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples }, samples, runner, referenceDoc: 'Example: ping 10.20.30.40' });
+    assert.ok(res.blocked);
+    assert.match(res.blocked.message, /generate-prompt\/reference-doc\.txt/);
+    await assert.rejects(gp.refineCandidate({ engine: bridge, source: { samples }, samples, runner, template: '<group name="x">\nvia 10.20.30.40 {{ x }}\n</group>\n', generator: 'model' }),
+        err => err.code === 'guard-blocked' && /generate-prompt\/template\.ttp/.test(err.message));
+    assert.equal(runner.calls.length, 0);
+}));
+
+test('with no tokenizer, the prompt keeps a margin of 15% of the window (at least 160 tokens)', async () => {
+    assert.equal(gp.estimateMargin(4096), 615);
+    assert.equal(gp.estimateMargin(1000), 160);
+    assert.equal(gp.estimateMargin(32768), 4916);
+    const B = 'http://localhost:11434';
+    let sent = null;
+    const { runner } = runnerOn(ollama({
+        [`POST ${B}/v1/chat/completions`]: body => { if (body.max_tokens !== 1) sent = body; return reply('```ttp\n<group name="x">\n</group>\n```'); },
+        [`GET ${B}/api/ps`]: { body: { models: [{ name: 'qwen2.5-coder:14b', model: 'qwen2.5-coder:14b', context_length: 4096 }] } },
+    }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' });
+    await runner.load();
+    const fakeEngine = { async engineGuard() { throw new Error('not called'); } };
+    // modelRun via refineCandidate, which needs no engine check before the model is asked.
+    await gp.refineCandidate({ engine: fakeEngine, source: {}, samples: ROUTES, runner, template: '', generator: 'model' }).catch(() => {});
+    assert.ok(sent, 'the model was asked');
+    assert.ok(gp.messagesTokens(sent.messages) + sent.max_tokens <= 4096 - gp.estimateMargin(4096), `${gp.messagesTokens(sent.messages)} + ${sent.max_tokens}`);
+});
+
+test('trimWarning: the server read noticeably fewer prompt tokens than were sent', () => {
+    const est = { tokens: 3000, counted: false };
+    assert.equal(gp.trimWarning(est, { usage: { prompt_tokens: 2500 } }), '', 'the estimate guesses high');
+    assert.match(gp.trimWarning(est, { usage: { prompt_tokens: 1500 } }), /^the server may have trimmed the prompt: it read 1500 tokens of a prompt estimated at 3000/);
+    const counted = { tokens: 3000, counted: true };
+    assert.match(gp.trimWarning(counted, { usage: { prompt_tokens: 2500 } }), /counted at 3000/);
+    assert.equal(gp.trimWarning(counted, { usage: { prompt_tokens: 2950 } }), '');
+    assert.equal(gp.trimWarning(est, { usage: null }), '', 'no usage, no judgement');
+    assert.equal(gp.trimWarning({ tokens: 300, counted: false }, { usage: { prompt_tokens: 10 } }), '', 'too small to judge');
+});
+
+test('a candidate whose prompt the server trimmed is marked with a warning', withEngine(async (t, bridge) => {
+    const B = 'http://localhost:11434';
+    const { runner } = runnerOn(ollama({
+        [`POST ${B}/v1/chat/completions`]: body => (body.max_tokens === 1 ? reply('OK')
+            : { body: { choices: [{ message: { content: '```ttp\n<group name="x">\n</group>\n```' }, finish_reason: 'stop' }], usage: { prompt_tokens: 600, completion_tokens: 20 } } }),
+    }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' });
+    await runner.load();
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner });
+    const model = res.candidates.find(c => c.generator === 'model');
+    assert.match(model.serverWarning, /the server may have trimmed the prompt/);
+    assert.match(gp.statusText(model), /⚠ the server may have trimmed the prompt/);
+}));
+
+test('before each Generate, Ollama\'s running context is read again, and the prompt fits the new one', withEngine(async (t, bridge) => {
+    const B = 'http://localhost:11434';
+    let ctx = 32768;
+    const bodies = [];
+    const { runner } = runnerOn(ollama({
+        [`GET ${B}/api/ps`]: () => ({ body: { models: [{ name: 'qwen2.5-coder:14b', model: 'qwen2.5-coder:14b', context_length: ctx }] } }),
+        [`POST ${B}/v1/chat/completions`]: body => { if (body.max_tokens !== 1) bodies.push(body); return reply('```ttp\n<group name="x">\n</group>\n```'); },
+    }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' });
+    await runner.load();
+    assert.equal(runner.contextTokens, 32768);
+    ctx = 4096; // reloaded smaller since
+    const steps = [];
+    await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner, onStep: s => steps.push(s) });
+    assert.equal(runner.contextTokens, 4096);
+    assert.ok(steps.some(s => /now runs with 4096 tokens of context \(it had 32768\)/.test(s)), steps.join('\n'));
+    assert.ok(gp.messagesTokens(bodies[0].messages) + bodies[0].max_tokens <= 4096);
+    // A typed context is kept.
+    const typed = runnerOn(ollama(), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b', contextTokens: 16384 }).runner;
+    await typed.load();
+    assert.equal(await typed.refreshContext(), null);
+    assert.equal(typed.contextTokens, 16384);
+}));
+
+// ---- switching source: the races
+
+function slowRunner(name, events) {
+    let release;
+    const gate = new Promise(r => { release = r; });
+    return {
+        modelId: name, events, release,
+        async load() { events.push(`load ${name}`); await gate; },
+        async generate() { return ''; },
+        async unload() { events.push(`unload ${name}`); },
+    };
+}
+
+test('a load overtaken by another is unloaded when it ends, and never becomes the model', async () => {
+    const events = [];
+    const slot = gp.createRunnerSlot();
+    const a = slowRunner('a', events);
+    const b = slowRunner('b', events);
+    const pa = slot.use(a);
+    const pb = slot.use(b);
+    b.release();
+    assert.deepEqual(await pb, { status: 'ready' });
+    a.release();
+    assert.deepEqual(await pa, { status: 'stale' });
+    assert.equal(slot.current, b);
+    assert.deepEqual(events, ['load a', 'load b', 'unload a']);
+});
+
+test('a switch of source during a load drops it, unloading it, and frees the model in use', async () => {
+    const events = [];
+    const slot = gp.createRunnerSlot();
+    const a = slowRunner('a', events);
+    a.release();
+    await slot.use(a);
+    const b = slowRunner('b', events);
+    const pb = slot.use(b); // a goes as b starts
+    await slot.clear(); // the source switch
+    b.release();
+    assert.deepEqual(await pb, { status: 'stale' });
+    assert.equal(slot.current, null);
+    assert.deepEqual(events, ['load a', 'unload a', 'load b', 'unload b']);
+    // A stale load's failure is dropped too.
+    const c = { modelId: 'c', async load() { throw new Error('no GPU'); }, async generate() {}, async unload() { events.push('unload c'); } };
+    const pc = slot.use(c);
+    await slot.clear();
+    assert.deepEqual(await pc, { status: 'stale' });
+    // A current load's failure is reported.
+    await assert.rejects(slot.use(c), /no GPU/);
+});
+
+test('the source select is locked while a model loads or connects, or a run is going', () => {
+    assert.equal(gp.sourceLocked({ modelState: 'loading', busy: false }), true);
+    assert.equal(gp.sourceLocked({ modelState: 'ready', busy: true }), true);
+    assert.equal(gp.sourceLocked({ modelState: 'ready', busy: false }), false);
+    assert.equal(gp.sourceLocked({ modelState: 'failed', busy: false }), false);
+});
+
+// ---- hardening
+
+test('every request refuses redirects', async () => {
+    const { runner, srv } = runnerOn(ollama(), { baseURL: 'http://localhost:11434/v1', model: 'qwen2.5-coder:14b' });
+    await runner.load();
+    assert.ok(srv.calls.length > 3 && srv.calls.every(c => c.redirect === 'error'));
+});
+
+test('a 200 reply that isn\'t JSON, or is streamed, or is too big is an error that says so', async () => {
+    const B = 'http://localhost:11434';
+    const html = runnerOn(ollama({ [`GET ${B}/v1/models`]: { body: '<!doctype html><title>Router</title>', headers: { 'Content-Type': 'text/html' } } }), { baseURL: `${B}/v1`, model: 'm' }).runner;
+    await assert.rejects(html.load(), err => err.code === 'bad-reply' && /isn't JSON \(text\/html: <!doctype html>/.test(err.message));
+    const sse = runnerOn(ollama({ [`POST ${B}/v1/chat/completions`]: { body: 'data: {"choices":[]}\n\ndata: [DONE]\n', headers: { 'Content-Type': 'text/event-stream' } } }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' }).runner;
+    await assert.rejects(sse.load(), err => err.code === 'bad-reply' && /streamed its reply/.test(err.message));
+    const big = runnerOn(ollama({ [`GET ${B}/v1/models`]: { body: '{}', headers: { 'Content-Length': String(oa.MAX_REPLY_BYTES + 1) } } }), { baseURL: `${B}/v1`, model: 'm' }).runner;
+    await assert.rejects(big.load(), err => err.code === 'bad-reply' && /over 8 MB/.test(err.message));
+    const huge = '{"data":[],"pad":"' + 'x'.repeat(oa.MAX_REPLY_BYTES) + '"}';
+    const big2 = runnerOn(ollama({ [`GET ${B}/v1/models`]: { body: huge } }), { baseURL: `${B}/v1`, model: 'm' }).runner;
+    await assert.rejects(big2.load(), err => err.code === 'bad-reply' && /over 8 MB/.test(err.message));
+});
+
+test('a base URL with a query string or fragment is refused, not cut', () => {
+    assert.throws(() => oa.normalizeBaseURL('https://gpu.example.net/v1?api-version=2024-10-21'), err => err.code === 'bad-url' && /query string or fragment/.test(err.message));
+    assert.throws(() => oa.normalizeBaseURL('http://localhost:11434/v1#x'), /query string or fragment/);
+    assert.throws(() => oa.normalizeBaseURL('http://localhost:11434/v1?'), /query string or fragment/);
+});
+
+test('a name under .localhost is this machine only where the browser hardcodes it (not Safari)', () => {
+    assert.equal(oa.isLoopback('http://ollama.localhost:11434/v1', { ua: CHROME_UA }), true);
+    assert.equal(oa.isLoopback('http://ollama.localhost:11434/v1', { ua: FIREFOX_UA }), true);
+    assert.equal(oa.isLoopback('http://ollama.localhost:11434/v1', { ua: SAFARI_UA }), false);
+    assert.equal(oa.isLoopback('http://localhost:11434/v1', { ua: SAFARI_UA }), true);
+    const r = oa.createOpenAIRunner({ baseURL: 'http://ollama.localhost:11434/v1', model: 'm', fetch: async () => {}, userAgent: SAFARI_UA });
+    assert.equal(r.leavesMachine, true);
+    assert.equal(oa.isLoopback('http://[::1]:8080/v1'), true);
+});

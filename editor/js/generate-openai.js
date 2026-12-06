@@ -26,6 +26,14 @@
  * loads on demand), and finds the context size; runner.contextTokens then
  * holds it for the panel's prompt fit.
  *
+ * A server on this machine may forward a model elsewhere: an Ollama cloud
+ * model (its /api/show has remote_host) runs on that host, so the runner
+ * then reports leavesMachine, with host the upstream one, and the panel
+ * guards and asks before sending, as for a server on another machine.
+ *
+ * Requests refuse redirects; a reply that isn't JSON, is streamed, or is
+ * over MAX_REPLY_BYTES is an error that says so.
+ *
  * The browser calls the server directly: nothing is proxied. A fetch that
  * fails outright from a page on another origin is nearly always CORS (or,
  * in Safari, mixed content: Safari blocks http://localhost from an https
@@ -52,6 +60,8 @@
     const META_TIMEOUT_MS = 20000;
     /** How long the first, one-token reply may take: it may load the model. */
     const WARMUP_TIMEOUT_MS = 300000;
+    /** The largest reply the runner reads: a template reply is a few KB. */
+    const MAX_REPLY_BYTES = 8 * 1024 * 1024;
     /** How many times a 503 "loading" reply is retried (2 s apart). */
     const LOADING_RETRIES = 60;
 
@@ -94,6 +104,11 @@
         if (u.username || u.password) {
             throw runnerError('bad-url', 'Put the API key in its own field, not in the URL.');
         }
+        // A query (Azure's ?api-version=…) or fragment would be lost when the
+        // runner adds /models or /chat/completions: refuse it, never drop it.
+        if (u.search || u.hash || /[?#]/.test(s)) {
+            throw runnerError('bad-url', `${s} has a query string or fragment (?… or #…), which this runner can't keep: give the base URL alone.`);
+        }
         let path = u.pathname.replace(/\/+$/, '');
         if (path === '') path = '/v1';
         return `${u.protocol}//${u.host}${path}`;
@@ -112,16 +127,38 @@
         }
     }
 
+    function userAgent() {
+        try {
+            return (root && root.navigator && root.navigator.userAgent) || '';
+        } catch (e) {
+            return '';
+        }
+    }
+
     /**
-     * isLoopback reports whether a URL's host is this machine: localhost (or
-     * a name under .localhost), 127.0.0.0/8, or ::1. Anything else means the
-     * samples leave the machine.
+     * hardcodesLocalhostNames reports whether a browser resolves every name
+     * under .localhost to loopback itself (Chrome, Edge and Firefox do).
+     * Safari asks DNS, so a name under .localhost may be anywhere.
      */
-    function isLoopback(url) {
+    function hardcodesLocalhostNames(ua) {
+        const a = String(ua === undefined ? userAgent() : ua);
+        const safari = /Safari\//.test(a) && !/Chrome\/|Chromium\/|CriOS\/|FxiOS\/|Edg\/|EdgiOS\/|OPR\/|Firefox\//.test(a);
+        return !safari;
+    }
+
+    /**
+     * isLoopback reports whether a URL's host is this machine: localhost,
+     * 127.0.0.0/8, ::1, or a name under .localhost in a browser that
+     * resolves those to loopback itself (not Safari). Anything else means
+     * the samples leave the machine. opts.ua: the user agent (default the
+     * browser's).
+     */
+    function isLoopback(url, opts = {}) {
         const h = hostOf(url);
-        if (h === 'localhost' || h.endsWith('.localhost')) return true;
+        if (h === 'localhost') return true;
+        if (h.endsWith('.localhost')) return hardcodesLocalhostNames(opts.ua);
         if (/^127(\.\d{1,3}){3}$/.test(h)) return true;
-        return h === '::1' || h === '0:0:0:0:0:0:0:1';
+        return h === '::1';
     }
 
     /**
@@ -129,8 +166,8 @@
      * from a public page to this machine ('loopback') or the local network
      * ('local'), or null. Other browsers ignore the option.
      */
-    function addressSpace(url) {
-        if (isLoopback(url)) return 'loopback';
+    function addressSpace(url, opts = {}) {
+        if (isLoopback(url, opts)) return 'loopback';
         const h = hostOf(url);
         if (/^10(\.\d{1,3}){3}$/.test(h) || /^192\.168(\.\d{1,3}){2}$/.test(h) || /^172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}$/.test(h) || /^169\.254(\.\d{1,3}){2}$/.test(h)) return 'local';
         if (h.endsWith('.local') || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return 'local';
@@ -219,7 +256,7 @@
         const fetchFn = opts.fetch || (typeof fetch === 'function' ? fetch.bind(root) : null);
         if (!fetchFn) throw new Error('this browser has no fetch');
         const rootURL = serverRoot(baseURL);
-        const space = addressSpace(baseURL);
+        const space = addressSpace(baseURL, { ua: opts.userAgent });
         const typedContext = positive(opts.contextTokens);
         let loaded = false;
 
@@ -229,11 +266,13 @@
          * "connect" error with the CORS help; a reply that isn't 2xx is an
          * "http" error (or "model-not-found") with the server's message.
          */
-        async function request(url, { method = 'GET', body, signal, timeoutMs } = {}) {
+        async function request(url, { method = 'GET', body, signal, timeoutMs, emptyOK = false } = {}) {
             const headers = {};
             if (body !== undefined) headers['Content-Type'] = 'application/json';
             if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
-            const init = { method, headers };
+            // A redirect could take the request (and its key and samples)
+            // somewhere else: the server must answer itself.
+            const init = { method, headers, redirect: 'error' };
             if (body !== undefined) init.body = JSON.stringify(body);
             if (space) init.targetAddressSpace = space;
             let timer = null;
@@ -260,6 +299,15 @@
                 if (timer) clearTimeout(timer);
                 if (signal && onAbort) signal.removeEventListener('abort', onAbort);
             }
+            const header = name => {
+                try {
+                    return (res.headers && typeof res.headers.get === 'function' && res.headers.get(name)) || '';
+                } catch (e) {
+                    return '';
+                }
+            };
+            const tooBig = () => runnerError('bad-reply', `The reply from ${url} is over ${MAX_REPLY_BYTES / 1024 / 1024} MB: no template reply is that big, so it was not read.`);
+            if (Number(header('content-length')) > MAX_REPLY_BYTES) throw tooBig();
             let text = '';
             try {
                 text = await res.text();
@@ -267,10 +315,13 @@
                 if (signal && signal.aborted) throw abortError();
                 throw runnerError('connect', `The reply from ${url} broke off: ${err.message || err}`);
             }
+            if (text.length > MAX_REPLY_BYTES) throw tooBig();
             let json = null;
+            let isJSON = false;
             if (text.trim()) {
                 try {
                     json = JSON.parse(text);
+                    isJSON = true;
                 } catch (e) {
                     json = text;
                 }
@@ -278,6 +329,14 @@
             if (!res.ok) {
                 const msg = errorText(json) || `HTTP ${res.status}`;
                 throw runnerError('http', msg, { status: res.status });
+            }
+            if (/text\/event-stream/i.test(header('content-type')) || (!isJSON && /^\s*data:/.test(text))) {
+                throw runnerError('bad-reply', `${url} streamed its reply (server-sent events), though the runner asked for one JSON reply (stream: false).`);
+            }
+            if (!isJSON) {
+                if (!text.trim() && emptyOK) return null;
+                const kind = header('content-type') || 'no content type';
+                throw runnerError('bad-reply', `${url} answered with something that isn't JSON (${kind}${text.trim() ? `: ${text.trim().slice(0, 60)}…` : ', empty'}): is the base URL the server's OpenAI-compatible API?`);
             }
             return json;
         }
@@ -336,8 +395,17 @@
                     tokens = m ? positive(m[1]) : null;
                     if (tokens) from = 'ollama /api/show (num_ctx)';
                 }
+                // A cloud model (":cloud", "-cloud") runs on the upstream host
+                // /api/show names: Ollama forwards the prompt there. It runs
+                // with its maximum context (Ollama's cloud docs).
+                const remote = show && typeof show.remote_host === 'string' && show.remote_host.trim() ? show.remote_host.trim()
+                    : (!show && /[:-]cloud$/i.test(model) ? 'https://ollama.com' : '');
+                if (remote && !tokens && max) {
+                    tokens = max;
+                    from = 'ollama /api/show (a cloud model: its maximum)';
+                }
                 if (tokens && max && tokens > max) tokens = max;
-                return { tokens, from, max };
+                return { tokens, from, max, remoteHost: remote };
             }
             if (server.kind === 'llamacpp') {
                 const props = (await probe(`${rootURL}/props`)) || server.info;
@@ -372,9 +440,15 @@
             baseURL,
             /** source: what kind of runner this is, for the panel. */
             source: 'server',
-            /** leavesMachine: the samples go to another machine (not loopback). */
-            leavesMachine: !isLoopback(baseURL),
+            /**
+             * leavesMachine: the samples go to another machine: the server
+             * isn't on loopback, or it forwards the model's requests
+             * elsewhere (an Ollama cloud model). host is where they go.
+             */
+            leavesMachine: !isLoopback(baseURL, { ua: opts.userAgent }),
             host: hostOf(baseURL),
+            /** forwardedTo: the upstream URL the server forwards this model to (an Ollama cloud model's remote_host), or ''. */
+            forwardedTo: '',
             /** serverKind: ollama, lmstudio, llamacpp, vllm or openai (unknown), once loaded. */
             serverKind: null,
             serverVersion: '',
@@ -447,6 +521,13 @@
                 say(0.8, 'Asking the server for the model\'s context size…');
                 const ctx = await discoverContext(server, data);
                 runner.maxContextTokens = ctx.max || null;
+                if (ctx.remoteHost) {
+                    // The server on this machine sends the prompt on: the samples leave it.
+                    runner.forwardedTo = ctx.remoteHost;
+                    runner.leavesMachine = true;
+                    runner.host = hostOf(ctx.remoteHost) || ctx.remoteHost;
+                    runner.label = `${kindName}: ${model} via ${runner.host}`;
+                }
                 if (typedContext) {
                     runner.contextTokens = typedContext;
                     runner.contextFrom = 'typed in';
@@ -506,6 +587,25 @@
                 return res.tokens.length;
             },
 
+            /**
+             * refreshContext reads the context size again before a run: an
+             * Ollama model may have been reloaded with a smaller window since
+             * connecting (another client's num_ctx, a restart). It returns
+             * {from, to} when contextTokens changed, else null. A typed size,
+             * or another server, is left as it is.
+             */
+            async refreshContext() {
+                if (!loaded || typedContext || runner.serverKind !== 'ollama' || runner.forwardedTo) return null;
+                const ps = await probe(`${rootURL}/api/ps`);
+                const running = ps && Array.isArray(ps.models) ? ps.models.find(m => sameOllamaModel(m.name || m.model, model) || sameOllamaModel(m.model, model)) : null;
+                const n = running ? positive(running.context_length) : null;
+                if (!n || n === runner.contextTokens) return null;
+                const was = runner.contextTokens;
+                runner.contextTokens = runner.maxContextTokens && n > runner.maxContextTokens ? runner.maxContextTokens : n;
+                runner.contextFrom = 'ollama /api/ps (the running model)';
+                return runner.contextTokens === was ? null : { from: was, to: runner.contextTokens };
+            },
+
             /** listModels is the ids the server lists (GET <base>/models), sorted. */
             async listModels() {
                 const list = await request(`${baseURL}/models`, { timeoutMs: META_TIMEOUT_MS });
@@ -531,7 +631,7 @@
     }
 
     const api = {
-        PRESETS, KIND_NAMES, normalizeBaseURL, serverRoot, isLoopback, addressSpace, connectHelp,
+        PRESETS, KIND_NAMES, MAX_REPLY_BYTES, normalizeBaseURL, serverRoot, isLoopback, hardcodesLocalhostNames, addressSpace, connectHelp,
         createOpenAIRunner, listModels,
     };
     if (typeof module !== 'undefined' && module.exports) {

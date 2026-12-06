@@ -234,8 +234,12 @@ test('the panel fits by the runner\'s tokenizer when it has one, and by the esti
 
     const broken = fakeRunner([fence(VLANS_FIX), fence(VLANS_FIX)], { countTokens: () => { throw new Error('no tokenizer'); } });
     const res = await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner: broken, contextTokens });
-    assert.deepEqual(broken.calls[0], gp.fitPrompt(ROUTES, { contextTokens }).messages);
-    assert.notDeepEqual(counted.calls[0], broken.calls[0], 'the tokenizer\'s count picks a different prompt here');
+    // By the estimate, with its wider margin (#608).
+    assert.deepEqual(broken.calls[0], gp.fitPrompt(ROUTES, { contextTokens, marginTokens: gp.estimateMargin(contextTokens) }).messages);
+    // The tokenizer's own fit, with the usual margin.
+    const byTokenizer = await gp.fitPromptCounted(ROUTES, { contextTokens, replyTokens: gp.MODEL.replyTokens }, strictCount);
+    assert.deepEqual(counted.calls[0], byTokenizer.messages);
+    assert.equal(byTokenizer.margin, 160);
     assert.ok(res.candidates.some(c => c.generator === 'model'));
 }));
 
