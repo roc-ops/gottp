@@ -928,3 +928,86 @@ test('two input names that tidy to the same file for the guard stop the run inst
     assert.equal(g.passed, false);
     assert.match(g.message, /tidy to the same name for the sample guard \(samples\/core_rtr\.txt\): rename one\. Nothing was sent\./);
 });
+
+// ------------------------------------------------------------ fix round 3
+
+const VLAN3 = [
+    { name: 'lab-1', text: 'vlan group VLAN_NAME_1 : 1\nvlan group VLAN2 : 2\n' },
+    { name: 'lab-2', text: 'vlan group MULTI_1 : 5, 66\n' },
+    { name: 'lab-3', text: 'vlan group TEST_123 : 123\n' },
+];
+const VLAN_FIX = '<group name="vlan_groups*">\nvlan group {{ name | _start_ }} : {{ vlans | ORPHRASE }}\n</group>\n';
+const TOO_LONG = 'the prompt is longer than the context length currently available to the model; shorten the prompt, adjust the context length in settings, or use a model with a longer context length';
+
+/** ollamaRefusing answers /api/chat with Ollama's 400 for the first `refusals` prompts, then a template. */
+function ollamaRefusing(refusals) {
+    const B = 'http://localhost:11434';
+    const prompts = [];
+    const r = runnerOn(ollama({
+        [`POST ${B}/api/chat`]: body => {
+            if (body.options.num_predict === 1) return oreply('OK');
+            prompts.push(body.messages.map(m => m.content).join('').length);
+            return prompts.length <= refusals ? { status: 400, body: { error: TOO_LONG } } : oreply('```ttp\n' + VLAN_FIX + '```');
+        },
+    }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' });
+    return Object.assign(r, { prompts });
+}
+
+test('Ollama refusing the prompt as too long is retried once with a smaller prompt', withEngine(async (t, bridge) => {
+    const { runner, prompts } = ollamaRefusing(1);
+    await runner.load();
+    const steps = [];
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLAN3 }, samples: VLAN3, runner, onStep: s => steps.push(s) });
+    const model = res.candidates.find(c => c.generator === 'model');
+    assert.equal(model.error, '');
+    assert.equal(model.template, VLAN_FIX);
+    assert.equal(prompts.length, 2);
+    assert.ok(prompts[1] < prompts[0], 'a smaller prompt');
+    assert.ok(steps.some(s => /refused the model \(ollama: qwen2\.5-coder:14b\) prompt as longer than its 8192-token window \(it counted more tokens than estimated\): retrying with a smaller prompt/.test(s)), steps.join('\n'));
+}));
+
+test('refused again, or with no smaller prompt left, it fails in the panel\'s words, not Ollama\'s', withEngine(async (t, bridge) => {
+    const again = ollamaRefusing(99);
+    await again.runner.load();
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLAN3 }, samples: VLAN3, runner: again.runner });
+    const model = res.candidates.find(c => c.generator === 'model');
+    assert.equal(model.template, '');
+    assert.equal(model.error, 'the prompt didn\'t fit the model\'s 8192-token context window (the server counted more tokens than estimated, and refused it), again after a retry with a smaller prompt');
+    assert.doesNotMatch(model.error, /adjust the context length in settings/);
+    assert.equal(again.prompts.length, 2, 'one retry');
+    // One small sample: every shape is the same prompt, so none is smaller.
+    const one = ollamaRefusing(99);
+    await one.runner.load();
+    const single = [VLAN3[0]];
+    const res2 = await gp.generateCandidates({ engine: bridge, source: { samples: single }, samples: single, runner: one.runner });
+    assert.equal(res2.candidates.find(c => c.generator === 'model').error, 'the prompt didn\'t fit the model\'s 8192-token context window (the server counted more tokens than estimated, and refused it), and no smaller prompt is left to retry with');
+    assert.equal(one.prompts.length, 1);
+    assert.equal(gp.promptTooLong(Object.assign(new Error(TOO_LONG), { code: 'http', status: 400 })), true);
+    assert.equal(gp.promptTooLong(Object.assign(new Error('bad request'), { code: 'http', status: 400 })), false);
+}));
+
+test('a reply that stopped because the window filled says so, and retries with a smaller prompt and the same reply budget', withEngine(async (t, bridge) => {
+    const calls = [];
+    const runner = {
+        modelId: 'm', contextTokens: 6144, async load() {}, async unload() {},
+        async generate(messages, { onFinish, maxTokens }) {
+            calls.push({ chars: messages.map(m => m.content).join('').length, maxTokens });
+            // The server counted the prompt bigger than estimated: the window filled 300 tokens into the reply.
+            if (onFinish) onFinish({ finishReason: 'length', usage: { prompt_tokens: 6144 - 300, completion_tokens: 300 } });
+            return '```ttp\n<group name="a">\nvlan';
+        },
+    };
+    const steps = [];
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLAN3 }, samples: VLAN3, runner, onStep: s => steps.push(s) });
+    assert.ok(steps.some(s => /reply filled its 6144-token context window before the template ended \(the prompt took 5844 tokens, leaving 300 of the 1024-token reply budget\): retrying with a smaller prompt/.test(s)), steps.join('\n'));
+    assert.ok(!steps.some(s => /reached its 1024-token limit/.test(s)), 'not called a reply limit');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].maxTokens, calls[0].maxTokens, 'the same reply budget');
+    assert.ok(calls[1].chars < calls[0].chars);
+    const model = res.candidates.find(c => c.generator === 'model');
+    assert.match(model.error, /^the prompt didn't fit the model's 6144-token context window \(it filled the window: the server counted 5844 prompt tokens, more than estimated, leaving 300 for the reply\), again after a retry with a smaller prompt$/);
+    // A reply that used its whole budget is the reply limit, as before.
+    assert.equal(gp.windowFull({ reply: 1024, contextTokens: 8192 }, { usage: { prompt_tokens: 7168, completion_tokens: 1024 } }), null);
+    assert.equal(gp.windowFull({ reply: 1024, contextTokens: 8192 }, { usage: null }), null);
+    assert.deepEqual(gp.windowFull({ reply: 1024, contextTokens: 8192 }, { usage: { prompt_tokens: 7900, completion_tokens: 292 } }), { prompt: 7900, reply: 292 });
+}));

@@ -94,15 +94,46 @@
 
     /**
      * estimateTokens guesses a text's token count when the model's own
-     * tokenizer isn't to hand: each digit is a token (Qwen2.5's tokenizer
-     * splits numbers into single digits, so addresses, counters and route
-     * tables cost far more than their length suggests, #604), and the other
-     * characters CHARS_PER_TOKEN to a token, rounding up.
+     * tokenizer isn't to hand. Calibrated against Qwen2.5's tokenizer (the
+     * models offered, #604, #608) on the editor's fixtures and generated
+     * route, MAC and IPv6 tables: real / estimate was at most 1.02 on
+     * data lines (route tables, colon and dotted MACs, IPv6, the show ip
+     * route captures) and about 0.65 on prose, an overcount, the safe side.
+     * The rules, per run of non-space characters:
+     * - each digit is a token (Qwen2.5 splits numbers into single digits);
+     * - each punctuation character is a token (. : / [ ] , - …), except a
+     *   repeat of the one before it (a ---- or ==== rule), at 1/8;
+     * - each hex letter (a-f) in an address-like run (only hex digits and
+     *   . : / [ ] ,, with a . or :, as MACs, IPv6 and hex addresses are) is a
+     *   token: there Qwen2.5 splits them one by one, where the old guess of
+     *   three characters a token undercounted MAC and IPv6 lines by 25-34%;
+     * - any other letter is 1/CHARS_PER_TOKEN of a token;
+     * and a run of whitespace is 0.2 of a token alone (it joins the next
+     * word), else 1 + 1/16 for each character after the first.
      */
     function estimateTokens(text) {
         const t = String(text || '');
-        const digits = (t.match(/[0-9]/g) || []).length;
-        return digits + Math.ceil((t.length - digits) / CHARS_PER_TOKEN);
+        let n = 0;
+        for (const run of t.split(/(\s+)/)) {
+            if (!run) continue;
+            if (/^\s/.test(run)) {
+                n += run.length === 1 ? 0.2 : 1 + (run.length - 1) / 16;
+                continue;
+            }
+            const hexy = /[:.]/.test(run) && /[a-f]/i.test(run) && /^[0-9a-f:.\/\[\],]+$/i.test(run);
+            let prev = '';
+            for (const ch of run) {
+                if (ch >= '0' && ch <= '9') {
+                    n += 1;
+                } else if (/[A-Za-z]/.test(ch)) {
+                    n += hexy && /[a-f]/i.test(ch) ? 1 : 1 / CHARS_PER_TOKEN;
+                } else {
+                    n += ch === prev ? 1 / 8 : 1;
+                }
+                prev = ch;
+            }
+        }
+        return n <= 0 ? 0 : Math.ceil(n - 1e-9);
     }
 
     /** Tokens counted for each message's chat framing (role and turn markers). */
@@ -307,14 +338,19 @@
      * it read noticeably fewer: a sign it cut the prompt to a smaller window
      * than it reported (#608). "Noticeably" is under 90% of a tokenizer's
      * count, or under 60% of the estimate; prompts under 512 tokens aren't
-     * judged. The estimate is not one-sided: it guesses high on prose (the
-     * instructions, at three characters a token) but measured 13-14% low on
-     * route-table lines against Qwen2.5's tokenizer, so an untrimmed prompt
-     * can read anywhere from about 75% to over 100% of it. 60% stays below
-     * that spread, so the estimate's error alone doesn't fire it; what does
-     * is a prompt cut to well under what was fitted (a server window about
-     * half the size, or less). A smaller cut can go unflagged, which is why
-     * Ollama's requests also name their window (num_ctx) so it doesn't cut.
+     * judged. Why 60%: the old estimate (three characters a token past the
+     * digits) undercounted Qwen2.5 by 25-28% on route and MAC/IPv6 lines,
+     * so an untrimmed prompt could read up to 1.28 of it and a trim could
+     * hide in that. Since #608's round 3 estimateTokens counts punctuation
+     * and address hex letters as Qwen2.5 does, and measured: real / estimate
+     * at most 1.02 on data lines, 0.86-0.96 on whole prompts fitted at 16K
+     * and 32K (route, MAC and IPv6 captures), and down to about 0.66 on pure
+     * prose (the instructions, overcounted on purpose). So an untrimmed
+     * prompt reads about 0.66-1.02 of the estimate, and 60% sits below that
+     * spread: the estimate's error doesn't fire it; a prompt cut to well
+     * under what was fitted (a server window half the size, or less) does.
+     * A smaller cut can go unflagged, which is why Ollama's requests also
+     * name their window (num_ctx) and refuse an over-long prompt.
      */
     function trimWarning(fit, finish) {
         const used = finish && finish.usage && finish.usage.prompt_tokens;
@@ -624,6 +660,13 @@
      * what remains; a reply that stops with a <group> never closed is
      * retried once with the next smaller prompt shape, when there is one.
      * Cut off again, it is a failed candidate with no template (#604).
+     *
+     * The prompt can also be too big for the server, which counts tokens
+     * itself (#608): Ollama refuses it (HTTP 400 "…longer than the context
+     * length…", promptTooLong), or a reply stops with the window full
+     * before its budget (windowFull). Either is retried once with a
+     * smaller prompt and the same reply budget; with none smaller left, or
+     * again, it fails saying the prompt didn't fit, in the panel's words.
      */
     async function modelRun(engine, source, runner, samples, generator, opts) {
         const step = opts.onStep || (() => {});
@@ -637,7 +680,22 @@
         }
         let template;
         let retried = null; // the first reply's budget, once retried for a "length" cut-off; true for an unclosed <group>
+        let promptRetried = false; // once retried with a smaller prompt because the server counted it too big
         let lastFinish = null;
+        // tooBig retries once with a smaller prompt, the reply budget kept,
+        // when the server found the prompt too big for its window; it
+        // returns the failed candidate when it can't.
+        const tooBig = async (why, said) => {
+            const fail = text => withModel(withMeta(failedCandidate(generator, text), { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round }), runner);
+            const what = `the prompt didn't fit the model's ${fit.contextTokens}-token context window (${why})`;
+            if (promptRetried) return fail(`${what}, again after a retry with a smaller prompt`);
+            const smaller = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: fit.reply, shorterThan: fit.promptChars }));
+            if (!smaller || !smaller.fits) return fail(`${what}, and no smaller prompt is left to retry with`);
+            promptRetried = true;
+            fit = smaller;
+            step(`${said}: retrying with a smaller prompt (${shapeText(fit)})…`);
+            return null;
+        };
         for (;;) {
             let finish = null;
             try {
@@ -648,12 +706,25 @@
                 if (isAbort(err)) {
                     throw err;
                 }
+                if (promptTooLong(err)) {
+                    const out = await tooBig('the server counted more tokens than estimated, and refused it',
+                        `The model server refused the ${opts.label || generator} prompt as longer than its ${fit.contextTokens}-token window (it counted more tokens than estimated)`);
+                    if (out) return out;
+                    continue;
+                }
                 return withModel(withMeta(failedCandidate(generator, err), { label: opts.label }), runner);
             }
             lastFinish = finish;
             const atLimit = !!(finish && finish.finishReason === 'length');
             if (!atLimit && !hasUnclosedGroup(template)) {
                 break;
+            }
+            const full = atLimit ? windowFull(fit, finish) : null;
+            if (full) {
+                const out = await tooBig(`it filled the window: the server counted ${full.prompt} prompt tokens, more than estimated, leaving ${full.reply} for the reply`,
+                    `The model's ${opts.label || generator} reply filled its ${fit.contextTokens}-token context window before the template ended (the prompt took ${full.prompt} tokens, leaving ${full.reply} of the ${fit.reply}-token reply budget)`);
+                if (out) return out;
+                continue;
             }
             const failed = why => withModel(withMeta(failedCandidate(generator, CUT_OFF + why), { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round }), runner);
             const limit = `: it reached its ${fit.reply}-token reply limit`;
@@ -692,6 +763,31 @@
         const trimmed = trimWarning(fit, lastFinish);
         if (trimmed) c.serverWarning = trimmed;
         return withModel(withMeta(c, { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round }), runner);
+    }
+
+    /**
+     * promptTooLong reports whether a runner's error is the server refusing
+     * a prompt longer than its window (Ollama, with truncate off: HTTP 400
+     * "the prompt is longer than the context length currently available…").
+     */
+    function promptTooLong(err) {
+        return !!err && err.code === 'http' && err.status === 400 && /longer than the context length/i.test(String(err.message || ''));
+    }
+
+    /**
+     * windowFull says whether a reply cut off at "length" stopped because
+     * the context window filled, not its own budget: the server's usage
+     * shows fewer reply tokens than the budget, with prompt and reply
+     * together at the window. It returns {prompt, reply} (the counts), or
+     * null when the reply used its budget, or there is no usage to tell.
+     */
+    function windowFull(fit, finish) {
+        const u = finish && finish.usage;
+        const p = u && u.prompt_tokens;
+        const c = u && u.completion_tokens;
+        if (typeof p !== 'number' || typeof c !== 'number' || !Number.isFinite(p) || !Number.isFinite(c)) return null;
+        if (c >= fit.reply) return null;
+        return p + c >= fit.contextTokens - 1 ? { prompt: p, reply: c } : null;
     }
 
     /**
@@ -2088,6 +2184,8 @@
         createSendConfirmer,
         sourceLocked,
         trimWarning,
+        windowFull,
+        promptTooLong,
         estimateMargin,
         GUARD_LIMITS,
         serverSettings,

@@ -210,7 +210,9 @@ test('a reply cut off at its token limit is retried with double the reply budget
     // One sample: no smaller prompt shape, but the retry still runs, with a larger reply.
     const steps = [];
     const ok = fakeRunner([{ content: fence('<group name="a">\nvlan'), finishReason: 'length' }, fence(VLANS_FIX)]);
-    const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: ok, onStep: s => steps.push(s) });
+    // A 6144-token window: a 1024-token first reply, and room to double it
+    // beside the prompt with the no-tokenizer margin (#608).
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: ok, onStep: s => steps.push(s), contextTokens: 6144 });
     const model = res.candidates.find(c => c.generator === 'model');
     assert.equal(model.error, '');
     assert.equal(model.template, VLANS_FIX);
@@ -218,7 +220,7 @@ test('a reply cut off at its token limit is retried with double the reply budget
     assert.ok(steps.some(s => /reached its 1024-token limit.*retrying with room for a 2048-token reply/.test(s)), steps.join('\n'));
 
     const cut = fakeRunner([{ content: fence(VLANS_FIX), finishReason: 'length' }, { content: fence(VLANS_FIX), finishReason: 'length' }]);
-    const res2 = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: cut });
+    const res2 = await gp.generateCandidates({ engine: bridge, source: { samples: VLANS }, samples: VLANS, runner: cut, contextTokens: 6144 });
     const failed = res2.candidates.find(c => c.generator === 'model');
     assert.equal(failed.template, '');
     assert.match(failed.error, /^the model's reply was cut off before the template ended: it reached its 2048-token reply limit \(after a retry that doubled it from 1024\)/);
