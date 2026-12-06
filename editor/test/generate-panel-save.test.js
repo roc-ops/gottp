@@ -333,3 +333,44 @@ test('a switch of parser while a multi-input Infer schema runs drops the result'
     assert.equal(panel.schema, null);
     assert.ok(app.notes.some(n => /parser changed/i.test(n.msg)), JSON.stringify(app.notes));
 });
+
+test('the panel fits prompts to the context window the model loaded with, and says which (#607)', async t => {
+    const s = await setup(t, 'model');
+    if (!s) return;
+    const { panel } = s;
+    assert.equal(panel.contextTokens(), 8192, 'before a load: the window it asks for');
+    // A runner for the panel's model that fell back to the smaller window while it loaded.
+    const runner = {
+        modelId: 'Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC', contextTokens: null, contextFallback: null,
+        async load(progress) {
+            progress({ progress: 0.5, text: 'Fetching' });
+            assert.match(panel.ui.modelLine.textContent, /^Loading Qwen2.5-Coder-3B with a context window of 8192 tokens \(its cache takes about 300 MB of GPU memory; if that doesn't fit, it loads with 4096 tokens\): Fetching/);
+            runner.contextTokens = 4096;
+            runner.contextFallback = { wanted: 8192, reason: 'The WebGPU device was lost' };
+        },
+        async generate() {
+            return '```ttp\n<group name="x">\n{{ a }}\n</group>\n```';
+        },
+        async unload() {},
+    };
+    await panel.useRunner(runner);
+    assert.equal(panel.modelState, 'ready');
+    assert.equal(panel.contextTokens(), 4096);
+    assert.match(panel.ui.modelLine.textContent, /is loaded with a context window of 4096 tokens \(8192 didn't fit in GPU memory: The WebGPU device was lost\):/);
+
+    // Another model's runner: the loading line names it, and one that reports no window has 4096.
+    let line = '';
+    const other = {
+        modelId: 'local-coder-7b',
+        async load(progress) {
+            progress({ progress: 0.1, text: 'Connecting' });
+            line = panel.ui.modelLine.textContent;
+        },
+        async generate() { return ''; },
+        async unload() {},
+    };
+    await panel.useRunner(other);
+    assert.equal(line, 'Loading local-coder-7b: Connecting');
+    assert.equal(panel.contextTokens(), 4096);
+    assert.match(panel.ui.modelLine.textContent, /^local-coder-7b is loaded with a context window of 4096 tokens: /);
+});
