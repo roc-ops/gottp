@@ -1343,80 +1343,50 @@ type Inputs map[string]string
 // Vars represents template variables
 type Vars map[string]interface{}
 
-// loadYANGModules loads YANG modules from YANGModules structure
-// All modules are parsed first, then processed together to resolve dependencies
+// loadYANGModules loads YANG modules from YANGModules structure, through
+// yang.BuildModuleSet (which the public yang package uses too). All modules
+// are parsed first, then processed together to resolve dependencies.
 func loadYANGModules(yangMods *YANGModules) (*yang.ModuleSet, error) {
-	moduleSet := yang.NewModuleSet()
-
-	// First, parse all modules (don't process yet to allow dependencies to be added)
-	// We'll collect parse errors but continue to parse all modules
-	var parseErrors []error
+	var srcs []yang.Source
 
 	// Load modules from strings
-	if yangMods.Modules != nil {
-		for name, content := range yangMods.Modules {
-			if err := moduleSet.AddModule(name, content); err != nil {
-				// Continue parsing other modules even if one fails
-				// We'll process all together at the end
-				parseErrors = append(parseErrors, fmt.Errorf("failed to add module '%s': %w", name, err))
-			}
-		}
+	for name, content := range yangMods.Modules {
+		srcs = append(srcs, yang.Source{Name: name, Content: content})
 	}
 
 	// Load modules from files
-	if yangMods.Files != nil {
-		for _, filePath := range yangMods.Files {
-			content, err := yang.LoadModuleFromFile(filePath)
-			if err != nil {
-				parseErrors = append(parseErrors, fmt.Errorf("failed to load module from file '%s': %w", filePath, err))
-				continue
-			}
-			// Extract module name from content
-			moduleName, err := yang.ExtractModuleName(content)
-			if err != nil {
-				parseErrors = append(parseErrors, fmt.Errorf("failed to extract module name from file '%s': %w", filePath, err))
-				continue
-			}
-			if err := moduleSet.AddModule(moduleName, content); err != nil {
-				parseErrors = append(parseErrors, fmt.Errorf("failed to add module '%s' from file '%s': %w", moduleName, filePath, err))
-			}
+	for _, filePath := range yangMods.Files {
+		content, err := yang.LoadModuleFromFile(filePath)
+		if err != nil {
+			srcs = append(srcs, yang.Source{Err: fmt.Errorf("failed to load module from file '%s': %w", filePath, err)})
+			continue
 		}
+		// Extract module name from content
+		moduleName, err := yang.ExtractModuleName(content)
+		if err != nil {
+			srcs = append(srcs, yang.Source{Err: fmt.Errorf("failed to extract module name from file '%s': %w", filePath, err)})
+			continue
+		}
+		srcs = append(srcs, yang.Source{Name: moduleName, Content: content, Origin: fmt.Sprintf("file '%s'", filePath)})
 	}
 
 	// Load modules from URLs
-	if yangMods.URLs != nil {
-		for _, url := range yangMods.URLs {
-			content, err := yang.LoadModuleFromURL(url)
-			if err != nil {
-				parseErrors = append(parseErrors, fmt.Errorf("failed to load module from URL '%s': %w", url, err))
-				continue
-			}
-			// Extract module name from content
-			moduleName, err := yang.ExtractModuleName(content)
-			if err != nil {
-				parseErrors = append(parseErrors, fmt.Errorf("failed to extract module name from URL '%s': %w", url, err))
-				continue
-			}
-			if err := moduleSet.AddModule(moduleName, content); err != nil {
-				parseErrors = append(parseErrors, fmt.Errorf("failed to add module '%s' from URL '%s': %w", moduleName, url, err))
-			}
+	for _, url := range yangMods.URLs {
+		content, err := yang.LoadModuleFromURL(url)
+		if err != nil {
+			srcs = append(srcs, yang.Source{Err: fmt.Errorf("failed to load module from URL '%s': %w", url, err)})
+			continue
 		}
+		// Extract module name from content
+		moduleName, err := yang.ExtractModuleName(content)
+		if err != nil {
+			srcs = append(srcs, yang.Source{Err: fmt.Errorf("failed to extract module name from URL '%s': %w", url, err)})
+			continue
+		}
+		srcs = append(srcs, yang.Source{Name: moduleName, Content: content, Origin: fmt.Sprintf("URL '%s'", url)})
 	}
 
-	// If we had parse errors, return them
-	if len(parseErrors) > 0 {
-		return nil, fmt.Errorf("failed to parse some YANG modules: %v", parseErrors)
-	}
-
-	// Now process all modules together to resolve dependencies
-	// This ensures dependencies are available regardless of the order modules were added
-	if err := moduleSet.ProcessAllModules(); err != nil {
-		return nil, err
-	}
-	// A name no module defines is a warning in each yang= group's results.
-	moduleSet.SetFeatures(yangMods.Features)
-
-	return moduleSet, nil
+	return yang.BuildModuleSet(srcs, yangMods.Features)
 }
 
 // YANGModules represents YANG modules for validation. Each source may hold
