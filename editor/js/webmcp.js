@@ -348,7 +348,8 @@
                 };
                 const saved = overlay(g.saved);
                 runs.push(Object.assign(saved, { problems: true }));
-                if (g.edited) runs.push(Object.assign(overlay(g.edited), { problems: false }));
+                // The edits hold the template the agent may have set.
+                if (g.edited) runs.push(Object.assign(overlay(g.edited), { problems: false, agent: true }));
                 // The label probe, inside the library: guard.yaml applies.
                 todo.forEach((i, k) => {
                     const dir = parserDirOf(i.path);
@@ -362,7 +363,7 @@
                     }
                     if (!pt.groups) return;
                     const files = Object.assign({}, saved.files, { [`${dir}/template.ttp`]: enc(pt.template) });
-                    runs.push({ files, paths: [i.path], nameOf: { [i.path]: i }, problems: true });
+                    runs.push({ files, paths: [i.path], nameOf: { [i.path]: i }, problems: true, probe: true });
                 });
             } else {
                 const loose = { files: {}, paths: [], nameOf: {}, problems: true };
@@ -381,11 +382,21 @@
                     const files = GC.scratchFiles({ samples }, t, { generator: 'human' });
                     const nameOf = {};
                     samples.forEach((s, k) => { nameOf[`${GC.SCRATCH.dir}/samples/${s.name}.txt`] = todo[k]; });
-                    runs.push({ files, paths: Object.keys(nameOf), nameOf, problems: false });
+                    // The template at turn-on is the person's; the current
+                    // one may be the agent's.
+                    runs.push({ files, paths: Object.keys(nameOf), nameOf, problems: false, agent: t !== this.baseline });
                 }
             }
-            const seen = new Set(out.findings.map(f => `${f.input}\u0000${f.kind}`));
+            // The runs over a template the agent may have written can only
+            // add a block: their findings (and values) are returned only when
+            // the runs the agent can't influence found nothing. Otherwise
+            // what they add would tell the agent whether its template
+            // matched a value it can't read (a prefix oracle).
+            const agentOut = { findings: [], values: [], seen: new Set() };
+            const trustedOut = { findings: out.findings, values: out.values, seen: new Set() };
             for (const run of runs) {
+                const dest = run.agent ? agentOut : trustedOut;
+                const seen = dest.seen;
                 const r = await this.scan(run.files, run.paths);
                 if (r.error) {
                     out.error = r.error;
@@ -403,10 +414,18 @@
                     const key = `${i.name}\u0000${f.line}\u0000${f.column}\u0000${f.kind}`;
                     if (seen.has(key)) continue;
                     seen.add(key);
-                    out.findings.push({ input: i.name, line: f.line, column: f.column, kind: f.kind, preview: f.preview });
+                    const found = { input: i.name, line: f.line, column: f.column, kind: f.kind, preview: f.preview };
+                    // In a library, a finding only the probe makes is one the
+                    // saved template doesn't capture: Anonymize leaves it.
+                    if (run.probe) found.probeOnly = true;
+                    dest.findings.push(found);
                     const v = valueAt(i.text, f);
-                    if (v !== null) out.values.push({ value: v, kind: f.kind });
+                    if (v !== null) dest.values.push({ value: v, kind: f.kind });
                 }
+            }
+            if (!out.error && out.findings.length === 0 && out.problems.length === 0) {
+                out.findings.push(...agentOut.findings);
+                out.values.push(...agentOut.values);
             }
             for (const i of todo) {
                 const mine = out.findings.filter(f => f.input === i.name);
@@ -516,7 +535,8 @@
             blocked: true,
             reason: g.error || 'The sample guard found values that may identify a real network (addresses, MACs, emails, secrets, host names, usernames), so nothing holding them is returned.',
             how_to_resolve: lib
-                ? 'Ask the person to accept each finding (Sample guard… → Accept, recorded in guard.yaml) or anonymize the sample, then call again.'
+                ? 'Ask the person to accept each finding (Sample guard… → Accept, recorded in guard.yaml) or anonymize the sample, then call again. '
+                    + 'A line the saved template doesn\'t capture under a sensitive variable stays as it is after Anonymize: the person can capture it under a variable tagged sensitive: in manifest.yaml, or accept it in guard.yaml.'
                 : 'Ask the person to anonymize the values, or to let you read the input as it is (Settings → Browser agents → Let the agent read), then call again.',
             findings: (g.findings || []).map(f => {
                 const o = f.input !== undefined ? { input: show(f.input) } : { in: f.in };
@@ -905,7 +925,26 @@
         }
     }
 
-    const api = { TARGET, OFF, modelContextOf, argsOf, buildTools, Guard, Controller, docNotes, probeTemplate, preview };
+    /**
+     * personNotes says, for the person (Settings), how to resolve an
+     * input's findings in a library. A finding only the label probe makes
+     * is on a line the saved template doesn't capture under a sensitive
+     * variable: Anonymize reports success but leaves it, so the note names
+     * the line and the two ways out.
+     */
+    function personNotes(findings) {
+        const notes = [];
+        const probeOnly = (findings || []).filter(f => f.probeOnly);
+        if ((findings || []).some(f => !f.probeOnly)) notes.push('Accept each finding (Sample guard…) or anonymize the sample.');
+        for (const f of probeOnly) {
+            notes.push(`Line ${f.line} (${f.kind}): the saved template doesn't capture this line under a sensitive variable, so Anonymize leaves it as it is and the agent stays blocked. `
+                + 'Either capture it in the template under a variable tagged sensitive: in manifest.yaml (then Anonymize replaces it), '
+                + 'or accept it in guard.yaml (gottp guard accept, with the value, kind and your name).');
+        }
+        return notes;
+    }
+
+    const api = { TARGET, OFF, personNotes, modelContextOf, argsOf, buildTools, Guard, Controller, docNotes, probeTemplate, preview };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     } else {

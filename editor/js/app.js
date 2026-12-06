@@ -2646,9 +2646,11 @@ class GottpEditor {
                 });
                 row.appendChild(btn);
             } else {
-                const hint = document.createElement('p');
-                hint.textContent = 'Accept each finding (Sample guard…) or anonymize the sample.';
-                row.appendChild(hint);
+                for (const note of EditorWebMCP.personNotes(b.findings)) {
+                    const hint = document.createElement('p');
+                    hint.textContent = note;
+                    row.appendChild(hint);
+                }
             }
             list.appendChild(row);
         }

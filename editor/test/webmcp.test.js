@@ -663,3 +663,87 @@ test('name masks: never the raw name, and a tab named like a mask gets another',
     assert.equal(r.text, CLEAN);
     assert.equal((await toolsOf(page).read_input.execute({ name: 'input 2' })).text, CLEAN);
 }));
+
+// ---- Review round 3 (#611) -------------------------------------------------
+
+/** answers runs the four guarded tools that return input data, after set_template with tpl. */
+async function answers(tools, tpl, name) {
+    assert.equal((await tools.set_template.execute({ template: tpl })).ok, true);
+    const out = {};
+    for (const n of ['read_input', 'check_template', 'get_results', 'heuristic_draft']) {
+        out[n] = await tools[n].execute(n === 'read_input' ? { name } : {});
+    }
+    return out;
+}
+
+const HIT = '<group name="h">\nhostname {{ username | re("e.*") }}\n</group>';
+const MISS = '<group name="h">\nhostname {{ username | re("x.*") }}\n</group>';
+
+test('scratch pad: the agent\'s template can\'t change what a blocked result says (no prefix oracle)', withEngine(async (t, bridge) => {
+    const page = fakePage(bridge, { a: 'hostname edge-gw-acme\ninterface Gi0/1\n mtu 1500\n' });
+    const tools = toolsOf(page);
+    const hit = await answers(tools, HIT, 'a');
+    const miss = await answers(tools, MISS, 'a');
+    assert.equal(hit.read_input.blocked, true);
+    assert.deepEqual(hit, miss);
+    assert.deepEqual(hit.read_input.findings, [{ input: 'a', line: 1, kind: 'hostname', value: '***' }]);
+    // With nothing else blocking, the agent's template may still block.
+    const clean = fakePage(bridge, { a: 'Interface Gi0/1 is up\n' });
+    const ct = toolsOf(clean);
+    await ct.set_template.execute({ template: '<group name="h">\nInterface {{ username }} is {{ s }}\n</group>' });
+    const r = await ct.read_input.execute({ name: 'a' });
+    assert.equal(r.blocked, true);
+    assert.equal(r.findings[0].kind, 'username');
+}));
+
+test('library: the agent\'s template can\'t change what a blocked result says (no prefix oracle)', withEngine(async (t, bridge) => {
+    const SAMPLE = `${HOSTLINE}interface Gi0/1\n`;
+    const path = `${P}/samples/s1.txt`;
+    const lib = { files: probeLibrary(SAMPLE), paths: { s1: path } };
+    const page = fakePage(bridge, { s1: SAMPLE }, { library: lib });
+    lib.edited = () => ({ [`${P}/template.ttp`]: enc(page.st.template) });
+    const tools = toolsOf(page);
+    const hit = await answers(tools, HIT, 's1');
+    const miss = await answers(tools, MISS, 's1');
+    assert.equal(hit.read_input.blocked, true);
+    assert.deepEqual(hit, miss);
+    // Captured under the same name the probe uses: still the same answer.
+    const hit2 = await answers(tools, HIT.replace('username', 'hostname'), 's1');
+    assert.deepEqual(hit2, miss);
+    // The person's note still names the line Anonymize can't reach.
+    const c = new W.Controller({}, page);
+    await toolsOf(page, c.guard).read_input.execute({ name: 's1' });
+    assert.match(W.personNotes(c.blocked()[0].findings).join(' '), /Line 1 \(hostname\)/);
+}));
+
+test('library: a line the saved template doesn\'t capture survives Anonymize, and the person is told the two ways out', withEngine(async (t, bridge) => {
+    const SAMPLE = `${HOSTLINE}interface Gi0/1\n`;
+    const path = `${P}/samples/s1.txt`;
+    for (const tpl of ['<group void="">\nhostname {{ _start_ }}\n</group>\n<group name="i">\ninterface {{ name }}\n</group>\n', '<group name="i">\ninterface {{ name }}\n</group>\n']) {
+        const files = Object.assign(probeLibrary(SAMPLE), { [`${P}/template.ttp`]: enc(tpl) });
+        const key = (await bridge.engineNewKey()).result.key;
+        const an = await bridge.engineAnonymize(files, { paths: [path], key, by: 'Test Person', at: '2026-12-05T10:00:00Z' });
+        assert.equal(an.error, '');
+        const after = Object.assign({}, files, an.files || {});
+        const text = new TextDecoder().decode(after[path]);
+        assert.equal(text, SAMPLE, 'Anonymize changed the line after all');
+        const page = fakePage(bridge, { s1: text }, { library: { files: after, paths: { s1: path } } });
+        const c = new W.Controller({}, page);
+        const r = await toolsOf(page, c.guard).read_input.execute({ name: 's1' });
+        assert.equal(r.blocked, true);
+        assert.match(r.how_to_resolve, /sensitive: in manifest\.yaml, or accept it in guard\.yaml/);
+        assert.equal(JSON.stringify(r).includes('probeOnly'), false);
+        const [b] = c.blocked();
+        const notes = W.personNotes(b.findings);
+        assert.equal(notes.length, 1);
+        assert.match(notes[0], /^Line 1 \(hostname\): the saved template doesn't capture this line/);
+        assert.match(notes[0], /tagged sensitive: in manifest\.yaml/);
+        assert.match(notes[0], /accept it in guard\.yaml/);
+    }
+    // A finding the saved template captures gets the usual note.
+    const caught = probeLibrary(SAMPLE, 'sensitive:\n  sys.h: hostname\n');
+    const p2 = fakePage(bridge, { s1: SAMPLE }, { library: { files: caught, paths: { s1: path } } });
+    const c2 = new W.Controller({}, p2);
+    await toolsOf(p2, c2.guard).read_input.execute({ name: 's1' });
+    assert.deepEqual(W.personNotes(c2.blocked()[0].findings), ['Accept each finding (Sample guard…) or anonymize the sample.']);
+}));
