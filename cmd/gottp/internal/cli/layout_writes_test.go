@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -27,16 +28,23 @@ func TestExportBundleRecord(t *testing.T) {
 	root := sharedCopy(t)
 	out := filepath.Join(t.TempDir(), "bundles")
 	// Revision 2 adds a mandatory leaf to revision 1: an incompatible
-	// change, which stops the export until a person confirms it.
+	// change, which stops the export until a person confirms that
+	// revision. The proof still runs.
 	r := runIn(t, root, "", "export", "bundle", "--out", out, "--record", "example-os")
-	if r.code != 1 || !strings.Contains(r.stderr, "export again with --confirm-incompatible example-os-show-arp") || !strings.Contains(r.stdout, "NOT CONFIRMED") {
+	flag := regexp.MustCompile(`--confirm-incompatible (example-os-show-arp@[0-9-]+)`).FindStringSubmatch(r.stderr)
+	if r.code != 1 || flag == nil || !strings.Contains(r.stdout, "NOT CONFIRMED") || !strings.Contains(r.stdout, "ok   example-os/2-0/show-arp") {
 		t.Fatalf("unconfirmed: %+v", r)
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Fatalf("an unconfirmed export wrote %s: %v", out, err)
 	}
-	r = runIn(t, root, "", "export", "bundle", "--out", out, "--record", "--confirm-incompatible", "example-os-show-arp", "--confirm-incompatible", "example-os-show-nothing", "example-os")
-	if r.code != 0 || !strings.Contains(r.stderr, "warning: --confirm-incompatible example-os-show-nothing: the export has no module of that name") || !strings.Contains(r.stdout, "2.0.0: an incompatible change, confirmed") {
+	// The module alone confirms nothing.
+	r = runIn(t, root, "", "export", "bundle", "--out", out, "--record", "--confirm-incompatible", "example-os-show-arp", "example-os")
+	if r.code == 0 {
+		t.Fatalf("a module-only confirmation: %+v", r)
+	}
+	r = runIn(t, root, "", "export", "bundle", "--out", out, "--record", "--confirm-incompatible", flag[1], "--confirm-incompatible", "example-os-show-nothing@2026-01-01", "example-os")
+	if r.code != 0 || !strings.Contains(r.stderr, "warning: --confirm-incompatible example-os-show-nothing@2026-01-01: the export labels no incompatible revision of that name") || !strings.Contains(r.stdout, "2.0.0: an incompatible change, confirmed") {
 		t.Fatalf("export: %+v", r)
 	}
 	rec := readFile(t, filepath.Join(root, "example-os/commands/show-arp/schema.yaml"))
@@ -73,7 +81,7 @@ func TestExportBundleRecord(t *testing.T) {
 	}
 	// Without --record the library isn't touched, and the output says so.
 	plain := sharedCopy(t)
-	r = runExport(t, plain, "--out", filepath.Join(t.TempDir(), "b"), "--confirm-incompatible", "example-os-show-arp", "example-os")
+	r = runExport(t, plain, "--out", filepath.Join(t.TempDir(), "b"), "--confirm-incompatible", flag[1], "example-os")
 	if r.code != 0 || !strings.Contains(r.stdout, "pass --record to record them") {
 		t.Errorf("without --record: %+v", r)
 	}

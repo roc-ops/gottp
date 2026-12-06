@@ -38,6 +38,9 @@ type RevisionLabel struct {
 	// parser.ChangeCompatible (a minor step) or parser.ChangeIncompatible
 	// (the next free major).
 	Class string `json:"class"`
+	// StepFrom is, for a patch or minor step, the label of the revision
+	// the step was taken on: the highest of the base's major line.
+	StepFrom string `json:"step_from,omitempty"`
 	// BasedOn is the label of the revision it was compared against: the
 	// revision its draft was based on (Draft.BasedOn); empty for the
 	// first, and for one with no based_on to compare against.
@@ -120,9 +123,15 @@ type moduleLabels struct {
 	drafts    map[int]Draft
 	hist      map[string]string
 	histLabel map[string]labelInfo
-	confirm   bool
-	raise     string
-	fsys      fs.FS
+	// confirm and raise are a person's confirmations and raises of this
+	// module's revisions, by date; raised records the raises used.
+	confirm map[string]bool
+	raise   map[string]string
+	raised  map[string]bool
+	fsys    fs.FS
+	// prev is the folder of the previous bundles (BundleOptions.Previous),
+	// or nil: the text of a revision only its history has.
+	prev fs.FS
 
 	nodes  []*labelNode
 	byDate map[string]*labelNode
@@ -178,15 +187,42 @@ func (m *moduleLabels) label(groups []*revisionGroup) []parser.Problem {
 			n.text, n.digest = m.revisionText(r)
 		}
 	}
-	for date, digest := range m.hist {
-		if m.byDate[date] == nil {
-			n := node(date)
-			n.digest = digest
-			for _, x := range m.nodes {
-				if x.digest == digest && x.text != "" {
-					n.text = x.text
-				}
+	// A revision only the previous bundle's history has: published (maybe
+	// with no record), so a later revision is never the module's first.
+	// Its numbers are the library revisions whose bundle module has its
+	// digest; its text theirs, or its file in the previous bundle.
+	assigned := map[int]bool{}
+	for _, n := range m.nodes {
+		for r := range n.numbers {
+			assigned[r] = true
+		}
+	}
+	byDigest := map[string][]int{}
+	texts := map[string]string{}
+	if m.cmd != nil {
+		for _, r := range sortedNumbers(m.cmd.schemaFiles) {
+			if text, digest := m.revisionText(r); digest != "" {
+				byDigest[digest] = append(byDigest[digest], r)
+				texts[digest] = text
 			}
+		}
+	}
+	for _, date := range sortedNames(m.hist) {
+		if m.byDate[date] != nil {
+			continue
+		}
+		digest := m.hist[date]
+		n := node(date)
+		n.digest = digest
+		for _, r := range byDigest[digest] {
+			if !assigned[r] {
+				n.numbers[r] = true
+				assigned[r] = true
+			}
+		}
+		n.text = texts[digest]
+		if n.text == "" {
+			n.text = m.previousText(date, digest)
 		}
 	}
 	for _, n := range m.nodes {
@@ -267,7 +303,7 @@ func (m *moduleLabels) label(groups []*revisionGroup) []parser.Problem {
 	// Label, in an order where a revision's base comes first.
 	todo := map[*labelNode]bool{}
 	for _, n := range m.nodes {
-		if !n.fixed && (n.group != nil || n.recorded) {
+		if !n.fixed {
 			todo[n] = true
 		}
 	}
@@ -321,6 +357,27 @@ func (m *moduleLabels) resolveBase(b int) (*labelNode, string) {
 	return nil, "the revision its draft was based on was never published, nor anything it was based on"
 }
 
+// previousText is the text of module@date in the previous bundle,
+// normalised as its digest is, when it is there and has that digest.
+func (m *moduleLabels) previousText(date, digest string) string {
+	if m.prev == nil {
+		return ""
+	}
+	data, err := fs.ReadFile(m.prev, path.Join(m.plat.Dir, BundleYANGDir, m.module+"@"+date+".yang"))
+	if err != nil {
+		return ""
+	}
+	line := "\n  revision " + date + ";\n"
+	if strings.Count(string(data), line) != 1 {
+		return ""
+	}
+	norm := strings.Replace(string(data), line, "", 1)
+	if sum := sha256.Sum256([]byte(norm)); "sha256:"+hex.EncodeToString(sum[:]) != digest {
+		return ""
+	}
+	return norm
+}
+
 // revisionText is revision number r's bundle module, normalised, and its
 // digest; empty when it can't be read or transformed.
 func (m *moduleLabels) revisionText(r int) (string, string) {
@@ -369,7 +426,7 @@ func (m *moduleLabels) compute(n *labelNode) string {
 	finish := func() string {
 		n.label, n.incompatible = rl.Label, rl.Incompatible
 		if rl.Incompatible {
-			rl.Confirmed = m.confirm || rl.Raised
+			rl.Confirmed = m.confirm[n.date] || rl.Raised
 		}
 		return ""
 	}
@@ -380,7 +437,15 @@ func (m *moduleLabels) compute(n *labelNode) string {
 			labelled = append(labelled, x)
 		}
 	}
-	if len(labelled) == 0 {
+	earlier := false
+	for _, x := range m.nodes {
+		earlier = earlier || x.date < n.date
+	}
+	if len(labelled) == 0 && !earlier {
+		if c, ok := m.raise[n.date]; ok {
+			m.raised[n.date] = true
+			return fmt.Sprintf("%s@%s: it is the module's first revision, 1.0.0, compared against nothing, so there is no class to raise (asked for %s)", m.module, n.date, c)
+		}
 		rl.Label, rl.Class = "1.0.0", LabelFirst
 		return finish()
 	}
@@ -404,6 +469,8 @@ func (m *moduleLabels) compute(n *labelNode) string {
 	switch {
 	case n.baseProblem != "":
 		reason(n.baseProblem + ": it counts as incompatible")
+	case base == nil && len(labelled) == 0:
+		reason("a revision of the module was published before it, and none has a label to compare it against: it counts as incompatible")
 	case base == nil:
 		reason("no based_on is recorded for it, so gottp can't tell which revision it follows: it counts as incompatible")
 	case base.label == "":
@@ -476,9 +543,9 @@ func (m *moduleLabels) compute(n *labelNode) string {
 		case parser.ChangeIncompatible:
 			major()
 		case parser.ChangeCompatible:
-			rl.Label, rl.Class = fmt.Sprintf("%d.%d.0", hv[0], hv[1]+1), parser.ChangeCompatible
+			rl.Label, rl.Class, rl.StepFrom = fmt.Sprintf("%d.%d.0", hv[0], hv[1]+1), parser.ChangeCompatible, highest.label
 		default:
-			rl.Label, rl.Class = fmt.Sprintf("%d.%d.%d", hv[0], hv[1], hv[2]+1), parser.ChangePatch
+			rl.Label, rl.Class, rl.StepFrom = fmt.Sprintf("%d.%d.%d", hv[0], hv[1], hv[2]+1), parser.ChangePatch, highest.label
 		}
 	}, step)
 }
@@ -491,12 +558,13 @@ func (m *moduleLabels) raiseAndFinish(rl *RevisionLabel, finish func() string, m
 	if len(classes) > 0 {
 		class = classes[0]
 	}
-	if m.raise != "" {
+	if raise, ok := m.raise[rl.Date]; ok {
+		m.raised[rl.Date] = true
 		switch {
-		case parser.MoreSevere(class, m.raise):
-			return fmt.Sprintf("%s@%s: the classifier finds a %s change, and a person may raise a class but never lower one (asked for %s)", m.module, rl.Date, class, m.raise)
-		case parser.MoreSevere(m.raise, class):
-			class, rl.Raised = m.raise, true
+		case parser.MoreSevere(class, raise):
+			return fmt.Sprintf("%s@%s: the classifier finds a %s change, and a person may raise a class but never lower one (asked for %s)", m.module, rl.Date, class, raise)
+		case parser.MoreSevere(raise, class):
+			class, rl.Raised = raise, true
 		}
 	}
 	if set != nil {

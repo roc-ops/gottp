@@ -73,20 +73,23 @@ type BundleOptions struct {
 	// and revisions are found. A folder with no previous bundle starts a
 	// new history.
 	Previous fs.FS
-	// ConfirmIncompatible are the bundle modules ("<platform>-<command_stem>")
-	// whose incompatible revisions a person confirms (ADR 0006): every
-	// revision of each the export labels incompatible. A person step:
-	// never offered over MCP. An export that labels a revision
-	// incompatible with its module not named here writes nothing
-	// (BundleResult.Unconfirmed). A name no exported module has confirms
-	// nothing; a front end may warn of it.
+	// ConfirmIncompatible are the revisions, each "<module>@<date>" (the
+	// bundle module, <platform>-<command_stem>, and the date the export
+	// gives it, as RevisionLabel has them), whose incompatible label a
+	// person confirms (ADR 0006). A person step: never offered over MCP.
+	// An export that labels a revision incompatible and not named here
+	// writes nothing (BundleResult.Unconfirmed). A name of no revision the
+	// export labels incompatible confirms nothing; a front end may warn of
+	// it.
 	ConfirmIncompatible []string
-	// Raise raises the class of the revisions an export labels, by bundle
-	// module, to parser.ChangeCompatible or parser.ChangeIncompatible (a
-	// person's judgement that the change is more than the classifier
-	// finds). It never lowers one: a class above the raise is a problem.
-	// A raise to incompatible confirms it. A person step, as
-	// ConfirmIncompatible.
+	// Raise raises the class of revisions an export labels, each
+	// "<module>@<date>", to parser.ChangeCompatible or
+	// parser.ChangeIncompatible (a person's judgement that the change is
+	// more than the classifier finds). It never lowers one: a class above
+	// the raise is a problem, and so is a raise of a module's first
+	// revision (1.0.0, compared against nothing) or of a revision the
+	// export doesn't label. A raise to incompatible confirms it. A person
+	// step, as ConfirmIncompatible.
 	Raise map[string]string
 }
 
@@ -367,8 +370,16 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 	}
 	exportDate := opts.Now.UTC().Format(time.DateOnly)
 	for _, m := range sortedNames(opts.Raise) {
+		if !revisionRefRe.MatchString(m) {
+			return nil, fmt.Errorf("raise %q: name a revision as <module>@<date>", m)
+		}
 		if c := opts.Raise[m]; c != parser.ChangeCompatible && c != parser.ChangeIncompatible {
 			return nil, fmt.Errorf("raise %s to %q: a class is raised to %s or %s", m, c, parser.ChangeCompatible, parser.ChangeIncompatible)
+		}
+	}
+	for _, m := range opts.ConfirmIncompatible {
+		if !revisionRefRe.MatchString(m) {
+			return nil, fmt.Errorf("confirm %q: name a revision as <module>@<date>, as the export lists it", m)
 		}
 	}
 
@@ -406,6 +417,7 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		Platforms: []BundlePlatform{}, Problems: []parser.Problem{}, Warnings: []parser.Problem{}, Proof: []*parser.CheckResult{},
 		Publications: []PublicationRecord{}, Labels: []RevisionLabel{},
 	}
+	raised := map[string]bool{}
 	var jobs []includedParser
 	var pubs []PublicationRecord
 	var files []File
@@ -415,7 +427,7 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		b := buildBundle(lib, plat, opts, exportDate, digest, prev, res)
+		b := buildBundle(lib, plat, opts, exportDate, digest, prev, res, raised)
 		if b == nil {
 			continue
 		}
@@ -424,15 +436,9 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		jobs = append(jobs, b.parsers...)
 		pubs = append(pubs, b.pubs...)
 	}
-	built := map[string]bool{}
-	for _, b := range res.Platforms {
-		for _, m := range b.Modules {
-			built[m.Name] = true
-		}
-	}
 	for _, m := range sortedNames(opts.Raise) {
-		if !built[m] && len(res.Problems) == 0 {
-			res.Problems = append(res.Problems, parser.Problem{Path: m, Message: fmt.Sprintf("a raise names %s, and the export has no module of that name (a bundle module is <platform>-<command_stem>)", m)})
+		if !raised[m] && len(res.Problems) == 0 {
+			res.Problems = append(res.Problems, parser.Problem{Path: m, Message: fmt.Sprintf("a raise names %s, and the export labels no revision of that name (name it <module>@<date>, as the export lists it)", m)})
 		}
 	}
 	sort.SliceStable(res.Problems, func(i, j int) bool { return res.Problems[i].Path < res.Problems[j].Path })
@@ -450,11 +456,6 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 	if len(res.Problems) > 0 {
 		return res, nil
 	}
-	// An incompatible revision a person hasn't confirmed stops the export
-	// before anything is proved or written (ADR 0006).
-	if len(res.Unconfirmed()) > 0 {
-		return res, nil
-	}
 
 	passed := true
 	sort.Slice(jobs, func(i, j int) bool { return jobs[i].p.Dir < jobs[j].p.Dir })
@@ -467,7 +468,10 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		res.Proof = append(res.Proof, cr)
 		passed = passed && cr.Passed
 	}
-	if !passed {
+	// An incompatible revision a person hasn't confirmed stops the export
+	// after the proof, so both are reported together, and nothing is
+	// written (ADR 0006).
+	if !passed || len(res.Unconfirmed()) > 0 {
 		return res, nil
 	}
 
@@ -553,7 +557,10 @@ type revisionGroup struct {
 
 // buildBundle builds plat's bundle, recording it (and any problem) in res.
 // It returns nil when a problem stopped it.
-func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, digest string, prev *bundleManifest, res *BundleResult) *builtBundle {
+//
+// raised collects the raises (BundleOptions.Raise) a module's labelling
+// used.
+func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, digest string, prev *bundleManifest, res *BundleResult, raised map[string]bool) *builtBundle {
 	base := opts.NamespaceBase
 	if base == "" {
 		base = plat.NamespaceBase(lib.Config)
@@ -681,9 +688,21 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	current := map[string]bool{}
 	history := historyOf(prev)
 	histLabels := historyLabelsOf(prev)
-	confirm := map[string]bool{}
-	for _, m := range opts.ConfirmIncompatible {
-		confirm[m] = true
+	confirm := map[string]map[string]bool{}
+	for _, ref := range opts.ConfirmIncompatible {
+		m, d := splitRevisionRef(ref)
+		if confirm[m] == nil {
+			confirm[m] = map[string]bool{}
+		}
+		confirm[m][d] = true
+	}
+	raise := map[string]map[string]string{}
+	for ref, c := range opts.Raise {
+		m, d := splitRevisionRef(ref)
+		if raise[m] == nil {
+			raise[m] = map[string]string{}
+		}
+		raise[m][d] = c
 	}
 	for _, mb := range builds {
 		module := mb.mod.Name
@@ -720,7 +739,13 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		// Revision labels (ADR 0006).
 		ml := &moduleLabels{plat: plat, module: module, stem: mb.stem, namespace: mb.mod.Namespace,
 			cmd: lib.asm.commands[plat.Dir+"/"+mb.stem], records: records, hist: history[module],
-			histLabel: histLabels[module], confirm: confirm[module], raise: opts.Raise[module], fsys: lib.asm.fsys}
+			histLabel: histLabels[module], confirm: confirm[module], raise: raise[module], raised: map[string]bool{},
+			fsys: lib.asm.fsys, prev: opts.Previous}
+		defer func() {
+			for d := range ml.raised {
+				raised[module+"@"+d] = true
+			}
+		}()
 		if ml.cmd != nil && ml.cmd.revisions != nil {
 			ml.drafts = ml.cmd.revisions.Drafts
 		}
@@ -1280,6 +1305,15 @@ func parseBundleManifest(data []byte) (*bundleManifest, error) {
 		}
 	}
 	return &bm, nil
+}
+
+// revisionRefRe matches a revision named as <module>@<date>.
+var revisionRefRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*@[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+
+// splitRevisionRef splits <module>@<date>.
+func splitRevisionRef(ref string) (string, string) {
+	i := strings.LastIndex(ref, "@")
+	return ref[:i], ref[i+1:]
 }
 
 var (

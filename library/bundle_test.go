@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"reflect"
 	"regexp"
 	"strings"
@@ -101,12 +102,37 @@ func bundleLibrary(t *testing.T) fstest.MapFS {
 
 func exportOpts(platforms ...string) library.BundleOptions {
 	// The fixtures' modules have revisions with no based_on (made before
-	// it was recorded), each incompatible: confirmed here, as a person
-	// would (ADR 0006); the labelling tests leave them unconfirmed.
-	return library.BundleOptions{Platforms: platforms, GottpVersion: "v0.5.0", Now: exportNow, ConfirmIncompatible: []string{
-		"example-os-show-arp", "example-os-show-interfaces-brief", "example-os-show-clock", "example-os-show-version",
-		"example-os-interfaces-with-version", "other-os-show-arp", "other-os-show-interfaces-brief", "other-os-show-version",
-	}}
+	// it was recorded), each incompatible: exportBundle confirms what such
+	// an export lists, as a person would (ADR 0006); the labelling tests
+	// (labels_test.go) confirm nothing on their own.
+	return library.BundleOptions{Platforms: platforms, GottpVersion: "v0.5.0", Now: exportNow, ConfirmIncompatible: []string{autoConfirm}}
+}
+
+// autoConfirm, in BundleOptions.ConfirmIncompatible, makes exportBundle
+// confirm every incompatible revision the export lists.
+const autoConfirm = "auto-confirm@0000-00-00"
+
+// exportBundle is library.ExportBundle, confirming every incompatible
+// revision the export lists when opts asks for it (autoConfirm).
+func exportBundle(f fs.FS, opts library.BundleOptions) (*library.BundleResult, error) {
+	auto := false
+	var keep []string
+	for _, c := range opts.ConfirmIncompatible {
+		if c == autoConfirm {
+			auto = true
+			continue
+		}
+		keep = append(keep, c)
+	}
+	opts.ConfirmIncompatible = keep
+	res, err := library.ExportBundle(f, opts)
+	if err != nil || !auto || len(res.Unconfirmed()) == 0 {
+		return res, err
+	}
+	for _, l := range res.Unconfirmed() {
+		opts.ConfirmIncompatible = append(opts.ConfirmIncompatible, l.Module+"@"+l.Date)
+	}
+	return library.ExportBundle(f, opts)
 }
 
 // checkBundleJSON validates a bundle result's JSON against the published
@@ -132,7 +158,7 @@ func checkBundleJSON(t *testing.T, res *library.BundleResult) {
 
 func mustExport(t *testing.T, f fstest.MapFS, opts library.BundleOptions) *library.BundleResult {
 	t.Helper()
-	res, err := library.ExportBundle(f, opts)
+	res, err := exportBundle(f, opts)
 	if err != nil {
 		t.Fatalf("ExportBundle: %v", err)
 	}
@@ -437,7 +463,7 @@ func TestExportBundleProofPerSoftwareVersion(t *testing.T) {
 		return bytes.Replace(text, []byte("leaf interface {\n        type string;"), []byte("leaf interface {\n        type int64;"), 1)
 	})
 	defer restore()
-	res, err := library.ExportBundle(f, exportOpts("example-os"))
+	res, err := exportBundle(f, exportOpts("example-os"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -938,7 +964,7 @@ func exportErr(f, prev fstest.MapFS, now time.Time) error {
 	opts := exportOpts("example-os")
 	opts.Previous = prev
 	opts.Now = now
-	_, err := library.ExportBundle(f, opts)
+	_, err := exportBundle(f, opts)
 	return err
 }
 
@@ -1045,7 +1071,7 @@ func TestExportBundleLastDate(t *testing.T) {
 	divergeArp(t, f, "2026-11-25")
 	opts := exportOpts("example-os")
 	opts.Now = time.Date(9999, 12, 31, 12, 0, 0, 0, time.UTC)
-	res, err := library.ExportBundle(f, opts)
+	res, err := exportBundle(f, opts)
 	if err != nil || res.Passed || !strings.Contains(fmt.Sprint(res.Problems), "no revision date is left after 9999-12-31") {
 		t.Errorf("want a problem, got %v %+v", err, res)
 	}
@@ -1096,7 +1122,7 @@ func TestExportBundlePreviousOfAnotherLibrary(t *testing.T) {
 	}
 	opts := exportOpts("example-os")
 	opts.Previous = prev
-	if _, err := library.ExportBundle(f, opts); err == nil || !strings.Contains(err.Error(), "not this library") {
+	if _, err := exportBundle(f, opts); err == nil || !strings.Contains(err.Error(), "not this library") {
 		t.Fatalf("want a refusal, got %v", err)
 	}
 }
@@ -1155,7 +1181,7 @@ func TestExportBundleProofCatchesABrokenRewrite(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			restore := library.BreakRewriteForTest(br.rebind, br.mod)
 			defer restore()
-			res, err := library.ExportBundle(f, exportOpts("example-os"))
+			res, err := exportBundle(f, exportOpts("example-os"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1195,7 +1221,7 @@ func TestExportBundleProofCatchesABrokenRewrite(t *testing.T) {
 func TestExportBundleProofNeedsApprovedOutput(t *testing.T) {
 	f := bundleLibrary(t)
 	delete(f, "example-os/commands/show-arp/expected/2-0/edge-1.json")
-	res, err := library.ExportBundle(f, exportOpts("example-os"))
+	res, err := exportBundle(f, exportOpts("example-os"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1257,7 +1283,7 @@ func TestRebindTemplate(t *testing.T) {
 // passed.
 func problemsOf(t *testing.T, f fstest.MapFS, platform string) []string {
 	t.Helper()
-	res, err := library.ExportBundle(f, exportOpts(platform))
+	res, err := exportBundle(f, exportOpts(platform))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1410,7 +1436,7 @@ func TestExportBundleGuard(t *testing.T) {
 	const schema = "example-os/2-0/show-arp/schema.yang"
 	f := bundleLibrary(t)
 	replaceInView(f, schema, "\n  container show-arp {\n    config false;", "\n  container show-arp {\n    config false;\n    description \"seen on edge 10.20.30.40\";")
-	res, err := library.ExportBundle(f, exportOpts("example-os"))
+	res, err := exportBundle(f, exportOpts("example-os"))
 	blocked, ok := guard.IsBlocked(err)
 	if !ok {
 		t.Fatalf("want a guard block, got %v %+v", err, res)
@@ -1429,7 +1455,7 @@ func TestExportBundleGuard(t *testing.T) {
 	// An acceptance of the schema file it came from covers it.
 	accept := []byte("format_version: 1\naccepted:\n  - value: 10.20.30.40\n    kind: ipv4\n    scope: schema.yang\n    reason: lab address\n    accepted_by: Example Person\n    accepted_at: 2026-12-01T10:00:00Z\n")
 	placeView(f, parser.File{Path: "example-os/2-0/show-arp/guard.yaml", Data: accept})
-	res, err = library.ExportBundle(f, exportOpts("example-os"))
+	res, err = exportBundle(f, exportOpts("example-os"))
 	if err != nil || !res.Passed || res.Guard.Accepted != 1 {
 		var b *guard.Blocked
 		errors.As(err, &b)
@@ -1438,12 +1464,12 @@ func TestExportBundleGuard(t *testing.T) {
 
 	// A revision both versions share needs both parsers' acceptances.
 	replaceInView(f, "example-os/1-2-3-a/show-arp/schema.yang", "\n  container show-arp {\n    config false;", "\n  container show-arp {\n    config false;\n    description \"seen on edge 10.20.30.40\";")
-	res, err = library.ExportBundle(f, exportOpts("example-os"))
+	res, err = exportBundle(f, exportOpts("example-os"))
 	if blocked, ok := guard.IsBlocked(err); !ok || len(blocked.Findings) != 1 || blocked.Findings[0].File != "example-os/yang/example-os-show-arp@2026-12-02.yang" {
 		t.Fatalf("one parser's acceptance covered a shared revision: %v %+v", err, res)
 	}
 	placeView(f, parser.File{Path: "example-os/1-2-3-a/show-arp/guard.yaml", Data: accept})
-	if res, err := library.ExportBundle(f, exportOpts("example-os")); err != nil || !res.Passed {
+	if res, err := exportBundle(f, exportOpts("example-os")); err != nil || !res.Passed {
 		t.Fatalf("both acceptances: %v", err)
 	}
 }
@@ -1457,13 +1483,13 @@ func TestExportBundleInvocationErrors(t *testing.T) {
 		"no clock":         {Platforms: []string{"example-os"}, GottpVersion: "v0.5.0"},
 		"bad base":         {Platforms: []string{"example-os"}, GottpVersion: "v0.5.0", Now: exportNow, NamespaceBase: "urn:a b"},
 	} {
-		if _, err := library.ExportBundle(f, opts); err == nil {
+		if _, err := exportBundle(f, opts); err == nil {
 			t.Errorf("%s: want an error", name)
 		}
 	}
 	f["example-os/commands/show-arp/stray.txt"] = &fstest.MapFile{Data: []byte("x")}
 	var le *parser.LoadError
-	if _, err := library.ExportBundle(f, exportOpts("example-os")); !errors.As(err, &le) {
+	if _, err := exportBundle(f, exportOpts("example-os")); !errors.As(err, &le) {
 		t.Errorf("a broken library: want a *parser.LoadError, got %v", err)
 	}
 }

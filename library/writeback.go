@@ -777,12 +777,20 @@ func (w *writeback) emit(in *intent) error {
 }
 
 // recordBasedOn records in schema.yaml, for a revision this write
-// creates, the revision the parser had before (ADR 0006: its draft's
-// based_on), which its label is classified against when it is published.
-// A parser with no revision before (a module's first) records none, and a
-// revision changed in place keeps the one it has.
+// creates, the revision it was made from (ADR 0006: its draft's
+// based_on), which its label is classified against when it is published:
+// the revision the parser had before, or, for a parser that had none (a
+// new software version of the command), the revision of the nearest
+// software version that has one, by the rule sample add uses (natural
+// sort, lower first, then higher; never unknown). A module's first
+// revision records none, and a revision changed in place keeps the one it
+// has.
 func (w *writeback) recordBasedOn(in *intent) error {
-	if in.p.schema == 0 || in.schema == in.p.schema {
+	base := in.p.schema
+	if base == 0 {
+		base = w.nearestRevision(in)
+	}
+	if base == 0 || in.schema == base {
 		return nil
 	}
 	p := in.cdir + "/" + RevisionsFile
@@ -804,9 +812,48 @@ func (w *writeback) recordBasedOn(in *intent) error {
 	if rc.Drafts == nil {
 		rc.Drafts = map[int]Draft{}
 	}
-	rc.Drafts[in.schema] = Draft{BasedOn: in.p.schema}
+	rc.Drafts[in.schema] = Draft{BasedOn: base}
 	d.changed = true
 	return nil
+}
+
+// nearestRevision is the revision of in's command that the nearest other
+// software version of the platform uses (seedVersion's rule), or 0.
+func (w *writeback) nearestRevision(in *intent) int {
+	sv := ""
+	switch {
+	case in.m != nil:
+		sv = in.m.SoftwareVersion
+	case in.listDoc != nil:
+		sv = in.listDoc.value.(*VersionList).SoftwareVersion
+	}
+	if sv == "" || sv == parser.UnknownSoftwareVersion {
+		return 0
+	}
+	var lower, higher *versionListFile
+	for _, vl := range w.a.lists {
+		v := vl.list.SoftwareVersion
+		if vl.platform != in.plat || vl.folder == in.folder || v == parser.UnknownSoftwareVersion || vl.list.Commands[in.stem].Schema == 0 {
+			continue
+		}
+		switch {
+		case naturalLess(v, sv):
+			if lower == nil || naturalLess(lower.list.SoftwareVersion, v) {
+				lower = vl
+			}
+		case naturalLess(sv, v):
+			if higher == nil || naturalLess(v, higher.list.SoftwareVersion) {
+				higher = vl
+			}
+		}
+	}
+	if lower == nil {
+		lower = higher
+	}
+	if lower == nil {
+		return 0
+	}
+	return lower.list.Commands[in.stem].Schema
 }
 
 // put adds a file to write, once per path.
