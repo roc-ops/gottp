@@ -455,6 +455,9 @@ func (c *xctx) recordStep(e *xStep, n *xnode) xval {
 		}
 		return nodesVal([]*xnode{n}, false)
 	case axParent:
+		if n.root && e.qn.kind != qnName {
+			return nodesVal(nil, false) // the root has no parent
+		}
 		if e.qn.kind == qnName || n.parent == nil {
 			// yangson fails on a named parent step; above the record the
 			// tree is not known.
@@ -596,13 +599,25 @@ func (c *xctx) children(n *xnode, qn xqname, kids []*xnode) ([]*xnode, bool) {
 		return kids, false
 	}
 	m, ok := n.value.(map[string]interface{})
+	holder := n.entry
+	if n.root && c.doc != nil && qn.prefix != "\x00" {
+		// The root of a whole document: the module the name test names
+		// holds the node.
+		mod, known := c.qnModule(qn)
+		if !known {
+			return kids, false
+		}
+		if m, holder, ok = c.doc.module(mod, m); holder == nil {
+			return kids, true // no module of the document: no node
+		}
+	}
 	if !ok {
 		if n.entry != nil && n.entry.Dir == nil {
 			return kids, true // a leaf has no children
 		}
 		return kids, false
 	}
-	child, ok := lookupChild(n.entry, name)
+	child, ok := lookupChild(holder, name)
 	if !ok {
 		return kids, false
 	}
@@ -619,6 +634,16 @@ func (c *xctx) children(n *xnode, qn xqname, kids []*xnode) ([]*xnode, bool) {
 		}
 	}
 	v, present := m[name]
+	if !present && c.doc != nil {
+		// A whole document: another module's data is as RFC 7951 has
+		// it, where a node of an augment's module is "<module>:<name>".
+		if cm, ok := c.entryModule(child); ok {
+			v, present = m[cm+":"+name]
+		}
+		if !present {
+			return c.doc.absent(c, n, holder, name, child, kids)
+		}
+	}
 	if !present {
 		// An absent node is not known to be absent: another group, input
 		// or processing step may provide it, a leaf may have a default

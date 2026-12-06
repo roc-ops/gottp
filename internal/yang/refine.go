@@ -33,6 +33,11 @@ type nodeProps struct {
 	// is then required of the node and the nodes under it, and their
 	// counts are not checked.
 	skip bool
+	// musts are the node's must statements (RFC 7950 7.5.3), its own and
+	// those refines add (must.go). mustDeviated is set when a deviation
+	// adds, replaces or deletes one, which the validator doesn't apply.
+	musts        []*mustCond
+	mustDeviated bool
 }
 
 // props returns entry's nodeProps, computing them on first use.
@@ -57,11 +62,25 @@ func (v *Validator) props(entry *yang.Entry) *nodeProps {
 	if len(refines) > 0 && v.moduleSet != nil && v.moduleSet.isDeviated(entry) {
 		p.skip = true
 	}
+	p.musts = ownMusts(entry)
 	for _, r := range refines {
 		if !p.apply(r, entry) {
 			p.skip = true
 		}
+		for _, m := range r.Must {
+			if m != nil {
+				p.musts = append(p.musts, newMust(r, m.Statement(), m.Name))
+			}
+		}
 	}
+	if len(p.musts) > 0 {
+		if ns, ok := entryModule(entry); ok {
+			for _, m := range p.musts {
+				m.defNS = ns
+			}
+		}
+	}
+	p.mustDeviated = v.moduleSet != nil && v.moduleSet.mustDeviated(entry)
 	actual, _ := v.propsMap.LoadOrStore(entry, p)
 	return actual.(*nodeProps)
 }

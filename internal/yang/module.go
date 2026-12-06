@@ -22,6 +22,7 @@ type ModuleSet struct {
 	orphans         map[string][]string   // module not loaded -> loaded submodules that belong to it
 	ambiguous       map[string][]string   // prefix several modules claim -> those modules, sorted
 	deviated        map[*yang.Entry]bool  // entries a deviation changes
+	mustDeviations  map[*yang.Entry]bool  // entries a deviation changes the must statements of
 	features        map[string]bool       // supported features ("module:feature"); nil: not evaluated (SetFeatures)
 	unknownFeatures []string              // the names SetFeatures was given that no module defines
 	// unmetFeatures are the features SetFeatures was given whose own
@@ -161,10 +162,14 @@ func (ms *ModuleSet) ProcessAllModules() (err error) {
 	ms.ambiguous = make(map[string][]string)
 	ms.assignPrefixes(modulePrefixes)
 	ms.deviated = map[*yang.Entry]bool{}
+	ms.mustDeviations = map[*yang.Entry]bool{}
 	for _, entry := range ms.schemas {
 		for _, d := range entry.Deviations {
 			if target := entry.Find(d.DeviatedPath); target != nil {
 				ms.deviated[target] = true
+				if deviatesMust(d.Entry) {
+					ms.mustDeviations[target] = true
+				}
 			}
 		}
 	}
@@ -359,6 +364,33 @@ func (ms *ModuleSet) patternModifier(p string) (invert, ambiguous bool) {
 	defer ms.mu.RUnlock()
 	use := ms.patternUses[p]
 	return use == patternInverted, use == patternPlain|patternInverted
+}
+
+// mustDeviated reports whether a deviation changes entry's must
+// statements.
+func (ms *ModuleSet) mustDeviated(entry *yang.Entry) bool {
+	ms.mu.RLock()
+	defer ms.mu.RUnlock()
+	return ms.mustDeviations[entry]
+}
+
+// deviatesMust reports whether the deviation d (its entry) has a deviate
+// with a must statement.
+func deviatesMust(d *yang.Entry) bool {
+	if d == nil || d.Node == nil || d.Node.Statement() == nil {
+		return false
+	}
+	for _, dv := range d.Node.Statement().SubStatements() {
+		if dv.Keyword != "deviate" {
+			continue
+		}
+		for _, sub := range dv.SubStatements() {
+			if sub.Keyword == "must" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isDeviated reports whether a deviation changes entry.

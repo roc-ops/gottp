@@ -80,19 +80,21 @@
 // The validator is the one behind gate 2 and gottp's ParseWithValidation.
 // The gaps with standard models roc-ops/gottp#635 tracked are fixed (G3 in
 // roc-ops/gottp#634; leafrefs, RFC 7951's encodings, the config/state
-// choice and the missing node's path in #635). A document that passes is
-// not proof of what this leaves unchecked:
+// choice and the missing node's path in #635), and so are those #652
+// tracked: when and must statements are decided over the whole document
+// (an absolute path starts at its root, across modules, and a node the
+// document doesn't hold is absent, a non-presence container existing
+// empty), must statements are checked, and a union's decimal64 member
+// holds a value to its fraction-digits. A document that passes is not
+// proof of what this leaves unchecked:
 //
-//   - A when that reads a node the document doesn't hold, or reads through
-//     an absolute path or above its node's ancestors (another module's
-//     data among them), is undecided: the node under it is then neither
-//     required nor refused. The evaluator treats data as a parse's
-//     partial records, where such a node may exist after all.
-//     OpenConfig's when statements read sibling leaves, which a document
-//     usually holds.
-//   - must statements are not checked, nor are defaults supplied.
-//   - A union's decimal64 member type doesn't hold a value to its
-//     fraction-digits (a decimal64 leaf's own type does).
+//   - Defaults are not supplied. A when or must that reads an absent leaf
+//     or leaf-list with a default (its own or its type's) is undecided,
+//     as is one using XPath the evaluator doesn't decide (a wildcard, an
+//     ancestor axis, a comparison where XPath 1.0 and yangson differ, or
+//     more than 16384 nodes). An undecided when or must is never passed:
+//     it gives a RuleYANGWarning error saying what isn't checked, so the
+//     document isn't valid.
 //
 // # Messages echo data
 //

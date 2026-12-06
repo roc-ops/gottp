@@ -19,7 +19,8 @@ type entryInfo struct {
 	// augment, choice or case that adds it (see conditions.go).
 	conds map[string]*condSet
 	// condsBelow is set when a node under the entry (at any depth) has
-	// conditions, so its data nodes are needed to evaluate them.
+	// conditions or must statements, so its data nodes are needed to
+	// evaluate them.
 	condsBelow bool
 	// keys holds the key leaves of a list entry (RFC 7950 7.8.2).
 	keys []string
@@ -64,7 +65,9 @@ func (v *Validator) info(entry *yang.Entry) *entryInfo {
 		if ei.condsBelow {
 			break
 		}
-		if child := entry.Dir[name]; child.Dir != nil && child != entry {
+		child := entry.Dir[name]
+		ei.condsBelow = v.props(child).hasMusts()
+		if !ei.condsBelow && child.Dir != nil && child != entry {
 			ei.condsBelow = v.condsBelow(child, 0)
 		}
 	}
@@ -150,14 +153,14 @@ func (v *Validator) nonPresence(entry *yang.Entry) bool {
 }
 
 // condsBelow reports whether entry or a node under it has children with
-// conditions. It doesn't use info, which calls it, to keep the recursion
+// conditions or must statements. It doesn't use info, which calls it, to keep the recursion
 // out of the cache.
 func (v *Validator) condsBelow(entry *yang.Entry, depth int) bool {
 	if depth > 64 {
 		return true
 	}
 	for name, child := range entry.Dir {
-		if v.conditionsOf(entry, name) != nil {
+		if v.conditionsOf(entry, name) != nil || v.props(child).hasMusts() {
 			return true
 		}
 		if child.Dir != nil && v.condsBelow(child, depth+1) {

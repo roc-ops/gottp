@@ -32,6 +32,9 @@ import (
 //     members rather than in document order. Those are unknown, as is a
 //     node-set larger than maxWhenNodes, which keeps a when that reaches
 //     a long list of sibling entries from making validation quadratic.
+//     Over a record that is a whole document (the yang package), absent
+//     nodes and absolute paths are decided (xdoc.go). Whatever stays
+//     unknown in a when or must is reported, never passed (#652).
 //   - Over a whole instance (validate_yangson's port, xpath_ys.go): the
 //     evaluation is yangson's, with its Python semantics and the defaults
 //     it supplies lazily, and is unknown only where gottp can't tell what
@@ -107,6 +110,9 @@ type xnode struct {
 	// yi is the instance node, sn its schema node (the dummy's too).
 	yi *yinst
 	sn *ysNode
+	// root is set for the root of a whole document (xctx.doc): its
+	// children are the top-level nodes of every module.
+	root bool
 }
 
 type xkind uint8
@@ -178,6 +184,8 @@ type xctx struct {
 	modules map[*yang.Entry]string
 	// free, when set, holds contexts for predicates to reuse.
 	free *[]*xctx
+	// doc is set over a record that is a whole document (xdoc.go).
+	doc *xdoc
 }
 
 // getCtx is a context for a predicate's evaluations, from c.free if it
@@ -215,6 +223,9 @@ func (c *xctx) count(n int) bool {
 	*c.nodes += n
 	if c.ys != nil {
 		return *c.nodes <= maxYsNodes
+	}
+	if c.doc != nil {
+		return *c.nodes <= maxDocNodes
 	}
 	return *c.nodes <= maxWhenNodes
 }
@@ -698,6 +709,9 @@ func (c *xctx) recordSingle(e xexpr) *xnode {
 type xRoot struct{}
 
 func (e *xRoot) eval(c *xctx) xval {
+	if c.doc != nil {
+		return nodesVal([]*xnode{c.doc.root}, false)
+	}
 	if c.ys == nil {
 		return unknownVal // the tree above a record is not known
 	}
