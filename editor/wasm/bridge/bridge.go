@@ -405,7 +405,12 @@ func Writeback(files, changes Files, reads ...string) (Written, *Response) {
 	for _, p := range sortedPaths(changes) {
 		in = append(in, parser.File{Path: p, Data: changes[p]})
 	}
-	lib, _ := library.Load(files.FS())
+	// A library that doesn't load is never written: what a change does
+	// to the software versions that share a file can't be checked.
+	lib, err := library.Load(files.FS())
+	if err != nil {
+		return nil, failure(err)
+	}
 	real, err := library.Writeback(files.FS(), in)
 	if err != nil {
 		return nil, failure(err)

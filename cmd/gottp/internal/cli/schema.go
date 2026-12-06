@@ -54,7 +54,7 @@ func runSchemaInfer(_ context.Context, e *env, args []string) error {
 	replace := fl.Bool("replace", false, "replace an existing schema.yang")
 	revision := fl.String("revision", "", "the schema's revision date, YYYY-MM-DD (default: today, UTC)")
 	dryRun := fl.Bool("dry-run", false, "print the files that would be written and write nothing")
-	newNumber := fl.Bool("new-number", false, "when the template or revision is shared and the change fails for another software version that uses it, save the change as a new number for this software version only; the shared one stays as it was for the others")
+	newNumber := fl.Bool("new-number", false, "save a change to a template or revision other software versions share as a new number for this software version only, whether or not it would hold for them; the shared one stays as it was for the others (the answer to a refused shared change)")
 	jf := jsonInferFlags{
 		json:          fl.Bool("json", false, "infer from samples of the command's native JSON output (files), not from a parser"),
 		platform:      fl.String("platform", "", "with --json: the platform, as manifests name it (the module is <platform>-<command_stem>)"),

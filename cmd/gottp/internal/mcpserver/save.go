@@ -318,7 +318,7 @@ type saveInput struct {
 	ModelVersion     string            `json:"model_version,omitempty" jsonschema:"the model's version"`
 	GeneratorVersion string            `json:"generator_version,omitempty" jsonschema:"the generator or prompt version"`
 	TemplateNumber   int               `json:"template_number,omitempty" jsonschema:"in a library arranged by command: the number of the command's template to save over (platform + command + number); the change is for every software version whose version list names it. With software_version too, that version must use it"`
-	NewNumber        bool              `json:"new_number,omitempty" jsonschema:"when the template or schema revision is shared by other software versions and the change fails gate 1, gate 2 or the compare for one of them: save the change as a new number for this software version only; the shared one stays as it was for every other version"`
+	NewNumber        bool              `json:"new_number,omitempty" jsonschema:"save a change to a template or schema revision other software versions share as a new number for this software version only, whether or not it would hold for them; the shared one stays as it was for every other version (the answer to a refused shared change)"`
 }
 
 type saveResult struct {

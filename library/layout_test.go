@@ -32,7 +32,13 @@ const (
 
 func sharedFS(t *testing.T) fstest.MapFS {
 	t.Helper()
-	src := os.DirFS(sharedLibrary)
+	return dirFS(t, sharedLibrary)
+}
+
+// dirFS reads a library folder into memory.
+func dirFS(t *testing.T, dir string) fstest.MapFS {
+	t.Helper()
+	src := os.DirFS(dir)
 	f := fstest.MapFS{}
 	err := fs.WalkDir(src, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

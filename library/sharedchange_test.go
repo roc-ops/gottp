@@ -144,11 +144,104 @@ func TestSharedChangeAndAnAlreadyFailingVersion(t *testing.T) {
 	if _, err := library.Writeback(f, []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(same)}}); err != nil {
 		t.Errorf("output unchanged: %v", err)
 	}
-	other := strings.Replace(string(f[sharedCmd+"/templates/1.ttp"].Data), "{{ interface }}", `{{ interface | re("Gi0/[01]") }}`, 1)
-	_, err := library.Writeback(f, []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(other)}})
+	// A change that alters the failing sample's output is refused.
+	upper := strings.Replace(string(f[sharedCmd+"/templates/1.ttp"].Data), "{{ interface }}", "{{ interface | upper }}", 1)
+	_, err := library.Writeback(f, []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(upper)}})
 	var se *library.SharedChangeError
 	if !errors.As(err, &se) || !reflect.DeepEqual(se.Failing, []library.SharedFailure{{Parser: shared11, Reason: library.SharedOutputChanged, Samples: []string{"lab-1"}}}) {
 		t.Errorf("output changed: %v", err)
+	}
+	// One that newly fails another check (gate 1) of it is refused as
+	// failing, though the sample failed already.
+	other := strings.Replace(string(f[sharedCmd+"/templates/1.ttp"].Data), "{{ interface }}", `{{ interface | re("Gi0/[01]") }}`, 1)
+	_, err = library.Writeback(f, []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(other)}})
+	if !errors.As(err, &se) || se.Failing[0].Reason != library.SharedFails {
+		t.Errorf("newly failing gate 1: %v", err)
+	}
+}
+
+// A revision change that newly fails gate 2 on a sample whose compare
+// fails already is refused as failing.
+func TestSharedRevisionNewlyFailsGate2OnAFailingSample(t *testing.T) {
+	f := sharedFS(t)
+	replaceIn(f, sharedCmd+"/expected/1-1/lab-1.json", "Gi0/2", "Gi9/9")
+	edited := strings.Replace(string(f[sharedCmd+"/schema/1.yang"].Data), "      leaf interface {\n        type string;", "      leaf interface {\n        type string {\n          pattern 'Gi0/[01]';\n        }", 1)
+	_, err := library.Writeback(f, []parser.File{{Path: shared10 + "/schema.yang", Data: []byte(edited)}})
+	var se *library.SharedChangeError
+	if !errors.As(err, &se) || !reflect.DeepEqual(se.Failing, []library.SharedFailure{{Parser: shared11, Reason: library.SharedFails, Samples: []string{"lab-1"}}}) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A library whose parsers don't load is never written: a sample file
+// missing, or version evidence named but missing.
+func TestWritebackRefusesALibraryThatDoesntLoad(t *testing.T) {
+	upper := func(f fstest.MapFS) []parser.File {
+		return []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(strings.Replace(string(f[sharedCmd+"/templates/1.ttp"].Data), "{{ interface }}", "{{ interface | upper }}", 1))}}
+	}
+	f := sharedFS(t)
+	delete(f, sharedCmd+"/samples/1-1/lab-1.txt")
+	if _, err := library.Writeback(f, upper(f)); err == nil || !strings.Contains(err.Error(), "the library doesn't load") {
+		t.Errorf("a missing sample: %v", err)
+	}
+	g := sharedFS(t)
+	replaceIn(g, sharedCmd+"/command.yaml", "      software_version: \"1.1\"\n      version_source: asserted\n", "      software_version: \"1.1\"\n      version_source: evidence\n      version_evidence: evidence/lab-1.txt\n")
+	if _, err := library.Writeback(g, upper(g)); err == nil || !strings.Contains(err.Error(), "the library doesn't load") {
+		t.Errorf("missing evidence: %v", err)
+	}
+}
+
+// --new-number is a new number, asked for: only the version written moves,
+// though the change would hold for every other one.
+func TestNewNumberIsUnconditional(t *testing.T) {
+	f := sharedFS(t)
+	word := strings.Replace(string(f[sharedCmd+"/templates/1.ttp"].Data), "{{ interface }}", "{{ interface | WORD }}", 1)
+	real, err := library.Writeback(f, []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(word)}}, library.WritebackOptions{NewNumber: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(f, real)
+	lib, _ := library.Load(f)
+	if got := realOf(t, lib, shared10+"/template.ttp"); got != sharedCmd+"/templates/3.ttp" {
+		t.Errorf("1.0 is on %s", got)
+	}
+	if strings.Contains(string(f[sharedCmd+"/templates/1.ttp"].Data), "WORD") {
+		t.Error("template 1 changed")
+	}
+}
+
+// A stamp in the same write updates template 1's entry for every version
+// that uses it (gottp_version alone): not a change of theirs to refuse.
+func TestNewNumberWithARestamp(t *testing.T) {
+	f := sharedFS(t)
+	f["example-os/versions/1-2.yaml"] = &fstest.MapFile{Data: []byte("commands:\n  show-arp:\n    schema: 1\n    template: 1\nsoftware_version: \"1.2\"\n")}
+	word := strings.Replace(string(f[sharedCmd+"/templates/1.ttp"].Data), "{{ interface }}", "{{ interface | WORD }}", 1)
+	stamped := strings.Replace(string(viewFile(f, shared11+"/manifest.yaml")), "gottp_version: v0.5.0", "gottp_version: v0.6.0", 1)
+	_, err := library.Writeback(f, []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(word)}, {Path: shared11 + "/manifest.yaml", Data: []byte(stamped)}}, library.WritebackOptions{NewNumber: true})
+	if err != nil {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A multi-input parser shares a template like any other: a change that
+// breaks the other version's sample set is refused.
+func TestSharedChangeOfAMultiInputTemplate(t *testing.T) {
+	f := dirFS(t, "../testdata/multi-input-library")
+	const cmd = "example-os/commands/interfaces-with-version"
+	f["example-os/versions/1-2-4-a.yaml"] = &fstest.MapFile{Data: []byte("commands:\n  interfaces-with-version:\n    template: 1\nsoftware_version: 1.2(4)A\n")}
+	for _, in := range []string{"interfaces", "version"} {
+		f[cmd+"/samples/1-2-4-a/edge-3/"+in+".txt"] = f[cmd+"/samples/1-2-3-a/edge-1/"+in+".txt"]
+	}
+	f[cmd+"/expected/1-2-4-a/edge-3.json"] = f[cmd+"/expected/1-2-3-a/edge-1.json"]
+	replaceIn(f, cmd+"/command.yaml", "samples:\n", "samples:\n  1-2-4-a:\n    edge-3:\n      software_version: 1.2(4)A\n      version_source: asserted\n")
+	if _, err := library.Load(f); err != nil {
+		t.Fatal(err)
+	}
+	upper := strings.Replace(string(f[cmd+"/templates/1.ttp"].Data), "{{ status }}", "{{ status | upper }}", 1)
+	_, err := library.Writeback(f, []parser.File{{Path: "example-os/1-2-3-a/interfaces-with-version/template.ttp", Data: []byte(upper)}})
+	var se *library.SharedChangeError
+	if !errors.As(err, &se) || !reflect.DeepEqual(se.FailingParsers(), []string{"example-os/1-2-4-a/interfaces-with-version"}) || se.Failing[0].Reason != library.SharedFails {
+		t.Errorf("err = %v", err)
 	}
 }
 
@@ -341,6 +434,9 @@ func TestApproveTemplateSkipsAVersionWithNoSamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	tc, _ := library.ParseTemplatesConfig(f[sharedCmd+"/templates.yaml"].Data)
+	if got := lib.Users(ref); !reflect.DeepEqual(got, []string{"example-os/1-2/show-arp"}) {
+		t.Errorf("template 1 is used by %v afterwards, want only the skipped 1.2", got)
+	}
 	tmpl, _, _ := lib.Pointer("example-os/1-2/show-arp")
 	if tc.Templates[tmpl].Provenance.GottpVersion == "v0.6.0" {
 		t.Errorf("1.2 was stamped:\n%s", f[sharedCmd+"/templates.yaml"].Data)

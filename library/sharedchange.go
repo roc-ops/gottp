@@ -35,11 +35,15 @@ type SharedChangeError struct {
 
 // Why a shared change may not reach a software version (SharedFailure).
 const (
-	// SharedFails: a sample that didn't fail before fails with it.
+	// SharedFails: a check (gate 1, gate 2 or the compare) of a sample,
+	// or a parser-level check, that didn't fail before fails with it.
 	SharedFails = "fails"
 	// SharedOutputChanged: a sample's output changes, and it has no
 	// approved output (or no longer passes the compare against it).
 	SharedOutputChanged = "output changed on unapproved sample"
+	// SharedNoLoad: the version's parser doesn't load, before or after
+	// the change, so what it does there can't be checked.
+	SharedNoLoad = "doesn't load"
 	// SharedNoSamples: the version has no samples of the command, so
 	// nothing shows the change works for it.
 	SharedNoSamples = "no samples"
@@ -183,26 +187,32 @@ func (w *writeback) sharedFailures(out []parser.File) ([]SharedFailure, []string
 		before := checkedParser(w.a, dir)
 		now := checkedParser(after, dir)
 		switch {
-		case now == nil:
-			if before != nil {
-				fail(SharedFails, nil)
-			}
+		case before == nil || now == nil:
+			fail(SharedNoLoad, nil)
 			continue
 		case len(now.p.Samples) == 0:
 			fail(SharedNoSamples, nil)
 			continue
 		}
 		var fails, changed []string
-		for _, sr := range now.res.Samples {
-			was := ""
-			if before != nil {
-				was = before.status[sr.Sample]
+		newParserFailure := false
+		hadFailure := map[string]bool{}
+		for _, x := range before.res.Failures {
+			hadFailure[x.Rule+"\x00"+x.Message] = true
+		}
+		for _, x := range now.res.Failures {
+			if !hadFailure[x.Rule+"\x00"+x.Message] {
+				newParserFailure = true
 			}
-			if sr.Status == parser.StatusFail && was != parser.StatusFail {
+		}
+		for _, sr := range now.res.Samples {
+			// Each check on its own: one that newly fails counts even on
+			// a sample another check failed already.
+			if newParserFailure || newlyFails(before.steps[sr.Sample], sr) {
 				fails = append(fails, sr.Sample)
 				continue
 			}
-			if before == nil || !bytes.Equal(before.output[sr.Sample], now.output[sr.Sample]) {
+			if !bytes.Equal(before.output[sr.Sample], now.output[sr.Sample]) {
 				// A changed output is vouched for only by an approved
 				// output it still equals.
 				if !now.approved[sr.Sample] || sr.Status != parser.StatusPass {
@@ -253,9 +263,22 @@ func (w *writeback) sharedFailures(out []parser.File) ([]SharedFailure, []string
 type sharedChecked struct {
 	p        *parser.Parser
 	res      *parser.CheckResult
-	status   map[string]string
+	steps    map[string]parser.SampleResult
 	output   map[string][]byte
 	approved map[string]bool
+}
+
+// newlyFails reports whether a sample's gate 1, gate 2 or compare fails
+// now (sr) where it didn't before (was; zero for a new sample).
+func newlyFails(was, sr parser.SampleResult) bool {
+	if was.Sample == "" {
+		return sr.Status == parser.StatusFail
+	}
+	failed := func(s *parser.StepResult) bool { return s != nil && !s.Passed }
+	return failed(&sr.Gate1) && !failed(&was.Gate1) ||
+		failed(sr.Gate2) && !failed(was.Gate2) ||
+		failed(sr.Compare) && !failed(was.Compare) ||
+		sr.Status == parser.StatusFail && was.Status != parser.StatusFail
 }
 
 // checkedParser checks the parser at the view folder dir of a and parses
@@ -273,9 +296,9 @@ func checkedParser(a *assembly, dir string) *sharedChecked {
 	if c.err != nil {
 		return nil
 	}
-	out := &sharedChecked{p: p, res: c.res, status: map[string]string{}, output: map[string][]byte{}, approved: map[string]bool{}}
+	out := &sharedChecked{p: p, res: c.res, steps: map[string]parser.SampleResult{}, output: map[string][]byte{}, approved: map[string]bool{}}
 	for _, sr := range c.res.Samples {
-		out.status[sr.Sample] = sr.Status
+		out.steps[sr.Sample] = sr
 	}
 	for _, s := range p.Samples {
 		out.approved[s.Name] = s.Expected != nil
@@ -339,7 +362,9 @@ func (w *writeback) untouched(out []parser.File) error {
 		}
 		t0, s0, e0 := read(w.a, w.a.parsers[dir])
 		t1, s1, e1 := read(after, np)
-		if !bytes.Equal(t0, t1) || !bytes.Equal(s0, s1) || !sameEntry(e0, e1) {
+		// gottp_version aside: a stamp updates a template's entry in
+		// place for every version that uses it.
+		if !bytes.Equal(t0, t1) || !bytes.Equal(s0, s1) || !sameTemplateEntry(e0, e1) {
 			return fmt.Errorf("internal error: a new-number write would still change %s's template or revision; nothing is written", dir)
 		}
 	}

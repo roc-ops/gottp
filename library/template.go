@@ -224,7 +224,9 @@ const SkipNoSamples = "not approved: no samples"
 // ApproveTemplate approves the software versions whose version list names
 // template r, in one step: each version's approval (Approve) runs on its
 // own samples, and the template's provenance is stamped in place, for all
-// of them alike. It approves outputs that are new (NewOutputs, which a
+// of them alike; when a version is skipped (no samples), the approved ones
+// move to a new template with the same text instead, and template r is
+// then the skipped ones' alone. It approves outputs that are new (NewOutputs, which a
 // person must see) but never changes one: a version whose approved output
 // would change is an error pointing to approving that parser on its own.
 // A version with no samples is skipped (Skipped) and not stamped. If any

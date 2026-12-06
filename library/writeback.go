@@ -61,11 +61,11 @@ import (
 // The shared-change rule (ADR 0005): a shared template or draft revision
 // changed for versions the write doesn't write alike is changed in place
 // only when it still passes gate 1, gate 2 and the compare for each of
-// them; otherwise Writeback returns a *SharedChangeError naming them, or,
-// with WritebackOptions.NewNumber, saves the change as a new number for the
-// versions written alone, and no other version changes. A change that also approves the template (a new
-// accepted) never reaches them: the writing version gets its own copy,
-// unless confirmed command-wide.
+// them (SharedChangeError lists the conditions); otherwise Writeback
+// returns a *SharedChangeError naming them. With WritebackOptions.NewNumber
+// the change always goes to a new number for the versions written alone,
+// and no other version changes. A library that doesn't load is never
+// written.
 func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]parser.File, error) {
 	var o WritebackOptions
 	for _, x := range opts {
@@ -83,6 +83,27 @@ func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]par
 		}
 		return nil, fmt.Errorf("the library has load errors, so a write can't tell which software versions share a file; fix them first: %s", strings.Join(msgs, "; "))
 	}
+	if !o.InMemory {
+		// Nor one whose parsers don't load (a sample file missing, say):
+		// what a change does to them can't be checked.
+		if _, err := Load(fsys); err != nil {
+			return nil, fmt.Errorf("the library doesn't load, so a write can't check what it does to the software versions that share a file; fix it first: %w", err)
+		}
+	}
+	if o.NewNumber {
+		// A new number, asked for: only the versions written move to it,
+		// whether or not the change would hold for the others.
+		o.noClaims = true
+		w := newWriteback(a, o)
+		out, err := w.run(files)
+		if err != nil {
+			return nil, err
+		}
+		if err := w.untouched(out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
 	w := newWriteback(a, o)
 	out, err := w.run(files)
 	if err != nil || o.InMemory || len(w.claims) == 0 {
@@ -95,21 +116,7 @@ func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]par
 	if err != nil || len(failing) == 0 {
 		return out, err
 	}
-	if !o.NewNumber {
-		return nil, w.sharedChangeError(failing, warnings)
-	}
-	// Saved as a new number: only the versions written are repointed to
-	// it, and the shared template or revision stays as it was for every
-	// other version, which the second pass is checked for.
-	o.noClaims = true
-	again := newWriteback(a, o)
-	if out, err = again.run(files); err != nil {
-		return nil, err
-	}
-	if err := again.untouched(out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return nil, w.sharedChangeError(failing, warnings)
 }
 
 // WritebackOptions are a write's confirmations.
@@ -127,12 +134,12 @@ type WritebackOptions struct {
 	// gives the writing version its own number, and no other version's
 	// view changes.
 	InMemory bool
-	// NewNumber answers the shared-change rule's refusal (a
-	// *SharedChangeError): a change to a shared template or draft
-	// revision that fails for another software version that uses it is
-	// saved as a new number, and only the software versions written are
-	// repointed to it. The shared one keeps its content for every other
-	// version, so none of them changes behaviour.
+	// NewNumber saves a change to a shared template or draft revision as
+	// a new number, and repoints only the software versions written to
+	// it, whether or not the change would hold for the others: the shared
+	// one keeps its content for every other version, so none of them
+	// changes behaviour. It is how the shared-change rule's refusal (a
+	// *SharedChangeError) is answered.
 	NewNumber bool
 	// checkWriters holds the versions the write is made through to the
 	// shared-change rule too (WriteTemplate: a change addressed to a
