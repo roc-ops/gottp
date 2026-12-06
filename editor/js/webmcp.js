@@ -59,6 +59,8 @@
     const TARGET = { draft: '2026-12-04', chrome: '149+' };
 
     const OFF = 'browser agent tools were turned off';
+    // A blocked value's mask: the same for every value.
+    const MASK = '***';
 
     // A tool's result is text the agent's model reads: long ones are cut.
     const MAX_LINES_LISTED = 50;
@@ -67,6 +69,8 @@
     const MAX_DOC_CHARS = 200000;
     // The label probe's most groups (see probeTemplate).
     const MAX_PROBES = 400;
+    // The probe's template when no line has a sensitive label: it matches nothing.
+    const NO_PROBE = '<group name="p0">\nno-label-probe-line {{ x }}\n</group>';
     // A flagged value shorter than this isn't looked for in a template or doc.
     const MIN_COPY = 3;
 
@@ -113,59 +117,101 @@
         return a.length === b.length && a.every((c, i) => c === b[i] || b[i] === '*' || b[i] === '#');
     }
 
+    /** normLabel turns a label word into a variable name: an SNMP MIB prefix and instance suffix, and separators, dropped. */
+    function normLabel(w) {
+        return w.replace(/^.*::/, '').replace(/(\.\d+)+$/, '').replace(/[:=]+$/, '')
+            .toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+    }
+
+    /** A token between a label and its value: =, :, =>, is; after = an SNMP type tag (STRING:, INTEGER:, Hex-STRING:). */
+    const SEPARATOR = /^(=|:|=>|is|-+)$/i;
+    const TYPE_TAG = /^[A-Za-z][A-Za-z0-9-]*:$/;
+
     /**
-     * probeTemplate is a template the agent can't influence, made from the
-     * inputs alone, so the guard's field layer sees values that sit after
-     * a label: each line, read as a label of one or two words and a value,
-     * becomes a group capturing the value under the label's last word
-     * (hostname edge-1 → {{ hostname }}; ip domain-name x → {{ domain_name }}).
-     * The guard decides which names are sensitive (its default names: host
-     * names, domains, serials, usernames, descriptions, ASNs, secrets).
+     * probeTemplate is a template the agent can't influence, made from one
+     * input's text alone, so the guard's field layer sees values that sit
+     * after a label. A label is one to three words without a digit (an SNMP
+     * MIB prefix and instance suffix aside), ending at a word with a colon;
+     * separators (=, :, =>, is, and an SNMP type tag such as STRING: after
+     * =) may follow; the rest of the line is the value. A line becomes a
+     * group when the label's last word, or its last two words joined, is a
+     * name the guard flags (sensitive: {name: kind}, guard.DefaultSensitive):
+     *   hostname edge-1                       → {{ hostname }}
+     *   set system host-name edge-1           → {{ host_name }}
+     *   System Name: edge-1                   → {{ system_name }}
+     *   SNMPv2-MIB::sysName.0 = STRING: edge-1 → {{ sysname }}
+     * A table, whose values sit under their labels (CDP neighbors), is not
+     * read. It returns {template, groups, over}: over is true past
+     * MAX_PROBES groups, when the input can't be scanned whole.
      */
-    function probeTemplate(texts) {
+    function probeTemplate(text, sensitive) {
         const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const seen = new Set();
         const groups = [];
-        for (const text of texts) {
-            for (const line of linesOf(text)) {
-                const m = /^(\s*)(\S.*)$/.exec(line);
-                if (!m || /\{\{|\}\}/.test(line)) continue;
-                const words = m[2].trim().split(/\s+/);
-                for (let k = 1; k <= 2 && k < words.length; k++) {
-                    const name = words[k - 1].toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
-                    if (!/^[a-z][a-z0-9_]*$/.test(name)) continue;
-                    const lit = `${m[1]}${esc(words.slice(0, k).join(' '))}`;
+        let over = false;
+        for (const line of linesOf(text)) {
+            const m = /^(\s*)(\S.*)$/.exec(line);
+            if (!m || /\{\{|\}\}/.test(line)) continue;
+            const words = m[2].trim().split(/\s+/);
+            for (let k = 1; k <= 3 && k < words.length; k++) {
+                const label = words.slice(0, k);
+                // The label ends at a word with a colon; its words hold no digit.
+                if (label.slice(0, -1).some(w => /:$/.test(w))) break;
+                const names = label.map(normLabel);
+                if (names.some(n => !/^[a-z][a-z_]*$/.test(n))) break;
+                let v = k;
+                if (v < words.length && SEPARATOR.test(words[v])) {
+                    v++;
+                    if (words[v - 1] === '=' && v < words.length - 1 && TYPE_TAG.test(words[v])) v++;
+                }
+                if (v >= words.length) continue;
+                const cands = [names[k - 1]];
+                if (k >= 2) cands.push(`${names[k - 2]}_${names[k - 1]}`);
+                const lit = `${m[1]}${esc(words.slice(0, v).join(' '))}`;
+                for (const name of cands) {
+                    if (!Object.prototype.hasOwnProperty.call(sensitive || {}, name)) continue;
                     const key = `${lit}\u0000${name}`;
-                    if (seen.has(key) || groups.length >= MAX_PROBES) continue;
+                    if (seen.has(key)) continue;
                     seen.add(key);
+                    if (groups.length >= MAX_PROBES) {
+                        over = true;
+                        continue;
+                    }
                     groups.push(`<group name="p${groups.length + 1}">\n${lit} {{ ${name} | ORPHRASE }}\n</group>`);
                 }
             }
         }
-        return groups.join('\n');
+        return { template: groups.join('\n'), groups: groups.length, over };
+    }
+
+    /** parserDirOf is a sample file's parser folder (before /samples/), or ''. */
+    function parserDirOf(path) {
+        const i = String(path || '').indexOf('/samples/');
+        return i > 0 ? path.slice(0, i) : '';
     }
 
     // ---- The sample guard ---------------------------------------------------
 
     /**
      * Guard runs the sample guard before a tool returns anything taken from
-     * the inputs, and keeps the agent from lowering it:
+     * the inputs, and keeps the agent from lowering it. Every scan below
+     * counts: a finding of any blocks, and so does an error of any (or a
+     * result that didn't pass with no finding); only the problems of scans
+     * the agent can make fail (the edited and current templates) are left
+     * out.
      *
      * - In a library, each input's file (its text as given: the exact text
-     *   the tool returns) is scanned inside the library as saved, and again
-     *   with the open parser's edits (the template included). Findings of
-     *   either count; only the saved scan's problems block, since the agent
-     *   can make the edited template fail. guard.yaml acceptances apply.
-     *   A template the agent writes only adds findings: the saved one's
-     *   sensitive variables are always scanned.
+     *   the tool returns) is scanned inside the library as saved, again
+     *   with the open parser's edits, and again with the input's label
+     *   probe (probeTemplate) as its parser's template. guard.yaml
+     *   acceptances apply to all, the probe's findings included.
      * - In the scratch pad (no saved template), each input is scanned as a
      *   loose file (the pattern layer: addresses, MACs, emails, secret
-     *   lines), and as a sample of temporary parsers, for the field layer,
-     *   built from: a label probe made from the inputs alone
-     *   (probeTemplate), the template as it was when the tools were turned
-     *   on, and the current template. Findings of all count; only the loose
-     *   scan's problems block. The person can let the agent read an input
-     *   as it is (approve), until its text changes.
+     *   lines), and as the sample of temporary parsers, for the field
+     *   layer: one with its label probe, one with the template as it was
+     *   when the tools were turned on, and one with the current template.
+     *   The person can let the agent read an input as it is (approve),
+     *   until its text changes.
      * - Input names are scanned as path elements (the pattern layer reads
      *   names, dashed addresses included); a flagged name is shown to the
      *   agent as "input <n>".
@@ -180,6 +226,7 @@
             this.approved = new Map(); // input name → the text the person let the agent read
             this.blocked = new Map(); // input name → {text, findings} (the last block)
             this.nameCache = null;
+            this.sensitive = null; // guard.DefaultSensitive, from the engine
         }
 
         async scan(files, paths) {
@@ -189,40 +236,64 @@
             } catch (err) {
                 res = { error: String(err && err.message || err) };
             }
-            if (res.error || !res.result) {
-                return { error: res.error || 'no result' };
+            if (!res || res.error || !res.result) {
+                return { error: (res && res.error) || 'no result' };
             }
-            return { findings: res.result.findings || [], problems: res.result.problems || [], passed: res.result.passed };
+            const r = res.result;
+            if (!Array.isArray(r.findings) || typeof r.passed !== 'boolean') {
+                return { error: 'a result the editor can\'t read' };
+            }
+            const problems = Array.isArray(r.problems) ? r.problems : [];
+            if (!r.passed && r.findings.length === 0 && problems.length === 0) {
+                return { error: 'the guard didn\'t pass, with no finding' };
+            }
+            return { findings: r.findings, problems, passed: r.passed };
+        }
+
+        async sensitiveNames() {
+            if (!this.sensitive) {
+                const res = await this.page.engine.engineSensitiveNames();
+                if (!res || res.error || !res.result) throw new Error(`the guard's sensitive names: ${(res && res.error) || 'no result'}`);
+                this.sensitive = res.result;
+            }
+            return this.sensitive;
         }
 
         /**
          * names scans the input names; it resolves a map name → the name the
-         * agent sees (the name, or "input <n>" when flagged, n its place in
-         * page.inputs()).
+         * agent sees: the name, or a mask ("input <n>", n its place in
+         * page.inputs()) when flagged. When a name that isn't flagged reads
+         * like a mask, the masks become "input #<n>" (more # as needed).
          */
         async names(all) {
             const key = JSON.stringify(all.map(i => i.name));
             if (this.nameCache && this.nameCache.key === key) return this.nameCache.shown;
-            const shown = new Map();
+            const flagged = new Set();
             const files = {};
             const paths = [];
             all.forEach((i, k) => {
                 const els = String(i.name).split('/');
-                const ok = els.every(e => e !== '' && e !== '.' && e !== '..' && !/[\\\u0000]/.test(e));
-                shown.set(i.name, ok ? i.name : `input ${k + 1}`);
-                if (ok) {
-                    const p = `names/${k + 1}/${i.name}`;
-                    files[p] = new Uint8Array(0);
-                    paths.push(p);
+                if (!els.every(e => e !== '' && e !== '.' && e !== '..' && !/[\\\u0000]/.test(e))) {
+                    flagged.add(k);
+                    return;
                 }
+                const p = `names/${k + 1}/${i.name}`;
+                files[p] = new Uint8Array(0);
+                paths.push(p);
             });
             if (paths.length) {
                 const r = await this.scan(files, paths);
                 all.forEach((i, k) => {
                     const p = `names/${k + 1}/`;
-                    if (r.error || r.findings.some(f => String(f.file).startsWith(p))) shown.set(i.name, `input ${k + 1}`);
+                    if (r.error || r.findings.some(f => String(f.file).startsWith(p))) flagged.add(k);
                 });
             }
+            const plain = new Set(all.filter((_, k) => !flagged.has(k)).map(i => i.name));
+            let hashes = '';
+            const maskOf = k => `input ${hashes}${k + 1}`;
+            while ([...flagged].some(k => plain.has(maskOf(k)))) hashes += '#';
+            const shown = new Map();
+            all.forEach((i, k) => shown.set(i.name, flagged.has(k) ? maskOf(k) : i.name));
             this.nameCache = { key, shown };
             return shown;
         }
@@ -235,29 +306,66 @@
          */
         async scanInputs(inputs) {
             const out = { findings: [], problems: [], error: '', values: [] };
-            const todo = inputs.filter(i => this.approved.get(i.name) !== i.text || this.page.context().mode === 'library');
+            const lib = this.page.context().mode === 'library';
+            const todo = inputs.filter(i => lib || this.approved.get(i.name) !== i.text);
             if (todo.length === 0) return out;
-            const runs = []; // {files, paths, nameOf, primary}
             const g = this.page.guardFiles ? this.page.guardFiles() : null;
             // Fail closed: a library with no saved files to scan blocks.
-            if ((g || this.page.context().mode === 'library') && !(g && g.saved)) {
+            if ((g || lib) && !(g && g.saved)) {
                 out.error = 'the library\'s saved files are not available to scan';
                 return out;
             }
+            let sensitive;
+            try {
+                sensitive = await this.sensitiveNames();
+            } catch (err) {
+                out.error = String(err.message || err);
+                return out;
+            }
+            // Each run: {files, paths, nameOf, problems: whether its problems block}.
+            const runs = [];
+            const looseProbe = (i, k) => {
+                const pt = probeTemplate(i.text, sensitive);
+                if (pt.over) {
+                    out.findings.push({ input: i.name, line: 0, column: 0, kind: 'unscanned', preview: `more than ${MAX_PROBES} labelled lines: not scanned whole` });
+                }
+                // Run even with no group: the scan of a parser's sample also
+                // reads a command-line prompt's device name.
+                const s = { name: `input-${k + 1}`, text: i.text };
+                const files = GC.scratchFiles({ samples: [s] }, pt.groups ? pt.template : NO_PROBE, { generator: 'human' });
+                runs.push({ files, paths: [`${GC.SCRATCH.dir}/samples/${s.name}.txt`], nameOf: { [`${GC.SCRATCH.dir}/samples/${s.name}.txt`]: i }, problems: true });
+            };
             if (g) {
-                for (const [base, primary] of [[g.saved, true], [g.edited, false]]) {
-                    if (!base) continue;
+                const overlay = (base) => {
                     const files = Object.assign({}, base);
                     const nameOf = {};
-                    todo.forEach((i, k) => {
-                        const p = i.path || `.webmcp/inputs/${k + 1}.txt`;
+                    todo.forEach((i, j) => {
+                        const p = i.path || `.webmcp/inputs/${j + 1}.txt`;
                         files[p] = enc(i.text);
                         nameOf[p] = i;
                     });
-                    runs.push({ files, paths: Object.keys(nameOf), nameOf, primary });
-                }
+                    return { files, nameOf, paths: Object.keys(nameOf) };
+                };
+                const saved = overlay(g.saved);
+                runs.push(Object.assign(saved, { problems: true }));
+                if (g.edited) runs.push(Object.assign(overlay(g.edited), { problems: false }));
+                // The label probe, inside the library: guard.yaml applies.
+                todo.forEach((i, k) => {
+                    const dir = parserDirOf(i.path);
+                    if (!dir) {
+                        looseProbe(i, k);
+                        return;
+                    }
+                    const pt = probeTemplate(i.text, sensitive);
+                    if (pt.over) {
+                        out.findings.push({ input: i.name, line: 0, column: 0, kind: 'unscanned', preview: `more than ${MAX_PROBES} labelled lines: not scanned whole` });
+                    }
+                    if (!pt.groups) return;
+                    const files = Object.assign({}, saved.files, { [`${dir}/template.ttp`]: enc(pt.template) });
+                    runs.push({ files, paths: [i.path], nameOf: { [i.path]: i }, problems: true });
+                });
             } else {
-                const loose = { files: {}, paths: [], nameOf: {}, primary: true };
+                const loose = { files: {}, paths: [], nameOf: {}, problems: true };
                 todo.forEach((i, k) => {
                     const p = `inputs/${k + 1}.txt`;
                     loose.files[p] = enc(i.text);
@@ -265,24 +373,25 @@
                     loose.nameOf[p] = i;
                 });
                 runs.push(loose);
+                todo.forEach((i, k) => looseProbe(i, k));
                 const samples = todo.map((i, k) => ({ name: `input-${k + 1}`, text: i.text }));
-                const templates = [probeTemplate(todo.map(i => i.text)), this.baseline, this.page.template()]
+                const templates = [this.baseline, this.page.template()]
                     .filter((t, k, a) => String(t || '').trim() && a.indexOf(t) === k);
                 for (const t of templates) {
                     const files = GC.scratchFiles({ samples }, t, { generator: 'human' });
                     const nameOf = {};
                     samples.forEach((s, k) => { nameOf[`${GC.SCRATCH.dir}/samples/${s.name}.txt`] = todo[k]; });
-                    runs.push({ files, paths: Object.keys(nameOf), nameOf, primary: false });
+                    runs.push({ files, paths: Object.keys(nameOf), nameOf, problems: false });
                 }
             }
-            const seen = new Set();
+            const seen = new Set(out.findings.map(f => `${f.input}\u0000${f.kind}`));
             for (const run of runs) {
                 const r = await this.scan(run.files, run.paths);
                 if (r.error) {
-                    if (run.primary) out.error = r.error;
+                    out.error = r.error;
                     continue;
                 }
-                if (run.primary) out.problems.push(...r.problems);
+                if (run.problems) out.problems.push(...r.problems);
                 for (const f of r.findings) {
                     let i = run.nameOf[f.file];
                     if (!i) {
@@ -317,7 +426,7 @@
         async check(inputs) {
             const r = await this.scanInputs(inputs);
             if (r.error) {
-                return { ok: false, error: `the sample guard couldn't scan the inputs (${r.error}), so nothing is returned`, findings: [], problems: [] };
+                return { ok: false, error: `the sample guard couldn't scan the inputs (${r.error}), so nothing is returned`, findings: r.findings, problems: [] };
             }
             return { ok: r.findings.length === 0 && r.problems.length === 0, findings: r.findings, problems: r.problems.map(p => ({ path: p.path, message: p.message })) };
         }
@@ -335,6 +444,9 @@
             }
             const findings = r.findings.filter(f => f.line > 0).map(f => ({ in: what, line: f.line, column: f.column, kind: f.kind, preview: f.preview }));
             const s = await this.scanInputs(inputs);
+            if (s.error) {
+                return { ok: false, error: `the sample guard couldn't scan the inputs (${s.error}), so the ${what} isn't returned`, findings: [], problems: [] };
+            }
             const lines = linesOf(text);
             for (const { value, kind } of s.values) {
                 if (Array.from(value).length < MIN_COPY) continue;
@@ -383,37 +495,35 @@
 
     const GUARDED = 'The sample guard runs first: while what would be returned holds a value that may identify a real network '
         + '(an address, a MAC, an email, a secret line, or a value captured under a sensitive name such as a host name or username) '
-        + 'that the person hasn\'t accepted or anonymized, the result is blocked: true with the findings (masked) instead. '
+        + 'that the person hasn\'t accepted or anonymized, the result is blocked: true with only the findings (each one\'s input, line and kind; the value masked) instead. '
         + 'The person must resolve them in the editor before you call again.';
 
     function noInputs() {
         return { error: 'There are no inputs: the person must paste CLI output into an input tab (or open a parser with samples) first.' };
     }
 
-    /** blockedResult is what a tool returns in place of what the guard blocks; shown maps input names for the agent. */
+    /**
+     * blockedResult is all a tool returns while the guard blocks: no verdict,
+     * count, line text or per-input data (each would let an agent recover a
+     * value by trying templates), only the findings, each with its input
+     * (masked when the name is flagged), line and kind, and a fixed mask in
+     * place of the value: neither its first characters nor its length.
+     */
     function blockedResult(page, g, shown, extra) {
         const lib = page.context().mode === 'library';
-        const show = n => (shown && shown.get(n)) || n;
+        const show = n => (shown && shown.get(n)) || 'input ?';
         return Object.assign({
             blocked: true,
             reason: g.error || 'The sample guard found values that may identify a real network (addresses, MACs, emails, secrets, host names, usernames), so nothing holding them is returned.',
             how_to_resolve: lib
                 ? 'Ask the person to accept each finding (Sample guard… → Accept, recorded in guard.yaml) or anonymize the sample, then call again.'
                 : 'Ask the person to anonymize the values, or to let you read the input as it is (Settings → Browser agents → Let the agent read), then call again.',
-            findings: (g.findings || []).map(f => (f.input !== undefined ? Object.assign({}, f, { input: show(f.input) }) : f)),
-            problems: g.problems || [],
+            findings: (g.findings || []).map(f => {
+                const o = f.input !== undefined ? { input: show(f.input) } : { in: f.in };
+                return Object.assign(o, { line: f.line, kind: f.kind, value: MASK }, f.copied_from_input ? { copied_from_input: true } : {});
+            }),
+            problems: (g.problems || []).map(p => ({ message: 'the guard couldn\'t check part of the library (see Sample guard… in the editor)' })),
         }, extra || {});
-    }
-
-    /** checkSummary is a check's verdict with no sample text: what a blocked check_template may return. */
-    function checkSummary(c, inputOf, show) {
-        const rules = {};
-        (c.failures || []).forEach(f => { rules[f.rule] = (rules[f.rule] || 0) + 1; });
-        return {
-            gate1_passed: !!(c.gate1 && c.gate1.passed),
-            failure_counts: rules,
-            inputs: (c.samples || []).map(s => ({ input: show(inputOf[s.sample] || s.sample), gate1_passed: s.gate1Passed, unmatched_lines: s.unmatched })),
-        };
     }
 
     /** checkReport is check_template's full result: failures with their lines' text, results per input. */
@@ -480,7 +590,7 @@
             if (!src || src.error) return { error: (src && src.error) || noInputs().error };
             return { src };
         };
-        const showFn = shown => n => shown.get(n) || n;
+        const showFn = shown => n => shown.get(n) || 'input ?';
         const untrusted = { readOnlyHint: true, untrustedContentHint: true };
 
         return [
@@ -559,7 +669,7 @@
                 description: `Checks a template against every input, as the editor's Generate check does (the same engine check), without changing the Template pane. `
                     + `With no template given, the Template pane's is checked. ${GATE1} `
                     + `The result: gate1.passed, gate1.failures, the unmatched line count, double matches, and per input whether it passed, its unmatched lines (number and text) and its parse output. ${READING} `
-                    + `Failures quote input lines. ${GUARDED} While it blocks, the verdict and counts still come back.`,
+                    + `Failures quote input lines. ${GUARDED} While it blocks, nothing of the check comes back.`,
                 inputSchema: { type: 'object', properties: { template: { type: 'string', description: 'A template to check instead of the Template pane\'s (optional).' } } },
                 annotations: untrusted,
                 async execute(input) {
@@ -570,12 +680,13 @@
                     // The texts guarded are the texts checked and quoted.
                     const snap = snapshotOf(s.src);
                     const shown = await guard.names(page.inputs());
-                    const show = showFn(shown);
-                    const c = await GC.checkCandidate(page.engine, s.src.check, template, { generator: 'model' });
+                    // While the guard blocks, nothing of the check comes back:
+                    // a verdict would let a template probe a value.
                     const g = await guard.check(snap);
-                    if (c.error) return g.ok ? { error: `The engine couldn't check the template: ${c.error}` } : blockedResult(page, g, shown);
-                    if (!g.ok) return blockedResult(page, g, shown, { verdict: checkSummary(c, s.src.inputOf || {}, show) });
-                    return checkReport(c, s.src, typeof a.template === 'string', show);
+                    if (!g.ok) return blockedResult(page, g, shown);
+                    const c = await GC.checkCandidate(page.engine, s.src.check, template, { generator: 'model' });
+                    if (c.error) return { error: `The engine couldn't check the template: ${c.error}` };
+                    return checkReport(c, s.src, typeof a.template === 'string', showFn(shown));
                 },
             },
             {
@@ -617,7 +728,7 @@
                     const g = await guard.check(parsed.length ? parsed : all);
                     if (!g.ok) return blockedResult(page, g, shown);
                     if (r.error) return { error: r.error };
-                    const inputs = parsed.map(p => shown.get(p.name) || p.name);
+                    const inputs = parsed.map(p => shown.get(p.name) || 'input ?');
                     const text = JSON.stringify(r.output, null, 1);
                     return text.length <= MAX_RESULTS_CHARS ? { inputs, output: r.output } : { inputs, output_cut: cut(text, MAX_RESULTS_CHARS, 'results') };
                 },

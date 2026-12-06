@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/roc-ops/gottp/editor/wasm/bridge"
+	"github.com/roc-ops/gottp/guard"
 )
 
 // TestGuardScansLooseText pins what the editor's WebMCP tools (#609) rely
@@ -56,5 +57,29 @@ func TestGuardScansLooseText(t *testing.T) {
 	}
 	if got.Error != "" || !got.Result.Passed {
 		t.Errorf("clean loose text: error %q, passed %v", got.Error, got.Result.Passed)
+	}
+}
+
+// TestSensitiveNames: the names the editor's label probe captures under
+// are the guard's default sensitive names, with their kinds.
+func TestSensitiveNames(t *testing.T) {
+	var got struct {
+		Result map[string]string `json:"result"`
+		Error  string            `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(bridge.SensitiveNames().JSON()), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := guard.DefaultSensitive()
+	if got.Error != "" || len(got.Result) != len(want) {
+		t.Fatalf("SensitiveNames = %v (error %q), want %v", got.Result, got.Error, want)
+	}
+	for k, v := range want {
+		if got.Result[k] != v {
+			t.Errorf("%s: kind %q, want %q", k, got.Result[k], v)
+		}
+	}
+	if got.Result["hostname"] != guard.KindHostname {
+		t.Errorf("hostname is %q", got.Result["hostname"])
 	}
 }

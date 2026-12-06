@@ -292,13 +292,12 @@ test('check_template is the same check Generate uses (GenerateCore.checkCandidat
         c.gate1.failures.map(f => [f.rule, src.inputOf[f.sample], f.lines]));
 }));
 
-test('a blocked check_template gives the verdict and counts, never the sample text', withEngine(async (t, bridge) => {
+test('a blocked check_template gives only the masked findings: no verdict, counts or text', withEngine(async (t, bridge) => {
     const page = fakePage(bridge, { first: CLEAN, leaky: LEAKY }, { template: FAILING });
     const r = await toolsOf(page).check_template.execute({});
     assert.equal(r.blocked, true);
-    assert.equal(r.verdict.gate1_passed, false);
-    assert.ok(r.verdict.failure_counts['unmatched-line'] > 0);
-    assert.deepEqual(r.verdict.inputs.map(i => i.input), ['first', 'leaky']);
+    assert.deepEqual(Object.keys(r).sort(), ['blocked', 'findings', 'how_to_resolve', 'problems', 'reason']);
+    assert.deepEqual(r.findings, [{ input: 'leaky', line: 2, kind: 'ipv4', value: '***' }]);
     const s = JSON.stringify(r);
     assert.ok(!s.includes(REAL_IP) && !s.includes('Internet address'), s);
 }));
@@ -405,8 +404,9 @@ test('in the scratch pad, the field layer runs: the label probe, the template at
     assert.ok(!JSON.stringify(r).includes('edge-gw-acme'), JSON.stringify(r));
     c.disable();
     // The probe is made from the inputs alone.
-    assert.match(W.probeTemplate([CONFIG]), /hostname \{\{ hostname \| ORPHRASE \}\}/);
-    assert.equal(W.probeTemplate(['{{ x }} y']), '');
+    const sens = { hostname: 'hostname', username: 'username' };
+    assert.match(W.probeTemplate(CONFIG, sens).template, /hostname \{\{ hostname \| ORPHRASE \}\}/);
+    assert.equal(W.probeTemplate('{{ x }} y\nhostname {{ y }}\n', sens).template, '');
 }));
 
 test('get_template is guarded: a heuristic draft copying digit-free host name lines, or an address', withEngine(async (t, bridge) => {
@@ -461,7 +461,7 @@ test('a flagged input name is shown as "input <n>" everywhere', withEngine(async
     const b = await st.read_input.execute({ name: 'input 2' });
     assert.equal(b.name, 'input 2');
     const ch = await st.check_template.execute({});
-    assert.deepEqual(ch.verdict.inputs.map(i => i.input), ['ok', 'input 2']);
+    assert.deepEqual(ch.findings.map(f => f.input), ['input 2']);
     for (const r of [l, b, ch, await st.list_inputs.execute({}), await st.read_input.execute({ name: 'nope' })]) {
         const s = JSON.stringify(r);
         assert.ok(!s.includes(REAL_IP) && !s.includes('10-20-30-40'), s);
@@ -524,4 +524,142 @@ test('the guard fails closed when a library page gives no saved files', withEngi
     assert.match(r.reason, /saved files are not available/);
     page.guardFiles = () => null;
     assert.equal((await toolsOf(page).read_input.execute({ name: 's1' })).blocked, true);
+}));
+
+// ---- Review round 2 (#611) -------------------------------------------------
+
+const HOSTLINE = 'hostname edgegwacme\n';
+/** probeLibrary: a library whose saved template captures the host name under a name the guard doesn't flag. */
+function probeLibrary(sample, manifestExtra = '') {
+    return {
+        'library.yaml': enc('format_version: 1\nid: 01JABCDEFGHJKMNPQRSTVWXYZ0\nname: example-parsers\n'),
+        'other-os/platform.yaml': enc('platform: Other-OS\n'),
+        [`${P}/manifest.yaml`]: enc(`format_version: 1\nplatform: Other-OS\nsoftware_version: "9.0"\ncommand: show run\ncommand_stem: show-run\nprovenance:\n  generator: human\n${manifestExtra}samples:\n  s1:\n    software_version: "9.0"\n    version_source: asserted\n`),
+        [`${P}/template.ttp`]: enc('<group name="sys">\nhostname {{ h }}\n</group>\n<group name="intf">\ninterface {{ name }}\n</group>\n'),
+        [`${P}/samples/s1.txt`]: enc(sample),
+    };
+}
+
+test('while blocked, check_template is no oracle: a value can\'t be recovered by trying templates', withEngine(async (t, bridge) => {
+    const SECRET = 'edge-gw-acme';
+    const S = `hostname ${SECRET}\ninterface Gi0/1\n mtu 1500\n`;
+    const tools = toolsOf(fakePage(bridge, { a: S }));
+    const r0 = await tools.read_input.execute({ name: 'a' });
+    assert.deepEqual(r0.findings, [{ input: 'a', line: 1, kind: 'hostname', value: '***' }]);
+    // Two templates, one matching the value and one not: the same answer.
+    const tpl = re => `<group name="h">\nhostname {{ h | re("${re}") }}\n</group>\n<group name="i">\ninterface {{ i }}\n mtu {{ m }}\n</group>`;
+    const hit = await tools.check_template.execute({ template: tpl('edge.*') });
+    const miss = await tools.check_template.execute({ template: tpl('zzz.*') });
+    assert.deepEqual(hit, miss);
+    assert.deepEqual(Object.keys(hit).sort(), ['blocked', 'findings', 'how_to_resolve', 'problems', 'reason']);
+    for (const r of [r0, hit, await tools.heuristic_draft.execute({}), await tools.get_results.execute({})]) {
+        const s = JSON.stringify(r);
+        assert.ok(!s.includes('edg') && !s.includes('12') && !/\*{4,}/.test(s), s);
+    }
+}));
+
+test('the probe is built per input: a big table in one input doesn\'t hide another\'s host name', withEngine(async (t, bridge) => {
+    let T = '';
+    for (let i = 1; i <= 250; i++) T += `Gi1/0/${i}  up  up  port ${i}\n`;
+    const page = fakePage(bridge, { table: T, cfg: HOSTLINE }, { template: '<group name="x">\n{{ a }} {{ b }}\n</group>' });
+    const tools = toolsOf(page);
+    const r = await tools.check_template.execute({});
+    assert.equal(r.blocked, true);
+    assert.ok(!JSON.stringify(r).includes('edgegwacme'));
+    assert.equal((await tools.get_results.execute({})).blocked, true);
+    // Past the limit, the input is blocked, never scanned in part. Each
+    // indent is its own template line, so each is a group.
+    const sens = { hostname: 'hostname' };
+    assert.equal(W.probeTemplate('hostname a\nhostname b\n', sens).groups, 1, 'one label is one group');
+    let labels = '';
+    for (let i = 0; i < 450; i++) labels += `${' '.repeat(i)}hostname v${i}\n`;
+    const over = W.probeTemplate(labels, sens);
+    assert.equal(over.over, true);
+    const big = await toolsOf(fakePage(bridge, { big: labels })).read_input.execute({ name: 'big' });
+    assert.equal(big.blocked, true);
+    assert.ok(big.findings.some(f => f.kind === 'unscanned'));
+}));
+
+test('the probe reads Junos, LLDP and SNMP layouts', withEngine(async (t, bridge) => {
+    const cases = {
+        'set system host-name edgegwacme\n': 'hostname',
+        'system {\n    host-name edgegwacme;\n}\n': 'hostname',
+        'System Name: edgegwacme\n': 'hostname',
+        'sysName.0 = STRING: edgegwacme\n': 'hostname',
+        'SNMPv2-MIB::sysName.0 = STRING: edgegwacme\n': 'hostname',
+        'Hostname           : edgegwacme\n': 'hostname',
+        'hostname = edgegwacme\n': 'hostname',
+        'interface Gi0/1\n description uplink to acmecore\n': 'description',
+        // No label at all: a prompt's device name (the guard's prompt rule).
+        'edgegwacme#show version\nCisco IOS Software\n': 'hostname',
+    };
+    for (const [S, kind] of Object.entries(cases)) {
+        const r = await toolsOf(fakePage(bridge, { a: S })).read_input.execute({ name: 'a' });
+        assert.equal(r.blocked, true, S);
+        assert.ok(r.findings.some(f => f.kind === kind), `${S}: ${JSON.stringify(r.findings)}`);
+    }
+    // A CDP neighbors table: the value isn't after its label (a known gap).
+    const cdp = 'Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID\nedgegwacme       Gig 0/1           150         R S I      C9300     Gig 1/0/1\n';
+    assert.equal((await toolsOf(fakePage(bridge, { a: cdp })).read_input.execute({ name: 'a' })).blocked, undefined);
+}));
+
+test('in a library, the probe runs too: guard.yaml accepts its findings, and anonymize clears them once the variable is tagged', withEngine(async (t, bridge) => {
+    const SAMPLE = `${HOSTLINE}interface Gi0/1\n`;
+    const path = `${P}/samples/s1.txt`;
+    const lib = { files: probeLibrary(SAMPLE), paths: { s1: path } };
+    const page = fakePage(bridge, { s1: SAMPLE }, { library: lib });
+    const tools = toolsOf(page);
+    const r = await tools.read_input.execute({ name: 's1' });
+    assert.equal(r.blocked, true);
+    assert.deepEqual(r.findings, [{ input: 's1', line: 1, kind: 'hostname', value: '***' }]);
+    // Accepted in guard.yaml: it passes.
+    const acc = await bridge.engineGuardAccept(lib.files, { file: path, value: 'edgegwacme', kind: 'hostname', reason: 'lab', by: 'Test Person', at: '2026-12-05T10:00:00Z', scope: 'file' });
+    assert.equal(acc.error, '');
+    const accepted = Object.assign({}, lib.files, acc.files);
+    const p2 = fakePage(bridge, { s1: SAMPLE }, { library: { files: accepted, paths: { s1: path } } });
+    assert.equal((await toolsOf(p2).read_input.execute({ name: 's1' })).text, SAMPLE);
+    // Anonymize replaces only what the saved template's sensitive variables
+    // capture: with h tagged sensitive, it replaces the host name.
+    const tagged = probeLibrary(SAMPLE, 'sensitive:\n  sys.h: hostname\n');
+    const key = (await bridge.engineNewKey()).result.key;
+    const an = await bridge.engineAnonymize(tagged, { paths: [path], key, by: 'Test Person', at: '2026-12-05T10:00:00Z' });
+    assert.equal(an.error, '');
+    const after = Object.assign({}, tagged, an.files);
+    const text = new TextDecoder().decode(after[path]);
+    assert.ok(!text.includes('edgegwacme'), text);
+    const p3 = fakePage(bridge, { s1: text }, { library: { files: after, paths: { s1: path } } });
+    assert.equal((await toolsOf(p3).read_input.execute({ name: 's1' })).text, text);
+    // Untagged, anonymize leaves it (the PR documents this).
+    const plain = await bridge.engineAnonymize(probeLibrary(SAMPLE), { paths: [path], key, by: 'Test Person', at: '2026-12-05T10:00:00Z' });
+    assert.ok(!(plain.files || {})[path]);
+}));
+
+test('a result that didn\'t pass with no finding blocks, as does an error in any extra scan', withEngine(async (t, bridge) => {
+    const fake = (fn) => { const e = Object.create(bridge); e.engineGuard = fn; return e; };
+    const notPassed = fakePage(bridge, { a: CLEAN });
+    notPassed.engine = fake(async () => ({ result: { passed: false, findings: [], problems: [] } }));
+    assert.equal((await toolsOf(notPassed).read_input.execute({ name: 'input 1' })).blocked, true);
+    // Only the extra scans (probe, turn-on and current templates) fail.
+    for (const which of ['probe', 'template']) {
+        const page = fakePage(bridge, { a: CLEAN }, { template: PASSING });
+        page.engine = fake(async (files, o) => {
+            const tpl = Object.keys(files).find(p => p.endsWith('/template.ttp'));
+            const isProbe = tpl && /no-label-probe-line|<group name="p1">/.test(new TextDecoder().decode(files[tpl]));
+            if (tpl && (which === 'probe' ? isProbe : !isProbe)) return { error: 'boom' };
+            return bridge.engineGuard(files, o);
+        });
+        const r = await toolsOf(page).read_input.execute({ name: 'a' });
+        assert.equal(r.blocked, true, which);
+        assert.match(r.reason, /boom/);
+    }
+}));
+
+test('name masks: never the raw name, and a tab named like a mask gets another', withEngine(async (t, bridge) => {
+    const page = fakePage(bridge, { 'input 2': CLEAN, [`rtr ${REAL_IP}`]: CLEAN });
+    const l = await toolsOf(page).list_inputs.execute({});
+    assert.deepEqual(l.inputs.map(i => i.name), ['input 2', 'input #2']);
+    const r = await toolsOf(page).read_input.execute({ name: 'input #2' });
+    assert.equal(r.name, 'input #2');
+    assert.equal(r.text, CLEAN);
+    assert.equal((await toolsOf(page).read_input.execute({ name: 'input 2' })).text, CLEAN);
 }));
