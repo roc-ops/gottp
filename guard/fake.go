@@ -28,7 +28,14 @@ import (
 // anonymized under version 1 may now be withheld for a copy version 1
 // left behind; a person fixes it by hand, or removes its anonymized mark
 // and anonymizes it again.
-const AnonymizerRulesVersion = 2
+//
+// Version 3 finds, through the pattern layer, a dotted host name and a MAC
+// written as 12 bare hex digits in any text (#612), and gives a bare MAC a
+// fake of 12 bare hex digits (a bare MAC a mac-tagged variable captured got
+// a text-rule fake before). A sample anonymized under version 2 that holds
+// such a value in loose text is now blocked by the guard and withheld by
+// gottp mcp --anonymize until a person fixes it.
+const AnonymizerRulesVersion = 3
 
 // Anonymizer makes fake values from one library's key: every fake is
 // derived from the value by a keyed HMAC-SHA-256, so the same value always
@@ -291,6 +298,7 @@ var (
 		regexp.MustCompile(`^` + macDashRe.String() + `$`),
 		regexp.MustCompile(`^` + macDottedRe.String() + `$`),
 		regexp.MustCompile(`^` + macHuaweiRe.String() + `$`),
+		regexp.MustCompile(`^` + macBareRe.String() + `$`),
 	}
 )
 
@@ -523,10 +531,10 @@ func upperOnly(v string) bool {
 
 // --- MAC ---
 
-// mac keeps the notation, the width of each group and the case. The six
-// bytes come from the key and the MAC's own bytes, so the same MAC gets the
-// same bytes in every notation (unless a one-digit group, net-snmp's, needs
-// a byte under 16). The locally administered bit is set and the group bit
+// mac keeps the notation (12 bare hex digits too), the width of each group
+// and the case. The six bytes come from the key and the MAC's own bytes, so
+// the same MAC gets the same bytes in every notation (unless a one-digit
+// group, net-snmp's, needs a byte under 16). The locally administered bit is set and the group bit
 // clear.
 func (a *Anonymizer) mac(v string) string {
 	b := macBytes(v)
@@ -568,6 +576,11 @@ func (a *Anonymizer) mac(v string) string {
 	} else {
 		fb[0] = (fb[0] | 0x02) &^ 0x01
 		h := hex.EncodeToString(fb[:])
+		if sep == 0 {
+			// 12 bare hex digits (3c22fb102030) stay bare.
+			out = []string{h}
+			groups = nil
+		}
 		for i := range groups {
 			out = append(out, h[4*i:4*i+4])
 		}
@@ -715,6 +728,15 @@ func (a *Anonymizer) text(v string, keepTLD, hexOnly bool) string {
 	off := 0
 	for _, line := range strings.SplitAfter(v, "\n") {
 		for _, h := range patternHits(line) {
+			if h.kind == KindHostname {
+				// A dotted host name is what this rule maps, word by word.
+				continue
+			}
+			if hexOnly && h.kind == KindMAC && allHex(h.value) {
+				// A bare MAC in an all-hex secret is the secret's hex
+				// (secret).
+				continue
+			}
 			f, _ := a.fake(h.kind, h.value)
 			spans = append(spans, span{off + h.col, off + h.col + len(h.value), f})
 		}

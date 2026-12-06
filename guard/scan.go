@@ -947,8 +947,23 @@ func (s *scanner) patternLines(name string, data []byte, unacceptable bool) {
 
 // lineHits finds the pattern layer's values in one line. With templateVars,
 // a secret holding "{{" is a template variable and is skipped.
+//
+// A bare MAC (12 hex digits) inside a secret's value is the secret, not a
+// MAC: a Cisco type 7 password is often 12 hex digits (password 7
+// 0822455D0A16).
 func lineHits(line string, templateVars bool) []hit {
-	return append(patternHits(line), secretHits(line, templateVars)...)
+	pat, sec := patternHits(line), secretHits(line, templateVars)
+	if len(sec) == 0 {
+		return pat
+	}
+	out := pat[:0:0]
+	for _, h := range pat {
+		if h.kind == KindMAC && allHex(h.value) && within(h.col, len(h.value), sec) {
+			continue
+		}
+		out = append(out, h)
+	}
+	return append(out, sec...)
 }
 
 // textHits runs the pattern layer over a (multi-line) text in a mode.

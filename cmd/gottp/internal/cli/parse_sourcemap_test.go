@@ -159,11 +159,15 @@ func mustMarshal(t *testing.T, v any) []byte {
 // A group with an output of its own can reshape its records (format="csv")
 // so a value in a dynamic path key never reaches the output; the source
 // map's result_keys still hold it, unescaped, and the guard blocks them
-// (#630 review). An IPv4 address and a dotted MAC address.
+// (#630 review). An IPv4 address, a dotted MAC address, and (#612) a
+// dotted host name and a bare MAC, which only the pattern layer's text
+// rules find in an outside sample's result.
 func TestParseSourceMapKeysAreGuardedPastAGroupOutput(t *testing.T) {
 	for name, c := range map[string]struct{ group, variable, sample, value string }{
-		"ipv4":       {"by_ip.{{ ip }}", "{{ ip | IP }}", "Gi0/0 10.0.3.77 up\n", "10.0.3.77"},
-		"dotted MAC": {"by_mac.{{ mac }}", "{{ mac | MAC }}", "Gi0/0 0200.5e10.2030 up\n", "0200.5e10.2030"},
+		"ipv4":        {"by_ip.{{ ip }}", "{{ ip | IP }}", "Gi0/0 10.0.3.77 up\n", "10.0.3.77"},
+		"dotted MAC":  {"by_mac.{{ mac }}", "{{ mac | MAC }}", "Gi0/0 0200.5e10.2030 up\n", "0200.5e10.2030"},
+		"dotted host": {"by_peer.{{ peer }}", `{{ peer | re("\\S+") }}`, "Gi0/0 core1.acme-cable.net up\n", "core1.acme-cable.net"},
+		"bare MAC":    {"by_mac.{{ mac }}", `{{ mac | re("[0-9a-f]{12}") }}`, "Gi0/0 3c22fb102030 up\n", "3c22fb102030"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, _ := parseLibrary(t)
@@ -235,5 +239,49 @@ def m(data):
 	}
 	if r := run(t, root, "parse", "--format", "json", "--source-map", parseParser, sample); r.code != 0 || !strings.Contains(r.stdout, `"`+value+`": {`) {
 		t.Fatalf("after accepting: %+v", r)
+	}
+}
+
+// #612: gottp parse --format json on a sample outside the library prints
+// its result through the guard, whose pattern layer finds a dotted host
+// name and a bare MAC in the output's strings: the command blocks (exit 3)
+// with the value masked, and prints the result once it is accepted.
+func TestParseOutsideSampleGuardsHostNamesAndBareMACs(t *testing.T) {
+	for name, c := range map[string]struct{ variable, sample, value, kind string }{
+		"dotted host": {`{{ peer | re("\\S+") }}`, "Gi0/0 core1.acme-cable.net up\n", "core1.acme-cable.net", "hostname"},
+		"bare MAC":    {`{{ peer | re("[0-9a-f]{12}") }}`, "Gi0/0 3c22fb102030 up\n", "3c22fb102030", "mac"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, _ := parseLibrary(t)
+			dir := filepath.Join(root, parseParser)
+			tmpl := `<group name="intf">
+{{ name | re("Gi\\S+") }} ` + c.variable + ` {{ status | WORD }}
+</group>
+`
+			if err := os.WriteFile(filepath.Join(dir, "template.ttp"), []byte(tmpl), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(dir, "schema.yang")); err != nil {
+				t.Fatal(err)
+			}
+			sample := filepath.Join(t.TempDir(), "lab.txt")
+			if err := os.WriteFile(sample, []byte(c.sample), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			r := run(t, root, "parse", "--format", "json", parseParser, sample)
+			if r.code != 3 || strings.Contains(r.stdout+r.stderr, c.value) {
+				t.Fatalf("want exit 3 with the value masked: %+v", r)
+			}
+			var res guard.Result
+			if err := json.Unmarshal([]byte(r.stdout), &res); err != nil || len(res.Findings) == 0 || res.Findings[0].Kind != c.kind {
+				t.Fatalf("want a %s finding: %v\n%s", c.kind, err, r.stdout)
+			}
+			if r := run(t, root, "guard", "accept", parseParser+"/template.ttp", "--scope", "library", "--value", c.value, "--kind", c.kind, "--reason", "lab", "--by", "Test Person"); r.code != 0 {
+				t.Fatalf("accept: %+v", r)
+			}
+			if r := run(t, root, "parse", "--format", "json", parseParser, sample); r.code != 0 || !strings.Contains(r.stdout, `"`+c.value+`"`) {
+				t.Fatalf("after accepting: %+v", r)
+			}
+		})
 	}
 }
