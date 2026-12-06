@@ -1,0 +1,99 @@
+Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
+       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+       E1 - OSPF external type 1, E2 - OSPF external type 2
+       i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2
+
+Gateway of last resort is 192.0.2.254 to network 0.0.0.0
+
+S*    0.0.0.0/0 [1/0] via 192.0.2.254
+O IA     203.0.113.26/26 [110/20] via 192.0.2.3, 02:00:02, GigabitEthernet0/2.100
+B        192.0.2.33/27 [20/0] via 198.51.100.14, 05:17:31
+C        198.51.100.40/28 is directly connected, GigabitEthernet0/0.102
+L        203.0.113.47/32 is directly connected, GigabitEthernet0/1.103
+O E2     192.0.2.54/30 [110/5] via 198.51.100.47, 14:08:58, GigabitEthernet0/2.104
+O IA     198.51.100.61/32 [110/25] via 203.0.113.58, 17:25:27, GigabitEthernet0/3.105
+B        203.0.113.68/24 [20/0] via 192.0.2.69, 20:42:56
+C        192.0.2.75/25 is directly connected, GigabitEthernet0/1.107
+L        198.51.100.82/32 is directly connected, GigabitEthernet0/2.108
+O E2     203.0.113.89/27 [110/10] via 192.0.2.102, 05:33:23, GigabitEthernet0/3.109
+O IA     192.0.2.96/28 [110/30] via 198.51.100.113, 08:50:52, GigabitEthernet0/0.110
+B        198.51.100.103/29 [20/0] via 203.0.113.124, 11:07:21
+C        203.0.113.110/30 is directly connected, GigabitEthernet0/2.112
+L        192.0.2.117/32 is directly connected, GigabitEthernet0/3.113
+O E2     198.51.100.124/24 [110/15] via 203.0.113.157, 20:58:48, GigabitEthernet0/0.114
+O IA     203.0.113.131/25 [110/35] via 192.0.2.168, 23:15:17, GigabitEthernet0/1.115
+B        192.0.2.138/26 [20/0] via 198.51.100.179, 02:32:46
+C        198.51.100.145/27 is directly connected, GigabitEthernet0/3.117
+L        203.0.113.152/32 is directly connected, GigabitEthernet0/0.118
+O E2     192.0.2.159/29 [110/20] via 198.51.100.212, 11:23:13, GigabitEthernet0/1.119
+O IA     198.51.100.166/30 [110/40] via 203.0.113.223, 14:40:42, GigabitEthernet0/2.120
+B        203.0.113.173/32 [20/0] via 192.0.2.234, 17:57:11
+C        192.0.2.180/24 is directly connected, GigabitEthernet0/0.122
+L        198.51.100.187/32 is directly connected, GigabitEthernet0/1.123
+O E2     203.0.113.194/26 [110/25] via 192.0.2.17, 02:48:38, GigabitEthernet0/2.124
+O IA     192.0.2.201/27 [110/45] via 198.51.100.28, 05:05:07, GigabitEthernet0/3.125
+B        198.51.100.208/28 [20/0] via 203.0.113.39, 08:22:36
+C        203.0.113.215/29 is directly connected, GigabitEthernet0/1.127
+L        192.0.2.222/32 is directly connected, GigabitEthernet0/2.128
+O E2     198.51.100.229/32 [110/30] via 203.0.113.72, 17:13:03, GigabitEthernet0/3.129
+O IA     203.0.113.236/24 [110/50] via 192.0.2.83, 20:30:32, GigabitEthernet0/0.130
+B        192.0.2.243/25 [20/0] via 198.51.100.94, 23:47:01
+C        198.51.100.250/26 is directly connected, GigabitEthernet0/2.132
+L        203.0.113.1/32 is directly connected, GigabitEthernet0/3.133
+O E2     192.0.2.8/28 [110/35] via 198.51.100.127, 08:38:28, GigabitEthernet0/0.134
+O IA     198.51.100.15/29 [110/55] via 203.0.113.138, 11:55:57, GigabitEthernet0/1.135
+B        203.0.113.22/30 [20/0] via 192.0.2.149, 14:12:26
+C        192.0.2.29/32 is directly connected, GigabitEthernet0/3.137
+L        198.51.100.36/32 is directly connected, GigabitEthernet0/0.138
+O E2     203.0.113.43/25 [110/40] via 192.0.2.182, 23:03:53, GigabitEthernet0/1.139
+O IA     192.0.2.50/26 [110/60] via 198.51.100.193, 02:20:22, GigabitEthernet0/2.100
+B        198.51.100.57/27 [20/0] via 203.0.113.204, 05:37:51
+C        203.0.113.64/28 is directly connected, GigabitEthernet0/0.102
+L        192.0.2.71/32 is directly connected, GigabitEthernet0/1.103
+O E2     198.51.100.78/30 [110/5] via 203.0.113.237, 14:28:18, GigabitEthernet0/2.104
+O IA     203.0.113.85/32 [110/65] via 192.0.2.248, 17:45:47, GigabitEthernet0/3.105
+B        192.0.2.92/24 [20/0] via 198.51.100.9, 20:02:16
+C        198.51.100.99/25 is directly connected, GigabitEthernet0/1.107
+L        203.0.113.106/32 is directly connected, GigabitEthernet0/2.108
+O E2     192.0.2.113/27 [110/10] via 198.51.100.42, 05:53:43, GigabitEthernet0/3.109
+O IA     198.51.100.120/28 [110/70] via 203.0.113.53, 08:10:12, GigabitEthernet0/0.110
+B        203.0.113.127/29 [20/0] via 192.0.2.64, 11:27:41
+C        192.0.2.134/30 is directly connected, GigabitEthernet0/2.112
+L        198.51.100.141/32 is directly connected, GigabitEthernet0/3.113
+O E2     203.0.113.148/24 [110/15] via 192.0.2.97, 20:18:08, GigabitEthernet0/0.114
+O IA     192.0.2.155/25 [110/75] via 198.51.100.108, 23:35:37, GigabitEthernet0/1.115
+B        198.51.100.162/26 [20/0] via 203.0.113.119, 02:52:06
+C        203.0.113.169/27 is directly connected, GigabitEthernet0/3.117
+L        192.0.2.176/32 is directly connected, GigabitEthernet0/0.118
+O E2     198.51.100.183/29 [110/20] via 203.0.113.152, 11:43:33, GigabitEthernet0/1.119
+O IA     203.0.113.190/30 [110/80] via 192.0.2.163, 14:00:02, GigabitEthernet0/2.120
+B        192.0.2.197/32 [20/0] via 198.51.100.174, 17:17:31
+C        198.51.100.204/24 is directly connected, GigabitEthernet0/0.122
+L        203.0.113.211/32 is directly connected, GigabitEthernet0/1.123
+O E2     192.0.2.218/26 [110/25] via 198.51.100.207, 02:08:58, GigabitEthernet0/2.124
+O IA     198.51.100.225/27 [110/85] via 203.0.113.218, 05:25:27, GigabitEthernet0/3.125
+B        203.0.113.232/28 [20/0] via 192.0.2.229, 08:42:56
+C        192.0.2.239/29 is directly connected, GigabitEthernet0/1.127
+L        198.51.100.246/32 is directly connected, GigabitEthernet0/2.128
+O E2     203.0.113.253/32 [110/30] via 192.0.2.12, 17:33:23, GigabitEthernet0/3.129
+O IA     192.0.2.4/24 [110/90] via 198.51.100.23, 20:50:52, GigabitEthernet0/0.130
+B        198.51.100.11/25 [20/0] via 203.0.113.34, 23:07:21
+C        203.0.113.18/26 is directly connected, GigabitEthernet0/2.132
+L        192.0.2.25/32 is directly connected, GigabitEthernet0/3.133
+O E2     198.51.100.32/28 [110/35] via 203.0.113.67, 08:58:48, GigabitEthernet0/0.134
+O IA     203.0.113.39/29 [110/95] via 192.0.2.78, 11:15:17, GigabitEthernet0/1.135
+B        192.0.2.46/30 [20/0] via 198.51.100.89, 14:32:46
+C        198.51.100.53/32 is directly connected, GigabitEthernet0/3.137
+L        203.0.113.60/32 is directly connected, GigabitEthernet0/0.138
+O E2     192.0.2.67/25 [110/40] via 198.51.100.122, 23:23:13, GigabitEthernet0/1.139
+O IA     198.51.100.74/26 [110/100] via 203.0.113.133, 02:40:42, GigabitEthernet0/2.100
+B        203.0.113.81/27 [20/0] via 192.0.2.144, 05:57:11
+C        192.0.2.88/28 is directly connected, GigabitEthernet0/0.102
+L        198.51.100.95/32 is directly connected, GigabitEthernet0/1.103
+O E2     203.0.113.102/30 [110/5] via 192.0.2.177, 14:48:38, GigabitEthernet0/2.104
+O IA     192.0.2.109/32 [110/105] via 198.51.100.188, 17:05:07, GigabitEthernet0/3.105
+B        198.51.100.116/24 [20/0] via 203.0.113.199, 20:22:36
+C        203.0.113.123/25 is directly connected, GigabitEthernet0/1.107
+L        192.0.2.130/32 is directly connected, GigabitEthernet0/2.108
+O E2     198.51.100.137/27 [110/10] via 203.0.113.232, 05:13:03, GigabitEthernet0/3.109
