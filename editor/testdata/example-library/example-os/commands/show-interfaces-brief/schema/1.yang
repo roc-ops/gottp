@@ -1,6 +1,6 @@
-module example-os-1-2-3-a-show-interfaces-brief {
+module example-os-show-interfaces-brief {
   yang-version 1.1;
-  namespace "urn:gottp:parser:example-os:1-2-3-a:show-interfaces-brief";
+  namespace "urn:gottp:parser:example-os:show-interfaces-brief";
   prefix sib;
   revision 2026-12-01;
   container interfaces {

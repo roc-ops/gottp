@@ -231,7 +231,7 @@ func TestLoad(t *testing.T) {
 			{Name: "edge-2", Path: pInterfaces + "/samples/edge-2.txt", SoftwareVersion: "1.2(3)A", VersionSource: "asserted"},
 		},
 		Schema:       pInterfaces + "/schema.yang",
-		SchemaModule: "example-os-1-2-3-a-show-interfaces-brief",
+		SchemaModule: "example-os-show-interfaces-brief",
 		Template:     pInterfaces + "/template.ttp",
 	}
 	if !reflect.DeepEqual(ifp, wantIf) {
@@ -394,7 +394,7 @@ func TestLoadSchemaModuleIgnoresComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range res.Parsers {
-		if p.Parser.Path == pInterfaces && p.SchemaModule != "example-os-1-2-3-a-show-interfaces-brief" {
+		if p.Parser.Path == pInterfaces && p.SchemaModule != "example-os-show-interfaces-brief" {
 			t.Errorf("schema module %q, want the module the YANG parser reads", p.SchemaModule)
 		}
 	}
@@ -498,6 +498,11 @@ func TestInferSchemaEqualsEngine(t *testing.T) {
 	}
 	if !strings.Contains(got.Template, "yang=") {
 		t.Fatalf("no yang= binding:\n%s", got.Template)
+	}
+	// ADR 0004 (#666): the module is <platform>-<command_stem>, with no
+	// software version.
+	if want := parser.ModuleName(p.Manifest.Platform, p.Manifest.CommandStem); got.Module != want || !strings.HasSuffix(got.Namespace, ":"+parser.CleanName(p.Manifest.Platform)+":"+p.Manifest.CommandStem) {
+		t.Errorf("module %s, namespace %s; want %s", got.Module, got.Namespace, want)
 	}
 	// What the inferrer can't describe comes back as passed false, with its message.
 	f := files(t)

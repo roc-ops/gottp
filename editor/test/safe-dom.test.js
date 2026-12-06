@@ -19,7 +19,7 @@ test('escapeHtml escapes quotes too', () => {
 });
 
 test('extractYANGModuleName ignores comments', () => {
-    assert.equal(sd.extractYANGModuleName(PAYLOAD + SCHEMA, 'fallback'), 'example-os-1-2-3-a-show-interfaces-brief');
+    assert.equal(sd.extractYANGModuleName(PAYLOAD + SCHEMA, 'fallback'), 'example-os-show-interfaces-brief');
     assert.equal(sd.extractYANGModuleName('// module evil"x {\nmodule good {\n}\n', 'f'), 'good');
     assert.equal(sd.extractYANGModuleName('/* a */ module /* b */ m1 { }', 'f'), 'm1');
     assert.equal(sd.extractYANGModuleName('submodule sub-1.x {\n}', 'f'), 'sub-1.x');
