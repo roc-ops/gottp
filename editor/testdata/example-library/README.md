@@ -15,3 +15,7 @@ The library is arranged by command (ADR 0005): each platform's
 samples by software version, and `versions/<software_version>.yaml` names the
 template and revision each software version uses. The parsers above are
 named by their ids, `<platform>/<software_version>/<command_stem>`.
+
+Its schema revision has the version-free module name ADR 0004 gives it,
+`example-os-show-interfaces-brief` (renamed with `gottp schema
+rename-modules`, #666).

@@ -322,3 +322,45 @@ func TestRenameRefusesALibraryThatDoesntLoad(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// A multi-input parser's module is named after its name, as its command
+// stem is: example-os-interfaces-with-version.
+func TestRenameAMultiInputParser(t *testing.T) {
+	f := multiInputBundleFS(t)
+	before := testResults(t, f)
+	res := rename(t, f)
+	if len(res.Differences) > 0 {
+		t.Fatalf("differences: %q", res.Differences)
+	}
+	modules := map[string]string{}
+	for _, c := range res.Commands {
+		modules[c.Dir] = c.Module
+	}
+	if modules["example-os/commands/interfaces-with-version"] != "example-os-interfaces-with-version" {
+		t.Errorf("modules %v", modules)
+	}
+	g := applyRename(f, res)
+	if after := testResults(t, g); !reflect.DeepEqual(after, before) {
+		t.Errorf("results %v, were %v", after, before)
+	}
+	lib, err := library.Load(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range lib.Parsers {
+		if p.Schema == nil {
+			continue
+		}
+		if m, _ := parser.SchemaModule(p.Schema); m != parser.ModuleName(p.Manifest.Platform, p.Manifest.CommandStem) {
+			t.Errorf("%s: module %s", p.Dir, m)
+		}
+	}
+	// The bundle is the same as before the rename.
+	one, two := mustExport(t, f, exportOpts("example-os")), mustExport(t, g, exportOpts("example-os"))
+	a, b := fileMap(one.Files), fileMap(two.Files)
+	for p := range a {
+		if strings.HasSuffix(p, ".yang") && a[p] != b[p] {
+			t.Errorf("bundle file %s differs after the rename", p)
+		}
+	}
+}
