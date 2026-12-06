@@ -121,7 +121,7 @@ The YANG modules generated from a parser library's schemas for one platform: one
 _Avoid_: YANG model, schema (for the whole bundle)
 
 **Version list**:
-For one software version of a platform, which revision of each command's schema applies.
+For one software version of a platform, which template and which revision of each command's schema apply.
 _Avoid_: manifest, module-set (for ours), build list
 
 **Working copy**:
