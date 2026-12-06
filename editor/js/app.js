@@ -25,6 +25,9 @@ class GottpEditor {
             // Settings → Generate → Explain generated templates (#562):
             // the heuristic writes a <doc> of notes about its choices.
             explainTemplates: true,
+            // Settings → Browser agents (#609): the WebMCP tools, off by
+            // default (js/webmcp.js).
+            webmcpEnabled: false,
             theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
             // The person's highlight colours, by theme: only the controls
             // they changed (HighlightColors.customColorsFromSaved).
@@ -91,6 +94,8 @@ class GottpEditor {
             this.library = new LibraryMode(this);
             // The Generate panel (✨): templates from the inputs or samples.
             this.generate = new EditorGenerate.GeneratePanel(this);
+            // Browser agents (#609): the WebMCP tools, when turned on.
+            this.setupWebMCP();
             // The Problems tab and the status bar start empty.
             this.renderProblems();
             // Apply colors after everything is set up
@@ -807,6 +812,7 @@ class GottpEditor {
                 sourceMapsEnabled: this.state.sourceMapsEnabled,
                 themePreference: this.state.themePreference,
                 explainTemplates: this.state.explainTemplates,
+                webmcpEnabled: this.state.webmcpEnabled,
                 theme: this.state.theme,
                 customColors: this.state.customColors,
                 sourceMapColors: this.state.sourceMapColors
@@ -1378,6 +1384,7 @@ class GottpEditor {
                 sourceMapsEnabled: this.state.sourceMapsEnabled,
                 theme: this.state.themePreference,
                 explainTemplates: this.state.explainTemplates,
+                webmcp: this.state.webmcpEnabled,
                 sourceMapColorsByTheme: this.state.customColors,
                 // The same-command hints dismissed (#567), the latest 200.
                 dismissedInputHints: Array.from(this.dismissedInputHints || []).slice(-200)
@@ -1419,6 +1426,7 @@ class GottpEditor {
         this.state.sourceMapsEnabled = options.sourceMapsEnabled;
         this.state.themePreference = options.theme;
         this.state.explainTemplates = options.explainTemplates;
+        this.state.webmcpEnabled = options.webmcp;
         this.dismissedInputHints = new Set(options.dismissedInputHints);
         // Saved before version 4, the colours are the dark theme's.
         const custom = HighlightColors.customColorsFromSaved(options, options.version);
@@ -2019,6 +2027,17 @@ class GottpEditor {
             });
         }
 
+        // Browser agents → Offer the editor's tools (#609).
+        const webmcpCheckbox = document.getElementById('webmcp-enabled');
+        if (webmcpCheckbox) {
+            webmcpCheckbox.checked = this.state.webmcpEnabled === true;
+            webmcpCheckbox.addEventListener('change', (e) => {
+                this.state.webmcpEnabled = e.target.checked;
+                this.saveStateToStorage();
+                this.applyWebMCP();
+            });
+        }
+
         // Appearance → Theme (#573). System follows the browser live.
         const themeSelect = document.getElementById('theme-select');
         if (themeSelect) {
@@ -2477,6 +2496,146 @@ class GottpEditor {
             inputs.textContent = `${k} input${k === 1 ? '' : 's'}`;
         }
         this.updateInputViews();
+    }
+
+    // ---- Browser agents (WebMCP, #609) -----------------------------------
+
+    /** setupWebMCP makes the WebMCP controller over this page; on only when the setting is. */
+    setupWebMCP() {
+        this.webmcp = new EditorWebMCP.Controller(window, this.webmcpPage(), { onChange: () => this.renderWebMCP() });
+        const status = document.getElementById('status-webmcp');
+        if (status) {
+            status.addEventListener('click', () => this.shell.openPanel('settings'));
+        }
+        this.applyWebMCP();
+    }
+
+    applyWebMCP() {
+        if (!this.webmcp) return;
+        if (this.state.webmcpEnabled) {
+            this.webmcp.enable().catch(err => this.showNotification(`Browser agents: ${err.message}`, 'error'));
+        } else {
+            this.webmcp.disable();
+        }
+        this.renderWebMCP();
+    }
+
+    /**
+     * webmcpPage is the page state the WebMCP tools work on (js/webmcp.js
+     * documents it): the scratch pad's inputs or the open parser's
+     * samples, Template, Generate's check source and reference doc.
+     */
+    webmcpPage() {
+        const app = this;
+        const lib = () => (app.library && app.library.isOpen() ? app.library : null);
+        return {
+            engine: wasmBridge,
+            context() {
+                const l = lib();
+                if (!l) return { mode: 'scratch' };
+                const e = l.current;
+                if (!e) return { mode: 'library', parser: null };
+                return { mode: 'library', parser: e.parser.path, platform: e.parser.platform, software_version: e.parser.software_version, command: e.parser.command || '' };
+            },
+            inputs() {
+                const l = lib();
+                if (!l) {
+                    return Object.entries(app.inputTabs.values()).map(([name, text]) => ({ name, text }));
+                }
+                const e = l.current;
+                if (!e) return [];
+                if (!e.multi_input) {
+                    return e.samples.map(s => ({ name: s.name, text: l.sampleText(e, s.name), path: s.path }));
+                }
+                // A multi-input parser: each set's captures, named set/input.
+                const out = [];
+                for (const s of e.samples) {
+                    for (const input of Object.keys(e.inputs || {}).sort()) {
+                        out.push({ name: `${s.name}/${input}`, text: l.captureText(e, s.name, input), path: l.capturePath(e, s.name, input) || undefined, command: e.inputs[input] });
+                    }
+                }
+                return out;
+            },
+            guardFiles() {
+                const l = lib();
+                if (!l) return null;
+                const files = {};
+                for (const [p, b] of l.files) files[p] = b;
+                if (l.current) {
+                    for (const f of l.changedFiles(l.current.parser.path)) files[f.path] = f.data;
+                }
+                return files;
+            },
+            template: () => templateEditor.getValue(),
+            setTemplate(text) {
+                // One undoable edit, as typing would be.
+                const model = templateEditor.getModel();
+                templateEditor.pushUndoStop();
+                templateEditor.executeEdits('webmcp', [{ range: model.getFullModelRange(), text }]);
+                templateEditor.pushUndoStop();
+                app.expandPane && app.expandPane('template');
+            },
+            checkSource: () => app.generate.source(),
+            async results() {
+                await app.process();
+                const err = app.problemSources.compileError;
+                // What Process parsed: the scratch pad's inputs, or the open
+                // sample (a multi-input parser's open set, each capture).
+                const l = lib();
+                let names;
+                if (!l) {
+                    names = Object.keys(app.state.inputs || {});
+                } else if (!l.current || l.sample === null) {
+                    names = [];
+                } else if (l.current.multi_input) {
+                    names = Object.keys(l.current.inputs || {}).sort().map(i => `${l.sample}/${i}`);
+                } else {
+                    names = [l.sample];
+                }
+                return { output: err ? null : app.state.lastResult, error: err || '', inputs: names };
+            },
+            referenceDoc: () => app.generate.referenceDoc(),
+        };
+    }
+
+    /** renderWebMCP shows the tools' state: the status bar item and the Settings section. */
+    renderWebMCP() {
+        const c = this.webmcp;
+        const status = document.getElementById('status-webmcp');
+        if (status) {
+            status.hidden = !(c && c.enabled);
+            status.textContent = c && c.last ? `Agent: ${c.last.tool}` : 'Agent tools on';
+            status.title = c ? c.statusText() : '';
+        }
+        const line = document.getElementById('webmcp-status');
+        if (line) {
+            line.textContent = c && c.enabled ? c.statusText() : `Off. Targets the WebMCP draft of ${EditorWebMCP.TARGET.draft} in Chrome ${EditorWebMCP.TARGET.chrome}.`;
+        }
+        const list = document.getElementById('webmcp-blocked');
+        if (!list) return;
+        list.replaceChildren();
+        const blocked = c && c.enabled ? c.blocked() : [];
+        const scratch = !(this.library && this.library.isOpen());
+        for (const b of blocked) {
+            const row = document.createElement('div');
+            row.className = 'webmcp-blocked-row';
+            const p = document.createElement('p');
+            p.textContent = `The sample guard keeps ${b.input} from the agent: ${b.findings.map(f => `${f.kind} ${f.preview} (line ${f.line})`).join(', ')}.`;
+            row.appendChild(p);
+            if (scratch) {
+                const btn = document.createElement('button');
+                btn.className = 'action-button';
+                btn.textContent = `Let the agent read ${b.input} as it is`;
+                btn.title = 'Until the input is edited. Its text, these values included, can then leave this machine.';
+                btn.addEventListener('click', () => this.webmcp.approve(b.input));
+                row.appendChild(btn);
+            } else {
+                const hint = document.createElement('p');
+                hint.textContent = 'Accept each finding (Sample guard…) or anonymize the sample.';
+                row.appendChild(hint);
+            }
+            list.appendChild(row);
+        }
     }
 
     // ---- Which input (#566) and same-command inputs (#567) -------------
