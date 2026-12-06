@@ -368,6 +368,20 @@ test('a next hop with no address, led by the word of one with an address, is a n
     assert.deepEqual(routes[4].nexthops, [{ interface: 'Null0' }], fail);
 }));
 
+// Neighbours in three column orders; the last sample's rows are two
+// neighbours, one with no system name ("-") (#605 review 3).
+const NEIGHBOURS = ["Chassis ID : * -- -- Nearest nontpmr bridge neighbor\n             # -- -- Nearest customer bridge neighbor\n             Default -- -- Nearest bridge neighbor\nSystem Name          Local Interface Chassis ID      Port ID\nDS-TEST-001          XGE1/0/1        02aa-fa00-0001  Ten-GigabitEthernet1/0/30  \nDS-TEST-002          XGE1/0/17       02bb-3800-0002  Ten-GigabitEthernet1/0/29  \nDS-TEST-003          XGE1/0/19       02aa-fa00-0003  Ten-GigabitEthernet1/0/54  \nDS-TEST-004          XGE1/0/21       02aa-fa00-0004  Ten-GigabitEthernet1/0/32  \n", "Chassis ID : * -- -- Nearest nontpmr bridge neighbor\n             # -- -- Nearest customer bridge neighbor\n             Default -- -- Nearest bridge neighbor\nLocal Interface Chassis ID      Port ID                    System Name          \nXGE1/0/0/1      02aa-fa00-0033  Ten-GigabitEthernet1/0/47  CORE07\nXGE1/0/0/2      02aa-fa00-0033  Ten-GigabitEthernet2/0/47  CORE07\n", "System Name          Local Interface Chassis ID      Port ID\nPHONE00000000A0.exam GE1/0/24        192.0.2.3        02BBCCDDEEFF:P1\nple.com\nCORE07             XGE1/0/29       02aa-fa00-0033  Ten-GigabitEthernet1/0/17\n-                    GE2/0/45        PHONE00000000A0 Port 1\n"];
+
+test('a copy is left out only for a line whose record holds no other row: two neighbours never share a record (#605 review 3)', withEngine(async (t, bridge) => {
+    const samples = NEIGHBOURS.map((text, i) => ({ name: `n${i}`, text }));
+    const { r, fail } = await check(bridge, samples);
+    if (!r.gate1.passed) return;
+    // CORE07's row and the "-" row (GE2/0/45) are two neighbours: no record
+    // holds values of both.
+    const out = r.samples[2].output;
+    holders(out, 'XGE1/0/29').forEach(rec => assert.ok(!Object.values(rec).includes('GE2/0/45'), fail));
+}));
+
 test('captures glued into one word are written with no space and matched as one word (#605)', () => {
     const { simMatch } = gc._internal;
     const tl = {

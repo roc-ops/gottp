@@ -7110,7 +7110,16 @@
                 if (d.length) dataMatches.set(L, d);
             });
             const used = new Map();
-            simRecords(groups, all, dataMatches, (e, L) => push(used, L, e));
+            // (And the record each line lands in, per group: its lines.)
+            const recordOf = new Map(); // L → Map(group → the record's lines)
+            const recLines = new Map(); // record → its lines
+            simRecords(groups, all, dataMatches, (e, L, rec) => {
+                push(used, L, e);
+                if (!recLines.has(rec)) recLines.set(rec, new Set());
+                recLines.get(rec).add(L);
+                if (!recordOf.has(L)) recordOf.set(L, new Map());
+                recordOf.get(L).set(e.g, recLines.get(rec));
+            });
             matches.forEach((es, L) => es.forEach(e => e.g === VOID_GROUP && push(used, L, e)));
             const keeps = (x, L) => (used.get(L) || []).includes(x);
             const otherReads = (e, L) => (used.get(L) || []).some(x => x.g !== e.g && !gone.has(x));
@@ -7146,7 +7155,10 @@
                 // "2 D" read as one cell never replaces "2" and "D".)
                 (!ctx.restore || reads.get(e).every(L => {
                     const have = new Set(simKeep(x.tl, L.raw) || []);
-                    return (simKeep(e.tl, L.raw) || []).every(v => v === '' || have.has(v));
+                    const xs = (recordOf.get(L) || new Map()).get(x.g);
+                    const es = (recordOf.get(L) || new Map()).get(e.g) || new Set([L]);
+                    // (In a record of its own, as spare's ownRecord.)
+                    return (simKeep(e.tl, L.raw) || []).every(v => v === '' || have.has(v)) && !!xs && [...xs].every(M => M === L || es.has(M));
                 })) &&
                 (genericNames(x.tl) <= genericNames(e.tl) || (opens(x) && reads.get(x).every(L => (matches.get(L) || []).includes(e)))))
                 .reduce((a, x) => (!a || genericNames(x.tl) < genericNames(a.tl) ? x : a), null);
@@ -7257,7 +7269,15 @@
                     return all.every(sample => sample.filter(L => (matches.get(L) || []).some(x => x.g === g && st.has(x.tl))).length <= 1);
                 };
                 const beside = (x, e) => parentOf.get(x.g) === parentOf.get(e.g) || (!parentOf.get(x.g) && x.g.list && oneRecord(parentOf.get(e.g)));
-                const spare = e => e.g !== VOID_GROUP && reads.get(e).every(L => (used.get(L) || []).some(x => x.g !== e.g && beside(x, e) && starts(x) && keepsValues(x, e, L))) &&
+                // (And its record at the line holds no other line but those
+                // the copy's record there holds, #605 review 3: a record that
+                // also takes the next row's line merges two neighbours.)
+                const ownRecord = (x, e, L) => {
+                    const xs = (recordOf.get(L) || new Map()).get(x.g);
+                    const es = (recordOf.get(L) || new Map()).get(e.g) || new Set([L]);
+                    return !!xs && [...xs].every(M => M === L || es.has(M));
+                };
+                const spare = e => e.g !== VOID_GROUP && reads.get(e).every(L => (used.get(L) || []).some(x => x.g !== e.g && beside(x, e) && starts(x) && keepsValues(x, e, L) && ownRecord(x, e, L))) &&
                     !(opens(e) && (e.g.lines.length > 1 || e.g.children.length > 0));
                 const rank = e => [e.tl.parts.some(p => p.join) ? 0 : 1, -genericNames(e.tl), opens(e) ? 1 : 0, ownCount(e)];
                 const before = (a, b) => {
