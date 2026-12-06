@@ -1,11 +1,9 @@
 package library
 
-// What a change to a whole library (the migration to ADR 0005's layout,
-// gottp schema rename-modules) compares before and after: test results,
+// What a change to a whole library (gottp schema rename-modules) compares before and after: test results,
 // guard findings, and the reach of guard acceptances.
 
 import (
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"path"
@@ -135,36 +133,6 @@ func masked(v string) string {
 		return strings.Repeat("*", len(v))
 	}
 	return v[:2] + strings.Repeat("*", len(v)-2)
-}
-
-// migrateResults runs the checks a test run does on each parser, by id:
-// its check result as JSON, and its stamp information.
-func migrateResults(ps []*parser.Parser, gottpVersion string) map[string]string {
-	out := map[string]string{}
-	for _, p := range ps {
-		c := checkOne(p)
-		var b strings.Builder
-		if c.err != nil {
-			b.WriteString("the checks can't run: " + c.err.Error())
-		} else {
-			if ModelMadeUnapproved(p.Manifest) {
-				markUnapproved(c.res)
-			}
-			p.Classify(c.res, gottpVersion)
-			data, err := json.MarshalIndent(c.res, "", "  ")
-			if err != nil {
-				data = []byte(err.Error())
-			}
-			b.Write(data)
-		}
-		if gottpVersion != "" {
-			if info, ok := stampInfo(p, gottpVersion); ok {
-				b.WriteString("\ninformation: " + info.Message)
-			}
-		}
-		out[p.Dir] = b.String()
-	}
-	return out
 }
 
 // firstDifference shows the first line where two results differ.

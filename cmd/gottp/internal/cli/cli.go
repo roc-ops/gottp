@@ -71,10 +71,6 @@ var commands = []command{
 	{"zip", "export [flags] | import <file.zip> --into <dir>", "export the library as a deterministic zip through the sample guard, or import one into a new folder (person steps)", runZip},
 }
 
-// hiddenCommands run like commands but aren't in the usage listing:
-// temporary, internal commands register themselves here.
-var hiddenCommands []command
-
 // Run runs the command line and returns the exit code.
 func Run(ctx context.Context, inv Invocation) int {
 	e := &env{inv: inv}
@@ -88,7 +84,7 @@ func Run(ctx context.Context, inv Invocation) int {
 		e.usage(inv.Stdout)
 		return ExitOK
 	}
-	for _, c := range append(commands[:len(commands):len(commands)], hiddenCommands...) {
+	for _, c := range commands {
 		if c.name != name {
 			continue
 		}
