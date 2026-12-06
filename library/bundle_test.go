@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -145,79 +146,85 @@ func fileMap(files []library.File) map[string]string {
 	return m
 }
 
+// copyFS is a shallow copy of f.
+func copyFS(f fstest.MapFS) fstest.MapFS {
+	out := fstest.MapFS{}
+	for k, v := range f {
+		out[k] = v
+	}
+	return out
+}
+
+// divergeArp gives example-os/2-0/show-arp a schema of its own: a template
+// with one more field, inferred with revision and approved.
+func divergeArp(t *testing.T, f fstest.MapFS, revision string) {
+	t.Helper()
+	const dir = "example-os/2-0/show-arp"
+	for k := range f {
+		if strings.HasPrefix(k, dir+"/") && k != dir+"/manifest.yaml" {
+			delete(f, k)
+		}
+	}
+	f[dir+"/template.ttp"] = &fstest.MapFile{Data: []byte("<group name=\"entries\">\n{{ address | IP }} {{ mac | MAC }} {{ interface }} {{ age }}\n</group>\n")}
+	f[dir+"/samples/edge-1.txt"] = &fstest.MapFile{Data: []byte("192.0.2.10 02:00:00:aa:bb:01 Gi0/0 5\n203.0.113.7 02:00:00:aa:bb:02 Gi0/1 12\n")}
+	inferAndApprove(t, f, dir, revision)
+}
+
+func bundlePaths(res *library.BundleResult) []string {
+	var paths []string
+	for _, file := range res.Files {
+		paths = append(paths, file.Path)
+	}
+	return paths
+}
+
 func TestExportBundleNamesAndTransform(t *testing.T) {
 	f := bundleLibrary(t)
 	res := mustExport(t, f, exportOpts("example-os"))
 	files := fileMap(res.Files)
 
-	var paths []string
-	for _, file := range res.Files {
-		paths = append(paths, file.Path)
-	}
 	want := []string{
 		"example-os/bundle.yaml",
 		"example-os/templates/example-os/1-2-3-a/show-arp.ttp",
 		"example-os/templates/example-os/1-2-3-a/show-interfaces-brief.ttp",
 		"example-os/templates/example-os/2-0/show-arp.ttp",
 		"example-os/templates/example-os/2-0/show-interfaces-brief.ttp",
-		"example-os/yang-library.json",
-		"example-os/yang/example-os-1-2-3-a-show-arp.yang",
-		"example-os/yang/example-os-1-2-3-a-show-interfaces-brief.yang",
-		"example-os/yang/example-os-1-2-3-a.yang",
-		"example-os/yang/example-os-2-0-show-arp.yang",
-		"example-os/yang/example-os-2-0-show-interfaces-brief.yang",
-		"example-os/yang/example-os-2-0.yang",
+		"example-os/versions/1-2-3-a.json",
+		"example-os/versions/2-0.json",
+		"example-os/yang/example-os-show-arp@2026-11-15.yang",
+		"example-os/yang/example-os-show-interfaces-brief@2026-11-20.yang",
 	}
-	if !reflect.DeepEqual(paths, want) {
-		t.Fatalf("files:\n got %q\nwant %q", paths, want)
+	if got := bundlePaths(res); !reflect.DeepEqual(got, want) {
+		t.Fatalf("files:\n got %q\nwant %q", got, want)
 	}
 
-	wantModule := `module example-os-1-2-3-a {
-  yang-version 1.1;
-  namespace urn:example:os:example-os:1-2-3-a;
-  prefix example-os-1-2-3-a;
-
-  include example-os-1-2-3-a-show-arp {
-    revision-date 2026-11-15;
-  }
-  include example-os-1-2-3-a-show-interfaces-brief {
-    revision-date 2026-11-01;
-  }
-
-  revision 2026-11-15;
-}
-`
-	if got := files["example-os/yang/example-os-1-2-3-a.yang"]; got != wantModule {
-		t.Errorf("module:\n%s\nwant:\n%s", got, wantModule)
-	}
-
-	sub := files["example-os/yang/example-os-1-2-3-a-show-interfaces-brief.yang"]
+	// The module: the standalone schema under the module's name,
+	// namespace and prefix, its container and typedef names kept.
+	mod := files["example-os/yang/example-os-show-interfaces-brief@2026-11-20.yang"]
 	for _, s := range []string{
-		"submodule example-os-1-2-3-a-show-interfaces-brief {\n  yang-version 1.1;\n  belongs-to example-os-1-2-3-a {\n    prefix example-os-1-2-3-a;\n  }\n",
-		"\n  revision 2026-11-01;\n",
-		"\n  typedef show-interfaces-brief-ipv4-address {\n",
-		"type show-interfaces-brief-ipv4-address;",
+		"module example-os-show-interfaces-brief {\n  yang-version 1.1;\n  namespace urn:example:os:example-os:show-interfaces-brief;\n  prefix example-os-show-interfaces-brief;\n\n  revision 2026-11-20;\n",
+		"\n  typedef ipv4-address {\n",
+		"type ipv4-address;",
 		"\n  container show-interfaces-brief {\n    config false;\n    list interfaces {\n",
 	} {
-		if !strings.Contains(sub, s) {
-			t.Errorf("submodule should hold %q:\n%s", s, sub)
+		if !strings.Contains(mod, s) {
+			t.Errorf("module should hold %q:\n%s", s, mod)
 		}
 	}
-	for _, s := range []string{"namespace", "\nmodule ", "typedef ipv4-address", "type ipv4-address;"} {
-		if strings.Contains(sub, s) {
-			t.Errorf("submodule should not hold %q:\n%s", s, sub)
+	for _, s := range []string{"submodule", "belongs-to", "include", "1-2-3-a", "2-0", "revision 2026-11-01"} {
+		if strings.Contains(mod, s) {
+			t.Errorf("module should not hold %q:\n%s", s, mod)
 		}
 	}
-	// One container only: the standalone schema's own, reused.
-	if n := strings.Count(sub, "container "); n != 1 {
-		t.Errorf("submodule holds %d containers, want the one it had:\n%s", n, sub)
+	if n := strings.Count(mod, "container "); n != 1 {
+		t.Errorf("module holds %d containers, want the one it had:\n%s", n, mod)
 	}
 
 	// The template: only yang= changes, and the data path stays the same.
 	orig := string(f["example-os/1-2-3-a/show-interfaces-brief/template.ttp"].Data)
 	got := files["example-os/templates/example-os/1-2-3-a/show-interfaces-brief.ttp"]
 	from := `yang="example-os-1-2-3-a-show-interfaces-brief:show-interfaces-brief/interfaces"`
-	to := `yang="example-os-1-2-3-a:show-interfaces-brief/interfaces"`
+	to := `yang="example-os-show-interfaces-brief:show-interfaces-brief/interfaces"`
 	if !strings.Contains(orig, from) {
 		t.Fatalf("standalone template lacks %s:\n%s", from, orig)
 	}
@@ -237,7 +244,7 @@ func TestExportBundleNamesAndTransform(t *testing.T) {
 			t.Errorf("proof of %s: %+v", cr.Parser.Path, cr)
 		}
 	}
-	if res.Guard == nil || !res.Guard.Passed {
+	if res.Guard == nil || !res.Guard.Passed || res.Guard.Files != len(want) {
 		t.Errorf("guard: %+v", res.Guard)
 	}
 	digest, err := library.Digest(f)
@@ -247,46 +254,57 @@ func TestExportBundleNamesAndTransform(t *testing.T) {
 	if res.LibraryDigest != digest {
 		t.Errorf("digest %s, want %s", res.LibraryDigest, digest)
 	}
+	plat := res.Platforms[0]
+	wantVersions := []library.BundleVersion{
+		{Dir: "1-2-3-a", SoftwareVersion: "1.2(3)A", List: "versions/1-2-3-a.json", Modules: []library.BundleVersionModule{{Name: "example-os-show-arp", Revision: "2026-11-15"}, {Name: "example-os-show-interfaces-brief", Revision: "2026-11-20"}}},
+		{Dir: "2-0", SoftwareVersion: "2.0", List: "versions/2-0.json", Modules: []library.BundleVersionModule{{Name: "example-os-show-arp", Revision: "2026-11-15"}, {Name: "example-os-show-interfaces-brief", Revision: "2026-11-20"}}},
+	}
+	if !reflect.DeepEqual(plat.Versions, wantVersions) {
+		t.Errorf("versions:\n got %+v\nwant %+v", plat.Versions, wantVersions)
+	}
 
 	// bundle.yaml.
+	arp, ifs := plat.Modules[0].Revisions[0].Digest, plat.Modules[1].Revisions[0].Digest
 	wantYAML := `format_version: 1
 gottp_version: v0.5.0
 included:
-  - module: example-os-1-2-3-a
+  - module: example-os-show-arp
     parser: example-os/1-2-3-a/show-arp
-    submodule: example-os-1-2-3-a-show-arp
+    revision: "2026-11-15"
     template: templates/example-os/1-2-3-a/show-arp.ttp
-  - module: example-os-1-2-3-a
+  - module: example-os-show-interfaces-brief
     parser: example-os/1-2-3-a/show-interfaces-brief
-    submodule: example-os-1-2-3-a-show-interfaces-brief
+    revision: "2026-11-20"
     template: templates/example-os/1-2-3-a/show-interfaces-brief.ttp
-  - module: example-os-2-0
+  - module: example-os-show-arp
     parser: example-os/2-0/show-arp
-    submodule: example-os-2-0-show-arp
+    revision: "2026-11-15"
     template: templates/example-os/2-0/show-arp.ttp
-  - module: example-os-2-0
+  - module: example-os-show-interfaces-brief
     parser: example-os/2-0/show-interfaces-brief
-    submodule: example-os-2-0-show-interfaces-brief
+    revision: "2026-11-20"
     template: templates/example-os/2-0/show-interfaces-brief.ttp
 library_digest: ` + digest + `
 library_id: 5f0c6a8e-2b1d-4c3e-9a7f-1e2d3c4b5a69
 modules:
-  - name: example-os-1-2-3-a
-    namespace: urn:example:os:example-os:1-2-3-a
-    revision: "2026-11-15"
-    submodules:
-      - name: example-os-1-2-3-a-show-arp
-        revision: "2026-11-15"
-      - name: example-os-1-2-3-a-show-interfaces-brief
-        revision: "2026-11-01"
-  - name: example-os-2-0
-    namespace: urn:example:os:example-os:2-0
-    revision: "2026-11-20"
-    submodules:
-      - name: example-os-2-0-show-arp
-        revision: "2026-10-01"
-      - name: example-os-2-0-show-interfaces-brief
-        revision: "2026-11-20"
+  - name: example-os-show-arp
+    namespace: urn:example:os:example-os:show-arp
+    revisions:
+      - date: "2026-11-15"
+        digest: ` + arp + `
+        file: yang/example-os-show-arp@2026-11-15.yang
+        software_versions:
+          - 1-2-3-a
+          - 2-0
+  - name: example-os-show-interfaces-brief
+    namespace: urn:example:os:example-os:show-interfaces-brief
+    revisions:
+      - date: "2026-11-20"
+        digest: ` + ifs + `
+        file: yang/example-os-show-interfaces-brief@2026-11-20.yang
+        software_versions:
+          - 1-2-3-a
+          - 2-0
 namespace_base: urn:example:os
 platform: Example OS
 skipped:
@@ -294,39 +312,297 @@ skipped:
     reason: the parser has no schema.yang
   - parser: example-os/unknown/show-arp
     reason: the parser's software version is unknown
+versions:
+  - dir: 1-2-3-a
+    list: versions/1-2-3-a.json
+    software_version: 1.2(3)A
+  - dir: 2-0
+    list: versions/2-0.json
+    software_version: "2.0"
 `
 	if got := files["example-os/bundle.yaml"]; got != wantYAML {
 		t.Errorf("bundle.yaml:\n%s\nwant:\n%s", got, wantYAML)
 	}
-
-	// yang-library.json (RFC 8525).
-	var yl struct {
-		Library struct {
-			ContentID string `json:"content-id"`
-			ModuleSet []struct {
-				Name   string `json:"name"`
-				Module []struct {
-					Name, Namespace, Revision string
-					Submodule                 []struct{ Name, Revision string }
-				} `json:"module"`
-			} `json:"module-set"`
-		} `json:"ietf-yang-library:yang-library"`
-	}
-	if err := json.Unmarshal([]byte(files["example-os/yang-library.json"]), &yl); err != nil {
-		t.Fatal(err)
-	}
-	ms := yl.Library.ModuleSet
-	if !strings.HasPrefix(yl.Library.ContentID, "sha256:") || len(ms) != 1 || len(ms[0].Module) != 2 ||
-		ms[0].Module[1].Name != "example-os-2-0" || ms[0].Module[1].Revision != "2026-11-20" ||
-		len(ms[0].Module[1].Submodule) != 2 || ms[0].Module[1].Submodule[0].Name != "example-os-2-0-show-arp" {
-		t.Errorf("yang-library.json:\n%s", files["example-os/yang-library.json"])
+	for _, v := range plat.Versions {
+		checkVersionList(t, files, "example-os", v)
 	}
 }
 
-// The bundle validates: the bundle module set loads, and a rewritten
-// template parses its sample against it, as gottp's own CheckBundle
-// shows for every included parser; here a second platform and the
-// namespace override are checked too.
+// Two software versions whose schemas for a command are the same after
+// normalisation (here they differ in their standalone module name,
+// namespace, prefix and revision) export as one module with one revision,
+// and each version list points at it.
+func TestExportBundleIdenticalSchemasShareARevision(t *testing.T) {
+	f := bundleLibrary(t)
+	a := string(f["example-os/1-2-3-a/show-interfaces-brief/schema.yang"].Data)
+	b := string(f["example-os/2-0/show-interfaces-brief/schema.yang"].Data)
+	if a == b {
+		t.Fatal("the fixture's two schemas should differ in their bytes")
+	}
+	// Layout doesn't count: comments and quoting are normalised away.
+	replaceIn(f, "example-os/2-0/show-interfaces-brief/schema.yang", "  container show-interfaces-brief {", "  // the same schema\n  container \"show-interfaces-brief\" {")
+	res := mustExport(t, f, exportOpts("example-os"))
+	for _, m := range res.Platforms[0].Modules {
+		if len(m.Revisions) != 1 || !reflect.DeepEqual(m.Revisions[0].SoftwareVersions, []string{"1-2-3-a", "2-0"}) {
+			t.Errorf("module %s: revisions %+v, want one both versions share", m.Name, m.Revisions)
+		}
+	}
+	// The revision's date is the latest of the schemas' revisions.
+	if r := res.Platforms[0].Modules[1].Revisions[0].Date; r != "2026-11-20" {
+		t.Errorf("shared revision %s, want 2026-11-20", r)
+	}
+	for _, v := range res.Platforms[0].Versions {
+		if !reflect.DeepEqual(v.Modules, []library.BundleVersionModule{{Name: "example-os-show-arp", Revision: "2026-11-15"}, {Name: "example-os-show-interfaces-brief", Revision: "2026-11-20"}}) {
+			t.Errorf("version %s: %+v", v.Dir, v.Modules)
+		}
+	}
+}
+
+// Different schemas of a command are two revisions of the same module, with
+// the same name and namespace and unique dates; each version list names
+// its own.
+func TestExportBundleDifferentSchemasAreTwoRevisions(t *testing.T) {
+	f := bundleLibrary(t)
+	divergeArp(t, f, "2026-11-15") // the same date as 1-2-3-a's show-arp
+	res := mustExport(t, f, exportOpts("example-os"))
+	files := fileMap(res.Files)
+	plat := res.Platforms[0]
+	arp := plat.Modules[0]
+	if arp.Name != "example-os-show-arp" || arp.Namespace != "urn:example:os:example-os:show-arp" || len(arp.Revisions) != 2 {
+		t.Fatalf("module: %+v", arp)
+	}
+	// The tie is broken by software version folder: the later folder's
+	// revision moves a day on.
+	r0, r1 := arp.Revisions[0], arp.Revisions[1]
+	if r0.Date != "2026-11-15" || !reflect.DeepEqual(r0.SoftwareVersions, []string{"1-2-3-a"}) ||
+		r1.Date != "2026-11-16" || !reflect.DeepEqual(r1.SoftwareVersions, []string{"2-0"}) || r0.Digest == r1.Digest {
+		t.Errorf("revisions: %+v", arp.Revisions)
+	}
+	old, new := files["example-os/yang/example-os-show-arp@2026-11-15.yang"], files["example-os/yang/example-os-show-arp@2026-11-16.yang"]
+	for _, text := range []string{old, new} {
+		if !strings.HasPrefix(text, "module example-os-show-arp {\n  yang-version 1.1;\n  namespace urn:example:os:example-os:show-arp;\n  prefix example-os-show-arp;\n") {
+			t.Errorf("module:\n%s", text)
+		}
+	}
+	if strings.Contains(old, "leaf age") || !strings.Contains(new, "leaf age") {
+		t.Errorf("revisions hold the wrong schema:\n%s\n%s", old, new)
+	}
+	want := map[string]string{"1-2-3-a": "2026-11-15", "2-0": "2026-11-16"}
+	for _, v := range plat.Versions {
+		if v.Modules[0].Name != "example-os-show-arp" || v.Modules[0].Revision != want[v.Dir] {
+			t.Errorf("version %s: %+v", v.Dir, v.Modules)
+		}
+		checkVersionList(t, files, "example-os", v)
+	}
+	for _, inc := range plat.Included {
+		if inc.Module == "example-os-show-arp" && inc.Revision != want[strings.Split(inc.Parser, "/")[1]] {
+			t.Errorf("included %+v", inc)
+		}
+	}
+}
+
+// The proof runs per software version, in a schema context of exactly the
+// revisions its version list names: breaking one revision fails only the
+// version that uses it.
+func TestExportBundleProofPerSoftwareVersion(t *testing.T) {
+	f := bundleLibrary(t)
+	divergeArp(t, f, "2026-11-25")
+	restore := library.BreakRewriteForTest(nil, func(text []byte) []byte {
+		if !bytes.Contains(text, []byte("leaf age")) {
+			return text
+		}
+		return bytes.Replace(text, []byte("leaf interface {\n        type string;"), []byte("leaf interface {\n        type int64;"), 1)
+	})
+	defer restore()
+	res, err := library.ExportBundle(f, exportOpts("example-os"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Passed || res.Files != nil {
+		t.Fatal("a broken revision passed")
+	}
+	var failed []string
+	for _, cr := range res.Proof {
+		if !cr.Passed {
+			failed = append(failed, cr.Parser.Path)
+		}
+	}
+	if !reflect.DeepEqual(failed, []string{"example-os/2-0/show-arp"}) {
+		t.Errorf("failed proofs %v, want only the version using the broken revision", failed)
+	}
+}
+
+// versionListDoc is a version list, decoded strictly: RFC 9195 instance
+// data holding an RFC 8525 yang-library.
+type versionListDoc struct {
+	Set *struct {
+		Name          string `json:"name"`
+		ContentSchema struct {
+			Module []string `json:"module"`
+		} `json:"content-schema"`
+		Description []string `json:"description"`
+		ContentData struct {
+			Library *struct {
+				ModuleSet []struct {
+					Name   string `json:"name"`
+					Module []struct {
+						Name      string `json:"name"`
+						Revision  string `json:"revision"`
+						Namespace string `json:"namespace"`
+					} `json:"module"`
+					ImportOnly []struct {
+						Name     string `json:"name"`
+						Revision string `json:"revision"`
+					} `json:"import-only-module"`
+				} `json:"module-set"`
+				Schema []struct {
+					Name      string   `json:"name"`
+					ModuleSet []string `json:"module-set"`
+				} `json:"schema"`
+				Datastore []struct {
+					Name   string `json:"name"`
+					Schema string `json:"schema"`
+				} `json:"datastore"`
+				ContentID string `json:"content-id"`
+			} `json:"ietf-yang-library:yang-library"`
+		} `json:"content-data"`
+	} `json:"ietf-yang-instance-data:instance-data-set"`
+}
+
+var (
+	revisionRe = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+	// RFC 9195's simplified-inline content-schema: module@revision.
+	moduleAtRevRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*@[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+)
+
+// checkVersionList checks a version list structurally against RFC 9195
+// (ietf-yang-instance-data) and RFC 8525 (ietf-yang-library): the keys
+// and only they, list keys unique, leafrefs resolving, mandatory leaves
+// present; and that it names exactly one revision of each module, each with
+// its file in the bundle.
+func checkVersionList(t *testing.T, files map[string]string, platform string, v library.BundleVersion) {
+	t.Helper()
+	data := files[platform+"/"+v.List]
+	dec := json.NewDecoder(strings.NewReader(data))
+	dec.DisallowUnknownFields()
+	var doc versionListDoc
+	if err := dec.Decode(&doc); err != nil || doc.Set == nil || doc.Set.ContentData.Library == nil {
+		t.Fatalf("%s: not RFC 9195 instance data of an RFC 8525 yang-library: %v\n%s", v.List, err, data)
+	}
+	set := doc.Set
+	if set.Name == "" || !reflect.DeepEqual(set.ContentSchema.Module, []string{"ietf-datastores@2018-02-14", "ietf-yang-library@2019-01-04"}) {
+		t.Errorf("%s: instance-data-set name %q, content-schema %v", v.List, set.Name, set.ContentSchema.Module)
+	}
+	for _, m := range set.ContentSchema.Module {
+		if !moduleAtRevRe.MatchString(m) {
+			t.Errorf("%s: content-schema module %q is not name@revision", v.List, m)
+		}
+	}
+	yl := set.ContentData.Library
+	if !strings.HasPrefix(yl.ContentID, "sha256:") {
+		t.Errorf("%s: content-id %q", v.List, yl.ContentID)
+	}
+	sets := map[string]bool{}
+	for _, ms := range yl.ModuleSet {
+		if ms.Name == "" || sets[ms.Name] {
+			t.Errorf("%s: module-set name %q missing or not unique", v.List, ms.Name)
+		}
+		sets[ms.Name] = true
+		names := map[string]bool{}
+		var got []library.BundleVersionModule
+		for _, m := range ms.Module {
+			if names[m.Name] {
+				t.Errorf("%s: module %s named twice in module-set %s (RFC 8525: one revision per module)", v.List, m.Name, ms.Name)
+			}
+			names[m.Name] = true
+			if m.Name == "" || m.Namespace == "" || !revisionRe.MatchString(m.Revision) {
+				t.Errorf("%s: module %+v", v.List, m)
+			}
+			if _, ok := files[platform+"/yang/"+m.Name+"@"+m.Revision+".yang"]; !ok {
+				t.Errorf("%s: names %s@%s, which the bundle has no file of", v.List, m.Name, m.Revision)
+			}
+			got = append(got, library.BundleVersionModule{Name: m.Name, Revision: m.Revision})
+		}
+		if !reflect.DeepEqual(got, v.Modules) {
+			t.Errorf("%s: modules %+v, want %+v", v.List, got, v.Modules)
+		}
+	}
+	if len(yl.ModuleSet) != 1 {
+		t.Errorf("%s: %d module-sets, want 1", v.List, len(yl.ModuleSet))
+	}
+	schemas := map[string]bool{}
+	for _, s := range yl.Schema {
+		if s.Name == "" || schemas[s.Name] {
+			t.Errorf("%s: schema name %q missing or not unique", v.List, s.Name)
+		}
+		schemas[s.Name] = true
+		for _, ref := range s.ModuleSet {
+			if !sets[ref] {
+				t.Errorf("%s: schema %s names module-set %q, which isn't there", v.List, s.Name, ref)
+			}
+		}
+	}
+	if len(yl.Datastore) == 0 {
+		t.Errorf("%s: no datastore (RFC 8525: min-elements 1)", v.List)
+	}
+	for _, d := range yl.Datastore {
+		if !strings.HasPrefix(d.Name, "ietf-datastores:") || !schemas[d.Schema] {
+			t.Errorf("%s: datastore %+v", v.List, d)
+		}
+	}
+}
+
+// No module name or namespace in a bundle holds a software version, in
+// the result, bundle.yaml or any YANG file.
+func TestExportBundleNamesHoldNoSoftwareVersion(t *testing.T) {
+	f := bundleLibrary(t)
+	divergeArp(t, f, "2026-11-25")
+	res := mustExport(t, f, exportOpts("example-os", "other-os"))
+	lib, err := library.Load(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var versions []string
+	for _, p := range lib.Parsers {
+		versions = append(versions, p.Manifest.SoftwareVersion, parser.CleanName(p.Manifest.SoftwareVersion))
+	}
+	check := func(what, name string) {
+		for _, v := range versions {
+			if strings.Contains(name, v) {
+				t.Errorf("%s %q holds software version %q", what, name, v)
+			}
+		}
+	}
+	n := 0
+	for _, plat := range res.Platforms {
+		for _, m := range plat.Modules {
+			check("module", m.Name)
+			check("namespace", m.Namespace)
+			n++
+		}
+		for _, inc := range plat.Included {
+			check("included module", inc.Module)
+		}
+	}
+	nameRe := regexp.MustCompile(`(?m)^\s*(module|namespace|prefix|belongs-to|submodule) +([^ ;{]+)`)
+	for _, file := range res.Files {
+		if !strings.HasSuffix(file.Path, ".yang") {
+			continue
+		}
+		for _, m := range nameRe.FindAllStringSubmatch(string(file.Data), -1) {
+			check(m[1]+" in "+file.Path, m[2])
+		}
+		n++
+	}
+	if n < 6 {
+		t.Errorf("scanned %d names, want every module's", n)
+	}
+}
+
+// The bundle validates: the module set loads, and a rewritten template
+// parses its sample against it, as gottp's own CheckBundle shows for every
+// included parser; here a second platform and the namespace override are
+// checked too.
 func TestExportBundleSeveralPlatformsAndNamespaceOverride(t *testing.T) {
 	f := bundleLibrary(t)
 	opts := exportOpts("other-os", "example-os", "other-os")
@@ -336,19 +612,20 @@ func TestExportBundleSeveralPlatformsAndNamespaceOverride(t *testing.T) {
 		t.Fatalf("platforms: %+v", res.Platforms)
 	}
 	files := fileMap(res.Files)
-	if !strings.Contains(files["other-os/yang/other-os-9-0.yang"], "namespace urn:example:override:other-os:9-0;") {
-		t.Errorf("namespace override missing:\n%s", files["other-os/yang/other-os-9-0.yang"])
+	if !strings.Contains(files["other-os/yang/other-os-show-arp@2026-09-30.yang"], "namespace urn:example:override:other-os:show-arp;") {
+		t.Errorf("namespace override missing: %v", bundlePaths(res))
 	}
 	if _, ok := files["other-os/templates/other-os/9-0/show-arp.ttp"]; !ok {
-		t.Errorf("other-os template missing: %v", files)
+		t.Errorf("other-os template missing: %v", bundlePaths(res))
 	}
 }
 
 func TestExportBundleIsByteIdentical(t *testing.T) {
 	f := bundleLibrary(t)
+	divergeArp(t, f, "2026-11-15")
 	a := mustExport(t, f, exportOpts("example-os", "other-os"))
 	opts := exportOpts("other-os", "example-os")
-	opts.Now = exportNow.Add(72 * time.Hour) // the clock changes nothing without a removal
+	opts.Now = exportNow.Add(72 * time.Hour) // the clock changes nothing without a previous bundle
 	b := mustExport(t, f, opts)
 	if !reflect.DeepEqual(a.Files, b.Files) {
 		t.Fatal("two exports of the same library differ")
@@ -359,70 +636,137 @@ func TestExportBundleIsByteIdentical(t *testing.T) {
 		t.Fatalf("two results differ:\n%s\n%s", ja, jb)
 	}
 	// Exporting into a folder holding exactly that bundle changes nothing.
-	prev := fstest.MapFS{}
-	for _, file := range a.Files {
-		prev[file.Path] = &fstest.MapFile{Data: file.Data}
-	}
-	opts.Previous = prev
+	opts.Previous = previousOf(a)
 	c := mustExport(t, f, opts)
 	if !reflect.DeepEqual(a.Files, c.Files) {
 		t.Fatal("re-exporting over the same bundle changed it")
 	}
 }
 
-func TestExportBundleRevisions(t *testing.T) {
-	f := bundleLibrary(t)
-	first := mustExport(t, f, exportOpts("example-os"))
+// previousOf is the files of res as a previous bundle folder.
+func previousOf(res *library.BundleResult) fstest.MapFS {
 	prev := fstest.MapFS{}
-	for _, file := range first.Files {
+	for _, file := range res.Files {
 		prev[file.Path] = &fstest.MapFile{Data: file.Data}
 	}
+	return prev
+}
 
-	// Removing a command bumps its module's revision to the export date;
-	// the other module keeps the latest of its submodules'.
-	for k := range f {
-		if strings.HasPrefix(k, "example-os/1-2-3-a/show-arp/") {
-			delete(f, k)
+// The previous-bundle rules, per command module: removed modules and
+// revisions are listed, a new revision never dates before the previous
+// bundle's latest, a draft amended in place keeps its date, a namespace
+// change moves every revision on, and re-exporting keeps what an earlier
+// export decided.
+func TestExportBundleRevisionRules(t *testing.T) {
+	base := bundleLibrary(t)
+	first := mustExport(t, base, exportOpts("example-os"))
+	prev := previousOf(first)
+	withPrev := func() library.BundleOptions {
+		opts := exportOpts("example-os")
+		opts.Previous = prev
+		return opts
+	}
+
+	t.Run("removed command", func(t *testing.T) {
+		f := copyFS(base)
+		for k := range f {
+			if strings.Contains(k, "/show-arp/") && strings.HasPrefix(k, "example-os/") && !strings.HasPrefix(k, "example-os/unknown/") {
+				delete(f, k)
+			}
 		}
-	}
-	opts := exportOpts("example-os")
-	opts.Previous = prev
-	res := mustExport(t, f, opts)
-	mods := res.Platforms[0].Modules
-	if mods[0].Name != "example-os-1-2-3-a" || mods[0].Revision != "2026-12-02" || !reflect.DeepEqual(mods[0].Removed, []string{"example-os-1-2-3-a-show-arp"}) {
-		t.Errorf("module with a removed command: %+v", mods[0])
-	}
-	if mods[1].Revision != "2026-11-20" || len(mods[1].Removed) != 0 {
-		t.Errorf("unchanged module: %+v", mods[1])
-	}
-	files := fileMap(res.Files)
-	mod := files["example-os/yang/example-os-1-2-3-a.yang"]
-	if !strings.Contains(mod, "\n  revision 2026-12-02;\n") || strings.Contains(mod, "show-arp") {
-		t.Errorf("module:\n%s", mod)
-	}
-	// A submodule keeps its schema's revision.
-	if !strings.Contains(files["example-os/yang/example-os-1-2-3-a-show-interfaces-brief.yang"], "revision 2026-11-01;") {
-		t.Error("submodule lost its revision")
-	}
+		res := mustExport(t, f, withPrev())
+		plat := res.Platforms[0]
+		if !reflect.DeepEqual(plat.Removed, []string{"example-os-show-arp"}) || len(plat.Modules) != 1 || plat.Modules[0].Revisions[0].Date != "2026-11-20" {
+			t.Errorf("platform: %+v", plat)
+		}
+		for _, p := range bundlePaths(res) {
+			if strings.Contains(p, "show-arp") {
+				t.Errorf("removed command still has %s", p)
+			}
+		}
+	})
 
-	// Without the previous bundle there is nothing to compare against.
-	res = mustExport(t, f, exportOpts("example-os"))
-	if r := res.Platforms[0].Modules[0].Revision; r != "2026-11-01" {
-		t.Errorf("revision without a previous bundle = %s, want the latest submodule's", r)
-	}
+	t.Run("new revision earlier than the latest", func(t *testing.T) {
+		f := copyFS(base)
+		divergeArp(t, f, "2026-10-01") // before the previous 2026-11-15
+		res := mustExport(t, f, withPrev())
+		arp := res.Platforms[0].Modules[0]
+		if len(arp.Revisions) != 2 || arp.Revisions[0].Date != "2026-11-15" || arp.Revisions[1].Date != "2026-12-02" ||
+			!reflect.DeepEqual(arp.Revisions[1].SoftwareVersions, []string{"2-0"}) || len(arp.Removed) != 0 {
+			t.Errorf("module: %+v", arp)
+		}
+		// Re-exporting over the bumped bundle never moves the revision
+		// back, on any later day.
+		opts := withPrev()
+		opts.Previous = previousOf(res)
+		opts.Now = exportNow.Add(48 * time.Hour)
+		again := mustExport(t, f, opts)
+		if !reflect.DeepEqual(again.Files, res.Files) {
+			t.Error("re-exporting over the bumped bundle changed it")
+		}
+	})
 
-	// Exporting again over the bumped bundle never moves the revision
-	// back.
-	bumped := fstest.MapFS{}
-	for _, file := range mustExport(t, f, opts).Files {
-		bumped[file.Path] = &fstest.MapFile{Data: file.Data}
-	}
-	opts.Previous = bumped
-	opts.Now = exportNow.Add(48 * time.Hour)
-	res = mustExport(t, f, opts)
-	if r := res.Platforms[0].Modules[0].Revision; r != "2026-12-02" {
-		t.Errorf("revision after re-export = %s, want the bumped 2026-12-02 kept", r)
-	}
+	t.Run("new revision later than the latest", func(t *testing.T) {
+		f := copyFS(base)
+		divergeArp(t, f, "2026-11-25")
+		arp := mustExport(t, f, withPrev()).Platforms[0].Modules[0]
+		if len(arp.Revisions) != 2 || arp.Revisions[1].Date != "2026-11-25" {
+			t.Errorf("module: %+v", arp)
+		}
+	})
+
+	t.Run("draft amended in place", func(t *testing.T) {
+		// Both versions' schemas change the same way and keep their
+		// revision: the revision keeps its date, with a new digest.
+		f := copyFS(base)
+		for _, v := range []string{"1-2-3-a", "2-0"} {
+			replaceIn(f, "example-os/"+v+"/show-arp/schema.yang", "  container show-arp {\n    config false;\n", "  container show-arp {\n    config false;\n    description \"ARP entries\";\n")
+		}
+		arp := mustExport(t, f, withPrev()).Platforms[0].Modules[0]
+		if len(arp.Revisions) != 1 || arp.Revisions[0].Date != "2026-11-15" || arp.Revisions[0].Digest == first.Platforms[0].Modules[0].Revisions[0].Digest || len(arp.Removed) != 0 {
+			t.Errorf("module: %+v", arp)
+		}
+	})
+
+	t.Run("removed revision", func(t *testing.T) {
+		f := copyFS(base)
+		divergeArp(t, f, "2026-11-25")
+		two := mustExport(t, f, withPrev())
+		// Then 2-0's show-arp goes.
+		for k := range f {
+			if strings.HasPrefix(k, "example-os/2-0/show-arp/") {
+				delete(f, k)
+			}
+		}
+		opts := withPrev()
+		opts.Previous = previousOf(two)
+		arp := mustExport(t, f, opts).Platforms[0].Modules[0]
+		if len(arp.Revisions) != 1 || !reflect.DeepEqual(arp.Removed, []string{"2026-11-25"}) {
+			t.Errorf("module: %+v", arp)
+		}
+	})
+
+	t.Run("namespace change", func(t *testing.T) {
+		opts := withPrev()
+		opts.NamespaceBase = "urn:example:other"
+		opts.Now = exportNow.Add(24 * time.Hour)
+		for _, m := range mustExport(t, base, opts).Platforms[0].Modules {
+			if len(m.Revisions) != 1 || m.Revisions[0].Date != "2026-12-03" || !reflect.DeepEqual(m.Removed, []string{map[string]string{"example-os-show-arp": "2026-11-15", "example-os-show-interfaces-brief": "2026-11-20"}[m.Name]}) {
+				t.Errorf("module after a namespace change: %+v", m)
+			}
+		}
+	})
+
+	t.Run("no previous bundle", func(t *testing.T) {
+		// Exporting to a new folder starts again from the schemas'
+		// revisions.
+		f := copyFS(base)
+		divergeArp(t, f, "2026-10-01")
+		arp := mustExport(t, f, exportOpts("example-os")).Platforms[0].Modules[0]
+		if arp.Revisions[0].Date != "2026-10-01" || arp.Revisions[1].Date != "2026-11-15" {
+			t.Errorf("module: %+v", arp)
+		}
+	})
 }
 
 func TestExportBundlePreviousOfAnotherLibrary(t *testing.T) {
@@ -449,6 +793,21 @@ func TestExportBundleSkipsAreListedNotFailed(t *testing.T) {
 	if got := res.Platforms[0].Skipped; !reflect.DeepEqual(got, want) {
 		t.Errorf("skipped %+v, want %+v", got, want)
 	}
+	// unknown has no version list, and its schema is in no revision.
+	for _, p := range bundlePaths(res) {
+		if strings.Contains(p, "unknown") {
+			t.Errorf("unknown exported: %s", p)
+		}
+	}
+	for _, m := range res.Platforms[0].Modules {
+		for _, r := range m.Revisions {
+			for _, v := range r.SoftwareVersions {
+				if v == "unknown" {
+					t.Errorf("unknown in %s: %+v", m.Name, r)
+				}
+			}
+		}
+	}
 	// A platform with nothing to include still gets its bundle.yaml.
 	for k := range f {
 		if strings.HasPrefix(k, "other-os/9-0/") {
@@ -457,30 +816,30 @@ func TestExportBundleSkipsAreListedNotFailed(t *testing.T) {
 	}
 	res = mustExport(t, f, exportOpts("other-os"))
 	files := fileMap(res.Files)
-	if len(files) != 2 || !strings.Contains(files["other-os/bundle.yaml"], "modules: []") {
+	if len(files) != 1 || !strings.Contains(files["other-os/bundle.yaml"], "modules: []") || !strings.Contains(files["other-os/bundle.yaml"], "versions: []") {
 		t.Errorf("empty platform bundle: %v", files)
 	}
 }
 
 // The proof has no bypass: a deliberately broken rewrite, of the template
-// or of a submodule, returns no file and a failure report.
+// or of a module, returns no file and a failure report.
 func TestExportBundleProofCatchesABrokenRewrite(t *testing.T) {
 	f := bundleLibrary(t)
 	for name, br := range map[string]struct {
 		rebind func([]byte, string, string) ([]byte, error)
-		sub    func([]byte) []byte
+		mod    func([]byte) []byte
 		rule   string
 	}{
 		"template": {rebind: func(tmpl []byte, from, to string) ([]byte, error) {
 			out, err := parser.RebindTemplate(tmpl, from, to)
 			return bytes.Replace(out, []byte("/interfaces\""), []byte("/interface\""), 1), err
 		}, rule: parser.RuleYANGError},
-		"submodule": {sub: func(text []byte) []byte {
+		"module": {mod: func(text []byte) []byte {
 			return bytes.Replace(text, []byte("leaf status {\n        type string;"), []byte("leaf status {\n        type int64;"), 1)
 		}, rule: parser.RuleYANGError},
 	} {
 		t.Run(name, func(t *testing.T) {
-			restore := library.BreakRewriteForTest(br.rebind, br.sub)
+			restore := library.BreakRewriteForTest(br.rebind, br.mod)
 			defer restore()
 			res, err := library.ExportBundle(f, exportOpts("example-os"))
 			if err != nil {
@@ -502,8 +861,8 @@ func TestExportBundleProofCatchesABrokenRewrite(t *testing.T) {
 						for _, fl := range rep.Failures {
 							rules = append(rules, fl.Rule)
 						}
-						if !strings.Contains(rep.Template, "yang=\"example-os-") || rep.Schema == "" || !strings.HasPrefix(rep.Schema, "submodule ") {
-							t.Errorf("report should carry the rewritten template and the submodule: %+v", rep)
+						if !strings.Contains(rep.Template, "yang=\"example-os-show-interfaces-brief:") || !strings.HasPrefix(rep.Schema, "module example-os-show-interfaces-brief {") {
+							t.Errorf("report should carry the rewritten template and the module: %+v", rep)
 						}
 					}
 				}
@@ -531,8 +890,8 @@ func TestExportBundleProofNeedsApprovedOutput(t *testing.T) {
 	}
 }
 
-// CheckBundle, the proof, on its own: a correct bundle passes, a template
-// that binds the standalone module fails.
+// CheckBundle, the proof, on its own: a correct schema context passes, a
+// template that binds the standalone module fails.
 func TestCheckBundle(t *testing.T) {
 	f := bundleLibrary(t)
 	lib, err := library.Load(f)
@@ -548,10 +907,10 @@ func TestCheckBundle(t *testing.T) {
 		}
 	}
 	mods := map[string]string{}
-	for _, n := range []string{"example-os-2-0", "example-os-2-0-show-arp", "example-os-2-0-show-interfaces-brief"} {
-		mods[n] = files["example-os/yang/"+n+".yang"]
+	for _, m := range res.Platforms[0].Versions[1].Modules {
+		mods[m.Name] = files["example-os/yang/"+m.Name+"@"+m.Revision+".yang"]
 	}
-	b := parser.BundleSchema{Template: []byte(files["example-os/templates/example-os/2-0/show-arp.ttp"]), Module: "example-os-2-0", Submodule: "example-os-2-0-show-arp", Files: mods}
+	b := parser.BundleSchema{Template: []byte(files["example-os/templates/example-os/2-0/show-arp.ttp"]), Module: "example-os-show-arp", Files: mods}
 	cr, err := p.CheckBundle(b)
 	if err != nil || !cr.Passed {
 		t.Fatalf("CheckBundle: %v %+v", err, cr)
@@ -560,6 +919,9 @@ func TestCheckBundle(t *testing.T) {
 	cr, err = p.CheckBundle(b)
 	if err != nil || cr.Passed || cr.Failures[0].Rule != parser.RuleSchemaBinding {
 		t.Fatalf("the standalone binding should fail: %v %+v", err, cr)
+	}
+	if _, err := p.CheckBundle(parser.BundleSchema{Template: b.Template, Module: "nope", Files: mods}); err == nil {
+		t.Error("a module the context hasn't should be an error")
 	}
 }
 
@@ -602,17 +964,15 @@ func TestExportBundleFailsLoudlyOnWhatTheTransformCantCarry(t *testing.T) {
 		old, new, want string
 	}{
 		"top-level leaf": {"\n  container show-arp {", "\n  leaf extra {\n    type string;\n  }\n\n  container show-arp {",
-			schema + `: line 20:3: top-level leaf "extra": the bundle reuses the schema's one top-level container "show-arp"`},
+			schema + `: line 20:3: top-level leaf "extra": the bundle keeps the schema's one top-level container "show-arp"`},
 		"other container": {"\n  container show-arp {", "\n  container extra {\n    config false;\n  }\n\n  container show-arp {",
 			schema + `: line 20:3: top-level container "extra"`},
 		"feature": {"\n  container show-arp {", "\n  feature lab;\n\n  container show-arp {",
-			schema + `: line 20:3: top-level feature: the submodule transform can't carry it`},
+			schema + `: line 20:3: top-level feature: the module transform can't carry it`},
 		"no container": {"container show-arp {", "container arp {",
 			`top-level container "arp"`},
 		"yang 1.0":    {"yang-version 1.1;", "yang-version 1;", schema + ": line 2:3: yang-version 1: a schema bundle is YANG 1.1"},
 		"no revision": {"\n  revision 2026-10-01;\n", "\n", schema + ": line 1:1: module example-os-2-0-show-arp has no revision statement"},
-		"identity in must": {"\n  container show-arp {\n    config false;", "\n  identity kind;\n\n  container show-arp {\n    config false;\n    must \"derived-from(x, 'kind')\";",
-			"names an identity in an XPath expression"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := bundleLibrary(t)
@@ -625,40 +985,11 @@ func TestExportBundleFailsLoudlyOnWhatTheTransformCantCarry(t *testing.T) {
 	}
 }
 
-func TestExportBundleNameCollisions(t *testing.T) {
-	// Software version 1 with command "a show" and software version 1.a
-	// with command "show" both give example-os-1-a-show.
-	f := bundleLibrary(t)
-	addRaw(f, "example-os/1/a-show", "Example OS", "1", "a show", "a-show", tmplInterfaces, sampleIfaces)
-	addRaw(f, "example-os/1-a/show", "Example OS", "1.a", "show", "show", tmplInterfaces, sampleIfaces)
-	inferAndApprove(t, f, "example-os/1/a-show", "2026-11-01")
-	inferAndApprove(t, f, "example-os/1-a/show", "2026-11-01")
-	probs := strings.Join(problemsOf(t, f, "example-os"), "\n")
-	if !strings.Contains(probs, `example-os/1-a/show/manifest.yaml: collision after cleanup: the bundle name "example-os-1-a-show" is also the name for example-os/1/a-show/manifest.yaml`) {
-		t.Errorf("problems:\n%s", probs)
-	}
-
-	// Renamed typedefs collide: show + ipv4-address and show-ipv4 +
-	// address.
-	f = bundleLibrary(t)
-	addRaw(f, "example-os/2-0/show", "Example OS", "2.0", "show", "show", tmplInterfaces, sampleIfaces)
-	addRaw(f, "example-os/2-0/show-ipv4", "Example OS", "2.0", "show ipv4", "show-ipv4", tmplInterfaces, sampleIfaces)
-	inferAndApprove(t, f, "example-os/2-0/show", "2026-11-01")
-	inferAndApprove(t, f, "example-os/2-0/show-ipv4", "2026-11-01")
-	replaceIn(f, "example-os/2-0/show-ipv4/schema.yang", "typedef ipv4-address {", "typedef address {")
-	replaceIn(f, "example-os/2-0/show-ipv4/schema.yang", "type ipv4-address;", "type address;")
-	probs = strings.Join(problemsOf(t, f, "example-os"), "\n")
-	if !strings.Contains(probs, "collision after renaming: typedef show-ipv4-address is also defined by") {
-		t.Errorf("problems:\n%s", probs)
-	}
-}
-
+// Typedef, grouping and identity names are kept, since the module scopes
+// them; references through the schema's own prefix follow the module's.
 func TestExportBundleRewritesReferences(t *testing.T) {
 	const schema = "example-os/2-0/show-arp/schema.yang"
 	f := bundleLibrary(t)
-	// A grouping used through the schema's own prefix, an identity with a
-	// base and a leafref through the own prefix. (An identityref of the
-	// schema's own identity fails: TestExportBundleOwnIdentityrefFails.)
 	replaceIn(f, schema, "\n  container show-arp {\n    config false;\n", `
   identity kind;
 
@@ -682,17 +1013,77 @@ func TestExportBundleRewritesReferences(t *testing.T) {
     container more {
       uses example-os-2-0-show-arp:extra;
     }
+    leaf kind {
+      type identityref {
+        base kind;
+      }
+      default example-os-2-0-show-arp:dynamic;
+    }
 `)
 	res := mustExport(t, f, exportOpts("example-os"))
-	sub := fileMap(res.Files)["example-os/yang/example-os-2-0-show-arp.yang"]
+	arp := res.Platforms[0].Modules[0]
+	if len(arp.Revisions) != 2 {
+		t.Fatalf("revisions: %+v", arp.Revisions)
+	}
+	mod := fileMap(res.Files)["example-os/"+arp.Revisions[0].File]
+	if !strings.Contains(mod, "identity kind;") {
+		mod = fileMap(res.Files)["example-os/"+arp.Revisions[1].File]
+	}
 	for _, s := range []string{
-		"identity show-arp-kind;", "identity show-arp-dynamic {\n    base show-arp-kind;",
-		"grouping show-arp-extra {", "uses show-arp-extra;",
-		"path /example-os-2-0:show-arp/example-os-2-0:entries/example-os-2-0:interface;",
+		"identity kind;", "identity dynamic {\n    base example-os-show-arp:kind;",
+		"grouping extra {", "uses example-os-show-arp:extra;",
+		"path /example-os-show-arp:show-arp/example-os-show-arp:entries/example-os-show-arp:interface;",
+		"base kind;", "default example-os-show-arp:dynamic;",
 	} {
-		if !strings.Contains(sub, s) {
-			t.Errorf("submodule should hold %q:\n%s", s, sub)
+		if !strings.Contains(mod, s) {
+			t.Errorf("module should hold %q:\n%s", s, mod)
 		}
+	}
+	if strings.Contains(mod, "example-os-2-0") {
+		t.Errorf("module still names the standalone prefix:\n%s", mod)
+	}
+}
+
+func TestExportBundleXPathLiterals(t *testing.T) {
+	const schema = "example-os/2-0/show-arp/schema.yang"
+	// The own prefix inside a string literal fails loudly.
+	f := bundleLibrary(t)
+	replaceIn(f, schema, "prefix example-os-2-0-show-arp;", "prefix sib;")
+	replaceIn(f, schema, "\n  container show-arp {\n    config false;\n", "\n  container show-arp {\n    config false;\n    must \"../name != 'sib:x'\";\n")
+	probs := strings.Join(problemsOf(t, f, "example-os"), "\n")
+	if !strings.Contains(probs, schema+": line ") || !strings.Contains(probs, `the schema's own prefix "sib" inside a string literal`) {
+		t.Errorf("problems:\n%s", probs)
+	}
+
+	// Outside a literal the own prefix is rewritten; a literal holding
+	// another prefix is kept as it is.
+	f = bundleLibrary(t)
+	replaceIn(f, schema, "prefix example-os-2-0-show-arp;", "prefix sib;")
+	replaceIn(f, schema, "\n  container show-arp {\n    config false;\n", "\n  container show-arp {\n    config false;\n    must \"sib:entries/sib:interface != 'other:sib:x' or \\\"a\\\" = \\\"b\\\"\";\n")
+	if p := problemsOf(t, f, "example-os"); !strings.Contains(strings.Join(p, "\n"), `own prefix "sib" inside a string literal`) {
+		t.Errorf("a literal holding sib: should fail: %q", p)
+	}
+	f = bundleLibrary(t)
+	replaceIn(f, schema, "prefix example-os-2-0-show-arp;", "prefix sib;")
+	replaceIn(f, schema, "\n  container show-arp {\n    config false;\n", "\n  container show-arp {\n    config false;\n    must \"count(sib:entries) >= 0 or 'x:sib' = \\\"x\\\"\";\n")
+	res := mustExport(t, f, exportOpts("example-os"))
+	found := false
+	for _, file := range res.Files {
+		found = found || strings.Contains(string(file.Data), `must "count(example-os-show-arp:entries) >= 0 or 'x:sib' = \"x\"";`)
+	}
+	if !found {
+		t.Errorf("no module holds the rewritten must: %v", bundlePaths(res))
+	}
+}
+
+func TestExportBundleBadExtensionPrefixReportedOnce(t *testing.T) {
+	const schema = "example-os/2-0/show-arp/schema.yang"
+	f := bundleLibrary(t)
+	replaceIn(f, schema, "\n  container show-arp {\n", "\n  nope:thing x;\n\n  container show-arp {\n")
+	probs := problemsOf(t, f, "example-os")
+	n := strings.Count(strings.Join(probs, "\n"), `statement nope:thing: its prefix "nope" names no imported module`)
+	if n != 1 {
+		t.Errorf("want the bad prefix reported once, got %d:\n%s", n, strings.Join(probs, "\n"))
 	}
 }
 
@@ -709,7 +1100,7 @@ func TestExportBundleGuard(t *testing.T) {
 		t.Fatalf("a blocked export returned files: %+v", res)
 	}
 	checkBundleJSON(t, res)
-	if len(blocked.Findings) != 1 || blocked.Findings[0].File != "example-os/yang/example-os-2-0-show-arp.yang" || blocked.Findings[0].Kind != "ipv4" {
+	if len(blocked.Findings) != 1 || blocked.Findings[0].File != "example-os/yang/example-os-show-arp@2026-10-01.yang" || blocked.Findings[0].Kind != "ipv4" {
 		t.Fatalf("findings: %+v", blocked.Findings)
 	}
 	if strings.Contains(blocked.Findings[0].Preview, "10.20.30.40") {
@@ -717,12 +1108,24 @@ func TestExportBundleGuard(t *testing.T) {
 	}
 
 	// An acceptance of the schema file it came from covers it.
-	f["example-os/2-0/show-arp/guard.yaml"] = &fstest.MapFile{Data: []byte("format_version: 1\naccepted:\n  - value: 10.20.30.40\n    kind: ipv4\n    scope: schema.yang\n    reason: lab address\n    accepted_by: Example Person\n    accepted_at: 2026-12-01T10:00:00Z\n")}
+	accept := []byte("format_version: 1\naccepted:\n  - value: 10.20.30.40\n    kind: ipv4\n    scope: schema.yang\n    reason: lab address\n    accepted_by: Example Person\n    accepted_at: 2026-12-01T10:00:00Z\n")
+	f["example-os/2-0/show-arp/guard.yaml"] = &fstest.MapFile{Data: accept}
 	res, err = library.ExportBundle(f, exportOpts("example-os"))
 	if err != nil || !res.Passed || res.Guard.Accepted != 1 {
 		var b *guard.Blocked
 		errors.As(err, &b)
-		t.Fatalf("accepted finding still blocks: %v %+v %+v", err, b.Result.Findings, b.Result.Problems)
+		t.Fatalf("accepted finding still blocks: %v %+v", err, b)
+	}
+
+	// A revision both versions share needs both parsers' acceptances.
+	replaceIn(f, "example-os/1-2-3-a/show-arp/schema.yang", "\n  container show-arp {\n    config false;", "\n  container show-arp {\n    config false;\n    description \"seen on edge 10.20.30.40\";")
+	res, err = library.ExportBundle(f, exportOpts("example-os"))
+	if blocked, ok := guard.IsBlocked(err); !ok || len(blocked.Findings) != 1 || blocked.Findings[0].File != "example-os/yang/example-os-show-arp@2026-11-15.yang" {
+		t.Fatalf("one parser's acceptance covered a shared revision: %v %+v", err, res)
+	}
+	f["example-os/1-2-3-a/show-arp/guard.yaml"] = &fstest.MapFile{Data: accept}
+	if res, err := library.ExportBundle(f, exportOpts("example-os")); err != nil || !res.Passed {
+		t.Fatalf("both acceptances: %v", err)
 	}
 }
 
@@ -748,13 +1151,50 @@ func TestExportBundleInvocationErrors(t *testing.T) {
 
 func TestBundleFiles(t *testing.T) {
 	for p, want := range map[string]bool{
-		"bundle.yaml": true, "yang-library.json": true, "yang/example-os-2-0.yang": true,
+		"bundle.yaml": true, "yang/example-os-show-arp@2026-11-15.yang": true, "versions/2-0.json": true,
 		"templates/example-os/2-0/show-arp.ttp": true, "notes.txt": false, "yang/x/y.yang": false,
-		"templates/a/b.ttp": false,
+		"templates/a/b.ttp": false, "yang-library.json": false, "yang/example-os-show-arp.yang": false,
+		"versions/a/b.json": false, "yang/m@2026-1-1.yang": false,
 	} {
 		if got := library.IsBundleFile(p); got != want {
 			t.Errorf("IsBundleFile(%q) = %v", p, got)
 		}
+	}
+}
+
+func TestPreviousBundleFiles(t *testing.T) {
+	f := bundleLibrary(t)
+	divergeArp(t, f, "2026-11-25")
+	prev := previousOf(mustExport(t, f, exportOpts("example-os")))
+	got, err := library.PreviousBundleFiles(prev, "example-os")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"bundle.yaml",
+		"templates/example-os/1-2-3-a/show-arp.ttp",
+		"templates/example-os/1-2-3-a/show-interfaces-brief.ttp",
+		"templates/example-os/2-0/show-arp.ttp",
+		"templates/example-os/2-0/show-interfaces-brief.ttp",
+		"versions/1-2-3-a.json",
+		"versions/2-0.json",
+		"yang/example-os-show-arp@2026-11-15.yang",
+		"yang/example-os-show-arp@2026-11-25.yang",
+		"yang/example-os-show-interfaces-brief@2026-11-20.yang",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("files:\n got %q\nwant %q", got, want)
+	}
+	if got, err := library.PreviousBundleFiles(fstest.MapFS{}, "example-os"); err != nil || got != nil {
+		t.Errorf("no previous bundle: %q %v", got, err)
+	}
+	prev["example-os/bundle.yaml"] = &fstest.MapFile{Data: []byte("format_version: 1\nincluded:\n  - template: ../../x.ttp\n")}
+	if _, err := library.PreviousBundleFiles(prev, "example-os"); err == nil {
+		t.Error("a bundle.yaml listing a path outside the bundle should be refused")
+	}
+	prev["example-os/bundle.yaml"] = &fstest.MapFile{Data: []byte("format_version: 1\nversions:\n  - list: ../x.json\n")}
+	if _, err := library.PreviousBundleFiles(prev, "example-os"); err == nil {
+		t.Error("a bundle.yaml listing a version list outside the bundle should be refused")
 	}
 }
 

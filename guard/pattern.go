@@ -34,7 +34,10 @@ var (
 	// where it stands on its own: inside a longer run of dashed hex groups
 	// it is most likely part of a UUID.
 	macHuaweiRe = regexp.MustCompile(`[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}`)
-	emailRe     = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
+	// yangFileRevRe is what follows the @ of a YANG file name,
+	// <module>@<revision>.yang (RFC 7950 5.2), which is not an email.
+	yangFileRevRe = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}\.yang$`)
+	emailRe       = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
 )
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
@@ -183,7 +186,7 @@ func patternHits(line string) []hit {
 	for _, m := range emailRe.FindAllStringIndex(line, -1) {
 		v := line[m[0]:m[1]]
 		_, domain, _ := strings.Cut(v, "@")
-		if documentationDomain(domain) {
+		if documentationDomain(domain) || yangFileRevRe.MatchString(domain) {
 			continue
 		}
 		out = append(out, hit{col: m[0], value: v, kind: KindEmail})

@@ -56,7 +56,8 @@ func TestSchemaInferAndBundleMultiInputCLI(t *testing.T) {
 		t.Fatalf("export bundle: %+v", r)
 	}
 	for _, f := range []string{
-		"example-os/yang/example-os-1-2-3-a-interfaces-with-version.yang",
+		"example-os/yang/example-os-interfaces-with-version@2026-12-03.yang",
+		"example-os/versions/1-2-3-a.json",
 		"example-os/templates/" + miParser + ".ttp",
 	} {
 		if _, err := os.Stat(filepath.Join(out, filepath.FromSlash(f))); err != nil {
@@ -67,7 +68,7 @@ func TestSchemaInferAndBundleMultiInputCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(bundle), "submodule: example-os-1-2-3-a-interfaces-with-version") || strings.Contains(string(bundle), "multi-input") {
+	if !strings.Contains(string(bundle), "    module: example-os-interfaces-with-version\n    name: interfaces with version\n") || strings.Contains(string(bundle), "multi-input") {
 		t.Errorf("bundle.yaml:\n%s", bundle)
 	}
 

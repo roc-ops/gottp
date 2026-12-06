@@ -16,7 +16,9 @@ import (
 // v1SchemaGolden pins what the schema inferrer and the schema bundle export
 // give for single-command (format_version 1) parsers. It was made by the
 // gottp before the inferrer and bundles took multi-input parsers (#477
-// slice 5); set GOTTP_UPDATE_GOLDEN=1 to rewrite it.
+// slice 5); its bundle keys were rewritten once, on purpose, when the
+// bundle moved to one module per command (#626, ADR 0004). Set
+// GOTTP_UPDATE_GOLDEN=1 to rewrite it.
 const v1SchemaGolden = "testdata/v1-schema.golden.json"
 
 // Schema inference and schema bundle export of single-command parsers give

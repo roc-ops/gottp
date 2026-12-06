@@ -51,14 +51,14 @@ func TestExportBundleWritesOutsideTheLibrary(t *testing.T) {
 	want := []string{
 		".", "example-os", "example-os/bundle.yaml", "example-os/templates", "example-os/templates/example-os",
 		"example-os/templates/example-os/1-2-3-a", "example-os/templates/example-os/1-2-3-a/show-arp.ttp",
-		"example-os/templates/example-os/1-2-3-a/show-interfaces-brief.ttp", "example-os/yang", "example-os/yang-library.json",
-		"example-os/yang/example-os-1-2-3-a-show-arp.yang", "example-os/yang/example-os-1-2-3-a-show-interfaces-brief.yang",
-		"example-os/yang/example-os-1-2-3-a.yang",
+		"example-os/templates/example-os/1-2-3-a/show-interfaces-brief.ttp", "example-os/versions", "example-os/versions/1-2-3-a.json",
+		"example-os/yang", "example-os/yang/example-os-show-arp@2026-11-01.yang", "example-os/yang/example-os-show-interfaces-brief@2026-11-01.yang",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("out:\n got %q\nwant %q", got, want)
 	}
-	if !strings.Contains(r.stdout, "module example-os-1-2-3-a revision 2026-11-01: 2 submodules") || !strings.Contains(r.stdout, "proved 2 parsers") {
+	if !strings.Contains(r.stdout, "  module example-os-show-arp: 1 revision\n    revision 2026-11-01: 1-2-3-a\n") ||
+		!strings.Contains(r.stdout, "  version list versions/1-2-3-a.json: software version 1.2(3)A, 2 modules\n") || !strings.Contains(r.stdout, "proved 2 parsers") {
 		t.Errorf("stdout:\n%s", r.stdout)
 	}
 	if bm := readFile(t, filepath.Join(out, "example-os", "bundle.yaml")); !strings.Contains(bm, "gottp_version: v0.5.0\n") {
@@ -75,8 +75,7 @@ func TestExportBundleWritesOutsideTheLibrary(t *testing.T) {
 		t.Fatalf("a second export differs:\n%v\n%v", first, again)
 	}
 
-	// Removing a command removes its files from the bundle and bumps the
-	// module's revision to the export date.
+	// Removing a command removes its module and files from the bundle.
 	if err := os.RemoveAll(filepath.Join(root, filepath.FromSlash(tArp))); err != nil {
 		t.Fatal(err)
 	}
@@ -84,12 +83,12 @@ func TestExportBundleWritesOutsideTheLibrary(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("export after a removal: %+v", r)
 	}
-	if !strings.Contains(r.stdout, "removed "+filepath.Join(out, "example-os", "yang", "example-os-1-2-3-a-show-arp.yang")) ||
-		!strings.Contains(r.stdout, "module example-os-1-2-3-a revision 2026-12-02: 1 submodule") ||
-		!strings.Contains(r.stdout, "removed since the previous bundle: example-os-1-2-3-a-show-arp") {
+	if !strings.Contains(r.stdout, "removed "+filepath.Join(out, "example-os", "yang", "example-os-show-arp@2026-11-01.yang")) ||
+		!strings.Contains(r.stdout, "  module example-os-show-interfaces-brief: 1 revision\n") ||
+		!strings.Contains(r.stdout, "modules removed since the previous bundle: example-os-show-arp") {
 		t.Errorf("stdout:\n%s", r.stdout)
 	}
-	for _, gone := range []string{"example-os/yang/example-os-1-2-3-a-show-arp.yang", "example-os/templates/example-os/1-2-3-a/show-arp.ttp"} {
+	for _, gone := range []string{"example-os/yang/example-os-show-arp@2026-11-01.yang", "example-os/templates/example-os/1-2-3-a/show-arp.ttp"} {
 		if _, err := os.Stat(filepath.Join(out, filepath.FromSlash(gone))); !os.IsNotExist(err) {
 			t.Errorf("%s should be gone: %v", gone, err)
 		}
@@ -206,7 +205,7 @@ func TestExportBundleGuardBlockExits3(t *testing.T) {
 	writeTree(t, root, map[string]string{tArp + "/schema.yang": s})
 	out := filepath.Join(t.TempDir(), "bundles")
 	r := runExport(t, root, "--out", out, "example-os")
-	if r.code != 3 || !strings.Contains(r.stdout, "BLOCK example-os/yang/example-os-1-2-3-a-show-arp.yang:") || strings.Contains(r.stdout, "10.20.30.40") {
+	if r.code != 3 || !strings.Contains(r.stdout, "BLOCK example-os/yang/example-os-show-arp@2026-11-01.yang:") || strings.Contains(r.stdout, "10.20.30.40") {
 		t.Fatalf("want exit 3 with masked findings, got %+v", r)
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {

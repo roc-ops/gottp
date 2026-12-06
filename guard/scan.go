@@ -1342,6 +1342,11 @@ func (s *scanner) finish() {
 	}
 	seen := map[key]int{}
 	var uniq []Finding
+	// others holds, per finding of uniq, the same finding made from
+	// another parser folder: an outgoing file made from several parsers'
+	// identical files (CheckFiles) is scanned once per parser, and the
+	// finding is accepted only when it is accepted for each.
+	others := map[int][]Finding{}
 	for _, f := range s.findings {
 		// A copy of a sample's value (copyFindings) is keyed by the copy as
 		// written there, as the pattern layer's finding of the same text
@@ -1353,6 +1358,14 @@ func (s *scanner) finish() {
 		}
 		k := key{f.File, f.Pointer, f.Kind, v, f.Line, f.Column}
 		if i, ok := seen[k]; ok {
+			if f.scopes != nil && f.parserDir != uniq[i].parserDir {
+				// The field layer says more (the variable).
+				if f.Layer == LayerField && uniq[i].Layer != LayerField {
+					uniq[i], f = f, uniq[i]
+				}
+				others[i] = append(others[i], f)
+				continue
+			}
 			// The field layer says more (the variable).
 			if f.Layer == LayerField && uniq[i].Layer != LayerField {
 				uniq[i] = f
@@ -1372,8 +1385,12 @@ func (s *scanner) finish() {
 	for i := range uniq {
 		uniq[i].Pointer = maskPointer(uniq[i].Pointer, flagged[uniq[i].File])
 	}
-	for _, f := range uniq {
-		if s.accepted(&f) {
+	for i, f := range uniq {
+		ok := s.accepted(&f)
+		for _, o := range others[i] {
+			ok = ok && s.accepted(&o)
+		}
+		if ok {
 			s.res.Accepted++
 			continue
 		}
