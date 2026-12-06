@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:gottp:schema:parser-manifest:1",
+  "title": "gottp self-validating parser manifest (manifest.yaml)",
+  "description": "Identity, provenance, per-sample entries and sensitive tags of one self-validating parser. Format version 1 is a single-command parser (command, samples/<name>.txt); format version 2 is a multi-input parser (name and inputs, samples/<name>/<input>.txt). Not expressed here, and checked by gottp: name must not clean to the cleaned form of one of its own input commands; no two inputs share a command once cleaned (CleanName); version_input and expect_empty name declared inputs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format_version", "platform", "software_version", "command_stem", "provenance"],
+  "allOf": [
+    {
+      "if": {"properties": {"format_version": {"const": 2}}, "required": ["format_version"]},
+      "then": {
+        "required": ["name", "inputs"],
+        "not": {"required": ["command"]},
+        "properties": {"samples": {"additionalProperties": {"$ref": "#/$defs/multiInputSample"}}}
+      },
+      "else": {
+        "required": ["command"],
+        "allOf": [{"not": {"required": ["name"]}}, {"not": {"required": ["inputs"]}}],
+        "properties": {"samples": {"additionalProperties": {"$ref": "#/$defs/singleSample"}}}
+      }
+    }
+  ],
+  "properties": {
+    "format_version": {"description": "The parser folder format version: 1 for a single-command parser, 2 for a multi-input parser.", "enum": [1, 2]},
+    "platform": {"$ref": "#/$defs/name", "description": "Must equal the library platform's platform.yaml platform exactly."},
+    "software_version": {"$ref": "#/$defs/name", "description": "The software version; \"unknown\" is an ordinary value."},
+    "name": {"$ref": "#/$defs/name", "description": "A multi-input parser's name, chosen by a person (format version 2 only)."},
+    "command": {"$ref": "#/$defs/name", "description": "A single-command parser's full command, with no alias expansion (format version 1 only)."},
+    "command_stem": {
+      "description": "The filename form of the command (or of a multi-input parser's name): lowercase letters and digits joined by single dashes. The parser folder is named after it.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "inputs": {
+      "description": "A multi-input parser's inputs (format version 2 only): input name to the full command its capture comes from. At least two; an input name follows the sample name rule.",
+      "type": "object",
+      "minProperties": 2,
+      "propertyNames": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
+      "additionalProperties": {"$ref": "#/$defs/name"}
+    },
+    "provenance": {
+      "$ref": "#/$defs/provenance",
+      "if": {"properties": {"generator": {"enum": ["heuristic", "model", "hybrid"]}}, "required": ["generator"]},
+      "then": {"required": ["allowlist_version"]}
+    },
+    "samples": {
+      "description": "One entry per sample, keyed by name: samples/<name>.txt, or for a multi-input parser the folder samples/<name>/ holding one <input>.txt per input.",
+      "type": "object",
+      "propertyNames": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
+      "additionalProperties": {"$ref": "#/$defs/sample"}
+    },
+    "sensitive": {
+      "description": "Variable path to finding kind. Adds a tag, or with \"none\" removes a default one.",
+      "type": "object",
+      "propertyNames": {"type": "string", "pattern": "^\\S+$"},
+      "additionalProperties": {
+        "enum": ["asn", "description", "domain", "email", "hostname", "ipv4", "ipv6", "mac", "none", "secret", "serial", "username"]
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "description": "A field a folder or YANG name is derived from; it must hold an ASCII letter or digit.",
+      "type": "string",
+      "pattern": "[A-Za-z0-9]"
+    },
+    "timestamp": {
+      "description": "RFC 3339 timestamp.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"
+    },
+    "provenance": {
+      "description": "How and when the parser was made.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["generator"],
+      "properties": {
+        "generator": {"enum": ["heuristic", "model", "hybrid", "human"]},
+        "model_id": {"type": "string"},
+        "model_version": {"type": "string"},
+        "generator_version": {"description": "Generator or prompt version.", "type": "string"},
+        "gottp_version": {"description": "The gottp version that last checked the parser.", "type": "string"},
+        "created": {"$ref": "#/$defs/timestamp"},
+        "accepted": {"$ref": "#/$defs/timestamp"},
+        "human_edited": {"type": "boolean"},
+        "allowlist_version": {"description": "The template allowlist version the template was accepted under; gate 1 re-checks it against that version. Required for a generated template (heuristic, model or hybrid).", "enum": [1, 2, 3, 4]},
+        "reference_doc": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "hash"],
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+          }
+        },
+        "previous": {"$ref": "#/$defs/provenance", "description": "The earlier revision's provenance, kept when the parser is replaced."}
+      }
+    },
+    "sample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["software_version", "version_source"],
+      "properties": {
+        "software_version": {"$ref": "#/$defs/name"},
+        "version_source": {"description": "How the software version is known; input (a multi-input parser's sample only) means one of the sample's own captures, named by version_input.", "enum": ["evidence", "asserted", "unknown", "input"]},
+        "version_evidence": {"type": "string", "pattern": "^evidence/[a-z0-9][a-z0-9._-]*\\.txt$"},
+        "version_input": {"description": "The input whose capture in this sample is its version evidence (version_source input).", "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
+        "anonymized": {"type": "boolean"},
+        "anonymizer_rules_version": {"type": "integer", "minimum": 1},
+        "expect_empty": {"description": "The sample legitimately has nothing to record: gate 2 wants output with no record, and fails one with records. true for a single-command parser's sample; a list of input names for a multi-input parser's sample.", "type": ["boolean", "array"]},
+        "added_with": {"description": "The parser as it was when sample add added the sample (absent in a library written before gottp kept it).", "$ref": "#/$defs/sample_record"},
+        "approved_with": {"description": "The parser as it was when approve last approved the sample's output (absent in a library written before gottp kept it).", "allOf": [{"$ref": "#/$defs/sample_record"}, {"required": ["gottp_version"]}]}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"version_source": {"const": "input"}}, "required": ["version_source"]},
+          "then": {"required": ["version_input"]},
+          "else": {"not": {"required": ["version_input"]}}
+        },
+        {
+          "if": {"properties": {"version_source": {"const": "evidence"}}, "required": ["version_source"]},
+          "then": {"required": ["version_evidence"]},
+          "else": {"not": {"required": ["version_evidence"]}}
+        },
+        {
+          "if": {"properties": {"version_source": {"const": "unknown"}}, "required": ["version_source"]},
+          "then": {"properties": {"software_version": {"const": "unknown"}}}
+        },
+        {
+          "if": {"properties": {"anonymized": {"const": true}}, "required": ["anonymized"]},
+          "then": {"required": ["anonymizer_rules_version"]},
+          "else": {"not": {"required": ["anonymizer_rules_version"]}}
+        }
+      ]
+    },
+    "sample_record": {
+      "description": "What a sample's entry records of the parser at one step, for the test runner's classification of a failure (regression, drift or unknown).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["template_digest"],
+      "properties": {
+        "template_digest": {"description": "sha256: and the SHA-256 of template.ttp's bytes.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "schema_digest": {"description": "sha256: and the SHA-256 of schema.yang's bytes; absent when the parser had no schema.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "gottp_version": {"description": "The gottp version that ran the step; absent from added_with when it had none (a development build).", "type": "string", "minLength": 1}
+      }
+    },
+    "singleSample": {
+      "description": "A single-command parser's sample (format version 1): expect_empty is a boolean, and the version can't come from an input.",
+      "allOf": [
+        {"$ref": "#/$defs/sample"},
+        {"properties": {"version_source": {"not": {"const": "input"}}, "expect_empty": {"type": "boolean"}}}
+      ]
+    },
+    "multiInputSample": {
+      "description": "A multi-input parser's sample (format version 2): expect_empty lists input names.",
+      "allOf": [
+        {"$ref": "#/$defs/sample"},
+        {"properties": {"expect_empty": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"}}}}
+      ]
+    }
+  }
+}

@@ -11,11 +11,19 @@ A TTP template that turns one command's CLI output into structured data.
 _Avoid_: parser (on its own), TTP file
 
 **Sample**:
-One captured CLI output for a single command on a single software version, used to build or check a template.
+One captured CLI output for a single command on a single software version, used to build or check a template. A multi-input parser's sample is a set of captures from one device, one per input.
 _Avoid_: fixture (outside tests), raw file
 
+**Multi-input parser**:
+A self-validating parser that reads several commands' output from one device together into one output document. Each of its inputs has a name and the full command its capture comes from, and a person names the parser.
+_Avoid_: composite parser, join parser
+
+**Capture**:
+One command's output within a multi-input parser's sample, stored as one file per input.
+_Avoid_: sub-sample, input file
+
 **Software version**:
-The version string a device reports for its operating software; templates and schemas are keyed to it, because the same software version produces the same output shape.
+The version string a device reports for its operating software. It never names a schema: through its version list it selects which revision of each command's schema applies, because output changes between software versions without the version string predicting when.
 _Avoid_: version (when it could mean a schema revision), firmware, release
 
 **Record**:
@@ -49,19 +57,27 @@ _Avoid_: denylist, safe subset
 ### Validation
 
 **Schema**:
-An ad hoc YANG module, generated for one command on one software version, that describes the structured output a template should produce. Optional.
+An ad hoc YANG module, generated for one command on one platform, that describes the structured output a template should produce. Its name and namespace never change; it gets a new revision only when the output's shape changes. Optional.
 _Avoid_: YANG model (for a generated schema), model (ambiguous with the LLM)
 
 **Schema inferrer**:
-The deterministic step that derives a schema from a template and its outputs over every sample. It is the only source of schemas; a schema it writes claims only what the template and samples show.
+The deterministic step that derives a schema from a template and its outputs over every sample. It is the only source of generated schemas (a parser bound to a standard YANG model has none); a schema it writes claims only what the template and samples show.
 _Avoid_: schema generator (ambiguous with the model)
 
 **Standard YANG model**:
 A YANG module published by a vendor or standards body, as distinct from a generated schema.
 
 **Revision**:
-The revision of a schema file, in the YANG sense.
+The revision of a schema file, in the YANG sense. It is a draft, unlabelled and changeable, until a schema bundle export publishes it; a published revision never changes.
 _Avoid_: version (reserved for software version)
+
+**Revision label**:
+The semantic version (`MAJOR.MINOR.PATCH`, after YANG Semver) a revision gets when it is published: a major step for an incompatible change, a minor step for a compatible addition, a patch step for a change to descriptions only. Every revision in one major line is compatible with all the earlier ones in it.
+_Avoid_: version (reserved for software version), revision date (a separate thing)
+
+**Incompatible change**:
+A schema change that can break a consumer of the earlier revision, such as a removed node, a narrowed type or a changed list key: anything RFC 7950's update rules do not allow. A person confirms it before it is published.
+_Avoid_: breaking change (fine in speech, not in docs)
 
 **Self-validating parser**:
 A template, optionally paired with a schema, plus its samples, the approved output for each sample, how it was produced, and the platform, software version and command it applies to. Its format belongs to no single consumer.
@@ -72,12 +88,16 @@ The captured output of the command that reports a device's software version (suc
 _Avoid_: version sample, version file
 
 **Drift**:
-Output from a newer sample that fails a self-validating parser built from earlier samples of the same command and software version.
+Output from a newer sample that fails a self-validating parser built from earlier samples of the same command and software version. The test runner classifies a failing sample as drift only when the library's own records prove it: the sample has no approved output and no approval record, no parser-level failure fails it, and its `added_with` record shows the template and schema it was added under are the ones now, and the gottp version that added it is the one running.
 _Avoid_: regression (for device output changes)
 
 **Regression**:
-A sample whose output was already approved and now fails, after a template edit or a gottp upgrade; the device output did not change.
+A sample whose output was already approved and now fails, after a template edit or a gottp upgrade; the device output did not change. The test runner classifies a failing sample as a regression when it has an approved output and an `approved_with` record, and the template's or schema's digest, or the running gottp version, differs from that record.
 _Avoid_: drift (for template or engine changes)
+
+**Classification**:
+What the test runner says of each failing sample: regression, drift or unknown. Unknown is everything the library's records can't prove: a library written before the records existed, a never-approved sample that may have passed before (the template, schema or gottp version changed since it was added), and records that contradict the files. A failure is never guessed to be drift, since drift sends the problem to the device side.
+_Avoid_: verdict, triage
 
 **Test case**:
 One sample together with its approved output; a self-validating parser is checked by running each of its test cases.
@@ -105,8 +125,12 @@ The device operating-system family a self-validating parser is keyed to, such as
 _Avoid_: vendor (a vendor has several platforms), OS (on its own)
 
 **Schema bundle**:
-The YANG modules generated from a parser library's schemas for one platform: one module per software version, holding a submodule for each command, plus the templates rewritten to point into it. It is always regenerated from the library, never edited or stored in it.
+The YANG modules generated from a parser library's schemas for one platform: one module per command (or multi-input parser), with a revision for each distinct schema, a version list for each software version, and the templates rewritten to point into it. It is always regenerated from the library, never edited or stored in it.
 _Avoid_: YANG model, schema (for the whole bundle)
+
+**Version list**:
+For one software version of a platform, which template and which revision of each command's schema apply.
+_Avoid_: manifest, module-set (for ours), build list
 
 **Working copy**:
 The editor's own stored copy of a parser library opened from a zip, kept in the browser until it is exported again.

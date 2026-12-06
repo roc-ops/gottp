@@ -644,6 +644,7 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	if sourceMap != nil {
 		initSourceMapInputs(sourceMap, datums)
 		obs = newSMObserver()
+		obs.detail = options != nil && options.SourceMapDetail
 		r.smObs = obs
 	}
 

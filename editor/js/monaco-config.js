@@ -13,6 +13,12 @@ let outputEditor = null;
 // ports.Gi\[1]), and "" is the root of the results. Text from the results
 // shown in a hover goes through escapeMarkdown.
 
+// decorationZ is the zIndex a source-map control's decorations are drawn
+// at (HighlightColors.DECORATION_Z): group band < match < variable < hover.
+function decorationZ(key) {
+    return typeof HighlightColors !== 'undefined' ? HighlightColors.DECORATION_Z[key] : 0;
+}
+
 function escapeRegExp(s) {
     return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -31,14 +37,7 @@ function decodeJSONKey(raw) {
     }
 }
 
-// matchResultPath is a source-map match's ResultPath; "" (the root) is a
-// path, so only a match without one falls back to its GroupName.
-function matchResultPath(match) {
-    if (typeof match.ResultPath === 'string') {
-        return match.ResultPath;
-    }
-    return match.GroupName || '';
-}
+// matchResultPath (a source-map match's ResultPath) is in result-path.js.
 
 // TTP Language Definition - Simplified to avoid infinite recursion
 const ttpLanguageDefinition = {
@@ -55,28 +54,11 @@ const ttpLanguageDefinition = {
             // Complete variable syntax only
             [/{{[^}]*}}/, 'variable'],
             
-            // Complete closing tags only
-            [/<\/template>/, 'keyword'],
-            [/<\/group>/, 'keyword'],
-            [/<\/input>/, 'keyword'],
-            [/<\/output>/, 'keyword'],
-            [/<\/vars>/, 'keyword'],
-            [/<\/lookup>/, 'keyword'],
-            [/<\/macro>/, 'keyword'],
-            
-            // Complete opening tags only (must have closing >)
-            [/<template[^>]*>/, 'keyword'],
-            [/<group[^>]*>/, 'keyword'],
-            [/<input[^>]*>/, 'keyword'],
-            [/<output[^>]*>/, 'keyword'],
-            [/<vars[^>]*>/, 'keyword'],
-            [/<lookup[^>]*>/, 'keyword'],
-            [/<macro[^>]*>/, 'keyword'],
-            [/<extend[^>]*\/?>/, 'keyword'],
-            
-            // Self-closing tags
-            [/<[a-zA-Z_][a-zA-Z0-9_]*\s*\/>/, 'keyword'],
-            
+            // Every complete tag, paired or self-closing, any name
+            // (<group …>, </doc>, <extend …/>, #615). A tag left open at the
+            // end of the line is text until it's closed.
+            [/<\/?[A-Za-z_][\w.:-]*(?:\s[^<>]*)?\/?>/, 'keyword'],
+
             // Everything else (including incomplete tags like just "<")
             [/./, 'text']
         ]
@@ -196,6 +178,92 @@ const ttpCompletionProvider = {
     }
 };
 
+// TTP folding, symbols and editing rules (#615). The scan is
+// js/ttp-folding.js (TtpFolding), loaded before this file.
+
+// ttpLanguageConfiguration: Cmd-/ comments a line out as <!-- -->, and
+// {{ }}, quotes and <!-- --> close themselves. There are no indentation
+// rules: leading whitespace on a template line is part of what it matches.
+const ttpLanguageConfiguration = {
+    comments: { blockComment: ['<!--', '-->'] },
+    brackets: [['{{', '}}'], ['<!--', '-->']],
+    autoClosingPairs: [
+        { open: '{{', close: '}}' },
+        { open: '"', close: '"' },
+        { open: "'", close: "'" },
+        { open: '<!--', close: '-->', notIn: ['comment'] },
+    ],
+    surroundingPairs: [
+        { open: '"', close: '"' },
+        { open: "'", close: "'" },
+    ],
+};
+
+// registerTtpLanguageFeatures registers the ttp language's configuration,
+// tag folding and group symbols (Cmd-Shift-O, the outline, sticky scroll).
+function registerTtpLanguageFeatures() {
+    monaco.languages.setLanguageConfiguration('ttp', ttpLanguageConfiguration);
+    const kinds = {
+        comment: monaco.languages.FoldingRangeKind.Comment,
+        region: monaco.languages.FoldingRangeKind.Region,
+    };
+    monaco.languages.registerFoldingRangeProvider('ttp', {
+        provideFoldingRanges: (model) => TtpFolding.foldingRanges(model.getValue()).map(f => (
+            f.kind ? { start: f.start, end: f.end, kind: kinds[f.kind] } : { start: f.start, end: f.end }
+        )),
+    });
+    const toSymbol = (g) => ({
+        name: g.name,
+        detail: g.path,
+        kind: monaco.languages.SymbolKind.Struct,
+        tags: [],
+        range: g.range,
+        selectionRange: g.selectionRange,
+        children: g.children.map(toSymbol),
+    });
+    monaco.languages.registerDocumentSymbolProvider('ttp', {
+        displayName: 'TTP groups',
+        provideDocumentSymbols: (model) => TtpFolding.groupSymbols(model.getValue()).map(toSymbol),
+    });
+}
+
+// addTtpEnterBetweenTags: Enter between an opening tag and its closing tag
+// (<group name="x">|</group>) puts the cursor on a new line between them,
+// at the opening line's indentation. An onEnterRules IndentOutdent entry
+// can't do this without indenting the new line one level (Monaco 0.45's
+// getEnterAction always appends a tab for it), and an indented sample line
+// matches differently, so it's a command behind a context key instead.
+function addTtpEnterBetweenTags(editor) {
+    const between = editor.createContextKey('ttpEnterBetweenTags', false);
+    const at = () => {
+        const model = editor.getModel();
+        const sel = editor.getSelection();
+        if (!model || !sel || !sel.isEmpty() || editor.getSelections().length !== 1) return null;
+        const text = model.getLineContent(sel.startLineNumber);
+        const hit = TtpFolding.enterBetweenTags(text.slice(0, sel.startColumn - 1), text.slice(sel.startColumn - 1));
+        return hit ? { sel, hit } : null;
+    };
+    const update = () => between.set(!!at());
+    editor.onDidChangeCursorSelection(update);
+    editor.onDidChangeModelContent(update);
+    editor.addCommand(monaco.KeyCode.Enter, () => {
+        const cur = at();
+        if (!cur) {
+            editor.trigger('keyboard', 'type', { text: '\n' });
+            return;
+        }
+        const { sel, hit } = cur;
+        const line = sel.startLineNumber;
+        const col = sel.startColumn;
+        editor.pushUndoStop();
+        editor.executeEdits('ttp-enter', [{
+            range: new monaco.Range(line, col, line, col + hit.removeAfter),
+            text: '\n' + hit.indent + '\n' + hit.indent,
+        }], [new monaco.Selection(line + 1, hit.indent.length + 1, line + 1, hit.indent.length + 1)]);
+        editor.pushUndoStop();
+    }, 'ttpEnterBetweenTags && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode');
+}
+
 /**
  * Get word wrap setting from localStorage
  * @param {string} editorName - Name of the editor ('input', 'template', 'output')
@@ -220,6 +288,12 @@ async function initMonacoEditor() {
             monaco.languages.register({ id: 'ttp' });
             monaco.languages.setMonarchTokensProvider('ttp', ttpLanguageDefinition);
             monaco.languages.registerCompletionItemProvider('ttp', ttpCompletionProvider);
+            registerTtpLanguageFeatures();
+
+            // The light and dark themes (js/theme.js); the editors start in
+            // the one the page was marked with, app.js switches them.
+            EditorTheme.defineMonacoThemes(monaco);
+            const monacoTheme = EditorTheme.monacoThemeName(document.documentElement.dataset.theme);
             
             // Get word wrap settings from localStorage
             const inputWordWrap = getWordWrapSetting('input');
@@ -235,7 +309,7 @@ async function initMonacoEditor() {
             inputEditor = monaco.editor.create(document.getElementById('input-editor'), {
                 value: '',
                 language: 'plaintext',
-                theme: 'vs-dark',
+                theme: monacoTheme,
                 fontSize: 13,
                 fontFamily: 'Consolas, Monaco, "Courier New", monospace',
                 minimap: { enabled: false },
@@ -252,14 +326,20 @@ async function initMonacoEditor() {
             templateEditor = monaco.editor.create(document.getElementById('template-editor'), {
                 value: '',
                 language: 'ttp',
-                theme: 'vs-dark',
+                theme: monacoTheme,
                 fontSize: 13,
                 fontFamily: 'Consolas, Monaco, "Courier New", monospace',
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,
                 wordWrap: templateWordWrap,
-                automaticLayout: true
+                automaticLayout: true,
+                // Fold by TTP tags (ttpFoldingProvider), not indentation;
+                // the fold controls show on hover (Monaco's default).
+                foldingStrategy: 'auto',
+                // Pins the enclosing <group name=…> line while scrolling.
+                stickyScroll: { enabled: true }
             });
+            addTtpEnterBetweenTags(templateEditor);
             
             // Set up error markers listener (global event, not editor method)
             monaco.editor.onDidChangeMarkers((uris) => {
@@ -280,7 +360,7 @@ async function initMonacoEditor() {
             outputEditor = monaco.editor.create(outputContainer, {
                 value: 'Results will appear here after processing...',
                 language: 'json',
-                theme: 'vs-dark',
+                theme: monacoTheme,
                 fontSize: 13,
                 fontFamily: 'Consolas, Monaco, "Courier New", monospace',
                 minimap: { enabled: false },
@@ -294,16 +374,39 @@ async function initMonacoEditor() {
                 formatOnPaste: false,
                 formatOnType: false,
                 cursorStyle: 'line',
-                mouseStyle: 'text'
+                mouseStyle: 'text',
+                // Output is read-only, and Monaco draws no markers in a
+                // read-only editor unless asked: the Problems markers.
+                renderValidationDecorations: 'on'
             });
+
+            // Monaco scrolls its text itself; a native scroll of its
+            // layers would leave the text under the line numbers (#573).
+            // The container, not getDomNode(): Monaco makes a new
+            // .monaco-editor node on every setModel (the input tabs).
+            EditorLayout.pinNativeScroll(inputEditor.getContainerDomNode());
+            EditorLayout.pinNativeScroll(templateEditor.getContainerDomNode());
+            EditorLayout.pinNativeScroll(outputEditor.getContainerDomNode());
+
+            // The Output markers' hover link to the input line (app.js
+            // renderOutputMarkers). Without registerCommand the hover says
+            // the same without a link, and Problems still jumps.
+            if (typeof monaco.editor.registerCommand === 'function') {
+                monaco.editor.registerCommand('gottp.revealInput', (_accessor, name, line, column) => {
+                    if (typeof app !== 'undefined' && app) {
+                        app.revealInput(name, line, column);
+                    }
+                });
+            }
             
             // Add hover handler for result-to-input navigation
             let hoverTimeout = null;
             // Use global variables for navigation decorations (declared at module level)
             
             outputEditor.onMouseMove((e) => {
-                // Only handle if source maps are enabled and we have navigation data
-                if (!sourceMapNavigationData.sourceMap || !sourceMapNavigationData.resultPathToMatches || Object.keys(sourceMapNavigationData.resultPathToMatches).length === 0) {
+                // Only handle if source maps are enabled. The shown input
+                // may have no matches when the hovered value is another's.
+                if (!sourceMapNavigationData.sourceMap) {
                     return;
                 }
                 
@@ -329,6 +432,14 @@ async function initMonacoEditor() {
                         if (!model) return;
                         
                         const position = e.target.position;
+                        // A value (not a bracket or blank) may be another
+                        // input's: show its tab.
+                        if (EditorInputs.onOutputValue(model.getLineContent(position.lineNumber), position.column)) {
+                            followOutputToInput(position);
+                        }
+                        if (!hasNavigationData()) {
+                            return;
+                        }
                         
                         // Try to find this word as a result path
                         const resultPath = findResultPathAtPosition(model, position);
@@ -337,16 +448,17 @@ async function initMonacoEditor() {
                             const line = model.getLineContent(position.lineNumber);
                             const pathSegs = parseResultPath(resultPath);
                             const lastKey = pathSegs.length > 0 ? pathSegs[pathSegs.length - 1].key : '';
-                            const keyMatch = line.match(jsonKeyRegExp(lastKey));
-                            if (keyMatch) {
-                                const keyStart = keyMatch.index + 1;
-                                const keyEnd = keyMatch.index + keyMatch[0].length - 3;
+                            // The key, quotes included, as its group-name
+                            // decoration (source-map-clickable-key).
+                            const keyColumns = jsonKeyColumns(line, lastKey);
+                            if (keyColumns) {
                                 // Clear and set output hover decorations
                                 currentOutputHoverDecorations.length = 0;
                                 const outputHoverDecs = outputEditor.deltaDecorations([], [{
-                                    range: new monaco.Range(position.lineNumber, keyStart, position.lineNumber, keyEnd + 1),
+                                    range: new monaco.Range(position.lineNumber, keyColumns.startColumn, position.lineNumber, keyColumns.endColumn),
                                     options: {
                                         className: 'source-map-hover-highlight',
+                                        zIndex: decorationZ('hoverHighlight'),
                                         hoverMessage: { value: `Click to navigate to input (Group: ${escapeMarkdown(resultPath)})` }
                                     }
                                 }]);
@@ -379,8 +491,8 @@ async function initMonacoEditor() {
             
             // Add click handler for result-to-input navigation
             outputEditor.onMouseDown((e) => {
-                // Only handle if source maps are enabled and we have navigation data
-                if (!sourceMapNavigationData.sourceMap || !sourceMapNavigationData.resultPathToMatches || Object.keys(sourceMapNavigationData.resultPathToMatches).length === 0) {
+                // Only handle if source maps are enabled
+                if (!sourceMapNavigationData.sourceMap) {
                     return;
                 }
                 
@@ -389,6 +501,11 @@ async function initMonacoEditor() {
                     if (!model) return;
                     
                     const position = e.target.position;
+                    // The value may be another input's: show its tab.
+                    followOutputToInput(position);
+                    if (!hasNavigationData()) {
+                        return;
+                    }
                     const resultPath = findResultPathAtPosition(model, position);
                     
                     if (resultPath) {
@@ -433,7 +550,7 @@ async function initMonacoEditor() {
                     const position = e.target.position;
                     
                     // Find which match this position corresponds to
-                    const inputSourceMap = sourceMapNavigationData.sourceMap?.Inputs?.['Default_Input'];
+                    const inputSourceMap = sourceMapNavigationData.sourceMap?.Inputs?.[sourceMapNavigationData.inputName];
                     if (!inputSourceMap || !inputSourceMap.Lines) {
                         return;
                     }
@@ -464,7 +581,10 @@ async function initMonacoEditor() {
                                     // The child template whose results hold
                                     // the match, for a template with child
                                     // templates (#301).
-                                    const tpl = templateIndexOf(match, sourceMapNavigationData.templateNames);
+                                    // With several inputs and no child
+                                    // templates, the output has one item
+                                    // per input: this input's.
+                                    const tpl = templateIndexOf(match, sourceMapNavigationData.templateNames) ?? inputItemInOutput();
                                     {
                                         // Find the match order for this specific match
                                         // We need to find the match that corresponds to this exact input position
@@ -566,7 +686,11 @@ let sourceMapNavigationData = {
     lineToMatchOrder: null, // Map from line index to match order for array indexing
     // For a template with child <template>s, the children's names in result
     // order (CompiledTemplate.TemplateNames); null otherwise.
-    templateNames: null
+    templateNames: null,
+    // The input the data is of (the shown input tab), and its item in the
+    // output's outer array when several inputs were parsed (else null).
+    inputName: 'Default_Input',
+    inputOrdinal: null
 };
 
 // Global state for navigation decorations (exposed to window for cleanup)
@@ -586,8 +710,10 @@ if (typeof window !== 'undefined') {
  * @param {Object} sourceMap - Source map data
  * @param {string} inputName - Input name
  */
-function buildSourceMapNavigationData(sourceMap, inputName = 'Default_Input') {
+function buildSourceMapNavigationData(sourceMap, inputName = 'Default_Input', inputOrdinal = null) {
     sourceMapNavigationData.sourceMap = sourceMap;
+    sourceMapNavigationData.inputName = inputName;
+    sourceMapNavigationData.inputOrdinal = Number.isInteger(inputOrdinal) ? inputOrdinal : null;
     sourceMapNavigationData.resultPathToMatches = {};
     sourceMapNavigationData.matchToResultPath = {};
     sourceMapNavigationData.groupNameToResultPath = {};
@@ -764,7 +890,7 @@ function navigateInputToResult(lineNumber, column) {
         return;
     }
     
-    const inputName = 'Default_Input';
+    const inputName = sourceMapNavigationData.inputName;
     const inputSourceMap = sourceMapNavigationData.sourceMap.Inputs[inputName];
     if (!inputSourceMap || !inputSourceMap.Lines) {
         return;
@@ -796,8 +922,56 @@ function navigateInputToResult(lineNumber, column) {
     }
     
     if (targetMatch) {
-        navigateToResultPath(matchResultPath(targetMatch), null, templateIndexOf(targetMatch, sourceMapNavigationData.templateNames));
+        navigateToResultPath(matchResultPath(targetMatch), null, templateIndexOf(targetMatch, sourceMapNavigationData.templateNames) ?? inputItemInOutput());
     }
+}
+
+/**
+ * The shown input's item in the output's outer array, when several inputs
+ * were parsed and the output (JSON) has one item per input; else null.
+ */
+function inputItemInOutput() {
+    const i = sourceMapNavigationData.inputOrdinal;
+    if (i === null || sourceMapNavigationData.templateNames) {
+        return null;
+    }
+    const order = typeof app !== 'undefined' && app && app.problemSources ? app.problemSources.inputOrder : null;
+    const model = getOutputEditor()?.getModel();
+    if (!Array.isArray(order) || !model) {
+        return null;
+    }
+    return scanJSONIndex(model.getValue()).itemStarts.length === order.length ? i : null;
+}
+
+/**
+ * followOutputToInput shows the input tab whose result holds an output
+ * position (several inputs, no child templates: one output item per input
+ * in the engine's order). It returns true when the tab changed.
+ */
+function followOutputToInput(position) {
+    // The scratch pad's input tabs, or a multi-input parser's captures.
+    if (typeof app === 'undefined' || !app || !app.inputTabs || (app.inputTabs.isSampleMode() && !app.inputTabs.isCaptureMode())) {
+        return false;
+    }
+    const order = app.problemSources ? app.problemSources.inputOrder : null;
+    const sm = sourceMapNavigationData.sourceMap;
+    const model = getOutputEditor()?.getModel();
+    if (!Array.isArray(order) || order.length < 2 || !sm || !model) {
+        return false;
+    }
+    const text = model.getValue();
+    const item = outputTemplateIndexAt(text, position.lineNumber);
+    const name = EditorInputs.inputAtOutputItem(order, item, scanJSONIndex(text).itemStarts.length, Array.isArray(sm.TemplateNames));
+    if (!name || name === app.inputTabs.activeName() || !app.inputTabs.hasTab(name)) {
+        return false;
+    }
+    app.inputTabs.select(name);
+    return true;
+}
+
+/** Whether there is navigation data to go from output to input. */
+function hasNavigationData() {
+    return !!(sourceMapNavigationData.sourceMap && sourceMapNavigationData.resultPathToMatches && Object.keys(sourceMapNavigationData.resultPathToMatches).length > 0);
 }
 
 /**
@@ -1317,6 +1491,7 @@ function revealOutputTarget(outputEditor, targetLine, targetColumn, keyEnd, resu
         range: highlightRange,
         options: {
             className: 'source-map-hover-highlight',
+            zIndex: decorationZ('hoverHighlight'),
             isWholeLine: keyEnd === null,
             hoverMessage: { value: `Result path: ${resultPath === '' ? '(root)' : escapeMarkdown(resultPath)}` }
         }
@@ -1714,7 +1889,7 @@ function navigateResultToInput(resultPath, outputPosition = null) {
     let highlightRange;
     if (variableName) {
         // Find the variable in the source map match
-        const inputSourceMap = sourceMapNavigationData.sourceMap?.Inputs?.['Default_Input'];
+        const inputSourceMap = sourceMapNavigationData.sourceMap?.Inputs?.[sourceMapNavigationData.inputName];
         if (inputSourceMap && inputSourceMap.Lines) {
             const lineMapping = inputSourceMap.Lines[targetLine - 1];
             if (lineMapping && lineMapping.Matches) {
@@ -1751,6 +1926,7 @@ function navigateResultToInput(resultPath, outputPosition = null) {
         range: highlightRange,
         options: {
             className: 'source-map-hover-highlight',
+            zIndex: decorationZ('hoverHighlight'),
             hoverMessage: { value: `Group: ${escapeMarkdown(match.groupName || 'unnamed')}, Pattern: ${match.patternIndex}${variableName ? `, Variable: ${escapeMarkdown(variableName)}` : ''}` }
         }
     }]);
@@ -1763,9 +1939,10 @@ function navigateResultToInput(resultPath, outputPosition = null) {
  * Apply source map decorations to input editor
  * @param {Object} sourceMap - Source map data
  * @param {string} inputName - Input name (default: 'Default_Input')
+ * @param {Object} [targetModel] - the input's Monaco model (default: the input editor's)
  * @returns {string[]} Decoration IDs for later removal
  */
-function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
+function applySourceMapDecorations(sourceMap, inputName = 'Default_Input', targetModel = null) {
     if (!inputEditor || !sourceMap || !sourceMap.Inputs) {
         return [];
     }
@@ -1775,7 +1952,10 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
         return [];
     }
     
-    const model = inputEditor.getModel();
+    const model = targetModel || inputEditor.getModel();
+    if (!model || model.isDisposed()) {
+        return [];
+    }
     const decorations = [];
     
     const maxLineCount = model.getLineCount();
@@ -1846,14 +2026,15 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
                     if (endCol > startCol && startCol >= 0) {
                         // Match decoration with click handler
                         const resultPath = match.ResultPath || match.GroupName || '';
-                        const clickHandler = resultPath ? () => navigateToResultPath(resultPath, null, templateIndexOf(match, sourceMapNavigationData.templateNames)) : null;
+                        const clickHandler = resultPath ? () => navigateToResultPath(resultPath, null, templateIndexOf(match, sourceMapNavigationData.templateNames) ?? inputItemInOutput()) : null;
                         
                         decorations.push({
                             range: new monaco.Range(lineNumber, startCol + 1, lineNumber, endCol + 1),
                             options: {
                                 className: 'source-map-match-highlight',
+                                zIndex: decorationZ('matchHighlight'),
                                 hoverMessage: { 
-                                    value: `Group: ${escapeMarkdown(match.GroupName || 'unnamed')}, Pattern: ${match.PatternIndex}${resultPath ? `, Path: ${escapeMarkdown(resultPath)}` : ''}\nClick to navigate to result` 
+                                    value: `Group: ${escapeMarkdown(match.GroupName || 'unnamed')}, Pattern: ${match.PatternIndex}${match.TemplateLine ? `, Template line: ${match.TemplateLine}` : ''}${resultPath ? `, Path: ${escapeMarkdown(resultPath)}` : ''}\nClick to navigate to result`
                                 },
                                 glyphMarginClassName: 'source-map-clickable',
                                 stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
@@ -1874,6 +2055,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
                                         range: new monaco.Range(lineNumber, varStartCol + 1, lineNumber, varEndCol + 1),
                                         options: {
                                             className: 'source-map-variable-highlight',
+                                            zIndex: decorationZ('variableHighlight'),
                                             hoverMessage: { value: `Variable: ${escapeMarkdown(varName)}` }
                                         }
                                     });
@@ -1898,6 +2080,36 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
         }
     });
     
+    // Group Highlight: a whole-line background over each group match's line
+    // range (with its descendants', broken around other groups' records),
+    // alternating shades between siblings, and an edge on each segment's
+    // first line: solid on a record's first, dashed on the rest
+    // (highlight-colors.js). Whole-line decorations are drawn under the
+    // match and variable highlights.
+    if (typeof HighlightColors !== 'undefined') {
+        HighlightColors.sourceMapGroupRanges(inputSourceMap, maxLineCount).forEach(r => {
+            const cls = HighlightColors.groupRangeClasses(r);
+            decorations.push({
+                range: new monaco.Range(r.startLine, 1, r.endLine, 1),
+                options: {
+                    isWholeLine: true,
+                    className: cls.band,
+                    zIndex: decorationZ('groupHighlight'),
+                    stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
+                }
+            });
+            decorations.push({
+                range: new monaco.Range(r.startLine, 1, r.startLine, 1),
+                options: {
+                    isWholeLine: true,
+                    className: cls.edge,
+                    zIndex: decorationZ('groupHighlight'),
+                    stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
+                }
+            });
+        });
+    }
+
     // Filter out any decorations that reference invalid line numbers (safety check)
     const validDecorations = decorations.filter(dec => {
         const range = dec.range;
@@ -1911,7 +2123,7 @@ function applySourceMapDecorations(sourceMap, inputName = 'Default_Input') {
     });
     
     // Apply decorations using deltaDecorations
-    const decorationIds = inputEditor.deltaDecorations([], validDecorations);
+    const decorationIds = model.deltaDecorations([], validDecorations);
     return decorationIds;
 }
 
@@ -1984,8 +2196,8 @@ function findResultPathAtPosition(model, position) {
     let bestKey = null;
     
     while ((match = jsonKeyRegex.exec(line)) !== null) {
-        const keyStart = match.index + 1; // After opening quote
-        const keyEnd = match.index + match[0].length - 3; // Before ":"
+        const keyStart = match.index + 1; // The opening quote
+        const keyEnd = match.index + match[0].length - 1; // The closing quote
         
         if (column >= keyStart && column <= keyEnd) {
             const key = decodeJSONKey(match[1]);
@@ -2287,6 +2499,7 @@ function applySourceMapOutputDecorations(sourceMap, resultData) {
                             range: new monaco.Range(lineNumber, keyStart, lineNumber, keyEnd),
                             options: {
                                 className: 'source-map-clickable-key',
+                                zIndex: decorationZ('outputGroupHighlight'),
                                 hoverMessage: { value: `Click to navigate to input (${escapeMarkdown(fullPath)})` },
                                 stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
                             }
@@ -2305,13 +2518,16 @@ function applySourceMapOutputDecorations(sourceMap, resultData) {
 /**
  * Clear source map decorations from input editor
  * @param {string[]} decorationIds - Decoration IDs to remove
+ * @param {Object} [model] - the model they are on (default: the input editor's)
  */
-function clearSourceMapDecorations(decorationIds) {
+function clearSourceMapDecorations(decorationIds, model = null) {
     if (!inputEditor || !decorationIds || decorationIds.length === 0) {
         return;
     }
-    
-    inputEditor.deltaDecorations(decorationIds, []);
+    const m = model || inputEditor.getModel();
+    if (m && !m.isDisposed()) {
+        m.deltaDecorations(decorationIds, []);
+    }
 }
 
 /**

@@ -1,15 +1,15 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"links*","PatternIndex":0,"Variables":{"source":{"StartCol":5,"EndCol":7},"target":{"StartCol":8,"EndCol":10}},"ResultPath":"links[0]"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":30,"GroupName":"LineStyle","PatternIndex":0,"Variables":{"alpha":{"StartCol":27,"EndCol":30},"color":{"StartCol":17,"EndCol":24},"type":{"StartCol":10,"EndCol":16},"width":{"StartCol":6,"EndCol":9},"zorder":{"StartCol":25,"EndCol":26}},"ResultPath":"links[0].attributes.LineStyle"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"ZTag","PatternIndex":0,"Variables":{"za":{"StartCol":9,"EndCol":11},"zb":{"StartCol":6,"EndCol":8}},"ResultPath":"links[0].attributes.ZTag"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":14,"GroupName":"BendStyle","PatternIndex":0,"Variables":{"acustom":{"StartCol":13,"EndCol":14},"smoothed":{"StartCol":8,"EndCol":12},"zcustom":{"StartCol":6,"EndCol":7}},"ResultPath":"links[0].attributes.BendStyle"}]},
-   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"ATag","PatternIndex":0,"Variables":{"x":{"StartCol":9,"EndCol":11},"y":{"StartCol":6,"EndCol":8}},"ResultPath":"links[0].attributes.ATag"}]},
-   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"links*","PatternIndex":0,"Variables":{"source":{"StartCol":5,"EndCol":7},"target":{"StartCol":8,"EndCol":10}},"ResultPath":"links[1]"}]},
-   {"LineNumber":6,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"ATag","PatternIndex":0,"Variables":{"x":{"StartCol":9,"EndCol":11},"y":{"StartCol":6,"EndCol":8}},"ResultPath":"links[1].attributes.ATag"}]},
-   {"LineNumber":7,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"BendStyle","PatternIndex":0,"Variables":{"acustom":{"StartCol":14,"EndCol":15},"smoothed":{"StartCol":8,"EndCol":13},"zcustom":{"StartCol":6,"EndCol":7}},"ResultPath":"links[1].attributes.BendStyle"}]},
-   {"LineNumber":8,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"ZTag","PatternIndex":0,"Variables":{"za":{"StartCol":9,"EndCol":11},"zb":{"StartCol":6,"EndCol":8}},"ResultPath":"links[1].attributes.ZTag"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"links*","PatternIndex":0,"Variables":{"source":{"StartCol":5,"EndCol":7},"target":{"StartCol":8,"EndCol":10}},"ResultPath":"links[0]","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":30,"GroupName":"LineStyle","PatternIndex":0,"Variables":{"alpha":{"StartCol":27,"EndCol":30},"color":{"StartCol":17,"EndCol":24},"type":{"StartCol":10,"EndCol":16},"width":{"StartCol":6,"EndCol":9},"zorder":{"StartCol":25,"EndCol":26}},"ResultPath":"links[0].attributes.LineStyle","TemplateLine":5}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"ZTag","PatternIndex":0,"Variables":{"za":{"StartCol":9,"EndCol":11},"zb":{"StartCol":6,"EndCol":8}},"ResultPath":"links[0].attributes.ZTag","TemplateLine":8}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":14,"GroupName":"BendStyle","PatternIndex":0,"Variables":{"acustom":{"StartCol":13,"EndCol":14},"smoothed":{"StartCol":8,"EndCol":12},"zcustom":{"StartCol":6,"EndCol":7}},"ResultPath":"links[0].attributes.BendStyle","TemplateLine":11}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"ATag","PatternIndex":0,"Variables":{"x":{"StartCol":9,"EndCol":11},"y":{"StartCol":6,"EndCol":8}},"ResultPath":"links[0].attributes.ATag","TemplateLine":14}]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":10,"GroupName":"links*","PatternIndex":0,"Variables":{"source":{"StartCol":5,"EndCol":7},"target":{"StartCol":8,"EndCol":10}},"ResultPath":"links[1]","TemplateLine":2}]},
+   {"LineNumber":6,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"ATag","PatternIndex":0,"Variables":{"x":{"StartCol":9,"EndCol":11},"y":{"StartCol":6,"EndCol":8}},"ResultPath":"links[1].attributes.ATag","TemplateLine":14}]},
+   {"LineNumber":7,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"BendStyle","PatternIndex":0,"Variables":{"acustom":{"StartCol":14,"EndCol":15},"smoothed":{"StartCol":8,"EndCol":13},"zcustom":{"StartCol":6,"EndCol":7}},"ResultPath":"links[1].attributes.BendStyle","TemplateLine":11}]},
+   {"LineNumber":8,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"ZTag","PatternIndex":0,"Variables":{"za":{"StartCol":9,"EndCol":11},"zb":{"StartCol":6,"EndCol":8}},"ResultPath":"links[1].attributes.ZTag","TemplateLine":8}]},
    {"LineNumber":9,"Matched":false,"Matches":[]}
   ]
  }

@@ -280,25 +280,38 @@ var topLevelTags = map[string]bool{
 // The XML decoder automatically unescapes &lt; back to '<' in CharData.
 // The warnings are scanShortTags's.
 func escapeContentBlocks(text string) (string, []string) {
+	escaped, _, warnings := escapeTemplateText(text)
+	return escaped, warnings
+}
+
+// escapeTemplateText is escapeContentBlocks, also returning the offsets
+// in the escaped text of the &lt; it wrote for a bare '<' outside text
+// bodies: the '<' the template has as a character, not as an entity, so
+// the XML reader can tell a tag written out (<b>) from one written with
+// entities (&lt;b&gt;), which is text (#499).
+func escapeTemplateText(text string) (string, map[int]bool, []string) {
 	short, warnings := scanShortTags(text)
+	bare := map[int]bool{}
 	var b strings.Builder
 	b.Grow(len(text))
 	groupDepth := 0 // group tags open at i
+	lit := newLiteralScan(text)
 	for i := 0; i < len(text); i++ {
 		if text[i] == '<' {
 			// Skip CDATA sections and comments entirely — content is literal
-			if end := literalEnd(text, i); end >= 0 {
+			if end := lit.end(i, false); end >= 0 {
 				b.WriteString(text[i:end])
 				i = end - 1 // loop increments i
 				continue
 			}
 			_, isShort := short[i]
 			if !isShort && !isKnownTagStart(text, i) {
+				bare[b.Len()] = true
 				b.WriteString("&lt;")
 				continue
 			}
 			if groupDepth == 0 {
-				if bodyStart, bodyEnd := textBodyAt(text, i, isShort); bodyStart >= 0 {
+				if bodyStart, bodyEnd := textBodyAtScan(lit, i, isShort); bodyStart >= 0 {
 					// The body is text: every '<' in it but CDATA and
 					// comments is escaped, so the XML reader reads no
 					// tag in it.
@@ -314,7 +327,7 @@ func escapeContentBlocks(text string) (string, []string) {
 			b.WriteByte(text[i])
 		}
 	}
-	return b.String(), warnings
+	return b.String(), bare, warnings
 }
 
 // textBodyTags are the tags whose body escapeContentBlocks reads as text,
@@ -328,37 +341,87 @@ func init() {
 	}
 }
 
-// literalEnd returns the offset just after the CDATA section or comment
-// that starts at i, or -1 when none does (or it isn't closed).
-func literalEnd(text string, i int) int {
-	endTok := ""
-	switch {
-	case strings.HasPrefix(text[i:], "<![CDATA["):
-		endTok = "]]>"
-	case strings.HasPrefix(text[i:], "<!--"):
-		endTok = "-->"
-	default:
+// literalScan finds the comments, CDATA sections and processing
+// instructions of a text. A search for one's end that fails means no
+// later one of that kind is closed either, so it remembers that, and a
+// text of many unclosed openers ("<!--<!--...") is read in linear time
+// (#586 review).
+type literalScan struct {
+	text string
+	// unclosed[k]: a search for kind k's end failed.
+	unclosed [3]bool
+}
+
+func newLiteralScan(text string) *literalScan { return &literalScan{text: text} }
+
+// literal kinds, with their openers and closers.
+var literalKinds = [3]struct{ open, close string }{
+	{"<!--", "-->"},
+	{"<![CDATA[", "]]>"},
+	{"<?", "?>"},
+}
+
+// end returns the offset just after the comment or CDATA section that
+// starts at i, or, with pi, the processing instruction (<?name ... ?>);
+// or -1 when none does or it isn't closed. A processing instruction's
+// name must start right after "<?", as Python's XML parser requires.
+func (s *literalScan) end(i int, pi bool) int {
+	text := s.text
+	if i+1 >= len(text) || text[i] != '<' {
 		return -1
 	}
-	end := strings.Index(text[i+4:], endTok)
+	k := -1
+	switch text[i+1] {
+	case '!':
+		switch {
+		case strings.HasPrefix(text[i:], "<!--"):
+			k = 0
+		case strings.HasPrefix(text[i:], "<![CDATA["):
+			k = 1
+		}
+	case '?':
+		if pi && i+2 < len(text) && isNameStart(text[i+2]) {
+			k = 2
+		}
+	}
+	if k < 0 || s.unclosed[k] {
+		return -1
+	}
+	from := i + len(literalKinds[k].open)
+	end := strings.Index(text[from:], literalKinds[k].close)
 	if end < 0 {
+		s.unclosed[k] = true
 		return -1
 	}
-	return i + 4 + end + len(endTok)
+	return from + end + len(literalKinds[k].close)
+}
+
+// isNameStart reports whether c can start an XML name: an ASCII letter,
+// '_' or ':', or a byte of a non-ASCII character.
+func isNameStart(c byte) bool {
+	return c == '_' || c == ':' || c >= 0x80 || (c|0x20 >= 'a' && c|0x20 <= 'z')
 }
 
 // textBodyAt returns the body [start, end) of the text-body tag (see
 // textBodyTags) whose start tag is at i, or -1, -1. The tag is a long tag
 // in lower case, or one in another case read as a tag (isShort: see
 // scanShortTags), that isn't self-closing; its body ends at its first own
-// end tag. A start tag without one has no body here, so the XML reader
-// reports it as not closed.
+// end tag outside comments, CDATA sections and processing instructions,
+// where Python TTP's XML parser ends it (#582; see textBodyEnd). A start
+// tag without one has no body here, so the XML reader reports it as not
+// closed.
 //
 // gottp reads a text body's '<' as text, as the short tag rules do for
 // short names (#262, #269), so documentation, macro code or an input's
 // text can hold "<group>" as a word. Python TTP reads it as a tag, and
 // fails to load the template when it isn't closed ("mismatched tag").
 func textBodyAt(text string, i int, isShort bool) (int, int) {
+	return textBodyAtScan(newLiteralScan(text), i, isShort)
+}
+
+// textBodyAtScan is textBodyAt with the text's literalScan.
+func textBodyAtScan(lit *literalScan, i int, isShort bool) (int, int) {
+	text := lit.text
 	if strings.HasPrefix(text[i:], "</") {
 		return -1, -1
 	}
@@ -374,33 +437,57 @@ func textBodyAt(text string, i int, isShort bool) (int, int) {
 	if gt < 0 || text[gt-1] == '/' {
 		return -1, -1
 	}
-	for j := gt + 1; j < len(text); {
-		k := strings.Index(text[j:], "</"+name)
+	if k := textBodyEnd(lit, gt+1, name); k >= 0 {
+		return gt + 1, k
+	}
+	return -1, -1
+}
+
+// textBodyEnd returns the offset of the end tag (</name>, with optional
+// whitespace before the '>') that ends a text body starting at from, or
+// -1. A "</name" in a comment, CDATA section or processing instruction is
+// text, as Python TTP's XML parser reads it (#582, #586 review). textBodyAt
+// and scanShortTags both end a body here, so they agree.
+func textBodyEnd(lit *literalScan, from int, name string) int {
+	text := lit.text
+	for j := from; j < len(text); {
+		k := strings.IndexByte(text[j:], '<')
 		if k < 0 {
 			break
 		}
 		k += j
+		if end := lit.end(k, true); end >= 0 {
+			j = end
+			continue
+		}
+		if !strings.HasPrefix(text[k:], "</"+name) {
+			j = k + 1
+			continue
+		}
 		e := k + 2 + len(name)
 		for e < len(text) && strings.IndexByte(" \t\r\n", text[e]) >= 0 {
 			e++
 		}
 		if e < len(text) && text[e] == '>' {
-			return gt + 1, k
+			return k
 		}
 		j = k + 2
 	}
-	return -1, -1
+	return -1
 }
 
 // writeTextBody writes a text body (see textBodyAt), with each '<'
-// escaped but those of CDATA sections and comments.
+// escaped but those of CDATA sections, comments and processing
+// instructions, which the XML reader drops as ElementTree does (#586
+// review).
 func writeTextBody(b *strings.Builder, body string) {
+	lit := newLiteralScan(body)
 	for i := 0; i < len(body); i++ {
 		if body[i] != '<' {
 			b.WriteByte(body[i])
 			continue
 		}
-		if end := literalEnd(body, i); end >= 0 {
+		if end := lit.end(i, true); end >= 0 {
 			b.WriteString(body[i:end])
 			i = end - 1
 			continue
@@ -558,6 +645,7 @@ func scanShortTags(text string) (map[int]int, []string) {
 		loose    []int                     // offsets of short names that are not well formed
 		mismatch string                    // the first nesting problem
 		inBody   []bodyName                // short start tags in skipped data bodies
+		lit      = newLiteralScan(text)
 	)
 	cover := func(from, to int) {
 		for k := from; k < to && k < len(text); k++ {
@@ -635,20 +723,19 @@ func scanShortTags(text string) (map[int]int, []string) {
 		cover(tag.start, tag.end)
 		if !closing && !tag.self && (!isShort || name != canon) && dataBodyTags[canon] {
 			// The body is text or data (Python code, documentation, an
-			// input's text, vars, a lookup table): skip to the closing tag.
-			for j := tag.end; j < len(text); j++ {
-				if strings.HasPrefix(text[j:], "</") && tagNameAt(text, j+2, []string{name}) != "" {
-					i = j - 1
-					break
-				}
+			// input's text, vars, a lookup table): skip to the closing
+			// tag, where textBodyAt ends it (#586 review), or to the end.
+			bodyEnd := textBodyEnd(lit, tag.end, name)
+			if bodyEnd < 0 {
+				bodyEnd = len(text)
+			}
+			for j := tag.end; j < bodyEnd; j++ {
 				skipped[j] = true
 				if canon != "macro" && canon != "doc" && text[j] == '<' && tagNameAt(text, j+1, shortTags) != "" {
 					inBody = append(inBody, bodyName{j, canon})
 				}
-				if j == len(text)-1 {
-					i = j
-				}
 			}
+			i = bodyEnd - 1
 		}
 	}
 
@@ -1075,7 +1162,7 @@ func ParseTemplateWithOptions(templateText string, opts Options) (*Template, err
 // one <template> element, and the warnings of the short tag scan.
 func parseRoot(templateText string) (xmlElement, string, []string, error) {
 	// Escape bare < and > inside <macro> and <doc> blocks before XML parsing
-	templateText, shortTagWarnings := escapeContentBlocks(templateText)
+	templateText, bare, shortTagWarnings := escapeTemplateText(templateText)
 
 	// Wrap in <template> tag if not present
 	// (<Template> and <GROUP> too: TTP reads tag names in any case.)
@@ -1084,6 +1171,7 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 	if !strings.HasPrefix(trimmed, "<template") && !strings.HasPrefix(trimmed, "<group") {
 		templateText = "<template>\n" + templateText + "\n</template>"
 		lineShift = 1
+		bare = shiftOffsets(bare, len("<template>\n"))
 	}
 
 	// Parse XML - collect all top-level elements to handle multiple <template> sections.
@@ -1091,6 +1179,7 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 	// wrap them in a synthetic root element before parsing.
 	wrappedText := "<_root_>" + templateText + "</_root_>"
 	reader := newXMLReader(wrappedText, lineShift)
+	reader.bare = shiftOffsets(bare, len("<_root_>"))
 	decoder := reader.decoder
 
 	var topLevelElements []xmlElement
@@ -1109,6 +1198,7 @@ func parseRoot(templateText string) (xmlElement, string, []string, error) {
 			topLevelElements = nil
 			strayOffsets = nil
 			reader = newXMLReader(templateText, lineShift)
+			reader.bare = bare
 			decoder2 := reader.decoder
 			for {
 				tok2, err2 := decoder2.Token()
@@ -1236,17 +1326,33 @@ doneParsingRoot:
 	return root, strayText.String(), shortTagWarnings, nil
 }
 
+// The starts of the compile warnings about template text outside any
+// <group>, which gottp and Python TTP ignore: TopTextIgnoredWarning and
+// nestedTopTextIgnoredWarning. The quoted first ignored line follows.
+// gottp's parser package matches warnings by them (IsTextOutsideGroupWarning).
+const (
+	TopTextIgnoredPrefix       = "top-level text outside any <group> is ignored because the template has XML tags (as in Python TTP): "
+	NestedTopTextIgnoredPrefix = "text outside any <group> in a nested <template> is ignored (as in Python TTP): "
+)
+
 // TopTextIgnoredWarning is the compile warning for text outside any
 // <group> that is ignored because the template has XML tags; line is the
 // first ignored line.
 func TopTextIgnoredWarning(line string) string {
-	return fmt.Sprintf("top-level text outside any <group> is ignored because the template has XML tags (as in Python TTP): %q", line)
+	return TopTextIgnoredPrefix + strconv.Quote(line)
 }
 
 // nestedTopTextIgnoredWarning is the compile warning for text outside any
 // <group> in a nested <template>, which Python TTP never parses.
 func nestedTopTextIgnoredWarning(line string) string {
-	return fmt.Sprintf("text outside any <group> in a nested <template> is ignored (as in Python TTP): %q", line)
+	return NestedTopTextIgnoredPrefix + strconv.Quote(line)
+}
+
+// IsTextOutsideGroupWarning reports whether w is a compile warning about
+// template text outside any <group> (TopTextIgnoredWarning or its nested
+// <template> variant).
+func IsTextOutsideGroupWarning(w string) bool {
+	return strings.HasPrefix(w, TopTextIgnoredPrefix) || strings.HasPrefix(w, NestedTopTextIgnoredPrefix)
 }
 
 // FirstTextLine returns the first non-blank line of text, trimmed, or "".
@@ -1540,7 +1646,7 @@ func (t *Template) parseGroupIn(elem xmlElement, parent string) (*Group, error) 
 		}
 		group.Groups = append(group.Groups, nestedGroup)
 	}
-	if w := unknownTagWarning(label, elem.Content); w != "" {
+	if w := unknownTagWarning(label, elem.Content, elem.TagText); w != "" {
 		t.Warnings = append(t.Warnings, w)
 	}
 
@@ -1559,13 +1665,21 @@ var elementStartRe = regexp.MustCompile(`<([A-Za-z_][\w.-]*)(?:\s+[A-Za-z_:][\w:
 // A tag counts when it is an element: self-closing, or with its end tag
 // later in the text. The warning names the first such line and how many
 // other lines have one.
-func unknownTagWarning(groupLabel, text string) string {
+//
+// tagText is text with each '<' the template wrote as an entity (&lt;) or
+// in CDATA masked (see xmlElement.TagText): such a '<' is text in Python
+// TTP too, so it starts no tag and no end tag (#499). When it isn't
+// text's length, every '<' counts.
+func unknownTagWarning(groupLabel, text, tagText string) string {
+	if len(tagText) != len(text) {
+		tagText = text
+	}
 	var first, firstTag string
 	others := 0
 	seen := map[string]bool{}
 	lastEnd := map[string]int{} // offset of the name's last end tag, or -1
-	for _, m := range elementStartRe.FindAllStringSubmatchIndex(text, -1) {
-		name := text[m[2]:m[3]]
+	for _, m := range elementStartRe.FindAllStringSubmatchIndex(tagText, -1) {
+		name := tagText[m[2]:m[3]]
 		if tagNameAt(strings.ToLower(name), 0, caseTags) != "" || tagNameAt(name, 0, knownTags) != "" {
 			// A TTP tag name read as text has a warning of its own
 			// (scanShortTags).
@@ -1574,7 +1688,7 @@ func unknownTagWarning(groupLabel, text string) string {
 		if m[4] == m[5] { // not self-closing: its end tag must follow
 			end, ok := lastEnd[name]
 			if !ok {
-				end = lastEndTag(text, name)
+				end = lastEndTag(tagText, name)
 				lastEnd[name] = end
 			}
 			if end < m[1] {
@@ -2461,6 +2575,11 @@ type xmlElement struct {
 	Children  []xmlElement
 	// ChildOffsets[i] is the length of Content when Children[i] started.
 	ChildOffsets []int
+	// TagText is Content with each '<' that the template wrote as an
+	// entity (&lt;, &#60;, &#x3c;) or in a CDATA section replaced by
+	// tagTextMask, so only the '<' written out read as tags
+	// (unknownTagWarning, #499). It is "" or Content when Content has none.
+	TagText string
 
 	// The fields below are only for writing the template's text as
 	// Python TTP keeps it (elementText, GetTemplate); parsing doesn't
@@ -2491,6 +2610,9 @@ type xmlReader struct {
 	src       string
 	lineShift int
 	err       error
+	// bare holds the offsets in src of the &lt; that escapeTemplateText
+	// wrote for a '<' the template has as a character (see TagText).
+	bare map[int]bool
 }
 
 func newXMLReader(src string, lineShift int) *xmlReader {
@@ -2556,8 +2678,10 @@ func (r *xmlReader) parseXMLElement(start xml.StartElement) xmlElement {
 	}
 
 	// Parse children and content
-	var contentParts []string
+	var contentParts, tagParts []string
+	masked := false
 	for {
+		before := int(decoder.InputOffset())
 		tok, err := decoder.Token()
 		if err == io.EOF {
 			break
@@ -2578,16 +2702,87 @@ func (r *xmlReader) parseXMLElement(start xml.StartElement) xmlElement {
 		case xml.EndElement:
 			if t.Name == start.Name {
 				r.checkEnd(start.Name.Local, startLine)
-				elem.Content = strings.Join(contentParts, "")
+				elem.setContent(contentParts, tagParts, masked)
 				return elem
 			}
 		case xml.CharData:
-			contentParts = append(contentParts, string(t))
+			text := string(t)
+			tag := r.tagText(before, int(decoder.InputOffset()), text)
+			masked = masked || tag != text
+			contentParts = append(contentParts, text)
+			tagParts = append(tagParts, tag)
 		}
 	}
 
-	elem.Content = strings.Join(contentParts, "")
+	elem.setContent(contentParts, tagParts, masked)
 	return elem
+}
+
+// setContent sets the element's Content and TagText from its text parts.
+func (e *xmlElement) setContent(contentParts, tagParts []string, masked bool) {
+	e.Content = strings.Join(contentParts, "")
+	if masked {
+		e.TagText = strings.Join(tagParts, "")
+	}
+}
+
+// tagTextMask stands for a '<' that is text, not a tag, in TagText.
+const tagTextMask = '\x00'
+
+// ltEntityRe matches an entity for '<' at the start of the text.
+var ltEntityRe = regexp.MustCompile(`^&(?:lt|#0*60|#[xX]0*3[cC]);`)
+
+// tagText returns text, the character data the decoder read from
+// src[from:to], with each '<' it holds that the template wrote as an
+// entity or in a CDATA section replaced by tagTextMask (see TagText). The
+// &lt; of r.bare stand for a '<' written out, which stays. When the '<'
+// of the raw text and of text don't pair up, text is returned as is.
+func (r *xmlReader) tagText(from, to int, text string) string {
+	if !strings.Contains(text, "<") || from < 0 || to > len(r.src) || from > to {
+		return text
+	}
+	raw := r.src[from:to]
+	if strings.HasPrefix(raw, "<![CDATA[") {
+		return strings.ReplaceAll(text, "<", string(tagTextMask))
+	}
+	var literal []bool // for each '<' in text: whether it is text
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case '<':
+			// Unreachable in practice (a CharData token's raw text only holds
+			// '<' inside CDATA, handled above); kept so the counts stay aligned.
+			literal = append(literal, false)
+		case '&':
+			if loc := ltEntityRe.FindStringIndex(raw[i:]); loc != nil {
+				literal = append(literal, !r.bare[from+i])
+				i += loc[1] - 1
+			}
+		}
+	}
+	if strings.Count(text, "<") != len(literal) {
+		return text
+	}
+	b := []byte(text)
+	k := 0
+	for i, c := range b {
+		if c != '<' {
+			continue
+		}
+		if literal[k] {
+			b[i] = tagTextMask
+		}
+		k++
+	}
+	return string(b)
+}
+
+// shiftOffsets returns the offsets moved by n.
+func shiftOffsets(offsets map[int]bool, n int) map[int]bool {
+	shifted := make(map[int]bool, len(offsets))
+	for off := range offsets {
+		shifted[off+n] = true
+	}
+	return shifted
 }
 
 // pyTypeName is Python's type name for a value a tag's body loads as.

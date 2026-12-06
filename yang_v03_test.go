@@ -91,7 +91,7 @@ func warningLines(vr *yang.ValidationResult) []string {
 // #345: the ethernet container exists only for an ethernet interface.
 func TestYANGWhenEvaluated(t *testing.T) {
 	vr := parseV03(t, "interface lo0\n type t-v03:loopback\ninterface eth0\n type t-v03:ethernet\n", nil)
-	wantErrors(t, vr, "speed: Required field 'speed' is missing in item 1")
+	wantErrors(t, vr, "speed: Required field 'ethernet/speed' is missing in item 1")
 
 	vr = parseV03(t, "interface eth0\n type t-v03:ethernet\n speed 10G\n", nil)
 	wantErrors(t, vr)
@@ -100,19 +100,31 @@ func TestYANGWhenEvaluated(t *testing.T) {
 	wantErrors(t, vr, `ethernet: Field 'ethernet' is present, but its condition (when "derived-from-or-self(../type, 'v:ethernet')") is false in item 0`)
 
 	// Without a type the condition is unknown (another group may give the
-	// type): ethernet is neither required nor an error.
+	// type): ethernet is neither required nor an error, and a warning
+	// says what isn't checked (#652): whether it is missing, or whether
+	// it may be present.
 	vr = parseV03(t, "interface x\n ip 1.1.1.1\n", nil)
 	wantErrors(t, vr)
+	if got := warningLines(vr); len(got) != 1 || got[0] != ethernetUndecided {
+		t.Errorf("absent ethernet: warnings %q", got)
+	}
 	vr = parseV03(t, "interface x\n speed 10G\n", nil)
 	wantErrors(t, vr)
+	if got := warningLines(vr); len(got) != 1 || !strings.Contains(got[0], `ethernet: Field 'ethernet' is present under when "derived-from-or-self(../type, 'v:ethernet')", which gottp can't decide here`) {
+		t.Errorf("present ethernet: warnings %q", got)
+	}
 }
+
+// ethernetUndecided is the warning about a record that holds no type
+// (#652): it decides whether ethernet is required.
+const ethernetUndecided = `ethernet: Field 'ethernet' is required if when "derived-from-or-self(../type, 'v:ethernet')" holds, which gottp can't decide here (it reads a node the record doesn't hold, which another group or input may provide, or the data outside the record, or XPath gottp doesn't evaluate over a record), so whether the field is missing isn't checked`
 
 // #345: if-feature is evaluated only when YANGModules.Features is set.
 func TestYANGFeatures(t *testing.T) {
 	input := "interface lo0\n type t-v03:loopback\n"
 	wantErrors(t, parseV03(t, input, nil))
 	wantErrors(t, parseV03(t, input, &ParseOptions{YANGModules: &YANGModules{Features: []string{"t-v03:lldp"}}}),
-		"enabled: Required field 'enabled' is missing in item 0")
+		"enabled: Required field 'lldp/enabled' is missing in item 0")
 
 	withLLDP := input + " lldp true\n"
 	wantErrors(t, parseV03(t, withLLDP, nil))
@@ -131,7 +143,7 @@ func TestYANGFeatures(t *testing.T) {
 		t.Fatal(err)
 	}
 	vr := res.ValidationResults["interfaces.interface*"]
-	wantErrors(t, vr, "enabled: Required field 'enabled' is missing in item 0")
+	wantErrors(t, vr, "enabled: Required field 'lldp/enabled' is missing in item 0")
 	if got := warningLines(vr); len(got) != 1 || got[0] != ": YANGModules.Features names nope, which no loaded YANG module defines; ignored" {
 		t.Errorf("unknown feature warnings %q", got)
 	}
@@ -173,7 +185,7 @@ interface {{ name }}
  ip {{ ip }}
 </group>`, "interface a\n ip 1\ninterface b\n ip 1\ninterface c\n ip 1\n", "ifs.{{ name }}")
 	wantErrors(t, vr)
-	if got := warningLines(vr); len(got) != 0 {
+	if got := warningLines(vr); len(got) != 1 || got[0] != ethernetUndecided {
 		t.Errorf("dynamic path: warnings %q", got)
 	}
 }
@@ -189,6 +201,7 @@ func TestYANGListInstanceChecks(t *testing.T) {
 		wantErrors(t, vr, ": List 'interface' has 3 entries in the results at 'interfaces.interface' of input 'in', more than its max-elements 2")
 		got := warningLines(vr)
 		want := []string{
+			ethernetUndecided,
 			`: 1 of 3 records repeat the key (name) of an earlier record (first: item 1 repeats item 0, name="a"); if the records are entries of one list instance, YANG requires them to differ`,
 			`: 1 of 3 records repeat the unique (ip) of an earlier record (first: item 2 repeats item 0, ip="1"); if the records are entries of one list instance, YANG requires them to differ`,
 		}
@@ -200,7 +213,7 @@ func TestYANGListInstanceChecks(t *testing.T) {
 	nested := "interface a\n unit 0\n unit 1\n unit 0\n"
 	vr := parseV03(t, nested, nil)
 	wantErrors(t, vr)
-	if got := warningLines(vr); len(got) != 1 || !strings.Contains(got[0], `List 'unit' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry 2 repeats entry 0, id="0" in item 0)`) {
+	if got := warningLines(vr); len(got) != 2 || got[0] != ethernetUndecided || !strings.Contains(got[1], `List 'unit' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry 2 repeats entry 0, id="0" in item 0)`) {
 		t.Errorf("nested warnings %q", got)
 	}
 	vr = parseV03(t, nested, &ParseOptions{YANGStrictListKeys: true})

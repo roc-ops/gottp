@@ -419,8 +419,14 @@ func analyzeStreamability(g *CompiledGroup, vars map[string]interface{}) {
 		reasons = append(reasons, fmt.Sprintf("group %q is void (its records are not returned by Parse)", g.Name))
 	}
 
-	// Rule 9: defaults from set() on a line without other text.
-	if len(g.Defaults) > 0 {
+	// Rule 9: defaults from set() on a line without other text. A
+	// default() after the set() replaces its value (#580), so the rule
+	// reads the lines.
+	hasSetOnly := false
+	for _, p := range g.Patterns {
+		hasSetOnly = hasSetOnly || p.UnconditionalSet
+	}
+	if len(g.Defaults) > 0 || hasSetOnly {
 		reasons = append(reasons, fmt.Sprintf("group %q has set() defaults on a line without text, which streaming does not apply", g.Name))
 	}
 

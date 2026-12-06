@@ -1,0 +1,11 @@
+# Schema identity: one module per platform and command, with no software version
+
+Supersedes ADR 0002. A command's schema is a YANG module named `<platform>-<command_stem>` under the namespace `<namespace_base>:<platform>:<command_stem>`; a multi-input parser uses its `name` in place of the command stem, and a `name` that equals a command stem on the same platform is an error. Neither the software version nor hardware ever appears in a module name or namespace. A software version picks which revision of each module applies through its version list, shipped in the schema bundle as an RFC 8525 module-set in RFC 9195 instance data (JSON), one per software version; identical schemas across software versions share one revision, and validation builds one schema context per software version. Under ADR 0002 the same output on two software versions got two module names and two namespaces, so a consumer's paths moved on every upgrade even when nothing changed; vendors that tried version-bearing namespaces (Junos 17.2/17.3) dropped them, and the YANG update rules (RFC 7950 §11) assume a stable name with revisions. We decided this before the first release because it moves every bundle path once.
+
+## Consequences
+
+- A revision is a draft in the library, amended in place as samples widen it, and is published (immutable) when a schema bundle is exported; after that it never changes, and a later change makes a new revision, flagged non-backwards-compatible when it is one. More samples must not mint revisions.
+- `unknown` is a software version like any other for lookup and validation, is never mixed with a known one, and is never exported.
+- A template and a schema are separate units: a template names the schema revision it fills, and several templates may fill one revision. Anything shared must pass gate 1, gate 2 and the approved-output compare for every software version that uses it.
+- A renamed command has a new command stem and so is a new module; gottp does not track renames.
+- The command stem is the full keywords with abbreviations expanded, argument values replaced by their type name (`show-cable-modem-mac-address`), keywords that change the output's shape kept, and output filters (`| include`) dropped. Editions with different command sets are separate platforms.

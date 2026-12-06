@@ -11,11 +11,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/roc-ops/gottp"
-	"github.com/roc-ops/gottp/editor/internal/yangcheck"
 	_ "github.com/roc-ops/gottp/excel"
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pyjson"
+	enginecheck "github.com/roc-ops/gottp/parser"
 )
 
 // Cache compiled templates to avoid JSON deserialization overhead
@@ -456,7 +456,7 @@ func loadYANGModule(this js.Value, args []js.Value) interface{} {
 		}
 	}
 
-	if err := yangcheck.Check(moduleName, moduleContent, loaded); err != nil {
+	if err := enginecheck.CheckYANGModule(moduleName, moduleContent, loaded); err != nil {
 		return map[string]interface{}{
 			"error": err.Error(),
 		}
@@ -754,6 +754,28 @@ func main() {
 		"formatTable":                js.FuncOf(formatTable),
 		"formatCSV":                  js.FuncOf(formatCSV),
 		"shortTagSpans":              js.FuncOf(shortTagSpans),
+		// The engine's stateless parser library calls (package bridge).
+		"engineLoad":        js.FuncOf(engineLoad),
+		"engineTest":        js.FuncOf(engineTest),
+		"engineCheck":       js.FuncOf(engineCheck),
+		"engineParse":       js.FuncOf(engineParse),
+		"engineParseInputs": js.FuncOf(engineParseInputs),
+		"engineInferSchema": js.FuncOf(engineInferSchema),
+		"engineImportZip":   js.FuncOf(engineImportZip),
+		// The person steps, the guard and the ways out (package bridge).
+		"engineApprove":       js.FuncOf(engineApprove),
+		"engineGuard":         js.FuncOf(engineGuard),
+		"engineGuardAccept":   js.FuncOf(engineGuardAccept),
+		"engineAnonymize":     js.FuncOf(engineAnonymize),
+		"engineZipExport":     js.FuncOf(engineZipExport),
+		"engineExportReports": js.FuncOf(engineExportReports),
+		"engineSaveGenerated": js.FuncOf(engineSaveGenerated),
+		"engineAddSample":     js.FuncOf(engineAddSample),
+		"engineNewParser":     js.FuncOf(engineNewParser),
+		"engineInit":          js.FuncOf(engineInit),
+		"engineNewKey":        js.FuncOf(engineNewKey),
+		"engineReadKey":       js.FuncOf(engineReadKey),
+		"engineKeyFile":       js.FuncOf(engineKeyFile),
 	}))
 
 	// Keep the program running

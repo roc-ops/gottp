@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:gottp:schema:platform:1",
+  "title": "gottp parser library platform (platform.yaml)",
+  "description": "One platform of a parser library. Its folder is the cleaned form of platform.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["platform"],
+  "properties": {
+    "platform": {
+      "description": "The exact string every manifest under this platform must hold.",
+      "type": "string",
+      "pattern": "[A-Za-z0-9]"
+    },
+    "display_name": {"type": "string"},
+    "schema": {
+      "description": "Overrides of the library's schema defaults.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["namespace_base"],
+      "properties": {
+        "namespace_base": {"type": "string", "pattern": "^\\S+$"}
+      }
+    }
+  }
+}

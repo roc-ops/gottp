@@ -4,7 +4,30 @@
  */
 
 class GottpWasmBridge {
+    /**
+     * buildStamp is the editor's build stamp: the v parameter of a script
+     * URL (index.html loads every script and stylesheet with ?v=<stamp>,
+     * the commit a deploy is built from), or '' when it has none.
+     */
+    static buildStamp(src) {
+        const m = /[?&]v=([^&#]*)/.exec(src || '');
+        return m ? decodeURIComponent(m[1]) : '';
+    }
+
+    /**
+     * stamped is url with the build stamp, so a browser holding files of an
+     * earlier deploy in its cache fetches this deploy's (a cached old
+     * module with a new one fails to start).
+     */
+    static stamped(url, stamp) {
+        return stamp ? `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(stamp)}` : url;
+    }
+
     constructor() {
+        // The stamp of the build this script is from (its own URL's).
+        this.build = typeof document !== 'undefined' && document.currentScript
+            ? GottpWasmBridge.buildStamp(document.currentScript.src)
+            : '';
         this.go = null;
         this.gottp = null;
         this.initialized = false;
@@ -24,21 +47,21 @@ class GottpWasmBridge {
                 // Load wasm_exec.js
                 if (typeof Go === 'undefined') {
                     try {
-                        await this.loadScript('wasm_exec.js');
+                        await this.loadScript(GottpWasmBridge.stamped('wasm_exec.js', this.build));
                     } catch (error) {
-                        throw new Error('Failed to load wasm_exec.js. Please run "make build" to generate it.');
+                        throw new Error('Failed to load wasm_exec.js: it is a build product, not committed. Run "make -C editor build" from the repository root to generate it.');
                     }
                 }
 
                 // Load WASM module
                 let wasmResponse;
                 try {
-                    wasmResponse = await fetch('gottp.wasm');
+                    wasmResponse = await fetch(GottpWasmBridge.stamped('gottp.wasm', this.build));
                     if (!wasmResponse.ok) {
                         throw new Error(`Failed to load gottp.wasm: ${wasmResponse.status} ${wasmResponse.statusText}`);
                     }
                 } catch (error) {
-                    throw new Error('Failed to load gottp.wasm. Please run "make build" to generate it.');
+                    throw new Error('Failed to load gottp.wasm: it is a build product, not committed. Run "make -C editor build" from the repository root to generate it.');
                 }
                 const wasmBytes = await wasmResponse.arrayBuffer();
 
@@ -518,6 +541,206 @@ class GottpWasmBridge {
     }
 
     /**
+     * Parser library calls into the engine (Go package editor/wasm/bridge).
+     * They keep no state between calls: each takes the files it needs as an
+     * object of library-relative path → Uint8Array. The result is the
+     * engine's own result, in its published format: the editor only shows
+     * it and makes no pass or fail decision of its own.
+     * @returns {Promise<{result: any, error: string, problems: Array}>}
+     */
+    async engineCall(name, ...args) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        const out = JSON.parse(this.gottp[name](...args));
+        return {
+            result: out.result === undefined ? null : out.result,
+            error: out.error || '',
+            problems: out.problems || [],
+        };
+    }
+
+    /** engineLoad: the library's identity, digest and parser tree. */
+    engineLoad(files) {
+        return this.engineCall('engineLoad', files);
+    }
+
+    /** engineTest: the test runner over the library (library.Test). */
+    engineTest(files, options = {}) {
+        return this.engineCall('engineTest', files, JSON.stringify(options));
+    }
+
+    /** engineCheck: every test case of one parser ((*parser.Parser).Check). */
+    engineCheck(files, parserDir) {
+        return this.engineCall('engineCheck', files, parserDir);
+    }
+
+    /** engineParse: gate 1 and gate 2 on one sample text ((*parser.Parser).Parse). */
+    engineParse(files, parserDir, sampleName, sampleText, expectEmpty = false) {
+        const text = sampleText instanceof Uint8Array ? sampleText : new TextEncoder().encode(sampleText);
+        return this.engineCall('engineParse', files, parserDir, sampleName, text, !!expectEmpty);
+    }
+
+    /**
+     * engineParseInputs: gate 1 and gate 2 on a multi-input parser's set of
+     * captures ((*parser.Parser).ParseInputs). inputs maps each declared
+     * input's name to its capture (string or Uint8Array); expectEmptyInputs
+     * lists the inputs whose capture legitimately has nothing to record.
+     */
+    engineParseInputs(files, parserDir, sampleName, inputs, expectEmptyInputs = []) {
+        const enc = {};
+        for (const [name, text] of Object.entries(inputs || {})) {
+            enc[name] = text instanceof Uint8Array ? text : new TextEncoder().encode(text);
+        }
+        return this.engineCall('engineParseInputs', files, parserDir, sampleName, enc, JSON.stringify(expectEmptyInputs || []));
+    }
+
+    /**
+     * engineInferSchema: the schema inferrer ((*parser.Parser).InferSchema)
+     * on one parser: {passed, module, namespace, schema, template, message,
+     * failures}. It writes nothing.
+     */
+    engineInferSchema(files, parserDir, options = {}) {
+        return this.engineCall('engineInferSchema', files, parserDir, JSON.stringify(options));
+    }
+
+    /**
+     * engineImportZip reads a library zip through the engine's library
+     * loader. files is null when nothing was imported.
+     * @returns {Promise<{result, error, problems, files: Object|null}>}
+     */
+    async engineImportZip(bytes) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        const out = this.gottp.engineImportZip(bytes);
+        const resp = JSON.parse(out.response);
+        return {
+            result: resp.result === undefined ? null : resp.result,
+            error: resp.error || '',
+            problems: resp.problems || [],
+            files: out.files || null,
+        };
+    }
+
+    /**
+     * engineStep calls a person step, guard or way out of the editor. The
+     * response is the engine's; files are the files the step writes (path →
+     * Uint8Array, for the editor to write through its store), data a file to
+     * hand the person (a zip, failure reports), and secrets an
+     * anonymization's originals and reverse mapping ({originals, mapping}),
+     * which go only to the browser's key store.
+     * @returns {Promise<{result, error, problems, files, data, secrets}>}
+     */
+    async engineStep(name, files, options = {}) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        const out = this.gottp[name](files, JSON.stringify(options));
+        return this.stepOut(out);
+    }
+
+    stepOut(out) {
+        const resp = JSON.parse(out.response);
+        let secrets = null;
+        if (out.secrets) {
+            secrets = { originals: out.secrets.originals || {}, mapping: JSON.parse(out.secrets.mapping || '[]') };
+        }
+        return {
+            result: resp.result === undefined ? null : resp.result,
+            error: resp.error || '',
+            problems: resp.problems || [],
+            files: out.files || null,
+            data: out.data || null,
+            secrets,
+        };
+    }
+
+    /** engineApprove: library.Approve ({id, accepted, dry_run}). */
+    engineApprove(files, options) {
+        return this.engineStep('engineApprove', files, options);
+    }
+
+    /** engineGuard: the sample guard (guard.Scan) over the files ({paths}). */
+    engineGuard(files, options = {}) {
+        return this.engineCall('engineGuard', files, JSON.stringify(options));
+    }
+
+    /** engineGuardAccept: guard.Accept ({file, value, kind, reason, by, at, scope}). */
+    engineGuardAccept(files, options) {
+        return this.engineStep('engineGuardAccept', files, options);
+    }
+
+    /** engineAnonymize: guard.Anonymize ({paths, key, by, at}). */
+    engineAnonymize(files, options) {
+        return this.engineStep('engineAnonymize', files, options);
+    }
+
+    /** engineZipExport: library.ExportZip ({key?, by, at}); data is the zip. */
+    engineZipExport(files, options = {}) {
+        return this.engineStep('engineZipExport', files, options);
+    }
+
+    /** engineExportReports: failure reports through the guard ({paths, key?, by, at}). */
+    engineExportReports(files, options = {}) {
+        return this.engineStep('engineExportReports', files, options);
+    }
+
+    /** engineSaveGenerated: library.SaveGenerated (the Generate panel's save). */
+    engineSaveGenerated(files, options) {
+        return this.engineStep('engineSaveGenerated', files, options);
+    }
+
+    /**
+     * engineAddSample: library.AddSample, as gottp sample add ({parser,
+     * name, text, software_version, version_source, evidence?,
+     * expect_empty}); the result carries the guard's findings in the files.
+     */
+    engineAddSample(files, options) {
+        return this.engineStep('engineAddSample', files, options);
+    }
+
+    /**
+     * engineNewParser: library.NewParser, as gottp parser new ({platform,
+     * software_version, command, template, created?, sample?}).
+     */
+    engineNewParser(files, options) {
+        return this.engineStep('engineNewParser', files, options);
+    }
+
+    /** engineInit: a new library's files (library.Init, fresh id). */
+    async engineInit(options) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return this.stepOut(this.gottp.engineInit(JSON.stringify(options)));
+    }
+
+    /** engineNewKey: a fresh anonymizer key, as hex. */
+    async engineNewKey() {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return this.stepOut({ response: this.gottp.engineNewKey() });
+    }
+
+    /** engineReadKey: a key file's key, as hex, or why it isn't one. */
+    async engineReadKey(bytes) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return this.stepOut({ response: this.gottp.engineReadKey(bytes) });
+    }
+
+    /** engineKeyFile: a key's file contents, as gottp anonymize key export writes them. */
+    async engineKeyFile(hexKey) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return this.stepOut(this.gottp.engineKeyFile(hexKey));
+    }
+
+    /**
      * Convert JS value to JavaScript object
      */
     jsValueToObject(jsValue) {
@@ -570,12 +793,11 @@ window.addEventListener('DOMContentLoaded', async () => {
                 <div style="margin-top: 30px; padding: 20px; background-color: var(--bg-secondary); border-radius: 4px; max-width: 600px;">
                     <p style="color: var(--text-primary); margin-bottom: 10px; font-weight: bold;">To fix this issue:</p>
                     <ol style="color: var(--text-secondary); text-align: left; margin-left: 20px;">
-                        <li style="margin: 8px 0;">Navigate to the editor directory: <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">cd editor</code></li>
-                        <li style="margin: 8px 0;">Build the WASM module: <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">make build</code></li>
+                        <li style="margin: 8px 0;">From the repository root, build the WASM module: <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">make -C editor build</code></li>
                         <li style="margin: 8px 0;">Refresh this page</li>
                     </ol>
                     <p style="color: var(--text-secondary); margin-top: 15px; font-size: 12px;">
-                        This will generate <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">gottp.wasm</code> and <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">wasm_exec.js</code> files.
+                        <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">gottp.wasm</code> and <code style="background: var(--bg-primary); padding: 2px 6px; border-radius: 3px;">wasm_exec.js</code> are build products, not committed to the repository.
                     </p>
                 </div>
             </div>

@@ -1,0 +1,19 @@
+module m-dev {
+  yang-version 1.1;
+  namespace "urn:example:m-dev";
+  prefix md;
+  import m { prefix m; }
+  deviation "/m:top/m:mtu" { deviate replace { type uint16 { range "68..9216"; } } }
+  deviation "/m:top/m:gone" { deviate not-supported; }
+  deviation "/m:top/m:req" { deviate add { mandatory true; } }
+  deviation "/m:top/m:opt" { deviate delete { mandatory true; } }
+  deviation "/m:top/m:cfg" { deviate add { config false; } }
+  deviation "/m:top/m:dl" { deviate add { default "x"; } }
+  deviation "/m:top/m:ll" { deviate replace { max-elements 3; } }
+  deviation "/m:top/m:items" { deviate delete { min-elements 1; } }
+  deviation "/m:top/m:chk" {
+    deviate delete { must "m:n > 0"; }
+    deviate add { must "m:n < 10" { error-app-tag "too-big"; } }
+  }
+  deviation "/m:top/m:grp/m:v" { deviate replace { mandatory false; } }
+}

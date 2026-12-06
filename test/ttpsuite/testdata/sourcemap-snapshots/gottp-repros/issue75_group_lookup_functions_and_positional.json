@@ -1,9 +1,9 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":32,"GroupName":"a","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"a[0]"},{"StartCol":0,"EndCol":32,"GroupName":"b","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"b[0]"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":32,"GroupName":"a","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"a[1]"},{"StartCol":0,"EndCol":32,"GroupName":"b","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"b[1]"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":32,"GroupName":"a","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":""},{"StartCol":0,"EndCol":32,"GroupName":"b","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"b[2]"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":32,"GroupName":"a","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"a[0]","TemplateLine":7},{"StartCol":0,"EndCol":32,"GroupName":"b","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"b[0]","TemplateLine":10}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":32,"GroupName":"a","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"a[1]","TemplateLine":7},{"StartCol":0,"EndCol":32,"GroupName":"b","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"b[1]","TemplateLine":10}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":32,"GroupName":"a","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"","TemplateLine":7},{"StartCol":0,"EndCol":32,"GroupName":"b","PatternIndex":0,"Variables":{"ip":{"StartCol":9,"EndCol":17},"mac":{"StartCol":18,"EndCol":32}},"ResultPath":"b[2]","TemplateLine":10}]},
    {"LineNumber":3,"Matched":false,"Matches":[]}
   ]
  }

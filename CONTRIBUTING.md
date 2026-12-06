@@ -34,6 +34,8 @@ This document covers setting up a development environment, running the tests, an
 
 - `gottp.go`, `doc.go`, ...: the public API (package `gottp`).
 - `api/python/`: the Python-style API behind `NewParser`.
+- `parser/`, `library/`, `guard/`: the engine for self-validating parsers, parser libraries and the sample guard (see [docs/PARSER_LIBRARY.md](docs/PARSER_LIBRARY.md)). Their JSON Schemas are in `parser/schemas/`, `library/schemas/` and `guard/schemas/`.
+- `cmd/gottp/`: the `gottp` command, a nested module on Go 1.25.
 - `internal/`: the parser, compiler, runtime, pattern engine, functions, macros, formatters and YANG validation.
 - `test/`: integration tests. `test/comparison/` compares GoTTP with Python TTP; `test/ttpsuite/` replays TTP 0.10.1's own test suite and the gottp issue repros.
 - `examples/`: runnable example programs.
@@ -54,6 +56,50 @@ GOTTP_PYTHON=/path/to/.venv-ttp/bin/python go test ./...
 Without Python TTP 0.10.1, `test/comparison` **fails**; it doesn't skip. To skip it on purpose, set `GOTTP_SKIP_PYTHON_TTP=1`. The differential tests in `internal/pyre`, `internal/pymethod` and others compare with Python 3.12 and skip when `GOTTP_PYTHON` isn't set.
 
 CI also runs `go vet ./...`, `go test -race`, staticcheck and `GOOS=js GOARCH=wasm go build ./...`.
+
+### The gottp command
+
+`cmd/gottp` is its own module on Go 1.25, so `go test ./...` at the root doesn't reach it. Test it from its folder (with an older Go, `GOTOOLCHAIN=auto` downloads 1.25):
+
+```bash
+cd cmd/gottp && go test -race ./...
+```
+
+While its `go.mod` points at the engine through `replace github.com/roc-ops/gottp => ../..`, `go install github.com/roc-ops/gottp/cmd/gottp@<version>` cannot work: `go install` refuses modules with `replace` directives. To make the command installable at a release, drop the `replace`, require the released root module version, and tag the nested module as well (`cmd/gottp/vX.Y.Z` beside `vX.Y.Z`).
+
+A gottp built from a checkout is a development build: `gottp version` says `(devel)`, and `gottp approve` and `gottp stamp` refuse to write a stamp (`--dry-run` still works), since `(devel)` names no engine. To approve or stamp with a build from source, set the version the CLI reads, `github.com/roc-ops/gottp/cmd/gottp/internal/cli.Version`, with `-ldflags`, from the repository root:
+
+```bash
+go build -C cmd/gottp -ldflags "-X github.com/roc-ops/gottp/cmd/gottp/internal/cli.Version=v0.5.0" -o gottp .
+./cmd/gottp/gottp version   # gottp v0.5.0 (go1.25.x)
+```
+
+Use the version of the release the checkout is at: the stamp tells everyone which engine vouched for a parser.
+
+### The editor
+
+`editor/wasm` is its own module too. Its WebAssembly bridge to the engine (`editor/wasm/bridge`) has no `syscall/js`, so its tests run on the host; the editor's library stores and safe-DOM helpers have Node tests (Node 22, no npm packages):
+
+```bash
+cd editor/wasm && go test -race ./bridge/... && GOOS=js GOARCH=wasm go vet ./...
+node --test editor/test/*.test.js   # from the repo root
+```
+
+`editor/gottp.wasm` and `editor/wasm_exec.js` are build products, not committed (#425): CI and the Pages deploy build them. Locally, `make -C editor build` builds both (the wasm with a pinned toolchain, `-trimpath` and `-ldflags="-s -w"`, reproducible); after changing the engine or the bridge, or pulling changes to them, rebuild the wasm with `make -C editor wasm`: a local `gottp.wasm` is not rebuilt for you and the Node tests would run against the old one. Without them, the editor page says how to build them.
+
+The heuristic's timing tests (`generate-construction.test.js`, `generate-tables.test.js`) bound its time loosely by default (10 to 30 s), to catch a hang without failing on a slow, shared CI runner. For a tighter local check that also catches a slowdown, set `GOTTP_HEURISTIC_LARGE_MS` to a bound in milliseconds for each of those tests:
+
+```bash
+GOTTP_HEURISTIC_LARGE_MS=5000 node --test editor/test/*.test.js
+```
+
+Some Node tests (`editor/test/library-steps.test.js` and others through `editor/test/engine.js`) load `editor/gottp.wasm` and run the real engine, with `wasm_exec.js` from the Go toolchain the Makefile pins (`go env GOROOT` under that `GOTOOLCHAIN`). Without the wasm or without Go they are skipped and say why (with `CI` set, a missing wasm fails them instead). Rebuild the wasm before running them after an engine or bridge change.
+
+A `gottp.wasm` built without `GOTTP_VERSION` is a development build: like a development `gottp`, its editor shows an approval's diff but refuses to approve, since a stamp must name a real version. To approve in the editor, build one with a version (the Pages deploy does this with the release tag on the commit it deploys):
+
+```bash
+make -C editor wasm GOTTP_VERSION=v0.5.0
+```
 
 ### Comparison Tests
 

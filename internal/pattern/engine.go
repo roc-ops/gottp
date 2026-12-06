@@ -287,7 +287,15 @@ type CompiledPattern struct {
 // PopulateFlags computes the compile-time cached booleans from the pattern's
 // regex and variable functions. Must be called after Regex and Variables are
 // assigned. Idempotent.
-func (cp *CompiledPattern) PopulateFlags() {
+func (cp *CompiledPattern) PopulateFlags() { cp.PopulateFlagsWithUses(nil) }
+
+// PopulateFlagsWithUses is PopulateFlags given uses, every {{ variable }} of
+// the line in template order, a name used twice once per use (Variables
+// keeps a name's last use only). nil uses the variables of Variables.
+func (cp *CompiledPattern) PopulateFlagsWithUses(uses []*MatchVariable) {
+	if uses == nil {
+		uses = cp.orderedVariables()
+	}
 	regexStr := ""
 	if cp.Regex != nil {
 		regexStr = cp.Regex.String()
@@ -328,10 +336,13 @@ func (cp *CompiledPattern) PopulateFlags() {
 	}
 	cp.HasOnlySpecialIndicators = hasOnlySpecial
 	cp.HasJoinMatches = patternHasJoinMatches
+	// TTP's extract_set makes a line with no text a group default line
+	// when any use of a variable on it has set(), written or brought in
+	// by chain(): "{{ x | set("a") }} {{ x }}" is one too (#580).
 	cp.UnconditionalSet = false
 	if strings.TrimSpace(variableSyntaxRe.ReplaceAllString(cp.Original, "")) == "" {
-		for _, v := range cp.Variables {
-			if v.HasSet {
+		for _, v := range uses {
+			if hasFunctionNamed(v, "set") {
 				cp.UnconditionalSet = true
 				break
 			}
@@ -1346,7 +1357,7 @@ func (e *Engine) CompilePattern(line string, exactSpace, exact bool) (*CompiledP
 		Original:      line,
 		Headers:       isHeaders,
 	}
-	cp.PopulateFlags()
+	cp.PopulateFlagsWithUses(variables)
 	return cp, nil
 }
 

@@ -1,0 +1,7 @@
+<group name="interfaces*" input="interfaces">
+{{ name }} {{ ip }} {{ status }}
+</group>
+<group name="ver" input="version">
+Example OS Software, Version {{ version }}
+{{ dev }} uptime is {{ uptime | ORPHRASE }}
+</group>

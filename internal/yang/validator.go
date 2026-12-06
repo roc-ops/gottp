@@ -22,6 +22,7 @@ type Validator struct {
 	infos     sync.Map // *yang.Entry -> *entryInfo
 	propsMap  sync.Map // *yang.Entry -> *nodeProps
 	itemCache sync.Map // *yang.YangType -> the enums or bits SetFeatures supports
+	leafrefs  sync.Map // leafrefKey -> *leafrefInfo
 
 	// StrictListKeys makes a list entry without one of its key leaves an
 	// error ("List key 'k' is missing in item N", one per entry), as RFC
@@ -90,11 +91,35 @@ type RecordOptions struct {
 	// path's list itself, per list instance in the results (EntryLimits):
 	// the records' count is then not warned about.
 	Counted bool
+	// Config validates the data as configuration (RFC 8342's intended
+	// configuration; yangson's content type "config"): a node under config
+	// false is an error, and the mandatory statements, min-elements and
+	// mandatory choices of those nodes don't apply. By default the data is
+	// operational: config and state nodes alike, each required as the
+	// schema says.
+	Config bool
+	// Instance, when set, is the whole instance document: its top-level
+	// members by module name, each module's members by local name (deeper
+	// members may be module-qualified, as RFC 7951 names them). The data
+	// validated is then that instance's data of the module the path names
+	// ("<module>:"), and the instance is complete: a leafref's absolute
+	// path is resolved against it, and a node it lacks is absent. Without
+	// it, the records are partial, and a leafref whose path leaves the
+	// record can't be checked (a warning says so).
+	Instance map[string]map[string]interface{}
+	// RFC7951 validates the data as RFC 7951 JSON exactly, as a document
+	// from NETCONF or gNMI is, rather than in the forms a parse's output
+	// takes: an int64, uint64 or decimal64 value is a JSON string (6.1),
+	// an empty leaf's value is [null] (6.9), a leaf's value is no array
+	// or object, a leaf-list and a list are arrays (5.3-4), a container
+	// is an object (5.2), and a member of another module than its
+	// parent's is module-qualified (4).
+	RFC7951 bool
 }
 
 // ValidateRecordsWith is ValidateRecords with its options in o.
 func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
-	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, res: &ValidationResult{
+	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, config: o.Config, strict: o.RFC7951, instance: o.Instance, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -222,7 +247,19 @@ type walker struct {
 	incomplete func(item int) bool
 	dynamic    bool // the group's path is dynamic (ValidateRecords)
 	counted    bool // the caller counts the path's list entries (RecordOptions)
-	res        *ValidationResult
+	config     bool // the data is configuration (RecordOptions.Config)
+	strict     bool // the data is RFC 7951 JSON exactly (RecordOptions.RFC7951)
+	// instance is RecordOptions.Instance, and root the validated path.
+	instance map[string]map[string]interface{}
+	root     string
+	// anc holds the data nodes (JSON objects) above the node whose fields
+	// are being checked, from the record down, with that node last; a
+	// leafref's relative path climbs them (leafref.go).
+	anc []map[string]interface{}
+	// lrSets caches the values an absolute leafref path without predicates
+	// selects (leafref.go).
+	lrSets map[*leafrefInfo]*leafrefSet
+	res    *ValidationResult
 	// dups counts the repeated keys and unique values of each list and
 	// constraint, in the order of their warnings (dupOrder).
 	dups     map[[3]string]*dupCount
@@ -235,6 +272,8 @@ type walker struct {
 	// their predicates' contexts.
 	modules map[*yang.Entry]string
 	freeCtx []*xctx
+	// doc is set when the record is a whole document (xdoc.go).
+	doc *xdoc
 }
 
 // lacking reports whether the nodes s's node lacks go unchecked: s is a
@@ -367,11 +406,34 @@ func (w *walker) validate(data interface{}, yangPath string) {
 		return
 	}
 
+	if w.config && schemaEntry.ReadOnly() {
+		result.Valid = false
+		result.Errors = append(result.Errors, &ValidationError{
+			GroupName: w.group,
+			Path:      yangPath,
+			Message:   fmt.Sprintf("YANG path '%s' is config false (state data), which configuration data can't hold", yangPath),
+			once:      true,
+		})
+		return
+	}
+
 	var item map[string]interface{}
 	switch d := data.(type) {
 	case map[string]interface{}:
-		item = d
+		item = w.localNames(d, schemaEntry, scope{path: yangPath, index: -1, item: -1})
 	case []map[string]interface{}:
+		var local []map[string]interface{}
+		for i, rec := range d {
+			if m := w.localNames(rec, schemaEntry, scope{path: yangPath, index: i, item: i}); !sameMap(m, rec) {
+				if local == nil {
+					local = append([]map[string]interface{}(nil), d...)
+				}
+				local[i] = m
+			}
+		}
+		if local != nil {
+			d = local
+		}
 		if e := levelError(d, schemaEntry, yangPath, w.group); e != nil {
 			result.Valid = false
 			result.Errors = append(result.Errors, e)
@@ -405,6 +467,7 @@ func (w *walker) validate(data interface{}, yangPath string) {
 			})
 			return
 		}
+		item = w.localNames(item, schemaEntry, scope{path: yangPath, index: -1, item: -1})
 	}
 
 	if e := levelError([]map[string]interface{}{item}, schemaEntry, yangPath, w.group); e != nil {
@@ -430,9 +493,24 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 	}
 	sort.Strings(names)
 	info := w.v.info(schemaEntry)
-	if info.condsBelow {
-		s.node = &xnode{value: data, entry: schemaEntry, parent: s.parent}
+	if s.top == "" && s.item < 0 && w.instance != nil && w.incomplete == nil && schemaEntry.Parent == nil {
+		// A module's top-level data of a whole document: its node is the
+		// document's root (xdoc.go).
+		w.doc = w.v.newXdoc(schemaEntry.Name, schemaEntry, data, w.instance)
+		s.node = w.doc.root
+	} else if info.condsBelow || s.top == "" && w.v.props(schemaEntry).hasMusts() {
+		s.node = &xnode{value: data, entry: schemaEntry, parent: s.parent, index: -1}
 	}
+	if s.top == "" && !s.node.isRoot() && w.v.props(schemaEntry).hasMusts() {
+		// The record is a node of its own: its must statements apply.
+		w.checkMusts([]*xnode{s.node}, "", schemaEntry, s)
+	}
+	if s.top == "" {
+		// A record: what is above it isn't known (leafref.go).
+		w.anc = w.anc[:0]
+	}
+	w.anc = append(w.anc, data)
+	depth := len(w.anc) - 1
 	lacking := w.lacking(s)
 	for _, k := range info.keys {
 		if lacking {
@@ -448,6 +526,7 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 	w.validateRequired(data, schemaEntry, s)
 	w.validateFieldTypes(data, names, schemaEntry, s)
 	w.validateConstraints(data, names, schemaEntry, s)
+	w.anc = w.anc[:depth]
 }
 
 // validateRequired checks the nodes of entry that the data tree must hold
@@ -476,9 +555,21 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 	}
 	for _, name := range info.names {
 		child := entry.Dir[name]
-		// cond reports whether the node's existence is not known to be
-		// true; it is evaluated only where it matters.
-		cond := func() bool { return w.condState(info.conds[name], name, child, s.node, s) != triTrue }
+		if w.config && child.ReadOnly() {
+			// Configuration data holds no config false node.
+			continue
+		}
+		// required reports whether the node's existence is true, so a
+		// requirement of it applies; it is evaluated only where one
+		// would. An undecided when is warned about (#652): what it
+		// requires isn't checked.
+		required := func() bool {
+			state, c := w.condVerdict(info.conds[name], name, child, s.node, s)
+			if state == triUnknown && c != nil {
+				w.warn(s, name, fmt.Sprintf("Field '%s' is required if %s holds, which gottp can't decide here (%s), so whether the field is missing isn't checked", name, c.describe(), w.undecidedWhy()), true)
+			}
+			return state == triTrue
+		}
 		p := w.v.props(child)
 		if child.IsChoice() {
 			var active []*yang.Entry
@@ -492,7 +583,7 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			}
 			switch len(active) {
 			case 0:
-				if p.mandatory && !lacking && !cond() {
+				if p.mandatory && !lacking && required() {
 					w.fail(s, name, missingChoiceMessage(child)+s.inItem())
 				}
 			case 1:
@@ -513,23 +604,35 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 		}
 		value, exists := data[name]
 		if !exists {
-			if lacking || cond() {
+			if lacking {
 				continue
 			}
 			switch {
 			case child.ListAttr != nil:
-				if p.min > 0 {
+				if p.min > 0 && required() {
 					w.fail(s, name, countMessage(name, 0, "fewer", "min-elements", p.min)+s.inItem())
 				}
 			case w.v.nonPresence(child):
+				if !w.absentRequires(child) || !required() {
+					continue
+				}
 				for _, r := range w.v.info(child).absent {
+					if w.config && r.readOnly {
+						continue
+					}
 					// r.path starts with "/"+name.
 					cs := s.child(name, s.index)
 					cs.path = s.path + r.path
-					w.fail(cs, r.field, r.msg+s.inItem())
+					msg := r.msg
+					if msg == "" {
+						msg = w.requiredMessage(cs.path, r.field)
+					}
+					w.fail(cs, r.field, msg+s.inItem())
 				}
 			case p.mandatory:
-				w.fail(s, name, fmt.Sprintf("Required field '%s' is missing", name)+s.inItem())
+				if required() {
+					w.fail(s, name, w.requiredMessage(s.path, name)+s.inItem())
+				}
 			}
 			continue
 		}
@@ -543,6 +646,17 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			}
 		}
 	}
+}
+
+// absentRequires reports whether the non-presence container entry, absent,
+// lacks a node it must hold (validateRequired).
+func (w *walker) absentRequires(entry *yang.Entry) bool {
+	for _, r := range w.v.info(entry).absent {
+		if !w.config || !r.readOnly {
+			return true
+		}
+	}
+	return false
 }
 
 // entryCount is the number of entries of a list or leaf-list value: a
@@ -601,31 +715,61 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 			continue
 		}
 
-		if c := w.falseCondition(info, schemaEntry, name, childEntry, s); c != nil {
-			w.fail(s, name, fmt.Sprintf("Field '%s' is present, but its condition (%s) is false", name, c.describe())+s.inItem())
+		if w.config && childEntry.ReadOnly() {
+			// RFC 8342 5.1: configuration holds no config false node. The
+			// nodes under it aren't checked.
+			w.fail(s, name, fmt.Sprintf("Field '%s' is config false (state data), which configuration data can't hold", name)+s.inItem())
+			continue
 		}
 
-		// Validate type
+		if c, state := w.presentCondition(info, schemaEntry, name, childEntry, s); state == triFalse {
+			w.fail(s, name, fmt.Sprintf("Field '%s' is present, but its condition (%s) is false", name, c.describe())+s.inItem())
+		} else {
+			if c != nil {
+				// #652: an undecided when is said, not passed.
+				w.warn(s, name, fmt.Sprintf("Field '%s' is present under %s, which gottp can't decide here (%s), so whether the field may exist isn't checked", name, c.describe(), w.undecidedWhy()), true)
+			}
+			if w.v.props(childEntry).hasMusts() {
+				w.checkChildMusts(name, childEntry, s)
+			}
+		}
+
+		if w.strict {
+			if !w.checkEncoding(name, value, childEntry, s) {
+				continue
+			}
+			if t, _ := v.effectiveType(childEntry); t != nil && t.Kind == yang.Yempty && childEntry.ListAttr == nil {
+				value = nil // [null], checkEncoding checked
+			}
+		}
+
+		// Validate type: a leafref's values are its target's (RFC 7950
+		// 9.9), and must be values of the target's instances (leafref.go).
 		if childEntry.Type != nil {
+			typ, typEntry := v.effectiveType(childEntry)
 			// Handle leaf-list: validate each element individually
 			if slice, ok := value.([]interface{}); ok {
 				for i, elem := range slice {
-					if !v.validateValueType(elem, childEntry.Type, childEntry) {
-						got, expected := describeMismatch(elem, childEntry.Type)
+					if !v.validateValueType(elem, typ, typEntry, w.strict) {
+						got, expected := describeMismatch(elem, typ)
 						msg := fmt.Sprintf("Field '%s' leaf-list element [%d] has %s, expected %s", name, i, got, expected)
 						if s.index >= 0 {
 							msg = fmt.Sprintf("Field '%s' leaf-list element [%d] has %s in item %d, expected %s", name, i, got, s.index, expected)
 						}
 						w.fail(s, name, msg)
+					} else {
+						w.checkLeafref(data, name, i, elem, childEntry, s)
 					}
 				}
-			} else if !v.validateValueType(value, childEntry.Type, childEntry) {
-				got, expected := describeMismatch(value, childEntry.Type)
+			} else if !v.validateValueType(value, typ, typEntry, w.strict) {
+				got, expected := describeMismatch(value, typ)
 				msg := fmt.Sprintf("Field '%s' has %s, expected %s", name, got, expected)
 				if s.index >= 0 {
 					msg = fmt.Sprintf("Field '%s' has %s in item %d, expected %s", name, got, s.index, expected)
 				}
 				w.fail(s, name, msg)
+			} else {
+				w.checkLeafref(data, name, -1, value, childEntry, s)
 			}
 		}
 
@@ -652,14 +796,29 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 	}
 }
 
-// validateValueType checks if a value matches the expected YANG type
-func (v *Validator) validateValueType(value interface{}, yangType *yang.YangType, entry *yang.Entry) bool {
+// validateValueType checks if a value matches the expected YANG type. fd
+// holds a union's decimal64 member to its fraction-digits too (RFC 7951
+// data: see validateConstraints).
+func (v *Validator) validateValueType(value interface{}, yangType *yang.YangType, entry *yang.Entry, fd bool) bool {
+	// member is set for a union's member type, whose restrictions decide
+	// whether the value is of that member type.
+	return v.typeOK(value, yangType, entry, entry != nil && entry.Type != yangType, fd)
+}
+
+// valueOfType is validateValueType, where member says whether yangType's
+// restrictions (range, length, patterns) decide too: they
+// do for a union's member type and a leafref's target type, while a leaf's
+// own are checked, with specific messages, by validateConstraints.
+func (v *Validator) valueOfType(value interface{}, yangType *yang.YangType, entry *yang.Entry, member bool) bool {
+	return v.typeOK(value, yangType, entry, member, false)
+}
+
+// typeOK is valueOfType, where fd holds a member decimal64 type to its
+// fraction-digits (RFC 7950 9.3.4) too.
+func (v *Validator) typeOK(value interface{}, yangType *yang.YangType, entry *yang.Entry, member, fd bool) bool {
 	if yangType == nil {
 		return true
 	}
-	// member is set for a union's member type, whose restrictions decide
-	// whether the value is of that member type.
-	member := entry != nil && entry.Type != yangType
 
 	switch yangType.Kind {
 	case yang.Ystring:
@@ -688,6 +847,10 @@ func (v *Validator) validateValueType(value interface{}, yangType *yang.YangType
 			// RFC 7950 9.2: integer types admit whole numbers only. A
 			// whole float64 is what a JSON round trip makes of an int.
 			ok = isWhole(val)
+		case string:
+			// RFC 7951 6.1: an int64 is a JSON string. The range check
+			// decides whether it fits.
+			ok = yangType.Kind == yang.Yint64 && integerLexical(val)
 		}
 		return ok && v.memberInRange(member, value, yangType)
 	case yang.Yuint8, yang.Yuint16, yang.Yuint32, yang.Yuint64:
@@ -700,6 +863,9 @@ func (v *Validator) validateValueType(value interface{}, yangType *yang.YangType
 			ok = val != nil && val.Sign() >= 0
 		case float64:
 			ok = val >= 0 && isWhole(val)
+		case string:
+			// RFC 7951 6.1: a uint64 is a JSON string ("-0" is 0).
+			ok = yangType.Kind == yang.Yuint64 && integerLexical(val)
 		}
 		return ok && v.memberInRange(member, value, yangType)
 	case yang.Ybool:
@@ -715,9 +881,12 @@ func (v *Validator) validateValueType(value interface{}, yangType *yang.YangType
 		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, *big.Int:
 			ok = true
 		case string:
-			// Try to parse string as float64
-			_, err := strconv.ParseFloat(strings.TrimSpace(val), 64)
-			ok = err == nil
+			// RFC 7951 6.1: a decimal64 is a JSON string, in the lexical
+			// form of RFC 7950 9.3.1.
+			ok = decimalLexical(val)
+		}
+		if ok && member && fd && !fractionDigitsOK(value, yangType.FractionDigits) {
+			return false
 		}
 		return ok && v.memberInRange(member, value, yangType)
 	case yang.Yenum:
@@ -749,7 +918,13 @@ func (v *Validator) validateValueType(value interface{}, yangType *yang.YangType
 		s, ok := value.(string)
 		return ok && v.identityrefOK(s, yangType.IdentityBase, entry)
 	case yang.Yleafref:
-		// Leafref can be various types depending on target
+		// A union's leafref member: the value is of its target's type,
+		// restrictions included. (A leaf's own leafref is checked against
+		// its target's type by effectiveType's callers.) A path gottp
+		// can't resolve leaves the type unchecked; checkLeafref warns.
+		if t := v.leafref(entry, yangType); t.target != nil {
+			return v.typeOK(value, t.target.Type, t.target, true, fd)
+		}
 		return true
 	case yang.Yempty:
 		// Empty type - value should be null or empty
@@ -758,7 +933,7 @@ func (v *Validator) validateValueType(value interface{}, yangType *yang.YangType
 		// Union type - check if value matches any of the union types
 		if yangType.Type != nil {
 			for _, unionType := range yangType.Type {
-				if v.validateValueType(value, unionType, entry) {
+				if v.typeOK(value, unionType, entry, true, fd) {
 					return true
 				}
 			}
@@ -785,16 +960,42 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 	for _, name := range names {
 		value := data[name]
 		childEntry, exists := lookupChild(schemaEntry, name)
-		if !exists || childEntry.Type == nil {
+		if !exists || childEntry.Type == nil || w.config && childEntry.ReadOnly() {
 			continue
+		}
+		// A leafref's restrictions are its target's.
+		typ, _ := v.effectiveType(childEntry)
+
+		// RFC 7950 9.3.4: a decimal64 value has at most fraction-digits
+		// digits after the point. Checked only in RFC 7951 data: the
+		// schema inferrer gives every to_float leaf fraction-digits 6,
+		// counting on a parse's output not being held to it.
+		if w.strict && typ.Kind == yang.Ydecimal64 {
+			checkFD := func(val interface{}, element int) {
+				if fractionDigitsOK(val, typ.FractionDigits) {
+					return
+				}
+				what := fmt.Sprintf("Field '%s'", name)
+				if element >= 0 {
+					what = fmt.Sprintf("Field '%s' leaf-list element [%d]", name, element)
+				}
+				w.fail(s, name, fmt.Sprintf("%s value %s has more fraction digits than its type's fraction-digits %d", what, quoteValue(val), typ.FractionDigits)+s.inItem())
+			}
+			if slice, ok := value.([]interface{}); ok {
+				for i, elem := range slice {
+					checkFD(elem, i)
+				}
+			} else {
+				checkFD(value, -1)
+			}
 		}
 
 		// Validate range constraints for numeric types
-		if childEntry.Type.Range != nil {
+		if typ.Range != nil {
 			if slice, ok := value.([]interface{}); ok {
 				// Validate range for each leaf-list element
 				for i, elem := range slice {
-					if !v.validateRange(elem, childEntry.Type.Range) {
+					if !v.validateRange(elem, typ.Range) {
 						msg := fmt.Sprintf("Field '%s' leaf-list element [%d] value is out of range", name, i)
 						if index >= 0 {
 							msg = fmt.Sprintf("Field '%s' leaf-list element [%d] value is out of range in item %d", name, i, index)
@@ -802,7 +1003,7 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 						w.fail(s, name, msg)
 					}
 				}
-			} else if !v.validateRange(value, childEntry.Type.Range) {
+			} else if !v.validateRange(value, typ.Range) {
 				msg := fmt.Sprintf("Field '%s' value is out of range", name)
 				if index >= 0 {
 					msg = fmt.Sprintf("Field '%s' value is out of range in item %d", name, index)
@@ -812,11 +1013,11 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 		}
 
 		// Validate length constraints for string types
-		if childEntry.Type.Length != nil {
+		if typ.Length != nil {
 			if slice, ok := value.([]interface{}); ok {
 				for i, elem := range slice {
 					if strElem, ok := elem.(string); ok {
-						if !v.validateLength(strElem, childEntry.Type.Length) {
+						if !v.validateLength(strElem, typ.Length) {
 							msg := fmt.Sprintf("Field '%s' leaf-list element [%d] length is out of range", name, i)
 							if index >= 0 {
 								msg = fmt.Sprintf("Field '%s' leaf-list element [%d] length is out of range in item %d", name, i, index)
@@ -826,7 +1027,7 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 					}
 				}
 			} else if strValue, ok := value.(string); ok {
-				if !v.validateLength(strValue, childEntry.Type.Length) {
+				if !v.validateLength(strValue, typ.Length) {
 					msg := fmt.Sprintf("Field '%s' length is out of range", name)
 					if index >= 0 {
 						msg = fmt.Sprintf("Field '%s' length is out of range in item %d", name, index)
@@ -838,9 +1039,9 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 
 		// Validate pattern constraints for string types. Union members'
 		// patterns are checked by validateValueType.
-		if len(childEntry.Type.Pattern) > 0 && childEntry.Type.Kind == yang.Ystring {
+		if len(typ.Pattern) > 0 && typ.Kind == yang.Ystring {
 			check := func(str string, element int) {
-				failed, ok := v.checkPatterns(str, childEntry.Type)
+				failed, ok := v.checkPatterns(str, typ)
 				if ok {
 					return
 				}
@@ -871,14 +1072,20 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 
 		// A pattern RE2 can't express leaves the value unchecked: say so
 		// rather than pass silently. Reported once per Validate call.
-		for _, msg := range v.uncheckablePatterns(childEntry.Type) {
+		for _, msg := range v.uncheckablePatterns(typ) {
 			w.warn(s, name, fmt.Sprintf("Field '%s' %s; values are not checked against it", name, msg), true)
 		}
 	}
 }
 
 func (v *Validator) validateRange(value interface{}, ranges yang.YangRange) bool {
-	if n := exactInt(value); n != nil {
+	n := exactInt(value)
+	if str, ok := value.(string); ok && n == nil && decimalLexical(str) {
+		// RFC 7951's string form of a 64-bit or decimal64 value: compared
+		// exactly, as a float64 would round it.
+		n, _ = new(big.Rat).SetString(str)
+	}
+	if n != nil {
 		for _, r := range ranges {
 			min, ok1 := new(big.Rat).SetString(r.Min.String())
 			max, ok2 := new(big.Rat).SetString(r.Max.String())
@@ -1009,20 +1216,29 @@ func lookupChild(entry *yang.Entry, name string) (*yang.Entry, bool) {
 	return nil, false
 }
 
-// falseCondition returns a condition of the data node name under entry
-// (on it, or on the choices and cases it is in) that evaluates to false in
-// s's node, or nil.
-func (w *walker) falseCondition(info *entryInfo, entry *yang.Entry, name string, child *yang.Entry, s scope) *condition {
+// presentCondition evaluates the conditions of the data node name under
+// entry (on it, and on the choices and cases it is in) in s's node: it
+// returns triFalse with the condition that is false, or, when none is,
+// the when that is undecided (nil when none is: condVerdict).
+func (w *walker) presentCondition(info *entryInfo, entry *yang.Entry, name string, child *yang.Entry, s scope) (*condition, tri) {
 	if !info.condsBelow {
-		return nil
+		return nil, triTrue
 	}
+	var undecided *condition
 	holder := entry
 	for depth := 0; depth < 64; depth++ {
 		if depth > 0 {
 			info = w.v.info(holder)
 		}
 		if holder.Dir[name] == child {
-			return w.falseCond(info.conds[name], name, child, s.node, s)
+			state, c := w.condVerdict(info.conds[name], name, child, s.node, s)
+			if state == triFalse {
+				return c, triFalse
+			}
+			if undecided == nil {
+				undecided = c
+			}
+			return undecided, triUnknown
 		}
 		// Descend into the choice or case holding name.
 		var next *yang.Entry
@@ -1032,19 +1248,23 @@ func (w *walker) falseCondition(info *entryInfo, entry *yang.Entry, name string,
 				continue
 			}
 			if found, ok := lookupChild(c, name); ok && found == child {
-				if cond := w.falseCond(info.conds[n], n, c, s.node, s); cond != nil {
-					return cond
+				state, cond := w.condVerdict(info.conds[n], n, c, s.node, s)
+				if state == triFalse {
+					return cond, triFalse
+				}
+				if undecided == nil {
+					undecided = cond
 				}
 				next = c
 				break
 			}
 		}
 		if next == nil {
-			return nil
+			return undecided, triUnknown
 		}
 		holder = next
 	}
-	return nil
+	return undecided, triUnknown
 }
 
 // describeMismatch describes, for an error message, why value failed

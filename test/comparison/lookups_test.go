@@ -185,3 +185,49 @@ vlan 200
 
 	RunComparison(t, "lookup_multiple_values", template, data, nil, nil)
 }
+
+// TestLookupAddFieldNamesVariable: TTP adds lookup's add_field field after
+// the variable's own value (new_field), so an add_field naming the variable
+// itself, or one before it on the line, gets the table's value (#570
+// review).
+func TestLookupAddFieldNamesVariable(t *testing.T) {
+	requirePythonTTP(t)
+	const lookup = "<lookup name=\"route_codes\" load=\"python\">\n{\"L\": \"local\", \"C\": \"connected\"}\n</lookup>\n"
+	const data = "C        192.0.2.0/24 is directly connected, Gi0/0\nL        192.0.2.1/32 is directly connected, Gi0/0\nX        192.0.2.2/32 is directly connected, Gi0/0\n"
+	cases := map[string]string{
+		"own_name":    `{{ code | re("[A-Z]+") | lookup("route_codes", add_field="code") }} {{ prefix | PREFIX }} is directly connected, {{ interface }}`,
+		"earlier_var": `{{ code | re("[A-Z]+") }} {{ prefix | PREFIX }} is directly connected, {{ interface | lookup("route_codes", add_field="code") }}`,
+		"later_var":   `{{ code | re("[A-Z]+") | lookup("route_codes", add_field="prefix") }} {{ prefix | PREFIX }} is directly connected, {{ interface }}`,
+		"rlookup_own": `{{ code | re("[A-Z]+") | rlookup("route_codes", add_field="code") }} {{ prefix | PREFIX }} is directly connected, {{ interface }}`,
+		"two_lookups": `{{ code | re("[A-Z]+") | lookup("route_codes", add_field="code") | lookup("route_codes", add_field="p") }} {{ prefix | PREFIX }} is directly connected, {{ interface }}`,
+	}
+	for name, row := range cases {
+		t.Run(name, func(t *testing.T) {
+			RunComparison(t, "lookup_add_field_"+name, lookup+"<group name=\"routes*\">\n"+row+"\n</group>", data, nil, nil)
+		})
+	}
+	t.Run("gpvlookup_own", func(t *testing.T) {
+		const globs = "<lookup name=\"kinds\" load=\"python\">\n{\"connected\": [\"C*\"], \"local\": [\"L*\"]}\n</lookup>\n"
+		row := `{{ code | re("[A-Z]+") | gpvlookup("kinds", add_field="code") }} {{ prefix | PREFIX }} is directly connected, {{ interface }}`
+		RunComparison(t, "lookup_add_field_gpvlookup_own", globs+"<group name=\"routes*\">\n"+row+"\n</group>", data, nil, nil)
+	})
+}
+
+// TestLookupAddFieldUnderscoreChild: TTP merges a child group named "_"
+// into its parent's record, so its variable replaces an add_field of the
+// same name (gate 1 refuses the form; #570 review 2).
+func TestLookupAddFieldUnderscoreChild(t *testing.T) {
+	requirePythonTTP(t)
+	const lookup = "<lookup name=\"route_codes\" load=\"python\">\n{\"L\": \"local\", \"C\": \"connected\"}\n</lookup>\n"
+	const data = "C        192.0.2.0/24 is directly connected, Gi0/0\n via 198.51.100.1\nL        192.0.2.1/32 is directly connected, Gi0/0\n"
+	const row = `{{ code | re("[A-Z]+") | lookup("route_codes", add_field="det") }} {{ prefix | PREFIX }} is directly connected, {{ interface }}`
+	cases := map[string]string{
+		"child":        "<group name=\"_\">\n via {{ det | IP }}\n</group>\n",
+		"nested_child": "<group name=\"_\">\n<group name=\"_\">\n via {{ det | IP }}\n</group>\n</group>\n",
+	}
+	for name, child := range cases {
+		t.Run(name, func(t *testing.T) {
+			RunComparison(t, "lookup_add_field_underscore_"+name, lookup+"<group name=\"routes*\">\n"+row+"\n"+child+"</group>", data, nil, nil)
+		})
+	}
+}

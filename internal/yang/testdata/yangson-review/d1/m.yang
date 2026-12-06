@@ -1,0 +1,22 @@
+module m {
+  yang-version 1.1;
+  namespace "urn:example:m";
+  prefix m;
+  container top {
+    leaf mtu { type uint16; }
+    leaf gone { type string; }
+    leaf req { type string; }
+    leaf opt { type string; mandatory true; }
+    leaf cfg { type string; }
+    leaf dl { type string; }
+    container w { when "../dl = 'x'"; leaf a { type string; } }
+    leaf-list ll { type string; max-elements 2; }
+    list items { key k; min-elements 1; leaf k { type string; } }
+    container chk {
+      must "m:n > 0" { error-message "n must be positive"; }
+      leaf n { type int32; }
+    }
+    container grp { uses g { refine "v" { mandatory true; } } }
+  }
+  grouping g { leaf v { type string; } }
+}

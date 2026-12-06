@@ -1,0 +1,206 @@
+# Common words HostLabels never takes as a host name's first label
+# (guard/hostlabels.go, commonWord). Written for gottp; no outside source.
+#
+# A URL's or a public service's first label is often a plain word
+# (software.example.com, downloads.vendor.net, ocsp.ca-example.org); a
+# device's name rarely is one alone. Words of four letters or more only:
+# shorter labels never count (byValue). A plural ("updates", "tools") is
+# found by its singular. Lines starting with "#" are comments; words are
+# separated by spaces and line breaks, lower case.
+
+# --- networking, systems and web terms ---
+access account accounts acme activation active address agent alert alerts
+alias analytics anycast apache appliance application applications apps
+archive archives array assets audit auth authority autodiscover autoconfig
+backbone backend backup balancer bandwidth beacon billing binary blob blog
+boot bootstrap bridge broker browser bucket buffer build builder builds
+bundle cache calendar campus capture catalog central certificate certs
+chain channel chat check checkout cisco client cloud cluster code collector
+commit community compute config connect connector console contact content
+control controller cookie core crash crawler customer daemon dashboard data
+database datacenter debug default delivery demo deploy deployment desktop
+detect developer device dhcp diag diagnostics dial direct directory disk
+dist distribution docker docs document domain download downstream drive
+driver dump edge endpoint engine enterprise entry event events exchange
+exporter extranet fabric fallback feed feedback fiber fibre file filter
+firewall firmware flow forum forward forwarder frontend gateway global
+graph graphite grafana guest handler hardware health helpdesk home host
+hosting hotspot http https identity image images import inbound index
+info infra infrastructure ingest ingress inside install installer instance
+intranet inventory jabber java jenkins kerberos kernel keys kibana knowledge
+label link links linux listener load local locator logger logging login
+logon logs lookup loopback mail mailbox mailer mailing manage manager
+manual mapping market media member members memory mesh message messaging
+meta metrics mirror mobile modem module monitor mount multicast native
+netflow network networks news node nodes notify object office online
+ocsp openid operator optical order origin outbound outlook outside packet
+packages panel partner passport patch path payment peer peering phone
+pipeline platform plugin point policy pool portal power preview printer
+print private probe process product production profile project protocol
+provider proxy public publish push query queue radio random rack record
+recovery redirect registry relay release remote replica report reports
+repository request resolver resource restore review route router routing
+rules sales sandbox scanner schedule schema search secure security sensor
+server service services session setup share shared shop signal signin
+signup site sites smart snapshot socket software source spam speed
+splunk stack standby start static statistics stats status storage
+store stream streaming submit subnet subscribe support survey switch sync
+syslog system systems table target task telemetry telnet template tenant
+terminal test ticket token tool tools topology tracker traffic transfer
+transit trunk trust tunnel update updates upload upstream user users
+vault vendor video view virtual voice volume wallet watch webmail webapp
+webhook webserver website widget wireless wizard worker workflow
+workspace zone zones certsrv autoupdate selfservice sharepoint
+adfs radius tacacs netbox nagios zabbix prometheus elastic logstash
+openvpn wireguard ipsec sslvpn webvpn anyconnect captive sflow ipfix
+snmptrap traps trap telemetry netconf restconf grpc gnmi yang ansible
+puppet chef salt saltstack terraform vagrant kubernetes openshift
+openstack vmware vcenter vsphere esxi hyperv proxmox nutanix citrix
+license licence licensing subscription renewal entitlement telemetry
+# well-known public services and projects whose names are host labels
+github gitlab bitbucket sourceforge pypi readthedocs npmjs rubygems
+golang crates maven gradle nuget debian ubuntu fedora centos redhat
+alpine archlinux gentoo freebsd openbsd netbsd microsoft google amazon
+azure akamai cloudflare fastly apple android windows mozilla firefox
+chrome youtube twitter facebook linkedin slack zoom webex teams office
+dropbox gstatic googleapis amazonaws digicert letsencrypt sectigo
+globalsign verisign entrust godaddy comodo symantec wikipedia stackoverflow
+gmail hotmail yahoo iana ietf icann ripe arin apnic lacnic afrinic json yaml
+documentation datatracker
+
+# --- common English words ---
+able about above absence absolute academy accept accident according
+account across action activity actor actual adapt addition adult advance
+advice affair affect afraid after afternoon again against agency agenda
+agree ahead airline airport alarm album alive allow almost alone along
+already also alter always amount analysis anchor angel anger angle angry
+animal annual another answer anybody anyone anything anyway anywhere
+apart appeal appear apple apply approach area argue argument army around
+arrival arrive arrow article artist aside asleep aspect assist assume
+atlas attack attempt attend attention attract author auto autumn avenue
+average avoid award aware away awful baby back background badge balance
+ball band bank barrier base basic basin basket batch battery battle beach
+beam bear beat beautiful beauty because become before begin behind being
+belief bell belong below belt bench bend benefit best better between
+beyond bicycle bike bill bird birth bitter black blade blank blind block
+blood blow blue board boat body bold bone bonus book border borrow boss
+both bottle bottom bound boundary bowl brain branch brand brave bread
+break breath brick brief bright bring broad broken brother brown brush
+budget build bullet burn burst business busy butter button cabin cable
+calc call calm camera camp canal cancel candle canvas capable capital
+captain carbon card care career careful cargo carpet carry case cash
+castle casual catch cause ceiling cell center centre century ceremony
+certain chair chalk challenge chamber champion chance change chapter
+charge charity chart cheap check cheese chemical chest chicken chief
+child choice choose church circle citizen city civil claim class classic
+clean clear clerk clever click cliff climate climb clock close cloth
+cloud club coach coast coat coffee cold collect college colony color
+colour column combine come comfort comic command comment commerce common
+company compare compass complete complex concept concern concert
+condition conduct conference confirm conflict congress connection
+consider constant contain context continue contract contrast copper copy
+corner correct cost cotton could council count counter country county
+couple courage course court cousin cover crack craft crane crazy cream
+create creative credit crew crime crisis critic crop cross crowd crown
+crucial crystal culture cupboard curious current curve custom cycle daily
+damage dance danger dark date daughter dawn days dead deal dear death
+debate debt decade decide decision deck declare decline deep defeat
+defence defense define degree delay deliver demand dense deny depart
+depend deposit depth deputy derive describe desert design desire desk
+detail develop diamond diary differ digital dinner direction dirty
+disaster discount discover discuss dish display distance district divide
+doctor dollar door double doubt down dozen draft drag drama draw dream
+dress drink drop dust duty each eager early earn earth east easy echo
+economy edit editor education effect effort eight either elect element
+elephant else email emerge emotion employ empty enable encourage enemy
+energy engage enjoy enough ensure enter entire entrance envelope
+environment equal equip error escape essay estate even evening ever
+every evidence exact exam example excellent except excess exercise exist
+exit expand expect expense expert explain explore export express extend
+extra fact factor factory fail fair faith fall false fame family famous
+fancy farm fashion fast father fault favour favor fear feature federal
+feel fellow female fence festival field fight figure final finance find
+fine finger finish fire firm first fish fitness five flag flame flash
+flat flight float floor flower focus fold folk follow food foot force
+foreign forest forget form formal format former fortune forum found
+four frame free freedom fresh friend from front frost fruit fuel full
+function fund funny future gallery game garage garden gather general
+gentle genuine ghost giant gift girl give glad glass glory goal gold
+golden good govern grace grade grain grand grant grass grave great green
+grey gray ground group grow growth guard guess guide habit half hall
+hand handle hang happen happy harbor harbour hard harm hate have head
+heart heat heavy height hello help hero hidden high highway hill hint
+hire history hold hole holiday hollow holy honest honey honor honour
+hope horizon horse hospital hotel hour house huge human humor hundred
+hunger hunt hurry husband idea ideal ignore illegal imagine impact
+import improve income increase indeed industry inform initial inner
+input insect insight instead institute insurance intend interest
+internal invest invite iron island issue item jacket jewel join joint
+journal journey judge juice jump junior jury just justice keen keep kick
+kind king kitchen knife know labor labour ladder lady lake land language
+large last late latter laugh launch lawyer layer lead leader league
+lean learn least leather leave left legal lemon length lesson letter
+level liberty library life lift light like limit line lion liquid list
+listen little live lively living loan lobby locate lock lodge logic
+lonely long look loose lord lose loss loud love lovely lower loyal luck
+lunch machine magic main major make male mall manner many maple march
+margin marine mark market marriage master match material matter maximum
+mayor meal mean measure meat medal medical meet melt memorial mental
+mention menu mercy merit message metal method middle might mild mile
+military milk mill mind mine mineral minimum minister minor minute
+mirror miss mission mistake mixed model modern moment money month mood
+moon moral more morning most mother motion motor mountain mouse mouth
+move movie much music must mutual myth name narrow nation natural nature
+near nearly neat neck need needle neither nerve nest never next nice
+night nine noble noise none normal north nose note nothing notice novel
+number nurse object obtain obvious occasion ocean offer officer often
+okay olive once only open opera opinion option orange orbit ordinary
+organ other ought ounce outcome output oven over owner oxygen pace pack
+page paint pair palace palm paper parent park part partly party pass
+passage past pattern pause peace peak pencil people pepper perfect
+period permit person photo piano pick picture piece pilot pine pink pipe
+pitch place plain plan plane planet plant plastic plate play player
+please plenty pocket poem poet poetry police polite polish poor popular
+port position positive possible post pound powder practice praise
+prefer premium prepare present press pretty prevent price pride priest
+prime prince print prior prison prize problem produce profit program
+progress promise proof proper property protect proud prove provide pull
+pulse pump punch pupil purchase pure purple purpose quality quarter
+queen quick quiet quite quote race rail rain raise range rapid rare rate
+rather reach read ready real reason rebel recall receive recent recipe
+reduce refer reform refuse region regular reject relax rely remain
+remark remind rent repair repeat reply rescue research reserve resist
+resort respect rest result retail retire return reveal reward rhythm
+rice rich ride ridge right ring rise risk river road robot rock role
+roll roof room root rope rose rough round royal rubber rule rural rush
+sacred safe safety sail salad salary salt same sample sand satisfy save
+scale scene school science score screen script season seat second
+secret section sector seed seek seem select sell senate send senior
+sense sentence series serious serve settle seven several severe shade
+shadow shake shall shape sharp sheep sheet shelf shell shelter shift
+shine ship shirt shock shoe shoot short shot should shoulder show shower
+side sight sign silent silk silver simple since sing single sister size
+skill skin sleep slice slide slight slow small smile smoke smooth snake
+snow social society soft soil soldier solid solution solve some someone
+song soon sort sound soup south space spare speak special spell spend
+spirit split sport spot spread spring square staff stage stair stamp
+stand standard star state station stay steady steam steel step stick
+still stock stomach stone stop story straight strange street strength
+stress stretch strike string strong student studio study stuff style
+subject success such sudden sugar suggest suit summer summit sunny
+supply sure surface surprise survive sweet swift swim symbol tail take
+tale talent talk tall tank tape taste teach team tear technology teeth
+temple tend tennis term terrible text than thank that theme then theory
+there these thick thin thing think third this those though thought
+thousand thread three throat through throw thumb ticket tide tiger tight
+till timber tiny title today together tone tonight tooth topic total
+touch tour tower town trace track trade train travel treat tree trend
+trial tribe trick trip truck true truly trust truth turn twelve twenty
+twice type ugly uncle under union unique unit universe until upper urban
+urge used useful usual valley value various vehicle venue version very
+vessel victory village visit visual vital voice wage wait wake walk wall
+want warm warn wash waste water wave wealth weapon wear weather week
+weight welcome well west wheel when where which while white whole wide
+wife wild will wind window wine wing winner winter wire wise wish within
+without woman wonder wood word work world worry worth would write wrong
+yard year yellow yesterday young youth zero

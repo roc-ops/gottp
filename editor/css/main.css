@@ -1,5 +1,12 @@
-/* CSS Variables for Theme */
-:root {
+/* Theme variables (#573). Dark is the default; js/theme.js marks <html>
+   with data-theme="light" or "dark" from Settings → Appearance → Theme
+   (System follows prefers-color-scheme). Every colour below the two theme
+   blocks is a variable, so each rule works in both. The editors' own
+   colours are Monaco's (js/theme.js MONACO_THEMES), the source-map
+   highlights' are highlight-colors.js's. */
+:root,
+:root[data-theme="dark"] {
+    color-scheme: dark;
     --bg-primary: #1e1e1e;
     --bg-secondary: #252526;
     --bg-tertiary: #2d2d30;
@@ -7,14 +14,57 @@
     --bg-active: #094771;
     --border-color: #3e3e42;
     --text-primary: #cccccc;
-    --text-secondary: #858585;
-    --text-muted: #6a6a6a;
+    /* Secondary and muted text keep 4.5:1 on every panel background, and
+       secondary 3:1 on --bg-active (editor/test/css.test.js). */
+    --text-secondary: #a6a6a6;
+    --text-muted: #969696;
     --accent-color: #007acc;
     --accent-hover: #005a9e;
     --error-color: #f48771;
+    --error-hover: #d66b5a;
     --success-color: #89d185;
     --warning-color: #cca700;
+    /* Text on an accent fill, and on an error, success or warning fill. */
+    --text-on-accent: #ffffff;
+    --text-on-status: #1e1e1e;
+    /* The editors' background and text (Monaco's editor.background and
+       editor.foreground), and the TTP keyword colour. */
+    --editor-bg: #1e1e1e;
+    --editor-fg: #d4d4d4;
+    --syntax-keyword: #569cd6;
+    --shadow-color: rgba(0, 0, 0, 0.3);
+    --shadow-strong: rgba(0, 0, 0, 0.5);
+    --backdrop-light: rgba(0, 0, 0, 0.35);
+    --backdrop: rgba(0, 0, 0, 0.7);
     --font-mono: 'Consolas', 'Monaco', 'Courier New', monospace;
+}
+
+:root[data-theme="light"] {
+    color-scheme: light;
+    --bg-primary: #ffffff;
+    --bg-secondary: #f3f3f3;
+    --bg-tertiary: #e8e8e8;
+    --bg-hover: #e4e4e4;
+    --bg-active: #cce4f7;
+    --border-color: #d0d0d0;
+    --text-primary: #1f1f1f;
+    --text-secondary: #5f5f5f;
+    --text-muted: #636363;
+    --accent-color: #005fb8;
+    --accent-hover: #004c93;
+    --error-color: #c42b1c;
+    --error-hover: #a82416;
+    --success-color: #1a7f37;
+    --warning-color: #8a5d00;
+    --text-on-accent: #ffffff;
+    --text-on-status: #ffffff;
+    --editor-bg: #ffffff;
+    --editor-fg: #1f1f1f;
+    --syntax-keyword: #0000ff;
+    --shadow-color: rgba(0, 0, 0, 0.12);
+    --shadow-strong: rgba(0, 0, 0, 0.2);
+    --backdrop-light: rgba(0, 0, 0, 0.2);
+    --backdrop: rgba(0, 0, 0, 0.4);
 }
 
 * {
@@ -68,7 +118,6 @@ body {
 /* Gutter markers for matched/unmatched lines - using glyph margin */
 /* Use universal selector to catch any element with these classes */
 .monaco-editor [class*="source-map-matched-gutter"] {
-    background-color: rgba(137, 209, 133, 0.9) !important; /* success-color - green */
     width: 6px !important;
     min-width: 6px !important;
     display: block !important;
@@ -77,7 +126,6 @@ body {
 }
 
 .monaco-editor [class*="source-map-unmatched-gutter"] {
-    background-color: rgba(244, 135, 113, 0.9) !important; /* error-color - red */
     width: 6px !important;
     min-width: 6px !important;
     display: block !important;
@@ -87,7 +135,6 @@ body {
 
 /* More specific selectors */
 .monaco-editor .monaco-glyph-margin .source-map-matched-gutter {
-    background-color: rgba(137, 209, 133, 0.9) !important;
     width: 6px !important;
     min-width: 6px !important;
     margin: 0 !important;
@@ -95,7 +142,6 @@ body {
 }
 
 .monaco-editor .monaco-glyph-margin .source-map-unmatched-gutter {
-    background-color: rgba(244, 135, 113, 0.9) !important;
     width: 6px !important;
     min-width: 6px !important;
     margin: 0 !important;
@@ -114,18 +160,10 @@ body {
     padding: 0 !important;
 }
 
-.monaco-editor .source-map-match-highlight {
-    background-color: rgba(255, 165, 0, 0.15) !important; /* Orange for match highlights - reduced opacity further */
-    /* No left border - gutter markers handle the visual indicator */
-}
-
-.monaco-editor .source-map-variable-highlight {
-    background-color: rgba(0, 122, 204, 0.2) !important; /* accent-color with transparency */
-    border-bottom: 1px solid rgba(0, 122, 204, 0.4) !important;
-}
-
+/* The source-map highlights' colours (line markers above included) are
+   the current theme's palette, which highlight-colors.js writes in a
+   <style> per control (Settings → Debug); the rules here are layout. */
 .monaco-editor .source-map-hover-highlight {
-    background-color: rgba(0, 122, 204, 0.25) !important;
     border-left: 3px solid var(--accent-color) !important;
 }
 
@@ -138,14 +176,7 @@ body {
 }
 
 .monaco-editor .source-map-clickable-key {
-    background-color: rgba(0, 122, 204, 0.15) !important;
-    border-bottom: 1px dashed rgba(0, 122, 204, 0.5) !important;
     cursor: pointer !important;
-}
-
-.monaco-editor .source-map-clickable-key:hover {
-    background-color: rgba(0, 122, 204, 0.25) !important;
-    border-bottom: 2px solid rgba(0, 122, 204, 0.7) !important;
 }
 
 /* App Container */
@@ -155,8 +186,8 @@ body {
     height: 100vh;
 }
 
-/* Menu Bar */
-.menu-bar {
+/* Top bar */
+.top-bar {
     display: flex;
     align-items: center;
     background-color: var(--bg-secondary);
@@ -200,11 +231,11 @@ body {
     border-radius: 3px;
     min-width: 150px;
     z-index: 1000;
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 4px 8px var(--shadow-color);
 }
 
 /* Support both hover and explicit display toggle */
-.menu-item:hover .dropdown-menu {
+.menu-item:hover > .dropdown-menu {
     display: block;
 }
 
@@ -230,9 +261,146 @@ body {
     flex: 1;
 }
 
+.menu-separator {
+    height: 1px;
+    margin: 4px 0;
+    background-color: var(--border-color);
+}
+
+/* File ▸ Load example: a submenu to the right of its item. */
+.submenu-parent {
+    position: relative;
+}
+
+.dropdown-menu.submenu {
+    top: -1px;
+    left: 100%;
+    max-height: 70vh;
+    overflow-y: auto;
+    min-width: 220px;
+}
+
+.submenu-parent:hover > .submenu,
+.submenu-parent:focus-within > .submenu {
+    display: block;
+}
+
+/* Where you are: "Scratch pad", or library › platform version › command › sample. */
+.breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-left: 4px;
+}
+
+.breadcrumb-part {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+
+.breadcrumb-part:last-child {
+    color: var(--text-primary);
+}
+
+.breadcrumb-sep {
+    color: var(--text-muted);
+    flex-shrink: 0;
+}
+
+.palette-button {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    border: 1px solid var(--border-color);
+    margin-right: 10px;
+    flex-shrink: 0;
+}
+
+/* Small icon button in a pane header (Download). */
+.pane-button {
+    background: none;
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 2px 8px;
+    margin-left: 8px;
+}
+
+.pane-button:hover {
+    background-color: var(--bg-hover);
+}
+
+/* Command palette (Ctrl/Cmd+K) */
+.palette {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding-top: 12vh;
+    background-color: var(--backdrop-light);
+}
+
+.palette[hidden] {
+    display: none;
+}
+
+.palette-box {
+    width: min(560px, calc(100vw - 32px));
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px var(--shadow-strong);
+    overflow: hidden;
+}
+
+.palette-input {
+    width: 100%;
+    padding: 10px 12px;
+    border: none;
+    border-bottom: 1px solid var(--border-color);
+    background-color: var(--bg-tertiary);
+    color: var(--text-primary);
+    font-size: 14px;
+    outline: none;
+}
+
+.palette-list {
+    list-style: none;
+    max-height: 50vh;
+    overflow-y: auto;
+    padding: 4px 0;
+}
+
+.palette-item,
+.palette-empty {
+    padding: 6px 12px;
+    font-size: 13px;
+}
+
+.palette-item {
+    cursor: pointer;
+}
+
+.palette-item.selected {
+    background-color: var(--bg-active);
+}
+
+.palette-empty {
+    color: var(--text-secondary);
+}
+
 .action-button {
     background-color: var(--accent-color);
-    color: white;
+    color: var(--text-on-accent);
     border: none;
     padding: 6px 16px;
     border-radius: 3px;
@@ -268,23 +436,289 @@ body {
     cursor: pointer;
 }
 
-/* Main Content */
-.main-content {
-    display: flex;
+/* Workbench: the rail, the side panel and its divider, and the pane area
+   (js/shell.js). A closed panel's tracks are 0 wide. At 1200 px and below
+   (data-panel-mode="float") the panel floats over the panes instead. */
+.workbench {
+    --panel-width: 300px;
+    position: relative;
+    display: grid;
+    grid-template-columns: 36px auto auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.rail {
+    grid-column: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding-top: 6px;
+    background-color: var(--bg-secondary);
+    border-right: 1px solid var(--border-color);
+}
+
+.rail-button {
+    position: relative;
+    width: 30px;
+    height: 30px;
+    border: none;
+    border-left: 2px solid transparent;
+    border-radius: 3px;
+    background: none;
+    color: var(--text-primary);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.7;
+}
+
+.rail-button:hover,
+.rail-button:focus-visible {
+    background-color: var(--bg-hover);
+    opacity: 1;
+}
+
+.rail-button.active {
+    border-left-color: var(--accent-color);
+    background-color: var(--bg-tertiary);
+    opacity: 1;
+}
+
+.rail-button[hidden],
+.rail-badge[hidden] {
+    display: none;
+}
+
+.rail-badge {
+    position: absolute;
+    top: 0;
+    right: -2px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: 7px;
+    background-color: var(--error-color);
+    color: var(--text-on-status);
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 14px;
+    text-align: center;
+}
+
+.side-panel {
+    grid-column: 2;
+    width: var(--panel-width);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    background-color: var(--bg-secondary);
+    font-size: 13px;
+}
+
+.side-panel[hidden],
+.side-panel[hidden] + .panel-divider,
+.panel[hidden] {
+    display: none;
+}
+
+.panel-divider {
+    grid-column: 3;
+    width: 4px;
+    cursor: col-resize;
+    background-color: var(--border-color);
+    touch-action: none;
+}
+
+.panel-divider:hover,
+.panel-divider:focus-visible,
+.panel-divider.dragging {
+    background-color: var(--accent-color);
+    outline: none;
+}
+
+.workbench[data-panel-mode="float"] .side-panel {
+    /* auto placement: positioned against the workbench, not a grid area */
+    grid-column: auto;
+    position: absolute;
+    left: 36px;
+    top: 0;
+    bottom: 0;
+    z-index: 20;
+    box-shadow: 4px 0 16px var(--shadow-strong);
+}
+
+.workbench[data-panel-mode="float"] .panel-divider {
+    /* auto placement: positioned against the workbench, not a grid area */
+    grid-column: auto;
+    position: absolute;
+    left: calc(36px + var(--panel-width));
+    top: 0;
+    bottom: 0;
+    z-index: 21;
+}
+
+.panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+
+.panel-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-color);
+    flex-shrink: 0;
+}
+
+.panel-title {
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+    margin-right: auto;
+}
+
+.panel-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.panel-body > p {
+    padding: 12px;
+}
+
+#panel-settings .panel-body {
+    padding: 12px;
+}
+
+.panel-section {
+    border-bottom: 1px solid var(--border-color);
+}
+
+.panel-section > summary {
+    padding: 8px 12px;
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+}
+
+.panel-section > summary:hover {
+    background-color: var(--bg-hover);
+}
+
+.panel-section-body {
+    padding: 4px 12px 12px;
+}
+
+.panel-section-body h3 {
+    font-size: 13px;
+}
+
+.panel-section-body .modal-editor {
+    min-height: 160px;
+}
+
+/* The pane area: a grid of the panes, with a divider track between each
+   visible pair (js/layout.js sets grid-template-columns). */
+.pane-area {
+    grid-column: 4;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    min-width: 0;
     overflow: hidden;
 }
 
 .pane-container {
     display: flex;
     flex-direction: column;
-    flex: 1;
-    border-right: 1px solid var(--border-color);
     min-width: 0;
+    min-height: 0;
+    overflow: hidden;
 }
 
-.pane-container:last-child {
-    border-right: none;
+.pane-divider {
+    cursor: col-resize;
+    background-color: var(--border-color);
+    touch-action: none;
+}
+
+.pane-divider:hover,
+.pane-divider:focus-visible,
+.pane-divider.dragging {
+    background-color: var(--accent-color);
+    outline: none;
+}
+
+/* Collapse button in each pane header, and the strip a collapsed pane
+   becomes: a thin column with the pane's name, which expands it again. */
+.pane-collapse {
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 15px;
+    line-height: 1;
+    padding: 0 6px 0 0;
+}
+
+.pane-collapse:hover {
+    color: var(--text-primary);
+}
+
+.pane-header .pane-title {
+    margin-right: auto;
+}
+
+.pane-strip {
+    display: none;
+}
+
+.pane-container.collapsed > * {
+    display: none;
+}
+
+.pane-container.collapsed > .pane-strip {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    flex: 1;
+    width: 100%;
+    padding: 8px 0;
+    border: none;
+    background-color: var(--bg-secondary);
+    color: var(--text-secondary);
+    cursor: pointer;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.pane-container.collapsed > .pane-strip:hover {
+    color: var(--text-primary);
+}
+
+.pane-strip span {
+    writing-mode: vertical-rl;
+}
+
+body.resizing {
+    cursor: col-resize;
+    user-select: none;
+}
+
+body.resizing iframe,
+body.resizing .monaco-editor {
+    pointer-events: none;
 }
 
 .pane-header {
@@ -375,7 +809,7 @@ body {
     left: 0;
     width: 100%;
     height: 100%;
-    background-color: rgba(0, 0, 0, 0.7);
+    background-color: var(--backdrop);
     z-index: 2000;
     justify-content: center;
     align-items: center;
@@ -394,7 +828,7 @@ body {
     max-height: 90vh;
     display: flex;
     flex-direction: column;
-    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 8px 16px var(--shadow-strong);
 }
 
 .modal-header {
@@ -458,7 +892,7 @@ body {
 
 .button-primary {
     background-color: var(--accent-color);
-    color: white;
+    color: var(--text-on-accent);
     border: none;
     padding: 8px 16px;
     border-radius: 3px;
@@ -525,6 +959,33 @@ body {
     gap: 8px;
 }
 
+/* Lists with a Remove button per row (YANG modules, lookup tables),
+   built by SafeDOM.renderRemovableList. */
+.removable-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.removable-item-detail {
+    color: var(--text-secondary);
+    font-size: 12px;
+    margin-top: 4px;
+}
+
+.removable-item-remove {
+    padding: 4px 12px;
+    font-size: 12px;
+}
+
+.removable-empty {
+    color: var(--text-secondary);
+    text-align: center;
+    padding: 20px;
+}
+
 .btn-small {
     padding: 4px 8px;
     font-size: 12px;
@@ -536,7 +997,7 @@ body {
 
 .btn-edit {
     background-color: var(--accent-color);
-    color: white;
+    color: var(--text-on-accent);
 }
 
 .btn-edit:hover {
@@ -545,11 +1006,11 @@ body {
 
 .btn-delete {
     background-color: var(--error-color);
-    color: white;
+    color: var(--text-on-status);
 }
 
 .btn-delete:hover {
-    background-color: #d66b5a;
+    background-color: var(--error-hover);
 }
 
 /* Notifications */
@@ -569,7 +1030,7 @@ body {
     border-radius: 4px;
     padding: 12px 16px;
     min-width: 300px;
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 4px 8px var(--shadow-color);
     animation: slideInFromBottom 0.3s ease-out;
 }
 
@@ -635,23 +1096,6 @@ body {
     background: var(--text-muted);
 }
 
-/* Responsive Design */
-@media (max-width: 1200px) {
-    .main-content {
-        flex-direction: column;
-    }
-    
-    .pane-container {
-        border-right: none;
-        border-bottom: 1px solid var(--border-color);
-        min-height: 200px;
-    }
-    
-    .pane-container:last-child {
-        border-bottom: none;
-    }
-}
-
 /* Monaco Editor Overrides */
 .monaco-editor {
     --vscode-editor-background: var(--bg-primary);
@@ -660,7 +1104,979 @@ body {
 
 
 /* Short tag names the parser reads as tags (app.js updateShortTagHighlights),
-   in vs-dark's keyword colour, as the Monarch grammar colours the long tags. */
+   in the theme's keyword colour, as the Monarch grammar colours the long tags. *
 .monaco-editor .ttp-short-tag {
-    color: #569cd6 !important;
+    color: var(--syntax-keyword) !important;
+}
+
+/* Parser library mode: shown only while a library is open, so the scratch
+   pad looks exactly as before. */
+.library-sidebar[hidden],
+.pane-container[hidden],
+.library-problems[hidden],
+.library-mode-badge[hidden],
+.library-save-button[hidden],
+.menu-item[hidden] {
+    display: none !important;
+}
+
+.library-mode-badge {
+    font-size: 12px;
+    padding: 3px 8px;
+    border-radius: 3px;
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+    background-color: var(--bg-tertiary);
+    white-space: nowrap;
+}
+
+.library-mode-badge[data-kind="folder"] {
+    border-color: var(--accent-color);
+}
+
+.library-mode-badge[data-kind="zip"] {
+    border-color: var(--warning-color);
+}
+
+.library-save-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.library-save-button.unsaved::after {
+    content: " ●";
+}
+
+.dropdown-menu a.disabled,
+.panel-actions a.disabled {
+    color: var(--text-muted);
+}
+
+/* The Library panel: its actions (library mode shows the ones that apply),
+   a hint while no library is open, then the tree and the open parser. */
+.panel-actions {
+    display: flex;
+    flex-direction: column;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.panel-actions a {
+    padding: 4px 12px;
+    color: var(--text-primary);
+    text-decoration: none;
+    font-size: 13px;
+}
+
+.panel-actions a:hover {
+    background-color: var(--bg-hover);
+}
+
+.library-empty {
+    display: none;
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+body:not(.library-open) .library-empty {
+    display: block;
+}
+
+.panel-header .panel-title {
+    flex-shrink: 0;
+}
+
+.panel-header .library-mode-badge {
+    font-size: 11px;
+    padding: 1px 6px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.library-parser-section {
+    border-top: 1px solid var(--border-color);
+    padding: 8px 12px;
+    font-size: 12px;
+}
+
+.library-parser-title {
+    font-weight: 600;
+    margin-bottom: 6px;
+    word-break: break-all;
+}
+
+.library-sidebar {
+    display: flex;
+    flex-direction: column;
+    font-size: 13px;
+}
+
+.library-header {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.library-name {
+    font-weight: 600;
+}
+
+.library-digest {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.library-summary {
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-top: 2px;
+}
+
+.library-problems {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-color);
+    color: var(--error-color);
+    font-size: 12px;
+    max-height: 30%;
+    overflow-y: auto;
+}
+
+.library-problems ul,
+.library-tree,
+.library-tree ul {
+    list-style: none;
+}
+
+.library-problems li {
+    margin-top: 4px;
+    word-break: break-word;
+}
+
+.library-tree {
+    overflow-y: auto;
+    flex: 1;
+    padding: 6px 0;
+}
+
+.library-tree ul {
+    padding-left: 12px;
+}
+
+.lib-label {
+    padding: 3px 12px;
+    color: var(--text-secondary);
+}
+
+.lib-platform > .lib-label {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.lib-parser-button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    background: none;
+    border: none;
+    text-align: left;
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 13px;
+    font-family: inherit;
+}
+
+.lib-parser-button:hover {
+    background-color: var(--bg-hover);
+}
+
+.lib-parser.active > .lib-parser-button {
+    background-color: var(--bg-active);
+}
+
+.lib-command {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.lib-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background-color: var(--text-muted);
+}
+
+.lib-dot.lib-pass { background-color: var(--success-color); }
+.lib-dot.lib-fail { background-color: var(--error-color); }
+.lib-dot.lib-unapproved { background-color: var(--warning-color); }
+.lib-dot.lib-model-unapproved { box-sizing: border-box; background-color: transparent; border: 2px solid var(--warning-color); }
+
+.lib-unsaved {
+    color: var(--warning-color);
+    font-size: 10px;
+}
+
+/* Output tabs: Result, and in library mode Approved and Diff. */
+.output-header {
+    flex-wrap: wrap;
+    row-gap: 4px;
+}
+
+.output-header .word-wrap-toggle {
+    margin-left: 10px;
+    margin-right: 0;
+}
+
+.output-tabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-right: auto;
+}
+
+.output-library-tabs {
+    display: inline-flex;
+    gap: 2px;
+}
+
+.output-library-tabs[hidden],
+.output-library-actions[hidden],
+.output-container[hidden],
+.output-body[hidden] {
+    display: none;
+}
+
+.output-tab {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 2px 6px;
+}
+
+.output-tab:hover {
+    color: var(--text-primary);
+}
+
+.output-tab.active {
+    color: var(--text-primary);
+    border-bottom-color: var(--accent-color);
+}
+
+.output-library-actions {
+    display: inline-flex;
+    gap: 6px;
+    margin-right: 8px;
+}
+
+.output-library-actions .action-button {
+    padding: 3px 10px;
+    font-size: 12px;
+}
+
+.output-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 8px 12px;
+    font-size: 12px;
+    background-color: var(--bg-primary);
+}
+
+.library-approved {
+    font-family: var(--font-mono);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.lib-verdict {
+    font-weight: 600;
+    margin: 4px 0;
+}
+
+.lib-verdict.lib-pass { color: var(--success-color); }
+.lib-verdict.lib-fail { color: var(--error-color); }
+.lib-verdict.lib-unapproved { color: var(--warning-color); }
+
+.lib-failures {
+    list-style: none;
+    margin: 4px 0;
+}
+
+.lib-failures li {
+    margin: 3px 0;
+    word-break: break-word;
+}
+
+.lib-fail-item code { color: var(--error-color); }
+.lib-warn-item code { color: var(--warning-color); }
+.lib-diff { padding-left: 12px; }
+
+.lib-muted { color: var(--text-secondary); }
+.lib-fail-text { color: var(--error-color); font-weight: 600; }
+
+.lib-conflict-diff { margin-top: 12px; }
+.lib-diff-title { font-weight: 600; margin: 8px 0 4px; }
+
+.lib-diff-pre {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    max-height: 300px;
+    overflow: auto;
+    background-color: var(--bg-primary);
+    padding: 8px;
+}
+
+.lib-del { color: var(--error-color); }
+.lib-add { color: var(--success-color); }
+
+/* Person steps: approve, the guard's block dialog, passive guard marks */
+.library-approve-button { padding: 2px 8px; font-size: 12px; }
+.library-guard-line { font-size: 12px; margin: 4px 0 8px; }
+.lib-block-findings { max-height: 360px; overflow: auto; margin: 8px 0; }
+.lib-block-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 8px;
+    align-items: center;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border-color);
+    word-break: break-word;
+}
+.lib-accept-fields { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.lib-accept-fields[hidden] { display: none; }
+.lib-input {
+    flex: 1 1 200px;
+    min-width: 0;
+    padding: 4px 6px;
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+}
+.lib-field { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
+.lib-preview { color: var(--warning-color); }
+/* Add sample and New parser forms (library-dialogs.js sampleFields, newParserView) */
+.lib-field[hidden] { display: none; }
+.lib-textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    font-family: var(--font-mono, monospace);
+    font-size: 12px;
+    resize: vertical;
+}
+.lib-first-sample { margin: 8px 0; }
+.lib-first-sample > summary { cursor: pointer; }
+.lib-form-error:empty { display: none; }
+/* Multi-input parsers: sample set captures and New parser's Inputs rows */
+.lib-capture-field,
+.lib-input-row {
+    margin: 8px 0;
+    padding: 4px 8px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+}
+.lib-capture-field > legend { padding: 0 4px; }
+.lib-input-pair .lib-input-name { flex: 0 1 160px; }
+.lib-input-pair .lib-input-command { flex: 1 1 240px; }
+.lib-input-remove { flex: none; padding: 2px 8px; }
+.lib-first-capture > summary { cursor: pointer; font-size: 12px; color: var(--text-secondary); }
+.lib-multi-fields[hidden],
+.lib-input-row[hidden] { display: none; }
+.lib-inputs-count { font-size: 11px; }
+
+/* Problems tab (js/problems.js, app.js renderProblems) */
+.badge {
+    display: inline-block;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    margin-left: 2px;
+    border-radius: 8px;
+    background-color: var(--warning-color);
+    color: var(--text-on-status);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    vertical-align: 1px;
+}
+
+.badge.badge-error {
+    background-color: var(--error-color);
+}
+
+.badge[hidden],
+.problems-body p[hidden] {
+    display: none;
+}
+
+.problems-body {
+    overflow: auto;
+    padding: 6px 0;
+    font-size: 13px;
+}
+
+.problems-body > p {
+    margin: 2px 12px 6px;
+}
+
+.problems-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.problem-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 6px;
+    padding-right: 8px;
+}
+
+.problem-item:hover {
+    background-color: var(--bg-tertiary);
+}
+
+.problem-row {
+    display: flex;
+    flex: 1 1 240px;
+    min-width: 0;
+    align-items: baseline;
+    gap: 8px;
+    padding: 3px 12px;
+    background: none;
+    border: none;
+    color: var(--text-primary);
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+
+.problem-icon {
+    flex: none;
+    font-size: 10px;
+}
+
+.problem-row[data-severity="error"] .problem-icon { color: var(--error-color); }
+.problem-row[data-severity="warning"] .problem-icon { color: var(--warning-color); }
+.problem-row[data-severity="info"] .problem-icon { color: var(--accent-color); }
+
+.problem-message {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.problem-location {
+    flex: none;
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.problem-actions {
+    display: inline-flex;
+    flex: none;
+    gap: 4px;
+    margin-left: auto;
+    padding-left: 30px;
+}
+
+.problem-actions button {
+    padding: 1px 8px;
+    font-size: 12px;
+}
+
+/* The input a Problems row came from (#566, js/input-hints.js): a chip
+   that opens that input at the row's line, or "template" / "output". */
+.problem-chip {
+    flex: none;
+    max-width: 14em;
+    margin-left: 12px;
+    padding: 0 7px;
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+    border-radius: 9px;
+    background-color: var(--bg-tertiary);
+    color: var(--text-primary);
+    cursor: pointer;
+    font: inherit;
+    font-size: 11px;
+    line-height: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.problem-chip + .problem-row {
+    padding-left: 6px;
+}
+
+.problem-chip[data-kind="template"],
+.problem-chip[data-kind="output"] {
+    color: var(--text-secondary);
+    font-style: italic;
+}
+
+.problem-chip:hover,
+.problem-chip:focus-visible {
+    border-color: var(--accent-color);
+}
+
+/* The Output pane's label: the input the Input pane shows (#566). */
+.output-input-label {
+    flex: none;
+    padding: 2px 12px;
+    overflow: hidden;
+    border-bottom: 1px solid var(--border-color);
+    background-color: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.output-input-label.has-item {
+    cursor: pointer;
+}
+
+.output-input-label.has-item:hover,
+.output-input-label.has-item:focus-visible {
+    color: var(--text-primary);
+    outline: none;
+    text-decoration: underline;
+}
+
+.output-input-label[hidden],
+.input-hint[hidden] {
+    display: none;
+}
+
+/* Inputs that look like captures of the same command (#567). */
+.input-hint {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 4px 8px 4px 10px;
+    border-bottom: 1px solid var(--border-color);
+    border-left: 3px solid var(--accent-color);
+    background-color: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: 12px;
+}
+
+.input-hint-text {
+    flex: 1 1 200px;
+    min-width: 0;
+}
+
+.input-hint button {
+    padding: 1px 8px;
+    font-size: 12px;
+}
+
+/* Status bar (app.js updateStatusBar) */
+.status-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 14px;
+    height: 22px;
+    padding: 0 10px;
+    overflow: hidden;
+    background-color: var(--bg-secondary);
+    border-top: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.status-item {
+    flex: none;
+}
+
+.status-item[hidden] {
+    display: none;
+}
+
+.status-button {
+    background: none;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    padding: 0 4px;
+    height: 20px;
+}
+
+.status-button:hover {
+    color: var(--text-primary);
+    background-color: var(--bg-tertiary);
+}
+
+#status-verdict {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.status-error { color: var(--error-color); }
+.status-warning { color: var(--warning-color); }
+.status-pass { color: var(--success-color); }
+.status-fail { color: var(--error-color); }
+.status-unapproved { color: var(--warning-color); }
+
+/* Input tabs: one per named input, or in library mode the parser's
+   samples (js/inputs.js). The strip scrolls; the page never does. */
+.input-tabs {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin-right: 8px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+
+.input-tab {
+    display: flex;
+    align-items: center;
+    flex: none;
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+    background: var(--bg-tertiary);
+}
+
+.input-tab.active {
+    background: var(--bg-active);
+    border-color: var(--accent-color);
+}
+
+.input-tab-label,
+.tab-menu,
+.input-tab-add {
+    background: none;
+    border: none;
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.input-tab-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 6px;
+    font-weight: 600;
+    max-width: 220px;
+}
+
+.input-tab-label > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.input-tab:not(.active) .input-tab-label {
+    color: var(--text-secondary);
+    font-weight: normal;
+}
+
+.tab-count {
+    background: var(--error-color);
+    color: var(--text-on-status);
+    border-radius: 8px;
+    padding: 0 5px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 15px;
+}
+
+.tab-menu {
+    padding: 2px 5px 2px 2px;
+    color: var(--text-secondary);
+}
+
+/* On the active tab's --bg-active, secondary text is only 4:1. */
+.input-tab.active .tab-menu,
+.tab-menu:hover,
+.input-tab-add:hover,
+.input-tab-label:hover {
+    color: var(--text-primary);
+}
+
+.input-tab-add {
+    flex: none;
+    padding: 0 8px;
+    font-size: 15px;
+    border: 1px dashed var(--border-color);
+    border-radius: 3px;
+}
+
+.input-tab-label:focus-visible,
+.tab-menu:focus-visible,
+.input-tab-add:focus-visible {
+    outline: 1px solid var(--accent-color);
+    outline-offset: -1px;
+}
+
+/* A multi-input parser's sample-set picker, before its capture tabs. */
+.input-set-picker {
+    flex: none;
+    max-width: 200px;
+    font-size: 12px;
+    padding: 1px 4px;
+    margin-right: 4px;
+}
+
+.input-tab-menu {
+    position: fixed;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    min-width: 150px;
+    padding: 4px 0;
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+    box-shadow: 0 4px 8px var(--shadow-color);
+}
+
+.input-tab-menu button {
+    background: none;
+    border: none;
+    color: var(--text-primary);
+    text-align: left;
+    padding: 6px 14px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.input-tab-menu button:hover:not([disabled]),
+.input-tab-menu button:focus-visible {
+    background: var(--bg-hover);
+    outline: none;
+}
+
+.input-tab-menu button[disabled] {
+    color: var(--text-muted);
+    cursor: default;
+}
+
+/* The Generate panel (js/generate-panel.js) */
+.gen-block {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.gen-block p {
+    margin: 0 0 6px;
+}
+
+.gen-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.gen-small {
+    font-size: 12px;
+}
+
+.gen-warning {
+    color: var(--warning-color);
+    font-size: 12px;
+}
+
+.gen-input,
+.gen-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 6px;
+    padding: 6px 8px;
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+}
+
+.gen-textarea {
+    resize: vertical;
+}
+
+.gen-progress {
+    width: 100%;
+}
+
+.gen-candidates,
+.gen-failures {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.gen-candidate {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 8px;
+    padding: 6px 8px;
+    margin-bottom: 4px;
+    border: 1px solid var(--border-color);
+    border-left: 3px solid var(--error-color);
+    border-radius: 3px;
+}
+
+.gen-candidate.pass {
+    border-left-color: var(--success-color);
+}
+
+.gen-candidate.active {
+    background-color: var(--bg-active);
+}
+
+.gen-candidate-name {
+    font-weight: 600;
+}
+
+.gen-candidate-status {
+    grid-column: 1;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.gen-candidate > :last-child {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+}
+
+.gen-verdict {
+    margin: 0 0 6px;
+}
+
+.gen-verdict.pass {
+    color: var(--success-color);
+}
+
+.gen-verdict.fail {
+    color: var(--error-color);
+}
+
+.gen-failure {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 4px 6px;
+    background: none;
+    color: var(--text-primary);
+    border: none;
+    border-radius: 3px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.gen-failure:hover,
+.gen-failure:focus-visible {
+    background-color: var(--bg-hover);
+}
+
+.gen-failure-rule {
+    font-family: var(--font-mono);
+    color: var(--error-color);
+}
+
+/* Settings → Debug: source-map highlight colour controls */
+.color-control-group {
+    margin-bottom: 15px;
+}
+
+.color-control-label {
+    margin-bottom: 5px;
+}
+
+.color-control-row {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 6px;
+}
+
+.color-control-row input[type="color"] {
+    width: 60px;
+    height: 30px;
+    flex: none;
+}
+
+.color-control-row input[type="range"] {
+    flex: 1;
+    min-width: 0;
+}
+
+.color-control-row output {
+    min-width: 40px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.opacity-label {
+    color: var(--text-secondary);
+    font-size: 0.9em;
+    min-width: 52px;
+}
+
+/* A swatch is the editor's background with the colour over it at its
+   opacity: what the editor draws (app.js syncColorControls). */
+.highlight-swatch {
+    flex: 1;
+    display: flex;
+    height: 30px;
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+    overflow: hidden;
+    background-color: var(--editor-bg);
+    color: var(--editor-fg);
+    font-family: Menlo, Monaco, 'Courier New', monospace;
+    font-size: 12px;
+}
+
+.highlight-swatch-overlay {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    white-space: nowrap;
+}
+
+/* Settings → Appearance → Theme */
+.options-field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--text-primary);
+}
+
+.gen-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
 }

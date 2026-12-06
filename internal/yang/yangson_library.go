@@ -127,6 +127,35 @@ var yangDataKeywords = map[string]bool{
 	"list": true, "rpc": true, "notification": true, "identity": true,
 }
 
+// YangsonOptions are where a data model departs from Python TTP's
+// validate_yangson (and yangson) for RFC 7950's sake. The zero value is
+// validate_yangson's behaviour, which the validate_yangson output keeps.
+type YangsonOptions struct {
+	// RFC7950 makes two departures, both of them places where TTP and
+	// yangson break RFC 7950 and so reject valid standard models' data:
+	//
+	//   - MakeYangsonLibraryWith implements a module whose data nodes all
+	//     come from a top-level uses (or a choice, anydata, anyxml or
+	//     deviation), as every OpenConfig model's do, and a module whose
+	//     submodule has data. TTP's _make_library lists such a module
+	//     import-only, so its data is unknown (RawMemberError).
+	//   - In a when or must, "=" and "!=" between an identityref node and
+	//     a literal written with a prefix ('ianaift:ethernetCsmacd')
+	//     compare identities: the prefix is resolved in the module the
+	//     expression is written in (RFC 7950 9.10.3 and 6.4.1), so it
+	//     matches the RFC 7951 value "iana-if-type:ethernetCsmacd".
+	//     yangson compares the two strings, which never match.
+	RFC7950 bool
+}
+
+// yangRFC7950DataKeywords add, to yangDataKeywords, the other statements
+// that put data nodes in the schema tree from a module's top: a uses's
+// grouping's, a choice's, anydata and anyxml. A deviation changes the
+// schema tree too, and yangson applies only an implemented module's.
+var yangRFC7950DataKeywords = map[string]bool{
+	"uses": true, "choice": true, "anydata": true, "anyxml": true, "deviation": true,
+}
+
 // MakeYangsonLibrary returns the YANG library of the .yang files in dir,
 // as Python TTP's _make_library (a copy of yangson's mkylib.py) makes it:
 // every module, at the first revision it lists, implemented unless it (or
@@ -138,6 +167,23 @@ var yangDataKeywords = map[string]bool{
 // call also lists the modules of earlier calls' directories; gottp reads
 // each directory afresh.
 func MakeYangsonLibrary(fsys FileSystem, dir string) (string, error) {
+	return MakeYangsonLibraryWith(fsys, dir, YangsonOptions{})
+}
+
+// MakeYangsonLibraryWith is MakeYangsonLibrary with opts. With
+// opts.RFC7950, a module is implemented when it or any submodule it
+// includes has a data definition, an augment, a uses, an rpc, a
+// notification, an identity or a deviation at its top (see
+// YangsonOptions).
+func MakeYangsonLibraryWith(fsys FileSystem, dir string, opts YangsonOptions) (string, error) {
+	isData := func(st *ysStmt) bool {
+		if !opts.RFC7950 {
+			// TTP compares the keyword only: an extension named
+			// container counts.
+			return yangDataKeywords[st.kw]
+		}
+		return st.pref == "" && (yangDataKeywords[st.kw] || yangRFC7950DataKeywords[st.kw])
+	}
 	entries, err := fsys.ReadDir(dir)
 	if err != nil {
 		return "", osError(err, dir)
@@ -190,7 +236,7 @@ func MakeYangsonLibrary(fsys FileSystem, dir string) (string, error) {
 			switch {
 			case rev == "" && sst.kw == "revision":
 				rev = sst.argument()
-			case importOnly && yangDataKeywords[sst.kw]:
+			case importOnly && isData(sst):
 				importOnly = false
 			case sst.kw == "feature":
 				features = append(features, sst.argument())
@@ -243,7 +289,15 @@ func MakeYangsonLibrary(fsys FileSystem, dir string) (string, error) {
 			if m.hasRev[i] && inc[1] != srec.rev {
 				return "", &PythonError{Type: "TypeError", Message: "the JSON object must be str, bytes or bytearray, not int"}
 			}
-			impOnly = impOnly || srec.importOnly
+			if opts.RFC7950 {
+				// Data in the module or any submodule makes it
+				// implemented.
+				impOnly = impOnly && srec.importOnly
+			} else {
+				// TTP: a submodule without data makes the module
+				// import-only.
+				impOnly = impOnly || srec.importOnly
+			}
 			fts = append(fts, srec.features...)
 			sarr = append(sarr, orderedJSON{{"name", inc[0]}, {"revision", srec.rev}})
 		}
@@ -322,6 +376,7 @@ type yangsonImport struct {
 
 // YangsonModel is a data model loaded as yangson's DataModel loads it.
 type YangsonModel struct {
+	opts        YangsonOptions
 	ms          *ModuleSet
 	v           *Validator
 	modules     []*yangsonModule // the library's modules, in order
@@ -357,6 +412,12 @@ type YangsonModel struct {
 // Python TTP reports in its result; a model gottp can't load the way
 // yangson does is an *UnsupportedError or another error.
 func LoadYangsonModel(fsys FileSystem, library, dir string) (*YangsonModel, error) {
+	return LoadYangsonModelWith(fsys, library, dir, YangsonOptions{})
+}
+
+// LoadYangsonModelWith is LoadYangsonModel with opts (see
+// YangsonOptions).
+func LoadYangsonModelWith(fsys FileSystem, library, dir string, opts YangsonOptions) (*YangsonModel, error) {
 	if err := checkUnicodeVersion(unicode.Version); err != nil {
 		return nil, err
 	}
@@ -373,7 +434,7 @@ func LoadYangsonModel(fsys FileSystem, library, dir string) (*YangsonModel, erro
 		// doesn't read it as Python does.
 		return nil, unsupported("the YANG library is JSON Python reads and Go doesn't: %v", err)
 	}
-	m := &YangsonModel{byName: map[string]*yangsonModule{}, implemented: map[string]bool{}}
+	m := &YangsonModel{byName: map[string]*yangsonModule{}, implemented: map[string]bool{}, opts: opts}
 	missing := func(key string) error {
 		return yangsonError("BadYangLibraryData", "missing %s", pyStrRepr(key))
 	}
@@ -661,12 +722,17 @@ func (m *YangsonModel) build() error {
 				m.hasAnnotations = m.hasAnnotations || hasAnnotation(sm.stmt)
 			}
 		}
-		if ym.hasDeviation {
-			return unsupported("module %s has a deviation statement, which gottp's port of validate_yangson doesn't apply as yangson does", ym.name)
+		if ym.hasDeviation && !ym.implement {
+			// yangson applies only an implemented module's deviations;
+			// goyang, which gottp loads the modules with, applies every
+			// module's.
+			return unsupported("module %s has a deviation statement, but the YANG library lists it import-only, and yangson applies only an implemented module's deviations: list %s with conformance-type implement", ym.name, ym.name)
 		}
 		for _, sm := range ym.submodules {
 			if sm.hasDeviation {
-				return unsupported("submodule %s has a deviation statement, which gottp's port of validate_yangson doesn't apply as yangson does", sm.name)
+				// yangson applies them with the module's, in an order
+				// gottp's port doesn't follow.
+				return unsupported("submodule %s has a deviation statement, and gottp's port of validate_yangson applies only a module's own deviations: move the deviation into module %s", sm.name, ym.name)
 			}
 			if err := ms.AddModule(sm.name, sm.text); err != nil {
 				return goyangError(err)

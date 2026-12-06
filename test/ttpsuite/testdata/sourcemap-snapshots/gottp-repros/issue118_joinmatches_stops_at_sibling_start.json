@@ -1,13 +1,13 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"vrfs","PatternIndex":0,"Variables":{"name":{"StartCol":4,"EndCol":5}},"ResultPath":"vrfs"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"imp","PatternIndex":0,"Variables":{},"ResultPath":"vrfs.imp"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":4,"GroupName":"imp","PatternIndex":1,"Variables":{"rt":{"StartCol":3,"EndCol":4}},"ResultPath":"vrfs.imp"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":4,"GroupName":"imp","PatternIndex":1,"Variables":{"rt":{"StartCol":3,"EndCol":4}},"ResultPath":"vrfs.imp"}]},
-   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"exp","PatternIndex":0,"Variables":{},"ResultPath":"vrfs.exp"}]},
-   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":4,"GroupName":"exp","PatternIndex":1,"Variables":{"rt":{"StartCol":3,"EndCol":4}},"ResultPath":"vrfs.exp"}]},
-   {"LineNumber":6,"Matched":true,"Matches":[{"StartCol":0,"EndCol":4,"GroupName":"exp","PatternIndex":1,"Variables":{"rt":{"StartCol":3,"EndCol":4}},"ResultPath":"vrfs.exp"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"vrfs","PatternIndex":0,"Variables":{"name":{"StartCol":4,"EndCol":5}},"ResultPath":"vrfs","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"imp","PatternIndex":0,"Variables":{},"ResultPath":"vrfs.imp","TemplateLine":4}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":4,"GroupName":"imp","PatternIndex":1,"Variables":{"rt":{"StartCol":3,"EndCol":4}},"ResultPath":"vrfs.imp","TemplateLine":5}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":4,"GroupName":"imp","PatternIndex":1,"Variables":{"rt":{"StartCol":3,"EndCol":4}},"ResultPath":"vrfs.imp","TemplateLine":5}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"exp","PatternIndex":0,"Variables":{},"ResultPath":"vrfs.exp","TemplateLine":8}]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":4,"GroupName":"exp","PatternIndex":1,"Variables":{"rt":{"StartCol":3,"EndCol":4}},"ResultPath":"vrfs.exp","TemplateLine":9}]},
+   {"LineNumber":6,"Matched":true,"Matches":[{"StartCol":0,"EndCol":4,"GroupName":"exp","PatternIndex":1,"Variables":{"rt":{"StartCol":3,"EndCol":4}},"ResultPath":"vrfs.exp","TemplateLine":9}]},
    {"LineNumber":7,"Matched":false,"Matches":[]}
   ]
  }

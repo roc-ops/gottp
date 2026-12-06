@@ -1,0 +1,53 @@
+cmts-a#show cable modem verbose 
+
+MAC Address                                      :0211.2233.4401
+IP Address                                       :192.0.2.11
+MAC Status                                       :online(pt)
+CM-ID                                            :5
+Prim Sid                                         :55
+Service-Group                                    :FN1
+Upstream Channel Set                             :1:0/0.3/0, 1:0/0.1/0, 1:0/0.2/0, 1:0/0.0/0, 1:0/0.0w(12,13)
+Unusable channel list                            :
+Upstream Channel                                 :1:0/0.0/0       1:0/0.1/0       1:0/0.2/0       1:0/0.3/0       1:0/0.0w        
+Ranging Status                                   :RNG_SUCCESS     RNG_SUCCESS     RNG_SUCCESS     RNG_SUCCESS     RNG_SUCCESS     
+Upstream SNR (dB)                                :42.1            42.1            42.1            42.1            44.9            
+Received Power (dBmV)                            : 6.2             6.7             6.0             6.2             0.2            
+Reported Max Total Power Output (dBmV)           :65.0            
+Timing Offset                                    :1531
+Received Power                                   :6 dBmV
+Extended Upstream Transmit Power                 :61
+Capabilities                                     :{Frag=Y, Concat=Y, PHS=Y, Priv=BPI+}
+DSID Capability (Usage)                          :{Total=64(1), Reseq=48(1), Mcast=63(0), 40, MDF=0}
+Errors                                           :0 CRCs,0 HCSes
+Total US Data                                    :1075 packets,196224 bytes
+      US v6Data                                  :5 packets,683 bytes
+Total Time Online                                :0 d, 0 h, 11 m, 54 s
+Configuration file name                          :lab-nobpi.bin 
+sysDescr                                         :PacketCable 2.0 EDVA <<HW_REV: 150.12; VENDOR: HNI; BOOTR: CGR2.86C.658081; SW_REV: 7.1.6-r2; MODEL: HD-220V2>> 
+
+**************************************************************************************************
+
+MAC Address                                      :0211.2233.4402
+IP Address                                       :192.0.2.12
+MAC Status                                       :online(pt)
+CM-ID                                            :5
+Prim Sid                                         :55
+Service-Group                                    :FN1
+Upstream Channel Set                             :1:0/0.3/0, 1:0/0.1/0, 1:0/0.2/0, 1:0/0.0/0, 1:0/0.0w(12,13)
+Unusable channel list                            :
+Upstream Channel                                 :1:0/0.0/0       1:0/0.1/0       1:0/0.2/0       1:0/0.3/0       1:0/0.0w        
+Ranging Status                                   :RNG_SUCCESS     RNG_SUCCESS     RNG_SUCCESS     RNG_SUCCESS     RNG_SUCCESS     
+Upstream SNR (dB)                                :42.1            42.1            42.1            42.1            44.9            
+Received Power (dBmV)                            : 6.2             6.7             6.0             6.2             0.2            
+Reported Max Total Power Output (dBmV)           :65.0            
+Timing Offset                                    :1531
+Received Power                                   :6 dBmV
+Extended Upstream Transmit Power                 :-
+Capabilities                                     :{Frag=Y, Concat=Y, PHS=Y, Priv=BPI+}
+DSID Capability (Usage)                          :{Total=64(1), Reseq=48(1), Mcast=63(0), 40, MDF=0}
+Errors                                           :0 CRCs,0 HCSes
+Total US Data                                    :1075 packets,196224 bytes
+      US v6Data                                  :5 packets,683 bytes
+Total Time Online                                :0 d, 0 h, 11 m, 54 s
+Configuration file name                          :lab-nobpi.bin 
+sysDescr                                         :PacketCable 2.0 EDVA <<HW_REV: 150.12; VENDOR: HNI; BOOTR: CGR2.86C.658081; SW_REV: 7.1.6-r2; MODEL: HD-220V2>> 

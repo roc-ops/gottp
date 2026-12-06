@@ -3,15 +3,15 @@
   "../gottp-repros/issue246_interfaces.extended": {
    "file": "../gottp-repros/issue246_interfaces.extended",
    "lines": [
-    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"interfaces","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":19}},"ResultPath":"interfaces[0]"}]},
+    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"interfaces","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":19}},"ResultPath":"interfaces[0]","TemplateLine":2}]},
     {"LineNumber":1,"Matched":false,"Matches":[]},
-    {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":26,"GroupName":"interfaces","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":26}},"ResultPath":"interfaces[1]"}]},
+    {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":26,"GroupName":"interfaces","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":26}},"ResultPath":"interfaces[1]","TemplateLine":2}]},
     {"LineNumber":3,"Matched":false,"Matches":[]},
     {"LineNumber":4,"Matched":false,"Matches":[]}
    ]
   },
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"vlans","PatternIndex":0,"Variables":{"vlan":{"StartCol":5,"EndCol":7}},"ResultPath":"vlans"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"vlans","PatternIndex":0,"Variables":{"vlan":{"StartCol":5,"EndCol":7}},"ResultPath":"vlans","TemplateLine":5}]},
    {"LineNumber":1,"Matched":false,"Matches":[]},
    {"LineNumber":2,"Matched":false,"Matches":[]}
   ]

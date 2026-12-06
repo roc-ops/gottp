@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/roc-ops/gottp/api/python"
@@ -19,6 +20,8 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/sandbox"
+	"github.com/roc-ops/gottp/internal/smhook"
+	"github.com/roc-ops/gottp/internal/tmpllayout"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -86,7 +89,9 @@ func CompileTemplate(templateText string) (*CompiledTemplate, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newCompiledTemplate(ct), nil
+	result := newCompiledTemplate(ct)
+	result.source = templateText
+	return result, nil
 }
 
 // CompileOptions contains options for template compilation.
@@ -318,7 +323,9 @@ func CompileTemplateWithOptions(templateText string, options *CompileOptions) (*
 	if err != nil {
 		return nil, err
 	}
-	return withCompileFunctions(newCompiledTemplate(ct), options)
+	result := newCompiledTemplate(ct)
+	result.source = templateText
+	return withCompileFunctions(result, options)
 }
 
 // withCompileFunctions bakes options.Functions into result, checking the
@@ -423,6 +430,24 @@ type CompiledTemplate struct {
 	macroLimits macro.Limits
 	// vars are CompileOptions.Vars.
 	vars map[string]interface{}
+	// source is the template text CompileTemplate or
+	// CompileTemplateWithOptions compiled, whose lines
+	// MatchMapping.TemplateLine counts; "" for a template loaded from a
+	// save, which doesn't keep it. layout is where the template's groups
+	// and patterns stand in it (templateLayout), made on first use.
+	source     string
+	layoutOnce sync.Once
+	layout     *tmpllayout.Layout
+}
+
+// templateLayout returns where ct's groups and patterns stand in its
+// source text, or nil when ct has none (it was loaded from a save).
+func (ct *CompiledTemplate) templateLayout() *tmpllayout.Layout {
+	if ct == nil || ct.source == "" {
+		return nil
+	}
+	ct.layoutOnce.Do(func() { ct.layout = tmpllayout.Analyze(ct.source, ct.compiled) })
+	return ct.layout
 }
 
 func newCompiledTemplate(ct *compiler.CompiledTemplate) *CompiledTemplate {
@@ -484,6 +509,9 @@ type parseTarget struct {
 	// defaults are the CompileOptions.Vars the template's <vars> don't
 	// set, which a parse's vars override.
 	defaults map[string]interface{}
+	// tmpl is the template the target is (or is a child template of),
+	// whose layout gives MatchMapping.TemplateLine; nil gives none.
+	tmpl *CompiledTemplate
 }
 
 // defaultVars returns the variables of vars that the template ct doesn't
@@ -525,6 +553,7 @@ func (ct *CompiledTemplate) targets() ([]parseTarget, bool) {
 			rt:       rt,
 			groups:   ct.compiled.Groups,
 			defaults: defaultVars(ct.vars, ct.compiled),
+			tmpl:     ct,
 		}}, false
 	}
 	targets := make([]parseTarget, len(children))
@@ -537,6 +566,7 @@ func (ct *CompiledTemplate) targets() ([]parseTarget, bool) {
 			groups:   c.Compiled.Groups,
 			own:      c.Own,
 			defaults: defaultVars(ct.vars, c.Compiled),
+			tmpl:     ct,
 		}
 	}
 	return targets, true
@@ -701,6 +731,40 @@ type MatchMapping struct {
 	// apart two children with one name. It is 0 (and left out of JSON) for
 	// the first child and for a template without child templates.
 	TemplateIndex int `json:",omitempty"`
+	// TemplateLine is the 1-based line, in the template text compiled
+	// (CompileTemplate, CompileTemplateWithOptions), of the template line
+	// whose pattern matched: the line PatternIndex counts in GroupName's
+	// group, found as gottp's parser package (gate 1) finds it. A
+	// {{ _headers_ }} line's match of a table's header row has it too. It
+	// is 0 (and left out of JSON) when the line can't be found, and for a
+	// template loaded from a save (LoadCompiledTemplate), which keeps no
+	// template text.
+	TemplateLine int `json:",omitempty"`
+}
+
+func init() {
+	smhook.Compiled = func(ct any) *compiler.CompiledTemplate {
+		if c, ok := ct.(*CompiledTemplate); ok && c != nil {
+			return c.compiled
+		}
+		return nil
+	}
+	smhook.Parse = func(ct any, inputs map[string]string, opts any) (*compiled.SourceMap, error) {
+		c, ok := ct.(*CompiledTemplate)
+		if !ok || c == nil {
+			return nil, fmt.Errorf("smhook.Parse: %T is not a *gottp.CompiledTemplate", ct)
+		}
+		po, _ := opts.(*ParseOptions)
+		targets, children := c.targets()
+		var sm *compiled.SourceMap
+		if _, err := parseTargetsDetail(targets, children, Inputs(inputs), nil, po, true, &sm); err != nil {
+			return nil, err
+		}
+		if sm == nil {
+			sm = &compiled.SourceMap{Inputs: map[string]*compiled.InputSourceMap{}}
+		}
+		return sm, nil
+	}
 }
 
 // VarRange represents the character range for a variable within a match
@@ -901,6 +965,13 @@ func (ct *CompiledTemplate) ParseWithValidation(inputs Inputs, vars Vars, option
 // parsed before any template's outputs run, as in Python TTP, so a
 // deepdiff template_before can name any child (DeferredTemplates).
 func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars, options *ParseOptions, validate bool) (res *ParseResult, err error) {
+	return parseTargetsDetail(targets, children, inputs, vars, options, validate, nil)
+}
+
+// parseTargetsDetail is parseTargets. With detail set it also turns source
+// maps on with ParseOptions.SourceMapDetail and stores the internal source
+// map in *detail, for gottp's parser package (internal/smhook).
+func parseTargetsDetail(targets []parseTarget, children bool, inputs Inputs, vars Vars, options *ParseOptions, validate bool, detail **compiled.SourceMap) (res *ParseResult, err error) {
 	inputMap := make(map[string]string, len(inputs))
 	for k, v := range inputs {
 		inputMap[k] = v
@@ -919,6 +990,10 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 		return nil, err
 	}
 	defer opts.Shared.Release()
+	if detail != nil {
+		opts.EnableSourceMap = true
+		opts.SourceMapDetail = true
+	}
 	if opts.KeyOrder == nil {
 		// Recorded where the template shows it: its outputs and macros,
 		// and functions whose results depend on it (NeedsKeyOrder).
@@ -976,11 +1051,14 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 		if err != nil {
 			return nil, err
 		}
+		if detail != nil {
+			*detail = sm
+		}
 		return &ParseResult{
 			Data:              shapeResults(structure, false, targets, datas, opts.KeyOrder),
 			KeyOrder:          keyOrder,
 			ValidationResults: validationResults,
-			SourceMap:         convertSourceMap(sm),
+			SourceMap:         convertSourceMap(sm, targets[0].tmpl),
 			KeyFields:         keyFields,
 		}, nil
 	}
@@ -1059,7 +1137,10 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 		return nil, fmt.Errorf("template %q: %w", targets[failed].name, err)
 	}
 	result.Data = shapeResults(structure, true, targets, datas, opts.KeyOrder)
-	result.SourceMap = convertSourceMap(merged)
+	result.SourceMap = convertSourceMap(merged, targets[0].tmpl)
+	if detail != nil {
+		*detail = merged
+	}
 	return result, nil
 }
 
@@ -1262,80 +1343,50 @@ type Inputs map[string]string
 // Vars represents template variables
 type Vars map[string]interface{}
 
-// loadYANGModules loads YANG modules from YANGModules structure
-// All modules are parsed first, then processed together to resolve dependencies
+// loadYANGModules loads YANG modules from YANGModules structure, through
+// yang.BuildModuleSet (which the public yang package uses too). All modules
+// are parsed first, then processed together to resolve dependencies.
 func loadYANGModules(yangMods *YANGModules) (*yang.ModuleSet, error) {
-	moduleSet := yang.NewModuleSet()
-
-	// First, parse all modules (don't process yet to allow dependencies to be added)
-	// We'll collect parse errors but continue to parse all modules
-	var parseErrors []error
+	var srcs []yang.Source
 
 	// Load modules from strings
-	if yangMods.Modules != nil {
-		for name, content := range yangMods.Modules {
-			if err := moduleSet.AddModule(name, content); err != nil {
-				// Continue parsing other modules even if one fails
-				// We'll process all together at the end
-				parseErrors = append(parseErrors, fmt.Errorf("failed to add module '%s': %w", name, err))
-			}
-		}
+	for name, content := range yangMods.Modules {
+		srcs = append(srcs, yang.Source{Name: name, Content: content})
 	}
 
 	// Load modules from files
-	if yangMods.Files != nil {
-		for _, filePath := range yangMods.Files {
-			content, err := yang.LoadModuleFromFile(filePath)
-			if err != nil {
-				parseErrors = append(parseErrors, fmt.Errorf("failed to load module from file '%s': %w", filePath, err))
-				continue
-			}
-			// Extract module name from content
-			moduleName, err := yang.ExtractModuleName(content)
-			if err != nil {
-				parseErrors = append(parseErrors, fmt.Errorf("failed to extract module name from file '%s': %w", filePath, err))
-				continue
-			}
-			if err := moduleSet.AddModule(moduleName, content); err != nil {
-				parseErrors = append(parseErrors, fmt.Errorf("failed to add module '%s' from file '%s': %w", moduleName, filePath, err))
-			}
+	for _, filePath := range yangMods.Files {
+		content, err := yang.LoadModuleFromFile(filePath)
+		if err != nil {
+			srcs = append(srcs, yang.Source{Err: fmt.Errorf("failed to load module from file '%s': %w", filePath, err)})
+			continue
 		}
+		// Extract module name from content
+		moduleName, err := yang.ExtractModuleName(content)
+		if err != nil {
+			srcs = append(srcs, yang.Source{Err: fmt.Errorf("failed to extract module name from file '%s': %w", filePath, err)})
+			continue
+		}
+		srcs = append(srcs, yang.Source{Name: moduleName, Content: content, Origin: fmt.Sprintf("file '%s'", filePath)})
 	}
 
 	// Load modules from URLs
-	if yangMods.URLs != nil {
-		for _, url := range yangMods.URLs {
-			content, err := yang.LoadModuleFromURL(url)
-			if err != nil {
-				parseErrors = append(parseErrors, fmt.Errorf("failed to load module from URL '%s': %w", url, err))
-				continue
-			}
-			// Extract module name from content
-			moduleName, err := yang.ExtractModuleName(content)
-			if err != nil {
-				parseErrors = append(parseErrors, fmt.Errorf("failed to extract module name from URL '%s': %w", url, err))
-				continue
-			}
-			if err := moduleSet.AddModule(moduleName, content); err != nil {
-				parseErrors = append(parseErrors, fmt.Errorf("failed to add module '%s' from URL '%s': %w", moduleName, url, err))
-			}
+	for _, url := range yangMods.URLs {
+		content, err := yang.LoadModuleFromURL(url)
+		if err != nil {
+			srcs = append(srcs, yang.Source{Err: fmt.Errorf("failed to load module from URL '%s': %w", url, err)})
+			continue
 		}
+		// Extract module name from content
+		moduleName, err := yang.ExtractModuleName(content)
+		if err != nil {
+			srcs = append(srcs, yang.Source{Err: fmt.Errorf("failed to extract module name from URL '%s': %w", url, err)})
+			continue
+		}
+		srcs = append(srcs, yang.Source{Name: moduleName, Content: content, Origin: fmt.Sprintf("URL '%s'", url)})
 	}
 
-	// If we had parse errors, return them
-	if len(parseErrors) > 0 {
-		return nil, fmt.Errorf("failed to parse some YANG modules: %v", parseErrors)
-	}
-
-	// Now process all modules together to resolve dependencies
-	// This ensures dependencies are available regardless of the order modules were added
-	if err := moduleSet.ProcessAllModules(); err != nil {
-		return nil, err
-	}
-	// A name no module defines is a warning in each yang= group's results.
-	moduleSet.SetFeatures(yangMods.Features)
-
-	return moduleSet, nil
+	return yang.BuildModuleSet(srcs, yangMods.Features)
 }
 
 // YANGModules represents YANG modules for validation. Each source may hold
@@ -1543,6 +1594,8 @@ type Runtime struct {
 	// a parse runs instead of runtime (CompiledTemplate.Parse); nil for a
 	// template without.
 	children []parseTarget
+	// tmpl is the template r runs, for MatchMapping.TemplateLine.
+	tmpl *CompiledTemplate
 }
 
 // targets returns the templates a parse on r runs, and whether they are
@@ -1551,7 +1604,7 @@ func (r *Runtime) targets() ([]parseTarget, bool) {
 	if r.children != nil {
 		return r.children, true
 	}
-	return []parseTarget{{name: r.name, rt: r.runtime, groups: r.groups, defaults: r.defaults}}, false
+	return []parseTarget{{name: r.name, rt: r.runtime, groups: r.groups, defaults: r.defaults, tmpl: r.tmpl}}, false
 }
 
 // MacroRegistry provides access to register native Go macros
@@ -1621,6 +1674,7 @@ func (ct *CompiledTemplate) NewRuntime() *Runtime {
 		groups:   ct.compiled.Groups,
 		name:     ct.compiled.Name,
 		defaults: defaultVars(ct.vars, ct.compiled),
+		tmpl:     ct,
 	}
 	r.runtime.SetMacroLimits(ct.macroLimits)
 	if targets, children := ct.targets(); children {
@@ -2235,11 +2289,14 @@ func convertFunctions(fns *Functions) *compiled.RuntimeFunctions {
 	return rf
 }
 
-// convertSourceMap converts internal source map to public source map
-func convertSourceMap(internal *compiled.SourceMap) *SourceMap {
+// convertSourceMap converts internal source map to public source map. tmpl
+// is the template parsed, whose layout gives each match's TemplateLine (nil
+// gives none).
+func convertSourceMap(internal *compiled.SourceMap, tmpl *CompiledTemplate) *SourceMap {
 	if internal == nil {
 		return nil
 	}
+	layout := tmpl.templateLayout()
 
 	public := &SourceMap{
 		Inputs: make(map[string]*InputSourceMap),
@@ -2267,6 +2324,7 @@ func convertSourceMap(internal *compiled.SourceMap) *SourceMap {
 					ResultPath:    internalMatch.ResultPath,
 					Template:      internalMatch.Template,
 					TemplateIndex: internalMatch.TemplateIndex,
+					TemplateLine:  layout.LineOf(internalMatch.Group, internalMatch.PatternIndex),
 					Variables:     make(map[string]*VarRange),
 				}
 

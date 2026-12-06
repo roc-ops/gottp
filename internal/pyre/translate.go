@@ -32,6 +32,10 @@ const (
 	// (?a), are written as marker runes the VM reads as those assertions,
 	// and Go's \b and \B are read as Python's Unicode ones.
 	outVM
+	// outInline rejects the Go-only syntax pyre otherwise keeps (\p{...},
+	// \P{...}, \z, (?<name>...)), every global flag and every named
+	// group, for CheckInline.
+	outInline
 )
 
 // The marker runes of outVM, each written twice (markerText) so that Go's
@@ -69,7 +73,7 @@ type translation struct {
 
 // translate writes the Go syntax of src with the options out.
 func translate(src string, out int) (translation, error) {
-	t := &translator{src: src, uni: out&outUni != 0, vm: out&outVM != 0}
+	t := &translator{src: src, uni: out&outUni != 0, vm: out&outVM != 0, inline: out&outInline != 0}
 	t.out.Grow(len(src) + 8)
 	if err := t.run(); err != nil {
 		return translation{}, err
@@ -107,6 +111,8 @@ type translator struct {
 	uni bool
 	// vm is outVM.
 	vm bool
+	// inline is outInline.
+	inline bool
 	// The translation's flags of the same names.
 	uniBoundary, asciiBoundary, nonBoundary, pyDollar, markerClash bool
 	// startFlags are the Go flags of the global flags at the start.
@@ -350,6 +356,12 @@ func (t *translator) group(start int) error {
 	case c == 'P':
 		switch {
 		case t.match('<'):
+			if t.inline {
+				// TTP's line regex names its groups after the line's
+				// variables: a named group there is a redefinition
+				// error or a field of its own.
+				return t.fail(start, "named group (?P<...>) inside a TTP line's regex, whose named groups are its variables: write (?:...)")
+			}
 			name, err := t.groupName(start, '>')
 			if err != nil {
 				return err
@@ -402,6 +414,9 @@ func (t *translator) group(start int) error {
 		}
 		// (?<name>...) is Go's named group, which Python 3.12 rejects;
 		// gottp keeps Go's meaning.
+		if t.inline {
+			return t.fail(start, "(?<name>...) is Go's named group, which Python 3.12 rejects: write (?P<name>...)")
+		}
 		name, err := t.groupName(start, '>')
 		if err != nil {
 			return err
@@ -605,6 +620,9 @@ func goFlags(f string, withI bool) string {
 // meaning for i, m and s (to the end of the enclosing group), as it always
 // had, since a re() regex is never at the start of its line's regex.
 func (t *translator) globalFlags(start int, add string) error {
+	if t.inline {
+		return t.fail(start, "global flags (?%s) inside a larger pattern, which Python 3.12 rejects (\"global flags not at the start of the expression\"): use a scoped group such as (?%s:...)", add, add)
+	}
 	if t.atStart && len(t.frames) == 0 {
 		if strings.Contains(add, "x") {
 			t.mode.verbose = true
@@ -690,6 +708,9 @@ func (t *translator) escape(start int) error {
 	case 'Z', 'z':
 		t.lastAt = true
 		// \z is Go's, which Python 3.12 rejects; gottp keeps it.
+		if c == 'z' && t.inline {
+			return t.fail(start, "bad escape \\z (Go's end of text, which Python 3.12 rejects: write \\Z)")
+		}
 		t.emit(`\z`)
 		return nil
 	case 'p', 'P':
@@ -710,6 +731,9 @@ func (t *translator) escape(start int) error {
 
 // unicodeClass reads Go's \pL or \p{Name} (gottp's extension).
 func (t *translator) unicodeClass(start int, c rune) (string, error) {
+	if t.inline {
+		return "", t.fail(start, "bad escape \\%c (Go's Unicode class, which Python 3.12's re rejects)", c)
+	}
 	if t.match('{') {
 		j := strings.IndexByte(t.src[t.i:], '}')
 		if j < 0 {

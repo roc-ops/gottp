@@ -65,8 +65,10 @@ jobs:
       # Shared-Runtime concurrency is a supported use (#83). test/memory is
       # left out: its allocation thresholds don't hold under race
       # instrumentation (~4x allocations), and it runs without -race above.
+      # -timeout 20m: guard alone takes 450-600 s under -race on a hosted
+      # runner, close to the 10 m default.
       - name: go test -race
-        run: go test -race -count=1 $(go list ./... | grep -v '/test/memory$')
+        run: go test -race -count=1 -timeout 20m $(go list ./... | grep -v '/test/memory$')
 
   staticcheck:
     name: staticcheck
@@ -80,3 +82,78 @@ jobs:
 
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
+
+  # The gottp command is a nested module on Go 1.25 (the engine packages
+  # stay on the root module's Go version). The root jobs don't reach it.
+  cmd-gottp:
+    name: cmd/gottp (Go 1.25)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cmd/gottp
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cmd/gottp/go.mod
+          cache-dependency-path: cmd/gottp/go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test -race
+        run: go test -race -count=1 ./...
+
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
+
+  # The editor: its WebAssembly bridge to the engine (a nested module,
+  # editor/wasm, that the root jobs don't reach) and its Node tests (the
+  # library stores, over fakes of File System Access and IndexedDB).
+  editor:
+    name: editor (WebAssembly bridge, Node tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: editor/wasm/go.mod
+          cache-dependency-path: editor/wasm/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: go vet
+        working-directory: editor/wasm
+        run: go vet ./bridge/... && GOOS=js GOARCH=wasm go vet ./...
+
+      - name: bridge tests
+        working-directory: editor/wasm
+        run: go test -race -count=1 ./bridge/...
+
+      - name: staticcheck
+        working-directory: editor/wasm
+        run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./bridge/...
+
+      # Build products must not come back into git (#425), for example
+      # through a merge that keeps a branch's old copy.
+      - name: No committed build products
+        run: |
+          if [ -n "$(git ls-files '*.wasm' editor/wasm_exec.js)" ]; then
+            echo "::error::build products are committed (#425): $(git ls-files '*.wasm' editor/wasm_exec.js)"
+            exit 1
+          fi
+
+      # gottp.wasm is not committed (#425): build it for the Node tests that
+      # run the real engine. With CI set, engine.js fails them, rather than
+      # skipping them, when it is missing.
+      - name: Build editor/gottp.wasm
+        run: |
+          make -C editor wasm
+          ls -l editor/gottp.wasm
+
+      - name: Node tests
+        run: node --test editor/test/*.test.js

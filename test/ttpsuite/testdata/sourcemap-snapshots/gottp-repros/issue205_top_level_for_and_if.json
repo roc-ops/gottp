@@ -1,9 +1,9 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":17,"GroupName":"interfaces","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":17}},"ResultPath":"interfaces[0]"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":17,"GroupName":"interfaces","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":17}},"ResultPath":"interfaces[1]"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces[2]"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":17,"GroupName":"interfaces","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":17}},"ResultPath":"interfaces[0]","TemplateLine":14}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":17,"GroupName":"interfaces","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":17}},"ResultPath":"interfaces[1]","TemplateLine":14}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces","PatternIndex":0,"Variables":{"intf":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces[2]","TemplateLine":14}]},
    {"LineNumber":3,"Matched":false,"Matches":[]}
   ]
  }

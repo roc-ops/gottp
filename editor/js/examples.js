@@ -194,6 +194,28 @@ version: 7.3.2`,
 MAC Address    IP Address      US             DS           MAC         Prim RxPwr  Timing Num  BPI RPHY MAC {{ _start_ }}
                                Intf           Intf         Status      Sid  (dBmv) Offset CPEs Enb Node Dom {{ _start_ }}
 </group>`
+    },
+
+    // Several named inputs (one tab each): a group's input="…" says which
+    // input it parses. inputs replaces data's single Default_Input.
+    multi_input: {
+        name: 'Multiple inputs',
+        description: 'Route groups to named inputs with input=',
+        data: `hostname edge-1.example.net
+`,
+        inputs: {
+            system: `hostname edge-1.example.net
+`,
+            arp: `Internet  198.51.100.7  0  0050.56a3.0001  ARPA  Gi0/1
+Internet  198.51.100.8  4  0050.56a3.0002  ARPA  Gi0/2
+`
+        },
+        template: `<group name="device" input="system">
+hostname {{ hostname }}
+</group>
+<group name="arp*" input="arp">
+Internet  {{ ip }}  {{ age }}  {{ mac }}  ARPA  {{ interface }}
+</group>`
     }
 };
 

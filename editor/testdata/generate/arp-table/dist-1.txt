@@ -1,0 +1,4 @@
+Protocol  Address          Age (min)  Hardware Addr   Type   Interface
+Internet  192.0.2.10              5   0200.5e00.0010  ARPA   Vlan10
+Internet  192.0.2.11              -   0200.5e00.0011  ARPA   Vlan10
+Internet  198.51.100.20          12   0200.5e00.0020  ARPA   GigabitEthernet0/1

@@ -4,6 +4,9 @@ on:
   # Runs on pushes targeting the default branch
   push:
     branches: ["main"]
+    # A release tag (vX.Y.Z) deploys the editor built with that version, so
+    # the deployed editor can approve.
+    tags: ["v*"]
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
@@ -25,17 +28,68 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # The tags, to find the release tag of the commit deployed.
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version: '1.24'
+          cache-dependency-path: editor/wasm/go.sum
 
+      # The editor stamps approvals with GOTTP_VERSION (bridge.Version). It
+      # is the release tag: the tag pushed, or the release tag (vX.Y.Z) on
+      # the commit deployed from main. With no release tag on the commit,
+      # the build is a development build, which shows an approval's diff but
+      # refuses to approve, as an untagged gottp does: a stamp must name a
+      # released engine.
+      - name: Find the release version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            v="${GITHUB_REF#refs/tags/}"
+          else
+            v="$(git tag --points-at HEAD --list 'v[0-9]*' | sort -V | tail -n 1)"
+          fi
+          if [[ -n "$v" && ! "$v" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$v is not a release tag (vX.Y.Z)"
+            exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [[ -z "$v" ]]; then
+            echo "::warning::$GITHUB_SHA has no release tag: deploying a development build of the editor, which can't approve"
+            echo "Deployed a **development build** of the editor (no release tag on $GITHUB_SHA): it shows approvals' diffs but refuses to approve." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Deployed the editor built as gottp **$v**: it approves with that version." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # gottp.wasm and wasm_exec.js are not committed (#425): the deploy
+      # builds them, before the stamp step and the upload.
       - name: Build WASM files
         working-directory: editor
+        env:
+          GOTTP_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          make build
+          make build GOTTP_VERSION="$GOTTP_VERSION"
           ls -la gottp.wasm wasm_exec.js
+
+      # Cache-busting: index.html loads every local script and stylesheet
+      # with ?v=dev, and wasm-bridge.js passes the same stamp on to
+      # wasm_exec.js and gottp.wasm. The deploy stamps them with the commit,
+      # so a browser holding files of an earlier deploy fetches this one's
+      # instead of mixing old and new modules.
+      - name: Stamp the editor's URLs with the commit
+        working-directory: editor
+        run: |
+          stamp="${GITHUB_SHA::12}"
+          n="$(grep -c '?v=dev"' index.html || true)"
+          sed -i "s/?v=dev\"/?v=${stamp}\"/g" index.html
+          if [[ "$n" -lt 2 ]] || grep -q '?v=dev"' index.html; then
+            echo "::error file=editor/index.html::the build stamp ?v=dev wasn't found on the scripts, or is left over"
+            exit 1
+          fi
+          echo "Stamped $n editor URLs with ?v=$stamp"
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

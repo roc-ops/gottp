@@ -1,0 +1,37 @@
+{
+  "version": 4,
+  "description": "Version 3 plus legend lookups and named regexes from roc-ops/gottp#561 (2026-12-04): a <lookup> holding a flat text -> text table whose every KEY -> meaning pair is written \"KEY - meaning\" in a line a void group of the same template ignores in at least one sample, read only by lookup(\"NAME\", add_field=\"FIELD\"); and <vars> holding only regex strings that compile in gottp and Python TTP, each used only as re(\"NAME\"). Constants, set and getters in <vars> stay out. Also one <doc> of notes for people at the top of the template, outside groups, from roc-ops/gottp#562 (2026-12-04): its text is never read for meaning.",
+  "tags": ["template", "group", "lookup", "vars", "doc"],
+  "tag_conditions": {
+    "lookup": "sample-legend",
+    "vars": "named-regexes",
+    "doc": "top-of-template"
+  },
+  "template_attributes": [],
+  "group_attributes": {
+    "name": [],
+    "void": [""],
+    "method": ["table"],
+    "yang": [],
+    "input": []
+  },
+  "group_attribute_conditions": {
+    "input": "input-routing"
+  },
+  "max_group_depth": 3,
+  "functions": [
+    "_start_", "_end_", "_exact_",
+    "DIGIT", "WORD", "PHRASE", "ORPHRASE", "ROW", "IP", "IPV6", "PREFIX", "PREFIXV6", "MAC", "re",
+    "ignore",
+    "joinmatches", "to_list",
+    "to_int", "to_float",
+    "exclude",
+    "lookup"
+  ],
+  "conditions": {
+    "re": "literal-argument",
+    "ignore": "void-group-only",
+    "exclude": "ignored-header-text",
+    "lookup": "add-field"
+  }
+}

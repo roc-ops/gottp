@@ -243,6 +243,14 @@ func MergeSourceMap(dst, src *SourceMap, template string, index int) {
 	if dst.Inputs == nil {
 		dst.Inputs = make(map[string]*InputSourceMap)
 	}
+	if src.Detail != nil {
+		if dst.Detail == nil {
+			dst.Detail = make(map[*MatchMapping]*MatchDetail, len(src.Detail))
+		}
+		for m, d := range src.Detail {
+			dst.Detail[m] = d
+		}
+	}
 	keys := make([]string, 0, len(src.Inputs))
 	for key := range src.Inputs {
 		keys = append(keys, key)
@@ -264,6 +272,12 @@ func MergeSourceMap(dst, src *SourceMap, template string, index int) {
 		for n := 1; have != nil && (have.data != in.data || have.File != in.File); n++ {
 			target = name + "\x00" + strconv.Itoa(n)
 			have = dst.Inputs[target]
+		}
+		if u := src.Unused[key]; u != nil {
+			if dst.Unused == nil {
+				dst.Unused = make(map[string][]UnusedMatch)
+			}
+			dst.Unused[target] = append(dst.Unused[target], u...)
 		}
 		if have == nil {
 			dst.Inputs[target] = in

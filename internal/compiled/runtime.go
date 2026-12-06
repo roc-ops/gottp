@@ -702,6 +702,11 @@ type ParseOptions struct {
 	// after them), made by the first; the caller releases it. A parse
 	// without one makes its own.
 	Shared *ParseShared
+	// SourceMapDetail, with EnableSourceMap, also records each match's
+	// compiled group and dropped variables (SourceMap.Detail) and the matches no record took
+	// (SourceMap.Unused), for gottp's
+	// parser package (internal/smhook).
+	SourceMapDetail bool
 }
 
 // Parse executes the compiled template with given inputs and variables.
@@ -1183,15 +1188,27 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 		}
 		return err
 	}
+	// With source map detail, used marks the matches a record took, so
+	// the others are recorded as unused (SourceMap.Unused).
+	var used []bool
+	if obs != nil && obs.detail {
+		used = make([]bool, len(allMatches))
+	}
 	asm := newAssembler(newAsmGroup(group), obs != nil, func(rec asmRecord) error {
 		r.matchCollector.Clear()
 		var smr *smRecord
 		if obs != nil {
-			smr = obs.recordTree(group, allMatches, rec.used)
+			smr = obs.recordTree(group, allMatches, rec.used, rec.dropped)
+			for _, i := range rec.used {
+				if used != nil {
+					used[i] = true
+				}
+			}
 		}
 		return process(rec.result, smr, rec.order)
 	})
 	asm.allOrder = r.keyOrder != nil
+	asm.trackDropped = obs != nil && obs.detail
 	for i, m := range allMatches {
 		if err := asm.add(asmMatch{idx: i, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result, order: m.order}); err != nil {
 			return nil, nil, err
@@ -1199,6 +1216,14 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 	}
 	if err := asm.finish(len(inputData)); err != nil {
 		return nil, nil, err
+	}
+	for i, u := range used {
+		if !u {
+			obs.addUnused(group, &allMatches[i])
+		}
+	}
+	if obs != nil {
+		obs.headerRows(allMatches, func(*patternMatch) *compiler.CompiledGroup { return group })
 	}
 	return r.finishFlat(group, pl, fs, fr, startFound, process)
 }
@@ -1888,6 +1913,8 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 		chainOrder.Set(m, keys)
 	}
 
+	// lookupFields collects the field a built-in lookup's add_field adds.
+	var lookupFields map[string]interface{}
 	for i, c := range calls {
 		funcName := c.Name
 		builtin := false
@@ -2246,8 +2273,16 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 						kwargs["_lookup_args"] = bound
 					}
 				}
-				// Also pass match data for add_field support
-				if matchData != nil {
+				// add_field: the function writes its field into
+				// _match_data. A built-in lookup gets a map of its own,
+				// whose field is added after the variable's value, as
+				// TTP's new_field is: add_field naming the variable
+				// itself gives the table's value (#561).
+				delete(kwargs, "_match_data")
+				if builtin && !r.matchFuncOverridden(funcName) {
+					lookupFields = map[string]interface{}{}
+					kwargs["_match_data"] = lookupFields
+				} else if matchData != nil {
 					kwargs["_match_data"] = matchData
 				}
 			}
@@ -2284,6 +2319,18 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 		// the DNS functions read the value as text, as they did before
 		// to_ip returned objects (#324).
 		newResult, err := fn(match.Textify(result), args, fnKwargs)
+		if len(lookupFields) > 0 && err == nil {
+			if *newFields == nil {
+				*newFields = make(map[string]interface{}, len(lookupFields))
+			}
+			for k, fv := range lookupFields {
+				(*newFields)[k] = lookupField{fv}
+				if !slices.Contains(*newOrder, k) {
+					*newOrder = append(*newOrder, k)
+				}
+			}
+		}
+		lookupFields = nil
 		if err != nil {
 			// A side effect the Sandbox option refuses fails the parse
 			// (sideEffectFunction), as does a case gottp can't do as TTP.
@@ -2329,6 +2376,10 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 
 	return result, nil
 }
+
+// lookupField marks a field a built-in lookup's add_field added in
+// processFunctions' newFields: the table's value, which isn't textified.
+type lookupField struct{ v interface{} }
 
 // textify is match.Textify, for extractMatchTTP, whose parameter match
 // hides the package.
@@ -2586,6 +2637,12 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 		// kept as its text (#324), in the fields a function added too.
 		processedValue = textify(processedValue)
 		for k, v := range newFields {
+			if lf, ok := v.(lookupField); ok {
+				// A table's value holds no ipaddress object, and may
+				// be a dict a macro made cyclic: kept as it is.
+				newFields[k] = lf.v
+				continue
+			}
 			newFields[k] = textify(v)
 		}
 		if err != nil {

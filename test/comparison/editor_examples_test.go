@@ -15,9 +15,12 @@ import (
 // editorExample is one built-in example of the browser editor
 // (editor/js/examples.js), with data and template as the browser sees them.
 type editorExample struct {
-	Key      string
-	Name     string
-	Data     string
+	Key  string
+	Name string
+	Data string
+	// Inputs holds a multi-input example's named inputs (its `inputs:`
+	// map), in file order; nil for a single-input example.
+	Inputs   [][2]string
 	Template string
 }
 
@@ -64,9 +67,64 @@ func loadEditorExamples(t *testing.T) []editorExample {
 			}
 			*field.dst = v
 		}
+		if inputs, err := jsInputs(body); err != nil {
+			t.Fatalf("example %s: %v", ex.Key, err)
+		} else {
+			ex.Inputs = inputs
+		}
 		examples = append(examples, ex)
 	}
 	return examples
+}
+
+// inputNameRe finds each named input inside an example's `inputs:` map.
+var inputNameRe = regexp.MustCompile(`(?m)^\s*(\w+): ` + "`")
+
+// jsInputs returns the named inputs of an example's `inputs: { … }` map,
+// cooked like its data, or nil when it has none.
+func jsInputs(body string) ([][2]string, error) {
+	i := strings.Index(body, "inputs: {")
+	if i < 0 {
+		return nil, nil
+	}
+	rest := body[i+len("inputs: {"):]
+	var out [][2]string
+	for {
+		m := inputNameRe.FindStringSubmatchIndex(rest)
+		if m == nil {
+			break
+		}
+		// Stop at the map's closing brace: a name after it belongs to the
+		// example (template:), not to inputs.
+		if end := strings.Index(rest, "\n        },"); end >= 0 && m[0] > end {
+			break
+		}
+		name := rest[m[2]:m[3]]
+		v, err := jsTemplateLiteral(rest[m[0]:], name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, [2]string{name, v})
+		// Skip past this literal: its opening backtick, body and closing one.
+		start := m[1]
+		close := strings.Index(rest[start:], "`")
+		for close >= 0 && start+close > 0 && rest[start+close-1] == '\\' {
+			next := strings.Index(rest[start+close+1:], "`")
+			if next < 0 {
+				close = -1
+				break
+			}
+			close += next + 1
+		}
+		if close < 0 {
+			return nil, fmt.Errorf("inputs.%s: unterminated template literal", name)
+		}
+		rest = rest[start+close+1:]
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("inputs: map with no named input")
+	}
+	return out, nil
 }
 
 // jsTemplateLiteral returns the cooked value of the template literal that
@@ -120,6 +178,10 @@ func TestEditorExamples(t *testing.T) {
 				// file reads the same as the template the user sees.
 				t.Errorf("template contains a backslash after JS cooking:\n%s", ex.Template)
 			}
+			if ex.Inputs != nil {
+				checkMultiInputExample(t, ex)
+				return
+			}
 			goResult, err := runGoTTP(ex.Template, ex.Data, nil, nil)
 			if err != nil {
 				t.Fatalf("gottp: %v", err)
@@ -135,6 +197,48 @@ func TestEditorExamples(t *testing.T) {
 			}
 			RunComparison(t, "editor_example_"+ex.Key, ex.Template, ex.Data, nil, nil)
 		})
+	}
+}
+
+// checkMultiInputExample runs a multi-input example with all its named
+// inputs, as the editor does: the result captures something and every
+// non-blank line of every input is matched. The Python TTP comparison
+// harness feeds one input only, so it is not compared there.
+func checkMultiInputExample(t *testing.T, ex editorExample) {
+	t.Helper()
+	compiled, err := gottp.CompileTemplate(ex.Template)
+	if err != nil {
+		t.Fatalf("gottp compile: %v", err)
+	}
+	inputs := gottp.Inputs{}
+	for _, in := range ex.Inputs {
+		inputs[in[0]] = in[1]
+	}
+	res, err := compiled.ParseWithValidation(inputs, nil, &gottp.ParseOptions{EnableSourceMap: true})
+	if err != nil {
+		t.Fatalf("gottp parse: %v", err)
+	}
+	js, _ := json.MarshalIndent(res.Data, "", "  ")
+	t.Logf("gottp result:\n%s", js)
+	if isEmptyResult(res.Data) {
+		t.Fatal("gottp result is empty")
+	}
+	for _, in := range ex.Inputs {
+		name, text := in[0], in[1]
+		if res.SourceMap == nil || res.SourceMap.Inputs[name] == nil {
+			t.Fatalf("no source map for input %s", name)
+		}
+		matched := map[int]bool{}
+		for _, lm := range res.SourceMap.Inputs[name].Lines {
+			if lm.Matched {
+				matched[lm.LineNumber] = true
+			}
+		}
+		for i, line := range strings.Split(text, "\n") {
+			if strings.TrimSpace(line) != "" && !matched[i] {
+				t.Errorf("input %s line %d is not matched by any group: %q", name, i+1, line)
+			}
+		}
 	}
 }
 

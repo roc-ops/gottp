@@ -1,0 +1,244 @@
+package library
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"sort"
+	"strings"
+
+	"github.com/roc-ops/gottp/parser"
+)
+
+// Library is a loaded parser library. Every path in it is library-relative
+// and slash-separated.
+type Library struct {
+	Config Config
+	// Platforms are sorted by folder.
+	Platforms []*Platform
+	// Parsers are sorted by folder, across all platforms.
+	Parsers []*parser.Parser
+
+	// unplaced are the parsers that loaded cleanly under a platform folder
+	// whose platform.yaml is missing or broken. They aren't in Parsers,
+	// since their platform can't be confirmed, but the test runner still
+	// checks them.
+	unplaced []*parser.Parser
+}
+
+// Platform is one platform folder.
+type Platform struct {
+	// Dir is the platform folder, the cleaned form of Config.Platform.
+	Dir    string
+	Config PlatformConfig
+	// Versions are the software version folders, library-relative and
+	// sorted, including those with no parsers.
+	Versions []string
+}
+
+// NamespaceBase returns the platform's schema namespace base: its own
+// override, else the library's.
+func (p *Platform) NamespaceBase(lib Config) string {
+	if p.Config.Schema != nil && p.Config.Schema.NamespaceBase != "" {
+		return p.Config.Schema.NamespaceBase
+	}
+	return lib.NamespaceBase()
+}
+
+// NamespaceBase returns the schema namespace base of a parser of the
+// library: its platform's override, else the library's, else
+// DefaultNamespaceBase. It is the base the schema inferrer
+// (parser.InferOptions.NamespaceBase) names the parser's schema with.
+func (l *Library) NamespaceBase(p *parser.Parser) string {
+	for _, plat := range l.Platforms {
+		if plat.Config.Platform == p.Manifest.Platform {
+			return plat.NamespaceBase(l.Config)
+		}
+	}
+	return l.Config.NamespaceBase()
+}
+
+// Load loads the library whose root (holding library.yaml) is the root of
+// fsys. It checks every parser it can, so one broken parser doesn't hide
+// another. On any problem it returns a *parser.LoadError listing every
+// problem sorted by path, each naming its file, together with a Library
+// holding the parsers that loaded cleanly.
+func Load(fsys fs.FS) (*Library, error) {
+	l := &libLoader{fsys: fsys, lib: &Library{}}
+	l.load()
+	if len(l.problems) > 0 {
+		sort.SliceStable(l.problems, func(i, j int) bool { return l.problems[i].Path < l.problems[j].Path })
+		return l.lib, &parser.LoadError{Problems: l.problems}
+	}
+	return l.lib, nil
+}
+
+type libLoader struct {
+	fsys     fs.FS
+	lib      *Library
+	problems []*parser.Problem
+}
+
+func (l *libLoader) fail(path, format string, args ...any) {
+	l.problems = append(l.problems, &parser.Problem{Path: path, Message: fmt.Sprintf(format, args...)})
+}
+
+// dirs lists a folder, reporting unexpected files (any file not in allowed)
+// and returning its sub-folders. It records which allowed files exist.
+func (l *libLoader) dirs(dir string, allowed map[string]bool, level string) (sub []string, files map[string]bool) {
+	files = map[string]bool{}
+	ents, err := fs.ReadDir(l.fsys, dir)
+	if err != nil {
+		l.fail(dir, "cannot read folder: %v", err)
+		return nil, files
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if parser.Ignored(name, e.IsDir()) && (e.IsDir() || strings.HasPrefix(name, ".") || e.Type().IsRegular()) {
+			continue
+		}
+		p := join(dir, name)
+		switch {
+		case e.IsDir():
+			sub = append(sub, name)
+		case !e.Type().IsRegular():
+			l.fail(p, "not a regular file (symlinks and special files are not allowed)")
+		case allowed[name]:
+			files[name] = true
+		default:
+			l.fail(p, "unexpected file in %s", level)
+		}
+	}
+	return sub, files
+}
+
+func join(dir, name string) string {
+	if dir == "." || dir == "" {
+		return name
+	}
+	return dir + "/" + name
+}
+
+func (l *libLoader) load() {
+	platforms, files := l.dirs(".", map[string]bool{LibraryFile: true, GuardFile: true},
+		"the library root (expected library.yaml, guard.yaml and platform folders)")
+	if !files[LibraryFile] {
+		l.fail(LibraryFile, "missing: a library root needs library.yaml")
+	} else if data, err := fs.ReadFile(l.fsys, LibraryFile); err != nil {
+		l.fail(LibraryFile, "cannot read: %v", err)
+	} else if c, err := ParseConfig(data); err != nil {
+		l.fail(LibraryFile, "%v", err)
+	} else {
+		l.lib.Config = *c
+	}
+	for _, dir := range platforms {
+		l.loadPlatform(dir)
+	}
+}
+
+func (l *libLoader) loadPlatform(dir string) {
+	versions, files := l.dirs(dir, map[string]bool{PlatformFile: true},
+		"a platform folder (expected platform.yaml and software version folders)")
+	cfgPath := join(dir, PlatformFile)
+	var cfg *PlatformConfig
+	if !files[PlatformFile] {
+		l.fail(cfgPath, "missing: every platform folder needs platform.yaml")
+	} else if data, err := fs.ReadFile(l.fsys, cfgPath); err != nil {
+		l.fail(cfgPath, "cannot read: %v", err)
+	} else if c, err := ParsePlatformConfig(data); err != nil {
+		l.fail(cfgPath, "%v", err)
+	} else if want := parser.CleanName(c.Platform); want != dir {
+		l.fail(cfgPath, "folder name %q should be %q, the cleaned form of platform %q", dir, want, c.Platform)
+	} else {
+		cfg = c
+	}
+	var plat *Platform
+	if cfg != nil {
+		plat = &Platform{Dir: dir, Config: *cfg}
+		l.lib.Platforms = append(l.lib.Platforms, plat)
+	}
+	for _, v := range versions {
+		vdir := join(dir, v)
+		if plat != nil {
+			plat.Versions = append(plat.Versions, vdir)
+		}
+		l.loadVersion(plat, v, vdir)
+	}
+	if plat != nil {
+		l.checkStems(plat)
+	}
+}
+
+// checkStems refuses a multi-input parser whose name equals a command stem
+// of a single-command parser on the same platform, in any software version
+// folder: a command's schema module is "<platform>-<command_stem>", and a
+// multi-input parser's is "<platform>-<cleaned name>" (ADR 0004), so the
+// two would be one module.
+func (l *libLoader) checkStems(plat *Platform) {
+	single := map[string]string{} // command stem -> the first single-command parser with it
+	var multi []*parser.Parser
+	for _, p := range l.lib.Parsers {
+		if !strings.HasPrefix(p.Dir, plat.Dir+"/") {
+			continue
+		}
+		if p.Manifest.MultiInput() {
+			multi = append(multi, p)
+		} else if _, ok := single[p.Manifest.CommandStem]; !ok {
+			single[p.Manifest.CommandStem] = p.Dir
+		}
+	}
+	for _, p := range multi {
+		if other, ok := single[p.Manifest.CommandStem]; ok {
+			l.fail(join(p.Dir, parser.ManifestFile), "name %q equals the command stem %q of the single-command parser %s on the same platform; both would be the schema module %s-%s (ADR 0004). Rename the multi-input parser", p.Manifest.Name, p.Manifest.CommandStem, other, parser.CleanName(plat.Config.Platform), p.Manifest.CommandStem)
+		}
+	}
+}
+
+// loadVersion loads the parsers of one software version folder. plat is nil
+// when the platform itself is broken: its parsers are still loaded and
+// checked against their folders, and those that load go in unplaced, not
+// Parsers (whether their manifest's platform is right can't be told).
+func (l *libLoader) loadVersion(plat *Platform, v, vdir string) {
+	parsers, _ := l.dirs(vdir, nil, "a software version folder (expected parser folders)")
+	if len(parsers) == 0 && parser.CleanName(v) != v {
+		l.fail(vdir, "folder name %q is not a cleaned name (should be %q); software version folders are named by the cleanup rule", v, parser.CleanName(v))
+	}
+	var firstVersion, firstVersionAt string
+	for _, stem := range parsers {
+		pdir := join(vdir, stem)
+		p, err := parser.Load(l.fsys, pdir)
+		if err != nil {
+			var le *parser.LoadError
+			if errors.As(err, &le) {
+				l.problems = append(l.problems, le.Problems...)
+			} else {
+				l.fail(pdir, "%v", err)
+			}
+			continue
+		}
+		m := p.Manifest
+		at := join(pdir, parser.ManifestFile)
+		before := len(l.problems)
+		switch {
+		case plat != nil && m.Platform != plat.Config.Platform:
+			l.fail(at, "platform %q differs from %q in %s", m.Platform, plat.Config.Platform, join(plat.Dir, PlatformFile))
+		case parser.CleanName(m.SoftwareVersion) != v:
+			l.fail(at, "folder name %q should be %q, the cleaned form of software_version %q: the parser is in the wrong software version folder", v, parser.CleanName(m.SoftwareVersion), m.SoftwareVersion)
+		case m.CommandStem != stem:
+			l.fail(at, "folder name %q should be %q, the manifest's command_stem", stem, m.CommandStem)
+		case firstVersionAt != "" && m.SoftwareVersion != firstVersion:
+			l.fail(at, "collision after cleanup: software_version %q and %q (in %s) both clean to %q", m.SoftwareVersion, firstVersion, firstVersionAt, v)
+		}
+		if len(l.problems) > before {
+			continue
+		}
+		if firstVersionAt == "" {
+			firstVersion, firstVersionAt = m.SoftwareVersion, at
+		}
+		if plat != nil {
+			l.lib.Parsers = append(l.lib.Parsers, p)
+		} else {
+			l.lib.unplaced = append(l.lib.unplaced, p)
+		}
+	}
+}

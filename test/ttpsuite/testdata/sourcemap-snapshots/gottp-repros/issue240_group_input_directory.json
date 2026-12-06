@@ -3,24 +3,24 @@
   "../gottp-repros/issue94_dir.extended": {
    "file": "../gottp-repros/issue94_dir.extended/notes.log",
    "lines": [
-    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"hosts.{{ host }}","PatternIndex":0,"Variables":{"host":{"StartCol":9,"EndCol":11}},"ResultPath":"hosts.R9"}]},
-    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"hosts.{{ host }}","PatternIndex":1,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"hosts.R9"}]},
+    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"hosts.{{ host }}","PatternIndex":0,"Variables":{"host":{"StartCol":9,"EndCol":11}},"ResultPath":"hosts.R9","TemplateLine":3}]},
+    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"hosts.{{ host }}","PatternIndex":1,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"hosts.R9","TemplateLine":4}]},
     {"LineNumber":2,"Matched":false,"Matches":[]}
    ]
   },
   "../gottp-repros/issue94_dir.extended\u00001": {
    "file": "../gottp-repros/issue94_dir.extended/r1_show_run.txt",
    "lines": [
-    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"hosts.{{ host }}","PatternIndex":0,"Variables":{"host":{"StartCol":9,"EndCol":11}},"ResultPath":"hosts.R1"}]},
-    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"hosts.{{ host }}","PatternIndex":1,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"hosts.R1"}]},
+    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"hosts.{{ host }}","PatternIndex":0,"Variables":{"host":{"StartCol":9,"EndCol":11}},"ResultPath":"hosts.R1","TemplateLine":3}]},
+    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"hosts.{{ host }}","PatternIndex":1,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"hosts.R1","TemplateLine":4}]},
     {"LineNumber":2,"Matched":false,"Matches":[]}
    ]
   },
   "../gottp-repros/issue94_dir.extended\u00002": {
    "file": "../gottp-repros/issue94_dir.extended/r2_show_run.txt",
    "lines": [
-    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"hosts.{{ host }}","PatternIndex":0,"Variables":{"host":{"StartCol":9,"EndCol":11}},"ResultPath":"hosts.R2"}]},
-    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"hosts.{{ host }}","PatternIndex":1,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"hosts.R2"}]},
+    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"hosts.{{ host }}","PatternIndex":0,"Variables":{"host":{"StartCol":9,"EndCol":11}},"ResultPath":"hosts.R2","TemplateLine":3}]},
+    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"hosts.{{ host }}","PatternIndex":1,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"hosts.R2","TemplateLine":4}]},
     {"LineNumber":2,"Matched":false,"Matches":[]}
    ]
   }
