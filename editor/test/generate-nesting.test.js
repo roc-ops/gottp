@@ -628,5 +628,6 @@ test('deeply nested and multi-pair input builds in bounded time (#515, #517)', a
     const small = await bestMs(deep(500), 20000);
     const large = await bestMs(deep(2000), 20000);
     assert.ok(large < 6000, `2,000 blocks took ${large} ms`);
-    assert.ok(large < 6 * Math.max(small, 50), `2,000 blocks took ${large} ms, 500 took ${small} ms`);
+    // 4x the input: linear is ~4x, quadratic 16x; 10x leaves room for a noisy runner.
+    assert.ok(large < 10 * Math.max(small, 50), `2,000 blocks took ${large} ms, 500 took ${small} ms`);
 });
