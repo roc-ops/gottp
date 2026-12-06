@@ -263,3 +263,24 @@ func mustTime(s string) time.Time {
 	}
 	return t
 }
+
+// stamp and init write the layout arranged by command: a stamp updates
+// templates.yaml, never a view path; init writes library.yaml alone.
+func TestStampAndInitWriteTheLayout(t *testing.T) {
+	f := sharedFS(t)
+	res, err := library.Stamp(f, &library.StampOptions{GottpVersion: "v0.7.0"})
+	if err != nil || res.Refused {
+		t.Fatalf("%+v %v", res, err)
+	}
+	var paths []string
+	for _, x := range res.Files {
+		paths = append(paths, x.Path)
+	}
+	if want := []string{sharedCmd + "/templates.yaml"}; !reflect.DeepEqual(paths, want) {
+		t.Errorf("stamp writes %v, want %v", paths, want)
+	}
+	files, err := library.Init(library.InitOptions{Name: "x", ID: "0b9f6a1c-3d2e-4f50-8a7b-6c5d4e3f2a10"})
+	if err != nil || len(files) != 1 || files[0].Path != library.LibraryFile {
+		t.Errorf("init: %v %v", files, err)
+	}
+}
