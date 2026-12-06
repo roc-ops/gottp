@@ -55,6 +55,7 @@ function setup() {
         },
         LibraryStore: ls,
         LibraryDialogs: require('../js/library-dialogs.js'),
+        LibraryTree: require('../js/library-tree.js'),
     };
     ctx.window = ctx;
     vm.createContext(ctx);

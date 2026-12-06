@@ -70,6 +70,9 @@ type AddSampleRequest struct {
 	// has none, and the test runner can't classify the sample's failures
 	// as drift.
 	GottpVersion string
+	// Hardware is the device model the sample was captured on, free text,
+	// for information only (SampleMeta.Hardware); empty records none.
+	Hardware string
 }
 
 // AddSample returns the files that add one sample to the parser:
@@ -142,7 +145,10 @@ func (p *Parser) AddSample(req *AddSampleRequest) ([]File, error) {
 	if err := NoControl("software_version", softwareVersion); err != nil {
 		return nil, err
 	}
-	meta := SampleMeta{SoftwareVersion: softwareVersion, VersionSource: req.VersionSource, ExpectEmpty: expectEmpty, AddedWith: recordOf(p, req.GottpVersion)}
+	if err := NoControl("hardware", req.Hardware); err != nil {
+		return nil, err
+	}
+	meta := SampleMeta{SoftwareVersion: softwareVersion, VersionSource: req.VersionSource, Hardware: req.Hardware, ExpectEmpty: expectEmpty, AddedWith: recordOf(p, req.GottpVersion)}
 	if req.VersionInput != "" && req.VersionSource != VersionFromInput {
 		return nil, fmt.Errorf("version_input %s is given but version_source is %s, not input", req.VersionInput, req.VersionSource)
 	}
@@ -409,6 +415,78 @@ func AddSampleEntry(data []byte, name string, meta SampleMeta) ([]byte, error) {
 	want.Samples[name] = meta
 	if !reflect.DeepEqual(&want, after) {
 		return nil, fmt.Errorf("the %s with sample %s doesn't load as the same manifest with that sample", ManifestFile, name)
+	}
+	return b.Bytes(), nil
+}
+
+// SetSampleHardware returns the manifest data with sample name's hardware
+// set to hardware (SampleMeta.Hardware, free text, information only; empty
+// removes it). Only that sample's entry is written again; the rest of the
+// YAML (comments, order) stays, with two-space indentation as
+// AddSampleEntry writes it. It writes nothing.
+//
+// It fails when data isn't a manifest the strict decoder loads, when it has
+// no sample of that name, when hardware holds a control character, or when
+// the result wouldn't load as the same manifest with only that field
+// changed.
+func SetSampleHardware(data []byte, name, hardware string) ([]byte, error) {
+	before, err := ParseManifest(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
+	}
+	meta, ok := before.Samples[name]
+	if !ok {
+		return nil, fmt.Errorf("%s has no sample %s", ManifestFile, name)
+	}
+	if err := NoControl("samples."+name+".hardware", hardware); err != nil {
+		return nil, err
+	}
+	if meta.Hardware == hardware {
+		return append([]byte{}, data...), nil
+	}
+	meta.Hardware = hardware
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%s is not a mapping", ManifestFile)
+	}
+	samples := mappingValue(doc.Content[0], "samples")
+	if samples == nil || samples.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%s: samples is not a mapping", ManifestFile)
+	}
+	entry := mappingValue(samples, name)
+	if entry == nil {
+		return nil, fmt.Errorf("%s has no sample %s", ManifestFile, name)
+	}
+	var fresh yaml.Node
+	if err := fresh.Encode(meta); err != nil {
+		return nil, err
+	}
+	fresh.HeadComment, fresh.LineComment, fresh.FootComment = entry.HeadComment, entry.LineComment, entry.FootComment
+	*entry = fresh
+	var b bytes.Buffer
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	after, err := ParseManifest(b.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("the %s with sample %s's hardware set doesn't load: %w", ManifestFile, name, err)
+	}
+	want := *before
+	want.Samples = map[string]SampleMeta{}
+	for k, v := range before.Samples {
+		want.Samples[k] = v
+	}
+	want.Samples[name] = meta
+	if !reflect.DeepEqual(&want, after) {
+		return nil, fmt.Errorf("the %s with sample %s's hardware set doesn't load as the same manifest with only that changed", ManifestFile, name)
 	}
 	return b.Bytes(), nil
 }

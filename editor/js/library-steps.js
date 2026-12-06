@@ -668,6 +668,15 @@
         if (form.sourceName) {
             o.source_name = String(form.sourceName);
         }
+        // Hardware is information only; the version list a new software
+        // version starts from is the engine's nearest unless named
+        // (gottp sample add --based-on). Both are given as typed.
+        if (form.hardware) {
+            o.hardware = String(form.hardware);
+        }
+        if (form.basedOn) {
+            o.based_on = String(form.basedOn);
+        }
         const err = versionOptions(o, form);
         return err ? { error: err } : { options: o };
     }
@@ -1088,7 +1097,320 @@
         return { status: 'created', result: r, files: out, record };
     }
 
+    // ---- Writing a library arranged by command (ADR 0005, #662) ----------
+
+    /**
+     * WriteRefusal is a write the engine refused with an option of its own
+     * (the shared-change rule's new number, or a command-wide confirmation):
+     * message is the engine's words, refusal its typed result ({kind:
+     * 'shared-change', changed, failing, warnings} or {kind: 'command-wide',
+     * command, versions}), and changeSet the change set as the editor made
+     * it, to save again with the person's answer (answerRefusal).
+     */
+    class WriteRefusal extends Error {
+        constructor(message, refusal, changeSet) {
+            super(message);
+            this.name = 'WriteRefusal';
+            this.refusal = refusal;
+            this.changeSet = changeSet;
+        }
+    }
+
+    const REFUSAL_KINDS = new Set(['shared-change', 'command-wide']);
+
+    // The change sets answerRefusal made: the only ones whose writeOptions
+    // toReal passes to the engine. A change set any other caller hands
+    // the session with writeOptions is refused, so the engine's options
+    // come only from answering a refusal (with its confirmation).
+    const answered = new WeakSet();
+
+    /**
+     * isViewPath reports whether p is in a parser folder of the library's
+     * view: "<platform>/<software_version>/<command_stem>/<file>", the
+     * second part not one of the platform's own folders.
+     */
+    function isViewPath(p) {
+        const parts = p.split('/');
+        return parts.length >= 4 && parts[1] !== 'commands' && parts[1] !== 'versions' && !parts[1].startsWith('.');
+    }
+
+    /**
+     * toReal maps a change set's files written to parser folders of the
+     * library's view to the library's own files (engineWriteback, over
+     * real, the library's own files: Map<path, Uint8Array>). The change
+     * set's writeOptions ({new_number, command_wide}) go to the engine as
+     * they are: only answerRefusal sets them. A refusal the engine answers
+     * with an option throws a WriteRefusal; any other refusal an Error with
+     * the engine's words.
+     */
+    async function toReal(engine, real, changeSet) {
+        if (changeSet.writeOptions && !answered.has(changeSet)) {
+            throw new Error('write options (a new number, a command-wide confirmation) come only from answering the engine\'s refusal; nothing was saved');
+        }
+        const files = changeSet.files || [];
+        const view = files.filter(f => isViewPath(f.path) && f.data !== null);
+        const viewReads = (changeSet.reads || []).filter(isViewPath);
+        const plain = Object.assign({}, changeSet);
+        delete plain.writeOptions;
+        if (view.length === 0 && viewReads.length === 0) {
+            return plain;
+        }
+        const changes = {};
+        for (const f of view) {
+            changes[f.path] = typeof f.data === 'string' ? new TextEncoder().encode(f.data) : f.data;
+        }
+        const res = await engine.engineWriteback(filesObject(real), changes, viewReads, changeSet.writeOptions || {});
+        if (res.error) {
+            if (res.result && REFUSAL_KINDS.has(res.result.kind)) {
+                throw new WriteRefusal(res.error, res.result, changeSet);
+            }
+            throw new Error(res.error);
+        }
+        const out = files.filter(f => !isViewPath(f.path));
+        for (const [path, data] of Object.entries(res.files || {})) {
+            if (!out.some(f => f.path === path)) {
+                out.push({ path, data });
+            }
+        }
+        const written = new Set(out.map(f => f.path));
+        // What the engine decided over: each written command's folder and
+        // the platform's version lists (who shares what), so the save is
+        // refused as a conflict when any of it changed since it was read.
+        const decided = [];
+        for (const key of new Set(view.map(f => {
+            const [plat, , stem] = f.path.split('/');
+            return `${plat}/${stem}`;
+        }))) {
+            const [plat, stem] = key.split('/');
+            for (const p of real.keys()) {
+                if (p.startsWith(`${plat}/commands/${stem}/`) || (p.startsWith(`${plat}/versions/`) && p.endsWith('.yaml'))) {
+                    decided.push(p);
+                }
+            }
+        }
+        const reads = (changeSet.reads || []).filter(p => !isViewPath(p))
+            .concat(((res.result && res.result.reads) || []), decided)
+            .filter(p => !written.has(p));
+        return Object.assign(plain, { files: out, reads: [...new Set(reads)].sort() });
+    }
+
+    /** versionsOf are the parsers (view ids) a change set writes through, sorted. */
+    function versionsOf(changeSet) {
+        const out = new Set();
+        for (const f of (changeSet && changeSet.files) || []) {
+            if (isViewPath(f.path)) {
+                out.add(f.path.split('/').slice(0, 3).join('/'));
+            }
+        }
+        return [...out].sort(compareNames);
+    }
+
+    /**
+     * refusalView is what the editor shows of a WriteRefusal and what it
+     * offers: {title, message (the engine's words, its warnings included),
+     * items ([{parser, name, reason, samples, text}]: each version and
+     * why), choices ([{id, label, options, confirm}])}. The choices are the
+     * engine's own options and nothing else: a new number for the
+     * shared-change rule; for a change to what every version shares, a
+     * command-wide confirmation for exactly the versions the engine named
+     * (with a second question, confirm). nameOf(parser id) is the software
+     * version as the tree shows it (by default the id's folder).
+     */
+    function refusalView(err, nameOf) {
+        const name = id => (nameOf && nameOf(id)) || String(id).split('/')[1] || id;
+        const r = err.refusal || {};
+        const names = versionsOf(err.changeSet).map(name);
+        const only = names.length ? `${names.join(', ')} only` : 'the versions you changed only';
+        if (r.kind === 'shared-change') {
+            const changed = r.changed || [];
+            const what = changed.some(p => /\/schema\/\d+\.yang$/.test(p)) && !changed.some(p => /\/templates\/\d+\.ttp$/.test(p))
+                ? 'schema revision' : (changed.some(p => /\/schema\/\d+\.yang$/.test(p)) ? 'template and schema revision' : 'template');
+            return {
+                title: `Shared ${what}: the change can't reach every version that uses it`,
+                message: err.message,
+                changed,
+                items: (r.failing || []).map(f => ({
+                    parser: f.parser,
+                    name: name(f.parser),
+                    reason: f.reason,
+                    samples: f.samples || [],
+                    text: `${name(f.parser)}: ${f.reason}${f.samples && f.samples.length ? ` (${f.samples.join(', ')})` : ''}`,
+                })),
+                choices: [{
+                    id: 'new-number',
+                    label: `Save as a new ${what} for ${only}`,
+                    options: { new_number: true },
+                    confirm: '',
+                }],
+            };
+        }
+        if (r.kind === 'command-wide') {
+            const others = (r.versions || []).slice();
+            const shown = others.map(name);
+            return {
+                title: `This change applies to other software versions of ${r.command}`,
+                message: err.message,
+                changed: [],
+                items: others.map(p => ({ parser: p, name: name(p), reason: 'shares it', samples: [], text: name(p) })),
+                choices: [{
+                    id: 'command-wide',
+                    label: `Apply to ${shown.join(', ')} too`,
+                    options: { command_wide: others },
+                    confirm: `Apply this change to ${shown.join(', ')} too (${r.command})? It changes what ${shown.length === 1 ? 'that software version uses' : 'those software versions use'}, not only the version you edited. If anything else would be reached when it saves, it is refused again.`,
+                }],
+            };
+        }
+        return { title: 'Not saved', message: err.message, changed: [], items: [], choices: [] };
+    }
+
+    /**
+     * answerRefusal saves a refused change set again with the person's
+     * answer: one of refusalView(err).choices. confirm(question) is
+     * required, and is asked whenever the choice has a second question (a
+     * command-wide change): no answer, nothing saved. It is the only way a
+     * change set gets the engine's options (toReal refuses them on any
+     * other), so they are only ever the person's choice. Returns the
+     * change set's record, or null when the second question is declined;
+     * a new refusal (the reach changed since) throws again.
+     */
+    async function answerRefusal(ctx, err, choice, confirm) {
+        if (!(err instanceof WriteRefusal) || !choice) {
+            throw new Error('nothing to answer');
+        }
+        if (typeof confirm !== 'function') {
+            throw new Error('answering a refusal needs the person\'s confirmation');
+        }
+        const offered = refusalView(err).choices.find(c => c.id === choice.id);
+        if (!offered) {
+            throw new Error(`the engine didn't offer ${choice.id} for this refusal`);
+        }
+        if (offered.confirm && !(await confirm(choice.confirm || offered.confirm))) {
+            return null;
+        }
+        const cs = Object.assign({}, err.changeSet, { writeOptions: offered.options });
+        answered.add(cs);
+        return ctx.session.save(cs);
+    }
+
+    /**
+     * approveTemplate is approve by template (gottp approve
+     * <platform>/commands/<stem>/templates/<n>): every software version
+     * that uses it approved in one step. opts.confirm(result) is shown the
+     * dry run (the versions, their new outputs and the skipped ones) and
+     * must say yes; the approval then writes the same files. Statuses:
+     * failed (the gates), cancelled, approved.
+     */
+    async function approveTemplate(ctx, ref, opts) {
+        const accepted = opts.accepted || nowSeconds(opts.now);
+        const files = filesObject(ctx.files);
+        const dry = await ctx.engine.engineApproveTemplate(files, { template: ref, accepted, dry_run: true });
+        if (dry.error) {
+            return engineError(dry);
+        }
+        if (!dry.result.passed) {
+            return { status: 'failed', result: dry.result };
+        }
+        if (!(await opts.confirm(dry.result))) {
+            return { status: 'cancelled', result: dry.result };
+        }
+        const real = await ctx.engine.engineApproveTemplate(files, { template: ref, accepted, dry_run: false });
+        if (real.error) {
+            return engineError(real);
+        }
+        const out = written(real.files);
+        const shown = (dry.result.changes || []).filter(c => c.status !== 'unchanged').map(c => c.path).sort();
+        if (JSON.stringify(out.map(f => f.path).sort()) !== JSON.stringify(shown)) {
+            return { status: 'error', error: `the approval would write ${out.map(f => f.path).join(', ')}, not the files the dry run showed (${shown.join(', ')}); nothing was written`, problems: [] };
+        }
+        const cdir = ref.split('/templates/')[0];
+        const record = await ctx.session.save({ reason: `approve ${ref}`, files: out, reads: filesUnder(ctx, cdir).concat(versionListsOf(ctx, ref.split('/')[0])) });
+        return { status: 'approved', result: real.result, files: out, record };
+    }
+
+    function versionListsOf(ctx, platform) {
+        return [...ctx.files.keys()].filter(p => p.startsWith(`${platform}/versions/`)).sort();
+    }
+
+    /**
+     * setHardware sets one sample's hardware (information only) through
+     * the engine (engineSampleHardware → the parser's manifest of the
+     * view), saved as one change set; the write goes to command.yaml.
+     * Statuses: error, unchanged, saved.
+     */
+    async function setHardware(ctx, parser, sample, hardware) {
+        const res = await ctx.engine.engineSampleHardware(filesObject(ctx.files), { parser, sample, hardware });
+        if (res.error) {
+            return engineError(res);
+        }
+        const out = written(res.files);
+        if (out.length !== 1 || out[0].path !== `${parser}/manifest.yaml`) {
+            return { status: 'error', error: `refusing to write ${out.map(f => f.path).join(', ')}: a sample's hardware is in its parser's manifest`, problems: [] };
+        }
+        const before = ctx.files.get(out[0].path);
+        if (before && bytesEqual(before, out[0].data)) {
+            return { status: 'unchanged' };
+        }
+        const record = await ctx.session.save({ reason: `hardware of sample ${sample} of ${parser}`, files: out, reads: [out[0].path] });
+        return { status: 'saved', files: out, record };
+    }
+
+    function bytesEqual(a, b) {
+        if (a.length !== b.length) {
+            return false;
+        }
+        for (let i = 0; i < a.length; i++) {
+            if (a[i] !== b[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * exportBundle is the schema bundle export (gottp export bundle): the
+     * bundle zip, and with opts.record (the person's opt-in) the
+     * publication records, written into schema.yaml as one change set read
+     * from every library file the export read, so it lands only on the
+     * library as exported. A record is never overwritten (the engine
+     * refuses). Statuses: error (with result: the engine's bundle result,
+     * guard findings and problems, when it has one), dry-run, exported
+     * (data, fileName, recorded, record).
+     */
+    async function exportBundle(ctx, opts) {
+        const options = { platforms: opts.platforms, record: !!opts.record, dry_run: !!opts.dryRun };
+        if (opts.now) {
+            options.now = opts.now;
+        }
+        Object.assign(options, opts.extra || {});
+        const res = await ctx.engine.engineExportBundle(filesObject(ctx.files), options);
+        if (res.error) {
+            return Object.assign(engineError(res), { result: res.result });
+        }
+        if (options.dry_run) {
+            return { status: 'dry-run', result: res.result };
+        }
+        const out = written(res.files);
+        let record = null;
+        if (out.length > 0) {
+            if (!options.record || out.some(f => !/^[^/]+\/commands\/[^/]+\/schema\.yaml$/.test(f.path))) {
+                return { status: 'error', error: `refusing to write ${out.map(f => f.path).join(', ')}: an export records only into a command's schema.yaml, and only when asked`, problems: [] };
+            }
+            const reads = [...ctx.files.keys()].filter(p => !isViewPath(p)).sort();
+            record = await ctx.session.save({ reason: `record publications of ${opts.platforms.join(', ')}`, files: out, reads });
+        }
+        return { status: 'exported', result: res.result, data: res.data, fileName: res.result.file_name, recorded: out.map(f => f.path), record };
+    }
+
     const api = {
+        WriteRefusal,
+        isViewPath,
+        toReal,
+        versionsOf,
+        refusalView,
+        answerRefusal,
+        approveTemplate,
+        setHardware,
+        exportBundle,
         approve,
         scan,
         accept,

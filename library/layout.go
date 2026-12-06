@@ -225,8 +225,8 @@ type VersionList struct {
 type VersionCommand struct {
 	// Schema is the schema revision's number; 0 (absent) when the
 	// template fills none.
-	Schema   int `yaml:"schema,omitempty"`
-	Template int `yaml:"template"`
+	Schema   int `yaml:"schema,omitempty" json:"schema,omitempty"`
+	Template int `yaml:"template" json:"template"`
 }
 
 // ParseVersionList strictly decodes a version list.
