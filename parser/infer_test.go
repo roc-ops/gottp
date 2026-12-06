@@ -271,7 +271,7 @@ func TestInferSchemaPassesGate2OnEverySample(t *testing.T) {
 	fsys := inferParser(".", inferTemplate, inferSamples(), "idle")
 	res := infer(t, loadAt(t, fsys, "."))
 	p := loadAt(t, withFiles(fsys, res.Files), ".")
-	g2, err := p.Gate2()
+	g2, err := runGate2(t, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,7 +457,7 @@ func inferOne(t *testing.T, tmpl string, samples map[string]string) (*parser.Inf
 // gate2Passes checks gate 2 on the parser in fsys.
 func gate2Passes(t *testing.T, fsys fs.FS) {
 	t.Helper()
-	g2, err := loadAt(t, fsys, ".").Gate2()
+	g2, err := runGate2(t, loadAt(t, fsys, "."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,7 +597,7 @@ func TestInferSchemaFindsTheGroupTags(t *testing.T) {
 			// tag line.
 			bad := withFiles(fsys, nil)
 			bad["samples/a.txt"] = &fstest.MapFile{Data: []byte("interface Gi0\n mtu auto\n")}
-			g2, err := loadAt(t, bad, ".").Gate2()
+			g2, err := runGate2(t, loadAt(t, bad, "."))
 			if err != nil {
 				t.Fatal(err)
 			}
