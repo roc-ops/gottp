@@ -291,6 +291,9 @@ func (c *callChecker) group(g *CompiledGroup, parent string) error {
 	_, named := g.Attributes["name"]
 	scope := parser.GroupLabel(g.Name, named, parent)
 	for _, cp := range g.Patterns {
+		if w := noVariableWarning(scope, cp); w != "" {
+			c.warnings = append(c.warnings, w)
+		}
 		for _, name := range variableNames(cp) {
 			if err := c.variable(scope, cp.Variables[name]); err != nil {
 				return err
@@ -1250,6 +1253,9 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 	if strings.TrimSpace(variableSyntax.ReplaceAllString(cp.Original, "")) == "" {
 		return "" // an unconditional set(): a group default
 	}
+	if cp.SetRejects {
+		return setRejectsWarning(scope, cp)
+	}
 	before := ""
 	for _, name := range cp.VariableOrder {
 		v := cp.Variables[name]
@@ -1275,6 +1281,40 @@ func conditionalSetWarning(scope string, cp *pattern.CompiledPattern) string {
 		before = name
 	}
 	return ""
+}
+
+// setRejectsWarning is the warning for a line that rejects every match
+// (pattern.CompiledPattern.SetRejects, #588): a name's last use has set()
+// and an earlier use captures.
+func setRejectsWarning(scope string, cp *pattern.CompiledPattern) string {
+	name := ""
+	seen := map[string]bool{}
+	for _, loc := range variableSyntax.FindAllStringSubmatchIndex(cp.Original, -1) {
+		n, _, _ := strings.Cut(cp.Original[loc[2]:loc[3]], "|")
+		n = strings.TrimSpace(n)
+		if seen[n] && pattern.IsSetVariable(cp.Original[loc[2]:loc[3]], cp.Variables) {
+			name = n
+			break
+		}
+		seen[n] = true
+	}
+	return fmt.Sprintf("%s, line %q: line never matches: %q is used twice and its last use has set(), so the value its first use captures goes through set(), whose check of the line's text never passes, as in Python TTP; name the set() variable differently, or drop it", scope, strings.TrimSpace(cp.Original), name)
+}
+
+// ttpVariable is Python TTP's test for a variable on a template line
+// (group.get_regexes): a line it doesn't match has no variable.
+var ttpVariable = regexp.MustCompile(`{{([\S\s]+?)}}`)
+
+// noVariableWarning is the warning for a template line with no {{ }}
+// variable, or "" for another line (#430). Python TTP skips such a line, so
+// it never matches, and logs "variable not found in line"; gottp skips it
+// too. Blank lines and ## comments are no template lines, as in TTP.
+func noVariableWarning(scope string, cp *pattern.CompiledPattern) string {
+	line := strings.TrimRight(cp.Original, " \t\r\n")
+	if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimLeft(line, " \t"), "##") || ttpVariable.MatchString(line) {
+		return ""
+	}
+	return fmt.Sprintf("%s, line %q: line has no variables and never matches; add {{ _start_ }} to match it as literal text (Python TTP skips it too, and logs \"variable not found in line\")", scope, strings.TrimSpace(line))
 }
 
 // exactVariable reports whether cp has a standalone {{ _exact_ }} or
@@ -1311,6 +1351,9 @@ func exactVariableWarning(lines []string) string {
 // nothing TTP matches. {{ ignore }} counts, since it still changes which
 // lines gottp matches. A set() a chain() brings in counts as set().
 func afterSet(cp *pattern.CompiledPattern) bool {
+	if cp.SetRejects {
+		return false // TTP's regex, cut at the set() variable (#588)
+	}
 	line := cp.Original
 	if strings.TrimSpace(variableSyntax.ReplaceAllString(line, "")) == "" {
 		return false // an unconditional set(): a group default

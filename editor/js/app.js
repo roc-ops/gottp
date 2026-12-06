@@ -2535,7 +2535,10 @@ class GottpEditor {
                 if (!l) return { mode: 'scratch' };
                 const e = l.current;
                 if (!e) return { mode: 'library', parser: null };
-                return { mode: 'library', parser: e.parser.path, platform: e.parser.platform, software_version: e.parser.software_version, command: e.parser.command || '' };
+                // The template and revision by their addresses (ADR 0005),
+                // as the Library panel's tree reads them from the engine.
+                const info = l.tree && window.LibraryTree ? window.LibraryTree.parserInfo(l.tree, e.parser.path) : null;
+                return window.EditorWebMCP.libraryContext(e, info);
             },
             inputs() {
                 const l = lib();

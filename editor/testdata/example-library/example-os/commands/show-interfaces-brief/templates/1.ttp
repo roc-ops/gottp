@@ -1,0 +1,3 @@
+<group name="interface*" yang="example-os-show-interfaces-brief:interfaces/interface">
+{{ name | re("Gi\\S+") }} {{ ip | IP }} {{ status | WORD }}
+</group>

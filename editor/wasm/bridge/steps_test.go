@@ -15,6 +15,7 @@ import (
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/library"
 	"github.com/roc-ops/gottp/parser"
+	"gopkg.in/yaml.v3"
 )
 
 // The fixture's MACs (02:00:5e:…, locally administered but not in a
@@ -38,21 +39,10 @@ func testKey(t *testing.T) []byte {
 
 func mapFS(f bridge.Files) fstest.MapFS {
 	m := fstest.MapFS{}
-	for p, b := range f {
+	for p, b := range realOnly(f) {
 		m[p] = &fstest.MapFile{Data: b}
 	}
 	return m
-}
-
-// without drops the files under dir/.
-func without(f bridge.Files, dir string) bridge.Files {
-	out := bridge.Files{}
-	for p, b := range f {
-		if !strings.HasPrefix(p, dir+"/") {
-			out[p] = b
-		}
-	}
-	return out
 }
 
 func sameFiles(t *testing.T, got bridge.Written, want []parser.File) {
@@ -141,12 +131,21 @@ func TestApproveErrorsEqualEngine(t *testing.T) {
 
 func TestGuardEqualsEngine(t *testing.T) {
 	for _, paths := range [][]string{nil, {pArpPass}, {pArpPass + "/samples/dist-1.txt"}} {
-		res, err := guard.Scan(engineFS(), &guard.Options{Paths: paths})
+		res, err := library.GuardScan(engineFS(), &guard.Options{Paths: paths})
 		if err != nil {
 			t.Fatal(err)
 		}
 		d, _ := library.Digest(engineFS())
 		res.SetLibrary("0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b", d)
+		// A file selected by its path in the view is reported under it.
+		lib, _ := library.Load(engineFS())
+		for i, f := range res.Findings {
+			for _, p := range paths {
+				if lib.RealPath(p) == f.File && p != f.File {
+					res.Findings[i].File = p
+				}
+			}
+		}
 		wantResult(t, bridge.Guard(files(t), bridge.GuardOptions{Paths: paths}), engineJSON(t, res))
 	}
 	if got := decode(t, bridge.Guard(files(t), bridge.GuardOptions{Paths: []string{"nowhere"}})); got.Error == "" {
@@ -158,7 +157,7 @@ func TestGuardAcceptEqualsEngine(t *testing.T) {
 	file := pArpPass + "/samples/dist-1.txt"
 	for _, scope := range []string{"", "parser", "library"} {
 		req := guard.AcceptRequest{File: file, Value: "02:00:5e:10:00:01", Kind: "mac", Reason: "Invented for tests.", By: testBy, At: testAt, Scope: scope}
-		want, err := guard.Accept(engineFS(), req)
+		want, err := library.GuardAccept(engineFS(), req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +189,11 @@ func TestGuardAcceptEqualsEngine(t *testing.T) {
 
 func TestAnonymizeEqualsEngine(t *testing.T) {
 	paths := []string{pArpPass}
-	want, err := guard.Anonymize(engineFS(), &guard.AnonymizeOptions{Key: testKey(t), Paths: paths, By: testBy, At: testAt, CheckOtherFiles: true})
+	lib, _ := library.Load(engineFS())
+	want, err := guard.Anonymize(lib.GuardView(), &guard.AnonymizeOptions{Key: testKey(t), Paths: paths, By: testBy, At: testAt, CheckOtherFiles: true})
+	if err == nil {
+		err = lib.RealAnonymize(engineFS(), want)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +233,7 @@ func TestAnonymizeEqualsEngine(t *testing.T) {
 func TestAnonymizeRefusesCopyInTemplate(t *testing.T) {
 	fs := files(t)
 	tp := pArpPass + "/template.ttp"
-	fs[tp] = append(append([]byte(nil), fs[tp]...), []byte("<doc>\nLab gateway 02:00:5e:10:00:01.\n</doc>\n")...)
+	setView(t, fs, tp, append(append([]byte(nil), fs[tp]...), []byte("<doc>\nLab gateway 02:00:5e:10:00:01.\n</doc>\n")...))
 	w, sec, resp := bridge.Anonymize(fs, bridge.AnonymizeOptions{Paths: []string{pArpPass}, Key: testKeyHex, By: testBy, At: testAt})
 	got := decode(t, resp)
 	var res guard.AnonymizeResult
@@ -239,7 +242,7 @@ func TestAnonymizeRefusesCopyInTemplate(t *testing.T) {
 	}
 	found := false
 	for _, f := range res.Failures {
-		found = found || f.Path == tp && f.Check == guard.CheckLeftover
+		found = found || f.Path == "other-os/commands/show-arp/templates/1.ttp" && f.Check == guard.CheckLeftover
 	}
 	if !found || strings.Contains(string(got.Result), "02:00:5e:10:00:01") {
 		t.Fatalf("failures %+v", res.Failures)
@@ -274,7 +277,7 @@ func TestZipExportEqualsEngine(t *testing.T) {
 	}
 
 	// With a key, the anonymized copy: the same zip as the engine's.
-	clean := without(files(t), pArpStale)
+	clean := withoutParser(t, files(t), pArpStale)
 	want, err = library.ExportZip(mapFS(clean), &library.ZipOptions{Key: testKey(t), By: testBy, At: testAt})
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +364,11 @@ func TestReportExport(t *testing.T) {
 	if len(reports) == 0 {
 		t.Fatal("no failure report to export")
 	}
-	_, blocked, err := guard.ExportFailureReports(engineFS(), bridge.ReportsFile, reports)
+	elib, _ := library.Load(engineFS())
+	_, blocked, err := guard.ExportFailureReports(elib.GuardView(), bridge.ReportsFile, reports)
+	if b, ok := guard.IsBlocked(err); ok {
+		elib.RealGuard(b)
+	}
 	if _, ok := guard.IsBlocked(err); !ok {
 		t.Fatalf("the reports aren't blocked: %v", err)
 	}
@@ -409,9 +416,9 @@ func TestReportExportAnonymizeRefusesFailingParser(t *testing.T) {
 	// refuses a sample that fails now (nothing could prove its anonymized
 	// copy): an anonymized report export of a compare failure refuses, and
 	// nothing is exported. That is the engine's rule; the bridge reports it.
-	f := without(files(t), pArpStale)
+	f := withoutParser(t, files(t), pArpStale)
 	exp := pArpPass + "/expected/dist-1.json"
-	f[exp] = bytes.Replace(f[exp], []byte(`"Gi0/1"`), []byte(`"Gi0/9"`), 1)
+	setView(t, f, exp, bytes.Replace(f[exp], []byte(`"Gi0/1"`), []byte(`"Gi0/9"`), 1))
 	data, _, resp := bridge.ExportReports(f, bridge.ReportExportOptions{Key: testKeyHex, By: testBy, At: testAt})
 	var out bridge.ReportExportResult
 	if err := json.Unmarshal(decode(t, resp).Result, &out); err != nil {
@@ -422,7 +429,7 @@ func TestReportExportAnonymizeRefusesFailingParser(t *testing.T) {
 	}
 	// With nothing failing there are no reports, and the empty export
 	// passes.
-	data, _, resp = bridge.ExportReports(without(files(t), pArpStale), bridge.ReportExportOptions{Paths: []string{pArpPass}})
+	data, _, resp = bridge.ExportReports(withoutParser(t, files(t), pArpStale), bridge.ReportExportOptions{Paths: []string{pArpPass}})
 	if err := json.Unmarshal(decode(t, resp).Result, &out); err != nil {
 		t.Fatal(err)
 	}
@@ -598,7 +605,7 @@ func TestReportExportFindingsMapToTheirFiles(t *testing.T) {
 				}
 				fd := out.Guard.Findings[0]
 				src := out.Sources[0]
-				if fd.File != bridge.ReportsFile || !strings.HasPrefix(src, pArpStale+"/") {
+				if fd.File != bridge.ReportsFile || !strings.HasPrefix(src, "example-os/commands/show-arp/") {
 					t.Fatalf("finding %+v maps to %q", fd, src)
 				}
 				if _, ok := f[src]; !ok {
@@ -642,3 +649,97 @@ func TestReportExportFindingsMapToTheirFiles(t *testing.T) {
 }
 
 var macRe = regexp.MustCompile(`[0-9a-f]{2}(?::[0-9a-f]{2}){5}`)
+
+// setView writes data to the file p of f's view (a parser's template, say)
+// as the editor saves an edit: through Writeback to the library's own
+// files, and then f's view again.
+func setView(t *testing.T, f bridge.Files, p string, data []byte) {
+	t.Helper()
+	w, resp := bridge.Writeback(f, bridge.Files{p: data}, bridge.WritebackOptions{})
+	if resp.Error != "" {
+		t.Fatal(resp.Error)
+	}
+	for _, x := range w {
+		f[x.Path] = x.Data
+	}
+	refreshView(t, f)
+}
+
+// refreshView puts f's view (bridge.View) together again from its own
+// files, as the editor does after a write.
+func refreshView(t *testing.T, f bridge.Files) {
+	t.Helper()
+	for p := range f {
+		parts := strings.SplitN(p, "/", 4)
+		if len(parts) == 4 && parts[1] != "commands" && parts[1] != "versions" {
+			delete(f, p)
+		}
+	}
+	view, resp := bridge.View(f)
+	if resp.Error != "" {
+		t.Fatal(resp.Error)
+	}
+	for _, x := range view {
+		f[x.Path] = x.Data
+	}
+}
+
+// realOnly is f without its view: the library's own files.
+func realOnly(f bridge.Files) bridge.Files {
+	out := bridge.Files{}
+	for p, b := range f {
+		parts := strings.SplitN(p, "/", 4)
+		if len(parts) == 4 && parts[1] != "commands" && parts[1] != "versions" {
+			continue
+		}
+		out[p] = b
+	}
+	return out
+}
+
+// withoutParser takes the parser id out of f (the library and its view):
+// its command leaves its version list, and with no list naming it, its
+// command folder goes.
+func withoutParser(t *testing.T, f bridge.Files, id string) bridge.Files {
+	t.Helper()
+	out := realOnly(f)
+	parts := strings.Split(id, "/")
+	list := parts[0] + "/versions/" + parts[1] + ".yaml"
+	vl, err := library.ParseVersionList(out[list])
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(vl.Commands, parts[2])
+	data, err := yaml.Marshal(vl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out[list] = data
+	for p := range out {
+		if strings.HasPrefix(p, parts[0]+"/commands/"+parts[2]+"/") {
+			delete(out, p)
+		}
+	}
+	refreshView(t, out)
+	return out
+}
+
+// The guard fails closed: an unsaved edit it can't map onto the library's
+// files is an error, never a scan of the saved files instead.
+func TestGuardFailsClosedOnAnEditItCantMap(t *testing.T) {
+	lib, err := library.Load(engineFS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pArpPass + "/manifest.yaml"
+	m, err := fs.ReadFile(lib.View(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := files(t)
+	f[p] = []byte(strings.Replace(string(m), "command_stem: ", "command_stem: x", 1))
+	got := decode(t, bridge.Guard(f, bridge.GuardOptions{Paths: []string{p}}))
+	if got.Error == "" || len(got.Result) != 0 || !strings.Contains(got.Error, "the guard can't check the unsaved edits, so it checks nothing") {
+		t.Errorf("error %q, result %s", got.Error, got.Result)
+	}
+}

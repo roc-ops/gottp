@@ -28,15 +28,24 @@ const MAC1 = '02:00:5e:10:00:01';
 const LIBRARY = {
     'library.yaml': `format_version: 1\nid: ${ID}\nname: example-parsers\n`,
     'other-os/platform.yaml': 'platform: Other-OS\n',
-    [`${P}/manifest.yaml`]: 'format_version: 1\nplatform: Other-OS\nsoftware_version: "9.0"\ncommand: show arp\ncommand_stem: show-arp\nprovenance:\n  generator: human\nsamples:\n  dist-1:\n    software_version: "9.0"\n    version_source: asserted\n',
-    [`${P}/template.ttp`]: '<group name="arp*">\n{{ ip | IP }} {{ mac | MAC }} {{ interface | re("Gi\\\\S+") }}\n</group>\n',
-    [`${P}/samples/dist-1.txt`]: `192.0.2.10 ${MAC1} Gi0/0\n198.51.100.20 02:00:5e:10:00:02 Gi0/1\n`,
-    [`${P}/expected/dist-1.json`]: `[{"arp": [{"interface": "Gi0/0", "ip": "192.0.2.10", "mac": "${MAC1}"}, {"interface": "Gi0/1", "ip": "198.51.100.20", "mac": "02:00:5e:10:00:02"}]}]\n`,
+    'other-os/versions/9-0.yaml': 'software_version: "9.0"\ncommands:\n  show-arp:\n    template: 1\n',
+    'other-os/commands/show-arp/command.yaml': 'command: show arp\ncommand_stem: show-arp\nsamples:\n  9-0:\n    dist-1:\n      software_version: "9.0"\n      version_source: asserted\n',
+    'other-os/commands/show-arp/templates.yaml': 'templates:\n  1:\n    provenance:\n      generator: human\n',
+    'other-os/commands/show-arp/templates/1.ttp': '<group name="arp*">\n{{ ip | IP }} {{ mac | MAC }} {{ interface | re("Gi\\\\S+") }}\n</group>\n',
+    'other-os/commands/show-arp/samples/9-0/dist-1.txt': `192.0.2.10 ${MAC1} Gi0/0\n198.51.100.20 02:00:5e:10:00:02 Gi0/1\n`,
+    'other-os/commands/show-arp/expected/9-0/dist-1.json': `[{"arp": [{"interface": "Gi0/0", "ip": "192.0.2.10", "mac": "${MAC1}"}, {"interface": "Gi0/1", "ip": "198.51.100.20", "mac": "02:00:5e:10:00:02"}]}]\n`,
     'example-os/platform.yaml': 'platform: Example OS\n',
-    [`${ARP}/manifest.yaml`]: 'format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show interfaces brief\ncommand_stem: show-interfaces-brief\nprovenance:\n  generator: human\nsamples:\n  edge-1:\n    software_version: 1.2(3)A\n    version_source: asserted\n',
-    [`${ARP}/template.ttp`]: '<group name="interfaces*">\n{{ name }} {{ ip | IP }} {{ status }}\n</group>\n',
-    [`${ARP}/samples/edge-1.txt`]: 'Gi0/0 192.0.2.1 up\n',
+    'example-os/versions/1-2-3-a.yaml': 'software_version: 1.2(3)A\ncommands:\n  show-interfaces-brief:\n    template: 1\n',
+    'example-os/commands/show-interfaces-brief/command.yaml': 'command: show interfaces brief\ncommand_stem: show-interfaces-brief\nsamples:\n  1-2-3-a:\n    edge-1:\n      software_version: 1.2(3)A\n      version_source: asserted\n',
+    'example-os/commands/show-interfaces-brief/templates.yaml': 'templates:\n  1:\n    provenance:\n      generator: human\n',
+    'example-os/commands/show-interfaces-brief/templates/1.ttp': '<group name="interfaces*">\n{{ name }} {{ ip | IP }} {{ status }}\n</group>\n',
+    'example-os/commands/show-interfaces-brief/samples/1-2-3-a/edge-1.txt': 'Gi0/0 192.0.2.1 up\n',
 };
+
+// The library files of P (its command folder, by software version).
+const PC = 'other-os/commands/show-arp';
+const P_SAMPLE = `${PC}/samples/9-0/dist-1.txt`;
+const P_EXPECTED = `${PC}/expected/9-0/dist-1.json`;
 
 function libraryMap(extra = {}) {
     return new Map(Object.entries(Object.assign({}, LIBRARY, extra)).map(([p, s]) => [p, enc(s)]));
@@ -88,7 +97,7 @@ test('key store: keys and originals live in their own database, never in the wor
     const wc = await workingCopy(idb);
     const keys = await KeyStore.open(idb);
     await keys.setKey(ID, KEY);
-    await keys.addRun(ID, { at: AT, what: 'test', mapping: [{ kind: 'mac', original: MAC1, fake: '02:aa:bb:cc:dd:ee' }], originals: { [`${P}/samples/dist-1.txt`]: enc(LIBRARY[`${P}/samples/dist-1.txt`]) } });
+    await keys.addRun(ID, { at: AT, what: 'test', mapping: [{ kind: 'mac', original: MAC1, fake: '02:aa:bb:cc:dd:ee' }], originals: { [P_SAMPLE]: enc(LIBRARY[P_SAMPLE]) } });
     // The working copy's database holds only library files and its state.
     assert.deepEqual(idb.keys('wc-test', 'files'), Object.keys(LIBRARY).sort());
     assert.deepEqual(idb.keys('wc-test', 'meta'), ['state']);
@@ -99,7 +108,7 @@ test('key store: keys and originals live in their own database, never in the wor
     const runs = await keys.runs(ID);
     assert.equal(runs.length, 1);
     assert.equal(runs[0].mapping[0].original, MAC1);
-    assert.equal(dec(runs[0].originals[`${P}/samples/dist-1.txt`]), LIBRARY[`${P}/samples/dist-1.txt`]);
+    assert.equal(dec(runs[0].originals[P_SAMPLE]), LIBRARY[P_SAMPLE]);
 });
 
 // ---- The steps over the real engine --------------------------------------
@@ -149,7 +158,7 @@ test('zip export: blocked, anonymized on the way out, the key and mapping stay o
     for (const p of await wc.listFiles()) {
         assert.equal(bytesHold(await wc.readFile(p), KEY), false);
     }
-    assert.equal(dec(await wc.readFile(`${P}/samples/dist-1.txt`)), LIBRARY[`${P}/samples/dist-1.txt`]);
+    assert.equal(dec(await wc.readFile(P_SAMPLE)), LIBRARY[P_SAMPLE]);
     assert.deepEqual(idb.keys('wc-test', 'files'), Object.keys(LIBRARY).sort());
 });
 
@@ -200,7 +209,7 @@ test('approve: the diff is shown first; cancelling or a development build writes
     const cancelled = await steps.approve(ctx, `${ARP}/samples/edge-1`, { accepted: AT, confirm: async (r) => { shown = r; return false; } });
     assert.equal(cancelled.status, 'cancelled');
     assert.equal(shown.kind, 'approve');
-    assert.ok(shown.changes.some(c => c.path === `${ARP}/expected/edge-1.json` && c.status === 'new'));
+    assert.ok(shown.changes.some(c => c.path === 'example-os/commands/show-interfaces-brief/expected/1-2-3-a/edge-1.json' && c.status === 'new'));
     assert.deepEqual(dir.writes, []);
 
     // A gottp.wasm built without GOTTP_VERSION is a development build: it
@@ -239,7 +248,7 @@ test('approve: with a versioned engine, writes the files the diff showed as one 
     const ctx2 = await context(wc, ctx.engine, null);
     const other = new ls.LibrarySession(wc);
     await other.open();
-    await other.save({ reason: 'edit elsewhere', files: [{ path: `${ARP}/template.ttp`, data: enc('changed\n') }] });
+    await other.save({ reason: 'edit elsewhere', files: [{ path: 'example-os/commands/show-interfaces-brief/templates/1.ttp', data: enc('changed\n') }] });
     await assert.rejects(steps.approve(ctx2, ARP, { accepted: AT, confirm: async () => true }), ls.ConflictError);
 });
 
@@ -258,13 +267,13 @@ test('anonymize in place: the originals and mapping go to the key store, the lib
     const r = await steps.anonymizeInPlace(ctx, [P], { by: BY, at: AT });
     assert.equal(r.status, 'anonymized', JSON.stringify(r));
     await refreshed(ctx);
-    assert.equal(bytesHold(ctx.files.get(`${P}/samples/dist-1.txt`), MAC1), false);
+    assert.equal(bytesHold(ctx.files.get(P_SAMPLE), MAC1), false);
     for (const [p, b] of ctx.files) {
         assert.equal(bytesHold(b, KEY), false, `${p} holds the key`);
     }
     const runs = await keys.runs(ID);
     assert.equal(runs.length, 1);
-    assert.equal(dec(runs[0].originals[`${P}/samples/dist-1.txt`]), LIBRARY[`${P}/samples/dist-1.txt`]);
+    assert.equal(dec(runs[0].originals[P_SAMPLE]), LIBRARY[P_SAMPLE]);
     assert.equal((await steps.scan(ctx, [P])).status, 'passed');
     // Never twice: the engine refuses a named, already-anonymized parser.
     const again = await steps.anonymizeInPlace(ctx, [P], { by: BY, at: AT });
@@ -338,9 +347,9 @@ test('Generate save: writes template, manifest and samples at the derived path, 
     const r = await steps.saveGenerated(ctx, generated(), { showPath: p => { shownPath = p; }, confirmReplace: async () => { throw new Error('asked to replace a new parser'); } });
     assert.equal(r.status, 'saved', JSON.stringify(r));
     assert.equal(shownPath, 'other-os/9-0/show-ip-arp');
-    assert.deepEqual(dir.writes.sort(), ['manifest.yaml', 'samples/lab-1.txt', 'template.ttp'].map(f => `other-os/9-0/show-ip-arp/${f}`));
+    assert.deepEqual(dir.writes.sort(), ['command.yaml', 'samples/9-0/lab-1.txt', 'templates.yaml', 'templates/1.ttp'].map(f => `other-os/commands/show-ip-arp/${f}`).concat(['other-os/versions/9-0.yaml']));
     assert.equal(dir.writes.some(p => p.includes('/expected/')), false);
-    const manifest = (await dir.get('other-os/9-0/show-ip-arp/manifest.yaml'));
+    const manifest = (await dir.get('other-os/commands/show-ip-arp/templates.yaml'));
     assert.match(manifest, /generator: model/);
     assert.match(manifest, /model_id: example-model/);
     assert.doesNotMatch(manifest, /gottp_version|accepted/);
@@ -358,10 +367,10 @@ test('Generate save: writes template, manifest and samples at the derived path, 
     // Yes: the earlier provenance is recorded, and still no expected/.
     const yes = await steps.saveGenerated(ctx, generated({ command: 'show arp', samples: [{ name: 'lab-2', text: '192.0.2.7 02:00:00:aa:bb:dd Gi0/7\n' }] }), { confirmReplace: async () => true });
     assert.equal(yes.status, 'saved');
-    assert.deepEqual(dir.writes.sort(), [`${P}/manifest.yaml`, `${P}/samples/lab-2.txt`, `${P}/template.ttp`]);
-    const m2 = (await dir.get(`${P}/manifest.yaml`));
+    assert.deepEqual(dir.writes.sort(), [`${PC}/command.yaml`, `${PC}/samples/9-0/lab-2.txt`, `${PC}/templates.yaml`, `${PC}/templates/1.ttp`]);
+    const m2 = (await dir.get(`${PC}/templates.yaml`));
     assert.match(m2, /previous:\n\s+generator: human/);
-    assert.equal((await dir.get(`${P}/expected/dist-1.json`)), LIBRARY[`${P}/expected/dist-1.json`]);
+    assert.equal((await dir.get(P_EXPECTED)), LIBRARY[P_EXPECTED]);
 });
 
 test('Generate save: refuses an engine answer holding expected/ or guard.yaml, writing nothing', async () => {
@@ -390,9 +399,9 @@ test('failure-report export: blocked, each finding accepted in its library file 
     const dialogs = require('../js/library-dialogs.js');
     // A stale approved output, so show-arp fails and has a failure report
     // carrying its MACs.
-    const stale = LIBRARY[`${P}/expected/dist-1.json`].replace('"Gi0/1"', '"Gi0/9"');
+    const stale = LIBRARY[P_EXPECTED].replace('"Gi0/1"', '"Gi0/9"');
     const idb = new FakeIndexedDB();
-    const wc = await workingCopy(idb, libraryMap({ [`${P}/expected/dist-1.json`]: stale }));
+    const wc = await workingCopy(idb, libraryMap({ [P_EXPECTED]: stale }));
     const ctx = await context(wc, bridge, await KeyStore.open(idb));
     // Each round, as a person would: the dialog's first finding, accepted
     // (a file acceptance covers the value in that file's part of the
@@ -404,7 +413,7 @@ test('failure-report export: blocked, each finding accepted in its library file 
         const findings = r.result.guard.findings;
         assert.ok(findings.length > 0);
         for (const f of findings) {
-            assert.ok(f.file.startsWith(`${P}/`), `finding mapped to ${f.file}`);
+            assert.ok(f.file.startsWith(`${PC}/`), `finding mapped to ${f.file}`);
             assert.ok(ctx.files.has(f.file), `${f.file} isn't a library file`);
             assert.equal(f.report.file, 'failure-reports.json');
         }
@@ -436,9 +445,9 @@ test('failure-report export: blocked, each finding accepted in its library file 
         for (const a of plan.accepts) {
             const acc = await steps.accept(ctx, a.finding, { value: a.value, reason: a.reason, scope: a.scope, by: plan.by, at: AT });
             assert.equal(acc.status, 'accepted', JSON.stringify(acc));
-            assert.deepEqual(acc.files.map(x => x.path), [`${P}/guard.yaml`]);
+            assert.deepEqual(acc.files.map(x => x.path), [`${PC}/guard.yaml`]);
             if (a.scope === 'file') {
-                assert.match(dec(acc.files[0].data), new RegExp(`scope: ${a.finding.file.slice(P.length + 1)}`));
+                assert.match(dec(acc.files[0].data), new RegExp(`scope: ${a.finding.file.slice(PC.length + 1)}`));
             }
         }
         await refreshed(ctx);
@@ -530,10 +539,10 @@ test('anonymize in place: refused when a file of the parser changed since it was
     // proved the old template, so nothing is written.
     const other = new ls.LibrarySession(wc);
     await other.open();
-    const tmpl = LIBRARY[`${P}/template.ttp`].replace('{{ interface', '{{ port');
-    await other.save({ reason: 'edit elsewhere', files: [{ path: `${P}/template.ttp`, data: enc(tmpl) }] });
+    const tmpl = LIBRARY[`${PC}/templates/1.ttp`].replace('{{ interface', '{{ port');
+    await other.save({ reason: 'edit elsewhere', files: [{ path: `${PC}/templates/1.ttp`, data: enc(tmpl) }] });
     await assert.rejects(steps.anonymizeInPlace(ctx, [`${P}/samples/dist-1.txt`], { by: BY, at: AT }), ls.ConflictError);
-    assert.equal(dec(await wc.readFile(`${P}/samples/dist-1.txt`)), LIBRARY[`${P}/samples/dist-1.txt`]);
+    assert.equal(dec(await wc.readFile(P_SAMPLE)), LIBRARY[P_SAMPLE]);
 });
 
 test('originals: exported to a file of the person\'s own, or discarded for good', async (t) => {
@@ -555,7 +564,7 @@ test('originals: exported to a file of the person\'s own, or discarded for good'
     const doc = JSON.parse(dec(out.data));
     assert.equal(doc.kind, 'anonymizer-originals');
     assert.equal(doc.library_id, ID);
-    assert.equal(Buffer.from(doc.runs[0].originals[`${P}/samples/dist-1.txt`], 'base64').toString(), LIBRARY[`${P}/samples/dist-1.txt`]);
+    assert.equal(Buffer.from(doc.runs[0].originals[P_SAMPLE], 'base64').toString(), LIBRARY[P_SAMPLE]);
     assert.ok(doc.runs[0].mapping.some(m => m.original === MAC1));
     assert.equal(bytesHold(out.data, KEY), false, 'the originals file holds the key');
     // Discarded, they are gone; the key stays.
@@ -600,7 +609,7 @@ test('Sample guard… with no export: the scan findings go to the dialog, and it
     });
     assert.equal(r.status, 'applied');
     assert.ok(seen.findings.length > 0);
-    assert.ok(seen.findings.every(f => f.file.startsWith(`${P}/`)), JSON.stringify(seen.findings));
+    assert.ok(seen.findings.every(f => f.file.startsWith(`${PC}/`)), JSON.stringify(seen.findings));
     assert.equal(applied.length, 1);
     assert.equal(applied[0].mode, 'in-place');
     assert.deepEqual(applied[0].anonymize, [seen.findings[0]]);

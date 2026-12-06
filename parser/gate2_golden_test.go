@@ -148,7 +148,7 @@ func runGate2(t *testing.T, p *parser.Parser) (*parser.Gate2Result, error) {
 // The example library's parser, which the editor's tests load, is in the
 // golden file too.
 func TestGate2GoldenExampleLibrary(t *testing.T) {
-	p, err := parser.Load(os.DirFS("../editor/testdata/example-library"), "example-os/1-2-3-a/show-interfaces-brief")
+	p, err := parser.Load(os.DirFS("testdata/parser-folders/example-library"), "example-os/1-2-3-a/show-interfaces-brief")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,6 @@
 package cli_test
 
 import (
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -110,9 +109,7 @@ func TestMCPSensitiveTagsAreAddOnly(t *testing.T) {
 	// A parser whose samples MCP serves (save_parser refuses any other),
 	// with a tag on a variable its samples have no value for.
 	root := approvedLibrary(t)
-	p := filepath.Join(root, filepath.FromSlash(mcpParser), "manifest.yaml")
-	b, _ := os.ReadFile(p)
-	writeTree(t, root, map[string]string{mcpParser + "/manifest.yaml": string(b) + "sensitive:\n  serial: serial\n"})
+	appendView(t, root, mcpParser+"/manifest.yaml", "sensitive:\n  serial: serial\n")
 	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true})
 	before := treeSnapshot(t, root)
 	save := func(sensitive map[string]any) toolResult {
@@ -135,7 +132,7 @@ func TestMCPSensitiveTagsAreAddOnly(t *testing.T) {
 	if r := save(map[string]any{"serial": "serial", "x": "hostname"}); r.isError {
 		t.Fatalf("adding a tag: %s", r.text)
 	}
-	got, err := parser.Load(os.DirFS(root), mcpParser)
+	got, err := viewParser(root, mcpParser)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,27 +284,23 @@ func TestMCPLimits(t *testing.T) {
 	}
 }
 
-// save_parser edits the manifest in place: comments and key order stay.
+// save_parser keeps what the library records of the parser but its
+// template's provenance and the tags it adds: the sample entries stay, and
+// the earlier provenance is kept as previous. (The manifest is put
+// together from command.yaml and templates.yaml, ADR 0005: a comment in a
+// manifest has nowhere to live.)
 func TestMCPSaveKeepsManifestLayout(t *testing.T) {
 	root := approvedLibrary(t)
-	manifest := "# The interfaces table.\nformat_version: 1\nplatform: Example OS # as platform.yaml says\nsoftware_version: 1.2(3)A\ncommand: show interfaces brief\ncommand_stem: show-interfaces-brief\nsamples:\n  # from the lab\n  edge-1:\n    software_version: 1.2(3)A\n    version_source: asserted\nprovenance:\n  generator: human\n"
-	writeTree(t, root, map[string]string{mcpParser + "/manifest.yaml": manifest})
 	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true})
 	if r := call(t, cs, "save_parser", map[string]any{"platform": "Example OS", "software_version": "1.2(3)A", "command": "show interfaces brief", "template": goodTmpl, "sensitive": map[string]any{"name": "hostname"}}); r.isError {
 		t.Fatalf("save_parser: %s", r.text)
 	}
-	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(mcpParser), "manifest.yaml"))
+	m, err := parser.ParseManifest([]byte(viewRead(t, root, mcpParser, "manifest.yaml")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := string(b)
-	for _, want := range []string{"# The interfaces table.\nformat_version: 1\nplatform: Example OS # as platform.yaml says\n", "samples:\n  # from the lab\n  edge-1:\n", "\nprovenance:\n  generator: model\n", "    generator: human\n", "sensitive:\n  name: hostname\n"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("the manifest lost %q:\n%s", want, got)
-		}
-	}
-	if strings.Index(got, "samples:") > strings.Index(got, "provenance:") {
-		t.Errorf("the keys moved:\n%s", got)
+	if _, ok := m.Samples["edge-1"]; !ok || m.Provenance.Generator != parser.GeneratorModel || m.Provenance.Previous == nil || m.Provenance.Previous.Generator != parser.GeneratorHuman || m.Sensitive["name"] != "hostname" {
+		t.Errorf("manifest after the save: %+v", m)
 	}
 }
 

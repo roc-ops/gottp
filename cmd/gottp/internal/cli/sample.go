@@ -24,7 +24,7 @@ import (
 // gottp parser.
 var (
 	sampleCommands = []command{
-		{"sample add", "[--library <dir>] <parser> <file> [--name <name>] [--version <v> (--evidence <file> | --asserted)] [--expect-empty] [--dry-run] | [--library <dir>] <parser> --name <name> --input <input>=<file>... [--version-input <input> | --version <v> (--evidence <file> | --asserted)] [--expect-empty-input <input>]... [--dry-run]", "add a sample (or a multi-input parser's sample set) to a parser, unapproved, and show what the sample guard finds in it (a person step)", runSampleAdd},
+		{"sample add", "[--library <dir>] <parser> <file> [--name <name>] [--version <v> (--evidence <file> | --asserted)] [--based-on <v>] [--expect-empty] [--dry-run] | [--library <dir>] <parser> --name <name> --input <input>=<file>... [--version-input <input> | --version <v> (--evidence <file> | --asserted)] [--expect-empty-input <input>]... [--dry-run]", "add a sample (or a multi-input parser's sample set) to a parser, unapproved, and show what the sample guard finds in it (a person step)", runSampleAdd},
 	}
 	parserCommands = []command{
 		{"parser new", "[--library <dir>] --platform <name> --version <v> (--command <cmd> | --name <name> --input <input>=<command>...) --template <file> [--sample <name> --sample-input <input>=<file>... [--version-input <input> | --evidence <file> | --asserted] [--expect-empty-input <input>]...] [--dry-run]", "create a new, human-made parser from a template: a single-command parser, or a multi-input parser with an optional first sample set (a person step)", runParserNew},
@@ -97,6 +97,7 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	fl.Var(&inputs, "input", "a multi-input parser's capture, as `input=file`: give one for each declared input, in place of the sample file")
 	versionInput := fl.String("version-input", "", "a multi-input parser's `input` whose capture in the set shows the sample's software version (version_source input): the version is the parser's")
 	dryRun := fl.Bool("dry-run", false, "check, show the files and the guard's findings, and write nothing")
+	basedOn := fl.String("based-on", "", "for a software version with no version list yet: the software version whose list it starts from (default: the nearest by natural sort, lower first, then higher)")
 	pos, err := e.parse(fl, args, 2)
 	if err != nil {
 		return err
@@ -191,7 +192,7 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 		return err
 	}
 	defer unlock()
-	res, err := library.AddSample(os.DirFS(root), id, req)
+	res, err := library.AddSample(os.DirFS(root), id, req, library.AddSampleOptions{BasedOn: *basedOn})
 	var le *parser.LoadError
 	switch {
 	case errors.As(err, &le):
@@ -204,8 +205,11 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 
 	var created, replaced []library.File
 	before := map[string][]byte{}
+	// The library's own files: a layout file (command.yaml, templates.yaml,
+	// a version list) there already is replaced, every other file is new.
 	for _, f := range res.Files {
-		if path.Base(f.Path) == parser.ManifestFile {
+		_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(f.Path)))
+		if library.IsLayoutDoc(f.Path) && err == nil {
 			replaced = append(replaced, f)
 		} else {
 			created = append(created, f)
@@ -226,7 +230,7 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 		if err := checkUnchanged(root, res.LibraryDigest, "sample add"); err != nil {
 			return err
 		}
-		if err := createFiles(root, res.Parser, created, replaced, before); err != nil {
+		if err := createFiles(root, "", created, replaced, before); err != nil {
 			return err
 		}
 	}
@@ -236,16 +240,18 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	}
 	if e.format == "json" {
 		return e.json(struct {
-			DryRun        bool          `json:"dry_run"`
-			Files         []string      `json:"files"`
-			FormatVersion int           `json:"format_version"`
-			Guard         *guard.Result `json:"guard"`
-			Kind          string        `json:"kind"`
-			LibraryDigest string        `json:"library_digest"` // before the write; Guard's is after it
-			LibraryID     string        `json:"library_id"`
-			Parser        string        `json:"parser"`
-			Sample        string        `json:"sample"`
-		}{*dryRun, res.Paths, res.FormatVersion, g, res.Kind, res.LibraryDigest, res.LibraryID, res.Parser, res.Sample})
+			DryRun        bool                   `json:"dry_run"`
+			Files         []string               `json:"files"`
+			FormatVersion int                    `json:"format_version"`
+			Guard         *guard.Result          `json:"guard"`
+			Kind          string                 `json:"kind"`
+			LibraryDigest string                 `json:"library_digest"` // before the write; Guard's is after it
+			LibraryID     string                 `json:"library_id"`
+			Parser        string                 `json:"parser"`
+			Sample        string                 `json:"sample"`
+			BasedOn       string                 `json:"based_on,omitempty"`
+			Tests         []library.ParserStatus `json:"tests,omitempty"`
+		}{*dryRun, res.Paths, res.FormatVersion, g, res.Kind, res.LibraryDigest, res.LibraryID, res.Parser, res.Sample, res.BasedOn, res.Tests})
 	}
 	verb := "wrote"
 	if *dryRun {
@@ -253,6 +259,12 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	}
 	for _, p := range res.Paths {
 		e.printf("%s %s\n", verb, filepath.Join(root, filepath.FromSlash(p)))
+	}
+	if res.BasedOn != "" {
+		e.printf("version list of %s based on %s (its pointers, no file copied)\n", path.Dir(res.Parser), res.BasedOn)
+		for _, t := range res.Tests {
+			e.printf("  %s %s\n", strings.ToUpper(t.Status), t.Parser)
+		}
 	}
 	if *dryRun {
 		e.printf("would add sample %s to %s, unapproved\n", res.Sample, res.Parser)
@@ -295,7 +307,7 @@ func guardWritten(root string, files []library.File, dryRun bool) (*guard.Result
 	for i, f := range files {
 		paths[i] = f.Path
 	}
-	g, err := guard.Scan(fsys, &guard.Options{Paths: paths})
+	g, err := library.GuardScan(fsys, &guard.Options{Paths: paths})
 	if err != nil {
 		if dryRun {
 			return nil, broken("the sample guard couldn't run: %v", err)
@@ -523,7 +535,18 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 		if err := checkUnchanged(root, res.LibraryDigest, "parser new"); err != nil {
 			return err
 		}
-		if err := createFiles(root, "", res.Files, nil, nil); err != nil {
+		var created, replaced []library.File
+		before := map[string][]byte{}
+		for _, f := range res.Files {
+			data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path)))
+			if library.IsLayoutDoc(f.Path) && err == nil {
+				replaced = append(replaced, f)
+				before[f.Path] = data
+			} else {
+				created = append(created, f)
+			}
+		}
+		if err := createFiles(root, "", created, replaced, before); err != nil {
 			return err
 		}
 	}

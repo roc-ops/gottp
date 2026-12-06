@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["kind", "format_version"],
   "properties": {
-    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "stamp", "guard", "anonymize", "reduce", "bundle", "zip-export", "zip-import", "coverage"]},
+    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "approve-template", "stamp", "guard", "anonymize", "reduce", "bundle", "zip-export", "zip-import", "coverage"]},
     "format_version": {"const": 1}
   },
   "allOf": [
@@ -14,7 +14,7 @@
     {"if": {"properties": {"kind": {"const": "parse"}}}, "then": {"$ref": "#/$defs/parse_result"}},
     {"if": {"properties": {"kind": {"const": "failure-report"}}}, "then": {"$ref": "#/$defs/failure_report"}},
     {"if": {"properties": {"kind": {"const": "test"}}}, "then": {"$ref": "#/$defs/test_result"}},
-    {"if": {"properties": {"kind": {"const": "approve"}}}, "then": {"$ref": "#/$defs/approve_result"}},
+    {"if": {"properties": {"kind": {"const": "approve"}}}, "then": {"$ref": "#/$defs/approve_result"}}, {"if": {"properties": {"kind": {"const": "approve-template"}}}, "then": {"$ref": "#/$defs/approve_template_result"}},
     {"if": {"properties": {"kind": {"const": "stamp"}}}, "then": {"$ref": "#/$defs/stamp_result"}},
     {"if": {"properties": {"kind": {"const": "guard"}}}, "then": {"$ref": "#/$defs/guard_result"}},
     {"if": {"properties": {"kind": {"const": "anonymize"}}}, "then": {"$ref": "#/$defs/anonymize_result"}},
@@ -289,6 +289,7 @@
       "required": ["sample", "status", "gate1"],
       "properties": {
         "sample": {"type": "string", "minLength": 1},
+        "hardware": {"description": "The hardware the sample's metadata records (free text, for information only).", "type": "string"},
         "status": {"enum": ["pass", "fail", "unapproved"]},
         "unapproved": {"const": true},
         "gate1": {"$ref": "#/$defs/step_result"},
@@ -534,6 +535,11 @@
           }
         },
         "parsers": {"description": "A check result per selected parser that loaded, sorted by path, including parsers under a broken platform.yaml.", "type": "array", "items": {"$ref": "#/$defs/check_result"}},
+        "warnings": {
+          "description": "The library's load warnings, such as a schema revision with no samples, sorted by path; absent when there are none. A warning never fails the run.",
+          "type": "array",
+          "items": {"type": "object", "additionalProperties": false, "required": ["path", "message"], "properties": {"path": {"type": "string", "minLength": 1}, "message": {"type": "string", "minLength": 1}}}
+        },
         "problems": {
           "description": "What makes the library broken: load problems and parsers the checks couldn't run on, sorted by path.",
           "type": "array",
@@ -718,6 +724,23 @@
         }
       }
     },
+    "approve_template_result": {
+      "description": "library.ApproveTemplateResult: gottp approve <platform>/commands/<command_stem>/templates/<n>. Every software version whose version list names the template approved in one step (ADR 0005): each version's approval, and the library's files changed. A person step: never served over MCP.",
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "format_version", "library_id", "library_digest", "template", "passed", "parsers", "new_outputs", "skipped", "changes"],
+      "properties": {
+        "kind": {"const": "approve-template"},
+        "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
+        "template": {"description": "The template, <platform>/commands/<command_stem>/templates/<n>.ttp.", "type": "string", "minLength": 1},
+        "passed": {"description": "True when every version's gates passed; only then are there changes.", "type": "boolean"},
+        "parsers": {"description": "Each software version's approval, in natural version order; its own changes are in changes.", "type": "array", "items": {"$ref": "#/$defs/approve_result"}},
+        "new_outputs": {"description": "By version, the samples whose approved output is new: outputs a person must see; never approved unattended.", "type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["parser", "samples"], "properties": {"parser": {"type": "string", "minLength": 1}, "samples": {"type": "array", "items": {"type": "string"}}}}},
+        "skipped": {"description": "The versions not approved, and why (a version with no samples isn't stamped).", "type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["parser", "reason"], "properties": {"parser": {"type": "string", "minLength": 1}, "reason": {"type": "string", "minLength": 1}}}},
+        "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}}
+      }
+    },
     "stamp_result": {
       "description": "library.StampResult: gottp stamp. The test run it rests on and, when that passed, the manifests re-stamped. A person step: never served over MCP.",
       "type": "object",
@@ -779,6 +802,8 @@
                           "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
                           "digest": {"description": "sha256: and the hex SHA-256 of the module's normalised form (no revision statement).", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
                           "file": {"description": "The revision's module file in the bundle folder, yang/<module>@<date>.yang.", "type": "string", "minLength": 1},
+                          "incompatible": {"description": "Set when the revision is an incompatible change a person confirmed (ADR 0006).", "type": "boolean"},
+                          "label": {"description": "The revision label, MAJOR.MINOR.PATCH (ADR 0006); only in bundle.yaml, never in the module text.", "type": "string", "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"},
                           "software_versions": {"description": "The software version folders whose version list names this revision, sorted.", "type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
                         }
                       }
@@ -868,6 +893,44 @@
           }
         },
         "proof": {"description": "Each included parser checked against its bundle module in its software version's schema context, sorted by parser.", "type": "array", "items": {"$ref": "#/$defs/check_result"}},
+        "publications": {"description": "The publication records of the draft revisions the bundles include (ADR 0005): each one's date and the SHA-256 of its schema/<n>.yang, sorted by path and revision; empty unless passed. gottp export bundle --record writes them into each command's schema.yaml.", "type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["path", "revision", "module", "date", "sha256"], "properties": {"path": {"description": "The command's schema.yaml, <platform>/commands/<command_stem>/schema.yaml.", "type": "string", "minLength": 1}, "revision": {"type": "integer", "minimum": 1}, "module": {"type": "string", "minLength": 1}, "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "based_on": {"description": "The revision the draft was created from (its draft's based_on).", "type": "integer", "minimum": 1}, "label": {"description": "The revision label (ADR 0006). A revision published before labels has a record here with only its label new.", "type": "string", "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"}, "incompatible": {"type": "boolean"}}}},
+        "labels": {
+          "description": "The revision labels the export gives (ADR 0006), sorted by platform, module and date: one per draft revision it publishes and one per published revision (recorded, or only in the previous bundle's history) that had none. While one is incompatible and not confirmed, passed is false and nothing is written (the proof still runs, so both are reported): a front end shows the changes and asks a person to confirm each revision (gottp export bundle --confirm-incompatible <module>@<date>).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["platform", "module", "date", "revisions", "label", "class", "incompatible", "changes"],
+            "properties": {
+              "platform": {"type": "string", "minLength": 1},
+              "module": {"type": "string", "minLength": 1},
+              "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+              "revisions": {"description": "The library's revision numbers (schema/<n>.yang) of the revision.", "type": "array", "items": {"type": "integer", "minimum": 1}},
+              "label": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"},
+              "class": {"description": "first for a module's first revision (1.0.0); else the step: patch, compatible (a minor step) or incompatible (the next free major).", "enum": ["first", "patch", "compatible", "incompatible"]},
+              "step_from": {"description": "For a patch or minor step: the label of the revision the step was taken on, the highest of the base's major line.", "type": "string", "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"},
+              "based_on": {"description": "The label of the revision it was compared against.", "type": "string", "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"},
+              "incompatible": {"type": "boolean"},
+              "raised": {"description": "A person raised the class above the classifier's.", "type": "boolean"},
+              "confirmed": {"description": "A person confirmed the incompatible change.", "type": "boolean"},
+              "changes": {
+                "description": "The changes that decided the class: every change against the base, and the incompatible ones against the other revisions of its major line.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["class", "path", "message"],
+                  "properties": {
+                    "against": {"description": "The label of the revision the change was found against; absent for a reason that isn't a schema change.", "type": "string", "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"},
+                    "class": {"enum": ["patch", "compatible", "incompatible"]},
+                    "path": {"type": "string", "minLength": 1},
+                    "message": {"type": "string", "minLength": 1}
+                  }
+                }
+              }
+            }
+          }
+        },
         "guard": {"$ref": "#/$defs/guard_result"}
       }
     },

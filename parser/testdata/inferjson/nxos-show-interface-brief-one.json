@@ -1,0 +1,18 @@
+{
+  "TABLE_interface": {
+    "ROW_interface": {
+      "interface": "Ethernet1/1",
+      "vlan": "1",
+      "type": "eth",
+      "portmode": "trunk",
+      "state": "up",
+      "state_rsn_desc": "none",
+      "speed": "25G",
+      "ratemode": "D",
+      "eth_mtu": 9216,
+      "admin_up": true
+    }
+  },
+  "hostname": "leaf-b2",
+  "mac_addr": "0200.5e00.0b02"
+}

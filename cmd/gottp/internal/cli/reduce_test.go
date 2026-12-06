@@ -105,12 +105,8 @@ func TestReduceBudgetFlag(t *testing.T) {
 
 func TestReduceGuardBlock(t *testing.T) {
 	root, samples := parseLibrary(t)
-	tmpl := filepath.Join(root, parseParser, "template.ttp")
-	data, err := os.ReadFile(tmpl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(tmpl, append([]byte("<!-- from 10.20.30.40 -->\n"), data...), 0o644); err != nil {
+	data := viewRead(t, root, parseParser, "template.ttp")
+	if err := writeViewFile(root, parseParser+"/template.ttp", append([]byte("<!-- from 10.20.30.40 -->\n"), data...)); err != nil {
 		t.Fatal(err)
 	}
 	file := reduceSample(t, samples, map[int]string{7: "Total: 12 interfaces"})

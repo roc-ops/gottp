@@ -128,7 +128,7 @@ func toolNames(t *testing.T, cs *mcp.ClientSession) []string {
 
 func TestMCPToolListIsExactAndHasNoPersonStep(t *testing.T) {
 	root := approvedLibrary(t)
-	read := []string{"check", "coverage", "infer_schema", "list_parsers", "parse", "read_parser", "reduce", "run_tests"}
+	read := []string{"check", "coverage", "infer_schema", "infer_schema_json", "list_parsers", "parse", "read_parser", "reduce", "run_tests"}
 	if got := toolNames(t, connect(t, cli.MCPConfig{Library: root})); !reflect.DeepEqual(got, read) {
 		t.Fatalf("tools without --allow-write: %v, want %v", got, read)
 	}
@@ -185,6 +185,7 @@ func TestMCPReadToolsWriteNothing(t *testing.T) {
 		{"check", map[string]any{"parser": mcpParser}},
 		{"check", map[string]any{"parser": mcpParser, "template": tmpl}},
 		{"infer_schema", map[string]any{"parser": mcpParser}},
+		{"infer_schema_json", map[string]any{"platform": "Example OS", "command_stem": "show-interfaces-brief", "samples": map[string]any{"a": nxosMany}}},
 		{"run_tests", nil},
 	} {
 		if r := call(t, cs, c.name, c.args); r.isError {
@@ -251,15 +252,7 @@ func TestMCPFailingParserIsASuccessfulResult(t *testing.T) {
 // addSample adds a sample entry to the parser's manifest.
 func addSample(t *testing.T, root, dir, name string) {
 	t.Helper()
-	p := filepath.Join(root, filepath.FromSlash(dir), "manifest.yaml")
-	b, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b = append(b, []byte("  "+name+":\n    software_version: 1.2(3)A\n    version_source: asserted\n")...)
-	if err := os.WriteFile(p, b, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	appendView(t, root, dir+"/manifest.yaml", "  "+name+":\n    software_version: 1.2(3)A\n    version_source: asserted\n")
 }
 
 // The guard blocks responses carrying library data with unaccepted
@@ -427,7 +420,8 @@ func TestMCPSaveParserCreatesAParser(t *testing.T) {
 			added = append(added, p)
 		}
 	}
-	if want := []string{"example-os/2-0-1", dir, dir + "/manifest.yaml", dir + "/template.ttp"}; !reflect.DeepEqual(added, want) {
+	const cmd = "example-os/commands/show-clock"
+	if want := []string{cmd, cmd + "/command.yaml", cmd + "/templates", cmd + "/templates.yaml", cmd + "/templates/1.ttp", "example-os/versions/2-0-1.yaml"}; !reflect.DeepEqual(added, want) {
 		t.Fatalf("added %v, want %v", added, want)
 	}
 	lib, err := library.Load(os.DirFS(root))
@@ -479,11 +473,11 @@ func TestMCPSaveParserReplacesOnlyAllowedFiles(t *testing.T) {
 			changed = append(changed, p)
 		}
 	}
-	want := []string{mcpParser + "/manifest.yaml", mcpParser + "/template.ttp"}
+	want := []string{"example-os/commands/show-interfaces-brief/templates.yaml", "example-os/commands/show-interfaces-brief/templates/1.ttp"}
 	if !reflect.DeepEqual(changed, want) || len(after) != len(before) {
 		t.Fatalf("changed %v, want %v", changed, want)
 	}
-	p, err := parser.Load(os.DirFS(root), mcpParser)
+	p, err := viewParser(root, mcpParser)
 	if err != nil {
 		t.Fatal(err)
 	}

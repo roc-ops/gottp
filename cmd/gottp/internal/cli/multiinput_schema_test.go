@@ -21,7 +21,7 @@ func TestSchemaInferAndBundleMultiInputCLI(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("schema infer: %+v", r)
 	}
-	schema, err := os.ReadFile(filepath.Join(root, miParser, "schema.yang"))
+	schema, err := os.ReadFile(realFile(t, root, miParser, "schema.yang"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,11 +30,11 @@ func TestSchemaInferAndBundleMultiInputCLI(t *testing.T) {
 			t.Errorf("schema.yang has no %q:\n%s", want, schema)
 		}
 	}
-	tmpl, err := os.ReadFile(filepath.Join(root, miParser, "template.ttp"))
+	tmpl, err := os.ReadFile(realFile(t, root, miParser, "template.ttp"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(tmpl), `input="version" yang="example-os-1-2-3-a-interfaces-with-version:interfaces-with-version/ver"`) {
+	if !strings.Contains(string(tmpl), `input="version" yang="example-os-interfaces-with-version:interfaces-with-version/ver"`) {
 		t.Errorf("template.ttp:\n%s", tmpl)
 	}
 	if r := run(t, root, "schema", "infer", "--revision", "2026-12-03", miSingle); r.code != 0 {

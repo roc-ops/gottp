@@ -32,8 +32,16 @@ const (
 // gives the engine.
 func engineFS() fs.FS { return os.DirFS(fixtureDir) }
 
+// engineView is the fixture's view (library.View): each parser as a
+// parser folder.
+func engineView() fs.FS {
+	lib, _ := library.Load(engineFS())
+	return lib.View()
+}
+
 // files reads the fixture as JavaScript passes it: every file, keyed by
-// library-relative path.
+// library-relative path, and each parser's folder of the library's view
+// (bridge.View), which the editor holds beside them.
 func files(t *testing.T) bridge.Files {
 	t.Helper()
 	out := bridge.Files{}
@@ -47,6 +55,13 @@ func files(t *testing.T) bridge.Files {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	view, resp := bridge.View(out)
+	if resp.Error != "" {
+		t.Fatal(resp.Error)
+	}
+	for _, f := range view {
+		out[f.Path] = f.Data
 	}
 	return out
 }
@@ -116,7 +131,7 @@ func TestTestBadPath(t *testing.T) {
 
 func TestCheckEqualsEngine(t *testing.T) {
 	for _, dir := range []string{pInterfaces, pArpStale, pArpPass} {
-		p, err := parser.Load(engineFS(), dir)
+		p, err := parser.Load(engineView(), dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,7 +146,7 @@ func TestCheckEqualsEngine(t *testing.T) {
 
 func TestParseEqualsEngine(t *testing.T) {
 	text := []byte("Gi0/0 192.0.2.1 up\nGi0/3 198.51.100.7 down\n")
-	p, err := parser.Load(engineFS(), pInterfaces)
+	p, err := parser.Load(engineView(), pInterfaces)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +231,7 @@ func TestLoad(t *testing.T) {
 			{Name: "edge-2", Path: pInterfaces + "/samples/edge-2.txt", SoftwareVersion: "1.2(3)A", VersionSource: "asserted"},
 		},
 		Schema:       pInterfaces + "/schema.yang",
-		SchemaModule: "example-os-1-2-3-a-show-interfaces-brief",
+		SchemaModule: "example-os-show-interfaces-brief",
 		Template:     pInterfaces + "/template.ttp",
 	}
 	if !reflect.DeepEqual(ifp, wantIf) {
@@ -237,7 +252,7 @@ func TestLoad(t *testing.T) {
 // the engine's loader lists.
 func TestLoadBroken(t *testing.T) {
 	f := files(t)
-	f[pArpPass+"/stray.txt"] = []byte("x\n")
+	f["other-os/commands/show-arp/stray.txt"] = []byte("x\n")
 	f["example-os/platform.yaml"] = []byte("platform: Example OS\ncolour: blue\n")
 	_, err := library.Load(f.FS())
 	le, ok := err.(*parser.LoadError)
@@ -294,7 +309,7 @@ func zipOf(t *testing.T, entries map[string]string, extra func(*zip.Writer)) []b
 
 func fixtureEntries(t *testing.T) map[string]string {
 	m := map[string]string{}
-	for p, b := range files(t) {
+	for p, b := range realOnly(files(t)) {
 		m[p] = string(b)
 	}
 	return m
@@ -311,7 +326,7 @@ func TestImportZip(t *testing.T) {
 	if r.Error != "" {
 		t.Fatalf("import: %+v", r)
 	}
-	if !reflect.DeepEqual(got, files(t)) {
+	if !reflect.DeepEqual(got, realOnly(files(t))) {
 		t.Errorf("imported files differ from the fixture (dot entries must be left out)")
 	}
 	var res bridge.ZipImportResult
@@ -327,7 +342,7 @@ func TestImportZip(t *testing.T) {
 // Import goes through the library loader and imports nothing on any error.
 func TestImportZipRefuses(t *testing.T) {
 	broken := fixtureEntries(t)
-	broken[pArpPass+"/stray.txt"] = "x\n"
+	broken["other-os/commands/show-arp/stray.txt"] = "x\n"
 	noLib := fixtureEntries(t)
 	delete(noLib, "library.yaml")
 	nested := map[string]string{}
@@ -359,7 +374,7 @@ func TestImportZipRefuses(t *testing.T) {
 		}
 	}
 	_, resp := bridge.ImportZip(zipOf(t, broken, nil))
-	if r := decode(t, resp); len(r.Problems) != 1 || r.Problems[0].Path != pArpPass+"/stray.txt" {
+	if r := decode(t, resp); len(r.Problems) != 1 || r.Problems[0].Path != "other-os/commands/show-arp/stray.txt" {
 		t.Errorf("a broken library lists the loader's problems: %+v", r)
 	}
 }
@@ -372,19 +387,19 @@ const xssPayload = "/*\nmodule a\"onmouseover=\"document.title='XSS-FIRED'\"\n*/
 // which reads comments as comments.
 func TestLoadSchemaModuleIgnoresComments(t *testing.T) {
 	f := files(t)
-	f[pInterfaces+"/schema.yang"] = append([]byte(xssPayload), f[pInterfaces+"/schema.yang"]...)
+	setView(t, f, pInterfaces+"/schema.yang", append([]byte(xssPayload), f[pInterfaces+"/schema.yang"]...))
 	got := decode(t, bridge.Load(f))
 	var res bridge.LoadResult
 	if err := json.Unmarshal(got.Result, &res); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range res.Parsers {
-		if p.Parser.Path == pInterfaces && p.SchemaModule != "example-os-1-2-3-a-show-interfaces-brief" {
+		if p.Parser.Path == pInterfaces && p.SchemaModule != "example-os-show-interfaces-brief" {
 			t.Errorf("schema module %q, want the module the YANG parser reads", p.SchemaModule)
 		}
 	}
 	// A schema that holds no module gives no name (gate 2 says why).
-	f[pInterfaces+"/schema.yang"] = []byte(xssPayload)
+	setView(t, f, pInterfaces+"/schema.yang", []byte(xssPayload))
 	var res2 bridge.LoadResult
 	if err := json.Unmarshal(decode(t, bridge.Load(f)).Result, &res2); err != nil {
 		t.Fatal(err)
@@ -462,7 +477,7 @@ func TestInferSchemaEqualsEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := parser.Load(engineFS(), pArpPass)
+	p, err := parser.Load(engineView(), pArpPass)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,6 +498,11 @@ func TestInferSchemaEqualsEngine(t *testing.T) {
 	}
 	if !strings.Contains(got.Template, "yang=") {
 		t.Fatalf("no yang= binding:\n%s", got.Template)
+	}
+	// ADR 0004 (#666): the module is <platform>-<command_stem>, with no
+	// software version.
+	if want := parser.ModuleName(p.Manifest.Platform, p.Manifest.CommandStem); got.Module != want || !strings.HasSuffix(got.Namespace, ":"+parser.CleanName(p.Manifest.Platform)+":"+p.Manifest.CommandStem) {
+		t.Errorf("module %s, namespace %s; want %s", got.Module, got.Namespace, want)
 	}
 	// What the inferrer can't describe comes back as passed false, with its message.
 	f := files(t)

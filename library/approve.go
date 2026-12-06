@@ -87,6 +87,9 @@ func Approve(fsys fs.FS, id ID, opts ApproveOptions) (*parser.ApproveResult, err
 			return nil, err
 		}
 	}
+	if res.Files, res.Changes, err = realChanges(snap, lib, res.Files, res.Changes); err != nil {
+		return nil, err
+	}
 	res.SetLibrary(lib.Config.ID, digest)
 	return res, nil
 }

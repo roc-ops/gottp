@@ -114,14 +114,13 @@ func TestParseSourceMapIsGuarded(t *testing.T) {
 	// response, and appears nowhere in what is printed. Its record's
 	// result path (a dynamic path keyed by the address) holds it too.
 	const value = "10.0.3.77"
-	dir := filepath.Join(root, parseParser)
-	if err := os.WriteFile(filepath.Join(dir, "template.ttp"), []byte(`<group name="by_ip.{{ ip }}">
+	if err := writeViewFile(root, parseParser+"/template.ttp", []byte(`<group name="by_ip.{{ ip }}">
 {{ name | re("Gi\\S+") }} {{ ip | IP }} {{ status | WORD }}
 </group>
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(dir, "schema.yang")); err != nil {
+	if err := writeViewFile(root, parseParser+"/schema.yang", nil); err != nil {
 		t.Fatal(err)
 	}
 	outside := filepath.Join(t.TempDir(), "lab.txt")
@@ -171,16 +170,15 @@ func TestParseSourceMapKeysAreGuardedPastAGroupOutput(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, _ := parseLibrary(t)
-			dir := filepath.Join(root, parseParser)
 			tmpl := `<output name="o1" format="csv" path="` + strings.SplitN(c.group, ".", 2)[0] + `" headers="name,status"/>
 <group name="` + c.group + `" output="o1">
 {{ name | re("Gi\\S+") }} ` + c.variable + ` {{ status | WORD }}
 </group>
 `
-			if err := os.WriteFile(filepath.Join(dir, "template.ttp"), []byte(tmpl), 0o644); err != nil {
+			if err := writeViewFile(root, parseParser+"/template.ttp", []byte(tmpl)); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Remove(filepath.Join(dir, "schema.yang")); err != nil {
+			if err := writeViewFile(root, parseParser+"/schema.yang", nil); err != nil {
 				t.Fatal(err)
 			}
 			sample := filepath.Join(t.TempDir(), "lab.txt")
@@ -206,7 +204,6 @@ func TestParseSourceMapKeysAreGuardedPastAGroupOutput(t *testing.T) {
 func TestParseSourceMapVariableNamedByAValueIsGuarded(t *testing.T) {
 	const value = "10.0.3.77"
 	root, _ := parseLibrary(t)
-	dir := filepath.Join(root, parseParser)
 	tmpl := `<macro>
 def m(data):
     data[data["ip"]] = data.pop("name")
@@ -217,10 +214,10 @@ def m(data):
 {{ name | re("Gi\\S+") }} {{ ip | IP }} {{ status | WORD }}
 </group>
 `
-	if err := os.WriteFile(filepath.Join(dir, "template.ttp"), []byte(tmpl), 0o644); err != nil {
+	if err := writeViewFile(root, parseParser+"/template.ttp", []byte(tmpl)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(dir, "schema.yang")); err != nil {
+	if err := writeViewFile(root, parseParser+"/schema.yang", nil); err != nil {
 		t.Fatal(err)
 	}
 	sample := filepath.Join(t.TempDir(), "lab.txt")
@@ -254,15 +251,14 @@ func TestParseOutsideSampleGuardsHostNamesAndBareMACs(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, _ := parseLibrary(t)
-			dir := filepath.Join(root, parseParser)
 			tmpl := `<group name="intf">
 {{ name | re("Gi\\S+") }} ` + c.variable + ` {{ status | WORD }}
 </group>
 `
-			if err := os.WriteFile(filepath.Join(dir, "template.ttp"), []byte(tmpl), 0o644); err != nil {
+			if err := writeViewFile(root, parseParser+"/template.ttp", []byte(tmpl)); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Remove(filepath.Join(dir, "schema.yang")); err != nil {
+			if err := writeViewFile(root, parseParser+"/schema.yang", nil); err != nil {
 				t.Fatal(err)
 			}
 			sample := filepath.Join(t.TempDir(), "lab.txt")

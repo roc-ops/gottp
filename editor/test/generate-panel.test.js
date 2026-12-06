@@ -14,6 +14,10 @@ const gp = require('../js/generate-panel.js');
 const gc = require('../js/generate-core.js');
 const { engine } = require('./engine.js');
 
+// templatesFile is the templates.yaml (each template's provenance) of the
+// command of parser id, in the library arranged by command (ADR 0005).
+const templatesFile = id => `${id.split('/')[0]}/commands/${id.split('/')[2]}/templates.yaml`;
+
 const enc = s => new TextEncoder().encode(s);
 const dec = b => new TextDecoder().decode(b);
 const FIXTURES = path.join(__dirname, '..', 'testdata', 'generate');
@@ -274,7 +278,7 @@ test('provenance: the true generator, the model only for model and hybrid, the d
         samples: VLAN_GROUPS.map(s => ({ name: s.name, text: s.text, expect_empty: false })), created: '2026-12-03T10:00:00Z',
     });
     assert.equal(r.error, '', JSON.stringify(r.problems));
-    const m = dec(r.files[`${r.result.path}/manifest.yaml`]);
+    const m = dec(r.files[templatesFile(r.result.path)]);
     assert.match(m, /generator: hybrid\n/);
     assert.match(m, /model_id: fake-model/);
     assert.match(m, new RegExp(`hash: ${hash}`));

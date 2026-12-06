@@ -855,11 +855,7 @@ func (ct *CompiledTemplate) ParseStream(
 		return fmt.Errorf("ParseStream: callback is nil")
 	}
 
-	// Convert Inputs to map[string]string
-	inputMap := make(map[string]string)
-	for k, v := range inputs {
-		inputMap[k] = v
-	}
+	inputMap := inputData(inputs)
 
 	// Convert vars to map[string]interface{}
 	varMap := make(map[string]interface{})
@@ -972,10 +968,7 @@ func parseTargets(targets []parseTarget, children bool, inputs Inputs, vars Vars
 // maps on with ParseOptions.SourceMapDetail and stores the internal source
 // map in *detail, for gottp's parser package (internal/smhook).
 func parseTargetsDetail(targets []parseTarget, children bool, inputs Inputs, vars Vars, options *ParseOptions, validate bool, detail **compiled.SourceMap) (res *ParseResult, err error) {
-	inputMap := make(map[string]string, len(inputs))
-	for k, v := range inputs {
-		inputMap[k] = v
-	}
+	inputMap := inputData(inputs)
 	varMap := make(map[string]interface{}, len(vars))
 	for k, v := range vars {
 		varMap[k] = v
@@ -1337,8 +1330,31 @@ func yangStreamReasons(groups []*compiler.CompiledGroup) []string {
 	return reasons
 }
 
-// Inputs represents input data for parsing
+// Inputs represents input data for parsing: input name to data. The data
+// of "Default_Input" is what Python TTP's ttp(data=...) parses, and another
+// name's is TTP's add_input(data, input_name=name).
+//
+// An empty (0-byte) "Default_Input" is no input at all, as ttp(data="")
+// adds none: it parses to [] for a template with no other input (#470).
+// "\n", or an empty input under another name, is an input with no lines,
+// and gives {} as in TTP.
 type Inputs map[string]string
+
+// defaultInputName is the input a group without input= reads.
+const defaultInputName = "Default_Input"
+
+// inputData copies inputs for a parse, leaving out an empty Default_Input,
+// which Python TTP never adds (#470).
+func inputData(inputs Inputs) map[string]string {
+	m := make(map[string]string, len(inputs))
+	for k, v := range inputs {
+		if k == defaultInputName && v == "" {
+			continue
+		}
+		m[k] = v
+	}
+	return m
+}
 
 // Vars represents template variables
 type Vars map[string]interface{}

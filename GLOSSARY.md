@@ -113,7 +113,7 @@ The structured record a self-validating parser emits when it fails: enough input
 ### Library
 
 **Parser library**:
-A versioned collection of self-validating parsers, arranged by platform, then software version, then command. Its version identity is its library digest; its format version names the folder format it follows, not the library's version.
+A versioned collection of self-validating parsers, arranged by platform, then command; each software version's version list says which of a command's templates and schema revisions apply to it, and its parser is put together from them. Its version identity is its library digest; its format version names the folder format it follows, not the library's version.
 _Avoid_: repo, catalog, collection
 
 **Library digest**:
@@ -123,6 +123,10 @@ _Avoid_: library version, release, revision
 **Platform**:
 The device operating-system family a self-validating parser is keyed to, such as Cisco IOS; the top level of a parser library.
 _Avoid_: vendor (a vendor has several platforms), OS (on its own)
+
+**Hardware**:
+The device model a sample was captured on, such as a chassis or line-card type. It is recorded with the sample for information only, and never selects a template, a schema revision or a version list.
+_Avoid_: model (clashes with YANG model), platform (an OS family), SKU
 
 **Schema bundle**:
 The YANG modules generated from a parser library's schemas for one platform: one module per command (or multi-input parser), with a revision for each distinct schema, a version list for each software version, and the templates rewritten to point into it. It is always regenerated from the library, never edited or stored in it.

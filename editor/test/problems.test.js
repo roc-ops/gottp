@@ -201,13 +201,13 @@ test('real engine: a YANG error lists at its input line and marks its value in J
         t.skip(skip);
         return;
     }
-    const dir = path.join(__dirname, '../testdata/example-library/example-os/1-2-3-a/show-interfaces-brief');
-    const template = fs.readFileSync(path.join(dir, 'template.ttp'), 'utf8');
-    const schema = fs.readFileSync(path.join(dir, 'schema.yang'), 'utf8');
+    const dir = path.join(__dirname, '../testdata/example-library/example-os/commands/show-interfaces-brief');
+    const template = fs.readFileSync(path.join(dir, 'templates/1.ttp'), 'utf8');
+    const schema = fs.readFileSync(path.join(dir, 'schema/1.yang'), 'utf8');
     const compiled = await bridge.compileTemplate(template);
     const ins = { Default_Input: 'Gi0/1 192.0.2.1 up\nGi0/2 192.0.2.2 testing\n' };
     const res = await bridge.parseTemplate(compiled.compiledJSON || compiled, JSON.stringify(ins), null,
-        JSON.stringify({ Modules: { 'example-os-1-2-3-a-show-interfaces-brief': schema } }), compiled.cacheKey || template, true, null);
+        JSON.stringify({ Modules: { 'example-os-show-interfaces-brief': schema } }), compiled.cacheKey || template, true, null);
     const ps = P.collectProblems({ validationResults: res.validationResults, sourceMap: res.sourceMap, inputs: ins });
     const yang = ps.filter(p => p.kind === 'yang');
     assert.equal(yang.length, 1, JSON.stringify(ps));
@@ -250,10 +250,10 @@ test('real engine: the example library\'s stale approval marks the differing val
     assert.ok(ps.length > 0 && ps.every(p => p.kind === 'diff' && p.severity === 'warning'), JSON.stringify(ps));
 
     // The editor's own output of that sample: the scratch pad's parse.
-    const dir = path.join(lib, 'example-os/1-2-3-a/show-arp');
-    const template = fs.readFileSync(path.join(dir, 'template.ttp'), 'utf8');
+    const dir = path.join(lib, 'example-os/commands/show-arp');
+    const template = fs.readFileSync(path.join(dir, 'templates/1.ttp'), 'utf8');
     const compiled = await bridge.compileTemplate(template);
-    const out = await bridge.parseTemplate(compiled.compiledJSON || compiled, JSON.stringify({ Default_Input: fs.readFileSync(path.join(dir, 'samples/core-1.txt'), 'utf8') }), null, null, compiled.cacheKey || template, true, null);
+    const out = await bridge.parseTemplate(compiled.compiledJSON || compiled, JSON.stringify({ Default_Input: fs.readFileSync(path.join(dir, 'samples/1-2-3-a/core-1.txt'), 'utf8') }), null, null, compiled.cacheKey || template, true, null);
     for (const format of ['json', 'yaml']) {
         const text = format === 'json' ? await bridge.formatJSON(JSON.stringify(out.data)) : await bridge.formatYAML(JSON.stringify(out.data));
         const marked = ps.map(p => P.diffRange(p, text, format)).filter(Boolean).map(r => at(text, r));

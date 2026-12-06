@@ -1,0 +1,16 @@
+command_stem: interfaces-with-version
+inputs:
+  interfaces: show interfaces brief
+  version: show version
+name: interfaces with version
+samples:
+  1-2-3-a:
+    edge-1:
+      software_version: 1.2(3)A
+      version_source: input
+      version_input: version
+    edge-2:
+      software_version: 1.2(3)A
+      version_source: asserted
+      expect_empty:
+        - interfaces

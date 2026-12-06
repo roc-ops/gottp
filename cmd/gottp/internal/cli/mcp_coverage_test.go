@@ -1,8 +1,6 @@
 package cli_test
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -38,14 +36,7 @@ func TestMCPCoverage(t *testing.T) {
 // its template isn't run, so nothing built from its samples is returned.
 func TestMCPCoverageUnapprovedOnly(t *testing.T) {
 	root := multiInputLibrary(t)
-	m := filepath.Join(root, filepath.FromSlash(miParser), "manifest.yaml")
-	b, err := os.ReadFile(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(m, []byte(strings.Replace(string(b), "  generator: human\n", modelProvenance, 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	replaceInView(t, root, miParser+"/manifest.yaml", "  generator: human\n", modelProvenance)
 	cs := connect(t, cli.MCPConfig{Library: root})
 	r := call(t, cs, "coverage", map[string]any{"paths": []string{miParser}})
 	if r.isError || !strings.Contains(r.text, `"unapproved": true`) || !strings.Contains(r.text, `"parsers_unapproved": 1`) || strings.Contains(r.text, `"template_lines": [`) || strings.Contains(r.text, "edge-1") {

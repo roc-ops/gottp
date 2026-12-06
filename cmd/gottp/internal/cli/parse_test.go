@@ -86,7 +86,7 @@ func TestParsePrintsOutput(t *testing.T) {
 	}
 	// No compare: the sample's approved output differs, and parse still
 	// passes on a library sample.
-	r = run(t, root, "parse", parseParser, parseParser+"/samples/edge-1.txt")
+	r = run(t, root, "parse", parseParser, "example-os/commands/show-interfaces-brief/samples/1-2-3-a/edge-1.txt")
 	if r.code != 0 {
 		t.Fatalf("parse of a library sample with a stale approved output must not compare: %+v", r)
 	}

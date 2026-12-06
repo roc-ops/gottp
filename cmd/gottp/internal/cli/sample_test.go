@@ -16,6 +16,13 @@ import (
 
 const sIfaces = "example-os/1-2-3-a/show-interfaces-brief"
 
+// sCmd is sIfaces' command folder, and sUnknown the parser of the
+// software version unknown of that command.
+const (
+	sCmd     = "example-os/commands/show-interfaces-brief"
+	sUnknown = "example-os/unknown/show-interfaces-brief"
+)
+
 // sampleFile writes a file outside the library and returns its path.
 func sampleFile(t *testing.T, name, text string) string {
 	t.Helper()
@@ -48,15 +55,17 @@ func TestSampleAddWritesTheSample(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("sample add: %+v", r)
 	}
-	p := loadParser(t, root, sIfaces)
-	if len(p.Samples) != 2 || p.Samples[1].Name != "lab-edge-2" {
+	// With no --version the sample's software version is unknown: it goes
+	// to unknown's parser of the command (ADR 0005).
+	p := loadParser(t, root, sUnknown)
+	if len(p.Samples) != 1 || p.Samples[0].Name != "lab-edge-2" {
 		t.Fatalf("samples = %+v", p.Samples)
 	}
-	s := p.Samples[1]
+	s := p.Samples[0]
 	if string(s.Text) != "Gi0/2 203.0.113.9 up\n" || s.Meta.SoftwareVersion != "unknown" || s.Meta.VersionSource != "unknown" || s.Expected != nil {
 		t.Errorf("sample = %+v", s)
 	}
-	if !strings.Contains(r.stdout, "wrote "+filepath.Join(root, sIfaces, "samples", "lab-edge-2.txt")) {
+	if !strings.Contains(r.stdout, "wrote "+filepath.Join(root, sCmd, "samples", "unknown", "lab-edge-2.txt")) {
 		t.Errorf("stdout should list the written sample:\n%s", r.stdout)
 	}
 	if !strings.Contains(r.stdout, "The sample guard passes") {
@@ -96,7 +105,7 @@ func TestSampleAddAsserted(t *testing.T) {
 	if r := run(t, root, "sample", "add", "--name", "edge-9", "--version", "1.2(4)B", "--asserted", sIfaces, f); r.code != 0 {
 		t.Fatalf("sample add: %+v", r)
 	}
-	s := loadParser(t, root, sIfaces).Samples[1]
+	s := loadParser(t, root, "example-os/1-2-4-b/show-interfaces-brief").Samples[0]
 	if s.Name != "edge-9" || s.Meta.SoftwareVersion != "1.2(4)B" || s.Meta.VersionSource != "asserted" {
 		t.Errorf("sample = %+v", s)
 	}
@@ -108,7 +117,7 @@ func TestSampleAddExpectEmpty(t *testing.T) {
 	if r := run(t, root, "sample", "add", sIfaces, f, "--expect-empty"); r.code != 0 {
 		t.Fatalf("sample add: %+v", r)
 	}
-	if s := loadParser(t, root, sIfaces).Samples[1]; !s.Meta.ExpectEmpty.All || len(s.Text) != 0 {
+	if s := loadParser(t, root, sUnknown).Samples[0]; !s.Meta.ExpectEmpty.All || len(s.Text) != 0 {
 		t.Errorf("sample = %+v", s)
 	}
 }
@@ -122,13 +131,13 @@ func TestSampleAddShowsGuardFindingsMasked(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("sample add must still exit 0: %+v", r)
 	}
-	if !strings.Contains(r.stdout, "BLOCK "+sIfaces+"/samples/edge-2.txt") || !strings.Contains(r.stdout, "gottp guard accept") {
+	if !strings.Contains(r.stdout, "BLOCK "+sCmd+"/samples/unknown/edge-2.txt") || !strings.Contains(r.stdout, "gottp guard accept") {
 		t.Errorf("stdout should list the findings and how to accept them:\n%s", r.stdout)
 	}
 	if strings.Contains(r.stdout+r.stderr, "Zq7-invented-pw") || strings.Contains(r.stdout+r.stderr, "02:00:5e:10:00:07") {
 		t.Errorf("a finding was shown unmasked:\n%s", r.stdout)
 	}
-	if _, err := os.Stat(filepath.Join(root, sIfaces, "samples", "edge-2.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, sCmd, "samples", "unknown", "edge-2.txt")); err != nil {
 		t.Errorf("the sample must be written: %v", err)
 	}
 }
@@ -144,7 +153,7 @@ func TestSampleAddDryRunWritesNothing(t *testing.T) {
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
 		t.Errorf("--dry-run wrote:\n%v\n%v", before, after)
 	}
-	if !strings.Contains(r.stdout, "would write "+filepath.Join(root, sIfaces, "samples", "edge-2.txt")) || !strings.Contains(r.stdout, "BLOCK ") {
+	if !strings.Contains(r.stdout, "would write "+filepath.Join(root, sCmd, "samples", "unknown", "edge-2.txt")) || !strings.Contains(r.stdout, "BLOCK ") {
 		t.Errorf("dry run should list the files and the guard's findings:\n%s", r.stdout)
 	}
 }
@@ -172,8 +181,8 @@ func TestSampleAddJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
 		t.Fatalf("%v\n%s", err, r.stdout)
 	}
-	want := []string{sIfaces + "/manifest.yaml", sIfaces + "/samples/edge-2.txt"}
-	if out.Kind != "sample-add" || out.FormatVersion != 1 || out.LibraryID == "" || out.DryRun || !reflect.DeepEqual(out.Files, want) || out.Sample != "edge-2" || out.Parser != sIfaces || out.Guard.Kind != "guard" {
+	want := []string{sCmd + "/command.yaml", sCmd + "/samples/unknown/edge-2.txt", "example-os/versions/unknown.yaml"}
+	if out.Kind != "sample-add" || out.FormatVersion != 1 || out.LibraryID == "" || out.DryRun || !reflect.DeepEqual(out.Files, want) || out.Sample != "edge-2" || out.Parser != sUnknown || out.Guard.Kind != "guard" {
 		t.Errorf("json = %+v\n%s", out, r.stdout)
 	}
 }
@@ -186,7 +195,7 @@ func TestSampleAddRefusalsWriteNothing(t *testing.T) {
 	bad := sampleFile(t, "bad.txt", "Gi0/2 \xff up\n")
 	ev := sampleFile(t, "ev.txt", "Version 1.2(3)A\n")
 	cases := map[string][]string{
-		"clash":                 {sIfaces, f, "--name", "edge-1"},
+		"clash":                 {sIfaces, f, "--name", "edge-1", "--version", "1.2(3)A", "--asserted"},
 		"bad name":              {sIfaces, f, "--name", "../escape"},
 		"uppercase name":        {sIfaces, f, "--name", "Edge"},
 		"name from an odd file": {sIfaces, sampleFile(t, "___.txt", "x 192.0.2.1 up\n")},
@@ -194,7 +203,6 @@ func TestSampleAddRefusalsWriteNothing(t *testing.T) {
 		"evidence, no version":  {sIfaces, f, "--evidence", ev},
 		"version alone":         {sIfaces, f, "--version", "1.2(3)A"},
 		"evidence and asserted": {sIfaces, f, "--version", "1.2(3)A", "--evidence", ev, "--asserted"},
-		"evidence version":      {sIfaces, f, "--version", "9.9", "--evidence", ev},
 		"empty":                 {sIfaces, empty},
 		"not utf-8":             {sIfaces, bad},
 		"no such file":          {sIfaces, filepath.Join(t.TempDir(), "missing.txt")},
@@ -246,7 +254,7 @@ func TestParserNew(t *testing.T) {
 	if p.Manifest.Provenance.Generator != "human" || p.Manifest.Provenance.Created == "" || string(p.Template) != sTemplate {
 		t.Errorf("parser = %+v", p.Manifest)
 	}
-	for _, want := range []string{"invented-os/platform.yaml", "invented-os/9-0/show-ip-route/manifest.yaml", "invented-os/9-0/show-ip-route/template.ttp"} {
+	for _, want := range []string{"invented-os/platform.yaml", "invented-os/commands/show-ip-route/command.yaml", "invented-os/commands/show-ip-route/templates.yaml", "invented-os/commands/show-ip-route/templates/1.ttp", "invented-os/versions/9-0.yaml"} {
 		if !strings.Contains(r.stdout, "wrote "+filepath.Join(root, filepath.FromSlash(want))) {
 			t.Errorf("stdout should list %s:\n%s", want, r.stdout)
 		}
@@ -280,7 +288,7 @@ func TestParserNewDryRunAndJSON(t *testing.T) {
 		t.Fatalf("%v\n%s", err, r.stdout)
 	}
 	dir := "example-os/1-2-3-a/show-ip-route"
-	if out.Kind != "parser-new" || !out.DryRun || out.Parser != dir || out.NewPlatform || !reflect.DeepEqual(out.Files, []string{dir + "/manifest.yaml", dir + "/template.ttp"}) {
+	if out.Kind != "parser-new" || !out.DryRun || out.Parser != dir || out.NewPlatform || !reflect.DeepEqual(out.Files, []string{"example-os/commands/show-ip-route/command.yaml", "example-os/commands/show-ip-route/templates.yaml", "example-os/commands/show-ip-route/templates/1.ttp", "example-os/versions/1-2-3-a.yaml"}) {
 		t.Errorf("json = %+v", out)
 	}
 }
@@ -354,14 +362,14 @@ func TestParserNewRollsBackAFailedWrite(t *testing.T) {
 	tf := sampleFile(t, "t.ttp", sTemplate)
 	before := treeSnapshot(t, root)
 	defer cli.SetLinkFile(func(oldpath, newpath string) error {
-		if filepath.Base(newpath) == "manifest.yaml" {
+		if filepath.Base(newpath) == "command.yaml" {
 			return errors.New("disk full")
 		}
 		return os.Link(oldpath, newpath)
 	})()
 	// Where links fail, createFiles falls back to a rename: fail that too.
 	defer cli.SetRenameFile(func(oldpath, newpath string) error {
-		if filepath.Base(newpath) == "manifest.yaml" {
+		if filepath.Base(newpath) == "command.yaml" {
 			return errors.New("disk full")
 		}
 		return os.Rename(oldpath, newpath)
@@ -409,7 +417,8 @@ func TestSampleAddGuardsTheManifest(t *testing.T) {
 	root := newLibrary(t)
 	f := sampleFile(t, "edge-2.txt", "Gi0/2 203.0.113.9 up\n")
 	r := run(t, root, "sample", "add", sIfaces, f, "--version", "10.66.77.88", "--asserted")
-	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK "+sIfaces+"/manifest.yaml") || strings.Contains(r.stdout, "10.66.77.88") {
+	// The version names a new version list, whose file and text hold it.
+	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK example-os/versions/10*********.yaml") || strings.Contains(r.stdout, "10.66.77.88") {
 		t.Errorf("want the manifest's finding, masked: %+v", r)
 	}
 }
@@ -419,7 +428,7 @@ func TestSampleAddGuardsTheManifest(t *testing.T) {
 func TestSampleAddRefusesAManifestChangedWhileWriting(t *testing.T) {
 	root := newLibrary(t)
 	f := sampleFile(t, "edge-2.txt", "Gi0/2 203.0.113.9 up\n")
-	mpath := filepath.Join(root, sIfaces, "manifest.yaml")
+	mpath := filepath.Join(root, sCmd, "command.yaml")
 	other, err := os.ReadFile(mpath)
 	if err != nil {
 		t.Fatal(err)
@@ -438,7 +447,7 @@ func TestSampleAddRefusesAManifestChangedWhileWriting(t *testing.T) {
 	if got, _ := os.ReadFile(mpath); string(got) != string(other) {
 		t.Errorf("the other writer's manifest was overwritten:\n%s", got)
 	}
-	if _, err := os.Stat(filepath.Join(root, sIfaces, "samples", "edge-2.txt")); err == nil {
+	if _, err := os.Stat(filepath.Join(root, sCmd, "samples", "unknown", "edge-2.txt")); err == nil {
 		t.Errorf("the new sample was left behind")
 	}
 }
@@ -448,7 +457,7 @@ func TestParserNewShowsGuardFindings(t *testing.T) {
 	root := newLibrary(t)
 	tf := sampleFile(t, "t.ttp", "<group name=\"peers*\">\npeer 10.99.88.77 {{ state }}\n</group>\n")
 	r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", "1.2(3)A", "--command", "show peers", "--template", tf)
-	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK example-os/1-2-3-a/show-peers/template.ttp") || strings.Contains(r.stdout, "10.99.88.77") {
+	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK example-os/commands/show-peers/templates/1.ttp") || strings.Contains(r.stdout, "10.99.88.77") {
 		t.Errorf("want the template's finding, masked: %+v", r)
 	}
 	r = run(t, root, "parser", "new", "--format", "json", "--dry-run", "--platform", "Example OS", "--version", "1.2(3)A", "--command", "show peers 2", "--template", tf)

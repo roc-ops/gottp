@@ -174,10 +174,12 @@ func ExportZip(fsys fs.FS, opts *ZipOptions) (*ZipResult, error) {
 		Kind: KindZipExport, FormatVersion: parser.ResultFormatVersion,
 		LibraryID: lib.Config.ID, LibraryDigest: digest, Files: []string{},
 	}
-	gres, err := guard.Scan(snap, nil)
+	gres, err := guard.Scan(lib.GuardView(), nil)
 	if err != nil {
 		return nil, err
 	}
+	lib.RealGuard(gres)
+	gres.Files = lib.GuardFiles()
 	gres.SetLibrary(lib.Config.ID, digest)
 	res.Guard = gres
 
@@ -186,8 +188,11 @@ func ExportZip(fsys fs.FS, opts *ZipOptions) (*ZipResult, error) {
 		if opts.Key == nil {
 			return res, &guard.Blocked{Result: gres}
 		}
-		ares, err := guard.Anonymize(snap, &guard.AnonymizeOptions{Key: opts.Key, By: opts.By, At: opts.At})
+		ares, err := guard.Anonymize(lib.GuardView(), &guard.AnonymizeOptions{Key: opts.Key, By: opts.By, At: opts.At})
 		if err != nil {
+			return nil, err
+		}
+		if err := lib.RealAnonymize(snap, ares); err != nil {
 			return nil, err
 		}
 		ares.SetLibrary(lib.Config.ID, digest)
@@ -196,13 +201,16 @@ func ExportZip(fsys fs.FS, opts *ZipOptions) (*ZipResult, error) {
 			return res, &guard.Blocked{Result: gres}
 		}
 		out = guard.OverlayFS(snap, ares.Files)
-		if _, err := Load(out); err != nil {
+		anon, err := Load(out)
+		if err != nil {
 			return nil, fmt.Errorf("the anonymized copy doesn't load: %w", err)
 		}
-		again, err := guard.Scan(out, nil)
+		again, err := guard.Scan(anon.GuardView(), nil)
 		if err != nil {
 			return nil, err
 		}
+		anon.RealGuard(again)
+		again.Files = anon.GuardFiles()
 		// A copy of a sample's value in a file the anonymizer never
 		// rewrites (a template's literal text, a schema) is still the
 		// real value, though the re-scan, whose samples now hold fakes,

@@ -1,0 +1,3 @@
+<group name="ver" input="version">
+Example OS Software, Version {{ version }}
+</group>

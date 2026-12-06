@@ -2500,6 +2500,12 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 	if compiledPattern.SetMatchLine != "" && !pattern.SetLineMatches(match[0], compiledPattern.SetMatchLine) {
 		return nil, nil, nil
 	}
+	// A line where a name's last use has set() and an earlier use
+	// captures: set_func rejects the captured value, so TTP rejects every
+	// match (#588).
+	if compiledPattern.SetRejects {
+		return nil, nil, nil
+	}
 
 	result = make(map[string]interface{}, len(varNames))
 	varIndex := 1 // First capture group is at index 1 (index 0 is full match)

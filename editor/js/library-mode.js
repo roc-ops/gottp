@@ -15,6 +15,7 @@
     'use strict';
 
     const { FolderStore, WorkingCopyStore, LibrarySession, ConflictError, PartialWriteError, badgeOf } = root.LibraryStore;
+    const Tree = root.LibraryTree;
 
     const OPEN_KEY = 'gottp-library-open'; // 'zip' while the working copy is open
     const NAME_KEY = 'gottp-person-name'; // who accepts and anonymizes, remembered for this browser
@@ -117,6 +118,31 @@
 
     function shortDigest(d) {
         return d ? d.replace(/^sha256:/, '').slice(0, 12) : '';
+    }
+
+    /**
+     * isViewPath: a path of a parser's folder of the library's view,
+     * <platform>/<software_version>/<command_stem>/<file>. A library is
+     * arranged by command (ADR 0005); the engine puts each software
+     * version's parser together in memory (engineView), and the editor
+     * holds those folders beside the library's own files, to show and edit
+     * a parser as one folder. Its edits are written to the library's own
+     * files (engineWriteback).
+     */
+    function isViewPath(p) {
+        const parts = p.split('/');
+        return parts.length >= 4 && parts[1] !== 'commands' && parts[1] !== 'versions' && !parts[1].startsWith('.');
+    }
+
+    /** realOnly is a Map of the library's own files: files without the view. */
+    function realOnly(files) {
+        const out = new Map();
+        for (const [p, b] of files) {
+            if (!isViewPath(p)) {
+                out.set(p, b);
+            }
+        }
+        return out;
     }
 
     function filesObject(map) {
@@ -253,6 +279,8 @@
                 verdict: $('library-verdict'),
                 approved: $('library-approved'),
                 parserTitle: $('library-parser-title'),
+                parserInfo: $('library-parser-info'),
+                exportBundle: $('library-export-bundle-btn'),
                 zipInput: $('library-zip-input'),
                 openFolder: $('library-open-folder-btn'),
                 openWorkingCopy: $('library-open-working-copy-btn'),
@@ -316,6 +344,9 @@
                 menu(this.ui.saveScratch, () => this.saveScratchAsParser());
             }
             menu(this.ui.exportReports, () => this.exportReports());
+            if (this.ui.exportBundle) {
+                menu(this.ui.exportBundle, () => this.exportBundleDialog());
+            }
             menu(this.ui.keyButton, () => this.keyDialog());
             menu(this.ui.guardButton, () => this.guardAction('all', null));
             this.ui.keyInput.addEventListener('change', () => {
@@ -360,7 +391,7 @@
         async updateMenu() {
             const open = this.isOpen();
             this.ui.close.style.display = open ? '' : 'none';
-            for (const item of [this.ui.newParser, this.ui.addSample, this.ui.saveScratch, this.ui.exportZip, this.ui.exportReports, this.ui.guardButton, this.ui.keyButton]) {
+            for (const item of [this.ui.newParser, this.ui.addSample, this.ui.saveScratch, this.ui.exportZip, this.ui.exportReports, this.ui.exportBundle, this.ui.guardButton, this.ui.keyButton]) {
                 if (item) {
                     item.style.display = open ? '' : 'none';
                 }
@@ -607,6 +638,7 @@
             this.putScratchAside();
             this.store = store;
             this.session = new LibrarySession(store);
+            this.session.toReal = cs => this.realChangeSet(cs);
             try {
                 this.files = await this.session.open();
             } catch (err) {
@@ -637,8 +669,48 @@
             return true;
         }
 
+        /**
+         * withView makes files the library's own files, with what the last
+         * save wrote, and each parser's folder of the library's view
+         * (engineView) beside them.
+         */
+        async withView() {
+            if (this.session && !this.session.toReal) {
+                this.session.toReal = cs => this.realChangeSet(cs);
+            }
+            const real = realOnly(this.files);
+            const written = this.session && this.session.written;
+            if (written) {
+                for (const f of written) {
+                    if (f.data === null) {
+                        real.delete(f.path);
+                    } else if (!isViewPath(f.path)) {
+                        real.set(f.path, f.data);
+                    }
+                }
+                this.session.written = null;
+            }
+            const view = await wasmBridge.engineView(filesObject(real));
+            if (view.files) {
+                for (const [p, b] of Object.entries(view.files)) {
+                    real.set(p, b);
+                }
+            }
+            this.files = real;
+        }
+
+        /**
+         * realChangeSet maps a change set's files written to parser folders
+         * of the library's view to the library's own files (engineWriteback):
+         * what the session writes.
+         */
+        async realChangeSet(changeSet) {
+            return root.LibrarySteps.toReal(wasmBridge, realOnly(this.files), changeSet);
+        }
+
         /** refresh asks the engine for the tree, the digest and the test results. */
         async refresh() {
+            await this.withView();
             const files = filesObject(this.files);
             const load = await wasmBridge.engineLoad(files);
             if (load.error) {
@@ -683,48 +755,110 @@
             this.app.shell && this.app.shell.libraryChanged();
         }
 
+        /**
+         * renderTree draws the library arranged by command (ADR 0005):
+         * platform → command → its templates and schema revisions, each
+         * with the software versions that use it, its samples per software
+         * version (each version's parser, marked by the test runner), and
+         * the platform's version lists. The model is LibraryTree's, read
+         * from the engine's load result.
+         */
         renderTree() {
             const tree = this.ui.tree;
             tree.replaceChildren();
             if (!this.loaded) {
                 return;
             }
-            const byVersion = new Map();
-            for (const p of this.loaded.parsers) {
-                const v = p.parser.path.split('/').slice(0, 2).join('/');
-                if (!byVersion.has(v)) {
-                    byVersion.set(v, []);
-                }
-                byVersion.get(v).push(p);
-            }
-            for (const pl of this.loaded.platforms) {
-                const plNode = el('li', { class: 'lib-node lib-platform' },
-                    el('div', { class: 'lib-label', text: pl.display_name || pl.platform, title: pl.path }));
-                const versions = el('ul');
-                for (const vPath of pl.software_versions) {
-                    const parsers = byVersion.get(vPath) || [];
-                    const vName = parsers.length ? parsers[0].parser.software_version : vPath.split('/')[1];
-                    const vNode = el('li', { class: 'lib-node lib-version' },
-                        el('div', { class: 'lib-label', text: vName, title: vPath }));
-                    const cmds = el('ul');
-                    for (const p of parsers) {
-                        cmds.append(this.parserNode(p));
+            this.tree = Tree.build(this.loaded);
+            const byPath = new Map(this.loaded.parsers.map(p => [p.parser.path, p]));
+            const group = (title, cls, items) => el('li', { class: `lib-node lib-group ${cls}` },
+                el('div', { class: 'lib-label lib-group-label', text: title }), el('ul', {}, ...items));
+            for (const pl of this.tree) {
+                const cmds = [];
+                for (const c of pl.commands) {
+                    const templates = c.templates.map(t => el('li', { class: 'lib-node lib-template', 'data-ref': t.ref },
+                        el('div', { class: 'lib-label' },
+                            el('button', {
+                                class: 'lib-label lib-template-button',
+                                text: `Template ${t.number}`,
+                                title: `${t.path}: ${Tree.usersText(t.users)}${t.schema ? `; fills schema revision ${t.schema}` : ''}`,
+                                onclick: () => this.openTemplate(t),
+                            }),
+                            el('span', { class: 'lib-muted lib-users', text: ` ${Tree.usersText(t.users)}` }),
+                            t.users.length > 0 ? el('button', {
+                                class: 'lib-mini-button',
+                                text: 'Approve…',
+                                title: `Approve template ${t.number} for every software version that uses it (${t.users.map(u => u.software_version).join(', ')})`,
+                                onclick: () => this.approveTemplateDialog(t),
+                            }) : null)));
+                    const revisions = c.revisions.map(r => el('li', { class: 'lib-node lib-revision' },
+                        el('div', {
+                            class: 'lib-label',
+                            title: `${r.path}: ${r.published ? `published ${r.published}; it never changes` : 'draft (no date until a bundle export records one)'}`,
+                        },
+                        el('span', { text: `Revision ${r.number}` }),
+                        el('span', { class: 'lib-muted', text: ` ${r.published ? `· published ${r.published}` : '· draft'} · ${Tree.usersText(r.users)}` }))));
+                    const versions = c.versions.map(v => {
+                        const entry = v.parser && byPath.get(v.parser);
+                        const head = entry ? this.parserNode(entry, `${v.software_version}`) : el('li', { class: 'lib-node lib-parser lib-broken' },
+                            el('div', { class: 'lib-label', text: v.software_version, title: v.parser ? `${v.parser} doesn't load (see the problems above)` : `No version list names ${c.stem} for ${v.software_version}` }));
+                        head.append(el('div', { class: 'lib-muted lib-pointer', text: v.template ? `template ${v.template}${v.schema ? ` · revision ${v.schema}` : ''} · ${v.samples.length} sample${v.samples.length === 1 ? '' : 's'}` : `${v.samples.length} sample${v.samples.length === 1 ? '' : 's'}` }));
+                        return head;
+                    });
+                    const parts = [group('Templates', 'lib-templates', templates)];
+                    if (revisions.length) {
+                        parts.push(group('Schema revisions', 'lib-revisions', revisions));
                     }
-                    vNode.append(cmds);
-                    versions.append(vNode);
+                    parts.push(group('Software versions', 'lib-versions', versions));
+                    cmds.push(el('li', { class: 'lib-node lib-command-node', 'data-dir': c.dir },
+                        el('div', {
+                            class: 'lib-label lib-command-title',
+                            text: c.title,
+                            title: c.multi ? `${c.dir} (reads ${Object.keys(c.inputs || {}).join(', ')})` : c.dir,
+                        }),
+                        el('ul', {}, ...parts)));
                 }
-                plNode.append(versions);
-                tree.append(plNode);
+                const lists = pl.lists.map(l => el('li', { class: 'lib-node lib-list' },
+                    el('div', {
+                        class: 'lib-label',
+                        title: `${l.path}${l.based_on ? ` (started from ${l.based_on})` : ''}`,
+                    },
+                    el('span', { text: l.software_version }),
+                    el('span', { class: 'lib-muted', text: ` ${l.commands.map(x => `${x.stem}: template ${x.template}${x.schema ? `, revision ${x.schema}` : ''}`).join('; ') || 'no commands'}${l.based_on ? ` · based on ${l.based_on}` : ''}` }))));
+                tree.append(el('li', { class: 'lib-node lib-platform' },
+                    el('div', { class: 'lib-label', text: pl.name, title: pl.dir }),
+                    el('ul', {},
+                        group('Commands', 'lib-commands', cmds),
+                        group('Version lists', 'lib-lists', lists))));
             }
         }
 
-        parserNode(p) {
+        /**
+         * openTemplate opens a template through a software version that
+         * uses it (the open parser's, if it is one of them, else the
+         * first): a template is edited and saved through a version, and
+         * the parser pane names every version that uses it.
+         */
+        openTemplate(t) {
+            if (t.users.length === 0) {
+                this.notify(`Template ${t.number} isn't used by any software version, so it has no parser to open it in.`, 'info');
+                return;
+            }
+            const cur = this.current && this.current.parser.path;
+            const u = t.users.find(x => x.parser === cur) || t.users[0];
+            if (u.parser !== cur) {
+                this.selectParser(u.parser);
+            }
+        }
+
+        parserNode(p, label) {
             const path = p.parser.path;
             const verdict = verdictOf(this.checks.get(path));
             const unsaved = this.isUnsaved(path);
             const li = el('li', {
                 class: `lib-node lib-parser${this.current && this.current.parser.path === path ? ' active' : ''}`,
                 'data-path': path,
+                'data-label': label || '',
             },
             el('button', {
                 class: 'lib-label lib-parser-button',
@@ -732,7 +866,7 @@
                 onclick: () => this.selectParser(path),
             },
             el('span', { class: `lib-dot lib-${verdict}`, 'aria-label': VERDICT_TEXT[verdict] }),
-            el('span', { class: 'lib-command', text: p.parser.command || p.parser.name }),
+            el('span', { class: 'lib-command', text: label || p.parser.command || p.parser.name }),
             // A multi-input parser is listed once, by its name, with how
             // many commands it reads.
             isMultiInput(p) ? el('span', { class: 'lib-inputs-count lib-muted', text: ` (${inputNamesOf(p).length} inputs)`, title: inputNamesOf(p).map(n => `${n}: ${p.inputs[n]}`).join('\n') }) : null,
@@ -773,7 +907,11 @@
                 const path = li.dataset.path;
                 const p = this.loaded && this.loaded.parsers.find(q => q.parser.path === path);
                 if (p) {
-                    li.replaceWith(this.parserNode(p));
+                    // The tree's own lines under the parser (its pointers)
+                    // stay; the mark and the label are drawn again.
+                    const fresh = this.parserNode(p, li.dataset.label || '');
+                    fresh.append(...[...li.children].slice(1));
+                    li.replaceWith(fresh);
                 }
             }
             this.ui.save.classList.toggle('unsaved', !!this.current && this.isUnsaved(this.current.parser.path));
@@ -1083,6 +1221,7 @@
             this.app.state.templateCacheKey = null;
 
             this.selectSample(keep ? keep.name : (entry.samples[0] ? entry.samples[0].name : null));
+            this.renderParserInfo();
             this.updateTreeMarks();
             this.app.shell && this.app.shell.libraryChanged();
         }
@@ -1110,6 +1249,7 @@
                 this.notify(`Sample ${name} is shown read-only: ${problem}, so editing it here would change its bytes`, 'warning');
             }
             this.app.state.inputs = { Default_Input: text };
+            this.renderParserInfo();
             this.showApproved();
             this.runVerdict();
             if (this.app.state.template.trim().length >= 3) {
@@ -1537,12 +1677,34 @@
             const changeSet = { reason: `edit ${path}: ${names}`, files, reads };
             this.busy = true;
             try {
+                let failed = null;
+                let answered = null;
                 try {
                     if (typeof this.store.ensureWritable === 'function') {
                         await this.store.ensureWritable();
                     }
                     await this.session.save(changeSet);
                 } catch (err) {
+                    failed = err;
+                }
+                // A refusal the engine answers with an option of its own
+                // (a new number, a command-wide confirmation) is shown as
+                // the engine words it, with that option; the person
+                // chooses. Nothing is saved otherwise.
+                while (failed instanceof root.LibrarySteps.WriteRefusal) {
+                    try {
+                        answered = await this.offerRefusal(failed);
+                        failed = answered ? null : 'cancelled';
+                    } catch (err) {
+                        failed = err;
+                    }
+                }
+                if (failed === 'cancelled') {
+                    this.notify(`Not saved: ${path} keeps its unsaved edits.`, 'info');
+                    return;
+                }
+                if (failed) {
+                    const err = failed;
                     if (err instanceof ConflictError) {
                         this.showConflictDialog(err.paths, files);
                     } else if (err instanceof PartialWriteError) {
@@ -1558,7 +1720,7 @@
                     this.files.set(f.path, f.data);
                 }
                 this.drafts.delete(path);
-                this.notify(`Saved ${path} (${names})`, 'success');
+                this.notify(answered ? `Saved ${path} (${names}): ${answered.choice.label.toLowerCase()}` : `Saved ${path} (${names})`, 'success');
                 await this.refreshAfterSave(path);
             } finally {
                 this.busy = false;
@@ -1848,8 +2010,77 @@
             await this.refreshAfterSave(path || (this.current && this.current.parser.path));
         }
 
-        /** stepFailed shows why a step couldn't run or write. */
-        stepFailed(what, err) {
+        /**
+         * offerRefusal shows a write the engine refused with an option of
+         * its own (LibrarySteps.refusalView): its words, each software
+         * version it reaches and why, and only the engine's option (a new
+         * number, or a command-wide confirmation, which asks once more).
+         * With the person's choice it saves again (answerRefusal) and
+         * resolves {record, choice}; null when they cancel. A new refusal
+         * or a store error throws.
+         */
+        async offerRefusal(err) {
+            const Steps = root.LibrarySteps;
+            const v = Steps.refusalView(err, id => this.versionName(id));
+            const newNumber = v.choices.some(c => c.id === 'new-number');
+            const body = el('div', { class: 'lib-refusal' },
+                el('p', { class: 'lib-fail-text', text: v.message }),
+                v.items.length ? el('p', { text: newNumber ? 'The software versions the change reaches, and why it may not reach them:' : 'It would change them for these software versions too:' }) : null,
+                v.items.length ? el('ul', {}, ...v.items.map(i => el('li', { title: i.parser, text: i.text }))) : null,
+                newNumber ? el('p', { class: 'lib-muted', text: 'A new number leaves the shared one exactly as it is for every other software version: only the versions you changed are pointed at the new one. Nothing is saved until you choose.' }) : null);
+            const pick = await this.stepDialog(v.title, body, v.choices.map(c => ({ text: c.label, value: c.id, primary: true }))
+                .concat([{ text: 'Cancel', value: null }]));
+            const choice = v.choices.find(c => c.id === pick);
+            if (!choice) {
+                return null;
+            }
+            const record = await Steps.answerRefusal({ session: this.session }, err, choice, q => window.confirm(q));
+            return record ? { record, choice } : null;
+        }
+
+        /** versionName is the software version of a parser id as the tree shows it (its raw form). */
+        versionName(id) {
+            const info = this.tree && Tree.parserInfo(this.tree, id);
+            return info ? info.version.software_version : String(id).split('/')[1] || id;
+        }
+
+        /** answerStepRefusal is offerRefusal for a person step's write (accept, approve, …). */
+        async answerStepRefusal(what, err) {
+            let failed = err;
+            let answered = null;
+            while (failed instanceof root.LibrarySteps.WriteRefusal) {
+                try {
+                    answered = await this.offerRefusal(failed);
+                    failed = null;
+                } catch (e) {
+                    failed = e;
+                }
+            }
+            if (failed) {
+                await this.stepFailed(what, failed);
+                return;
+            }
+            if (!answered) {
+                this.notify(`${what}: not saved.`, 'info');
+                return;
+            }
+            this.notify(`${what}: saved (${answered.choice.label.toLowerCase()}).`, 'success');
+            await this.refreshAfterSave(this.current && this.current.parser.path);
+        }
+
+        /**
+         * stepFailed shows why a step couldn't run or write; a refusal the
+         * engine answers with an option opens the refusal dialog, and the
+         * promise settles when the person has answered it.
+         */
+        async stepFailed(what, err) {
+            if (err instanceof root.LibrarySteps.WriteRefusal) {
+                // Awaited, inside the step, which keeps the editor busy:
+                // no rescan or other step changes the library while the
+                // person reads the refusal (#662 review B2).
+                await this.answerStepRefusal(what, err);
+                return;
+            }
             if (err instanceof ConflictError) {
                 this.showConflictDialog(err.paths, []);
             } else if (err instanceof root.KeyStore.MissingKeyError) {
@@ -1871,6 +2102,284 @@
         }
 
         /** approveCurrent approves the open sample (or the whole parser): diff, then confirm. */
+        /**
+         * renderParserInfo says, under the parser's title, which template
+         * and schema revision the open software version uses and which
+         * other versions share them (a change to a shared one must hold
+         * for them too, or is saved as a new number), and the open
+         * sample's metadata from command.yaml: its raw software version,
+         * how it is known, and its hardware (information only), with
+         * Edit hardware…. All of it is the engine's load result.
+         */
+        renderParserInfo() {
+            const box = this.ui.parserInfo;
+            if (!box) {
+                return;
+            }
+            box.replaceChildren();
+            const entry = this.current;
+            const info = entry && this.tree && Tree.parserInfo(this.tree, entry.parser.path);
+            if (!info) {
+                return;
+            }
+            const me = entry.parser.path;
+            const others = users => users.filter(u => u.parser !== me).map(u => u.software_version);
+            const t = info.template;
+            const r = info.revision;
+            if (t) {
+                const o = others(t.users);
+                box.append(el('div', { class: 'lib-uses', title: t.path },
+                    el('span', { text: `${info.version.software_version} uses template ${t.number}` }),
+                    el('span', { class: o.length ? 'lib-shared' : '', text: o.length ? `, shared with ${o.join(', ')}: a change must hold for them too, or is saved as a new template for this version` : ' (this version\'s own)' })));
+            }
+            if (r) {
+                const o = others(r.users);
+                box.append(el('div', { class: 'lib-uses', title: r.path },
+                    el('span', { text: `and schema revision ${r.number}${r.published ? ` (published ${r.published}: a change is the next number)` : ' (draft)'}` }),
+                    el('span', { class: o.length ? 'lib-shared' : '', text: o.length ? `, shared with ${o.join(', ')}` : '' })));
+            }
+            const s = this.sample !== null && this.sample !== undefined ? Tree.sampleInfo(this.tree, me, this.sample) : null;
+            if (s) {
+                box.append(el('div', { class: 'lib-sample-meta' },
+                    el('span', { text: `Sample ${s.name}: software version ${s.software_version} (${Tree.versionSourceText(s)}) · hardware: ${s.hardware || 'not recorded'} ` }),
+                    el('button', {
+                        class: 'lib-mini-button',
+                        text: 'Edit hardware…',
+                        title: 'The device model the sample was captured on: free text, information only (it selects nothing and changes no check)',
+                        onclick: () => this.editHardware(s),
+                    })));
+            }
+        }
+
+        /** editHardware sets the open sample's hardware (information only), through the engine. */
+        async editHardware(s) {
+            const entry = this.current;
+            if (!this.isOpen() || !entry || this.busy) {
+                return;
+            }
+            const input = el('input', { type: 'text', class: 'lib-input', value: s.hardware, placeholder: 'such as EX-48P; empty removes it', autocomplete: 'off', spellcheck: 'false' });
+            const body = el('div', {},
+                el('p', { text: `The hardware of sample ${s.name} (${s.software_version}): the device model it was captured on. It is information only: it selects no template, revision or version list, and changes no check.` }),
+                el('label', { class: 'lib-field' }, el('span', { text: 'Hardware: ' }), input));
+            const ok = await this.stepDialog(`Hardware of ${s.name}`, body, [{ text: 'Save', value: true, primary: true }, { text: 'Cancel', value: false }]);
+            if (!ok) {
+                return;
+            }
+            this.busy = true;
+            try {
+                if (typeof this.store.ensureWritable === 'function') {
+                    await this.store.ensureWritable();
+                }
+                const r = await root.LibrarySteps.setHardware(await this.stepContext(), entry.parser.path, s.name, input.value);
+                if (r.status === 'error') {
+                    this.showProblemsDialog(`Couldn't set the hardware of ${s.name}; nothing was written`, r.error, r.problems);
+                } else if (r.status === 'saved') {
+                    this.notify(`Saved the hardware of ${s.name}`, 'success');
+                    await this.afterWrite(r.files, entry.parser.path);
+                }
+            } catch (err) {
+                await this.stepFailed(`Setting the hardware of ${s.name}`, err);
+            } finally {
+                this.busy = false;
+            }
+        }
+
+        /**
+         * approveTemplateDialog approves a template by number (gottp
+         * approve <platform>/commands/<stem>/templates/<n>): every software
+         * version that uses it, in one step. The dry run shows each
+         * version, the new outputs a person must see, and the skipped
+         * versions; only Approve writes.
+         */
+        async approveTemplateDialog(t) {
+            if (!this.isOpen() || this.busy) {
+                return;
+            }
+            const unsaved = this.unsavedParsers().filter(p => t.users.some(u => u.parser === p));
+            if (unsaved.length) {
+                this.notify(`Save ${unsaved.join(', ')} first: an approval is of the library as saved.`, 'warning');
+                return;
+            }
+            this.busy = true;
+            try {
+                const ctx = await this.stepContext();
+                const r = await root.LibrarySteps.approveTemplate(ctx, t.ref, {
+                    confirm: (result) => this.stepDialog(`Approve template ${t.number}`, Dialogs.approveTemplateView(el, result, lineDiff), [
+                        { text: 'Approve', value: true, primary: true, disabled: this.develBuild(result), title: this.develBuild(result) ? 'A development build of the editor has no gottp version to stamp' : '' },
+                        { text: 'Cancel', value: false },
+                    ]).then(v => v === true),
+                });
+                switch (r.status) {
+                case 'error':
+                    this.showProblemsDialog(`Couldn't approve template ${t.number}; nothing was written`, r.error, r.problems);
+                    break;
+                case 'failed':
+                    this.stepDialog(`Approve template ${t.number}`, Dialogs.approveTemplateView(el, r.result, lineDiff), [{ text: 'Close', value: false, primary: true }]);
+                    break;
+                case 'cancelled':
+                    this.notify('Approval cancelled; nothing was written.', 'info');
+                    break;
+                case 'approved':
+                    this.notify(`Approved ${t.ref} for ${r.result.parsers.map(p => p.parser.path).join(', ')}`, 'success');
+                    await this.afterWrite(r.files, this.current && this.current.parser.path);
+                    break;
+                }
+            } catch (err) {
+                await this.stepFailed(`Approving template ${t.number}`, err);
+            } finally {
+                this.busy = false;
+            }
+        }
+
+        /**
+         * develBuild reports whether an engine result says it came from a
+         * development build, with no version: it then approves and exports
+         * only as a dry run (the engine refuses the rest).
+         */
+        develBuild(result) {
+            const r = result || {};
+            const v = r.gottp_version || (r.bundle && r.bundle.gottp_version) || (r.parsers && r.parsers[0] && r.parsers[0].gottp_version) || '';
+            return v === '(devel)';
+        }
+
+        /**
+         * bundleExtraOptions are export options the bundle dialog adds to
+         * the engine's request beyond platforms and the record opt-in: the
+         * person's answer to the revision labels (#657, #674), as
+         * LibrarySteps.answerLabels made it in this dialog's flow, or
+         * nothing yet. LibrarySteps.exportBundle refuses any other.
+         */
+        bundleExtraOptions(answer) {
+            return answer || {};
+        }
+
+        /** exportTime is the time an export dates new revisions by: now. */
+        exportTime() {
+            return new Date();
+        }
+
+        /**
+         * exportBundleDialog is Export schema bundle… (gottp export bundle):
+         * the platforms, and the opt-in to record the publication dates in
+         * each command's schema.yaml (gottp export bundle --record). A dry
+         * run first shows what the engine would export, date, label and
+         * record, or its refusal as it words it. Each incompatible
+         * revision is listed with the changes that decided it, for the
+         * person to confirm (and any revision's class to raise); a change
+         * of those choices checks again. Before writing, the dry run runs
+         * once more: confirmations name a revision by its date, and a new
+         * revision is dated by the day the export runs, so when the labels
+         * changed since the person reviewed them, only the choices that
+         * still name the same revision are kept (LibrarySteps.carryPicks)
+         * and the dialog checks and shows them again. Then the export hands over the bundle zip and, when opted
+         * in, writes the records as one change set. The step holds busy
+         * throughout, so nothing reloads the library under the dialog.
+         */
+        async exportBundleDialog() {
+            if (!this.isOpen() || this.busy || !this.loaded || !this.confirmUnsavedExport('The schema bundle')) {
+                return;
+            }
+            const plats = this.loaded.platforms.map(p => p.path);
+            if (plats.length === 0) {
+                this.notify('The library has no platform to export.', 'warning');
+                return;
+            }
+            const form = Dialogs.bundleExportView(el, { platforms: plats });
+            const go = await this.stepDialog('Export schema bundle', form.node, [{ text: 'Check…', value: true, primary: true }, { text: 'Cancel', value: false }]);
+            if (!go) {
+                return;
+            }
+            const choice = form.read();
+            if (choice.platforms.length === 0) {
+                this.notify('Choose at least one platform.', 'warning');
+                return;
+            }
+            this.busy = true;
+            try {
+                const Steps = root.LibrarySteps;
+                const stamp = () => this.exportTime().toISOString().replace(/\.\d+Z$/, 'Z');
+                const run = async (now, dryRun, answer, reviewed) => Steps.exportBundle(await this.stepContext(),
+                    { platforms: choice.platforms, record: choice.record, now, dryRun, extra: this.bundleExtraOptions(answer), reviewed });
+                const same = (x, y) => JSON.stringify([x.confirm.slice().sort(), Object.entries(x.raise).sort()]) === JSON.stringify([y.confirm.slice().sort(), Object.entries(y.raise).sort()]);
+                // answer is what the shown dry run was checked with; picks
+                // are the person's choices it was made from.
+                let answer = null;
+                let picks = { confirm: [], raise: {} };
+                let note = '';
+                let pending = null;
+                for (;;) {
+                    const dry = pending || await run(stamp(), true, answer);
+                    pending = null;
+                    const labels = (dry.result && dry.result.bundle && dry.result.bundle.labels) || [];
+                    if (dry.status === 'error' && labels.length === 0 && Object.keys(picks.raise).length === 0) {
+                        this.stepDialog('Schema bundle: not exported', Dialogs.bundleResultView(el, dry.result, { error: dry.error, problems: dry.problems, note }), [{ text: 'Close', value: false, primary: true }]);
+                        return;
+                    }
+                    const review = Dialogs.revisionLabelsView(el, labels, { answer: picks });
+                    const passed = dry.status === 'dry-run';
+                    const devel = passed && this.develBuild(dry.result);
+                    const notes = [note, devel ? 'This is a development build of the editor: it checks the bundle but exports only from an editor built with a version.' : ''].filter(Boolean).join(' ');
+                    const body = passed
+                        ? Dialogs.bundleResultView(el, dry.result, { record: choice.record, note: notes, labels: review.node })
+                        : Dialogs.bundleResultView(el, dry.result, { error: dry.error, problems: dry.problems, note: notes, labels: review.node });
+                    const buttons = passed
+                        ? [{ text: choice.record ? 'Export and record' : 'Export', value: 'export', primary: true, disabled: devel }, { text: 'Check again', value: 'check' }, { text: 'Cancel', value: false }]
+                        : [{ text: 'Check again', value: 'check', primary: true }, { text: 'Cancel', value: false }];
+                    const pick = await this.stepDialog(passed ? 'Schema bundle' : 'Schema bundle: not exported yet', body, buttons);
+                    if (pick !== 'export' && pick !== 'check') {
+                        return;
+                    }
+                    const next = review.read();
+                    if (pick === 'check' || !same(next, picks)) {
+                        picks = next;
+                        answer = Steps.answerLabels(dry.result, picks, answer);
+                        note = pick === 'export' ? 'Your choices changed since the check, so the bundle was checked again with them: review it, then export.' : '';
+                        continue;
+                    }
+                    // The labels as of now: a stale dialog never confirms
+                    // a revision the person didn't see.
+                    const now = stamp();
+                    const again = await run(now, true, answer);
+                    if (Steps.labelsSignature(again.result) !== Steps.labelsSignature(dry.result)) {
+                        // A key may name another revision now: only the
+                        // choices that still name the same one are kept,
+                        // and the bundle is checked again with them.
+                        picks = Steps.carryPicks(dry.result, again.result, picks);
+                        answer = Steps.answerLabels(again.result, picks, answer);
+                        note = 'The revisions changed since you reviewed them (a new revision is dated by the day the export runs, and a choice names that date), so nothing was exported: review them again.';
+                        continue;
+                    }
+                    if (again.status !== 'dry-run') {
+                        pending = again;
+                        note = 'The check before exporting refused the bundle, so nothing was exported.';
+                        continue;
+                    }
+                    if (choice.record && typeof this.store.ensureWritable === 'function') {
+                        await this.store.ensureWritable();
+                    }
+                    // The labels reviewed go with it: the engine's labels
+                    // for the export itself must be the same, or nothing
+                    // is recorded or handed over.
+                    const r = await run(now, false, answer, Steps.labelsSignature(dry.result));
+                    if (r.status === 'error') {
+                        this.stepDialog('Schema bundle: not exported', Dialogs.bundleResultView(el, r.result, { error: r.error, problems: r.problems }), [{ text: 'Close', value: false, primary: true }]);
+                        return;
+                    }
+                    this.download(r.data, r.fileName || 'bundle.zip', 'application/zip');
+                    this.notify(r.recorded.length ? `Exported the bundle and recorded its publications in ${r.recorded.join(', ')}` : 'Exported the bundle (no publication recorded)', 'success');
+                    if (r.recorded.length) {
+                        await this.refreshAfterSave(this.current && this.current.parser.path);
+                    }
+                    this.stepDialog('Schema bundle exported', Dialogs.bundleResultView(el, r.result, { record: choice.record }), [{ text: 'Close', value: false, primary: true }]);
+                    return;
+                }
+            } catch (err) {
+                await this.stepFailed('Exporting the schema bundle', err);
+            } finally {
+                this.busy = false;
+            }
+        }
+
         async approveCurrent(wholeParser) {
             const entry = this.current;
             if (!this.isOpen() || !entry || this.busy) {
@@ -1913,7 +2422,7 @@
                     break;
                 }
             } catch (err) {
-                this.stepFailed(`Approving ${id}`, err);
+                await this.stepFailed(`Approving ${id}`, err);
             } finally {
                 this.busy = false;
             }
@@ -2072,7 +2581,7 @@
                     opts = root.LibrarySteps.wayOutOptions(opts, plan);
                 }
             } catch (err) {
-                this.stepFailed(`Exporting (${what})`, err);
+                await this.stepFailed(`Exporting (${what})`, err);
             } finally {
                 this.busy = false;
             }
@@ -2167,7 +2676,7 @@
                     }
                 }
             } catch (err) {
-                this.stepFailed('Sample guard', err);
+                await this.stepFailed('Sample guard', err);
             } finally {
                 this.busy = false;
             }
@@ -2226,7 +2735,7 @@
                     this.notify(`Discarded the originals and reverse mappings of ${n} anonymization${n === 1 ? '' : 's'}.`, 'success');
                 }
             } catch (err) {
-                this.stepFailed('Anonymizer key', err);
+                await this.stepFailed('Anonymizer key', err);
             }
         }
 
@@ -2236,7 +2745,7 @@
                 await root.LibrarySteps.importKey(ctx, new Uint8Array(await file.arrayBuffer()));
                 this.notify('Imported the anonymizer key for this library.', 'success');
             } catch (err) {
-                this.stepFailed('Importing the key file', err);
+                await this.stepFailed('Importing the key file', err);
             }
         }
 
@@ -2312,7 +2821,7 @@
                 }
                 this.notify(`Created library ${name.value.trim()} (id ${res.result.id})`, 'success');
             } catch (err) {
-                this.stepFailed('Creating the library', err);
+                await this.stepFailed('Creating the library', err);
             }
             this.updateMenu();
         }
@@ -2409,10 +2918,13 @@
                     return;
                 }
                 this.sample = r.result.sample;
-                this.notify(`Added sample ${r.result.sample} to ${dir}, unapproved: approve it once its output is right.${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
-                await this.afterWrite(r.files, dir);
+                const base = r.result.based_on
+                    ? ` ${r.result.parser} is a new software version's parser, its version list based on ${r.result.based_on} (pointers copied, no file).${(r.result.tests || []).length ? ` Its tests: ${r.result.tests.map(x => `${x.parser} ${x.status}`).join(', ')}.` : ''}`
+                    : '';
+                this.notify(`Added sample ${r.result.sample} to ${r.result.parser}, unapproved: approve it once its output is right.${base}${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
+                await this.afterWrite(r.files, r.result.parser || dir);
             } catch (err) {
-                this.stepFailed('Adding the sample', err);
+                await this.stepFailed('Adding the sample', err);
             } finally {
                 this.busy = false;
             }
@@ -2454,7 +2966,7 @@
                 this.notify(`Added sample set ${r.result.sample} to ${dir}, unapproved: approve it once its output is right.${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
                 await this.afterWrite(r.files, dir);
             } catch (err) {
-                this.stepFailed('Adding the sample set', err);
+                await this.stepFailed('Adding the sample set', err);
             } finally {
                 this.busy = false;
             }
@@ -2519,7 +3031,7 @@
                 this.notify(`Created parser ${r.result.parser}${sample}.${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
                 await this.afterWrite(r.files, r.result.parser);
             } catch (err) {
-                this.stepFailed('Creating the parser', err);
+                await this.stepFailed('Creating the parser', err);
             } finally {
                 this.busy = false;
             }
@@ -2539,7 +3051,7 @@
                 throw new Error('no library is open');
             }
             const ctx = await this.stepContext();
-            const r = await root.LibrarySteps.saveGenerated(ctx, req, {
+            const r = await this.answeringRefusals(() => root.LibrarySteps.saveGenerated(ctx, req, {
                 showPath: (path) => this.notify(`Saving to ${path}`, 'info'),
                 confirmReplace: (res) => {
                     const prev = res.previous || {};
@@ -2551,11 +3063,51 @@
                         { text: 'Cancel', value: false },
                     ]).then(v => v === true);
                 },
-            });
+            }));
             if (r.status === 'saved') {
                 await this.afterWrite(r.files, r.result.path);
             }
             return r;
+        }
+
+        /**
+         * answeringRefusals runs a step that saves (the Generate panel's
+         * save): a refusal the engine answers with an option opens the
+         * refusal dialog, with the editor busy until it is answered (a
+         * generated template's provenance always differs, so a shared
+         * template is always refused, and a new number is the offer). It
+         * resolves the step's result, {status: 'saved', result: {path},
+         * files: []} when saved through the dialog, or {status:
+         * 'cancelled'}.
+         */
+        async answeringRefusals(step) {
+            let failed;
+            try {
+                return await step();
+            } catch (err) {
+                failed = err;
+            }
+            const wasBusy = this.busy;
+            this.busy = true;
+            try {
+                while (failed instanceof root.LibrarySteps.WriteRefusal) {
+                    const dir = root.LibrarySteps.versionsOf(failed.changeSet)[0] || '';
+                    let answered;
+                    try {
+                        answered = await this.offerRefusal(failed);
+                    } catch (err) {
+                        failed = err;
+                        continue;
+                    }
+                    if (!answered) {
+                        return { status: 'cancelled' };
+                    }
+                    return { status: 'saved', result: { path: dir }, files: [], answered };
+                }
+                throw failed;
+            } finally {
+                this.busy = wasBusy;
+            }
         }
 
         showProblemsDialog(title, error, problems) {

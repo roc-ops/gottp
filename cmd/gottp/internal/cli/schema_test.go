@@ -15,6 +15,9 @@ import (
 
 const inferParserID = "example-os/17-3-4a/show-interfaces-brief"
 
+// inferCmd is inferParserID's command folder.
+const inferCmd = "example-os/commands/show-interfaces-brief"
+
 const inferTemplate = `<!-- one record per interface -->
 <group name="interfaces*">
 {{ name | re("Gi\\S+") }} {{ ip | IP }} {{ status | WORD }} {{ mtu | to_int }}
@@ -72,11 +75,10 @@ func TestSchemaInferWritesSchemaAndBinding(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("schema infer: %+v", r)
 	}
-	dir := filepath.Join(root, filepath.FromSlash(inferParserID))
-	schema := readFile(t, filepath.Join(dir, "schema.yang"))
+	schema := viewRead(t, root, inferParserID, "schema.yang")
 	for _, want := range []string{
-		"module example-os-17-3-4a-show-interfaces-brief {",
-		`namespace "urn:example:os:example-os:17-3-4a:show-interfaces-brief";`,
+		"module example-os-show-interfaces-brief {",
+		`namespace "urn:example:os:example-os:show-interfaces-brief";`,
 		"revision 2026-12-02;",
 		"typedef ipv4-address",
 		"leaf mtu {\n        type int64;\n        mandatory true;",
@@ -86,11 +88,11 @@ func TestSchemaInferWritesSchemaAndBinding(t *testing.T) {
 		}
 	}
 	wantTmpl := strings.Replace(inferTemplate, `<group name="interfaces*">`,
-		`<group name="interfaces*" yang="example-os-17-3-4a-show-interfaces-brief:show-interfaces-brief/interfaces">`, 1)
-	if got := readFile(t, filepath.Join(dir, "template.ttp")); got != wantTmpl {
+		`<group name="interfaces*" yang="example-os-show-interfaces-brief:show-interfaces-brief/interfaces">`, 1)
+	if got := viewRead(t, root, inferParserID, "template.ttp"); got != wantTmpl {
 		t.Errorf("template:\n%s\nwant:\n%s", got, wantTmpl)
 	}
-	for _, want := range []string{"wrote " + filepath.Join(dir, "schema.yang"), "wrote " + filepath.Join(dir, "template.ttp")} {
+	for _, want := range []string{"wrote " + realFile(t, root, inferParserID, "schema.yang"), "wrote " + realFile(t, root, inferParserID, "template.ttp")} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("stdout lacks %q: %q", want, r.stdout)
 		}
@@ -110,12 +112,12 @@ func TestSchemaInferWritesSchemaAndBinding(t *testing.T) {
 			changed = append(changed, name)
 		}
 	}
-	want := []string{inferParserID + "/schema.yang", inferParserID + "/template.ttp"}
+	want := []string{inferCmd + "/schema", inferCmd + "/schema/1.yang", inferCmd + "/templates.yaml", inferCmd + "/templates/1.ttp", "example-os/versions/17-3-4a.yaml"}
 	if !reflect.DeepEqual(changed, want) {
 		t.Errorf("changed files = %v, want %v", changed, want)
 	}
-	if len(after) != len(before)+1 {
-		t.Errorf("want exactly one new file:\nbefore %v\nafter %v", before, after)
+	if len(after) != len(before)+2 {
+		t.Errorf("want exactly one new file (and its folder):\nbefore %v\nafter %v", before, after)
 	}
 
 	// The library loads, and the parser passes gate 2 on its sample.
@@ -134,7 +136,7 @@ func TestSchemaInferWritesSchemaAndBinding(t *testing.T) {
 	if r := run(t, other, "schema", "infer", "--revision", "2026-12-02", inferParserID); r.code != 0 {
 		t.Fatalf("schema infer: %+v", r)
 	}
-	pdir := func(root string) string { return filepath.Join(root, filepath.FromSlash(inferParserID)) }
+	pdir := func(root string) string { return filepath.Join(root, filepath.FromSlash(inferCmd)) }
 	if a, b := treeSnapshot(t, pdir(root)), treeSnapshot(t, pdir(other)); !reflect.DeepEqual(a, b) {
 		t.Errorf("two runs differ:\n%v\n%v", a, b)
 	}
@@ -145,7 +147,7 @@ func TestSchemaInferRefusesWithoutReplace(t *testing.T) {
 	if r := run(t, root, "schema", "infer", "--revision", "2026-12-02", inferParserID); r.code != 0 {
 		t.Fatalf("schema infer: %+v", r)
 	}
-	schemaPath := filepath.Join(root, filepath.FromSlash(inferParserID), "schema.yang")
+	schemaPath := filepath.Join(root, filepath.FromSlash(inferCmd), "schema", "1.yang")
 	// A hand-tuned schema: still valid, but not what the inferrer writes.
 	tuned := strings.Replace(readFile(t, schemaPath), "revision 2026-12-02;", "revision 2026-12-02;\n  description \"hand-tuned\";", 1)
 	if err := os.WriteFile(schemaPath, []byte(tuned), 0o644); err != nil {
@@ -175,7 +177,7 @@ func TestSchemaInferRefusesWithoutReplace(t *testing.T) {
 		t.Fatalf("--replace didn't replace the schema:\n%s", got)
 	}
 	// The template already had this binding, so it is left alone.
-	if !strings.Contains(r.stdout, "unchanged "+filepath.Join(root, filepath.FromSlash(inferParserID), "template.ttp")) {
+	if !strings.Contains(r.stdout, "unchanged "+filepath.Join(root, filepath.FromSlash(inferCmd), "templates", "1.ttp")) {
 		t.Errorf("stdout doesn't say the template is unchanged: %q", r.stdout)
 	}
 }
@@ -190,8 +192,7 @@ func TestSchemaInferDryRunWritesNothing(t *testing.T) {
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(after, before) {
 		t.Fatalf("--dry-run wrote files:\nbefore %v\nafter %v", before, after)
 	}
-	dir := filepath.Join(root, filepath.FromSlash(inferParserID))
-	for _, want := range []string{"would write " + filepath.Join(dir, "schema.yang"), "module example-os-17-3-4a-show-interfaces-brief {", "would write " + filepath.Join(dir, "template.ttp"), `yang="example-os-17-3-4a-show-interfaces-brief:show-interfaces-brief/interfaces"`} {
+	for _, want := range []string{"would write " + realFile(t, root, inferParserID, "schema.yang"), "module example-os-show-interfaces-brief {", "would write " + realFile(t, root, inferParserID, "template.ttp"), `yang="example-os-show-interfaces-brief:show-interfaces-brief/interfaces"`} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("dry run stdout lacks %q:\n%s", want, r.stdout)
 		}
@@ -215,8 +216,8 @@ func TestSchemaInferDryRunWritesNothing(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
 		t.Fatalf("not JSON: %v\n%s", err, r.stdout)
 	}
-	if !out.DryRun || len(out.Files) != 2 || out.Files[0].Path != inferParserID+"/schema.yang" || out.Files[1].Path != inferParserID+"/template.ttp" ||
-		out.Module != "example-os-17-3-4a-show-interfaces-brief" || out.Parser != inferParserID || !strings.HasPrefix(out.Files[0].Content, "module ") {
+	if !out.DryRun || len(out.Files) != 4 || out.Files[0].Path != inferCmd+"/schema/1.yang" || out.Files[1].Path != inferCmd+"/templates/1.ttp" ||
+		out.Module != "example-os-show-interfaces-brief" || out.Parser != inferParserID || !strings.HasPrefix(out.Files[0].Content, "module ") {
 		t.Fatalf("json: %+v", out)
 	}
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(after, before) {
@@ -293,9 +294,8 @@ func TestSchemaInferKeepsTheRevisionOfAnUnchangedSchema(t *testing.T) {
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(after, before) {
 		t.Fatalf("re-inferring an unchanged schema changed files:\nbefore %v\nafter %v", before, after)
 	}
-	dir := filepath.Join(root, filepath.FromSlash(inferParserID))
 	for _, f := range []string{"schema.yang", "template.ttp"} {
-		if !strings.Contains(r.stdout, "unchanged "+filepath.Join(dir, f)) {
+		if !strings.Contains(r.stdout, "unchanged "+realFile(t, root, inferParserID, f)) {
 			t.Errorf("stdout doesn't say %s is unchanged: %q", f, r.stdout)
 		}
 	}

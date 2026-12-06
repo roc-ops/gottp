@@ -85,7 +85,13 @@
                 el('p', { class: 'lib-fail-text', text: 'Warning: this template was generated (a model or the heuristic generator chose its variable names), and these variables capture values that look like ones the sample guard flags, but have neither a name the guard knows nor a sensitive: tag, so the guard and the anonymizer won\'t find their values. Add a tag to manifest.yaml (sensitive:), or approve anyway.' }),
                 ul));
         }
-        for (const c of result.changes) {
+        changesInto(el, wrap, result.changes, lineDiff);
+        return wrap;
+    }
+
+    /** changesInto appends each change's diff (new, changed or unchanged) to wrap. */
+    function changesInto(el, wrap, changes, lineDiff) {
+        for (const c of changes || []) {
             if (c.status === 'unchanged') {
                 wrap.append(el('div', { class: 'lib-diff-title', text: `${c.path}: unchanged` }));
                 continue;
@@ -104,6 +110,250 @@
                 }
             }
             wrap.append(pre);
+        }
+    }
+
+    /**
+     * approveTemplateView is approve by template (#662): the engine's
+     * ApproveTemplate result. Each software version it approves; the new
+     * approved outputs, which a person must see (they vouch for them);
+     * the versions it skips, and why; then the diff of every file it
+     * writes. A result that didn't pass lists each version's failures.
+     */
+    function approveTemplateView(el, result, lineDiff) {
+        const wrap = el('div', { class: 'lib-approve' });
+        const parsers = result.parsers || [];
+        if (!result.passed) {
+            wrap.append(el('p', { class: 'lib-fail-text', text: `${result.template} fails its gates for a software version that uses it, so nothing was approved.` }));
+            for (const p of parsers.filter(x => !x.passed)) {
+                wrap.append(approveFailuresView(el, p));
+            }
+            return wrap;
+        }
+        wrap.append(el('p', { text: `Approve ${result.template} for every software version that uses it: ${parsers.map(p => p.parser.path).join(', ') || 'none'}? The engine ran each version's gates on its own samples; this is what approving writes. Check the outputs are right: approving vouches for them.` }));
+        if (parsers.some(p => p.gottp_version === '(devel)')) {
+            wrap.append(el('p', { class: 'lib-fail-text', text: 'This editor is a development build: it has no gottp version to stamp, so approving will be refused. Use an editor built with a version (make -C editor wasm GOTTP_VERSION=<version>) or the gottp command.' }));
+        }
+        const fresh = result.new_outputs || [];
+        if (fresh.length) {
+            wrap.append(el('p', { class: 'lib-fail-text', text: 'New approved outputs (these samples have none yet; look at each below):' }),
+                el('ul', {}, ...fresh.map(n => el('li', {}, el('code', { text: n.parser }), el('span', { text: `: ${n.samples.join(', ')}` })))));
+        }
+        const skipped = result.skipped || [];
+        if (skipped.length) {
+            wrap.append(el('p', { text: 'Skipped (not approved, not stamped; the approved versions move to a new template with the same text, and this one stays theirs):' }),
+                el('ul', {}, ...skipped.map(n => el('li', {}, el('code', { text: n.parser }), el('span', { text: `: ${n.reason}` })))));
+        }
+        changesInto(el, wrap, result.changes, lineDiff);
+        return wrap;
+    }
+
+    /**
+     * bundleExportView is the schema bundle export's form: the platforms
+     * (each ticked) and the opt-in to record the publication dates. {node,
+     * read}: read() gives {platforms, record}.
+     */
+    function bundleExportView(el, opts) {
+        const boxes = (opts.platforms || []).map(p => ({ p, box: el('input', { type: 'checkbox', checked: true }) }));
+        const record = el('input', { type: 'checkbox', id: 'lib-bundle-record' });
+        const node = el('div', { class: 'lib-bundle-form' },
+            el('p', { text: 'The bundle holds each platform\'s schema modules, dated, and its RFC 8525 version lists, proved against the samples. It is built from the library as saved.' }),
+            el('div', { class: 'lib-field' }, el('span', { text: 'Platforms: ' }), ...boxes.map(b => el('label', { class: 'lib-check' }, b.box, el('span', { text: ` ${b.p} ` })))),
+            el('label', { class: 'lib-field' }, record, el('span', { text: ' Record the publication dates in each command\'s schema.yaml (gottp export bundle --record)' })),
+            el('p', { class: 'lib-muted', text: 'Recording is opt-in and never overwrites a record: once recorded, a revision never changes (a change to it is a load error, and you make the next number), and later exports reuse its date.' }),
+            // The revision labels (#657) are reviewed after the check: each
+            // incompatible revision is confirmed there (#674).
+            el('div', { class: 'lib-bundle-extra', id: 'lib-bundle-extra' },
+                el('p', { class: 'lib-muted', text: 'Check… gives each new revision its label (MAJOR.MINOR.PATCH). An incompatible revision is exported only once you confirm it, after reviewing the changes that decided it.' })));
+        const read = () => ({ platforms: boxes.filter(b => b.box.checked).map(b => b.p), record: !!record.checked });
+        return { node, read };
+    }
+
+    /**
+     * labelStep says how the engine reached a revision label: its class,
+     * the revision the step was taken on and the one it was based on.
+     */
+    function labelStep(l) {
+        const based = l.based_on ? `, based on ${l.based_on}` : '';
+        switch (l.class) {
+        case 'first':
+            return 'the module\'s first revision';
+        case 'patch':
+            return `a patch step on ${l.step_from}${based}`;
+        case 'compatible':
+            return `a minor step on ${l.step_from}${based}: a compatible change`;
+        case 'incompatible':
+            return `the next major${based}: an incompatible change`;
+        default:
+            return `class ${l.class}${based}`;
+        }
+    }
+
+    /**
+     * revisionLabelsView is the revision labels an export gives (bundle
+     * result's labels, ADR 0006), each exactly as the engine reports it:
+     * the revision ("<module>@<date>"), its label, how it was reached, and
+     * the changes that decided it, with the label each was found against.
+     * With opts.answer ({confirm: [key], raise: {key: class}}: the
+     * person's answers so far), each incompatible revision has a box to
+     * confirm it, and each revision a choice to raise its class (the engine
+     * refuses what isn't a raise); a raise the engine refused (its revision no longer
+     * listed) stays to be withdrawn. Otherwise it is a plain list (the
+     * export's result). {node, read}: read() gives {confirm, raise}.
+     */
+    function revisionLabelsView(el, labels, opts = {}) {
+        const answer = opts.answer || null;
+        const confirmed = new Set((answer && answer.confirm) || []);
+        const raised = Object.assign({}, (answer && answer.raise) || {});
+        const boxes = [];
+        const selects = [];
+        const node = el('div', { class: 'lib-bundle-labels' });
+        const list = labels || [];
+        if (list.length === 0 && Object.keys(raised).length === 0) {
+            return { node, read: () => ({ confirm: [], raise: {} }) };
+        }
+        const unconfirmed = list.filter(l => l.incompatible && !l.confirmed);
+        node.append(el('div', { class: 'lib-diff-title', text: 'Revision labels' }));
+        if (answer && unconfirmed.length) {
+            node.append(el('p', { class: 'lib-fail-text', text: `${unconfirmed.length === 1 ? 'One revision is' : `${unconfirmed.length} revisions are`} an incompatible change no one has confirmed. Review the changes of each, and tick it to confirm it: the export writes nothing until each is confirmed.` }));
+        }
+        const raiseChoice = (key, current) => {
+            const sel = el('select', { class: 'format-select', 'aria-label': `Raise the class of ${key}` },
+                el('option', { value: '', text: 'as classified', selected: !current }),
+                ...['compatible', 'incompatible'].map(c => el('option', { value: c, text: `raise to ${c}`, selected: current === c })));
+            sel.value = current || '';
+            selects.push({ key, sel });
+            return el('label', { class: 'lib-field' }, el('span', { text: 'Class: ' }), sel);
+        };
+        const ul = el('ul', { class: 'lib-labels' });
+        for (const l of list) {
+            const key = `${l.module}@${l.date}`;
+            const flags = [];
+            if (l.raised) {
+                flags.push('raised by a person');
+            }
+            if (l.incompatible) {
+                flags.push(l.confirmed ? 'confirmed' : 'NOT CONFIRMED');
+            }
+            const li = el('li', { class: l.incompatible && !l.confirmed ? 'lib-fail-item' : '' },
+                el('code', { text: key }),
+                el('strong', { text: ` ${l.label}` }),
+                el('span', { text: ` · ${labelStep(l)}${flags.length ? ` (${flags.join(', ')})` : ''} · ${l.platform}, revision ${(l.revisions || []).join(', ')}` }));
+            const changes = l.changes || [];
+            if (changes.length) {
+                li.append(el('ul', {}, ...changes.map(c => el('li', {},
+                    el('code', { text: c.path }),
+                    el('span', { text: ` ${c.class}${c.against ? ` (against ${c.against})` : ''}: ${c.message}` })))));
+            }
+            if (answer) {
+                if (l.incompatible) {
+                    const box = el('input', { type: 'checkbox', checked: confirmed.has(key) });
+                    box.checked = confirmed.has(key);
+                    boxes.push({ key, box });
+                    li.append(el('label', { class: 'lib-check' }, box, el('span', { text: ` I reviewed these changes: confirm ${key} as ${l.label}, an incompatible change` })));
+                }
+                // On a module's first revision too: the engine says
+                // whether there is a class to raise.
+                li.append(raiseChoice(key, raised[key]));
+            }
+            ul.append(li);
+        }
+        if (answer) {
+            for (const key of Object.keys(raised).sort()) {
+                if (!list.some(l => `${l.module}@${l.date}` === key)) {
+                    // A module the export lists under another date now
+                    // (an export dates a new revision by its day): the
+                    // raise names no revision. Otherwise the engine
+                    // refused the module's labels, for the raise.
+                    const module = key.slice(0, key.lastIndexOf('@'));
+                    const now = list.filter(l => l.module === module).map(l => `${l.module}@${l.date}`);
+                    const why = now.length
+                        ? `: the raise names no revision this export lists (it lists ${now.join(', ')})`
+                        : ', and the engine refused (above)';
+                    ul.append(el('li', { class: 'lib-fail-item' }, el('code', { text: key }),
+                        el('span', { text: ` · you asked to raise it to ${raised[key]}${why}` }), raiseChoice(key, raised[key])));
+                }
+            }
+        }
+        node.append(ul);
+        if (answer) {
+            node.append(el('p', { class: 'lib-muted', text: 'A person may raise a class, never lower one; raising a patch or compatible revision to incompatible confirms it (an incompatible one is confirmed by its box). Changing a choice checks the bundle again before anything is exported.' }));
+        }
+        const read = () => {
+            const raise = {};
+            for (const { key, sel } of selects) {
+                if (sel.value) {
+                    raise[key] = sel.value;
+                }
+            }
+            return { confirm: boxes.filter(b => b.box.checked).map(b => b.key).sort(), raise };
+        };
+        return { node, read };
+    }
+
+    /**
+     * bundleResultView is a bundle export's outcome as the engine gives it
+     * (bridge BundleExportResult): what it would export and date, what it
+     * would record, its skipped parsers and warnings; or its refusal
+     * (opts.error, with the problems, failures and guard findings it
+     * names), and the revision labels it gives (revisionLabelsView;
+     * opts.labels, when given, is the node to show for them instead).
+     * opts: {error, problems, record, note, labels}.
+     */
+    function bundleResultView(el, result, opts = {}) {
+        const wrap = el('div', { class: 'lib-bundle-result' });
+        const b = (result && result.bundle) || null;
+        if (opts.error) {
+            wrap.append(el('p', { class: 'lib-fail-text', text: opts.error }));
+        }
+        if (opts.note) {
+            wrap.append(el('p', { class: 'lib-fail-text', text: opts.note }));
+        }
+        const probs = (opts.problems || []).concat((b && b.problems) || []);
+        if (probs.length) {
+            wrap.append(el('ul', { class: 'lib-failures' }, ...probs.map(p => el('li', { class: 'lib-fail-item' }, el('code', { text: p.path }), el('span', { text: `: ${p.message}` })))));
+        }
+        if (b && b.guard && (b.guard.findings || []).length) {
+            wrap.append(el('p', { class: 'lib-fail-text', text: `The sample guard has ${b.guard.findings.length} finding${b.guard.findings.length === 1 ? '' : 's'} to resolve (Library → Sample guard…):` }),
+                el('ul', {}, ...b.guard.findings.map(f => el('li', {}, el('code', { text: `${f.file}:${f.line}` }), el('span', { text: ` ${f.kind} ${f.preview || ''}` })))));
+        }
+        for (const p of (b && b.proof) || []) {
+            if (!p.passed) {
+                wrap.append(approveFailuresView(el, p));
+            }
+        }
+        if (opts.labels) {
+            wrap.append(opts.labels);
+        } else if (b) {
+            wrap.append(revisionLabelsView(el, b.labels).node);
+        }
+        if (!b || opts.error) {
+            return wrap;
+        }
+        for (const pl of b.platforms || []) {
+            wrap.append(el('div', { class: 'lib-diff-title', text: `${pl.platform} (${pl.dir})` }));
+            const mods = [];
+            for (const m of pl.modules || []) {
+                for (const r of m.revisions || []) {
+                    mods.push(el('li', {}, el('code', { text: `${m.name}@${r.date}` }), el('span', { text: `${r.label ? ` · ${r.label}${r.incompatible ? ' (incompatible)' : ''}` : ''} · ${(r.software_versions || []).join(', ')}` })));
+                }
+            }
+            wrap.append(el('ul', {}, ...mods));
+            if ((pl.skipped || []).length) {
+                wrap.append(el('p', { class: 'lib-muted', text: 'Not in the bundle:' }), el('ul', {}, ...pl.skipped.map(s => el('li', {}, el('code', { text: s.parser }), el('span', { text: `: ${s.reason}` })))));
+            }
+        }
+        const pubs = b.publications || [];
+        if (opts.record) {
+            wrap.append(el('p', { text: pubs.length ? 'Recorded in schema.yaml on export (never overwritten):' : 'Nothing new to record: every revision in the bundle has its record already.' }));
+        } else if (pubs.length) {
+            wrap.append(el('p', { class: 'lib-muted', text: 'Not recorded (record is off): these revisions stay drafts in the library, dated anew by each export until recorded:' }));
+        }
+        if (pubs.length) {
+            wrap.append(el('ul', {}, ...pubs.map(p => el('li', {}, el('code', { text: `${p.module}@${p.date}` }), el('span', { text: ` · revision ${p.revision} of ${p.path}` })))));
+        }
+        for (const w of b.warnings || []) {
+            wrap.append(el('p', { class: 'lib-muted', text: `warning: ${w.path}: ${w.message}` }));
         }
         return wrap;
     }
@@ -307,12 +557,14 @@
      * sampleFields are the fields of one new sample (Add sample, and New
      * parser's optional first sample): name, the text (pasted, or loaded
      * from a file), the software version, how it is known (asserted, from
-     * an evidence file, or unknown), the evidence file, and expect empty.
+     * an evidence file, or unknown), the evidence file, the version a new
+     * version's list is based on (optional), the hardware (optional,
+     * information only), and expect empty.
      * opts: {idPrefix, version (the parser's, to start from), loadText(file,
      * what) → Promise<{text} | {error}>, suggestName(fileName) → string,
      * notify(msg)}. Returns {node, read, startVersion}: read() gives the
      * form, {name, text, version, how, evidence, expectEmpty, fileName,
-     * sourceName}, untrimmed; it decides nothing (LibrarySteps.sampleOptions
+     * sourceName, hardware, basedOn}, untrimmed; it decides nothing (LibrarySteps.sampleOptions
      * checks it, and the engine decides). sourceName is the name of the
      * file last loaded, kept when its text is replaced by typing, so the
      * engine can check the file's own name whenever the sample's name is
@@ -345,6 +597,12 @@
         const evidenceBox = el('label', { class: 'lib-field', hidden: how.value !== 'evidence' }, el('span', { text: 'Version evidence (such as show version output): ' }), evidence, evidenceNote);
         const versionBox = el('label', { class: 'lib-field', hidden: how.value === 'unknown' }, el('span', { text: 'Software version: ' }), version);
         const expectEmpty = el('input', { type: 'checkbox', id: `${id}-expect-empty` });
+        // Hardware is information only (it selects nothing); based on
+        // names the software version a new version's list starts from,
+        // in place of the engine's nearest (gottp sample add --based-on).
+        const hardware = el('input', { type: 'text', class: 'lib-input', id: `${id}-hardware`, placeholder: 'optional, such as EX-48P (information only)', autocomplete: 'off', spellcheck: 'false' });
+        const basedOn = el('input', { type: 'text', class: 'lib-input', id: `${id}-based-on`, placeholder: 'optional: the nearest software version, unless you name one', autocomplete: 'off', spellcheck: 'false' });
+        const basedOnBox = el('label', { class: 'lib-field', hidden: how.value === 'unknown', title: 'Used only when this software version has no version list for the command yet: its list is started from this version\'s pointers (no file is copied), then tested' }, el('span', { text: 'New version based on: ' }), basedOn);
         let loaded = null; // {text, fileName}: the file as read
         let evidenceText = null;
         let suggested = '';
@@ -352,6 +610,7 @@
         how.addEventListener('change', () => {
             evidenceBox.hidden = how.value !== 'evidence';
             versionBox.hidden = how.value === 'unknown';
+            basedOnBox.hidden = how.value === 'unknown';
         });
         text.addEventListener('input', () => {
             loaded = null;
@@ -398,6 +657,8 @@
             el('label', { class: 'lib-field' }, el('span', { text: 'How the version is known: ' }), how),
             versionBox,
             evidenceBox,
+            opts.noBasedOn ? null : basedOnBox,
+            el('label', { class: 'lib-field' }, el('span', { text: 'Hardware: ' }), hardware),
             el('label', { class: 'lib-field' }, expectEmpty, el('span', { text: ' expect empty (the command legitimately prints nothing)' })));
         const read = () => ({
             name: name.value,
@@ -408,6 +669,8 @@
             expectEmpty: !!expectEmpty.checked,
             fileName: loaded ? loaded.fileName : '',
             sourceName,
+            hardware: hardware.value,
+            basedOn: how.value === 'unknown' || opts.noBasedOn ? '' : basedOn.value,
         });
         /**
          * startVersion fills in the version, when none is typed yet. A
@@ -421,6 +684,7 @@
                 if (how.value === 'unknown') {
                     how.value = '';
                     versionBox.hidden = false;
+                    basedOnBox.hidden = false;
                     evidenceBox.hidden = true;
                 }
             }
@@ -652,7 +916,7 @@
             loadedTemplate = r.text;
             template.value = r.text;
         });
-        const sample = sampleFields(el, Object.assign({}, opts, { idPrefix: 'lib-new-parser-sample', version: '' }));
+        const sample = sampleFields(el, Object.assign({}, opts, { idPrefix: 'lib-new-parser-sample', version: '', noBasedOn: true }));
         // The first sample's version starts as the parser's.
         version.addEventListener('change', () => sample.startVersion(version.value));
         const start = opts.start || null;
@@ -793,7 +1057,7 @@
         return { node, read };
     }
 
-    const api = { verdictOf, approveView, approveFailuresView, blockView, anonymizeRefusedView, failuresView, canAnonymize, anonymizePath, where, guardDialogOptions, sameFinding, sampleFields, addSampleView, newParserView, captureBox, setFields, addSetView, howOf };
+    const api = { verdictOf, approveView, approveTemplateView, bundleExportView, bundleResultView, revisionLabelsView, labelStep, approveFailuresView, blockView, anonymizeRefusedView, failuresView, canAnonymize, anonymizePath, where, guardDialogOptions, sameFinding, sampleFields, addSampleView, newParserView, captureBox, setFields, addSetView, howOf };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     } else {

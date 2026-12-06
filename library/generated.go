@@ -236,16 +236,21 @@ func SaveGenerated(fsys fs.FS, req *GeneratedParser) (*GeneratedResult, error) {
 		return nil, fmt.Errorf("platform %q doesn't match %s, which says %q", req.Platform, pfPath, pc.Platform)
 	}
 
+	// The library's parsers as put together in memory (Library.View):
+	// the parser at dir is read from there, and the files written to it
+	// are mapped back to the library's own (Writeback).
+	lib, _ := Load(fsys)
+	view := lib.View()
 	var old *parser.Parser
-	if _, err := fs.Stat(fsys, path.Join(dir, parser.ManifestFile)); err == nil {
-		if old, err = parser.Load(fsys, dir); err != nil {
+	if _, err := fs.Stat(view, path.Join(dir, parser.ManifestFile)); err == nil {
+		if old, err = parser.Load(view, dir); err != nil {
 			return nil, fmt.Errorf("the parser at %s doesn't load, so it can't be replaced: %w", dir, err)
 		}
 		m := old.Manifest
 		if m.Platform != req.Platform || m.SoftwareVersion != req.SoftwareVersion || m.Command != req.Command {
 			return nil, fmt.Errorf("the parser at %s is for %q %q %q, not this one", dir, m.Platform, m.SoftwareVersion, m.Title())
 		}
-	} else if _, err := fs.Stat(fsys, dir); err == nil {
+	} else if _, err := fs.Stat(view, dir); err == nil {
 		return nil, fmt.Errorf("%s exists but holds no %s", dir, parser.ManifestFile)
 	}
 
@@ -265,7 +270,7 @@ func SaveGenerated(fsys fs.FS, req *GeneratedParser) (*GeneratedResult, error) {
 		sp := path.Join(dir, "samples", s.Name+".txt")
 		if old != nil {
 			if _, ok := old.Manifest.Samples[s.Name]; ok {
-				have, err := fs.ReadFile(fsys, sp)
+				have, err := fs.ReadFile(view, sp)
 				if err != nil || !bytes.Equal(have, s.Text) {
 					return nil, fmt.Errorf("the parser at %s already has a sample %s with other text; its approved output would no longer be of it. Save the sample under another name", dir, s.Name)
 				}
@@ -340,14 +345,19 @@ func SaveGenerated(fsys fs.FS, req *GeneratedParser) (*GeneratedResult, error) {
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 
 	// The parser as saved must load.
-	if _, err := parser.Load(guard.OverlayFS(fsys, files), dir); err != nil {
+	if _, err := parser.Load(guard.OverlayFS(view, files), dir); err != nil {
 		return nil, fmt.Errorf("the parser as saved doesn't load: %w", err)
 	}
-
 	for _, f := range files {
 		if strings.Contains(f.Path, "/expected/") || path.Base(f.Path) == "guard.yaml" {
 			return nil, fmt.Errorf("internal error: would write %s", f.Path)
 		}
+	}
+	real, err := Writeback(fsys, files)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range real {
 		if cur, err := fs.ReadFile(fsys, f.Path); err == nil && bytes.Equal(cur, f.Data) {
 			res.Unchanged = append(res.Unchanged, f.Path)
 			continue
@@ -355,6 +365,9 @@ func SaveGenerated(fsys fs.FS, req *GeneratedParser) (*GeneratedResult, error) {
 		res.Files = append(res.Files, f)
 		res.Changed = append(res.Changed, f.Path)
 	}
+	sort.Slice(res.Files, func(i, j int) bool { return res.Files[i].Path < res.Files[j].Path })
+	sort.Strings(res.Changed)
+	sort.Strings(res.Unchanged)
 	if d, err := Digest(fsys); err == nil {
 		res.LibraryDigest = d
 	}

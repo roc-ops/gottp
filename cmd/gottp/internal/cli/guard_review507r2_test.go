@@ -19,7 +19,7 @@ func TestGuardSchemaColonWordIsPlainText(t *testing.T) {
 		root := testLibrary(t)
 		writeTree(t, root, map[string]string{tInterfaces + "/schema.yang": head + line + "}\n"})
 		r := runNoWrite(t, root, "guard")
-		if r.code != 3 || !strings.Contains(r.stdout, "BLOCK "+tInterfaces+"/schema.yang:6:") || !strings.Contains(r.stdout, "secret") {
+		if r.code != 3 || !strings.Contains(r.stdout, "BLOCK example-os/commands/show-interfaces-brief/schema/1.yang:6:") || !strings.Contains(r.stdout, "secret") {
 			t.Errorf("%q: guard exit %d:\n%s", line, r.code, r.stdout)
 		}
 		if strings.Contains(r.stdout+r.stderr, "hunter2Secret") {

@@ -1,0 +1,5 @@
+commands:
+  show-arp:
+    schema: 1
+    template: 1
+software_version: "1.0"

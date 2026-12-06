@@ -32,6 +32,34 @@ const enc = s => new TextEncoder().encode(s);
 const plain = v => JSON.parse(JSON.stringify(v));
 const dec = b => new TextDecoder().decode(b);
 
+/** storeFiles reads every file of the store, path → bytes. */
+async function storeFiles(store) {
+    const files = {};
+    for (const p of await store.listFiles()) {
+        const b = await store.readFile(p);
+        if (b !== null) files[p] = b;
+    }
+    return files;
+}
+
+/**
+ * viewRead reads a file of the store's library as the editor shows it: a
+ * parser's file of the library's view (the engine's engineView), any
+ * other file as it is.
+ */
+async function viewRead(store, bridge, p) {
+    const files = await storeFiles(store);
+    if (p in files) return files[p];
+    const v = await bridge.engineView(files);
+    return v.files ? v.files[p] : null;
+}
+
+/** realOf is the library file a path of the view comes from. */
+async function realOf(store, bridge, p) {
+    const res = await bridge.engineWriteback(await storeFiles(store), {}, [p]);
+    return res.result.reads[0];
+}
+
 class FakeNode {
     constructor(tag) {
         this.tagName = String(tag).toUpperCase();
@@ -205,6 +233,7 @@ async function setup(bridge, opts = {}) {
         }),
         LibraryStore: require('../js/library-store.js'),
         LibraryDialogs: require('../js/library-dialogs.js'),
+        LibraryTree: require('../js/library-tree.js'),
         LibrarySteps: require('../js/library-steps.js'),
         KeyStore: require('../js/key-store.js'),
         AbortController,
@@ -286,9 +315,12 @@ test('opening a multi-input parser: one tree entry, a set picker of its sample s
     if (!bridge) return t.skip(skip);
     const env = await setup(bridge);
     const { lib, tabs, templateEditor, inputEditor, engineCalls, notes } = env;
-    // The tree lists it once, by name, with its input count.
-    const labels = lib.ui.tree.all().filter(n => n.className === 'lib-command').map(n => n.textContent);
+    // The tree lists it once, by name, as a command (ADR 0005), and its
+    // software version's parser under it, with its input count.
+    const labels = lib.ui.tree.all().filter(n => String(n.className).includes('lib-command-title')).map(n => n.textContent);
     assert.deepEqual(plain(labels.filter(l => l === 'interfaces with version')), ['interfaces with version']);
+    const parsers = lib.ui.tree.all().filter(n => String(n.className).includes('lib-parser') && n.attrs && n.attrs['data-path'] === MULTI);
+    assert.equal(parsers.length, 1);
     assert.ok(lib.ui.tree.all().some(n => n.className.includes('lib-inputs-count') && n.textContent === ' (2 inputs)'));
 
     await open(env);
@@ -364,8 +396,8 @@ test('a capture edit: failures mark its tab and its lines, and Save writes the s
     env.dir.writes.length = 0;
     await lib.saveCurrent();
     assert.equal(lib.isUnsaved(MULTI), false);
-    assert.equal(dec(await store.readFile(IFACES)), 'Gi0/0 192.0.2.1 up\nGi0/9 203.0.113.9 down\n');
-    assert.equal(dec(await store.readFile(VERSION)), before);
+    assert.equal(dec(await viewRead(store, bridge, IFACES)), 'Gi0/0 192.0.2.1 up\nGi0/9 203.0.113.9 down\n');
+    assert.equal(dec(await viewRead(store, bridge, VERSION)), before);
     assert.ok(!env.dir.writes.some(w => w.endsWith('version.txt')), env.dir.writes.join(','));
     const hist = await store.history();
     assert.equal(hist.at(-1).reason, `edit ${MULTI}: samples/edge-1/interfaces.txt`);
@@ -378,7 +410,7 @@ test('a capture edit: failures mark its tab and its lines, and Save writes the s
     // and the stamped manifest, written as one change set.
     await lib.approveCurrent(false);
     assert.equal(lib.dialogs.at(-1).title, `Approve ${MULTI}/samples/edge-1`);
-    assert.match(dec(await store.readFile(`${MULTI}/expected/edge-1.json`)), /203\.0\.113\.9/);
+    assert.match(dec(await viewRead(store, bridge, `${MULTI}/expected/edge-1.json`)), /203\.0\.113\.9/);
     assert.equal((await store.history()).at(-1).reason, `approve sample edge-1 of ${MULTI}`);
     await lib.runVerdict();
     assert.equal(tabs.samples.find(s => s.name === 'edge-1').mark, '✓');
@@ -395,11 +427,11 @@ test('a set edit whose sibling capture changed on disk is refused as a conflict,
     inputEditor.setValue('Gi0/7 192.0.2.7 up\n');
     // Another program rewrites the set's other capture.
     const theirs = 'Example OS Software, Version 1.2(3)A\nuptime is 9 days\n';
-    await dir.put(VERSION, enc(theirs));
+    await dir.put(await realOf(store, bridge, VERSION), enc(theirs));
     await lib.saveCurrent();
-    assert.deepEqual(conflicts, [[VERSION]]);
+    assert.deepEqual(conflicts, [['example-os/commands/interfaces-with-version/samples/1-2-3-a/edge-1/version.txt']]);
     assert.equal(lib.isUnsaved(MULTI), true, 'the edit is kept');
-    assert.equal(dec(await store.readFile(IFACES)), dec(readLibrary()[IFACES]));
+    assert.equal(dec(await viewRead(store, bridge, IFACES)), dec(readLibrary()['example-os/commands/interfaces-with-version/samples/1-2-3-a/edge-1/interfaces.txt']));
     // Reload takes the new version.txt; the edit of interfaces stays and
     // now saves, leaving version.txt as the other program wrote it.
     await lib.reload();
@@ -407,8 +439,8 @@ test('a set edit whose sibling capture changed on disk is refused as a conflict,
     await lib.saveCurrent();
     assert.equal(conflicts.length, 1, JSON.stringify(conflicts));
     assert.equal(lib.isUnsaved(MULTI), false);
-    assert.equal(dec(await store.readFile(IFACES)), 'Gi0/7 192.0.2.7 up\n');
-    assert.equal(dec(await store.readFile(VERSION)), theirs);
+    assert.equal(dec(await viewRead(store, bridge, IFACES)), 'Gi0/7 192.0.2.7 up\n');
+    assert.equal(dec(await viewRead(store, bridge, VERSION)), theirs);
 });
 
 test('capture marks come from failures only: a warning outside every capture leaves a passing set ✓', async t => {
@@ -443,7 +475,7 @@ test('Save of a multi-input parser is refused while the gottp command holds the 
     assert.deepEqual(dir.writes, []);
     assert.ok(notes.some(n => n.type === 'error' && /nothing was saved/.test(n.m) && /\.gottp\.lock/.test(n.m)), JSON.stringify(notes));
     assert.equal(lib.isUnsaved(MULTI), true, 'the edit is kept');
-    assert.equal(dec(await store.readFile(IFACES)), dec(readLibrary()[IFACES]));
+    assert.equal(dec(await viewRead(store, bridge, IFACES)), dec(readLibrary()['example-os/commands/interfaces-with-version/samples/1-2-3-a/edge-1/interfaces.txt']));
 });
 
 test('Add sample on a multi-input parser adds a set: one capture per input, its version from a capture', async t => {
@@ -472,8 +504,8 @@ test('Add sample on a multi-input parser adds a set: one capture per input, its 
     };
     await lib.addSampleDialog();
     assert.ok(view);
-    assert.equal(dec(await store.readFile(`${MULTI}/samples/edge-3/interfaces.txt`)), 'Gi0/2 203.0.113.5 up\r\n');
-    assert.match(dec(await store.readFile(`${MULTI}/manifest.yaml`)), /edge-3:\n {4}software_version: 1\.2\(3\)A\n {4}version_source: input\n {4}version_input: version/);
+    assert.equal(dec(await viewRead(store, bridge, `${MULTI}/samples/edge-3/interfaces.txt`)), 'Gi0/2 203.0.113.5 up\r\n');
+    assert.match(dec(await viewRead(store, bridge, `${MULTI}/manifest.yaml`)), /edge-3:\n {4}software_version: 1\.2\(3\)A\n {4}version_source: input\n {4}version_input: version/);
     assert.equal((await store.history()).at(-1).reason, `add sample edge-3 to ${MULTI}`);
     // The new set opens, unapproved.
     assert.equal(lib.sample, 'edge-3');
@@ -523,11 +555,11 @@ test('New parser with Inputs rows makes a multi-input parser; the form refuses w
     };
     await lib.newParserDialog();
     const P = 'example-os/1-2-3-a/arp-with-version';
-    const m = dec(await store.readFile(`${P}/manifest.yaml`));
+    const m = dec(await viewRead(store, bridge, `${P}/manifest.yaml`));
     assert.match(m, /format_version: 2/);
     assert.match(m, /name: arp with version/);
     assert.match(m, /inputs:\n {2}arp: show ip arp\n {2}version: show version/);
-    assert.equal(dec(await store.readFile(`${P}/samples/lab-1/arp.txt`)), '192.0.2.30 02:00:5e:10:00:30 Gi0/3\n');
+    assert.equal(dec(await viewRead(store, bridge, `${P}/samples/lab-1/arp.txt`)), '192.0.2.30 02:00:5e:10:00:30 Gi0/3\n');
     assert.equal(lib.current.parser.path, P);
     assert.equal(tabs.mode, 'captures');
     assert.equal(tabs.selectedSample, 'lab-1');
@@ -566,8 +598,10 @@ test('Save scratch pad as parser: one input per tab (named from it, command aske
     };
     await lib.saveScratchAsParser();
     const P = 'example-os/1-2-3-a/scratch-join';
-    assert.equal(dec(await store.readFile(`${P}/samples/lab-1/interfaces.txt`)), 'Gi0/0 192.0.2.1 up\n');
-    assert.match(dec(await store.readFile(`${P}/template.ttp`)), /input="interfaces"/);
+    // The set's software version is unknown: it is in unknown's parser
+    // of the new command, on the same template.
+    assert.equal(dec(await viewRead(store, bridge, 'example-os/unknown/scratch-join/samples/lab-1/interfaces.txt')), 'Gi0/0 192.0.2.1 up\n');
+    assert.match(dec(await viewRead(store, bridge, `${P}/template.ttp`)), /input="interfaces"/);
     assert.equal(lib.current.parser.path, P);
 });
 
@@ -610,8 +644,8 @@ test('Generate is off on a multi-input parser with a note; Infer schema binds a 
     assert.deepEqual(plain(lib.changedFiles(MULTI).map(f => f.path).sort()), [`${MULTI}/schema.yang`, `${MULTI}/template.ttp`]);
     assert.equal(lib.schemaNote(lib.current), null);
     await lib.saveCurrent();
-    assert.equal(dec(await store.readFile(`${MULTI}/schema.yang`)), bound.schema);
-    assert.match(dec(await store.readFile(`${MULTI}/template.ttp`)), /yang=/);
+    assert.equal(dec(await viewRead(store, bridge, `${MULTI}/schema.yang`)), bound.schema);
+    assert.match(dec(await viewRead(store, bridge, `${MULTI}/template.ttp`)), /yang=/);
     assert.equal(lib.isUnsaved(MULTI), false);
 });
 
@@ -700,11 +734,11 @@ test('a single-command parser keeps an inferred schema in its draft as a multi-i
     assert.deepEqual(plain(panel.schema), bound);
     // Save parser writes the template and schema.yang in one change set.
     await lib.saveCurrent();
-    assert.equal(dec(await store.readFile(`${SINGLE}/schema.yang`)), bound.schema);
-    assert.match(dec(await store.readFile(`${SINGLE}/template.ttp`)), /yang=/);
+    assert.equal(dec(await viewRead(store, bridge, `${SINGLE}/schema.yang`)), bound.schema);
+    assert.match(dec(await viewRead(store, bridge, `${SINGLE}/template.ttp`)), /yang=/);
     assert.equal(lib.isUnsaved(SINGLE), false);
     const last = (await store.history()).slice(-1)[0];
-    assert.deepEqual(plain(last.paths), [`${SINGLE}/schema.yang`, `${SINGLE}/template.ttp`]);
+    assert.deepEqual(plain(last.paths), ['example-os/commands/show-version/schema/1.yang', 'example-os/commands/show-version/templates/1.ttp', 'example-os/commands/show-version/templates.yaml', 'example-os/versions/1-2-3-a.yaml']);
 });
 
 test('a single-command template with yang= bindings and no schema is noted, as a multi-input one is (#536)', async t => {

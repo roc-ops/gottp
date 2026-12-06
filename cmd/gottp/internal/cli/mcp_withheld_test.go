@@ -171,7 +171,7 @@ func TestGuardProblemQuotesNoEngineError(t *testing.T) {
 	writeTree(t, root, map[string]string{hostsDir + "/template.ttp": hostsTmplWith("def m(d):\n    fail(\"V=\" + d.get(\"hostname\", \"\"))\n", "hostname", "")})
 	for _, args := range [][]string{{"guard"}, {"guard", "--format", "json"}} {
 		r := run(t, root, args...)
-		if r.code == 0 || !strings.Contains(r.stdout+r.stderr, "the template couldn't read "+labSamplePath+", so the guard can't check it by variable") {
+		if r.code == 0 || !strings.Contains(r.stdout+r.stderr, "the template couldn't read example-os/commands/show-hosts/samples/1-2-3-a/lab-1.txt, so the guard can't check it by variable") {
 			t.Fatalf("%v: %+v", args, r)
 		}
 		if holdsHostName(r.stdout+r.stderr) || strings.Contains(r.stdout+r.stderr, "V=") {

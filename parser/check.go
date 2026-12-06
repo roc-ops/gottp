@@ -91,6 +91,9 @@ type StepResult struct {
 type SampleResult struct {
 	// Sample is the sample's name.
 	Sample string `json:"sample"`
+	// Hardware is the sample's hardware (SampleMeta.Hardware), for
+	// information only; absent when it records none.
+	Hardware string `json:"hardware,omitempty"`
 	// Status is StatusPass, StatusFail or StatusUnapproved. A sample with
 	// a failure is StatusFail whether or not it is approved.
 	Status string `json:"status"`
@@ -541,7 +544,7 @@ func (r *engineRun) parserFailures() []Failure {
 // its own gate 1 failures; parserFailed says parser-level failures fail
 // it.
 func (r *engineRun) sample(s Sample, gate1 []Failure, compare, parserFailed bool) (SampleResult, *sampleRun) {
-	sr := SampleResult{Sample: s.Name, Gate1: step(gate1), Unapproved: compare && s.Expected == nil}
+	sr := SampleResult{Sample: s.Name, Hardware: s.Meta.Hardware, Gate1: step(gate1), Unapproved: compare && s.Expected == nil}
 	var run *sampleRun
 	if r.ct != nil {
 		run = r.run(s)

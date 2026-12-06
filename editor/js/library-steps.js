@@ -48,7 +48,12 @@
 
     /** filesUnder lists the library's files under dir/. */
     function filesUnder(ctx, dir) {
-        return [...ctx.files.keys()].filter(p => p.startsWith(dir + '/'));
+        // A parser of a library arranged by command (ADR 0005): its
+        // command's folder and its version list, and its folder of the
+        // library's view.
+        const [plat, version, stem] = String(dir).split('/');
+        return [...ctx.files.keys()].filter(p => p.startsWith(dir + '/') ||
+            (stem !== undefined && (p.startsWith(`${plat}/commands/${stem}/`) || p === `${plat}/versions/${version}.yaml`)));
     }
 
     /** originOf is which library the context is, for the key store. */
@@ -473,6 +478,27 @@
     }
 
     /**
+     * ofParser reports whether a step writing parser id
+     * (<platform>/<software_version>/<command_stem>) may write path: a file
+     * of its command's folder, <platform>/commands/<command_stem>/, or a
+     * version list of its platform, <platform>/versions/<v>.yaml, as the
+     * library is arranged by command (ADR 0005); or a file of its folder of
+     * the library's view.
+     */
+    function ofParser(path, id) {
+        const [plat, , stem] = String(id).split('/');
+        const parts = path.split('/');
+        return path.startsWith(id + '/') || path.startsWith(`${plat}/commands/${stem}/`) ||
+            (parts.length === 3 && parts[0] === plat && parts[1] === 'versions' && parts[2].endsWith('.yaml'));
+    }
+
+    /** isLayoutDoc: a library file a step may replace (command.yaml, templates.yaml, a version list). */
+    function isLayoutDoc(path) {
+        const parts = path.split('/');
+        return /(^|\/)(command|templates|schema)\.yaml$/.test(path) || (parts.length === 3 && parts[1] === 'versions');
+    }
+
+    /**
      * saveGenerated is the Generate panel's Save: it takes the panel's
      * platform, software version, command, template, schema, provenance
      * ({generator, model_id, model_version, generator_version, allowlist_version, reference_doc: {name, hash}}) and the samples used
@@ -500,7 +526,7 @@
         }
         const r = res.result;
         const out = written(res.files);
-        const bad = out.filter(f => neverWritten(f.path) || !f.path.startsWith(r.path + '/'));
+        const bad = out.filter(f => neverWritten(f.path) || !ofParser(f.path, r.path));
         if (bad.length > 0) {
             return { status: 'error', error: `refusing to write ${bad.map(f => f.path).join(', ')}: a generated parser is saved without approved output or guard acceptances`, problems: [] };
         }
@@ -641,6 +667,15 @@
         const o = { name, text, expect_empty: !!form.expectEmpty };
         if (form.sourceName) {
             o.source_name = String(form.sourceName);
+        }
+        // Hardware is information only; the version list a new software
+        // version starts from is the engine's nearest unless named
+        // (gottp sample add --based-on). Both are given as typed.
+        if (form.hardware) {
+            o.hardware = String(form.hardware);
+        }
+        if (form.basedOn) {
+            o.based_on = String(form.basedOn);
         }
         const err = versionOptions(o, form);
         return err ? { error: err } : { options: o };
@@ -985,7 +1020,7 @@
      * them there; this is the editor's own check before anything is saved.
      */
     function outsideWrites(paths, dir, also) {
-        return paths.filter(p => !(p.startsWith(dir + '/') || (also || []).includes(p)) || neverWritten(p) || p.split('/').some(x => x === '..' || x === '.' || x === ''));
+        return paths.filter(p => !(ofParser(p, dir) || (also || []).includes(p)) || neverWritten(p) || p.split('/').some(x => x === '..' || x === '.' || x === ''));
     }
 
     /**
@@ -1009,14 +1044,21 @@
         const r = res.result;
         const out = written(res.files);
         const dir = options.parser;
-        // A sample set writes one capture per declared input, in its folder.
-        const sampleFiles = options.inputs
-            ? Object.keys(options.inputs).map(i => `${dir}/samples/${options.name}/${i}.txt`)
-            : [`${dir}/samples/${options.name}.txt`];
-        const may = [`${dir}/manifest.yaml`, ...sampleFiles, `${dir}/evidence/${options.name}-version.txt`];
+        // The sample, its version evidence and the layout files naming it
+        // (command.yaml, a version list), in its command's folder: a
+        // sample of another software version goes to that version's
+        // parser of the command. Only a layout file may exist already.
+        const [plat, , stem] = dir.split('/');
+        const sameCommand = String(r.parser).split('/')[0] === plat && String(r.parser).split('/')[2] === stem;
+        const sv = String(r.parser).split('/')[1];
+        const cdir = `${plat}/commands/${stem}`;
+        const name = options.name;
+        const sampleRels = options.inputs ? Object.keys(options.inputs).map(i => `${name}/${i}.txt`) : [`${name}.txt`];
+        const may = [`${dir}/manifest.yaml`, `${dir}/evidence/${name}-version.txt`, ...sampleRels.map(r => `${dir}/samples/${r}`),
+            `${cdir}/command.yaml`, `${plat}/versions/${sv}.yaml`, `${cdir}/evidence/${sv}/${name}-version.txt`, ...sampleRels.map(r => `${cdir}/samples/${sv}/${r}`)];
         const paths = out.map(f => f.path);
-        const bad = outsideWrites(paths, dir).concat(paths.filter(p => !may.includes(p) || (p !== may[0] && ctx.files.has(p))));
-        if (bad.length > 0 || r.parser !== dir || r.sample !== options.name) {
+        const bad = outsideWrites(paths, dir).concat(paths.filter(p => !may.includes(p) || (ctx.files.has(p) && !isLayoutDoc(p) && p !== may[0])));
+        if (bad.length > 0 || !sameCommand || r.sample !== options.name) {
             return { status: 'error', error: `refusing to write ${[...new Set(bad)].join(', ') || r.parser}: adding a sample writes only its sample, its version evidence and the manifest, inside ${dir}`, problems: [] };
         }
         const record = await ctx.session.save({ reason: `add sample ${r.sample} to ${r.parser}`, files: out, reads: filesUnder(ctx, r.parser) });
@@ -1046,7 +1088,7 @@
         const out = written(res.files);
         const platformFile = r.parser.split('/')[0] + '/platform.yaml';
         const bad = outsideWrites(out.map(f => f.path), r.parser, r.new_platform ? [platformFile] : []);
-        const existing = out.filter(f => ctx.files.has(f.path)).map(f => f.path);
+        const existing = out.filter(f => ctx.files.has(f.path) && !isLayoutDoc(f.path)).map(f => f.path);
         if (bad.length > 0 || existing.length > 0) {
             return { status: 'error', error: `refusing to write ${bad.concat(existing).join(', ')}: a new parser writes only new files inside ${r.parser}`, problems: [] };
         }
@@ -1055,7 +1097,502 @@
         return { status: 'created', result: r, files: out, record };
     }
 
+    // ---- Writing a library arranged by command (ADR 0005, #662) ----------
+
+    /**
+     * WriteRefusal is a write the engine refused with an option of its own
+     * (the shared-change rule's new number, or a command-wide confirmation):
+     * message is the engine's words, refusal its typed result ({kind:
+     * 'shared-change', changed, failing, warnings} or {kind: 'command-wide',
+     * command, versions}), and changeSet the change set as the editor made
+     * it, to save again with the person's answer (answerRefusal).
+     */
+    class WriteRefusal extends Error {
+        constructor(message, refusal, changeSet) {
+            super(message);
+            this.name = 'WriteRefusal';
+            this.refusal = refusal;
+            this.changeSet = changeSet;
+        }
+    }
+
+    const REFUSAL_KINDS = new Set(['shared-change', 'command-wide']);
+
+    // The change sets answerRefusal made: the only ones whose writeOptions
+    // toReal passes to the engine. A change set any other caller hands
+    // the session with writeOptions is refused, so the engine's options
+    // come only from answering a refusal (with its confirmation).
+    const answered = new WeakSet();
+
+    /**
+     * isViewPath reports whether p is in a parser folder of the library's
+     * view: "<platform>/<software_version>/<command_stem>/<file>", the
+     * second part not one of the platform's own folders.
+     */
+    function isViewPath(p) {
+        const parts = p.split('/');
+        return parts.length >= 4 && parts[1] !== 'commands' && parts[1] !== 'versions' && !parts[1].startsWith('.');
+    }
+
+    /**
+     * toReal maps a change set's files written to parser folders of the
+     * library's view to the library's own files (engineWriteback, over
+     * real, the library's own files: Map<path, Uint8Array>). The change
+     * set's writeOptions ({new_number, command_wide}) go to the engine as
+     * they are: only answerRefusal sets them. A refusal the engine answers
+     * with an option throws a WriteRefusal; any other refusal an Error with
+     * the engine's words.
+     */
+    async function toReal(engine, real, changeSet) {
+        if (changeSet.writeOptions && !answered.has(changeSet)) {
+            throw new Error('write options (a new number, a command-wide confirmation) come only from answering the engine\'s refusal; nothing was saved');
+        }
+        const files = changeSet.files || [];
+        const view = files.filter(f => isViewPath(f.path) && f.data !== null);
+        const viewReads = (changeSet.reads || []).filter(isViewPath);
+        const plain = Object.assign({}, changeSet);
+        delete plain.writeOptions;
+        if (view.length === 0 && viewReads.length === 0) {
+            return plain;
+        }
+        const changes = {};
+        for (const f of view) {
+            changes[f.path] = typeof f.data === 'string' ? new TextEncoder().encode(f.data) : f.data;
+        }
+        const res = await engine.engineWriteback(filesObject(real), changes, viewReads, changeSet.writeOptions || {});
+        if (res.error) {
+            if (res.result && REFUSAL_KINDS.has(res.result.kind)) {
+                throw new WriteRefusal(res.error, res.result, changeSet);
+            }
+            throw new Error(res.error);
+        }
+        const out = files.filter(f => !isViewPath(f.path));
+        for (const [path, data] of Object.entries(res.files || {})) {
+            if (!out.some(f => f.path === path)) {
+                out.push({ path, data });
+            }
+        }
+        const written = new Set(out.map(f => f.path));
+        // What the engine decided over: each written command's folder and
+        // the platform's version lists (who shares what), so the save is
+        // refused as a conflict when any of it changed since it was read.
+        const decided = [];
+        for (const key of new Set(view.map(f => {
+            const [plat, , stem] = f.path.split('/');
+            return `${plat}/${stem}`;
+        }))) {
+            const [plat, stem] = key.split('/');
+            for (const p of real.keys()) {
+                if (p.startsWith(`${plat}/commands/${stem}/`) || (p.startsWith(`${plat}/versions/`) && p.endsWith('.yaml'))) {
+                    decided.push(p);
+                }
+            }
+        }
+        const reads = (changeSet.reads || []).filter(p => !isViewPath(p))
+            .concat(((res.result && res.result.reads) || []), decided)
+            .filter(p => !written.has(p));
+        return Object.assign(plain, { files: out, reads: [...new Set(reads)].sort() });
+    }
+
+    /** versionsOf are the parsers (view ids) a change set writes through, sorted. */
+    function versionsOf(changeSet) {
+        const out = new Set();
+        for (const f of (changeSet && changeSet.files) || []) {
+            if (isViewPath(f.path)) {
+                out.add(f.path.split('/').slice(0, 3).join('/'));
+            }
+        }
+        return [...out].sort(compareNames);
+    }
+
+    /**
+     * refusalView is what the editor shows of a WriteRefusal and what it
+     * offers: {title, message (the engine's words, its warnings included),
+     * items ([{parser, name, reason, samples, text}]: each version and
+     * why), choices ([{id, label, options, confirm}])}. The choices are the
+     * engine's own options and nothing else: a new number for the
+     * shared-change rule; for a change to what every version shares, a
+     * command-wide confirmation for exactly the versions the engine named
+     * (with a second question, confirm). nameOf(parser id) is the software
+     * version as the tree shows it (by default the id's folder).
+     */
+    function refusalView(err, nameOf) {
+        const name = id => (nameOf && nameOf(id)) || String(id).split('/')[1] || id;
+        const r = err.refusal || {};
+        const names = versionsOf(err.changeSet).map(name);
+        const only = names.length ? `${names.join(', ')} only` : 'the versions you changed only';
+        if (r.kind === 'shared-change') {
+            const changed = r.changed || [];
+            const what = changed.some(p => /\/schema\/\d+\.yang$/.test(p)) && !changed.some(p => /\/templates\/\d+\.ttp$/.test(p))
+                ? 'schema revision' : (changed.some(p => /\/schema\/\d+\.yang$/.test(p)) ? 'template and schema revision' : 'template');
+            return {
+                title: `Shared ${what}: the change can't reach every version that uses it`,
+                message: err.message,
+                changed,
+                items: (r.failing || []).map(f => ({
+                    parser: f.parser,
+                    name: name(f.parser),
+                    reason: f.reason,
+                    samples: f.samples || [],
+                    text: `${name(f.parser)}: ${f.reason}${f.samples && f.samples.length ? ` (${f.samples.join(', ')})` : ''}`,
+                })),
+                choices: [{
+                    id: 'new-number',
+                    label: `Save as a new ${what} for ${only}`,
+                    options: { new_number: true },
+                    confirm: '',
+                }],
+            };
+        }
+        if (r.kind === 'command-wide') {
+            const others = (r.versions || []).slice();
+            const shown = others.map(name);
+            return {
+                title: `This change applies to other software versions of ${r.command}`,
+                message: err.message,
+                changed: [],
+                items: others.map(p => ({ parser: p, name: name(p), reason: 'shares it', samples: [], text: name(p) })),
+                choices: [{
+                    id: 'command-wide',
+                    label: `Apply to ${shown.join(', ')} too`,
+                    options: { command_wide: others },
+                    confirm: `Apply this change to ${shown.join(', ')} too (${r.command})? It changes what ${shown.length === 1 ? 'that software version uses' : 'those software versions use'}, not only the version you edited. If anything else would be reached when it saves, it is refused again.`,
+                }],
+            };
+        }
+        return { title: 'Not saved', message: err.message, changed: [], items: [], choices: [] };
+    }
+
+    /**
+     * answerRefusal saves a refused change set again with the person's
+     * answer: one of refusalView(err).choices. confirm(question) is
+     * required, and is asked whenever the choice has a second question (a
+     * command-wide change): no answer, nothing saved. It is the only way a
+     * change set gets the engine's options (toReal refuses them on any
+     * other), so they are only ever the person's choice. Returns the
+     * change set's record, or null when the second question is declined;
+     * a new refusal (the reach changed since) throws again.
+     */
+    async function answerRefusal(ctx, err, choice, confirm) {
+        if (!(err instanceof WriteRefusal) || !choice) {
+            throw new Error('nothing to answer');
+        }
+        if (typeof confirm !== 'function') {
+            throw new Error('answering a refusal needs the person\'s confirmation');
+        }
+        const offered = refusalView(err).choices.find(c => c.id === choice.id);
+        if (!offered) {
+            throw new Error(`the engine didn't offer ${choice.id} for this refusal`);
+        }
+        if (offered.confirm && !(await confirm(choice.confirm || offered.confirm))) {
+            return null;
+        }
+        const cs = Object.assign({}, err.changeSet, { writeOptions: offered.options });
+        answered.add(cs);
+        return ctx.session.save(cs);
+    }
+
+    /**
+     * approveTemplate is approve by template (gottp approve
+     * <platform>/commands/<stem>/templates/<n>): every software version
+     * that uses it approved in one step. opts.confirm(result) is shown the
+     * dry run (the versions, their new outputs and the skipped ones) and
+     * must say yes; the approval then writes the same files. Statuses:
+     * failed (the gates), cancelled, approved.
+     */
+    async function approveTemplate(ctx, ref, opts) {
+        const accepted = opts.accepted || nowSeconds(opts.now);
+        const files = filesObject(ctx.files);
+        const dry = await ctx.engine.engineApproveTemplate(files, { template: ref, accepted, dry_run: true });
+        if (dry.error) {
+            return engineError(dry);
+        }
+        if (!dry.result.passed) {
+            return { status: 'failed', result: dry.result };
+        }
+        if (!(await opts.confirm(dry.result))) {
+            return { status: 'cancelled', result: dry.result };
+        }
+        const real = await ctx.engine.engineApproveTemplate(files, { template: ref, accepted, dry_run: false });
+        if (real.error) {
+            return engineError(real);
+        }
+        const out = written(real.files);
+        const shown = (dry.result.changes || []).filter(c => c.status !== 'unchanged').map(c => c.path).sort();
+        if (JSON.stringify(out.map(f => f.path).sort()) !== JSON.stringify(shown)) {
+            return { status: 'error', error: `the approval would write ${out.map(f => f.path).join(', ')}, not the files the dry run showed (${shown.join(', ')}); nothing was written`, problems: [] };
+        }
+        const cdir = ref.split('/templates/')[0];
+        const record = await ctx.session.save({ reason: `approve ${ref}`, files: out, reads: filesUnder(ctx, cdir).concat(versionListsOf(ctx, ref.split('/')[0])) });
+        return { status: 'approved', result: real.result, files: out, record };
+    }
+
+    function versionListsOf(ctx, platform) {
+        return [...ctx.files.keys()].filter(p => p.startsWith(`${platform}/versions/`)).sort();
+    }
+
+    /**
+     * setHardware sets one sample's hardware (information only) through
+     * the engine (engineSampleHardware → the parser's manifest of the
+     * view), saved as one change set; the write goes to command.yaml.
+     * Statuses: error, unchanged, saved.
+     */
+    async function setHardware(ctx, parser, sample, hardware) {
+        const res = await ctx.engine.engineSampleHardware(filesObject(ctx.files), { parser, sample, hardware });
+        if (res.error) {
+            return engineError(res);
+        }
+        const out = written(res.files);
+        if (out.length !== 1 || out[0].path !== `${parser}/manifest.yaml`) {
+            return { status: 'error', error: `refusing to write ${out.map(f => f.path).join(', ')}: a sample's hardware is in its parser's manifest`, problems: [] };
+        }
+        const before = ctx.files.get(out[0].path);
+        if (before && bytesEqual(before, out[0].data)) {
+            return { status: 'unchanged' };
+        }
+        const record = await ctx.session.save({ reason: `hardware of sample ${sample} of ${parser}`, files: out, reads: [out[0].path] });
+        return { status: 'saved', files: out, record };
+    }
+
+    function bytesEqual(a, b) {
+        if (a.length !== b.length) {
+            return false;
+        }
+        for (let i = 0; i < a.length; i++) {
+            if (a[i] !== b[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // The revision label answers (confirmations and raises, #674) that
+    // answerLabels made, each with the export it answers ({platforms,
+    // record}) and whether an export that writes has used it: the only
+    // ones exportBundle passes to the engine. Any other extra naming them
+    // is refused, so they come only from the export dialog's own flow,
+    // only for revisions a dry run listed, and only for that export.
+    const labelAnswers = new WeakMap();
+    // The bundle results exportBundle itself returned, each with a frozen
+    // copy of what it listed when it returned it ({incompatible, all}:
+    // the "<module>@<date>" keys) and the export it was for: the only
+    // ones answerLabels answers, against that copy, so a change to the
+    // result afterwards changes nothing it accepts.
+    const bundleResults = new WeakMap();
+
+    /** exportOf is the export opts are for: its platforms (sorted) and record flag. */
+    function exportOf(opts) {
+        return JSON.stringify([[...(opts.platforms || [])].sort(), !!opts.record]);
+    }
+
+    /** LABEL_OPTIONS are the engine's label options only a person gives. */
+    const LABEL_OPTIONS = ['confirm_incompatible', 'raise'];
+
+    /** RAISE_CLASSES are the classes a person may ask a revision to be raised to. */
+    const RAISE_CLASSES = ['compatible', 'incompatible'];
+
+    /** labelKey is a revision label's "<module>@<date>", as the engine's options name it. */
+    function labelKey(l) {
+        return `${l.module}@${l.date}`;
+    }
+
+    /** labelsOf are a bundle export result's revision labels (bundle.labels). */
+    function labelsOf(result) {
+        return (result && result.bundle && result.bundle.labels) || [];
+    }
+
+    /**
+     * unconfirmedLabels are the result's incompatible revisions no person
+     * has confirmed (library.BundleResult.Unconfirmed): while there are
+     * any, the export writes nothing.
+     */
+    function unconfirmedLabels(result) {
+        return labelsOf(result).filter(l => l.incompatible && !l.confirmed);
+    }
+
+    /**
+     * labelsSignature is what a person reviewed of the result's labels:
+     * each revision, its label and class, whether it is raised and
+     * confirmed, and the changes that decided it. Two results with the
+     * same signature ask the person the same thing.
+     */
+    function labelsSignature(result) {
+        return JSON.stringify(labelsOf(result).map(l => [l.platform, labelKey(l), l.revisions, l.label, l.class, l.step_from || '', l.based_on || '',
+            !!l.incompatible, !!l.raised, !!l.confirmed, (l.changes || []).map(c => [c.against || '', c.class, c.path, c.message])]));
+    }
+
+    /**
+     * carryPicks are the person's picks (answerLabels' {confirm, raise})
+     * that still hold after the labels changed from before to after: a
+     * key ("<module>@<date>") names a revision by the date the export
+     * gives it, so after a later day it may name another revision. A
+     * confirmation is kept only when after lists its key for the same
+     * revision (platform and numbers) as before; a raise is dropped when
+     * after lists its key for another revision, and kept when after
+     * doesn't list it (the dialog shows it as naming none, to withdraw).
+     */
+    function carryPicks(before, after, picks) {
+        const ids = result => new Map(labelsOf(result).map(l => [labelKey(l), JSON.stringify([l.platform, l.revisions || []])]));
+        const was = ids(before);
+        const now = ids(after);
+        const incompatible = new Set(labelsOf(after).filter(l => l.incompatible).map(labelKey));
+        const same = k => was.has(k) && now.get(k) === was.get(k);
+        const raise = {};
+        for (const [k, c] of Object.entries((picks && picks.raise) || {})) {
+            if (!now.has(k) || same(k)) {
+                raise[k] = c;
+            }
+        }
+        return { confirm: ((picks && picks.confirm) || []).filter(k => same(k) && incompatible.has(k)), raise };
+    }
+
+    /**
+     * answerLabels is the person's answer to a dry run's revision labels:
+     * the export options {confirm_incompatible, raise} for exportBundle.
+     * result is a dry run exportBundle returned; picks are {confirm:
+     * [key], raise: {key: class}}, each key "<module>@<date>". A
+     * confirmation must name an incompatible revision the result lists; a
+     * raise a revision it lists, or one prior (the answer the result was
+     * checked with) raised already, so a raise the engine refused can be
+     * withdrawn. The engine decides the rest (a raise never lowers). It is
+     * the only way exportBundle takes these options.
+     */
+    function answerLabels(result, picks, prior) {
+        const listed = bundleResults.get(result);
+        if (!listed) {
+            throw new Error('revision labels are answered only from a dry run of this export');
+        }
+        if (prior && (!labelAnswers.has(prior) || labelAnswers.get(prior).export !== listed.export)) {
+            throw new Error('not an answer to a dry run of this export');
+        }
+        const priorRaise = (prior && prior.raise) || {};
+        const confirm = [];
+        for (const k of new Set((picks && picks.confirm) || [])) {
+            if (!listed.incompatible.includes(k)) {
+                throw new Error(`${k} isn't an incompatible revision this export lists, so there is nothing to confirm`);
+            }
+            confirm.push(k);
+        }
+        const raise = {};
+        for (const [k, c] of Object.entries((picks && picks.raise) || {})) {
+            if (!c) {
+                continue;
+            }
+            if (!RAISE_CLASSES.includes(c)) {
+                throw new Error(`${k}: a class is raised to compatible or incompatible, not ${c}`);
+            }
+            if (!listed.all.includes(k) && !(k in priorRaise)) {
+                throw new Error(`${k} isn't a revision this export labels`);
+            }
+            raise[k] = c;
+        }
+        const out = {};
+        if (confirm.length) {
+            out.confirm_incompatible = confirm.sort();
+        }
+        if (Object.keys(raise).length) {
+            out.raise = raise;
+        }
+        Object.freeze(out.confirm_incompatible || []);
+        Object.freeze(out.raise || {});
+        Object.freeze(out);
+        labelAnswers.set(out, { export: listed.export, written: false });
+        return out;
+    }
+
+    /**
+     * exportBundle is the schema bundle export (gottp export bundle): the
+     * bundle zip, and with opts.record (the person's opt-in) the
+     * publication records, written into schema.yaml as one change set read
+     * from every library file the export read, so it lands only on the
+     * library as exported. A record is never overwritten (the engine
+     * refuses). opts.extra is the person's answer to the revision labels
+     * (answerLabels; any other is refused, and so is one made for other
+     * platforms or record flag, or one an export that writes used
+     * already). opts.reviewed, when given, is the labelsSignature the
+     * person reviewed: an export that writes whose labels differ from it
+     * records and hands over nothing (an export that writes with an
+     * answer must give it). Statuses: error (with result:
+     * the engine's bundle result, guard findings, problems and labels,
+     * when it has one), dry-run, exported (data, fileName, recorded,
+     * record).
+     */
+    async function exportBundle(ctx, opts) {
+        const options = { platforms: opts.platforms, record: !!opts.record, dry_run: !!opts.dryRun };
+        if (opts.now) {
+            options.now = opts.now;
+        }
+        const extra = opts.extra || {};
+        if (Object.keys(extra).length > 0) {
+            const bound = labelAnswers.get(extra);
+            if (!bound) {
+                return { status: 'error', error: 'confirmations and raises of revision labels come only from the person\'s answer in the export dialog; nothing was exported', problems: [] };
+            }
+            if (bound.export !== exportOf(opts)) {
+                return { status: 'error', error: 'this answer to the revision labels was given for an export of other platforms or another record choice; nothing was exported', problems: [] };
+            }
+            if (!options.dry_run) {
+                if (bound.written) {
+                    return { status: 'error', error: 'this answer to the revision labels was used for an export already; check the bundle again to answer anew. Nothing was exported', problems: [] };
+                }
+                if (typeof opts.reviewed !== 'string') {
+                    return { status: 'error', error: 'an export with confirmed or raised revision labels needs the labels the person reviewed; nothing was exported', problems: [] };
+                }
+                bound.written = true;
+            }
+            for (const o of LABEL_OPTIONS) {
+                if (extra[o] !== undefined) {
+                    options[o] = extra[o];
+                }
+            }
+        }
+        const res = await ctx.engine.engineExportBundle(filesObject(ctx.files), options);
+        if (res.result && typeof res.result === 'object') {
+            const labels = labelsOf(res.result);
+            bundleResults.set(res.result, {
+                export: exportOf(opts),
+                incompatible: Object.freeze(labels.filter(l => l.incompatible).map(labelKey)),
+                all: Object.freeze(labels.map(labelKey)),
+            });
+        }
+        if (res.error) {
+            return Object.assign(engineError(res), { result: res.result });
+        }
+        if (options.dry_run) {
+            return { status: 'dry-run', result: res.result };
+        }
+        if (typeof opts.reviewed === 'string' && labelsSignature(res.result) !== opts.reviewed) {
+            return { status: 'error', error: 'the export\'s revision labels differ from those the person reviewed, so nothing was recorded or handed over: check the bundle again', problems: [], result: res.result };
+        }
+        const out = written(res.files);
+        let record = null;
+        if (out.length > 0) {
+            if (!options.record || out.some(f => !/^[^/]+\/commands\/[^/]+\/schema\.yaml$/.test(f.path))) {
+                return { status: 'error', error: `refusing to write ${out.map(f => f.path).join(', ')}: an export records only into a command's schema.yaml, and only when asked`, problems: [] };
+            }
+            const reads = [...ctx.files.keys()].filter(p => !isViewPath(p)).sort();
+            record = await ctx.session.save({ reason: `record publications of ${opts.platforms.join(', ')}`, files: out, reads });
+        }
+        return { status: 'exported', result: res.result, data: res.data, fileName: res.result.file_name, recorded: out.map(f => f.path), record };
+    }
+
     const api = {
+        WriteRefusal,
+        isViewPath,
+        toReal,
+        versionsOf,
+        refusalView,
+        answerRefusal,
+        approveTemplate,
+        setHardware,
+        exportBundle,
+        answerLabels,
+        carryPicks,
+        labelKey,
+        labelsSignature,
+        unconfirmedLabels,
+        LABEL_OPTIONS,
+        RAISE_CLASSES,
         approve,
         scan,
         accept,

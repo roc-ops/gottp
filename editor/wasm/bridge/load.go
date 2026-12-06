@@ -16,7 +16,12 @@ const KindLoad = "load"
 // returns; the editor reads the file contents from the files it passed
 // in. Fields are declared in sorted order so its JSON has sorted keys.
 type LoadResult struct {
-	Description string `json:"description,omitempty"`
+	// Commands are the library's command folders (ADR 0005): each one's
+	// numbered templates and schema revisions with the software versions
+	// that use them, and its samples by software version
+	// (library.Commands).
+	Commands    []library.CommandInfo `json:"commands"`
+	Description string                `json:"description,omitempty"`
 	// Digest is the library digest of the files; absent when it can't be
 	// computed (a problem then says why).
 	Digest        string `json:"digest,omitempty"`
@@ -28,6 +33,9 @@ type LoadResult struct {
 	Parsers []ParserEntry `json:"parsers"`
 	// Platforms are the platform folders, sorted.
 	Platforms []PlatformEntry `json:"platforms"`
+	// VersionLists are the platforms' version lists
+	// (library.VersionLists).
+	VersionLists []library.VersionListInfo `json:"version_lists"`
 }
 
 // PlatformEntry is one platform folder.
@@ -73,6 +81,8 @@ type SampleEntry struct {
 	// Expected is the path of the approved output; absent when the sample
 	// is unapproved.
 	Expected string `json:"expected,omitempty"`
+	// Hardware is the sample's hardware, free text, information only.
+	Hardware string `json:"hardware,omitempty"`
 	// Inputs are a multi-input parser's sample set's captures: input name
 	// to the capture file's path (samples/<set>/<input>.txt), one per
 	// declared input. Absent for a single-command parser's sample.
@@ -105,9 +115,11 @@ func Load(files Files) *Response {
 		return failure(err)
 	}
 	res := LoadResult{
-		Kind:      KindLoad,
-		Platforms: []PlatformEntry{},
-		Parsers:   []ParserEntry{},
+		Kind:         KindLoad,
+		Commands:     []library.CommandInfo{},
+		Platforms:    []PlatformEntry{},
+		Parsers:      []ParserEntry{},
+		VersionLists: []library.VersionListInfo{},
 	}
 	var probs []parser.Problem
 	if le != nil {
@@ -129,6 +141,8 @@ func Load(files Files) *Response {
 		for _, p := range lib.Parsers {
 			res.Parsers = append(res.Parsers, parserEntry(p))
 		}
+		res.Commands = append(res.Commands, lib.Commands()...)
+		res.VersionLists = append(res.VersionLists, lib.VersionLists()...)
 	}
 	if d, err := library.Digest(fsys); err == nil {
 		res.Digest = d
@@ -169,6 +183,7 @@ func parserEntry(p *parser.Parser) ParserEntry {
 		se := SampleEntry{
 			ExpectEmpty:     s.Meta.ExpectEmpty.All,
 			Expected:        s.ExpectedPath,
+			Hardware:        s.Meta.Hardware,
 			Name:            s.Name,
 			Path:            s.Path,
 			SoftwareVersion: s.Meta.SoftwareVersion,

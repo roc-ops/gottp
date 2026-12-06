@@ -560,6 +560,32 @@ class GottpWasmBridge {
         };
     }
 
+    /**
+     * engineView: the parser folders of the library's view (library.View):
+     * each software version's parser put together in memory, at
+     * <platform>/<software_version>/<command_stem>/. {files, error}.
+     */
+    async engineView(files) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return this.stepOut(this.gottp.engineView(files));
+    }
+
+    /**
+     * engineWriteback: changes written to parser folders of the view, as
+     * the library's own files to write (library.Writeback). {files, error,
+     * result}. options ({new_number, command_wide}) are the person's answer
+     * to a refusal the engine typed in result (kind 'shared-change' or
+     * 'command-wide'); the editor passes them only from its own dialog.
+     */
+    async engineWriteback(files, changes, reads = [], options = {}) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return this.stepOut(this.gottp.engineWriteback(files, changes, JSON.stringify(reads), JSON.stringify(options)));
+    }
+
     /** engineLoad: the library's identity, digest and parser tree. */
     engineLoad(files) {
         return this.engineCall('engineLoad', files);
@@ -659,6 +685,31 @@ class GottpWasmBridge {
     /** engineApprove: library.Approve ({id, accepted, dry_run}). */
     engineApprove(files, options) {
         return this.engineStep('engineApprove', files, options);
+    }
+
+    /**
+     * engineApproveTemplate: library.ApproveTemplate, every software
+     * version that uses a template approved in one step ({template,
+     * accepted, dry_run}).
+     */
+    engineApproveTemplate(files, options) {
+        return this.engineStep('engineApproveTemplate', files, options);
+    }
+
+    /**
+     * engineSampleHardware: the parser's (view) manifest with one sample's
+     * hardware set ({parser, sample, hardware}), to save through Writeback.
+     */
+    engineSampleHardware(files, options) {
+        return this.engineStep('engineSampleHardware', files, options);
+    }
+
+    /**
+     * engineExportBundle: library.ExportBundle ({platforms, record, now?,
+     * dry_run}); data is the bundle zip, files the publication records.
+     */
+    engineExportBundle(files, options) {
+        return this.engineStep('engineExportBundle', files, options);
     }
 
     /** engineGuard: the sample guard (guard.Scan) over the files ({paths}). */

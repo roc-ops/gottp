@@ -93,14 +93,14 @@ func TestTestChecksMultiInput(t *testing.T) {
 	t.Run("person-made", func(t *testing.T) { check(t, multiInputFS(t), nil, false) })
 	f := multiInputFS(t)
 	m := multiInputParser + "/manifest.yaml"
-	f[m] = &fstest.MapFile{Data: []byte(strings.Replace(string(f[m].Data), "  generator: human\n", "  generator: model\n  allowlist_version: 3\n", 1))}
+	replaceInView(f, m, "  generator: human\n", "  generator: model\n  allowlist_version: 3\n")
 	t.Run("model-made", func(t *testing.T) { check(t, f, nil, true) })
 
 	// A routing failure fails the parser and every sample, with a report
 	// carrying each sample set.
 	f = multiInputFS(t)
 	tm := multiInputParser + "/template.ttp"
-	f[tm] = &fstest.MapFile{Data: []byte(strings.Replace(string(f[tm].Data), ` input="version"`, "", 1))}
+	replaceInView(f, tm, ` input="version"`, "")
 	res, err := library.Test(f, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +122,8 @@ func TestApproveAndStampMultiInput(t *testing.T) {
 	}
 	fitsResultSchema(t, res)
 	// edge-1's approved output is already in approve's layout.
-	want := []string{multiInputParser + "/expected/edge-2.json", multiInputParser + "/manifest.yaml"}
+	const mic = "example-os/commands/interfaces-with-version"
+	want := []string{mic + "/expected/1-2-3-a/edge-2.json", mic + "/command.yaml", mic + "/templates.yaml"}
 	if !res.Passed || !reflect.DeepEqual(filePaths(res.Files), want) || res.CaptureWarnings != nil {
 		t.Fatalf("approve = %+v, files %v", res, filePaths(res.Files))
 	}
@@ -132,13 +133,13 @@ func TestApproveAndStampMultiInput(t *testing.T) {
 		t.Fatalf("test after approve = %+v, %v", test, err)
 	}
 
-	before := string(f[multiInputParser+"/manifest.yaml"].Data)
+	before := string(f[mic+"/templates.yaml"].Data)
 	st, err := library.Stamp(f, &library.StampOptions{GottpVersion: "v9.9.9", Paths: []string{multiInputParser}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	fitsResultSchema(t, st)
-	if st.Refused || len(st.Files) != 1 || st.Files[0].Path != multiInputParser+"/manifest.yaml" {
+	if st.Refused || len(st.Files) != 1 || st.Files[0].Path != mic+"/templates.yaml" {
 		t.Fatalf("stamp = %+v", st)
 	}
 	after := string(st.Files[0].Data)
@@ -167,8 +168,8 @@ func TestStampRefusesFailingMultiInput(t *testing.T) {
 func TestApproveMultiInputCaptureWarnings(t *testing.T) {
 	f := multiInputFS(t)
 	m := multiInputParser + "/manifest.yaml"
-	f[m] = &fstest.MapFile{Data: []byte(strings.Replace(string(f[m].Data), "  generator: human\n", "  generator: model\n  allowlist_version: 3\n", 1))}
-	f[multiInputParser+"/samples/edge-1/version.txt"] = &fstest.MapFile{Data: []byte("Example OS Software, Version 1.2(3)A\nlab-rtr7 uptime is 3 days\n")}
+	replaceInView(f, m, "  generator: human\n", "  generator: model\n  allowlist_version: 3\n")
+	placeView(f, parser.File{Path: multiInputParser + "/samples/edge-1/version.txt", Data: []byte("Example OS Software, Version 1.2(3)A\nlab-rtr7 uptime is 3 days\n")})
 	res, err := library.Approve(f, mustID(t, multiInputParser+"/samples/edge-1"), library.ApproveOptions{GottpVersion: "v9.9.8", Accepted: stampAt})
 	if err != nil {
 		t.Fatal(err)
@@ -190,7 +191,8 @@ func TestAddSampleMultiInputInALibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{multiInputParser + "/manifest.yaml", multiInputParser + "/samples/edge-3/interfaces.txt", multiInputParser + "/samples/edge-3/version.txt"}
+	const mic = "example-os/commands/interfaces-with-version"
+	want := []string{mic + "/command.yaml", mic + "/samples/1-2-3-a/edge-3/interfaces.txt", mic + "/samples/1-2-3-a/edge-3/version.txt"}
 	if !reflect.DeepEqual(res.Paths, want) || res.Sample != "edge-3" {
 		t.Fatalf("add = %+v", res)
 	}
@@ -201,7 +203,7 @@ func TestAddSampleMultiInputInALibrary(t *testing.T) {
 	}
 	// A capture file that exists already (a stray one) is refused.
 	f = multiInputFS(t)
-	f[multiInputParser+"/samples/edge-3/interfaces.txt"] = &fstest.MapFile{Data: []byte("x\n")}
+	f[mic+"/samples/1-2-3-a/edge-3/interfaces.txt"] = &fstest.MapFile{Data: []byte("x\n")}
 	if _, err := library.AddSample(f, mustID(t, multiInputParser), &parser.AddSampleRequest{
 		Name: "edge-3", Inputs: map[string][]byte{"interfaces": []byte("x\n"), "version": []byte("x\n")},
 		SoftwareVersion: "unknown", VersionSource: parser.VersionUnknown,
@@ -227,12 +229,19 @@ func TestNewParserMultiInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := "example-os/1-2-3-a/arp-with-version"
-	if res.Parser != dir || !reflect.DeepEqual(res.Paths, []string{dir + "/manifest.yaml", dir + "/template.ttp"}) {
-		t.Fatalf("new = %+v", res)
+	const awv = "example-os/commands/arp-with-version"
+	if res.Parser != dir || !reflect.DeepEqual(res.Paths, []string{awv + "/command.yaml", awv + "/templates.yaml", awv + "/templates/1.ttp", "example-os/versions/1-2-3-a.yaml"}) {
+		t.Fatalf("new = %+v", res.Paths)
 	}
-	wantManifest := "format_version: 2\nplatform: Example OS\nsoftware_version: 1.2(3)A\nname: arp with version\ncommand_stem: arp-with-version\ninputs:\n  arp: show arp\n  version: show version\nprovenance:\n  generator: human\n  created: 2026-12-02T09:30:00Z\n"
-	if got := string(res.Files[0].Data); got != wantManifest {
-		t.Errorf("manifest =\n%s\nwant\n%s", got, wantManifest)
+	files := map[string]string{}
+	for _, f := range res.Files {
+		files[f.Path] = string(f.Data)
+	}
+	if got, want := files[awv+"/command.yaml"], "command_stem: arp-with-version\ninputs:\n  arp: show arp\n  version: show version\nname: arp with version\n"; got != want {
+		t.Errorf("command.yaml =\n%s\nwant\n%s", got, want)
+	}
+	if got, want := files[awv+"/templates.yaml"], "templates:\n  1:\n    provenance:\n      generator: human\n      created: \"2026-12-02T09:30:00Z\"\n"; got != want {
+		t.Errorf("templates.yaml =\n%s\nwant\n%s", got, want)
 	}
 
 	// With a first sample set.
@@ -246,9 +255,9 @@ func TestNewParserMultiInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{dir + "/manifest.yaml", dir + "/samples/lab-1/arp.txt", dir + "/samples/lab-1/version.txt", dir + "/template.ttp"}
+	want := []string{awv + "/command.yaml", awv + "/samples/1-2-3-a/lab-1/arp.txt", awv + "/samples/1-2-3-a/lab-1/version.txt", awv + "/templates.yaml", awv + "/templates/1.ttp", "example-os/versions/1-2-3-a.yaml"}
 	if !reflect.DeepEqual(res.Paths, want) || res.Sample != "lab-1" {
-		t.Fatalf("new with a sample = %+v", res)
+		t.Fatalf("new with a sample = %+v", res.Paths)
 	}
 	applyFiles(f, res.Files)
 	test, err := library.Test(f, &library.TestOptions{Paths: []string{dir}})
@@ -302,15 +311,15 @@ func TestNewParserMultiInput(t *testing.T) {
 	}
 }
 
-// An unknown parser format version fails only that parser: the rest of the
-// library loads.
+// A broken command.yaml fails only that command's parsers: the rest of
+// the library loads.
 func TestUnknownParserFormatVersionFailsOnlyThatParser(t *testing.T) {
 	f := multiInputFS(t)
-	m := multiInputParser + "/manifest.yaml"
-	f[m] = &fstest.MapFile{Data: []byte(strings.Replace(string(f[m].Data), "format_version: 2", "format_version: 3", 1))}
+	m := "example-os/commands/interfaces-with-version/command.yaml"
+	replaceIn(f, m, "name:", "format_version: 3\nname:")
 	lib, err := library.Load(f)
 	var le *parser.LoadError
-	if !errors.As(err, &le) || len(le.Problems) != 1 || le.Problems[0].Path != m || !strings.Contains(le.Problems[0].Message, "format_version 3") {
+	if !errors.As(err, &le) || len(le.Problems) != 1 || le.Problems[0].Path != m || !strings.Contains(le.Problems[0].Message, `unknown field "format_version"`) {
 		t.Fatalf("err = %v", err)
 	}
 	if len(lib.Parsers) != 1 || lib.Parsers[0].Dir != singleParser {
@@ -327,13 +336,13 @@ func TestExportZipMultiInputSamples(t *testing.T) {
 	if err != nil || !res.Passed || res.Zip == nil {
 		t.Fatalf("export of the fixture: %v %+v", err, res.Guard)
 	}
-	capture := multiInputParser + "/samples/edge-1/interfaces.txt"
+	capture := "example-os/commands/interfaces-with-version/samples/1-2-3-a/edge-1/interfaces.txt"
 	if !slicesContains(res.Files, capture) {
 		t.Errorf("the zip lacks %s: %v", capture, res.Files)
 	}
 
 	f[capture].Data = bytes.Replace(f[capture].Data, []byte("192.0.2.1"), []byte("10.20.30.40"), 1)
-	exp := multiInputParser + "/expected/edge-1.json"
+	exp := "example-os/commands/interfaces-with-version/expected/1-2-3-a/edge-1.json"
 	f[exp].Data = bytes.Replace(f[exp].Data, []byte("192.0.2.1"), []byte("10.20.30.40"), 1)
 	res, err = library.ExportZip(f, nil)
 	if _, blocked := guard.IsBlocked(err); !blocked || res.Zip != nil || res.Passed {
@@ -344,6 +353,9 @@ func TestExportZipMultiInputSamples(t *testing.T) {
 	}
 	res, err = library.ExportZip(f, &library.ZipOptions{Key: bytes.Repeat([]byte{7}, 32), By: "tester", At: "2026-12-03T10:00:00Z"})
 	if err != nil || !res.Passed || !res.Anonymized || res.Zip == nil {
+		if res == nil {
+			t.Fatalf("export with key: err %v", err)
+		}
 		t.Fatalf("export with key: err %v, result %+v", err, res.Anonymize)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(res.Zip), int64(len(res.Zip)))
@@ -381,7 +393,7 @@ func TestDigestCoversCaptures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := multiInputParser + "/samples/edge-1/version.txt"
+	p := "example-os/commands/interfaces-with-version/samples/1-2-3-a/edge-1/version.txt"
 	f[p] = &fstest.MapFile{Data: append(append([]byte{}, f[p].Data...), 'x')}
 	after, err := library.Digest(f)
 	if err != nil {
@@ -557,29 +569,25 @@ func TestExportBundleCarriesMultiInputParser(t *testing.T) {
 }
 
 // A multi-input parser's name that equals a command stem of a
-// single-command parser on the same platform, in any software version
-// folder, is a load error: both would be one module (ADR 0004).
+// single-command parser on the same platform would be one module (ADR
+// 0004); in the layout by command they would be one command folder, so
+// writing the one where the other is is refused.
 func TestLoadRefusesMultiInputNameThatIsACommandStem(t *testing.T) {
 	f := multiInputFS(t)
-	f["example-os/2-0/interfaces-with-version/manifest.yaml"] = &fstest.MapFile{Data: []byte(bundleManifest("Example OS", "2.0", "interfaces with version", "interfaces-with-version"))}
-	f["example-os/2-0/interfaces-with-version/template.ttp"] = &fstest.MapFile{Data: []byte(tmplInterfaces)}
-	f["example-os/2-0/interfaces-with-version/samples/edge-1.txt"] = &fstest.MapFile{Data: []byte(sampleIfaces)}
-	_, err := library.Load(f)
-	var le *parser.LoadError
-	if !errors.As(err, &le) || len(le.Problems) != 1 {
-		t.Fatalf("want one load problem, got %v", err)
-	}
-	p := le.Problems[0]
-	if p.Path != multiInputParser+"/manifest.yaml" || !strings.Contains(p.Message, `name "interfaces with version" equals the command stem "interfaces-with-version" of the single-command parser example-os/2-0/interfaces-with-version`) ||
-		!strings.Contains(p.Message, "example-os-interfaces-with-version") {
-		t.Errorf("problem: %s: %s", p.Path, p.Message)
+	_, err := library.Writeback(f, []parser.File{
+		{Path: "example-os/2-0/interfaces-with-version/manifest.yaml", Data: []byte(bundleManifest("Example OS", "2.0", "interfaces with version", "interfaces-with-version"))},
+		{Path: "example-os/2-0/interfaces-with-version/template.ttp", Data: []byte(tmplInterfaces)},
+		{Path: "example-os/2-0/interfaces-with-version/samples/edge-1.txt", Data: []byte(sampleIfaces)}})
+	if err == nil || !strings.Contains(err.Error(), `example-os/commands/interfaces-with-version/command.yaml is the command "interfaces with version", not "interfaces with version"`) && !strings.Contains(err.Error(), "a command folder holds one command") {
+		t.Fatalf("want a refusal, got %v", err)
 	}
 	// On another platform the same stem is no clash.
 	g := multiInputFS(t)
 	g["other-os/platform.yaml"] = &fstest.MapFile{Data: []byte("platform: Other-OS\n")}
-	g["other-os/9-0/interfaces-with-version/manifest.yaml"] = &fstest.MapFile{Data: []byte(bundleManifest("Other-OS", "9.0", "interfaces with version", "interfaces-with-version"))}
-	g["other-os/9-0/interfaces-with-version/template.ttp"] = &fstest.MapFile{Data: []byte(tmplInterfaces)}
-	g["other-os/9-0/interfaces-with-version/samples/edge-1.txt"] = &fstest.MapFile{Data: []byte(sampleIfaces)}
+	placeView(g,
+		parser.File{Path: "other-os/9-0/interfaces-with-version/manifest.yaml", Data: []byte(bundleManifest("Other-OS", "9.0", "interfaces with version", "interfaces-with-version"))},
+		parser.File{Path: "other-os/9-0/interfaces-with-version/template.ttp", Data: []byte(tmplInterfaces)},
+		parser.File{Path: "other-os/9-0/interfaces-with-version/samples/edge-1.txt", Data: []byte(sampleIfaces)})
 	if _, err := library.Load(g); err != nil {
 		t.Errorf("another platform's stem: %v", err)
 	}
@@ -589,9 +597,9 @@ func TestLoadRefusesMultiInputNameThatIsACommandStem(t *testing.T) {
 // one sample set no longer fits: an export with it fails and writes nothing.
 func TestExportBundleProvesMultiInputSets(t *testing.T) {
 	f := multiInputBundleFS(t)
-	exp := multiInputParser + "/expected/edge-1.json"
+	exp := realPath(f, multiInputParser+"/expected/edge-1.json")
 	f[exp] = &fstest.MapFile{Data: bytes.Replace(f[exp].Data, []byte(`"Gi0/0"`), []byte(`"Gi0/9"`), 1)}
-	res, err := library.ExportBundle(f, exportOpts("example-os"))
+	res, err := exportBundle(f, exportOpts("example-os"))
 	if err != nil {
 		t.Fatal(err)
 	}

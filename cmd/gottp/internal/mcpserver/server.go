@@ -122,15 +122,18 @@ const (
 	ToolParse       = "parse"
 	ToolCheck       = "check"
 	ToolInferSchema = "infer_schema"
-	ToolRunTests    = "run_tests"
-	ToolReduce      = "reduce"
-	ToolCoverage    = "coverage"
-	ToolSaveParser  = "save_parser"
+	// ToolInferSchemaJSON infers a command's schema from native JSON
+	// samples the LLM passes.
+	ToolInferSchemaJSON = "infer_schema_json"
+	ToolRunTests        = "run_tests"
+	ToolReduce          = "reduce"
+	ToolCoverage        = "coverage"
+	ToolSaveParser      = "save_parser"
 )
 
 // ToolNames returns the tools a server registers, in registration order.
 func ToolNames(allowWrite bool) []string {
-	names := []string{ToolListParsers, ToolReadParser, ToolParse, ToolCheck, ToolInferSchema, ToolRunTests, ToolCoverage, ToolReduce}
+	names := []string{ToolListParsers, ToolReadParser, ToolParse, ToolCheck, ToolInferSchema, ToolInferSchemaJSON, ToolRunTests, ToolCoverage, ToolReduce}
 	if allowWrite {
 		names = append(names, ToolSaveParser)
 	}
@@ -533,6 +536,31 @@ type view struct {
 	finalHits []guard.FinalHit
 	// lim bounds the call's parses.
 	lim *parser.Limits
+	// lib is the library as loaded from disk; its RealPath maps a path of
+	// raw to the library's own file.
+	lib *library.Library
+	// disk is the library as read from disk, in its own layout; libFS is
+	// fsys in that layout (real), made on first use.
+	disk  fstest.MapFS
+	libFS fs.FS
+}
+
+// real returns what the view serves (fsys) in the library's own layout,
+// for the library's runner and coverage: disk itself, or the anonymized
+// copy mapped back (library.RealCopy).
+func (v *view) real() (fs.FS, error) {
+	if !v.anonymized {
+		return v.disk, nil
+	}
+	if v.libFS == nil {
+		out, err := library.RealCopy(v.disk, v.raw, v.fsys)
+		if err != nil {
+			// The error may quote the library's files: it isn't served.
+			return nil, failf(nil, "--anonymize: can't put the anonymized copy together")
+		}
+		v.libFS = out
+	}
+	return v.libFS, nil
 }
 
 // load loads a parser of the view, with the call's limits.
@@ -554,16 +582,24 @@ func (s *server) readView(lim *parser.Limits) (*view, error) {
 	return s.viewOf(raw, lim)
 }
 
-// viewOf is the view of raw, a read of the library: raw itself, or with
-// --anonymize its anonymized copy.
-func (s *server) viewOf(raw fstest.MapFS, lim *parser.Limits) (*view, error) {
-	v := &view{fsys: raw, raw: raw, lim: lim}
+// viewOf is the view of disk, a read of the library: its parsers put
+// together in memory (library.Library.GuardView: each software version's
+// parser as a parser folder "<platform>/<software_version>/<command_stem>",
+// with every library file it holds no copy of), or with --anonymize that
+// view's anonymized copy. The digest is of disk.
+func (s *server) viewOf(disk fstest.MapFS, lim *parser.Limits) (*view, error) {
+	raw := disk
+	lib, _ := library.Load(disk)
+	if gv, ok := lib.GuardView().(fstest.MapFS); ok {
+		raw = gv
+	}
+	v := &view{fsys: raw, raw: raw, lim: lim, lib: lib, disk: disk}
 	if f, ok := raw[library.LibraryFile]; ok {
 		if c, err := library.ParseConfig(f.Data); err == nil {
 			v.id = c.ID
 		}
 	}
-	d, derr := library.Digest(raw)
+	d, derr := library.Digest(disk)
 	if derr == nil {
 		v.digest = s.keyedDigest(d)
 	}

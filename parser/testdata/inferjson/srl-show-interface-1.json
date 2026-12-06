@@ -1,0 +1,49 @@
+{
+  "interfaces": [
+    {
+      "name": "ethernet-1/1",
+      "admin-state": "enable",
+      "oper-state": "up",
+      "mtu": 9232,
+      "last-change": "2026-11-30T08:15:02.120Z",
+      "statistics": {
+        "in-octets": 1048576,
+        "out-octets": 2097152,
+        "in-errors": 0
+      },
+      "subinterfaces": [
+        {
+          "index": 0,
+          "oper-state": "up",
+          "ipv4-addresses": ["192.0.2.1/31"],
+          "ipv6-addresses": ["2001:db8:0:1::1/64"],
+          "vlan-id": 10
+        },
+        {
+          "index": 1,
+          "oper-state": "down",
+          "ipv4-addresses": ["198.51.100.1/24"],
+          "ipv6-addresses": [],
+          "vlan-id": 20
+        }
+      ]
+    },
+    {
+      "name": "mgmt0",
+      "admin-state": "enable",
+      "oper-state": "up",
+      "mtu": 1514,
+      "last-change": "2026-11-29T22:01:44.003Z",
+      "subinterfaces": [
+        {
+          "index": 0,
+          "oper-state": "up",
+          "ipv4-addresses": ["203.0.113.5/24"],
+          "ipv6-addresses": ["2001:db8:ffff::5/64"]
+        }
+      ]
+    }
+  ],
+  "system-name": "spine-x1",
+  "router-id": "192.0.2.254"
+}

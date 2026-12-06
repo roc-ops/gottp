@@ -31,7 +31,10 @@ const exampleLibrary = "../editor/testdata/example-library"
 // more (#621): every failure carries a fingerprint, and every failure
 // report a combined fingerprint and a template_digest. And (#624): every
 // failing sample and its failure report carries a classification, unknown
-// here, as the library predates the records that could prove more.
+// here, as the library predates the records that could prove more. And
+// (#470): an empty (0-byte) sample parses to [] as in Python TTP, so the
+// v1 edge library's core-2 sample has [] as its approved output in place
+// of [{}].
 const exampleGolden = "testdata/example-library.golden.json"
 
 // v1EdgeLibrary is a library of single-command parsers with a sample

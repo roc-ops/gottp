@@ -115,7 +115,12 @@ func check(n *yaml.Node, t reflect.Type, path string) error {
 		seen := map[string]int{}
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
-			if k.Kind != yaml.ScalarNode || k.Tag != "!!str" {
+			switch {
+			case isInt(t.Key().Kind()):
+				if k.Kind != yaml.ScalarNode || k.Tag != "!!int" {
+					return fmt.Errorf("line %d: %s: keys must be integers, got %s", k.Line, path, describe(k))
+				}
+			case k.Kind != yaml.ScalarNode || k.Tag != "!!str":
 				return fmt.Errorf("line %d: %s: keys must be strings, got %s", k.Line, path, describe(k))
 			}
 			if line, dup := seen[k.Value]; dup {
@@ -155,6 +160,15 @@ func check(n *yaml.Node, t reflect.Type, path string) error {
 		return nil
 	}
 	return fmt.Errorf("strictyaml: unsupported Go type %s", t)
+}
+
+func isInt(k reflect.Kind) bool {
+	switch k {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return true
+	}
+	return false
 }
 
 func describe(n *yaml.Node) string {

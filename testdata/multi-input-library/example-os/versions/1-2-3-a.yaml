@@ -1,0 +1,6 @@
+commands:
+  interfaces-with-version:
+    template: 1
+  show-version:
+    template: 1
+software_version: 1.2(3)A

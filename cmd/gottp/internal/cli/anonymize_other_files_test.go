@@ -34,9 +34,9 @@ func TestAnonymizeRefusesCopyInTemplate(t *testing.T) {
 			t.Fatalf("%v: %+v", args, r)
 		}
 		for _, want := range []string{
-			"REFUSED " + aDir + "/template.ttp (leftover): the hostname",
+			"REFUSED example-os/commands/show-interfaces/templates/1.ttp (leftover): the hostname",
 			"in the parser's template, which it doesn't rewrite",
-			"REFUSED " + aDir + "/notes.md (leftover): the hostname",
+			"REFUSED example-os/commands/show-interfaces/notes.md (leftover): the hostname",
 			"in the parser's notes, which it doesn't rewrite",
 		} {
 			if !strings.Contains(r.stdout, want) {
@@ -65,7 +65,7 @@ func TestAnonymizeRefusesCopyInTemplate(t *testing.T) {
 	for _, f := range res.Failures {
 		paths[f.Path] = true
 	}
-	if !paths[aDir+"/template.ttp"] || !paths[aDir+"/notes.md"] {
+	if !paths["example-os/commands/show-interfaces/templates/1.ttp"] || !paths["example-os/commands/show-interfaces/notes.md"] {
 		t.Fatalf("json failures: %+v", res.Failures)
 	}
 
@@ -83,10 +83,10 @@ func TestAnonymizeRefusesCopyInTemplate(t *testing.T) {
 	if r := run(t, root, "anonymize", "--in-place", "--by", "Test Person"); r.code != 0 {
 		t.Fatalf("accepted: %+v", r)
 	}
-	if !strings.Contains(string(mustRead(t, filepath.Join(root, aDir, "template.ttp"))), "core-rtr1") {
+	if !strings.Contains(string([]byte(viewRead(t, root, aDir, "template.ttp"))), "core-rtr1") {
 		t.Fatal("the template was rewritten")
 	}
-	if strings.Contains(string(mustRead(t, filepath.Join(root, aDir, "samples", "edge-1.txt"))), "core-rtr1") {
+	if strings.Contains(string([]byte(viewRead(t, root, aDir, "samples", "edge-1.txt"))), "core-rtr1") {
 		t.Fatal("the sample wasn't anonymized")
 	}
 }

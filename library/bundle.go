@@ -73,6 +73,24 @@ type BundleOptions struct {
 	// and revisions are found. A folder with no previous bundle starts a
 	// new history.
 	Previous fs.FS
+	// ConfirmIncompatible are the revisions, each "<module>@<date>" (the
+	// bundle module, <platform>-<command_stem>, and the date the export
+	// gives it, as RevisionLabel has them), whose incompatible label a
+	// person confirms (ADR 0006). A person step: never offered over MCP.
+	// An export that labels a revision incompatible and not named here
+	// writes nothing (BundleResult.Unconfirmed). A name of no revision the
+	// export labels incompatible confirms nothing; a front end may warn of
+	// it.
+	ConfirmIncompatible []string
+	// Raise raises the class of revisions an export labels, each
+	// "<module>@<date>", to parser.ChangeCompatible or
+	// parser.ChangeIncompatible (a person's judgement that the change is
+	// more than the classifier finds). It never lowers one: a class above
+	// the raise is a problem, and so is a raise of a module's first
+	// revision (1.0.0, compared against nothing) or of a revision the
+	// export doesn't label. A raise to incompatible confirms it. A person
+	// step, as ConfirmIncompatible.
+	Raise map[string]string
 }
 
 // BundleResult is the outcome of ExportBundle.
@@ -109,6 +127,42 @@ type BundleResult struct {
 	// Files are the files to write, relative to the output folder
 	// (<platform>/...), sorted by path; nil unless Passed.
 	Files []File `json:"-"`
+	// Publications are the publication records of the draft revisions the
+	// bundles include (ADR 0005): each one's date and the SHA-256 of its
+	// file, sorted by path and number. A revision schema.yaml records
+	// already has none. PublicationFiles makes the schema.yaml files that
+	// record them; empty unless Passed. A revision published before
+	// labels were given has one too, with its label (only the label is
+	// new).
+	Publications []PublicationRecord `json:"publications"`
+	// Labels are the revision labels this export gives (ADR 0006), sorted
+	// by platform, module and date: one per draft revision it publishes,
+	// and one per published revision that had none. A revision whose
+	// label a record or the previous bundle holds isn't listed. While one
+	// is incompatible and unconfirmed (Unconfirmed), Passed is false and
+	// nothing is proved or written.
+	Labels []RevisionLabel `json:"labels"`
+}
+
+// PublicationRecord is the record of a draft revision a bundle publishes:
+// what PublicationFiles writes into its command's schema.yaml.
+type PublicationRecord struct {
+	// Path is the command's schema.yaml, library-relative:
+	// "<platform>/commands/<command_stem>/schema.yaml".
+	Path string `json:"path"`
+	// Revision is the revision's number: the file schema/<n>.yang.
+	Revision int `json:"revision"`
+	// Module is the bundle module the revision is a revision of.
+	Module string `json:"module"`
+	// Date and SHA256 are the record (Publication).
+	Date   string `json:"date"`
+	SHA256 string `json:"sha256"`
+	// BasedOn is the revision the draft was created from (Draft.BasedOn);
+	// 0 for none.
+	BasedOn int `json:"based_on,omitempty"`
+	// Label and Incompatible are the revision's label (ADR 0006).
+	Label        string `json:"label,omitempty"`
+	Incompatible bool   `json:"incompatible,omitempty"`
 }
 
 // BundlePlatform is one platform's schema bundle.
@@ -157,6 +211,13 @@ type BundleRevision struct {
 	// File is the revision's module file in the bundle folder,
 	// yang/<module>@<date>.yang.
 	File string `json:"file" yaml:"file"`
+	// Incompatible is set when the revision is an incompatible change,
+	// confirmed by a person (ADR 0006).
+	Incompatible bool `json:"incompatible,omitempty" yaml:"incompatible,omitempty"`
+	// Label is the revision label, MAJOR.MINOR.PATCH (ADR 0006). It is in
+	// bundle.yaml only, never in the module's text, so it changes no
+	// digest.
+	Label string `json:"label,omitempty" yaml:"label,omitempty"`
 	// SoftwareVersions are the software version folders whose version
 	// list names this revision, sorted.
 	SoftwareVersions []string `json:"software_versions" yaml:"software_versions"`
@@ -233,9 +294,11 @@ type bundleManifestModule struct {
 // exported, at any time: bundle.yaml's history carries every one forward,
 // so a published module@date never changes and a date is never reused.
 type bundleHistoryEntry struct {
-	Date   string `yaml:"date"`
-	Digest string `yaml:"digest"`
-	Module string `yaml:"module"`
+	Date         string `yaml:"date"`
+	Digest       string `yaml:"digest"`
+	Incompatible bool   `yaml:"incompatible,omitempty"`
+	Label        string `yaml:"label,omitempty"`
+	Module       string `yaml:"module"`
 }
 
 type bundleManifestVersion struct {
@@ -306,6 +369,25 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		return nil, fmt.Errorf("namespace base %q holds whitespace", opts.NamespaceBase)
 	}
 	exportDate := opts.Now.UTC().Format(time.DateOnly)
+	for _, m := range sortedNames(opts.Raise) {
+		if !revisionRefRe.MatchString(m) {
+			return nil, fmt.Errorf("raise %q: name a revision as <module>@<date>", m)
+		}
+		if _, d := splitRevisionRef(m); !validDate(d) {
+			return nil, fmt.Errorf("raise %q: %s is not a date", m, d)
+		}
+		if c := opts.Raise[m]; c != parser.ChangeCompatible && c != parser.ChangeIncompatible {
+			return nil, fmt.Errorf("raise %s to %q: a class is raised to %s or %s", m, c, parser.ChangeCompatible, parser.ChangeIncompatible)
+		}
+	}
+	for _, m := range opts.ConfirmIncompatible {
+		if !revisionRefRe.MatchString(m) {
+			return nil, fmt.Errorf("confirm %q: name a revision as <module>@<date>, as the export lists it", m)
+		}
+		if _, d := splitRevisionRef(m); !validDate(d) {
+			return nil, fmt.Errorf("confirm %q: %s is not a date", m, d)
+		}
+	}
 
 	snap, digest, err := snapshot(fsys)
 	if err != nil {
@@ -339,8 +421,11 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		Kind: KindBundle, FormatVersion: parser.ResultFormatVersion,
 		LibraryID: lib.Config.ID, LibraryDigest: digest, GottpVersion: opts.GottpVersion,
 		Platforms: []BundlePlatform{}, Problems: []parser.Problem{}, Warnings: []parser.Problem{}, Proof: []*parser.CheckResult{},
+		Publications: []PublicationRecord{}, Labels: []RevisionLabel{},
 	}
+	raised := map[string]bool{}
 	var jobs []includedParser
+	var pubs []PublicationRecord
 	var files []File
 	var outgoing []guard.Outgoing
 	for _, plat := range plats {
@@ -348,16 +433,32 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		b := buildBundle(lib, plat, opts, exportDate, digest, prev, res)
+		b := buildBundle(lib, plat, opts, exportDate, digest, prev, res, raised)
 		if b == nil {
 			continue
 		}
 		files = append(files, b.files...)
 		outgoing = append(outgoing, b.outgoing...)
 		jobs = append(jobs, b.parsers...)
+		pubs = append(pubs, b.pubs...)
+	}
+	for _, m := range sortedNames(opts.Raise) {
+		if !raised[m] && len(res.Problems) == 0 {
+			res.Problems = append(res.Problems, parser.Problem{Path: m, Message: fmt.Sprintf("a raise names %s, and the export labels no revision of that name (name it <module>@<date>, as the export lists it)", m)})
+		}
 	}
 	sort.SliceStable(res.Problems, func(i, j int) bool { return res.Problems[i].Path < res.Problems[j].Path })
 	sort.SliceStable(res.Warnings, func(i, j int) bool { return res.Warnings[i].Path < res.Warnings[j].Path })
+	sort.SliceStable(res.Labels, func(i, j int) bool {
+		a, b := res.Labels[i], res.Labels[j]
+		if a.Platform != b.Platform {
+			return a.Platform < b.Platform
+		}
+		if a.Module != b.Module {
+			return a.Module < b.Module
+		}
+		return a.Date < b.Date
+	})
 	if len(res.Problems) > 0 {
 		return res, nil
 	}
@@ -373,12 +474,16 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		res.Proof = append(res.Proof, cr)
 		passed = passed && cr.Passed
 	}
-	if !passed {
+	// An incompatible revision a person hasn't confirmed stops the export
+	// after the proof, so both are reported together, and nothing is
+	// written (ADR 0006).
+	if !passed || len(res.Unconfirmed()) > 0 {
 		return res, nil
 	}
 
-	gres, err := guard.CheckFiles(snap, outgoing)
+	gres, err := guard.CheckFiles(lib.GuardView(), outgoing)
 	if gres != nil {
+		lib.RealGuard(gres)
 		gres.SetLibrary(lib.Config.ID, digest)
 		res.Guard = gres
 	}
@@ -387,6 +492,13 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	res.Files = files
+	sort.Slice(pubs, func(i, j int) bool {
+		if pubs[i].Path != pubs[j].Path {
+			return pubs[i].Path < pubs[j].Path
+		}
+		return pubs[i].Revision < pubs[j].Revision
+	})
+	res.Publications = append(res.Publications, pubs...)
 	res.Passed = true
 	return res, nil
 }
@@ -410,6 +522,7 @@ type builtBundle struct {
 	files    []File
 	outgoing []guard.Outgoing
 	parsers  []includedParser
+	pubs     []PublicationRecord
 }
 
 // bundleMember is an included parser with its transformed schema and
@@ -439,11 +552,21 @@ type revisionGroup struct {
 	// is kept.
 	fixed bool
 	text  []byte
+	// revisions are the library's revision numbers the members' schemas
+	// are, and recorded the date schema.yaml records for any of them
+	// (ADR 0005: the library's record of its publication), or "".
+	revisions map[int]bool
+	recorded  string
+	// recordedBy is the revision whose record gave recorded.
+	recordedBy int
 }
 
 // buildBundle builds plat's bundle, recording it (and any problem) in res.
 // It returns nil when a problem stopped it.
-func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, digest string, prev *bundleManifest, res *BundleResult) *builtBundle {
+//
+// raised collects the raises (BundleOptions.Raise) a module's labelling
+// used.
+func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, digest string, prev *bundleManifest, res *BundleResult, raised map[string]bool) *builtBundle {
 	base := opts.NamespaceBase
 	if base == "" {
 		base = plat.NamespaceBase(lib.Config)
@@ -487,7 +610,9 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 
 	type moduleBuild struct {
 		mod    BundleModule
+		stem   string
 		groups []*revisionGroup
+		labels *moduleLabels
 	}
 	var builds []*moduleBuild
 	for _, stem := range stems {
@@ -501,7 +626,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		if len(module) > 64 {
 			res.Warnings = append(res.Warnings, parser.Problem{Path: path.Join(ps[0].Dir, parser.ManifestFile), Message: fmt.Sprintf("the bundle module name %q is %d characters long; RFC 8407 (4.3) keeps a module name to 64 or fewer", module, len(module))})
 		}
-		mb := &moduleBuild{mod: BundleModule{Name: module, Namespace: namespace, Revisions: []BundleRevision{}, Removed: []string{}}}
+		mb := &moduleBuild{mod: BundleModule{Name: module, Namespace: namespace, Revisions: []BundleRevision{}, Removed: []string{}}, stem: stem}
 		byDigest := map[string]*revisionGroup{}
 		for _, p := range ps {
 			schemaPath := path.Join(p.Dir, parser.SchemaFile)
@@ -530,6 +655,28 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 				g.date = m.revision
 			}
 			g.members = append(g.members, &bundleMember{p: p, vdir: path.Base(path.Dir(p.Dir)), module: module, mod: m, tmpl: tmpl})
+			if ap := lib.asm.parsers[p.Dir]; ap != nil && ap.schema != 0 {
+				if g.revisions == nil {
+					g.revisions = map[int]bool{}
+				}
+				g.revisions[ap.schema] = true
+			}
+		}
+		// The library's records of the revisions (schema.yaml): a
+		// published revision keeps its date.
+		if c := lib.asm.commands[plat.Dir+"/"+stem]; c != nil && c.revisions != nil {
+			for _, g := range mb.groups {
+				for _, n := range sortedNumbers(g.revisions) {
+					r, ok := c.revisions.Revisions[n]
+					switch {
+					case !ok:
+					case g.recorded == "":
+						g.recorded, g.recordedBy = r.Date, n
+					case r.Date != g.recorded:
+						problem(path.Join(c.dir, RevisionsFile), "revisions %d and %d of %s are the same schema, and %s records them as published on %s and %s: one schema is one revision, with one date", g.recordedBy, n, stem, RevisionsFile, g.recorded, r.Date)
+					}
+				}
+			}
 		}
 		builds = append(builds, mb)
 	}
@@ -546,6 +693,23 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	var versionMembers []*bundleMember
 	current := map[string]bool{}
 	history := historyOf(prev)
+	histLabels := historyLabelsOf(prev)
+	confirm := map[string]map[string]bool{}
+	for _, ref := range opts.ConfirmIncompatible {
+		m, d := splitRevisionRef(ref)
+		if confirm[m] == nil {
+			confirm[m] = map[string]bool{}
+		}
+		confirm[m][d] = true
+	}
+	raise := map[string]map[string]string{}
+	for ref, c := range opts.Raise {
+		m, d := splitRevisionRef(ref)
+		if raise[m] == nil {
+			raise[m] = map[string]string{}
+		}
+		raise[m][d] = c
+	}
 	for _, mb := range builds {
 		module := mb.mod.Name
 		current[module] = true
@@ -558,7 +722,16 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 				current[r.Digest] = r.Date
 			}
 		}
-		if err := assignRevisions(mb.groups, history[module], current, exportDate); err != nil {
+		records := commandRecords(lib, plat, module)
+		if pr := recordedProblems(plat, mb.groups, module, records, history[module], current); len(pr) > 0 {
+			res.Problems = append(res.Problems, pr...)
+			continue
+		}
+		recordedDates := map[string]bool{}
+		for _, r := range records {
+			recordedDates[r.Date] = true
+		}
+		if err := assignRevisions(mb.groups, history[module], current, recordedDates, exportDate); err != nil {
 			problem(path.Join(mb.groups[0].members[0].p.Dir, parser.SchemaFile), "module %s: %v", module, err)
 			continue
 		}
@@ -569,6 +742,29 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 				problem(path.Join(g.members[0].p.Dir, parser.SchemaFile), "bug: %s@%s was exported before with digest %s, and this export would write it with %s; nothing is written", module, g.date, d, g.digest)
 			}
 		}
+		// Revision labels (ADR 0006).
+		ml := &moduleLabels{plat: plat, module: module, stem: mb.stem, namespace: mb.mod.Namespace,
+			cmd: lib.asm.commands[plat.Dir+"/"+mb.stem], records: records, hist: history[module],
+			histLabel: histLabels[module], confirm: confirm[module], raise: raise[module], raised: map[string]bool{},
+			fsys: lib.asm.fsys, prev: opts.Previous}
+		defer func() {
+			for d := range ml.raised {
+				raised[module+"@"+d] = true
+			}
+		}()
+		if ml.cmd != nil && ml.cmd.revisions != nil {
+			ml.drafts = ml.cmd.revisions.Drafts
+		}
+		if pr := ml.label(mb.groups); len(pr) > 0 {
+			res.Problems = append(res.Problems, pr...)
+			continue
+		}
+		mb.labels = ml
+		for _, n := range ml.nodes {
+			if n.computed != nil {
+				res.Labels = append(res.Labels, *n.computed)
+			}
+		}
 	}
 	if len(res.Problems) > before {
 		return nil
@@ -576,13 +772,23 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	for _, mb := range builds {
 		module := mb.mod.Name
 		dates := map[string]bool{}
+		if histLabels[module] == nil {
+			histLabels[module] = map[string]labelInfo{}
+		}
+		for _, n := range mb.labels.nodes {
+			if _, inHistory := history[module][n.date]; (inHistory || n.group != nil) && n.label != "" {
+				histLabels[module][n.date] = labelInfo{n.label, n.incompatible}
+			}
+		}
+		out.pubs = append(out.pubs, mb.labels.publications()...)
 		for _, g := range mb.groups {
 			history[module][g.date] = g.digest
 			bundleVersionWarnings(res, module, g)
 			dates[g.date] = true
 			g.text = tamperModule(g.mod.text(g.date))
 			file := path.Join(BundleYANGDir, module+"@"+g.date+".yang")
-			rev := BundleRevision{Date: g.date, Digest: g.digest, File: file, SoftwareVersions: []string{}}
+			li := histLabels[module][g.date]
+			rev := BundleRevision{Date: g.date, Digest: g.digest, File: file, Incompatible: li.incompatible, Label: li.label, SoftwareVersions: []string{}}
 			yPath := path.Join(plat.Dir, file)
 			out.files = append(out.files, File{Path: yPath, Data: g.text})
 			for _, m := range g.members {
@@ -666,7 +872,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	sort.Slice(bp.Modules, func(i, j int) bool { return bp.Modules[i].Name < bp.Modules[j].Name })
 
 	bm := bundleManifest{
-		FormatVersion: BundleFormatVersion, GottpVersion: opts.GottpVersion, History: historyEntries(history), Included: bp.Included,
+		FormatVersion: BundleFormatVersion, GottpVersion: opts.GottpVersion, History: historyEntries(history, histLabels), Included: bp.Included,
 		LibraryDigest: digest, LibraryID: lib.Config.ID, Modules: []bundleManifestModule{},
 		NamespaceBase: base, Platform: plat.Config.Platform, Skipped: bp.Skipped, Versions: []bundleManifestVersion{},
 	}
@@ -694,6 +900,8 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 // the digest it had), and current, the previous bundle's current revisions
 // of it (digest to date). Every export publishes (ADR 0004: drafts live
 // only in the library), and dates only move forward:
+//   - a revision the library's schema.yaml records keeps its recorded date
+//     (ADR 0005); recordedProblems has checked it against the history;
 //   - a revision whose digest is a current revision of the previous bundle
 //     keeps that date;
 //   - any other revision is new, even content exported once before and
@@ -705,9 +913,16 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 // new ones in software version order (naturalLess of their first folder),
 // each moved a day later while it is taken or in the history. It fails
 // when a date would pass 9999-12-31.
-func assignRevisions(groups []*revisionGroup, hist, current map[string]string, exportDate string) error {
+func assignRevisions(groups []*revisionGroup, hist, current map[string]string, recorded map[string]bool, exportDate string) error {
 	latest := ""
 	for date := range hist {
+		if date > latest {
+			latest = date
+		}
+	}
+	// Every date schema.yaml records for the module, its revision used
+	// now or not: a new draft is dated after all of them.
+	for date := range recorded {
 		if date > latest {
 			latest = date
 		}
@@ -724,13 +939,18 @@ func assignRevisions(groups []*revisionGroup, hist, current map[string]string, e
 	}
 	for _, g := range groups {
 		g.fixed = false
-		if d, ok := current[g.digest]; ok {
+		if g.recorded != "" {
+			g.date, g.fixed = g.recorded, true
+		} else if d, ok := current[g.digest]; ok {
 			g.date, g.fixed = d, true
 		} else {
 			g.date = floor
 		}
 	}
 	taken := map[string]bool{}
+	for date := range recorded {
+		taken[date] = true
+	}
 	var free []*revisionGroup
 	for _, g := range groups {
 		if g.fixed {
@@ -854,12 +1074,41 @@ func historyOf(prev *bundleManifest) map[string]map[string]string {
 	return h
 }
 
-// historyEntries is h as bundle.yaml's history, sorted by module and date.
-func historyEntries(h map[string]map[string]string) []bundleHistoryEntry {
+// historyLabelsOf is the previous bundle's revision labels, by module
+// and date: its history entries' and its modules' revisions'.
+func historyLabelsOf(prev *bundleManifest) map[string]map[string]labelInfo {
+	h := map[string]map[string]labelInfo{}
+	add := func(module, date, label string, incompatible bool) {
+		if label == "" {
+			return
+		}
+		if h[module] == nil {
+			h[module] = map[string]labelInfo{}
+		}
+		h[module][date] = labelInfo{label, incompatible}
+	}
+	if prev == nil {
+		return h
+	}
+	for _, e := range prev.History {
+		add(e.Module, e.Date, e.Label, e.Incompatible)
+	}
+	for _, m := range prev.Modules {
+		for _, r := range m.Revisions {
+			add(m.Name, r.Date, r.Label, r.Incompatible)
+		}
+	}
+	return h
+}
+
+// historyEntries is h as bundle.yaml's history, with the labels labels
+// holds, sorted by module and date.
+func historyEntries(h map[string]map[string]string, labels map[string]map[string]labelInfo) []bundleHistoryEntry {
 	out := []bundleHistoryEntry{}
 	for m, dates := range h {
 		for d, dg := range dates {
-			out = append(out, bundleHistoryEntry{Date: d, Digest: dg, Module: m})
+			li := labels[m][d]
+			out = append(out, bundleHistoryEntry{Date: d, Digest: dg, Incompatible: li.incompatible, Label: li.label, Module: m})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -994,6 +1243,30 @@ func parseBundleManifest(data []byte) (*bundleManifest, error) {
 		return nil, fmt.Errorf("format_version %d is missing or unsupported (this gottp reads %d)", bm.FormatVersion, BundleFormatVersion)
 	}
 	seen := map[string]string{}
+	labels := map[string]labelInfo{}
+	labelled := map[string]string{}
+	label := func(where, module, date, l string, incompatible bool) error {
+		if l == "" {
+			if incompatible {
+				return fmt.Errorf("%s: %s@%s is incompatible with no label", where, module, date)
+			}
+			return nil
+		}
+		if !labelRe.MatchString(l) {
+			return fmt.Errorf("%s: %s@%s: label %q is not MAJOR.MINOR.PATCH", where, module, date, l)
+		}
+		k := module + "@" + date
+		li := labelInfo{l, incompatible}
+		if o, ok := labels[k]; ok && o != li {
+			return fmt.Errorf("%s has two labels, %s and %s; a published revision's label never changes", k, describeLabel(o), describeLabel(li))
+		}
+		labels[k] = li
+		if d, ok := labelled[module+" "+l]; ok && d != date {
+			return fmt.Errorf("%s@%s and %s@%s are both labelled %s; a label names one revision", module, d, module, date, l)
+		}
+		labelled[module+" "+l] = date
+		return nil
+	}
 	record := func(where, module, date, digest string) error {
 		if !yangIdentRe.MatchString(module) || !bundleModuleRe.MatchString(module) {
 			return fmt.Errorf("%s: module name %q is not a bundle module name", where, module)
@@ -1015,11 +1288,17 @@ func parseBundleManifest(data []byte) (*bundleManifest, error) {
 		if err := record("history", e.Module, e.Date, e.Digest); err != nil {
 			return nil, err
 		}
+		if err := label("history", e.Module, e.Date, e.Label, e.Incompatible); err != nil {
+			return nil, err
+		}
 	}
 	for _, m := range bm.Modules {
 		dates := map[string]string{}
 		for _, r := range m.Revisions {
 			if err := record("modules", m.Name, r.Date, r.Digest); err != nil {
+				return nil, err
+			}
+			if err := label("modules", m.Name, r.Date, r.Label, r.Incompatible); err != nil {
 				return nil, err
 			}
 			if d, ok := dates[r.Digest]; ok {
@@ -1032,6 +1311,15 @@ func parseBundleManifest(data []byte) (*bundleManifest, error) {
 		}
 	}
 	return &bm, nil
+}
+
+// revisionRefRe matches a revision named as <module>@<date>.
+var revisionRefRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*@[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+
+// splitRevisionRef splits <module>@<date>.
+func splitRevisionRef(ref string) (string, string) {
+	i := strings.LastIndex(ref, "@")
+	return ref[:i], ref[i+1:]
 }
 
 var (
@@ -1178,4 +1466,177 @@ func (l *Library) firstPlatformDir() string {
 		return "<platform>"
 	}
 	return l.Platforms[0].Dir
+}
+
+// recordedProblems checks the dates schema.yaml records for a module's
+// revisions against each other and against the previous bundle (hist, its
+// history of the module, and current, its current revisions by digest):
+// the library's records are the module's dates, and the previous bundle
+// stays a check. Two revisions recorded on one day, or a record the
+// previous bundle disagrees with, is a problem naming both.
+func recordedProblems(plat *Platform, groups []*revisionGroup, module string, records map[int]Publication, hist, current map[string]string) []parser.Problem {
+	var out []parser.Problem
+	stem := strings.TrimPrefix(module, parser.CleanName(plat.Config.Platform)+"-")
+	file := path.Join(plat.Dir, CommandsDir, stem, RevisionsFile)
+	// Same-day clashes across every record of the command, its revision
+	// used now or not; two numbers with one schema (one bundle revision)
+	// are one publication.
+	groupOf := map[int]*revisionGroup{}
+	for _, g := range groups {
+		for n := range g.revisions {
+			groupOf[n] = g
+		}
+	}
+	byDate := map[string]int{}
+	for _, n := range sortedNumbers(records) {
+		d := records[n].Date
+		o, seen := byDate[d]
+		if !seen {
+			byDate[d] = n
+			continue
+		}
+		if groupOf[o] != nil && groupOf[o] == groupOf[n] {
+			continue
+		}
+		out = append(out, parser.Problem{Path: file, Message: fmt.Sprintf("revisions %d and %d of %s are both recorded as published on %s: two revisions of one module are never published on the same day. Point the version lists at one of them, or correct the record", o, n, module, d)})
+	}
+	for _, g := range groups {
+		if g.recorded == "" {
+			continue
+		}
+		if d, ok := current[g.digest]; ok && d != g.recorded {
+			out = append(out, parser.Problem{Path: file, Message: fmt.Sprintf("%s records revision %d of %s as published on %s, but the previous bundle (bundle.yaml) published that schema on %s: the library's record and the previous bundle disagree. Export to the bundle the record came from, or correct the record", RevisionsFile, g.recordedBy, module, g.recorded, d)})
+			continue
+		}
+		if d, ok := hist[g.recorded]; ok && d != g.digest {
+			out = append(out, parser.Problem{Path: file, Message: fmt.Sprintf("%s records revision %d of %s as published on %s, but the previous bundle (bundle.yaml) published another schema of %s on that day (%s): the library's record and the previous bundle disagree. Export to the bundle the record came from, or correct the record", RevisionsFile, g.recordedBy, module, g.recorded, module, d)})
+		}
+	}
+	return out
+}
+
+// commandRecords are every publication record of a module's command
+// (schema.yaml), by revision number, whether a version list names the
+// revision now or not.
+func commandRecords(lib *Library, plat *Platform, module string) map[int]Publication {
+	stem := strings.TrimPrefix(module, parser.CleanName(plat.Config.Platform)+"-")
+	c := lib.asm.commands[plat.Dir+"/"+stem]
+	if c == nil || c.revisions == nil {
+		return nil
+	}
+	return c.revisions.Revisions
+}
+
+// publications are the publication records of a module's revisions this
+// export gives something new: each draft revision it publishes (its date,
+// sha256, based_on and label), and each published revision that had no
+// label (its record as it is, with the label).
+func (m *moduleLabels) publications() []PublicationRecord {
+	if m.cmd == nil {
+		return nil
+	}
+	var out []PublicationRecord
+	for _, n := range m.nodes {
+		for _, r := range sortedNumbers(n.numbers) {
+			rec, recorded := m.records[r]
+			switch {
+			case recorded && rec.Label == "" && n.label != "":
+				out = append(out, PublicationRecord{Path: path.Join(m.cmd.dir, RevisionsFile), Revision: r, Module: m.module,
+					Date: rec.Date, SHA256: rec.SHA256, BasedOn: rec.BasedOn, Label: n.label, Incompatible: n.incompatible})
+			case !recorded && n.group != nil:
+				data, err := fs.ReadFile(m.fsys, fmt.Sprintf("%s/%s/%d.yang", m.cmd.dir, SchemaDir, r))
+				if err != nil {
+					continue
+				}
+				sum := sha256.Sum256(data)
+				out = append(out, PublicationRecord{Path: path.Join(m.cmd.dir, RevisionsFile), Revision: r, Module: m.module,
+					Date: n.date, SHA256: hex.EncodeToString(sum[:]), BasedOn: m.drafts[r].BasedOn, Label: n.label, Incompatible: n.incompatible})
+			}
+		}
+	}
+	return out
+}
+
+// PublicationFiles returns the schema.yaml files that record pubs (a
+// passed export's BundleResult.Publications) in the library at the root of
+// fsys, for the caller to write: each command's schema.yaml with the new
+// records added. It never overwrites a record: one schema.yaml has
+// already, with another date or sha256, is an error, and so is a revision
+// whose file has changed since the export (its sha256 no longer matches).
+// A record it has already, alike, is left as it is; a schema.yaml with
+// nothing new isn't returned. After the write, changing a recorded
+// revision's file is a load error.
+func PublicationFiles(fsys fs.FS, pubs []PublicationRecord) ([]File, error) {
+	byPath := map[string][]PublicationRecord{}
+	for _, p := range pubs {
+		byPath[p.Path] = append(byPath[p.Path], p)
+	}
+	var out []File
+	for _, file := range sortedNames(byPath) {
+		if path.Base(file) != RevisionsFile || path.Base(path.Dir(path.Dir(file))) != CommandsDir {
+			return nil, fmt.Errorf("%s: not a command's %s", file, RevisionsFile)
+		}
+		rc := &RevisionsConfig{}
+		data, err := fs.ReadFile(fsys, file)
+		switch {
+		case err == nil:
+			if rc, err = ParseRevisionsConfig(data); err != nil {
+				return nil, fmt.Errorf("%s: %w", file, err)
+			}
+		case !errors.Is(err, fs.ErrNotExist):
+			return nil, err
+		}
+		if rc.Revisions == nil {
+			rc.Revisions = map[int]Publication{}
+		}
+		changed := false
+		for _, p := range byPath[file] {
+			rev := fmt.Sprintf("%s/%s/%d.yang", path.Dir(file), SchemaDir, p.Revision)
+			cur, err := fs.ReadFile(fsys, rev)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", rev, err)
+			}
+			if sum := sha256.Sum256(cur); hex.EncodeToString(sum[:]) != p.SHA256 {
+				return nil, fmt.Errorf("%s has changed since the export, so its publication isn't recorded: export again", rev)
+			}
+			basedOn := p.BasedOn
+			if d, ok := rc.Drafts[p.Revision]; ok && basedOn == 0 {
+				basedOn = d.BasedOn
+			}
+			rec := Publication{BasedOn: basedOn, Date: p.Date, Incompatible: p.Incompatible, Label: p.Label, SHA256: p.SHA256}
+			if have, ok := rc.Revisions[p.Revision]; ok {
+				switch {
+				case have.Date != rec.Date || have.SHA256 != rec.SHA256:
+					return nil, fmt.Errorf("%s: revisions.%d is recorded already (%s, sha256 %s), and a record is never overwritten", file, p.Revision, have.Date, have.SHA256)
+				case have.Label == "" && rec.Label != "":
+					// A revision published before labels: its label is
+					// added, and nothing else changes.
+					have.Label, have.Incompatible = rec.Label, rec.Incompatible
+					rc.Revisions[p.Revision] = have
+					changed = true
+				case have.Label != rec.Label || have.Incompatible != rec.Incompatible:
+					return nil, fmt.Errorf("%s: revisions.%d is recorded already as %s, and a record is never overwritten", file, p.Revision, describeLabel(labelInfo{have.Label, have.Incompatible}))
+				}
+				continue
+			}
+			rc.Revisions[p.Revision] = rec
+			delete(rc.Drafts, p.Revision)
+			if len(rc.Drafts) == 0 {
+				rc.Drafts = nil
+			}
+			changed = true
+		}
+		if !changed {
+			continue
+		}
+		enc, err := encodeYAML(rc)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := ParseRevisionsConfig(enc); err != nil {
+			return nil, fmt.Errorf("internal error: %s doesn't read back: %w", file, err)
+		}
+		out = append(out, File{Path: file, Data: enc})
+	}
+	return out, nil
 }

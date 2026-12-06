@@ -35,7 +35,8 @@
  *
  * page: {
  *   engine                      GottpWasmBridge (engineCheck, engineParse, engineGuard, …)
- *   context()                   {mode: 'scratch'|'library', parser?, platform?, software_version?, command?}
+ *   context()                   {mode: 'scratch'|'library', parser?, platform?, software_version?, command?,
+ *                               template?, template_used_by?, schema_revision?, …} (libraryContext)
  *   inputs()                    [{name, text, path?, command?}]: the scratch pad's tabs,
  *                               or the open parser's samples (path: the library file)
  *   guardFiles()                in a library {saved, edited}: the library's files as saved,
@@ -530,7 +531,9 @@
                 name: 'list_inputs',
                 title: 'List the inputs',
                 description: 'Lists the inputs the template is built for: each one\'s name and line count, and what the editor knows about them '
-                    + '(in the scratch pad: nothing more; with a parser library open: the parser, its platform, software version and the command its samples are output of). '
+                    + '(in the scratch pad: nothing more; with a parser library open: the parser, its platform, software version and the command its samples are output of, '
+                    + 'and the template it uses, by its address <platform>/commands/<command_stem>/templates/<n>, with the software versions that share it). '
+                    + 'No tool saves: the person does. '
                     + 'A name the sample guard flags is shown as "input <n>": use that name. Returns no input text: read one with read_input.',
                 inputSchema: { type: 'object', properties: {} },
                 annotations: { readOnlyHint: true },
@@ -837,12 +840,49 @@
         }
     }
 
+    /**
+     * libraryContext is what list_inputs says of the open parser in a
+     * library arranged by command (ADR 0005, #662): the parser (a software
+     * version's parser of a command), and the addresses of what it is put
+     * together from: its template (<platform>/commands/<command_stem>/
+     * templates/<n>), which software versions use that template, and its
+     * schema revision. entry is library mode's open parser; info is
+     * LibraryTree.parserInfo for it, or null. Saving is the person's: no
+     * tool saves, so none takes the engine's answers to a refused save (a
+     * new number, a command-wide confirmation).
+     */
+    function libraryContext(entry, info) {
+        const p = entry.parser;
+        const out = { mode: 'library', parser: p.path, platform: p.platform, software_version: p.software_version, command: p.command || '' };
+        if (p.name) out.name = p.name;
+        if (info && info.template) {
+            out.template = info.template.ref;
+            out.template_used_by = info.template.users.map(u => u.software_version);
+        }
+        if (info && info.revision) {
+            out.schema_revision = `${info.command.dir}/schema/${info.revision.number}`;
+            out.schema_revision_used_by = info.revision.users.map(u => u.software_version);
+            if (info.revision.published) out.schema_revision_published = info.revision.published;
+        }
+        out.saving = 'Only the person saves (Save parser). A template other software versions use too is changed for them only when the change holds for each; otherwise the person may save it as a new template for this version.';
+        return out;
+    }
+
+    /**
+     * WRITE_OPTIONS are the engine's answers to a refused save (a new
+     * number, a command-wide confirmation) and to an export's revision
+     * labels (a confirmation of an incompatible revision, a raised class),
+     * which only the person gives, in the page's own dialogs: no tool takes
+     * them, and no tool exports.
+     */
+    const WRITE_OPTIONS = ['new_number', 'command_wide', 'confirm_incompatible', 'raise'];
+
     /** personNotes says, for the person (Settings), how to resolve an input's findings in a library. */
     function personNotes(findings) {
         return (findings || []).length ? ['Accept each finding (Sample guard…) or anonymize the sample.'] : [];
     }
 
-    const api = { TARGET, OFF, personNotes, modelContextOf, argsOf, buildTools, Guard, Controller, docNotes, preview };
+    const api = { TARGET, OFF, WRITE_OPTIONS, personNotes, libraryContext, modelContextOf, argsOf, buildTools, Guard, Controller, docNotes, preview };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     } else {

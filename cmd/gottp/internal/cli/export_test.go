@@ -60,7 +60,7 @@ func TestExportBundleWritesOutsideTheLibrary(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("out:\n got %q\nwant %q", got, want)
 	}
-	if !strings.Contains(r.stdout, "  module example-os-show-arp: 1 revision\n    revision 2026-12-02: 1-2-3-a\n") ||
+	if !strings.Contains(r.stdout, "  module example-os-show-arp: 1 revision\n    revision 2026-12-02 (1.0.0): 1-2-3-a\n") ||
 		!strings.Contains(r.stdout, "  version list versions/1-2-3-a.json: software version 1.2(3)A, 2 modules\n") || !strings.Contains(r.stdout, "proved 2 parsers") {
 		t.Errorf("stdout:\n%s", r.stdout)
 	}
@@ -79,9 +79,7 @@ func TestExportBundleWritesOutsideTheLibrary(t *testing.T) {
 	}
 
 	// Removing a command removes its module and files from the bundle.
-	if err := os.RemoveAll(filepath.Join(root, filepath.FromSlash(tArp))); err != nil {
-		t.Fatal(err)
-	}
+	removeParser(t, root, tArp)
 	r = runExport(t, root, "--out", out, "example-os")
 	if r.code != 0 {
 		t.Fatalf("export after a removal: %+v", r)
@@ -202,7 +200,7 @@ func TestExportBundleProofFailureExits1(t *testing.T) {
 func TestExportBundleGuardBlockExits3(t *testing.T) {
 	released(t, "v0.5.0")
 	root := bundleCLILibrary(t)
-	schema := filepath.Join(root, filepath.FromSlash(tArp), "schema.yang")
+	schema := realFile(t, root, filepath.FromSlash(tArp), "schema.yang")
 	s := readFile(t, schema)
 	s = strings.Replace(s, "  container show-arp {\n", "  container show-arp {\n    description \"seen on edge 10.20.30.40\";\n", 1)
 	writeTree(t, root, map[string]string{tArp + "/schema.yang": s})
@@ -245,7 +243,7 @@ func TestExportBundleInvocationErrors(t *testing.T) {
 func TestExportBundlePrintsWarnings(t *testing.T) {
 	released(t, "v0.5.0")
 	root := bundleCLILibrary(t)
-	schema := filepath.Join(root, filepath.FromSlash(tArp), "schema.yang")
+	schema := realFile(t, root, filepath.FromSlash(tArp), "schema.yang")
 	s := strings.Replace(readFile(t, schema), "\n  revision ", "\n  description \"ARP on 1.2(3)A\";\n\n  revision ", 1)
 	writeTree(t, root, map[string]string{tArp + "/schema.yang": s})
 	out := filepath.Join(t.TempDir(), "bundles")

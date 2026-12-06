@@ -16,14 +16,16 @@ const warnDir = "example-os/1-2-3-a/show-hosts"
 // the host name in variable, made with the given provenance (YAML lines
 // under provenance:).
 func warnLibrary(provenance, variable string) fstest.MapFS {
-	return fstest.MapFS{
+	f := fstest.MapFS{
 		"library.yaml":             {Data: []byte(libraryYAML)},
 		"example-os/platform.yaml": {Data: []byte("platform: Example OS\n")},
-		warnDir + "/manifest.yaml": {Data: []byte("format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show hosts\ncommand_stem: show-hosts\nprovenance:\n" + provenance +
-			"samples:\n  lab-1:\n    software_version: 1.2(3)A\n    version_source: asserted\n")},
-		warnDir + "/template.ttp":      {Data: []byte("<group name=\"hosts*\">\ninterface {{ name | re(\"Gi\\\\S+\") }} host {{ " + variable + " | re(\"[a-z0-9-]+\") }}\n</group>\n")},
-		warnDir + "/samples/lab-1.txt": {Data: []byte("interface Gi0/0 host core-rtr1\ninterface Gi0/1 host edge-sw2\n")},
 	}
+	placeView(f,
+		parser.File{Path: warnDir + "/manifest.yaml", Data: []byte("format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show hosts\ncommand_stem: show-hosts\nprovenance:\n" + provenance +
+			"samples:\n  lab-1:\n    software_version: 1.2(3)A\n    version_source: asserted\n")},
+		parser.File{Path: warnDir + "/template.ttp", Data: []byte("<group name=\"hosts*\">\ninterface {{ name | re(\"Gi\\\\S+\") }} host {{ " + variable + " | re(\"[a-z0-9-]+\") }}\n</group>\n")},
+		parser.File{Path: warnDir + "/samples/lab-1.txt", Data: []byte("interface Gi0/0 host core-rtr1\ninterface Gi0/1 host edge-sw2\n")})
+	return f
 }
 
 // Approving a model-made template that captures host names into a

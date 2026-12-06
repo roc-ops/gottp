@@ -112,12 +112,14 @@ func TestMCPDigestIsKeyed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := guard.Anonymize(raw, &guard.AnonymizeOptions{Key: key, Paths: []string{samplePath}, By: "gottp mcp --anonymize", At: mcpNow().UTC().Format(time.RFC3339)})
+	rawLib, _ := library.Load(raw)
+	gv := rawLib.GuardView().(fstest.MapFS)
+	res, err := guard.Anonymize(gv, &guard.AnonymizeOptions{Key: key, Paths: []string{samplePath}, By: "gottp mcp --anonymize", At: mcpNow().UTC().Format(time.RFC3339)})
 	if err != nil || res.Refused {
 		t.Fatalf("anonymize: %v %+v", err, res)
 	}
 	anon := fstest.MapFS{}
-	for p, f := range raw {
+	for p, f := range gv {
 		anon[p] = f
 	}
 	for _, f := range res.Files {
