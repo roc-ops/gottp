@@ -182,8 +182,10 @@
             return `a patch step on ${l.step_from}${based}`;
         case 'compatible':
             return `a minor step on ${l.step_from}${based}: a compatible change`;
-        default:
+        case 'incompatible':
             return `the next major${based}: an incompatible change`;
+        default:
+            return `class ${l.class}${based}`;
         }
     }
 
@@ -194,8 +196,8 @@
      * the changes that decided it, with the label each was found against.
      * With opts.answer ({confirm: [key], raise: {key: class}}: the
      * person's answers so far), each incompatible revision has a box to
-     * confirm it, and each revision after a module's first a choice to
-     * raise its class; a raise the engine refused (its revision no longer
+     * confirm it, and each revision a choice to raise its class (the engine
+     * refuses what isn't a raise); a raise the engine refused (its revision no longer
      * listed) stays to be withdrawn. Otherwise it is a plain list (the
      * export's result). {node, read}: read() gives {confirm, raise}.
      */
@@ -250,23 +252,32 @@
                     boxes.push({ key, box });
                     li.append(el('label', { class: 'lib-check' }, box, el('span', { text: ` I reviewed these changes: confirm ${key} as ${l.label}, an incompatible change` })));
                 }
-                if (l.class !== 'first') {
-                    li.append(raiseChoice(key, raised[key]));
-                }
+                // On a module's first revision too: the engine says
+                // whether there is a class to raise.
+                li.append(raiseChoice(key, raised[key]));
             }
             ul.append(li);
         }
         if (answer) {
             for (const key of Object.keys(raised).sort()) {
                 if (!list.some(l => `${l.module}@${l.date}` === key)) {
+                    // A module the export lists under another date now
+                    // (an export dates a new revision by its day): the
+                    // raise names no revision. Otherwise the engine
+                    // refused the module's labels, for the raise.
+                    const module = key.slice(0, key.lastIndexOf('@'));
+                    const now = list.filter(l => l.module === module).map(l => `${l.module}@${l.date}`);
+                    const why = now.length
+                        ? `: the raise names no revision this export lists (it lists ${now.join(', ')})`
+                        : ', and the engine refused (above)';
                     ul.append(el('li', { class: 'lib-fail-item' }, el('code', { text: key }),
-                        el('span', { text: ` · you asked to raise it to ${raised[key]}, and the engine refused (above)` }), raiseChoice(key, raised[key])));
+                        el('span', { text: ` · you asked to raise it to ${raised[key]}${why}` }), raiseChoice(key, raised[key])));
                 }
             }
         }
         node.append(ul);
         if (answer) {
-            node.append(el('p', { class: 'lib-muted', text: 'A person may raise a class, never lower one; a raise to incompatible confirms the revision. Changing a choice checks the bundle again before anything is exported.' }));
+            node.append(el('p', { class: 'lib-muted', text: 'A person may raise a class, never lower one; raising a patch or compatible revision to incompatible confirms it (an incompatible one is confirmed by its box). Changing a choice checks the bundle again before anything is exported.' }));
         }
         const read = () => {
             const raise = {};

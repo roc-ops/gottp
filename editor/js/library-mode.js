@@ -2253,6 +2253,11 @@
             return answer || {};
         }
 
+        /** exportTime is the time an export dates new revisions by: now. */
+        exportTime() {
+            return new Date();
+        }
+
         /**
          * exportBundleDialog is Export schema bundle… (gottp export bundle):
          * the platforms, and the opt-in to record the publication dates in
@@ -2264,8 +2269,9 @@
          * of those choices checks again. Before writing, the dry run runs
          * once more: confirmations name a revision by its date, and a new
          * revision is dated by the day the export runs, so when the labels
-         * changed since the person reviewed them the dialog shows them
-         * again. Then the export hands over the bundle zip and, when opted
+         * changed since the person reviewed them, only the choices that
+         * still name the same revision are kept (LibrarySteps.carryPicks)
+         * and the dialog checks and shows them again. Then the export hands over the bundle zip and, when opted
          * in, writes the records as one change set. The step holds busy
          * throughout, so nothing reloads the library under the dialog.
          */
@@ -2291,9 +2297,9 @@
             this.busy = true;
             try {
                 const Steps = root.LibrarySteps;
-                const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
-                const run = async (now, dryRun, answer) => Steps.exportBundle(await this.stepContext(),
-                    { platforms: choice.platforms, record: choice.record, now, dryRun, extra: this.bundleExtraOptions(answer) });
+                const stamp = () => this.exportTime().toISOString().replace(/\.\d+Z$/, 'Z');
+                const run = async (now, dryRun, answer, reviewed) => Steps.exportBundle(await this.stepContext(),
+                    { platforms: choice.platforms, record: choice.record, now, dryRun, extra: this.bundleExtraOptions(answer), reviewed });
                 const same = (x, y) => JSON.stringify([x.confirm.slice().sort(), Object.entries(x.raise).sort()]) === JSON.stringify([y.confirm.slice().sort(), Object.entries(y.raise).sort()]);
                 // answer is what the shown dry run was checked with; picks
                 // are the person's choices it was made from.
@@ -2334,17 +2340,27 @@
                     // a revision the person didn't see.
                     const now = stamp();
                     const again = await run(now, true, answer);
-                    if (again.status !== 'dry-run' || Steps.labelsSignature(again.result) !== Steps.labelsSignature(dry.result)) {
+                    if (Steps.labelsSignature(again.result) !== Steps.labelsSignature(dry.result)) {
+                        // A key may name another revision now: only the
+                        // choices that still name the same one are kept,
+                        // and the bundle is checked again with them.
+                        picks = Steps.carryPicks(dry.result, again.result, picks);
+                        answer = Steps.answerLabels(again.result, picks, answer);
+                        note = 'The revisions changed since you reviewed them (a new revision is dated by the day the export runs, and a choice names that date), so nothing was exported: review them again.';
+                        continue;
+                    }
+                    if (again.status !== 'dry-run') {
                         pending = again;
-                        note = Steps.labelsSignature(again.result) !== Steps.labelsSignature(dry.result)
-                            ? 'The revisions changed since you reviewed them (a new revision is dated by the day the export runs, and a confirmation names that date), so nothing was exported: review them again.'
-                            : 'The check before exporting refused the bundle, so nothing was exported.';
+                        note = 'The check before exporting refused the bundle, so nothing was exported.';
                         continue;
                     }
                     if (choice.record && typeof this.store.ensureWritable === 'function') {
                         await this.store.ensureWritable();
                     }
-                    const r = await run(now, false, answer);
+                    // The labels reviewed go with it: the engine's labels
+                    // for the export itself must be the same, or nothing
+                    // is recorded or handed over.
+                    const r = await run(now, false, answer, Steps.labelsSignature(dry.result));
                     if (r.status === 'error') {
                         this.stepDialog('Schema bundle: not exported', Dialogs.bundleResultView(el, r.result, { error: r.error, problems: r.problems }), [{ text: 'Close', value: false, primary: true }]);
                         return;

@@ -421,7 +421,7 @@ test('the schema bundle export: a dry run shows what it would date; record is op
     assert.equal(dry.status, 'dry-run', dry.error);
     assert.equal(dry.result.bundle.passed, true);
     assert.equal(dry.result.bundle.publications.length, 2);
-    const real = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, now: '2026-12-06T12:00:00Z', extra });
+    const real = await steps.exportBundle(ctx, { platforms: ['example-os'], record: true, now: '2026-12-06T12:00:00Z', extra, reviewed: steps.labelsSignature(dry.result) });
     assert.equal(real.status, 'error');
     assert.match(real.error, /development build/);
     const after = await ctx.session.readAll();
