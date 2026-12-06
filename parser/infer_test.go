@@ -126,10 +126,10 @@ var inferOpts = parser.InferOptions{NamespaceBase: "urn:example:parsers", Revisi
 // inferWantSchema is the schema inferred from inferTemplate over
 // inferSamples: description and ipv6 are in some records only, tags is
 // joined text, vlans a leaf-list, neighbors a nested list with no key.
-const inferWantSchema = `module example-os-17-3-4a-show-interfaces {
+const inferWantSchema = `module example-os-show-interfaces {
   yang-version 1.1;
-  namespace "urn:example:parsers:example-os:17-3-4a:show-interfaces";
-  prefix example-os-17-3-4a-show-interfaces;
+  namespace "urn:example:parsers:example-os:show-interfaces";
+  prefix example-os-show-interfaces;
 
   revision 2026-12-02;
 
@@ -217,11 +217,11 @@ const inferWantSchema = `module example-os-17-3-4a-show-interfaces {
 // changed: the outer groups bound, the nested group's stale binding gone.
 var inferWantTemplate = strings.NewReplacer(
 	`<group name="interfaces*"   yang="old-module:x/y">`,
-	`<group name="interfaces*"   yang="example-os-17-3-4a-show-interfaces:show-interfaces/interfaces">`,
+	`<group name="interfaces*"   yang="example-os-show-interfaces:show-interfaces/interfaces">`,
 	` <group name="neighbors" yang='old-module:x/y/neighbors'>`,
 	` <group name="neighbors">`,
 	`<group name="summary">`,
-	`<group name="summary" yang="example-os-17-3-4a-show-interfaces:show-interfaces/summary">`,
+	`<group name="summary" yang="example-os-show-interfaces:show-interfaces/summary">`,
 ).Replace(inferTemplate)
 
 func infer(t *testing.T, p *parser.Parser) *parser.InferResult {
@@ -296,13 +296,15 @@ func TestInferSchemaPassesGate2OnEverySample(t *testing.T) {
 }
 
 func TestInferSchemaCleansNames(t *testing.T) {
-	// "17.3.4a": the dots become dashes in the module name and namespace.
+	// The software version "17.3.4a" is no part of the module name or the
+	// namespace (ADR 0004); a dot in the platform or command would become
+	// a dash.
 	p := loadAt(t, inferParser(".", inferTemplate, inferSamples(), "idle"), ".")
 	res := infer(t, p)
-	if res.Module != "example-os-17-3-4a-show-interfaces" {
+	if res.Module != "example-os-show-interfaces" {
 		t.Errorf("module = %q", res.Module)
 	}
-	if res.Namespace != "urn:example:parsers:example-os:17-3-4a:show-interfaces" {
+	if res.Namespace != "urn:example:parsers:example-os:show-interfaces" {
 		t.Errorf("namespace = %q", res.Namespace)
 	}
 	if strings.Contains(string(res.Schema), "17.3") || regexp.MustCompile(`yang="[^"]*\.`).Match(res.Template) {
@@ -310,10 +312,10 @@ func TestInferSchemaCleansNames(t *testing.T) {
 	}
 	m := p.Manifest
 	m.Platform, m.SoftwareVersion = "Cisco IOS-XE", "15.2(4)M3"
-	if got := parser.SchemaModuleName(m); got != "cisco-ios-xe-15-2-4-m3-show-interfaces" {
+	if got := parser.SchemaModuleName(m); got != "cisco-ios-xe-show-interfaces" {
 		t.Errorf("SchemaModuleName = %q", got)
 	}
-	if got := parser.SchemaNamespace("urn:gottp:parser", m); got != "urn:gottp:parser:cisco-ios-xe:15-2-4-m3:show-interfaces" {
+	if got := parser.SchemaNamespace("urn:gottp:parser", m); got != "urn:gottp:parser:cisco-ios-xe:show-interfaces" {
 		t.Errorf("SchemaNamespace = %q", got)
 	}
 }

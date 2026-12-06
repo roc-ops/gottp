@@ -34,7 +34,7 @@ func TestSchemaInferAndBundleMultiInputCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(tmpl), `input="version" yang="example-os-1-2-3-a-interfaces-with-version:interfaces-with-version/ver"`) {
+	if !strings.Contains(string(tmpl), `input="version" yang="example-os-interfaces-with-version:interfaces-with-version/ver"`) {
 		t.Errorf("template.ttp:\n%s", tmpl)
 	}
 	if r := run(t, root, "schema", "infer", "--revision", "2026-12-03", miSingle); r.code != 0 {

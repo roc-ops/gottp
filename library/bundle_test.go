@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"reflect"
 	"regexp"
 	"strings"
@@ -41,8 +42,51 @@ func addRaw(f fstest.MapFS, dir, platform, version, command, stem, tmpl, sample 
 }
 
 // inferAndApprove infers the parser's schema with revision and approves
-// its samples, writing both into f, through the public API.
+// its samples, writing both into f, through the public API. The schema is
+// then given the module name and namespace the schema inferrer gave before
+// #666, "<platform>-<software_version>-<command_stem>": these fixtures are
+// a library that hasn't been renamed (gottp schema rename-modules), which
+// a schema bundle export still reads. inferVersionFree keeps the inferrer's
+// own, version-free names.
 func inferAndApprove(t *testing.T, f fstest.MapFS, dir, revision string) {
+	t.Helper()
+	inferNamed(t, f, dir, revision, true)
+}
+
+// inferVersionFree is inferAndApprove with the inferrer's names (ADR 0004).
+func inferVersionFree(t *testing.T, f fstest.MapFS, dir, revision string) {
+	t.Helper()
+	inferNamed(t, f, dir, revision, false)
+}
+
+// perVersionNames rewrites an inferred schema and template to the module
+// name and namespace the schema inferrer gave before #666.
+func perVersionNames(t *testing.T, p *parser.Parser, res *parser.InferResult) []parser.File {
+	t.Helper()
+	v := parser.CleanName(p.Manifest.SoftwareVersion)
+	plat, stem := parser.CleanName(p.Manifest.Platform), p.Manifest.CommandStem
+	module := plat + "-" + v + "-" + stem
+	ns := strings.TrimSuffix(res.Namespace, ":"+plat+":"+stem) + ":" + plat + ":" + v + ":" + stem
+	schema := strings.ReplaceAll(string(res.Schema), res.Namespace, ns)
+	schema = strings.ReplaceAll(schema, res.Module, module)
+	tmpl, err := parser.RebindTemplate(res.Template, res.Module, module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []parser.File
+	for _, f := range res.Files {
+		switch path.Base(f.Path) {
+		case parser.SchemaFile:
+			f.Data = []byte(schema)
+		case parser.TemplateFile:
+			f.Data = tmpl
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func inferNamed(t *testing.T, f fstest.MapFS, dir, revision string, perVersion bool) {
 	t.Helper()
 	lib, err := library.Load(f)
 	if err != nil {
@@ -56,7 +100,11 @@ func inferAndApprove(t *testing.T, f fstest.MapFS, dir, revision string) {
 		if err != nil {
 			t.Fatalf("infer %s: %v", dir, err)
 		}
-		placeView(f, res.Files...)
+		files := res.Files
+		if perVersion {
+			files = perVersionNames(t, p, res)
+		}
+		placeView(f, files...)
 		id, err := library.ParseID(dir)
 		if err != nil {
 			t.Fatal(err)
