@@ -767,12 +767,17 @@ func (r *renamer) verify(gottpVersion string) {
 	}
 	r.res.NeedsApproval = sortedNames(unapproved)
 
-	before := renameResults(r.lib.Parsers, gottpVersion, func(p *parser.Parser, c *parser.CheckResult) {
+	before, beforeClass := renameResults(r.lib.Parsers, gottpVersion, func(p *parser.Parser, c *parser.CheckResult) {
 		if unapproved[p.Dir] {
 			markUnapproved(c)
 		}
 	}, r.names)
-	afterRes := renameResults(nl.Parsers, gottpVersion, nil, nil)
+	afterRes, afterClass := renameResults(nl.Parsers, gottpVersion, nil, nil)
+	for _, id := range sortedNames(beforeClass) {
+		if a, ok := afterClass[id]; ok && a != beforeClass[id] {
+			r.note("%s: the classification of a failure changes (%s, was %s): its approval records the template and revision digests from before the rename", id, a, beforeClass[id])
+		}
+	}
 	for _, id := range sortedNames(before) {
 		a, ok := afterRes[id]
 		switch {
@@ -831,13 +836,16 @@ func (r *renamer) verify(gottpVersion string) {
 }
 
 // renameResults runs the checks a test run does on each parser, by id: its
-// check result as JSON with no fingerprints (a failure's fingerprint
-// includes the module name), and its stamp information. adjust, when
-// given, changes a result before it is written; names, when given, maps a
-// parser's old module name and namespace to its new ones in the result's
-// text.
-func renameResults(ps []*parser.Parser, gottpVersion string, adjust func(*parser.Parser, *parser.CheckResult), names map[string][2][2]string) map[string]string {
-	out := map[string]string{}
+// check result as JSON, and its stamp information. Left out are what a
+// rename changes by its nature: fingerprints (a failure's includes the
+// module name), the template and schema digests a failure report names,
+// and the classification of a failure (which compares the digests its
+// approval recorded with the ones now); the classifications are returned
+// on their own, by id. adjust, when given, changes a result before it is
+// written; names, when given, maps a parser's old module name and
+// namespace to its new ones in the result's text.
+func renameResults(ps []*parser.Parser, gottpVersion string, adjust func(*parser.Parser, *parser.CheckResult), names map[string][2][2]string) (map[string]string, map[string]string) {
+	out, classes := map[string]string{}, map[string]string{}
 	for _, p := range ps {
 		c := checkOne(p)
 		var b strings.Builder
@@ -857,8 +865,12 @@ func renameResults(ps []*parser.Parser, gottpVersion string, adjust func(*parser
 			}
 			var doc any
 			if err := json.Unmarshal(data, &doc); err == nil {
-				doc = withoutFingerprints(doc, names[p.Dir])
+				var class []string
+				doc = renameNeutral(doc, names[p.Dir], &class)
 				data, _ = json.MarshalIndent(doc, "", "  ")
+				if len(class) > 0 {
+					classes[p.Dir] = strings.Join(class, ", ")
+				}
 			}
 			b.Write(data)
 		}
@@ -869,22 +881,28 @@ func renameResults(ps []*parser.Parser, gottpVersion string, adjust func(*parser
 		}
 		out[p.Dir] = b.String()
 	}
-	return out
+	return out, classes
 }
 
-// withoutFingerprints drops every "fingerprint" from a decoded result and
-// reads each old name in a string as its new one.
-func withoutFingerprints(v any, names [2][2]string) any {
+// renameNeutral drops from a decoded result what a rename changes by its
+// nature (see renameResults), appending each classification to class in
+// order, and reads each old name in a string as its new one.
+func renameNeutral(v any, names [2][2]string, class *[]string) any {
 	switch x := v.(type) {
 	case map[string]any:
-		delete(x, "fingerprint")
-		for k, e := range x {
-			x[k] = withoutFingerprints(e, names)
+		if c, ok := x["classification"].(string); ok {
+			*class = append(*class, c)
+		}
+		for _, k := range []string{"fingerprint", "classification", "template_digest", "schema_digest"} {
+			delete(x, k)
+		}
+		for _, k := range sortedNames(x) {
+			x[k] = renameNeutral(x[k], names, class)
 		}
 		return x
 	case []any:
 		for i, e := range x {
-			x[i] = withoutFingerprints(e, names)
+			x[i] = renameNeutral(e, names, class)
 		}
 		return x
 	case string:

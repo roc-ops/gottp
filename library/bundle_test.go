@@ -46,17 +46,11 @@ func addRaw(f fstest.MapFS, dir, platform, version, command, stem, tmpl, sample 
 // then given the module name and namespace the schema inferrer gave before
 // #666, "<platform>-<software_version>-<command_stem>": these fixtures are
 // a library that hasn't been renamed (gottp schema rename-modules), which
-// a schema bundle export still reads. inferVersionFree keeps the inferrer's
-// own, version-free names.
+// a schema bundle export still reads (TestRenameAMultiInputParser checks
+// the bundle is the same once they are renamed).
 func inferAndApprove(t *testing.T, f fstest.MapFS, dir, revision string) {
 	t.Helper()
 	inferNamed(t, f, dir, revision, true)
-}
-
-// inferVersionFree is inferAndApprove with the inferrer's names (ADR 0004).
-func inferVersionFree(t *testing.T, f fstest.MapFS, dir, revision string) {
-	t.Helper()
-	inferNamed(t, f, dir, revision, false)
 }
 
 // perVersionNames rewrites an inferred schema and template to the module

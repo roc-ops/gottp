@@ -364,3 +364,26 @@ func TestRenameAMultiInputParser(t *testing.T) {
 		}
 	}
 }
+
+// A failing sample still fails the same way after the rename. Its
+// classification reads the template and revision digests its approval
+// recorded, which the rename changes: a note says so, and it is no
+// difference.
+func TestRenameWithAFailingSample(t *testing.T) {
+	f := perVersionLibrary(t)
+	replaceIn(f, sharedCmd+"/expected/1-0/lab-1.json", "Gi0/1", "Gi0/9")
+	before := testResults(t, f)
+	if before[shared10] {
+		t.Fatal("fixture: 1.0 should fail")
+	}
+	res := rename(t, f)
+	if len(res.Differences) > 0 {
+		t.Fatalf("differences: %q", res.Differences)
+	}
+	if !strings.Contains(strings.Join(res.Notes, "\n"), "example-os/1-0/show-arp: the classification of a failure changes") {
+		t.Errorf("notes: %q", res.Notes)
+	}
+	if after := testResults(t, applyRename(f, res)); !reflect.DeepEqual(after, before) {
+		t.Errorf("results %v, were %v", after, before)
+	}
+}
