@@ -61,7 +61,7 @@ An ad hoc YANG module, generated for one command on one platform, that describes
 _Avoid_: YANG model (for a generated schema), model (ambiguous with the LLM)
 
 **Schema inferrer**:
-The deterministic step that derives a schema from a template and its outputs over every sample. It is the only source of schemas; a schema it writes claims only what the template and samples show.
+The deterministic step that derives a schema from a template and its outputs over every sample. It is the only source of generated schemas (a parser bound to a standard YANG model has none); a schema it writes claims only what the template and samples show.
 _Avoid_: schema generator (ambiguous with the model)
 
 **Standard YANG model**:
