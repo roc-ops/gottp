@@ -125,7 +125,7 @@ func TestExportRecordedDatesChecked(t *testing.T) {
 		same[i].Date = "2026-12-02"
 	}
 	recordInto(t, g, &library.BundleResult{Publications: same})
-	res, err := library.ExportBundle(g, exportOpts("example-os"))
+	res, err := exportBundle(g, exportOpts("example-os"))
 	if err != nil || res.Passed || !problemSays(res, "never published on the same day") {
 		t.Errorf("same day: %v %+v", err, res.Problems)
 	}
@@ -139,7 +139,7 @@ func TestExportRecordedDatesChecked(t *testing.T) {
 	recordInto(t, h, &library.BundleResult{Publications: moved})
 	opts := exportOpts("example-os")
 	opts.Previous = previousOf(one)
-	res, err = library.ExportBundle(h, opts)
+	res, err = exportBundle(h, opts)
 	if err != nil || res.Passed || !problemSays(res, "the library's record and the previous bundle disagree") {
 		t.Errorf("disagree: %v %+v", err, res.Problems)
 	}
@@ -197,7 +197,7 @@ func TestExportDatesAfterEveryRecord(t *testing.T) {
 	recordInto(t, f, two)
 	g := cloneFS(f)
 	replaceIn(g, sharedCmd+"/schema.yaml", "date: \""+recorded[2]+"\"", "date: \""+recorded[1]+"\"")
-	res, err := library.ExportBundle(g, exportOpts("example-os"))
+	res, err := exportBundle(g, exportOpts("example-os"))
 	if err != nil || res.Passed || !problemSays(res, "revisions 1 and 2 of example-os-show-arp are both recorded as published on "+recorded[1]) {
 		t.Errorf("same day, one unused: %v %+v", err, res.Problems)
 	}

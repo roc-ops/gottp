@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -26,13 +27,29 @@ func TestExportBundleRecord(t *testing.T) {
 	released(t, "v0.5.0")
 	root := sharedCopy(t)
 	out := filepath.Join(t.TempDir(), "bundles")
+	// Revision 2 adds a mandatory leaf to revision 1: an incompatible
+	// change, which stops the export until a person confirms that
+	// revision. The proof still runs.
 	r := runIn(t, root, "", "export", "bundle", "--out", out, "--record", "example-os")
-	if r.code != 0 {
+	flag := regexp.MustCompile(`--confirm-incompatible (example-os-show-arp@[0-9-]+)`).FindStringSubmatch(r.stderr)
+	if r.code != 1 || flag == nil || !strings.Contains(r.stdout, "NOT CONFIRMED") || !strings.Contains(r.stdout, "ok   example-os/2-0/show-arp") {
+		t.Fatalf("unconfirmed: %+v", r)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("an unconfirmed export wrote %s: %v", out, err)
+	}
+	// The module alone confirms nothing.
+	r = runIn(t, root, "", "export", "bundle", "--out", out, "--record", "--confirm-incompatible", "example-os-show-arp", "example-os")
+	if r.code == 0 {
+		t.Fatalf("a module-only confirmation: %+v", r)
+	}
+	r = runIn(t, root, "", "export", "bundle", "--out", out, "--record", "--confirm-incompatible", flag[1], "--confirm-incompatible", "example-os-show-nothing@2026-01-01", "example-os")
+	if r.code != 0 || !strings.Contains(r.stderr, "warning: --confirm-incompatible example-os-show-nothing@2026-01-01: the export labels no incompatible revision of that name") || !strings.Contains(r.stdout, "2.0.0: an incompatible change, confirmed") {
 		t.Fatalf("export: %+v", r)
 	}
 	rec := readFile(t, filepath.Join(root, "example-os/commands/show-arp/schema.yaml"))
 	rc, err := library.ParseRevisionsConfig([]byte(rec))
-	if err != nil || len(rc.Revisions) != 2 {
+	if err != nil || len(rc.Revisions) != 2 || rc.Revisions[1].Label != "1.0.0" || rc.Revisions[2].Label != "2.0.0" || !rc.Revisions[2].Incompatible {
 		t.Fatalf("schema.yaml:\n%s\n%v", rec, err)
 	}
 	if !strings.Contains(r.stdout, "recorded revision 1 of example-os-show-arp") {
@@ -44,6 +61,7 @@ func TestExportBundleRecord(t *testing.T) {
 	// Exported again to a new folder: the recorded dates, nothing new.
 	out2 := filepath.Join(t.TempDir(), "bundles")
 	r = runIn(t, root, "", "export", "bundle", "--out", out2, "--record", "--format", "json", "example-os")
+	// The labels are recorded: no confirmation is asked again.
 	if r.code != 0 {
 		t.Fatalf("second export: %+v", r)
 	}
@@ -63,7 +81,7 @@ func TestExportBundleRecord(t *testing.T) {
 	}
 	// Without --record the library isn't touched, and the output says so.
 	plain := sharedCopy(t)
-	r = runExport(t, plain, "--out", filepath.Join(t.TempDir(), "b"), "example-os")
+	r = runExport(t, plain, "--out", filepath.Join(t.TempDir(), "b"), "--confirm-incompatible", flag[1], "example-os")
 	if r.code != 0 || !strings.Contains(r.stdout, "pass --record to record them") {
 		t.Errorf("without --record: %+v", r)
 	}

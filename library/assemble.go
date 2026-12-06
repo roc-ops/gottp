@@ -430,9 +430,20 @@ func (a *assembly) checkNumbers(c *commandFolder) {
 	for n := range c.revisions.Revisions {
 		next = max(next, n+1)
 	}
+	for _, n := range sortedNumbers(c.revisions.Drafts) {
+		if !c.schemaFiles[n] {
+			a.fail(revPath, "drafts.%d: %s/%s/%d.yang not found", n, c.dir, SchemaDir, n)
+		}
+		if b := c.revisions.Drafts[n].BasedOn; !c.schemaFiles[b] {
+			a.fail(revPath, "drafts.%d.based_on: revision %d doesn't exist (%s/%s/%d.yang not found)", n, b, c.dir, SchemaDir, b)
+		}
+	}
 	for _, n := range sortedNumbers(c.revisions.Revisions) {
 		r := c.revisions.Revisions[n]
 		file := fmt.Sprintf("%s/%s/%d.yang", c.dir, SchemaDir, n)
+		if r.BasedOn != 0 && !c.schemaFiles[r.BasedOn] {
+			a.fail(revPath, "revisions.%d.based_on: revision %d doesn't exist (%s/%s/%d.yang not found)", n, r.BasedOn, c.dir, SchemaDir, r.BasedOn)
+		}
 		if !c.schemaFiles[n] {
 			a.fail(revPath, "revisions.%d: %s not found: a published revision is never removed", n, file)
 			continue

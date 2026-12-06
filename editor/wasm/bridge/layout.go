@@ -133,9 +133,14 @@ type BundleExportOptions struct {
 	// DryRun builds and proves the bundle and returns its result, with no
 	// zip and no record. A development build exports only as a dry run.
 	DryRun bool `json:"dry_run"`
-	// #657 (revision labels at export) adds its options here, passed on
-	// to library.BundleOptions; the editor's export dialog has the place
-	// for them (LibraryMode.bundleExtraOptions).
+	// ConfirmIncompatible and Raise are a person's confirmations and
+	// raises of revision labels (#657, ADR 0006), passed on to
+	// library.BundleOptions: each names a revision "<module>@<date>" as
+	// the result's bundle.labels list it. The editor's export dialog has
+	// the place for them (LibraryMode.bundleExtraOptions). Person steps,
+	// never offered over MCP.
+	ConfirmIncompatible []string          `json:"confirm_incompatible,omitempty"`
+	Raise               map[string]string `json:"raise,omitempty"`
 }
 
 // BundleExportResult is ExportBundle's result: the engine's bundle result
@@ -176,7 +181,8 @@ func ExportBundle(files Files, opts BundleExportOptions) (Written, []byte, *Resp
 		return nil, nil, &Response{Error: fmt.Sprintf("now: %v", err)}
 	}
 	fsys := files.FS()
-	res, err := library.ExportBundle(fsys, library.BundleOptions{Platforms: opts.Platforms, GottpVersion: Version, Now: now})
+	res, err := library.ExportBundle(fsys, library.BundleOptions{Platforms: opts.Platforms, GottpVersion: Version, Now: now,
+		ConfirmIncompatible: opts.ConfirmIncompatible, Raise: opts.Raise})
 	if blocked, ok := guard.IsBlocked(err); ok {
 		r := result(BundleExportResult{Bundle: &library.BundleResult{Kind: library.KindBundle, Guard: blocked, Problems: []parser.Problem{}, Warnings: []parser.Problem{}}, Kind: KindBundleExport, Recorded: []string{}})
 		r.Error = "the sample guard blocks the bundle, so nothing was exported or recorded: accept or anonymize its findings first (Sample guard…)"
@@ -190,6 +196,13 @@ func ExportBundle(files Files, opts BundleExportOptions) (Written, []byte, *Resp
 		r := result(out)
 		if !res.Passed {
 			r.Error = "the bundle can't be built or proved, so nothing was exported or recorded"
+			if un := res.Unconfirmed(); len(un) > 0 && len(res.Problems) == 0 {
+				var refs []string
+				for _, l := range un {
+					refs = append(refs, l.Module+"@"+l.Date)
+				}
+				r.Error += fmt.Sprintf("; revisions that are an incompatible change no one has confirmed: %s. Check each one's changes in bundle.labels, and confirm it", strings.Join(refs, ", "))
+			}
 		}
 		return nil, nil, r
 	}

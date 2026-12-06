@@ -63,7 +63,7 @@ func TestV1SchemaAndBundleAsBefore(t *testing.T) {
 		}
 		files("infer "+p.Dir, res.Files)
 	}
-	res, err := library.ExportBundle(ex, exportOpts("example-os", "other-os"))
+	res, err := exportBundle(ex, exportOpts("example-os", "other-os"))
 	if err != nil {
 		t.Fatal(err)
 	}
