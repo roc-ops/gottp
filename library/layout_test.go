@@ -275,9 +275,13 @@ func TestLayoutDigestAndZipAreDeterministic(t *testing.T) {
 // A write to one software version's parser never changes a template or
 // revision another version shares: it gets one of its own.
 func TestWritebackNeverChangesASharedTemplateForOthers(t *testing.T) {
+	// A change of 1.1's template that passes for 1.0 too is made in place
+	// (#660, the shared-change rule: sharedchange_test.go has the
+	// refusals). An in-memory mapping, which checks nobody, gives 1.1 its
+	// own copy and leaves 1.0 as it is.
 	f := sharedFS(t)
 	edited := strings.Replace(string(viewFile(f, shared11+"/template.ttp")), "{{ interface }}", "{{ interface | WORD }}", 1)
-	real, err := library.Writeback(f, []parser.File{{Path: shared11 + "/template.ttp", Data: []byte(edited)}})
+	real, err := library.Writeback(f, []parser.File{{Path: shared11 + "/template.ttp", Data: []byte(edited)}}, library.WritebackOptions{InMemory: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,6 +303,10 @@ func TestWritebackNeverChangesASharedTemplateForOthers(t *testing.T) {
 	}
 	if got := lib.RealPath(shared11 + "/template.ttp"); got != sharedCmd+"/templates/3.ttp" {
 		t.Errorf("1.1's template is %s", got)
+	}
+	real, err = library.Writeback(sharedFS(t), []parser.File{{Path: shared11 + "/template.ttp", Data: []byte(edited)}})
+	if err != nil || len(real) != 1 || real[0].Path != sharedCmd+"/templates/1.ttp" {
+		t.Errorf("saved: %v %v", real, err)
 	}
 
 	// The same change for every version that shares it is made in place.
