@@ -215,8 +215,19 @@ test('the guard blocks read_input on a sample with a real-looking address', with
 }));
 
 test('in a library, the guard runs over the sample file as edited, and guard.yaml acceptances apply', withEngine(async (t, bridge) => {
-    const path = 'ios/15.1/show_interfaces/samples/s1.txt';
-    const files = { [path]: new TextEncoder().encode('stale text') };
+    // A library arranged by command (ADR 0005); the page names the sample
+    // by its path in the library's view, which the guard maps back.
+    const enc = s => new TextEncoder().encode(s);
+    const path = 'ios/15-1/show-interfaces/samples/s1.txt';
+    const files = {
+        'library.yaml': enc('format_version: 1\nid: 6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b\nname: webmcp-test\n'),
+        'ios/platform.yaml': enc('platform: ios\n'),
+        'ios/versions/15-1.yaml': enc('software_version: "15.1"\ncommands:\n  show-interfaces:\n    template: 1\n'),
+        'ios/commands/show-interfaces/command.yaml': enc('command: show interfaces\ncommand_stem: show-interfaces\nsamples:\n  15-1:\n    s1:\n      software_version: "15.1"\n      version_source: asserted\n'),
+        'ios/commands/show-interfaces/templates.yaml': enc('templates:\n  1:\n    provenance:\n      generator: human\n'),
+        'ios/commands/show-interfaces/templates/1.ttp': enc('<group name="interfaces">\n{{ name }} {{ ip }}\n</group>\n'),
+        'ios/commands/show-interfaces/samples/15-1/s1.txt': enc('stale text\n'),
+    };
     const lib = { files, paths: { s1: path } };
     const page = fakePage(bridge, { s1: LEAKY }, { library: lib });
     const c = new W.Controller({}, page);
@@ -227,7 +238,7 @@ test('in a library, the guard runs over the sample file as edited, and guard.yam
     assert.match(r.how_to_resolve, /guard\.yaml/);
     // No session approval in a library: guard.yaml or anonymize only.
     assert.equal(c.approve('s1'), false);
-    const acc = await bridge.engineGuardAccept(Object.assign({}, files, { [path]: new TextEncoder().encode(LEAKY) }), {
+    const acc = await bridge.engineGuardAccept(Object.assign({}, files, { [path]: enc(LEAKY) }), {
         file: path, value: REAL_IP, kind: 'ipv4', reason: 'lab address', by: 'Test Person', at: '2026-12-05T10:00:00Z', scope: 'file',
     });
     assert.equal(acc.error, '');
