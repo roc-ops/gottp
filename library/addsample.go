@@ -565,6 +565,9 @@ func (l *Library) seedVersion(snap fs.FS, p *parser.Parser, folder, sv, basedOn 
 	}
 	sort.Slice(lists, func(i, j int) bool { return lists[i].folder < lists[j].folder })
 	var given *versionListFile
+	if basedOn == parser.UnknownSoftwareVersion {
+		return nil, "", fmt.Errorf("--based-on %q: unknown is never a base: its samples are checked only in its own context (ADR 0004), so a known version's list never starts from it", basedOn)
+	}
 	if basedOn != "" {
 		for _, vl := range lists {
 			if vl.list.SoftwareVersion == basedOn || vl.folder == basedOn || vl.folder == parser.CleanName(basedOn) {

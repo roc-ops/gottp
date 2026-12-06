@@ -161,3 +161,44 @@ func cloneFS(f fstest.MapFS) fstest.MapFS {
 	}
 	return out
 }
+
+// B4: a new draft is dated after every revision schema.yaml records for
+// its module, even one no version list names any more, and never on a
+// recorded day.
+func TestExportDatesAfterEveryRecord(t *testing.T) {
+	f := sharedFS(t)
+	one := mustExport(t, f, exportOpts("example-os"))
+	recordInto(t, f, one)
+	recorded := map[int]string{}
+	for _, p := range one.Publications {
+		recorded[p.Revision] = p.Date
+	}
+	if len(recorded) != 2 {
+		t.Fatalf("records %v", one.Publications)
+	}
+	// 2.0 moves to a new revision 3: revision 2 is unused now.
+	changed := strings.Replace(string(viewFile(f, shared20+"/schema.yang")), "\n  revision ", "\n  description \"ARP entries\";\n\n  revision ", 1)
+	real, err := library.Writeback(f, []parser.File{{Path: shared20 + "/schema.yang", Data: []byte(changed)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(f, real)
+	two := mustExport(t, f, exportOpts("example-os"))
+	if len(two.Publications) != 1 || two.Publications[0].Revision != 3 {
+		t.Fatalf("publications %v", two.Publications)
+	}
+	d := two.Publications[0].Date
+	for n, r := range recorded {
+		if d <= r {
+			t.Errorf("revision 3 dated %s, on or before recorded revision %d (%s)", d, n, r)
+		}
+	}
+	// Recording it is fine; two records on one day, used or not, aren't.
+	recordInto(t, f, two)
+	g := cloneFS(f)
+	replaceIn(g, sharedCmd+"/schema.yaml", "date: \""+recorded[2]+"\"", "date: \""+recorded[1]+"\"")
+	res, err := library.ExportBundle(g, exportOpts("example-os"))
+	if err != nil || res.Passed || !problemSays(res, "revisions 1 and 2 of example-os-show-arp are both recorded as published on "+recorded[1]) {
+		t.Errorf("same day, one unused: %v %+v", err, res.Problems)
+	}
+}

@@ -692,9 +692,15 @@ func (s *server) safeTargets(raw fstest.MapFS, dir string, files []parser.File) 
 			return fmt.Errorf("refusing to write under %s: not a folder (symlinks are not followed)", p)
 		}
 	}
+	// A save repoints its own software version's list only: another
+	// version's is never written over MCP.
+	own := parts[0] + "/" + library.VersionsDir + "/" + parts[1] + ".yaml"
 	for _, f := range files {
 		if !filepath.IsLocal(filepath.FromSlash(f.Path)) {
 			return fmt.Errorf("refusing to write %s: not inside the library", f.Path)
+		}
+		if fp := strings.Split(f.Path, "/"); len(fp) == 3 && fp[1] == library.VersionsDir && f.Path != own {
+			return fmt.Errorf("refusing to write %s: save_parser changes only %s's version list", f.Path, dir)
 		}
 		target := filepath.Join(root, filepath.FromSlash(f.Path))
 		fi, err := os.Lstat(target)
@@ -721,8 +727,9 @@ func (s *server) safeTargets(raw fstest.MapFS, dir string, files []parser.File) 
 }
 
 // templateVersion is the software version a save addressed by template
-// number goes through: in.SoftwareVersion when it uses the template, else
-// the first (in natural order) of those that do.
+// number goes through: in.SoftwareVersion, which must use the template,
+// else the one known version that does (more than one, or only unknown,
+// needs software_version).
 func templateVersion(disk fstest.MapFS, in saveInput) (string, error) {
 	title := in.Command
 	if in.Name != "" {
@@ -743,6 +750,14 @@ func templateVersion(disk fstest.MapFS, in saveInput) (string, error) {
 			return "", fmt.Errorf("software version %q doesn't use template %d of %s: %s do", in.SoftwareVersion, in.TemplateNumber, ref.CommandStem, strings.Join(users, ", "))
 		}
 		return in.SoftwareVersion, nil
+	}
+	// Without software_version: the one version that uses it, never
+	// unknown.
+	if len(users) > 1 {
+		return "", fmt.Errorf("template %d of %s is used by %s: give software_version, the one the save is for", in.TemplateNumber, ref.CommandStem, strings.Join(users, ", "))
+	}
+	if strings.Split(users[0], "/")[1] == parser.UnknownSoftwareVersion {
+		return "", fmt.Errorf("template %d of %s is used by %s alone: give software_version unknown to save through it", in.TemplateNumber, ref.CommandStem, users[0])
 	}
 	for _, p := range lib.Parsers {
 		if p.Dir == users[0] {
@@ -776,11 +791,20 @@ func sharers(disk fstest.MapFS, dir string) []string {
 }
 
 // sharedFail is save_parser's refusal for a write error: the shared-change
-// rule's names the software versions it fails for (never a sample).
+// rule's names each software version the change may not reach and why
+// (never a sample).
 func sharedFail(raw fs.FS, err error) error {
 	var se *library.SharedChangeError
 	if errors.As(err, &se) {
-		return failf(nil, "save_parser refused, nothing was written: %s %s shared with other software versions, and the change fails gate 1, gate 2 or the compare for %s. A change to a shared template or schema revision must pass for every software version that uses it. Change it so it passes for them too, or pass new_number: true to save it as a new number for this software version only, which leaves the shared one as it is for the others", strings.Join(se.Changed, " and "), map[bool]string{true: "is", false: "are"}[len(se.Changed) == 1], strings.Join(se.FailingParsers(), ", "))
+		why := map[string][]string{}
+		for _, f := range se.Failing {
+			why[f.Parser] = append(why[f.Parser], f.Reason)
+		}
+		var parts []string
+		for _, p := range se.FailingParsers() {
+			parts = append(parts, fmt.Sprintf("%s (%s)", p, strings.Join(why[p], "; ")))
+		}
+		return failf(nil, "save_parser refused, nothing was written: %s %s shared with other software versions, and the change may not reach %s. A change to a shared template or schema revision lands for every software version that uses it only when each has samples, none fails or changes its output unapproved, and the template's provenance stays (a save over MCP always changes it). Pass new_number: true to save it as a new number for this software version only, which leaves the shared one as it is for the others", strings.Join(se.Changed, " and "), map[bool]string{true: "is", false: "are"}[len(se.Changed) == 1], strings.Join(parts, ", "))
 	}
 	return failf(raw, "%v", err)
 }

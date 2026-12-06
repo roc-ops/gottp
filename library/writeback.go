@@ -91,18 +91,25 @@ func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]par
 	// The shared-change rule (ADR 0005): a shared template or draft
 	// revision changed in place must still pass for every other software
 	// version that uses it.
-	failing, err := w.sharedFailures(out)
+	failing, warnings, err := w.sharedFailures(out)
 	if err != nil || len(failing) == 0 {
 		return out, err
 	}
 	if !o.NewNumber {
-		return nil, w.sharedChangeError(failing)
+		return nil, w.sharedChangeError(failing, warnings)
 	}
 	// Saved as a new number: only the versions written are repointed to
 	// it, and the shared template or revision stays as it was for every
-	// other version.
+	// other version, which the second pass is checked for.
 	o.noClaims = true
-	return newWriteback(a, o).run(files)
+	again := newWriteback(a, o)
+	if out, err = again.run(files); err != nil {
+		return nil, err
+	}
+	if err := again.untouched(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // WritebackOptions are a write's confirmations.
@@ -494,14 +501,11 @@ func (w *writeback) resolve(intents []*intent) {
 		case n != 0 && agree(w.users(in, "t", n), byDir, same):
 			in.template, in.writeT = n, !bytes.Equal(in.desT, in.curT)
 			w.written[fmt.Sprintf("%s/%s/%d.ttp", in.cdir, TemplatesDir, n)] = in.desT
-		case n != 0 && !bytes.Equal(in.desT, in.curT) && in.curEntry.Schema == in.schema &&
-			(!approves(in.curEntry.Provenance, in.desProv) || w.opts.CommandWide) && w.claim(in, "t", n, in.desT):
+		case n != 0 && !bytes.Equal(in.desT, in.curT) && in.curEntry.Schema == in.schema && w.claim(in, "t", n, in.desT):
 			// A shared template's text changed for versions this write
-			// doesn't write: in place, with the provenance that comes
-			// with the text, if it passes for each of them (Writeback).
-			// An approval in the same write never goes to them: that
-			// write gets its own copy (below), unless confirmed
-			// command-wide.
+			// doesn't write: in place only if the shared-change rule
+			// holds for each of them (Writeback), its provenance
+			// unchanged among it.
 			in.template, in.writeT = n, true
 			w.written[fmt.Sprintf("%s/%s/%d.ttp", in.cdir, TemplatesDir, n)] = in.desT
 		default:

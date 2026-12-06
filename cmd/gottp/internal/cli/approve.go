@@ -400,6 +400,18 @@ func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libF
 	case err != nil:
 		return broken("%s: %v", ref, err)
 	}
+	if len(res.Parsers) == 0 {
+		return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("no software version that uses %s has samples of it, so nothing was approved", ref)}
+	}
+	// New outputs are outputs no person has seen: approved only when a
+	// person answers the prompt that lists them, never unattended.
+	var fresh []string
+	for _, n := range res.NewOutputs {
+		fresh = append(fresh, fmt.Sprintf("%s: %s", n.Parser, strings.Join(n.Samples, ", ")))
+	}
+	if len(fresh) > 0 && !dryRun && (yes || e.format == "json") {
+		return broken("approving %s would approve new outputs (%s), which a person must see: run it without --yes or --format json and answer the prompt, or approve each parser on its own (gottp approve <parser>)", ref, strings.Join(fresh, "; "))
+	}
 	write := func() error {
 		digest, err := library.Digest(os.DirFS(root))
 		if err != nil || digest != res.LibraryDigest {
@@ -434,7 +446,13 @@ func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libF
 		return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("%s fails its gates for a software version that uses it, so nothing was approved", ref)}
 	}
 	e.printf("template %s is used by %s\n", ref.Path(), strings.Join(users, ", "))
+	for _, sk := range res.Skipped {
+		e.printf("  %s: %s\n", sk.Parser, sk.Reason)
+	}
 	e.printChanges(res.Changes)
+	for _, f := range fresh {
+		e.printf("new approved output for %s\n", f)
+	}
 	if len(res.Files) == 0 {
 		e.printf("Nothing to approve: the approved outputs and the stamp (gottp %s) are already current.\n", version)
 		return nil
@@ -446,7 +464,11 @@ func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libF
 		return nil
 	}
 	if !yes {
-		ok, err := e.confirm(ctx, fmt.Sprintf("Approve %s for %d software %s and write %d %s? Type yes to approve: ", ref, len(users), plural(len(users), "version", "versions"), len(res.Files), plural(len(res.Files), "file", "files")))
+		question := fmt.Sprintf("Approve %s for %s and write %d %s", ref, strings.Join(users, ", "), len(res.Files), plural(len(res.Files), "file", "files"))
+		if len(fresh) > 0 {
+			question += ", with the new outputs of " + strings.Join(fresh, "; ")
+		}
+		ok, err := e.confirm(ctx, question+"? Type yes to approve: ")
 		if err != nil || !ok {
 			return &exitError{code: ExitCheckFailed, msg: "not approved: nothing was written"}
 		}

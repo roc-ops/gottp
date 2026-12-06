@@ -2,6 +2,7 @@ package library_test
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -53,11 +54,11 @@ func TestSharedChangeThatBreaksAVersion(t *testing.T) {
 	if !errors.As(err, &se) {
 		t.Fatalf("err = %v, want a *SharedChangeError", err)
 	}
-	want := []library.SharedFailure{{Parser: shared11, Samples: []string{"lab-1"}}}
+	want := []library.SharedFailure{{Parser: shared11, Reason: library.SharedFails, Samples: []string{"lab-1"}}, {Parser: "example-os/1-2/show-arp", Reason: library.SharedNoSamples, Samples: []string{}}}
 	if !reflect.DeepEqual(se.Failing, want) || !reflect.DeepEqual(se.Changed, []string{sharedCmd + "/templates/1.ttp"}) {
 		t.Errorf("failing %v, changed %v", se.Failing, se.Changed)
 	}
-	for _, s := range []string{shared11 + " (lab-1)", "--new-number", "new_number"} {
+	for _, s := range []string{shared11 + " (fails: lab-1)", "example-os/1-2/show-arp (no samples)", "--new-number", "new_number"} {
 		if !strings.Contains(err.Error(), s) {
 			t.Errorf("the message doesn't say %q: %v", s, err)
 		}
@@ -133,13 +134,54 @@ func TestSharedRevisionChangeThatBreaksAVersion(t *testing.T) {
 	}
 }
 
-// A version that failed before the change isn't held against it: only a
-// sample that didn't fail and now does counts.
-func TestSharedChangeIgnoresAnAlreadyFailingVersion(t *testing.T) {
+// A version that failed before the change isn't held against it when its
+// output doesn't change; when the change alters the output of its failing
+// (so unvouched) sample, it is refused.
+func TestSharedChangeAndAnAlreadyFailingVersion(t *testing.T) {
 	f := sharedFS(t)
 	replaceIn(f, sharedCmd+"/expected/1-1/lab-1.json", "Gi0/2", "Gi9/9")
-	edited := strings.Replace(string(f[sharedCmd+"/templates/1.ttp"].Data), "{{ interface }}", `{{ interface | re("Gi0/[01]") }}`, 1)
-	if _, err := library.Writeback(f, []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(edited)}}); err != nil {
+	same := strings.Replace(string(f[sharedCmd+"/templates/1.ttp"].Data), "{{ interface }}", "{{ interface | WORD }}", 1)
+	if _, err := library.Writeback(f, []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(same)}}); err != nil {
+		t.Errorf("output unchanged: %v", err)
+	}
+	other := strings.Replace(string(f[sharedCmd+"/templates/1.ttp"].Data), "{{ interface }}", `{{ interface | re("Gi0/[01]") }}`, 1)
+	_, err := library.Writeback(f, []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(other)}})
+	var se *library.SharedChangeError
+	if !errors.As(err, &se) || !reflect.DeepEqual(se.Failing, []library.SharedFailure{{Parser: shared11, Reason: library.SharedOutputChanged, Samples: []string{"lab-1"}}}) {
+		t.Errorf("output changed: %v", err)
+	}
+}
+
+// B1: a sample with no approved output whose output changes (Gi0/2 to
+// GI0/2) is refused, never changed silently.
+func TestSharedChangeOfAnUnapprovedOutput(t *testing.T) {
+	f := sharedFS(t)
+	delete(f, sharedCmd+"/expected/1-1/lab-1.json")
+	upper := strings.Replace(string(f[sharedCmd+"/templates/1.ttp"].Data), "{{ interface }}", "{{ interface | upper }}", 1)
+	files := []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(upper)}}
+	_, err := library.Writeback(f, files)
+	var se *library.SharedChangeError
+	if !errors.As(err, &se) || !reflect.DeepEqual(se.Failing, []library.SharedFailure{{Parser: shared11, Reason: library.SharedOutputChanged, Samples: []string{"lab-1"}}}) || !strings.Contains(err.Error(), "output changed on unapproved sample: lab-1") {
+		t.Fatalf("err = %v", err)
+	}
+	// With 1.1's approved output in place, the same change fails its
+	// compare instead.
+	g := sharedFS(t)
+	_, err = library.Writeback(g, files)
+	if !errors.As(err, &se) || se.Failing[0].Reason != library.SharedFails {
+		t.Errorf("approved: %v", err)
+	}
+}
+
+// B2: a version with no samples of the command (a whole-list copy) can't
+// show a change passes: refused, even when every other version passes.
+func TestSharedChangeReachingAVersionWithNoSamples(t *testing.T) {
+	f := sharedFS(t)
+	f["example-os/versions/1-2.yaml"] = &fstest.MapFile{Data: []byte("commands:\n  show-arp:\n    schema: 1\n    template: 1\nsoftware_version: \"1.2\"\n")}
+	word := strings.Replace(string(f[sharedCmd+"/templates/1.ttp"].Data), "{{ interface }}", "{{ interface | WORD }}", 1)
+	_, err := library.Writeback(f, []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(word)}})
+	var se *library.SharedChangeError
+	if !errors.As(err, &se) || !reflect.DeepEqual(se.Failing, []library.SharedFailure{{Parser: "example-os/1-2/show-arp", Reason: library.SharedNoSamples, Samples: []string{}}}) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -155,29 +197,41 @@ func TestSharedChangeForEveryUserIsTheirs(t *testing.T) {
 	}
 }
 
-// An approval that comes with a change of the text never approves the
-// versions it reaches: that write gets its own template.
-func TestSharedChangeNeverSpreadsAnApproval(t *testing.T) {
+// B3: a change that comes with other provenance (an approval, a model's
+// generator) never reaches another version: refused as a provenance
+// change; with NewNumber, the writing version gets its own template.
+func TestSharedChangeWithOtherProvenance(t *testing.T) {
 	f := sharedFS(t)
 	edited := strings.Replace(string(f[sharedCmd+"/templates/1.ttp"].Data), "{{ interface }}", "{{ interface | WORD }}", 1)
 	approved, err := parser.StampManifest(viewFile(f, shared10+"/manifest.yaml"), "", "2026-12-08T12:00:00Z")
 	if err != nil {
 		t.Fatal(err)
 	}
-	real, err := library.Writeback(f, []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(edited)}, {Path: shared10 + "/manifest.yaml", Data: approved}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	apply(f, real)
-	lib, err := library.Load(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := realOf(t, lib, shared10+"/template.ttp"); got != sharedCmd+"/templates/3.ttp" {
-		t.Errorf("1.0 is on %s", got)
-	}
-	if got := realOf(t, lib, shared11+"/template.ttp"); got != sharedCmd+"/templates/1.ttp" || strings.Contains(string(f[sharedCmd+"/templates/1.ttp"].Data), "WORD") {
-		t.Errorf("1.1 is on %s", got)
+	model := strings.Replace(string(viewFile(f, shared10+"/manifest.yaml")), "generator: human", fmt.Sprintf("generator: model\n  model_id: example-model\n  allowlist_version: %d", parser.LatestAllowlistVersion()), 1)
+	for name, m := range map[string][]byte{"approved": approved, "model": []byte(model)} {
+		files := []parser.File{{Path: shared10 + "/template.ttp", Data: []byte(edited)}, {Path: shared10 + "/manifest.yaml", Data: m}}
+		_, err := library.Writeback(f, files)
+		var se *library.SharedChangeError
+		if !errors.As(err, &se) || !reflect.DeepEqual(se.Failing, []library.SharedFailure{{Parser: shared11, Reason: library.SharedProvenance, Samples: []string{}}}) {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		g := sharedFS(t)
+		real, err := library.Writeback(g, files, library.WritebackOptions{NewNumber: true})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		apply(g, real)
+		lib, err := library.Load(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := realOf(t, lib, shared10+"/template.ttp"); got != sharedCmd+"/templates/3.ttp" {
+			t.Errorf("%s: 1.0 is on %s", name, got)
+		}
+		if got := realOf(t, lib, shared11+"/template.ttp"); got != sharedCmd+"/templates/1.ttp" || strings.Contains(string(g[sharedCmd+"/templates/1.ttp"].Data), "WORD") {
+			t.Errorf("%s: 1.1 is on %s", name, got)
+		}
 	}
 }
 
@@ -245,6 +299,51 @@ func TestApproveTemplate(t *testing.T) {
 	tc, _ := library.ParseTemplatesConfig(f[sharedCmd+"/templates.yaml"].Data)
 	if tc.Templates[1].Provenance.Accepted != "2026-12-08T09:00:00Z" || len(tc.Templates) != 2 {
 		t.Errorf("templates.yaml:\n%s", f[sharedCmd+"/templates.yaml"].Data)
+	}
+}
+
+// S1: approving a template never changes an approved output (1.1's,
+// regressed to Gi9/9), and reports outputs that are new.
+func TestApproveTemplateNeverChangesAnApprovedOutput(t *testing.T) {
+	f := sharedFS(t)
+	replaceIn(f, sharedCmd+"/expected/1-1/lab-1.json", "Gi0/2", "Gi9/9")
+	ref, _ := library.ParseTemplateRef(sharedCmd + "/templates/1")
+	_, err := library.ApproveTemplate(f, ref, library.ApproveOptions{GottpVersion: "v0.6.0", Accepted: mustTime("2026-12-08T09:00:00Z")})
+	if err == nil || !strings.Contains(err.Error(), "would change "+shared11+"'s approved output of lab-1") || !strings.Contains(err.Error(), "gottp approve "+shared11) {
+		t.Errorf("a changed output: %v", err)
+	}
+	g := sharedFS(t)
+	delete(g, sharedCmd+"/expected/1-1/lab-1.json")
+	res, err := library.ApproveTemplate(g, ref, library.ApproveOptions{GottpVersion: "v0.6.0", Accepted: mustTime("2026-12-08T09:00:00Z")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []library.ApproveNewOutputs{{Parser: shared11, Samples: []string{"lab-1"}}}; !reflect.DeepEqual(res.NewOutputs, want) {
+		t.Errorf("new outputs %v", res.NewOutputs)
+	}
+}
+
+// S2: a version with no samples is skipped, not stamped.
+func TestApproveTemplateSkipsAVersionWithNoSamples(t *testing.T) {
+	f := sharedFS(t)
+	f["example-os/versions/1-2.yaml"] = &fstest.MapFile{Data: []byte("commands:\n  show-arp:\n    schema: 1\n    template: 1\nsoftware_version: \"1.2\"\n")}
+	ref, _ := library.ParseTemplateRef(sharedCmd + "/templates/1")
+	res, err := library.ApproveTemplate(f, ref, library.ApproveOptions{GottpVersion: "v0.6.0", Accepted: mustTime("2026-12-08T09:00:00Z")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []library.ApproveSkipped{{Parser: "example-os/1-2/show-arp", Reason: library.SkipNoSamples}}; !res.Passed || len(res.Parsers) != 2 || !reflect.DeepEqual(res.Skipped, want) {
+		t.Fatalf("%+v", res)
+	}
+	apply(f, res.Files)
+	lib, err := library.Load(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc, _ := library.ParseTemplatesConfig(f[sharedCmd+"/templates.yaml"].Data)
+	tmpl, _, _ := lib.Pointer("example-os/1-2/show-arp")
+	if tc.Templates[tmpl].Provenance.GottpVersion == "v0.6.0" {
+		t.Errorf("1.2 was stamped:\n%s", f[sharedCmd+"/templates.yaml"].Data)
 	}
 }
 

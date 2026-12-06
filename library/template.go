@@ -1,6 +1,7 @@
 package library
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"strconv"
@@ -167,7 +168,12 @@ func WriteTemplate(fsys fs.FS, r TemplateRef, template []byte, schema []byte, op
 		}
 		o.CommandWide = o.CommandWide || x.CommandWide
 	}
-	return Writeback(snap, through(users[0]), o)
+	out, err := Writeback(snap, through(users[0]), o)
+	var se *SharedChangeError
+	if errors.As(err, &se) {
+		return nil, fmt.Errorf("%w. A change addressed to a template lands only when it holds for every software version that uses it, and takes no new number: to change it for some versions only, save it through their parsers (%s) with a new number", err, strings.Join(users, ", "))
+	}
+	return out, err
 }
 
 // ApproveTemplateResult is the outcome of ApproveTemplate.
@@ -178,25 +184,52 @@ type ApproveTemplateResult struct {
 	LibraryDigest string `json:"library_digest"`
 	// Template is the template approved, library-relative.
 	Template string `json:"template"`
-	// Passed is true when every user's approval passed its gates; only
+	// Passed is true when every approved version's gates passed; only
 	// then are there Changes and Files.
 	Passed bool `json:"passed"`
 	// Parsers are each software version's approval, by parser in Users'
 	// order; their own changes and files are in Changes and Files.
 	Parsers []*parser.ApproveResult `json:"parsers"`
+	// NewOutputs are, by version, the samples whose approved output is
+	// new: an output no person has seen yet, which a person must look at
+	// (gottp approve asks, and never approves them unattended).
+	NewOutputs []ApproveNewOutputs `json:"new_outputs"`
+	// Skipped are the versions not approved, and why: a version with no
+	// samples of the command has nothing to approve and isn't stamped.
+	Skipped []ApproveSkipped `json:"skipped"`
 	// Changes are the library's files the approval changes, with their
 	// diffs.
 	Changes []parser.Change `json:"changes"`
 	Files   []File          `json:"-"`
 }
 
+// ApproveNewOutputs are one version's samples whose approved output is
+// new.
+type ApproveNewOutputs struct {
+	Parser  string   `json:"parser"`
+	Samples []string `json:"samples"`
+}
+
+// ApproveSkipped is a version ApproveTemplate didn't approve.
+type ApproveSkipped struct {
+	Parser string `json:"parser"`
+	Reason string `json:"reason"`
+}
+
+// SkipNoSamples is ApproveSkipped.Reason for a version with no samples.
+const SkipNoSamples = "not approved: no samples"
+
 // ApproveTemplate is a person step (PersonSteps): never offer it over MCP.
 //
-// ApproveTemplate approves every sample of every software version whose
-// version list names template r, in one step: each version's approval
-// (Approve) runs on its own samples, and the template's provenance is
-// approved in place, for all of them alike. If any version's gates fail,
-// it returns their failures and no file. It reads only and never writes.
+// ApproveTemplate approves the software versions whose version list names
+// template r, in one step: each version's approval (Approve) runs on its
+// own samples, and the template's provenance is stamped in place, for all
+// of them alike. It approves outputs that are new (NewOutputs, which a
+// person must see) but never changes one: a version whose approved output
+// would change is an error pointing to approving that parser on its own.
+// A version with no samples is skipped (Skipped) and not stamped. If any
+// version's gates fail, it returns their failures and no file. It reads
+// only and never writes.
 func ApproveTemplate(fsys fs.FS, r TemplateRef, opts ApproveOptions) (*ApproveTemplateResult, error) {
 	snap, digest, err := snapshot(fsys)
 	if err != nil {
@@ -210,7 +243,8 @@ func ApproveTemplate(fsys fs.FS, r TemplateRef, opts ApproveOptions) (*ApproveTe
 	if len(users) == 0 {
 		return nil, fmt.Errorf("%w: no version list names %s", ErrNoSuchParser, r.Path())
 	}
-	res := &ApproveTemplateResult{Kind: KindApproveTemplate, FormatVersion: parser.ResultFormatVersion, LibraryID: lib.Config.ID, LibraryDigest: digest, Template: r.Path(), Passed: true, Parsers: []*parser.ApproveResult{}, Changes: []parser.Change{}}
+	res := &ApproveTemplateResult{Kind: KindApproveTemplate, FormatVersion: parser.ResultFormatVersion, LibraryID: lib.Config.ID, LibraryDigest: digest, Template: r.Path(), Passed: true,
+		Parsers: []*parser.ApproveResult{}, NewOutputs: []ApproveNewOutputs{}, Skipped: []ApproveSkipped{}, Changes: []parser.Change{}}
 	var files []File
 	var changes []parser.Change
 	for _, u := range users {
@@ -223,6 +257,10 @@ func ApproveTemplate(fsys fs.FS, r TemplateRef, opts ApproveOptions) (*ApproveTe
 		if p == nil {
 			return nil, fmt.Errorf("%w %s", ErrNoSuchParser, u)
 		}
+		if len(p.Samples) == 0 {
+			res.Skipped = append(res.Skipped, ApproveSkipped{Parser: u, Reason: SkipNoSamples})
+			continue
+		}
 		ar, err := p.Approve(&parser.ApproveOptions{GottpVersion: opts.GottpVersion, Accepted: opts.Accepted})
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", u, err)
@@ -233,11 +271,29 @@ func ApproveTemplate(fsys fs.FS, r TemplateRef, opts ApproveOptions) (*ApproveTe
 			res.Passed = false
 			continue
 		}
+		var fresh []string
+		for _, c := range ar.Changes {
+			rel, ok := strings.CutPrefix(c.Path, u+"/"+parser.ExpectedDir+"/")
+			if !ok {
+				continue
+			}
+			name := strings.TrimSuffix(rel, ".json")
+			switch c.Status {
+			case parser.ChangeChanged:
+				return nil, fmt.Errorf("approving %s would change %s's approved output of %s: approving a template never changes an approved output. Review and approve that parser on its own (gottp approve %s)", r.Path(), u, name, u)
+			case parser.ChangeNew:
+				fresh = append(fresh, name)
+			}
+		}
+		if len(fresh) > 0 {
+			res.NewOutputs = append(res.NewOutputs, ApproveNewOutputs{Parser: u, Samples: fresh})
+		}
 		files = append(files, ar.Files...)
 		changes = append(changes, ar.Changes...)
 		ar.Files, ar.Changes = nil, []parser.Change{}
 	}
-	if !res.Passed {
+	if !res.Passed || len(res.Parsers) == 0 {
+		res.Passed = res.Passed && len(res.Parsers) > 0
 		return res, nil
 	}
 	if len(files) > 0 {

@@ -306,6 +306,11 @@ func TestAddSampleNearestVersion(t *testing.T) {
 	if _, err := library.AddSample(f, library.ID{Platform: "example-os", SoftwareVersion: "17-6", CommandStem: "show-arp"}, &parser.AddSampleRequest{Name: "lab-9", Text: []byte("x\n"), SoftwareVersion: "17.9", VersionSource: parser.VersionAsserted}, library.AddSampleOptions{BasedOn: "9.9"}); err == nil || !strings.Contains(err.Error(), "no version list of that software version") {
 		t.Errorf("--based-on a version with no list: %v", err)
 	}
+	// S4: unknown is never a base.
+	f["example-os/versions/unknown.yaml"] = &fstest.MapFile{Data: []byte("commands:\n  show-arp:\n    schema: 1\n    template: 1\nsoftware_version: unknown\n")}
+	if _, err := library.AddSample(f, library.ID{Platform: "example-os", SoftwareVersion: "17-6", CommandStem: "show-arp"}, &parser.AddSampleRequest{Name: "lab-9", Text: []byte("x\n"), SoftwareVersion: "17.9", VersionSource: parser.VersionAsserted}, library.AddSampleOptions{BasedOn: "unknown"}); err == nil || !strings.Contains(err.Error(), "unknown is never a base") {
+		t.Errorf("--based-on unknown: %v", err)
+	}
 	// Nothing lower: the nearest higher, 17.12.
 	g := sharedFS(t)
 	renameVersion(g, "1-0", "1.0", "19.0")

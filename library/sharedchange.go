@@ -3,6 +3,7 @@ package library
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"sort"
 	"strings"
 
@@ -11,47 +12,77 @@ import (
 )
 
 // SharedChangeError is the shared-change rule's refusal (ADR 0005): a
-// change to a template or draft revision that other software versions
-// use too must pass gate 1, gate 2 and the approved-output compare for
-// each of them, and these fail with it. WritebackOptions.NewNumber saves
-// the change as a new number instead, for the software versions written.
+// change to a template or draft revision lands in place for the other
+// software versions that use it only when every one of them has samples of
+// the command, no sample of theirs that didn't fail before fails with it,
+// no sample's output changes unless that sample is approved and still
+// passes the compare, and the template's provenance is unchanged but for
+// gottp_version. WritebackOptions.NewNumber saves the change as a new
+// number instead, for the software versions written alone.
 type SharedChangeError struct {
-	// Changed are the shared files the change makes in place, library
-	// paths ("<platform>/commands/<command_stem>/templates/<n>.ttp"),
+	// Changed are the shared files the change would make in place,
+	// library paths ("<platform>/commands/<command_stem>/templates/<n>.ttp"),
 	// sorted.
 	Changed []string
-	// Failing are the software versions' parsers that fail with the
-	// change, sorted by parser.
+	// Failing are the software versions it reaches and why it may not
+	// reach them, sorted by parser, then reason.
 	Failing []SharedFailure
+	// Warnings are, for information, the gate 1 warnings (an allowlist
+	// breach) and load warnings the change would give the versions it
+	// reaches that they don't have now.
+	Warnings []string
 }
 
-// SharedFailure is one software version's parser that a shared change
-// fails: Samples are the samples that passed (or weren't failing) before
-// and fail with it, sorted; empty when the parser as a whole no longer
-// loads or fails a parser-level check.
+// Why a shared change may not reach a software version (SharedFailure).
+const (
+	// SharedFails: a sample that didn't fail before fails with it.
+	SharedFails = "fails"
+	// SharedOutputChanged: a sample's output changes, and it has no
+	// approved output (or no longer passes the compare against it).
+	SharedOutputChanged = "output changed on unapproved sample"
+	// SharedNoSamples: the version has no samples of the command, so
+	// nothing shows the change works for it.
+	SharedNoSamples = "no samples"
+	// SharedProvenance: the change comes with other provenance for the
+	// template than the version has (gottp_version aside): what vouches
+	// for its template would change unasked.
+	SharedProvenance = "provenance change"
+)
+
+// SharedFailure is one software version's parser a shared change reaches
+// and may not: Reason is one of the Shared* reasons, and Samples the
+// samples it concerns, sorted (empty for no samples, a provenance change,
+// or a parser that no longer loads).
 type SharedFailure struct {
 	Parser  string   `json:"parser"`
+	Reason  string   `json:"reason"`
 	Samples []string `json:"samples"`
 }
 
 func (e *SharedChangeError) Error() string {
 	var parts []string
 	for _, f := range e.Failing {
-		if len(f.Samples) == 0 {
-			parts = append(parts, f.Parser)
-			continue
+		why := f.Reason
+		if len(f.Samples) > 0 {
+			why += ": " + strings.Join(f.Samples, ", ")
 		}
-		parts = append(parts, fmt.Sprintf("%s (%s)", f.Parser, strings.Join(f.Samples, ", ")))
+		parts = append(parts, fmt.Sprintf("%s (%s)", f.Parser, why))
 	}
-	return fmt.Sprintf("%s %s shared, and the change fails for %s, which %s it too: a change to a shared template or draft revision must pass gate 1, gate 2 and the compare for every software version that uses it. Change it so it passes for them too, or save it as a new number for the software versions you changed, which leaves it as it is for the others (gottp: --new-number; MCP save_parser: new_number)",
-		strings.Join(e.Changed, " and "), plural(len(e.Changed), "is", "are"), strings.Join(parts, ", "), plural(len(e.Failing), "uses", "use"))
+	msg := fmt.Sprintf("%s %s shared, and the change may not reach %s, which %s it too: a change to a shared template or draft revision lands for every software version that uses it only when each has samples, none of them fails or changes its output unapproved, and the template's provenance stays. Change it so it holds for them too, or save it as a new number for the software versions you changed, which leaves it as it is for the others (gottp: --new-number; MCP save_parser: new_number)",
+		strings.Join(e.Changed, " and "), plural(len(e.Changed), "is", "are"), strings.Join(parts, ", "), plural(len(e.FailingParsers()), "uses", "use"))
+	if len(e.Warnings) > 0 {
+		msg += ". For information, it would also give them these warnings: " + strings.Join(e.Warnings, "; ")
+	}
+	return msg
 }
 
-// FailingParsers are the parsers of Failing.
+// FailingParsers are the parsers of Failing, each once.
 func (e *SharedChangeError) FailingParsers() []string {
-	out := make([]string, 0, len(e.Failing))
+	var out []string
 	for _, f := range e.Failing {
-		out = append(out, f.Parser)
+		if len(out) == 0 || out[len(out)-1] != f.Parser {
+			out = append(out, f.Parser)
+		}
 	}
 	return out
 }
@@ -61,12 +92,6 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
-}
-
-// approves reports whether provenance des approves the template where
-// cur didn't, or at another time: an accepted time it didn't have.
-func approves(cur, des parser.Provenance) bool {
-	return des.Accepted != "" && des.Accepted != cur.Accepted
 }
 
 // claim records that in's write changes template (kind "t") or revision
@@ -129,41 +154,114 @@ func (w *writeback) sharedOthers() map[string][]*claim {
 
 // sharedFailures checks each parser a claimed change reaches but this
 // write doesn't write alike (sharedOthers) before and after the write
-// (out): it fails when a sample that didn't fail before fails after, or
-// the parser no longer loads.
-func (w *writeback) sharedFailures(out []parser.File) ([]SharedFailure, error) {
+// (out), against the shared-change rule (SharedChangeError), and returns
+// why it may not reach each one, with the new warnings it would give them.
+func (w *writeback) sharedFailures(out []parser.File) ([]SharedFailure, []string, error) {
 	others := w.sharedOthers()
 	if len(others) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	after := assemble(guard.OverlayFS(w.a.fsys, out))
 	var failing []SharedFailure
+	var warnings []string
 	for _, dir := range sortedNames(others) {
-		before := sampleStatuses(w.a, dir)
-		now := sampleStatuses(after, dir)
-		if now == nil {
+		fail := func(reason string, samples []string) {
+			failing = append(failing, SharedFailure{Parser: dir, Reason: reason, Samples: append([]string{}, samples...)})
+		}
+		for _, c := range others[dir] {
+			if c.kind != "t" {
+				continue
+			}
+			cur := TemplateEntry{}
+			if cf := w.a.commands[w.a.parsers[dir].platform+"/"+w.a.parsers[dir].stem]; cf != nil && cf.templates != nil {
+				cur = cf.templates.Templates[c.n]
+			}
+			if now, ok := w.entries[fmt.Sprintf("%s/%d", c.cdir, c.n)]; ok && !sameTemplateEntry(cur, now) {
+				fail(SharedProvenance, nil)
+			}
+		}
+		before := checkedParser(w.a, dir)
+		now := checkedParser(after, dir)
+		switch {
+		case now == nil:
 			if before != nil {
-				failing = append(failing, SharedFailure{Parser: dir, Samples: []string{}})
+				fail(SharedFails, nil)
 			}
 			continue
+		case len(now.p.Samples) == 0:
+			fail(SharedNoSamples, nil)
+			continue
 		}
-		f := SharedFailure{Parser: dir, Samples: []string{}}
-		for _, name := range sortedNames(now) {
-			if now[name] == parser.StatusFail && (before == nil || before[name] != parser.StatusFail) {
-				f.Samples = append(f.Samples, name)
+		var fails, changed []string
+		for _, sr := range now.res.Samples {
+			was := ""
+			if before != nil {
+				was = before.status[sr.Sample]
+			}
+			if sr.Status == parser.StatusFail && was != parser.StatusFail {
+				fails = append(fails, sr.Sample)
+				continue
+			}
+			if before == nil || !bytes.Equal(before.output[sr.Sample], now.output[sr.Sample]) {
+				// A changed output is vouched for only by an approved
+				// output it still equals.
+				if !now.approved[sr.Sample] || sr.Status != parser.StatusPass {
+					changed = append(changed, sr.Sample)
+				}
 			}
 		}
-		if len(f.Samples) > 0 {
-			failing = append(failing, f)
+		sort.Strings(fails)
+		sort.Strings(changed)
+		if len(fails) > 0 {
+			fail(SharedFails, fails)
+		}
+		if len(changed) > 0 {
+			fail(SharedOutputChanged, changed)
+		}
+		had := map[string]bool{}
+		if before != nil {
+			for _, x := range before.res.Warnings {
+				had[x.Message] = true
+			}
+		}
+		for _, x := range now.res.Warnings {
+			if !had[x.Message] {
+				warnings = append(warnings, dir+": "+x.Message)
+			}
 		}
 	}
-	return failing, nil
+	had := map[string]bool{}
+	for _, x := range w.a.warnings {
+		had[x.Path+"\x00"+x.Message] = true
+	}
+	for _, x := range after.warnings {
+		if !had[x.Path+"\x00"+x.Message] {
+			warnings = append(warnings, x.Path+": "+x.Message)
+		}
+	}
+	sort.SliceStable(failing, func(i, j int) bool {
+		if failing[i].Parser != failing[j].Parser {
+			return failing[i].Parser < failing[j].Parser
+		}
+		return failing[i].Reason < failing[j].Reason
+	})
+	return failing, warnings, nil
 }
 
-// sampleStatuses checks the parser at the view folder dir of a and
-// returns each sample's status; a parser-level failure fails every
-// sample. Nil when the parser doesn't load or can't be checked.
-func sampleStatuses(a *assembly, dir string) map[string]string {
+// sharedChecked is a parser checked, with each sample's status and output and
+// whether it has an approved output.
+type sharedChecked struct {
+	p        *parser.Parser
+	res      *parser.CheckResult
+	status   map[string]string
+	output   map[string][]byte
+	approved map[string]bool
+}
+
+// checkedParser checks the parser at the view folder dir of a and parses
+// each of its samples; nil when it isn't put together, doesn't load or
+// can't be checked.
+func checkedParser(a *assembly, dir string) *sharedChecked {
 	if a.parsers[dir] == nil {
 		return nil
 	}
@@ -175,16 +273,32 @@ func sampleStatuses(a *assembly, dir string) map[string]string {
 	if c.err != nil {
 		return nil
 	}
-	out := map[string]string{}
-	for _, s := range c.res.Samples {
-		out[s.Sample] = s.Status
+	out := &sharedChecked{p: p, res: c.res, status: map[string]string{}, output: map[string][]byte{}, approved: map[string]bool{}}
+	for _, sr := range c.res.Samples {
+		out.status[sr.Sample] = sr.Status
+	}
+	for _, s := range p.Samples {
+		out.approved[s.Name] = s.Expected != nil
+		var r *parser.ParseResult
+		if len(s.Inputs) > 0 {
+			in := map[string][]byte{}
+			for _, x := range s.Inputs {
+				in[x.Input] = x.Text
+			}
+			r, err = p.ParseInputs(s.Name, in, nil)
+		} else {
+			r, err = p.Parse(s.Name, s.Text, nil)
+		}
+		if err == nil && r != nil {
+			out.output[s.Name] = r.Output
+		}
 	}
 	return out
 }
 
-// sharedChangeError is the refusal of a write whose shared change fails
-// for the parsers failing.
-func (w *writeback) sharedChangeError(failing []SharedFailure) error {
+// sharedChangeError is the refusal of a write whose shared change may not
+// reach the parsers failing.
+func (w *writeback) sharedChangeError(failing []SharedFailure, warnings []string) error {
 	others := w.sharedOthers()
 	set := map[string]bool{}
 	for _, f := range failing {
@@ -196,7 +310,38 @@ func (w *writeback) sharedChangeError(failing []SharedFailure) error {
 			set[fmt.Sprintf("%s/%s/%d%s", c.cdir, sub, c.n, ext)] = true
 		}
 	}
-	changed := sortedNames(set)
-	sort.Strings(changed)
-	return &SharedChangeError{Changed: changed, Failing: failing}
+	return &SharedChangeError{Changed: sortedNames(set), Failing: failing, Warnings: warnings}
+}
+
+// untouched checks that a write (out) leaves every software version it
+// doesn't write as it was: the same template and revision text, and the
+// same template entry. NewNumber's second pass must; anything else is a
+// bug, refused rather than written.
+func (w *writeback) untouched(out []parser.File) error {
+	after := assemble(guard.OverlayFS(w.a.fsys, out))
+	read := func(a *assembly, p *assembledParser) (t, s []byte, e TemplateEntry) {
+		t, _ = fs.ReadFile(a.fsys, fmt.Sprintf("%s/%s/%d.ttp", p.commandDir(), TemplatesDir, p.template))
+		if p.schema != 0 {
+			s, _ = fs.ReadFile(a.fsys, fmt.Sprintf("%s/%s/%d.yang", p.commandDir(), SchemaDir, p.schema))
+		}
+		if c := a.commands[p.platform+"/"+p.stem]; c != nil && c.templates != nil {
+			e = c.templates.Templates[p.template]
+		}
+		return t, s, e
+	}
+	for _, dir := range sortedNames(w.a.parsers) {
+		if w.byDir[dir] != nil {
+			continue
+		}
+		np := after.parsers[dir]
+		if np == nil {
+			return fmt.Errorf("internal error: a new-number write removed %s", dir)
+		}
+		t0, s0, e0 := read(w.a, w.a.parsers[dir])
+		t1, s1, e1 := read(after, np)
+		if !bytes.Equal(t0, t1) || !bytes.Equal(s0, s1) || !sameEntry(e0, e1) {
+			return fmt.Errorf("internal error: a new-number write would still change %s's template or revision; nothing is written", dir)
+		}
+	}
+	return nil
 }

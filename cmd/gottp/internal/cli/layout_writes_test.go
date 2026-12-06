@@ -101,6 +101,27 @@ func TestApproveATemplate(t *testing.T) {
 	if r := run(t, root, "approve", "example-os/commands/show-arp/templates/9"); r.code == 0 || !strings.Contains(r.stderr, "no version list names") {
 		t.Errorf("template 9: %+v", r)
 	}
+	// S1: new outputs are never approved unattended; answered, they are,
+	// and the prompt lists them.
+	g := sharedCopy(t)
+	os.Remove(filepath.Join(g, "example-os/commands/show-arp/expected/1-1/lab-1.json"))
+	if r := runIn(t, g, "", "approve", "--yes", "example-os/commands/show-arp/templates/1"); r.code != 2 || !strings.Contains(r.stderr, "new outputs (example-os/1-1/show-arp: lab-1)") {
+		t.Errorf("--yes with a new output: %+v", r)
+	}
+	if r := runIn(t, g, "", "approve", "--format", "json", "--yes", "example-os/commands/show-arp/templates/1"); r.code != 2 {
+		t.Errorf("json with a new output: %+v", r)
+	}
+	r = runIn(t, g, "yes\n", "approve", "example-os/commands/show-arp/templates/1")
+	if r.code != 0 || !strings.Contains(r.stderr, "with the new outputs of example-os/1-1/show-arp: lab-1") {
+		t.Errorf("answered: %+v", r)
+	}
+	// A changed approved output is refused, pointing to the parser.
+	h := sharedCopy(t)
+	p := filepath.Join(h, "example-os/commands/show-arp/expected/1-1/lab-1.json")
+	os.WriteFile(p, []byte(strings.Replace(readFile(t, p), "Gi0/2", "Gi9/9", 1)), 0o644)
+	if r := runIn(t, h, "", "approve", "--yes", "example-os/commands/show-arp/templates/1"); r.code != 2 || !strings.Contains(r.stderr, "gottp approve example-os/1-1/show-arp") {
+		t.Errorf("a changed output: %+v", r)
+	}
 }
 
 // schema infer on a shared template is held to the shared-change rule.
@@ -132,7 +153,7 @@ func TestMCPSaveParserSharedChange(t *testing.T) {
 	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true})
 	args := map[string]any{"platform": "Example OS", "software_version": "1.0", "command": "show arp", "template": breaks11}
 	r := call(t, cs, "save_parser", args)
-	if !r.isError || !strings.Contains(r.text, "fails gate 1, gate 2 or the compare for example-os/1-1/show-arp") || !strings.Contains(r.text, "new_number") {
+	if !r.isError || !strings.Contains(r.text, "may not reach example-os/1-1/show-arp (fails; provenance change)") || !strings.Contains(r.text, "new_number") {
 		t.Fatalf("refusal: %+v", r)
 	}
 	if readFile(t, filepath.Join(root, "example-os/commands/show-arp/templates/1.ttp")) != old {
@@ -161,6 +182,12 @@ func TestMCPSaveParserSharedChange(t *testing.T) {
 	}
 	if r := call(t, cs, "save_parser", map[string]any{"platform": "Example OS", "software_version": "1.0", "command": "show arp", "template_number": 2, "template": two}); !r.isError || !strings.Contains(r.text, "doesn't use template 2") {
 		t.Errorf("a version that doesn't use it: %+v", r)
+	}
+	// A template more than one version uses needs software_version.
+	g := sharedCopy(t)
+	gs := connect(t, cli.MCPConfig{Library: g, AllowWrite: true})
+	if r := call(t, gs, "save_parser", map[string]any{"platform": "Example OS", "command": "show arp", "template_number": 1, "template": old}); !r.isError || !strings.Contains(r.text, "give software_version") {
+		t.Errorf("template 1, two users: %+v", r)
 	}
 	if r := call(t, cs, "save_parser", map[string]any{"platform": "Example OS", "command": "show arp", "template": two}); !r.isError || !strings.Contains(r.text, "give software_version, or template_number") {
 		t.Errorf("neither: %+v", r)

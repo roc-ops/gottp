@@ -620,11 +620,16 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 				current[r.Digest] = r.Date
 			}
 		}
-		if pr := recordedProblems(lib, plat, mb.groups, module, history[module], current); len(pr) > 0 {
+		records := commandRecords(lib, plat, module)
+		if pr := recordedProblems(plat, mb.groups, module, records, history[module], current); len(pr) > 0 {
 			res.Problems = append(res.Problems, pr...)
 			continue
 		}
-		if err := assignRevisions(mb.groups, history[module], current, exportDate); err != nil {
+		recordedDates := map[string]bool{}
+		for _, r := range records {
+			recordedDates[r.Date] = true
+		}
+		if err := assignRevisions(mb.groups, history[module], current, recordedDates, exportDate); err != nil {
 			problem(path.Join(mb.groups[0].members[0].p.Dir, parser.SchemaFile), "module %s: %v", module, err)
 			continue
 		}
@@ -774,9 +779,16 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 // new ones in software version order (naturalLess of their first folder),
 // each moved a day later while it is taken or in the history. It fails
 // when a date would pass 9999-12-31.
-func assignRevisions(groups []*revisionGroup, hist, current map[string]string, exportDate string) error {
+func assignRevisions(groups []*revisionGroup, hist, current map[string]string, recorded map[string]bool, exportDate string) error {
 	latest := ""
 	for date := range hist {
+		if date > latest {
+			latest = date
+		}
+	}
+	// Every date schema.yaml records for the module, its revision used
+	// now or not: a new draft is dated after all of them.
+	for date := range recorded {
 		if date > latest {
 			latest = date
 		}
@@ -802,6 +814,9 @@ func assignRevisions(groups []*revisionGroup, hist, current map[string]string, e
 		}
 	}
 	taken := map[string]bool{}
+	for date := range recorded {
+		taken[date] = true
+	}
 	var free []*revisionGroup
 	for _, g := range groups {
 		if g.fixed {
@@ -1257,20 +1272,36 @@ func (l *Library) firstPlatformDir() string {
 // the library's records are the module's dates, and the previous bundle
 // stays a check. Two revisions recorded on one day, or a record the
 // previous bundle disagrees with, is a problem naming both.
-func recordedProblems(lib *Library, plat *Platform, groups []*revisionGroup, module string, hist, current map[string]string) []parser.Problem {
+func recordedProblems(plat *Platform, groups []*revisionGroup, module string, records map[int]Publication, hist, current map[string]string) []parser.Problem {
 	var out []parser.Problem
-	byDate := map[string]*revisionGroup{}
+	stem := strings.TrimPrefix(module, parser.CleanName(plat.Config.Platform)+"-")
+	file := path.Join(plat.Dir, CommandsDir, stem, RevisionsFile)
+	// Same-day clashes across every record of the command, its revision
+	// used now or not; two numbers with one schema (one bundle revision)
+	// are one publication.
+	groupOf := map[int]*revisionGroup{}
+	for _, g := range groups {
+		for n := range g.revisions {
+			groupOf[n] = g
+		}
+	}
+	byDate := map[string]int{}
+	for _, n := range sortedNumbers(records) {
+		d := records[n].Date
+		o, seen := byDate[d]
+		if !seen {
+			byDate[d] = n
+			continue
+		}
+		if groupOf[o] != nil && groupOf[o] == groupOf[n] {
+			continue
+		}
+		out = append(out, parser.Problem{Path: file, Message: fmt.Sprintf("revisions %d and %d of %s are both recorded as published on %s: two revisions of one module are never published on the same day. Point the version lists at one of them, or correct the record", o, n, module, d)})
+	}
 	for _, g := range groups {
 		if g.recorded == "" {
 			continue
 		}
-		stem := strings.TrimPrefix(module, parser.CleanName(plat.Config.Platform)+"-")
-		file := path.Join(plat.Dir, CommandsDir, stem, RevisionsFile)
-		if o := byDate[g.recorded]; o != nil {
-			out = append(out, parser.Problem{Path: file, Message: fmt.Sprintf("revisions %d and %d of %s are both recorded as published on %s: two revisions of one module are never published on the same day. Point the version lists at one of them, or record the other on its own day", o.recordedBy, g.recordedBy, module, g.recorded)})
-			continue
-		}
-		byDate[g.recorded] = g
 		if d, ok := current[g.digest]; ok && d != g.recorded {
 			out = append(out, parser.Problem{Path: file, Message: fmt.Sprintf("%s records revision %d of %s as published on %s, but the previous bundle (bundle.yaml) published that schema on %s: the library's record and the previous bundle disagree. Export to the bundle the record came from, or correct the record", RevisionsFile, g.recordedBy, module, g.recorded, d)})
 			continue
@@ -1280,6 +1311,18 @@ func recordedProblems(lib *Library, plat *Platform, groups []*revisionGroup, mod
 		}
 	}
 	return out
+}
+
+// commandRecords are every publication record of a module's command
+// (schema.yaml), by revision number, whether a version list names the
+// revision now or not.
+func commandRecords(lib *Library, plat *Platform, module string) map[int]Publication {
+	stem := strings.TrimPrefix(module, parser.CleanName(plat.Config.Platform)+"-")
+	c := lib.asm.commands[plat.Dir+"/"+stem]
+	if c == nil || c.revisions == nil {
+		return nil
+	}
+	return c.revisions.Revisions
 }
 
 // publications are the publication records of a revision group's draft
