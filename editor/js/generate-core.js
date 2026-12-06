@@ -101,7 +101,18 @@
     //    number, not a phrase of plain words); no value holds the next
     //    "label: value" pair or a legend; a record missing its start line
     //    is no repeating line.
-    // 21: lines of several "label : value" pairs (#601): a padded line's
+    // 21: older follow-ups (#557, #560): only a number or a word with a
+    //    digit is named from the words after it, up to a capitalised
+    //    value word, an all-caps word after the first or a slash word that
+    //    is no unit (a prefix with no word is named prefix); a bracketed
+    //    number with only a unit takes the label before the bracket; a
+    //    month-name date-time reads its year before or after its clock; a
+    //    log line led by a clock among a table's rows (or left of them) is
+    //    a line of its own; repeated sub-headers one space left of their
+    //    block are sections, not slips; list group names are English
+    //    plurals; a template line of one-word parts is matched without
+    //    recursion.
+    // 22: lines of several "label : value" pairs (#601): a padded line's
     //    pairs are each a field, read up to the gap before the next label,
     //    a line per form when the pairs differ; a value that is a list of
     //    "name: value" items is read item by item; a label glued to the
@@ -111,7 +122,7 @@
     //    follow their first word are statements, not a header-less table;
     //    a word between two values beside a list is literal; words of
     //    varying count before one "label:" tail are one value.
-    const GENERATOR_VERSION = 'generate-core/21';
+    const GENERATOR_VERSION = 'generate-core/22';
 
     // ------------------------------------------------------------ samples
 
@@ -259,7 +270,14 @@
     }
 
     function plural(n) {
-        return n.endsWith('s') ? n : n + 's';
+        // A name ending in "s" stays as it is (as before: "mac_address");
+        // so does a participle ("received", "configured"); a consonant and
+        // "y" make "ies"; "sh", "ch" and "x" take "es" after a word's
+        // other letters ("matches", but "chs" for a lead "ch") (#560).
+        if (n.endsWith('s') || /[a-z][^e]ed$/i.test(n)) return n;
+        if (/[^aeiou_]y$/i.test(n)) return n.slice(0, -1) + 'ies';
+        if (/(?:[a-z]{2}(?:sh|ch)|[a-z]x)$/i.test(n)) return n + 'es';
+        return n + 's';
     }
 
     // Separator characters gate 1 accepts in ignore("<separator regex>"),
@@ -735,6 +753,28 @@
         return re + ',?';
     }
 
+    /**
+     * spanRe is a span's pattern: its words' (classRe), one space or more
+     * between them. A month and day then a year and a clock, in either
+     * order ("Dec 03 16:37:44 2019", "Jan 20 2024 14:53:47"), take one
+     * pattern for both orders (#557): a device prints one or the other,
+     * and a template made from one sample must read the other.
+     */
+    function spanRe(ws) {
+        const res = ws.map(classRe);
+        const cls = ws.map(w => w.cls);
+        const m = cls.findIndex((c, k) => c === 'mon' && cls[k + 1] === 'num');
+        if (m >= 0) {
+            const a = m + 2;
+            const pair = (cls[a] === 'year' && cls[a + 1] === 'clock') || (cls[a] === 'clock' && cls[a + 1] === 'year');
+            if (pair) {
+                const clock = res[cls[a] === 'clock' ? a : a + 1];
+                res.splice(a, 2, `(?:\\d{4},? +)?${clock}(?: +\\d{4},?)?`);
+            }
+        }
+        return res.join(' +');
+    }
+
     // A duration of numbers with time units, maybe a clock last: one
     // pattern for every length ("3 days, 4 hours" and "1 year, 2 weeks, …").
     const DURATION_RE = '\\d+ +[A-Za-z]+(?:,? +\\d+ +[A-Za-z]+){0,6}(?:,? +\\d{1,2}:\\d{2}(?::\\d{2})?)?';
@@ -788,7 +828,7 @@
             let suf = word(sp.end - 1).suf;
             // The last word's comma ends the value.
             if (/,$/.test(word(sp.end - 1).core)) suf = ',' + suf;
-            const re = words.slice(i, sp.end).map(classRe).join(' +');
+            const re = spanRe(words.slice(i, sp.end));
             out.push({ text, start: first.start, end: last.end, span: { kind: sp.kind, pre: word(i).pre, suf, re } });
             i = sp.end;
         }
@@ -945,13 +985,17 @@
             // body's first line, between two lines of one indent
             // ("    Dead timer …" / "   Index 1/1, …" / "    First …"), is one
             // more line of the block, not a section over the lines after it
-            // (#530): a slip of one space. A line further out, one ending in
+            // (#530): a slip of one space. A slip occurs once in the block:
+            // lines one space left that repeat, with lines between ("  Queue
+            // 1 stats" … "  Queue 2 stats"), are sub-headers (#560). A line
+            // further out, one ending in
             // ":" ("    RSVP Resv Info:", "  Traffic Statistics for …:"), or
             // one indented by tabs is a section header.
             const n = i + 1 < lines.length ? lines[i + 1] : null;
             const p = i > 0 && lines[i - 1].kind !== 'blank' && lines[i - 1].kind !== 'sep' ? lines[i - 1] : null;
             const outdented = depth > 0 && L.kind === 'data' && p && n && /^ +$/.test(lines[0].indent) && /^ *$/.test(L.indent) &&
-                L.indent.length === lines[0].indent.length - 1 && p.indent.length > L.indent.length && n.indent === p.indent && !/:$/.test(L.tokens[L.tokens.length - 1].text);
+                L.indent.length === lines[0].indent.length - 1 && p.indent.length > L.indent.length && n.indent === p.indent && !/:$/.test(L.tokens[L.tokens.length - 1].text) &&
+                lines.filter(x => x.kind !== 'blank' && x.indent === L.indent).length === 1;
             if (depth < 3 && n && !outdented && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 && !(colonAligned(L, n) && runs[i] >= 3) && !paddedLabels(lines, i) && !rightAligned(L, n) &&
                 (L.kind === 'data' || (L.tokens.length >= 2 && !/\d/.test(n.tokens[0].text)))) {
                 let j = i + 1;
@@ -992,7 +1036,9 @@
                     i = j + rows.length;
                     // A sentence among the rows (prose, #594) is a line of
                     // its own; the rows after it are still the table's.
-                    while (i < lines.length && lines[i].kind === 'data' && lines[i].indent === rows[0].indent && prose(L, lines[i], rows)) {
+                    // (It may sit left of the rows: a log line at the
+                    // start of the line among indented rows, #560.)
+                    while (i < lines.length && lines[i].kind === 'data' && lines[i].indent.length <= rows[0].indent.length && prose(L, lines[i], rows)) {
                         const more = tableRows(lines, i + 1, null, L);
                         if (more.length === 0 || more[0].indent !== rows[0].indent) break;
                         items.push({ kind: 'stmt', line: lines[i] });
@@ -1290,7 +1336,8 @@
      * header that isn't text itself (sentences: license text read as a
      * header and its rows stays as it was). A row whose long first cell
      * pushes its columns together ("Port-channel100 copper link to the
-     * core switch") is no sentence: its first word holds a digit, or it
+     * core switch") is no sentence: its first word holds a digit (but
+     * for a log line's clock, #560), or it
      * starts where the header's first column does and looks like the
      * first word of the rows before it (each of rows).
      */
@@ -1299,7 +1346,9 @@
         const cells = headerCells(head);
         if (cells.length < 2 || n < 5 || n <= cells.length || chunksOf(r).length >= 2 || sentences(head)) return false;
         const first = r.tokens[0];
-        if (/\d/.test(first.text)) return false;
+        // A log line's clock may lead it ("17:20:06 echo: … login failure
+        // for user admin from …", #560).
+        if (/\d/.test(first.text) && wordClass(first.text) !== 'clock') return false;
         if (rows && rows.length && first.start === cells[0].start && rows.every(x => x.tokens[0].start === first.start && looks(x.tokens[0].text) === looks(first.text))) return false;
         return lowerWords(r);
     }
@@ -2086,6 +2135,17 @@
             const v = value(p, t);
             return v !== null && (p.type === 're' ? shapeRegex(p.re) : SIM_TOKEN[p.type]).test(v);
         };
+        // One word per part: matched in a loop, not by recursion (a line of
+        // thousands of words overflowed the stack, #557).
+        if (fixed === parts.length) {
+            const out = [];
+            for (let i = 0; i < parts.length; i++) {
+                spend(1);
+                if (!one(parts[i], toks[i])) return null;
+                if (parts[i].lit === undefined) out.push(value(parts[i], toks[i]));
+            }
+            return out;
+        }
         const failed = new Set();
         const caps = [];
         // The single-spaced run of words from ti: its end (exclusive).
@@ -2351,6 +2411,28 @@
             while (to < parts.length && seg[to] === seg[idx] && parts[to].lit !== undefined) to++;
             const afterAll = parts.slice(at, to).map(nameWord);
             const numeric = ['int', 'sint', 'float'].includes(parts[idx].type);
+            // The words after a value name it only for a number or a word
+            // with a digit ("0.00% packet loss", "33 L2 VLANs"), not an
+            // address or a plain word, and only up to a capitalised value
+            // word, a word with a slash that is no unit, or an all-caps
+            // word past the first ("0 CRC" names its number) (#557): past
+            // those they are a row's other cells ("1 Up Up Very long
+            // description", "192.0.2.0/24 oob UP/UP Static").
+            const nameAfter = [];
+            // (A unit after any value still names it with the label before:
+            // "packets, {{ input_normal_bytes }} bytes", the value maybe "-".)
+            if (!numeric && afterAll.length && afterAll.every(w => w && UNIT_WORD.test(w))) nameAfter.push(...afterAll);
+            if (numeric || parts[idx].type === 'digit') {
+                for (let k = at; k < to; k++) {
+                    const w = afterAll[k - at];
+                    const raw = (parts[k].lit || '').replace(/^[([]+/, '').replace(/[)\],.:;]+$/, '');
+                    // A lower-case value word is skipped ("0 unknown protocol
+                    // drops"); a capitalised one is a cell ("Up").
+                    if (!w && VALUE_WORDS.has(raw) && raw === raw.toLowerCase()) continue;
+                    if (!w || (nameAfter.length > 0 && /^[A-Z][A-Z0-9_-]+$/.test(raw) && !UNIT_WORD.test(raw)) || (/\//.test(raw) && (!UNIT_WORD.test(raw) || raw.split('/').some(x => VALUE_WORDS.has(x.toLowerCase()))))) break;
+                    nameAfter.push(w);
+                }
+            }
             if (numeric && (nextVar || unitVar) && afterAll.length > 0 && (unitVar || (afterAll.length > 1 && INTERVAL_UNIT.test(afterAll[0]))) && before.length === 0 &&
                 (!unitVar || parts[idx + 1].interval)) {
                 out.set(idx, 'load_interval');
@@ -2361,7 +2443,7 @@
                 out.set(idx, 'uptime');
                 return;
             }
-            const after = clean(nextVar ? (UNIT_WORD.test(afterAll[0] || '') ? [afterAll[0]] : []) : afterAll).slice(0, SEGMENT_WORDS);
+            const after = clean(nextVar ? (UNIT_WORD.test(afterAll[0] || '') ? [afterAll[0]] : []) : nameAfter).slice(0, SEGMENT_WORDS);
             // A number opening a bracket, before a plural or a unit and
             // more words: the words after name it ("(988 matches)",
             // "(updated 3 seconds ago)"). A unit alone keeps its label
@@ -2377,7 +2459,17 @@
                 words = before.concat(numeric && after.length === 1 ? after : []);
                 label = before;
             } else if (after.length && !ruleAfter(idx, at)) {
-                words = after.every(w => UNIT_WORD.test(w)) && label.length ? label.concat(after) : after;
+                let lead = label;
+                // A number in brackets with only a unit after it, and no
+                // label before: the words before the bracket name it ("Log
+                // Buffer (8192 bytes):" → log_buffer_bytes, #557).
+                const opens = /^[([]/.test(parts[idx].prefix || '') || (from < idx && /^[([]/.test(parts[from].lit || ''));
+                if (!lead.length && numeric && opens && from > 0) {
+                    let k = from;
+                    while (k > 0 && seg[k - 1] === seg[from - 1] && parts[k - 1].lit !== undefined) k--;
+                    lead = clean(parts.slice(k, from).map(nameWord)).slice(-SEGMENT_WORDS);
+                }
+                words = after.every(w => UNIT_WORD.test(w)) && lead.length ? lead.concat(after) : after;
             }
             out.set(idx, nameOf(words));
         });
@@ -2808,7 +2900,9 @@
                         }
                     }
                     const next = snake(nameWord(parts[idx + 1]));
-                    want = prev || (VALUE_WORDS.has(leadName) ? '' : leadName) || (next && !STOPWORDS.has(next) ? next : '') || cluster.fallbackName || p.spanName || 'value';
+                    // A prefix with no word to name it is named for its type
+                    // ("{{ prefix | PREFIX }} is variably subnetted", #557).
+                    want = prev || (VALUE_WORDS.has(leadName) ? '' : leadName) || (next && !STOPWORDS.has(next) ? next : '') || cluster.fallbackName || p.spanName || (p.type === 'prefix' ? 'prefix' : '') || 'value';
                 }
                 if (shared.has(want) && !inLine.has(shared.get(want))) {
                     p.name = shared.get(want);
@@ -7797,7 +7891,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { simMatch, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
+        _internal: { plural, simMatch, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
