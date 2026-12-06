@@ -642,15 +642,15 @@ func TestGate1AllowlistBreaches(t *testing.T) {
 	}
 }
 
-// Failures marshal to stable JSON with the rule, sample, line numbers and
-// template line.
+// Failures marshal to stable JSON with the rule, sample, line numbers,
+// template line and fingerprint (#621).
 func TestGate1ResultJSON(t *testing.T) {
 	res := gate1(t, generatedV2, "<group name=\"a\">\nslot 1/0 {{ status }}\n</group>\n", map[string]string{"s": "slot 1/0 up\n"})
 	b, err := json.Marshal(res)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"passed":false,"allowlist_version":2,"failures":[{"rule":"uncaptured-digits","message":"digit-bearing token \"1/0\" is not inside a captured variable","sample":"s","lines":[1],"template_line":2,"template_text":"slot 1/0 {{ status }}"}],"warnings":[]}`
+	want := `{"passed":false,"allowlist_version":2,"failures":[{"rule":"uncaptured-digits","message":"digit-bearing token \"1/0\" is not inside a captured variable","sample":"s","lines":[1],"template_line":2,"template_text":"slot 1/0 {{ status }}","fingerprint":"fp1:1e123353c8590445116d325190fb3045"}],"warnings":[]}`
 	if string(b) != want {
 		t.Errorf("JSON:\n got %s\nwant %s", b, want)
 	}

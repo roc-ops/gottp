@@ -223,6 +223,7 @@ func (p *Parser) Approve(opts *ApproveOptions) (*ApproveResult, error) {
 		res.Failures = []Failure{}
 	}
 	sortFailures(res.Failures)
+	r.stamp(res.Failures)
 
 	outputs := map[string][]byte{}
 	for _, s := range samples {

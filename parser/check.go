@@ -232,6 +232,15 @@ type FailureReport struct {
 	// Failures lists every failing rule: the parser-level failures, then
 	// the sample's gate 1, gate 2 and compare failures.
 	Failures []Failure `json:"failures"`
+	// Fingerprint combines the fingerprints of Failures: "fp1:" and 32
+	// hex digits of a SHA-256 over their sorted, de-duplicated
+	// fingerprints, so the same set of problems gets the same key in any
+	// order. Empty when there are no failures.
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// TemplateDigest is "sha256:" and the SHA-256 of template.ttp's
+	// bytes, to count a problem's occurrences across template revisions.
+	// It is part of no fingerprint.
+	TemplateDigest string `json:"template_digest"`
 }
 
 // SetLibrary records the library a check ran over, in the result and in
@@ -320,6 +329,7 @@ func (p *Parser) Check() (*CheckResult, error) {
 		res.Failures = []Failure{}
 	}
 	sortFailures(res.Failures)
+	r.stamp(res.Failures)
 
 	for _, s := range p.Samples {
 		sr, run := r.sample(s, bySample[s.Name], true, len(res.Failures) > 0)
@@ -507,6 +517,7 @@ func (r *engineRun) parserFailures() []Failure {
 	if r.unboundSchema != nil {
 		out = append(out, *r.unboundSchema)
 	}
+	r.stamp(out)
 	return out
 }
 
@@ -535,6 +546,13 @@ func (r *engineRun) sample(s Sample, gate1 []Failure, compare, parserFailed bool
 			st := step(compareFailures(s, run.output))
 			sr.Compare = &st
 		}
+	}
+	r.stamp(sr.Gate1.Failures)
+	if sr.Gate2 != nil {
+		r.stamp(sr.Gate2.Failures)
+	}
+	if sr.Compare != nil {
+		r.stamp(sr.Compare.Failures)
 	}
 	failed := parserFailed || !sr.Gate1.Passed || (sr.Gate2 != nil && !sr.Gate2.Passed) || (sr.Compare != nil && !sr.Compare.Passed)
 	switch {
@@ -606,6 +624,9 @@ func (r *engineRun) report(allowlist int, parserFailures []Failure, s *Sample, s
 			rep.Failures = append(rep.Failures, sr.Compare.Failures...)
 		}
 	}
+	r.stamp(rep.Failures)
+	rep.Fingerprint = combinedFingerprint(rep.Failures)
+	rep.TemplateDigest = templateDigest(r.p.Template)
 	return rep
 }
 
