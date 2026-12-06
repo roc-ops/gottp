@@ -115,9 +115,10 @@ test('the heuristic\'s flush-left route template folds at its tags, not at the l
     // The legend's indented lines don't fold on their own: every fold
     // starts at a tag.
     F.foldingRanges(tpl).forEach(f => assert.match(tl[f.start - 1], /^<[a-z]/, `${f.start}: ${tl[f.start - 1]}`));
-    // Only groups are symbols; the void group has no name.
+    // Only groups are symbols; the void group has no name. (The routes are
+    // one code-column group since #605.)
     const names = F.groupSymbols(tpl).map(s => s.name);
-    assert.ok(names.includes('<group>') && names.includes('info') && names.includes('rows*'), names.join(','));
+    assert.ok(names.includes('<group>') && names.includes('info') && names.includes('routes*'), names.join(','));
 });
 
 test('a multi-line comment folds as a comment, through its --> line', () => {

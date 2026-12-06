@@ -316,11 +316,25 @@ test('a counter line of two values and their labels stays a line of named fields
         '            0 collision',
         '',
     ].join('\n');
-    const { tpl, fail } = await check(bridge, [{ name: 'counters', text }]);
+    const { tpl, r, fail } = await check(bridge, [{ name: 'counters', text }]);
     // Each "N errors   N dropped" line keeps its labels as literal text
-    // (errors, errors_dropped), in every block it is read in.
+    // (errors, errors_dropped), and each is read in its own block: the Rx
+    // and the Tx block of each interface give a record each, its dropped
+    // count a single value (not a list joined across the blocks).
     const lines = tpl.split('\n').filter(l => /\}\} errors \{\{/.test(l));
-    assert.ok(lines.length >= 2, fail);
+    assert.ok(lines.length >= 1, fail);
+    const blocks = r.samples[0].output[0].interface.map(rec => {
+        const got = [];
+        const walk = x => {
+            if (Array.isArray(x)) return x.forEach(walk);
+            if (!x || typeof x !== 'object') return;
+            if (typeof x.errors_dropped === 'number') got.push(x.errors_dropped);
+            Object.values(x).forEach(v => v && typeof v === 'object' && walk(v));
+        };
+        walk(rec);
+        return got;
+    });
+    assert.deepEqual(blocks, [[0, 14], [3, 14]], fail);
     assert.ok(lines.every(l => /\{\{ errors \|/.test(l) && /\{\{ errors_dropped \|/.test(l)), fail);
     assert.doesNotMatch(tpl, /\{\{ col1 \| DIGIT \| to_int \}\} \{\{ col2 \}\} \{\{ col3 \| DIGIT \| to_int \}\} \{\{ col4 \}\}/, fail);
 }));
