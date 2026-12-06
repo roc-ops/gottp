@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"path"
@@ -20,6 +21,13 @@ type Outgoing struct {
 	// all in one parser folder. An acceptance of the library, of that
 	// parser, or of one of these files covers a finding in it. With no
 	// sources, only the library's acceptances (scope library) apply.
+	//
+	// A file made from identical files of several parser folders (a schema
+	// bundle revision several software versions share) is given once per
+	// parser folder, each entry with the same Path and Data and that
+	// folder's sources: it is scanned for each parser's sample values, a
+	// finding is reported once, and it is accepted only when it is
+	// accepted for every entry.
 	Sources []string
 }
 
@@ -60,9 +68,13 @@ func CheckFiles(fsys fs.FS, files []Outgoing) (*Result, error) {
 
 	sorted := append([]Outgoing(nil), files...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
-	for _, f := range sorted {
+	for i, f := range sorted {
 		if !fs.ValidPath(f.Path) {
 			return nil, fmt.Errorf("%q is not a slash-separated relative path", f.Path)
+		}
+		again := i > 0 && sorted[i-1].Path == f.Path
+		if again && (!bytes.Equal(sorted[i-1].Data, f.Data) || len(f.Sources) == 0 || len(sorted[i-1].Sources) == 0) {
+			return nil, fmt.Errorf("%s is given twice, with other data or without sources", f.Path)
 		}
 		c := leafCtx{scoped: true, scopes: []string{}}
 		for i, src := range f.Sources {
@@ -82,7 +94,9 @@ func CheckFiles(fsys fs.FS, files []Outgoing) (*Result, error) {
 		case ".yang":
 			c.mode = modeYANG
 		}
-		res.Files++
+		if !again {
+			res.Files++
+		}
 
 		before := len(s.findings)
 		s.patternPath(f.Path)

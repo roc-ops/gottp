@@ -12,20 +12,21 @@ import (
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
-// BundleSchema is a parser's place in a schema bundle module: the template
-// with its yang= bindings rewritten to name the bundle module, and every
-// module and submodule the bundle module is made of. CheckBundle checks a
-// parser against it in place of its standalone schema.
+// BundleSchema is a parser's place in a schema bundle: the template with
+// its yang= bindings rewritten to name its command's bundle module, and the
+// schema context of its software version, every module revision that
+// software version's version list names. CheckBundle checks a parser
+// against it in place of its standalone schema.
 type BundleSchema struct {
 	// Template is the parser's template with only yang= rewritten
 	// (RebindTemplate).
 	Template []byte
-	// Module is the bundle module the bindings name.
+	// Module is the parser's bundle module, which the bindings name; a
+	// failure report carries its text as the schema.
 	Module string
-	// Submodule is the parser's own submodule; a failure report carries
-	// its text as the schema.
-	Submodule string
-	// Files are the bundle module and all its submodules, by name.
+	// Files are the modules of the schema context, by name: exactly one
+	// revision of each module the software version's list names, Module
+	// among them.
 	Files map[string]string
 }
 
@@ -138,31 +139,30 @@ func RebindTemplate(template []byte, from, to string) ([]byte, error) {
 
 // CheckBundle runs Check with p's template and schema replaced by its place
 // in a schema bundle: b.Template is checked in place of the template, and
-// gate 2 validates against the bundle module b.Module (made of b.Files) in
-// place of the standalone schema. The template must bind to b.Module. A
-// failure report carries b.Template and b's submodule text. It is the
-// proof a schema bundle export runs on every included parser before it
-// returns any file. It never writes.
+// gate 2 validates against the bundle module b.Module, loaded with every
+// module of b.Files (its software version's schema context), in place of
+// the standalone schema. The template must bind to b.Module. A failure
+// report carries b.Template and b.Module's text. It is the proof a schema
+// bundle export runs on every included parser before it returns any file.
+// It never writes.
 func (p *Parser) CheckBundle(b BundleSchema) (*CheckResult, error) {
 	if b.Module == "" || b.Files[b.Module] == "" {
 		return nil, fmt.Errorf("the bundle has no module %q", b.Module)
 	}
-	if _, ok := b.Files[b.Submodule]; !ok {
-		return nil, fmt.Errorf("the bundle has no submodule %q", b.Submodule)
-	}
 	q := *p
 	q.Template = b.Template
-	q.Schema = []byte(b.Files[b.Submodule])
+	q.Schema = []byte(b.Files[b.Module])
 	files := make(map[string]string, len(b.Files))
 	for k, v := range b.Files {
 		files[k] = v
 	}
-	q.bundle = &BundleSchema{Template: b.Template, Module: b.Module, Submodule: b.Submodule, Files: files}
+	q.bundle = &BundleSchema{Template: b.Template, Module: b.Module, Files: files}
 	return q.Check()
 }
 
-// prepareBundle sets up gate 2 against a bundle module (p.bundle) in place
-// of the standalone schema.
+// prepareBundle sets up gate 2 against a bundle module (p.bundle), loaded
+// in its software version's schema context, in place of the standalone
+// schema.
 func (r *engineRun) prepareBundle(b *BundleSchema) {
 	name := b.Module
 	r.module = name
@@ -177,12 +177,12 @@ func (r *engineRun) prepareBundle(b *BundleSchema) {
 	ms := yang.NewModuleSet()
 	for _, n := range names {
 		if err := ms.AddModule(n, b.Files[n]); err != nil {
-			fail(fmt.Sprintf("bundle module %s doesn't load: %v", name, err))
+			fail(fmt.Sprintf("the schema context of bundle module %s doesn't load: module %s: %v", name, n, err))
 			return
 		}
 	}
 	if err := ms.ProcessAllModules(); err != nil {
-		fail(fmt.Sprintf("bundle module %s doesn't load: %v", name, err))
+		fail(fmt.Sprintf("the schema context of bundle module %s doesn't load: %v", name, err))
 		return
 	}
 	r.mods = &gottp.YANGModules{Modules: b.Files}

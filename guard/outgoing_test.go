@@ -68,3 +68,54 @@ func TestCheckFilesScopesToSources(t *testing.T) {
 		t.Error("sources in two parsers should be refused")
 	}
 }
+
+// A file made from identical files of several parsers (a shared schema
+// bundle revision) is given once per parser: its finding is reported once
+// and accepted only when every parser's acceptances cover it.
+func TestCheckFilesSharedFile(t *testing.T) {
+	const value = "10.20.30.40"
+	accept := []byte("format_version: 1\naccepted:\n  - value: " + value + "\n    kind: ipv4\n    scope: parser\n" +
+		"    reason: lab address\n    accepted_by: Example Person\n    accepted_at: 2026-12-01T10:00:00Z\n")
+	lib := fstest.MapFS{
+		"library.yaml":        {Data: []byte("format_version: 1\n")},
+		"p/1/a/manifest.yaml": {Data: []byte("x\n")},
+		"p/1/a/guard.yaml":    {Data: accept},
+		"p/2/a/manifest.yaml": {Data: []byte("x\n")},
+	}
+	text := []byte("container x {\n  description \"edge " + value + "\";\n}\n")
+	shared := func() []guard.Outgoing {
+		return []guard.Outgoing{
+			{Path: "out/m@2026-12-01.yang", Data: text, Sources: []string{"p/1/a/schema.yang"}},
+			{Path: "out/m@2026-12-01.yang", Data: text, Sources: []string{"p/2/a/schema.yang"}},
+		}
+	}
+	res, err := guard.CheckFiles(lib, shared())
+	b, ok := guard.IsBlocked(err)
+	if !ok || len(b.Findings) != 1 || res.Files != 1 {
+		t.Fatalf("one parser's acceptance should not cover the shared file: %v %+v", err, res)
+	}
+	lib["p/2/a/guard.yaml"] = &fstest.MapFile{Data: accept}
+	if res, err := guard.CheckFiles(lib, shared()); err != nil || res.Accepted != 1 || res.Files != 1 {
+		t.Errorf("both parsers accept it: %v %+v", err, res)
+	}
+	// The same path with other data is refused.
+	two := shared()
+	two[1].Data = []byte("other\n")
+	if _, err := guard.CheckFiles(lib, two); err == nil {
+		t.Error("one path with two contents should be refused")
+	}
+}
+
+// A YANG file name, <module>@<revision>.yang (RFC 7950 5.2), is not an
+// email; an address with a date-like domain of another kind still is.
+func TestCheckFilesYANGFileNameIsNoEmail(t *testing.T) {
+	lib := fstest.MapFS{"library.yaml": {Data: []byte("format_version: 1\n")}}
+	files := []guard.Outgoing{{Path: "b/yang/example-os-show-arp@2026-11-15.yang", Data: []byte("module example-os-show-arp {\n}\n")},
+		{Path: "b/bundle.yaml", Data: []byte("file: yang/example-os-show-arp@2026-11-15.yang\n")}}
+	if res, err := guard.CheckFiles(lib, files); err != nil {
+		t.Errorf("a YANG file name flagged: %+v", res.Findings)
+	}
+	if _, err := guard.CheckFiles(lib, []guard.Outgoing{{Path: "x.txt", Data: []byte("ops@2026-11-15.kilo-corp.com\n")}}); err == nil {
+		t.Error("an email should still be found")
+	}
+}

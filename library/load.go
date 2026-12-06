@@ -164,6 +164,34 @@ func (l *libLoader) loadPlatform(dir string) {
 		}
 		l.loadVersion(plat, v, vdir)
 	}
+	if plat != nil {
+		l.checkStems(plat)
+	}
+}
+
+// checkStems refuses a multi-input parser whose name equals a command stem
+// of a single-command parser on the same platform, in any software version
+// folder: a command's schema module is "<platform>-<command_stem>", and a
+// multi-input parser's is "<platform>-<cleaned name>" (ADR 0004), so the
+// two would be one module.
+func (l *libLoader) checkStems(plat *Platform) {
+	single := map[string]string{} // command stem -> the first single-command parser with it
+	var multi []*parser.Parser
+	for _, p := range l.lib.Parsers {
+		if !strings.HasPrefix(p.Dir, plat.Dir+"/") {
+			continue
+		}
+		if p.Manifest.MultiInput() {
+			multi = append(multi, p)
+		} else if _, ok := single[p.Manifest.CommandStem]; !ok {
+			single[p.Manifest.CommandStem] = p.Dir
+		}
+	}
+	for _, p := range multi {
+		if other, ok := single[p.Manifest.CommandStem]; ok {
+			l.fail(join(p.Dir, parser.ManifestFile), "name %q equals the command stem %q of the single-command parser %s on the same platform; both would be the schema module %s-%s (ADR 0004). Rename the multi-input parser", p.Manifest.Name, p.Manifest.CommandStem, other, parser.CleanName(plat.Config.Platform), p.Manifest.CommandStem)
+		}
+	}
 }
 
 // loadVersion loads the parsers of one software version folder. plat is nil

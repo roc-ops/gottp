@@ -4,7 +4,7 @@ Supersedes ADR 0002. A command's schema is a YANG module named `<platform>-<comm
 
 ## Consequences
 
-- A revision is a draft, amended in place as samples widen it, until it is published (the library is tagged or released); after that it never changes, and a later change makes a new revision, flagged non-backwards-compatible when it is one. More samples must not mint revisions.
+- A revision is a draft in the library, amended in place as samples widen it, and is published (immutable) when a schema bundle is exported; after that it never changes, and a later change makes a new revision, flagged non-backwards-compatible when it is one. More samples must not mint revisions.
 - `unknown` is a software version like any other for lookup and validation, is never mixed with a known one, and is never exported.
 - A template and a schema are separate units: a template names the schema revision it fills, and several templates may fill one revision. Anything shared must pass gate 1, gate 2 and the approved-output compare for every software version that uses it.
 - A renamed command has a new command stem and so is a new module; gottp does not track renames.

@@ -52,7 +52,7 @@ func (e *env) exportUsage(w io.Writer) {
 func runExportBundle(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
-	out := fl.String("out", "", "the folder to write the bundles to, one folder per platform (required; outside the library). Point it at the previous bundles: the revision rules (a module's revision moves to the export date when a command is added or removed or its namespace changes, and never goes back) compare against the bundle there, which is replaced. Only the files its bundle.yaml lists are removed; any other file there is refused")
+	out := fl.String("out", "", "the folder to write the bundles to, one folder per platform (required; outside the library). Point it at the previous bundles: every export publishes: a revision keeps its date while the bundle there has its content, any other is dated from the export date, after its module's latest date ever exported, and no module@date ever takes other content. These guarantees hold only when --out is the previously published bundle; a new folder starts a new history. The bundle there is replaced. Only the files its bundle.yaml lists are removed; any other file there is refused")
 	base := fl.String("namespace-base", "", "the schema namespace base (default: each platform's, from platform.yaml or library.yaml)")
 	dryRun := fl.Bool("dry-run", false, "build and prove the bundles, list the files, and write nothing")
 	pos, err := e.parse(fl, args, -1)
@@ -115,6 +115,11 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 		}
 		return broken("%v", err)
 	}
+	if e.format != "json" {
+		for _, w := range res.Warnings {
+			fmt.Fprintf(e.inv.Stderr, "warning: %s: %s\n", w.Path, w.Message)
+		}
+	}
 	if !res.Passed {
 		if e.format == "json" {
 			if err := e.guardedJSON(root, res, res.LibraryID, res.LibraryDigest); err != nil {
@@ -125,6 +130,20 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 		}
 		fmt.Fprintf(e.inv.Stderr, "gottp %s: the bundle can't be built or proved; nothing was written.\n", e.cmd.name)
 		return &exitError{code: ExitCheckFailed}
+	}
+
+	// The JSON output may leave only through the guard: check it before
+	// anything is written, so a block writes nothing.
+	var showJSON func() error
+	if e.format == "json" {
+		show, err := e.checkedJSON(os.DirFS(root), res, res.LibraryID, res.LibraryDigest)
+		if err != nil {
+			if isGuardBlock(err) {
+				fmt.Fprintf(e.inv.Stderr, "gottp %s: nothing was written.\n", e.cmd.name)
+			}
+			return err
+		}
+		showJSON = show
 	}
 
 	// Write: every file, bundle.yaml of each platform last; then remove
@@ -160,8 +179,8 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 		}
 	}
 
-	if e.format == "json" {
-		return e.guardedJSON(root, res, res.LibraryID, res.LibraryDigest)
+	if showJSON != nil {
+		return showJSON()
 	}
 	verb, removed := "wrote", "removed"
 	if *dryRun {
@@ -176,10 +195,19 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 	for _, b := range res.Platforms {
 		e.printf("\nbundle %s (%s), namespace base %s\n", b.Dir, b.Platform, b.NamespaceBase)
 		for _, m := range b.Modules {
-			e.printf("  module %s revision %s: %d %s\n", m.Name, m.Revision, len(m.Submodules), plural(len(m.Submodules), "submodule", "submodules"))
-			if len(m.Removed) > 0 {
-				e.printf("    removed since the previous bundle: %s\n", strings.Join(m.Removed, ", "))
+			e.printf("  module %s: %d %s\n", m.Name, len(m.Revisions), plural(len(m.Revisions), "revision", "revisions"))
+			for _, r := range m.Revisions {
+				e.printf("    revision %s: %s\n", r.Date, strings.Join(r.SoftwareVersions, ", "))
 			}
+			if len(m.Removed) > 0 {
+				e.printf("    revisions removed since the previous bundle: %s\n", strings.Join(m.Removed, ", "))
+			}
+		}
+		if len(b.Removed) > 0 {
+			e.printf("  modules removed since the previous bundle: %s\n", strings.Join(b.Removed, ", "))
+		}
+		for _, v := range b.Versions {
+			e.printf("  version list %s: software version %s, %d %s\n", v.List, v.SoftwareVersion, len(v.Modules), plural(len(v.Modules), "module", "modules"))
 		}
 		for _, s := range b.Skipped {
 			e.printf("  skipped %s: %s\n", s.Parser, s.Reason)

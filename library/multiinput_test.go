@@ -452,6 +452,13 @@ func multiInputBundleFS(t *testing.T) fstest.MapFS {
 // single-command parsers of its platform and version, including one of its
 // own commands, with no name clash; the bundle's YANG loads; and the proof
 // validates each of its sample sets' approved output against the bundle.
+// A multi-input parser is one module "<platform>-<command_stem>" (its
+// command stem is its cleaned name), with its one container
+// <command_stem>, exactly like a single-command parser (ADR 0004): it is
+// bundled next to the single-command parsers of its platform, including one
+// of its own commands, with no name clash; its module loads in its
+// software version's schema context; and the proof validates each of its
+// sample sets' approved output in it.
 func TestExportBundleCarriesMultiInputParser(t *testing.T) {
 	f := multiInputBundleFS(t)
 	res := mustExport(t, f, exportOpts("example-os"))
@@ -460,10 +467,10 @@ func TestExportBundleCarriesMultiInputParser(t *testing.T) {
 		t.Errorf("skipped %+v", plat.Skipped)
 	}
 	wantIncluded := []library.BundleParser{
-		{Module: "example-os-1-2-3-a", Parser: multiInputParser, Submodule: "example-os-1-2-3-a-interfaces-with-version", Template: "templates/" + multiInputParser + ".ttp",
+		{Module: "example-os-interfaces-with-version", Parser: multiInputParser, Revision: "2026-12-02", Template: "templates/" + multiInputParser + ".ttp",
 			Name: "interfaces with version", Inputs: map[string]string{"interfaces": "show interfaces brief", "version": "show version"}},
-		{Module: "example-os-1-2-3-a", Parser: "example-os/1-2-3-a/show-interfaces-brief", Submodule: "example-os-1-2-3-a-show-interfaces-brief", Template: "templates/example-os/1-2-3-a/show-interfaces-brief.ttp"},
-		{Module: "example-os-1-2-3-a", Parser: singleParser, Submodule: "example-os-1-2-3-a-show-version", Template: "templates/" + singleParser + ".ttp"},
+		{Module: "example-os-show-interfaces-brief", Parser: "example-os/1-2-3-a/show-interfaces-brief", Revision: "2026-12-02", Template: "templates/example-os/1-2-3-a/show-interfaces-brief.ttp"},
+		{Module: "example-os-show-version", Parser: singleParser, Revision: "2026-12-02", Template: "templates/" + singleParser + ".ttp"},
 	}
 	if !reflect.DeepEqual(plat.Included, wantIncluded) {
 		t.Errorf("included:\n got %+v\nwant %+v", plat.Included, wantIncluded)
@@ -472,24 +479,23 @@ func TestExportBundleCarriesMultiInputParser(t *testing.T) {
 
 	// bundle.yaml tells a consumer which command feeds each of the
 	// multi-input parser's inputs (its template routes input=), and names
-	// it; a single-command parser's entry is as in format_version 1, with
-	// neither key.
+	// it; a single-command parser's entry has neither key.
 	wantManifest := `included:
   - inputs:
       interfaces: show interfaces brief
       version: show version
-    module: example-os-1-2-3-a
+    module: example-os-interfaces-with-version
     name: interfaces with version
     parser: example-os/1-2-3-a/interfaces-with-version
-    submodule: example-os-1-2-3-a-interfaces-with-version
+    revision: "2026-12-02"
     template: templates/example-os/1-2-3-a/interfaces-with-version.ttp
-  - module: example-os-1-2-3-a
+  - module: example-os-show-interfaces-brief
     parser: example-os/1-2-3-a/show-interfaces-brief
-    submodule: example-os-1-2-3-a-show-interfaces-brief
+    revision: "2026-12-02"
     template: templates/example-os/1-2-3-a/show-interfaces-brief.ttp
-  - module: example-os-1-2-3-a
+  - module: example-os-show-version
     parser: example-os/1-2-3-a/show-version
-    submodule: example-os-1-2-3-a-show-version
+    revision: "2026-12-02"
     template: templates/example-os/1-2-3-a/show-version.ttp
 `
 	if got := files["example-os/bundle.yaml"]; !strings.Contains(got, wantManifest) {
@@ -497,10 +503,7 @@ func TestExportBundleCarriesMultiInputParser(t *testing.T) {
 	}
 	// A bundle.yaml with these keys is a previous bundle the next export
 	// reads (strictly): re-exporting over it changes nothing.
-	prev := fstest.MapFS{}
-	for _, file := range res.Files {
-		prev[file.Path] = &fstest.MapFile{Data: file.Data}
-	}
+	prev := previousOf(res)
 	if _, err := library.PreviousBundleFiles(prev, "example-os"); err != nil {
 		t.Fatalf("PreviousBundleFiles: %v", err)
 	}
@@ -509,55 +512,31 @@ func TestExportBundleCarriesMultiInputParser(t *testing.T) {
 	if again := mustExport(t, f, opts); !reflect.DeepEqual(again.Files, res.Files) {
 		t.Errorf("re-exporting over the bundle changed it")
 	}
-	wantModule := `module example-os-1-2-3-a {
-  yang-version 1.1;
-  namespace urn:gottp:parser:example-os:1-2-3-a;
-  prefix example-os-1-2-3-a;
-
-  include example-os-1-2-3-a-interfaces-with-version {
-    revision-date 2026-11-20;
-  }
-  include example-os-1-2-3-a-show-interfaces-brief {
-    revision-date 2026-11-10;
-  }
-  include example-os-1-2-3-a-show-version {
-    revision-date 2026-11-01;
-  }
-
-  revision 2026-11-20;
-}
-`
-	if got := files["example-os/yang/example-os-1-2-3-a.yang"]; got != wantModule {
-		t.Errorf("module:\n%s\nwant:\n%s", got, wantModule)
-	}
-	sub := files["example-os/yang/example-os-1-2-3-a-interfaces-with-version.yang"]
+	mod := files["example-os/yang/example-os-interfaces-with-version@2026-12-02.yang"]
 	for _, want := range []string{
-		"submodule example-os-1-2-3-a-interfaces-with-version {\n",
+		"module example-os-interfaces-with-version {\n  yang-version 1.1;\n  namespace urn:gottp:parser:example-os:interfaces-with-version;\n  prefix example-os-interfaces-with-version;\n\n  revision 2026-12-02;\n",
 		"\n  container interfaces-with-version {\n    config false;\n    list interfaces {\n",
 		"\n    list ver {\n",
 	} {
-		if !strings.Contains(sub, want) {
-			t.Errorf("submodule has no %q:\n%s", want, sub)
+		if !strings.Contains(mod, want) {
+			t.Errorf("module has no %q:\n%s", want, mod)
 		}
 	}
 	tmpl := files["example-os/templates/"+multiInputParser+".ttp"]
 	for _, want := range []string{
-		`<group name="interfaces*" input="interfaces" yang="example-os-1-2-3-a:interfaces-with-version/interfaces">`,
-		`<group name="ver" input="version" yang="example-os-1-2-3-a:interfaces-with-version/ver">`,
+		`<group name="interfaces*" input="interfaces" yang="example-os-interfaces-with-version:interfaces-with-version/interfaces">`,
+		`<group name="ver" input="version" yang="example-os-interfaces-with-version:interfaces-with-version/ver">`,
 	} {
 		if !strings.Contains(tmpl, want) {
 			t.Errorf("template has no %q:\n%s", want, tmpl)
 		}
 	}
 
-	// The bundle's YANG loads: the module with its submodules.
-	subs := map[string]string{}
-	for _, s := range res.Platforms[0].Modules[0].Submodules {
-		subs[s.Name] = files["example-os/yang/"+s.Name+".yang"]
-	}
-	if err := parser.CheckYANGModule("example-os-1-2-3-a", wantModule, subs); err != nil {
+	// The module loads on its own.
+	if err := parser.CheckYANGModule("example-os-interfaces-with-version", mod, nil); err != nil {
 		t.Errorf("the bundle module doesn't load: %v", err)
 	}
+	checkVersionList(t, files, "example-os", plat.Versions[0])
 
 	// The proof ran every sample set of the multi-input parser against
 	// the bundle: gate 2 and the compare with its approved output.
@@ -574,6 +553,35 @@ func TestExportBundleCarriesMultiInputParser(t *testing.T) {
 		if s.Status != parser.StatusPass || s.Gate2 == nil || !s.Gate2.Passed || s.Compare == nil || !s.Compare.Passed {
 			t.Errorf("proof of %s: %+v", s.Sample, s)
 		}
+	}
+}
+
+// A multi-input parser's name that equals a command stem of a
+// single-command parser on the same platform, in any software version
+// folder, is a load error: both would be one module (ADR 0004).
+func TestLoadRefusesMultiInputNameThatIsACommandStem(t *testing.T) {
+	f := multiInputFS(t)
+	f["example-os/2-0/interfaces-with-version/manifest.yaml"] = &fstest.MapFile{Data: []byte(bundleManifest("Example OS", "2.0", "interfaces with version", "interfaces-with-version"))}
+	f["example-os/2-0/interfaces-with-version/template.ttp"] = &fstest.MapFile{Data: []byte(tmplInterfaces)}
+	f["example-os/2-0/interfaces-with-version/samples/edge-1.txt"] = &fstest.MapFile{Data: []byte(sampleIfaces)}
+	_, err := library.Load(f)
+	var le *parser.LoadError
+	if !errors.As(err, &le) || len(le.Problems) != 1 {
+		t.Fatalf("want one load problem, got %v", err)
+	}
+	p := le.Problems[0]
+	if p.Path != multiInputParser+"/manifest.yaml" || !strings.Contains(p.Message, `name "interfaces with version" equals the command stem "interfaces-with-version" of the single-command parser example-os/2-0/interfaces-with-version`) ||
+		!strings.Contains(p.Message, "example-os-interfaces-with-version") {
+		t.Errorf("problem: %s: %s", p.Path, p.Message)
+	}
+	// On another platform the same stem is no clash.
+	g := multiInputFS(t)
+	g["other-os/platform.yaml"] = &fstest.MapFile{Data: []byte("platform: Other-OS\n")}
+	g["other-os/9-0/interfaces-with-version/manifest.yaml"] = &fstest.MapFile{Data: []byte(bundleManifest("Other-OS", "9.0", "interfaces with version", "interfaces-with-version"))}
+	g["other-os/9-0/interfaces-with-version/template.ttp"] = &fstest.MapFile{Data: []byte(tmplInterfaces)}
+	g["other-os/9-0/interfaces-with-version/samples/edge-1.txt"] = &fstest.MapFile{Data: []byte(sampleIfaces)}
+	if _, err := library.Load(g); err != nil {
+		t.Errorf("another platform's stem: %v", err)
 	}
 }
 
