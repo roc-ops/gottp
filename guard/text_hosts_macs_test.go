@@ -22,6 +22,7 @@ func TestScanFlagsTextHostNamesAndBareMACs(t *testing.T) {
 	}{
 		{"host in a sample", pdir + "/samples/edge-1.txt", "ntp server core1.acme-cable.net\n", guard.KindHostname, "core1.acme-cable.net", 1, 12},
 		{"host in notes", pdir + "/notes.md", "Captured from\ncmts01.core.acme-cable.net\n", guard.KindHostname, "cmts01.core.acme-cable.net", 2, 1},
+		{"domain in a sample", pdir + "/samples/edge-1.txt", "ip domain-name acme-cable.net\n", guard.KindHostname, "acme-cable.net", 1, 16},
 		{"bare MAC in a sample", pdir + "/samples/edge-1.txt", "Chassis Id: 3c22fb102030\n", guard.KindMAC, "3c22fb102030", 1, 13},
 		{"bare MAC in notes", pdir + "/notes.md", "bridge 3C22FB102030\n", guard.KindMAC, "3C22FB102030", 1, 8},
 	} {
@@ -57,7 +58,7 @@ func TestScanFlagsTextHostNamesAndBareMACs(t *testing.T) {
 // and the guard.
 func TestAnonymizeTextHostNamesAndBareMACs(t *testing.T) {
 	tmpl := "<group name=\"peers*\">\npeer {{ peer | re(\"\\\\S+\") }} chassis {{ chassis | re(\"[0-9a-f]{12}\") }}\n</group>\n"
-	text := "peer core1.acme-cable.net chassis 3c22fb102030\npeer edge2.acme-cable.net chassis 3c22fb102031\n"
+	text := "peer core1.acme-cable.net chassis 3c22fb102030\npeer acme-cable.net chassis 3c22fb102031\n"
 	f := fstest.MapFS{
 		"library.yaml":                  {Data: []byte("format_version: 1\nid: 0b9f6a1c-3d2e-4f50-8a7b-6c5d4e3f2a10\nname: lab\n")},
 		"example-os/platform.yaml":      {Data: []byte("platform: Example OS\n")},
@@ -72,6 +73,9 @@ func TestAnonymizeTextHostNamesAndBareMACs(t *testing.T) {
 	res := anonymize(t, f)
 	if res.Refused {
 		t.Fatalf("refused: %+v\n%+v", res.Failures, res.Report)
+	}
+	if dom := fakeOf(t, res, "acme-cable.net"); !regexp.MustCompile(`^[a-z]+-[a-z]+\.net$`).MatchString(dom) {
+		t.Fatalf("domain fake %q doesn't keep the shape", dom)
 	}
 	host := fakeOf(t, res, "core1.acme-cable.net")
 	if !regexp.MustCompile(`^[a-z]+[0-9]\.[a-z]+-[a-z]+\.net$`).MatchString(host) || host == "core1.acme-cable.net" {

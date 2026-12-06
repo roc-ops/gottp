@@ -250,6 +250,7 @@ func TestParseOutsideSampleGuardsHostNamesAndBareMACs(t *testing.T) {
 	for name, c := range map[string]struct{ variable, sample, value, kind string }{
 		"dotted host": {`{{ peer | re("\\S+") }}`, "Gi0/0 core1.acme-cable.net up\n", "core1.acme-cable.net", "hostname"},
 		"bare MAC":    {`{{ peer | re("[0-9a-f]{12}") }}`, "Gi0/0 3c22fb102030 up\n", "3c22fb102030", "mac"},
+		"domain":      {`{{ peer | re("\\S+") }}`, "Gi0/0 acme-cable.net up\n", "acme-cable.net", "hostname"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, _ := parseLibrary(t)

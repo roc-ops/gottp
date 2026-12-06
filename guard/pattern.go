@@ -247,7 +247,9 @@ var dottedHostRe = regexp.MustCompile(`[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_]
 // token (nothing but a final "." of a sentence or a root after it, and no
 // letter, digit, "-", "_" or "." before it) of three labels or more whose
 // last label is letters only, 2 to 63 of them (TLD-like) and whose first
-// label holds a letter. So a dotted version (7.0.3.I7, 16.12.04), an
+// label holds a letter; or of two labels (acme-cable.net, an operator's
+// own domain) whose last is a domain's top-level domain (domainTLD) and
+// no file extension (shortFileExts: notes.md, libv2lin.so). So a dotted version (7.0.3.I7, 16.12.04), an
 // interface and its subinterface (Gi0/0.100, Bundle-Ether1.10), an OID and
 // an address are no candidates. Left out: a name whose last label is a
 // common file extension (fileExts: nxos.9.3.8.bin, image.SPA.bin), a
@@ -269,7 +271,10 @@ func dottedHostHits(line string, prior []hit) []hit {
 		}
 		v := line[s:e]
 		labels := strings.Split(v, ".")
-		if len(labels) < 3 || !dottedHostName(labels) {
+		if len(labels) < 2 || !dottedHostName(labels) {
+			continue
+		}
+		if last := strings.ToLower(labels[1]); len(labels) == 2 && (!domainTLD(last) || shortFileExts[last]) {
 			continue
 		}
 		if documentationDomain(v) || publicHosts[strings.ToLower(v)] || within(s, len(v), prior) {
@@ -282,14 +287,19 @@ func dottedHostHits(line string, prior []hit) []hit {
 
 // publicHosts are vendors' public host names that devices print in their
 // banners and version text (Cisco's "http://www.cisco.com/techsupport",
-// the GPL notices' www.gnu.org): they name the vendor, not the network,
-// and are left out of the dotted host name rule.
+// the GPL notices' www.gnu.org), and their two-label domains (cisco.com,
+// opensource.org): they name the vendor, not the network, and are left
+// out of the dotted host name rule.
 var publicHosts = map[string]bool{
 	"www.cisco.com": true, "smartreceiver.cisco.com": true, "tools.cisco.com": true,
 	"www.gnu.org": true, "www.opensource.org": true, "www.fsf.org": true,
 	"www.juniper.net": true, "www.arista.com": true, "www.huawei.com": true,
 	"www.extremenetworks.com": true, "www.al-enterprise.com": true, "www.arubanetworks.com": true,
 	"www.paloaltonetworks.com": true, "www.fortinet.com": true, "www.nokia.com": true,
+	"cisco.com": true, "gnu.org": true, "opensource.org": true, "fsf.org": true,
+	"juniper.net": true, "arista.com": true, "huawei.com": true, "extremenetworks.com": true,
+	"al-enterprise.com": true, "arubanetworks.com": true, "paloaltonetworks.com": true,
+	"fortinet.com": true, "nokia.com": true,
 }
 
 // dottedHostName reports whether the labels of a dotted token read as a
@@ -351,16 +361,53 @@ func isLetterRune(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <=
 // lan, corp, internal, ...), zz (the fixtures' invented one) and
 // moreTLDs.
 func knownTLD(l string) bool {
-	return keptTLDs[l] || domainSuffixes[l] || moreTLDs[l] || l == "zz"
+	return publicTLD(l) || domainSuffixes[l] || internalSuffixes[l]
 }
 
-// moreTLDs are more last labels that mark a dotted host name on their own:
-// common generic top-level domains and internal suffixes beyond keptTLDs.
-var moreTLDs = map[string]bool{
+// publicTLD reports whether a last label (lower case) is a top-level
+// domain of the public DNS (or zz, the fixtures' invented country code):
+// the ones the anonymizer keeps (keptTLDs) and moreGTLDs.
+func publicTLD(l string) bool {
+	return keptTLDs[l] || moreGTLDs[l] || l == "zz"
+}
+
+// domainTLD reports whether a last label (lower case) makes a two-label
+// token a domain (acme-cable.net, rob.se): a top-level domain the
+// anonymizer keeps (keptTLDs: com, net, org, edu, gov, mil, int, arpa and
+// the country codes), less the country codes that are English words or
+// common abbreviations in variable names (keyWordTLDs: as, id, in, is,
+// ...), or zz. A dotted variable path (interfaces.name, bgp.as,
+// system.id, ver.dev) in a manifest's sensitive map or a template is no
+// domain, so the word-like generic domains (moreGTLDs: name, dev, app,
+// ...) aren't taken either.
+func domainTLD(l string) bool {
+	return l == "zz" || (keptTLDs[l] && !keyWordTLDs[l])
+}
+
+// keyWordTLDs are country codes that are English words or abbreviations
+// common as the last part of a dotted variable path (bgp.as, system.id).
+var keyWordTLDs = map[string]bool{
+	"as": true, "at": true, "by": true, "do": true, "id": true, "in": true, "is": true,
+	"it": true, "me": true, "my": true, "no": true, "so": true, "to": true, "us": true,
+}
+
+// moreGTLDs are common generic top-level domains beyond keptTLDs.
+var moreGTLDs = map[string]bool{
 	"info": true, "biz": true, "name": true, "pro": true, "cloud": true, "app": true, "dev": true,
 	"online": true, "site": true, "tech": true, "network": true, "systems": true, "services": true,
+}
+
+// internalSuffixes are more last labels networks use inside, beyond
+// domainSuffixes.
+var internalSuffixes = map[string]bool{
 	"mgmt": true, "lab": true, "priv": true, "private": true, "domain": true, "office": true,
 }
+
+// shortFileExts are file extensions that are also country-code top-level
+// domains. A two-label name ending in one is a file (notes.md, setup.py,
+// libv2lin.so, AR610-V300R021C00SPC200.cc), not a domain; a name of three
+// labels or more ending in one is still a host name.
+var shortFileExts = map[string]bool{"md": true, "py": true, "sh": true, "pl": true, "ps": true, "so": true, "cc": true, "rs": true}
 
 // fileExts are file extensions: a dotted token ending in one is a file
 // name, not a host name. Extensions that are also country-code top-level

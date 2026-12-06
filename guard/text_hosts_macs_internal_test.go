@@ -41,7 +41,19 @@ func TestTextHostNamesAndBareMACs(t *testing.T) {
 		{"Technical Support: http://www.cisco.com/techsupport", nil},
 		{"ffff.ffff.ffff bbbb.bbbb.ffff", nil},
 		{"system.name.len lxc.cgroup.devices.allow port.desc.data", nil},
-		{"domain acme-cable.net", nil},
+		// Two-label names: an operator's own domain under a known
+		// top-level domain is flagged.
+		{"ip domain-name acme-cable.net", []want{{KindHostname, "acme-cable.net"}}},
+		{"Welcome to ACME-Cable.DE.", []want{{KindHostname, "ACME-Cable.DE"}}},
+		{"fqdn rob.se", []want{{KindHostname, "rob.se"}}},
+		{"domain lab.zz", []want{{KindHostname, "lab.zz"}}},
+		// Not two-label domains: file names (country-code extensions too),
+		// dotted variable paths, an internal suffix alone, documentation
+		// and vendor domains.
+		{"see notes.md, setup.py, run.sh, Build.PL, out.ps, libv2lin.so, flash:/AR610-V300R021C00SPC200.cc, main.rs, config.txt", nil},
+		{"interfaces.name bgp.as system.id ver.dev vlan.id peer.to x.in", nil},
+		{"corp.local sw1.lab rtr.internal", nil},
+		{"example.com example.net test.example cisco.com opensource.org gnu.org juniper.net arista.com", nil},
 		{"rtr1.corp-lab.zz-x core.lab.netx a.rtr1.corp.zz9", nil},
 		// Not bare MACs: digits only, letters only, glued, longer runs,
 		// a UUID's last group, a multicast MAC, a secret's value.
