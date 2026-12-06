@@ -97,7 +97,7 @@ Example OS Software, Version {{ version }}
 	if string(res.Template) != wantTmpl {
 		t.Errorf("template:\n%s\nwant:\n%s", res.Template, wantTmpl)
 	}
-	g2, err := p.Gate2()
+	g2, err := runGate2(t, p)
 	if err != nil || !g2.Passed {
 		t.Fatalf("gate 2 after infer: %v %+v", err, g2)
 	}
@@ -165,7 +165,7 @@ func TestInferSchemaMultiInputNoMerge(t *testing.T) {
 			t.Errorf("template has no %q:\n%s", want, res.Template)
 		}
 	}
-	if g2, err := p.Gate2(); err != nil || !g2.Passed {
+	if g2, err := runGate2(t, p); err != nil || !g2.Passed {
 		t.Fatalf("gate 2 after infer: %v %+v", err, g2)
 	}
 }
@@ -209,7 +209,7 @@ peer {{ peer }} is {{ state }}
 	if n := strings.Count(string(res.Schema), "list left {"); n != 1 {
 		t.Errorf("schema has %d lists left:\n%s", n, res.Schema)
 	}
-	if g2, err := p.Gate2(); err != nil || !g2.Passed {
+	if g2, err := runGate2(t, p); err != nil || !g2.Passed {
 		t.Fatalf("gate 2 after infer: %v %+v", err, g2)
 	}
 }

@@ -97,7 +97,7 @@ func (f fixture) load(t *testing.T) *parser.Parser {
 
 func gate2(t *testing.T, f fixture) *parser.Gate2Result {
 	t.Helper()
-	res, err := f.load(t).Gate2()
+	res, err := runGate2(t, f.load(t))
 	if err != nil {
 		t.Fatalf("Gate2: %v", err)
 	}

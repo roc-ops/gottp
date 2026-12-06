@@ -64,6 +64,7 @@ func checkResultJSON(t *testing.T, def string, v any) {
 	if err := resultSchema(t, def).Validate(doc); err != nil {
 		t.Fatalf("%T JSON doesn't fit the published result schema: %v\n%s", v, err, b)
 	}
+	recordGate2(t, v)
 }
 
 // The schema rejects documents that break it, so passing means something.

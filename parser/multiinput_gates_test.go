@@ -276,7 +276,7 @@ func gate2Of(t *testing.T, f fstest.MapFS) *parser.Gate2Result {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := p.Gate2()
+	res, err := runGate2(t, p)
 	if err != nil {
 		t.Fatal(err)
 	}
