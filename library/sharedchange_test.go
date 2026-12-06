@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/roc-ops/gottp/library"
 	"github.com/roc-ops/gottp/parser"
@@ -187,4 +188,78 @@ func sorted(s []string) []string {
 		}
 	}
 	return out
+}
+
+// A save addressed to template 1 (platform + command + number) is held to
+// the rule for every version that uses it.
+func TestWriteTemplate(t *testing.T) {
+	f := sharedFS(t)
+	ref, err := library.ParseTemplateRef(sharedCmd + "/templates/1.ttp")
+	if err != nil || ref != (library.TemplateRef{Platform: "example-os", CommandStem: "show-arp", Number: 1}) {
+		t.Fatalf("%+v %v", ref, err)
+	}
+	lib, _ := library.Load(f)
+	if got := lib.Users(ref); !reflect.DeepEqual(got, []string{shared10, shared11}) {
+		t.Errorf("users %v", got)
+	}
+	old := string(f[sharedCmd+"/templates/1.ttp"].Data)
+	ok := strings.Replace(old, "{{ interface }}", "{{ interface | WORD }}", 1)
+	real, err := library.WriteTemplate(f, ref, []byte(ok), nil)
+	if err != nil || len(real) != 1 || real[0].Path != sharedCmd+"/templates/1.ttp" {
+		t.Fatalf("%v %v", real, err)
+	}
+	// Breaking 1.0, the version it is written through, is refused too.
+	breaks10 := strings.Replace(old, "{{ interface }}", `{{ interface | re("Gi0/2") }}`, 1)
+	_, err = library.WriteTemplate(f, ref, []byte(breaks10), nil)
+	var se *library.SharedChangeError
+	if !errors.As(err, &se) || !reflect.DeepEqual(se.FailingParsers(), []string{shared10}) {
+		t.Fatalf("err = %v", err)
+	}
+	real, err = library.WriteTemplate(f, ref, []byte(breaks10), nil, library.WritebackOptions{KeepFailing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(f, real)
+	lib, err = library.Load(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lib.RealPath(shared10 + "/template.ttp"); got != sharedCmd+"/templates/3.ttp" || string(f[got].Data) != old {
+		t.Errorf("1.0 is on %s", got)
+	}
+	if got := lib.RealPath(shared11 + "/template.ttp"); got != sharedCmd+"/templates/1.ttp" || string(f[got].Data) != breaks10 {
+		t.Errorf("1.1 is on %s", got)
+	}
+	for _, bad := range []string{"example-os/1-0/show-arp", sharedCmd + "/templates/0", sharedCmd + "/templates/x.ttp", "example-os/commands/Show/templates/1"} {
+		if _, err := library.ParseTemplateRef(bad); err == nil {
+			t.Errorf("%s: no error", bad)
+		}
+	}
+}
+
+// Approving template 1 approves every version that uses it, in place.
+func TestApproveTemplate(t *testing.T) {
+	f := sharedFS(t)
+	replaceIn(f, sharedCmd+"/templates.yaml", "      accepted: \"2026-12-06T10:00:00Z\"\n    schema: 1\n", "    schema: 1\n")
+	ref, _ := library.ParseTemplateRef(sharedCmd + "/templates/1")
+	res, err := library.ApproveTemplate(f, ref, library.ApproveOptions{GottpVersion: "v0.6.0", Accepted: mustTime("2026-12-08T09:00:00Z")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Passed || len(res.Parsers) != 2 {
+		t.Fatalf("%+v", res)
+	}
+	apply(f, res.Files)
+	tc, _ := library.ParseTemplatesConfig(f[sharedCmd+"/templates.yaml"].Data)
+	if tc.Templates[1].Provenance.Accepted != "2026-12-08T09:00:00Z" || len(tc.Templates) != 2 {
+		t.Errorf("templates.yaml:\n%s", f[sharedCmd+"/templates.yaml"].Data)
+	}
+}
+
+func mustTime(s string) time.Time {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		panic(err)
+	}
+	return t
 }

@@ -66,6 +66,7 @@ func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]par
 		o.CommandWide = o.CommandWide || x.CommandWide
 		o.InMemory = o.InMemory || x.InMemory
 		o.KeepFailing = o.KeepFailing || x.KeepFailing
+		o.checkWriters = o.checkWriters || x.checkWriters
 	}
 	a := assemble(fsys)
 	if len(a.problems) > 0 && !o.InMemory {
@@ -125,6 +126,10 @@ type WritebackOptions struct {
 	// template or revision as it was, under a new number (only its version
 	// list is repointed).
 	KeepFailing bool
+	// checkWriters holds the versions the write is made through to the
+	// shared-change rule too (WriteTemplate: a change addressed to a
+	// template, not made for one version).
+	checkWriters bool
 }
 
 func newWriteback(a *assembly, o WritebackOptions) *writeback {
@@ -229,6 +234,13 @@ func (w *writeback) run(files []parser.File) ([]parser.File, error) {
 	}
 	for _, in := range intents {
 		in.moved = w.moves[in.vdir]
+		// A parser kept as it was keeps the text it had of what changes.
+		if in.moved && w.keep[claimKey(in.cdir, "t", in.p.template)] {
+			in.desT = in.curT
+		}
+		if in.moved && w.keep[claimKey(in.cdir, "s", in.p.schema)] {
+			in.desS = in.curS
+		}
 	}
 	// A parser kept as it was is numbered after the change it keeps out
 	// of is in place.

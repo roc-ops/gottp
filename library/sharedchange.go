@@ -119,7 +119,7 @@ func (w *writeback) sharedOthers() map[string][]*claim {
 				if c.kind == "s" {
 					now, wants = in.schema, in.desS
 				}
-				if now != c.n || bytes.Equal(wants, c.data) {
+				if now != c.n || bytes.Equal(wants, c.data) && !w.opts.checkWriters {
 					continue
 				}
 			}
