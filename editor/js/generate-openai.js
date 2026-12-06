@@ -288,6 +288,80 @@
     }
 
     /**
+     * thinkingFields are the fields a chat-completions request carries to
+     * turn the model's thinking off, or (thinking true) on (#636). Thinking
+     * counts against max_tokens on all of these servers, so off is the
+     * default: the whole reply budget then goes on the template.
+     *
+     * - chat_template_kwargs {enable_thinking}: passed to the model's chat
+     *   template, which is where Qwen3-style models read the switch.
+     *   llama.cpp: tools/server/README.md, "chat_template_kwargs: Allows
+     *   sending additional parameters to the json templating system. For
+     *   example: {"enable_thinking": false}". vLLM: docs/features/
+     *   reasoning_outputs.md, "To disable it, you must pass
+     *   enable_thinking=False in your chat_template_kwargs" (request-level
+     *   kwargs win over the server's). A template that doesn't read the
+     *   variable ignores it.
+     * - reasoning_effort "none", thinking off only, for the servers that
+     *   document it as the off switch for any template: llama.cpp's README
+     *   ("If none, reasoning/thinking is disabled") and vLLM's reasoning
+     *   docs ("reasoning_effort = "none" → enable_thinking = false"). Not
+     *   sent to LM Studio, whose chat-completions docs list neither field
+     *   (it is sent chat_template_kwargs, which it may ignore), nor to an
+     *   unknown server, where "none" may be no valid effort.
+     * - Ollama has its own field on /api/chat, think (see ollamaChat).
+     *
+     * A strict OpenAI-compatible server may refuse a field it doesn't know
+     * (HTTP 400 naming it): the runner then retries once without it, and
+     * leaves it out for the rest of the connection (chatCompletion).
+     */
+    function thinkingFields(kind, thinking) {
+        const out = { chat_template_kwargs: { enable_thinking: !!thinking } };
+        if (!thinking && (kind === 'llamacpp' || kind === 'vllm')) out.reasoning_effort = 'none';
+        return out;
+    }
+
+    /**
+     * rejectedField names the request field a server's refusal names, out
+     * of fields, or ''. A 400 or 422 counts ("Unrecognized request argument
+     * supplied: chat_template_kwargs", "Unsupported parameter:
+     * 'reasoning_effort'", a validator's "extra fields not permitted"), and
+     * Ollama's "… does not support thinking" names think.
+     */
+    function rejectedField(err, fields) {
+        if (!err || err.code !== 'http' || (err.status !== 400 && err.status !== 422)) return '';
+        const msg = String(err.message || '');
+        if (fields.includes('think') && /does not support thinking/i.test(msg)) return 'think';
+        return fields.find(f => new RegExp(`(^|[^A-Za-z0-9_])${f}([^A-Za-z0-9_]|$)`).test(msg)) || '';
+    }
+
+    /** thinkTagChars is the length of a <think>…</think> (or an unclosed <think>…) in a reply's content, the thinking of a server that didn't split it out; 0 when there is none. */
+    function thinkTagChars(content) {
+        const m = /<think>([\s\S]*?)(<\/think>|$)/.exec(String(content || ''));
+        return m ? m[1].trim().length : 0;
+    }
+
+    /**
+     * reasoningOf is what a reply says went on thinking: {reasoningTokens}
+     * when the server counts it (usage.completion_tokens_details
+     * .reasoning_tokens), else {reasoningChars}, the length of its thinking
+     * text (message.reasoning_content: llama.cpp, LM Studio; message
+     * .reasoning: vLLM; Ollama's message.thinking, mapped to
+     * reasoning_content by ollamaChat; else a <think> block in content).
+     */
+    function reasoningOf(res, choice) {
+        const u = res && res.usage;
+        const d = u && u.completion_tokens_details;
+        const n = d && d.reasoning_tokens;
+        if (typeof n === 'number' && Number.isFinite(n) && n > 0) return { reasoningTokens: n };
+        const msg = (choice && choice.message) || {};
+        const text = typeof msg.reasoning_content === 'string' && msg.reasoning_content ? msg.reasoning_content
+            : typeof msg.reasoning === 'string' ? msg.reasoning : '';
+        const chars = text.trim().length || thinkTagChars(msg.content);
+        return chars ? { reasoningChars: chars } : {};
+    }
+
+    /**
      * createOpenAIRunner returns a ModelRunner for a model on an
      * OpenAI-compatible server.
      * opts: {
@@ -298,6 +372,9 @@
      *     wins over what the server reports);
      *   temperature (default 0.2), maxTokens (the default reply budget,
      *     1024; generate's maxTokens overrides it per call);
+     *   thinking: let the model think (default false: every request asks
+     *     the server to turn thinking off, thinkingFields; runner.thinking
+     *     can change it later);
      *   fetch: the fetch to use (tests pass a fake);
      *   origin: this page's origin, for the CORS help (default location.origin).
      * }
@@ -312,6 +389,8 @@
         const space = addressSpace(baseURL, { ua: opts.userAgent });
         const typedContext = positive(opts.contextTokens);
         let loaded = false;
+        /** dropped: the fields this server refused (rejectedField): never sent again on this connection. */
+        const dropped = new Set();
 
         /**
          * request sends one request to the server and returns its JSON, or
@@ -525,12 +604,47 @@
             if (runner.numCtx) options.num_ctx = runner.numCtx;
             // truncate and shift false: a prompt over the window is refused
             // (HTTP 400), never cut or shifted without a word (Ollama 0.40).
-            const res = await request(`${rootURL}/api/chat`, { method: 'POST', signal, timeoutMs, body: { model, messages, stream: false, truncate: false, shift: false, options } });
-            const content = res && res.message && typeof res.message.content === 'string' ? res.message.content : '';
+            const body = { model, messages, stream: false, truncate: false, shift: false, options };
+            // think (#636): Ollama's own switch on /api/chat ("false: request
+            // no thinking output", docs.ollama.com/capabilities/thinking).
+            // Not sent for a model /api/show lists without the "thinking"
+            // capability, nor once Ollama has refused it.
+            if (runner.ollamaThinks !== false) body.think = runner.thinking === true;
+            const res = await chatCompletion(`${rootURL}/api/chat`, body, { signal, timeoutMs }, ['think']);
+            const msg = (res && res.message) || {};
+            const content = typeof msg.content === 'string' ? msg.content : '';
             const usage = res && (typeof res.prompt_eval_count === 'number' || typeof res.eval_count === 'number')
                 ? { prompt_tokens: res.prompt_eval_count, completion_tokens: res.eval_count } : null;
-            return { choices: [{ message: { role: 'assistant', content }, finish_reason: (res && res.done_reason) || null }], usage };
+            const message = { role: 'assistant', content };
+            if (typeof msg.thinking === 'string' && msg.thinking) message.reasoning_content = msg.thinking;
+            return { choices: [{ message, finish_reason: (res && res.done_reason) || null }], usage };
         }
+
+        /**
+         * chatCompletion POSTs a chat request whose body may carry optional
+         * fields (extras: their names). A refusal naming one of them
+         * (rejectedField) is retried without it, once per field, and the
+         * field stays out for the rest of the connection (dropped).
+         */
+        async function chatCompletion(url, body, init, extras) {
+            for (;;) {
+                const sent = Object.assign({}, body);
+                for (const f of dropped) delete sent[f];
+                try {
+                    return await request(url, Object.assign({ method: 'POST', body: sent }, init));
+                } catch (err) {
+                    const f = rejectedField(err, extras.filter(x => x in sent));
+                    if (!f) throw err;
+                    dropped.add(f);
+                }
+            }
+        }
+
+        /** openAIBody is a /v1/chat/completions body with this server's thinking fields (thinkingFields). */
+        function openAIBody(fields) {
+            return Object.assign({ model }, fields, thinkingFields(runner.serverKind, runner.thinking === true));
+        }
+        const OPENAI_EXTRAS = ['chat_template_kwargs', 'reasoning_effort'];
 
         const runner = {
             modelId: model,
@@ -562,6 +676,14 @@
             numCtx: null,
             /** models: the ids the server listed, once loaded. */
             models: [],
+            /** thinking: let the model think (#636); off asks the server to turn it off. The panel may change it between runs. */
+            thinking: opts.thinking === true,
+            /** ollamaThinks: whether Ollama's /api/show lists the "thinking" capability; null when it doesn't say, or on other servers. */
+            ollamaThinks: null,
+            /** droppedFields: the optional request fields this server refused, left out since. */
+            get droppedFields() {
+                return Array.from(dropped);
+            },
 
             /**
              * load checks the connection, finds the server and the model,
@@ -601,6 +723,8 @@
                     say(0.3, `Asking Ollama about ${model}…`);
                     server.show = await ollamaShow();
                     if (remoteOf(server.show)) setForwarding(remoteOf(server.show));
+                    const caps = server.show.capabilities;
+                    runner.ollamaThinks = Array.isArray(caps) ? caps.includes('thinking') : null;
                     const max = ollamaMax(server.show);
                     // A typed window is asked for from the first request on.
                     if (typedContext && !runner.forwardedTo) runner.numCtx = max ? Math.min(typedContext, max) : typedContext;
@@ -613,10 +737,10 @@
                             if (server.kind === 'ollama') {
                                 await ollamaChat([{ role: 'user', content: 'Reply with OK.' }], { numPredict: 1, temperature: 0, timeoutMs: WARMUP_TIMEOUT_MS });
                             } else {
-                                await request(`${baseURL}/chat/completions`, {
-                                    method: 'POST', timeoutMs: WARMUP_TIMEOUT_MS,
-                                    body: { model, messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 1, temperature: 0, stream: false },
-                                });
+                                // With the thinking fields, so a server that refuses one is found out here.
+                                await chatCompletion(`${baseURL}/chat/completions`,
+                                    openAIBody({ messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 1, temperature: 0, stream: false }),
+                                    { timeoutMs: WARMUP_TIMEOUT_MS }, OPENAI_EXTRAS);
                             }
                             break;
                         } catch (err) {
@@ -653,8 +777,10 @@
 
             /**
              * generate returns the model's reply to messages; an aborted
-             * signal cancels the request. onFinish gets {finishReason, usage}
-             * from the reply: finishReason "length" means it was cut off.
+             * signal cancels the request. onFinish gets {finishReason, usage,
+             * reasoningTokens or reasoningChars (reasoningOf, when the reply
+             * thought)} from the reply: finishReason "length" means it was
+             * cut off. Thinking is off unless runner.thinking (#636).
              * maxTokens is this call's reply budget (default opts.maxTokens,
              * else 1024).
              */
@@ -667,10 +793,7 @@
                 try {
                     res = runner.serverKind === 'ollama'
                         ? await ollamaChat(messages, { signal, numPredict: budget, temperature })
-                        : await request(`${baseURL}/chat/completions`, {
-                            method: 'POST', signal,
-                            body: { model, messages, stream: false, temperature, max_tokens: budget },
-                        });
+                        : await chatCompletion(`${baseURL}/chat/completions`, openAIBody({ messages, stream: false, temperature, max_tokens: budget }), { signal }, OPENAI_EXTRAS);
                 } catch (err) {
                     if (err.code === 'http' && looksModelNotFound(err.status, err.message)) {
                         throw runnerError('model-not-found', `${baseURL} has no model named ${model} any more: ${err.message}`);
@@ -679,7 +802,7 @@
                 }
                 if (signal && signal.aborted) throw abortError();
                 const choice = (res && Array.isArray(res.choices) && res.choices[0]) || null;
-                if (onFinish) onFinish({ finishReason: (choice && choice.finish_reason) || null, usage: (res && res.usage) || null });
+                if (onFinish) onFinish(Object.assign({ finishReason: (choice && choice.finish_reason) || null, usage: (res && res.usage) || null }, reasoningOf(res, choice)));
                 const content = choice && choice.message && choice.message.content;
                 return typeof content === 'string' ? content : '';
             },
@@ -742,7 +865,7 @@
 
     const api = {
         PRESETS, KIND_NAMES, MAX_REPLY_BYTES, normalizeBaseURL, serverRoot, isLoopback, hardcodesLocalhostNames, addressSpace, connectHelp,
-        createOpenAIRunner, listModels,
+        createOpenAIRunner, listModels, thinkingFields, rejectedField, reasoningOf,
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;

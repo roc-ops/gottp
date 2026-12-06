@@ -417,7 +417,9 @@ test('provenance names the model that made the candidate, not the one connected 
 });
 
 test('serverSettings keeps known fields only, with defaults (the key is never among them)', () => {
-    assert.deepEqual(gp.serverSettings(null), { source: 'webllm', preset: 'ollama', baseURL: 'http://localhost:11434/v1', model: '', contextTokens: null, rememberKey: false });
+    assert.deepEqual(gp.serverSettings(null), { source: 'webllm', preset: 'ollama', baseURL: 'http://localhost:11434/v1', model: '', contextTokens: null, rememberKey: false, thinking: false });
+    assert.equal(gp.serverSettings({ thinking: true }).thinking, true, 'Let the model think is remembered');
+    assert.equal(gp.serverSettings({ thinking: 'yes' }).thinking, false);
     const s = gp.serverSettings({ source: 'server', preset: 'lmstudio', baseURL: 'http://localhost:1234/v1', model: 'm', contextTokens: '16384', rememberKey: true, apiKey: 'sk-x' });
     assert.equal(s.contextTokens, 16384);
     assert.equal(s.source, 'server');
@@ -544,7 +546,9 @@ test('through Generate, the server gets each call\'s reply budget (#607), and a 
     const model = res.candidates.find(c => c.label === 'model (llama.cpp: qwen2.5-coder-14b)');
     assert.ok(model, res.candidates.map(c => c.label).join(', '));
     assert.equal(model.template, '');
-    assert.match(model.error, /reached its \d+-token reply limit/);
+    assert.match(model.error, /reached the editor's \d+-token reply budget in the model's 32768-token context window/);
+    // A 32768-token window: a quarter of it, not 2048, for the first reply (#636).
+    assert.equal(bodies[0].max_tokens, 8192);
     assert.equal(model.modelVersion, 'llama.cpp b13019-7f6ead10d');
     assert.ok(bodies.length >= 2, 'retried with a larger budget');
     assert.ok(bodies[1].max_tokens > bodies[0].max_tokens, JSON.stringify(bodies.map(b => b.max_tokens)));
@@ -1000,7 +1004,7 @@ test('a reply that stopped because the window filled says so, and retries with a
     const steps = [];
     const res = await gp.generateCandidates({ engine: bridge, source: { samples: VLAN3 }, samples: VLAN3, runner, onStep: s => steps.push(s) });
     assert.ok(steps.some(s => /reply filled its 6144-token context window before the template ended \(the prompt took 5844 tokens, leaving 300 of the 1024-token reply budget\): retrying with a smaller prompt/.test(s)), steps.join('\n'));
-    assert.ok(!steps.some(s => /reached its 1024-token limit/.test(s)), 'not called a reply limit');
+    assert.ok(!steps.some(s => /reached the editor's/.test(s)), 'not called the editor\'s reply budget');
     assert.equal(calls.length, 2);
     assert.equal(calls[1].maxTokens, calls[0].maxTokens, 'the same reply budget');
     assert.ok(calls[1].chars < calls[0].chars);
@@ -1010,4 +1014,196 @@ test('a reply that stopped because the window filled says so, and retries with a
     assert.equal(gp.windowFull({ reply: 1024, contextTokens: 8192 }, { usage: { prompt_tokens: 7168, completion_tokens: 1024 } }), null);
     assert.equal(gp.windowFull({ reply: 1024, contextTokens: 8192 }, { usage: null }), null);
     assert.deepEqual(gp.windowFull({ reply: 1024, contextTokens: 8192 }, { usage: { prompt_tokens: 7900, completion_tokens: 292 } }), { prompt: 7900, reply: 292 });
+}));
+
+// ------------------------------------------------------------ thinking (#636)
+
+function vllm(o = {}) {
+    const B = 'http://localhost:8000';
+    return Object.assign({
+        [`GET ${B}/v1/models`]: { body: { data: [{ id: 'Qwen/Qwen3-32B', owned_by: 'vllm', max_model_len: 32768 }] } },
+        [`POST ${B}/v1/chat/completions`]: reply('OK', 'length'),
+    }, o);
+}
+
+function other(o = {}) {
+    const B = 'http://localhost:9000';
+    return Object.assign({
+        [`GET ${B}/v1/models`]: { body: { data: [{ id: 'm', owned_by: 'someone' }] } },
+        [`POST ${B}/v1/chat/completions`]: reply('OK', 'length'),
+    }, o);
+}
+
+/** The thinking fields each OpenAI-compatible server is sent, off and on. */
+const THINK_OFF = {
+    llamacpp: { chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'none' },
+    vllm: { chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'none' },
+    lmstudio: { chat_template_kwargs: { enable_thinking: false } },
+    openai: { chat_template_kwargs: { enable_thinking: false } },
+};
+
+for (const [kind, routes, base, model, ctx] of [
+    ['llamacpp', llamacpp, 'http://localhost:8080', 'qwen2.5-coder-14b-q4_k_m.gguf'],
+    ['vllm', vllm, 'http://localhost:8000', 'Qwen/Qwen3-32B'],
+    ['lmstudio', lmstudio, 'http://localhost:1234', 'qwen2.5-coder-14b-instruct'],
+    ['openai', other, 'http://localhost:9000', 'm', 8192],
+]) {
+    for (const thinking of [false, true]) {
+        test(`${kind}: every chat request asks for thinking ${thinking ? 'on' : 'off'}${thinking ? ' (Let the model think)' : ' by default'}`, async () => {
+            const { runner, srv } = runnerOn(routes(), Object.assign({ baseURL: `${base}/v1`, model, contextTokens: ctx }, thinking ? { thinking: true } : {}));
+            await runner.load();
+            assert.equal(runner.serverKind, kind);
+            await runner.generate([{ role: 'user', content: 'u' }], { maxTokens: 500 });
+            const chats = srv.calls.filter(c => c.url === `${base}/v1/chat/completions`);
+            assert.equal(chats.length, 2, 'the warm-up and the reply');
+            const want = thinking ? { chat_template_kwargs: { enable_thinking: true } } : THINK_OFF[kind];
+            for (const c of chats) {
+                assert.deepEqual(c.body.chat_template_kwargs, want.chat_template_kwargs);
+                assert.equal(c.body.reasoning_effort, want.reasoning_effort);
+            }
+            // The panel's box changes it for the next run, on the same connection.
+            runner.thinking = !thinking;
+            await runner.generate([{ role: 'user', content: 'v' }], { maxTokens: 500 });
+            const last = srv.calls[srv.calls.length - 1].body;
+            assert.equal(last.chat_template_kwargs.enable_thinking, !thinking);
+        });
+    }
+}
+
+test('Ollama: /api/chat carries think false by default, think true with thinking on, and none for a model without the thinking capability', async () => {
+    const B = 'http://localhost:11434';
+    const thinks = { body: { parameters: '', capabilities: ['completion', 'thinking'], model_info: { 'general.architecture': 'qwen3', 'qwen3.context_length': 32768 } } };
+    for (const [thinking, show, want] of [[false, thinks, false], [true, thinks, true], [false, undefined, false], [true, { body: { capabilities: ['completion'], model_info: {} } }, undefined]]) {
+        const { runner, srv } = runnerOn(ollama(show ? { [`POST ${B}/api/show`]: show } : {}), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b', thinking });
+        await runner.load();
+        await runner.generate([{ role: 'user', content: 'u' }], { maxTokens: 500 });
+        const chats = srv.calls.filter(c => c.url === `${B}/api/chat`);
+        assert.equal(chats.length, 2);
+        for (const c of chats) assert.equal(c.body.think, want, JSON.stringify({ thinking, show: !!show }));
+        assert.ok(!('chat_template_kwargs' in chats[1].body));
+    }
+});
+
+test('a server that refuses an unknown field is retried once without it, and the field stays out for the connection', async () => {
+    const B = 'http://localhost:9000';
+    const seen = [];
+    const { runner, srv } = runnerOn(other({
+        [`POST ${B}/v1/chat/completions`]: body => {
+            seen.push(Object.keys(body).sort().join(','));
+            if ('chat_template_kwargs' in body) return { status: 400, body: { error: { message: 'Unrecognized request argument supplied: chat_template_kwargs', type: 'invalid_request_error' } } };
+            return reply(body.max_tokens === 1 ? 'OK' : '```ttp\nx {{ y }}\n```');
+        },
+    }), { baseURL: `${B}/v1`, model: 'm', contextTokens: 8192 });
+    await runner.load();
+    assert.deepEqual(runner.droppedFields, ['chat_template_kwargs']);
+    assert.equal(seen.length, 2, 'the warm-up, then once more without the field');
+    const text = await runner.generate([{ role: 'user', content: 'u' }], { maxTokens: 500 });
+    assert.equal(text, '```ttp\nx {{ y }}\n```');
+    assert.equal(seen.length, 3, 'no second refusal: the field is left out from then on');
+    assert.ok(!seen[2].includes('chat_template_kwargs'));
+    assert.equal(srv.calls.filter(c => c.method === 'POST').length, 3);
+
+    // vLLM-style: one field at a time, each named, each dropped once.
+    const named = [];
+    const r2 = runnerOn(vllm({
+        'POST http://localhost:8000/v1/chat/completions': body => {
+            if ('reasoning_effort' in body) { named.push('reasoning_effort'); return { status: 400, body: { error: { message: "Unsupported parameter: 'reasoning_effort' is not supported with this model." } } }; }
+            if ('chat_template_kwargs' in body) { named.push('chat_template_kwargs'); return { status: 422, body: { detail: 'chat_template_kwargs: extra fields not permitted' } }; }
+            return reply('OK');
+        },
+    }), { baseURL: 'http://localhost:8000/v1', model: 'Qwen/Qwen3-32B' }).runner;
+    await r2.load();
+    assert.deepEqual(named, ['reasoning_effort', 'chat_template_kwargs']);
+    assert.deepEqual(r2.droppedFields.sort(), ['chat_template_kwargs', 'reasoning_effort']);
+
+    // A 400 that names no field it sent is the server's error, not retried.
+    let n = 0;
+    const r3 = runnerOn(other({
+        'POST http://localhost:9000/v1/chat/completions': body => {
+            n++;
+            return body.max_tokens === 1 ? reply('OK') : { status: 400, body: { error: { message: 'messages: too many' } } };
+        },
+    }), { baseURL: 'http://localhost:9000/v1', model: 'm', contextTokens: 8192 }).runner;
+    await r3.load();
+    await assert.rejects(r3.generate([{ role: 'user', content: 'u' }]), /too many/);
+    assert.equal(n, 2);
+    assert.deepEqual(r3.droppedFields, []);
+});
+
+test('Ollama refusing think ("does not support thinking") is retried without it', async () => {
+    const B = 'http://localhost:11434';
+    const bodies = [];
+    const { runner } = runnerOn(ollama({
+        [`POST ${B}/api/chat`]: body => {
+            bodies.push(body);
+            return 'think' in body ? { status: 400, body: { error: '"qwen2.5-coder:14b" does not support thinking' } } : oreply('OK');
+        },
+    }), { baseURL: `${B}/v1`, model: 'qwen2.5-coder:14b' });
+    await runner.load();
+    assert.deepEqual(runner.droppedFields, ['think']);
+    await runner.generate([{ role: 'user', content: 'u' }]);
+    assert.equal(bodies.length, 3);
+    assert.ok(!('think' in bodies[2]));
+});
+
+test('onFinish reports what went on thinking: reasoning_tokens, reasoning_content or reasoning, Ollama\'s thinking, or a <think> block', async () => {
+    const B = 'http://localhost:8080';
+    const cases = [
+        [{ choices: [{ message: { content: 'x' }, finish_reason: 'length' }], usage: { prompt_tokens: 5, completion_tokens: 900, completion_tokens_details: { reasoning_tokens: 700 } } }, { reasoningTokens: 700 }],
+        [{ choices: [{ message: { content: '', reasoning_content: 'a'.repeat(300) }, finish_reason: 'length' }] }, { reasoningChars: 300 }],
+        [{ choices: [{ message: { content: '', reasoning: 'b'.repeat(90) }, finish_reason: 'length' }] }, { reasoningChars: 90 }],
+        [{ choices: [{ message: { content: '<think>\n' + 'c'.repeat(60) }, finish_reason: 'length' }] }, { reasoningChars: 60 }],
+        [{ choices: [{ message: { content: '```ttp\nx\n```' }, finish_reason: 'stop' }] }, {}],
+    ];
+    for (const [body, want] of cases) {
+        const { runner } = runnerOn(llamacpp({
+            [`POST ${B}/v1/chat/completions`]: b => (b.max_tokens === 1 ? reply('OK') : { body }),
+        }), { baseURL: `${B}/v1`, model: 'm' });
+        await runner.load();
+        let finish = null;
+        await runner.generate([{ role: 'user', content: 'u' }], { onFinish: f => { finish = f; } });
+        assert.equal(finish.reasoningTokens, want.reasoningTokens, JSON.stringify(body));
+        assert.equal(finish.reasoningChars, want.reasoningChars, JSON.stringify(body));
+    }
+    const O = 'http://localhost:11434';
+    const { runner } = runnerOn(ollama({
+        [`POST ${O}/api/chat`]: b => (b.options.num_predict === 1 ? oreply('OK') : { body: { message: { role: 'assistant', content: '', thinking: 'd'.repeat(120) }, done: true, done_reason: 'length', prompt_eval_count: 9, eval_count: 40 } }),
+    }), { baseURL: `${O}/v1`, model: 'qwen2.5-coder:14b', thinking: true });
+    await runner.load();
+    let finish = null;
+    await runner.generate([{ role: 'user', content: 'u' }], { onFinish: f => { finish = f; } });
+    assert.equal(finish.reasoningChars, 120);
+});
+
+test('through Generate, a 1M-token llama.cpp window gives the reply the 16K ceiling, thinking its allowance, and the cut-off says what went on thinking', withEngine(async (t, bridge) => {
+    const B = 'http://localhost:8080';
+    const bodies = [];
+    const { runner } = runnerOn(llamacpp({
+        [`GET ${B}/props`]: { body: { default_generation_settings: { n_ctx: 1048576, params: {} }, total_slots: 1, build_info: 'b13019-7f6ead10d' } },
+        [`POST ${B}/v1/chat/completions`]: body => {
+            if (body.max_tokens === 1) return reply('OK');
+            bodies.push(body);
+            return { body: { choices: [{ message: { content: '', reasoning_content: 'hmm' }, finish_reason: 'length' }], usage: { prompt_tokens: 3000, completion_tokens: body.max_tokens, completion_tokens_details: { reasoning_tokens: body.max_tokens - 10 } } } };
+        },
+    }), { baseURL: `${B}/v1`, model: 'qwen3.6-35b-a3b', thinking: true });
+    await runner.load();
+    assert.equal(runner.contextTokens, 1048576);
+    const steps = [];
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner, onStep: s => steps.push(s) });
+    // 16384 for the reply and 16384 for thinking, then the reply doubled.
+    assert.deepEqual(bodies.map(b => b.max_tokens), [32768, 49152]);
+    assert.deepEqual(bodies[0].chat_template_kwargs, { enable_thinking: true });
+    const model = res.candidates.find(c => c.generator === 'model');
+    assert.ok(steps.some(s => /reached the editor's 16384-token reply budget \(plus 16384 tokens for thinking\) in the model's 1048576-token context window before the template ended \(32758 tokens of it went on thinking\): retrying with a 32768-token reply budget/.test(s)), steps.join('\n'));
+    assert.match(model.error, /it reached the editor's 32768-token reply budget \(plus 16384 tokens for thinking\) in the model's 1048576-token context window \(after a retry that doubled it from 16384\) \(49142 tokens of it went on thinking\)/);
+    assert.match(model.error, /Turning off "Let the model think"/);
+
+    // Thinking off: the reply alone gets the ceiling, and no hint to turn it off.
+    bodies.length = 0;
+    runner.thinking = false;
+    const res2 = await gp.generateCandidates({ engine: bridge, source: { samples: ROUTES }, samples: ROUTES, runner });
+    assert.deepEqual(bodies.map(b => b.max_tokens), [16384, 32768]);
+    assert.deepEqual(bodies[0].chat_template_kwargs, { enable_thinking: false });
+    assert.equal(bodies[0].reasoning_effort, 'none');
+    assert.doesNotMatch(res2.candidates.find(c => c.generator === 'model').error, /Let the model think/);
 }));

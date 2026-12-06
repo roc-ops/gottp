@@ -135,10 +135,10 @@ test('a reply cut off at the token limit (finish_reason "length") is a failed ca
     const model = res.candidates.find(c => c.generator === 'model');
     assert.equal(model.template, '');
     // The reply ran out, not the prompt (#607): the message names the limit.
-    assert.match(model.error, /^the model's reply was cut off before the template ended: it reached its 2048-token reply limit/);
+    assert.match(model.error, /^the model's reply was cut off before the template ended: it reached the editor's 2048-token reply budget in the model's 6144-token context window/);
     assert.match(model.error, /after a retry that doubled it from 1024/);
     assert.equal(runner.calls.length, 2, 'one retry, no more');
-    assert.ok(steps.some(s => /reached its 1024-token limit.*retrying with room for a 2048-token reply \(3 samples, up to 40 lines each\)/.test(s)), steps.join('\n'));
+    assert.ok(steps.some(s => /reached the editor's 1024-token reply budget in the model's 6144-token context window before the template ended: retrying with a 2048-token reply budget \(3 samples, up to 40 lines each\)/.test(s)), steps.join('\n'));
     assert.equal(gp.statusText(model), `not checked: ${model.error}`);
     assert.equal(res.candidates[res.candidates.length - 1], model, 'a failed candidate ranks last');
 }));
