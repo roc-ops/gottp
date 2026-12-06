@@ -1,0 +1,5 @@
+{"p:top":{"mac":"00:00:5e:00:53:01"}}	all	all	"valid"
+{"p:top":{"mac":"00-00-5e-00-53-01"}}	all	all	"yangson.exceptions.YangTypeError: {/p:top/mac} invalid-type: pattern '[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}': 00-00-5e-00-53-01"
+{"p:top":{"mac":"00:00:5E:00:53:0A"}}	all	all	"valid"
+{"p:top":{"strict":"xyz"}}	all	all	"valid"
+{"p:top":{"strict":"XYZ"}}	all	all	"yangson.exceptions.YangTypeError: {/p:top/strict} invalid-type: pattern '[a-z]+': XYZ"

@@ -67,6 +67,9 @@ type ysNode struct {
 	pos      int // preorder position, for the order of members
 	ctype    contentType
 	status   nodeStatus
+	// ownNonconfig is set when the node's own config (its statement's,
+	// a refine's or a deviation's) is false.
+	ownNonconfig bool
 
 	presence bool
 	// mandatory is a leaf's, anydata's or choice's mandatory statement
@@ -242,6 +245,9 @@ func (m *YangsonModel) buildSchema() error {
 			}
 		}
 	}
+	if err := b.applyDeviations(root); err != nil {
+		return err
+	}
 	pos, deepest := 0, 0
 	var number func(n *ysNode, depth int)
 	number = func(n *ysNode, depth int) {
@@ -264,6 +270,8 @@ func (m *YangsonModel) buildSchema() error {
 
 type schemaBuilder struct {
 	m *YangsonModel
+	// devTrackers are the deviated nodes' statements (applyDeviations).
+	devTrackers map[*ysNode]devTracker
 }
 
 // node makes the schema node for child, the child name of entry, under
@@ -337,23 +345,8 @@ func (b *schemaBuilder) node(parent *ysNode, entry *yang.Entry, name string, chi
 	// nonconfig; a leaf's is config or nonconfig, an internal node's
 	// all or nonconfig.
 	rf := b.refine(n, child)
-	ownNonconfig := child.Config == yang.TSFalse || rf.nonconfig
-	switch n.kind {
-	case ysLeaf, ysLeafList, ysAnydata:
-		switch {
-		case ownNonconfig:
-			n.ctype = ctNonconfig
-		case parent.isConfig():
-			n.ctype = ctConfig
-		default:
-			n.ctype = ctNonconfig
-		}
-	default:
-		n.ctype = parent.ctype
-		if ownNonconfig {
-			n.ctype = ctNonconfig
-		}
-	}
+	n.ownNonconfig = child.Config == yang.TSFalse || rf.nonconfig
+	n.setCtype()
 	n.presence = rf.presence
 	n.mandatory = rf.mandatory
 	if n.kind == ysList || n.kind == ysLeafList {
@@ -437,6 +430,37 @@ func (b *schemaBuilder) node(parent *ysNode, entry *yang.Entry, name string, chi
 		}
 	}
 	return n
+}
+
+// setCtype sets n's content type from its own config and its parent's
+// content type: a config false makes the node and the nodes under it
+// nonconfig; a leaf's is config or nonconfig, an internal node's all or
+// nonconfig.
+func (n *ysNode) setCtype() {
+	switch n.kind {
+	case ysLeaf, ysLeafList, ysAnydata:
+		switch {
+		case n.ownNonconfig:
+			n.ctype = ctNonconfig
+		case n.parent.isConfig():
+			n.ctype = ctConfig
+		default:
+			n.ctype = ctNonconfig
+		}
+	default:
+		n.ctype = n.parent.ctype
+		if n.ownNonconfig {
+			n.ctype = ctNonconfig
+		}
+	}
+}
+
+// setCtypes sets the content types of n and the nodes under it.
+func (n *ysNode) setCtypes() {
+	n.setCtype()
+	for _, c := range n.children {
+		c.setCtypes()
+	}
 }
 
 // isOwnCond reports whether c is written on entry's own statement.

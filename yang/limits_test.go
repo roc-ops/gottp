@@ -65,9 +65,11 @@ func TestKnownLimits(t *testing.T) {
 		{"G7 leafref not checked", `{"lim:top": {"ref": "nope", "item": [{"name": "a", "config": {"name": "b"}, "state": {"oper": "up"}}]}}`, true, ""},
 		// Still a limit: config-only data fails on a mandatory state leaf.
 		{"G9 no config/state choice", `{"lim:top": {"item": [{"name": "a", "config": {"name": "a"}}]}}`, false, "/lim:top/item/state/oper"},
-		// Still a limit: an identityref when compared with a prefixed
-		// literal is left undecided, so the node under it is accepted.
-		{"G3 identityref when", `{"lim:top": {"item": [{"name": "a", "config": {"name": "a", "kind": "lim:other", "speed": 1}, "state": {"oper": "up"}}]}}`, true, ""},
+		// Fixed (#634): an identityref when compared with a prefixed
+		// literal compares the identities, so a false one rejects the node
+		// under it and a true one accepts it.
+		{"G3 identityref when false", `{"lim:top": {"item": [{"name": "a", "config": {"name": "a", "kind": "lim:other", "speed": 1}, "state": {"oper": "up"}}]}}`, false, "/lim:top/item/config/speed"},
+		{"G3 identityref when true", `{"lim:top": {"item": [{"name": "a", "config": {"name": "a", "kind": "lim:eth", "speed": 1}, "state": {"oper": "up"}}]}}`, true, ""},
 		// Covered: the missing node's path is the error's Path.
 		{"G10 missing field path", `{"lim:top": {"m": {}}}`, false, "/lim:top/m/must-have"},
 		// Covered: a module-qualified member's subtree is validated.
