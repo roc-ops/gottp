@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -39,6 +40,30 @@ type clusterCase struct {
 	// gottpOnly says why the record is not RFC 7951 JSON, which yangson
 	// can't read, when it isn't.
 	gottpOnly string
+	// undecided are the fields that get the warning that their when
+	// can't be decided (#652), when they differ from baseUndecided.
+	undecided []string
+}
+
+// baseUndecided are the fields of the base record whose when gottp can't
+// decide over a record (#652): each reads a node the record doesn't hold
+// (or holds no value comparable yet), so whether the field is required
+// isn't checked, and a warning says so.
+var baseUndecided = []string{"aw", "big", "eth", "gw", "up", "w", "wm"}
+
+// splitUndecided separates the undecided-when warnings (#652) from the
+// others, giving their fields.
+func splitUndecided(warns []string) (rest, fields []string) {
+	for _, w := range warns {
+		field, msg, _ := strings.Cut(w, ": ")
+		if strings.Contains(msg, "which gottp can't decide here") && strings.Contains(msg, " when ") {
+			fields = append(fields, field)
+			continue
+		}
+		rest = append(rest, w)
+	}
+	sort.Strings(fields)
+	return rest, fields
 }
 
 func clusterBase() map[string]interface{} {
@@ -65,6 +90,25 @@ func set(kv ...interface{}) func(map[string]interface{}) {
 }
 
 var clusterCases = []clusterCase{
+	// #652: must statements are checked, on each data node: a false one
+	// is an error, with its error-message; one that reads a node the
+	// record doesn't hold is undecided, and a warning says it isn't
+	// checked.
+	{name: "must true", edit: set("mx", 5.0)},
+	{name: "must false, with its error-message", edit: set("mx", 1.0),
+		errs: []string{`mx: Field 'mx' fails must ". > 2": mx must exceed 2`}},
+	{name: "must on a container, true", edit: set("mc", map[string]interface{}{"lo": 1.0, "hi": 2.0})},
+	{name: "must on a container, false", edit: set("mc", map[string]interface{}{"lo": 3.0, "hi": 2.0}),
+		errs: []string{`mc: Field 'mc' fails must "lo <= hi"`}},
+	{name: "must on each leaf-list element", edit: set("mv", []interface{}{1.0, 0.0}),
+		errs: []string{`mv: Field 'mv' leaf-list element [1] fails must ". != 0"`}},
+	{name: "must reading a node the record lacks", edit: set("mn", "a"),
+		warns:          []string{`mn: Field 'mn' has must "../name = 'q'", which gottp can't decide here`},
+		yangsonInvalid: "the instance has no name, so the must is false; over a record another group may give it, so gottp warns that the must isn't checked"},
+	{name: "must reading a present node, true", edit: set("mn", "a", "name", "q"), undecided: []string{"big", "eth", "up"}},
+	{name: "must reading a present node, false", edit: set("mn", "a", "name", "r"), undecided: []string{"big", "eth", "up"},
+		errs: []string{`mn: Field 'mn' fails must "../name = 'q'"`}},
+
 	{name: "complete record", edit: set()},
 
 	// #170: a non-presence container exists whenever its parent does
@@ -82,53 +126,53 @@ var clusterCases = []clusterCase{
 	{name: "absent presence container", edit: set("pres", nil)},
 	{name: "present presence container", edit: set("pres", map[string]interface{}{}),
 		errs: []string{"m: Required field 'pres/m' is missing"}},
-	{name: "container with a false when", edit: set("name", "q")},
-	{name: "container with a true when", edit: set("name", "x"),
+	{name: "container with a false when", undecided: []string{"big", "eth", "up"}, edit: set("name", "q")},
+	{name: "container with a true when", undecided: []string{"big", "eth", "up"}, edit: set("name", "x"),
 		errs: []string{"m: Required field 'w/m' is missing", "wm: Required field 'wm' is missing"}},
 	{name: "container under if-feature", edit: set()},
 	{name: "data under if-feature", edit: set("ff", map[string]interface{}{"m": "a"}),
 		noFeatureErrs:  []string{`ff: Field 'ff' is present, but its condition (if-feature "f") is false in item 0`},
 		yangsonInvalid: "an if-feature is not evaluated unless the features are set"},
-	{name: "uses with when", edit: set("name", "q")},
-	{name: "augment with when", edit: set("name", "q")},
-	{name: "uses with a true when", edit: set("name", "y"),
+	{name: "uses with when", undecided: []string{"big", "eth", "up"}, edit: set("name", "q")},
+	{name: "augment with when", undecided: []string{"big", "eth", "up"}, edit: set("name", "q")},
+	{name: "uses with a true when", undecided: []string{"big", "eth", "up"}, edit: set("name", "y"),
 		errs: []string{"m: Required field 'gw/m' is missing"}},
-	{name: "augment with a true when", edit: set("name", "z"),
+	{name: "augment with a true when", undecided: []string{"big", "eth", "up"}, edit: set("name", "z"),
 		errs: []string{"m: Required field 'aw/m' is missing"}},
-	{name: "data under a false when", edit: set("name", "q", "w", map[string]interface{}{"m": "a"}),
+	{name: "data under a false when", undecided: []string{"big", "eth", "up"}, edit: set("name", "q", "w", map[string]interface{}{"m": "a"}),
 		errs: []string{`w: Field 'w' is present, but its condition (when "../name = 'x'") is false in item 0`}},
-	{name: "data under a false when of an augment", edit: set("name", "q", "aw", map[string]interface{}{"m": "a"}),
+	{name: "data under a false when of an augment", undecided: []string{"big", "eth", "up"}, edit: set("name", "q", "aw", map[string]interface{}{"m": "a"}),
 		errs: []string{`aw: Field 'aw' is present, but its condition (when "tc:name = 'z'") is false in item 0`}},
 	{name: "data under a when on a leaf the record lacks", edit: set("aw", map[string]interface{}{"m": "a"}),
 		yangsonInvalid: "a when on a node the record doesn't hold is unknown: another group may provide it"},
-	{name: "data under a true when", edit: set("name", "x", "w", map[string]interface{}{"m": "a"}, "wm", "v")},
-	{name: "derived identity makes a when true", edit: set("type", "t-cluster:fast-eth"),
+	{name: "data under a true when", undecided: []string{"big", "eth", "up"}, edit: set("name", "x", "w", map[string]interface{}{"m": "a"}, "wm", "v")},
+	{name: "derived identity makes a when true", undecided: []string{"aw", "big", "gw", "up", "w", "wm"}, edit: set("type", "t-cluster:fast-eth"),
 		errs: []string{"m: Required field 'eth/m' is missing"}},
-	{name: "the identity itself, derived-from-or-self", edit: set("type", "t-cluster:eth", "eth", map[string]interface{}{"m": "a"})},
-	{name: "unrelated identity makes a when false", edit: set("type", "t-cluster:lag")},
-	{name: "data under a false identity when", edit: set("type", "t-cluster:lag", "eth", map[string]interface{}{"m": "a"}),
+	{name: "the identity itself, derived-from-or-self", undecided: []string{"aw", "big", "gw", "up", "w", "wm"}, edit: set("type", "t-cluster:eth", "eth", map[string]interface{}{"m": "a"})},
+	{name: "unrelated identity makes a when false", undecided: []string{"aw", "big", "gw", "up", "w", "wm"}, edit: set("type", "t-cluster:lag")},
+	{name: "data under a false identity when", undecided: []string{"aw", "big", "gw", "up", "w", "wm"}, edit: set("type", "t-cluster:lag", "eth", map[string]interface{}{"m": "a"}),
 		errs: []string{`eth: Field 'eth' is present, but its condition (when "derived-from-or-self(../type, 'tc:eth')") is false in item 0`}},
-	{name: "count and comparison true", edit: set("n", 5.0, "tags", []interface{}{"a"}),
+	{name: "count and comparison true", undecided: []string{"aw", "eth", "gw", "up", "w", "wm"}, edit: set("n", 5.0, "tags", []interface{}{"a"}),
 		errs: []string{"m: Required field 'big/m' is missing"}},
 	{name: "count false", edit: set("n", 5.0)},
-	{name: "comparison false", edit: set("n", 3.0, "tags", []interface{}{"a"})},
+	{name: "comparison false", undecided: []string{"aw", "eth", "gw", "up", "w", "wm"}, edit: set("n", 3.0, "tags", []interface{}{"a"})},
 	{name: "when with a predicate", edit: set("sub", []interface{}{map[string]interface{}{"k": "x"}}),
 		errs: []string{"m: Required field 'pw/m' is missing"}},
 	{name: "data under a when above the record", edit: set("up", map[string]interface{}{"m": "a"}),
 		yangsonInvalid: "gottp doesn't evaluate a when on data above the record: up is not allowed"},
-	{name: "case with a true when", edit: set("name", "c", "wca1", "v")},
-	{name: "case with a false when", edit: set("name", "q", "wca1", "v"),
+	{name: "case with a true when", undecided: []string{"big", "eth", "up"}, edit: set("name", "c", "wca1", "v")},
+	{name: "case with a false when", undecided: []string{"big", "eth", "up"}, edit: set("name", "q", "wca1", "v"),
 		errs: []string{`wca1: Field 'wca1' is present, but its condition (when "name = 'c'") is false in item 0`}},
-	{name: "shorthand case with a true when", edit: set("name", "s", "scl", "v")},
-	{name: "shorthand case with a false when", edit: set("name", "q", "scl", "v"),
+	{name: "shorthand case with a true when", undecided: []string{"big", "eth", "up"}, edit: set("name", "s", "scl", "v")},
+	{name: "shorthand case with a false when", undecided: []string{"big", "eth", "up"}, edit: set("name", "q", "scl", "v"),
 		errs: []string{`scl: Field 'scl' is present, but its condition (when "../name = 's'") is false in item 0`}},
-	{name: "climbing path reaches the dummy, !=", edit: set("dc", map[string]interface{}{"c1": "a"})},
+	{name: "climbing path reaches the dummy, !=", undecided: []string{"aw", "big", "c1", "eth", "gw", "up", "w", "wm"}, edit: set("dc", map[string]interface{}{"c1": "a"})},
 	{name: "climbing path counts the dummy, true", edit: set("dc", map[string]interface{}{"dl": []interface{}{"a", "b"}})},
 	{name: "climbing path counts the dummy, false", edit: set("dc", map[string]interface{}{"dm": []interface{}{"a", "b"}}),
 		errs: []string{`dm: Field 'dm' is present, but its condition (when "count(../../dc/dm) = 2") is false in item 0`}},
 	{name: "a list's when counts the dummy", edit: set("dc", map[string]interface{}{"dk": []interface{}{map[string]interface{}{"k": "a"}, map[string]interface{}{"k": "b"}}}),
 		yangsonInvalid: "yangson also evaluates a list's when inside each of its entries, which RFC 7950 7.21.5 doesn't; gottp accepts the data"},
-	{name: "climbing path reaches the dummy, =", edit: set("dc", map[string]interface{}{"c2": "a"}),
+	{name: "climbing path reaches the dummy, =", undecided: []string{"aw", "big", "c2", "eth", "gw", "up", "w", "wm"}, edit: set("dc", map[string]interface{}{"c2": "a"}),
 		yangsonInvalid: "the dummy node's string value is unknown: RFC 7950 gives it none, yangson one that is not 'a'"},
 	{name: "nested uses with if-feature", edit: set()},
 	{name: "active case's np container", edit: set("a1", "v"),
@@ -141,11 +185,11 @@ var clusterCases = []clusterCase{
 		warns:          []string{"id: List key 'id' is missing in item 0; YANG requires it in instance data"},
 		strictErrs:     []string{"id: List key 'id' is missing in item 0"},
 		yangsonInvalid: "a missing list key is a warning unless StrictListKeys is set"},
-	{name: "nested entry missing its key", edit: set("sub", []interface{}{map[string]interface{}{}}),
+	{name: "nested entry missing its key", undecided: []string{"aw", "big", "eth", "gw", "pw", "up", "w", "wm"}, edit: set("sub", []interface{}{map[string]interface{}{}}),
 		warns:          []string{"k: List key 'k' is missing in item 0; YANG requires it in instance data"},
 		strictErrs:     []string{"k: List key 'k' is missing in item 0"},
 		yangsonInvalid: "a missing list key is a warning unless StrictListKeys is set"},
-	{name: "list under min-elements, absent", edit: set("sub", nil),
+	{name: "list under min-elements, absent", undecided: []string{"aw", "big", "eth", "gw", "pw", "up", "w", "wm"}, edit: set("sub", nil),
 		errs: []string{"sub: Field 'sub' has 0 entries, fewer than min-elements 1"}},
 	{name: "list under min-elements, empty", edit: set("sub", []interface{}{}),
 		errs: []string{"sub: Field 'sub' has 0 entries, fewer than min-elements 1"}},
@@ -273,7 +317,15 @@ func TestClusterCases(t *testing.T) {
 					t.Errorf("Valid = %v, errors %q", res.Valid, describe(res.Errors))
 				}
 				checkLines(t, "errors", describe(res.Errors), wantErrs)
-				checkLines(t, "warnings", describe(res.Warnings), wantWarns)
+				warns, undecided := splitUndecided(describe(res.Warnings))
+				checkLines(t, "warnings", warns, wantWarns)
+				wantUndecided := c.undecided
+				if wantUndecided == nil {
+					wantUndecided = baseUndecided
+				}
+				if !reflect.DeepEqual(undecided, wantUndecided) && !(len(undecided) == 0 && len(wantUndecided) == 0) {
+					t.Errorf("undecided whens on %q, want %q", undecided, wantUndecided)
+				}
 			})
 		}
 	}
@@ -319,7 +371,7 @@ func TestListKeyWarningAggregated(t *testing.T) {
 		t.Fatalf("Valid = false: %q", describe(res.Errors))
 	}
 	want := []string{"id: List key 'id' is missing in 997 of 1000 items (first: item 3); YANG requires it in instance data"}
-	if got := describe(res.Warnings); !reflect.DeepEqual(got, want) {
+	if got, _ := splitUndecided(describe(res.Warnings)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 
@@ -329,16 +381,16 @@ func TestListKeyWarningAggregated(t *testing.T) {
 	ok := v.Validate([]map[string]interface{}{clusterBase(), r2}, "t-cluster:top/item", "g")
 	merged := MergeResults(ok, res)
 	want = []string{"id: List key 'id' is missing in 997 of 1002 items (first: item 3); YANG requires it in instance data"}
-	if got := describe(merged.Warnings); !reflect.DeepEqual(got, want) {
+	if got, _ := splitUndecided(describe(merged.Warnings)); !reflect.DeepEqual(got, want) {
 		t.Errorf("merged: got %q, want %q", got, want)
 	}
 	merged = MergeResults(merged, res)
 	want = []string{"id: List key 'id' is missing in 1994 of 2002 items (first: item 3); YANG requires it in instance data"}
-	if got := describe(merged.Warnings); !reflect.DeepEqual(got, want) {
+	if got, _ := splitUndecided(describe(merged.Warnings)); !reflect.DeepEqual(got, want) {
 		t.Errorf("merged twice: got %q, want %q", got, want)
 	}
 	// Merging doesn't change the results merged.
-	if got := describe(res.Warnings)[0]; !strings.Contains(got, "997 of 1000") {
+	if got, _ := splitUndecided(describe(res.Warnings)); !strings.Contains(got[0], "997 of 1000") {
 		t.Errorf("MergeResults changed its argument: %q", got)
 	}
 
@@ -346,7 +398,7 @@ func TestListKeyWarningAggregated(t *testing.T) {
 	v = clusterValidator(t)
 	v.StrictListKeys = true
 	res = v.Validate(records, "t-cluster:top/item", "g")
-	if res.Valid || len(res.Errors) != 997 || len(res.Warnings) != 0 {
+	if warns, _ := splitUndecided(describe(res.Warnings)); res.Valid || len(res.Errors) != 997 || len(warns) != 0 {
 		t.Errorf("strict: Valid=%v, %d errors, %d warnings", res.Valid, len(res.Errors), len(res.Warnings))
 	}
 }
@@ -429,9 +481,10 @@ func TestFeaturesSupported(t *testing.T) {
 	if len(res.Errors) != 4 {
 		t.Errorf("with unknown names: %q", describe(res.Errors))
 	}
-	checkLines(t, "warnings", describe(res.Warnings), []string{
+	warns, _ := splitUndecided(describe(res.Warnings))
+	checkLines(t, "warnings", warns, []string{
 		": YANGModules.Features names t-cluster:nope, zz, which no loaded YANG module defines; ignored"})
-	if got := describe(MergeResults(res, v.Validate(r, "t-cluster:top/item", "g")).Warnings); len(got) != 1 {
+	if got, _ := splitUndecided(describe(MergeResults(res, v.Validate(r, "t-cluster:top/item", "g")).Warnings)); len(got) != 1 {
 		t.Errorf("merged warnings %q", got)
 	}
 }
@@ -492,10 +545,16 @@ func TestValidationOrderIsStable(t *testing.T) {
 	r["u"] = 50.0
 	r["tags"] = []interface{}{"a", "b", "c"}
 	first := v.Validate(r, "t-cluster:top/item", "g")
-	if len(first.Warnings) != 20 {
-		t.Fatalf("want 20 warnings, got %d", len(first.Warnings))
+	var extras []*ValidationError
+	for _, w := range first.Warnings {
+		if strings.HasPrefix(w.Field, "extra") {
+			extras = append(extras, w)
+		}
 	}
-	for i, w := range first.Warnings {
+	if len(extras) != 20 {
+		t.Fatalf("want 20 warnings about extra fields, got %d", len(extras))
+	}
+	for i, w := range extras {
 		if want := fmt.Sprintf("extra%02d", i); w.Field != want {
 			t.Fatalf("warning %d is on %q, want %q", i, w.Field, want)
 		}

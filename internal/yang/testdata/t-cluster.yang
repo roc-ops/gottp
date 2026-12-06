@@ -99,6 +99,11 @@ module t-cluster {
         leaf-list dm { when "count(../../dc/dm) = 2"; type string; }
         list dk { key k; when "count(../../dc/dk) = 1"; leaf k { type string; } }
       }
+      // must (RFC 7950 7.5.3, #652)
+      leaf mx { type uint8; must ". > 2" { error-message "mx must exceed 2"; } }
+      container mc { must "lo <= hi"; leaf lo { type uint8; } leaf hi { type uint8; } }
+      leaf-list mv { type uint8; must ". != 0"; }
+      leaf mn { type string; must "../name = 'q'"; }
       // unique (RFC 7950 7.8.3)
       // A union key: 1 and "1" are values of different member types.
       list lu { key k; leaf k { type union { type uint8; type string; } } }

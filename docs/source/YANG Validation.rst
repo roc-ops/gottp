@@ -19,7 +19,7 @@ function ``validate_yangson``, which gottp ports too
   node its path names, with ``ParseWithValidation``, and reports gottp's own
   errors and warnings beside the results, which it doesn't change. It is
   lenient where parsed records may be incomplete (a missing key is a
-  warning, a ``when`` it can't decide is unknown).
+  warning, a ``when`` or ``must`` it can't decide is a warning).
 
 Turning it on
 -------------
@@ -156,6 +156,10 @@ Errors (``Valid`` is false):
 * ``choice``/``case``: a mandatory choice needs a node from one case, nodes
   from two cases are an error, and the case that is present is checked like
   its parent;
+* a ``must`` that evaluates to false (``Field 'hi' fails must ". >= ../lo":
+  hi is below lo in item 0``, with the statement's ``error-message`` when it
+  has one), on each data node it is on: each list entry and leaf-list
+  element, a leaf's value, a container, and the record itself (see `must`_);
 * data under a ``when`` that evaluates to false, or under an ``if-feature``
   whose feature ``YANGModules.Features`` doesn't list (see `when and
   if-feature`_);
@@ -190,7 +194,12 @@ Warnings (``Valid`` is unchanged):
 * more records than the ``max-elements`` of the list the path names, or fewer
   (but some) than its ``min-elements``, where the entries in the results can't
   be counted, and for a child group's records (see `Entry counts of the path's
-  list`_).
+  list`_);
+* a ``when`` or ``must`` that is unknown (see `when and if-feature`_ and
+  `must`_), which leaves something unchecked: whether a node present under
+  the ``when`` may exist, whether a node absent under it is required (only
+  for a node that would be), or the ``must``. Before #652 these were
+  accepted silently.
 
 when and if-feature
 ~~~~~~~~~~~~~~~~~~~
@@ -207,6 +216,13 @@ gottp evaluates each condition for each data node to true, false or unknown:
   is false in item 0``), and nothing is required of it;
 * **unknown**: nothing is required of the node, and data for it is checked as
   if it existed. This was gottp's behaviour for every condition before v0.3.
+  An unknown ``when`` is reported (#652): data for the node gets a warning
+  that whether it may exist isn't checked (``Field 'ethernet' is present
+  under when "...", which gottp can't decide here (...), so whether the field
+  may exist isn't checked``), and so does a node absent under it that would
+  be required if the ``when`` held (``Field 'ethernet' is required if when
+  "..." holds, ...``). An unknown ``if-feature`` (``YANGModules.Features``
+  not set) is not reported: leaving it unevaluated is the caller's choice.
 
 A ``when`` is parsed by a port of yangson's XPath parser, so it takes what
 yangson takes: location paths with predicates (``../a[name = 'x']``), the
@@ -281,6 +297,26 @@ would reject data it does have.
 
 Conditions under an absent non-presence container are not evaluated: nothing
 under one is required there.
+
+must
+~~~~
+
+A ``must`` (RFC 7950 7.5.3) on a data node, its own or one a ``refine`` adds,
+is evaluated with the node as the context node, on each data node of the
+record it is on: each list entry and leaf-list element, a leaf's value, a
+container, and the record itself when the node the ``yang`` path names has
+one. It is evaluated by the same XPath evaluator as a ``when``, so it is true,
+false or unknown in the same cases. False is an error, with the statement's
+``error-message`` when it has one; unknown is a warning that the ``must``
+isn't checked (``Field 'hi' has must ". >= ../lo", which gottp can't decide
+here (...), so it isn't checked``), typically for a ``must`` that reads a
+node the record doesn't hold. This is yangson's check (``validate_yangson``
+checks the same statements on the same nodes), except that gottp reports
+every false ``must``, where yangson stops at the first, and warns where it
+can't decide over a record, where yangson, which sees a whole instance and
+supplies defaults, decides. A ``must`` a ``deviation`` adds, replaces or
+deletes is not applied; a warning says the node's ``must`` statements aren't
+checked.
 
 List keys and unique
 ~~~~~~~~~~~~~~~~~~~~
@@ -438,7 +474,7 @@ group's other errors and warnings. ``ParseStream`` doesn't validate (see
 `Streaming`_). There is no option to make the warnings errors: where gottp can't
 count the entries, it can't tell that the limits are broken.
 
-Not checked: ``must``, ``default``, and the uniqueness of keys across groups and
+Not checked: ``default``, and the uniqueness of keys across groups and
 inputs.
 
 Errors and warnings come in the same order on every run. For each record,

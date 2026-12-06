@@ -14,7 +14,12 @@ import (
 // data node (condState): true makes the node's mandatory leaves, mandatory
 // choices and min-elements apply; false makes the node's data an error.
 // A condition it can't decide is unknown, which does neither: the node is
-// not required, and its data is checked as if it existed.
+// not required, and its data is checked as if it existed. An unknown when
+// is reported (#652): a node present under one, or a required node absent
+// under one, gets a warning that its existence isn't checked, so the
+// validator never passes what it couldn't decide. (An if-feature left
+// unevaluated, with no features set, is not: that is the caller's
+// choice.)
 //
 // A when is evaluated by the XPath subset of xpath.go. An if-feature is
 // unknown unless ModuleSet.SetFeatures named the supported features.
@@ -154,33 +159,59 @@ func newFeatureCond(node yang.Node, arg string) *condition {
 // node parent (nil when not known). cs is the child's conditions (nil for
 // none: it exists).
 func (w *walker) condState(cs *condSet, name string, child *yang.Entry, parent *xnode, s scope) tri {
-	if cs == nil {
-		return triTrue
-	}
-	if cs.unknown || parent == nil || w.recordIncomplete(s) {
-		return triUnknown
-	}
-	state := triTrue
-	for _, c := range cs.conds {
-		state = state.and(w.evalCond(c, name, child, parent))
-		if state == triFalse {
-			return triFalse
-		}
-	}
+	state, _ := w.condVerdict(cs, name, child, parent, s)
 	return state
 }
 
-// falseCond returns the first of cs's conditions that is false, or nil.
-func (w *walker) falseCond(cs *condSet, name string, child *yang.Entry, parent *xnode, s scope) *condition {
-	if cs == nil || cs.unknown || parent == nil || w.recordIncomplete(s) {
-		return nil
+// condVerdict is condState, with the condition that decides it: the first
+// of cs's conditions that is false, or, when it is unknown, the first when
+// that is (#652: an undecided when is reported, never taken as true). It
+// is nil when the state is true, or unknown only through an if-feature
+// left unevaluated or a refine the validator can't apply.
+func (w *walker) condVerdict(cs *condSet, name string, child *yang.Entry, parent *xnode, s scope) (tri, *condition) {
+	if cs == nil {
+		return triTrue, nil
 	}
+	if cs.unknown {
+		return triUnknown, nil
+	}
+	if parent == nil || w.recordIncomplete(s) {
+		return triUnknown, firstWhen(cs)
+	}
+	state := triTrue
+	var undecided *condition
 	for _, c := range cs.conds {
-		if w.evalCond(c, name, child, parent) == triFalse {
+		t := w.evalCond(c, name, child, parent)
+		if t == triFalse {
+			return triFalse, c
+		}
+		if t == triUnknown && undecided == nil && c.keyword == "when" {
+			undecided = c
+		}
+		state = state.and(t)
+	}
+	if state == triTrue {
+		return triTrue, nil
+	}
+	return state, undecided
+}
+
+// firstWhen is the first when of cs, nil for none.
+func firstWhen(cs *condSet) *condition {
+	for _, c := range cs.conds {
+		if c.keyword == "when" {
 			return c
 		}
 	}
 	return nil
+}
+
+// undecidedWhy says, for a message, why a when or must is undecided.
+func (w *walker) undecidedWhy() string {
+	if w.doc != nil {
+		return "it reads a default gottp doesn't supply, or XPath gottp doesn't evaluate (a wildcard, an ancestor axis, a comparison where XPath 1.0 and yangson differ, too many nodes)"
+	}
+	return "it reads a node the record doesn't hold, which another group or input may provide, or the data outside the record, or XPath gottp doesn't evaluate over a record"
 }
 
 // recordIncomplete reports whether s is in a record that holds only some
@@ -214,7 +245,7 @@ func (w *walker) evalCond(c *condition, name string, child *yang.Entry, parent *
 		if w.modules == nil {
 			w.modules = map[*yang.Entry]string{}
 		}
-		*ctx = xctx{node: parent, module: c.node, defNS: c.defNS, nodes: &w.whenNodes, modules: w.modules, free: &w.freeCtx}
+		*ctx = xctx{node: parent, module: c.node, defNS: c.defNS, nodes: &w.whenNodes, modules: w.modules, free: &w.freeCtx, doc: w.doc}
 		w.whenNodes = 0
 		if c.self {
 			w.dummy = xnode{dummy: true, entry: child, parent: parent, name: name, index: -1}
