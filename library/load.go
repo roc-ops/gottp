@@ -189,7 +189,7 @@ func (l *libLoader) checkStems(plat *Platform) {
 	}
 	for _, p := range multi {
 		if other, ok := single[p.Manifest.CommandStem]; ok {
-			l.fail(join(p.Dir, parser.ManifestFile), "name %q equals the command stem %q of the single-command parser %s on the same platform; both would be the schema module %s-%s (ADR 0004). Rename the multi-input parser", p.Manifest.Name, p.Manifest.CommandStem, other, plat.Dir, p.Manifest.CommandStem)
+			l.fail(join(p.Dir, parser.ManifestFile), "name %q equals the command stem %q of the single-command parser %s on the same platform; both would be the schema module %s-%s (ADR 0004). Rename the multi-input parser", p.Manifest.Name, p.Manifest.CommandStem, other, parser.CleanName(plat.Config.Platform), p.Manifest.CommandStem)
 		}
 	}
 }

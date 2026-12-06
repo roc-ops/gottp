@@ -159,14 +159,23 @@ func copyFS(f fstest.MapFS) fstest.MapFS {
 // with one more field, inferred with revision and approved.
 func divergeArp(t *testing.T, f fstest.MapFS, revision string) {
 	t.Helper()
-	const dir = "example-os/2-0/show-arp"
+	arpVariant(t, f, "2.0", "age", revision)
+}
+
+// arpVariant puts a show-arp parser in software version folder version
+// whose template has one more field than the others' (field), inferred
+// with revision and approved. Each field gives another schema.
+func arpVariant(t *testing.T, f fstest.MapFS, version, field, revision string) {
+	t.Helper()
+	dir := "example-os/" + parser.CleanName(version) + "/show-arp"
 	for k := range f {
-		if strings.HasPrefix(k, dir+"/") && k != dir+"/manifest.yaml" {
+		if strings.HasPrefix(k, dir+"/") {
 			delete(f, k)
 		}
 	}
-	f[dir+"/template.ttp"] = &fstest.MapFile{Data: []byte("<group name=\"entries\">\n{{ address | IP }} {{ mac | MAC }} {{ interface }} {{ age }}\n</group>\n")}
-	f[dir+"/samples/edge-1.txt"] = &fstest.MapFile{Data: []byte("192.0.2.10 02:00:00:aa:bb:01 Gi0/0 5\n203.0.113.7 02:00:00:aa:bb:02 Gi0/1 12\n")}
+	addRaw(f, dir, "Example OS", version, "show arp", "show-arp",
+		"<group name=\"entries\">\n{{ address | IP }} {{ mac | MAC }} {{ interface }} {{ "+field+" }}\n</group>\n",
+		"192.0.2.10 02:00:00:aa:bb:01 Gi0/0 5\n203.0.113.7 02:00:00:aa:bb:02 Gi0/1 12\n")
 	inferAndApprove(t, f, dir, revision)
 }
 
@@ -267,6 +276,13 @@ func TestExportBundleNamesAndTransform(t *testing.T) {
 	arp, ifs := plat.Modules[0].Revisions[0].Digest, plat.Modules[1].Revisions[0].Digest
 	wantYAML := `format_version: 1
 gottp_version: v0.5.0
+history:
+  - date: "2026-11-15"
+    digest: ` + arp + `
+    module: example-os-show-arp
+  - date: "2026-11-20"
+    digest: ` + ifs + `
+    module: example-os-show-interfaces-brief
 included:
   - module: example-os-show-arp
     parser: example-os/1-2-3-a/show-arp
@@ -450,10 +466,6 @@ type versionListDoc struct {
 						Revision  string `json:"revision"`
 						Namespace string `json:"namespace"`
 					} `json:"module"`
-					ImportOnly []struct {
-						Name     string `json:"name"`
-						Revision string `json:"revision"`
-					} `json:"import-only-module"`
 				} `json:"module-set"`
 				Schema []struct {
 					Name      string   `json:"name"`
@@ -597,6 +609,19 @@ func TestExportBundleNamesHoldNoSoftwareVersion(t *testing.T) {
 	if n < 6 {
 		t.Errorf("scanned %d names, want every module's", n)
 	}
+	// The top-level texts of the inferred schemas name no software version
+	// either: no warning.
+	metaRe := regexp.MustCompile(`(?m)^  (description|organization|contact|reference) +(.+);$`)
+	for _, file := range res.Files {
+		if strings.HasSuffix(file.Path, ".yang") {
+			for _, m := range metaRe.FindAllStringSubmatch(string(file.Data), -1) {
+				check(m[1]+" in "+file.Path, m[2])
+			}
+		}
+	}
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings: %+v", res.Warnings)
+	}
 }
 
 // The bundle validates: the module set loads, and a rewritten template
@@ -652,11 +677,49 @@ func previousOf(res *library.BundleResult) fstest.MapFS {
 	return prev
 }
 
-// The previous-bundle rules, per command module: removed modules and
-// revisions are listed, a new revision never dates before the previous
-// bundle's latest, a draft amended in place keeps its date, a namespace
-// change moves every revision on, and re-exporting keeps what an earlier
-// export decided.
+// arpDates is the show-arp module's revision dates by software version
+// folder.
+func arpDates(res *library.BundleResult) map[string]string {
+	out := map[string]string{}
+	for _, m := range res.Platforms[0].Modules {
+		if m.Name != "example-os-show-arp" {
+			continue
+		}
+		for _, r := range m.Revisions {
+			for _, v := range r.SoftwareVersions {
+				out[v] = r.Date
+			}
+		}
+	}
+	return out
+}
+
+// exportOver exports f over the bundle prev with the clock at now.
+func exportOver(t *testing.T, f fstest.MapFS, prev *library.BundleResult, now time.Time) *library.BundleResult {
+	t.Helper()
+	opts := exportOpts("example-os")
+	opts.Previous = previousOf(prev)
+	opts.Now = now
+	return mustExport(t, f, opts)
+}
+
+// noFileChanged fails when a module file of before is in after with other
+// bytes: a published module@date never changes.
+func noFileChanged(t *testing.T, before, after *library.BundleResult) {
+	t.Helper()
+	old := fileMap(before.Files)
+	for p, data := range fileMap(after.Files) {
+		if strings.Contains(p, "/yang/") && old[p] != "" && old[p] != data {
+			t.Errorf("%s was published before and now has other content", p)
+		}
+	}
+}
+
+// The previous-bundle rules, per command module (ADR 0004, every export
+// publishes): a revision whose digest was ever exported keeps its date,
+// any other revision gets a date after the module's latest ever exported
+// and never one used before, bundle.yaml's history carries every
+// module@date forward, and removed modules and revisions are listed.
 func TestExportBundleRevisionRules(t *testing.T) {
 	base := bundleLibrary(t)
 	first := mustExport(t, base, exportOpts("example-os"))
@@ -684,63 +747,62 @@ func TestExportBundleRevisionRules(t *testing.T) {
 				t.Errorf("removed command still has %s", p)
 			}
 		}
+		// The history keeps the removed module.
+		if bm := fileMap(res.Files)["example-os/bundle.yaml"]; !strings.Contains(bm, "    module: example-os-show-arp\n") {
+			t.Errorf("history lost the removed module:\n%s", bm)
+		}
 	})
 
 	t.Run("new revision earlier than the latest", func(t *testing.T) {
 		f := copyFS(base)
 		divergeArp(t, f, "2026-10-01") // before the previous 2026-11-15
 		res := mustExport(t, f, withPrev())
-		arp := res.Platforms[0].Modules[0]
-		if len(arp.Revisions) != 2 || arp.Revisions[0].Date != "2026-11-15" || arp.Revisions[1].Date != "2026-12-02" ||
-			!reflect.DeepEqual(arp.Revisions[1].SoftwareVersions, []string{"2-0"}) || len(arp.Removed) != 0 {
-			t.Errorf("module: %+v", arp)
+		if got := arpDates(res); got["1-2-3-a"] != "2026-11-15" || got["2-0"] != "2026-12-02" {
+			t.Errorf("dates: %v", got)
 		}
-		// Re-exporting over the bumped bundle never moves the revision
-		// back, on any later day.
+		// Re-exporting over it, on any later day, changes nothing.
 		opts := withPrev()
 		opts.Previous = previousOf(res)
 		opts.Now = exportNow.Add(48 * time.Hour)
-		again := mustExport(t, f, opts)
-		if !reflect.DeepEqual(again.Files, res.Files) {
-			t.Error("re-exporting over the bumped bundle changed it")
+		if again := mustExport(t, f, opts); !reflect.DeepEqual(again.Files, res.Files) {
+			t.Error("re-exporting over the bundle changed it")
 		}
 	})
 
 	t.Run("new revision later than the latest", func(t *testing.T) {
 		f := copyFS(base)
 		divergeArp(t, f, "2026-11-25")
-		arp := mustExport(t, f, withPrev()).Platforms[0].Modules[0]
-		if len(arp.Revisions) != 2 || arp.Revisions[1].Date != "2026-11-25" {
-			t.Errorf("module: %+v", arp)
+		if got := arpDates(mustExport(t, f, withPrev())); got["2-0"] != "2026-11-25" {
+			t.Errorf("dates: %v", got)
 		}
 	})
 
-	t.Run("draft amended in place", func(t *testing.T) {
+	t.Run("a changed schema is published under a new date", func(t *testing.T) {
 		// Both versions' schemas change the same way and keep their
-		// revision: the revision keeps its date, with a new digest.
+		// revision date: every export publishes, so the changed schema
+		// gets a new date and the published file is never rewritten.
 		f := copyFS(base)
 		for _, v := range []string{"1-2-3-a", "2-0"} {
 			replaceIn(f, "example-os/"+v+"/show-arp/schema.yang", "  container show-arp {\n    config false;\n", "  container show-arp {\n    config false;\n    description \"ARP entries\";\n")
 		}
-		arp := mustExport(t, f, withPrev()).Platforms[0].Modules[0]
-		if len(arp.Revisions) != 1 || arp.Revisions[0].Date != "2026-11-15" || arp.Revisions[0].Digest == first.Platforms[0].Modules[0].Revisions[0].Digest || len(arp.Removed) != 0 {
+		res := mustExport(t, f, withPrev())
+		arp := res.Platforms[0].Modules[0]
+		if len(arp.Revisions) != 1 || arp.Revisions[0].Date != "2026-12-02" || !reflect.DeepEqual(arp.Removed, []string{"2026-11-15"}) {
 			t.Errorf("module: %+v", arp)
 		}
+		noFileChanged(t, first, res)
 	})
 
 	t.Run("removed revision", func(t *testing.T) {
 		f := copyFS(base)
 		divergeArp(t, f, "2026-11-25")
 		two := mustExport(t, f, withPrev())
-		// Then 2-0's show-arp goes.
 		for k := range f {
 			if strings.HasPrefix(k, "example-os/2-0/show-arp/") {
 				delete(f, k)
 			}
 		}
-		opts := withPrev()
-		opts.Previous = previousOf(two)
-		arp := mustExport(t, f, opts).Platforms[0].Modules[0]
+		arp := exportOver(t, f, two, exportNow).Platforms[0].Modules[0]
 		if len(arp.Revisions) != 1 || !reflect.DeepEqual(arp.Removed, []string{"2026-11-25"}) {
 			t.Errorf("module: %+v", arp)
 		}
@@ -758,15 +820,156 @@ func TestExportBundleRevisionRules(t *testing.T) {
 	})
 
 	t.Run("no previous bundle", func(t *testing.T) {
-		// Exporting to a new folder starts again from the schemas'
-		// revisions.
+		// A new folder starts a new history from the schemas' revisions.
 		f := copyFS(base)
 		divergeArp(t, f, "2026-10-01")
-		arp := mustExport(t, f, exportOpts("example-os")).Platforms[0].Modules[0]
-		if arp.Revisions[0].Date != "2026-10-01" || arp.Revisions[1].Date != "2026-11-15" {
-			t.Errorf("module: %+v", arp)
+		if got := arpDates(mustExport(t, f, exportOpts("example-os"))); got["2-0"] != "2026-10-01" || got["1-2-3-a"] != "2026-11-15" {
+			t.Errorf("dates: %v", got)
 		}
 	})
+}
+
+// The review's repros (#638): dates never go back, a published file name
+// never takes new content, another software version never takes over a
+// removed one's file name, and a re-added module never reuses a date.
+func TestExportBundlePublishedRevisionsNeverChange(t *testing.T) {
+	t.Run("dates never go backwards", func(t *testing.T) {
+		f := bundleLibrary(t)
+		divergeArp(t, f, "2026-11-25")
+		one := mustExport(t, f, exportOpts("example-os"))
+		arpVariant(t, f, "2.0", "flags", "2026-11-15")
+		two := exportOver(t, f, one, exportNow)
+		if got := arpDates(two); got["2-0"] <= "2026-11-25" || got["1-2-3-a"] != "2026-11-15" {
+			t.Errorf("dates: %v, want 2-0's after 2026-11-25", got)
+		}
+		noFileChanged(t, one, two)
+	})
+
+	t.Run("same file name, new content", func(t *testing.T) {
+		f := bundleLibrary(t)
+		divergeArp(t, f, "2026-11-15") // the tie-break gives @2026-11-16
+		one := mustExport(t, f, exportOpts("example-os"))
+		if got := arpDates(one); got["2-0"] != "2026-11-16" {
+			t.Fatalf("dates: %v", got)
+		}
+		arpVariant(t, f, "2.0", "flags", "2026-11-15")
+		two := exportOver(t, f, one, exportNow)
+		if got := arpDates(two); got["2-0"] == "2026-11-16" || got["2-0"] <= "2026-11-16" {
+			t.Errorf("dates: %v, want a new date for 2-0", got)
+		}
+		noFileChanged(t, one, two)
+	})
+
+	t.Run("a version replaced by another", func(t *testing.T) {
+		f := bundleLibrary(t)
+		divergeArp(t, f, "2026-11-15") // @2026-11-16
+		one := mustExport(t, f, exportOpts("example-os"))
+		for k := range f {
+			if strings.HasPrefix(k, "example-os/2-0/") {
+				delete(f, k)
+			}
+		}
+		arpVariant(t, f, "3.0", "flags", "2026-11-15")
+		two := exportOver(t, f, one, exportNow)
+		if got := arpDates(two); got["3-0"] == "2026-11-16" || got["3-0"] <= "2026-11-16" {
+			t.Errorf("dates: %v, want 3-0 not to take 2-0's old date", got)
+		}
+		noFileChanged(t, one, two)
+	})
+
+	t.Run("a re-added module", func(t *testing.T) {
+		f := bundleLibrary(t)
+		one := mustExport(t, f, exportOpts("example-os"))
+		removed := copyFS(f)
+		for k := range removed {
+			if strings.HasPrefix(k, "example-os/1-2-3-a/show-arp/") || strings.HasPrefix(k, "example-os/2-0/show-arp/") {
+				delete(removed, k)
+			}
+		}
+		two := exportOver(t, removed, one, exportNow)
+		if len(two.Platforms[0].Modules) != 1 {
+			t.Fatalf("modules: %+v", two.Platforms[0].Modules)
+		}
+		// Re-added with other content and an old date: a new date, after
+		// the date the removed module had.
+		arpVariant(t, removed, "2.0", "flags", "2026-11-15")
+		three := exportOver(t, removed, two, exportNow.Add(24*time.Hour))
+		if got := arpDates(three); got["2-0"] != "2026-12-03" {
+			t.Errorf("dates: %v, want a new date", got)
+		}
+		noFileChanged(t, one, three)
+		// Re-added with the content it had: its old date.
+		four := exportOver(t, f, three, exportNow.Add(48*time.Hour))
+		if got := arpDates(four); got["1-2-3-a"] != "2026-11-15" || got["2-0"] != "2026-11-15" {
+			t.Errorf("dates: %v, want the old date for the old content", got)
+		}
+	})
+
+	t.Run("version-aware tie-break", func(t *testing.T) {
+		f := bundleLibrary(t)
+		arpVariant(t, f, "10.0", "flags", "2026-11-15")
+		arpVariant(t, f, "9.0", "age", "2026-11-15")
+		got := arpDates(mustExport(t, f, exportOpts("example-os")))
+		if got["1-2-3-a"] != "2026-11-15" || got["9-0"] != "2026-11-16" || got["10-0"] != "2026-11-17" {
+			t.Errorf("dates: %v, want 9-0 before 10-0", got)
+		}
+	})
+}
+
+// A history that holds one module@date with two digests is refused, and
+// so is a bundle.yaml in an older shape, with what to do.
+func TestExportBundlePreviousHistoryChecked(t *testing.T) {
+	f := bundleLibrary(t)
+	prev := previousOf(mustExport(t, f, exportOpts("example-os")))
+	bm := string(prev["example-os/bundle.yaml"].Data)
+	bad := strings.Replace(bm, "history:\n", "history:\n  - date: \"2026-11-15\"\n    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000\n    module: example-os-show-arp\n", 1)
+	prev["example-os/bundle.yaml"] = &fstest.MapFile{Data: []byte(bad)}
+	opts := exportOpts("example-os")
+	opts.Previous = prev
+	if _, err := library.ExportBundle(f, opts); err == nil || !strings.Contains(err.Error(), "a published revision never changes") {
+		t.Errorf("want a refusal, got %v", err)
+	}
+	old := "format_version: 1\nincluded:\n  - module: example-os-1-2-3-a\n    parser: example-os/1-2-3-a/show-arp\n    submodule: example-os-1-2-3-a-show-arp\n    template: templates/example-os/1-2-3-a/show-arp.ttp\n"
+	prev["example-os/bundle.yaml"] = &fstest.MapFile{Data: []byte(old)}
+	_, err := library.ExportBundle(f, opts)
+	if err == nil || !strings.Contains(err.Error(), "clear the output folder, --out, or export to a new one") {
+		t.Errorf("want the old-shape hint, got %v", err)
+	}
+	if _, err := library.PreviousBundleFiles(prev, "example-os"); err == nil || !strings.Contains(err.Error(), "export to a new one") {
+		t.Errorf("PreviousBundleFiles: %v", err)
+	}
+}
+
+// A module that imports a module is refused: no import-only module goes
+// in a version list.
+func TestExportBundleRefusesImports(t *testing.T) {
+	const schema = "example-os/2-0/show-arp/schema.yang"
+	f := bundleLibrary(t)
+	replaceIn(f, schema, "\n  revision ", "\n  import ietf-inet-types {\n    prefix inet;\n  }\n\n  revision ")
+	probs := strings.Join(problemsOf(t, f, "example-os"), "\n")
+	if !strings.Contains(probs, schema+": line ") || !strings.Contains(probs, "import ietf-inet-types: a schema bundle module imports no module") {
+		t.Errorf("problems:\n%s", probs)
+	}
+}
+
+// Warnings: a module name over 64 characters, and a top-level text naming
+// a software version that uses the module. Neither stops the export.
+func TestExportBundleWarnings(t *testing.T) {
+	f := bundleLibrary(t)
+	stem := "show-" + strings.Repeat("x", 60)
+	addRaw(f, "example-os/2-0/"+stem, "Example OS", "2.0", "show "+strings.Repeat("x", 60), stem, tmplInterfaces, sampleIfaces)
+	inferAndApprove(t, f, "example-os/2-0/"+stem, "2026-11-01")
+	replaceIn(f, "example-os/2-0/show-arp/schema.yang", "\n  revision ", "\n  description \"ARP table of release 2.0\";\n\n  revision ")
+	res := mustExport(t, f, exportOpts("example-os"))
+	var got []string
+	for _, w := range res.Warnings {
+		got = append(got, w.Path+": "+w.Message)
+	}
+	all := strings.Join(got, "\n")
+	if len(got) != 2 || !strings.Contains(all, "example-os/2-0/"+stem+"/manifest.yaml: the bundle module name") || !strings.Contains(all, "RFC 8407") ||
+		!strings.Contains(all, `example-os/2-0/show-arp/schema.yang: the description of module example-os-show-arp names software version "2.0"`) {
+		t.Errorf("warnings:\n%s", all)
+	}
 }
 
 func TestExportBundlePreviousOfAnotherLibrary(t *testing.T) {
@@ -1019,6 +1222,10 @@ func TestExportBundleRewritesReferences(t *testing.T) {
       }
       default example-os-2-0-show-arp:dynamic;
     }
+    leaf text {
+      type string;
+      default "example-os-2-0-show-arp:x";
+    }
 `)
 	res := mustExport(t, f, exportOpts("example-os"))
 	arp := res.Platforms[0].Modules[0]
@@ -1034,13 +1241,14 @@ func TestExportBundleRewritesReferences(t *testing.T) {
 		"grouping extra {", "uses example-os-show-arp:extra;",
 		"path /example-os-show-arp:show-arp/example-os-show-arp:entries/example-os-show-arp:interface;",
 		"base kind;", "default example-os-show-arp:dynamic;",
+		"default example-os-2-0-show-arp:x;",
 	} {
 		if !strings.Contains(mod, s) {
 			t.Errorf("module should hold %q:\n%s", s, mod)
 		}
 	}
-	if strings.Contains(mod, "example-os-2-0") {
-		t.Errorf("module still names the standalone prefix:\n%s", mod)
+	if strings.Count(mod, "example-os-2-0") != 1 {
+		t.Errorf("module names the standalone prefix outside the string default:\n%s", mod)
 	}
 }
 

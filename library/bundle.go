@@ -63,14 +63,15 @@ type BundleOptions struct {
 	// bundle.yaml. Required.
 	GottpVersion string
 	// Now is the export time. Its date (UTC) is the least date of a new
-	// revision of a module the previous bundle had, when the revision's
-	// own date would be earlier than the previous bundle's latest revision
-	// of the module or the module's namespace changed; it is the only use
-	// of a clock. Required.
+	// revision whose schemas' date isn't after every date its module was
+	// ever exported at; it is the only use of a clock. Required.
 	Now time.Time
 	// Previous is the folder the bundles go to, or nil. A previous bundle
-	// of a platform there (<platform>/bundle.yaml) is what the revision
-	// rules and removed modules and revisions are found against.
+	// of a platform there (<platform>/bundle.yaml) holds the history every
+	// export carries forward: every module@date and digest ever exported,
+	// against which dates are given and never reused, and removed modules
+	// and revisions are found. A folder with no previous bundle starts a
+	// new history.
 	Previous fs.FS
 }
 
@@ -92,6 +93,11 @@ type BundleResult struct {
 	// name that isn't a YANG identifier, a template whose bindings can't
 	// be rewritten.
 	Problems []parser.Problem `json:"problems"`
+	// Warnings don't stop the export, each naming its file: a module name
+	// longer than 64 characters (RFC 8407 4.3), a module whose top-level
+	// description, organization, contact or reference names a software
+	// version that uses it.
+	Warnings []parser.Problem `json:"warnings"`
 	// Proof holds the check of each included parser against its bundle,
 	// sorted by parser: every sample re-run with the rewritten template,
 	// gate 2 against its module in its software version's schema context
@@ -206,6 +212,7 @@ type BundleSkipped struct {
 type bundleManifest struct {
 	FormatVersion int                     `yaml:"format_version"`
 	GottpVersion  string                  `yaml:"gottp_version"`
+	History       []bundleHistoryEntry    `yaml:"history"`
 	Included      []BundleParser          `yaml:"included"`
 	LibraryDigest string                  `yaml:"library_digest"`
 	LibraryID     string                  `yaml:"library_id"`
@@ -220,6 +227,15 @@ type bundleManifestModule struct {
 	Name      string           `yaml:"name"`
 	Namespace string           `yaml:"namespace"`
 	Revisions []BundleRevision `yaml:"revisions"`
+}
+
+// bundleHistoryEntry is a module revision a bundle of the platform has
+// exported, at any time: bundle.yaml's history carries every one forward,
+// so a published module@date never changes and a date is never reused.
+type bundleHistoryEntry struct {
+	Date   string `yaml:"date"`
+	Digest string `yaml:"digest"`
+	Module string `yaml:"module"`
 }
 
 type bundleManifestVersion struct {
@@ -238,7 +254,11 @@ type bundleManifestVersion struct {
 // multi-input parser's command stem is its cleaned name); no software
 // version is in any module name or namespace. Each software version folder
 // with a schema for the command gives the module a revision, and folders
-// whose schemas are the same after normalisation share one. Each software
+// whose schemas are the same after normalisation share one. Every export
+// publishes: a revision keeps the date its content was ever exported at,
+// any other gets a new date after its module's latest, and a published
+// module@date never takes other content (bundle.yaml's history carries
+// every one forward). Each software
 // version gets a version list, an RFC 8525 module-set in RFC 9195 instance
 // data (JSON), naming exactly one revision of each module it uses. The
 // bundle folder <platform>/ holds yang/<module>@<date>.yang (one file per
@@ -316,7 +336,7 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 	res := &BundleResult{
 		Kind: KindBundle, FormatVersion: parser.ResultFormatVersion,
 		LibraryID: lib.Config.ID, LibraryDigest: digest, GottpVersion: opts.GottpVersion,
-		Platforms: []BundlePlatform{}, Problems: []parser.Problem{}, Proof: []*parser.CheckResult{},
+		Platforms: []BundlePlatform{}, Problems: []parser.Problem{}, Warnings: []parser.Problem{}, Proof: []*parser.CheckResult{},
 	}
 	var jobs []includedParser
 	var files []File
@@ -335,6 +355,7 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		jobs = append(jobs, b.parsers...)
 	}
 	sort.SliceStable(res.Problems, func(i, j int) bool { return res.Problems[i].Path < res.Problems[j].Path })
+	sort.SliceStable(res.Warnings, func(i, j int) bool { return res.Warnings[i].Path < res.Warnings[j].Path })
 	if len(res.Problems) > 0 {
 		return res, nil
 	}
@@ -408,11 +429,12 @@ type revisionGroup struct {
 	// date is the members' latest schema revision, then the revision
 	// rules' result.
 	date string
-	// first is the first software version folder of the group, the
-	// tie-break between two groups with the same date.
+	// first is the group's first software version folder in version
+	// order (naturalLess), the tie-break between two groups with the
+	// same date.
 	first string
-	// fixed is true for a group the previous bundle had (same digest):
-	// its date is kept.
+	// fixed is true for a group the history has (same digest): its date
+	// is kept.
 	fixed bool
 	text  []byte
 }
@@ -474,6 +496,9 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 			problem(path.Join(ps[0].Dir, parser.ManifestFile), "the bundle module name %q is not a YANG identifier (a YANG identifier starts with a letter or underscore)", module)
 			continue
 		}
+		if len(module) > 64 {
+			res.Warnings = append(res.Warnings, parser.Problem{Path: path.Join(ps[0].Dir, parser.ManifestFile), Message: fmt.Sprintf("the bundle module name %q is %d characters long; RFC 8407 (4.3) keeps a module name to 64 or fewer", module, len(module))})
+		}
 		mb := &moduleBuild{mod: BundleModule{Name: module, Namespace: namespace, Revisions: []BundleRevision{}, Removed: []string{}}}
 		byDigest := map[string]*revisionGroup{}
 		for _, p := range ps {
@@ -490,11 +515,14 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 			}
 			sum := sha256.Sum256([]byte(m.normalised()))
 			d := "sha256:" + hex.EncodeToString(sum[:])
+			vdir := path.Base(path.Dir(p.Dir))
 			g, ok := byDigest[d]
 			if !ok {
-				g = &revisionGroup{digest: d, mod: m, first: path.Base(path.Dir(p.Dir))}
+				g = &revisionGroup{digest: d, mod: m, first: vdir}
 				byDigest[d] = g
 				mb.groups = append(mb.groups, g)
+			} else if naturalLess(vdir, g.first) {
+				g.first = vdir
 			}
 			if m.revision > g.date {
 				g.date = m.revision
@@ -513,15 +541,33 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	versionMods := map[string]map[string][]byte{}
 	versionSV := map[string]string{}
 	versionList := map[string][]BundleVersionModule{}
-	versionImports := map[string]map[[2]string]bool{}
 	var versionMembers []*bundleMember
 	current := map[string]bool{}
+	history := historyOf(prev)
 	for _, mb := range builds {
 		module := mb.mod.Name
 		current[module] = true
-		assignRevisions(mb.groups, prevModules[module], prev != nil && prevModules[module].Name != "", mb.mod.Namespace, exportDate)
+		if history[module] == nil {
+			history[module] = map[string]string{}
+		}
+		assignRevisions(mb.groups, history[module], exportDate)
+		for _, g := range mb.groups {
+			// A published module@date never changes: anything else is a
+			// bug in the rules above, refused rather than written.
+			if d, ok := history[module][g.date]; ok && d != g.digest {
+				problem(path.Join(g.members[0].p.Dir, parser.SchemaFile), "bug: %s@%s was exported before with digest %s, and this export would write it with %s; nothing is written", module, g.date, d, g.digest)
+			}
+		}
+	}
+	if len(res.Problems) > before {
+		return nil
+	}
+	for _, mb := range builds {
+		module := mb.mod.Name
 		dates := map[string]bool{}
 		for _, g := range mb.groups {
+			history[module][g.date] = g.digest
+			bundleVersionWarnings(res, module, g)
 			dates[g.date] = true
 			g.text = tamperModule(g.mod.text(g.date))
 			file := path.Join(BundleYANGDir, module+"@"+g.date+".yang")
@@ -536,18 +582,10 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 				out.outgoing = append(out.outgoing, guard.Outgoing{Path: yPath, Data: g.text, Sources: []string{path.Join(m.p.Dir, parser.SchemaFile)}})
 				if versionMods[m.vdir] == nil {
 					versionMods[m.vdir] = map[string][]byte{}
-					versionImports[m.vdir] = map[[2]string]bool{}
 				}
 				versionMods[m.vdir][module] = g.text
 				versionSV[m.vdir] = m.p.Manifest.SoftwareVersion
 				versionList[m.vdir] = append(versionList[m.vdir], BundleVersionModule{Name: module, Revision: g.date})
-				for _, is := range g.mod.imports {
-					r := ""
-					if rd := is.sub("revision-date"); rd != nil {
-						r = rd.arg
-					}
-					versionImports[m.vdir][[2]string{is.arg, r}] = true
-				}
 				versionMembers = append(versionMembers, m)
 
 				tmplRel := path.Join(BundleTemplates, m.p.Dir+".ttp")
@@ -598,7 +636,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		}
 		contexts[v] = ctx
 		listRel := path.Join(BundleVersions, v+".json")
-		data, err := versionListJSON(plat, v, versionSV[v], mods, versionMods[v], versionImports[v], bp.Modules)
+		data, err := versionListJSON(plat, v, versionSV[v], mods, versionMods[v], bp.Modules)
 		if err != nil {
 			problem(plat.Dir, "%s: %v", listRel, err)
 			return nil
@@ -617,7 +655,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	sort.Slice(bp.Modules, func(i, j int) bool { return bp.Modules[i].Name < bp.Modules[j].Name })
 
 	bm := bundleManifest{
-		FormatVersion: BundleFormatVersion, GottpVersion: opts.GottpVersion, Included: bp.Included,
+		FormatVersion: BundleFormatVersion, GottpVersion: opts.GottpVersion, History: historyEntries(history), Included: bp.Included,
 		LibraryDigest: digest, LibraryID: lib.Config.ID, Modules: []bundleManifestModule{},
 		NamespaceBase: base, Platform: plat.Config.Platform, Skipped: bp.Skipped, Versions: []bundleManifestVersion{},
 	}
@@ -641,74 +679,160 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 }
 
 // assignRevisions dates a module's revisions (groups, each holding its
-// members' latest schema revision). With the previous bundle's module
-// (hadPrev):
-//   - a revision the previous bundle had (same digest, same namespace)
-//     keeps its date, so re-exporting never moves a date;
-//   - when the namespace changed, every revision is new and dated no
-//     earlier than the export date and the previous bundle's latest
-//     revision;
-//   - a new revision whose own date is earlier than the previous bundle's
-//     latest revision of the module, and isn't a date the previous bundle
-//     had (a draft amended in place keeps its date, ADR 0004), takes the
-//     export date, or that latest revision's when it is later: a module's
-//     dates never go back.
+// members' latest schema revision) against hist, the module's history:
+// every date a bundle of the platform has exported it at, with the digest
+// it had. Every export publishes (ADR 0004: drafts live only in the
+// library), so:
+//   - a revision whose digest the history has keeps that date;
+//   - any other revision is new: it keeps its schemas' date when that is
+//     after every date in the history, and otherwise takes the export date,
+//     or the day after the history's latest date when that is later.
 //
-// Then dates are made unique: kept dates first, then the others in order of
-// date and first software version folder, each moved a day later until it
-// is free.
-func assignRevisions(groups []*revisionGroup, pm bundleManifestModule, hadPrev bool, namespace, exportDate string) {
-	if hadPrev {
-		latest := ""
-		prevDates := map[string]bool{}
-		byDigest := map[string]string{}
-		for _, r := range pm.Revisions {
-			prevDates[r.Date] = true
-			byDigest[r.Digest] = r.Date
-			if r.Date > latest {
-				latest = r.Date
-			}
+// Then dates are made unique and never reused: kept dates first, then the
+// others in order of date and first software version folder (naturalLess),
+// each moved a day later while it is taken or in the history.
+func assignRevisions(groups []*revisionGroup, hist map[string]string, exportDate string) {
+	latest := ""
+	byDigest := map[string]string{}
+	for date, d := range hist {
+		byDigest[d] = date
+		if date > latest {
+			latest = date
 		}
-		floor := exportDate
-		if latest > floor {
-			floor = latest
+	}
+	floor := exportDate
+	if latest != "" {
+		if next := nextDay(latest); next > floor {
+			floor = next
 		}
-		nsChanged := pm.Namespace != namespace
-		for _, g := range groups {
-			switch d, ok := byDigest[g.digest]; {
-			case ok && !nsChanged:
-				g.date, g.fixed = d, true
-			case nsChanged:
-				if g.date < floor {
-					g.date = floor
-				}
-			case g.date < latest && !prevDates[g.date]:
-				g.date = floor
-			}
+	}
+	for _, g := range groups {
+		g.fixed = false
+		if d, ok := byDigest[g.digest]; ok {
+			g.date, g.fixed = d, true
+		} else if latest != "" && g.date <= latest {
+			g.date = floor
 		}
 	}
 	taken := map[string]bool{}
 	var free []*revisionGroup
 	for _, g := range groups {
-		if g.fixed && !taken[g.date] {
+		if g.fixed {
 			taken[g.date] = true
 			continue
 		}
-		g.fixed = false
 		free = append(free, g)
 	}
 	sort.SliceStable(free, func(i, j int) bool {
 		if free[i].date != free[j].date {
 			return free[i].date < free[j].date
 		}
-		return free[i].first < free[j].first
+		return naturalLess(free[i].first, free[j].first)
 	})
 	for _, g := range free {
-		for taken[g.date] {
-			t, _ := time.Parse(time.DateOnly, g.date)
-			g.date = t.AddDate(0, 0, 1).Format(time.DateOnly)
+		for _, used := hist[g.date]; taken[g.date] || used; _, used = hist[g.date] {
+			g.date = nextDay(g.date)
 		}
 		taken[g.date] = true
+	}
+}
+
+func nextDay(date string) string {
+	t, _ := time.Parse(time.DateOnly, date)
+	return t.AddDate(0, 0, 1).Format(time.DateOnly)
+}
+
+// naturalLess orders software version folders version-aware: runs of
+// digits compare as numbers, so 9-0 comes before 10-0.
+func naturalLess(a, b string) bool {
+	for a != "" && b != "" {
+		da, db := digitRun(a), digitRun(b)
+		if da > 0 && db > 0 {
+			na, nb := strings.TrimLeft(a[:da], "0"), strings.TrimLeft(b[:db], "0")
+			if len(na) != len(nb) {
+				return len(na) < len(nb)
+			}
+			if na != nb {
+				return na < nb
+			}
+			a, b = a[da:], b[db:]
+			continue
+		}
+		if a[0] != b[0] {
+			return a[0] < b[0]
+		}
+		a, b = a[1:], b[1:]
+	}
+	return len(a) < len(b)
+}
+
+func digitRun(s string) int {
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	return n
+}
+
+// historyOf is the previous bundle's history, by module and date: its
+// history entries and its modules' revisions (a bundle.yaml from before
+// history was kept has only the latter).
+func historyOf(prev *bundleManifest) map[string]map[string]string {
+	h := map[string]map[string]string{}
+	add := func(module, date, digest string) {
+		if h[module] == nil {
+			h[module] = map[string]string{}
+		}
+		h[module][date] = digest
+	}
+	if prev == nil {
+		return h
+	}
+	for _, e := range prev.History {
+		add(e.Module, e.Date, e.Digest)
+	}
+	for _, m := range prev.Modules {
+		for _, r := range m.Revisions {
+			add(m.Name, r.Date, r.Digest)
+		}
+	}
+	return h
+}
+
+// historyEntries is h as bundle.yaml's history, sorted by module and date.
+func historyEntries(h map[string]map[string]string) []bundleHistoryEntry {
+	out := []bundleHistoryEntry{}
+	for m, dates := range h {
+		for d, dg := range dates {
+			out = append(out, bundleHistoryEntry{Date: d, Digest: dg, Module: m})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Module != out[j].Module {
+			return out[i].Module < out[j].Module
+		}
+		return out[i].Date < out[j].Date
+	})
+	return out
+}
+
+// bundleVersionWarnings warns when a revision's top-level description,
+// organization, contact or reference names the software version of a
+// folder that uses it: a module is shared by every software version whose
+// schema is the same, so its text shouldn't name one.
+func bundleVersionWarnings(res *BundleResult, module string, g *revisionGroup) {
+	seen := map[string]bool{}
+	for _, m := range g.members {
+		sv := m.p.Manifest.SoftwareVersion
+		for _, kw := range []string{"contact", "description", "organization", "reference"} {
+			text, ok := g.mod.meta[kw]
+			if !ok || !strings.Contains(text, sv) || seen[kw+"\x00"+sv] {
+				continue
+			}
+			seen[kw+"\x00"+sv] = true
+			res.Warnings = append(res.Warnings, parser.Problem{Path: path.Join(m.p.Dir, parser.SchemaFile),
+				Message: fmt.Sprintf("the %s of module %s names software version %q; the module is shared by every software version whose schema is the same, so its text shouldn't name one", kw, module, sv)})
+		}
 	}
 }
 
@@ -716,7 +840,7 @@ func assignRevisions(groups []*revisionGroup, pm bundleManifestModule, hadPrev b
 // yang-library with one module-set, schema and operational datastore, as
 // RFC 9195 instance data in JSON. Its content-id is the SHA-256 of the
 // module files it names, so it changes exactly when they do.
-func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []BundleVersionModule, texts map[string][]byte, imports map[[2]string]bool, modules []BundleModule) ([]byte, error) {
+func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []BundleVersionModule, texts map[string][]byte, modules []BundleModule) ([]byte, error) {
 	namespaces := map[string]string{}
 	for _, m := range modules {
 		namespaces[m.Name] = m.Namespace
@@ -726,14 +850,9 @@ func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []Bundle
 		Revision  string `json:"revision"`
 		Namespace string `json:"namespace"`
 	}
-	type ylImportOnly struct {
-		Name     string `json:"name"`
-		Revision string `json:"revision"`
-	}
 	type ylModuleSet struct {
-		Name       string         `json:"name"`
-		Module     []ylModule     `json:"module"`
-		ImportOnly []ylImportOnly `json:"import-only-module,omitempty"`
+		Name   string     `json:"name"`
+		Module []ylModule `json:"module"`
 	}
 	type ylSchema struct {
 		Name      string   `json:"name"`
@@ -770,19 +889,6 @@ func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []Bundle
 		h.Write([]byte{0})
 		h.Write(texts[m.Name])
 		h.Write([]byte{0})
-	}
-	imps := make([][2]string, 0, len(imports))
-	for k := range imports {
-		imps = append(imps, k)
-	}
-	sort.Slice(imps, func(i, j int) bool {
-		if imps[i][0] != imps[j][0] {
-			return imps[i][0] < imps[j][0]
-		}
-		return imps[i][1] < imps[j][1]
-	})
-	for _, k := range imps {
-		set.ImportOnly = append(set.ImportOnly, ylImportOnly{Name: k[0], Revision: k[1]})
 	}
 	doc := map[string]instanceDataSet{"ietf-yang-instance-data:instance-data-set": {
 		Name:          plat.Dir + "-" + vdir,
@@ -824,15 +930,32 @@ func encodeBundleManifest(bm *bundleManifest) ([]byte, error) {
 func parseBundleManifest(data []byte) (*bundleManifest, error) {
 	var bm bundleManifest
 	if err := strictyaml.Decode(data, &bm); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%v (a bundle.yaml from an earlier gottp, in another shape, reads so too: clear the output folder, --out, or export to a new one; a new folder starts a new history)", err)
 	}
 	if bm.FormatVersion != BundleFormatVersion {
 		return nil, fmt.Errorf("format_version %d is missing or unsupported (this gottp reads %d)", bm.FormatVersion, BundleFormatVersion)
 	}
+	seen := map[string]string{}
+	record := func(module, date, digest string) error {
+		if !validDate(date) {
+			return fmt.Errorf("module %s: revision %q is not a date YYYY-MM-DD", module, date)
+		}
+		k := module + "@" + date
+		if d, ok := seen[k]; ok && d != digest {
+			return fmt.Errorf("%s has two digests, %s and %s; a published revision never changes", k, d, digest)
+		}
+		seen[k] = digest
+		return nil
+	}
+	for _, e := range bm.History {
+		if err := record(e.Module, e.Date, e.Digest); err != nil {
+			return nil, err
+		}
+	}
 	for _, m := range bm.Modules {
 		for _, r := range m.Revisions {
-			if !validDate(r.Date) {
-				return nil, fmt.Errorf("module %s: revision %q is not a date YYYY-MM-DD", m.Name, r.Date)
+			if err := record(m.Name, r.Date, r.Digest); err != nil {
+				return nil, err
 			}
 		}
 	}

@@ -68,8 +68,9 @@ type cmdModule struct {
 	// rest: text(date) puts one revision statement between them, and
 	// head+tail is the normalised form two schemas are compared in.
 	head, tail string
-	// imports are the schema's import statements, carried over.
-	imports []*ystmt
+	// meta are the schema's top-level description, organization,
+	// contact and reference, by keyword: their text.
+	meta map[string]string
 	// standalone is the standalone module's name, which the template's
 	// yang= bindings name.
 	standalone string
@@ -109,7 +110,8 @@ func (t *transformer) fail(s *ystmt, format string, args ...any) {
 // so a data path is the same in the standalone schema and in the bundle,
 // and so are typedef, grouping and identity names: the module scopes them.
 // References through the schema's own prefix are rewritten to the module's.
-// The schema's revision statements are dropped: the bundle gives each
+// A schema that imports a module is refused: a bundle module stands alone,
+// as gate 2 needs the schema to. The schema's revision statements are dropped: the bundle gives each
 // distinct schema its revision. Anything else the transform can't carry
 // over is a problem naming the file and line.
 func toModule(file string, schema []byte, stem, module, namespace string) (*cmdModule, []parser.Problem) {
@@ -124,7 +126,7 @@ func toModule(file string, schema []byte, stem, module, namespace string) (*cmdM
 		return nil, t.problems
 	}
 	root := fromGoyang(stmts[0])
-	mod := &cmdModule{standalone: root.arg}
+	mod := &cmdModule{standalone: root.arg, meta: map[string]string{}}
 
 	// First pass: the prefixes references resolve against.
 	if p := root.sub("prefix"); p != nil {
@@ -141,10 +143,7 @@ func toModule(file string, schema []byte, stem, module, namespace string) (*cmdM
 			t.fail(s, "import %s has no prefix", s.arg)
 			continue
 		}
-		if p.arg == module || p.arg == t.own {
-			t.fail(s, "import %s uses prefix %q, which the bundle module uses", s.arg, p.arg)
-			continue
-		}
+		t.fail(s, "import %s: a schema bundle module imports no module (it stands alone, as gate 2 needs %s to, and a version list could list no imported module without its namespace); remove the import", s.arg, parser.SchemaFile)
 		t.imports[p.arg] = true
 	}
 	if t.own != "" {
@@ -164,7 +163,7 @@ func toModule(file string, schema []byte, stem, module, namespace string) (*cmdM
 		case "namespace", "prefix":
 			// The bundle module's namespace and prefix replace them.
 		case "import":
-			mod.imports = append(mod.imports, s)
+			// Refused below, in the first pass's loop.
 		case "revision":
 			if !validDate(s.arg) {
 				t.fail(s, "revision %q is not a date YYYY-MM-DD", s.arg)
@@ -172,6 +171,7 @@ func toModule(file string, schema []byte, stem, module, namespace string) (*cmdM
 			revisions = append(revisions, s)
 		case "organization", "contact", "description", "reference":
 			meta = append(meta, s)
+			mod.meta[s.kw] = s.arg
 		case "typedef", "grouping", "identity":
 			t.body(s)
 			body = append(body, s)
@@ -220,12 +220,9 @@ func toModule(file string, schema []byte, stem, module, namespace string) (*cmdM
 	b.WriteString("  yang-version 1.1;\n")
 	fmt.Fprintf(&b, "  namespace %s;\n", quoteYANG(namespace))
 	fmt.Fprintf(&b, "  prefix %s;\n", module)
-	for _, group := range [][]*ystmt{mod.imports, meta} {
-		if len(group) == 0 {
-			continue
-		}
+	if len(meta) > 0 {
 		b.WriteString("\n")
-		for _, s := range group {
+		for _, s := range meta {
 			writeYANG(&b, s, "  ")
 		}
 	}
@@ -305,11 +302,19 @@ func (t *transformer) body(s *ystmt) {
 		t.ref(s)
 	case "must", "when", "path", "augment", "refine", "unique", "key":
 		s.arg = t.path(s)
-	case "default":
+	case "leaf", "leaf-list", "typedef":
 		// An identityref's default names an identity, maybe through the
-		// schema's own prefix.
-		if pfx, local, ok := strings.Cut(s.arg, ":"); ok && pfx == t.own {
-			s.arg = t.module + ":" + local
+		// schema's own prefix; any other default is a value, kept as it
+		// is.
+		if ty := s.sub("type"); ty != nil && ty.arg == "identityref" {
+			for _, c := range s.subs {
+				if c.kw != "default" {
+					continue
+				}
+				if pfx, local, ok := strings.Cut(c.arg, ":"); ok && pfx == t.own {
+					c.arg = t.module + ":" + local
+				}
+			}
 		}
 	case "if-feature":
 		pfx, _, ok := strings.Cut(s.arg, ":")

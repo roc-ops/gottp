@@ -52,7 +52,7 @@ func (e *env) exportUsage(w io.Writer) {
 func runExportBundle(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
-	out := fl.String("out", "", "the folder to write the bundles to, one folder per platform (required; outside the library). Point it at the previous bundles: the revision rules (a revision the bundle there has keeps its date, a new revision is never dated before that bundle's latest revision of its module, and a namespace change moves every revision to the export date or later) compare against the bundle there, which is replaced. Only the files its bundle.yaml lists are removed; any other file there is refused")
+	out := fl.String("out", "", "the folder to write the bundles to, one folder per platform (required; outside the library). Point it at the previous bundles: every export publishes: a revision whose content the bundle there (and its history) ever had keeps its date, any other gets a date after its module's latest ever exported, and no module@date ever takes other content. These guarantees hold only when --out is the previously published bundle; a new folder starts a new history. The bundle there is replaced. Only the files its bundle.yaml lists are removed; any other file there is refused")
 	base := fl.String("namespace-base", "", "the schema namespace base (default: each platform's, from platform.yaml or library.yaml)")
 	dryRun := fl.Bool("dry-run", false, "build and prove the bundles, list the files, and write nothing")
 	pos, err := e.parse(fl, args, -1)
@@ -114,6 +114,11 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 			return loadError(root, err)
 		}
 		return broken("%v", err)
+	}
+	if e.format != "json" {
+		for _, w := range res.Warnings {
+			fmt.Fprintf(e.inv.Stderr, "warning: %s: %s\n", w.Path, w.Message)
+		}
 	}
 	if !res.Passed {
 		if e.format == "json" {

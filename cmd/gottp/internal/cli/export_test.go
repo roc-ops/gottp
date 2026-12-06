@@ -237,3 +237,17 @@ func TestExportBundleInvocationErrors(t *testing.T) {
 		t.Errorf("help must list export, a person step:\n%s", r.stdout)
 	}
 }
+
+// A bundle warning is printed on stderr and doesn't stop the export.
+func TestExportBundlePrintsWarnings(t *testing.T) {
+	released(t, "v0.5.0")
+	root := bundleCLILibrary(t)
+	schema := filepath.Join(root, filepath.FromSlash(tArp), "schema.yang")
+	s := strings.Replace(readFile(t, schema), "\n  revision ", "\n  description \"ARP on 1.2(3)A\";\n\n  revision ", 1)
+	writeTree(t, root, map[string]string{tArp + "/schema.yang": s})
+	out := filepath.Join(t.TempDir(), "bundles")
+	r := runExport(t, root, "--out", out, "example-os")
+	if r.code != 0 || !strings.Contains(r.stderr, "warning: "+tArp+`/schema.yang: the description of module example-os-show-arp names software version "1.2(3)A"`) {
+		t.Fatalf("want a warning on stderr and exit 0, got %+v", r)
+	}
+}

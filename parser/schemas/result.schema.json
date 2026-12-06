@@ -463,7 +463,7 @@
       "description": "library.BundleResult: gottp export bundle. Each platform's schema bundle, the problems that kept one from being built, the proof (each included parser checked against its bundle) and the sample guard's result. Files are written only when passed. A person step: never served over MCP.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "format_version", "library_id", "library_digest", "gottp_version", "passed", "platforms", "problems", "proof"],
+      "required": ["kind", "format_version", "library_id", "library_digest", "gottp_version", "passed", "platforms", "problems", "warnings", "proof"],
       "properties": {
         "kind": {"const": "bundle"},
         "format_version": {"const": 1},
@@ -574,6 +574,16 @@
         },
         "problems": {
           "description": "What kept a bundle from being built, each naming its file (and line), sorted by path.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "message"],
+            "properties": {"path": {"type": "string", "minLength": 1}, "message": {"type": "string", "minLength": 1}}
+          }
+        },
+        "warnings": {
+          "description": "What doesn't stop the export, each naming its file, sorted by path: a module name longer than 64 characters (RFC 8407 4.3), a module whose top-level description, organization, contact or reference names a software version that uses it.",
           "type": "array",
           "items": {
             "type": "object",
