@@ -255,7 +255,7 @@ test('anonymizePath selects the sample an approved output or evidence belongs to
 });
 
 test('the library editor scripts build no HTML from strings', () => {
-    for (const f of ['library-mode.js', 'library-dialogs.js', 'library-steps.js', 'key-store.js', 'library-store.js']) {
+    for (const f of ['library-mode.js', 'library-dialogs.js', 'library-steps.js', 'library-tree.js', 'key-store.js', 'library-store.js']) {
         const src = fs.readFileSync(path.join(__dirname, '../js', f), 'utf8');
         assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\.html\(/, `${f} builds HTML`);
         assert.doesNotMatch(src, /on[a-z]+="/, `${f} has an inline handler`);

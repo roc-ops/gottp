@@ -655,7 +655,7 @@ var macRe = regexp.MustCompile(`[0-9a-f]{2}(?::[0-9a-f]{2}){5}`)
 // files, and then f's view again.
 func setView(t *testing.T, f bridge.Files, p string, data []byte) {
 	t.Helper()
-	w, resp := bridge.Writeback(f, bridge.Files{p: data})
+	w, resp := bridge.Writeback(f, bridge.Files{p: data}, bridge.WritebackOptions{})
 	if resp.Error != "" {
 		t.Fatal(resp.Error)
 	}

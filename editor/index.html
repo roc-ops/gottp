@@ -88,6 +88,7 @@
                             <a href="#" id="library-save-scratch-btn" style="display: none;" title="Create a parser from the scratch pad: its template, and its input tabs as the inputs and first sample (set)">Save scratch pad as parser…</a>
                             <a href="#" id="library-export-zip-btn" style="display: none;">Export zip…</a>
                             <a href="#" id="library-export-reports-btn" style="display: none;">Export failure reports…</a>
+                            <a href="#" id="library-export-bundle-btn" style="display: none;" title="Export a platform's schema bundle (gottp export bundle), with the opt-in to record its publication dates">Export schema bundle…</a>
                             <a href="#" id="library-guard-btn" style="display: none;" title="Run the sample guard over the saved library, then accept or anonymize its findings, without exporting">Sample guard…</a>
                             <a href="#" id="library-key-btn" style="display: none;">Anonymizer key…</a>
                             <a href="#" id="library-close-btn" style="display: none;">Close library</a>
@@ -107,6 +108,7 @@
                         <ul id="library-tree" class="library-tree"></ul>
                         <div class="library-parser-section">
                             <div class="library-parser-title" id="library-parser-title">Parser</div>
+                            <div id="library-parser-info" class="library-parser-info lib-muted"></div>
                             <div id="library-verdict" class="library-verdict"></div>
                             <div id="library-guard-line" class="library-guard-line lib-muted"></div>
                         </div>
@@ -563,6 +565,7 @@
     <script src="js/key-store.js?v=dev"></script>
     <script src="js/library-steps.js?v=dev"></script>
     <script src="js/library-dialogs.js?v=dev"></script>
+    <script src="js/library-tree.js?v=dev"></script>
     <script src="js/library-mode.js?v=dev"></script>
     <script src="js/generate-core.js?v=dev"></script>
     <script src="js/generate-webllm.js?v=dev"></script>

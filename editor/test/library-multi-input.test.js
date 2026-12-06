@@ -233,6 +233,7 @@ async function setup(bridge, opts = {}) {
         }),
         LibraryStore: require('../js/library-store.js'),
         LibraryDialogs: require('../js/library-dialogs.js'),
+        LibraryTree: require('../js/library-tree.js'),
         LibrarySteps: require('../js/library-steps.js'),
         KeyStore: require('../js/key-store.js'),
         AbortController,
@@ -314,9 +315,12 @@ test('opening a multi-input parser: one tree entry, a set picker of its sample s
     if (!bridge) return t.skip(skip);
     const env = await setup(bridge);
     const { lib, tabs, templateEditor, inputEditor, engineCalls, notes } = env;
-    // The tree lists it once, by name, with its input count.
-    const labels = lib.ui.tree.all().filter(n => n.className === 'lib-command').map(n => n.textContent);
+    // The tree lists it once, by name, as a command (ADR 0005), and its
+    // software version's parser under it, with its input count.
+    const labels = lib.ui.tree.all().filter(n => String(n.className).includes('lib-command-title')).map(n => n.textContent);
     assert.deepEqual(plain(labels.filter(l => l === 'interfaces with version')), ['interfaces with version']);
+    const parsers = lib.ui.tree.all().filter(n => String(n.className).includes('lib-parser') && n.attrs && n.attrs['data-path'] === MULTI);
+    assert.equal(parsers.length, 1);
     assert.ok(lib.ui.tree.all().some(n => n.className.includes('lib-inputs-count') && n.textContent === ' (2 inputs)'));
 
     await open(env);

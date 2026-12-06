@@ -252,3 +252,70 @@ func TestAddSampleEmptyWithExpectEmpty(t *testing.T) {
 		t.Errorf("files = %+v", files)
 	}
 }
+
+// #662: a sample's hardware is set (or removed) in its entry alone, as
+// information; the rest of the manifest stays.
+func TestSetSampleHardware(t *testing.T) {
+	out, err := parser.SetSampleHardware([]byte(addManifest), "edge-1", "EX-48P rev B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{"# Interfaces on the lab edge.", "# the first capture", "hardware: EX-48P rev B"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("%q missing:\n%s", want, s)
+		}
+	}
+	m, err := parser.ParseManifest(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := parser.ParseManifest([]byte(addManifest))
+	e := want.Samples["edge-1"]
+	e.Hardware = "EX-48P rev B"
+	want.Samples["edge-1"] = e
+	if !reflect.DeepEqual(m, want) {
+		t.Errorf("manifest changed beyond the hardware:\n got %+v\nwant %+v", m, want)
+	}
+	// Empty removes it again.
+	back, err := parser.SetSampleHardware(out, "edge-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(back), "hardware") {
+		t.Errorf("hardware not removed:\n%s", back)
+	}
+	// Unchanged is returned as it is.
+	if same, err := parser.SetSampleHardware([]byte(addManifest), "edge-1", ""); err != nil || string(same) != addManifest {
+		t.Errorf("unchanged: %v\n%s", err, same)
+	}
+	for name, c := range map[string]struct{ sample, hw, want string }{
+		"no such sample":    {"edge-9", "X", "has no sample edge-9"},
+		"control character": {"edge-1", "X\x1b[31m", "control"},
+	} {
+		if _, err := parser.SetSampleHardware([]byte(addManifest), c.sample, c.hw); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAddSampleRecordsHardware(t *testing.T) {
+	p := loadAdd(t, addParserFS(addManifest))
+	files, err := p.AddSample(&parser.AddSampleRequest{Name: "edge-2", Text: []byte("Gi0/2 203.0.113.9 up\n"), SoftwareVersion: "9.0", VersionSource: parser.VersionAsserted, Hardware: "EX-24T"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f.Path == "manifest.yaml" {
+			m, err := parser.ParseManifest(f.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := m.Samples["edge-2"].Hardware; got != "EX-24T" {
+				t.Errorf("hardware = %q", got)
+			}
+			return
+		}
+	}
+	t.Fatal("no manifest written")
+}

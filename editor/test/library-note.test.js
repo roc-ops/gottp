@@ -109,6 +109,7 @@ function load() {
         wasmBridge: new Proxy({}, { get: (_, k) => () => assert.fail(`the engine ran: ${String(k)}`) }),
         LibraryStore: {},
         LibraryDialogs: require('../js/library-dialogs.js'),
+        LibraryTree: require('../js/library-tree.js'),
         EditorProblems: require('../js/problems.js'),
         EditorGenerate: require('../js/generate-panel.js'),
     };

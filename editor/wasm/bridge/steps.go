@@ -690,6 +690,14 @@ type AddSampleOptions struct {
 	// Evidence) or "asserted"; it is "unknown" or empty when the version
 	// is unknown.
 	VersionSource string `json:"version_source"`
+	// Hardware is the device model the sample was captured on, free text,
+	// information only (gottp sample add records it in command.yaml).
+	Hardware string `json:"hardware"`
+	// BasedOn names the software version whose version list a new one is
+	// started from (gottp sample add --based-on), in place of the nearest
+	// by natural sort; empty lets the engine choose. Only used when the
+	// sample's software version has no list naming the command.
+	BasedOn string `json:"based_on"`
 	// Evidence is the version evidence text (such as show version output),
 	// written to evidence/<Name>-version.txt; only with "evidence".
 	Evidence *string `json:"evidence"`
@@ -722,6 +730,9 @@ type AddSampleOptions struct {
 // AddSampleResult is what `gottp sample add --format json` prints, after
 // the write: the files, and the sample guard's findings in them.
 type AddSampleResult struct {
+	// BasedOn is set when the sample's software version had no version
+	// list naming the command: the version the new list was started from.
+	BasedOn       string        `json:"based_on,omitempty"`
 	Files         []string      `json:"files"`
 	FormatVersion int           `json:"format_version"`
 	Guard         *guard.Result `json:"guard"`
@@ -730,6 +741,9 @@ type AddSampleResult struct {
 	LibraryID     string        `json:"library_id"`
 	Parser        string        `json:"parser"`
 	Sample        string        `json:"sample"`
+	// Tests are the checks of the new software version's parsers when its
+	// list was started or extended (library.AddSampleResult.Tests).
+	Tests []library.ParserStatus `json:"tests,omitempty"`
 }
 
 // sampleRequest is the engine's request for opts, as `gottp sample add`
@@ -756,7 +770,7 @@ func sampleRequest(opts AddSampleOptions) (*parser.AddSampleRequest, error) {
 	if err := checkName("the sample name", opts.Name, "type another name"); err != nil {
 		return nil, err
 	}
-	req := &parser.AddSampleRequest{Name: opts.Name, Text: []byte(opts.Text), SoftwareVersion: opts.SoftwareVersion, ExpectEmpty: opts.ExpectEmpty}
+	req := &parser.AddSampleRequest{Name: opts.Name, Text: []byte(opts.Text), SoftwareVersion: opts.SoftwareVersion, ExpectEmpty: opts.ExpectEmpty, Hardware: opts.Hardware}
 	// The sample's added_with records this build's version; a
 	// development build records none.
 	if Version != DevelVersion {
@@ -847,7 +861,7 @@ func AddSample(files Files, opts AddSampleOptions) (Written, *Response) {
 		return nil, &Response{Error: err.Error()}
 	}
 	fsys := files.FS()
-	res, err := library.AddSample(fsys, id, req)
+	res, err := library.AddSample(fsys, id, req, library.AddSampleOptions{BasedOn: opts.BasedOn})
 	if err != nil {
 		return nil, failure(err)
 	}
@@ -856,8 +870,8 @@ func AddSample(files Files, opts AddSampleOptions) (Written, *Response) {
 		return nil, &Response{Error: err.Error()}
 	}
 	return written(res.Files), result(AddSampleResult{
-		Files: res.Paths, FormatVersion: res.FormatVersion, Guard: g, Kind: res.Kind,
-		LibraryDigest: res.LibraryDigest, LibraryID: res.LibraryID, Parser: res.Parser, Sample: res.Sample,
+		BasedOn: res.BasedOn, Files: res.Paths, FormatVersion: res.FormatVersion, Guard: g, Kind: res.Kind,
+		LibraryDigest: res.LibraryDigest, LibraryID: res.LibraryID, Parser: res.Parser, Sample: res.Sample, Tests: res.Tests,
 	})
 }
 
