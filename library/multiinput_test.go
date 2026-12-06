@@ -467,10 +467,10 @@ func TestExportBundleCarriesMultiInputParser(t *testing.T) {
 		t.Errorf("skipped %+v", plat.Skipped)
 	}
 	wantIncluded := []library.BundleParser{
-		{Module: "example-os-interfaces-with-version", Parser: multiInputParser, Revision: "2026-11-20", Template: "templates/" + multiInputParser + ".ttp",
+		{Module: "example-os-interfaces-with-version", Parser: multiInputParser, Revision: "2026-12-02", Template: "templates/" + multiInputParser + ".ttp",
 			Name: "interfaces with version", Inputs: map[string]string{"interfaces": "show interfaces brief", "version": "show version"}},
-		{Module: "example-os-show-interfaces-brief", Parser: "example-os/1-2-3-a/show-interfaces-brief", Revision: "2026-11-10", Template: "templates/example-os/1-2-3-a/show-interfaces-brief.ttp"},
-		{Module: "example-os-show-version", Parser: singleParser, Revision: "2026-11-01", Template: "templates/" + singleParser + ".ttp"},
+		{Module: "example-os-show-interfaces-brief", Parser: "example-os/1-2-3-a/show-interfaces-brief", Revision: "2026-12-02", Template: "templates/example-os/1-2-3-a/show-interfaces-brief.ttp"},
+		{Module: "example-os-show-version", Parser: singleParser, Revision: "2026-12-02", Template: "templates/" + singleParser + ".ttp"},
 	}
 	if !reflect.DeepEqual(plat.Included, wantIncluded) {
 		t.Errorf("included:\n got %+v\nwant %+v", plat.Included, wantIncluded)
@@ -487,15 +487,15 @@ func TestExportBundleCarriesMultiInputParser(t *testing.T) {
     module: example-os-interfaces-with-version
     name: interfaces with version
     parser: example-os/1-2-3-a/interfaces-with-version
-    revision: "2026-11-20"
+    revision: "2026-12-02"
     template: templates/example-os/1-2-3-a/interfaces-with-version.ttp
   - module: example-os-show-interfaces-brief
     parser: example-os/1-2-3-a/show-interfaces-brief
-    revision: "2026-11-10"
+    revision: "2026-12-02"
     template: templates/example-os/1-2-3-a/show-interfaces-brief.ttp
   - module: example-os-show-version
     parser: example-os/1-2-3-a/show-version
-    revision: "2026-11-01"
+    revision: "2026-12-02"
     template: templates/example-os/1-2-3-a/show-version.ttp
 `
 	if got := files["example-os/bundle.yaml"]; !strings.Contains(got, wantManifest) {
@@ -512,9 +512,9 @@ func TestExportBundleCarriesMultiInputParser(t *testing.T) {
 	if again := mustExport(t, f, opts); !reflect.DeepEqual(again.Files, res.Files) {
 		t.Errorf("re-exporting over the bundle changed it")
 	}
-	mod := files["example-os/yang/example-os-interfaces-with-version@2026-11-20.yang"]
+	mod := files["example-os/yang/example-os-interfaces-with-version@2026-12-02.yang"]
 	for _, want := range []string{
-		"module example-os-interfaces-with-version {\n  yang-version 1.1;\n  namespace urn:gottp:parser:example-os:interfaces-with-version;\n  prefix example-os-interfaces-with-version;\n\n  revision 2026-11-20;\n",
+		"module example-os-interfaces-with-version {\n  yang-version 1.1;\n  namespace urn:gottp:parser:example-os:interfaces-with-version;\n  prefix example-os-interfaces-with-version;\n\n  revision 2026-12-02;\n",
 		"\n  container interfaces-with-version {\n    config false;\n    list interfaces {\n",
 		"\n    list ver {\n",
 	} {

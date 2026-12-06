@@ -52,7 +52,7 @@ func (e *env) exportUsage(w io.Writer) {
 func runExportBundle(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
-	out := fl.String("out", "", "the folder to write the bundles to, one folder per platform (required; outside the library). Point it at the previous bundles: every export publishes: a revision whose content the bundle there (and its history) ever had keeps its date, any other gets a date after its module's latest ever exported, and no module@date ever takes other content. These guarantees hold only when --out is the previously published bundle; a new folder starts a new history. The bundle there is replaced. Only the files its bundle.yaml lists are removed; any other file there is refused")
+	out := fl.String("out", "", "the folder to write the bundles to, one folder per platform (required; outside the library). Point it at the previous bundles: every export publishes: a revision keeps its date while the bundle there has its content, any other is dated from the export date, after its module's latest date ever exported, and no module@date ever takes other content. These guarantees hold only when --out is the previously published bundle; a new folder starts a new history. The bundle there is replaced. Only the files its bundle.yaml lists are removed; any other file there is refused")
 	base := fl.String("namespace-base", "", "the schema namespace base (default: each platform's, from platform.yaml or library.yaml)")
 	dryRun := fl.Bool("dry-run", false, "build and prove the bundles, list the files, and write nothing")
 	pos, err := e.parse(fl, args, -1)
@@ -132,6 +132,20 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 		return &exitError{code: ExitCheckFailed}
 	}
 
+	// The JSON output may leave only through the guard: check it before
+	// anything is written, so a block writes nothing.
+	var showJSON func() error
+	if e.format == "json" {
+		show, err := e.checkedJSON(os.DirFS(root), res, res.LibraryID, res.LibraryDigest)
+		if err != nil {
+			if isGuardBlock(err) {
+				fmt.Fprintf(e.inv.Stderr, "gottp %s: nothing was written.\n", e.cmd.name)
+			}
+			return err
+		}
+		showJSON = show
+	}
+
 	// Write: every file, bundle.yaml of each platform last; then remove
 	// the files of a previous bundle the new one doesn't have.
 	files := append([]library.File(nil), res.Files...)
@@ -165,8 +179,8 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 		}
 	}
 
-	if e.format == "json" {
-		return e.guardedJSON(root, res, res.LibraryID, res.LibraryDigest)
+	if showJSON != nil {
+		return showJSON()
 	}
 	verb, removed := "wrote", "removed"
 	if *dryRun {

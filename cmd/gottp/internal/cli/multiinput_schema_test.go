@@ -56,7 +56,8 @@ func TestSchemaInferAndBundleMultiInputCLI(t *testing.T) {
 		t.Fatalf("export bundle: %+v", r)
 	}
 	for _, f := range []string{
-		"example-os/yang/example-os-interfaces-with-version@2026-12-03.yang",
+		// Dated with the export date, not the schema's 2026-12-03.
+		"example-os/yang/example-os-interfaces-with-version@2026-12-02.yang",
 		"example-os/versions/1-2-3-a.json",
 		"example-os/templates/" + miParser + ".ttp",
 	} {
