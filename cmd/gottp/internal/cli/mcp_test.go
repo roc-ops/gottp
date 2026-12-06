@@ -128,7 +128,7 @@ func toolNames(t *testing.T, cs *mcp.ClientSession) []string {
 
 func TestMCPToolListIsExactAndHasNoPersonStep(t *testing.T) {
 	root := approvedLibrary(t)
-	read := []string{"check", "infer_schema", "list_parsers", "parse", "read_parser", "run_tests"}
+	read := []string{"check", "infer_schema", "list_parsers", "parse", "read_parser", "reduce", "run_tests"}
 	if got := toolNames(t, connect(t, cli.MCPConfig{Library: root})); !reflect.DeepEqual(got, read) {
 		t.Fatalf("tools without --allow-write: %v, want %v", got, read)
 	}

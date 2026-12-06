@@ -123,12 +123,13 @@ const (
 	ToolCheck       = "check"
 	ToolInferSchema = "infer_schema"
 	ToolRunTests    = "run_tests"
+	ToolReduce      = "reduce"
 	ToolSaveParser  = "save_parser"
 )
 
 // ToolNames returns the tools a server registers, in registration order.
 func ToolNames(allowWrite bool) []string {
-	names := []string{ToolListParsers, ToolReadParser, ToolParse, ToolCheck, ToolInferSchema, ToolRunTests}
+	names := []string{ToolListParsers, ToolReadParser, ToolParse, ToolCheck, ToolInferSchema, ToolRunTests, ToolReduce}
 	if allowWrite {
 		names = append(names, ToolSaveParser)
 	}
