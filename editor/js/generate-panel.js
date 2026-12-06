@@ -63,6 +63,24 @@
         largeReplyTokens: 2048,
     };
 
+    /**
+     * LOCAL sizes a model server's reply budget (#636). WebLLM's stays
+     * MODEL's. A model-only run on a server gets the room its window leaves
+     * after the smallest prompt, never below MODEL's numbers
+     * (modelReplyTokens) and at most replyCeilingTokens or windowShare of
+     * the window; with "Let the model think" on, a thinking allowance of up
+     * to thinkingTokens (and windowShare) more, from what the window still
+     * has left (localBudget). windowShare keeps the prompt its samples and
+     * doc in a small window: without it an 8K window's reply would take all
+     * but the smallest prompt shape. So 4K and 8K windows keep 1024 and
+     * 2048, 32K gets 8192, and from 64K up the ceiling.
+     */
+    const LOCAL = {
+        replyCeilingTokens: 16384,
+        thinkingTokens: 16384,
+        windowShare: 0.25,
+    };
+
     /** Characters per token for text other than digits, a deliberately low guess (CLI output and code tokenize densely). */
     const CHARS_PER_TOKEN = 3;
 
@@ -207,9 +225,11 @@
         const budget = contextTokens - reply - margin;
         const base = { command: opts.command, draft: opts.draft, previous: opts.previous };
         // The shapes to try: all of them, or (a retry) only those whose
-        // prompt, before any doc, is shorter than the one that was cut off.
+        // prompt, before any doc, is shorter than the one that was cut off;
+        // opts.smallest: only the smallest shape (localBudget's room).
         const shapes = [];
-        for (const s of shapesFor(contextTokens)) {
+        const all = shapesFor(contextTokens);
+        for (const s of opts.smallest ? all.slice(-1) : all) {
             const messages = GC.buildMessages(samples, Object.assign({}, base, s));
             const chars = promptChars(messages);
             if (opts.shorterThan === undefined || chars < opts.shorterThan) {
@@ -403,6 +423,32 @@
         return contextTokens >= MODEL.contextTokens ? MODEL.largeReplyTokens : MODEL.replyTokens;
     }
 
+    /** isLocalRunner says whether a runner is a model server's (generate-openai.js), whose reply budget scales with its window (#636). */
+    function isLocalRunner(runner) {
+        return !!runner && runner.source === 'server';
+    }
+
+    /**
+     * localBudget sizes a model server's budget from the room its window of
+     * contextTokens leaves after the smallest prompt (smallestTokens, with
+     * margin): reply is that room, never below modelReplyTokens and at most
+     * LOCAL.replyCeilingTokens or LOCAL.windowShare of the window (or need,
+     * a draft's, when that is more); think, with thinking on, is what the
+     * room still has after the reply, at most LOCAL.thinkingTokens and
+     * LOCAL.windowShare of the window.
+     * byDraft says the draft's need set reply.
+     * @returns {{reply: number, think: number, room: number, byDraft: boolean}}
+     */
+    function localBudget(contextTokens, smallestTokens, margin, thinking, need) {
+        const room = contextTokens - margin - smallestTokens;
+        const share = Math.floor(contextTokens * LOCAL.windowShare);
+        const scaled = Math.max(modelReplyTokens(contextTokens), Math.min(LOCAL.replyCeilingTokens, share, room));
+        const byDraft = (need || 0) > scaled;
+        const reply = byDraft ? need : scaled;
+        const think = thinking ? Math.max(0, Math.min(LOCAL.thinkingTokens, share, room - reply)) : 0;
+        return { reply, think, room, byDraft };
+    }
+
     /**
      * replyBudget is a run's reply budget (#607), and whether a draft raised
      * it. A model-only run gets opts.replyTokens, else modelReplyTokens of
@@ -413,22 +459,35 @@
      * as buildMessages puts it there) × DRAFT_REPLY_FACTOR +
      * DRAFT_REPLY_EXTRA, never under opts.replyTokens (default
      * MODEL.replyTokens).
-     * @returns {Promise<{reply: number, byDraft: boolean}>}
+     *
+     * A model server's run (isLocalRunner) with samples and no
+     * opts.replyTokens is sized by localBudget instead (#636): the room its
+     * window leaves after the smallest prompt for those samples, capped at
+     * LOCAL.replyCeilingTokens, a draft's need still its floor; and think,
+     * the thinking allowance on top when the runner's thinking is on.
+     * @returns {Promise<{reply: number, byDraft: boolean, think: number}>}
      */
-    async function replyBudget(runner, opts) {
+    async function replyBudget(runner, opts, samples) {
         const draft = opts.previous && opts.previous.template;
         const shown = draft ? GC.stripDoc(String(draft)) : '';
+        if (isLocalRunner(runner) && samples && !opts.replyTokens) {
+            const contextTokens = opts.contextTokens || runnerContextTokens(runner);
+            const small = await fitFor(runner, samples, { command: opts.command, draft: opts.draft, previous: opts.previous, contextTokens, replyTokens: 1, smallest: true });
+            const need = shown.trim() ? Math.ceil((await draftTokens(runner, shown)) * DRAFT_REPLY_FACTOR) + DRAFT_REPLY_EXTRA : 0;
+            const b = localBudget(contextTokens, small.tokens, small.margin, runner.thinking === true, need);
+            return { reply: b.reply, byDraft: b.byDraft, think: b.think };
+        }
         if (!shown.trim()) {
-            return { reply: opts.replyTokens || modelReplyTokens(opts.contextTokens || runnerContextTokens(runner)), byDraft: false };
+            return { reply: opts.replyTokens || modelReplyTokens(opts.contextTokens || runnerContextTokens(runner)), byDraft: false, think: 0 };
         }
         const floor = opts.replyTokens || MODEL.replyTokens;
         const need = Math.ceil((await draftTokens(runner, shown)) * DRAFT_REPLY_FACTOR) + DRAFT_REPLY_EXTRA;
-        return need > floor ? { reply: need, byDraft: true } : { reply: floor, byDraft: false };
+        return need > floor ? { reply: need, byDraft: true, think: 0 } : { reply: floor, byDraft: false, think: 0 };
     }
 
-    /** replyTokensFor is replyBudget's reply budget alone. */
-    async function replyTokensFor(runner, opts) {
-        return (await replyBudget(runner, opts)).reply;
+    /** replyTokensFor is replyBudget's reply budget alone (samples: a model server's, to size it by its window). */
+    async function replyTokensFor(runner, opts, samples) {
+        return (await replyBudget(runner, opts, samples)).reply;
     }
 
     /**
@@ -443,10 +502,77 @@
         return typeof n === 'number' && n > 0 ? n : MODEL.fallbackContextTokens;
     }
 
-    /** noRoom says that no prompt fits the context window with fit's reply budget; byDraft, that the draft set that budget. */
-    function noRoom(fit, byDraft) {
-        return `no prompt fits the model's ${fit.contextTokens}-token context window with room for a ${fit.reply}-token reply` +
-            (byDraft ? ' (the draft it rewrites needs that much)' : '') + `: the smallest prompt is ${fit.tokens} tokens`;
+    /** noRoom says that no prompt fits the context window with fit's reply budget; byDraft, that the draft set that budget; think, the thinking allowance in fit.reply. */
+    function noRoom(fit, byDraft, think) {
+        return `no prompt fits the model's ${fit.contextTokens}-token context window with room for a ${fit.reply - (think || 0)}-token reply` +
+            (byDraft ? ' (the draft it rewrites needs that much)' : '') + (think ? ` and ${think} tokens for thinking` : '') + `: the smallest prompt is ${fit.tokens} tokens.`;
+    }
+
+    /**
+     * thinkingLine is what the connected line says about thinking (#636):
+     * whether the panel asks for it off or lets the model think, and, when
+     * the server refused the switch (chat_template_kwargs or think dropped
+     * for the connection), that the model may think whatever the box says.
+     */
+    function thinkingLine(r) {
+        const dropped = (r && Array.isArray(r.droppedFields) ? r.droppedFields : []).filter(f => f === 'chat_template_kwargs' || f === 'think');
+        if (dropped.length) {
+            return `The server refused the thinking switch (${dropped.join(', ')}), so the model may think whatever "Let the model think" says.`;
+        }
+        return r && r.thinking ? 'The model may think first (Let the model think is on).' : 'The panel asks the server to turn the model\'s thinking off.';
+    }
+
+    /** thinkChars is the length of the thinking in a reply's own text (a <think> block, closed or not), 0 when none. */
+    function thinkChars(raw) {
+        const m = /<think>([\s\S]*?)(<\/think>|$)/.exec(String(raw || ''));
+        return m ? m[1].trim().length : 0;
+    }
+
+    /** replyThinking is how many tokens a reply spent thinking, by the runner's report or its own <think> text: {tokens, exact}, or null. */
+    function replyThinking(raw, finish) {
+        const n = finish && finish.reasoningTokens;
+        if (typeof n === 'number' && Number.isFinite(n) && n > 0) return { tokens: n, exact: true };
+        const c = Math.max((finish && typeof finish.reasoningChars === 'number' && finish.reasoningChars) || 0, thinkChars(raw));
+        return c > 0 ? { tokens: Math.max(1, Math.round(c / CHARS_PER_TOKEN)), exact: false } : null;
+    }
+
+    /**
+     * emptyReplyText says why a reply (not cut off) gave no template: it
+     * held thinking only, or nothing at all (#636).
+     */
+    function emptyReplyText(raw, finish) {
+        const t = replyThinking(raw, finish);
+        if (t) return `the model replied with thinking only (${t.exact ? '' : 'about '}${t.tokens} tokens) and no template.`;
+        return 'the model\'s reply was empty.';
+    }
+
+    /** offHintFor is offHint for a reply that thought, else ''. */
+    function offHintFor(raw, finish, offHint) {
+        return replyThinking(raw, finish) ? offHint : '';
+    }
+
+    /**
+     * budgetText names the budget a cut-off reply reached (#636): the
+     * editor's own reply budget (fit.reply less think), the thinking
+     * allowance on top when there is one, and the model's context window,
+     * so it doesn't read as a limit of the model.
+     */
+    function budgetText(fit, think) {
+        return `the editor's ${fit.reply - (think || 0)}-token reply budget${think ? ` (plus ${think} tokens for thinking)` : ''} in the model's ${fit.contextTokens}-token context window`;
+    }
+
+    /**
+     * thinkingText says how much of a reply went on thinking, when the
+     * runner reported it (onFinish's reasoningTokens, or reasoningChars
+     * when the server gave the thinking's text but no count), else ''.
+     */
+    function thinkingText(finish) {
+        if (!finish) return '';
+        const n = finish.reasoningTokens;
+        if (typeof n === 'number' && Number.isFinite(n) && n > 0) return ` (${n} tokens of it went on thinking)`;
+        const c = finish.reasoningChars;
+        if (typeof c === 'number' && Number.isFinite(c) && c > 0) return ` (about ${Math.max(1, Math.round(c / CHARS_PER_TOKEN))} tokens of it, ${c} characters, went on thinking)`;
+        return '';
     }
 
     /** failedCandidate is a candidate the model couldn't produce, ranked last. */
@@ -673,10 +799,13 @@
         // The window the model loaded with (ModelRunner.contextTokens),
         // unless the caller gives one; MODEL's when the runner doesn't say.
         opts = Object.assign({}, opts, { contextTokens: opts.contextTokens || runnerContextTokens(runner) });
-        const budget = await replyBudget(runner, opts);
-        let fit = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: budget.reply }));
+        const budget = await replyBudget(runner, opts, samples);
+        // think: the thinking allowance (#636), on top of the reply budget:
+        // every fit and request below carries reply + think as its budget.
+        const think = budget.think || 0;
+        let fit = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: budget.reply + think }));
         if (!fit.fits) {
-            return withModel(withMeta(failedCandidate(generator, noRoom(fit, budget.byDraft)), { label: opts.label, round: opts.round }), runner);
+            return withModel(withMeta(failedCandidate(generator, noRoom(fit, budget.byDraft, think)), { label: opts.label, round: opts.round }), runner);
         }
         let template;
         let retried = null; // the first reply's budget, once retried for a "length" cut-off; true for an unclosed <group>
@@ -696,12 +825,15 @@
             step(`${said}: retrying with a smaller prompt (${shapeText(fit)})…`);
             return null;
         };
+        // offHint: what to do when thinking used the budget up (#636).
+        const offHint = runner.thinking === true ? ' Turning off "Let the model think" in the model-server settings leaves the whole budget for the template.' : '';
         for (;;) {
             let finish = null;
+            let raw = '';
             try {
-                const reply = await runner.generate(fit.messages, { signal: opts.signal, maxTokens: fit.reply, onFinish: f => { finish = f; } });
+                raw = await runner.generate(fit.messages, { signal: opts.signal, maxTokens: fit.reply, onFinish: f => { finish = f; } });
                 // The heuristic's notes don't describe a model's template (#581).
-                template = GC.stripHeuristicDoc(GC.extractTemplate(reply));
+                template = GC.stripHeuristicDoc(GC.extractTemplate(raw));
             } catch (err) {
                 if (isAbort(err)) {
                     throw err;
@@ -716,6 +848,11 @@
             }
             lastFinish = finish;
             const atLimit = !!(finish && finish.finishReason === 'length');
+            if (!atLimit && !template.trim()) {
+                // Nothing to check: a reply of thinking alone, or nothing (#636).
+                const meta = { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round };
+                return withModel(withMeta(failedCandidate(generator, emptyReplyText(raw, finish) + offHintFor(raw, finish, offHint)), meta), runner);
+            }
             if (!atLimit && !hasUnclosedGroup(template)) {
                 break;
             }
@@ -727,16 +864,20 @@
                 continue;
             }
             const failed = why => withModel(withMeta(failedCandidate(generator, CUT_OFF + why), { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round }), runner);
-            const limit = `: it reached its ${fit.reply}-token reply limit`;
+            // The editor's own budget ran out, not the model's: say so, with
+            // the window, what went on thinking, and (thinking on) what to do.
+            const thought = thinkingText(finish);
+            const hint = atLimit ? offHint : '';
+            const limit = `: it reached ${budgetText(fit, think)}`;
             if (retried) {
                 return failed(atLimit
-                    ? limit + (typeof retried === 'number' ? ` (after a retry that ${fit.reply === retried * 2 ? 'doubled' : 'raised'} it from ${retried})` : ' (again after a retry)')
-                    : ': a <group> was never closed (again after a retry)');
+                    ? limit + (typeof retried === 'number' ? ` (after a retry that ${fit.reply - think === retried * 2 ? 'doubled' : 'raised'} it from ${retried})` : ' (again after a retry)') + thought + '.' + hint
+                    : ': a <group> was never closed (again after a retry).');
             }
             if (atLimit) {
                 // The reply, not the prompt, ran out: give it twice the room,
                 // or as much as the window has left beside the smallest prompt.
-                let larger = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: fit.reply * 2 }));
+                let larger = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: (fit.reply - think) * 2 + think }));
                 if (!larger.fits) {
                     const room = larger.contextTokens - larger.margin - larger.tokens;
                     if (room > fit.reply) {
@@ -744,16 +885,16 @@
                     }
                 }
                 if (!larger.fits) {
-                    return failed(`${limit}, and a ${larger.reply}-token reply leaves no room for the prompt in the model's ${larger.contextTokens}-token context window`);
+                    return failed(`${limit}${thought}, and a ${larger.reply - think}-token reply budget leaves no room for the prompt in the model's ${larger.contextTokens}-token context window.${hint}`);
                 }
-                retried = fit.reply;
-                step(`The model's ${opts.label || generator} reply reached its ${fit.reply}-token limit before the template ended: retrying with room for a ${larger.reply}-token reply (${shapeText(larger)})…`);
+                retried = fit.reply - think;
+                step(`The model's ${opts.label || generator} reply reached ${budgetText(fit, think)} before the template ended${thought}: retrying with a ${larger.reply - think}-token reply budget (${shapeText(larger)})…`);
                 fit = larger;
                 continue;
             }
             const smaller = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: fit.reply, shorterThan: fit.promptChars }));
             if (!smaller || !smaller.fits) {
-                return failed(': a <group> was never closed (no smaller prompt to retry with)');
+                return failed(': a <group> was never closed (no smaller prompt to retry with).');
             }
             retried = true;
             fit = smaller;
@@ -1033,7 +1174,8 @@
 
     /**
      * serverSettings tidies stored model-source settings: {source ('webllm'
-     * or 'server'), preset, baseURL, model, contextTokens, rememberKey}.
+     * or 'server'), preset, baseURL, model, contextTokens, rememberKey,
+     * thinking ("Let the model think", off unless set, #636)}.
      */
     function serverSettings(raw) {
         const r = raw && typeof raw === 'object' ? raw : {};
@@ -1046,6 +1188,7 @@
             model: str(r.model),
             contextTokens: Number.isInteger(n) && n > 0 ? n : null,
             rememberKey: r.rememberKey === true,
+            thinking: r.thinking === true,
         };
     }
 
@@ -1785,8 +1928,10 @@
             this.settings = serverSettings({
                 source: ui.sourceSelect.value, preset: ui.serverPreset.value, baseURL: ui.serverURL.value.trim(),
                 model: ui.serverModel.value.trim(), contextTokens: Number.isInteger(ctx) && ctx > 0 ? ctx : null,
-                rememberKey: ui.serverRemember.checked,
+                rememberKey: ui.serverRemember.checked, thinking: ui.serverThink.checked,
             });
+            // The connected server's runner follows the box from the next run.
+            if (this.runner && this.runner.source === 'server') this.runner.thinking = this.settings.thinking;
             storageSet('localStorage', SETTINGS_STORE, JSON.stringify(this.settings));
             const key = ui.serverKey.value;
             storageSet(this.settings.rememberKey ? 'localStorage' : 'sessionStorage', KEY_STORE, key || null);
@@ -1818,6 +1963,7 @@
             return {
                 baseURL: ui.serverURL.value, model: ui.serverModel.value, apiKey: ui.serverKey.value || undefined,
                 contextTokens: Number.isInteger(ctx) && ctx > 0 ? ctx : undefined, maxTokens: MODEL.replyTokens,
+                thinking: ui.serverThink.checked,
             };
         }
 
@@ -1955,6 +2101,9 @@
             ui.serverKey.value = storageGet(st.rememberKey ? 'localStorage' : 'sessionStorage', KEY_STORE) || '';
             ui.serverRemember = el('input', { type: 'checkbox', onchange: () => this.saveSettings() });
             ui.serverRemember.checked = st.rememberKey;
+            // A change shows at once: the connected line and the reference doc's fit both depend on it.
+            ui.serverThink = el('input', { type: 'checkbox', onchange: () => { this.saveSettings(); this.render(); } });
+            ui.serverThink.checked = st.thinking;
             ui.serverContext = el('input', { type: 'number', min: '512', step: '512', class: 'gen-input', placeholder: 'Context tokens: from the server', 'aria-label': 'Context tokens', value: st.contextTokens || undefined, onchange: () => this.saveSettings() });
             ui.serverList = el('button', { class: 'button-secondary', text: 'List models', title: 'Ask the server for its models (GET /v1/models)', onclick: () => this.listServerModels() });
             ui.serverConnect = el('button', { class: 'button-secondary', text: 'Test connection', title: 'Connect to the server, find the model and its context size, and use it for Generate', onclick: () => this.connectServer() });
@@ -1963,6 +2112,8 @@
                 ui.serverPreset, ui.serverURL, ui.serverModel, ui.serverModelList, ui.serverKey,
                 el('label', { class: 'lib-muted gen-small gen-check' }, ui.serverRemember, ' Remember the key in this browser (otherwise it is kept for this tab only)'),
                 ui.serverContext,
+                el('label', { class: 'lib-muted gen-small gen-check', title: 'Off: the panel asks the server to turn the model\'s thinking off, so the whole reply budget goes on the template. On: the model may think first, with its own allowance on top of the reply budget, within the context window.' },
+                    ui.serverThink, ' Let the model think (slower; off asks the server to turn thinking off)'),
                 el('div', { class: 'gen-row' }, ui.serverList, ui.serverConnect));
             ui.docName = el('input', { type: 'text', class: 'gen-input', placeholder: 'Name (e.g. cli-reference-17.3.txt)', 'aria-label': 'Reference doc name' });
             ui.docText = el('textarea', { class: 'gen-textarea', rows: '5', placeholder: 'Paste the vendor documentation for this command (optional). The model reads it, cut to fit its context window; only its name and hash are recorded.', 'aria-label': 'Reference doc text' });
@@ -2045,7 +2196,7 @@
             ui.serverList.disabled = busy;
             ui.serverConnect.textContent = s === 'ready' ? 'Reconnect' : 'Test connection';
             const off = r && r.leavesMachine ? ` The samples go to ${destination(r)}, off this machine: the sample guard checks them (with the reference doc and the template) first and blocks on findings not accepted, then the panel asks you once for this host. ${GUARD_LIMITS}` : '';
-            ui.modelLine.textContent = s === 'ready' && r ? `${r.label} at ${r.baseURL} is connected (${r.contextTokens} tokens of context, ${r.contextFrom}): Generate adds a model candidate, and a hybrid when the heuristic draft fails gate 1.${off}`
+            ui.modelLine.textContent = s === 'ready' && r ? `${r.label} at ${r.baseURL} is connected (${r.contextTokens} tokens of context, ${r.contextFrom}): Generate adds a model candidate, and a hybrid when the heuristic draft fails gate 1. ${thinkingLine(r)}${off}`
                 : s === 'loading' ? `Connecting: ${(this.modelProgress && this.modelProgress.text) || ''}`
                     : s === 'failed' ? `Not connected: ${(this.modelProgress && this.modelProgress.text) || ''}`
                         : 'Optional: a model on your own computer (or another you trust) through its OpenAI-compatible API. Nothing is sent until you Generate. Give the base URL and the model, then Test connection. Without it, the heuristic still runs.';
@@ -2064,7 +2215,17 @@
             }
             // As Generate's model candidate will fit it: the same window and reply budget.
             const contextTokens = this.contextTokens();
-            const fit = fitPrompt(src.samples, { command: src.command, referenceDoc: doc, contextTokens, replyTokens: modelReplyTokens(contextTokens) });
+            const runner = this.modelState === 'ready' ? this.runner : null;
+            let replyTokens = modelReplyTokens(contextTokens);
+            let marginTokens;
+            if (isLocalRunner(runner)) {
+                // A model server's budget scales with its window (#636), by the estimate here.
+                marginTokens = estimateMargin(contextTokens);
+                const small = fitPrompt(src.samples, { command: src.command, contextTokens, replyTokens: 1, smallest: true, marginTokens });
+                const b = localBudget(contextTokens, small.tokens, small.margin, runner.thinking === true, 0);
+                replyTokens = b.reply + b.think;
+            }
+            const fit = fitPrompt(src.samples, { command: src.command, referenceDoc: doc, contextTokens, replyTokens, marginTokens });
             this.ui.docInfo.textContent = !fit.doc.used ? `${doc.length} characters: no room left in the model's context window after the samples and instructions, so it is left out.`
                 : fit.doc.cut ? `${doc.length} characters: the first ${fit.doc.chars} fit the model's context window with the samples and instructions.`
                     : `${doc.length} characters: all of it fits the model's context window.`;
@@ -2166,6 +2327,12 @@
 
     const api = {
         MODEL,
+        LOCAL,
+        localBudget,
+        budgetText,
+        thinkingText,
+        emptyReplyText,
+        thinkingLine,
         CHARS_PER_TOKEN,
         estimateTokens,
         messagesTokens,
