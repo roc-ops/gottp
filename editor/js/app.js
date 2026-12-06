@@ -2556,19 +2556,25 @@ class GottpEditor {
                 }
                 return out;
             },
+            // The library as saved, and with the open parser's edits (the
+            // template the agent may have set among them): the guard scans
+            // both, so an edited template can't lower it.
             guardFiles() {
                 const l = lib();
                 if (!l) return null;
-                const files = {};
-                for (const [p, b] of l.files) files[p] = b;
-                if (l.current) {
-                    for (const f of l.changedFiles(l.current.parser.path)) files[f.path] = f.data;
-                }
-                return files;
+                const saved = {};
+                for (const [p, b] of l.files) saved[p] = b;
+                const changed = l.current ? l.changedFiles(l.current.parser.path) : [];
+                if (changed.length === 0) return { saved, edited: null };
+                const edited = Object.assign({}, saved);
+                for (const f of changed) edited[f.path] = f.data;
+                return { saved, edited };
             },
             template: () => templateEditor.getValue(),
+            busy: () => (app.generate && app.generate.busy ? 'the Generate panel is running (Generate or Refine).' : ''),
             setTemplate(text) {
-                // One undoable edit, as typing would be.
+                // One undoable edit, as typing would be: setValue would
+                // clear Monaco's undo stack.
                 const model = templateEditor.getModel();
                 templateEditor.pushUndoStop();
                 templateEditor.executeEdits('webmcp', [{ range: model.getFullModelRange(), text }]);
@@ -2577,22 +2583,27 @@ class GottpEditor {
             },
             checkSource: () => app.generate.source(),
             async results() {
+                // Process returns early, leaving the last output, on an
+                // empty or very short template: that is an error here.
+                if (app.state.template.trim().length < 3) {
+                    return { output: null, error: 'The template is empty or too short to process.', parsed: [] };
+                }
                 await app.process();
                 const err = app.problemSources.compileError;
-                // What Process parsed: the scratch pad's inputs, or the open
-                // sample (a multi-input parser's open set, each capture).
+                // The exact texts Process parsed (its copy at parse time),
+                // named as the tools name inputs: the scratch pad's tabs, or
+                // the open sample (a multi-input parser's set, each capture).
+                const copy = app.problemSources.inputs || {};
                 const l = lib();
-                let names;
+                let parsed;
                 if (!l) {
-                    names = Object.keys(app.state.inputs || {});
-                } else if (!l.current || l.sample === null) {
-                    names = [];
-                } else if (l.current.multi_input) {
-                    names = Object.keys(l.current.inputs || {}).sort().map(i => `${l.sample}/${i}`);
+                    parsed = Object.entries(copy).map(([name, text]) => ({ name, text }));
+                } else if (l.current && l.current.multi_input) {
+                    parsed = Object.entries(copy).map(([input, text]) => ({ name: `${l.sample}/${input}`, text }));
                 } else {
-                    names = [l.sample];
+                    parsed = l.sample !== null && copy[EditorInputs.DEFAULT_INPUT] !== undefined ? [{ name: l.sample, text: copy[EditorInputs.DEFAULT_INPUT] }] : [];
                 }
-                return { output: err ? null : app.state.lastResult, error: err || '', inputs: names };
+                return { output: err ? null : app.state.lastResult, error: err || '', parsed };
             },
             referenceDoc: () => app.generate.referenceDoc(),
         };
@@ -2626,8 +2637,13 @@ class GottpEditor {
                 const btn = document.createElement('button');
                 btn.className = 'action-button';
                 btn.textContent = `Let the agent read ${b.input} as it is`;
-                btn.title = 'Until the input is edited. Its text, these values included, can then leave this machine.';
-                btn.addEventListener('click', () => this.webmcp.approve(b.input));
+                btn.title = 'For this session, until the input is edited. Its text, these values included, can then leave this machine.';
+                // A native confirm: an agent driving the page by clicks can't approve on its own.
+                btn.addEventListener('click', () => {
+                    if (window.confirm(`Let the browser agent read ${b.input} as it is? Its text, with the values the sample guard found, can leave this machine. This lasts for this session, until the input is edited.`)) {
+                        this.webmcp.approve(b.input);
+                    }
+                });
                 row.appendChild(btn);
             } else {
                 const hint = document.createElement('p');

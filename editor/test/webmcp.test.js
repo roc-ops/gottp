@@ -55,7 +55,8 @@ function fakePage(bridge, inputs, opts = {}) {
         engine: bridge,
         context: () => (opts.library ? { mode: 'library', parser: 'ios/15.1/show_interfaces', platform: 'ios', software_version: '15.1', command: 'show interfaces' } : { mode: 'scratch' }),
         inputs: () => Object.entries(st.inputs).map(([name, text]) => Object.assign({ name, text }, opts.library ? { path: opts.library.paths[name] } : {})),
-        guardFiles: () => (opts.library ? Object.assign({}, opts.library.files) : null),
+        guardFiles: () => (opts.library ? { saved: Object.assign({}, opts.library.files), edited: opts.library.edited ? Object.assign({}, opts.library.files, opts.library.edited()) : null } : null),
+        busy: () => st.busy || '',
         template: () => st.template,
         setTemplate: t => { st.template = t; st.edits.push(t); },
         checkSource: () => {
@@ -68,7 +69,9 @@ function fakePage(bridge, inputs, opts = {}) {
         },
         results: async () => {
             st.processed++;
-            return { output: [{ fake: 'output' }], error: '', inputs: Object.keys(st.inputs) };
+            const parsed = Object.entries(st.inputs).map(([name, text]) => ({ name, text }));
+            if (opts.duringResults) opts.duringResults(st);
+            return { output: [{ fake: 'output' }], error: st.template.trim().length < 3 ? 'The template is empty or too short to process.' : '', parsed };
         },
         referenceDoc: () => st.doc,
     };
@@ -133,7 +136,7 @@ test('enable registers every tool with a valid name; disable unregisters them by
         assert.equal(t.inputSchema.type, 'object', t.name);
         assert.equal(typeof t.execute, 'function');
     }
-    assert.match(c.statusText(), /8 tools offered; no agent has called one yet/);
+    assert.match(c.statusText(), /8 tools offered; no agent has used them yet/);
     c.disable();
     assert.equal(mc.tools.size, 0);
     // On again: registered afresh, no duplicate.
@@ -161,6 +164,7 @@ test('the gate 1 description says what gate 1 is and how to read a failure', () 
     }
     assert.ok(toolsOf(fakePage(null, {})).read_input.annotations.untrustedContentHint);
     assert.equal(toolsOf(fakePage(null, {})).set_template.annotations.readOnlyHint, false);
+    assert.equal(toolsOf(fakePage(null, {})).set_template.annotations.consequentialHint, true);
 });
 
 test('input given as a JSON string (Chrome before 155) is read', () => {
@@ -171,15 +175,15 @@ test('input given as a JSON string (Chrome before 155) is read', () => {
 
 // ---- The tools ---------------------------------------------------------------
 
-test('list_inputs: names, line counts and context, no text', async () => {
-    const page = fakePage(null, { one: CLEAN, two: '' });
+test('list_inputs: names, line counts and context, no text', withEngine(async (t, bridge) => {
+    const page = fakePage(bridge, { one: CLEAN, two: '' });
     const r = await toolsOf(page).list_inputs.execute({});
     assert.deepEqual(r, { mode: 'scratch', inputs: [{ name: 'one', lines: 3 }, { name: 'two', lines: 0, empty: true }] });
-    const lib = fakePage(null, { s1: CLEAN }, { library: { files: {}, paths: { s1: 'x' } } });
+    const lib = fakePage(bridge, { s1: CLEAN }, { library: { files: {}, paths: { s1: 'x' } } });
     const l = await toolsOf(lib).list_inputs.execute({});
     assert.equal(l.command, 'show interfaces');
     assert.equal(l.platform, 'ios');
-});
+}));
 
 test('read_input returns clean text, and says which names exist for an unknown one', withEngine(async (t, bridge) => {
     const tools = toolsOf(fakePage(bridge, { one: CLEAN }));
@@ -231,15 +235,19 @@ test('in a library, the guard runs over the sample file as edited, and guard.yam
     assert.equal((await tools.read_input.execute({ name: 's1' })).text, LEAKY);
 }));
 
-test('get_template and set_template: set replaces the template through the page (undoable there)', async () => {
-    const page = fakePage(null, {}, { template: 'old' });
+test('get_template and set_template: set replaces the template through the page (undoable there)', withEngine(async (t, bridge) => {
+    const page = fakePage(bridge, {}, { template: 'old' });
     const tools = toolsOf(page);
     assert.deepEqual(await tools.get_template.execute({}), { template: 'old', lines: 1 });
     assert.equal((await tools.set_template.execute({ template: PASSING })).ok, true);
     assert.deepEqual(page.st.edits, [PASSING]);
     assert.equal((await tools.get_template.execute({})).template, PASSING);
     assert.match((await tools.set_template.execute({})).error, /template is required/);
-});
+    // Refused while Generate runs.
+    page.st.busy = 'Generate is running.';
+    assert.match((await tools.set_template.execute({ template: 'x' })).error, /can't be set now: Generate is running/);
+    assert.equal(page.st.template, PASSING);
+}));
 
 test('check_template, set_template with a fix, check_template again (the manual check)', withEngine(async (t, bridge) => {
     const page = fakePage(bridge, { first: CLEAN, second: CLEAN2 }, { template: FAILING });
@@ -308,21 +316,24 @@ test('heuristic_draft: the heuristic\'s template and notes, guarded', withEngine
 }));
 
 test('get_results runs the template and returns its output, guarded', withEngine(async (t, bridge) => {
-    const page = fakePage(bridge, { first: CLEAN });
+    const page = fakePage(bridge, { first: CLEAN }, { template: PASSING });
     const r = await toolsOf(page).get_results.execute({});
     assert.deepEqual(r, { inputs: ['first'], output: [{ fake: 'output' }] });
     assert.equal(page.st.processed, 1);
-    const leaky = fakePage(bridge, { first: CLEAN, leaky: LEAKY });
+    const leaky = fakePage(bridge, { first: CLEAN, leaky: LEAKY }, { template: PASSING });
     const b = await toolsOf(leaky).get_results.execute({});
     assert.equal(b.blocked, true);
     assert.equal(b.output, undefined);
+    // A template too short to process: an error, not stale output.
+    const short = fakePage(bridge, { first: CLEAN }, { template: '' });
+    assert.deepEqual(await toolsOf(short).get_results.execute({}), { error: 'The template is empty or too short to process.' });
 }));
 
-test('read_reference_doc: the loaded doc, or loaded false', async () => {
-    assert.deepEqual(await toolsOf(fakePage(null, {})).read_reference_doc.execute({}), { loaded: false });
-    const r = await toolsOf(fakePage(null, {}, { doc: { name: 'fields.txt', text: 'MTU: the maximum transmission unit' } })).read_reference_doc.execute({});
+test('read_reference_doc: the loaded doc, or loaded false', withEngine(async (t, bridge) => {
+    assert.deepEqual(await toolsOf(fakePage(bridge, {})).read_reference_doc.execute({}), { loaded: false });
+    const r = await toolsOf(fakePage(bridge, {}, { doc: { name: 'fields.txt', text: 'MTU: the maximum transmission unit' } })).read_reference_doc.execute({});
     assert.deepEqual(r, { loaded: true, name: 'fields.txt', chars: 34, text: 'MTU: the maximum transmission unit' });
-});
+}));
 
 test('the editor shows the last call: tool, time and outcome', withEngine(async (t, bridge) => {
     const mc = fakeModelContext();
@@ -330,7 +341,7 @@ test('the editor shows the last call: tool, time and outcome', withEngine(async 
     const c = new W.Controller({ document: { modelContext: mc } }, page, { now: () => new Date(2026, 11, 5, 9, 7).getTime() });
     await c.enable();
     assert.equal((await mc.tools.get('list_inputs').execute({}, {})).inputs.length, 1);
-    assert.match(c.statusText(), /an agent is connected: last call list_inputs at 09:07\./);
+    assert.match(c.statusText(), /an agent has used the tools: last call list_inputs at 09:07\./);
     await mc.tools.get('read_input').execute('{"name":"leaky"}', {});
     assert.match(c.statusText(), /last call read_input at 09:07 \(blocked\)/);
     assert.equal(c.calls, 2);
@@ -339,4 +350,178 @@ test('the editor shows the last call: tool, time and outcome', withEngine(async 
     ac.abort(new Error('cancelled by the agent'));
     await assert.rejects(mc.tools.get('get_template').execute({}, { signal: ac.signal }), /cancelled by the agent/);
     c.disable();
+}));
+
+// ---- Review round 1 (#611) -------------------------------------------------
+
+const enc = s => new TextEncoder().encode(s);
+// Values the field layer flags: captured under sensitive names.
+const CONFIG = 'hostname edge-gw-acme\nusername jdoe privilege 15\n';
+const CONFIG_TPL = '<group name="sys">\nhostname {{ hostname }}\nusername {{ username }} privilege {{ priv }}\n</group>\n';
+const RENAMED_TPL = '<group name="sys">\nhostname {{ a }}\nusername {{ b }} privilege {{ c }}\n</group>\n';
+const P = 'other-os/9-0/show-run';
+
+function configLibrary() {
+    return {
+        'library.yaml': enc('format_version: 1\nid: 01JABCDEFGHJKMNPQRSTVWXYZ0\nname: example-parsers\n'),
+        'other-os/platform.yaml': enc('platform: Other-OS\n'),
+        [`${P}/manifest.yaml`]: enc('format_version: 1\nplatform: Other-OS\nsoftware_version: "9.0"\ncommand: show run\ncommand_stem: show-run\nprovenance:\n  generator: human\nsamples:\n  s1:\n    software_version: "9.0"\n    version_source: asserted\n'),
+        [`${P}/template.ttp`]: enc(CONFIG_TPL),
+        [`${P}/samples/s1.txt`]: enc(CONFIG),
+    };
+}
+
+test('in a library, set_template renaming the variables doesn\'t unblock read_input', withEngine(async (t, bridge) => {
+    const lib = { files: configLibrary(), paths: { s1: `${P}/samples/s1.txt` } };
+    const page = fakePage(bridge, { s1: CONFIG }, { library: lib, template: CONFIG_TPL });
+    lib.edited = () => (page.st.template !== CONFIG_TPL ? { [`${P}/template.ttp`]: enc(page.st.template) } : {});
+    const tools = toolsOf(page);
+    const r1 = await tools.read_input.execute({ name: 's1' });
+    assert.equal(r1.blocked, true);
+    assert.deepEqual(r1.findings.map(f => f.kind).sort(), ['hostname', 'username']);
+    assert.equal((await tools.set_template.execute({ template: RENAMED_TPL })).ok, true);
+    const r2 = await tools.read_input.execute({ name: 's1' });
+    assert.equal(r2.blocked, true, 'the agent\'s template lowered the guard');
+    assert.ok(!JSON.stringify(r2).includes('edge-gw-acme'));
+    // An edited template that doesn't load blocks nothing by itself.
+    await tools.set_template.execute({ template: '<group name="x">\nbroken {{' });
+    assert.deepEqual((await tools.read_input.execute({ name: 's1' })).problems, []);
+}));
+
+test('in the scratch pad, the field layer runs: the label probe, the template at turn-on, and the current one', withEngine(async (t, bridge) => {
+    // No template at all: the label probe still finds the host name and username.
+    const bare = fakePage(bridge, { a: CONFIG });
+    const r0 = await toolsOf(bare).read_input.execute({ name: 'a' });
+    assert.equal(r0.blocked, true);
+    assert.deepEqual(r0.findings.map(f => f.kind).sort(), ['hostname', 'username']);
+    // The template at turn-on is scanned whatever the agent sets.
+    const page = fakePage(bridge, { a: CONFIG }, { template: CONFIG_TPL });
+    const mc = fakeModelContext();
+    const c = new W.Controller({ document: { modelContext: mc } }, page);
+    await c.enable();
+    await mc.tools.get('set_template').execute({ template: RENAMED_TPL }, {});
+    const r = await mc.tools.get('check_template').execute({}, {});
+    assert.equal(r.blocked, true);
+    assert.ok(!JSON.stringify(r).includes('edge-gw-acme'), JSON.stringify(r));
+    c.disable();
+    // The probe is made from the inputs alone.
+    assert.match(W.probeTemplate([CONFIG]), /hostname \{\{ hostname \| ORPHRASE \}\}/);
+    assert.equal(W.probeTemplate(['{{ x }} y']), '');
+}));
+
+test('get_template is guarded: a heuristic draft copying digit-free host name lines, or an address', withEngine(async (t, bridge) => {
+    const S = 'hostname edge-gw-acme\nsnmp-server location Springfield-POP\nInterface Gi0/3 is up\n  MTU 1500 bytes\n';
+    const page = fakePage(bridge, { a: S });
+    const draft = gc.heuristicTemplate(page.checkSource().samples, { explain: true });
+    assert.ok(draft.includes('hostname edge-gw-acme'), 'the fixture no longer copies the line');
+    page.st.template = draft;
+    const r = await toolsOf(page).get_template.execute({});
+    assert.equal(r.blocked, true);
+    assert.equal(r.template, undefined);
+    const f = r.findings.find(x => x.kind === 'hostname');
+    assert.ok(f && f.copied_from_input && f.in === 'template', JSON.stringify(r.findings));
+    assert.ok(!JSON.stringify(r).includes('edge-gw-acme'));
+    // heuristic_draft is blocked too.
+    assert.equal((await toolsOf(page).heuristic_draft.execute({})).blocked, true);
+
+    const S2 = `Building configuration\n  peer ${REAL_IP} remote\nInterface Gi0/3 is up\n  MTU 1500 bytes\n`;
+    const p2 = fakePage(bridge, { a: S2 });
+    p2.st.template = `<group void="">\n  peer ${REAL_IP} remote {{ _start_ }}\n</group>`;
+    const r2 = await toolsOf(p2).get_template.execute({});
+    assert.equal(r2.blocked, true);
+    assert.equal(r2.findings[0].kind, 'ipv4');
+    assert.ok(!JSON.stringify(r2).includes(REAL_IP));
+    // Once the person lets the agent read the input, its values may be in the template.
+    const c = new W.Controller({}, page);
+    await toolsOf(page, c.guard).read_input.execute({ name: 'a' });
+    c.approve('a');
+    assert.equal((await toolsOf(page, c.guard).get_template.execute({})).template, draft);
+}));
+
+test('read_reference_doc is guarded by the pattern layer', withEngine(async (t, bridge) => {
+    const r = await toolsOf(fakePage(bridge, {}, { doc: { name: 'notes', text: `the peer is ${REAL_IP}\n` } })).read_reference_doc.execute({});
+    assert.equal(r.blocked, true);
+    assert.equal(r.findings[0].in, 'reference doc');
+    assert.ok(!JSON.stringify(r).includes(REAL_IP));
+}));
+
+test('a flagged input name is shown as "input <n>" everywhere', withEngine(async (t, bridge) => {
+    const name = 'cmts-10-20-30-40';
+    const path = `${P}/samples/${name}.txt`;
+    const lib = fakePage(bridge, { [name]: 'Gi0/1 192.0.2.1 up\n' }, { library: { files: { [path]: enc('x') }, paths: { [name]: path } } });
+    const tools = toolsOf(lib);
+    const l = await tools.list_inputs.execute({});
+    assert.deepEqual(l.inputs.map(i => i.name), ['input 1']);
+    assert.match((await tools.read_input.execute({ name: 'zz' })).error, /The inputs are: input 1\./);
+    assert.deepEqual(await tools.read_input.execute({ name: 'input 1' }), { name: 'input 1', lines: 1, text: 'Gi0/1 192.0.2.1 up\n' });
+    // Scratch pad: in a blocked result's name, findings and verdict.
+    const sname = `rtr ${REAL_IP}`;
+    const page = fakePage(bridge, { ok: CLEAN, [sname]: LEAKY }, { template: FAILING });
+    const st = toolsOf(page);
+    const b = await st.read_input.execute({ name: 'input 2' });
+    assert.equal(b.name, 'input 2');
+    const ch = await st.check_template.execute({});
+    assert.deepEqual(ch.verdict.inputs.map(i => i.input), ['ok', 'input 2']);
+    for (const r of [l, b, ch, await st.list_inputs.execute({}), await st.read_input.execute({ name: 'nope' })]) {
+        const s = JSON.stringify(r);
+        assert.ok(!s.includes(REAL_IP) && !s.includes('10-20-30-40'), s);
+    }
+}));
+
+test('the texts guarded are the texts returned: a change during the run is not let through', withEngine(async (t, bridge) => {
+    const ANON = LEAKY.replace(REAL_IP, '192.0.2.77');
+    // check_template: the input is anonymized while the engine check runs.
+    const page = fakePage(bridge, { a: LEAKY }, { template: FAILING });
+    const slow = Object.create(bridge);
+    slow.engineCheck = async (...x) => { const r = await bridge.engineCheck(...x); page.st.inputs.a = ANON; return r; };
+    page.engine = slow;
+    const r = await toolsOf(page).check_template.execute({});
+    assert.equal(r.blocked, true);
+    assert.ok(!JSON.stringify(r).includes(REAL_IP));
+    // get_results: the input is anonymized while Process runs.
+    const p2 = fakePage(bridge, { a: LEAKY }, { template: PASSING, duringResults: st => { st.inputs.a = ANON; } });
+    assert.equal((await toolsOf(p2).get_results.execute({})).blocked, true);
+}));
+
+test('turning the tools off stops calls already running, and a turn-off during turn-on', withEngine(async (t, bridge) => {
+    const mc = fakeModelContext();
+    const page = fakePage(bridge, { a: CLEAN }, { template: PASSING });
+    let release;
+    page.results = () => new Promise(r => { release = () => r({ output: [], error: '', parsed: [{ name: 'a', text: CLEAN }] }); });
+    const c = new W.Controller({ document: { modelContext: mc } }, page);
+    await c.enable();
+    const running = mc.tools.get('get_results').execute({}, {});
+    c.disable();
+    release();
+    assert.deepEqual(await running, { error: W.OFF });
+
+    // disable() while registerTool is pending: nothing stays registered.
+    const slowMc = fakeModelContext();
+    const reg = slowMc.registerTool;
+    let go;
+    const gate = new Promise(r => { go = r; });
+    slowMc.registerTool = async (tool, o) => { await gate; return reg(tool, o); };
+    slowMc.unregisterTool = n => slowMc.tools.delete(n);
+    const c2 = new W.Controller({ document: { modelContext: slowMc } }, page);
+    const on = c2.enable();
+    c2.disable();
+    go();
+    assert.deepEqual(await on, []);
+    assert.equal(slowMc.tools.size, 0);
+    assert.deepEqual(c2.registered, []);
+}));
+
+test('modelContextOf falls back to navigator when document.modelContext can\'t register', () => {
+    const n = fakeModelContext();
+    assert.equal(W.modelContextOf({ document: { modelContext: {} }, navigator: { modelContext: n } }), n);
+});
+
+test('the guard fails closed when a library page gives no saved files', withEngine(async (t, bridge) => {
+    const page = fakePage(bridge, { s1: CLEAN }, { library: { files: {}, paths: { s1: 'x.txt' } } });
+    page.guardFiles = () => ({ 'x.txt': enc(CLEAN) }); // the old flat shape
+    const r = await toolsOf(page).read_input.execute({ name: 's1' });
+    assert.equal(r.blocked, true);
+    assert.match(r.reason, /saved files are not available/);
+    page.guardFiles = () => null;
+    assert.equal((await toolsOf(page).read_input.execute({ name: 's1' })).blocked, true);
 }));

@@ -236,7 +236,7 @@
                                     <span>Offer the editor's tools to an AI agent in this browser (WebMCP)</span>
                                 </label>
                                 <p style="margin-top: 5px; color: var(--text-secondary); font-size: 0.9em;">
-                                    An agent can then read your inputs, the template and its results, and change the template. Its model may run in the cloud, so what it reads can leave this machine. The sample guard first holds back any input with an address, MAC, host name or secret that hasn't been accepted or anonymized.
+                                    An agent can then read your inputs, the template, the reference doc and the results, and change the template. Its model may run in the cloud, so what it reads can leave this machine. The sample guard first holds back what has an address, MAC, email or secret line, or a value captured under a sensitive name (a host name, username or description, for example) that hasn't been accepted or anonymized. It doesn't catch everything: a host name in free text can get through. In the scratch pad you can let the agent read a held-back input; that lasts for this session, until the input is edited.
                                 </p>
                                 <p id="webmcp-status" style="margin-top: 5px; color: var(--text-secondary); font-size: 0.9em;" aria-live="polite"></p>
                                 <div id="webmcp-blocked"></div>
