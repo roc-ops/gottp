@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -15,6 +17,8 @@ import (
 
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
 	"github.com/roc-ops/gottp/library"
+	"github.com/roc-ops/gottp/parser"
+	"gopkg.in/yaml.v3"
 )
 
 type result struct {
@@ -36,7 +40,63 @@ func run(t *testing.T, dir string, args ...string) result {
 	return result{code, out.String(), errb.String()}
 }
 
+// In a library (root holds library.yaml), a file given at a parser
+// folder's path, "<platform>/<software_version>/<command_stem>/...", is a
+// file of the library's view: it is placed in the library's own layout
+// (library.Writeback), as gottp's steps write a parser.
 func writeTree(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	var view []parser.File
+	direct := map[string]string{}
+	for p, data := range files {
+		parts := strings.SplitN(p, "/", 4)
+		if len(parts) == 4 && parts[1] != library.CommandsDir && parts[1] != library.VersionsDir && !strings.HasPrefix(parts[0], ".") {
+			view = append(view, parser.File{Path: p, Data: []byte(data)})
+			continue
+		}
+		direct[p] = data
+	}
+	writeFlat(t, root, direct)
+	if len(view) == 0 {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(root, library.LibraryFile)); err != nil {
+		flat := map[string]string{}
+		for _, f := range view {
+			flat[f.Path] = string(f.Data)
+		}
+		writeFlat(t, root, flat)
+		return
+	}
+	sort.Slice(view, func(i, j int) bool { return view[i].Path < view[j].Path })
+	groups := map[string][]parser.File{}
+	var dirs []string
+	for _, f := range view {
+		parts := strings.SplitN(f.Path, "/", 4)
+		d := strings.Join(parts[:3], "/")
+		if groups[d] == nil {
+			dirs = append(dirs, d)
+		}
+		groups[d] = append(groups[d], f)
+	}
+	for _, d := range dirs {
+		real, err := library.Writeback(os.DirFS(root), groups[d], library.WritebackOptions{InMemory: true})
+		if err != nil {
+			// A test's deliberately broken manifest: placed as it is,
+			// so the library refuses it with the same problem.
+			placeBroken(t, root, groups[d])
+			continue
+		}
+		flat := map[string]string{}
+		for _, f := range real {
+			flat[f.Path] = string(f.Data)
+		}
+		writeFlat(t, root, flat)
+	}
+}
+
+// writeFlat writes files under root at the paths given.
+func writeFlat(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for p, data := range files {
 		full := filepath.Join(root, filepath.FromSlash(p))
@@ -225,7 +285,7 @@ func TestInitDryRunWritesNothing(t *testing.T) {
 
 func TestInfoFindsLibraryByWalkingUp(t *testing.T) {
 	root := newLibrary(t)
-	sub := filepath.Join(root, "example-os", "1-2-3-a", "show-interfaces-brief", "samples")
+	sub := realFile(t, root, "example-os", "1-2-3-a", "show-interfaces-brief", "samples")
 	r := run(t, sub, "info")
 	if r.code != 0 {
 		t.Fatalf("info: %+v", r)
@@ -290,12 +350,12 @@ func TestInfoWithoutLibrary(t *testing.T) {
 
 func TestInfoOnBrokenLibraryExits2(t *testing.T) {
 	root := newLibrary(t)
-	writeTree(t, root, map[string]string{"example-os/1-2-3-a/stray.txt": "x\n"})
+	writeTree(t, root, map[string]string{"example-os/commands/show-interfaces-brief/stray.txt": "x\n"})
 	r := run(t, root, "info")
 	if r.code != 2 {
 		t.Fatalf("exit %d, want 2: %+v", r.code, r)
 	}
-	if !strings.Contains(r.stderr, "example-os/1-2-3-a/stray.txt: unexpected file") {
+	if !strings.Contains(r.stderr, "example-os/commands/show-interfaces-brief/stray.txt: unexpected file") {
 		t.Fatalf("stderr doesn't name the file: %q", r.stderr)
 	}
 	if r.stdout != "" {
@@ -343,6 +403,181 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+// removeFile removes a file of the library at root, given at its own
+// path or as a file of its view (a parser's sample, say).
 func removeFile(root, rel string) error {
-	return os.Remove(filepath.Join(root, filepath.FromSlash(rel)))
+	lib, _ := library.Load(os.DirFS(root))
+	return os.Remove(filepath.Join(root, filepath.FromSlash(lib.RealPath(rel))))
+}
+
+// viewPath joins a path of the library's view (a parser id and the parts
+// of a file in its parser folder).
+func viewPath(parts ...string) string {
+	return path.Clean(filepath.ToSlash(filepath.Join(parts...)))
+}
+
+// realFile is the file on disk a path of the library at root's view
+// (library.Library.View) comes from: a parser's sample, approved output,
+// template and so on, in the library's own layout.
+func realFile(t *testing.T, root string, parts ...string) string {
+	t.Helper()
+	lib, _ := library.Load(os.DirFS(root))
+	return filepath.Join(root, filepath.FromSlash(lib.RealPath(viewPath(parts...))))
+}
+
+// viewRead reads a file of the library at root's view: a parser folder's
+// file as the library puts it together (its manifest.yaml from
+// command.yaml and templates.yaml, say).
+func viewRead(t *testing.T, root string, parts ...string) string {
+	t.Helper()
+	lib, _ := library.Load(os.DirFS(root))
+	b, err := fs.ReadFile(lib.View(), viewPath(parts...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// viewParser loads a parser of the library at root as put together in
+// its view.
+func viewParser(root, dir string) (*parser.Parser, error) {
+	lib, _ := library.Load(os.DirFS(root))
+	return parser.Load(lib.View(), dir)
+}
+
+// replaceInView edits a file of the library at root's view (a parser's
+// manifest.yaml, say) and writes it back in the library's own layout.
+func replaceInView(t *testing.T, root, p, old, new string) {
+	t.Helper()
+	s := viewRead(t, root, p)
+	if !strings.Contains(s, old) {
+		t.Fatalf("%s doesn't hold %q:\n%s", p, old, s)
+	}
+	writeTree(t, root, map[string]string{p: strings.Replace(s, old, new, 1)})
+}
+
+// appendView adds text to the end of a file of the library at root's view.
+func appendView(t *testing.T, root, p, text string) {
+	t.Helper()
+	writeTree(t, root, map[string]string{p: viewRead(t, root, p) + text})
+}
+
+// removeParser takes the parser id out of the library at root: its
+// command leaves its software version's list, and when no list names the
+// command any more, its folder goes too.
+func removeParser(t *testing.T, root, id string) {
+	t.Helper()
+	parts := strings.Split(id, "/")
+	list := filepath.Join(root, parts[0], library.VersionsDir, parts[1]+".yaml")
+	data, err := os.ReadFile(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vl, err := library.ParseVersionList(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(vl.Commands, parts[2])
+	out, err := yaml.Marshal(vl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(list, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lists, _ := filepath.Glob(filepath.Join(root, parts[0], library.VersionsDir, "*.yaml"))
+	for _, l := range lists {
+		data, _ := os.ReadFile(l)
+		if v, err := library.ParseVersionList(data); err == nil {
+			if _, ok := v.Commands[parts[2]]; ok {
+				return
+			}
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(root, parts[0], library.CommandsDir, parts[2])); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeViewFile writes a file of the library at root's view (a parser's
+// template.ttp, say) into the library's own layout; nil data removes a
+// parser's schema.yang.
+func writeViewFile(root, p string, data []byte, _ ...os.FileMode) error {
+	real, err := library.Writeback(os.DirFS(root), []parser.File{{Path: p, Data: data}}, library.WritebackOptions{InMemory: true})
+	if err != nil {
+		return err
+	}
+	for _, f := range real {
+		full := filepath.Join(root, filepath.FromSlash(f.Path))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(full, f.Data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// placeBroken places parser files whose manifest doesn't validate in the
+// library's own layout, key by key and without checking: the command's
+// fields go to command.yaml, the samples' entries (as written, bad keys
+// and all) under the software version folder, provenance to templates.yaml
+// (template 1), and the version list names the command. A test that
+// writes a broken manifest gets a library that refuses it the same way.
+func placeBroken(t *testing.T, root string, view []parser.File) {
+	t.Helper()
+	flat := map[string]string{}
+	for _, f := range view {
+		parts := strings.SplitN(f.Path, "/", 4)
+		plat, ver, stem, rel := parts[0], parts[1], parts[2], parts[3]
+		cdir := plat + "/" + library.CommandsDir + "/" + stem
+		switch {
+		case rel == parser.ManifestFile:
+			var doc yaml.Node
+			if err := yaml.Unmarshal(f.Data, &doc); err != nil || len(doc.Content) != 1 {
+				t.Fatalf("placing %s: %v", f.Path, err)
+			}
+			cmd := &yaml.Node{Kind: yaml.MappingNode}
+			tmpl := &yaml.Node{Kind: yaml.MappingNode}
+			m := doc.Content[0]
+			for i := 0; i+1 < len(m.Content); i += 2 {
+				k, v := m.Content[i], m.Content[i+1]
+				switch k.Value {
+				case "format_version", "platform", "software_version":
+				case "provenance":
+					tmpl.Content = append(tmpl.Content, k, v)
+				case "samples":
+					cmd.Content = append(cmd.Content, k, &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Value: ver}, v}})
+				default:
+					cmd.Content = append(cmd.Content, k, v)
+				}
+			}
+			c, _ := yaml.Marshal(cmd)
+			tm, _ := yaml.Marshal(&yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Value: "templates"}, {Kind: yaml.MappingNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!int", Value: "1"}, tmpl}}}})
+			flat[cdir+"/"+library.CommandFile] = string(c)
+			flat[cdir+"/"+library.TemplatesFile] = string(tm)
+			list := filepath.Join(root, plat, library.VersionsDir, ver+".yaml")
+			b, err := os.ReadFile(list)
+			if err != nil {
+				sv := ver
+				for i := 0; i+1 < len(m.Content); i += 2 {
+					if m.Content[i].Value == "software_version" {
+						sv = m.Content[i+1].Value
+					}
+				}
+				b, _ = yaml.Marshal(map[string]any{"software_version": sv, "commands": map[string]any{}})
+				b = []byte(strings.Replace(string(b), "commands: {}\n", "commands:\n", 1))
+			}
+			if vl, err := library.ParseVersionList(b); err != nil || vl.Commands[stem].Template == 0 {
+				flat[plat+"/"+library.VersionsDir+"/"+ver+".yaml"] = strings.Replace(string(b), "commands:\n", "commands:\n  "+stem+":\n    template: 1\n", 1)
+			}
+		case rel == parser.TemplateFile:
+			flat[cdir+"/templates/1.ttp"] = string(f.Data)
+		default:
+			first, rest, _ := strings.Cut(rel, "/")
+			flat[cdir+"/"+first+"/"+ver+"/"+rest] = string(f.Data)
+		}
+	}
+	writeFlat(t, root, flat)
 }

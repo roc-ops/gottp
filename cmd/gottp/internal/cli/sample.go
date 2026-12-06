@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"testing/fstest"
@@ -204,8 +203,11 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 
 	var created, replaced []library.File
 	before := map[string][]byte{}
+	// The library's own files: a layout file (command.yaml, templates.yaml,
+	// a version list) there already is replaced, every other file is new.
 	for _, f := range res.Files {
-		if path.Base(f.Path) == parser.ManifestFile {
+		_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(f.Path)))
+		if library.IsLayoutDoc(f.Path) && err == nil {
 			replaced = append(replaced, f)
 		} else {
 			created = append(created, f)
@@ -226,7 +228,7 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 		if err := checkUnchanged(root, res.LibraryDigest, "sample add"); err != nil {
 			return err
 		}
-		if err := createFiles(root, res.Parser, created, replaced, before); err != nil {
+		if err := createFiles(root, "", created, replaced, before); err != nil {
 			return err
 		}
 	}
@@ -295,7 +297,7 @@ func guardWritten(root string, files []library.File, dryRun bool) (*guard.Result
 	for i, f := range files {
 		paths[i] = f.Path
 	}
-	g, err := guard.Scan(fsys, &guard.Options{Paths: paths})
+	g, err := library.GuardScan(fsys, &guard.Options{Paths: paths})
 	if err != nil {
 		if dryRun {
 			return nil, broken("the sample guard couldn't run: %v", err)
@@ -523,7 +525,18 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 		if err := checkUnchanged(root, res.LibraryDigest, "parser new"); err != nil {
 			return err
 		}
-		if err := createFiles(root, "", res.Files, nil, nil); err != nil {
+		var created, replaced []library.File
+		before := map[string][]byte{}
+		for _, f := range res.Files {
+			data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path)))
+			if library.IsLayoutDoc(f.Path) && err == nil {
+				replaced = append(replaced, f)
+				before[f.Path] = data
+			} else {
+				created = append(created, f)
+			}
+		}
+		if err := createFiles(root, "", created, replaced, before); err != nil {
 			return err
 		}
 	}

@@ -9,3 +9,9 @@ is made up.
 - `example-os/1-2-3-a/show-arp` fails the compare: its approved output is stale.
 - `other-os/9-0/show-arp` passes.
 - `other-os/unknown/show-clock` has no samples yet.
+
+The library is arranged by command (ADR 0005): each platform's
+`commands/<command_stem>/` holds a command's templates, schema revisions and
+samples by software version, and `versions/<software_version>.yaml` names the
+template and revision each software version uses. The parsers above are
+named by their ids, `<platform>/<software_version>/<command_stem>`.

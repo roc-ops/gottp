@@ -96,6 +96,10 @@ func runReduce(_ context.Context, e *env, args []string) error {
 	case !multi && p.Manifest.MultiInput():
 		return broken("%s is a multi-input parser: give a capture of each declared input as --input name=file (%s), not a sample file", id, strings.Join(p.Manifest.InputNames(), ", "))
 	}
+	// The reduction reads the parser as a parser folder of the library's
+	// view, and its files are written as the library's own.
+	fsys = lib.GuardView()
+	disk := os.DirFS(root)
 	res, err := guard.Reduce(fsys, opts)
 	if blocked, ok := guard.IsBlocked(err); ok {
 		blocked.SetLibrary(lib.Config.ID, "")
@@ -113,7 +117,7 @@ func runReduce(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return broken("%s: %v", id, err)
 	}
-	digest, err := library.Digest(fsys)
+	digest, err := library.Digest(disk)
 	if err != nil {
 		return broken("library %s: %v", root, err)
 	}

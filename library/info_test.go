@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"testing/fstest"
+
 	"github.com/roc-ops/gottp/library"
 	"github.com/roc-ops/gottp/parser"
 )
@@ -64,7 +66,7 @@ func TestReadInfo(t *testing.T) {
 
 func TestReadInfoEmptyVersionFolder(t *testing.T) {
 	f := goodLibrary()
-	f["other-os/9-1/.keep"] = f["example-os/unknown/.keep"]
+	f["other-os/versions/9-1.yaml"] = &fstest.MapFile{Data: []byte("software_version: \"9.1\"\n")}
 	info, err := library.ReadInfo(f)
 	if err != nil {
 		t.Fatal(err)

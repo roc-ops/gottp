@@ -92,6 +92,41 @@ func AddSample(fsys fs.FS, id ID, req *parser.AddSampleRequest) (*AddSampleResul
 	if p == nil {
 		return nil, fmt.Errorf("%w %s", ErrNoSuchParser, id.ParserDir())
 	}
+	// A sample of another software version goes to that version's
+	// parser of the command (ADR 0005: a sample's folder is its software
+	// version). When that version's list doesn't name the command yet, it
+	// is made to point at the same template and revision, based on the
+	// parser the sample was given to.
+	base := fs.FS(snap)
+	var seeded []parser.File
+	if folder := parser.CleanName(req.SoftwareVersion); req.VersionSource != parser.VersionFromInput && folder != "" && folder != id.SoftwareVersion {
+		tdir := id.Platform + "/" + folder + "/" + id.CommandStem
+		var tp *parser.Parser
+		for _, q := range lib.Parsers {
+			if q.Dir == tdir {
+				tp = q
+			}
+		}
+		if tp == nil {
+			if seeded, err = lib.seedVersion(snap, p, folder, req.SoftwareVersion); err != nil {
+				return nil, err
+			}
+			base = guard.OverlayFS(snap, seeded)
+			seededLib, err := Load(base)
+			if err != nil {
+				return nil, fmt.Errorf("the library with a parser for software version %s doesn't load: %v", req.SoftwareVersion, err)
+			}
+			for _, q := range seededLib.Parsers {
+				if q.Dir == tdir {
+					tp = q
+				}
+			}
+			if tp == nil {
+				return nil, fmt.Errorf("internal error: no parser %s for software version %s", tdir, req.SoftwareVersion)
+			}
+		}
+		p = tp
+	}
 	files, err := p.AddSample(req)
 	if err != nil {
 		return nil, err
@@ -101,17 +136,29 @@ func AddSample(fsys fs.FS, id ID, req *parser.AddSampleRequest) (*AddSampleResul
 		if !strings.HasPrefix(f.Path, p.Dir+"/") || path.Clean(f.Path) != f.Path {
 			return nil, fmt.Errorf("internal error: would write %s, outside %s", f.Path, p.Dir)
 		}
-		if path.Base(f.Path) != parser.ManifestFile {
+	}
+	real, err := Writeback(base, files)
+	if err != nil {
+		return nil, err
+	}
+	for _, sf := range seeded {
+		if !slices.ContainsFunc(real, func(f parser.File) bool { return f.Path == sf.Path }) {
+			real = append(real, sf)
+		}
+	}
+	for _, f := range real {
+		if !isLayoutDoc(f.Path) {
 			if _, err := fs.Stat(fsys, f.Path); err == nil || !errors.Is(err, fs.ErrNotExist) {
 				return nil, fmt.Errorf("%s exists already", f.Path)
 			}
 		}
 		res.Paths = append(res.Paths, f.Path)
 	}
-	if _, err := Load(guard.OverlayFS(snap, files)); err != nil {
+	sort.Strings(res.Paths)
+	if _, err := Load(guard.OverlayFS(snap, real)); err != nil {
 		return nil, fmt.Errorf("the library with the new sample doesn't load: %v", err)
 	}
-	res.Files = files
+	res.Files = real
 	return res, nil
 }
 
@@ -239,7 +286,7 @@ func NewParser(fsys fs.FS, req *NewParserRequest) (*NewParserResult, error) {
 		return nil, err
 	}
 	dir := id.ParserDir()
-	if _, err := fs.Stat(snap, dir); err == nil {
+	if _, err := fs.Stat(lib.View(), dir); err == nil {
 		return nil, fmt.Errorf("a parser %s exists already", dir)
 	}
 	res := &NewParserResult{Kind: KindParserNew, FormatVersion: parser.ResultFormatVersion, LibraryID: lib.Config.ID, LibraryDigest: digest, Parser: dir, Paths: []string{}}
@@ -301,7 +348,11 @@ func NewParser(fsys fs.FS, req *NewParserRequest) (*NewParserResult, error) {
 		parser.File{Path: path.Join(dir, parser.TemplateFile), Data: []byte(req.Template)})
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 
-	after, err := Load(guard.OverlayFS(snap, files))
+	real, err := Writeback(snap, files)
+	if err != nil {
+		return nil, err
+	}
+	after, err := Load(guard.OverlayFS(snap, real))
 	if err != nil {
 		return nil, fmt.Errorf("the library with the new parser doesn't load: %v", err)
 	}
@@ -315,36 +366,67 @@ func NewParser(fsys fs.FS, req *NewParserRequest) (*NewParserResult, error) {
 		return nil, fmt.Errorf("internal error: the new parser %s doesn't load", dir)
 	}
 	if req.Sample != nil {
-		// The first sample set, added as AddSample adds one: its
-		// manifest replaces the new parser's.
-		sfiles, err := made.AddSample(req.Sample)
+		// The first sample set, added as AddSample adds one. A sample
+		// goes in its own software version's parser (ADR 0005): one of
+		// another software version (unknown, say) goes to that version's
+		// parser of the new command, on the same template.
+		base := guard.OverlayFS(snap, real)
+		target := made
+		var seeded []parser.File
+		if folder := parser.CleanName(req.Sample.SoftwareVersion); req.Sample.VersionSource != parser.VersionFromInput && folder != "" && folder != id.SoftwareVersion {
+			if seeded, err = after.seedVersion(base, made, folder, req.Sample.SoftwareVersion); err != nil {
+				return nil, fmt.Errorf("sample %s: %w", req.Sample.Name, err)
+			}
+			base = guard.OverlayFS(base, seeded)
+			seededLib, err := Load(base)
+			if err != nil {
+				return nil, fmt.Errorf("the library with a parser for software version %s doesn't load: %v", req.Sample.SoftwareVersion, err)
+			}
+			target = nil
+			for _, p := range seededLib.Parsers {
+				if p.Dir == id.Platform+"/"+folder+"/"+id.CommandStem {
+					target = p
+				}
+			}
+			if target == nil {
+				return nil, fmt.Errorf("internal error: no parser for software version %s", req.Sample.SoftwareVersion)
+			}
+		}
+		sfiles, err := target.AddSample(req.Sample)
 		if err != nil {
 			return nil, fmt.Errorf("sample %s: %w", req.Sample.Name, err)
 		}
+		for _, f := range sfiles {
+			if !strings.HasPrefix(f.Path, target.Dir+"/") || path.Clean(f.Path) != f.Path {
+				return nil, fmt.Errorf("internal error: would write %s, outside %s", f.Path, target.Dir)
+			}
+		}
+		more, err := Writeback(base, sfiles)
+		if err != nil {
+			return nil, err
+		}
 		byPath := map[string]int{}
-		for i, f := range files {
+		for i, f := range real {
 			byPath[f.Path] = i
 		}
-		for _, f := range sfiles {
-			if !strings.HasPrefix(f.Path, dir+"/") || path.Clean(f.Path) != f.Path {
-				return nil, fmt.Errorf("internal error: would write %s, outside %s", f.Path, dir)
-			}
+		for _, f := range append(seeded, more...) {
 			if i, ok := byPath[f.Path]; ok {
-				files[i] = f
+				real[i] = f
 			} else {
-				files = append(files, f)
+				byPath[f.Path] = len(real)
+				real = append(real, f)
 			}
 		}
-		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
-		if _, err := Load(guard.OverlayFS(snap, files)); err != nil {
+		if _, err := Load(guard.OverlayFS(snap, real)); err != nil {
 			return nil, fmt.Errorf("the library with the new parser and its sample doesn't load: %v", err)
 		}
 		res.Sample = req.Sample.Name
 	}
-	for _, f := range files {
+	for _, f := range real {
 		res.Paths = append(res.Paths, f.Path)
 	}
-	res.Files = files
+	sort.Strings(res.Paths)
+	res.Files = real
 	return res, nil
 }
 
@@ -395,4 +477,34 @@ func checkTemplate(text string) error {
 		return fmt.Errorf("the template doesn't compile (Sandbox): %w", err)
 	}
 	return nil
+}
+
+// seedVersion returns the version list of software version sv (folder its
+// cleaned form) naming p's command with p's template and revision: the
+// list as it is with the command added, or a new one based on p's software
+// version.
+func (l *Library) seedVersion(snap fs.FS, p *parser.Parser, folder, sv string) ([]parser.File, error) {
+	ap := l.asm.parsers[p.Dir]
+	if ap == nil {
+		return nil, fmt.Errorf("internal error: %s wasn't put together", p.Dir)
+	}
+	list := ap.platform + "/" + VersionsDir + "/" + folder + ".yaml"
+	vl := &VersionList{SoftwareVersion: sv, BasedOn: p.Manifest.SoftwareVersion}
+	if data, err := fs.ReadFile(snap, list); err == nil {
+		if vl, err = ParseVersionList(data); err != nil {
+			return nil, fmt.Errorf("%s: %w", list, err)
+		}
+		if vl.SoftwareVersion != sv {
+			return nil, fmt.Errorf("software_version %q and %q (in %s) both clean to %q (a collision after cleanup)", sv, vl.SoftwareVersion, list, folder)
+		}
+	}
+	if vl.Commands == nil {
+		vl.Commands = map[string]VersionCommand{}
+	}
+	vl.Commands[ap.stem] = VersionCommand{Template: ap.template, Schema: ap.schema}
+	data, err := encodeYAML(vl)
+	if err != nil {
+		return nil, err
+	}
+	return []parser.File{{Path: list, Data: data}}, nil
 }

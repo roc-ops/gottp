@@ -47,7 +47,8 @@ func TestLibraryAddSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{tIfaces + "/evidence/edge-2-version.txt", tIfaces + "/manifest.yaml", tIfaces + "/samples/edge-2.txt"}
+	const cmd = "example-os/commands/show-interfaces-brief"
+	want := []string{cmd + "/command.yaml", cmd + "/evidence/1-2-3-a/edge-2-version.txt", cmd + "/samples/1-2-3-a/edge-2.txt"}
 	if !reflect.DeepEqual(res.Paths, want) {
 		t.Errorf("paths = %v, want %v", res.Paths, want)
 	}
@@ -83,7 +84,7 @@ func TestLibraryAddSampleRefusals(t *testing.T) {
 		t.Errorf("a broken library must be refused with its load error, got %v", err)
 	}
 	r := ok()
-	r.Name = "edge-1"
+	r.Name, r.SoftwareVersion, r.VersionSource = "edge-1", "1.2(3)A", parser.VersionAsserted
 	if _, err := library.AddSample(goodLibrary(), id, r); err == nil || !strings.Contains(err.Error(), "already") {
 		t.Errorf("clash: got %v", err)
 	}
@@ -93,7 +94,7 @@ func TestLibraryAddSampleRefusals(t *testing.T) {
 // unapproved: provenance is never touched.
 func TestLibraryAddSampleKeepsModelMadeUnapproved(t *testing.T) {
 	f := goodLibrary()
-	replaceIn(f, tIfaces+"/manifest.yaml", "  generator: human\n  gottp_version: v0.3.0\n", "  generator: model\n  model_id: example-model\n  created: 2026-12-01T10:00:00Z\n  allowlist_version: 2\n")
+	replaceIn(f, "example-os/commands/show-interfaces-brief/templates.yaml", "      generator: human\n      gottp_version: v0.3.0\n", "      generator: model\n      model_id: example-model\n      created: 2026-12-01T10:00:00Z\n      allowlist_version: 2\n")
 	id, _ := library.ParseID(tIfaces)
 	lib, err := library.Load(f)
 	if err != nil {
@@ -142,7 +143,8 @@ func TestNewParserOnAnExistingPlatform(t *testing.T) {
 	if res.Kind != library.KindParserNew || res.Parser != dir || res.NewPlatform {
 		t.Errorf("result = %+v", res)
 	}
-	if want := []string{dir + "/manifest.yaml", dir + "/template.ttp"}; !reflect.DeepEqual(res.Paths, want) {
+	const cmd = "example-os/commands/show-ip-route"
+	if want := []string{cmd + "/command.yaml", cmd + "/templates.yaml", cmd + "/templates/1.ttp", "example-os/versions/1-2-3-a.yaml"}; !reflect.DeepEqual(res.Paths, want) {
 		t.Errorf("paths = %v, want %v", res.Paths, want)
 	}
 	lib, err := library.Load(overlayFS(f, res.Files))
@@ -168,7 +170,8 @@ func TestNewParserOnANewPlatform(t *testing.T) {
 	if !res.NewPlatform {
 		t.Errorf("want a new platform")
 	}
-	want := []string{"invented-os/9-0/show-ip-route/manifest.yaml", "invented-os/9-0/show-ip-route/template.ttp", "invented-os/platform.yaml"}
+	const cmd = "invented-os/commands/show-ip-route"
+	want := []string{cmd + "/command.yaml", cmd + "/templates.yaml", cmd + "/templates/1.ttp", "invented-os/platform.yaml", "invented-os/versions/9-0.yaml"}
 	if !reflect.DeepEqual(res.Paths, want) {
 		t.Errorf("paths = %v, want %v", res.Paths, want)
 	}
@@ -225,5 +228,32 @@ func TestNewParserRefusals(t *testing.T) {
 	var le *parser.LoadError
 	if _, err := library.NewParser(broken, ok()); !errors.As(err, &le) {
 		t.Errorf("a broken library must be refused with its load error, got %v", err)
+	}
+}
+
+// A sample of another software version goes to that version's parser of
+// the command, on the same template and revision as the parser the
+// sample was given to (a new version list records it as based_on).
+func TestLibraryAddSampleOfAnotherVersion(t *testing.T) {
+	f := goodLibrary()
+	id, _ := library.ParseID(tIfaces)
+	res, err := library.AddSample(f, id, &parser.AddSampleRequest{Name: "edge-2", Text: []byte("Gi0/2 192.0.2.5 up\n"), SoftwareVersion: "unknown", VersionSource: parser.VersionUnknown})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"example-os/commands/show-interfaces-brief/command.yaml", "example-os/commands/show-interfaces-brief/samples/unknown/edge-2.txt", "example-os/versions/unknown.yaml"}
+	if res.Parser != "example-os/unknown/show-interfaces-brief" || !reflect.DeepEqual(res.Paths, want) {
+		t.Fatalf("parser %s, paths %v", res.Parser, res.Paths)
+	}
+	lib, err := library.Load(overlayFS(f, res.Files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := parserIn(t, lib, "example-os/unknown/show-interfaces-brief")
+	if len(p.Samples) != 1 || lib.RealPath(p.Dir+"/template.ttp") != "example-os/commands/show-interfaces-brief/templates/1.ttp" {
+		t.Errorf("unknown's parser: %+v", p.Samples)
+	}
+	if got := string(overlayFS(f, res.Files)["example-os/versions/unknown.yaml"].Data); !strings.Contains(got, "show-interfaces-brief:\n    template: 1\n") || !strings.Contains(got, "show-clock:") {
+		t.Errorf("version list:\n%s", got)
 	}
 }

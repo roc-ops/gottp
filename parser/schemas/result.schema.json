@@ -289,6 +289,7 @@
       "required": ["sample", "status", "gate1"],
       "properties": {
         "sample": {"type": "string", "minLength": 1},
+        "hardware": {"description": "The hardware the sample's metadata records (free text, for information only).", "type": "string"},
         "status": {"enum": ["pass", "fail", "unapproved"]},
         "unapproved": {"const": true},
         "gate1": {"$ref": "#/$defs/step_result"},
@@ -534,6 +535,11 @@
           }
         },
         "parsers": {"description": "A check result per selected parser that loaded, sorted by path, including parsers under a broken platform.yaml.", "type": "array", "items": {"$ref": "#/$defs/check_result"}},
+        "warnings": {
+          "description": "The library's load warnings, such as a schema revision with no samples, sorted by path; absent when there are none. A warning never fails the run.",
+          "type": "array",
+          "items": {"type": "object", "additionalProperties": false, "required": ["path", "message"], "properties": {"path": {"type": "string", "minLength": 1}, "message": {"type": "string", "minLength": 1}}}
+        },
         "problems": {
           "description": "What makes the library broken: load problems and parsers the checks couldn't run on, sorted by path.",
           "type": "array",

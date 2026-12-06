@@ -68,12 +68,8 @@ func TestExportBundleRemovesOnlyWhatThePreviousBundleListed(t *testing.T) {
 	if err := os.Remove(filepath.Join(out, "example-os", "yang", "my-notes.yang")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(filepath.Join(root, filepath.FromSlash(tArp))); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(filepath.Join(root, filepath.FromSlash(tInterfaces))); err != nil {
-		t.Fatal(err)
-	}
+	removeParser(t, root, tArp)
+	removeParser(t, root, tInterfaces)
 	if r := runExport(t, root, "--out", out, "example-os"); r.code != 0 {
 		t.Fatalf("export after removing every command: %+v", r)
 	}

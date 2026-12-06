@@ -14,6 +14,9 @@ import (
 
 const gSample = tInterfaces + "/samples/edge-1.txt"
 
+// gSampleReal is gSample's file in the library.
+const gSampleReal = "example-os/commands/show-interfaces-brief/samples/1-2-3-a/edge-1.txt"
+
 // hermeticGit makes git ignore the machine's and user's configuration, so
 // tests never depend on them.
 func hermeticGit(t *testing.T) {
@@ -69,7 +72,7 @@ func TestGuardBlocksExit3WithMaskedFindings(t *testing.T) {
 	if r.code != 3 {
 		t.Fatalf("exit %d, want 3: %+v", r.code, r)
 	}
-	if !strings.Contains(r.stdout, "BLOCK "+gSample+":1:7 ipv4") {
+	if !strings.Contains(r.stdout, "BLOCK "+gSampleReal+":1:7 ipv4") {
 		t.Fatalf("finding not listed with file, line, column and kind:\n%s", r.stdout)
 	}
 	if strings.Contains(r.stdout+r.stderr, "10.0.3.77") {
@@ -137,7 +140,7 @@ func TestGuardStagedScansOnlyStagedContent(t *testing.T) {
 	writeTree(t, root, map[string]string{gSample: testSample})
 	os.Remove(filepath.Join(root, "example-os", "notes.md"))
 	r := runNoWrite(t, root, "guard", "--staged")
-	if r.code != 3 || !strings.Contains(r.stdout, gSample+":1:7") || !strings.Contains(r.stdout, "example-os/notes.md:1:6") {
+	if r.code != 3 || !strings.Contains(r.stdout, gSampleReal+":1:7") || !strings.Contains(r.stdout, "example-os/notes.md:1:6") {
 		t.Fatalf("staged findings not blocked: %+v", r)
 	}
 	if r := runNoWrite(t, root, "guard"); r.code != 0 {
@@ -166,7 +169,7 @@ func TestGuardAcceptWritesDeterministicGuardYAML(t *testing.T) {
 	if r := accept("10.0.3.77"); r.code != 0 {
 		t.Fatalf("accept: %+v", r)
 	}
-	got, err := os.ReadFile(filepath.Join(root, tInterfaces, "guard.yaml"))
+	got, err := os.ReadFile(realFile(t, root, tInterfaces, "guard.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,13 +177,13 @@ func TestGuardAcceptWritesDeterministicGuardYAML(t *testing.T) {
 accepted:
   - value: 10.0.3.77
     kind: ipv4
-    scope: samples/edge-1.txt
+    scope: samples/1-2-3-a/edge-1.txt
     reason: lab address
     accepted_by: Test Person
     accepted_at: "2026-12-02T10:00:00Z"
   - value: 10.0.3.78
     kind: ipv4
-    scope: samples/edge-1.txt
+    scope: samples/1-2-3-a/edge-1.txt
     reason: lab address
     accepted_by: Test Person
     accepted_at: "2026-12-02T10:00:00Z"
@@ -226,7 +229,7 @@ func TestGuardAcceptByFromGit(t *testing.T) {
 	if r := run(t, root, args...); r.code != 0 {
 		t.Fatalf("accept: %+v", r)
 	}
-	b, _ := os.ReadFile(filepath.Join(root, tInterfaces, "guard.yaml"))
+	b, _ := os.ReadFile(realFile(t, root, tInterfaces, "guard.yaml"))
 	if !strings.Contains(string(b), "accepted_by: Repo Person") {
 		t.Fatalf("guard.yaml: %s", b)
 	}
@@ -362,7 +365,7 @@ func TestGuardScansDotfiles(t *testing.T) {
 			git(t, repo, "add", "-A")
 		}
 		r := runNoWrite(t, root, args...)
-		if r.code != 3 || !strings.Contains(r.stdout, tInterfaces+"/samples/.raw-capture.txt:1:21 ipv4") ||
+		if r.code != 3 || !strings.Contains(r.stdout, "example-os/commands/show-interfaces-brief/samples/1-2-3-a/.raw-capture.txt:1:21 ipv4") ||
 			!strings.Contains(r.stdout, ".notes:1:6 ipv4") || !strings.Contains(r.stdout, ".notes:1:22 secret") {
 			t.Fatalf("%v: %+v", args, r)
 		}
@@ -418,12 +421,12 @@ func TestApproveAndStampJSONGuarded(t *testing.T) {
 func TestJSONOutputGuardedWhole(t *testing.T) {
 	const value = "10.0.3.99"
 	root := testLibrary(t)
-	manifest := filepath.Join(root, tInterfaces, "manifest.yaml")
-	data, err := os.ReadFile(manifest)
+	cfg := "example-os/commands/show-interfaces-brief/command.yaml"
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(cfg)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeTree(t, root, map[string]string{tInterfaces + "/manifest.yaml": string(data) + value + ": x\n"})
+	writeTree(t, root, map[string]string{cfg: string(data) + value + ": x\n"})
 	r := runTest(t, root, "--format", "json")
 	if r.code != 3 {
 		t.Fatalf("exit %d, want 3: %+v", r.code, r)
@@ -486,7 +489,7 @@ func TestGuardStagedLinkedWorktreeHook(t *testing.T) {
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(dir, "index"))
 	for _, cwd := range []string{wt, root} {
 		r := runNoWrite(t, cwd, "guard", "--staged", "--library", root)
-		if r.code != 3 || !strings.HasPrefix(r.stdout, "BLOCK "+gSample+":1:7 ipv4") || strings.Count(r.stdout, "BLOCK ") != 1 {
+		if r.code != 3 || !strings.HasPrefix(r.stdout, "BLOCK "+gSampleReal+":1:7 ipv4") || strings.Count(r.stdout, "BLOCK ") != 1 {
 			t.Fatalf("from %s: %+v", cwd, r)
 		}
 	}

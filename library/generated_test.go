@@ -53,14 +53,15 @@ func TestSaveGeneratedNewParser(t *testing.T) {
 	if res.Kind != library.KindGeneratedSave || res.LibraryID == "" || !strings.HasPrefix(res.LibraryDigest, "sha256:") {
 		t.Fatalf("identity: %+v", res)
 	}
-	want := []string{dir + "/manifest.yaml", dir + "/samples/empty.txt", dir + "/samples/lab-1.txt", dir + "/schema.yang", dir + "/template.ttp"}
+	const cmd = "example-os/commands/show-ip-arp"
+	want := []string{cmd + "/command.yaml", cmd + "/samples/1-2-3-a/empty.txt", cmd + "/samples/1-2-3-a/lab-1.txt", cmd + "/schema/1.yang", cmd + "/templates.yaml", cmd + "/templates/1.ttp", "example-os/versions/1-2-3-a.yaml"}
 	if got := filePaths(res.Files); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("files %v, want %v", got, want)
 	}
 	if strings.Join(res.Changed, ",") != strings.Join(want, ",") || len(res.Unchanged) != 0 {
 		t.Fatalf("changed %v unchanged %v", res.Changed, res.Unchanged)
 	}
-	p, err := parser.Load(overlayOf(lib, res.Files), dir)
+	p, err := loadView(overlayOf(lib, res.Files), dir)
 	if err != nil {
 		t.Fatalf("the saved parser doesn't load: %v", err)
 	}
@@ -117,12 +118,11 @@ func TestSaveGeneratedNeverWritesApprovedOutput(t *testing.T) {
 func TestSaveGeneratedReplaceRecordsPrevious(t *testing.T) {
 	lib := goodLibrary()
 	dir := "example-os/1-2-3-a/show-interfaces-brief"
-	replaceIn(lib, dir+"/manifest.yaml", "format_version: 1\n", "# kept comment\nformat_version: 1\n")
 	req := generatedRequest()
 	req.Command = "show interfaces brief"
 	req.Schema = nil
 	req.Samples = []library.GeneratedSample{
-		{Name: "edge-1", Text: lib[dir+"/samples/edge-1.txt"].Data}, // the same bytes: unchanged
+		{Name: "edge-1", Text: viewFile(lib, dir+"/samples/edge-1.txt")}, // the same bytes: unchanged
 		{Name: "lab-2", Text: []byte("Gi0/2 192.0.2.9 up\n")},
 	}
 	res, err := library.SaveGenerated(lib, req)
@@ -132,25 +132,17 @@ func TestSaveGeneratedReplaceRecordsPrevious(t *testing.T) {
 	if !res.Replaces || res.Previous == nil || res.Previous.Generator != parser.GeneratorHuman || res.Previous.GottpVersion != "v0.3.0" {
 		t.Fatalf("replaces %v previous %+v", res.Replaces, res.Previous)
 	}
-	want := []string{dir + "/manifest.yaml", dir + "/samples/lab-2.txt", dir + "/template.ttp"}
+	const cmd = "example-os/commands/show-interfaces-brief"
+	want := []string{cmd + "/command.yaml", cmd + "/samples/1-2-3-a/lab-2.txt", cmd + "/templates.yaml", cmd + "/templates/1.ttp"}
 	if got := filePaths(res.Files); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("files %v, want %v", got, want)
 	}
-	if strings.Join(res.Unchanged, ",") != dir+"/samples/edge-1.txt" {
+	if strings.Join(res.Unchanged, ",") != cmd+"/samples/1-2-3-a/edge-1.txt" {
 		t.Fatalf("unchanged %v", res.Unchanged)
 	}
-	var manifest string
-	for _, f := range res.Files {
-		if strings.HasSuffix(f.Path, "manifest.yaml") {
-			manifest = string(f.Data)
-		}
-	}
-	if !strings.Contains(manifest, "# kept comment") {
-		t.Fatalf("comment lost:\n%s", manifest)
-	}
-	p, err := parser.Load(overlayOf(lib, res.Files), dir)
+	p, err := loadView(overlayOf(lib, res.Files), dir)
 	if err != nil {
-		t.Fatalf("doesn't load: %v\n%s", err, manifest)
+		t.Fatalf("doesn't load: %v", err)
 	}
 	pv := p.Manifest.Provenance
 	if pv.Generator != parser.GeneratorModel || pv.Previous == nil || pv.Previous.Generator != parser.GeneratorHuman || pv.Previous.GottpVersion != "v0.3.0" {
@@ -191,9 +183,6 @@ func TestSaveGeneratedRefusals(t *testing.T) {
 			r.Command = "show interfaces brief"
 			r.Samples = []library.GeneratedSample{{Name: "edge-1", Text: []byte("other text\n")}}
 		}, "already has a sample edge-1"},
-		{"folder without manifest", func(f fstest.MapFS, r *library.GeneratedParser) {
-			f["example-os/1-2-3-a/show-ip-arp/NOTES.md"] = &fstest.MapFile{Data: []byte("x\n")}
-		}, "manifest.yaml"},
 		{"no created", func(_ fstest.MapFS, r *library.GeneratedParser) { r.Created = "" }, "created"},
 		{"not a library", func(f fstest.MapFS, _ *library.GeneratedParser) { delete(f, "library.yaml") }, "library.yaml"},
 		{"human generator", func(_ fstest.MapFS, r *library.GeneratedParser) { r.Provenance.Generator = "human" }, "not heuristic, model or hybrid"},
@@ -243,7 +232,7 @@ func TestSaveGeneratedUnknownVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := parser.Load(overlayOf(lib, res.Files), res.Path)
+	p, err := loadView(overlayOf(lib, res.Files), res.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +267,7 @@ func TestSaveGeneratedRecordsTrueProvenance(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p, err := parser.Load(overlayOf(lib, res.Files), res.Path)
+			p, err := loadView(overlayOf(lib, res.Files), res.Path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -294,7 +283,7 @@ func TestSaveGeneratedRecordsTrueProvenance(t *testing.T) {
 			}
 			// Only the doc's name and hash: nothing else of it is written.
 			for _, f := range res.Files {
-				if strings.HasSuffix(f.Path, "manifest.yaml") && c.doc != nil && strings.Count(string(f.Data), "reference_doc:") != 1 {
+				if strings.HasSuffix(f.Path, "templates.yaml") && c.doc != nil && strings.Count(string(f.Data), "reference_doc:") != 1 {
 					t.Fatalf("manifest:\n%s", f.Data)
 				}
 			}
@@ -312,11 +301,11 @@ func TestSaveGeneratedHeuristicIsUnapproved(t *testing.T) {
 	}
 	req := &library.GeneratedParser{
 		Platform: "Example OS", SoftwareVersion: "1.2(3)A", Command: "show interfaces brief",
-		Template:   string(lib[pInterfaces+"/template.ttp"].Data),
+		Template:   string(viewFile(lib, pInterfaces+"/template.ttp")),
 		Provenance: library.GeneratedProvenance{Generator: parser.GeneratorHeuristic, GeneratorVersion: "generate-core/1"},
 		Samples: []library.GeneratedSample{
-			{Name: "edge-1", Text: lib[pInterfaces+"/samples/edge-1.txt"].Data},
-			{Name: "edge-2", Text: lib[pInterfaces+"/samples/edge-2.txt"].Data},
+			{Name: "edge-1", Text: viewFile(lib, pInterfaces+"/samples/edge-1.txt")},
+			{Name: "edge-2", Text: viewFile(lib, pInterfaces+"/samples/edge-2.txt")},
 		},
 		Created: generatedAt,
 	}

@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,12 +15,12 @@ import (
 func TestTestMultiInputShowsFailures(t *testing.T) {
 	root := multiInputLibrary(t)
 	miYANG(t, root)
-	intf := filepath.Join(root, miParser, "samples", "edge-1", "interfaces.txt")
+	intf := realFile(t, root, miParser, "samples", "edge-1", "interfaces.txt")
 	if err := os.WriteFile(intf, []byte("Gi0/0 192.0.2.1 zz-secret-status-9\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// An allowlist warning (a human-made parser's breach only warns).
-	tmpl := filepath.Join(root, miParser, "template.ttp")
+	tmpl := realFile(t, root, miParser, "template.ttp")
 	b, err := os.ReadFile(tmpl)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +61,7 @@ func TestTestMultiInputShowsFailures(t *testing.T) {
 // header naming its sample file.
 func TestTestSingleCommandKeepsDiff(t *testing.T) {
 	root := multiInputLibrary(t)
-	exp := filepath.Join(root, miSingle, "expected", "core-1.json")
+	exp := realFile(t, root, miSingle, "expected", "core-1.json")
 	b, err := os.ReadFile(exp)
 	if err != nil {
 		t.Fatal(err)

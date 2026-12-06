@@ -47,7 +47,7 @@ func runGuard(ctx context.Context, e *env, args []string) error {
 	for _, p := range pos {
 		paths = append(paths, strings.TrimPrefix(strings.TrimRight(p, "/"), "./"))
 	}
-	res, err := guard.Scan(fsys, &guard.Options{Paths: paths})
+	res, err := library.GuardScan(fsys, &guard.Options{Paths: paths})
 	if err != nil {
 		return broken("%v", err)
 	}
@@ -177,7 +177,7 @@ func runGuardAccept(_ context.Context, e *env, args []string) error {
 	if *at == "" {
 		*at = time.Now().UTC().Format(time.RFC3339)
 	}
-	f, err := guard.Accept(os.DirFS(root), guard.AcceptRequest{
+	f, err := library.GuardAccept(os.DirFS(root), guard.AcceptRequest{
 		File: file, Value: *value, Kind: *kind, Reason: *reason, By: *by, At: *at, Scope: *scope,
 	})
 	if err != nil {
@@ -398,8 +398,10 @@ func checkReportsPath(root, abs string) (string, error) {
 func (e *env) exportReports(root, target string, res *library.TestResult) error {
 	reports := testReports(res)
 	name := filepath.Base(target)
-	f, _, err := guard.ExportFailureReports(os.DirFS(root), name, reports)
+	lib, gv := guardFS(os.DirFS(root))
+	f, _, err := guard.ExportFailureReports(gv, name, reports)
 	if blocked, ok := guard.IsBlocked(err); ok {
+		lib.RealGuard(blocked)
 		blocked.SetLibrary(res.LibraryID, res.LibraryDigest)
 		fmt.Fprintf(e.inv.Stderr, "gottp test: the sample guard blocks writing the failure reports to %s; nothing was written.\n", target)
 		e.printGuard(e.inv.Stderr, blocked, false)
@@ -455,8 +457,10 @@ func (e *env) checkedJSON(fsys fs.FS, v any, id, digest string) (func() error, e
 	if err != nil {
 		return nil, err
 	}
-	_, err = checkOutput(fsys, "stdout", data)
+	lib, gv := guardFS(fsys)
+	_, err = checkOutput(gv, "stdout", data)
 	if blocked, ok := guard.IsBlocked(err); ok {
+		lib.RealGuard(blocked)
 		blocked.SetLibrary(id, digest)
 		if err := e.json(blocked); err != nil {
 			return nil, err
@@ -479,3 +483,15 @@ func isGuardBlock(err error) bool {
 // checkOutput is guard.CheckOutput; a test replaces it to make the guard
 // block a JSON output.
 var checkOutput = guard.CheckOutput
+
+// guardFS is what the sample guard checks a library through: its guard
+// view (library.Library.GuardView), each software version's parser as a
+// parser folder. fsys that holds no library arranged by command (a view
+// already, say) is returned as it is, with a nil library.
+func guardFS(fsys fs.FS) (*library.Library, fs.FS) {
+	lib, err := library.Load(fsys)
+	if err != nil && len(lib.Parsers) == 0 {
+		return nil, fsys
+	}
+	return lib, lib.GuardView()
+}

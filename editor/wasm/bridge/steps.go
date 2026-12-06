@@ -138,8 +138,29 @@ type GuardOptions struct {
 // guard --format json` prints. The editor shows its findings as passive
 // marks while editing; it blocks nothing.
 func Guard(files Files, opts GuardOptions) *Response {
-	return checked(files, func(fsys fs.FS) *Response {
-		res, err := guard.Scan(fsys, &guard.Options{Paths: opts.Paths})
+	return checked(files, func(fs.FS) *Response {
+		// The selected files as the editor holds them, edits and all.
+		fsys, err := files.editedFS(opts.Paths)
+		if err != nil {
+			return failure(err)
+		}
+		res, err := library.GuardScan(fsys, &guard.Options{Paths: opts.Paths})
+		if res != nil {
+			// A finding in a file the caller named by its path in the
+			// library's view is reported under that path.
+			lib, _ := library.Load(fsys)
+			given := map[string]string{}
+			for _, p := range opts.Paths {
+				if r := lib.RealPath(p); r != p {
+					given[r] = p
+				}
+			}
+			for i, f := range res.Findings {
+				if p, ok := given[f.File]; ok {
+					res.Findings[i].File = p
+				}
+			}
+		}
 		if err != nil {
 			return failure(err)
 		}
@@ -180,7 +201,7 @@ func GuardAccept(files Files, opts AcceptOptions) (Written, *Response) {
 	if opts.At == "" {
 		opts.At = time.Now().UTC().Format(time.RFC3339)
 	}
-	f, err := guard.Accept(files.FS(), guard.AcceptRequest{
+	f, err := library.GuardAccept(files.FS(), guard.AcceptRequest{
 		File: opts.File, Value: opts.Value, Kind: opts.Kind, Reason: opts.Reason, By: opts.By, At: opts.At, Scope: opts.Scope,
 	})
 	if err != nil {
@@ -249,8 +270,14 @@ func Anonymize(files Files, opts AnonymizeOptions) (Written, *Secrets, *Response
 		return nil, nil, &Response{Error: fmt.Sprintf("at: %v", err)}
 	}
 	fsys := files.FS()
-	res, err := guard.Anonymize(fsys, &guard.AnonymizeOptions{Key: k, Paths: opts.Paths, By: opts.By, At: at.Format(time.RFC3339), CheckOtherFiles: true})
+	// The anonymizer reads each parser as a parser folder of the guard
+	// view; its files are mapped back to the library's own.
+	lib, _ := library.Load(fsys)
+	res, err := guard.Anonymize(lib.GuardView(), &guard.AnonymizeOptions{Key: k, Paths: opts.Paths, By: opts.By, At: at.Format(time.RFC3339), CheckOtherFiles: true})
 	if err != nil {
+		return nil, nil, failure(err)
+	}
+	if err := lib.RealAnonymize(fsys, res); err != nil {
 		return nil, nil, failure(err)
 	}
 	res.SetLibrary(identity(fsys))
@@ -386,7 +413,7 @@ func ExportReports(files Files, opts ReportExportOptions) ([]byte, *Secrets, *Re
 		return data, nil, result(out)
 	}
 	blocked.SetLibrary(id, digest)
-	out.Guard, out.Sources = blocked, sources(blocked, reports)
+	out.Guard, out.Sources = blocked, sources(fsys, blocked, reports)
 	if opts.Key == "" {
 		return nil, nil, result(out)
 	}
@@ -401,8 +428,12 @@ func ExportReports(files Files, opts ReportExportOptions) ([]byte, *Secrets, *Re
 	if err != nil {
 		return nil, nil, &Response{Error: fmt.Sprintf("at: %v", err)}
 	}
-	an, err := guard.Anonymize(fsys, &guard.AnonymizeOptions{Key: k, By: opts.By, At: at.Format(time.RFC3339)})
+	lib, _ := library.Load(fsys)
+	an, err := guard.Anonymize(lib.GuardView(), &guard.AnonymizeOptions{Key: k, By: opts.By, At: at.Format(time.RFC3339)})
 	if err != nil {
+		return nil, nil, failure(err)
+	}
+	if err := lib.RealAnonymize(fsys, an); err != nil {
 		return nil, nil, failure(err)
 	}
 	an.SetLibrary(id, digest)
@@ -417,7 +448,7 @@ func ExportReports(files Files, opts ReportExportOptions) ([]byte, *Secrets, *Re
 	}
 	if blocked != nil {
 		blocked.SetLibrary(identity(copyFS))
-		out.Guard, out.Sources = blocked, sources(blocked, reports)
+		out.Guard, out.Sources = blocked, sources(copyFS, blocked, reports)
 		return nil, nil, result(out)
 	}
 	out.Guard, out.Sources = nil, nil
@@ -436,8 +467,10 @@ func reportsOf(fsys fs.FS, paths []string) ([]byte, []parser.FailureReport, *gua
 	for i := range res.Parsers {
 		reports = append(reports, res.Parsers[i].Reports...)
 	}
-	f, _, err := guard.ExportFailureReports(fsys, ReportsFile, reports)
+	lib, _ := library.Load(fsys)
+	f, _, err := guard.ExportFailureReports(lib.GuardView(), ReportsFile, reports)
 	if blocked, ok := guard.IsBlocked(err); ok {
+		lib.RealGuard(blocked)
 		return nil, reports, blocked, nil
 	}
 	if err != nil {
@@ -453,7 +486,18 @@ func reportsOf(fsys fs.FS, paths []string) ([]byte, []parser.FailureReport, *gua
 // that sample, and anything else (a failure's message) to the report's
 // sample, or its template when it has none. A finding outside every
 // report (none, as the file is just the reports) maps to the file itself.
-func sources(res *guard.Result, reports []parser.FailureReport) []string {
+func sources(fsys fs.FS, res *guard.Result, reports []parser.FailureReport) []string {
+	out := sourcesOf(res, reports)
+	// The paths are a parser's files of the library's view: the library's
+	// own files.
+	lib, _ := library.Load(fsys)
+	for i := range out {
+		out[i] = lib.RealPath(out[i])
+	}
+	return out
+}
+
+func sourcesOf(res *guard.Result, reports []parser.FailureReport) []string {
 	out := make([]string, len(res.Findings))
 	for i, f := range res.Findings {
 		out[i] = f.File
@@ -1057,7 +1101,7 @@ func guardNew(fsys fs.FS, files []parser.File) (*guard.Result, error) {
 	for i, f := range files {
 		paths[i] = f.Path
 	}
-	g, err := guard.Scan(after, &guard.Options{Paths: paths})
+	g, err := library.GuardScan(after, &guard.Options{Paths: paths})
 	if err != nil {
 		return nil, fmt.Errorf("the sample guard couldn't run over the new files, so nothing is returned: %w", err)
 	}

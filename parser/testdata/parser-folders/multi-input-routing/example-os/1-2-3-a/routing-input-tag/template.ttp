@@ -1,0 +1,9 @@
+<input name="version" load="text">
+Example OS Software, Version 9.9
+</input>
+<group name="interfaces*" input="interfaces">
+{{ name }} {{ ip }} {{ status }}
+</group>
+<group name="ver" input="version">
+Example OS Software, Version {{ version }}
+</group>

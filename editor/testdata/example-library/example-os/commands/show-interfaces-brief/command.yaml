@@ -1,0 +1,10 @@
+command: show interfaces brief
+command_stem: show-interfaces-brief
+samples:
+  1-2-3-a:
+    edge-1:
+      software_version: 1.2(3)A
+      version_source: asserted
+    edge-2:
+      software_version: 1.2(3)A
+      version_source: asserted

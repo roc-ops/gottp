@@ -106,6 +106,7 @@
         "version_source": {"description": "How the software version is known; input (a multi-input parser's sample only) means one of the sample's own captures, named by version_input.", "enum": ["evidence", "asserted", "unknown", "input"]},
         "version_evidence": {"type": "string", "pattern": "^evidence/[a-z0-9][a-z0-9._-]*\\.txt$"},
         "version_input": {"description": "The input whose capture in this sample is its version evidence (version_source input).", "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
+        "hardware": {"description": "The device model the sample was captured on (free text, for information only; never used for lookup, validation, export or identity).", "type": "string"},
         "anonymized": {"type": "boolean"},
         "anonymizer_rules_version": {"type": "integer", "minimum": 1},
         "expect_empty": {"description": "The sample legitimately has nothing to record: gate 2 wants output with no record, and fails one with records. true for a single-command parser's sample; a list of input names for a multi-input parser's sample.", "type": ["boolean", "array"]},

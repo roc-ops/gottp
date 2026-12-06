@@ -12,9 +12,9 @@ import (
 	"github.com/roc-ops/gottp/parser"
 )
 
-// multiInputRouting is the library of parsers that each break the
+// multiInputRouting is the folder of parsers that each break the
 // input-routing rule one way.
-const multiInputRouting = "../testdata/multi-input-routing"
+const multiInputRouting = "testdata/parser-folders/multi-input-routing"
 
 func routingFailures(fs []parser.Failure) []parser.Failure {
 	var out []parser.Failure

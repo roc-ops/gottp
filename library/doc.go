@@ -1,16 +1,31 @@
 // Package library loads a parser library: a folder of self-validating
-// parsers arranged by platform, then software version, then command.
+// parsers arranged by platform, then command (ADR 0005).
 //
 //	library.yaml                      format_version, id, name, description, defaults
 //	guard.yaml                        optional accepted findings for the whole library
 //	<platform>/platform.yaml          platform, display_name, schema defaults
-//	<platform>/<software_version>/<command_stem>/   a parser folder (see package parser)
+//	<platform>/versions/<software_version>.yaml
+//	                                  the version list: per command, its template and revision
+//	<platform>/commands/<command_stem>/
+//	    command.yaml                  the command, sensitive tags, each sample's metadata
+//	    templates.yaml, templates/<n>.ttp
+//	    schema.yaml, schema/<n>.yang  numbered schema revisions, published ones recorded
+//	    samples/<software_version>/, expected/<software_version>/, evidence/<software_version>/
 //
-// The manifests and platform.yaml files are the truth: every folder name must
-// be the cleaned form (parser.CleanName) of its field, and the loader fails
-// loudly on a mismatch, a parser filed under the wrong platform or software
-// version, two names that collide after cleanup, a duplicate command stem, or
-// an unexpected file. Dotfiles and *.md files are allowed anywhere.
+// Load puts each software version's parser together in memory from its
+// version list, as a parser folder (see package parser), and checks it like
+// one: Library.View holds those folders, at the parser ids
+// "<platform>/<software_version>/<command_stem>", and Library.RealPath maps
+// a path in them back to the library's own file. The files are the truth:
+// every folder name must be the cleaned form (parser.CleanName) of its field,
+// and the loader fails loudly on a mismatch, a list naming a template or
+// revision that doesn't exist, samples for a software version whose list
+// names no template for the command, a published revision that changed, two
+// names that collide after cleanup, or an unexpected file. Dotfiles and *.md
+// files are allowed anywhere.
+//
+// Writeback maps files written to the view (a parser's manifest, template,
+// samples) to the library's own files; it is how the steps below write.
 //
 // Test is the test runner: it checks every test case of the library, or of
 // the folders selected, and returns the results in a fixed, sorted order.

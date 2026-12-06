@@ -1,0 +1,18 @@
+commands:
+  routing-group-without-input:
+    template: 1
+  routing-input-tag:
+    template: 1
+  routing-nested-input:
+    template: 1
+  routing-two-inputs:
+    template: 1
+  routing-undeclared-input:
+    template: 1
+  routing-unread-input:
+    template: 1
+  routing-void-group-without-input:
+    template: 1
+  show-version:
+    template: 1
+software_version: 1.2(3)A

@@ -10,7 +10,7 @@ const sd = require('../js/safe-dom.js');
 // A comment that a regex reading of schema.yang took for the module
 // statement: its "name" closes an HTML attribute and adds a handler.
 const PAYLOAD = '/*\nmodule a"onmouseover="document.title=\'XSS-FIRED\'"\n*/\n';
-const SCHEMA = fs.readFileSync(path.join(__dirname, '../testdata/example-library/example-os/1-2-3-a/show-interfaces-brief/schema.yang'), 'utf8');
+const SCHEMA = fs.readFileSync(path.join(__dirname, '../testdata/example-library/example-os/commands/show-interfaces-brief/schema/1.yang'), 'utf8');
 
 test('escapeHtml escapes quotes too', () => {
     assert.equal(sd.escapeHtml(`<a href="x" title='y'>&</a>`), '&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;&lt;/a&gt;');

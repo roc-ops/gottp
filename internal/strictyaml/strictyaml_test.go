@@ -109,3 +109,25 @@ func TestDecodeNodeChecker(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeIntegerKeys(t *testing.T) {
+	type numbered struct {
+		Items map[int]string `yaml:"items"`
+	}
+	var n numbered
+	if err := Decode([]byte("items:\n  1: a\n  2: b\n"), &n); err != nil {
+		t.Fatalf("good: %v", err)
+	}
+	if n.Items[1] != "a" || n.Items[2] != "b" {
+		t.Fatalf("decoded wrong: %+v", n)
+	}
+	for in, want := range map[string]string{
+		"items:\n  a: x\n":         "keys must be integers",
+		"items:\n  '1': x\n":       "keys must be integers",
+		"items:\n  1: a\n  1: b\n": "already defined",
+	} {
+		if err := Decode([]byte(in), &numbered{}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: want an error with %q, got %v", in, want, err)
+		}
+	}
+}

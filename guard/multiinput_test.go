@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io/fs"
-	"os"
 	"path"
 	"strings"
 	"testing"
@@ -23,7 +22,7 @@ const (
 // samples: the fixture (documentation addresses, a host name under a
 // neutral variable name) passes, with no problem.
 func TestScanChecksSampleSets(t *testing.T) {
-	res, err := guard.Scan(os.DirFS(multiInputLibrary), nil)
+	res, err := guard.Scan(viewFS(multiInputLibrary), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +34,7 @@ func TestScanChecksSampleSets(t *testing.T) {
 // fixtureFS copies the multi-input fixture library into memory.
 func fixtureFS(t *testing.T) fstest.MapFS {
 	t.Helper()
-	src := os.DirFS(multiInputLibrary)
+	src := viewFS(multiInputLibrary)
 	out := fstest.MapFS{}
 	if err := fs.WalkDir(src, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -425,7 +424,7 @@ func TestAnonymizeValuesFromASet(t *testing.T) {
 // and one with a sensitive variable's value blocks, scoped to the capture.
 func TestFailureReportsOfMultiInput(t *testing.T) {
 	const routing = "../testdata/multi-input-routing"
-	fsys := os.DirFS(routing)
+	fsys := viewFS(routing)
 	p, err := parser.Load(fsys, "example-os/1-2-3-a/routing-undeclared-input")
 	if err != nil {
 		t.Fatal(err)

@@ -41,6 +41,7 @@ func multiFiles(t *testing.T) bridge.Files {
 	if err != nil {
 		t.Fatal(err)
 	}
+	refreshView(t, out)
 	return out
 }
 
@@ -77,7 +78,7 @@ func TestLoadGivesSampleSetCaptures(t *testing.T) {
 			Inputs: map[string]string{"interfaces": multiDir + "/samples/edge-1/interfaces.txt", "version": multiDir + "/samples/edge-1/version.txt"},
 		},
 		{
-			Name: "edge-2", SoftwareVersion: "unknown", VersionSource: "unknown", ExpectEmptyInputs: []string{"interfaces"},
+			Name: "edge-2", SoftwareVersion: "1.2(3)A", VersionSource: "asserted", ExpectEmptyInputs: []string{"interfaces"},
 			Inputs: map[string]string{"interfaces": multiDir + "/samples/edge-2/interfaces.txt", "version": multiDir + "/samples/edge-2/version.txt"},
 		},
 	}
@@ -129,7 +130,7 @@ func TestAddSampleSetEqualsEngine(t *testing.T) {
 			w, resp := bridge.AddSample(multiFiles(t), opts)
 			got := addSampleResult(t, resp)
 			sameFiles(t, w, want.Files)
-			if got.Parser != multiDir || got.Sample != req.Name || strings.Join(got.Files, ",") != strings.Join(want.Paths, ",") {
+			if got.Parser != want.Parser || got.Sample != req.Name || strings.Join(got.Files, ",") != strings.Join(want.Paths, ",") {
 				t.Errorf("result %+v, engine %+v", got, want)
 			}
 			for _, f := range w {
@@ -172,7 +173,7 @@ func TestAddSampleSetRefusals(t *testing.T) {
 		{"missing capture", bridge.AddSampleOptions{Name: "e3", Inputs: map[string]string{"interfaces": setInterfaces}}, "version"},
 		{"undeclared capture", bridge.AddSampleOptions{Name: "e3", Inputs: map[string]string{"interfaces": setInterfaces, "version": setVersion, "extra": "x\n"}}, "extra"},
 		{"empty capture not listed", bridge.AddSampleOptions{Name: "e3", Inputs: map[string]string{"interfaces": "", "version": setVersion}}, "interfaces"},
-		{"existing set", bridge.AddSampleOptions{Name: "edge-1", Inputs: set}, "edge-1"},
+		{"existing set", bridge.AddSampleOptions{Name: "edge-1", Inputs: set, SoftwareVersion: "1.2(3)A", VersionSource: "asserted"}, "edge-1"},
 		{"dashed host name", bridge.AddSampleOptions{Name: "core-rtr1-corp-lab-zz", Inputs: set}, "hostname"},
 		{"single-command fields", bridge.AddSampleOptions{Name: "e3", Text: "x\n", ExpectEmptyInputs: []string{"interfaces"}}, "multi-input"},
 	} {
@@ -344,7 +345,7 @@ func TestApproveSampleSetEqualsEngine(t *testing.T) {
 		if id == multiDir+"/samples/edge-2" {
 			found := false
 			for _, f := range w {
-				found = found || f.Path == multiDir+"/expected/edge-2.json"
+				found = found || f.Path == "example-os/commands/interfaces-with-version/expected/1-2-3-a/edge-2.json"
 			}
 			if !found {
 				t.Errorf("no approved output for the set: %v", w)

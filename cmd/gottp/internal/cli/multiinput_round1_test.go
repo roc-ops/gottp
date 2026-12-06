@@ -3,7 +3,6 @@ package cli_test
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -22,7 +21,7 @@ func TestApproveMultiInputShowsOutputs(t *testing.T) {
 	root := multiInputLibrary(t)
 	// A new host name in edge-1's version capture: its approved output
 	// changes, so the diff shows both the old and the new one.
-	ver := filepath.Join(root, miParser, "samples", "edge-1", "version.txt")
+	ver := realFile(t, root, miParser, "samples", "edge-1", "version.txt")
 	if err := os.WriteFile(ver, []byte("Example OS Software, Version 1.2(3)A\nlab-rtr-gamma uptime is 3 days\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -45,16 +44,16 @@ func TestApproveMultiInputShowsOutputs(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
 		t.Fatalf("%v:\n%s", err, r.stdout)
 	}
-	if !doc.Passed || len(doc.Changes) != 3 {
+	if !doc.Passed || len(doc.Changes) != 4 {
 		t.Fatalf("json = %+v", doc)
 	}
-	if c := doc.Changes[0]; c["path"] != miParser+"/expected/edge-1.json" || c["status"] != parser.ChangeChanged ||
+	if c := doc.Changes[0]; c["path"] != miCmd+"/expected/1-2-3-a/edge-1.json" || c["status"] != parser.ChangeChanged ||
 		!strings.Contains(c["data"].(string), "lab-rtr-gamma") || !strings.Contains(c["previous"].(string), "lab-rtr-alpha") || c["differences"] == nil {
 		t.Errorf("edge-1's change = %v", c)
 	}
 
 	r = runIn(t, root, "", "approve", "--dry-run", miParser)
-	if r.code != 0 || !strings.Contains(r.stdout, "changed   "+miParser+"/expected/edge-1.json") || !strings.Contains(r.stdout, `-            "dev": "lab-rtr-alpha",`) ||
+	if r.code != 0 || !strings.Contains(r.stdout, "changed   "+miCmd+"/expected/1-2-3-a/edge-1.json") || !strings.Contains(r.stdout, `-            "dev": "lab-rtr-alpha",`) ||
 		!strings.Contains(r.stdout, `+            "dev": "lab-rtr-gamma",`) || strings.Contains(r.stdout, "Note:") {
 		t.Fatalf("approve --dry-run: %+v", r)
 	}
@@ -64,7 +63,7 @@ func TestApproveMultiInputShowsOutputs(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.stdout, "approved "+miParser) || strings.Contains(r.stdout, "Note:") {
 		t.Fatalf("approve: %+v", r)
 	}
-	got, err := os.ReadFile(filepath.Join(root, miParser, "expected", "edge-1.json"))
+	got, err := os.ReadFile(realFile(t, root, miParser, "expected", "edge-1.json"))
 	if err != nil || !strings.Contains(string(got), "lab-rtr-gamma") {
 		t.Errorf("edge-1.json = %q, %v", got, err)
 	}
@@ -72,7 +71,7 @@ func TestApproveMultiInputShowsOutputs(t *testing.T) {
 	// The JSON gets the guard's check as a single-command parser's does:
 	// a private address in a capture blocks it (exit 3), after writing
 	// with --yes.
-	intf := filepath.Join(root, miParser, "samples", "edge-1", "interfaces.txt")
+	intf := realFile(t, root, miParser, "samples", "edge-1", "interfaces.txt")
 	if err := os.WriteFile(intf, []byte("Gi0/0 10.20.30.40 up\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +99,8 @@ func TestApproveMultiInputShowsOutputs(t *testing.T) {
 // leaf is an enumeration of up and down.
 func miYANG(t *testing.T, root string) {
 	t.Helper()
-	writeTree(t, filepath.Join(root, miParser), map[string]string{
-		"schema.yang": `module example-os-1-2-3-a-interfaces-with-version {
+	writeTree(t, root, map[string]string{
+		miParser + "/schema.yang": `module example-os-1-2-3-a-interfaces-with-version {
   yang-version 1.1;
   namespace "urn:gottp:parser:example-os:1-2-3-a:interfaces-with-version";
   prefix iwv;
@@ -122,7 +121,7 @@ func miYANG(t *testing.T, root string) {
   }
 }
 `,
-		"template.ttp": `<group name="interface*" input="interfaces" yang="example-os-1-2-3-a-interfaces-with-version:interfaces/interface">
+		miParser + "/template.ttp": `<group name="interface*" input="interfaces" yang="example-os-1-2-3-a-interfaces-with-version:interfaces/interface">
 {{ name }} {{ ip }} {{ status }}
 </group>
 <group name="ver" input="version" yang="example-os-1-2-3-a-interfaces-with-version:ver">
@@ -153,7 +152,7 @@ func TestSampleAddMultiInputGuardFindings(t *testing.T) {
 	// (a) A non-documentation address in a capture.
 	intf := sampleFile(t, "i.txt", "Gi0/2 10.20.30.40 up\n")
 	r := run(t, root, "sample", "add", "--dry-run", miParser, "--name", "edge-5", "--input", "interfaces="+intf, "--input", "version="+ver)
-	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK "+miParser+"/samples/edge-5/interfaces.txt:1:") || !strings.Contains(r.stdout, "anonymize them (gottp anonymize)") || strings.Contains(r.stdout, "Note:") {
+	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK "+miCmd+"/samples/unknown/edge-5/interfaces.txt:1:") || !strings.Contains(r.stdout, "anonymize them (gottp anonymize)") || strings.Contains(r.stdout, "Note:") {
 		t.Errorf("text: want the finding: %+v", r)
 	}
 	r = run(t, root, "sample", "add", "--dry-run", "--format", "json", miParser, "--name", "edge-5", "--input", "interfaces="+intf, "--input", "version="+ver)
@@ -169,12 +168,12 @@ func TestSampleAddMultiInputGuardFindings(t *testing.T) {
 
 	// (b) A problem: a guard.yaml in the parser's folder that doesn't
 	// read.
-	if err := os.WriteFile(filepath.Join(root, miParser, guard.FileName), []byte("accepted: [nope\n"), 0o644); err != nil {
+	if err := os.WriteFile(realFile(t, root, miParser, guard.FileName), []byte("accepted: [nope\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	intf = sampleFile(t, "i.txt", "Gi0/2 192.0.2.5 up\n")
 	r = run(t, root, "sample", "add", "--dry-run", miParser, "--name", "edge-6", "--input", "interfaces="+intf, "--input", "version="+ver)
-	if r.code != 0 || !strings.Contains(r.stdout, "PROBLEM "+miParser+"/"+guard.FileName+": yaml:") {
+	if r.code != 0 || !strings.Contains(r.stdout, "PROBLEM "+miCmd+"/"+guard.FileName+": yaml:") {
 		t.Errorf("text: want the problem: %+v", r)
 	}
 }
@@ -209,12 +208,12 @@ func TestExpectEmptyInputFlag(t *testing.T) {
 	r = run(t, root, "parser", "new", "--platform", "Example OS", "--version", "1.2(3)A", "--name", "truth with version",
 		"--input", "true=show truth", "--input", "version=show version", "--template", sampleFile(t, "t.ttp", tmpl),
 		"--sample", "lab-1", "--sample-input", "true="+sampleFile(t, "e.txt", "\n"),
-		"--sample-input", "version="+sampleFile(t, "v.txt", "Example OS Software, Version 1.2(3)A\n"), "--expect-empty-input", "true")
+		"--sample-input", "version="+sampleFile(t, "v.txt", "Example OS Software, Version 1.2(3)A\n"), "--expect-empty-input", "true", "--asserted")
 	if r.code != 0 {
 		t.Fatalf("parser new --expect-empty-input true: %+v", r)
 	}
 	r = run(t, root, "sample", "add", dir, "--name", "lab-2", "--input", "true="+sampleFile(t, "e.txt", "\n"),
-		"--input", "version="+sampleFile(t, "v.txt", "Example OS Software, Version 1.2(3)A\n"), "--expect-empty-input", "true", "--expect-empty-input=version")
+		"--input", "version="+sampleFile(t, "v.txt", "Example OS Software, Version 1.2(3)A\n"), "--expect-empty-input", "true", "--expect-empty-input=version", "--version", "1.2(3)A", "--asserted")
 	if r.code != 0 {
 		t.Fatalf("sample add --expect-empty-input true: %+v", r)
 	}

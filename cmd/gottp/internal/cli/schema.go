@@ -112,7 +112,7 @@ func runSchemaInfer(_ context.Context, e *env, args []string) error {
 		return broken("no parser %s in library %s", id, root)
 	}
 	if p.Schema != nil && !*replace {
-		return broken("refusing to overwrite %s: the parser has a schema; pass --replace to replace it", filepath.Join(root, filepath.FromSlash(id.ParserDir()), parser.SchemaFile))
+		return broken("refusing to overwrite %s: the parser has a schema; pass --replace to replace it", filepath.Join(root, filepath.FromSlash(lib.RealPath(id.ParserDir()+"/"+parser.SchemaFile))))
 	}
 
 	res, err := p.InferSchema(parser.InferOptions{NamespaceBase: lib.NamespaceBase(p), Revision: *revision})
@@ -128,15 +128,21 @@ func runSchemaInfer(_ context.Context, e *env, args []string) error {
 	// The template always exists and schema.yang may (with --replace):
 	// both may be replaced, and a file whose bytes don't change is left
 	// alone.
-	var files []library.File
+	// The inferred files are the parser folder's (the library's view):
+	// written as the library's own (library.Writeback).
+	var changed []library.File
 	var unchanged []string
+	view := lib.View()
 	for _, f := range res.Files {
-		old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path)))
-		if err == nil && bytes.Equal(old, f.Data) {
-			unchanged = append(unchanged, f.Path)
+		if old, err := fs.ReadFile(view, f.Path); err == nil && bytes.Equal(old, f.Data) {
+			unchanged = append(unchanged, lib.RealPath(f.Path))
 			continue
 		}
-		files = append(files, f)
+		changed = append(changed, f)
+	}
+	files, err := library.Writeback(os.DirFS(root), changed)
+	if err != nil {
+		return broken("%s: %v", id, err)
 	}
 	if err := replaceFiles(root, files, *dryRun); err != nil {
 		return err

@@ -34,17 +34,15 @@
     }
   ],
   "Problems": [
-    "example-os/1-2-3-a/show-clock/manifest.yaml: command_stem \"show-time\" should be \"show-clock\", the cleaned form of command \"show clock\"",
-    "example-os/1-2-3-a/show-clock/manifest.yaml: samples.core-1: version evidence example-os/1-2-3-a/show-clock/evidence/core-1.txt not found",
-    "example-os/1-2-3-a/show-clock/samples/core-9.txt: sample has no entry under samples in manifest.yaml",
-    "example-os/1-2-3-a/show-clock/template.ttp: missing: every parser folder needs a template",
-    "example-os/1-2-3-a/show-version/manifest.yaml: samples.core-1.version_source \"guessed\" is missing or not one of evidence, asserted, unknown"
+    "example-os/commands/show-clock/command.yaml: folder name \"show-clock\" should be \"show-time\", the command_stem in command.yaml",
+    "example-os/commands/show-clock/templates.yaml: missing: every command folder needs templates.yaml",
+    "example-os/commands/show-version/command.yaml: samples.1-2-3-a.core-1.version_source \"guessed\" is missing or not one of evidence, asserted, unknown"
   ],
   "Test": {
     "kind": "test",
     "format_version": 1,
     "library_id": "6f2c1a9e-3b7d-4c5e-8a1f-2d4b6e8c0a13",
-    "library_digest": "sha256:f0454bbe5efc80d96378726312f9312ee14fa6cdf0ccdb8fc965f562913dee4c",
+    "library_digest": "sha256:84bc8688482d01d9b45683f95229c283554159add7403b2243ff4b8abb387646",
     "gottp_version": "v0.0.0-golden",
     "paths": [],
     "selection_empty": false,
@@ -58,7 +56,7 @@
       "samples_passed": 2,
       "samples_failed": 0,
       "samples_unapproved": 0,
-      "problems": 5,
+      "problems": 3,
       "information": 1
     },
     "parsers": [
@@ -66,7 +64,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "6f2c1a9e-3b7d-4c5e-8a1f-2d4b6e8c0a13",
-        "library_digest": "sha256:f0454bbe5efc80d96378726312f9312ee14fa6cdf0ccdb8fc965f562913dee4c",
+        "library_digest": "sha256:84bc8688482d01d9b45683f95229c283554159add7403b2243ff4b8abb387646",
         "parser": {
           "path": "example-os/1-2-3-a/show-arp",
           "platform": "Example OS",
@@ -109,24 +107,16 @@
     ],
     "problems": [
       {
-        "path": "example-os/1-2-3-a/show-clock/manifest.yaml",
-        "message": "command_stem \"show-time\" should be \"show-clock\", the cleaned form of command \"show clock\""
+        "path": "example-os/commands/show-clock/command.yaml",
+        "message": "folder name \"show-clock\" should be \"show-time\", the command_stem in command.yaml"
       },
       {
-        "path": "example-os/1-2-3-a/show-clock/manifest.yaml",
-        "message": "samples.core-1: version evidence example-os/1-2-3-a/show-clock/evidence/core-1.txt not found"
+        "path": "example-os/commands/show-clock/templates.yaml",
+        "message": "missing: every command folder needs templates.yaml"
       },
       {
-        "path": "example-os/1-2-3-a/show-clock/samples/core-9.txt",
-        "message": "sample has no entry under samples in manifest.yaml"
-      },
-      {
-        "path": "example-os/1-2-3-a/show-clock/template.ttp",
-        "message": "missing: every parser folder needs a template"
-      },
-      {
-        "path": "example-os/1-2-3-a/show-version/manifest.yaml",
-        "message": "samples.core-1.version_source \"guessed\" is missing or not one of evidence, asserted, unknown"
+        "path": "example-os/commands/show-version/command.yaml",
+        "message": "samples.1-2-3-a.core-1.version_source \"guessed\" is missing or not one of evidence, asserted, unknown"
       }
     ],
     "information": [

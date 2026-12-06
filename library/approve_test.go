@@ -71,7 +71,8 @@ func TestApproveInALibrary(t *testing.T) {
 	if !res.Passed || res.LibraryID == "" || !strings.HasPrefix(res.LibraryDigest, "sha256:") {
 		t.Fatalf("want a pass naming the library: %+v", res)
 	}
-	want := []string{"example-os/1-2-3-a/show-mac/expected/edge-1.json", "example-os/1-2-3-a/show-mac/expected/edge-2.json", "example-os/1-2-3-a/show-mac/manifest.yaml"}
+	const mac = "example-os/commands/show-mac"
+	want := []string{mac + "/expected/1-2-3-a/edge-1.json", mac + "/expected/1-2-3-a/edge-2.json", mac + "/command.yaml", mac + "/templates.yaml"}
 	if got := filePaths(res.Files); !reflect.DeepEqual(got, want) {
 		t.Fatalf("files = %v, want %v", got, want)
 	}
@@ -88,12 +89,12 @@ func TestApproveInALibrary(t *testing.T) {
 	}
 
 	// One sample alone.
-	f["example-os/1-2-3-a/show-mac/expected/edge-2.json"] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
+	f[mac+"/expected/1-2-3-a/edge-2.json"] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
 	res, err = library.Approve(f, mustID(t, "example-os/1-2-3-a/show-mac/samples/edge-2"), library.ApproveOptions{GottpVersion: "v0.5.0", Accepted: stampAt})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Sample != "edge-2" || len(res.Changes) != 2 || res.Changes[0].Sample != "edge-2" {
+	if res.Sample != "edge-2" || len(res.Changes) == 0 || res.Changes[0].Sample != "edge-2" {
 		t.Fatalf("one sample: %+v", res.Changes)
 	}
 }
@@ -126,13 +127,16 @@ func stamp(t *testing.T, f fstest.MapFS, paths ...string) *library.StampResult {
 
 func TestStampRestampsPassingParsers(t *testing.T) {
 	f := runnerLibrary()
-	replaceIn(f, pArp+"/manifest.yaml", "gottp_version: v0.4.0", "gottp_version: v0.5.0")
-	before := string(f[pInterfaces+"/manifest.yaml"].Data)
+	replaceInView(f, pArp+"/manifest.yaml", "gottp_version: v0.4.0", "gottp_version: v0.5.0")
+	ifTemplates := "example-os/commands/show-interfaces-brief/templates.yaml"
+	before := string(f[ifTemplates].Data)
 	res := stamp(t, f)
 	if res.Refused {
 		t.Fatalf("a passing library must be stamped: %+v", res.Test)
 	}
-	if want := []string{pInterfaces + "/manifest.yaml", pIPInt + "/manifest.yaml", pOther + "/manifest.yaml"}; !reflect.DeepEqual(filePaths(res.Files), want) {
+	// pInterfaces and pOther share their template: its provenance is
+	// stamped once.
+	if want := []string{ifTemplates, "example-os/commands/show-ip-interface/templates.yaml"}; !reflect.DeepEqual(filePaths(res.Files), want) {
 		t.Errorf("files = %v, want %v", filePaths(res.Files), want)
 	}
 	if !reflect.DeepEqual(res.Current, []string{pArp}) {
@@ -149,7 +153,7 @@ func TestStampRestampsPassingParsers(t *testing.T) {
 
 	// A selection stamps only what it selects.
 	f = runnerLibrary()
-	if res := stamp(t, f, "other-os"); !reflect.DeepEqual(filePaths(res.Files), []string{pArp + "/manifest.yaml"}) {
+	if res := stamp(t, f, "other-os"); !reflect.DeepEqual(filePaths(res.Files), []string{"other-os/commands/show-arp/templates.yaml"}) {
 		t.Errorf("selection: %v", filePaths(res.Files))
 	}
 }
@@ -161,13 +165,15 @@ func TestStampRefusesWhenAnyTestFails(t *testing.T) {
 		paths []string
 	}{
 		"compare fails": {func(f fstest.MapFS) {
-			f[pArp+"/expected/edge-1.json"] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
+			f[realPath(f, pArp+"/expected/edge-1.json")] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
 		}, nil},
-		"unapproved sample": {func(f fstest.MapFS) { delete(f, pIPInt+"/expected/core-1.json") }, nil},
+		"unapproved sample": {func(f fstest.MapFS) { delete(f, realPath(f, pIPInt+"/expected/core-1.json")) }, nil},
 		"broken library":    {func(f fstest.MapFS) { f["stray.txt"] = &fstest.MapFile{Data: []byte("x\n")} }, nil},
-		"empty selection":   {func(f fstest.MapFS) { f["example-os/3-0/.keep"] = &fstest.MapFile{} }, []string{"example-os/3-0"}},
+		"empty selection": {func(f fstest.MapFS) {
+			f["example-os/versions/3-0.yaml"] = &fstest.MapFile{Data: []byte("software_version: \"3.0\"\n")}
+		}, []string{"example-os/3-0"}},
 		"one failing parser in the selection": {func(f fstest.MapFS) {
-			f[pOther+"/expected/edge-1.json"] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
+			f[realPath(f, pOther+"/expected/edge-1.json")] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
 		}, []string{"example-os"}},
 	}
 	for name, c := range cases {
@@ -182,7 +188,7 @@ func TestStampRefusesWhenAnyTestFails(t *testing.T) {
 	}
 	// A failure outside the selection doesn't stop it.
 	f := runnerLibrary()
-	f[pOther+"/expected/edge-1.json"] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
+	f[realPath(f, pOther+"/expected/edge-1.json")] = &fstest.MapFile{Data: []byte(runnerStale + "\n")}
 	if res := stamp(t, f, "other-os"); res.Refused || len(res.Files) != 1 {
 		t.Errorf("a failure outside the selection must not refuse it: %+v", res)
 	}

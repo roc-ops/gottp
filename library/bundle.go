@@ -377,8 +377,9 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		return res, nil
 	}
 
-	gres, err := guard.CheckFiles(snap, outgoing)
+	gres, err := guard.CheckFiles(lib.GuardView(), outgoing)
 	if gres != nil {
+		lib.RealGuard(gres)
 		gres.SetLibrary(lib.Config.ID, digest)
 		res.Guard = gres
 	}

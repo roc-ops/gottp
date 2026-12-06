@@ -18,7 +18,7 @@ import (
 // acceptance clears both.
 func TestPromptDeviceNameBlocksPlainExports(t *testing.T) {
 	root := multiInputLibrary(t)
-	capture := filepath.Join(root, filepath.FromSlash(miParser), "samples", "edge-1", "version.txt")
+	capture := realFile(t, root, filepath.FromSlash(miParser), "samples", "edge-1", "version.txt")
 	b, err := os.ReadFile(capture)
 	if err != nil {
 		t.Fatal(err)
@@ -52,8 +52,7 @@ func TestPromptDeviceNameBlocksPlainExports(t *testing.T) {
 // copy is accepted too.
 func TestTemplateCopyOfSampleValueBlocks(t *testing.T) {
 	root := multiInputLibrary(t)
-	dir := filepath.Join(root, filepath.FromSlash(miParser))
-	appendFile(t, filepath.Join(dir, "manifest.yaml"), "sensitive:\n  ver.dev: hostname\n")
+	appendView(t, root, viewPath(miParser, "manifest.yaml"), "sensitive:\n  ver.dev: hostname\n")
 	for _, f := range []string{"samples/edge-1/version.txt", "expected/edge-1.json"} {
 		if r := run(t, root, "guard", "accept", miParser+"/"+f, "--value", "lab-rtr-alpha", "--kind", "hostname", "--reason", "lab", "--by", "Test Person"); r.code != 0 {
 			t.Fatalf("accept %s: %+v", f, r)
@@ -62,9 +61,9 @@ func TestTemplateCopyOfSampleValueBlocks(t *testing.T) {
 	if r := run(t, root, "guard"); r.code != 0 {
 		t.Fatalf("gottp guard with the samples' findings accepted: %+v", r)
 	}
-	appendFile(t, filepath.Join(dir, "template.ttp"), "<doc>\nCaptured on LAB-RTR-ALPHA.\n</doc>\n")
+	appendView(t, root, viewPath(miParser, "template.ttp"), "<doc>\nCaptured on LAB-RTR-ALPHA.\n</doc>\n")
 	r := run(t, root, "guard")
-	if r.code == 0 || !strings.Contains(r.stdout, "template.ttp") || strings.Contains(strings.ToLower(r.stdout+r.stderr), "lab-rtr-alpha") {
+	if r.code == 0 || !strings.Contains(r.stdout, "templates/1.ttp") || strings.Contains(strings.ToLower(r.stdout+r.stderr), "lab-rtr-alpha") {
 		t.Fatalf("gottp guard: %+v", r)
 	}
 	cs := connect(t, cli.MCPConfig{Library: root})

@@ -141,7 +141,12 @@ type SampleMeta struct {
 	// VersionInput names the input whose capture in this sample is its
 	// version evidence. Required when VersionSource is input.
 	VersionInput string `yaml:"version_input,omitempty"`
-	Anonymized   bool   `yaml:"anonymized,omitempty"`
+	// Hardware is the device model the sample was captured on, free text
+	// (such as "C9300-48P"), for information only: it is shown with the
+	// sample's results and never selects a template, a schema revision
+	// or a version list, nor changes a check.
+	Hardware   string `yaml:"hardware,omitempty"`
+	Anonymized bool   `yaml:"anonymized,omitempty"`
 	// AnonymizerRulesVersion is set exactly when Anonymized is true.
 	AnonymizerRulesVersion *int `yaml:"anonymizer_rules_version,omitempty"`
 	// ExpectEmpty marks a sample whose command legitimately prints
@@ -516,6 +521,9 @@ func (s SampleMeta) validate(name string, m *Manifest) error {
 		return fmt.Errorf("samples: sample name %q must start with a lowercase letter or digit and hold only lowercase letters, digits, '.', '_' and '-' (names differing only in case would clash on case-insensitive file systems)", name)
 	}
 	if err := needName(at+".software_version", s.SoftwareVersion); err != nil {
+		return err
+	}
+	if err := NoControl(at+".hardware", s.Hardware); err != nil {
 		return err
 	}
 	switch s.VersionSource {

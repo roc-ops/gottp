@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"sort"
 	"strings"
 	"testing/fstest"
@@ -32,13 +33,85 @@ type Files map[string][]byte
 
 // FS returns an in-memory fs.FS over the files. Folders are implied by the
 // paths. Every engine call checks the files first (Check): FS itself takes
-// the keys as they are.
+// the keys as they are, but for a library (arranged by command, ADR 0005)
+// the editor also holds each parser's folder of its view (View), at
+// "<platform>/<software_version>/<command_stem>/...": FS leaves those out,
+// so the engine reads the library's own files only.
 func (f Files) FS() fs.FS {
+	byCommand := f.byCommand()
+	m := make(fstest.MapFS, len(f))
+	for p, data := range f {
+		if byCommand && isViewPath(p) {
+			continue
+		}
+		m[p] = &fstest.MapFile{Data: data, Mode: 0o644}
+	}
+	return m
+}
+
+// editedFS is FS with the files of paths that are in the library's view
+// and differ from what the library puts together (a sample's text as the
+// editor holds it, unsaved) written back to the library's own files
+// (library.Writeback), in memory: what the guard checks. It fails
+// closed: an edit it can't map is an error, never a scan of the saved
+// files instead.
+func (f Files) editedFS(paths []string) (fs.FS, error) {
+	m := f.FS().(fstest.MapFS)
+	if !f.byCommand() {
+		return m, nil
+	}
+	lib, _ := library.Load(m)
+	var changed []parser.File
+	for _, p := range paths {
+		data, ok := f[p]
+		if !ok || !isViewPath(p) {
+			continue
+		}
+		if cur, err := fs.ReadFile(lib.View(), p); err != nil || !bytes.Equal(cur, data) {
+			changed = append(changed, parser.File{Path: p, Data: data})
+		}
+	}
+	if len(changed) == 0 {
+		return m, nil
+	}
+	real, err := library.Writeback(m, changed, library.WritebackOptions{InMemory: true})
+	if err != nil {
+		return nil, fmt.Errorf("the guard can't check the unsaved edits, so it checks nothing: %w", err)
+	}
+	for _, w := range real {
+		m[w.Path] = &fstest.MapFile{Data: w.Data, Mode: 0o644}
+	}
+	return m, nil
+}
+
+// rawFS is every file as it is, view paths included: what a parser folder
+// is loaded from.
+func (f Files) rawFS() fs.FS {
 	m := make(fstest.MapFS, len(f))
 	for p, data := range f {
 		m[p] = &fstest.MapFile{Data: data, Mode: 0o644}
 	}
 	return m
+}
+
+// byCommand reports whether the files hold a library arranged by command:
+// a platform's commands/ or versions/ folder.
+func (f Files) byCommand() bool {
+	for p := range f {
+		parts := strings.SplitN(p, "/", 3)
+		if len(parts) == 3 && (parts[1] == library.CommandsDir || parts[1] == library.VersionsDir) {
+			return true
+		}
+	}
+	return false
+}
+
+// isViewPath reports whether p is in a parser folder of a library's view:
+// "<platform>/<software_version>/<command_stem>/<file>", the second part
+// not one of the platform's own folders.
+func isViewPath(p string) bool {
+	parts := strings.SplitN(p, "/", 4)
+	return len(parts) == 4 && parts[1] != library.CommandsDir && parts[1] != library.VersionsDir && !strings.HasPrefix(parts[1], ".")
 }
 
 // Check refuses files whose keys aren't library-relative paths an fs.FS can
@@ -163,7 +236,15 @@ func loadParser(files Files, dir string) (*parser.Parser, *Response) {
 	if err := files.Check(); err != nil {
 		return nil, &Response{Error: err.Error()}
 	}
-	p, err := parser.Load(files.FS(), dir)
+	fsys := files.rawFS()
+	if _, ok := files[path.Join(dir, parser.ManifestFile)]; !ok && files.byCommand() {
+		// A library's own files only: the parser as put together in
+		// its view. (The editor passes the parser's folder of the view,
+		// with its edits.)
+		lib, _ := library.Load(files.FS())
+		fsys = lib.View()
+	}
+	p, err := parser.Load(fsys, dir)
 	if err != nil {
 		return nil, failure(err)
 	}
@@ -269,4 +350,86 @@ func InferSchema(files Files, dir string, opts InferOptions) *Response {
 		return failure(err)
 	}
 	return result(InferResult{Passed: true, Module: res.Module, Namespace: res.Namespace, Schema: string(res.Schema), Template: string(res.Template), Failures: []parser.Failure{}})
+}
+
+// KindView is the kind of View's result.
+const KindView = "view"
+
+// View returns the parser folders of the library's view (library.View):
+// for each software version and command its version list names, the
+// parser put together in memory, at "<platform>/<software_version>/
+// <command_stem>/" (manifest.yaml, template.ttp, schema.yang, samples/,
+// expected/, evidence/, guard.yaml). The editor shows and edits a parser
+// through them; Writeback maps its edits back to the library's own files.
+func View(files Files) (Written, *Response) {
+	if err := files.Check(); err != nil {
+		return nil, &Response{Error: err.Error()}
+	}
+	lib, _ := library.Load(files.FS())
+	view := lib.View()
+	var out Written
+	err := fs.WalkDir(view, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !isViewPath(p) {
+			return err
+		}
+		data, err := fs.ReadFile(view, p)
+		out = append(out, parser.File{Path: p, Data: data})
+		return err
+	})
+	if err != nil {
+		return nil, failure(err)
+	}
+	if out == nil {
+		out = Written{}
+	}
+	return written(out), result(struct {
+		Kind string `json:"kind"`
+	}{KindView})
+}
+
+// KindWriteback is the kind of Writeback's result.
+const KindWriteback = "writeback"
+
+// Writeback maps files written to parser folders of the library's view
+// (an edited template, sample or manifest) to the library's own files
+// (library.Writeback), reading the library from files. A file at a path
+// of the library's own layout is returned as it is.
+func Writeback(files, changes Files, reads ...string) (Written, *Response) {
+	if err := files.Check(); err != nil {
+		return nil, &Response{Error: err.Error()}
+	}
+	if err := changes.Check(); err != nil {
+		return nil, &Response{Error: err.Error()}
+	}
+	var in []parser.File
+	for _, p := range sortedPaths(changes) {
+		in = append(in, parser.File{Path: p, Data: changes[p]})
+	}
+	lib, _ := library.Load(files.FS())
+	real, err := library.Writeback(files.FS(), in)
+	if err != nil {
+		return nil, failure(err)
+	}
+	// Reads are the files a change was made from: the library's own.
+	out := []string{}
+	seen := map[string]bool{}
+	for _, r := range reads {
+		if p := lib.RealPath(r); !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return written(real), result(struct {
+		Kind  string   `json:"kind"`
+		Reads []string `json:"reads"`
+	}{KindWriteback, out})
+}
+
+func sortedPaths(f Files) []string {
+	out := make([]string, 0, len(f))
+	for p := range f {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
 }

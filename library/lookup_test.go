@@ -94,7 +94,7 @@ func TestParsersForOrderAcrossLibrary(t *testing.T) {
 
 func TestInputsFromAndParse(t *testing.T) {
 	lib := loadMulti(t)
-	dir := multiInputLibrary + "/" + multiInputParser + "/samples/edge-1/"
+	dir := multiInputLibrary + "/example-os/commands/interfaces-with-version/samples/1-2-3-a/edge-1/"
 	intf, err := os.ReadFile(dir + "interfaces.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func TestInputsFromAndParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected, err := os.ReadFile(multiInputLibrary + "/" + multiInputParser + "/expected/edge-1.json")
+	expected, err := os.ReadFile(multiInputLibrary + "/example-os/commands/interfaces-with-version/expected/1-2-3-a/edge-1.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,7 @@
+commands:
+  show-arp:
+    template: 1
+  show-interfaces-brief:
+    schema: 1
+    template: 1
+software_version: 1.2(3)A

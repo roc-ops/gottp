@@ -48,7 +48,12 @@
 
     /** filesUnder lists the library's files under dir/. */
     function filesUnder(ctx, dir) {
-        return [...ctx.files.keys()].filter(p => p.startsWith(dir + '/'));
+        // A parser of a library arranged by command (ADR 0005): its
+        // command's folder and its version list, and its folder of the
+        // library's view.
+        const [plat, version, stem] = String(dir).split('/');
+        return [...ctx.files.keys()].filter(p => p.startsWith(dir + '/') ||
+            (stem !== undefined && (p.startsWith(`${plat}/commands/${stem}/`) || p === `${plat}/versions/${version}.yaml`)));
     }
 
     /** originOf is which library the context is, for the key store. */
@@ -473,6 +478,27 @@
     }
 
     /**
+     * ofParser reports whether a step writing parser id
+     * (<platform>/<software_version>/<command_stem>) may write path: a file
+     * of its command's folder, <platform>/commands/<command_stem>/, or a
+     * version list of its platform, <platform>/versions/<v>.yaml, as the
+     * library is arranged by command (ADR 0005); or a file of its folder of
+     * the library's view.
+     */
+    function ofParser(path, id) {
+        const [plat, , stem] = String(id).split('/');
+        const parts = path.split('/');
+        return path.startsWith(id + '/') || path.startsWith(`${plat}/commands/${stem}/`) ||
+            (parts.length === 3 && parts[0] === plat && parts[1] === 'versions' && parts[2].endsWith('.yaml'));
+    }
+
+    /** isLayoutDoc: a library file a step may replace (command.yaml, templates.yaml, a version list). */
+    function isLayoutDoc(path) {
+        const parts = path.split('/');
+        return /(^|\/)(command|templates|schema)\.yaml$/.test(path) || (parts.length === 3 && parts[1] === 'versions');
+    }
+
+    /**
      * saveGenerated is the Generate panel's Save: it takes the panel's
      * platform, software version, command, template, schema, provenance
      * ({generator, model_id, model_version, generator_version, allowlist_version, reference_doc: {name, hash}}) and the samples used
@@ -500,7 +526,7 @@
         }
         const r = res.result;
         const out = written(res.files);
-        const bad = out.filter(f => neverWritten(f.path) || !f.path.startsWith(r.path + '/'));
+        const bad = out.filter(f => neverWritten(f.path) || !ofParser(f.path, r.path));
         if (bad.length > 0) {
             return { status: 'error', error: `refusing to write ${bad.map(f => f.path).join(', ')}: a generated parser is saved without approved output or guard acceptances`, problems: [] };
         }
@@ -985,7 +1011,7 @@
      * them there; this is the editor's own check before anything is saved.
      */
     function outsideWrites(paths, dir, also) {
-        return paths.filter(p => !(p.startsWith(dir + '/') || (also || []).includes(p)) || neverWritten(p) || p.split('/').some(x => x === '..' || x === '.' || x === ''));
+        return paths.filter(p => !(ofParser(p, dir) || (also || []).includes(p)) || neverWritten(p) || p.split('/').some(x => x === '..' || x === '.' || x === ''));
     }
 
     /**
@@ -1009,14 +1035,21 @@
         const r = res.result;
         const out = written(res.files);
         const dir = options.parser;
-        // A sample set writes one capture per declared input, in its folder.
-        const sampleFiles = options.inputs
-            ? Object.keys(options.inputs).map(i => `${dir}/samples/${options.name}/${i}.txt`)
-            : [`${dir}/samples/${options.name}.txt`];
-        const may = [`${dir}/manifest.yaml`, ...sampleFiles, `${dir}/evidence/${options.name}-version.txt`];
+        // The sample, its version evidence and the layout files naming it
+        // (command.yaml, a version list), in its command's folder: a
+        // sample of another software version goes to that version's
+        // parser of the command. Only a layout file may exist already.
+        const [plat, , stem] = dir.split('/');
+        const sameCommand = String(r.parser).split('/')[0] === plat && String(r.parser).split('/')[2] === stem;
+        const sv = String(r.parser).split('/')[1];
+        const cdir = `${plat}/commands/${stem}`;
+        const name = options.name;
+        const sampleRels = options.inputs ? Object.keys(options.inputs).map(i => `${name}/${i}.txt`) : [`${name}.txt`];
+        const may = [`${dir}/manifest.yaml`, `${dir}/evidence/${name}-version.txt`, ...sampleRels.map(r => `${dir}/samples/${r}`),
+            `${cdir}/command.yaml`, `${plat}/versions/${sv}.yaml`, `${cdir}/evidence/${sv}/${name}-version.txt`, ...sampleRels.map(r => `${cdir}/samples/${sv}/${r}`)];
         const paths = out.map(f => f.path);
-        const bad = outsideWrites(paths, dir).concat(paths.filter(p => !may.includes(p) || (p !== may[0] && ctx.files.has(p))));
-        if (bad.length > 0 || r.parser !== dir || r.sample !== options.name) {
+        const bad = outsideWrites(paths, dir).concat(paths.filter(p => !may.includes(p) || (ctx.files.has(p) && !isLayoutDoc(p) && p !== may[0])));
+        if (bad.length > 0 || !sameCommand || r.sample !== options.name) {
             return { status: 'error', error: `refusing to write ${[...new Set(bad)].join(', ') || r.parser}: adding a sample writes only its sample, its version evidence and the manifest, inside ${dir}`, problems: [] };
         }
         const record = await ctx.session.save({ reason: `add sample ${r.sample} to ${r.parser}`, files: out, reads: filesUnder(ctx, r.parser) });
@@ -1046,7 +1079,7 @@
         const out = written(res.files);
         const platformFile = r.parser.split('/')[0] + '/platform.yaml';
         const bad = outsideWrites(out.map(f => f.path), r.parser, r.new_platform ? [platformFile] : []);
-        const existing = out.filter(f => ctx.files.has(f.path)).map(f => f.path);
+        const existing = out.filter(f => ctx.files.has(f.path) && !isLayoutDoc(f.path)).map(f => f.path);
         if (bad.length > 0 || existing.length > 0) {
             return { status: 'error', error: `refusing to write ${bad.concat(existing).join(', ')}: a new parser writes only new files inside ${r.parser}`, problems: [] };
         }

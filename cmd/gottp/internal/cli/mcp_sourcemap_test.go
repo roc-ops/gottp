@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -99,10 +98,9 @@ func TestMCPParseSourceMapWithheld(t *testing.T) {
 func TestMCPParseSourceMapHostNameKey(t *testing.T) {
 	const host = "core-rtr1.corp-lab.zz"
 	root := approvedLibrary(t)
-	dir := filepath.Join(root, filepath.FromSlash(mcpParser))
-	writeTree(t, dir, map[string]string{
-		"template.ttp":       "<output name=\"o1\" format=\"csv\" path=\"by_host\" headers=\"name,status\"/>\n<group name=\"by_host.{{ hostname }}\" output=\"o1\">\n{{ name | re(\"Gi\\\\S+\") }} {{ hostname | re(\"[a-z0-9.-]+\") }} {{ status | WORD }}\n</group>\n",
-		"samples/edge-1.txt": "Gi0/0 " + host + " up\n",
+	writeTree(t, root, map[string]string{
+		mcpParser + "/template.ttp":       "<output name=\"o1\" format=\"csv\" path=\"by_host\" headers=\"name,status\"/>\n<group name=\"by_host.{{ hostname }}\" output=\"o1\">\n{{ name | re(\"Gi\\\\S+\") }} {{ hostname | re(\"[a-z0-9.-]+\") }} {{ status | WORD }}\n</group>\n",
+		mcpParser + "/samples/edge-1.txt": "Gi0/0 " + host + " up\n",
 	})
 	cs := connect(t, cli.MCPConfig{Library: root})
 	r := call(t, cs, "parse", map[string]any{"parser": mcpParser, "sample": "edge-1", "source_map": true})
