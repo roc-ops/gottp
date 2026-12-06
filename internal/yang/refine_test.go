@@ -37,7 +37,7 @@ func TestRefinesNotApplied(t *testing.T) {
 	// Without refines, outer's inner/m and ll are required.
 	res := v.Validate(rec, "t-refine:top/plain", "g")
 	checkLines(t, "errors", describe(res.Errors), []string{
-		"m: Required field 'm' is missing",
+		"m: Required field 'outer/inner/m' is missing",
 		"ll: Field 'll' has 0 entries, fewer than min-elements 1",
 	})
 	// A path that ends below a node it reaches: that node and those
@@ -46,7 +46,7 @@ func TestRefinesNotApplied(t *testing.T) {
 	assertValid(t, v.Validate(map[string]interface{}{"id": 1.0, "outer": map[string]interface{}{"inner": map[string]interface{}{}}}, "t-refine:top/partial", "g"))
 	// A value that isn't a number: ll is left out, inner/m is not.
 	res = v.Validate(rec, "t-refine:top/badvalue", "g")
-	checkLines(t, "errors", describe(res.Errors), []string{"m: Required field 'm' is missing"})
+	checkLines(t, "errors", describe(res.Errors), []string{"m: Required field 'outer/inner/m' is missing"})
 	// A path may leave out a shorthand case.
 	assertValid(t, v.Validate(map[string]interface{}{"id": 1.0, "s": map[string]interface{}{}}, "t-refine:top/shorthand", "g"))
 	// A node a deviation also changes is left out.

@@ -44,42 +44,55 @@
 // in gate 2, a YANG warning (such as a member the schema doesn't define)
 // is a failure: the document is valid only with no error at all.
 //
+// The document is checked as RFC 7951 writes it, exactly: an int64,
+// uint64 or decimal64 value is a JSON string, an empty leaf's value is
+// [null], a leaf-list and a list are arrays and a container an object, and
+// a member of another module than its parent's (an augment's) is named
+// "<module>:<name>". A JSON number for a 64-bit value, or an augment's
+// member under its bare name, is an error, though gottp's validation of a
+// parse's output accepts both. A decimal64 value has at most its
+// fraction-digits, which a parse's output isn't held to.
+//
+// Leafrefs are checked (RFC 7950 9.9): a value must be of its target's
+// type and, unless the leafref has require-instance false, the value of a
+// node its path selects in the document, whichever module that node is
+// in.
+//
+// Validate checks operational data: configuration and state, every node of
+// the schema, with every mandatory node required. ValidateWith with
+// Options.Content Config checks configuration instead: a node under config
+// false is an error, and the mandatory nodes, mandatory choices and
+// min-elements under config false don't apply.
+//
 // The instance path is the data node path from the top-level member,
 // "/<module>:<node>/<child>/...", without list entry predicates: a message
 // about a list entry names it by its index ("in item 2"). A member of
-// another module than its parent's, "<module>:<name>" in RFC 7951, is
-// matched by its local name.
+// another module than its parent's is named by its local name in the path.
+// The message of a missing mandatory node names its path from the
+// module's top too ("Required field 'interfaces/interface/state/oper' is
+// missing in item 0").
 //
 // Each module's top-level nodes are validated together, one module at a
-// time, so a when or must expression that reads another module's data
-// sees none of it.
+// time.
 //
 // # Known limits
 //
-// The validator is the one behind gate 2 and gottp's ParseWithValidation,
-// and has gaps with standard models (roc-ops/gottp#635). A document that
-// passes is not proof of what these leave unchecked:
+// The validator is the one behind gate 2 and gottp's ParseWithValidation.
+// The gaps with standard models roc-ops/gottp#635 tracked are fixed (G3 in
+// roc-ops/gottp#634; leafrefs, RFC 7951's encodings, the config/state
+// choice and the missing node's path in #635). A document that passes is
+// not proof of what this leaves unchecked:
 //
-//   - Leafrefs are not checked (G7): a leafref that points at no node is
-//     accepted. OpenConfig list keys are leafrefs.
-//   - There is no config/state choice (G9): data holding only config fails
-//     on a mandatory leaf under config false, such as OpenConfig's state.
-//
-// The package covers these gaps of #635 itself:
-//
-//   - G3 (fixed in roc-ops/gottp#634, in the validator): a when or must
-//     that compares an identityref with a literal written with a prefix
-//     ('ianaift:ethernetCsmacd') compares the identities, the prefix
-//     resolved in the expression's module, as RFC 7950 says (yangson
-//     compares the strings, which never match).
-//   - G4: an int64 or uint64 value in RFC 7951's string form is the
-//     integer it spells.
-//   - G5: a module-qualified member ("<module>:<name>", of a module of the
-//     context) is matched by its local name and its subtree validated. The
-//     error path names it by its local name. A member qualified with a
-//     module outside the context is a warning, so a failure.
-//   - G10: the message of a missing node doesn't name its path, but the
-//     error's Path does.
+//   - A when that reads a node the document doesn't hold, or reads through
+//     an absolute path or above its node's ancestors (another module's
+//     data among them), is undecided: the node under it is then neither
+//     required nor refused. The evaluator treats data as a parse's
+//     partial records, where such a node may exist after all.
+//     OpenConfig's when statements read sibling leaves, which a document
+//     usually holds.
+//   - must statements are not checked, nor are defaults supplied.
+//   - A union's decimal64 member type doesn't hold a value to its
+//     fraction-digits (a decimal64 leaf's own type does).
 //
 // # Messages echo data
 //

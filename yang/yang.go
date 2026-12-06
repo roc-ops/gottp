@@ -189,10 +189,40 @@ type Result struct {
 	Errors []Error `json:"errors"`
 }
 
-// Validate validates doc, an RFC 7951 JSON document, against c. The error
-// is for a doc that isn't one JSON object; a document that breaks the
-// schema gives a Result with Valid false.
+// Content says which data a document is (RFC 8342), and so which nodes it
+// may hold and must hold.
+type Content int
+
+const (
+	// Operational data (the default): configuration and state, every node
+	// of the schema. A mandatory node under config false must be present.
+	Operational Content = iota
+	// Config is configuration only: a node under config false is an
+	// error, and the mandatory nodes, mandatory choices and min-elements
+	// under config false don't apply.
+	Config
+)
+
+// Options are the options of ValidateWith.
+type Options struct {
+	// Content is which data the document is: Operational (the zero
+	// value) or Config.
+	Content Content
+}
+
+// Validate validates doc, an RFC 7951 JSON document of operational data,
+// against c. It is ValidateWith with the zero Options.
 func (c *Context) Validate(doc []byte) (*Result, error) {
+	return c.ValidateWith(doc, Options{})
+}
+
+// ValidateWith validates doc, an RFC 7951 JSON document, against c. The
+// error is for a doc that isn't one JSON object, or an unknown Content; a
+// document that breaks the schema gives a Result with Valid false.
+func (c *Context) ValidateWith(doc []byte, o Options) (*Result, error) {
+	if o.Content != Operational && o.Content != Config {
+		return nil, fmt.Errorf("unknown content %d: use Operational or Config", o.Content)
+	}
 	dec := json.NewDecoder(bytes.NewReader(doc))
 	dec.UseNumber()
 	var top map[string]any
@@ -244,10 +274,14 @@ func (c *Context) Validate(doc []byte) (*Result, error) {
 			}
 		}
 	}
+	instance := make(map[string]map[string]any, len(byModule))
+	for mod, data := range byModule {
+		instance[mod] = cook(data).(map[string]any)
+	}
 	for _, mod := range mods {
-		root := c.roots[mod]
-		data := c.cook(byModule[mod], root).(map[string]any)
-		vr := c.v.Validate(data, mod+":", "")
+		// The whole document is the instance: a leafref's path is
+		// resolved against it, whichever module it reaches.
+		vr := c.v.ValidateRecordsWith(instance[mod], mod+":", "", iyang.RecordOptions{Config: o.Content == Config, Instance: instance, RFC7951: true})
 		add(mod, vr.Errors, RuleYANGError)
 		add(mod, vr.Warnings, RuleYANGWarning)
 	}

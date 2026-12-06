@@ -65,7 +65,7 @@ func TestMandatoryLeafInActiveCaseIsRequired(t *testing.T) {
 
 	// And for a choice nested in a container under a case.
 	r = v.Validate(map[string]interface{}{"bc": map[string]interface{}{"j1": "x"}}, "p:c", "g")
-	assertInvalid(t, r, "j2", "Required field 'j2' is missing")
+	assertInvalid(t, r, "j2", "Required field 'bc/j2' is missing")
 }
 
 func TestMandatoryChoiceWithNoCaseIsAnError(t *testing.T) {
