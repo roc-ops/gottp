@@ -723,3 +723,23 @@ func withoutParser(t *testing.T, f bridge.Files, id string) bridge.Files {
 	refreshView(t, out)
 	return out
 }
+
+// The guard fails closed: an unsaved edit it can't map onto the library's
+// files is an error, never a scan of the saved files instead.
+func TestGuardFailsClosedOnAnEditItCantMap(t *testing.T) {
+	lib, err := library.Load(engineFS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pArpPass + "/manifest.yaml"
+	m, err := fs.ReadFile(lib.View(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := files(t)
+	f[p] = []byte(strings.Replace(string(m), "command_stem: ", "command_stem: x", 1))
+	got := decode(t, bridge.Guard(f, bridge.GuardOptions{Paths: []string{p}}))
+	if got.Error == "" || len(got.Result) != 0 || !strings.Contains(got.Error, "the guard can't check the unsaved edits, so it checks nothing") {
+		t.Errorf("error %q, result %s", got.Error, got.Result)
+	}
+}

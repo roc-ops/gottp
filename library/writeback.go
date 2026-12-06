@@ -32,10 +32,11 @@ import (
 //     now with the same change (and a revision only when it isn't
 //     published). Otherwise the parser gets an identical template or
 //     revision the command has already, or the next number, and only its
-//     version list is repointed. A change of provenance alone (a stamp)
-//     updates the template's entry in templates.yaml in place: provenance
-//     belongs to the template, and a byte-identical template is never
-//     copied;
+//     version list is repointed. A template's provenance belongs to it:
+//     a new gottp_version alone (a stamp) updates its entry in
+//     templates.yaml in place, but a change of what vouches for it
+//     (accepted, generator, ...) is held to the same rule as its bytes,
+//     so approving one version never approves another;
 //   - samples/, expected/ and evidence/ go to the command's folder for
 //     the parser's software version; guard.yaml to the command's
 //     guard.yaml, its scopes relative to the command folder. A new
@@ -162,6 +163,9 @@ func (w *writeback) run(files []parser.File) ([]parser.File, error) {
 	}
 	w.resolve(intents)
 	if err := w.checkTags(intents); err != nil {
+		return nil, err
+	}
+	if err := w.checkEntries(intents); err != nil {
 		return nil, err
 	}
 	for _, in := range intents {
@@ -398,17 +402,26 @@ func (w *writeback) resolve(intents []*intent) {
 			in.schema, in.writeS = w.number(in, "s", in.desS, TemplateEntry{})
 		}
 	}
-	// A template is the same when its bytes and the revision it fills
-	// are: its provenance belongs to it, and a change of provenance alone
-	// (a stamp) updates its entry in place.
+	// A template is the same when its bytes, the revision it fills and
+	// the provenance that vouches for it (sameTemplateEntry: everything
+	// but the informational gottp_version stamp) are. Its provenance
+	// belongs to it: a new gottp_version alone updates its entry in place,
+	// for every version that uses it. A change of what vouches for it
+	// (generator, accepted, human_edited, allowlist_version, ...) is
+	// made in place only when every version that uses it is written alike,
+	// or the write is confirmed command-wide; otherwise the writing
+	// version gets its own copy, so approving one version never approves
+	// another.
 	for _, in := range intents {
 		n := in.p.template
 		entry := TemplateEntry{Provenance: in.desProv, Schema: in.schema}
 		same := func(o *intent) bool {
-			return bytes.Equal(o.desT, in.desT) && o.schema == in.schema
+			return bytes.Equal(o.desT, in.desT) && sameTemplateEntry(TemplateEntry{Provenance: o.desProv, Schema: o.schema}, entry)
 		}
 		switch {
-		case n != 0 && bytes.Equal(in.desT, in.curT) && in.curEntry.Schema == in.schema:
+		case n != 0 && bytes.Equal(in.desT, in.curT) && sameTemplateEntry(in.curEntry, entry):
+			in.template = n
+		case n != 0 && bytes.Equal(in.desT, in.curT) && in.curEntry.Schema == in.schema && w.opts.CommandWide:
 			in.template = n
 		case w.identical(in, "t", in.desT, entry) != 0:
 			in.template = w.identical(in, "t", in.desT, entry)
@@ -451,7 +464,7 @@ func (w *writeback) identical(in *intent, kind string, data []byte, entry Templa
 			if !ok && in.tmplDoc != nil {
 				have, ok = in.tmplDoc.value.(*TemplatesConfig).Templates[n]
 			}
-			if !ok || have.Schema != entry.Schema {
+			if !ok || !sameTemplateEntry(have, entry) {
 				continue
 			}
 		}
@@ -459,7 +472,7 @@ func (w *writeback) identical(in *intent, kind string, data []byte, entry Templa
 	}
 	for n := range w.alloc[in.cdir+"/"+kind] {
 		if f, ok := w.written[fmt.Sprintf("%s/%s/%d%s", in.cdir, sub, n, ext)]; ok && bytes.Equal(f, data) {
-			if kind == "s" || w.entries[fmt.Sprintf("%s/%d", in.cdir, n)].Schema == entry.Schema {
+			if kind == "s" || sameTemplateEntry(w.entries[fmt.Sprintf("%s/%d", in.cdir, n)], entry) {
 				return n
 			}
 		}
@@ -492,7 +505,7 @@ func (w *writeback) number(in *intent, kind string, data []byte, entry TemplateE
 		if err != nil || !bytes.Equal(cur, data) {
 			continue
 		}
-		if kind == "t" && (in.tmplDoc == nil || in.tmplDoc.value.(*TemplatesConfig).Templates[n].Schema != entry.Schema) {
+		if kind == "t" && (in.tmplDoc == nil || !sameTemplateEntry(in.tmplDoc.value.(*TemplatesConfig).Templates[n], entry)) {
 			continue
 		}
 		if kind == "s" && w.published(in, n) {
@@ -503,7 +516,7 @@ func (w *writeback) number(in *intent, kind string, data []byte, entry TemplateE
 	for n := range w.alloc[key] {
 		next = max(next, n+1)
 		if f, ok := w.written[fmt.Sprintf("%s/%s/%d%s", in.cdir, sub, n, ext)]; ok && bytes.Equal(f, data) {
-			if kind == "s" || w.entries[fmt.Sprintf("%s/%d", in.cdir, n)].Schema == entry.Schema {
+			if kind == "s" || sameTemplateEntry(w.entries[fmt.Sprintf("%s/%d", in.cdir, n)], entry) {
 				return n, false
 			}
 		}
@@ -532,6 +545,31 @@ func commandTitle(c *CommandConfig) string {
 
 func sameEntry(a, b TemplateEntry) bool {
 	return a.Schema == b.Schema && sameProvenance(a.Provenance, b.Provenance)
+}
+
+// sameTemplateEntry reports whether two entries are of the same template:
+// the same revision and the same provenance but for gottp_version, the
+// informational stamp of the gottp that last vouched for it.
+func sameTemplateEntry(a, b TemplateEntry) bool {
+	a.Provenance.GottpVersion, b.Provenance.GottpVersion = "", ""
+	return sameEntry(a, b)
+}
+
+// checkEntries refuses two versions written together that give the same
+// template different provenance: templates.yaml holds one.
+func (w *writeback) checkEntries(intents []*intent) error {
+	by := map[string]*intent{}
+	for _, in := range intents {
+		if in.m == nil {
+			continue
+		}
+		k := fmt.Sprintf("%s/%d", in.cdir, in.template)
+		if o := by[k]; o != nil && !sameProvenance(o.desProv, in.desProv) {
+			return fmt.Errorf("%s and %s give template %d of %s different provenance, and %s holds one: write them alike", o.vdir, in.vdir, in.template, in.cdir, TemplatesFile)
+		}
+		by[k] = in
+	}
+	return nil
 }
 
 // emit writes one parser's files and updates its command's and version's
@@ -570,7 +608,9 @@ func (w *writeback) emit(in *intent) error {
 	if tc.Templates == nil {
 		tc.Templates = map[int]TemplateEntry{}
 	}
-	if cur, ok := tc.Templates[in.template]; !ok || !sameEntry(cur, entry) {
+	// A write without a manifest keeps the entry as it is (another
+	// version's manifest in this write may update it).
+	if cur, ok := tc.Templates[in.template]; !ok || in.m != nil && !sameEntry(cur, entry) || in.m == nil && cur.Schema != entry.Schema {
 		tc.Templates[in.template] = entry
 		in.tmplDoc.changed = true
 	}
@@ -739,7 +779,7 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 					continue // a shared file that doesn't hold the value needs no acceptance
 				}
 				if err := w.mayAccept(in, p, rel, acc); err != nil {
-					return nil, err
+					return nil, fmt.Errorf("%w. Scope parser would cover it there: accept it on %s's own files with file scope instead (samples/<name>.txt, expected/<name>.json in its parser folder)", err, p.version)
 				}
 				a := acc
 				a.Scope = rel

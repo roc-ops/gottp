@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -30,7 +31,8 @@ func taggedFS(t *testing.T) fstest.MapFS {
 }
 
 // findingsByVersion counts the guard's findings in each software version's
-// files of show-arp.
+// files of show-arp, and under "shared" those in files no single version
+// owns (a template, command.yaml, notes).
 func findingsByVersion(t *testing.T, f fstest.MapFS) map[string]int {
 	t.Helper()
 	res, err := library.GuardScan(f, nil)
@@ -39,11 +41,13 @@ func findingsByVersion(t *testing.T, f fstest.MapFS) map[string]int {
 	}
 	out := map[string]int{}
 	for _, x := range res.Findings {
+		of := "shared" // a file every version's parser is put together from
 		for _, v := range []string{"1-0", "1-1", "2-0"} {
 			if strings.Contains(x.File, "/"+v+"/") {
-				out[v]++
+				of = v
 			}
 		}
+		out[of]++
 	}
 	return out
 }
@@ -176,6 +180,24 @@ func TestWritebackParserScopeAcceptanceStaysWithItsVersion(t *testing.T) {
 		t.Errorf("findings after 1.0's acceptance: %v", got)
 	}
 
+	if got := findingsByVersion(t, f); got["shared"] != 0 {
+		t.Errorf("findings in shared files: %v", got)
+	}
+
+	// The value is in a file every version shares too (the command's
+	// notes): scope parser would cover it there, so it is refused, saying
+	// to accept it on the version's own files instead.
+	n := taggedFS(t)
+	n[sharedCmd+"/notes.md"] = &fstest.MapFile{Data: []byte("# show arp\n\nThe lab's first port is Gi0/0.\n")}
+	_, err = library.Writeback(n, []parser.File{guardFile(t, shared10, acceptance(guard.ScopeParser, "Gi0/0"))})
+	if err == nil || !strings.Contains(err.Error(), "which share example-os/commands/show-arp/notes.md") || !strings.Contains(err.Error(), "accept it on 1-0's own files with file scope instead") {
+		t.Errorf("a parser-scope value in shared notes: %v", err)
+	}
+	// With file scope on its own sample it is written.
+	if _, err := library.Writeback(n, []parser.File{guardFile(t, shared10, acceptance("samples/lab-1.txt", "Gi0/0"))}); err != nil {
+		t.Errorf("file scope on its own sample: %v", err)
+	}
+
 	// A new acceptance of a file another version uses too: template 1 is
 	// 1.0's and 1.1's.
 	g := taggedFS(t)
@@ -267,30 +289,52 @@ func TestWritebackStampUpdatesTheTemplateInPlace(t *testing.T) {
 	}
 
 	// A new parser whose template is byte-identical to one the command
-	// has, filling the same revision, gets that template.
-	g := sharedFS(t)
-	// Its provenance differs (accepted later): provenance is the
-	// template's, so the template is still the same one.
+	// has, filling the same revision and vouched for alike (its stamp
+	// aside), gets that template.
+	newParser := func(manifest string) []parser.File {
+		g := sharedFS(t)
+		return []parser.File{
+			{Path: "example-os/3-0/show-arp/manifest.yaml", Data: []byte(strings.ReplaceAll(manifest, `"1.0"`, `"3.0"`))},
+			{Path: "example-os/3-0/show-arp/template.ttp", Data: g[sharedCmd+"/templates/1.ttp"].Data},
+			{Path: "example-os/3-0/show-arp/schema.yang", Data: g[sharedCmd+"/schema/1.yang"].Data},
+		}
+	}
+	list := func(real []parser.File) (copied []string, tmpl string) {
+		for _, r := range real {
+			if strings.HasSuffix(r.Path, ".ttp") || strings.HasSuffix(r.Path, ".yang") {
+				copied = append(copied, r.Path)
+			}
+			if r.Path == "example-os/versions/3-0.yaml" {
+				tmpl = string(r.Data)
+			}
+		}
+		return copied, tmpl
+	}
+	real, err = library.Writeback(sharedFS(t), newParser(stamped))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if copied, l := list(real); len(copied) != 0 || !strings.Contains(l, "schema: 1\n    template: 1\n") {
+		t.Errorf("same template, another stamp: copied %v, list:\n%s", copied, l)
+	}
+
+	// Accepted at another time, it is vouched for otherwise: its own copy.
 	later := strings.Replace(m, "accepted: \"2026-12-06T10:00:00Z\"", "accepted: \"2026-12-07T10:00:00Z\"", 1)
 	if later == m {
 		t.Fatalf("no accepted time to change:\n%s", m)
 	}
-	files := []parser.File{
-		{Path: "example-os/3-0/show-arp/manifest.yaml", Data: []byte(strings.ReplaceAll(later, `"1.0"`, `"3.0"`))},
-		{Path: "example-os/3-0/show-arp/template.ttp", Data: g[sharedCmd+"/templates/1.ttp"].Data},
-		{Path: "example-os/3-0/show-arp/schema.yang", Data: g[sharedCmd+"/schema/1.yang"].Data},
-	}
-	real, err = library.Writeback(g, files)
+	real, err = library.Writeback(sharedFS(t), newParser(later))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range real {
-		if strings.HasSuffix(r.Path, ".ttp") || strings.HasSuffix(r.Path, ".yang") {
-			t.Errorf("copied %s", r.Path)
-		}
-		if r.Path == "example-os/versions/3-0.yaml" && !strings.Contains(string(r.Data), "schema: 1\n    template: 1\n") {
-			t.Errorf("3.0's list:\n%s", r.Data)
-		}
+	if copied, l := list(real); !reflect.DeepEqual(copied, []string{sharedCmd + "/templates/3.ttp"}) || !strings.Contains(l, "schema: 1\n    template: 3\n") {
+		t.Errorf("same bytes, accepted otherwise: copied %v, list:\n%s", copied, l)
+	}
+
+	// Two versions giving template 1 different provenance in one write.
+	_, err = library.Writeback(f, []parser.File{{Path: shared10 + "/manifest.yaml", Data: []byte(stamped)}, {Path: shared11 + "/manifest.yaml", Data: viewFile(f, shared11+"/manifest.yaml")}})
+	if err == nil || !strings.Contains(err.Error(), "different provenance") {
+		t.Errorf("two provenances for template 1: %v", err)
 	}
 }
 
@@ -337,5 +381,76 @@ func TestSelectACommandFolder(t *testing.T) {
 	}
 	if _, err := library.Test(f, &library.TestOptions{Paths: []string{"example-os/commands/show-nothing"}}); err == nil || !strings.Contains(err.Error(), "no version list names this command") {
 		t.Errorf("an unknown command: %v", err)
+	}
+}
+
+// Approving one software version never approves another that shares its
+// template: what vouches for a template (accepted, generator, ...) is
+// changed in place only for every version that uses it.
+func TestApproveOneVersionLeavesTheOtherUnapproved(t *testing.T) {
+	f := sharedFS(t)
+	replaceIn(f, sharedCmd+"/templates.yaml", "  1:\n    provenance:\n      generator: human\n      gottp_version: v0.5.0\n      accepted: \"2026-12-06T10:00:00Z\"\n",
+		fmt.Sprintf("  1:\n    provenance:\n      generator: model\n      model_id: example-model\n      created: \"2026-12-06T09:00:00Z\"\n      allowlist_version: %d\n", parser.LatestAllowlistVersion()))
+	unapproved := func(f fstest.MapFS) map[string]bool {
+		lib, err := library.Load(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, p := range lib.Parsers {
+			out[p.Dir] = library.ModelMadeUnapproved(p.Manifest)
+		}
+		return out
+	}
+	if got := unapproved(f); !got[shared10] || !got[shared11] || got[shared20] {
+		t.Fatalf("before: %v", got)
+	}
+	approved, err := parser.StampManifest(viewFile(f, shared10+"/manifest.yaml"), "", "2026-12-06T12:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, err := library.Writeback(f, []parser.File{{Path: shared10 + "/manifest.yaml", Data: approved}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(f, real)
+	if got := unapproved(f); got[shared10] || !got[shared11] {
+		t.Errorf("after approving 1.0: unapproved %v", got)
+	}
+	lib, _ := library.Load(f)
+	if got := lib.RealPath(shared10 + "/template.ttp"); got != sharedCmd+"/templates/3.ttp" {
+		t.Errorf("1.0's approved template is %s, want its own copy", got)
+	}
+	if got := lib.RealPath(shared11 + "/template.ttp"); got != sharedCmd+"/templates/1.ttp" {
+		t.Errorf("1.1's template is %s", got)
+	}
+
+	// Both approved together, or confirmed command-wide: in place.
+	for _, c := range []struct {
+		files []string
+		opts  library.WritebackOptions
+	}{{[]string{shared10, shared11}, library.WritebackOptions{}}, {[]string{shared10}, library.WritebackOptions{CommandWide: true}}} {
+		g := sharedFS(t)
+		replaceIn(g, sharedCmd+"/templates.yaml", "  1:\n    provenance:\n      generator: human\n      gottp_version: v0.5.0\n      accepted: \"2026-12-06T10:00:00Z\"\n",
+			fmt.Sprintf("  1:\n    provenance:\n      generator: model\n      model_id: example-model\n      created: \"2026-12-06T09:00:00Z\"\n      allowlist_version: %d\n", parser.LatestAllowlistVersion()))
+		var files []parser.File
+		for _, dir := range c.files {
+			data, err := parser.StampManifest(viewFile(g, dir+"/manifest.yaml"), "", "2026-12-06T12:00:00Z")
+			if err != nil {
+				t.Fatal(err)
+			}
+			files = append(files, parser.File{Path: dir + "/manifest.yaml", Data: data})
+		}
+		real, err := library.Writeback(g, files, c.opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		apply(g, real)
+		if got := unapproved(g); got[shared10] || got[shared11] {
+			t.Errorf("%v %+v: unapproved %v", c.files, c.opts, got)
+		}
+		if _, ok := g[sharedCmd+"/templates/3.ttp"]; ok {
+			t.Errorf("%v %+v: copied the template", c.files, c.opts)
+		}
 	}
 }

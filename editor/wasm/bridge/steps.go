@@ -140,7 +140,10 @@ type GuardOptions struct {
 func Guard(files Files, opts GuardOptions) *Response {
 	return checked(files, func(fs.FS) *Response {
 		// The selected files as the editor holds them, edits and all.
-		fsys := files.editedFS(opts.Paths)
+		fsys, err := files.editedFS(opts.Paths)
+		if err != nil {
+			return failure(err)
+		}
 		res, err := library.GuardScan(fsys, &guard.Options{Paths: opts.Paths})
 		if res != nil {
 			// A finding in a file the caller named by its path in the

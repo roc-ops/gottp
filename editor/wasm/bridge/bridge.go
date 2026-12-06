@@ -52,11 +52,13 @@ func (f Files) FS() fs.FS {
 // editedFS is FS with the files of paths that are in the library's view
 // and differ from what the library puts together (a sample's text as the
 // editor holds it, unsaved) written back to the library's own files
-// (library.Writeback), in memory: what the guard checks.
-func (f Files) editedFS(paths []string) fs.FS {
+// (library.Writeback), in memory: what the guard checks. It fails
+// closed: an edit it can't map is an error, never a scan of the saved
+// files instead.
+func (f Files) editedFS(paths []string) (fs.FS, error) {
 	m := f.FS().(fstest.MapFS)
 	if !f.byCommand() {
-		return m
+		return m, nil
 	}
 	lib, _ := library.Load(m)
 	var changed []parser.File
@@ -70,14 +72,16 @@ func (f Files) editedFS(paths []string) fs.FS {
 		}
 	}
 	if len(changed) == 0 {
-		return m
+		return m, nil
 	}
-	if real, err := library.Writeback(m, changed, library.WritebackOptions{InMemory: true}); err == nil {
-		for _, w := range real {
-			m[w.Path] = &fstest.MapFile{Data: w.Data, Mode: 0o644}
-		}
+	real, err := library.Writeback(m, changed, library.WritebackOptions{InMemory: true})
+	if err != nil {
+		return nil, fmt.Errorf("the guard can't check the unsaved edits, so it checks nothing: %w", err)
 	}
-	return m
+	for _, w := range real {
+		m[w.Path] = &fstest.MapFile{Data: w.Data, Mode: 0o644}
+	}
+	return m, nil
 }
 
 // rawFS is every file as it is, view paths included: what a parser folder
