@@ -54,6 +54,31 @@
 // time, so a when or must expression that reads another module's data
 // sees none of it.
 //
+// # Known limits
+//
+// The validator is the one behind gate 2 and gottp's ParseWithValidation,
+// and has gaps with standard models (roc-ops/gottp#635). A document that
+// passes is not proof of what these leave unchecked:
+//
+//   - Leafrefs are not checked (G7): a leafref that points at no node is
+//     accepted. OpenConfig list keys are leafrefs.
+//   - There is no config/state choice (G9): data holding only config fails
+//     on a mandatory leaf under config false, such as OpenConfig's state.
+//   - A when that compares an identityref with a prefixed literal is left
+//     undecided (G3), so the node under it is accepted even when the
+//     condition is false.
+//
+// The package covers these gaps of #635 itself:
+//
+//   - G4: an int64 or uint64 value in RFC 7951's string form is the
+//     integer it spells.
+//   - G5: a module-qualified member ("<module>:<name>", of a module of the
+//     context) is matched by its local name and its subtree validated. The
+//     error path names it by its local name. A member qualified with a
+//     module outside the context is a warning, so a failure.
+//   - G10: the message of a missing node doesn't name its path, but the
+//     error's Path does.
+//
 // # Messages echo data
 //
 // An error's message can quote values from the validated document (a
