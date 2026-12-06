@@ -531,7 +531,7 @@ The modular architecture makes it easy to extend:
 3. **Template Errors**: Check template syntax. The application provides detailed error messages and visual indicators.
 4. **Browser Compatibility**: Ensure your browser supports WebAssembly.
 5. **Auto-completion Issues**: If suggestions don't appear, ensure you're typing in the template editor and check the context.
-6. **Empty Results**: If you get empty results `[{}]` when the template should match:
+6. **Empty Results**: If you get empty results `[{}]` when the template should match (an empty input gives `[]`, as in Python TTP):
    - Check for trailing spaces/newlines in your pattern - try removing them
    - Verify variable whitespace matches the input data spacing
    - Try using `_exact_space_` flag if you need exact space matching
