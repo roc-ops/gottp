@@ -123,12 +123,13 @@ const (
 	ToolCheck       = "check"
 	ToolInferSchema = "infer_schema"
 	ToolRunTests    = "run_tests"
+	ToolCoverage    = "coverage"
 	ToolSaveParser  = "save_parser"
 )
 
 // ToolNames returns the tools a server registers, in registration order.
 func ToolNames(allowWrite bool) []string {
-	names := []string{ToolListParsers, ToolReadParser, ToolParse, ToolCheck, ToolInferSchema, ToolRunTests}
+	names := []string{ToolListParsers, ToolReadParser, ToolParse, ToolCheck, ToolInferSchema, ToolRunTests, ToolCoverage}
 	if allowWrite {
 		names = append(names, ToolSaveParser)
 	}
@@ -599,6 +600,10 @@ const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed
 // library is still served. Like SelfCheckMessage, it carries no file path,
 // preview, kind or count.
 const LeftOutMessage = "--anonymize: this parser doesn't load, or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret, serial, AS number or a device name from a command-line prompt), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
+
+// CoverageWithheldMessage is the message of the problem coverage adds, on
+// an --anonymize server, for each withheld sample its selection holds.
+const CoverageWithheldMessage = "--anonymize: this sample is withheld from the anonymized copy (the anonymizer can't prove it), so the coverage leaves it out. A person can see its coverage with gottp coverage."
 
 // WithheldSampleMessage is the message of the problem run_tests adds, on
 // an --anonymize server, for each withheld sample its selection holds
