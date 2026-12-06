@@ -133,7 +133,7 @@
     //    keys, of any width ("C", "S*", "O IA", "O*E2"), are one list group
     //    with a line per shape, the code one capture reading the legend,
     //    "[a/b]" two glued numbers (distance, metric), next-hop lines
-    //    under a row a child list group and summary lines among the rows
+    //    (or comments) under a row a child list group and summary lines among the rows
     //    a flat list group of their own (the mask kept), one field name one
     //    column; a statement's value led by an address or number on some
     //    lines and words on others is a line of each. The check of version
@@ -3351,6 +3351,19 @@
         if (rows.size < 2) return null;
         const indent = [...indents].sort((a, b) => b[1] - a[1])[0][0];
         [...rows.keys()].forEach(L => L.indent !== indent && rows.delete(L));
+        // A row whose destination is a host name with no digit ("S  SERVER
+        // 255.255.255.255 [1/0] via …", #605 review 2) is a row too, when
+        // the words after its name have the shape of a row's after its
+        // first value.
+        // (Its last word any value: ", inside" as ", outside".)
+        const tail = (toks, from) => toks.slice(from).map((t, k, a) => (/\d/.test(t.text) || k === a.length - 1 ? '#' : t.text)).join(' ');
+        const tails = new Set([...rows.keys()].map(L => tail(L.tokens, rows.get(L) + 1)));
+        all.forEach(lines => lines.forEach(L => {
+            const t = L.tokens;
+            if (rows.has(L) || L.indent !== indent || L.kind !== 'data' || L.kv || L.pkv || L.eq || L.legend || t.length < 3 || UNSAFE.test(L.raw)) return;
+            if (!madeOf(t[0].text, keys) || /\d/.test(t[1].text) || !/^[A-Za-z][\w.-]*$/.test(t[1].text) || !/\d/.test(t[2].text)) return;
+            if (tails.has(tail(t, 2))) rows.set(L, 1);
+        }));
         if (rows.size < 2) return null;
         // Rows under a header ("Network  Next Hop  Metric …" over BGP's
         // status codes, or a line over a rule line over them) are a table
@@ -3374,33 +3387,55 @@
         });
         const under = new Map(); // row → its next-hop lines
         const voided = [];
-        all.forEach(lines => {
-            // Next-hop lines: right under a row (or under one of its own),
-            // deeper than its first value, led by no address (a new row's).
+        // Next-hop lines: right under a row (or under one of its own),
+        // deeper than its first value, led by no address (a new row's),
+        // and next hops by their words (hopLike), or led by the word that
+        // leads one that is ("via Null0, receive" beside "via 2001:db8::1,
+        // Vlan1", #605 review 2).
+        const nextHops = ok => all.forEach(lines => {
             let row = null;
             lines.forEach((L, i) => {
                 if (rows.has(L)) {
                     row = L;
-                    under.set(L, []);
+                    if (ok) under.set(L, []);
+                    else under.set(L, under.get(L) || []);
                     return;
                 }
                 const prev = lines[i - 1];
                 const t0 = L.tokens[0];
-                if (row && prev && (prev === row || under.get(row).includes(prev)) && L.kind === 'data' && !L.legend &&
-                    L.indent.length > row.tokens[rows.get(row)].start && !/^(?:ip|prefix)$/.test(tokType(t0.text)) && hopLike(L)) {
-                    under.get(row).push(L);
-                    taken.add(L);
+                if (row && prev && (prev === row || under.get(row).includes(prev) || (notes.get(row) || []).includes(prev)) && (L.kind === 'data' || L.kind === 'text') && !L.legend &&
+                    L.indent.length > row.tokens[rows.get(row)].start && !/^(?:ip|prefix)$/.test(tokType(t0.text))) {
+                    if (L.kind === 'data' && (!ok || ok(L))) under.get(row).push(L);
+                    else if (ok) {
+                        // Any other line under a route, one value of words
+                        // with no gap ("Comment-Network-1", "default"): its
+                        // note, kept with it (#605 review 2).
+                        if (L.tokens.length !== 1) return void (row = null);
+                        if (!notes.has(row)) notes.set(row, []);
+                        notes.get(row).push(L);
+                    }
                     return;
                 }
                 row = null;
             });
+        });
+        const notes = new Map(); // row → its other lines (one word each)
+        nextHops(null);
+        const leads = new Set([...under.values()].flat().filter(hopLike).map(L => L.tokens[0].text));
+        under.clear();
+        nextHops(L => hopLike(L) || leads.has(L.tokens[0].text));
+        [...under.values()].flat().concat([...notes.values()].flat()).forEach(L => taken.add(L));
+        all.forEach(lines => {
             // Summary lines: deeper than the rows, in a run of lines (no
             // blank line between) that holds a row.
             let run = [];
             const end = () => {
                 if (run.some(L => rows.has(L))) {
                     run.forEach(L => {
-                        if (!taken.has(L) && L.kind === 'data' && !L.legend && L.indent.length > indent.length) voided.push(L);
+                        // (A summary is led by a network: "10.0.0.0/8 is
+                        // variably subnetted, …", never a comment.)
+                        const c = affixOf(L.tokens[0].text).core;
+                        if (!taken.has(L) && L.kind === 'data' && !L.legend && L.indent.length > indent.length && (IPV4.test(c) || PREFIX4.test(c) || isIPv6(c.replace(/\/\d+$/, '')))) voided.push(L);
                     });
                 }
                 run = [];
@@ -3428,6 +3463,14 @@
         if (hops.length) {
             const c = newGroup(groupName(ctx, isRoute ? 'nexthops' : 'entries'), true);
             c.lines = codeLines(c, hops, L => L.tokens, null, { route: isRoute });
+            g.children.push(c);
+        }
+        const others = [...notes.values()].flat();
+        if (others.length) {
+            const c = newGroup(groupName(ctx, isRoute ? 'comments' : 'notes'), true);
+            const word = Object.assign(capturePart(others.map(L => L.tokens[0])), { name: uniqueNameOnce(c, isRoute ? 'comment' : 'note'), start: true });
+            const at = [...new Set(others.map(L => L.indent))];
+            c.lines = at.map(ind => ({ indent: ind, parts: [Object.assign({}, word)], src: others.filter(L => L.indent === ind) }));
             g.children.push(c);
         }
         // Summary lines (#605 review): a flat list of their own, so a
@@ -3515,7 +3558,7 @@
                 const before = parts[parts.length - 1];
                 // (After a value and its ",", or a state word's: "connected,".)
                 const afterComma = before && (before.lit !== undefined ? /,$/.test(before.lit) && VALUE_WORDS.has(before.lit.slice(0, -1).toLowerCase()) : /,$/.test(before.suffix || ''));
-                const iface = opts.route && j === n - 1 && j > 0 && afterComma && !vals.some(v => /\d/.test(v) || UNSAFE.test(v) || / /.test(v));
+                const iface = opts.route && j === n - 1 && j > 0 && afterComma && !names.has('interface') && !vals.some(v => /\d/.test(v) || UNSAFE.test(v) || / /.test(v));
                 if (!iface && !/\d/.test(vals[0]) && !UNSAFE.test(vals[0]) && vals.every(v => v === vals[0])) {
                     parts.push({ lit: vals[0] });
                     continue;
@@ -7098,6 +7141,13 @@
             const readsAlso = e => data.filter(x => x.g !== e.g && !gone.has(x) && reads.has(x) && parentOf.get(x.g) === parentOf.get(e.g) && !x.tl.parts.some(p => p.join) &&
                 (stolen.get(x) || []).every(L => ownerOf.get(L) === e.g) && ownCount(x) >= ownCount(e) &&
                 reads.get(e).every(L => keeps(x, L)) &&
+                // (While copies left out may still pay, #605 review 2: the
+                // line kept captures every value e does on e's lines, so
+                // "2 D" read as one cell never replaces "2" and "D".)
+                (!ctx.restore || reads.get(e).every(L => {
+                    const have = new Set(simKeep(x.tl, L.raw) || []);
+                    return (simKeep(e.tl, L.raw) || []).every(v => v === '' || have.has(v));
+                })) &&
                 (genericNames(x.tl) <= genericNames(e.tl) || (opens(x) && reads.get(x).every(L => (matches.get(L) || []).includes(e)))))
                 .reduce((a, x) => (!a || genericNames(x.tl) < genericNames(a.tl) ? x : a), null);
             // Data lines first: a void line is left out only when no data
@@ -7195,7 +7245,18 @@
                 // records need no other open. A child group's line under
                 // another parent would read the lines into whichever
                 // record of that parent is open.)
-                const beside = (x, e) => parentOf.get(x.g) === parentOf.get(e.g) || (!parentOf.get(x.g) && x.g.list);
+                // (A top-level list's line keeps a child copy's lines only
+                // when the copy's parent opens one record a sample at most,
+                // #605 review 2: "Flags: …" over its rows, not aggregator
+                // sa1 over its ports and sa2 over its own, whose rows the
+                // flat list would cut off from their aggregator.)
+                const oneRecord = g => {
+                    if (!g) return true;
+                    const marked = g.lines.filter(isStart);
+                    const st = new Set(marked.length ? marked : g.lines.slice(0, 1));
+                    return all.every(sample => sample.filter(L => (matches.get(L) || []).some(x => x.g === g && st.has(x.tl))).length <= 1);
+                };
+                const beside = (x, e) => parentOf.get(x.g) === parentOf.get(e.g) || (!parentOf.get(x.g) && x.g.list && oneRecord(parentOf.get(e.g)));
                 const spare = e => e.g !== VOID_GROUP && reads.get(e).every(L => (used.get(L) || []).some(x => x.g !== e.g && beside(x, e) && starts(x) && keepsValues(x, e, L))) &&
                     !(opens(e) && (e.g.lines.length > 1 || e.g.children.length > 0));
                 const rank = e => [e.tl.parts.some(p => p.join) ? 0 : 1, -genericNames(e.tl), opens(e) ? 1 : 0, ownCount(e)];

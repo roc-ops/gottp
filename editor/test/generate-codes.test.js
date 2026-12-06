@@ -293,7 +293,7 @@ test('a code column needs the legend\'s keys: words that are no keys lead no cod
     assert.match(t2, /<group name="routes\*">\n\{\{ protocol \| re\("\[\*RSX\]\{1,4\}\(\?: \+\[\*RSX\]\{1,3\}\)\?"\) \| lookup\("codes", add_field="protocol_meaning"\) \| _start_ \}\} \{\{ prefix \| IP \}\} \{\{ interface \| [^}]*\}\}\n<\/group>/);
 });
 
-const MASKED = "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP\n       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area\n       E1 - OSPF external type 1, E2 - OSPF external type 2, V - VPN\n       * - candidate default, U - per-user static route\n\nGateway of last resort is 192.0.2.2 to network 0.0.0.0\n\nS*       0.0.0.0 0.0.0.0 [1/0] via 192.0.2.2, outside\nO E1     198.51.100.0 255.255.255.0 [110/21] via 203.0.113.1, 3w1d, inside\nC        203.0.113.0 255.255.255.0 is directly connected, inside\nL        203.0.113.108 255.255.255.255 is directly connected, inside\nC        192.0.2.0 255.255.255.0 is directly connected, outside\nL        192.0.2.108 255.255.255.255 is directly connected, outside\nC        198.51.100.128 255.255.255.128 is directly connected, routing\nS        Server1 255.255.255.255 [1/0] via 192.0.2.12, outside\nS        198.51.100.82 255.255.255.255 [1/0] via 192.0.2.46, outside\n";
+const MASKED = "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP\n       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area\n       E1 - OSPF external type 1, E2 - OSPF external type 2, V - VPN\n       * - candidate default, U - per-user static route\n\nGateway of last resort is 192.0.2.2 to network 0.0.0.0\n\nS*       0.0.0.0 0.0.0.0 [1/0] via 192.0.2.2, outside\nO E1     198.51.100.0 255.255.255.0 [110/21] via 203.0.113.1, 3w1d, inside\nC        203.0.113.0 255.255.255.0 is directly connected, inside\nL        203.0.113.108 255.255.255.255 is directly connected, inside\nC        192.0.2.0 255.255.255.0 is directly connected, outside\nL        192.0.2.108 255.255.255.255 is directly connected, outside\nC        198.51.100.128 255.255.255.128 is directly connected, routing\nS        Server1 255.255.255.255 [1/0] via 192.0.2.12, outside\nS        198.51.100.82 255.255.255.255 [1/0] via 192.0.2.46, outside\nS        SERVER 255.255.255.255 [1/0] via 192.0.2.12, outside\nS        server 255.255.255.255 [1/0] via 203.0.113.9, inside\n";
 
 const COMMENTED = "Codes: C - Connected, S - Static, R - RIP, B - BGP (D - Default),\n       O - OSPF IntraArea (IA - InterArea, E - External, N - NSSA)\n       A - Aggregate, K - Kernel Remnant, H - Hidden, P - Suppressed\n\nS         0.0.0.0/0           via 192.0.2.1, eth1-02.122, cost 0, age 4238351\n                                  default\nS         198.51.100.0/24     via 192.0.2.254, eth1-01.100, cost 0, age 4238351\n                                  Comment-static-Route-1\nC         192.0.2.0/24        is directly connected, eth1.111\n                                  Comment-Network-1\nC         203.0.113.0/24      is directly connected, eth1.112\n";
 
@@ -302,10 +302,14 @@ test('one field name is one column on every line: the destination is prefix, a n
     assert.ok(r.gate1.passed, fail);
     const routes = r.samples[0].output[0].routes;
     // One record per row: no two lines read one row.
-    assert.equal(routes.length, 9, fail);
+    assert.equal(routes.length, 11, fail);
     assert.ok(routes.every(x => x.prefix !== undefined), fail);
     assert.equal(routes.find(x => x.protocol === 'S*').prefix, '0.0.0.0', fail);
     assert.ok(routes.some(x => x.prefix === 'Server1'), fail);
+    // A host name with no digit is a destination too (#605 review 2), never
+    // a field of the gateway's record.
+    assert.deepEqual(routes.filter(x => /^server$/i.test(x.prefix)).map(x => x.nexthop), ['192.0.2.12', '203.0.113.9'], fail);
+    assert.doesNotMatch(JSON.stringify(r.samples[0].output[0].info), /server/i, fail);
     assert.deepEqual([...new Set(routes.map(x => x.interface))].sort(), ['inside', 'outside', 'routing'], fail);
     // No field holds both a destination and an interface.
     Object.keys(routes[0]).forEach(k => {
@@ -323,6 +327,45 @@ test('a value is not named from a word that labels the next value, and a comment
     assert.deepEqual(routes.filter(x => x.cost !== undefined).map(x => x.cost), [0, 0], fail);
     assert.ok(!routes.some(x => x.nexthops), fail);
     assert.doesNotMatch(tpl, /nexthops/, fail);
+    // The comments under a route are its own (#605 review 2): a child list
+    // group, not next hops, nor records of their own.
+    assert.deepEqual(routes.map(x => (x.comments || []).map(c => c.comment)), [['default'], ['Comment-static-Route-1'], ['Comment-Network-1'], []], fail);
+}));
+
+// Aggregators over their member ports, in three forms (#605 review 2).
+const CHANNELS = ["% Static Aggregator: sa71\n% Member: sa7\n   port2.4.1\n   port2.4.2\n   port2.4.3\n   port2.4.4\n% Static Aggregator: sa72\n% Member: sa8\n   port2.4.5\n   port2.4.6\n", "LAG Maximum        : 8\nLAG Static  Maximum: 8\nLAG Dynamic Maximum: 8\nLAG Static  Count  : 1\nLAG Dynamic Count  : 1\nLAG Total   Count  : 2\nStatic Aggregator: sa7\nMember:\n port3.0.23\n port3.0.24\nStatic Aggregator: sa8\nMember:\n port3.0.25\n port3.0.26", "% LAG Maximum        : 128\n% LAG Static  Maximum: 96\n% LAG Dynamic Maximum: 32\n% LAG Static  Count  : 2\n% LAG Dynamic Count  : 0\n% LAG Total   Count  : 2\n% Static Aggregator: sa7\n% Member:\n   port3.0.17\n   port3.0.18\n% Static Aggregator: sa8\n% Member:\n   port3.0.13\n   port3.0.14"];
+
+// Addresses with a flag column and comment lines (#605 review 2).
+const ADDRESSES = ["Flags: X - disabled, I - invalid, D - dynamic\n #   ADDRESS            NETWORK         INTERFACE\n 0   192.0.2.6/30         192.0.2.4         ether1\n 1   ;;; test ip1\n     198.51.100.5/27     198.51.100.0     eth2_vlan1\n 2 D 203.0.113.53/24    203.0.113.0     lte1\n 3 X ;;; test ip2\n     198.51.100.99/27    198.51.100.0     eth2_vlan2\n", "Flags: X - disabled, I - invalid, D - dynamic\n #   ADDRESS            NETWORK         INTERFACE\n 0   192.0.2.6/30         192.0.2.4         ether1\n 1   ;;; test ip1\n     198.51.100.5/27     198.51.100.0     eth2_vlan1\n 2 D 203.0.113.53/24    203.0.113.0     lte1\n 3 X ;;; test ip2\n     198.51.100.99/27    198.51.100.0     eth2_vlan2\n", "Flags: X - disabled, I - invalid, D - dynamic\n #   ADDRESS            NETWORK         INTERFACE\n 0   192.0.2.245/30    192.0.2.244    ether4_CiscoPhone3\n 1   198.51.100.245/30    198.51.100.244    ether5_KFCcisco\n 2   203.0.113.245/30    203.0.113.244    ether2_BOX\n 3 XI 192.0.2.232/27    192.0.2.224    bridge70\n", "Flags: D - DYNAMIC\nColumns: ADDRESS, NETWORK, INTERFACE\n#   ADDRESS            NETWORK         INTERFACE                  \n;;; INET Uplink\n0   198.51.100.58/30        198.51.100.56        vlan11@vlan975@sfp-sfpplus1\n;;; MGMT Uplink\n1   203.0.113.170/30  203.0.113.168  vlan10@vlan975@sfp-sfpplus1\n;;; MGMT Loopback\n2   192.0.2.154/32   192.0.2.154   Lo0                        \n;;; Cust\n3   198.51.100.81/30        198.51.100.80        vlan4050@sfp-sfpplus11     \n;;; MGMT Link\n4   198.51.100.49/30      198.51.100.48      vlan1@bond1                \n;;; INET Link\n5   198.51.100.153/30       198.51.100.152       vlan2@bond1                \n;;; INET Loopback\n6   198.51.100.33/32         198.51.100.33         Lo1                        \n;;; INET Uplink\n7   198.51.100.62/30        198.51.100.60        vlan12@vlan975@sfp-sfpplus1\n;;; INET\n8   198.51.100.98/25        198.51.100.32         vlan111@sfp-sfpplus1       \n9 D 203.0.113.123/32   192.0.2.56    pppoe-out1  \n", "Columns: ADDRESS, NETWORK, INTERFACE\n# ADDRESS           NETWORK        INTERFACE\n0 198.51.100.15/27   198.51.100.0   vlan906  \n1 192.0.2.15/27   192.0.2.0   vlan991  \n;;; MGMT Loopback\n2 192.0.2.199/32   192.0.2.199   Lo0      \n;;; INET Loopback\n3 198.51.100.33/32        198.51.100.33        Lo1      \n;;; INET\n4 198.51.100.114/30       198.51.100.112       vlan203  \n;;; INET\n5 198.51.100.118/30       198.51.100.116       vlan204\n", "Flags: X - DISABLED, I - INVALID, D - DYNAMIC\nColumns: ADDRESS, NETWORK, INTERFACE\n #   ADDRESS            NETWORK         INTERFACE\n;;; Tech Access\n 0   203.0.113.65/24    203.0.113.64    sfp-sfpplus10\n;;; BACKHAUL DISABLED\n 2 X 198.51.100.33/29   198.51.100.32   vlan4009@bond1\n;;; FIBRE BACKHAUL\n 3 X 198.51.100.33/30  198.51.100.32  sfp-sfpplus2\n;;; BACKHAUL DISABLED\n 4 I 198.51.100.33/29   198.51.100.32   vlan4011@bond1\n 5 D 198.51.100.33/32   198.51.100.33    pppoe-out1\n"];
+
+const V6ROUTES = "IPv6 Routing Table - default - 5 entries\nCodes: C - Connected, L - Local, S - Static, U - Per-user Static route\n       B - BGP, R - RIP, O - OSPF Intra, OI - OSPF Inter, OE1 - OSPF ext 1\n       OE2 - OSPF ext 2, ND - ND Default, NDp - ND Prefix, l - LISP\n\nS   ::/0 [1/0]\n     via 2001:DB8::1, Vlan1\nC   2001:DB8::/64 [0/0]\n     via Vlan1, directly connected\nL   2001:DB8::2/128 [0/0]\n     via Vlan1, receive\nS   2001:DB8:100::/48 [1/0]\n     via Null0, directly connected\nL   FF00::/8 [0/0]\n     via Null0, receive\n";
+
+test('a top-level list keeps no child copy whose parent opens several records: ports stay under their aggregator (#605 review 2)', withEngine(async (t, bridge) => {
+    const samples = CHANNELS.map((text, i) => ({ name: `c${i}`, text }));
+    const { r, fail } = await check(bridge, samples);
+    if (!r.gate1.passed) return;
+    // port2.4.1-4 are sa7's, port2.4.5-6 sa8's: in their aggregator's record.
+    const out = r.samples[0].output;
+    within(out, 'member', 'sa7').forEach(rec => assert.match(JSON.stringify(rec), /port2\.4\.4/, fail));
+    within(out, 'member', 'sa8').forEach(rec => assert.doesNotMatch(JSON.stringify(rec), /port2\.4\.4/, fail));
+    assert.ok(holders(out, 'port2.4.4').every(rec => !Object.prototype.hasOwnProperty.call(rec, 'member')), fail);
+    assert.ok(within(out, 'member', 'sa7').length > 0, fail);
+}));
+
+test('a copy left out keeps every value: no line reading "2 D" as one cell replaces "2" and "D" (#605 review 2)', withEngine(async (t, bridge) => {
+    const samples = ADDRESSES.map((text, i) => ({ name: `a${i}`, text }));
+    const { r, fail } = await check(bridge, samples);
+    if (!r.gate1.passed) return;
+    r.samples.forEach(s => assert.equal(holders(s.output, '2 D').length, 0, fail));
+}));
+
+test('a next hop with no address, led by the word of one with an address, is a next hop of its route (#605 review 2)', withEngine(async (t, bridge) => {
+    const { tpl, r, fail } = await check(bridge, [{ name: 'v6', text: V6ROUTES }]);
+    assert.ok(r.gate1.passed, fail);
+    assert.doesNotMatch(tpl, /summaries/, fail);
+    const routes = r.samples[0].output[0].routes;
+    assert.deepEqual(routes.map(x => (x.nexthops || []).length), [1, 1, 1, 1, 1], fail);
+    assert.deepEqual(routes[4].nexthops, [{ interface: 'Null0' }], fail);
 }));
 
 test('captures glued into one word are written with no space and matched as one word (#605)', () => {
