@@ -271,6 +271,19 @@ A problem in a command's own files (`command.yaml`, `templates.yaml`, `schema.ya
 
 Every error names its file, relative to the library root. `library.Load` checks every parser it can, so one broken parser doesn't hide another; it returns all the problems together with the parsers that loaded cleanly.
 
+### Migrating from the layout before ADR 0005 (temporary)
+
+`gottp library migrate-layout --out <new-folder> <old-library>` converts a library in the layout before ADR 0005 (a folder per software version, each holding parser folders) to the layout by command. It is internal and temporary: it isn't in `gottp help`, and it is deleted before the next release, since no released library has the old layout. It reads the old library with the old loader, which must find no problem, writes nothing until every check below passes, and then writes the new library into a folder that must not exist, all at once. It never changes the old library. `--dry-run` writes nothing.
+
+It merges nothing on a guess:
+
+- **Revisions:** schemas with the same normalised digest (the one a schema bundle compares, which ignores layout, comments and revision statements) become one numbered revision, holding the first version's file. Schemas that name different standalone modules stay apart, because their templates' `yang=` bindings name them; the migration says which.
+- **Templates:** identical template bytes with identical provenance that fill the same revision become one numbered template. Different provenance keeps them apart, since approval is per template.
+- **Refused:** different `sensitive:` tags, commands or notes (`*.md`) for one command in different software versions; a sample whose own `software_version` cleans to another folder than its parser's (often `unknown`); two acceptances of one value that would land in one place with different reasons, people or times.
+- **Guard acceptances keep their reach.** A root file scope moves with its file. A parser-scope acceptance stays parser scope (command-wide) only when every software version of the command has it; otherwise it becomes file-scope acceptances on that version's own samples, approved outputs and version evidence, and on each shared file (`command.yaml`, its template and revision, notes) whose text holds the value.
+
+It then runs every parser's checks and the sample guard over both libraries and compares them: each software version's pass or fail per sample, its failures, failure reports and approved-output compares, its stamp information, any load problem, and every guard finding. Any difference is listed, nothing is written, and it exits 1. A refusal exits 2.
+
 ## Multi-input parsers
 
 Multi-input parsers are complete: all eight slices of [#477](https://github.com/roc-ops/gottp/issues/477) are in (#477 closes when `parser-library` reaches `main`). gottp loads multi-input parsers, checks them (gate 1, gate 2 and the compare), parses a set of captures with them, takes the person steps on them (approve, stamp, `sample add` and `parser new`); the sample guard and the anonymizer work over their sample sets, so exports carry them; it infers their schema and carries them in schema bundles; MCP serves them ([MCP and multi-input parsers](#mcp-and-multi-input-parsers)); the editor opens, edits, saves and approves them ([The editor and multi-input parsers](#the-editor-and-multi-input-parsers)); and a consumer finds the parsers it can run, of either kind, with the lookup index ([Finding the parsers for a device's captures](#finding-the-parsers-for-a-devices-captures)).

@@ -1,0 +1,18 @@
+format_version: 1
+platform: Example OS
+software_version: "1.1"
+command: show arp
+command_stem: show-arp
+provenance:
+  generator: human
+  gottp_version: v0.5.0
+  accepted: "2026-12-06T10:00:00Z"
+samples:
+  lab-1:
+    software_version: "1.1"
+    version_source: asserted
+    hardware: EX-9000-48
+    approved_with:
+      template_digest: sha256:a09396a0b018ba884abd77e61a274efe437f816200a9c1824b29d01a25c86d49
+      schema_digest: sha256:e00bd586cb0207c9f2854f4172a04237ea46a2998a69efc86608759aaeaf26dd
+      gottp_version: v0.5.0
