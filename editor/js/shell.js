@@ -709,6 +709,7 @@
             return [
                 action('run', 'Generate a template', g.ui.generate, () => g.generate()),
                 action('downloadModel', 'Download the model', g.ui.modelButton, () => g.downloadModel()),
+                action('connectServer', 'Connect to the model server', g.ui.serverConnect, () => g.connectServer()),
                 action('refine', 'Refine with feedback', g.ui.refine, () => g.ui.note.focus()),
                 action('inferSchema', 'Infer and bind a schema', g.ui.infer, () => g.inferSchema()),
                 action('unbindSchema', 'Unbind the schema', g.ui.unbind, () => g.unbindSchema()),
