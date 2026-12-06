@@ -1240,6 +1240,28 @@ The result, `kind: bundle`, is part of the result format (`library.BundleResult`
 
 `problems` lists what kept a bundle from being built (each with its file and line); `warnings` what didn't; `proof` the check of each included parser in its software version's schema context, sorted by parser.
 
+### Validating data against a schema context (the `yang` package)
+
+**Experimental until gottp v1.** The public Go package `github.com/roc-ops/gottp/yang` validates RFC 7951 JSON instance data, such as data from NETCONF, gNMI or SNMP (RFC 6643), against a YANG schema context with the YANG stack gottp itself uses, so another tool needs no second one. It is a thin layer over gottp's validator: the context is built by the same code that builds `ParseWithValidation`'s, and so gate 2's (a golden file of every gate 2 result in the parser tests pins that gate 2's results didn't change when the code was shared), and documents are checked by the same validator.
+
+```go
+fsys, _ := fs.Sub(os.DirFS(bundleDir), "yang")
+ctx, err := yang.NewContext(fsys, []yang.Module{{Name: "example-os-show-arp", Revision: "2026-11-15"}}, nil)
+res, err := ctx.Validate(doc) // res.Valid; res.Errors: [{path, rule, message}]
+```
+
+- **The module set** names each module (or submodule) and its one revision, as a bundle's version list (and its `versions` entries in the bundle result) does. Each is read from the `fs.FS` at `<name>@<revision>.yang`, the bundle's file name, and nothing else is read: no other file, no network. Two revisions of one module, a module the `fs.FS` lacks, a file holding another module and a file whose latest revision isn't the one named are each an error.
+- **Features** work as `gottp.YANGModules.Features`: `nil` leaves `if-feature` unevaluated; any non-nil list, even an empty one, evaluates it. One difference: a feature no module of the set defines is an error from `NewContext` naming it (`YANGModules` ignores it with a warning in each result).
+- **Errors** carry the instance path (`/<module>:<node>/<child>/...`, without list entry predicates; the message names an entry by index), the rule (`yang-error`, `yang-warning` or `member-name`) and the message, with JSON tags. As in gate 2, a warning (such as a member the schema doesn't define) is a failure.
+- **JSON only.** Converting XML to RFC 7951 JSON is the caller's job.
+- **Known limits.** The validator is the one behind gate 2 and `ParseWithValidation`, with the gaps tracked in [#635](https://github.com/roc-ops/gottp/issues/635). **A pass is not proof of what these leave unchecked:**
+  - leafrefs aren't checked (G7): a leafref pointing at no node is accepted, and OpenConfig list keys are leafrefs;
+  - there's no config/state choice (G9): config-only data fails on a mandatory leaf under `config false`;
+  - a `when` comparing an identityref with a prefixed literal is left undecided (G3), so the node under it is accepted.
+
+  The package itself covers G4 (64-bit values in RFC 7951 string form), G5 (a module-qualified member is matched by its local name and its subtree validated; the error path uses the local name) and, through the error's path, G10 (the message of a missing node doesn't name its path, but `Path` does). A test (`yang.TestKnownLimits`) pins each of these, so a fix shows up as a failing test that asks for this list to be updated.
+- **Go only.** An error's message can quote values of the validated data, so anything that serves the errors beyond the validating process (a web front end, an MCP server) must guard them as the data. gottp has no CLI or MCP command for it for that reason.
+
 ## Library digest
 
 The library digest is the library's only version identity, written `sha256:<hex>`. It is computed on demand and never stored. MCP replies carry it keyed instead (`hmac-sha256:<hex>`, see [The library digest in replies](#the-library-digest-in-replies)).
