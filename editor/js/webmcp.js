@@ -869,10 +869,13 @@
     }
 
     /**
-     * WRITE_OPTIONS are the engine's answers to a refused save, which only
-     * the person gives, in the page's own dialog: no tool takes them.
+     * WRITE_OPTIONS are the engine's answers to a refused save (a new
+     * number, a command-wide confirmation) and to an export's revision
+     * labels (a confirmation of an incompatible revision, a raised class),
+     * which only the person gives, in the page's own dialogs: no tool takes
+     * them, and no tool exports.
      */
-    const WRITE_OPTIONS = ['new_number', 'command_wide'];
+    const WRITE_OPTIONS = ['new_number', 'command_wide', 'confirm_incompatible', 'raise'];
 
     /** personNotes says, for the person (Settings), how to resolve an input's findings in a library. */
     function personNotes(findings) {
