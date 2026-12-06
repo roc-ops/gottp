@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 // schemaCommands are the subcommands of gottp schema.
 var schemaCommands = []command{
 	{"schema infer", "[--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--new-number] [--dry-run] <parser>\n  gottp schema infer --json --platform <platform> --command-stem <stem> --out <file.yang> [--namespace-base <base>] [--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <sample.json>...", "infer schema.yang from the template and every sample's output, and write the template's yang= binding; with --json, infer a command's schema from samples of its native JSON output and write it to --out", runSchemaInfer},
+	{"schema rename-modules", "[--library <dir>] [--dry-run] [<platform>...]", "give every command's schema the version-free module name <platform>-<command_stem> (ADR 0004): rename draft revisions in place, move published ones' versions to a new draft, rewrite the templates' yang= bindings (resetting their approval), and merge templates and revisions that are then the same; writes only if every software version's test results and guard findings stay the same", runSchemaRenameModules},
 }
 
 func runSchema(ctx context.Context, e *env, args []string) error {
@@ -345,4 +347,161 @@ func (e *env) jsonNamespaceBase(libFlag, platform string) (string, error) {
 		}
 	}
 	return "", broken("library %s has no platform %q (none whose cleaned name is %q), so the schema's namespace base can't be told: pass --namespace-base to give it", root, platform, parser.CleanName(platform))
+}
+
+func runSchemaRenameModules(_ context.Context, e *env, args []string) error {
+	fl := e.flags()
+	libFlag := libraryFlag(fl)
+	dryRun := fl.Bool("dry-run", false, "rename and compare in memory, list every file it would write or remove and every merge, and write nothing")
+	pos, err := e.parse(fl, args, -1)
+	if err != nil {
+		return err
+	}
+	root, err := e.findLibrary(*libFlag)
+	if err != nil {
+		return err
+	}
+	unlock, err := e.lockFor(root, *dryRun)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	opts := &library.RenameOptions{}
+	for _, p := range pos {
+		opts.Platforms = append(opts.Platforms, strings.TrimSuffix(p, "/"))
+	}
+	if v := gottpVersion(); v != develVersion {
+		opts.GottpVersion = v
+	} else if e.format == "text" {
+		e.printf("note: this is a development build, with no gottp version: the stamp information and the classification of failures by gottp version aren't compared.\n")
+	}
+	res, err := library.RenameModules(os.DirFS(root), opts)
+	if err != nil {
+		var re *library.RenameRefusedError
+		if errors.As(err, &re) {
+			return broken("%s: %v\nNothing was written.", root, err)
+		}
+		return broken("%s: %v", root, err)
+	}
+	written := len(res.Differences) == 0 && !*dryRun
+	if written {
+		if err := replaceFiles(root, res.Files, false); err != nil {
+			return err
+		}
+		if err := removeFiles(root, res.Removed); err != nil {
+			return err
+		}
+	}
+	if e.format == "json" {
+		out := struct {
+			Commands      []library.RenamedCommand `json:"commands"`
+			Differences   []string                 `json:"differences"`
+			DryRun        bool                     `json:"dry_run"`
+			Files         []string                 `json:"files"`
+			NeedsApproval []string                 `json:"needs_approval"`
+			Notes         []string                 `json:"notes"`
+			Removed       []string                 `json:"removed"`
+			Review        []string                 `json:"review"`
+			Written       bool                     `json:"written"`
+		}{Commands: append([]library.RenamedCommand{}, res.Commands...), Differences: append([]string{}, res.Differences...), DryRun: *dryRun,
+			Files: []string{}, NeedsApproval: append([]string{}, res.NeedsApproval...), Notes: append([]string{}, res.Notes...), Removed: append([]string{}, res.Removed...), Review: append([]string{}, res.Review...), Written: written}
+		for _, f := range res.Files {
+			out.Files = append(out.Files, f.Path)
+		}
+		if err := e.json(out); err != nil {
+			return err
+		}
+		if len(res.Differences) > 0 {
+			return &exitError{code: ExitCheckFailed}
+		}
+		return nil
+	}
+	if len(res.Commands) == 0 {
+		e.printf("nothing to rename: every module of %s is named <platform>-<command_stem> already\n", root)
+		return nil
+	}
+	for _, c := range res.Commands {
+		e.printf("%s: module %s\n", c.Dir, c.Module)
+		for _, r := range c.Revisions {
+			if r.Draft != 0 {
+				e.printf("  revision %d (%s) is published and stays as it is; its software versions move to new draft revision %d, based on %d\n", r.Number, r.From, r.Draft, r.Number)
+			} else {
+				e.printf("  revision %d renamed from %s\n", r.Number, r.From)
+			}
+		}
+		for _, t := range c.Templates {
+			switch {
+			case t.ApprovalReset:
+				e.printf("  template %d: yang= rewritten; its approval (provenance.accepted) is removed, so it needs a person's approval again\n", t.Number)
+			case t.Review:
+				e.printf("  template %d: binding rewritten in a human-made template; review it\n", t.Number)
+			default:
+				e.printf("  template %d: yang= rewritten\n", t.Number)
+			}
+		}
+		for _, m := range c.Merges {
+			e.printf("  %s %d merged into %s %d\n", m.Kind, m.From, m.Kind, m.Into)
+		}
+		for _, v := range sortedKeys(c.Versions) {
+			p := c.Versions[v]
+			e.printf("  software version %s now uses template %d, revision %d\n", v, p.Template, p.Schema)
+		}
+	}
+	for _, n := range res.Notes {
+		e.printf("note: %s\n", n)
+	}
+	if len(res.Differences) > 0 {
+		e.printf("\nThe renamed library doesn't give the same results (%d %s):\n", len(res.Differences), plural(len(res.Differences), "difference", "differences"))
+		for _, d := range res.Differences {
+			e.printf("  %s\n", d)
+		}
+		e.printf("Nothing was written.\n")
+		return &exitError{code: ExitCheckFailed}
+	}
+	write, remove := "wrote", "removed"
+	if *dryRun {
+		write, remove = "would write", "would remove"
+	}
+	for _, f := range res.Files {
+		e.printf("%s %s\n", write, filepath.Join(root, filepath.FromSlash(f.Path)))
+	}
+	for _, p := range res.Removed {
+		e.printf("%s %s\n", remove, filepath.Join(root, filepath.FromSlash(p)))
+	}
+	if len(res.Review) > 0 {
+		e.printf("binding rewritten in a human-made template; review it: %s\n", strings.Join(res.Review, ", "))
+	}
+	if len(res.NeedsApproval) > 0 {
+		e.printf("test results and guard findings are the same, but for the approvals reset: %s %s a person's approval again (gottp approve <parser>): %s\n", plural(len(res.NeedsApproval), "this parser", "these parsers"), plural(len(res.NeedsApproval), "needs", "need"), strings.Join(res.NeedsApproval, ", "))
+		return nil
+	}
+	e.printf("test results and guard findings are the same\n")
+	return nil
+}
+
+// removeFiles removes the library files a rename merged away, after the
+// files that no longer name them are written.
+func removeFiles(rootDir string, paths []string) error {
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var done []string
+	for _, p := range paths {
+		if err := root.Remove(filepath.FromSlash(p)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%v; every other file is written, and removed: %s; remove the rest by hand: %s", err, listOrNone(done), strings.Join(paths[len(done):], ", "))
+		}
+		done = append(done, p)
+	}
+	return nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

@@ -27,8 +27,8 @@
       "Dir": "example-os/1-2-3-a/show-interfaces-brief",
       "Manifest": "format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show interfaces brief\ncommand_stem: show-interfaces-brief\nprovenance:\n    generator: human\nsamples:\n    edge-1:\n        software_version: 1.2(3)A\n        version_source: asserted\n    edge-2:\n        software_version: 1.2(3)A\n        version_source: asserted\n",
       "ManifestData": "fefebe5352bd01c1a95b7d6007898e2bbf519e697b19a2f5d9ff91ca2b1095b0",
-      "Template": "e4a95f851a3a62261d30500fbada480eb15fb6a7a9ac4ef8389a85340b555aad",
-      "Schema": "60704f764817c5b735f10e1cebaa60d2943b8687ef728f76e0659436af88e8b0",
+      "Template": "73ee8885d913c947b9b916e1832be9d9b4cd2de439fc753313268519a80419f1",
+      "Schema": "488e2201edfd08f25d694d7fce9f78a73fb140fe3b0c22d64f75bbfba7540daf",
       "Samples": [
         {
           "Name": "edge-1",
@@ -84,7 +84,7 @@
     "kind": "test",
     "format_version": 1,
     "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-    "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
+    "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
     "gottp_version": "v0.0.0-golden",
     "paths": [],
     "selection_empty": false,
@@ -106,7 +106,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-        "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
+        "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
         "parser": {
           "path": "example-os/1-2-3-a/show-arp",
           "platform": "Example OS",
@@ -153,7 +153,7 @@
             "kind": "failure-report",
             "format_version": 1,
             "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-            "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
+            "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
             "parser": {
               "path": "example-os/1-2-3-a/show-arp",
               "platform": "Example OS",
@@ -225,7 +225,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-        "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
+        "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
         "parser": {
           "path": "example-os/1-2-3-a/show-interfaces-brief",
           "platform": "Example OS",
@@ -274,7 +274,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-        "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
+        "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
         "parser": {
           "path": "other-os/9-0/show-arp",
           "platform": "Other-OS",
@@ -306,7 +306,7 @@
         "kind": "check",
         "format_version": 1,
         "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-        "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
+        "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
         "parser": {
           "path": "other-os/unknown/show-clock",
           "platform": "Other-OS",
@@ -330,7 +330,7 @@
             "kind": "failure-report",
             "format_version": 1,
             "library_id": "0b7d3c1e-5a2f-4e8d-9c6b-3f1a2e4d5c6b",
-            "library_digest": "sha256:93d31ebc124fa2d07ef8f6e97288ffa6fe3006f1b86f13c182de1ef05dfbcb46",
+            "library_digest": "sha256:db4519774e73060d505d64831dce68c20009d55c76dc8cf0c6ad20ec68f39941",
             "parser": {
               "path": "other-os/unknown/show-clock",
               "platform": "Other-OS",

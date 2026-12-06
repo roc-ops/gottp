@@ -82,18 +82,21 @@ func inferFail(format string, args ...any) error {
 	return &InferError{Message: fmt.Sprintf(format, args...)}
 }
 
-// SchemaModuleName returns the module name of a parser's standalone schema:
-// "<platform>-<software_version>-<command_stem>", each part cleaned by
-// CleanName.
+// SchemaModuleName returns the module name of a parser's schema, as ADR
+// 0004 names a command's module: "<platform>-<command_stem>", each part
+// cleaned by CleanName (ModuleName). The software version is no part of
+// it, so every software version's schema of a command is one module. A
+// multi-input parser's command_stem is its name's filename form, so its
+// name takes the command stem's place.
 func SchemaModuleName(m Manifest) string {
-	return CleanName(m.Platform) + "-" + CleanName(m.SoftwareVersion) + "-" + CleanName(m.CommandStem)
+	return ModuleName(m.Platform, m.CommandStem)
 }
 
-// SchemaNamespace returns the namespace of a parser's standalone schema:
-// "<base>:<platform>:<software_version>:<command_stem>", each part after
-// the base cleaned by CleanName.
+// SchemaNamespace returns the namespace of a parser's schema, as ADR 0004
+// names it: "<base>:<platform>:<command_stem>", each part after the base
+// cleaned by CleanName (ModuleNamespace).
 func SchemaNamespace(base string, m Manifest) string {
-	return base + ":" + CleanName(m.Platform) + ":" + CleanName(m.SoftwareVersion) + ":" + CleanName(m.CommandStem)
+	return ModuleNamespace(base, m.Platform, m.CommandStem)
 }
 
 var (

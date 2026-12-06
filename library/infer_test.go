@@ -22,7 +22,7 @@ func TestInferSchemaInALibrary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InferSchema: %v", err)
 	}
-	if res.Namespace != "urn:example:os:example-os:1-2-3-a:show-interfaces-brief" {
+	if res.Namespace != "urn:example:os:example-os:show-interfaces-brief" {
 		t.Errorf("namespace = %q", res.Namespace)
 	}
 	for _, file := range res.Files {

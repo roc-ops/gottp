@@ -207,7 +207,7 @@ test('real engine: a YANG error lists at its input line and marks its value in J
     const compiled = await bridge.compileTemplate(template);
     const ins = { Default_Input: 'Gi0/1 192.0.2.1 up\nGi0/2 192.0.2.2 testing\n' };
     const res = await bridge.parseTemplate(compiled.compiledJSON || compiled, JSON.stringify(ins), null,
-        JSON.stringify({ Modules: { 'example-os-1-2-3-a-show-interfaces-brief': schema } }), compiled.cacheKey || template, true, null);
+        JSON.stringify({ Modules: { 'example-os-show-interfaces-brief': schema } }), compiled.cacheKey || template, true, null);
     const ps = P.collectProblems({ validationResults: res.validationResults, sourceMap: res.sourceMap, inputs: ins });
     const yang = ps.filter(p => p.kind === 'yang');
     assert.equal(yang.length, 1, JSON.stringify(ps));

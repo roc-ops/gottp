@@ -45,10 +45,10 @@ func inferred(t *testing.T, f fstest.MapFS) (*parser.InferResult, *parser.Parser
 func TestInferSchemaMultiInput(t *testing.T) {
 	f := multiInputParser(t)
 	res, p := inferred(t, f)
-	wantSchema := `module example-os-1-2-3-a-interfaces-with-version {
+	wantSchema := `module example-os-interfaces-with-version {
   yang-version 1.1;
-  namespace "urn:example:parsers:example-os:1-2-3-a:interfaces-with-version";
-  prefix example-os-1-2-3-a-interfaces-with-version;
+  namespace "urn:example:parsers:example-os:interfaces-with-version";
+  prefix example-os-interfaces-with-version;
 
   revision 2026-12-03;
 
@@ -86,10 +86,10 @@ func TestInferSchemaMultiInput(t *testing.T) {
 	if string(res.Schema) != wantSchema {
 		t.Errorf("schema:\n%s\nwant:\n%s", res.Schema, wantSchema)
 	}
-	wantTmpl := `<group name="interfaces*" input="interfaces" yang="example-os-1-2-3-a-interfaces-with-version:interfaces-with-version/interfaces">
+	wantTmpl := `<group name="interfaces*" input="interfaces" yang="example-os-interfaces-with-version:interfaces-with-version/interfaces">
 {{ name }} {{ ip }} {{ status }}
 </group>
-<group name="ver" input="version" yang="example-os-1-2-3-a-interfaces-with-version:interfaces-with-version/ver">
+<group name="ver" input="version" yang="example-os-interfaces-with-version:interfaces-with-version/ver">
 Example OS Software, Version {{ version }}
 {{ dev }} uptime is {{ uptime | ORPHRASE }}
 </group>
@@ -160,7 +160,7 @@ func TestInferSchemaMultiInputNoMerge(t *testing.T) {
 	if strings.Contains(left, "uptime") {
 		t.Errorf("list left has right's leaf uptime:\n%s", s)
 	}
-	for _, want := range []string{`input="a" yang="example-os-1-2-3-a-peers-on-both-sides:peers-on-both-sides/left"`, `input="b" yang="example-os-1-2-3-a-peers-on-both-sides:peers-on-both-sides/right"`} {
+	for _, want := range []string{`input="a" yang="example-os-peers-on-both-sides:peers-on-both-sides/left"`, `input="b" yang="example-os-peers-on-both-sides:peers-on-both-sides/right"`} {
 		if !strings.Contains(string(res.Template), want) {
 			t.Errorf("template has no %q:\n%s", want, res.Template)
 		}

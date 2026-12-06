@@ -203,6 +203,17 @@ func ParseRevisionsConfig(data []byte) (*RevisionsConfig, error) {
 			return nil, fmt.Errorf("drafts.%d.based_on %d: name the revision it was created from, 1 or more and not itself", n, d.BasedOn)
 		}
 	}
+	for _, n := range sortedNumbers(c.Drafts) {
+		d := c.Drafts[n]
+		switch _, published := c.Revisions[n]; {
+		case n < 1:
+			return nil, fmt.Errorf("drafts.%d: a revision number is 1 or more", n)
+		case published:
+			return nil, fmt.Errorf("drafts.%d: revision %d is published (it has a record under revisions), so it isn't a draft", n, n)
+		case d.BasedOn < 1 || d.BasedOn == n:
+			return nil, fmt.Errorf("drafts.%d.based_on %d: name the revision it was created from, 1 or more and not itself", n, d.BasedOn)
+		}
+	}
 	return &c, nil
 }
 

@@ -77,8 +77,8 @@ func TestSchemaInferWritesSchemaAndBinding(t *testing.T) {
 	}
 	schema := viewRead(t, root, inferParserID, "schema.yang")
 	for _, want := range []string{
-		"module example-os-17-3-4a-show-interfaces-brief {",
-		`namespace "urn:example:os:example-os:17-3-4a:show-interfaces-brief";`,
+		"module example-os-show-interfaces-brief {",
+		`namespace "urn:example:os:example-os:show-interfaces-brief";`,
 		"revision 2026-12-02;",
 		"typedef ipv4-address",
 		"leaf mtu {\n        type int64;\n        mandatory true;",
@@ -88,7 +88,7 @@ func TestSchemaInferWritesSchemaAndBinding(t *testing.T) {
 		}
 	}
 	wantTmpl := strings.Replace(inferTemplate, `<group name="interfaces*">`,
-		`<group name="interfaces*" yang="example-os-17-3-4a-show-interfaces-brief:show-interfaces-brief/interfaces">`, 1)
+		`<group name="interfaces*" yang="example-os-show-interfaces-brief:show-interfaces-brief/interfaces">`, 1)
 	if got := viewRead(t, root, inferParserID, "template.ttp"); got != wantTmpl {
 		t.Errorf("template:\n%s\nwant:\n%s", got, wantTmpl)
 	}
@@ -192,7 +192,7 @@ func TestSchemaInferDryRunWritesNothing(t *testing.T) {
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(after, before) {
 		t.Fatalf("--dry-run wrote files:\nbefore %v\nafter %v", before, after)
 	}
-	for _, want := range []string{"would write " + realFile(t, root, inferParserID, "schema.yang"), "module example-os-17-3-4a-show-interfaces-brief {", "would write " + realFile(t, root, inferParserID, "template.ttp"), `yang="example-os-17-3-4a-show-interfaces-brief:show-interfaces-brief/interfaces"`} {
+	for _, want := range []string{"would write " + realFile(t, root, inferParserID, "schema.yang"), "module example-os-show-interfaces-brief {", "would write " + realFile(t, root, inferParserID, "template.ttp"), `yang="example-os-show-interfaces-brief:show-interfaces-brief/interfaces"`} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("dry run stdout lacks %q:\n%s", want, r.stdout)
 		}
@@ -217,7 +217,7 @@ func TestSchemaInferDryRunWritesNothing(t *testing.T) {
 		t.Fatalf("not JSON: %v\n%s", err, r.stdout)
 	}
 	if !out.DryRun || len(out.Files) != 4 || out.Files[0].Path != inferCmd+"/schema/1.yang" || out.Files[1].Path != inferCmd+"/templates/1.ttp" ||
-		out.Module != "example-os-17-3-4a-show-interfaces-brief" || out.Parser != inferParserID || !strings.HasPrefix(out.Files[0].Content, "module ") {
+		out.Module != "example-os-show-interfaces-brief" || out.Parser != inferParserID || !strings.HasPrefix(out.Files[0].Content, "module ") {
 		t.Fatalf("json: %+v", out)
 	}
 	if after := treeSnapshot(t, root); !reflect.DeepEqual(after, before) {
