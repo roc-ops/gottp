@@ -35,8 +35,8 @@ func TestExportBundleRecord(t *testing.T) {
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Fatalf("an unconfirmed export wrote %s: %v", out, err)
 	}
-	r = runIn(t, root, "", "export", "bundle", "--out", out, "--record", "--confirm-incompatible", "example-os-show-arp", "example-os")
-	if r.code != 0 {
+	r = runIn(t, root, "", "export", "bundle", "--out", out, "--record", "--confirm-incompatible", "example-os-show-arp", "--confirm-incompatible", "example-os-show-nothing", "example-os")
+	if r.code != 0 || !strings.Contains(r.stderr, "warning: --confirm-incompatible example-os-show-nothing: the export has no module of that name") || !strings.Contains(r.stdout, "2.0.0: an incompatible change, confirmed") {
 		t.Fatalf("export: %+v", r)
 	}
 	rec := readFile(t, filepath.Join(root, "example-os/commands/show-arp/schema.yaml"))
