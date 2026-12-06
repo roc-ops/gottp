@@ -67,6 +67,8 @@ test('heuristicTemplate keeps to the generated-template rules', () => {
         // checks the lookup's pairs against the legend (the tests of #561).
         const tags = t.match(/<\/?([a-z]+)/g).map(x => x.replace(/[</]/g, ''));
         assert.deepEqual([...new Set(tags)].filter(x => x !== 'lookup'), ['group'], `${fx.name}: tags other than <group> and <lookup>`);
+        // A lookup is a json table with a plain name and no other attribute.
+        (t.match(/<lookup\b[^>]*>/g) || []).forEach(l => assert.match(l, /^<lookup name="[a-z_]+" load="json">$/, `${fx.name}: ${l}`));
         assert.doesNotMatch(t, /_line_|\|\s*(?:ROW|PHRASE)\b|_headers_/, fx.name);
         assert.doesNotMatch(t, /\| *(?:replace|resub|sformat|set|strip|contains|equal|macro|record)\b/, fx.name);
         assert.doesNotMatch(t.replace(/\| *lookup\("[a-z_]+", add_field="[a-z0-9_]+"\)/g, ''), /\| *lookup\b/, fx.name);

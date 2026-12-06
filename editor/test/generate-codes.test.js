@@ -145,6 +145,73 @@ test('copies stay when the double matches can\'t all go: nothing is left out for
     assert.equal((tpl.match(/is variably subnetted/g) || []).length, 3);
 });
 
+const VLANS = " VLAN ID: 1\n VLAN type: Static\n Route interface: Not configured\n Description: VLAN 0001\n Name: VLAN 0001\n Tagged ports:   None\n Untagged ports: \n    Bridge-Aggregation1           Bridge-Aggregation2           \n    Bridge-Aggregation3           Bridge-Aggregation4           \n    Ten-GigabitEthernet1/0/1      \n    Ten-GigabitEthernet1/0/2      \n\n VLAN ID: 100\n VLAN type: Static\n Route interface: Configured\n IPv4 address: 192.0.2.1\n IPv4 subnet mask: 255.255.255.0\n Description: User VLAN\n Name: VLAN_100\n Tagged ports:   \n    Bridge-Aggregation5           Bridge-Aggregation6           \n    Ten-GigabitEthernet1/0/1      \n    Ten-GigabitEthernet1/0/3      \n Untagged ports: None\n\n VLAN ID: 101\n VLAN type: Static\n Route interface: Configured\n IPv4 address: 198.51.100.1\n IPv4 subnet mask: 255.255.255.0\n Description: VLAN 101\n Name: VLAN_101\n Tagged ports:   \n    Bridge-Aggregation7           Bridge-Aggregation8           \n    Ten-GigabitEthernet2/0/35     \n    Ten-GigabitEthernet2/0/37     \n Untagged ports:\n    Ten-GigabitEthernet1/0/46     \n";
+
+const SHARING = "Load Sharing Monitor\nConfig    Current    Agg       Ld Share    Ld Share  Agg   Link    Link Up\nMaster    Master     Control   Algorithm   Group     Mbr   State   Transitions\n==============================================================================\n     2               LACP      L3_L4       2          -      R        0\n                               L3_L4       3          -      R        4\n                               L3_L4       5          -      R        9\n                               L3_L4       6          -      R        0\n    21               LACP      L3_L4       21         -      R        3\n                               L3_L4       24         -      R        8\n    41     41        LACP      L2          41         Y      A        5\n                               L2          43         Y      A        1\n    47               LACP      L3_L4       47         -      R        0\n                               L3_L4       48         -      R        2\n==============================================================================\nLink State: A-Active, D-Disabled, R-Ready, NP-Port not present, L-Loopback\nNumber of load sharing trunks: 4\n";
+
+// Multicast groups from MCAST-TEST-NET (233.252.0.0/24).
+const MROUTES = "IP Multicast Routing Table\nFlags: D - Dense, S - Sparse, B - Bidir Group, s - SSM Group, C - Connected,\n       L - Local, P - Pruned, R - RP-bit set, F - Register flag,\n       T - SPT-bit set, J - Join SPT, M - MSDP created entry,\n       X - Proxy Join Timer Running, A - Candidate for MSDP Advertisement,\n       U - URD, I - Received Source Specific Host Report,\n       Z - Multicast Tunnel, z - MDT-data group sender,\n       Y - Joined MDT-data group, y - Sending to MDT-data group\n       V - RD & Vector, v - Vector\nOutgoing interface flags: H - Hardware switched, A - Assert winner\n Timers: Uptime/Expires\n Interface state: Interface, Next-Hop or VCD, State/Mode\n(*, 233.252.0.1), 00:00:58/00:02:02, RP 192.0.2.1, flags: SJC\n  Incoming interface: FastEthernet0/1, RPF nbr 192.0.2.1\n  Outgoing interface list:\n    Vlan1, Forward/Sparse, 00:00:58/00:02:02\n(*, 233.252.0.2), 00:01:02/00:01:57, RP 192.0.2.1, flags: SJC\n  Incoming interface: FastEthernet0/1, RPF nbr 192.0.2.1\n  Outgoing interface list:\n    Vlan1, Forward/Sparse, 00:01:03/00:01:57\n(*, 233.252.0.3), 00:00:58/00:02:57, RP 192.0.2.1, flags: SJC\n  Incoming interface: FastEthernet0/1, RPF nbr 192.0.2.1\n  Outgoing interface list:\n    Vlan1, Forward/Sparse, 00:00:58/00:02:57\n    Vlan2, Forward/Sparse, 00:00:58/00:02:57\n(*, 233.252.0.4), 00:00:04/stopped, RP 192.0.2.1, flags: SPF\n  Incoming interface: FastEthernet0/1, RPF nbr 192.0.2.1\n  Outgoing interface list: Null\n(198.51.100.44, 233.252.0.5), 00:00:07/00:02:58, flags: FT\n  Incoming interface: Vlan1, RPF nbr 0.0.0.0, Registering\n  Outgoing interface list:\n    FastEthernet0/1, Forward/Dense, 00:00:07/00:00:00\n(*, 233.252.0.6), 3d:14h/00:02:25, RP 192.0.2.1, flags: SJPCL\n  Incoming interface: FastEthernet0/1, RPF nbr 192.0.2.1\n  Outgoing interface list: Null\n";
+
+/**
+ * holders is every record (an object) in out whose own values (not its
+ * child records') include value: where a value landed.
+ */
+function holders(out, value) {
+    const found = [];
+    const walk = x => {
+        if (Array.isArray(x)) return x.forEach(walk);
+        if (!x || typeof x !== 'object') return;
+        if (Object.values(x).some(v => v === value)) found.push(x);
+        Object.values(x).forEach(v => v && typeof v === 'object' && walk(v));
+    };
+    walk(out);
+    return found;
+}
+
+/** within: the records of out holding a key with value key=v, with the records under them. */
+function within(out, key, v) {
+    const found = [];
+    const walk = x => {
+        if (Array.isArray(x)) return x.forEach(walk);
+        if (!x || typeof x !== 'object') return;
+        if (x[key] === v) found.push(x);
+        Object.values(x).forEach(y => y && typeof y === 'object' && walk(y));
+    };
+    walk(out);
+    return found;
+}
+
+// A copy is left out only for a line beside it (#605 review): under the
+// same group, or both top level. A child group's line under another
+// parent reads the lines into whichever record of that parent is open.
+// Each case passes gate 1 only with every value in its own record.
+
+test('no copy is left out for a child line of another parent: ports stay in their VLAN\'s tagged or untagged record (#605)', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, [{ name: 'v', text: VLANS }]);
+    if (!r.gate1.passed) return;
+    const out = r.samples[0].output;
+    const untagged = JSON.stringify(out[0].untagged || []);
+    assert.doesNotMatch(untagged, /Bridge-Aggregation5/, fail);
+}));
+
+test('no copy is left out for a child line of another parent: member ports stay under their trunk (#605)', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, [{ name: 's', text: SHARING }]);
+    if (!r.gate1.passed) return;
+    const out = r.samples[0].output;
+    // Member 24 is trunk 21's: no record of trunk 2 holds it.
+    within(out, 'lacp', 2).forEach(rec => assert.ok(!JSON.stringify(rec).includes('"col2":24'), fail));
+}));
+
+test('no copy is left out for a child line of another parent: an outgoing interface stays under its route (#605)', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, [{ name: 'm', text: MROUTES }]);
+    if (!r.gate1.passed) return;
+    const out = r.samples[0].output;
+    // "FastEthernet0/1, Forward/Dense" is (198.51.100.44, 233.252.0.5)'s.
+    const owner = within(out, 'name', '233.252.0.4');
+    owner.forEach(rec => assert.doesNotMatch(JSON.stringify(rec), /Forward\/Dense/, fail));
+    assert.ok(holders(out, 'Forward/Dense, 00:00:07/00:00:00').length <= 1, fail);
+}));
+
 // --------------------------------------------------- code columns (#605)
 
 test('a code column of any width is one list group, its code one capture reading the legend (#605)', withEngine(async (t, bridge) => {
@@ -152,21 +219,28 @@ test('a code column of any width is one list group, its code one capture reading
     assert.ok(r.gate1.passed, fail);
     const routes = groupOf(tpl, 'routes*');
     assert.ok(routes, fail);
-    // One data group of routes beside the gateway's: no group per code.
+    // One data group of routes beside the gateway's and the summaries':
+    // no group per code.
     const top = [...tpl.matchAll(/^<group name="([^"]+)">/gm)].map(m => m[1]);
-    assert.deepEqual(top.filter(n => n !== 'nexthops*').sort(), ['info', 'routes*'], fail);
+    assert.deepEqual(top.filter(n => n !== 'nexthops*').sort(), ['info', 'routes*', 'summaries*'], fail);
     // A line per route shape, each led by the one code capture.
     const lines = routes.split('\n').filter(l => /^\{\{ protocol \|/.test(l));
     assert.ok(lines.length >= 3, fail);
     assert.ok(lines.every(l => l.startsWith('{{ protocol | re("') && /\| lookup\("codes", add_field="protocol_meaning"\) \| _start_ \}\}/.test(l)), fail);
     assert.match(routes, /\{\{ prefix \| [^}]*\}\} \[\{\{ distance \| DIGIT \| to_int \}\}\/\{\{ metric \| DIGIT \| to_int \}\}\] via \{\{ nexthop \| IP \}\}, \{\{ age \| [^}]*\}\}, \{\{ interface \| [^}]*\}\}/, fail);
     assert.match(routes, /\{\{ prefix \| PREFIX \}\} is directly connected, \{\{ interface \| [^}]*\}\}/, fail);
-    // The summary lines are the void group's: no data line holds them.
-    assert.doesNotMatch(tpl.replace(/<group void="">[\s\S]*?<\/group>/, ''), /subnetted/, fail);
+    // The summary lines are a flat list of their own (#605 review), never
+    // a route's fields: the network's mask reaches the output.
+    assert.doesNotMatch(routes, /subnetted/, fail);
+    assert.match(groupOf(tpl, 'summaries*'), /^ {6}\{\{ network \| IP \| _start_ \}\}\/\{\{ prefix_length \| DIGIT \| to_int \}\} is subnetted, \{\{ subnets \| DIGIT \| to_int \}\} subnets$/m, fail);
     // The gateway's line is a group of its own, one record.
     assert.match(groupOf(tpl, 'info'), /^<group name="info">\nGateway of last resort is \{\{ gateway_last_resort \| IP(?: \| _start_)? \}\} to network \{\{ network \| IP \}\}\nGateway of last resort is \{\{ gateway_last_resort \| re\("[^"]*"\)(?: \| _start_)? \}\}\n<\/group>$/, fail);
 
     const out = r.samples.map(s => s.output[0]);
+    // "O E1 192.0.2.1" (no mask of its own) under "192.0.2.0/32 is
+    // subnetted, 1 subnets": the /32 is in the output.
+    assert.deepEqual(out[2].summaries, [{ network: '192.0.2.0', prefix_length: 32, subnets: 1 }, { network: '198.51.100.0', prefix_length: 24, subnets: 13, masks: 5 }], fail);
+    assert.ok(out[2].routes.some(x => x.prefix === '192.0.2.1' && x.protocol === 'O E1'), fail);
     const r2 = out[1].routes;
     assert.deepEqual(r2.map(x => x.protocol), ['O*E2', 'O E1', 'C', 'L', 'C', 'L', 'O IA', 'C', 'L'], fail);
     const ia = r2.find(x => x.protocol === 'O IA');
@@ -219,6 +293,38 @@ test('a code column needs the legend\'s keys: words that are no keys lead no cod
     assert.match(t2, /<group name="routes\*">\n\{\{ protocol \| re\("\[\*RSX\]\{1,4\}\(\?: \+\[\*RSX\]\{1,3\}\)\?"\) \| lookup\("codes", add_field="protocol_meaning"\) \| _start_ \}\} \{\{ prefix \| IP \}\} \{\{ interface \| [^}]*\}\}\n<\/group>/);
 });
 
+const MASKED = "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP\n       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area\n       E1 - OSPF external type 1, E2 - OSPF external type 2, V - VPN\n       * - candidate default, U - per-user static route\n\nGateway of last resort is 192.0.2.2 to network 0.0.0.0\n\nS*       0.0.0.0 0.0.0.0 [1/0] via 192.0.2.2, outside\nO E1     198.51.100.0 255.255.255.0 [110/21] via 203.0.113.1, 3w1d, inside\nC        203.0.113.0 255.255.255.0 is directly connected, inside\nL        203.0.113.108 255.255.255.255 is directly connected, inside\nC        192.0.2.0 255.255.255.0 is directly connected, outside\nL        192.0.2.108 255.255.255.255 is directly connected, outside\nC        198.51.100.128 255.255.255.128 is directly connected, routing\nS        Server1 255.255.255.255 [1/0] via 192.0.2.12, outside\nS        198.51.100.82 255.255.255.255 [1/0] via 192.0.2.46, outside\n";
+
+const COMMENTED = "Codes: C - Connected, S - Static, R - RIP, B - BGP (D - Default),\n       O - OSPF IntraArea (IA - InterArea, E - External, N - NSSA)\n       A - Aggregate, K - Kernel Remnant, H - Hidden, P - Suppressed\n\nS         0.0.0.0/0           via 192.0.2.1, eth1-02.122, cost 0, age 4238351\n                                  default\nS         198.51.100.0/24     via 192.0.2.254, eth1-01.100, cost 0, age 4238351\n                                  Comment-static-Route-1\nC         192.0.2.0/24        is directly connected, eth1.111\n                                  Comment-Network-1\nC         203.0.113.0/24      is directly connected, eth1.112\n";
+
+test('one field name is one column on every line: the destination is prefix, a name or an address, and the interface is interface (#605 review)', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, [{ name: 'a', text: MASKED }]);
+    assert.ok(r.gate1.passed, fail);
+    const routes = r.samples[0].output[0].routes;
+    // One record per row: no two lines read one row.
+    assert.equal(routes.length, 9, fail);
+    assert.ok(routes.every(x => x.prefix !== undefined), fail);
+    assert.equal(routes.find(x => x.protocol === 'S*').prefix, '0.0.0.0', fail);
+    assert.ok(routes.some(x => x.prefix === 'Server1'), fail);
+    assert.deepEqual([...new Set(routes.map(x => x.interface))].sort(), ['inside', 'outside', 'routing'], fail);
+    // No field holds both a destination and an interface.
+    Object.keys(routes[0]).forEach(k => {
+        const vs = routes.map(x => x[k]).filter(v => v !== undefined);
+        assert.ok(!(vs.includes('outside') && vs.includes('203.0.113.0')), `${k}: ${vs}\n${fail}`);
+    });
+}));
+
+test('a value is not named from a word that labels the next value, and a comment under a route is no next hop (#605 review)', withEngine(async (t, bridge) => {
+    const { tpl, r, fail } = await check(bridge, [{ name: 'c', text: COMMENTED }]);
+    assert.ok(r.gate1.passed, fail);
+    const routes = r.samples[0].output[0].routes;
+    assert.equal(routes.length, 4, fail);
+    // "eth1-02.122, cost 0": cost is 0, not the interface before it.
+    assert.deepEqual(routes.filter(x => x.cost !== undefined).map(x => x.cost), [0, 0], fail);
+    assert.ok(!routes.some(x => x.nexthops), fail);
+    assert.doesNotMatch(tpl, /nexthops/, fail);
+}));
+
 test('captures glued into one word are written with no space and matched as one word (#605)', () => {
     const { simMatch } = gc._internal;
     const tl = {
@@ -232,4 +338,14 @@ test('captures glued into one word are written with no space and matched as one 
     assert.deepEqual(simMatch(tl, '[110/2] via 192.0.2.1'), ['110', '2', '192.0.2.1']);
     assert.equal(simMatch(tl, '[110/x] via 192.0.2.1'), null);
     assert.equal(simMatch(tl, '[110 /2] via 192.0.2.1'), null);
+});
+
+test('a statement\'s words value takes words each with a letter: a name with a digit, never a number or an address (#605 review)', () => {
+    const { simMatch } = gc._internal;
+    const tl = { indent: '', parts: [{ lit: 'if-match' }, { name: 'if_match', type: 'cell', letters: true }] };
+    assert.deepEqual(simMatch(tl, 'if-match ip address prefix-list PL_10'), ['ip address prefix-list PL_10']);
+    assert.equal(simMatch(tl, 'if-match cost 10'), null);
+    const gw = { indent: '', parts: [{ lit: 'Gateway' }, { lit: 'is' }, { name: 'gateway', type: 'cell', letters: true }] };
+    assert.deepEqual(simMatch(gw, 'Gateway is not set'), ['not set']);
+    assert.equal(simMatch(gw, 'Gateway is 192.0.2.1 to network 0.0.0.0'), null);
 });

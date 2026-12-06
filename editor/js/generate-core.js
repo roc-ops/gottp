@@ -134,12 +134,13 @@
     //    with a line per shape, the code one capture reading the legend,
     //    "[a/b]" two glued numbers (distance, metric), next-hop lines
     //    under a row a child list group and summary lines among the rows
-    //    void; a statement's value of an address on some lines and words
-    //    on others is a line of each. The check of version 15 leaves out a
-    //    second group's copy of lines another group's start line reads
-    //    with every value (the double matches it kept: two copies of one
-    //    table's rows), when that leaves no sample line read by two groups
-    //    and none unread.
+    //    a flat list group of their own (the mask kept), one field name one
+    //    column; a statement's value led by an address or number on some
+    //    lines and words on others is a line of each. The check of version
+    //    15 leaves out a second group's copy of lines that a start line
+    //    beside it (same parent, or top level) reads with every value (the
+    //    double matches it kept: two copies of one table's rows), when that
+    //    leaves no sample line read by two groups and none unread.
     const GENERATOR_VERSION = 'generate-core/23';
 
     // ------------------------------------------------------------ samples
@@ -267,8 +268,10 @@
     // no conversion: to_float fails on the empty string.
     const OPT = Object.assign({}, SIM, { mac: '[0-9a-fA-F]{2,4}(?:[:.-][0-9a-fA-F]{2,4}){2,5}' });
     /** cellRegex is a table cell's pattern of lo to hi words one space apart. */
-    function cellRegex([lo, hi], noDigit, noEq) {
-        const w = noDigit ? '[^\\s\\d]+' : noEq ? '[^\\s=]+' : '\\S+';
+    function cellRegex([lo, hi], noDigit, noEq, letters) {
+        // (letters: each word holds a letter, #605 review: "PL_10" is one,
+        // "10" and "192.0.2.1" are not.)
+        const w = letters ? '[^\\s]*[A-Za-z][^\\s]*' : noDigit ? '[^\\s\\d]+' : noEq ? '[^\\s=]+' : '\\S+';
         if (hi === Infinity) return `${w}(?: ${w}){${lo - 1},}`;
         return lo === hi ? `${w}(?: ${w}){${lo - 1}}` : `${w}(?: ${w}){${lo - 1},${hi - 1}}`;
     }
@@ -2030,7 +2033,7 @@
             // optional: a <vars> regex read as re("OPT_MAC") (#561).
             else if (p.opt && p.type === 'mac' && tl.vars) cap = ` | re("${OPT_MAC}")`;
             else if (p.opt) cap = reArg(`(?:${p.type === 're' ? p.re : OPT[p.type]})?`);
-            else if (p.type === 'cell' && (p.words || p.noDigit || p.noEq)) cap = reArg(cellRegex(p.words || [1, Infinity], p.noDigit, p.noEq));
+            else if (p.type === 'cell' && (p.words || p.noDigit || p.noEq || p.letters)) cap = reArg(cellRegex(p.words || [1, Infinity], p.noDigit, p.noEq, p.letters));
             else cap = p.type === 're' ? reArg(p.re) : CAPTURE[p.type];
             // A key with a digit is captured (its digits are then inside a
             // variable for gate 1), glued to its "=" and value (#519).
@@ -2282,6 +2285,8 @@
                 const [lo, hi] = p.words || [1, Infinity];
                 // (A cell of words with no digit, #520, ends before one.)
                 if (p.noDigit) for (let k = ti; k < end; k++) if (/\d/.test(toks[k].text)) end = k;
+                // (A cell of words each with a letter, #605 review.)
+                if (p.letters) for (let k = ti; k < end; k++) if (!/[A-Za-z]/.test(toks[k].text)) end = k;
                 // (A key=value row's flags, #519, end before a word with "=".)
                 if (p.noEq) for (let k = ti; k < end; k++) if (toks[k].text.includes('=')) end = k;
                 for (let e = Math.min(end, ti + hi); v && e >= ti + lo; e--) {
@@ -2775,8 +2780,12 @@
             // one capture of words with no digit under the first value's
             // name, so neither line matches the other's and no value holds
             // two. (Values of one word count only.)
+            // (Led by an address or a number: "v4 example.com" is a name,
+            // "set (10 sec)" a state, #605 review.)
+            const numeric = t => /^(?:ip|prefix|int|sint|float)$/.test(tokType(affixOf(t.text).core));
             const valued = rest.filter(r => r.some(t => /\d/.test(t.text)));
-            if (!cluster.kv && !tail && valued.length > 0 && valued.length < rest.length && rest.every(r => r.length > 0) &&
+            const leadsValue = valued.every(r => numeric(r[0]));
+            if (!cluster.kv && !tail && leadsValue && valued.length > 0 && valued.length < rest.length && rest.every(r => r.length > 0) &&
                 valued.every(r => r.length === valued[0].length && r.length > 1) && !rest.some(r => r.some(t => UNSAFE.test(t.text)))) {
                 const parts = leadParts.slice();
                 let firstName = '';
@@ -2792,7 +2801,9 @@
                     parts.push(part);
                 }
                 const lines = cluster.lines.filter((l, k) => valued.includes(rest[k]));
-                const words = { name: firstName, type: 'cell', noDigit: true };
+                // (Each word with a letter: a name with a digit, "PL_10",
+                // is a word here, and no address or number is.)
+                const words = { name: firstName, type: 'cell', letters: true };
                 // The lines of a list group of their own: each starts a
                 // record, or one with no line of the other before it is lost.
                 if (group.list && group.lines.length === 0) parts.find(isVar).start = words.start = true;
@@ -3247,7 +3258,7 @@
         const coded = codeTable(ctx, all);
         const perSample = all.map(lines => structure(coded ? lines.filter(L => !coded.taken.has(L)) : lines, 0));
         const top = buildLevel(ctx, perSample.map(items => [items]), 1);
-        if (coded) placeGroup(top, coded.group, coded.first, all);
+        if (coded) [{ group: coded.group, first: coded.first }].concat(coded.extra).forEach(x => placeGroup(top, x.group, x.first, all));
         return { ctx, groups: top, all };
     }
 
@@ -3318,12 +3329,13 @@
      * value (next hops: "[110/2] via …" under "O 203.0.113.4/30"), are
      * records of a child list group. Lines among the rows, deeper than
      * them, that are neither ("10.0.0.0/8 is variably subnetted, 2
-     * subnets, 2 masks": a summary over the rows after it) go to the void
-     * group, never to another record. Rows under a header line aligned
+     * subnets, 2 masks": a summary over the rows after it) are records of
+     * a flat list group of their own (network, prefix_length, subnets,
+     * masks), never fields of another record. Rows under a header line aligned
      * with them are left to the table the header slices. Needs two rows or
      * more. Returns
-     * {group, taken: the lines it reads or voids, first: its first row},
-     * or null.
+     * {group, taken: the lines it reads, first: its first row, extra:
+     * [{group, first}] the summaries' group}, or null.
      */
     function codeTable(ctx, all) {
         const keys = legendKeys(all);
@@ -3353,6 +3365,13 @@
         }));
         if (headed) return null;
         const taken = new Set(rows.keys());
+        // A next-hop line holds an address, or a word the rows hold as
+        // text ("via"): not a comment under a route ("Comment-Network-1").
+        const rowWords = new Set([...rows.keys()].flatMap(L => L.tokens.slice(rows.get(L)).map(t => t.text).filter(w => !/\d/.test(w) && isAnchor(w))));
+        const hopLike = L => L.tokens.some(t => {
+            const c = affixOf(t.text).core;
+            return IPV4.test(c) || PREFIX4.test(c) || isIPv6(c) || rowWords.has(t.text);
+        });
         const under = new Map(); // row → its next-hop lines
         const voided = [];
         all.forEach(lines => {
@@ -3368,7 +3387,7 @@
                 const prev = lines[i - 1];
                 const t0 = L.tokens[0];
                 if (row && prev && (prev === row || under.get(row).includes(prev)) && L.kind === 'data' && !L.legend &&
-                    L.indent.length > row.tokens[rows.get(row)].start && !/^(?:ip|prefix)$/.test(tokType(t0.text))) {
+                    L.indent.length > row.tokens[rows.get(row)].start && !/^(?:ip|prefix)$/.test(tokType(t0.text)) && hopLike(L)) {
                     under.get(row).push(L);
                     taken.add(L);
                     return;
@@ -3389,37 +3408,39 @@
             lines.forEach(L => (L.kind === 'blank' ? end() : run.push(L)));
             end();
         });
-        // One void line per summary shape: lines that differ only in
-        // their digits are one line to TTP, whose literal digits match any.
-        const reps = new Map();
-        voided.forEach(L => {
-            taken.add(L);
-            const k = L.indent + L.body.replace(/\d+/g, '#').replace(/\s+/g, ' ');
-            if (!reps.has(k)) {
-                reps.set(k, L);
-                addVoid(ctx, L, false);
-            } else if (ctx.voidTextOf && ctx.voidTextOf.has(reps.get(k))) {
-                ctx.voidLines.push(L);
-                ctx.voidTextOf.set(L, ctx.voidTextOf.get(reps.get(k)));
-                ctx.voidWhy.set(L, 'other');
-            }
-        });
+        voided.forEach(L => taken.add(L));
         const restOf = L => L.tokens.slice(rows.get(L) || 0);
         const lead = [...rows.keys()][0];
-        const isRoute = [...rows.keys()].every(L => /^(?:ip|prefix)$/.test(tokType(affixOf(restOf(L)[0].text).core)) || isIPv6(affixOf(restOf(L)[0].text).core.replace(/\/\d+$/, '')));
+        // Routes when most rows' first value is an address or prefix (a
+        // host name may stand for one: "S  Server1 255.255.255.255 …").
+        const addr = L => {
+            const c = affixOf(restOf(L)[0].text).core;
+            return /^(?:ip|prefix)$/.test(tokType(c)) || isIPv6(c.replace(/\/\d+$/, ''));
+        };
+        const isRoute = [...rows.keys()].filter(addr).length * 2 > rows.size;
         const g = newGroup(groupName(ctx, isRoute ? 'routes' : 'rows'), true);
         const chars = new Set([...keys].join(''));
         const cls = `[${[...chars].sort().map(c => c.replace(/[\]\\^-]/g, '\\$&')).join('')}]`;
         const codeRe = `${cls}{1,4}(?: +${cls}{1,3})?`;
         const code = { name: uniqueName(g, isRoute ? 'protocol' : 'code'), type: 're', re: codeRe, span: true, code: true, start: true };
-        g.lines = codeLines(g, [...rows.keys()], restOf, code);
+        g.lines = codeLines(g, [...rows.keys()], restOf, code, { first: isRoute ? 'prefix' : 'value', route: isRoute });
         const hops = [...under.values()].flat();
         if (hops.length) {
             const c = newGroup(groupName(ctx, isRoute ? 'nexthops' : 'entries'), true);
-            c.lines = codeLines(c, hops, L => L.tokens, null);
+            c.lines = codeLines(c, hops, L => L.tokens, null, { route: isRoute });
             g.children.push(c);
         }
-        return { group: g, taken, first: lead };
+        // Summary lines (#605 review): a flat list of their own, so a
+        // summary's mask reaches the output ("4.0.0.0/16 is subnetted"
+        // over "4.4.0.0 [110/20] …"); a parent record would drop the rows
+        // before the first summary.
+        const extra = [];
+        if (voided.length) {
+            const sg = newGroup(groupName(ctx, 'summaries'), true);
+            sg.lines = codeLines(sg, voided, L => L.tokens, null, { split: true, counter: true });
+            extra.push({ group: sg, first: voided[0] });
+        }
+        return { group: g, taken, first: lead, extra };
     }
 
     /**
@@ -3433,7 +3454,7 @@
      * before it. A name is the same on every line, and each line's first
      * capture starts a record.
      */
-    function codeLines(g, lines, restOf, code) {
+    function codeLines(g, lines, restOf, code, opts = {}) {
         const PAIR = /^\[(\d+)\/(\d+)\](,?)$/;
         // A value's kind in a shape: an address, "[a/b]", an age, an
         // interface, another value with a digit.
@@ -3444,7 +3465,9 @@
             if (CLOCK.test(c) || DURATION.test(c)) return 't';
             return ifName(c) ? 'i' : 'd';
         };
-        const shape = L => restOf(L).map(t => (/\d/.test(t.text) || UNSAFE.test(t.text) ? `#${kind(t.text)}|${affixOf(t.text).pre}|${affixOf(t.text).suf}` : t.text));
+        // (The first value is one column whatever its kind, when the
+        // group names it: a route's destination is an address or a name.)
+        const shape = L => restOf(L).map((t, j) => (/\d/.test(t.text) || UNSAFE.test(t.text) || (j === 0 && opts.first) ? `#${j === 0 && opts.first ? 'v' : kind(t.text)}|${affixOf(t.text).pre}|${affixOf(t.text).suf}` : t.text));
         const shapes = new Map();
         lines.forEach(L => {
             const k = L.indent + '\u0000' + shape(L).join(' ');
@@ -3461,7 +3484,10 @@
                 const y = list[b];
                 if (!x || !y || x.indent !== y.indent || x.words.length !== y.words.length) continue;
                 const diff = x.words.map((w, k) => k).filter(k => x.words[k] !== y.words[k]);
-                const plain = k => !x.words[k].startsWith('#') && !y.words[k].startsWith('#');
+                // (A word, or a word slot an earlier merge made: "inside"
+                // joins "outside" and "routing" there.)
+                const wordy = w => !w.startsWith('#') || w === '#';
+                const plain = k => wordy(x.words[k]) && wordy(y.words[k]);
                 if (diff.length !== 1 || !plain(diff[0]) || !x.words.some((w, k) => k !== diff[0] && isAnchor(w) && !w.startsWith('#'))) continue;
                 x.lines.push(...y.lines);
                 x.words = x.words.map((w, k) => (k === diff[0] ? '#' : w));
@@ -3484,8 +3510,21 @@
             for (let j = 0; j < n; j++) {
                 const toks = ls.map(L => restOf(L)[j]);
                 const vals = toks.map(t => t.text);
-                if (!/\d/.test(vals[0]) && !UNSAFE.test(vals[0]) && vals.every(v => v === vals[0])) {
+                // A route's last word after a "," (", outside"): its
+                // interface, by its name, though every row has the same.
+                const before = parts[parts.length - 1];
+                // (After a value and its ",", or a state word's: "connected,".)
+                const afterComma = before && (before.lit !== undefined ? /,$/.test(before.lit) && VALUE_WORDS.has(before.lit.slice(0, -1).toLowerCase()) : /,$/.test(before.suffix || ''));
+                const iface = opts.route && j === n - 1 && j > 0 && afterComma && !vals.some(v => /\d/.test(v) || UNSAFE.test(v) || / /.test(v));
+                if (!iface && !/\d/.test(vals[0]) && !UNSAFE.test(vals[0]) && vals.every(v => v === vals[0])) {
                     parts.push({ lit: vals[0] });
+                    continue;
+                }
+                // A prefix split at its "/" (opts.split): the network and its
+                // length, two glued captures.
+                if (opts.split && vals.every(v => PREFIX4.test(v))) {
+                    parts.push({ name: name(j === 0 ? 'network' : 'prefix'), type: 'ip', suffix: '/' });
+                    parts.push({ name: name('prefix_length'), type: 'int', glue: true });
                     continue;
                 }
                 if (vals.every(v => PAIR.test(v))) {
@@ -3508,15 +3547,22 @@
                         const w = snake(nameWord(parts[b]));
                         if (w && !STOPWORDS.has(w)) return w;
                     }
+                    // (Not a word that labels the value after it: ", cost 0".)
                     const after = restOf(ls[0])[j + 1];
-                    const w = after && !/\d/.test(after.text) ? snake(nameWord({ lit: after.text })) : '';
+                    const then = restOf(ls[0])[j + 2];
+                    const w = after && !/\d/.test(after.text) && !(then && /\d/.test(then.text)) ? snake(nameWord({ lit: after.text })) : '';
                     return w && !STOPWORDS.has(w) ? w : '';
                 };
                 let want;
-                if (j === 0 && (kind === 'ip' || kind === 'prefix' || bare.every(v => IPV4.test(v) || PREFIX4.test(v)))) want = 'prefix';
+                if (j === 0 && opts.first) want = opts.first;
+                else if (j === 0 && (kind === 'ip' || kind === 'prefix' || bare.every(v => IPV4.test(v) || PREFIX4.test(v)))) want = 'prefix';
                 else if (/^via$/i.test(prev) && (kind === 'ip' || part.type === 'ip')) want = 'nexthop';
                 else if (kind === 'age' || bare.every(v => CLOCK.test(v) || DURATION.test(v))) want = 'age';
                 else if (kind === 'interface' || bare.every(ifName)) want = 'interface';
+                else if (iface) want = 'interface';
+                // A count named by the word after it ("2 subnets", "2 masks",
+                // opts.counter).
+                else if (opts.counter && /^\d+$/.test(bare[0]) && restOf(ls[0])[j + 1] && !/\d/.test(restOf(ls[0])[j + 1].text)) want = snake(nameWord({ lit: restOf(ls[0])[j + 1].text })) || label() || 'value';
                 else want = kind || label() || 'value';
                 // An age or an interface takes its kind's shape: a line of
                 // one never reads the other's row of its word count.
@@ -3528,6 +3574,23 @@
             if (first) first.start = true;
             out.push({ indent: ls[0].indent, parts, src: ls });
         });
+        // One name, one column (#605 review): a capture named for no label
+        // (value, value_2) takes the name a capture of another line has
+        // between the same neighbours (the literal text or capture name
+        // before and after it), when its own line has no such name.
+        const generic = p => /^value(?:_\d+)?$/.test(p.name);
+        const around = (tl, k) => {
+            const side = q => (!q ? '$' : q.lit !== undefined ? q.lit : `{${q.name}}`);
+            return `${side(tl.parts[k - 1])}|${side(tl.parts[k + 1])}`;
+        };
+        const named = new Map();
+        out.forEach(tl => tl.parts.forEach((p, k) => {
+            if (isVar(p) && !generic(p) && !p.code) named.set(around(tl, k), p.name);
+        }));
+        out.forEach(tl => tl.parts.forEach((p, k) => {
+            const want = isVar(p) && generic(p) && named.get(around(tl, k));
+            if (want && !tl.parts.some(q => isVar(q) && q.name === want)) p.name = want;
+        }));
         return out;
     }
 
@@ -7127,7 +7190,13 @@
                     const have = new Set(simKeep(x.tl, L.raw) || []);
                     return (simKeep(e.tl, L.raw) || []).every(v => v === '' || have.has(v));
                 };
-                const spare = e => e.g !== VOID_GROUP && reads.get(e).every(L => (used.get(L) || []).some(x => x.g !== e.g && starts(x) && keepsValues(x, e, L))) &&
+                // (Beside the copy, as readsAlso's line is: under the same
+                // group, or both top level; or a top-level list's, whose
+                // records need no other open. A child group's line under
+                // another parent would read the lines into whichever
+                // record of that parent is open.)
+                const beside = (x, e) => parentOf.get(x.g) === parentOf.get(e.g) || (!parentOf.get(x.g) && x.g.list);
+                const spare = e => e.g !== VOID_GROUP && reads.get(e).every(L => (used.get(L) || []).some(x => x.g !== e.g && beside(x, e) && starts(x) && keepsValues(x, e, L))) &&
                     !(opens(e) && (e.g.lines.length > 1 || e.g.children.length > 0));
                 const rank = e => [e.tl.parts.some(p => p.join) ? 0 : 1, -genericNames(e.tl), opens(e) ? 1 : 0, ownCount(e)];
                 const before = (a, b) => {
