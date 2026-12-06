@@ -216,9 +216,9 @@ func TestFakeNeverItself(t *testing.T) {
 	}
 }
 
-func TestAnonymizerRulesVersion2(t *testing.T) {
-	if guard.AnonymizerRulesVersion != 2 {
-		t.Errorf("AnonymizerRulesVersion = %d, want 2", guard.AnonymizerRulesVersion)
+func TestAnonymizerRulesVersion3(t *testing.T) {
+	if guard.AnonymizerRulesVersion != 3 {
+		t.Errorf("AnonymizerRulesVersion = %d, want 3", guard.AnonymizerRulesVersion)
 	}
 }
 

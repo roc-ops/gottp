@@ -191,9 +191,240 @@ func patternHits(line string) []hit {
 		}
 		out = append(out, hit{col: m[0], value: v, kind: KindEmail})
 	}
+	out = append(out, bareMACHits(line)...)
+	out = append(out, dottedHostHits(line, out)...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].col < out[j].col })
 	return out
 }
+
+// macBareRe is a MAC written as 12 hex digits with no separators
+// (3c22fb102030); bareMACHits decides which runs are one.
+var macBareRe = regexp.MustCompile(`[0-9A-Fa-f]{12}`)
+
+// uuidHeadRe is what comes before the last group of a UUID
+// (550e8400-e29b-41d4-a716-), whose 12 hex digits are no MAC.
+var uuidHeadRe = regexp.MustCompile(`[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-$`)
+
+// bareMACHits finds the MACs of a line written as 12 bare hex digits
+// (3c22fb102030, 3C22FB102030). The run must stand alone as a token: no
+// letter, digit or "_" right before or after it, so it is no part of a
+// longer hex or alphanumeric run (a hash, a serial, 0x3c22fb102030), and
+// it is not a UUID's last group. It must hold a hex letter and a decimal
+// digit, so a plain 12-digit number (a counter, a timestamp) and a word
+// (deadbeefcafe) never match. The MACs the guard never flags (all zeros,
+// multicast and broadcast, the documentation block) are left out.
+func bareMACHits(line string) []hit {
+	var out []hit
+	for _, m := range macBareRe.FindAllStringIndex(line, -1) {
+		s, e := m[0], m[1]
+		if s > 0 && (isAlnum(line[s-1]) || line[s-1] == '_') {
+			continue
+		}
+		if e < len(line) && (isAlnum(line[e]) || line[e] == '_') {
+			continue
+		}
+		v := line[s:e]
+		if !strings.ContainsAny(v, "0123456789") || !strings.ContainsAny(strings.ToLower(v), "abcdef") {
+			continue
+		}
+		if uuidHeadRe.MatchString(line[:s]) {
+			continue
+		}
+		if neverFlaggedMAC(macBytes(v)) {
+			continue
+		}
+		out = append(out, hit{col: s, value: v, kind: KindMAC})
+	}
+	return out
+}
+
+// dottedHostRe is a candidate dotted host name in text: labels of letters,
+// digits, inner "-" and "_" (_sip._tcp), joined by single dots.
+var dottedHostRe = regexp.MustCompile(`[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?(?:\.[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?)+`)
+
+// dottedHostHits finds the dotted host names of a line of text
+// (core1.acme-cable.net, kind hostname). A candidate is a whole dotted
+// token (nothing but a final "." of a sentence or a root after it, and no
+// letter, digit, "-", "_" or "." before it) of three labels or more whose
+// last label is letters only, 2 to 63 of them (TLD-like) and whose first
+// label holds a letter; or of two labels (acme-cable.net, an operator's
+// own domain) whose last is a domain's top-level domain (domainTLD) and
+// no file extension (shortFileExts: notes.md, libv2lin.so). So a dotted version (7.0.3.I7, 16.12.04), an
+// interface and its subinterface (Gi0/0.100, Bundle-Ether1.10), an OID and
+// an address are no candidates. Left out: a name whose last label is a
+// common file extension (fileExts: nxos.9.3.8.bin, image.SPA.bin), a
+// documentation name (documentationDomain), a vendor's public host name
+// (publicHosts: www.cisco.com), and a name inside an email or a value
+// another rule found on the line (prior).
+func dottedHostHits(line string, prior []hit) []hit {
+	var out []hit
+	for _, m := range dottedHostRe.FindAllStringIndex(line, -1) {
+		s, e := m[0], m[1]
+		if s > 0 && (isAlnum(line[s-1]) || strings.IndexByte("-_.", line[s-1]) >= 0) {
+			continue
+		}
+		if e < len(line) && (isAlnum(line[e]) || line[e] == '-' || line[e] == '_') {
+			continue
+		}
+		if e+1 < len(line) && line[e] == '.' && (isAlnum(line[e+1]) || line[e+1] == '-' || line[e+1] == '_') {
+			continue
+		}
+		v := line[s:e]
+		labels := strings.Split(v, ".")
+		if len(labels) < 2 || !dottedHostName(labels) {
+			continue
+		}
+		if last := strings.ToLower(labels[1]); len(labels) == 2 && (!domainTLD(last) || shortFileExts[last]) {
+			continue
+		}
+		if documentationDomain(v) || publicHosts[strings.ToLower(v)] || within(s, len(v), prior) {
+			continue
+		}
+		out = append(out, hit{col: s, value: v, kind: KindHostname})
+	}
+	return out
+}
+
+// publicHosts are vendors' public host names that devices print in their
+// banners and version text (Cisco's "http://www.cisco.com/techsupport",
+// the GPL notices' www.gnu.org), and their two-label domains (cisco.com,
+// opensource.org): they name the vendor, not the network, and are left
+// out of the dotted host name rule.
+var publicHosts = map[string]bool{
+	"www.cisco.com": true, "smartreceiver.cisco.com": true, "tools.cisco.com": true,
+	"www.gnu.org": true, "www.opensource.org": true, "www.fsf.org": true,
+	"www.juniper.net": true, "www.arista.com": true, "www.huawei.com": true,
+	"www.extremenetworks.com": true, "www.al-enterprise.com": true, "www.arubanetworks.com": true,
+	"www.paloaltonetworks.com": true, "www.fortinet.com": true, "www.nokia.com": true,
+	"cisco.com": true, "gnu.org": true, "opensource.org": true, "fsf.org": true,
+	"juniper.net": true, "arista.com": true, "huawei.com": true, "extremenetworks.com": true,
+	"al-enterprise.com": true, "arubanetworks.com": true, "paloaltonetworks.com": true,
+	"fortinet.com": true, "nokia.com": true,
+}
+
+// dottedHostName reports whether the labels of a dotted token read as a
+// host name (see dottedHostHits): its last label is letters only, 2 to 63
+// of them, and no file extension (fileExts); its first label holds a
+// letter; no label is all digits (a version: VOSS8K.4.2.2.0.GA,
+// x530-5.5.3-0.1.rel); it isn't hex groups shaped like a Cisco MAC
+// (ffff.ffff.ffff, 01aa.aaaa.aaaa.aa); and either its last label is a
+// known top-level domain or internal suffix (knownTLD: com, net, uk, zz,
+// local, corp, ...) or another label holds a digit or "-" (nyc-dc-d01.ntc.lab),
+// so a dotted key path (system.name.len, lxc.cgroup.devices.allow) isn't
+// one.
+func dottedHostName(labels []string) bool {
+	last := labels[len(labels)-1]
+	if len(last) < 2 || len(last) > 63 {
+		return false
+	}
+	for i := 0; i < len(last); i++ {
+		if c := last[i] | 0x20; c < 'a' || c > 'z' {
+			return false
+		}
+	}
+	lower := strings.ToLower(last)
+	if fileExts[lower] {
+		return false
+	}
+	if !strings.ContainsFunc(labels[0], isLetterRune) {
+		return false
+	}
+	ciscoMAC := true
+	for i, l := range labels {
+		if allDigits(l) {
+			return false
+		}
+		if !allHex(l) || (i < len(labels)-1 && len(l) != 4) {
+			ciscoMAC = false
+		}
+	}
+	if ciscoMAC {
+		return false
+	}
+	if knownTLD(lower) {
+		return true
+	}
+	for _, l := range labels[:len(labels)-1] {
+		if strings.ContainsAny(l, "0123456789-") {
+			return true
+		}
+	}
+	return false
+}
+
+func isLetterRune(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' }
+
+// knownTLD reports whether a last label (lower case) is a known top-level
+// domain or a suffix networks use inside: the ones the anonymizer keeps
+// (keptTLDs: the generic ones, the country codes and the special-use
+// names), the dashed host name rule's suffixes (domainSuffixes: local,
+// lan, corp, internal, ...), zz (the fixtures' invented one) and
+// moreTLDs.
+func knownTLD(l string) bool {
+	return publicTLD(l) || domainSuffixes[l] || internalSuffixes[l]
+}
+
+// publicTLD reports whether a last label (lower case) is a top-level
+// domain of the public DNS (or zz, the fixtures' invented country code):
+// the ones the anonymizer keeps (keptTLDs) and moreGTLDs.
+func publicTLD(l string) bool {
+	return keptTLDs[l] || moreGTLDs[l] || l == "zz"
+}
+
+// domainTLD reports whether a last label (lower case) makes a two-label
+// token a domain (acme-cable.net, rob.se): a top-level domain the
+// anonymizer keeps (keptTLDs: com, net, org, edu, gov, mil, int, arpa and
+// the country codes), less the country codes that are English words or
+// common abbreviations in variable names (keyWordTLDs: as, id, in, is,
+// ...), or zz. A dotted variable path (interfaces.name, bgp.as,
+// system.id, ver.dev) in a manifest's sensitive map or a template is no
+// domain, so the word-like generic domains (moreGTLDs: name, dev, app,
+// ...) aren't taken either.
+func domainTLD(l string) bool {
+	return l == "zz" || (keptTLDs[l] && !keyWordTLDs[l])
+}
+
+// keyWordTLDs are country codes that are English words or abbreviations
+// common as the last part of a dotted variable path (bgp.as, system.id).
+var keyWordTLDs = map[string]bool{
+	"as": true, "at": true, "by": true, "do": true, "id": true, "in": true, "is": true,
+	"it": true, "me": true, "my": true, "no": true, "so": true, "to": true, "us": true,
+}
+
+// moreGTLDs are common generic top-level domains beyond keptTLDs.
+var moreGTLDs = map[string]bool{
+	"info": true, "biz": true, "name": true, "pro": true, "cloud": true, "app": true, "dev": true,
+	"online": true, "site": true, "tech": true, "network": true, "systems": true, "services": true,
+}
+
+// internalSuffixes are more last labels networks use inside, beyond
+// domainSuffixes.
+var internalSuffixes = map[string]bool{
+	"mgmt": true, "lab": true, "priv": true, "private": true, "domain": true, "office": true,
+}
+
+// shortFileExts are file extensions that are also country-code top-level
+// domains. A two-label name ending in one is a file (notes.md, setup.py,
+// libv2lin.so, AR610-V300R021C00SPC200.cc), not a domain; a name of three
+// labels or more ending in one is still a host name.
+var shortFileExts = map[string]bool{"md": true, "py": true, "sh": true, "pl": true, "ps": true, "so": true, "cc": true, "rs": true}
+
+// fileExts are file extensions: a dotted token ending in one is a file
+// name, not a host name. Extensions that are also country-code top-level
+// domains (sh, py, pl, so, md, ps, ...) are not listed: a host name under
+// them would be missed.
+var fileExts = func() map[string]bool {
+	m := map[string]bool{}
+	for _, e := range strings.Fields(fileExtensions) {
+		m[e] = true
+	}
+	return m
+}()
+
+// fileExtensions lists, space-separated, the last labels that make a
+// dotted token a file name, not a host name, in the pattern layer's dotted
+// host name rule.
+const fileExtensions = "bak bat bin cab cer cfg cgi cnf conf config crt csr css csv dat db deb dll efi elf exe gif gz htm html img inf ini iso jar java jpeg jpg js json jsp key lic log lst mib old ova ovf pdf pem php pkg png pub rpm sig smu swi swix sys tar tcl tgz tmp txt vmdk xml xz yaml yang yml zip"
 
 // wordGlued reports whether the IPv6 candidate line[s:e] starts inside a
 // word: after a letter that isn't a hex digit, with a first group shorter
