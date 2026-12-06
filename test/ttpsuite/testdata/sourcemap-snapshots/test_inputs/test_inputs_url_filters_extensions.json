@@ -3,12 +3,12 @@
   "in_1": {
    "file": "./mock_data/dataset_1/data_1.txt",
    "lines": [
-    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"in_1_group","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"in_1_group[0]"}]},
-    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":24,"GroupName":"in_1_group","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":24}},"ResultPath":"in_1_group[0]"}]},
+    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"in_1_group","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"in_1_group[0]","TemplateLine":14}]},
+    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":24,"GroupName":"in_1_group","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":24}},"ResultPath":"in_1_group[0]","TemplateLine":15}]},
     {"LineNumber":2,"Matched":false,"Matches":[]},
     {"LineNumber":3,"Matched":false,"Matches":[]},
-    {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"in_1_group","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"in_1_group[1]"}]},
-    {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":43,"GroupName":"in_1_group","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":43}},"ResultPath":"in_1_group[1]"}]},
+    {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"in_1_group","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"in_1_group[1]","TemplateLine":14}]},
+    {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":43,"GroupName":"in_1_group","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":43}},"ResultPath":"in_1_group[1]","TemplateLine":15}]},
     {"LineNumber":6,"Matched":false,"Matches":[]},
     {"LineNumber":7,"Matched":false,"Matches":[]}
    ]
@@ -16,12 +16,12 @@
   "in_1\u00001": {
    "file": "./mock_data/dataset_1/data_2.txt",
    "lines": [
-    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"in_1_group","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"in_1_group[0]"}]},
-    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":24,"GroupName":"in_1_group","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":24}},"ResultPath":"in_1_group[0]"}]},
+    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"in_1_group","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"in_1_group[0]","TemplateLine":14}]},
+    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":24,"GroupName":"in_1_group","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":24}},"ResultPath":"in_1_group[0]","TemplateLine":15}]},
     {"LineNumber":2,"Matched":false,"Matches":[]},
     {"LineNumber":3,"Matched":false,"Matches":[]},
-    {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"in_1_group","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"in_1_group[1]"}]},
-    {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":43,"GroupName":"in_1_group","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":43}},"ResultPath":"in_1_group[1]"}]},
+    {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"in_1_group","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"in_1_group[1]","TemplateLine":14}]},
+    {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":43,"GroupName":"in_1_group","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":43}},"ResultPath":"in_1_group[1]","TemplateLine":15}]},
     {"LineNumber":6,"Matched":false,"Matches":[]},
     {"LineNumber":7,"Matched":false,"Matches":[]}
    ]
@@ -29,12 +29,12 @@
   "in_2": {
    "file": "./mock_data/dataset_2/data_1.log",
    "lines": [
-    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"in_2_group","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"in_2_group[0]"}]},
-    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":28,"GroupName":"in_2_group","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":28}},"ResultPath":"in_2_group[0]"}]},
+    {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"in_2_group","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"in_2_group[0]","TemplateLine":20}]},
+    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":28,"GroupName":"in_2_group","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":28}},"ResultPath":"in_2_group[0]","TemplateLine":21}]},
     {"LineNumber":2,"Matched":false,"Matches":[]},
     {"LineNumber":3,"Matched":false,"Matches":[]},
-    {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"in_2_group","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"in_2_group[1]"}]},
-    {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":43,"GroupName":"in_2_group","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":43}},"ResultPath":"in_2_group[1]"}]},
+    {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"in_2_group","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"in_2_group[1]","TemplateLine":20}]},
+    {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":43,"GroupName":"in_2_group","PatternIndex":1,"Variables":{"description":{"StartCol":13,"EndCol":43}},"ResultPath":"in_2_group[1]","TemplateLine":21}]},
     {"LineNumber":6,"Matched":false,"Matches":[]},
     {"LineNumber":7,"Matched":false,"Matches":[]}
    ]

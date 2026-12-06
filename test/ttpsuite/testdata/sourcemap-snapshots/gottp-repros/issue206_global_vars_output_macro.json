@@ -3,8 +3,8 @@
   "device-1": [
    {"LineNumber":0,"Matched":false,"Matches":[]},
    {"LineNumber":1,"Matched":false,"Matches":[]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":74,"GroupName":"interfaces*","PatternIndex":0,"Variables":{"interface":{"StartCol":0,"EndCol":18},"ip":{"StartCol":23,"EndCol":33},"protocol":{"StartCol":72,"EndCol":74},"status":{"StartCol":50,"EndCol":52}},"ResultPath":"interfaces[0]"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":74,"GroupName":"interfaces*","PatternIndex":0,"Variables":{"interface":{"StartCol":0,"EndCol":18},"ip":{"StartCol":23,"EndCol":33},"protocol":{"StartCol":72,"EndCol":74},"status":{"StartCol":50,"EndCol":52}},"ResultPath":"interfaces[1]"}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":74,"GroupName":"interfaces*","PatternIndex":0,"Variables":{"interface":{"StartCol":0,"EndCol":18},"ip":{"StartCol":23,"EndCol":33},"protocol":{"StartCol":72,"EndCol":74},"status":{"StartCol":50,"EndCol":52}},"ResultPath":"interfaces[0]","TemplateLine":6}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":74,"GroupName":"interfaces*","PatternIndex":0,"Variables":{"interface":{"StartCol":0,"EndCol":18},"ip":{"StartCol":23,"EndCol":33},"protocol":{"StartCol":72,"EndCol":74},"status":{"StartCol":50,"EndCol":52}},"ResultPath":"interfaces[1]","TemplateLine":6}]},
    {"LineNumber":4,"Matched":false,"Matches":[]},
    {"LineNumber":5,"Matched":false,"Matches":[]}
   ],
@@ -12,7 +12,7 @@
    {"LineNumber":0,"Matched":false,"Matches":[]},
    {"LineNumber":1,"Matched":false,"Matches":[]},
    {"LineNumber":2,"Matched":false,"Matches":[]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":74,"GroupName":"interfaces*","PatternIndex":0,"Variables":{"interface":{"StartCol":0,"EndCol":6},"ip":{"StartCol":23,"EndCol":35},"protocol":{"StartCol":72,"EndCol":74},"status":{"StartCol":50,"EndCol":52}},"ResultPath":"interfaces[0]"}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":74,"GroupName":"interfaces*","PatternIndex":0,"Variables":{"interface":{"StartCol":0,"EndCol":6},"ip":{"StartCol":23,"EndCol":35},"protocol":{"StartCol":72,"EndCol":74},"status":{"StartCol":50,"EndCol":52}},"ResultPath":"interfaces[0]","TemplateLine":6}]},
    {"LineNumber":4,"Matched":false,"Matches":[]},
    {"LineNumber":5,"Matched":false,"Matches":[]}
   ]

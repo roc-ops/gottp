@@ -1,7 +1,7 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"devices","PatternIndex":0,"Variables":{"hostname":{"StartCol":9,"EndCol":11}},"ResultPath":"devices"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":11,"GroupName":"devices","PatternIndex":0,"Variables":{"hostname":{"StartCol":9,"EndCol":11}},"ResultPath":"devices","TemplateLine":3}]},
    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"vlans","PatternIndex":0,"Variables":{"vlan":{"StartCol":5,"EndCol":7}},"ResultPath":"vlans"}]},
    {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"vlans","PatternIndex":1,"Variables":{"name":{"StartCol":6,"EndCol":7}},"ResultPath":"vlans"}]},
    {"LineNumber":3,"Matched":false,"Matches":[]}

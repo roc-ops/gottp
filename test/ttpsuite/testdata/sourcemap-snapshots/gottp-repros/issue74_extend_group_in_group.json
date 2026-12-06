@@ -1,7 +1,7 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"interfaces","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"interfaces","TemplateLine":2}]},
    {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"vlans","PatternIndex":0,"Variables":{"vlan":{"StartCol":5,"EndCol":7}},"ResultPath":"interfaces.vlans"}]},
    {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":7,"GroupName":"vlans","PatternIndex":1,"Variables":{"name":{"StartCol":6,"EndCol":7}},"ResultPath":"interfaces.vlans"}]},
    {"LineNumber":3,"Matched":false,"Matches":[]}

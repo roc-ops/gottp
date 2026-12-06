@@ -14,7 +14,7 @@
    {"LineNumber":10,"Matched":false,"Matches":[]},
    {"LineNumber":11,"Matched":false,"Matches":[]},
    {"LineNumber":12,"Matched":false,"Matches":[]},
-   {"LineNumber":13,"Matched":true,"Matches":[{"StartCol":0,"EndCol":0,"GroupName":"g","PatternIndex":0,"Variables":{},"ResultPath":"g"}]}
+   {"LineNumber":13,"Matched":true,"Matches":[{"StartCol":0,"EndCol":0,"GroupName":"g","PatternIndex":0,"Variables":{},"ResultPath":"g","TemplateLine":2}]}
   ]
  }
 }

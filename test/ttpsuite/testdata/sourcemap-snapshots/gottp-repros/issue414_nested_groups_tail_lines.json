@@ -1,17 +1,17 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"g","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"g[0]"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":27,"GroupName":"g","PatternIndex":3,"Variables":{"d":{"StartCol":13,"EndCol":27}},"ResultPath":"g[0]"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":34,"GroupName":"ips","PatternIndex":0,"Variables":{"ip":{"StartCol":12,"EndCol":20},"mask":{"StartCol":21,"EndCol":34}},"ResultPath":"g[0].ips"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"vl*","PatternIndex":0,"Variables":{"vid":{"StartCol":6,"EndCol":8}},"ResultPath":"g[0].vl[0]"}]},
-   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"vl*","PatternIndex":0,"Variables":{"vid":{"StartCol":6,"EndCol":8}},"ResultPath":"g[0].vl[1]"}]},
-   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"g","PatternIndex":4,"Variables":{"off":{"StartCol":9,"EndCol":9}},"ResultPath":"g[0]"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"g","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"g[0]","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":27,"GroupName":"g","PatternIndex":3,"Variables":{"d":{"StartCol":13,"EndCol":27}},"ResultPath":"g[0]","TemplateLine":9}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":34,"GroupName":"ips","PatternIndex":0,"Variables":{"ip":{"StartCol":12,"EndCol":20},"mask":{"StartCol":21,"EndCol":34}},"ResultPath":"g[0].ips","TemplateLine":4}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"vl*","PatternIndex":0,"Variables":{"vid":{"StartCol":6,"EndCol":8}},"ResultPath":"g[0].vl[0]","TemplateLine":7}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"vl*","PatternIndex":0,"Variables":{"vid":{"StartCol":6,"EndCol":8}},"ResultPath":"g[0].vl[1]","TemplateLine":7}]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"g","PatternIndex":4,"Variables":{"off":{"StartCol":9,"EndCol":9}},"ResultPath":"g[0]","TemplateLine":10}]},
    {"LineNumber":6,"Matched":false,"Matches":[]},
-   {"LineNumber":7,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"g","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"g[1]"}]},
-   {"LineNumber":8,"Matched":true,"Matches":[{"StartCol":0,"EndCol":34,"GroupName":"ips","PatternIndex":0,"Variables":{"ip":{"StartCol":12,"EndCol":20},"mask":{"StartCol":21,"EndCol":34}},"ResultPath":"g[1].ips"}]},
-   {"LineNumber":9,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"g","PatternIndex":3,"Variables":{"d":{"StartCol":13,"EndCol":19}},"ResultPath":"g[1]"}]},
-   {"LineNumber":10,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"vl*","PatternIndex":0,"Variables":{"vid":{"StartCol":6,"EndCol":8}},"ResultPath":"g[1].vl[0]"}]},
+   {"LineNumber":7,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"g","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"g[1]","TemplateLine":2}]},
+   {"LineNumber":8,"Matched":true,"Matches":[{"StartCol":0,"EndCol":34,"GroupName":"ips","PatternIndex":0,"Variables":{"ip":{"StartCol":12,"EndCol":20},"mask":{"StartCol":21,"EndCol":34}},"ResultPath":"g[1].ips","TemplateLine":4}]},
+   {"LineNumber":9,"Matched":true,"Matches":[{"StartCol":0,"EndCol":19,"GroupName":"g","PatternIndex":3,"Variables":{"d":{"StartCol":13,"EndCol":19}},"ResultPath":"g[1]","TemplateLine":9}]},
+   {"LineNumber":10,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"vl*","PatternIndex":0,"Variables":{"vid":{"StartCol":6,"EndCol":8}},"ResultPath":"g[1].vl[0]","TemplateLine":7}]},
    {"LineNumber":11,"Matched":false,"Matches":[]},
    {"LineNumber":12,"Matched":false,"Matches":[]},
    {"LineNumber":13,"Matched":false,"Matches":[]}

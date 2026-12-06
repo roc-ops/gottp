@@ -401,7 +401,7 @@ func (g *gate1) allowlistStatic() {
 	}
 	// Under version 4 a <vars> holding no variable is checked too
 	// (varsStatic); versions 1-3 keep their verdict on it (#570 review).
-	tag("vars", len(ct.Vars) > 0 || len(ct.VarsWithName) > 0 || (g.allow.Version >= 4 && len(g.info.xml.vars) > 0))
+	tag("vars", len(ct.Vars) > 0 || len(ct.VarsWithName) > 0 || (g.allow.Version >= 4 && len(g.info.xml.Vars) > 0))
 	tag("lookup", len(ct.Lookups) > 0)
 	g.lookupStatic()
 	g.varsStatic()
@@ -412,18 +412,18 @@ func (g *gate1) allowlistStatic() {
 	tag("macro", len(ct.Macros) > 0)
 	tag("doc", ct.Doc != "")
 	x := g.info.xml
-	if x.err != nil {
-		g.breach(nil, 0, "", "the template's tags can't be read as XML, so they can't be checked: %v", x.err)
+	if x.Err != nil {
+		g.breach(nil, 0, "", "the template's tags can't be read as XML, so they can't be checked: %v", x.Err)
 	}
 	nested := false
-	for i, tag := range x.templates {
-		if (tag.nested || i > 0) && !nested {
+	for i, tag := range x.Templates {
+		if (tag.Nested || i > 0) && !nested {
 			nested = true
-			g.breach(nil, tag.line, g.templateLine(tag.line), "a <template> inside a <template> is not on the template allowlist: use one optional <template> wrapper")
+			g.breach(nil, tag.Line, g.templateLine(tag.Line), "a <template> inside a <template> is not on the template allowlist: use one optional <template> wrapper")
 		}
-		for _, a := range tag.attrs {
+		for _, a := range tag.Attrs {
 			if !containsString(g.allow.TemplateAttributes, a) {
-				g.breach(nil, tag.line, g.templateLine(tag.line), "<template> attribute %s= is not on the template allowlist", a)
+				g.breach(nil, tag.Line, g.templateLine(tag.Line), "<template> attribute %s= is not on the template allowlist", a)
 			}
 		}
 	}

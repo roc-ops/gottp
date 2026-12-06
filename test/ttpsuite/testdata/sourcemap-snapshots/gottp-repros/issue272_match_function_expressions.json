@@ -1,9 +1,9 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":6,"GroupName":"g","PatternIndex":0,"Variables":{"u":{"StartCol":4,"EndCol":6},"w":{"StartCol":2,"EndCol":3}},"ResultPath":"g"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":1,"GroupName":"g","PatternIndex":1,"Variables":{"v":{"StartCol":1,"EndCol":1}},"ResultPath":"g"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"g","PatternIndex":2,"Variables":{"s":{"StartCol":2,"EndCol":5}},"ResultPath":"g"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":6,"GroupName":"g","PatternIndex":0,"Variables":{"u":{"StartCol":4,"EndCol":6},"w":{"StartCol":2,"EndCol":3}},"ResultPath":"g","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":1,"GroupName":"g","PatternIndex":1,"Variables":{"v":{"StartCol":1,"EndCol":1}},"ResultPath":"g","TemplateLine":3}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"g","PatternIndex":2,"Variables":{"s":{"StartCol":2,"EndCol":5}},"ResultPath":"g","TemplateLine":4}]},
    {"LineNumber":3,"Matched":false,"Matches":[]},
    {"LineNumber":4,"Matched":false,"Matches":[]}
   ]

@@ -1,7 +1,7 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":31,"GroupName":"g","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":31}},"ResultPath":"g"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":31,"GroupName":"g","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":31}},"ResultPath":"g","TemplateLine":6}]},
    {"LineNumber":1,"Matched":false,"Matches":[]}
   ]
  }

@@ -15,6 +15,7 @@ import (
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/smhook"
+	"github.com/roc-ops/gottp/internal/tmpllayout"
 )
 
 // File is one file an engine operation returns for its caller to write.
@@ -769,7 +770,7 @@ func writeBindings(text string, info *templateInfo, module, container string) (s
 			lineEnd = starts[g.tagLine]
 		}
 		line := text[starts[g.tagLine-1]:lineEnd]
-		locs := groupTagRe.FindAllStringIndex(line, -1)
+		locs := tmpllayout.GroupTagRe.FindAllStringIndex(line, -1)
 		if len(locs) != 1 {
 			return "", inferFail("template line %d holds %d <group> tags; the schema inferrer writes yang= only where a line holds one", g.tagLine, len(locs))
 		}

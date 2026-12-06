@@ -513,6 +513,7 @@ func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string)
 			PatternIndex: m.patternIdx,
 			Variables:    m.vars,
 			ResultPath:   pathOf(m.rec),
+			Group:        m.group,
 		}
 		lm.Matches = append(lm.Matches, mm)
 		if o.detail {

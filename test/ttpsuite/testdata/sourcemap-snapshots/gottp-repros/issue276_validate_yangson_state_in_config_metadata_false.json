@@ -1,8 +1,8 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"t276:devices.device*","PatternIndex":0,"Variables":{"name":{"StartCol":7,"EndCol":9}},"ResultPath":"t276:devices.device[0]"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"stats","PatternIndex":0,"Variables":{"in":{"StartCol":4,"EndCol":5}},"ResultPath":"t276:devices.device[0].stats"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":9,"GroupName":"t276:devices.device*","PatternIndex":0,"Variables":{"name":{"StartCol":7,"EndCol":9}},"ResultPath":"t276:devices.device[0]","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":5,"GroupName":"stats","PatternIndex":0,"Variables":{"in":{"StartCol":4,"EndCol":5}},"ResultPath":"t276:devices.device[0].stats","TemplateLine":4}]},
    {"LineNumber":2,"Matched":false,"Matches":[]}
   ]
  }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/internal/smhook"
+	"github.com/roc-ops/gottp/internal/tmpllayout"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -74,7 +75,7 @@ func RebindTemplate(template []byte, from, to string) ([]byte, error) {
 				if g.tagLine < len(starts) {
 					lineEnd = starts[g.tagLine]
 				}
-				locs := groupTagRe.FindAllStringIndex(text[starts[g.tagLine-1]:lineEnd], -1)
+				locs := tmpllayout.GroupTagRe.FindAllStringIndex(text[starts[g.tagLine-1]:lineEnd], -1)
 				if len(locs) != 1 {
 					return fmt.Errorf("template line %d holds %d <group> tags; yang= is rewritten only where a line holds one", g.tagLine, len(locs))
 				}

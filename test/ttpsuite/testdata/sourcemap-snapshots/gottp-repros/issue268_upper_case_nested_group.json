@@ -1,12 +1,12 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf.{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf.Gi1"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"desc","PatternIndex":0,"Variables":{"desc":{"StartCol":13,"EndCol":15}},"ResultPath":"intf.Gi1.desc"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"cfg","PatternIndex":0,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"intf.Gi1.cfg"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf.{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf.Gi2"}]},
-   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":17,"GroupName":"desc","PatternIndex":0,"Variables":{"desc":{"StartCol":13,"EndCol":17}},"ResultPath":"intf.Gi2.desc"}]},
-   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"cfg","PatternIndex":0,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"intf.Gi2.cfg"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf.{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf.Gi1","TemplateLine":2}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"desc","PatternIndex":0,"Variables":{"desc":{"StartCol":13,"EndCol":15}},"ResultPath":"intf.Gi1.desc","TemplateLine":7}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"cfg","PatternIndex":0,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"intf.Gi1.cfg","TemplateLine":4}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf.{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf.Gi2","TemplateLine":2}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":17,"GroupName":"desc","PatternIndex":0,"Variables":{"desc":{"StartCol":13,"EndCol":17}},"ResultPath":"intf.Gi2.desc","TemplateLine":7}]},
+   {"LineNumber":5,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"cfg","PatternIndex":0,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"intf.Gi2.cfg","TemplateLine":4}]},
    {"LineNumber":6,"Matched":false,"Matches":[]}
   ]
  }

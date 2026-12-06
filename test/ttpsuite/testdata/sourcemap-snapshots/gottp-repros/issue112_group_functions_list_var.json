@@ -1,10 +1,10 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"g","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":""}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"g","PatternIndex":1,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":""}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"g","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":15}},"ResultPath":"g"}]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"g","PatternIndex":1,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"g"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"g","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":13}},"ResultPath":"","TemplateLine":9}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"g","PatternIndex":1,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"","TemplateLine":10}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"g","PatternIndex":0,"Variables":{"interface":{"StartCol":10,"EndCol":15}},"ResultPath":"g","TemplateLine":9}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":8,"GroupName":"g","PatternIndex":1,"Variables":{"vlan":{"StartCol":6,"EndCol":8}},"ResultPath":"g","TemplateLine":10}]},
    {"LineNumber":4,"Matched":false,"Matches":[]}
   ]
  }

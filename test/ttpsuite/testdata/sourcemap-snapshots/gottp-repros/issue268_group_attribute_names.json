@@ -1,18 +1,18 @@
 {
  "inputs": {
   "Default_Input": [
-   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf.{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf.Gi1"},{"StartCol":0,"EndCol":13,"GroupName":"vlans","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"vlans"}]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"intf.{{ name }}","PatternIndex":1,"Variables":{"desc":{"StartCol":13,"EndCol":15}},"ResultPath":"intf.Gi1"},{"StartCol":0,"EndCol":15,"GroupName":"vlans","PatternIndex":1,"Variables":{"desc":{"StartCol":13,"EndCol":15}},"ResultPath":"vlans"}]},
+   {"LineNumber":0,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf.{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf.Gi1","TemplateLine":5},{"StartCol":0,"EndCol":13,"GroupName":"vlans","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"vlans","TemplateLine":10}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":15,"GroupName":"intf.{{ name }}","PatternIndex":1,"Variables":{"desc":{"StartCol":13,"EndCol":15}},"ResultPath":"intf.Gi1","TemplateLine":6},{"StartCol":0,"EndCol":15,"GroupName":"vlans","PatternIndex":1,"Variables":{"desc":{"StartCol":13,"EndCol":15}},"ResultPath":"vlans","TemplateLine":11}]},
    {"LineNumber":2,"Matched":false,"Matches":[]},
-   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf.{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf.Gi2"},{"StartCol":0,"EndCol":13,"GroupName":"vlans","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":""}]},
-   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":17,"GroupName":"intf.{{ name }}","PatternIndex":1,"Variables":{"desc":{"StartCol":13,"EndCol":17}},"ResultPath":"intf.Gi2"}]},
+   {"LineNumber":3,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"intf.{{ name }}","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"intf.Gi2","TemplateLine":5},{"StartCol":0,"EndCol":13,"GroupName":"vlans","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"","TemplateLine":10}]},
+   {"LineNumber":4,"Matched":true,"Matches":[{"StartCol":0,"EndCol":17,"GroupName":"intf.{{ name }}","PatternIndex":1,"Variables":{"desc":{"StartCol":13,"EndCol":17}},"ResultPath":"intf.Gi2","TemplateLine":6}]},
    {"LineNumber":5,"Matched":false,"Matches":[]},
    {"LineNumber":6,"Matched":false,"Matches":[]}
   ],
   "x": [
    {"LineNumber":0,"Matched":false,"Matches":[]},
-   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"other","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"other[0]"}]},
-   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":17,"GroupName":"other","PatternIndex":1,"Variables":{"desc":{"StartCol":13,"EndCol":17}},"ResultPath":"other[1]"}]},
+   {"LineNumber":1,"Matched":true,"Matches":[{"StartCol":0,"EndCol":13,"GroupName":"other","PatternIndex":0,"Variables":{"name":{"StartCol":10,"EndCol":13}},"ResultPath":"other[0]","TemplateLine":18}]},
+   {"LineNumber":2,"Matched":true,"Matches":[{"StartCol":0,"EndCol":17,"GroupName":"other","PatternIndex":1,"Variables":{"desc":{"StartCol":13,"EndCol":17}},"ResultPath":"other[1]","TemplateLine":19}]},
    {"LineNumber":3,"Matched":false,"Matches":[]}
   ]
  }

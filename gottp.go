@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/roc-ops/gottp/api/python"
@@ -20,6 +21,7 @@ import (
 	"github.com/roc-ops/gottp/internal/macro"
 	"github.com/roc-ops/gottp/internal/sandbox"
 	"github.com/roc-ops/gottp/internal/smhook"
+	"github.com/roc-ops/gottp/internal/tmpllayout"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -87,7 +89,9 @@ func CompileTemplate(templateText string) (*CompiledTemplate, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newCompiledTemplate(ct), nil
+	result := newCompiledTemplate(ct)
+	result.source = templateText
+	return result, nil
 }
 
 // CompileOptions contains options for template compilation.
@@ -319,7 +323,9 @@ func CompileTemplateWithOptions(templateText string, options *CompileOptions) (*
 	if err != nil {
 		return nil, err
 	}
-	return withCompileFunctions(newCompiledTemplate(ct), options)
+	result := newCompiledTemplate(ct)
+	result.source = templateText
+	return withCompileFunctions(result, options)
 }
 
 // withCompileFunctions bakes options.Functions into result, checking the
@@ -424,6 +430,24 @@ type CompiledTemplate struct {
 	macroLimits macro.Limits
 	// vars are CompileOptions.Vars.
 	vars map[string]interface{}
+	// source is the template text CompileTemplate or
+	// CompileTemplateWithOptions compiled, whose lines
+	// MatchMapping.TemplateLine counts; "" for a template loaded from a
+	// save, which doesn't keep it. layout is where the template's groups
+	// and patterns stand in it (templateLayout), made on first use.
+	source     string
+	layoutOnce sync.Once
+	layout     *tmpllayout.Layout
+}
+
+// templateLayout returns where ct's groups and patterns stand in its
+// source text, or nil when ct has none (it was loaded from a save).
+func (ct *CompiledTemplate) templateLayout() *tmpllayout.Layout {
+	if ct == nil || ct.source == "" {
+		return nil
+	}
+	ct.layoutOnce.Do(func() { ct.layout = tmpllayout.Analyze(ct.source, ct.compiled) })
+	return ct.layout
 }
 
 func newCompiledTemplate(ct *compiler.CompiledTemplate) *CompiledTemplate {
@@ -485,6 +509,9 @@ type parseTarget struct {
 	// defaults are the CompileOptions.Vars the template's <vars> don't
 	// set, which a parse's vars override.
 	defaults map[string]interface{}
+	// tmpl is the template the target is (or is a child template of),
+	// whose layout gives MatchMapping.TemplateLine; nil gives none.
+	tmpl *CompiledTemplate
 }
 
 // defaultVars returns the variables of vars that the template ct doesn't
@@ -526,6 +553,7 @@ func (ct *CompiledTemplate) targets() ([]parseTarget, bool) {
 			rt:       rt,
 			groups:   ct.compiled.Groups,
 			defaults: defaultVars(ct.vars, ct.compiled),
+			tmpl:     ct,
 		}}, false
 	}
 	targets := make([]parseTarget, len(children))
@@ -538,6 +566,7 @@ func (ct *CompiledTemplate) targets() ([]parseTarget, bool) {
 			groups:   c.Compiled.Groups,
 			own:      c.Own,
 			defaults: defaultVars(ct.vars, c.Compiled),
+			tmpl:     ct,
 		}
 	}
 	return targets, true
@@ -702,6 +731,15 @@ type MatchMapping struct {
 	// apart two children with one name. It is 0 (and left out of JSON) for
 	// the first child and for a template without child templates.
 	TemplateIndex int `json:",omitempty"`
+	// TemplateLine is the 1-based line, in the template text compiled
+	// (CompileTemplate, CompileTemplateWithOptions), of the template line
+	// whose pattern matched: the line PatternIndex counts in GroupName's
+	// group, found as gottp's parser package (gate 1) finds it. A
+	// {{ _headers_ }} line's match of a table's header row has it too. It
+	// is 0 (and left out of JSON) when the line can't be found, and for a
+	// template loaded from a save (LoadCompiledTemplate), which keeps no
+	// template text.
+	TemplateLine int `json:",omitempty"`
 }
 
 func init() {
@@ -1020,7 +1058,7 @@ func parseTargetsDetail(targets []parseTarget, children bool, inputs Inputs, var
 			Data:              shapeResults(structure, false, targets, datas, opts.KeyOrder),
 			KeyOrder:          keyOrder,
 			ValidationResults: validationResults,
-			SourceMap:         convertSourceMap(sm),
+			SourceMap:         convertSourceMap(sm, targets[0].tmpl),
 			KeyFields:         keyFields,
 		}, nil
 	}
@@ -1099,7 +1137,7 @@ func parseTargetsDetail(targets []parseTarget, children bool, inputs Inputs, var
 		return nil, fmt.Errorf("template %q: %w", targets[failed].name, err)
 	}
 	result.Data = shapeResults(structure, true, targets, datas, opts.KeyOrder)
-	result.SourceMap = convertSourceMap(merged)
+	result.SourceMap = convertSourceMap(merged, targets[0].tmpl)
 	if detail != nil {
 		*detail = merged
 	}
@@ -1586,6 +1624,8 @@ type Runtime struct {
 	// a parse runs instead of runtime (CompiledTemplate.Parse); nil for a
 	// template without.
 	children []parseTarget
+	// tmpl is the template r runs, for MatchMapping.TemplateLine.
+	tmpl *CompiledTemplate
 }
 
 // targets returns the templates a parse on r runs, and whether they are
@@ -1594,7 +1634,7 @@ func (r *Runtime) targets() ([]parseTarget, bool) {
 	if r.children != nil {
 		return r.children, true
 	}
-	return []parseTarget{{name: r.name, rt: r.runtime, groups: r.groups, defaults: r.defaults}}, false
+	return []parseTarget{{name: r.name, rt: r.runtime, groups: r.groups, defaults: r.defaults, tmpl: r.tmpl}}, false
 }
 
 // MacroRegistry provides access to register native Go macros
@@ -1664,6 +1704,7 @@ func (ct *CompiledTemplate) NewRuntime() *Runtime {
 		groups:   ct.compiled.Groups,
 		name:     ct.compiled.Name,
 		defaults: defaultVars(ct.vars, ct.compiled),
+		tmpl:     ct,
 	}
 	r.runtime.SetMacroLimits(ct.macroLimits)
 	if targets, children := ct.targets(); children {
@@ -2278,11 +2319,14 @@ func convertFunctions(fns *Functions) *compiled.RuntimeFunctions {
 	return rf
 }
 
-// convertSourceMap converts internal source map to public source map
-func convertSourceMap(internal *compiled.SourceMap) *SourceMap {
+// convertSourceMap converts internal source map to public source map. tmpl
+// is the template parsed, whose layout gives each match's TemplateLine (nil
+// gives none).
+func convertSourceMap(internal *compiled.SourceMap, tmpl *CompiledTemplate) *SourceMap {
 	if internal == nil {
 		return nil
 	}
+	layout := tmpl.templateLayout()
 
 	public := &SourceMap{
 		Inputs: make(map[string]*InputSourceMap),
@@ -2310,6 +2354,7 @@ func convertSourceMap(internal *compiled.SourceMap) *SourceMap {
 					ResultPath:    internalMatch.ResultPath,
 					Template:      internalMatch.Template,
 					TemplateIndex: internalMatch.TemplateIndex,
+					TemplateLine:  layout.LineOf(internalMatch.Group, internalMatch.PatternIndex),
 					Variables:     make(map[string]*VarRange),
 				}
 

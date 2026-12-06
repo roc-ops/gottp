@@ -77,6 +77,9 @@ type MatchMapping struct {
 	// (CompiledTemplate.TemplateNames), set with Template; it tells apart
 	// two children with one name.
 	TemplateIndex int
+	// Group is the compiled group whose pattern matched, which the public
+	// source map's TemplateLine is found from (tmpllayout.Layout.LineOf).
+	Group *compiler.CompiledGroup
 }
 
 // VarRange represents the character range for a variable within a match
