@@ -453,7 +453,8 @@ verdict that may differ from yangson's
   decimal64 ``NaN``, and a ``pattern`` Go's regular expressions can't
   express (a repeat over 1000), and an ``anydata`` value nested more than
   100 deep;
-* when the data model loads: a ``deviation``; an XPath expression yangson's
+* when the data model loads: a ``deviation`` gottp can't apply exactly
+  as yangson does (below); an XPath expression yangson's
   parser rejects, or with an undeclared prefix, and a refine yangson fails to
   load (``presence`` on a leaf), where yangson's DataModel raises;
   a YANG library that lists one module at two revisions; a ``pattern``
@@ -467,6 +468,25 @@ verdict that may differ from yangson's
   Unicode handling was checked against; and modules goyang (which gottp loads them with) rejects where yangson
   may not, such as a derived type whose ``range`` or ``length`` is wider
   than its base's, or a ``choice`` directly inside a ``choice``.
+
+**Deviations** (`#634 <https://github.com/roc-ops/gottp/issues/634>`_).
+The deviations of the implemented modules apply as yangson applies them
+(RFC 7950 7.20.3): ``not-supported``, and ``add``, ``replace`` and
+``delete`` of ``config``, ``mandatory``, ``min-elements``,
+``max-elements``, ``default``, ``units`` and ``must``, and ``replace`` of
+``type``. gottp refuses, as above, a deviation where yangson and RFC 7950
+disagree or gottp can't follow yangson: in a module the YANG library lists
+import-only (yangson ignores it) or in a submodule; a ``delete`` whose
+argument isn't the node's (a ``must`` written without prefixes in another
+module than the node's, which yangson doesn't match); ``replace`` of a
+``must``, of a leaf-list's defaults with several, or of ``config false``
+with ``config true``; a deviated ``unique``; a ``type`` that is added or
+deleted, replaced twice, or replaced with one that is or holds an
+enumeration, bits, identityref, leafref or instance-identifier; a property
+the node can't have (``mandatory`` on a container); a target in an rpc or
+notification; and the deviations goyang rejects (a target that isn't
+there). An ``oc-ext:posix-pattern`` is an extension yangson ignores: the
+type's ``pattern`` is checked.
 
 The ``Sandbox`` option refuses ``validate_yangson``, which reads files, and
 the browser (js/wasm) build, which has no filesystem, fails the parse with

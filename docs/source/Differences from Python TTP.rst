@@ -78,7 +78,8 @@ Not supported
   decide them, but its ``exception`` texts are the last line of TTP's
   traceback, and what
   gottp can't decide as yangson does (an ``instance-identifier`` value, a
-  ``deviation``, ``md:annotation`` metadata, ...) fails the parse
+  ``deviation`` it can't apply as yangson does, ``md:annotation``
+  metadata, ...) fails the parse
   (`#397 <https://github.com/roc-ops/gottp/issues/397>`_;
   `details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#output-validate_yangson-276>`__).
 * Output ``deepdiff`` gives a type in ``type_changes`` as text

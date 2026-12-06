@@ -454,6 +454,12 @@ func TestXPathDifferential(t *testing.T) {
 	}
 	for i, c := range xpathDiffCases {
 		ys := lines[i+1]
+		if xpathYangsonDepartures[c] {
+			if got[i] == triUnknown || (ys == "valid") == (got[i] == triTrue) {
+				t.Errorf("when %q over a record: gottp %v, yangson %s, but it is listed as a departure", c, got[i], ys)
+			}
+			continue
+		}
 		if got[i] != triUnknown && (ys == "valid") != (got[i] == triTrue) {
 			t.Errorf("when %q over a record: gottp %v, yangson %s", c, got[i], ys)
 		}
