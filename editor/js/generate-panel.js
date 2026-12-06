@@ -47,7 +47,7 @@
         replyTokens: 1024,
     };
 
-    /** Characters per token, a deliberately low guess (CLI output and code tokenize densely). */
+    /** Characters per token for text other than digits, a deliberately low guess (CLI output and code tokenize densely). */
     const CHARS_PER_TOKEN = 3;
 
     /**
@@ -62,14 +62,25 @@
     /** Tokens kept free for the chat template's own tokens and the guess's error. */
     const PROMPT_MARGIN_TOKENS = 160;
 
-    /** estimateTokens guesses a text's token count, rounding up. */
+    /**
+     * estimateTokens guesses a text's token count when the model's own
+     * tokenizer isn't to hand: each digit is a token (Qwen2.5's tokenizer
+     * splits numbers into single digits, so addresses, counters and route
+     * tables cost far more than their length suggests, #604), and the other
+     * characters CHARS_PER_TOKEN to a token, rounding up.
+     */
     function estimateTokens(text) {
-        return Math.ceil(String(text || '').length / CHARS_PER_TOKEN);
+        const t = String(text || '');
+        const digits = (t.match(/[0-9]/g) || []).length;
+        return digits + Math.ceil((t.length - digits) / CHARS_PER_TOKEN);
     }
+
+    /** Tokens counted for each message's chat framing (role and turn markers). */
+    const MESSAGE_FRAMING_TOKENS = 8;
 
     /** messagesTokens guesses a chat's token count (each message's text plus its framing). */
     function messagesTokens(messages) {
-        return (messages || []).reduce((n, m) => n + estimateTokens(m.content) + 8, 0);
+        return (messages || []).reduce((n, m) => n + estimateTokens(m.content) + MESSAGE_FRAMING_TOKENS, 0);
     }
 
     /**
@@ -101,43 +112,153 @@
         { maxSamples: 1, maxLines: 15 },
     ];
 
+    const promptChars = messages => messages.reduce((n, m) => n + String(m.content).length, 0);
+
     /**
-     * fitPrompt builds a model prompt (GenerateCore.buildMessages) that fits
-     * the model's context window: the instructions and samples first (as
-     * many samples and lines as fit), then the reference doc cut to the
-     * tokens left, never a flat character count. opts: {command,
-     * referenceDoc (text), draft, previous, contextTokens, replyTokens}.
-     * @returns {{messages, doc: {given, used, cut, chars}, maxSamples, maxLines, tokens}}
+     * fitSteps is fitPrompt's logic as a generator: it yields each prompt it
+     * considers and is sent back that prompt's token count, so the same
+     * steps run on the estimate (fitPrompt) or on the model's tokenizer
+     * (fitPromptCounted). It returns fitPrompt's result, or null when
+     * opts.shorterThan leaves no prompt shape to try.
      */
-    function fitPrompt(samples, opts = {}) {
+    function* fitSteps(samples, opts) {
         const contextTokens = opts.contextTokens || MODEL.contextTokens;
         const reply = opts.replyTokens || MODEL.replyTokens;
         const budget = contextTokens - reply - PROMPT_MARGIN_TOKENS;
         const base = { command: opts.command, draft: opts.draft, previous: opts.previous };
-        let shape = SHAPES[SHAPES.length - 1];
-        let messages = null;
+        // The shapes to try: all of them, or (a retry) only those whose
+        // prompt, before any doc, is shorter than the one that was cut off.
+        const shapes = [];
         for (const s of SHAPES) {
-            messages = GC.buildMessages(samples, Object.assign({}, base, s));
-            shape = s;
-            if (messagesTokens(messages) <= budget) {
+            const messages = GC.buildMessages(samples, Object.assign({}, base, s));
+            const chars = promptChars(messages);
+            if (opts.shorterThan === undefined || chars < opts.shorterThan) {
+                shapes.push({ shape: s, messages, chars });
+            }
+        }
+        if (shapes.length === 0) {
+            return null;
+        }
+        let pick = shapes[shapes.length - 1];
+        let tokens = 0;
+        for (const s of shapes) {
+            pick = s;
+            tokens = yield s.messages;
+            if (tokens <= budget) {
                 break;
             }
         }
+        const shape = pick.shape;
+        let messages = pick.messages;
         const doc = { given: !!(opts.referenceDoc && String(opts.referenceDoc).trim()), used: false, cut: false, chars: 0 };
         if (doc.given) {
             // What the doc's own framing costs: the heading and its fence.
             const framing = estimateTokens('Vendor documentation for this command (excerpt):\n```\n\n```\n') + 4;
-            const left = budget - messagesTokens(messages) - framing;
-            const maxChars = left * CHARS_PER_TOKEN;
-            if (maxChars >= 200) {
+            const room = budget - tokens - framing;
+            let maxChars = room * CHARS_PER_TOKEN;
+            // The cut is a guess from the tokens left; the whole prompt is
+            // counted again, and while it overflows the doc is cut to the
+            // share of its characters that its tokens left room for.
+            for (let tries = 0; maxChars >= 200 && tries < 6; tries++) {
                 const c = cutReferenceDoc(opts.referenceDoc, maxChars);
                 const text = c.cut ? c.text + '\n... (cut to fit the model\'s context window)' : c.text;
-                messages = GC.buildMessages(samples, Object.assign({}, base, shape, { referenceDoc: text, maxDocChars: Infinity }));
-                Object.assign(doc, { used: true, cut: c.cut, chars: c.text.length });
+                const withDoc = GC.buildMessages(samples, Object.assign({}, base, shape, { referenceDoc: text, maxDocChars: Infinity }));
+                const n = yield withDoc;
+                if (n <= budget) {
+                    messages = withDoc;
+                    tokens = n;
+                    Object.assign(doc, { used: true, cut: c.cut, chars: c.text.length });
+                    break;
+                }
+                const docTokens = Math.max(1, n - tokens);
+                const shorter = Math.floor(c.text.length * Math.max(0, room) / docTokens * 0.95);
+                maxChars = Math.min(shorter, Math.floor(Math.min(c.text.length, maxChars) * 0.9));
             }
         }
-        return { messages, doc, maxSamples: shape.maxSamples, maxLines: shape.maxLines, tokens: messagesTokens(messages) };
+        return {
+            messages, doc, maxSamples: shape.maxSamples, maxLines: shape.maxLines, tokens, budget,
+            promptChars: pick.chars,
+        };
     }
+
+    /**
+     * fitPrompt builds a model prompt (GenerateCore.buildMessages) that fits
+     * the model's context window, by the estimate (estimateTokens): the
+     * instructions and samples first (as many samples and lines as fit),
+     * then the reference doc cut to the tokens left, never a flat character
+     * count. opts: {command, referenceDoc (text), draft, previous,
+     * contextTokens, replyTokens, shorterThan (a retry: only prompts, before
+     * the doc, shorter than this many characters)}.
+     * @returns {{messages, doc: {given, used, cut, chars}, maxSamples, maxLines, tokens, budget, promptChars}|null}
+     *   null only when shorterThan leaves no shape.
+     */
+    function fitPrompt(samples, opts = {}) {
+        const it = fitSteps(samples, opts);
+        let r = it.next();
+        while (!r.done) {
+            r = it.next(messagesTokens(r.value));
+        }
+        return r.value;
+    }
+
+    /**
+     * fitPromptCounted is fitPrompt with every prompt counted by
+     * countTokens (the loaded model's tokenizer, ModelRunner.countTokens),
+     * plus each message's framing. tokens is then the tokenizer's count.
+     */
+    async function fitPromptCounted(samples, opts, countTokens) {
+        const memo = new Map();
+        const count = async text => {
+            if (!memo.has(text)) {
+                const n = await countTokens(text);
+                if (typeof n !== 'number' || !Number.isFinite(n)) {
+                    throw new Error('the tokenizer gave no count');
+                }
+                memo.set(text, n);
+            }
+            return memo.get(text);
+        };
+        const it = fitSteps(samples, opts);
+        let r = it.next();
+        while (!r.done) {
+            let n = 0;
+            for (const m of r.value) {
+                n += (await count(String(m.content))) + MESSAGE_FRAMING_TOKENS;
+            }
+            r = it.next(n);
+        }
+        if (r.value) r.value.counted = true;
+        return r.value;
+    }
+
+    /**
+     * fitFor fits the prompt for a runner: by its own tokenizer when it has
+     * one (countTokens), else (or if counting fails) by the estimate.
+     */
+    async function fitFor(runner, samples, opts) {
+        if (runner && typeof runner.countTokens === 'function') {
+            try {
+                return await fitPromptCounted(samples, opts, t => runner.countTokens(t));
+            } catch (err) {
+                // The estimate still gives a prompt.
+            }
+        }
+        return fitPrompt(samples, opts);
+    }
+
+    /**
+     * hasUnclosedGroup reports whether a template opens more <group> tags
+     * than it closes: the mark of a reply cut off mid-template.
+     */
+    function hasUnclosedGroup(template) {
+        const t = String(template || '');
+        const opens = (t.match(/<group(?=[\s>])[^>]*>/g) || []).filter(tag => !/\/>$/.test(tag)).length;
+        const closes = (t.match(/<\/group\s*>/g) || []).length;
+        return opens > closes;
+    }
+
+    /** CUT_OFF is what a candidate whose reply was cut off says. */
+    const CUT_OFF = 'the model\'s reply was cut off before the template ended: the prompt left too little room';
 
     /** failedCandidate is a candidate the model couldn't produce, ranked last. */
     function failedCandidate(generator, err) {
@@ -158,23 +279,48 @@
         return Object.assign(c, { id: nextId++, label: meta.label || c.generator, docUsed: !!meta.docUsed, docCut: !!meta.docCut, round: meta.round || 0 });
     }
 
+    /** shapeText says what a prompt shape shows: "1 sample, up to 25 lines". */
+    function shapeText(fit) {
+        return `${fit.maxSamples} sample${fit.maxSamples === 1 ? '' : 's'}, up to ${fit.maxLines} lines each`;
+    }
+
     /**
      * modelRun asks the runner for a template from a prompt that fits, and
      * checks it. A runner failure (other than an abort, which rejects) gives
-     * a failed candidate.
+     * a failed candidate. A reply cut off before the template ended (the
+     * runner's finishReason "length", or a <group> never closed) is
+     * retried once with the next smaller prompt shape, when there is one;
+     * cut off again, it is a failed candidate with no template (#604).
      */
     async function modelRun(engine, source, runner, samples, generator, opts) {
-        const fit = fitPrompt(samples, opts);
+        const step = opts.onStep || (() => {});
+        let fit = await fitFor(runner, samples, opts);
         let template;
-        try {
-            const reply = await runner.generate(fit.messages, { signal: opts.signal });
-            // The heuristic's notes don't describe a model's template (#581).
-            template = GC.stripHeuristicDoc(GC.extractTemplate(reply));
-        } catch (err) {
-            if (isAbort(err)) {
-                throw err;
+        let retried = false;
+        for (;;) {
+            let finish = null;
+            try {
+                const reply = await runner.generate(fit.messages, { signal: opts.signal, onFinish: f => { finish = f; } });
+                // The heuristic's notes don't describe a model's template (#581).
+                template = GC.stripHeuristicDoc(GC.extractTemplate(reply));
+            } catch (err) {
+                if (isAbort(err)) {
+                    throw err;
+                }
+                return withMeta(failedCandidate(generator, err), { label: opts.label });
             }
-            return withMeta(failedCandidate(generator, err), { label: opts.label });
+            const cutOff = (finish && finish.finishReason === 'length') || hasUnclosedGroup(template);
+            if (!cutOff) {
+                break;
+            }
+            const smaller = retried ? null : await fitFor(runner, samples, Object.assign({}, opts, { shorterThan: fit.promptChars }));
+            if (!smaller) {
+                const why = retried ? ' (again after a retry with a smaller prompt)' : ' (no smaller prompt to retry with)';
+                return withMeta(failedCandidate(generator, CUT_OFF + why), { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round });
+            }
+            retried = true;
+            fit = smaller;
+            step(`The model's ${opts.label || generator} reply was cut off before the template ended: retrying with a smaller prompt (${shapeText(fit)})…`);
         }
         const c = await GC.checkCandidate(engine, source, template, { generator });
         return withMeta(c, { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round });
@@ -201,7 +347,7 @@
         const heuristic = withMeta(await GC.checkCandidate(a.engine, a.source, heuristicTemplate, { generator: 'heuristic' }), { label: 'heuristic' });
         const out = [heuristic];
         if (a.runner) {
-            const common = { command: a.command, referenceDoc: a.referenceDoc, signal: a.signal, contextTokens: a.contextTokens, replyTokens: a.replyTokens };
+            const common = { command: a.command, referenceDoc: a.referenceDoc, signal: a.signal, contextTokens: a.contextTokens, replyTokens: a.replyTokens, onStep: step };
             step('The model is writing a template…');
             out.push(await modelRun(a.engine, a.source, a.runner, a.samples, 'model', Object.assign({ label: 'model' }, common)));
             if (!heuristic.error && !heuristic.gate1.passed) {
@@ -221,7 +367,7 @@
      * refined heuristic draft is a hybrid; a model or hybrid one keeps its
      * generator.
      * @param {object} a {engine, source, samples, runner, template, generator,
-     *   failures (gate 1), note, command, referenceDoc, signal, round}
+     *   failures (gate 1), note, command, referenceDoc, signal, round, onStep(text)}
      */
     async function refineCandidate(a) {
         if (!a.runner) {
@@ -232,7 +378,7 @@
         return modelRun(a.engine, a.source, a.runner, a.samples, generator, {
             label: `${generator} (refined)`, previous: { template: a.template, feedback: feedback || '- The user asks for a better template.' },
             command: a.command, referenceDoc: a.referenceDoc, signal: a.signal, round: a.round,
-            contextTokens: a.contextTokens, replyTokens: a.replyTokens,
+            contextTokens: a.contextTokens, replyTokens: a.replyTokens, onStep: a.onStep,
         });
     }
 
@@ -334,9 +480,14 @@
         });
     }
 
-    /** statusText is a candidate's one-line status: gate 1 (and 2) and unmatched lines. */
+    /**
+     * statusText is a candidate's one-line status: gate 1 (and 2) and
+     * unmatched lines; for a template that doesn't compile, just that (its
+     * unmatched count would be every line, which means nothing).
+     */
     function statusText(c) {
         if (c.error) return `not checked: ${c.error}`;
+        if (GC.failsToCompile(c)) return 'doesn\'t compile';
         const g1 = c.gate1.passed ? 'gate 1 ✓' : `gate 1 ✗ ${c.gate1.failures.length}`;
         const g2 = c.gate2 ? (c.gate2.passed ? ' · gate 2 ✓' : ` · gate 2 ✗ ${c.gate2.failures.length}`) : '';
         return `${g1}${g2} · ${c.unmatched} unmatched`;
@@ -594,7 +745,7 @@
                 const failures = check ? check.gate1.failures : (await GC.checkCandidate(this.engine, src.check, template, { generator })).gate1.failures;
                 const c = await refineCandidate({
                     engine: this.engine, source: src.check, samples: src.samples, runner: this.runner, template, generator, failures, note,
-                    command: src.command, referenceDoc: doc && doc.text, signal, round: ++this.refineRound,
+                    command: src.command, referenceDoc: doc && doc.text, signal, round: ++this.refineRound, onStep: t => this.setStatus(t),
                 });
                 this.candidates = GC.rankCandidates(this.candidates.concat([c]));
                 if (c.error) {
@@ -1109,6 +1260,9 @@
             } else if (check.error) {
                 ui.verdict.textContent = `Not checked: ${check.error}`;
                 ui.verdict.classList.add('fail');
+            } else if (GC.failsToCompile(check)) {
+                ui.verdict.textContent = 'The template doesn\'t compile: see the failure below.' + (check.template !== this.baseline ? ' (edited by hand)' : '');
+                ui.verdict.classList.add('fail');
             } else {
                 const g2 = check.gate2 ? (check.gate2.passed ? ', gate 2 passes' : `, gate 2 fails (${check.gate2.failures.length})`) : '';
                 ui.verdict.textContent = (check.gate1.passed ? 'Gate 1 passes' : `Gate 1 fails (${check.gate1.failures.length})`) + g2 + `: ${check.unmatched} unmatched line${check.unmatched === 1 ? '' : 's'}.` +
@@ -1167,6 +1321,9 @@
         messagesTokens,
         cutReferenceDoc,
         fitPrompt,
+        fitPromptCounted,
+        hasUnclosedGroup,
+        CUT_OFF,
         generateCandidates,
         refineCandidate,
         saveState,

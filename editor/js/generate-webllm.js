@@ -79,8 +79,14 @@
                 return loading;
             },
 
-            /** generate returns the model's reply to messages; an aborted signal interrupts it. */
-            async generate(messages, { signal } = {}) {
+            /**
+             * generate returns the model's reply to messages; an aborted
+             * signal interrupts it. onFinish, when given, gets {finishReason,
+             * usage} from WebLLM's reply: finishReason "length" means the
+             * reply was cut off (at maxTokens, or at the end of the context
+             * window); usage has prompt_tokens and completion_tokens.
+             */
+            async generate(messages, { signal, onFinish } = {}) {
                 if (!engine) throw new Error('the model is not loaded: call load() first');
                 if (busy) throw new Error('the model is already generating');
                 if (signal && signal.aborted) throw abortError();
@@ -112,11 +118,26 @@
                         throw signal && signal.aborted ? abortError() : err;
                     }
                     if (signal && signal.aborted) throw abortError();
-                    return (res && res.choices && res.choices[0] && res.choices[0].message && res.choices[0].message.content) || '';
+                    const choice = (res && res.choices && res.choices[0]) || null;
+                    if (onFinish) onFinish({ finishReason: (choice && choice.finish_reason) || null, usage: (res && res.usage) || null });
+                    return (choice && choice.message && choice.message.content) || '';
                 } finally {
                     busy = false;
                     if (signal && onAbort) signal.removeEventListener('abort', onAbort);
                 }
+            },
+
+            /**
+             * countTokens counts text's tokens with the loaded model's own
+             * tokenizer (WebLLM's engine.tokenize: no chat template added).
+             * It rejects when the model isn't loaded or this WebLLM has no
+             * tokenizer; the panel then falls back to its estimate.
+             */
+            async countTokens(text) {
+                if (!engine) throw new Error('the model is not loaded: call load() first');
+                if (typeof engine.tokenize !== 'function') throw new Error('this WebLLM has no tokenizer');
+                const ids = await engine.tokenize(String(text || ''));
+                return ids.length;
             },
 
             /** unload frees the model (its cached weights stay in the browser). */
