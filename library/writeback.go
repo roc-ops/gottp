@@ -26,13 +26,13 @@ import (
 //     command, its sensitive tags, and the samples of the parser's
 //     software version), its template's entry in templates.yaml
 //     (provenance, and the revision it fills) and its version list;
-//   - template.ttp and schema.yang are copied on write: the template or
-//     revision the version list names is changed in place only when no
-//     other software version uses it, or every one that does is written
-//     now with the same change (and a revision only when it isn't
-//     published). Otherwise the parser gets an identical template or
-//     revision the command has already, or the next number, and only its
-//     version list is repointed. A template's provenance belongs to it:
+//   - template.ttp and schema.yang: the template or revision the version
+//     list names is changed in place when no other software version uses
+//     it, or every one that does is written now with the same change, or
+//     (the shared-change rule, below) the change passes for each of them;
+//     a published revision never is. Otherwise the parser gets an
+//     identical template or revision the command has already, or the
+//     next number, and only its version list is repointed. A template's provenance belongs to it:
 //     a new gottp_version alone (a stamp) updates its entry in
 //     templates.yaml in place, but a change of what vouches for it
 //     (accepted, generator, ...) is held to the same rule as its bytes,
@@ -58,13 +58,22 @@ import (
 // errors of its layout (a version list or command folder that doesn't
 // add up) is refused: which versions share a file can't be told.
 //
-// This mapping is the bridge for the steps that still write a parser
-// folder, until #660 writes the layout directly.
+// The shared-change rule (ADR 0005): a shared template or draft revision
+// changed for versions the write doesn't write alike is changed in place
+// only when it still passes gate 1, gate 2 and the compare for each of
+// them; otherwise Writeback returns a *SharedChangeError naming them, or,
+// with WritebackOptions.NewNumber, saves the change as a new number for the
+// versions written alone, and no other version changes. A change that also approves the template (a new
+// accepted) never reaches them: the writing version gets its own copy,
+// unless confirmed command-wide.
 func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]parser.File, error) {
 	var o WritebackOptions
 	for _, x := range opts {
 		o.CommandWide = o.CommandWide || x.CommandWide
 		o.InMemory = o.InMemory || x.InMemory
+		o.NewNumber = o.NewNumber || x.NewNumber
+		o.checkWriters = o.checkWriters || x.checkWriters
+		o.noClaims = o.noClaims || x.noClaims
 	}
 	a := assemble(fsys)
 	if len(a.problems) > 0 && !o.InMemory {
@@ -74,7 +83,33 @@ func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]par
 		}
 		return nil, fmt.Errorf("the library has load errors, so a write can't tell which software versions share a file; fix them first: %s", strings.Join(msgs, "; "))
 	}
-	return newWriteback(a, o).run(files)
+	w := newWriteback(a, o)
+	out, err := w.run(files)
+	if err != nil || o.InMemory || len(w.claims) == 0 {
+		return out, err
+	}
+	// The shared-change rule (ADR 0005): a shared template or draft
+	// revision changed in place must still pass for every other software
+	// version that uses it.
+	failing, warnings, err := w.sharedFailures(out)
+	if err != nil || len(failing) == 0 {
+		return out, err
+	}
+	if !o.NewNumber {
+		return nil, w.sharedChangeError(failing, warnings)
+	}
+	// Saved as a new number: only the versions written are repointed to
+	// it, and the shared template or revision stays as it was for every
+	// other version, which the second pass is checked for.
+	o.noClaims = true
+	again := newWriteback(a, o)
+	if out, err = again.run(files); err != nil {
+		return nil, err
+	}
+	if err := again.untouched(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // WritebackOptions are a write's confirmations.
@@ -87,13 +122,43 @@ type WritebackOptions struct {
 	// InMemory says the files returned are never written to the library:
 	// an in-memory copy of it (what a guard checks, an anonymized copy) or
 	// a test's fixture. A library with load errors is mapped then too,
-	// instead of refused.
+	// instead of refused. The shared-change rule isn't checked (the write
+	// that saves it is): a change to a shared template or draft revision
+	// gives the writing version its own number, and no other version's
+	// view changes.
 	InMemory bool
+	// NewNumber answers the shared-change rule's refusal (a
+	// *SharedChangeError): a change to a shared template or draft
+	// revision that fails for another software version that uses it is
+	// saved as a new number, and only the software versions written are
+	// repointed to it. The shared one keeps its content for every other
+	// version, so none of them changes behaviour.
+	NewNumber bool
+	// checkWriters holds the versions the write is made through to the
+	// shared-change rule too (WriteTemplate: a change addressed to a
+	// template, not made for one version).
+	checkWriters bool
+	// noClaims changes no shared template or revision in place for a
+	// version the write doesn't write alike: the writing versions get
+	// their own number (NewNumber's second pass).
+	noClaims bool
 }
 
 func newWriteback(a *assembly, o WritebackOptions) *writeback {
-	return &writeback{a: a, opts: o, docs: map[string]*doc{}, alloc: map[string]map[int]bool{}, written: map[string][]byte{}, entries: map[string]TemplateEntry{}, tags: map[string]map[string]string{}, guardVals: map[string]map[string]bool{}}
+	return &writeback{a: a, opts: o, docs: map[string]*doc{}, alloc: map[string]map[int]bool{}, written: map[string][]byte{}, entries: map[string]TemplateEntry{}, tags: map[string]map[string]string{}, guardVals: map[string]map[string]bool{}, claims: map[string]*claim{}}
 }
+
+// claim is a shared template or draft revision this write changes in
+// place for software versions it doesn't write: the bytes it gets, and
+// the parsers (view folders) whose write asked for them.
+type claim struct {
+	cdir, kind string
+	n          int
+	data       []byte
+	writers    map[string]bool
+}
+
+func claimKey(cdir, kind string, n int) string { return fmt.Sprintf("%s/%s/%d", cdir, kind, n) }
 
 type writeback struct {
 	a    *assembly
@@ -116,6 +181,9 @@ type writeback struct {
 	written map[string][]byte
 	entries map[string]TemplateEntry
 	out     []parser.File
+	// claims are the shared templates and draft revisions this write
+	// changes in place for versions it doesn't write, by claimKey.
+	claims map[string]*claim
 }
 
 // doc is one YAML file of the layout, decoded, with whether a write
@@ -398,6 +466,11 @@ func (w *writeback) resolve(intents []*intent) {
 		case n != 0 && !w.published(in, n) && agree(w.users(in, "s", n), byDir, func(o *intent) bool { return bytes.Equal(o.desS, in.desS) }):
 			in.schema, in.writeS = n, true
 			w.written[fmt.Sprintf("%s/%s/%d.yang", in.cdir, SchemaDir, n)] = in.desS
+		case n != 0 && !w.published(in, n) && w.claim(in, "s", n, in.desS):
+			// A shared draft changed for versions this write doesn't
+			// write: in place, if it passes for each of them (Writeback).
+			in.schema, in.writeS = n, true
+			w.written[fmt.Sprintf("%s/%s/%d.yang", in.cdir, SchemaDir, n)] = in.desS
 		default:
 			in.schema, in.writeS = w.number(in, "s", in.desS, TemplateEntry{})
 		}
@@ -427,6 +500,13 @@ func (w *writeback) resolve(intents []*intent) {
 			in.template = w.identical(in, "t", in.desT, entry)
 		case n != 0 && agree(w.users(in, "t", n), byDir, same):
 			in.template, in.writeT = n, !bytes.Equal(in.desT, in.curT)
+			w.written[fmt.Sprintf("%s/%s/%d.ttp", in.cdir, TemplatesDir, n)] = in.desT
+		case n != 0 && !bytes.Equal(in.desT, in.curT) && in.curEntry.Schema == in.schema && w.claim(in, "t", n, in.desT):
+			// A shared template's text changed for versions this write
+			// doesn't write: in place only if the shared-change rule
+			// holds for each of them (Writeback), its provenance
+			// unchanged among it.
+			in.template, in.writeT = n, true
 			w.written[fmt.Sprintf("%s/%s/%d.ttp", in.cdir, TemplatesDir, n)] = in.desT
 		default:
 			in.template, in.writeT = w.number(in, "t", in.desT, entry)
@@ -501,8 +581,14 @@ func (w *writeback) number(in *intent, kind string, data []byte, entry TemplateE
 			continue
 		}
 		next = max(next, n+1)
-		cur, err := fs.ReadFile(w.a.fsys, in.cdir+"/"+sub+"/"+e.Name())
-		if err != nil || !bytes.Equal(cur, data) {
+		cur, rewritten := w.written[fmt.Sprintf("%s/%s/%d%s", in.cdir, sub, n, ext)]
+		if !rewritten {
+			var err error
+			if cur, err = fs.ReadFile(w.a.fsys, in.cdir+"/"+sub+"/"+e.Name()); err != nil {
+				continue
+			}
+		}
+		if !bytes.Equal(cur, data) {
 			continue
 		}
 		if kind == "t" && (in.tmplDoc == nil || !sameTemplateEntry(in.tmplDoc.value.(*TemplatesConfig).Templates[n], entry)) {
