@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["kind", "format_version"],
   "properties": {
-    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "stamp", "guard", "anonymize", "reduce", "bundle", "zip-export", "zip-import", "coverage"]},
+    "kind": {"enum": ["check", "parse", "failure-report", "test", "approve", "approve-template", "stamp", "guard", "anonymize", "reduce", "bundle", "zip-export", "zip-import", "coverage"]},
     "format_version": {"const": 1}
   },
   "allOf": [
@@ -14,7 +14,7 @@
     {"if": {"properties": {"kind": {"const": "parse"}}}, "then": {"$ref": "#/$defs/parse_result"}},
     {"if": {"properties": {"kind": {"const": "failure-report"}}}, "then": {"$ref": "#/$defs/failure_report"}},
     {"if": {"properties": {"kind": {"const": "test"}}}, "then": {"$ref": "#/$defs/test_result"}},
-    {"if": {"properties": {"kind": {"const": "approve"}}}, "then": {"$ref": "#/$defs/approve_result"}},
+    {"if": {"properties": {"kind": {"const": "approve"}}}, "then": {"$ref": "#/$defs/approve_result"}}, {"if": {"properties": {"kind": {"const": "approve-template"}}}, "then": {"$ref": "#/$defs/approve_template_result"}},
     {"if": {"properties": {"kind": {"const": "stamp"}}}, "then": {"$ref": "#/$defs/stamp_result"}},
     {"if": {"properties": {"kind": {"const": "guard"}}}, "then": {"$ref": "#/$defs/guard_result"}},
     {"if": {"properties": {"kind": {"const": "anonymize"}}}, "then": {"$ref": "#/$defs/anonymize_result"}},
@@ -722,6 +722,21 @@
             }
           }
         }
+      }
+    },
+    "approve_template_result": {
+      "description": "library.ApproveTemplateResult: gottp approve <platform>/commands/<command_stem>/templates/<n>. Every software version whose version list names the template approved in one step (ADR 0005): each version's approval, and the library's files changed. A person step: never served over MCP.",
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "format_version", "library_id", "library_digest", "template", "passed", "parsers", "changes"],
+      "properties": {
+        "kind": {"const": "approve-template"},
+        "format_version": {"const": 1},
+        "library_id": {"$ref": "#/$defs/library_id"},
+        "library_digest": {"$ref": "#/$defs/library_digest"},
+        "template": {"description": "The template, <platform>/commands/<command_stem>/templates/<n>.ttp.", "type": "string", "minLength": 1},
+        "passed": {"description": "True when every version's gates passed; only then are there changes.", "type": "boolean"},
+        "parsers": {"description": "Each software version's approval, in natural version order; its own changes are in changes.", "type": "array", "items": {"$ref": "#/$defs/approve_result"}},
+        "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}}
       }
     },
     "stamp_result": {

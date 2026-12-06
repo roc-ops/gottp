@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing/fstest"
@@ -306,7 +307,7 @@ func overlay(base fs.FS, files []parser.File) fs.FS {
 
 type saveInput struct {
 	Platform         string            `json:"platform" jsonschema:"the platform, exactly as its platform.yaml says it"`
-	SoftwareVersion  string            `json:"software_version" jsonschema:"the software version, or unknown"`
+	SoftwareVersion  string            `json:"software_version,omitempty" jsonschema:"the software version, or unknown; may be left out with template_number"`
 	Command          string            `json:"command,omitempty" jsonschema:"a single-command parser's full command, with no alias expansion; give command, or name and inputs"`
 	Name             string            `json:"name,omitempty" jsonschema:"a multi-input parser's name, in place of command; give it with inputs"`
 	Inputs           map[string]string `json:"inputs,omitempty" jsonschema:"a multi-input parser's inputs: input name to the full command its capture comes from, at least two, each a different command (more captures of the same command are more sample sets, not more inputs); an existing parser's inputs can't be changed here"`
@@ -316,6 +317,8 @@ type saveInput struct {
 	ModelID          string            `json:"model_id,omitempty" jsonschema:"the model that generated the template"`
 	ModelVersion     string            `json:"model_version,omitempty" jsonschema:"the model's version"`
 	GeneratorVersion string            `json:"generator_version,omitempty" jsonschema:"the generator or prompt version"`
+	TemplateNumber   int               `json:"template_number,omitempty" jsonschema:"in a library arranged by command: the number of the command's template to save over (platform + command + number); the change is for every software version whose version list names it. With software_version too, that version must use it"`
+	KeepFailing      bool              `json:"keep_failing,omitempty" jsonschema:"when the template or schema revision is shared by other software versions and the change fails gate 1, gate 2 or the compare for one of them: save it all the same, keeping each failing version on it as it was, under a new number"`
 }
 
 type saveResult struct {
@@ -417,14 +420,25 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	case in.Name != "" && len(in.Inputs) == 0:
 		return nil, failf(nil, "a multi-input parser needs its inputs: input name to the full command its capture comes from, at least two")
 	}
+	disk, err := readTree(s.opts.Root)
+	if err != nil {
+		return nil, failf(nil, "can't read the library: %v", err)
+	}
+	if in.TemplateNumber != 0 {
+		// Addressed by platform + command + number: saved through a
+		// software version that uses the template.
+		sv, err := templateVersion(disk, in)
+		if err != nil {
+			return nil, failf(nil, "%v", err)
+		}
+		in.SoftwareVersion = sv
+	} else if in.SoftwareVersion == "" {
+		return nil, failf(nil, "give software_version, or template_number")
+	}
 	id := identity{Platform: in.Platform, SoftwareVersion: in.SoftwareVersion, Command: in.Command, Name: in.Name, Inputs: in.Inputs}
 	dir, err := id.dir()
 	if err != nil {
 		return nil, failf(nil, "%v", err)
-	}
-	disk, err := readTree(s.opts.Root)
-	if err != nil {
-		return nil, failf(nil, "can't read the library: %v", err)
 	}
 	raw := disk
 	// The platform must exist: platform.yaml is a person's.
@@ -460,6 +474,14 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 		// Judged on raw, the read the gates run on.
 		if s.withholdsSamples(v, dir) {
 			return nil, failf(nil, "%s", SaveWithheldMessage)
+		}
+		// Nor over a template or revision it shares with a software
+		// version whose samples MCP withholds: the shared-change rule
+		// checks the change against them.
+		for _, o := range sharers(disk, dir) {
+			if s.withholdsSamples(v, o) {
+				return nil, failf(nil, "%s", SaveWithheldMessage)
+			}
 		}
 		if !identityOf(old.Manifest).sameParser(id) {
 			return nil, failf(raw, "the parser at %s is for %q %q %q, not this one", dir, old.Manifest.Platform, old.Manifest.SoftwareVersion, old.Manifest.Title())
@@ -505,9 +527,10 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	// sample is reported in one fixed message: which sample, how many
 	// failures and why would say what the samples hold.
 	after := overlay(raw, files)
-	realFiles, err := library.Writeback(disk, files)
+	wopts := library.WritebackOptions{KeepFailing: in.KeepFailing}
+	realFiles, err := library.Writeback(disk, files, wopts)
 	if err != nil {
-		return nil, failf(raw, "%v", err)
+		return nil, sharedFail(raw, err)
 	}
 	afterLib := overlay(disk, realFiles)
 	reasons, sampleFails, err := gateReasons(after, afterLib, dir, lim)
@@ -573,9 +596,9 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 		return r, nil
 	}
 	if len(write) > 0 {
-		realWrite, err := library.Writeback(disk, write)
+		realWrite, err := library.Writeback(disk, write, wopts)
 		if err != nil {
-			return nil, failf(raw, "%v", err)
+			return nil, sharedFail(raw, err)
 		}
 		if err := s.safeTargets(disk, dir, realWrite); err != nil {
 			return nil, failf(raw, "%v", err)
@@ -695,4 +718,69 @@ func (s *server) safeTargets(raw fstest.MapFS, dir string, files []parser.File) 
 		}
 	}
 	return nil
+}
+
+// templateVersion is the software version a save addressed by template
+// number goes through: in.SoftwareVersion when it uses the template, else
+// the first (in natural order) of those that do.
+func templateVersion(disk fstest.MapFS, in saveInput) (string, error) {
+	title := in.Command
+	if in.Name != "" {
+		title = in.Name
+	}
+	ref := library.TemplateRef{Platform: parser.CleanName(in.Platform), CommandStem: parser.CleanName(title), Number: in.TemplateNumber}
+	lib, err := library.Load(disk)
+	if lib == nil {
+		return "", fmt.Errorf("the library doesn't load: %v", err)
+	}
+	users := lib.Users(ref)
+	if len(users) == 0 {
+		return "", fmt.Errorf("no version list names template %d of %s (%s)", in.TemplateNumber, ref.CommandStem, ref.Path())
+	}
+	if in.SoftwareVersion != "" {
+		want := ref.Platform + "/" + parser.CleanName(in.SoftwareVersion) + "/" + ref.CommandStem
+		if !slices.Contains(users, want) {
+			return "", fmt.Errorf("software version %q doesn't use template %d of %s: %s do", in.SoftwareVersion, in.TemplateNumber, ref.CommandStem, strings.Join(users, ", "))
+		}
+		return in.SoftwareVersion, nil
+	}
+	for _, p := range lib.Parsers {
+		if p.Dir == users[0] {
+			return p.Manifest.SoftwareVersion, nil
+		}
+	}
+	return "", fmt.Errorf("internal error: no parser %s", users[0])
+}
+
+// sharers are the other parsers that share the template or revision of
+// the parser at dir.
+func sharers(disk fstest.MapFS, dir string) []string {
+	lib, _ := library.Load(disk)
+	if lib == nil {
+		return nil
+	}
+	t, sch, ok := lib.Pointer(dir)
+	if !ok {
+		return nil
+	}
+	parts := strings.Split(dir, "/")
+	set := map[string]bool{}
+	for _, u := range lib.Users(library.TemplateRef{Platform: parts[0], CommandStem: parts[2], Number: t}) {
+		set[u] = true
+	}
+	for _, u := range lib.RevisionUsers(parts[0], parts[2], sch) {
+		set[u] = true
+	}
+	delete(set, dir)
+	return slices.Sorted(maps.Keys(set))
+}
+
+// sharedFail is save_parser's refusal for a write error: the shared-change
+// rule's names the software versions it fails for (never a sample).
+func sharedFail(raw fs.FS, err error) error {
+	var se *library.SharedChangeError
+	if errors.As(err, &se) {
+		return failf(nil, "save_parser refused, nothing was written: %s %s shared with other software versions, and the change fails gate 1, gate 2 or the compare for %s. A change to a shared template or schema revision must pass for every software version that uses it. Change it so it passes for them too, or pass keep_failing: true to save it and keep those versions on it as it was, under a new number", strings.Join(se.Changed, " and "), map[bool]string{true: "is", false: "are"}[len(se.Changed) == 1], strings.Join(se.FailingParsers(), ", "))
+	}
+	return failf(raw, "%v", err)
 }
