@@ -109,6 +109,27 @@ type BundleResult struct {
 	// Files are the files to write, relative to the output folder
 	// (<platform>/...), sorted by path; nil unless Passed.
 	Files []File `json:"-"`
+	// Publications are the publication records of the draft revisions the
+	// bundles include (ADR 0005): each one's date and the SHA-256 of its
+	// file, sorted by path and number. A revision schema.yaml records
+	// already has none. PublicationFiles makes the schema.yaml files that
+	// record them; empty unless Passed.
+	Publications []PublicationRecord `json:"publications"`
+}
+
+// PublicationRecord is the record of a draft revision a bundle publishes:
+// what PublicationFiles writes into its command's schema.yaml.
+type PublicationRecord struct {
+	// Path is the command's schema.yaml, library-relative:
+	// "<platform>/commands/<command_stem>/schema.yaml".
+	Path string `json:"path"`
+	// Revision is the revision's number: the file schema/<n>.yang.
+	Revision int `json:"revision"`
+	// Module is the bundle module the revision is a revision of.
+	Module string `json:"module"`
+	// Date and SHA256 are the record (Publication).
+	Date   string `json:"date"`
+	SHA256 string `json:"sha256"`
 }
 
 // BundlePlatform is one platform's schema bundle.
@@ -339,8 +360,10 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		Kind: KindBundle, FormatVersion: parser.ResultFormatVersion,
 		LibraryID: lib.Config.ID, LibraryDigest: digest, GottpVersion: opts.GottpVersion,
 		Platforms: []BundlePlatform{}, Problems: []parser.Problem{}, Warnings: []parser.Problem{}, Proof: []*parser.CheckResult{},
+		Publications: []PublicationRecord{},
 	}
 	var jobs []includedParser
+	var pubs []PublicationRecord
 	var files []File
 	var outgoing []guard.Outgoing
 	for _, plat := range plats {
@@ -355,6 +378,7 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		files = append(files, b.files...)
 		outgoing = append(outgoing, b.outgoing...)
 		jobs = append(jobs, b.parsers...)
+		pubs = append(pubs, b.pubs...)
 	}
 	sort.SliceStable(res.Problems, func(i, j int) bool { return res.Problems[i].Path < res.Problems[j].Path })
 	sort.SliceStable(res.Warnings, func(i, j int) bool { return res.Warnings[i].Path < res.Warnings[j].Path })
@@ -388,6 +412,13 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	res.Files = files
+	sort.Slice(pubs, func(i, j int) bool {
+		if pubs[i].Path != pubs[j].Path {
+			return pubs[i].Path < pubs[j].Path
+		}
+		return pubs[i].Revision < pubs[j].Revision
+	})
+	res.Publications = append(res.Publications, pubs...)
 	res.Passed = true
 	return res, nil
 }
@@ -411,6 +442,7 @@ type builtBundle struct {
 	files    []File
 	outgoing []guard.Outgoing
 	parsers  []includedParser
+	pubs     []PublicationRecord
 }
 
 // bundleMember is an included parser with its transformed schema and
@@ -440,6 +472,13 @@ type revisionGroup struct {
 	// is kept.
 	fixed bool
 	text  []byte
+	// revisions are the library's revision numbers the members' schemas
+	// are, and recorded the date schema.yaml records for any of them
+	// (ADR 0005: the library's record of its publication), or "".
+	revisions map[int]bool
+	recorded  string
+	// recordedBy is the revision whose record gave recorded.
+	recordedBy int
 }
 
 // buildBundle builds plat's bundle, recording it (and any problem) in res.
@@ -531,6 +570,28 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 				g.date = m.revision
 			}
 			g.members = append(g.members, &bundleMember{p: p, vdir: path.Base(path.Dir(p.Dir)), module: module, mod: m, tmpl: tmpl})
+			if ap := lib.asm.parsers[p.Dir]; ap != nil && ap.schema != 0 {
+				if g.revisions == nil {
+					g.revisions = map[int]bool{}
+				}
+				g.revisions[ap.schema] = true
+			}
+		}
+		// The library's records of the revisions (schema.yaml): a
+		// published revision keeps its date.
+		if c := lib.asm.commands[plat.Dir+"/"+stem]; c != nil && c.revisions != nil {
+			for _, g := range mb.groups {
+				for _, n := range sortedNumbers(g.revisions) {
+					r, ok := c.revisions.Revisions[n]
+					switch {
+					case !ok:
+					case g.recorded == "":
+						g.recorded, g.recordedBy = r.Date, n
+					case r.Date != g.recorded:
+						problem(path.Join(c.dir, RevisionsFile), "revisions %d and %d of %s are the same schema, and %s records them as published on %s and %s: one schema is one revision, with one date", g.recordedBy, n, stem, RevisionsFile, g.recorded, r.Date)
+					}
+				}
+			}
 		}
 		builds = append(builds, mb)
 	}
@@ -558,6 +619,10 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 			for _, r := range pm.Revisions {
 				current[r.Digest] = r.Date
 			}
+		}
+		if pr := recordedProblems(lib, plat, mb.groups, module, history[module], current); len(pr) > 0 {
+			res.Problems = append(res.Problems, pr...)
+			continue
 		}
 		if err := assignRevisions(mb.groups, history[module], current, exportDate); err != nil {
 			problem(path.Join(mb.groups[0].members[0].p.Dir, parser.SchemaFile), "module %s: %v", module, err)
@@ -612,6 +677,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 			}
 			sort.Strings(rev.SoftwareVersions)
 			mb.mod.Revisions = append(mb.mod.Revisions, rev)
+			out.pubs = append(out.pubs, publications(lib, plat, module, g)...)
 		}
 		sort.Slice(mb.mod.Revisions, func(i, j int) bool { return mb.mod.Revisions[i].Date < mb.mod.Revisions[j].Date })
 		if pm, ok := prevModules[module]; ok {
@@ -695,6 +761,8 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 // the digest it had), and current, the previous bundle's current revisions
 // of it (digest to date). Every export publishes (ADR 0004: drafts live
 // only in the library), and dates only move forward:
+//   - a revision the library's schema.yaml records keeps its recorded date
+//     (ADR 0005); recordedProblems has checked it against the history;
 //   - a revision whose digest is a current revision of the previous bundle
 //     keeps that date;
 //   - any other revision is new, even content exported once before and
@@ -725,7 +793,9 @@ func assignRevisions(groups []*revisionGroup, hist, current map[string]string, e
 	}
 	for _, g := range groups {
 		g.fixed = false
-		if d, ok := current[g.digest]; ok {
+		if g.recorded != "" {
+			g.date, g.fixed = g.recorded, true
+		} else if d, ok := current[g.digest]; ok {
 			g.date, g.fixed = d, true
 		} else {
 			g.date = floor
@@ -1179,4 +1249,135 @@ func (l *Library) firstPlatformDir() string {
 		return "<platform>"
 	}
 	return l.Platforms[0].Dir
+}
+
+// recordedProblems checks the dates schema.yaml records for a module's
+// revisions against each other and against the previous bundle (hist, its
+// history of the module, and current, its current revisions by digest):
+// the library's records are the module's dates, and the previous bundle
+// stays a check. Two revisions recorded on one day, or a record the
+// previous bundle disagrees with, is a problem naming both.
+func recordedProblems(lib *Library, plat *Platform, groups []*revisionGroup, module string, hist, current map[string]string) []parser.Problem {
+	var out []parser.Problem
+	byDate := map[string]*revisionGroup{}
+	for _, g := range groups {
+		if g.recorded == "" {
+			continue
+		}
+		stem := strings.TrimPrefix(module, parser.CleanName(plat.Config.Platform)+"-")
+		file := path.Join(plat.Dir, CommandsDir, stem, RevisionsFile)
+		if o := byDate[g.recorded]; o != nil {
+			out = append(out, parser.Problem{Path: file, Message: fmt.Sprintf("revisions %d and %d of %s are both recorded as published on %s: two revisions of one module are never published on the same day. Point the version lists at one of them, or record the other on its own day", o.recordedBy, g.recordedBy, module, g.recorded)})
+			continue
+		}
+		byDate[g.recorded] = g
+		if d, ok := current[g.digest]; ok && d != g.recorded {
+			out = append(out, parser.Problem{Path: file, Message: fmt.Sprintf("%s records revision %d of %s as published on %s, but the previous bundle (bundle.yaml) published that schema on %s: the library's record and the previous bundle disagree. Export to the bundle the record came from, or correct the record", RevisionsFile, g.recordedBy, module, g.recorded, d)})
+			continue
+		}
+		if d, ok := hist[g.recorded]; ok && d != g.digest {
+			out = append(out, parser.Problem{Path: file, Message: fmt.Sprintf("%s records revision %d of %s as published on %s, but the previous bundle (bundle.yaml) published another schema of %s on that day (%s): the library's record and the previous bundle disagree. Export to the bundle the record came from, or correct the record", RevisionsFile, g.recordedBy, module, g.recorded, module, d)})
+		}
+	}
+	return out
+}
+
+// publications are the publication records of a revision group's draft
+// revisions: those schema.yaml doesn't record yet.
+func publications(lib *Library, plat *Platform, module string, g *revisionGroup) []PublicationRecord {
+	if len(g.revisions) == 0 {
+		return nil
+	}
+	stem := ""
+	for _, m := range g.members {
+		if ap := lib.asm.parsers[m.p.Dir]; ap != nil {
+			stem = ap.stem
+		}
+	}
+	c := lib.asm.commands[plat.Dir+"/"+stem]
+	if c == nil {
+		return nil
+	}
+	var out []PublicationRecord
+	for _, n := range sortedNumbers(g.revisions) {
+		if c.revisions != nil {
+			if _, ok := c.revisions.Revisions[n]; ok {
+				continue
+			}
+		}
+		data, err := fs.ReadFile(lib.asm.fsys, fmt.Sprintf("%s/%s/%d.yang", c.dir, SchemaDir, n))
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(data)
+		out = append(out, PublicationRecord{Path: path.Join(c.dir, RevisionsFile), Revision: n, Module: module, Date: g.date, SHA256: hex.EncodeToString(sum[:])})
+	}
+	return out
+}
+
+// PublicationFiles returns the schema.yaml files that record pubs (a
+// passed export's BundleResult.Publications) in the library at the root of
+// fsys, for the caller to write: each command's schema.yaml with the new
+// records added. It never overwrites a record: one schema.yaml has
+// already, with another date or sha256, is an error, and so is a revision
+// whose file has changed since the export (its sha256 no longer matches).
+// A record it has already, alike, is left as it is; a schema.yaml with
+// nothing new isn't returned. After the write, changing a recorded
+// revision's file is a load error.
+func PublicationFiles(fsys fs.FS, pubs []PublicationRecord) ([]File, error) {
+	byPath := map[string][]PublicationRecord{}
+	for _, p := range pubs {
+		byPath[p.Path] = append(byPath[p.Path], p)
+	}
+	var out []File
+	for _, file := range sortedNames(byPath) {
+		if path.Base(file) != RevisionsFile || path.Base(path.Dir(path.Dir(file))) != CommandsDir {
+			return nil, fmt.Errorf("%s: not a command's %s", file, RevisionsFile)
+		}
+		rc := &RevisionsConfig{}
+		data, err := fs.ReadFile(fsys, file)
+		switch {
+		case err == nil:
+			if rc, err = ParseRevisionsConfig(data); err != nil {
+				return nil, fmt.Errorf("%s: %w", file, err)
+			}
+		case !errors.Is(err, fs.ErrNotExist):
+			return nil, err
+		}
+		if rc.Revisions == nil {
+			rc.Revisions = map[int]Publication{}
+		}
+		changed := false
+		for _, p := range byPath[file] {
+			rev := fmt.Sprintf("%s/%s/%d.yang", path.Dir(file), SchemaDir, p.Revision)
+			cur, err := fs.ReadFile(fsys, rev)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", rev, err)
+			}
+			if sum := sha256.Sum256(cur); hex.EncodeToString(sum[:]) != p.SHA256 {
+				return nil, fmt.Errorf("%s has changed since the export, so its publication isn't recorded: export again", rev)
+			}
+			rec := Publication{Date: p.Date, SHA256: p.SHA256}
+			if have, ok := rc.Revisions[p.Revision]; ok {
+				if have != rec {
+					return nil, fmt.Errorf("%s: revisions.%d is recorded already (%s, sha256 %s), and a record is never overwritten", file, p.Revision, have.Date, have.SHA256)
+				}
+				continue
+			}
+			rc.Revisions[p.Revision] = rec
+			changed = true
+		}
+		if !changed {
+			continue
+		}
+		enc, err := encodeYAML(rc)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := ParseRevisionsConfig(enc); err != nil {
+			return nil, fmt.Errorf("internal error: %s doesn't read back: %w", file, err)
+		}
+		out = append(out, File{Path: file, Data: enc})
+	}
+	return out, nil
 }

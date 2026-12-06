@@ -874,6 +874,7 @@
           }
         },
         "proof": {"description": "Each included parser checked against its bundle module in its software version's schema context, sorted by parser.", "type": "array", "items": {"$ref": "#/$defs/check_result"}},
+        "publications": {"description": "The publication records of the draft revisions the bundles include (ADR 0005): each one's date and the SHA-256 of its schema/<n>.yang, sorted by path and revision; empty unless passed. gottp export bundle --record writes them into each command's schema.yaml.", "type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["path", "revision", "module", "date", "sha256"], "properties": {"path": {"description": "The command's schema.yaml, <platform>/commands/<command_stem>/schema.yaml.", "type": "string", "minLength": 1}, "revision": {"type": "integer", "minimum": 1}, "module": {"type": "string", "minLength": 1}, "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}},
         "guard": {"$ref": "#/$defs/guard_result"}
       }
     },
