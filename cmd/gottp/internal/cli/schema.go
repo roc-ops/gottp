@@ -18,7 +18,7 @@ import (
 
 // schemaCommands are the subcommands of gottp schema.
 var schemaCommands = []command{
-	{"schema infer", "[--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <parser>\n  gottp schema infer --json --platform <platform> --command-stem <stem> --out <file.yang> [--namespace-base <base>] [--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <sample.json>...", "infer schema.yang from the template and every sample's output, and write the template's yang= binding; with --json, infer a command's schema from samples of its native JSON output and write it to --out", runSchemaInfer},
+	{"schema infer", "[--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--new-number] [--dry-run] <parser>\n  gottp schema infer --json --platform <platform> --command-stem <stem> --out <file.yang> [--namespace-base <base>] [--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <sample.json>...", "infer schema.yang from the template and every sample's output, and write the template's yang= binding; with --json, infer a command's schema from samples of its native JSON output and write it to --out", runSchemaInfer},
 }
 
 func runSchema(ctx context.Context, e *env, args []string) error {
@@ -54,6 +54,7 @@ func runSchemaInfer(_ context.Context, e *env, args []string) error {
 	replace := fl.Bool("replace", false, "replace an existing schema.yang")
 	revision := fl.String("revision", "", "the schema's revision date, YYYY-MM-DD (default: today, UTC)")
 	dryRun := fl.Bool("dry-run", false, "print the files that would be written and write nothing")
+	newNumber := fl.Bool("new-number", false, "save a change to a template or revision other software versions share as a new number for this software version only, whether or not it would hold for them; the shared one stays as it was for the others (the answer to a refused shared change)")
 	jf := jsonInferFlags{
 		json:          fl.Bool("json", false, "infer from samples of the command's native JSON output (files), not from a parser"),
 		platform:      fl.String("platform", "", "with --json: the platform, as manifests name it (the module is <platform>-<command_stem>)"),
@@ -140,7 +141,7 @@ func runSchemaInfer(_ context.Context, e *env, args []string) error {
 		}
 		changed = append(changed, f)
 	}
-	files, err := library.Writeback(os.DirFS(root), changed)
+	files, err := library.Writeback(os.DirFS(root), changed, library.WritebackOptions{NewNumber: *newNumber})
 	if err != nil {
 		return broken("%s: %v", id, err)
 	}

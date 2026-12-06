@@ -61,6 +61,13 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 		return broken("--format json can't ask for confirmation: pass --yes or --dry-run")
 	}
 	idArg := strings.TrimPrefix(strings.TrimRight(pos[0], "/"), "./")
+	if library.IsTemplateRef(idArg) {
+		ref, err := library.ParseTemplateRef(idArg)
+		if err != nil {
+			return broken("%v", err)
+		}
+		return e.approveTemplate(ctx, ref, *libFlag, *yes, *dryRun)
+	}
 	id, err := library.ParseID(idArg)
 	if err != nil {
 		return broken("%v", err)
@@ -364,5 +371,114 @@ func runStamp(_ context.Context, e *env, args []string) error {
 		}
 		return &exitError{code: ExitCheckFailed}
 	}
+	return nil
+}
+
+// approveTemplate approves every software version that uses a template
+// (library.ApproveTemplate): addressed by platform, command and number.
+func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libFlag string, yes, dryRun bool) error {
+	version, err := stampVersion(dryRun)
+	if err != nil {
+		return err
+	}
+	root, err := e.findLibrary(libFlag)
+	if err != nil {
+		return err
+	}
+	unlock, err := e.lockFor(root, dryRun)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	res, err := library.ApproveTemplate(os.DirFS(root), ref, library.ApproveOptions{GottpVersion: version, Accepted: e.now()})
+	var le *parser.LoadError
+	switch {
+	case errors.As(err, &le):
+		return loadError(root, err)
+	case errors.Is(err, library.ErrNoSuchParser):
+		return broken("%v in library %s", err, root)
+	case err != nil:
+		return broken("%s: %v", ref, err)
+	}
+	if len(res.Parsers) == 0 {
+		return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("no software version that uses %s has samples of it, so nothing was approved", ref)}
+	}
+	// New outputs are outputs no person has seen: approved only when a
+	// person answers the prompt that lists them, never unattended.
+	var fresh []string
+	for _, n := range res.NewOutputs {
+		fresh = append(fresh, fmt.Sprintf("%s: %s", n.Parser, strings.Join(n.Samples, ", ")))
+	}
+	if len(fresh) > 0 && !dryRun && (yes || e.format == "json") {
+		return broken("approving %s would approve new outputs (%s), which a person must see: run it without --yes or --format json and answer the prompt, or approve each parser on its own (gottp approve <parser>)", ref, strings.Join(fresh, "; "))
+	}
+	write := func() error {
+		digest, err := library.Digest(os.DirFS(root))
+		if err != nil || digest != res.LibraryDigest {
+			return &exitError{code: ExitCheckFailed, msg: "the library's files changed since approve read them, so nothing was written: run gottp approve again to see the new diff"}
+		}
+		return replaceFiles(root, res.Files, false)
+	}
+	if e.format == "json" {
+		if res.Passed && !dryRun {
+			if err := write(); err != nil {
+				return err
+			}
+		}
+		if err := e.guardedJSON(root, res, res.LibraryID, res.LibraryDigest); err != nil {
+			return err
+		}
+		if !res.Passed {
+			return &exitError{code: ExitCheckFailed}
+		}
+		return nil
+	}
+	var users []string
+	for _, p := range res.Parsers {
+		users = append(users, p.Parser.Path)
+	}
+	if !res.Passed {
+		for _, p := range res.Parsers {
+			if !p.Passed {
+				e.printApproveFailures(p)
+			}
+		}
+		return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("%s fails its gates for a software version that uses it, so nothing was approved", ref)}
+	}
+	e.printf("template %s is used by %s\n", ref.Path(), strings.Join(users, ", "))
+	for _, sk := range res.Skipped {
+		e.printf("  %s: %s\n", sk.Parser, sk.Reason)
+	}
+	e.printChanges(res.Changes)
+	for _, f := range fresh {
+		e.printf("new approved output for %s\n", f)
+	}
+	if len(res.Files) == 0 {
+		e.printf("Nothing to approve: the approved outputs and the stamp (gottp %s) are already current.\n", version)
+		return nil
+	}
+	if dryRun {
+		for _, f := range res.Files {
+			e.printf("would write %s\n", filepath.Join(root, filepath.FromSlash(f.Path)))
+		}
+		return nil
+	}
+	if !yes {
+		question := fmt.Sprintf("Approve %s for %s and write %d %s", ref, strings.Join(users, ", "), len(res.Files), plural(len(res.Files), "file", "files"))
+		if len(fresh) > 0 {
+			question += ", with the new outputs of " + strings.Join(fresh, "; ")
+		}
+		ok, err := e.confirm(ctx, question+"? Type yes to approve: ")
+		if err != nil || !ok {
+			return &exitError{code: ExitCheckFailed, msg: "not approved: nothing was written"}
+		}
+	}
+	if err := write(); err != nil {
+		return err
+	}
+	for _, f := range res.Files {
+		e.printf("wrote %s\n", filepath.Join(root, filepath.FromSlash(f.Path)))
+	}
+	e.printf("approved %s for %s (gottp %s)\n", ref, strings.Join(users, ", "), version)
 	return nil
 }

@@ -373,7 +373,7 @@ const P = 'other-os/9-0/show-run';
 
 function configLibrary() {
     return {
-        'library.yaml': enc('format_version: 1\nid: 01JABCDEFGHJKMNPQRSTVWXYZ0\nname: example-parsers\n'),
+        'library.yaml': enc('format_version: 1\nid: 7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\nname: example-parsers\n'),
         'other-os/platform.yaml': enc('platform: Other-OS\n'),
         [`${P}/manifest.yaml`]: enc('format_version: 1\nplatform: Other-OS\nsoftware_version: "9.0"\ncommand: show run\ncommand_stem: show-run\nprovenance:\n  generator: human\nsamples:\n  s1:\n    software_version: "9.0"\n    version_source: asserted\n'),
         [`${P}/template.ttp`]: enc(CONFIG_TPL),
@@ -546,7 +546,7 @@ const HOSTLINE = 'hostname edgegwacme\n';
  */
 async function labelLibrary(bridge, sample, manifestExtra = '') {
     return viewed(bridge, {
-        'library.yaml': enc('format_version: 1\nid: 01JABCDEFGHJKMNPQRSTVWXYZ0\nname: example-parsers\n'),
+        'library.yaml': enc('format_version: 1\nid: 7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f\nname: example-parsers\n'),
         'other-os/platform.yaml': enc('platform: Other-OS\n'),
         'other-os/versions/9-0.yaml': enc('software_version: "9.0"\ncommands:\n  show-run:\n    template: 1\n'),
         'other-os/commands/show-run/command.yaml': enc(`command: show run\ncommand_stem: show-run\n${manifestExtra}samples:\n  9-0:\n    s1:\n      software_version: "9.0"\n      version_source: asserted\n`),

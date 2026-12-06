@@ -53,7 +53,7 @@ type command struct {
 
 var commands = []command{
 	{"anonymize", "[--library <dir>] (--in-place | --out <dir>) [--discard-originals] [--by <name>] [--reuse-key] [--dry-run] [<path>...] | key new | key export <file> | key import <file>", "replace the findings in samples, version evidence and approved outputs with consistent, self-checked fakes (a person step); 'key' manages the library's anonymizer key", runAnonymize},
-	{"approve", "[--library <dir>] [--yes] [--dry-run] <parser>[/samples/<name>]", "run the gates, show the diff against the approved output, and on confirmation write the approved output and stamp the parser (a person step)", runApprove},
+	{"approve", "[--library <dir>] [--yes] [--dry-run] <parser>[/samples/<name>] | <platform>/commands/<command_stem>/templates/<n>", "run the gates, show the diff against the approved output, and on confirmation write the approved output and stamp the parser, or every software version that uses the template (a person step)", runApprove},
 	{"coverage", "[--library <dir>] [<path>...]", "report what the samples exercise: template lines matched, sample lines matched, ignored or unmatched, and schema leaves the approved outputs fill; writes nothing", runCoverage},
 	{"export", "bundle [flags] <platform>...", "build, prove and write schema bundles outside the library (a person step)", runExport},
 	{"init", "[--name <name>] [--description <text>] [--dry-run] [<dir>]", "create a new, empty parser library", runInit},

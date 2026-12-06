@@ -19,7 +19,7 @@ import (
 
 // exportCommands are the subcommands of gottp export.
 var exportCommands = []command{
-	{"export bundle", "[--library <dir>] --out <dir> [--namespace-base <base>] [--dry-run] <platform>...", "build, prove and write the schema bundle of each platform named, outside the library (a person step)", runExportBundle},
+	{"export bundle", "[--library <dir>] --out <dir> [--namespace-base <base>] [--record] [--dry-run] <platform>...", "build, prove and write the schema bundle of each platform named, outside the library (a person step)", runExportBundle},
 }
 
 func runExport(ctx context.Context, e *env, args []string) error {
@@ -55,6 +55,7 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 	out := fl.String("out", "", "the folder to write the bundles to, one folder per platform (required; outside the library). Point it at the previous bundles: every export publishes: a revision keeps its date while the bundle there has its content, any other is dated from the export date, after its module's latest date ever exported, and no module@date ever takes other content. These guarantees hold only when --out is the previously published bundle; a new folder starts a new history. The bundle there is replaced. Only the files its bundle.yaml lists are removed; any other file there is refused")
 	base := fl.String("namespace-base", "", "the schema namespace base (default: each platform's, from platform.yaml or library.yaml)")
 	dryRun := fl.Bool("dry-run", false, "build and prove the bundles, list the files, and write nothing")
+	record := fl.Bool("record", false, "also record each draft revision the bundles publish (its date and sha256) in its command's schema.yaml in the library, never overwriting a record: re-exports then reuse the dates, and changing a recorded revision is a load error")
 	pos, err := e.parse(fl, args, -1)
 	if err != nil {
 		return err
@@ -81,6 +82,13 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	// --record writes the library: its write lock, before it is read,
+	// held until the records are in place.
+	unlock, err := e.lockFor(root, *dryRun || !*record)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	// A previous bundle of each platform is read, and later replaced.
 	previous := map[string][]string{} // platform -> its files, bundle-relative
@@ -146,6 +154,20 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 		showJSON = show
 	}
 
+	// The records, before anything is written: the library must still be
+	// what was exported, and no record is ever overwritten.
+	var records []library.File
+	if *record {
+		if records, err = library.PublicationFiles(os.DirFS(root), res.Publications); err != nil {
+			return broken("the publications can't be recorded, so nothing was written: %v", err)
+		}
+		if !*dryRun && len(records) > 0 {
+			if err := checkUnchanged(root, res.LibraryDigest, e.cmd.name); err != nil {
+				return err
+			}
+		}
+	}
+
 	// Write: every file, bundle.yaml of each platform last; then remove
 	// the files of a previous bundle the new one doesn't have.
 	files := append([]library.File(nil), res.Files...)
@@ -179,6 +201,14 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 		}
 	}
 
+	if *record {
+		// Written after the bundles: a record names a publication that
+		// happened.
+		if err := replaceFiles(root, records, *dryRun); err != nil {
+			return broken("the bundles were written, but their publications couldn't be recorded: %v", err)
+		}
+	}
+
 	if showJSON != nil {
 		return showJSON()
 	}
@@ -191,6 +221,16 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 	}
 	for _, s := range stale {
 		e.printf("%s %s\n", removed, filepath.Join(outDir, filepath.FromSlash(s)))
+	}
+	for _, f := range records {
+		e.printf("%s %s\n", verb, filepath.Join(root, filepath.FromSlash(f.Path)))
+	}
+	if *record {
+		for _, p := range res.Publications {
+			e.printf("recorded revision %d of %s (%s) as published on %s\n", p.Revision, p.Module, p.Path, p.Date)
+		}
+	} else if len(res.Publications) > 0 {
+		e.printf("%d draft %s published; pass --record to record %s in schema.yaml\n", len(res.Publications), plural(len(res.Publications), "revision", "revisions"), plural(len(res.Publications), "it", "them"))
 	}
 	for _, b := range res.Platforms {
 		e.printf("\nbundle %s (%s), namespace base %s\n", b.Dir, b.Platform, b.NamespaceBase)
