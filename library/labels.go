@@ -339,6 +339,13 @@ func (m *moduleLabels) label(groups []*revisionGroup) []parser.Problem {
 			problem("%s", p)
 		}
 	}
+	// A raise of a revision that has its label already.
+	for _, date := range sortedNames(m.raise) {
+		if n := m.byDate[date]; n != nil && n.fixed && !m.raised[date] {
+			m.raised[date] = true
+			problem("%s@%s is labelled %s already (a record or the previous bundle holds it), and a published revision's label never changes, so there is nothing to raise", m.module, date, describeLabel(labelInfo{n.label, n.incompatible}))
+		}
+	}
 	return problems
 }
 

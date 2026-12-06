@@ -831,7 +831,8 @@ func (w *writeback) recordBasedOn(in *intent) error {
 }
 
 // nearestRevision is the revision of in's command that the nearest other
-// software version of the platform uses (seedVersion's rule), or 0.
+// software version of the platform naming the command uses (seedVersion's
+// rule), or 0 when there is none, or it names no revision.
 func (w *writeback) nearestRevision(in *intent) int {
 	sv := ""
 	switch {
@@ -843,10 +844,19 @@ func (w *writeback) nearestRevision(in *intent) int {
 	if sv == "" || sv == parser.UnknownSoftwareVersion {
 		return 0
 	}
-	var lower, higher *versionListFile
+	// seedVersion's rule: the lists of the platform's other versions that
+	// name the command, in folder order, the nearest by natural sort.
+	var lists []*versionListFile
 	for _, vl := range w.a.lists {
+		if vl.platform == in.plat && vl.folder != in.folder {
+			lists = append(lists, vl)
+		}
+	}
+	sort.Slice(lists, func(i, j int) bool { return lists[i].folder < lists[j].folder })
+	var lower, higher *versionListFile
+	for _, vl := range lists {
 		v := vl.list.SoftwareVersion
-		if vl.platform != in.plat || vl.folder == in.folder || v == parser.UnknownSoftwareVersion || vl.list.Commands[in.stem].Schema == 0 {
+		if _, names := vl.list.Commands[in.stem]; !names || v == parser.UnknownSoftwareVersion {
 			continue
 		}
 		switch {

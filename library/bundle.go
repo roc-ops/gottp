@@ -373,6 +373,9 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 		if !revisionRefRe.MatchString(m) {
 			return nil, fmt.Errorf("raise %q: name a revision as <module>@<date>", m)
 		}
+		if _, d := splitRevisionRef(m); !validDate(d) {
+			return nil, fmt.Errorf("raise %q: %s is not a date", m, d)
+		}
 		if c := opts.Raise[m]; c != parser.ChangeCompatible && c != parser.ChangeIncompatible {
 			return nil, fmt.Errorf("raise %s to %q: a class is raised to %s or %s", m, c, parser.ChangeCompatible, parser.ChangeIncompatible)
 		}
@@ -380,6 +383,9 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 	for _, m := range opts.ConfirmIncompatible {
 		if !revisionRefRe.MatchString(m) {
 			return nil, fmt.Errorf("confirm %q: name a revision as <module>@<date>, as the export lists it", m)
+		}
+		if _, d := splitRevisionRef(m); !validDate(d) {
+			return nil, fmt.Errorf("confirm %q: %s is not a date", m, d)
 		}
 	}
 

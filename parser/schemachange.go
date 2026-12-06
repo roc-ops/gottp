@@ -95,6 +95,17 @@ func MoreSevere(a, b string) bool { return classRank(a) > classRank(b) }
 // pattern, a removed or renumbered enum or bit, a union member added or
 // removed; a changed or removed default or units (adding one is allowed).
 //
+// Last comes a safety net over the two modules as raw statement trees, as
+// parsed (descriptions, references, organization, contact, revisions,
+// comments, whitespace and quoting aside, and references through each
+// module's own prefix read as unprefixed): every statement in one tree and
+// not the other must be one a comparison above looked at, or the change is
+// incompatible, with a change naming the statement ("statement
+// module m/container c/..."). So anything goyang drops or flattens, and
+// anything the comparisons don't model, can only make a change
+// incompatible, never compatible. When a recognised change is incompatible
+// already, the net's findings aren't listed.
+//
 // It returns an error when either text doesn't parse or resolve as one
 // YANG module.
 func ClassifySchemaChange(old, new []byte) (*SchemaComparison, error) {

@@ -265,6 +265,22 @@ func TestRevisionLabelRaise(t *testing.T) {
 	if res, err := library.ExportBundle(f, opts); err != nil || res.Passed || !problemSays(res, "labels no revision of that name") {
 		t.Errorf("a raise of nothing: %v %+v", err, res.Problems)
 	}
+	// A raise of a revision labelled already says so; an impossible date
+	// is refused.
+	recorded := revisionsConfig(t, f).Revisions[1].Date
+	opts.Raise = map[string]string{arpModule + "@" + recorded: parser.ChangeIncompatible}
+	if res, err := library.ExportBundle(f, opts); err != nil || res.Passed || !problemSays(res, "is labelled 1.0.0 already") {
+		t.Errorf("a raise of a labelled revision: %v %+v", err, res.Problems)
+	}
+	opts.Raise = map[string]string{arpModule + "@2026-02-30": parser.ChangeIncompatible}
+	if _, err := library.ExportBundle(f, opts); err == nil || !strings.Contains(err.Error(), "is not a date") {
+		t.Errorf("a raise of 2026-02-30: %v", err)
+	}
+	c := labelOpts(exportNow)
+	c.ConfirmIncompatible = []string{arpModule + "@2026-02-30"}
+	if _, err := library.ExportBundle(f, c); err == nil || !strings.Contains(err.Error(), "is not a date") {
+		t.Errorf("a confirmation of 2026-02-30: %v", err)
+	}
 	// The module-only form is gone.
 	opts.Raise = map[string]string{arpModule: parser.ChangeCompatible}
 	if _, err := library.ExportBundle(f, opts); err == nil {
