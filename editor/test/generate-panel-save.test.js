@@ -333,3 +333,27 @@ test('a switch of parser while a multi-input Infer schema runs drops the result'
     assert.equal(panel.schema, null);
     assert.ok(app.notes.some(n => /parser changed/i.test(n.msg)), JSON.stringify(app.notes));
 });
+
+test('the panel fits prompts to the context window the model loaded with, and says which (#607)', async t => {
+    const s = await setup(t, 'model');
+    if (!s) return;
+    const { panel } = s;
+    assert.equal(panel.contextTokens(), 8192, 'before a load: the window it asks for');
+    // A runner that fell back to the smaller window while it loaded.
+    const runner = {
+        modelId: 'fake-model', contextTokens: null,
+        async load(progress) {
+            progress({ progress: 0.5, text: 'Fetching' });
+            assert.match(panel.ui.modelLine.textContent, /with a context window of 8192 tokens \(its cache takes about 300 MB of GPU memory; it falls back to 4096 tokens if that fails\): Fetching/);
+            runner.contextTokens = 4096;
+        },
+        async generate() {
+            return '```ttp\n<group name="x">\n{{ a }}\n</group>\n```';
+        },
+        async unload() {},
+    };
+    await panel.useRunner(runner);
+    assert.equal(panel.modelState, 'ready');
+    assert.equal(panel.contextTokens(), 4096);
+    assert.match(panel.ui.modelLine.textContent, /is loaded with a context window of 4096 tokens/);
+});

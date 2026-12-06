@@ -32,18 +32,25 @@
     const GC = node ? require('./generate-core.js') : root.GenerateCore;
 
     /**
-     * The one model offered (#46 measured it). contextTokens is WebLLM's
-     * context window for its prebuilt build: web-llm 0.2.89's model record
-     * for this id sets overrides.context_window_size to 4096 (checked in
-     * the package's prebuiltAppConfig). replyTokens is the reply budget
-     * (the runner's maxTokens).
+     * The one model offered (#46 measured it). contextTokens is the context
+     * window the panel asks WebLLM for (#607): web-llm 0.2.89's model record
+     * for this id sets overrides.context_window_size to 4096, and
+     * CreateMLCEngine's chatOpts override it (applied over the record's
+     * overrides). Qwen2.5-Coder-3B supports 32K; 8192 costs about 36 KB of
+     * KV cache a token (36 layers × 2 KV heads × 128 dims × K and V × f16),
+     * about 300 MB (kvCacheText). When it fails to load, the runner loads
+     * with fallbackContextTokens, the record's own 4096. replyTokens is the
+     * reply budget's floor: the model-only reply's budget, and the least a
+     * draft-rewriting reply gets (replyTokensFor).
      */
     const MODEL = {
         id: 'Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC',
         label: 'Qwen2.5-Coder-3B',
         sizeText: 'about 1.75 GB',
         bytes: 1.75e9,
-        contextTokens: 4096,
+        contextTokens: 8192,
+        fallbackContextTokens: 4096,
+        kvCacheText: 'about 300 MB',
         replyTokens: 1024,
     };
 
@@ -177,7 +184,7 @@
         }
         return {
             messages, doc, maxSamples: shape.maxSamples, maxLines: shape.maxLines, tokens, budget,
-            promptChars: pick.chars,
+            promptChars: pick.chars, reply, contextTokens, fits: tokens <= budget,
         };
     }
 
@@ -188,8 +195,11 @@
      * then the reference doc cut to the tokens left, never a flat character
      * count. opts: {command, referenceDoc (text), draft, previous,
      * contextTokens, replyTokens, shorterThan (a retry: only prompts, before
-     * the doc, shorter than this many characters)}.
-     * @returns {{messages, doc: {given, used, cut, chars}, maxSamples, maxLines, tokens, budget, promptChars}|null}
+     * the doc, shorter than this many characters)}. budget is what the
+     * prompt may take: contextTokens - reply - PROMPT_MARGIN_TOKENS; fits
+     * says whether it does (when even the smallest shape is over, it is
+     * still returned, with fits false).
+     * @returns {{messages, doc: {given, used, cut, chars}, maxSamples, maxLines, tokens, budget, promptChars, reply, contextTokens, fits}|null}
      *   null only when shorterThan leaves no shape.
      */
     function fitPrompt(samples, opts = {}) {
@@ -257,8 +267,57 @@
         return opens > closes;
     }
 
-    /** CUT_OFF is what a candidate whose reply was cut off says. */
-    const CUT_OFF = 'the model\'s reply was cut off before the template ended: the prompt left too little room';
+    /** CUT_OFF begins what a candidate whose reply was cut off says; the rest says why. */
+    const CUT_OFF = 'the model\'s reply was cut off before the template ended';
+
+    /** How much a draft-rewriting reply's budget gets per draft token, plus DRAFT_REPLY_EXTRA. */
+    const DRAFT_REPLY_FACTOR = 1.5;
+    const DRAFT_REPLY_EXTRA = 128;
+
+    /**
+     * draftTokens counts a draft's tokens by the runner's tokenizer when it
+     * has one (countTokens), else (or if counting fails) by the estimate.
+     */
+    async function draftTokens(runner, text) {
+        if (runner && typeof runner.countTokens === 'function') {
+            try {
+                const n = await runner.countTokens(text);
+                if (typeof n === 'number' && Number.isFinite(n)) return n;
+            } catch (err) {
+                // The estimate below.
+            }
+        }
+        return estimateTokens(text);
+    }
+
+    /**
+     * replyTokensFor is a run's reply budget (#607). A run that rewrites a
+     * template (opts.previous.template: a hybrid's heuristic draft, or a
+     * refined candidate) must have room to write it out again, so its
+     * budget is the draft's tokens × DRAFT_REPLY_FACTOR + DRAFT_REPLY_EXTRA;
+     * never under opts.replyTokens (default MODEL.replyTokens), which is a
+     * model-only run's budget.
+     */
+    async function replyTokensFor(runner, opts) {
+        const floor = opts.replyTokens || MODEL.replyTokens;
+        const draft = opts.previous && opts.previous.template;
+        if (!draft || !String(draft).trim()) return floor;
+        const n = await draftTokens(runner, String(draft));
+        return Math.max(floor, Math.ceil(n * DRAFT_REPLY_FACTOR) + DRAFT_REPLY_EXTRA);
+    }
+
+    /** runnerContextTokens is a runner's context window (ModelRunner.contextTokens), else MODEL.contextTokens. */
+    function runnerContextTokens(runner) {
+        const n = runner && runner.contextTokens;
+        return typeof n === 'number' && n > 0 ? n : MODEL.contextTokens;
+    }
+
+    /** noRoom says that no prompt fits the context window with fit's reply budget. */
+    function noRoom(fit, opts) {
+        const draft = opts.previous && opts.previous.template;
+        return `no prompt fits the model's ${fit.contextTokens}-token context window with room for a ${fit.reply}-token reply` +
+            (draft ? ` (the draft it rewrites needs that much): the smallest prompt is ${fit.tokens} tokens` : `: the smallest prompt is ${fit.tokens} tokens`);
+    }
 
     /** failedCandidate is a candidate the model couldn't produce, ranked last. */
     function failedCandidate(generator, err) {
@@ -286,21 +345,33 @@
 
     /**
      * modelRun asks the runner for a template from a prompt that fits, and
-     * checks it. A runner failure (other than an abort, which rejects) gives
-     * a failed candidate. A reply cut off before the template ended (the
-     * runner's finishReason "length", or a <group> never closed) is
-     * retried once with the next smaller prompt shape, when there is one;
-     * cut off again, it is a failed candidate with no template (#604).
+     * checks it. The reply budget is replyTokensFor's (a run rewriting a
+     * draft gets room for it, #607), and the prompt is fitted into what the
+     * context window has left; when no prompt shape fits, it is a failed
+     * candidate that says so, and the model is not asked. A runner failure
+     * (other than an abort, which rejects) gives a failed candidate. A reply
+     * cut off at its token limit (the runner's finishReason "length") is
+     * retried once with double the reply budget and a prompt fitted into
+     * what remains; a reply that stops with a <group> never closed is
+     * retried once with the next smaller prompt shape, when there is one.
+     * Cut off again, it is a failed candidate with no template (#604).
      */
     async function modelRun(engine, source, runner, samples, generator, opts) {
         const step = opts.onStep || (() => {});
-        let fit = await fitFor(runner, samples, opts);
+        // The window the model loaded with (ModelRunner.contextTokens),
+        // unless the caller gives one; MODEL's when the runner doesn't say.
+        opts = Object.assign({}, opts, { contextTokens: opts.contextTokens || runnerContextTokens(runner) });
+        const replyTokens = await replyTokensFor(runner, opts);
+        let fit = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens }));
+        if (!fit.fits) {
+            return withMeta(failedCandidate(generator, noRoom(fit, opts)), { label: opts.label, round: opts.round });
+        }
         let template;
-        let retried = false;
+        let retried = null; // the first reply's budget, once retried for a "length" cut-off; true for an unclosed <group>
         for (;;) {
             let finish = null;
             try {
-                const reply = await runner.generate(fit.messages, { signal: opts.signal, onFinish: f => { finish = f; } });
+                const reply = await runner.generate(fit.messages, { signal: opts.signal, maxTokens: fit.reply, onFinish: f => { finish = f; } });
                 // The heuristic's notes don't describe a model's template (#581).
                 template = GC.stripHeuristicDoc(GC.extractTemplate(reply));
             } catch (err) {
@@ -309,18 +380,35 @@
                 }
                 return withMeta(failedCandidate(generator, err), { label: opts.label });
             }
-            const cutOff = (finish && finish.finishReason === 'length') || hasUnclosedGroup(template);
-            if (!cutOff) {
+            const atLimit = !!(finish && finish.finishReason === 'length');
+            if (!atLimit && !hasUnclosedGroup(template)) {
                 break;
             }
-            const smaller = retried ? null : await fitFor(runner, samples, Object.assign({}, opts, { shorterThan: fit.promptChars }));
-            if (!smaller) {
-                const why = retried ? ' (again after a retry with a smaller prompt)' : ' (no smaller prompt to retry with)';
-                return withMeta(failedCandidate(generator, CUT_OFF + why), { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round });
+            const failed = why => withMeta(failedCandidate(generator, CUT_OFF + why), { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round });
+            const limit = `: it reached its ${fit.reply}-token reply limit`;
+            if (retried) {
+                return failed(atLimit
+                    ? limit + (typeof retried === 'number' ? ` (after a retry that doubled it from ${retried})` : ' (again after a retry)')
+                    : ': a <group> was never closed (again after a retry)');
+            }
+            if (atLimit) {
+                // The reply, not the prompt, ran out: give it twice the room.
+                const larger = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: fit.reply * 2 }));
+                if (!larger.fits) {
+                    return failed(`${limit}, and a ${larger.reply}-token reply leaves no room for the prompt in the model's ${larger.contextTokens}-token context window`);
+                }
+                retried = fit.reply;
+                step(`The model's ${opts.label || generator} reply reached its ${fit.reply}-token limit before the template ended: retrying with room for a ${larger.reply}-token reply (${shapeText(larger)})…`);
+                fit = larger;
+                continue;
+            }
+            const smaller = await fitFor(runner, samples, Object.assign({}, opts, { replyTokens: fit.reply, shorterThan: fit.promptChars }));
+            if (!smaller || !smaller.fits) {
+                return failed(': a <group> was never closed (no smaller prompt to retry with)');
             }
             retried = true;
             fit = smaller;
-            step(`The model's ${opts.label || generator} reply was cut off before the template ended: retrying with a smaller prompt (${shapeText(fit)})…`);
+            step(`The model's ${opts.label || generator} reply ended with a <group> never closed: retrying with a smaller prompt (${shapeText(fit)})…`);
         }
         const c = await GC.checkCandidate(engine, source, template, { generator });
         return withMeta(c, { label: opts.label, docUsed: fit.doc.used, docCut: fit.doc.cut, round: opts.round });
@@ -336,7 +424,9 @@
      * @param {object} a {engine, source (checkCandidate's), samples
      *   ([{name, text}], for the prompt and feedback), runner (a loaded
      *   ModelRunner, or null), command, referenceDoc, signal, onStep(text),
-     *   explain (the heuristic writes its <doc> of notes, #562)}
+     *   explain (the heuristic writes its <doc> of notes, #562),
+     *   contextTokens (default: the runner's, else MODEL's), replyTokens
+     *   (the model-only reply budget and the floor, default MODEL's)}
      * @returns {Promise<{candidates: Array, heuristic: object, best: object}>}
      *   candidates best first. An abort (signal) rejects with an AbortError.
      */
@@ -523,7 +613,9 @@
             this.app = app;
             // wasm-bridge.js's wasmBridge is a top-level const: not a window property.
             this.engine = opts.engine || (typeof wasmBridge !== 'undefined' ? wasmBridge : null);
-            this.runnerFactory = opts.runnerFactory || (id => root.GenerateWebLLM.createWebLLMRunner(id, { maxTokens: MODEL.replyTokens }));
+            this.runnerFactory = opts.runnerFactory || (id => root.GenerateWebLLM.createWebLLMRunner(id, {
+                maxTokens: MODEL.replyTokens, contextTokens: MODEL.contextTokens, fallbackContextTokens: MODEL.fallbackContextTokens,
+            }));
             this.confirm = opts.confirm || (msg => window.confirm(msg));
             this.body = document.querySelector('#panel-generate .panel-body');
             this.runner = null; // a loaded ModelRunner
@@ -1049,6 +1141,17 @@
         }
 
         /**
+         * contextTokens is the context window prompts are fitted to: the
+         * loaded model's (ModelRunner.contextTokens, which says whether the
+         * larger window or the fallback loaded), else MODEL.contextTokens.
+         * generateCandidates and refineCandidate read it from the runner
+         * themselves; renderDocInfo uses this.
+         */
+        contextTokens() {
+            return runnerContextTokens(this.modelState === 'ready' ? this.runner : null);
+        }
+
+        /**
          * useRunner loads a ModelRunner (the WebLLM one, or a custom model
          * behind the same interface) and makes it the panel's model.
          */
@@ -1155,7 +1258,7 @@
             ui.unverified = el('p', { class: 'gen-warning', hidden: true, text: 'One sample: generalization unverified. Add another sample to check that the template generalizes.' });
             ui.newParser = el('button', { class: 'button-secondary', text: 'New parser…', title: 'Create a parser with Library → New parser, then generate for its samples', onclick: () => this.app.library.newParserDialog() });
             ui.modelLine = el('p', { class: 'gen-model-line' });
-            ui.modelButton = el('button', { class: 'button-secondary', text: `Download model (${MODEL.sizeText})`, title: `${MODEL.label} runs in this browser (WebGPU). It downloads only when you click, once, and is cached for this site.`, onclick: () => this.downloadModel() });
+            ui.modelButton = el('button', { class: 'button-secondary', text: `Download model (${MODEL.sizeText})`, title: `${MODEL.label} runs in this browser (WebGPU). It downloads only when you click, once, and is cached for this site. Running it takes GPU memory for the model and ${MODEL.kvCacheText} for its ${MODEL.contextTokens}-token context window.`, onclick: () => this.downloadModel() });
             ui.progress = el('progress', { class: 'gen-progress', max: '1', value: '0', hidden: true });
             ui.docName = el('input', { type: 'text', class: 'gen-input', placeholder: 'Name (e.g. cli-reference-17.3.txt)', 'aria-label': 'Reference doc name' });
             ui.docText = el('textarea', { class: 'gen-textarea', rows: '5', placeholder: 'Paste the vendor documentation for this command (optional). The model reads it, cut to fit its context window; only its name and hash are recorded.', 'aria-label': 'Reference doc text' });
@@ -1197,8 +1300,8 @@
             ui.modelButton.textContent = s === 'failed' ? `Retry download (${MODEL.sizeText})` : `Download model (${MODEL.sizeText})`;
             ui.progress.hidden = s !== 'loading';
             if (s === 'loading' && this.modelProgress) ui.progress.value = String(this.modelProgress.progress || 0);
-            ui.modelLine.textContent = s === 'ready' ? `${this.runner.modelId} is loaded: Generate adds a model candidate, and a hybrid when the heuristic draft fails gate 1.`
-                : s === 'loading' ? `Loading ${MODEL.label}: ${(this.modelProgress && this.modelProgress.text) || ''}`
+            ui.modelLine.textContent = s === 'ready' ? `${this.runner.modelId} is loaded with a context window of ${this.contextTokens()} tokens: Generate adds a model candidate, and a hybrid when the heuristic draft fails gate 1.`
+                : s === 'loading' ? `Loading ${MODEL.label} with a context window of ${MODEL.contextTokens} tokens (its cache takes ${MODEL.kvCacheText} of GPU memory; it falls back to ${MODEL.fallbackContextTokens} tokens if that fails): ${(this.modelProgress && this.modelProgress.text) || ''}`
                     : s === 'failed' ? `The model didn't load: ${(this.modelProgress && this.modelProgress.text) || ''}`
                         : `Optional: ${MODEL.label} runs in this browser. Nothing downloads until you click; it is cached for this site. Without it, the heuristic still runs.`;
         }
@@ -1214,7 +1317,7 @@
                 this.ui.docInfo.textContent = `${doc.length} characters.`;
                 return;
             }
-            const fit = fitPrompt(src.samples, { command: src.command, referenceDoc: doc });
+            const fit = fitPrompt(src.samples, { command: src.command, referenceDoc: doc, contextTokens: this.contextTokens() });
             this.ui.docInfo.textContent = !fit.doc.used ? `${doc.length} characters: no room left in the model's context window after the samples and instructions, so it is left out.`
                 : fit.doc.cut ? `${doc.length} characters: the first ${fit.doc.chars} fit the model's context window with the samples and instructions.`
                     : `${doc.length} characters: all of it fits the model's context window.`;
@@ -1322,6 +1425,7 @@
         cutReferenceDoc,
         fitPrompt,
         fitPromptCounted,
+        replyTokensFor,
         hasUnclosedGroup,
         CUT_OFF,
         generateCandidates,

@@ -34,7 +34,15 @@
      *     "web-llm@<version>"; a custom model should give its own);
      *   engineConfig: extra options for WebLLM's CreateMLCEngine (appConfig
      *     for a custom model, ...);
-     *   temperature (default 0.2), maxTokens (default 1024);
+     *   temperature (default 0.2), maxTokens (the reply budget when a
+     *     generate() call gives none; default 1024);
+     *   contextTokens: the context window to ask WebLLM for (the
+     *     context_window_size override, passed in CreateMLCEngine's chatOpts,
+     *     which web-llm 0.2.89 applies over the model record's overrides);
+     *     none keeps the model record's own;
+     *   fallbackContextTokens: the window to load with instead when loading
+     *     with contextTokens fails (the device may not have the memory for
+     *     its KV cache);
      *   importer: () => Promise<module>, the WebLLM module (tests pass a
      *     fake; the default imports WEBLLM_URL).
      * }
@@ -52,6 +60,8 @@
             modelId,
             modelVersion: opts.modelVersion || `web-llm@${WEBLLM_VERSION}`,
             webllmVersion: WEBLLM_VERSION,
+            /** ModelRunner.contextTokens: the window the model loaded with (contextTokens, or the fallback); null when not loaded or none was asked for. */
+            contextTokens: null,
 
             /** load imports WebLLM and starts the model; progress gets {progress: 0..1, text}. */
             load(progress) {
@@ -65,12 +75,28 @@
                                 if (progress) progress({ progress: typeof r.progress === 'number' ? r.progress : 0, text: r.text || '' });
                             },
                         });
-                        const made = await webllm.CreateMLCEngine(modelId, config);
+                        const want = opts.contextTokens || 0;
+                        const fallback = opts.fallbackContextTokens || 0;
+                        let made;
+                        let window = want || null;
+                        if (!want) {
+                            made = await webllm.CreateMLCEngine(modelId, config);
+                        } else {
+                            try {
+                                made = await webllm.CreateMLCEngine(modelId, config, { context_window_size: want });
+                            } catch (err) {
+                                if (!fallback || fallback === want || mine !== epoch) throw err;
+                                if (progress) progress({ progress: 0, text: `The ${want}-token context window didn't load (${(err && err.message) || err}): loading with ${fallback} tokens instead…` });
+                                made = await webllm.CreateMLCEngine(modelId, config, { context_window_size: fallback });
+                                window = fallback;
+                            }
+                        }
                         if (mine !== epoch) {
                             await made.unload();
                             throw new Error('the model was unloaded while it loaded');
                         }
                         engine = made;
+                        runner.contextTokens = window;
                     })().catch(err => {
                         if (mine === epoch) loading = null;
                         throw err;
@@ -80,13 +106,13 @@
             },
 
             /**
-             * generate returns the model's reply to messages; an aborted
-             * signal interrupts it. onFinish, when given, gets {finishReason,
-             * usage} from WebLLM's reply: finishReason "length" means the
-             * reply was cut off (at maxTokens, or at the end of the context
-             * window); usage has prompt_tokens and completion_tokens.
+             * generate is ModelRunner.generate (js/generate-core.js): the
+             * reply to messages, interrupted by an aborted signal, with
+             * maxTokens as WebLLM's max_tokens (else the runner's maxTokens).
+             * onFinish gets WebLLM's finish_reason, and its usage
+             * (prompt_tokens, completion_tokens).
              */
-            async generate(messages, { signal, onFinish } = {}) {
+            async generate(messages, { signal, onFinish, maxTokens } = {}) {
                 if (!engine) throw new Error('the model is not loaded: call load() first');
                 if (busy) throw new Error('the model is already generating');
                 if (signal && signal.aborted) throw abortError();
@@ -105,7 +131,7 @@
                     const reply = Promise.resolve(engine.chat.completions.create({
                         messages,
                         temperature: opts.temperature === undefined ? 0.2 : opts.temperature,
-                        max_tokens: opts.maxTokens || 1024,
+                        max_tokens: maxTokens || opts.maxTokens || 1024,
                         stream: false,
                     }));
                     // An interrupted reply may still settle; nothing waits for it then.
@@ -146,6 +172,7 @@
                 epoch++;
                 engine = null;
                 loading = null;
+                runner.contextTokens = null;
                 if (e) await e.unload();
             },
         };

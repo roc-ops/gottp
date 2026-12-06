@@ -7506,10 +7506,19 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
      * @property {string} [modelVersion]
      * @property {(progress?: (p: {progress: number, text: string}) => void) => Promise<void>} load
      *   Download (or open from cache) and start the model.
-     * @property {(messages: Array<{role: string, content: string}>, opts?: {signal?: AbortSignal, onFinish?: (f: {finishReason: string|null, usage: object|null}) => void}) => Promise<string>} generate
+     * @property {number|null} [contextTokens]
+     *   The context window the loaded model has, in tokens (prompt and
+     *   reply together), as it actually loaded (the WebLLM runner: the
+     *   window it asked for, or its fallback). The Generate panel fits
+     *   prompts and reply budgets to it; null or absent, it uses its own
+     *   default (MODEL.contextTokens in js/generate-panel.js).
+     * @property {(messages: Array<{role: string, content: string}>, opts?: {signal?: AbortSignal, onFinish?: (f: {finishReason: string|null, usage: object|null}) => void, maxTokens?: number}) => Promise<string>} generate
      *   The model's reply. Rejects with an AbortError when signal aborts.
      *   onFinish (optional) gets why the reply ended: finishReason "length"
-     *   means it was cut off. A runner may never call it.
+     *   means it was cut off (at maxTokens, or at the context window's end).
+     *   A runner may never call it. maxTokens (optional) is this reply's
+     *   token budget; the panel always gives one (#607), sized to the job,
+     *   and a runner without it uses its own default.
      * @property {(text: string) => Promise<number>} [countTokens]
      *   Optional: text's token count by the model's own tokenizer.
      * @property {() => Promise<void>} unload
