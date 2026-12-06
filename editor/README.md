@@ -330,11 +330,14 @@ paired tag folds from its opening tag to the line before its closing tag, so
 multi-line `<!-- … -->` folds as a comment, and `<!-- #region name -->` to
 `<!-- #endregion -->` as a region. Tags inside comments, inside `{{ … }}`
 and inside the bodies of `macro`, `doc`, `input`, `lookup`, `vars` and
-`output` don't count, and a tag opened and closed on one line doesn't fold.
+`output` (and their short names `variables`, `v`, `i`, `in`, `o`, `out`)
+don't count, and a tag opened and closed on one line doesn't fold.
 Unbalanced text still folds: a stray closing tag is ignored, an unclosed
 opening tag is dropped, and a closing tag pops to the nearest open tag of
-its name. Sticky scroll pins the enclosing `<group name=…>` line, and the
-same scan lists the groups for go-to-symbol and the outline.
+its name. The same scan lists the groups (`<group>`, `<g>`, `<grp>`) for
+go-to-symbol and the outline. Sticky scroll follows the outline, so it pins
+the enclosing group's line only, never `<template>`, `<macro>`, `<doc>` or
+`<lookup>`.
 
 ## Technical Details
 
