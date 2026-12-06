@@ -1,0 +1,3 @@
+<group name="entries*" yang="example-os-2-0-show-arp:show-arp/entries">
+{{ address | IP }} {{ mac | MAC }} {{ interface }} {{ age | DIGIT }}
+</group>

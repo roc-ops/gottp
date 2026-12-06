@@ -1,0 +1,8 @@
+format_version: 1
+accepted:
+  - value: 172.16.5.5
+    kind: ipv4
+    scope: example-os/1-1/show-arp/samples/notes.md
+    reason: A spare address noted next to 1.1's sample, invented for this fixture.
+    accepted_by: Fixture Author
+    accepted_at: "2026-12-06T10:00:00Z"

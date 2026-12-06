@@ -1,0 +1,14 @@
+format_version: 1
+accepted:
+  - value: 10.1.2.3
+    kind: ipv4
+    scope: parser
+    reason: The lab router's management address, invented for this fixture.
+    accepted_by: Fixture Author
+    accepted_at: "2026-12-06T10:00:00Z"
+  - value: 10.9.8.7
+    kind: ipv4
+    scope: parser
+    reason: The jump host's address, invented for this fixture; only 1.0 accepts it.
+    accepted_by: Fixture Author
+    accepted_at: "2026-12-06T10:00:00Z"
