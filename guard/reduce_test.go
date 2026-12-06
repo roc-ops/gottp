@@ -207,6 +207,9 @@ func TestReduceUnmatchedLine(t *testing.T) {
 	if strings.Count(res.Input, "\n") != 1 || !strings.HasPrefix(res.Input, "% ") || !strings.Contains(res.Input, " from ") || !strings.HasSuffix(res.Input, " 203.0.113.9\n") || len(res.Input) != len("% flap from lab-sw07 at 203.0.113.9\n") {
 		t.Fatalf("reduced input %q", res.Input)
 	}
+	if res.Report.Classification != "" {
+		t.Errorf("a reduced report has classification %q, want none", res.Report.Classification)
+	}
 	if res.Report.Input != res.Input || res.Report.Sample != res.Sample || res.Report.ContextSamples != nil {
 		t.Fatalf("report: %+v", res.Report)
 	}

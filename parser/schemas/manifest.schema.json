@@ -108,7 +108,9 @@
         "version_input": {"description": "The input whose capture in this sample is its version evidence (version_source input).", "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
         "anonymized": {"type": "boolean"},
         "anonymizer_rules_version": {"type": "integer", "minimum": 1},
-        "expect_empty": {"description": "The sample legitimately has nothing to record: gate 2 wants output with no record, and fails one with records. true for a single-command parser's sample; a list of input names for a multi-input parser's sample.", "type": ["boolean", "array"]}
+        "expect_empty": {"description": "The sample legitimately has nothing to record: gate 2 wants output with no record, and fails one with records. true for a single-command parser's sample; a list of input names for a multi-input parser's sample.", "type": ["boolean", "array"]},
+        "added_with": {"description": "The parser as it was when sample add added the sample (absent in a library written before gottp kept it).", "$ref": "#/$defs/sample_record"},
+        "approved_with": {"description": "The parser as it was when approve last approved the sample's output (absent in a library written before gottp kept it).", "allOf": [{"$ref": "#/$defs/sample_record"}, {"required": ["gottp_version"]}]}
       },
       "allOf": [
         {
@@ -131,6 +133,17 @@
           "else": {"not": {"required": ["anonymizer_rules_version"]}}
         }
       ]
+    },
+    "sample_record": {
+      "description": "What a sample's entry records of the parser at one step, for the test runner's classification of a failure (regression, drift or unknown).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["template_digest"],
+      "properties": {
+        "template_digest": {"description": "sha256: and the SHA-256 of template.ttp's bytes.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "schema_digest": {"description": "sha256: and the SHA-256 of schema.yang's bytes; absent when the parser had no schema.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "gottp_version": {"description": "The gottp version that ran the step; absent from added_with when it had none (a development build).", "type": "string", "minLength": 1}
+      }
     },
     "singleSample": {
       "description": "A single-command parser's sample (format version 1): expect_empty is a boolean, and the version can't come from an input.",

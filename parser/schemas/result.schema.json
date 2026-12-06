@@ -293,9 +293,11 @@
         "unapproved": {"const": true},
         "gate1": {"$ref": "#/$defs/step_result"},
         "gate2": {"$ref": "#/$defs/step_result"},
-        "compare": {"$ref": "#/$defs/step_result"}
+        "compare": {"$ref": "#/$defs/step_result"},
+        "classification": {"description": "In a test run over a library, a failing sample's classification from the library's own records (parser.Classify): regression (the template, schema or engine changed since its output was approved), drift (added after the template's last change, by the engine running now, never approved) or unknown (the records can't prove either). Absent for a sample that didn't fail.", "$ref": "#/$defs/classification"}
       }
     },
+    "classification": {"enum": ["regression", "drift", "unknown"]},
     "gate1_result": {
       "description": "parser.Gate1Result: gate 1 over every sample.",
       "type": "object",
@@ -459,6 +461,7 @@
         "failures": {"type": "array", "items": {"$ref": "#/$defs/failure"}},
         "fingerprint": {"description": "The combined fingerprint of the failures: fp1: and 32 hex digits of a SHA-256 over their sorted, de-duplicated fingerprints. Absent when there are no failures.", "$ref": "#/$defs/fingerprint"},
         "template_digest": {"description": "sha256: and the SHA-256 of template.ttp's bytes, to count a problem across template revisions; part of no fingerprint.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "classification": {"description": "In a test run over a library, the sample's classification, as its sample result says; unknown for a report with no sample. Absent outside a test run.", "$ref": "#/$defs/classification"},
         "template_excerpt": {"description": "A reduced sample's report only (guard.Reduce): template.ttp's lines around the reproduced failure's template line.", "$ref": "#/$defs/excerpt"},
         "schema_excerpt": {"description": "A reduced sample's report only (guard.Reduce), for a gate 2 failure: schema.yang's lines around the failing node.", "$ref": "#/$defs/excerpt"}
       }
@@ -495,7 +498,7 @@
         "parse_runs": {"description": "The parses the search ran, the first of the whole input included.", "type": "integer", "minimum": 1},
         "budget": {"description": "The search's parse budget.", "type": "integer", "minimum": 1},
         "budget_exhausted": {"description": "True when the search wanted more parses than the budget: the sample is the smallest reproduction found, not a minimal one.", "type": "boolean"},
-        "report": {"description": "The failure report of the reduced sample, with the template and schema excerpts, and no context samples or approved output.", "$ref": "#/$defs/failure_report"}
+        "report": {"description": "The failure report of the reduced sample, with the template and schema excerpts, and no context samples, approved output or classification (the reduced sample is in no library's records).", "$ref": "#/$defs/failure_report"}
       }
     },
     "test_result": {

@@ -80,12 +80,16 @@ The captured output of the command that reports a device's software version (suc
 _Avoid_: version sample, version file
 
 **Drift**:
-Output from a newer sample that fails a self-validating parser built from earlier samples of the same command and software version.
+Output from a newer sample that fails a self-validating parser built from earlier samples of the same command and software version. The test runner classifies a failing sample as drift only when the library's own records prove it: the sample has no approved output and no approval record, no parser-level failure fails it, and its `added_with` record shows the template and schema it was added under are the ones now, and the gottp version that added it is the one running.
 _Avoid_: regression (for device output changes)
 
 **Regression**:
-A sample whose output was already approved and now fails, after a template edit or a gottp upgrade; the device output did not change.
+A sample whose output was already approved and now fails, after a template edit or a gottp upgrade; the device output did not change. The test runner classifies a failing sample as a regression when it has an approved output and an `approved_with` record, and the template's or schema's digest, or the running gottp version, differs from that record.
 _Avoid_: drift (for template or engine changes)
+
+**Classification**:
+What the test runner says of each failing sample: regression, drift or unknown. Unknown is everything the library's records can't prove: a library written before the records existed, a never-approved sample that may have passed before (the template, schema or gottp version changed since it was added), and records that contradict the files. A failure is never guessed to be drift, since drift sends the problem to the device side.
+_Avoid_: verdict, triage
 
 **Test case**:
 One sample together with its approved output; a self-validating parser is checked by running each of its test cases.

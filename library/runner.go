@@ -29,7 +29,9 @@ type TestOptions struct {
 	// GottpVersion is the version of the gottp running the tests. A parser
 	// whose stamp (its manifest's provenance.gottp_version) differs is
 	// reported as information, never as a failure. Empty compares no
-	// stamps.
+	// stamps. It is also the engine version each failing sample's
+	// classification is judged with (parser.Classify): empty, no failure
+	// is drift, and an engine change alone is no regression.
 	GottpVersion string
 	// Parallelism is how many parsers are checked at once; 0 or less means
 	// runtime.GOMAXPROCS(0). It never changes the result.
@@ -141,7 +143,9 @@ func (e *PathError) Error() string {
 // Test runs every test case of the selected parsers of the library at the
 // root of fsys: for each parser, parser.Check (gate 1, gate 2 when it has a
 // schema, and the exact compare of each sample's output with its approved
-// output). It reads only and never writes.
+// output). It reads only and never writes. Each failing sample, and its
+// failure report, is classified regression, drift or unknown
+// ((*parser.Parser).Classify).
 //
 // A broken library doesn't stop the run: every parser that loads is
 // checked, and the load problems are in the result's Problems. Test
@@ -222,6 +226,7 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 		if ModelMadeUnapproved(p.Manifest) {
 			markUnapproved(c.res)
 		}
+		p.Classify(c.res, opts.GottpVersion)
 		c.res.SetLibrary(res.LibraryID, res.LibraryDigest)
 		res.Parsers = append(res.Parsers, *c.res)
 		if opts.GottpVersion != "" {

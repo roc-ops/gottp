@@ -140,6 +140,33 @@ Identity:
 | `anonymized` | no | `true` once the anonymizer has rewritten the sample. |
 | `anonymizer_rules_version` | exactly when `anonymized` is true | The anonymizer rules version used. |
 | `expect_empty` | no | `true` when the sample's command legitimately prints nothing to record (for example "no neighbors"). Gate 2 then wants output with no record and fails output with records. Without it, output with no record fails gate 2. |
+| `added_with` | no | Written by `sample add` (and `parser new` with a first sample): the parser as it was when the sample was added. A [sample record](#sample-records). |
+| `approved_with` | no | Written by `approve`: the parser as it was when the sample's output was last approved. A [sample record](#sample-records), with `gottp_version` required. |
+
+#### Sample records
+
+`added_with` and `approved_with` record what the test runner needs to [classify a failure](#classification) from the library's own files, never from history or the clock:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `template_digest` | yes | `sha256:` and the SHA-256 of `template.ttp`'s bytes, as failure reports write `template_digest`. |
+| `schema_digest` | no | The same for `schema.yang`; absent when the parser had no schema. |
+| `gottp_version` | in `approved_with` | The gottp version that ran the step. Absent from `added_with` when a development build (with no version) added the sample. |
+
+```yaml
+samples:
+  edge-1:
+    software_version: 1.2(3)A
+    version_source: asserted
+    added_with:
+      template_digest: sha256:0230b135dd557fdc39c1f362cb02389ecab91e0c464d8c37aedc2d7ca94b3afe
+      gottp_version: v0.5.0
+    approved_with:
+      template_digest: sha256:0230b135dd557fdc39c1f362cb02389ecab91e0c464d8c37aedc2d7ca94b3afe
+      gottp_version: v0.5.0
+```
+
+Both are optional, so a library written before gottp kept them loads as before; its failures are then classified `unknown`. They are a format addition: a gottp from before them refuses a manifest that has them (the strict decoder knows no such field).
 
 `sensitive` maps a variable path to a finding kind for the sample guard: `asn`, `description`, `domain`, `email`, `hostname`, `ipv4`, `ipv6`, `mac`, `secret`, `serial` or `username` adds a tag, and `none` removes a default one. A variable's path is its groups' names, outermost first and without a trailing `*`, then its name: `interfaces.description`. A key matches the variable path it equals or ends (on a `.`), so `peer_as` matches `bgp.neighbors.peer_as`; the longest matching key wins. See [The sample guard](#the-sample-guard).
 
@@ -610,7 +637,8 @@ Every failing sample gets a failure report: enough to reproduce the failure with
 - `context_samples`: the parser's other samples whose lines a template-level gate 1 rule needs. For each `exclude()` text that the sample's own ignored lines don't hold, it carries one sample whose ignored lines do. A sample without the table header needs one to keep the exclude exception. A multi-input parser's context sample is a set (`inputs`, with `input` empty);
 - the approved output and the output;
 - every failing rule: the parser-level failures first, then the sample's gate 1, gate 2 and compare failures, each with its `fingerprint`;
-- `fingerprint`, which combines its failures' fingerprints (absent when it has none), and `template_digest`, `sha256:` and the SHA-256 of `template.ttp`'s bytes (see [Failure fingerprints](#failure-fingerprints)).
+- `fingerprint`, which combines its failures' fingerprints (absent when it has none), and `template_digest`, `sha256:` and the SHA-256 of `template.ttp`'s bytes (see [Failure fingerprints](#failure-fingerprints));
+- in a test run over a library, `classification`: `regression`, `drift` or `unknown`, as the sample's result says (see [Classification](#classification)). A report with no sample is `unknown`.
 
 Running the report's template and schema again, with a provenance made from the report and the context samples in the parser, on the report's input gives the same failures. A parser with no samples and a parser-level failure gets one report with no sample. An unapproved sample with no failure gets none.
 
@@ -654,7 +682,7 @@ A failure report's `fingerprint` is the same form over `["gottp-report-fingerpri
 - **The re-check, leak check and guard.** The result is parsed again and must still show the fingerprint; it must hold no value the guard finds in the input (as the anonymizer's leftover rule counts a copy, and also a value shorter than four characters or all digits standing on its own, which the anonymizer replaces only where the template captured it); and the whole result must pass the [sample guard](#guarded-command-output) with the fakes accepted. If any of these fails, there is no sample: a `*guard.ReduceError` (its `Check`: `no-failure`, `fingerprint`, `parser-failure`, `anonymize`, `leak`) or, for a guard block, a `*guard.Blocked`. A reduction that doesn't reproduce, or isn't anonymized, is never returned. The template, schema and manifest are not anonymized; a value in them blocks.
 - **The key.** `opts.Key` is the anonymizer key; nil makes a fresh random key for the one reduction, so its fakes match no other run's. `gottp reduce` always uses a fresh key; the MCP tool uses an `--anonymize` server's key, and a fresh one otherwise.
 
-The result, `kind: reduce` (`guard.ReduceResult`), holds the reduced, anonymized sample (`input`, or a set's `inputs` with `dropped_inputs`), the `failure` it reproduces with its `fingerprint`, and counts only: `lines_before`, `lines_after`, `parse_runs`, `budget` and `budget_exhausted`. It never holds the text the reduction removed. Its `report` is the [failure report](#failure-reports) of the reduced sample: the reduced input, every failure with its rule and lines, the template and schema, and two fields only a reduction sets: `template_excerpt`, the template's lines around the failure's `template_line`, and for a gate 2 failure `schema_excerpt`, the schema's lines around the failing node (the statement of the validation's field under its path, found by name). Each excerpt is `{"line", "start_line", "text"}`: the line and up to three lines before and after it (`parser.ExcerptContext`), seven at most; one that can't be found is left out (an unmatched line has no template line). The report carries no context samples or approved output. `guard.ReduceResult.Files` (not in JSON) are the reduced sample as the parser would hold it, with the anonymizer's `guard.yaml` accepting the fakes: a caller guarding the result again does it over `guard.OverlayFS(fsys, Files)`, as `guard.Reduce` did.
+The result, `kind: reduce` (`guard.ReduceResult`), holds the reduced, anonymized sample (`input`, or a set's `inputs` with `dropped_inputs`), the `failure` it reproduces with its `fingerprint`, and counts only: `lines_before`, `lines_after`, `parse_runs`, `budget` and `budget_exhausted`. It never holds the text the reduction removed. Its `report` is the [failure report](#failure-reports) of the reduced sample: the reduced input, every failure with its rule and lines, the template and schema, and two fields only a reduction sets: `template_excerpt`, the template's lines around the failure's `template_line`, and for a gate 2 failure `schema_excerpt`, the schema's lines around the failing node (the statement of the validation's field under its path, found by name). Each excerpt is `{"line", "start_line", "text"}`: the line and up to three lines before and after it (`parser.ExcerptContext`), seven at most; one that can't be found is left out (an unmatched line has no template line). The report carries no context samples or approved output, and no `classification`: the reduced sample is in no library's records and no test run judged it (see [Classification](#classification)). `guard.ReduceResult.Files` (not in JSON) are the reduced sample as the parser would hold it, with the anonymizer's `guard.yaml` accepting the fakes: a caller guarding the result again does it over `guard.OverlayFS(fsys, Files)`, as `guard.Reduce` did.
 
 `gottp reduce <parser> <sample-file>` (or `--input name=file`... for a multi-input parser) runs it on a library parser and prints the reduced sample on stdout (a set's captures each after a `--- input <name>` line) and the failure, its fingerprint and the counts on stderr; `--format json` prints the result, through the guard. `--fingerprint fp1:...` picks the failure and `--budget N` sets the budget. It writes nothing. A refused reduction exits 1, a guard block 3. Over MCP the `reduce` tool does the same (see [Tools](#tools)).
 
@@ -757,6 +785,19 @@ The result, `kind: test`:
 - `TestOptions.SkipUnapproved` (opt-in; the command line and the editor leave it off) reports such a parser from its manifest alone, without running its template: the same `unapproved` status and counts, each sample `unapproved` with no gate details. A front end that serves the result to the model that wrote the template sets it (the MCP server does), so neither the run's time nor a limit's error says anything of the samples.
 - A stamp from a different gottp version, or no stamp, is information and never fails the run. Re-running after a gottp upgrade or a template edit is a normal run.
 - The runner checks each parser on its own and never builds schema bundles.
+- Each failing sample, and its failure report, gets a `classification` (below). `gottp test` prints it above the sample's failures (`edge-2 is drift: ...`).
+
+### Classification
+
+A consumer routes `drift` to a device-side issue tracker and treats `regression` as a blocker in the library's own CI. A wrong `drift` sends the library's own breakage to the device side, so when the library's records can't prove which it is, the answer is `unknown`. `(*parser.Parser).Classify(result, gottpVersion)` sets it; `library.Test` calls it with `TestOptions.GottpVersion` as the running engine's version. The evidence is only the library's files: each sample's [records](#sample-records), whether it has an approved output, and the parser's `template.ttp` and `schema.yang` now.
+
+| Classification | When |
+|---|---|
+| `regression` | The sample has an approved output and an `approved_with` record, and the template's or the schema's digest differs from the record's, or `GottpVersion` is given and differs from the record's `gottp_version`. The parser made that output when it was approved; something on the library's side changed since. |
+| `drift` | The sample has no approved output and no `approved_with` record (it was never approved), no parser-level failure fails it, and its `added_with` record has the template's and the schema's digests now and `gottp_version` equal to `GottpVersion` (given). It was added after the template's last change, by this engine, so it never passed with the current template: device output the parser never handled. |
+| `unknown` | Everything else. That includes a never-approved sample whose template, schema or engine changed since it was added (it may have passed the gates before: indistinguishable from drift without history), a sample with no records (a library from before them, or one added by a development build), a run with no `GottpVersion` (no drift, and an engine change alone is no regression), an approved sample whose template, schema and engine all match its record (nothing recorded explains the failure), and records that contradict the files (an `approved_with` with no approved output, or an approved output with no `approved_with`). |
+
+Only failing samples (`status: fail`) are classified; passing and unapproved samples have no `classification`. `gottp stamp` changes no record: the records stay as of the step that wrote them. Editing a sample's text or an approved output by hand isn't recorded, so neither shows in the classification.
 
 ## Coverage
 
@@ -785,10 +826,10 @@ Approving output and stamping a parser are **person steps**: a person takes them
 1. It runs gate 1, and gate 2 when the parser has a schema, on the samples being approved. It never compares, since the output is what's being approved. If any parser-level failure or any of those samples fails, it returns the failures and failure reports, and **no file**. When one sample is approved, only that sample's own failures count; another failing sample doesn't stop it.
 2. If the gates pass, each sample's **approved output** is the parse's output written as Python TTP's json formatter writes it (`json.dumps(data, sort_keys=True, indent=4)`): keys sorted, four-space indentation, a whole float kept as `3.0`, characters past U+007E as `\u` escapes, nothing HTML-escaped, and a final newline. It is the same JSON the compare reads, so `gottp test` straight after an approval passes. An `expect_empty` sample gets its (empty) approved output like any other: `[{}]`, laid out the same way.
 3. It returns the diff of each approved output against the file there now: `new`, `changed` (with the differences by JSON Pointer, as the compare lists them, and both texts), or `unchanged` (exactly the same bytes, and not written).
-4. It returns the manifest with `provenance.gottp_version` set to the approving gottp's version and `provenance.accepted` to the time of approval (RFC 3339, UTC, to the second).
+4. It returns the manifest with `provenance.gottp_version` set to the approving gottp's version and `provenance.accepted` to the time of approval (RFC 3339, UTC, to the second), and each approved sample's `approved_with` [record](#sample-records): the template's and the schema's digests and the approving gottp's version (`parser.RecordApprovals`). A sample gets its record even when the stamp is kept (step 5).
 5. When one sample is approved, `gottp_version` is set only if every other sample of the parser passes its full test (gates and compare). Otherwise the old stamp stays, and `stamp_kept` says why (which samples fail or have no approved output). So approving one sample never stamps a parser that stamp would refuse to stamp.
 
-Approve changes nothing else in `provenance`. `generator`, `human_edited`, `allowlist_version`, `created` and `previous` stay as they were: approval vouches for the output, not for who wrote the template, and changing `human_edited` would loosen the template allowlist. When no approved output changes and the stamp's gottp version is already current (or kept), there is nothing to write.
+Approve changes nothing else in `provenance`. `generator`, `human_edited`, `allowlist_version`, `created` and `previous` stay as they were: approval vouches for the output, not for who wrote the template, and changing `human_edited` would loosen the template allowlist. When no approved output changes, every approved sample's `approved_with` is already current, and the stamp's gottp version is already current (or kept), there is nothing to write.
 
 The result is an `approve` document in the result format (`parser.ApproveResult`): the gates' results, the failure reports and the `changes`, each with its `path`, `status`, `differences`, `previous` and new `data`.
 
@@ -800,7 +841,7 @@ The result is an `approve` document in the result format (`parser.ApproveResult`
 
 ### Manifest edits
 
-Approve and stamp edit `manifest.yaml` with `parser.StampManifest`. It sets only `gottp_version` (and, for approve, `accepted`). Keys keep their order, comments are kept, and a field the manifest doesn't have yet goes in its place in `provenance`'s field order (`generator`, `model_id`, `model_version`, `generator_version`, `gottp_version`, `created`, `accepted`, ...). The file is written again with two-space indentation, so other layout may be normalised: other indentation, blank lines (dropped), flow style, CRLF line endings (written as LF), a byte order mark (dropped) and document markers (`---`, `...`, dropped). A two-space-indented manifest with none of these keeps every other line as it was. A replaced value keeps its quoting style; a new value YAML would read as another type is quoted. The result must load with the strict decoder as the same manifest with the new stamp, or the edit fails loudly.
+Approve and stamp edit `manifest.yaml` with `parser.StampManifest`. It sets only `gottp_version` (and, for approve, `accepted`). Approve then sets each approved sample's `approved_with` with `parser.RecordApprovals` (a new `approved_with` goes last in its sample's entry), under the same rules. Keys keep their order, comments are kept, and a field the manifest doesn't have yet goes in its place in `provenance`'s field order (`generator`, `model_id`, `model_version`, `generator_version`, `gottp_version`, `created`, `accepted`, ...). The file is written again with two-space indentation, so other layout may be normalised: other indentation, blank lines (dropped), flow style, CRLF line endings (written as LF), a byte order mark (dropped) and document markers (`---`, `...`, dropped). A two-space-indented manifest with none of these keeps every other line as it was. A replaced value keeps its quoting style; a new value YAML would read as another type is quoted. The result must load with the strict decoder as the same manifest with the new stamp, or the edit fails loudly.
 
 ## Adding a sample
 
@@ -810,7 +851,7 @@ Adding a sample and creating a parser are person steps too: `gottp sample add` a
 
 - `samples/<name>.txt`, with the text byte for byte;
 - `evidence/<name>-version.txt`, when version evidence is given;
-- the manifest with one more `samples` entry.
+- the manifest with one more `samples` entry, with its `added_with` [record](#sample-records): the template's and the schema's digests and `AddSampleRequest.GottpVersion` (the command line and the editor pass their own version; a development build passes none).
 
 For a [multi-input parser](#multi-input-parsers) the request is a sample set (`AddSampleRequest.Inputs`, input name to capture, with `Text` nil), and the files are `samples/<name>/<input>.txt`, one per declared input, each byte for byte (CRLF line ends and a byte order mark are kept). Every declared input's capture is required and no other is taken. `ExpectEmptyInputs` lists the inputs whose capture legitimately has nothing to record (written as the entry's `expect_empty` list), and only those captures may be empty or whitespace-only. `VersionSource: input` with `VersionInput` takes the version from the set's own capture of that input: it must be a declared input whose capture holds text, and the software version is the parser's (an empty `SoftwareVersion` is taken to be). `evidence`, `asserted` and `unknown` work as for a single sample. Each capture gets the text checks below.
 

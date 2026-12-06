@@ -17,7 +17,10 @@ import (
 // give for single-command (format_version 1) parsers. It was made by the
 // gottp before the inferrer and bundles took multi-input parsers (#477
 // slice 5); its bundle keys were rewritten once, on purpose, when the
-// bundle moved to one module per command (#626, ADR 0004). Set
+// bundle moved to one module per command (#626, ADR 0004), and its
+// approved manifests once more when approve began recording each
+// sample's approved_with (#624), which changes the library digests in the
+// bundles' history too. Set
 // GOTTP_UPDATE_GOLDEN=1 to rewrite it.
 const v1SchemaGolden = "testdata/v1-schema.golden.json"
 

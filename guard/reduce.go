@@ -122,7 +122,7 @@ type ReduceResult struct {
 	BudgetExhausted bool `json:"budget_exhausted"`
 	// Report is the failure report of the reduced sample, with the
 	// template and schema excerpts around the failure and no context
-	// samples or approved output.
+	// samples, approved output or classification.
 	Report parser.FailureReport `json:"report"`
 
 	// Files are the reduced sample as the parser would hold it: its
@@ -276,6 +276,10 @@ func Reduce(fsys fs.FS, opts *ReduceOptions) (*ReduceResult, error) {
 	}
 	rep := *res.Report
 	rep.ContextSamples, rep.ApprovedOutput = nil, nil
+	// The reduced sample is new and in no library's records, and no test
+	// run judged it: it has no classification (parser.Classify), whatever
+	// the sample it came from was classified as.
+	rep.Classification = ""
 	if got.TemplateLine > 0 {
 		rep.TemplateExcerpt = parser.ExcerptAround(p.Template, got.TemplateLine)
 	}

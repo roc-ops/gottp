@@ -169,10 +169,16 @@ func (r *ApproveResult) SetLibrary(id, digest string) {
 // other sample of p passes its full test (gates and compare); otherwise
 // the old stamp stays and StampKept says why.
 //
+// Each approved sample's manifest entry records, in approved_with, the
+// template's and schema's digests and opts.GottpVersion (RecordApprovals):
+// what made its approved output, for the test runner's classification
+// (Classify). It is set even when the stamp's gottp version is kept.
+//
 // Files lists only what changes: an approved output with exactly the bytes
-// it would get isn't written, and when no approved output changes and the
-// stamp's gottp version is already opts.GottpVersion (or is kept), there
-// is nothing to write.
+// it would get isn't written, and when no approved output changes, every
+// approved sample's approved_with is already current, and the stamp's
+// gottp version is already opts.GottpVersion (or is kept), there is
+// nothing to write.
 //
 // It returns an error when the options are incomplete, when opts.Sample
 // isn't one of p's samples (ErrNoSuchSample), or when the gates can't run
@@ -279,12 +285,26 @@ func (p *Parser) Approve(opts *ApproveOptions) (*ApproveResult, error) {
 			res.StampKept = fmt.Sprintf("the parser stays %s, because not every other sample passes its test: %s", old, why)
 		}
 	}
-	if !changed && (stampVersion == "" || p.Manifest.Provenance.GottpVersion == stampVersion) {
+	// Each approved sample records the template, schema and engine that
+	// made its approved output, for the test runner's classification.
+	records := map[string]SampleRecord{}
+	now := recordOf(p, opts.GottpVersion)
+	for _, s := range samples {
+		if s.Meta.ApprovedWith == nil || *s.Meta.ApprovedWith != *now {
+			records[s.Name] = *now
+		}
+	}
+	if !changed && len(records) == 0 && (stampVersion == "" || p.Manifest.Provenance.GottpVersion == stampVersion) {
 		return res, nil
 	}
 	m, err := StampManifest(p.ManifestData, stampVersion, res.Accepted)
 	if err != nil {
 		return nil, err
+	}
+	if len(records) > 0 {
+		if m, err = RecordApprovals(m, records); err != nil {
+			return nil, err
+		}
 	}
 	res.Changes = append(res.Changes, Change{Path: p.join(ManifestFile), Status: ChangeChanged, Previous: string(p.ManifestData), Data: string(m)})
 	res.Files = append(res.Files, File{Path: p.join(ManifestFile), Data: m})

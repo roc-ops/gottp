@@ -104,6 +104,10 @@ type SampleResult struct {
 	// Compare is absent when there is nothing to compare: the sample is
 	// unapproved (or gottp parse ran), or the parse failed.
 	Compare *StepResult `json:"compare,omitempty"`
+	// Classification is a failing sample's ClassRegression, ClassDrift or
+	// ClassUnknown, set by a test run over a library (Classify); absent
+	// for a sample that didn't fail, and outside a test run.
+	Classification string `json:"classification,omitempty"`
 }
 
 // CheckResult is the outcome of Check: gate 1, gate 2 when the parser has
@@ -241,6 +245,11 @@ type FailureReport struct {
 	// bytes, to count a problem's occurrences across template revisions.
 	// It is part of no fingerprint.
 	TemplateDigest string `json:"template_digest"`
+	// Classification is ClassRegression, ClassDrift or ClassUnknown, as
+	// the sample's result says, set by a test run over a library
+	// (Classify); unknown for a report with no sample. Absent outside a
+	// test run.
+	Classification string `json:"classification,omitempty"`
 	// TemplateExcerpt and SchemaExcerpt are set only on the report of a
 	// reduced sample (guard.Reduce): the template's lines around the
 	// reproduced failure's template line, and for a gate 2 failure the

@@ -123,7 +123,7 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	if id.Sample != "" {
 		return broken("%s names a sample; give the parser, %s, and name the sample with --name", id, id.ParserDir())
 	}
-	req := &parser.AddSampleRequest{Name: *name, SoftwareVersion: *version, ExpectEmpty: *expectEmpty, ExpectEmptyInputs: emptyInputs}
+	req := &parser.AddSampleRequest{Name: *name, SoftwareVersion: *version, ExpectEmpty: *expectEmpty, ExpectEmptyInputs: emptyInputs, GottpVersion: recordVersion()}
 	switch {
 	case *versionInput != "" && (*version != "" || *evidence != "" || *asserted):
 		return broken("--version-input takes the version from the set's own capture: give it alone, without --version, --evidence or --asserted")
@@ -472,7 +472,7 @@ func runParserNew(_ context.Context, e *env, args []string) error {
 	}
 	req.Template = string(text)
 	if *sample != "" {
-		sreq := &parser.AddSampleRequest{Name: *sample, ExpectEmptyInputs: emptyInputs}
+		sreq := &parser.AddSampleRequest{Name: *sample, ExpectEmptyInputs: emptyInputs, GottpVersion: recordVersion()}
 		switch {
 		case *versionInput != "" && (*evidence != "" || *asserted), *evidence != "" && *asserted:
 			return broken("say how the first sample set's version is known once: --version-input <input>, --evidence <file> or --asserted")

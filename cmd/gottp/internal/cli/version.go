@@ -39,3 +39,13 @@ func runVersion(_ context.Context, e *env, args []string) error {
 	e.printf("gottp %s (%s)\n", gottpVersion(), runtime.Version())
 	return nil
 }
+
+// recordVersion is the gottp version a new sample's added_with records:
+// this build's, or none for a development build, so the test runner
+// never takes a development build's failures for drift.
+func recordVersion() string {
+	if v := gottpVersion(); v != develVersion {
+		return v
+	}
+	return ""
+}

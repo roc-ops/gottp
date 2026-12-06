@@ -721,6 +721,11 @@ func sampleRequest(opts AddSampleOptions) (*parser.AddSampleRequest, error) {
 		return nil, err
 	}
 	req := &parser.AddSampleRequest{Name: opts.Name, Text: []byte(opts.Text), SoftwareVersion: opts.SoftwareVersion, ExpectEmpty: opts.ExpectEmpty}
+	// The sample's added_with records this build's version; a
+	// development build records none.
+	if Version != DevelVersion {
+		req.GottpVersion = Version
+	}
 	if multi {
 		req.Text = nil
 		req.Inputs = make(map[string][]byte, len(opts.Inputs))

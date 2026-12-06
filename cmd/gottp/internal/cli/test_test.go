@@ -116,6 +116,11 @@ func TestTestCompareFailureShowsAUnifiedDiff(t *testing.T) {
 	if !strings.Contains(r.stdout, "ok   "+tInterfaces) {
 		t.Errorf("the other parsers still pass:\n%s", r.stdout)
 	}
+	// The fixture has no sample records (#624), so nothing proves which
+	// side broke it.
+	if !strings.Contains(r.stdout, "  edge-1 is unknown: the library's records can't tell drift from regression\n") {
+		t.Errorf("stdout should classify the failing sample:\n%s", r.stdout)
+	}
 }
 
 // unindent drops the indentation gottp test puts before each diff line.
