@@ -57,6 +57,33 @@ type AddSampleResult struct {
 	// when given, and the manifest. The sample and the evidence are new
 	// files; only the manifest replaces one.
 	Files []parser.File `json:"-"`
+	// BasedOn is set when the sample's software version had no version
+	// list naming the command: the software version whose list the new or
+	// extended one was started from (its based_on).
+	BasedOn string `json:"based_on,omitempty"`
+	// Tests are the checks of that software version's parsers on the
+	// library with the files written, when its list was started or
+	// extended: every command its list now names. Each parser's status is
+	// pass, fail or unapproved (a parser with no sample of that version
+	// fails: it has no samples).
+	Tests []ParserStatus `json:"tests,omitempty"`
+}
+
+// ParserStatus is one parser's check, in brief.
+type ParserStatus struct {
+	Parser string `json:"parser"`
+	// Status is StatusPass, StatusFail or StatusUnapproved (package
+	// parser): fail when any sample fails or the parser has a
+	// parser-level failure, else unapproved when any sample is.
+	Status string `json:"status"`
+}
+
+// AddSampleOptions are AddSample's options.
+type AddSampleOptions struct {
+	// BasedOn names the software version (raw, or its folder) whose
+	// version list a new one is started from, in place of the nearest by
+	// natural sort.
+	BasedOn string
 }
 
 // AddSample is a person step (PersonSteps): never offer it over MCP.
@@ -71,7 +98,13 @@ type AddSampleResult struct {
 // *parser.LoadError), and must load cleanly again with the new files. An
 // id naming no parser returns ErrNoSuchParser, and a sample id is refused.
 // Every file is inside the parser folder, and none of the new ones exists.
-func AddSample(fsys fs.FS, id ID, req *parser.AddSampleRequest) (*AddSampleResult, error) {
+func AddSample(fsys fs.FS, id ID, req *parser.AddSampleRequest, opts ...AddSampleOptions) (*AddSampleResult, error) {
+	var o AddSampleOptions
+	for _, x := range opts {
+		if x.BasedOn != "" {
+			o.BasedOn = x.BasedOn
+		}
+	}
 	if id.Sample != "" {
 		return nil, fmt.Errorf("%s names a sample; give the parser, %s", id, id.ParserDir())
 	}
@@ -95,10 +128,11 @@ func AddSample(fsys fs.FS, id ID, req *parser.AddSampleRequest) (*AddSampleResul
 	// A sample of another software version goes to that version's
 	// parser of the command (ADR 0005: a sample's folder is its software
 	// version). When that version's list doesn't name the command yet, it
-	// is made to point at the same template and revision, based on the
-	// parser the sample was given to.
+	// is started (or extended) from the nearest software version's list
+	// (seedVersion), and its parsers are tested.
 	base := fs.FS(snap)
 	var seeded []parser.File
+	var basedOn, seededDir string
 	if folder := parser.CleanName(req.SoftwareVersion); req.VersionSource != parser.VersionFromInput && folder != "" && folder != id.SoftwareVersion {
 		tdir := id.Platform + "/" + folder + "/" + id.CommandStem
 		var tp *parser.Parser
@@ -108,9 +142,10 @@ func AddSample(fsys fs.FS, id ID, req *parser.AddSampleRequest) (*AddSampleResul
 			}
 		}
 		if tp == nil {
-			if seeded, err = lib.seedVersion(snap, p, folder, req.SoftwareVersion); err != nil {
+			if seeded, basedOn, err = lib.seedVersion(snap, p, folder, req.SoftwareVersion, o.BasedOn); err != nil {
 				return nil, err
 			}
+			seededDir = id.Platform + "/" + folder
 			base = guard.OverlayFS(snap, seeded)
 			seededLib, err := Load(base)
 			if err != nil {
@@ -155,11 +190,39 @@ func AddSample(fsys fs.FS, id ID, req *parser.AddSampleRequest) (*AddSampleResul
 		res.Paths = append(res.Paths, f.Path)
 	}
 	sort.Strings(res.Paths)
-	if _, err := Load(guard.OverlayFS(snap, real)); err != nil {
+	after := guard.OverlayFS(snap, real)
+	if _, err := Load(after); err != nil {
 		return nil, fmt.Errorf("the library with the new sample doesn't load: %v", err)
 	}
 	res.Files = real
+	if seededDir != "" {
+		res.BasedOn = basedOn
+		if res.Tests, err = versionTests(after, seededDir); err != nil {
+			return nil, err
+		}
+	}
 	return res, nil
+}
+
+// versionTests checks the parsers of one software version folder
+// ("<platform>/<software_version>") of the library at the root of fsys.
+func versionTests(fsys fs.FS, vdir string) ([]ParserStatus, error) {
+	t, err := Test(fsys, &TestOptions{Paths: []string{vdir}})
+	if err != nil {
+		return nil, err
+	}
+	out := []ParserStatus{}
+	for _, c := range t.Parsers {
+		st := parser.StatusPass
+		switch {
+		case !c.Passed && (len(c.Failures) > 0 || slices.ContainsFunc(c.Samples, func(s parser.SampleResult) bool { return s.Status == parser.StatusFail })):
+			st = parser.StatusFail
+		case !c.Passed:
+			st = parser.StatusUnapproved
+		}
+		out = append(out, ParserStatus{Parser: c.Parser.Path, Status: st})
+	}
+	return out, nil
 }
 
 // NewParserRequest is a new, human-made parser.
@@ -374,7 +437,7 @@ func NewParser(fsys fs.FS, req *NewParserRequest) (*NewParserResult, error) {
 		target := made
 		var seeded []parser.File
 		if folder := parser.CleanName(req.Sample.SoftwareVersion); req.Sample.VersionSource != parser.VersionFromInput && folder != "" && folder != id.SoftwareVersion {
-			if seeded, err = after.seedVersion(base, made, folder, req.Sample.SoftwareVersion); err != nil {
+			if seeded, _, err = after.seedVersion(base, made, folder, req.Sample.SoftwareVersion, ""); err != nil {
 				return nil, fmt.Errorf("sample %s: %w", req.Sample.Name, err)
 			}
 			base = guard.OverlayFS(base, seeded)
@@ -480,31 +543,118 @@ func checkTemplate(text string) error {
 }
 
 // seedVersion returns the version list of software version sv (folder its
-// cleaned form) naming p's command with p's template and revision: the
-// list as it is with the command added, or a new one based on p's software
-// version.
-func (l *Library) seedVersion(snap fs.FS, p *parser.Parser, folder, sv string) ([]parser.File, error) {
+// cleaned form) naming p's command (#627, ADR 0005). A list that exists
+// gets the command, pointing where its base version points. A new list
+// is a copy of its base's: every pointer, never a file, with based_on
+// naming it. The base is basedOn when given (a software version of the
+// platform, raw or its folder), else the nearest software version by
+// natural sort that has a list (lower first, then higher; never unknown),
+// else p's. For an existing list's new command the base is the nearest
+// one that names the command; with none, p's template and revision. It
+// also returns the base's software version.
+func (l *Library) seedVersion(snap fs.FS, p *parser.Parser, folder, sv, basedOn string) ([]parser.File, string, error) {
 	ap := l.asm.parsers[p.Dir]
 	if ap == nil {
-		return nil, fmt.Errorf("internal error: %s wasn't put together", p.Dir)
+		return nil, "", fmt.Errorf("internal error: %s wasn't put together", p.Dir)
+	}
+	var lists []*versionListFile
+	for _, vl := range l.asm.lists {
+		if vl.platform == ap.platform && vl.folder != folder {
+			lists = append(lists, vl)
+		}
+	}
+	sort.Slice(lists, func(i, j int) bool { return lists[i].folder < lists[j].folder })
+	var given *versionListFile
+	if basedOn != "" {
+		for _, vl := range lists {
+			if vl.list.SoftwareVersion == basedOn || vl.folder == basedOn || vl.folder == parser.CleanName(basedOn) {
+				given = vl
+			}
+		}
+		if given == nil {
+			return nil, "", fmt.Errorf("--based-on %q: no version list of that software version in %s/%s", basedOn, ap.platform, VersionsDir)
+		}
+	}
+	// pick is basedOn's list, or the nearest list (of those has accepts).
+	pick := func(has func(*versionListFile) bool) *versionListFile {
+		if given != nil {
+			return given
+		}
+		if sv == parser.UnknownSoftwareVersion {
+			return nil
+		}
+		var lower, higher *versionListFile
+		for _, vl := range lists {
+			v := vl.list.SoftwareVersion
+			if v == parser.UnknownSoftwareVersion || !has(vl) {
+				continue
+			}
+			switch {
+			case naturalLess(v, sv):
+				if lower == nil || naturalLess(lower.list.SoftwareVersion, v) {
+					lower = vl
+				}
+			case naturalLess(sv, v):
+				if higher == nil || naturalLess(v, higher.list.SoftwareVersion) {
+					higher = vl
+				}
+			}
+		}
+		if lower != nil {
+			return lower
+		}
+		return higher
+	}
+	names := func(vl *versionListFile) bool { _, ok := vl.list.Commands[ap.stem]; return ok }
+	// The command's pointer: where the base's list points, else where p
+	// is (the parser the sample was given to).
+	pointer := func(base *versionListFile) VersionCommand {
+		if base != nil {
+			if vc, ok := base.list.Commands[ap.stem]; ok {
+				return vc
+			}
+		}
+		return VersionCommand{Template: ap.template, Schema: ap.schema}
 	}
 	list := ap.platform + "/" + VersionsDir + "/" + folder + ".yaml"
-	vl := &VersionList{SoftwareVersion: sv, BasedOn: p.Manifest.SoftwareVersion}
+	var vl *VersionList
+	base := ""
 	if data, err := fs.ReadFile(snap, list); err == nil {
 		if vl, err = ParseVersionList(data); err != nil {
-			return nil, fmt.Errorf("%s: %w", list, err)
+			return nil, "", fmt.Errorf("%s: %w", list, err)
 		}
 		if vl.SoftwareVersion != sv {
-			return nil, fmt.Errorf("software_version %q and %q (in %s) both clean to %q (a collision after cleanup)", sv, vl.SoftwareVersion, list, folder)
+			return nil, "", fmt.Errorf("software_version %q and %q (in %s) both clean to %q (a collision after cleanup)", sv, vl.SoftwareVersion, list, folder)
 		}
+		from := pick(names)
+		if vl.Commands == nil {
+			vl.Commands = map[string]VersionCommand{}
+		}
+		vl.Commands[ap.stem] = pointer(from)
+		if from != nil {
+			base = from.list.SoftwareVersion
+		} else {
+			base = p.Manifest.SoftwareVersion
+		}
+	} else {
+		from := pick(func(*versionListFile) bool { return true })
+		vl = &VersionList{SoftwareVersion: sv, Commands: map[string]VersionCommand{}}
+		if from != nil {
+			vl.BasedOn = from.list.SoftwareVersion
+			maps.Copy(vl.Commands, from.list.Commands)
+		} else {
+			vl.BasedOn = p.Manifest.SoftwareVersion
+			maps.Copy(vl.Commands, l.asm.lists[ap.platform+"/"+ap.version].list.Commands)
+		}
+		if _, ok := vl.Commands[ap.stem]; !ok {
+			// The base names no such command: the nearest that does.
+			vl.Commands[ap.stem] = pointer(pick(names))
+		}
+		base = vl.BasedOn
 	}
-	if vl.Commands == nil {
-		vl.Commands = map[string]VersionCommand{}
-	}
-	vl.Commands[ap.stem] = VersionCommand{Template: ap.template, Schema: ap.schema}
 	data, err := encodeYAML(vl)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return []parser.File{{Path: list, Data: data}}, nil
+	return []parser.File{{Path: list, Data: data}}, base, nil
 }
