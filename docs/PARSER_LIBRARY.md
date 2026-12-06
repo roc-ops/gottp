@@ -609,11 +609,38 @@ Every failing sample gets a failure report: enough to reproduce the failure with
 - the template allowlist version, and the provenance that decides whether an allowlist breach fails or warns: `generator`, `human_edited` and the resulting `strict_allowlist`;
 - `context_samples`: the parser's other samples whose lines a template-level gate 1 rule needs. For each `exclude()` text that the sample's own ignored lines don't hold, it carries one sample whose ignored lines do. A sample without the table header needs one to keep the exclude exception. A multi-input parser's context sample is a set (`inputs`, with `input` empty);
 - the approved output and the output;
-- every failing rule: the parser-level failures first, then the sample's gate 1, gate 2 and compare failures.
+- every failing rule: the parser-level failures first, then the sample's gate 1, gate 2 and compare failures, each with its `fingerprint`;
+- `fingerprint`, which combines its failures' fingerprints (absent when it has none), and `template_digest`, `sha256:` and the SHA-256 of `template.ttp`'s bytes (see [Failure fingerprints](#failure-fingerprints)).
 
 Running the report's template and schema again, with a provenance made from the report and the context samples in the parser, on the report's input gives the same failures. A parser with no samples and a parser-level failure gets one report with no sample. An unapproved sample with no failure gets none.
 
 The report carries the sample's text in full, so it holds real device data. Reports are written only by front ends, and only through the sample guard: `guard.ExportFailureReports` is the one way to export them (`gottp test --reports <file>`), and it has no unguarded variant. See [Guarded failure-report export](#guarded-failure-report-export).
+
+### Failure fingerprints
+
+Every failure and warning, in every result and failure report, carries a `fingerprint`: a stable key for the problem, for tools that file issues from failures. The same problem seen again, on another sample, with other values, or on another software version of the parser, gets the same key, so a tool adds to a count instead of filing a new issue. The key never changes with sample data; otherwise it leans towards telling two problems apart rather than merging them, with the merges listed below (one key per rule for failures with no location, and one per schema node for YANG errors).
+
+A fingerprint is `fp1:` and the first 32 lowercase hex digits of the SHA-256 of a JSON array of strings (Go's `encoding/json`, no spaces):
+
+```
+["gottp-failure-fingerprint/1", platform, kind, id, input, rule, where, ...]
+```
+
+- `platform` is the manifest's `platform`, cleaned by the folder-name rule (`Example OS` gives `example-os`).
+- `kind` and `id` are `"command"` and the command stem, or for a multi-input parser `"name"` and its cleaned `name`: the schema identity of [ADR 0004](adr/0004-schema-identity-per-command-without-version.md). The software version is never part of it, so one template problem on two software versions is one key.
+- `input` is the failure's `input` (a multi-input parser's capture), or `""`.
+- `rule` is the failure's `rule`.
+- `where` and what follows locate the problem, by the first that applies:
+  - `"output-paths"` (an `output-mismatch`), then the paths of its differences, sorted and de-duplicated, each with array indexes (any all-digit token) dropped and any other key that isn't a word of the template or schema written `*` (a dynamic path key is a value). One output-mismatch failure gets one fingerprint for its whole set of paths: `/0/interface/1/ip` and `/0/interface/0/ip` are both `/interface/ip`.
+  - `"schema-node"` (a gate 2 YANG error or warning), then the validation's template group (its `[...]` and trailing `*` removed), its schema node path with list predicates and indexes removed (`/m:c/l[name='Gi0/1']/x` gives `/m:c/l/x`) and its field, each name that isn't a word of the template or schema written `*`. The kind of YANG error is not told apart: two different errors on one field of one node share a key.
+  - `"template-line"` (a failure tied to a template line), then the group path of that line (the dotted group names, outermost first, each without its trailing `*`; `""` outside any group) and `sha256:` with the SHA-256 hex of its text (`template_text`, trailing whitespace and `\r` trimmed). The line number is never used, so inserting a line above it leaves the key alone, and editing the line's text changes it.
+  - `"none"`: no location applies (an unmatched sample line, a parse error, `no-samples`, `approved-output`). All such failures of one rule on one parser then share one key.
+
+A fingerprint never holds the `message`, the sample's name, `lines`, sample text, the approved output or any value, directly or through a hash. A *word of the template or schema* is a run of letters, digits, `_` and `-` in `template.ttp` or `schema.yang`.
+
+A failure report's `fingerprint` is the same form over `["gottp-report-fingerprint/1", ...]` followed by its failures' fingerprints (not warnings), sorted and de-duplicated, so the same set of problems gets the same key in any order. It is absent when the report has no failures.
+
+`template_digest` (failure reports only) is part of no fingerprint: counting a fingerprint's occurrences by `template_digest` tells which template revisions still show the problem. The `fp1` prefix names the scheme; a later scheme gets a new prefix, so its keys never collide with these. Adding `fingerprint` and `template_digest` leaves the format version at 1.
 
 ## Result format
 
@@ -621,7 +648,7 @@ The report carries the sample's text in full, so it holds real device data. Repo
 
 A result run over a library carries the library's `library_id` (the `id` in `library.yaml`) and `library_digest`, so it says which library state was tested. A check result and every failure report in it carry both, as does a `gottp parse` result and its report (`SetLibrary`). A result of a standalone parser has neither. Both fields are optional, so the format version stays 1. The JSON Schema, versioned with gottp, is [`parser/schemas/result.schema.json`](../parser/schemas/result.schema.json) (`parser.ResultSchema()`). Its `$defs` also describe `parser.Gate1Result`, `parser.Gate2Result` and a difference.
 
-Every failure, of any gate or the compare, is one `parser.Failure`: `rule`, `message`, and when they apply `sample`, `input` (a multi-input parser's capture), `lines`, `template_line`, `template_text`, `validation` (gate 2) and `differences` (`output-mismatch`). Gate 1's failures keep their JSON field names; `validation` and `differences` are new optional fields.
+Every failure, of any gate or the compare, is one `parser.Failure`: `rule`, `message`, and when they apply `sample`, `input` (a multi-input parser's capture), `lines`, `template_line`, `template_text`, `validation` (gate 2) and `differences` (`output-mismatch`), and always its `fingerprint` (see [Failure fingerprints](#failure-fingerprints)). Gate 1's failures keep their JSON field names; `validation`, `differences` and `fingerprint` are new fields.
 
 ```json
 {

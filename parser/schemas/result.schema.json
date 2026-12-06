@@ -69,9 +69,11 @@
         "template_line": {"description": "1-based line of template.ttp.", "$ref": "#/$defs/line"},
         "template_text": {"type": "string", "minLength": 1},
         "validation": {"$ref": "#/$defs/validation_error"},
-        "differences": {"type": "array", "items": {"$ref": "#/$defs/difference"}}
+        "differences": {"type": "array", "items": {"$ref": "#/$defs/difference"}},
+        "fingerprint": {"description": "A stable key for the problem, the same on any sample data: fp1: and 32 hex digits of a SHA-256 over the parser's version-free identity, the rule and where the problem is (never a line number, message, sample or value). See docs/PARSER_LIBRARY.md, Failure fingerprints.", "$ref": "#/$defs/fingerprint"}
       }
     },
+    "fingerprint": {"type": "string", "pattern": "^fp1:[0-9a-f]{32}$"},
     "validation_error": {
       "description": "gottp's YANG validation error: a schema module that doesn't load, or output that doesn't fit the schema.",
       "type": "object",
@@ -288,7 +290,9 @@
         },
         "approved_output": {"description": "The sample's approved output."},
         "output": {"description": "The parse's output."},
-        "failures": {"type": "array", "items": {"$ref": "#/$defs/failure"}}
+        "failures": {"type": "array", "items": {"$ref": "#/$defs/failure"}},
+        "fingerprint": {"description": "The combined fingerprint of the failures: fp1: and 32 hex digits of a SHA-256 over their sorted, de-duplicated fingerprints. Absent when there are no failures.", "$ref": "#/$defs/fingerprint"},
+        "template_digest": {"description": "sha256: and the SHA-256 of template.ttp's bytes, to count a problem across template revisions; part of no fingerprint.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
       }
     },
     "test_result": {

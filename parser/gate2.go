@@ -97,6 +97,7 @@ func (p *Parser) Gate2() (*Gate2Result, error) {
 		res.Failures = append(res.Failures, *r.compileFailure)
 	}
 	sortFailures(res.Failures)
+	r.stamp(res.Failures)
 	res.Passed = len(res.Failures) == 0
 	return res, nil
 }
@@ -118,6 +119,16 @@ type engineRun struct {
 	// inputOrder names, for a multi-input parser, the input each element
 	// of the output comes from (outputInputs); nil when it can't be told.
 	inputOrder []string
+	// fingerprints stamps failures with their fingerprints (stamp).
+	fingerprints *fingerprinter
+}
+
+// stamp sets the fingerprint of every failure of fs that has none.
+func (r *engineRun) stamp(fs []Failure) {
+	if r.fingerprints == nil {
+		r.fingerprints = newFingerprinter(r.p, r.info)
+	}
+	r.fingerprints.stamp(fs)
 }
 
 func (p *Parser) prepare() *engineRun {

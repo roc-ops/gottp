@@ -140,7 +140,8 @@
                       "expected": "Gi0/9",
                       "actual": "Gi0/1"
                     }
-                  ]
+                  ],
+                  "fingerprint": "fp1:16f7add4531e6780369a7b3552a61305"
                 }
               ]
             }
@@ -209,9 +210,12 @@
                     "expected": "Gi0/9",
                     "actual": "Gi0/1"
                   }
-                ]
+                ],
+                "fingerprint": "fp1:16f7add4531e6780369a7b3552a61305"
               }
-            ]
+            ],
+            "fingerprint": "fp1:1d636328339a25fba915f123de1fb3a3",
+            "template_digest": "sha256:1eed40bb569cb349cabb2893e1666768245615740a73e893d976f4014e5dbc81"
           }
         ]
       },
@@ -313,7 +317,8 @@
         "failures": [
           {
             "rule": "no-samples",
-            "message": "the parser has no samples, so nothing shows it works: add a sample and approve its output"
+            "message": "the parser has no samples, so nothing shows it works: add a sample and approve its output",
+            "fingerprint": "fp1:a47630e2269fbe0f294ff2d40d6ffccd"
           }
         ],
         "warnings": [],
@@ -338,9 +343,12 @@
             "failures": [
               {
                 "rule": "no-samples",
-                "message": "the parser has no samples, so nothing shows it works: add a sample and approve its output"
+                "message": "the parser has no samples, so nothing shows it works: add a sample and approve its output",
+                "fingerprint": "fp1:a47630e2269fbe0f294ff2d40d6ffccd"
               }
-            ]
+            ],
+            "fingerprint": "fp1:931ab861044866d7c21b7bef8cfbb63e",
+            "template_digest": "sha256:38b22fdc95c139c99479f73bf70d18c8da8afa1072bda3ee62cb9dd961397f75"
           }
         ]
       }

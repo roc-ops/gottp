@@ -27,7 +27,9 @@ const exampleLibrary = "../editor/testdata/example-library"
 // allowlist version is checked against it and its results say
 // allowlist_version 3 (version 3 allows a single-command parser exactly
 // what version 2 does), and now version 4 (#561), which adds only legend
-// lookups and named regexes, which these templates don't use.
+// lookups and named regexes, which these templates don't use. And one
+// more (#621): every failure carries a fingerprint, and every failure
+// report a combined fingerprint and a template_digest.
 const exampleGolden = "testdata/example-library.golden.json"
 
 // v1EdgeLibrary is a library of single-command parsers with a sample

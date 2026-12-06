@@ -112,6 +112,14 @@ type Failure struct {
 	// Differences lists, for an output-mismatch failure, every difference
 	// between the output and the approved output.
 	Differences []Difference `json:"differences,omitempty"`
+	// Fingerprint is a stable key for the problem, the same however
+	// often and on whatever sample data it recurs: "fp1:" and 32 hex
+	// digits of a SHA-256 over the parser's version-free identity, the
+	// rule and where the problem is (the template line's group path and
+	// text, a gate 2 schema node path, or an output mismatch's paths),
+	// never a line number, the message, the sample or a value. See
+	// docs/PARSER_LIBRARY.md, "Failure fingerprints".
+	Fingerprint string `json:"fingerprint"`
 }
 
 // sampleInput is the input name a single-command parser's sample is
@@ -190,6 +198,9 @@ func (p *Parser) gate1() (*Gate1Result, *gate1, error) {
 	}
 	sortFailures(res.Failures)
 	sortFailures(res.Warnings)
+	fp := newFingerprinter(p, g.info)
+	fp.stamp(res.Failures)
+	fp.stamp(res.Warnings)
 	res.Passed = len(res.Failures) == 0
 	return res, g, nil
 }
