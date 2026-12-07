@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -59,6 +60,12 @@ const (
 	// values never reach the output, such as a repeated line TTP keeps
 	// only once per record.
 	RuleDroppedMatch = "dropped-match"
+	// RuleMergeDropped: a sample line a data group matched whose captured
+	// value a "**" path's merge dropped: the record merged into a dict
+	// that already held the field with a different value, which TTP
+	// keeps (#708). Equal values (same type and value) are silent, and so
+	// is a value no match captured (a default, set, let or macro value).
+	RuleMergeDropped = "merge-dropped"
 	// RuleAllowlist: a template feature outside the template allowlist. A
 	// failure for a generated template, a warning for a human-made or
 	// human-edited one.
@@ -578,6 +585,7 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 		var data []*compiled.MatchMapping
 		var dataLines []*tmplLine
 		var dropped [][]string
+		var mergeDropped [][]compiled.MergeDrop
 		var voidLines []*tmplLine
 		groups := map[*compiler.CompiledGroup]bool{}
 		for _, m := range lm.Matches {
@@ -597,6 +605,7 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 			data = append(data, m)
 			dataLines = append(dataLines, tl)
 			dropped = append(dropped, d.Dropped)
+			mergeDropped = append(mergeDropped, d.MergeDropped)
 		}
 		var others []*tmplLine
 		for _, u := range unused[i] {
@@ -636,6 +645,14 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 		for k, drop := range dropped {
 			if len(drop) > 0 {
 				at(dataLines[k], RuleDroppedMatch, fmt.Sprintf("the %s %s captured on this line never %s the output: the record already had %s from an earlier line (TTP keeps the first), or the record was dropped; start a new record on this line or capture it in a group of its own", plural(len(drop), "value of", "values of"), quoteAll(drop), plural(len(drop), "reaches", "reach"), plural(len(drop), "it", "them")))
+			}
+		}
+		// Rule 8 for a "**" path (#708): a record's captured value that
+		// the merge into the dict at the path dropped, because the dict
+		// already held a different one.
+		for k, drops := range mergeDropped {
+			for _, d := range drops {
+				at(dataLines[k], RuleMergeDropped, mergeDroppedMessage(d))
 			}
 		}
 		// Rule 6: every digit inside a digit-bearing token is captured, or
@@ -679,6 +696,23 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 			at(tl, RuleUncapturedDigits, fmt.Sprintf("digit-bearing token %q is not inside a captured variable", tok))
 		}
 	}
+}
+
+// mergeDroppedMessage says what a "**" merge dropped: the field's path,
+// the value kept and the value dropped (this line's).
+func mergeDroppedMessage(d compiled.MergeDrop) string {
+	return fmt.Sprintf("the value %s of %s captured on this line never reaches the output: the group's path ends in \"**\", so its records merge into one dict, where %s already holds %s from an earlier record, and TTP keeps the first (kept %s, dropped %s); end the path in \"*\" to keep every record as a list item, give each record its own key with a dynamic path, or fix the sample if these values shouldn't differ",
+		valueText(d.Dropped), d.Field, d.Path, valueText(d.Kept), valueText(d.Kept), valueText(d.Dropped))
+}
+
+// valueText is v as JSON, which tells a string from a number ("5" and 5),
+// or as Go prints it when it has no JSON form.
+func valueText(v interface{}) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return string(b)
 }
 
 // literalMatch reports whether match m of line holds its template line's

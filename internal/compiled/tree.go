@@ -1095,9 +1095,16 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 		}
 		fresh = !isMap && len(el) == 0 && parts[len(parts)-1].key != "_"
 	}
-	saved, at, err := saveCurElementsAt(root, parts, data, ik, ko)
+	var drops *[]mergeDrop
+	if smr != nil && obs != nil && obs.detail {
+		drops = new([]mergeDrop)
+	}
+	saved, at, err := saveCurElementsAt(root, parts, data, ik, ko, drops)
 	if err != nil {
 		return false, err
+	}
+	if drops != nil && len(*drops) > 0 {
+		obs.noteMergeDrops(smr, *drops)
 	}
 	if saved == saveSkipped {
 		if smr != nil {
@@ -1213,7 +1220,7 @@ const (
 // saveCurElements ports save_curelements for a record saved at parts below
 // root (the top group's last record).
 func saveCurElements(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys, ko *keyorder.Table) (saveResult, error) {
-	saved, _, err := saveCurElementsAt(root, parts, data, ik, ko)
+	saved, _, err := saveCurElementsAt(root, parts, data, ik, ko, nil)
 	return saved, err
 }
 
@@ -1226,7 +1233,11 @@ func saveCurElements(root map[string]interface{}, parts []pathPart, data interfa
 // calls a dict method on it raises: it updates an empty element (any value
 // but an empty string or list, or a list of pairs, raises), it merges into
 // a "**" or "_" path, and so on (pyDictUpdate).
-func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys, ko *keyorder.Table) (saveResult, []pathPart, error) {
+//
+// When drops is not nil, a "**" merge adds to it each field of data whose
+// value the merge dropped: the element already held the field with a
+// different value (sameMergeValue), which TTP keeps (#708).
+func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys, ko *keyorder.Table, drops *[]mergeDrop) (saveResult, []pathPart, error) {
 	orig := parts
 	parts = append([]pathPart(nil), parts...)
 	e, err := dictByPath(parts, root, ik, ko)
@@ -1262,6 +1273,9 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 			// TTP keeps a str key of data apart from an int key of el.
 			if err := ik.strKeysOnto(el, dataMap); err != nil {
 				return saveSkipped, orig, err
+			}
+			if drops != nil {
+				*drops = appendMergeDrops(*drops, el, dataMap)
 			}
 			ko.Update(dataMap, el)
 			for k, v := range el {

@@ -53,6 +53,9 @@ type smObserver struct {
 	dropped map[*smMatch][]string
 	// unused are, with detail, the matches no record took (addUnused).
 	unused []smUnused
+	// mergeDrops are, with detail, the fields "**" merges dropped from
+	// records (noteMergeDrops, #708).
+	mergeDrops []recordDrops
 }
 
 // smUnused is a match no record took (SourceMap.Unused).
@@ -537,6 +540,10 @@ func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string)
 	}
 
 	o.aliasMacroRenames(root)
+	var mergeDropped map[*smMatch][]MergeDrop
+	if o.detail {
+		mergeDropped = o.resolveMergeDrops(pathOf)
+	}
 
 	for _, m := range o.matches {
 		in := sourceMap.Inputs[m.input]
@@ -559,7 +566,7 @@ func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string)
 			if sourceMap.Detail == nil {
 				sourceMap.Detail = make(map[*MatchMapping]*MatchDetail)
 			}
-			sourceMap.Detail[mm] = &MatchDetail{Group: m.group, Dropped: droppedVars(m, o.dropped[m], root)}
+			sourceMap.Detail[mm] = &MatchDetail{Group: m.group, Dropped: droppedVars(m, o.dropped[m], root), MergeDropped: mergeDropped[m]}
 		}
 	}
 }
