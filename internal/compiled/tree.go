@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/keyorder"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -315,6 +316,10 @@ type treeRun struct {
 	// mergedYANG holds the maps "**" paths merged records into, which
 	// YANG validates in their place.
 	mergedYANG yangMerges
+	// lineless is set for a bound top group with no lines of its own whose
+	// path ends in "**", whose child groups save into the map at its path
+	// (noteLineless), with that path and what the map held before.
+	lineless *linelessTop
 	// yangIncomplete holds the records YANG validates (by identity) that
 	// hold only some of their data: an itemized record of a group with
 	// children, whose records are saved nowhere. An entry holds its
@@ -361,6 +366,7 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 // its group's pipeline as it is saved.
 func (t *treeRun) finish(inputLen int) (interface{}, []yangJob, error) {
 	r := t.r
+	t.noteLineless()
 	if len(t.matches) > 0 {
 		if err := r.datumMatched(); err != nil {
 			return nil, nil, err
@@ -1169,6 +1175,7 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 	r := t.r
 	var jobs []yangJob
 	if r.yangValidator != nil {
+		t.addLineless()
 		t.mergedYANG.finish()
 		if t.top.yang != "" && len(t.topYang) > 0 {
 			jobs = append(jobs, yangJob{key: t.top.cg.Name, path: t.top.yang, name: t.top.cg.Name, group: t.top.cg,
@@ -1540,4 +1547,52 @@ func mergeRecursively(element, data map[string]interface{}, ik *IntKeys, ko *key
 		element[k] = v
 	}
 	return nil
+}
+
+// linelessTop is the map at the path of a bound "**" top group with no
+// lines of its own (treeRun.lineless).
+type linelessTop struct {
+	parts []pathPart
+	snap  mergeSnapshot
+}
+
+// noteLineless notes, before the tree's records are saved, the map at
+// the path of a top group bound to YANG with no lines of its own whose
+// path ends in "**" (static, so it can be formed without a record): its
+// records are its child groups', which save into that map, and YANG
+// validates the map for it, as for a group whose records merge there
+// (yangMerges, #706 review N2).
+func (t *treeRun) noteLineless() {
+	if t.r.yangValidator == nil || t.top.yang == "" || len(t.top.cg.Patterns) > 0 {
+		return
+	}
+	parts, ok := t.formPath(t.top, nil)
+	if !ok || len(parts) == 0 || parts[len(parts)-1].formatter != "**" {
+		return
+	}
+	t.lineless = &linelessTop{parts: parts, snap: t.mergedYANG.before(t.top.cg, lastMapAt(t.results, parts))}
+}
+
+// addLineless adds the map noteLineless noted, once the child groups have
+// saved, to the records YANG validates at the top group's path.
+func (t *treeRun) addLineless() {
+	if t.lineless == nil || len(t.topYang) > 0 {
+		return
+	}
+	into := lastMapAt(t.results, t.lineless.parts)
+	if into == nil {
+		return
+	}
+	if t.lineless.snap.prev != nil && mapID(t.lineless.snap.prev) == mapID(into) && !slices.ContainsFunc(slices.Collect(maps.Keys(into)), func(k string) bool {
+		old, ok := t.lineless.snap.vals[k]
+		return !ok || !unchanged(old, into[k])
+	}) {
+		return // the child groups put nothing there
+	}
+	if view, ok := t.mergedYANG.add(t.top.cg, into, t.lineless.snap, nil, nil); ok {
+		t.topYang = append(t.topYang, view)
+		if t.obs != nil {
+			t.topYangSM = append(t.topYangSM, nil)
+		}
+	}
 }

@@ -53,7 +53,7 @@ func (ms yangMerges) before(g *compiler.CompiledGroup, prev map[string]interface
 	}
 	vals := make(map[string]interface{}, len(prev))
 	for k, v := range prev {
-		vals[k] = shallowState(v)
+		vals[k] = preValue(v)
 	}
 	return mergeSnapshot{prev: prev, vals: vals}
 }
@@ -141,40 +141,18 @@ func oneMerged(ms yangMerges, g *compiler.CompiledGroup, list []map[string]inter
 	return list
 }
 
-// valueState is what unchanged compares of a dict or list value: its
-// identity and length, which a save into it in place changes.
-type valueState struct {
-	id  uintptr
-	n   int
-	ptr bool
-}
-
-// shallowState is v as unchanged compares it later: a dict's or list's
-// valueState, else v itself.
-func shallowState(v interface{}) interface{} {
-	switch x := v.(type) {
-	case map[string]interface{}:
-		return valueState{id: mapID(x), n: len(x), ptr: true}
-	case []interface{}:
-		return valueState{id: reflect.ValueOf(x).Pointer(), n: len(x), ptr: true}
+// preValue is v as unchanged compares it later: a deep copy of a
+// dict or list, so a save anywhere inside it counts as a change, else v.
+func preValue(v interface{}) interface{} {
+	switch v.(type) {
+	case map[string]interface{}, []interface{}:
+		return deepCopyValue(v)
 	}
 	return v
 }
 
-// unchanged reports whether v is still the value old (shallowState)
-// recorded. A value that can't be compared counts as changed.
+// unchanged reports whether v still equals old (preValue), all the
+// way down.
 func unchanged(old, v interface{}) bool {
-	cur := shallowState(v)
-	if s, ok := old.(valueState); ok {
-		c, ok := cur.(valueState)
-		return ok && c == s
-	}
-	if _, ok := cur.(valueState); ok {
-		return false
-	}
-	if old == nil || cur == nil {
-		return old == nil && cur == nil
-	}
-	t := reflect.TypeOf(old)
-	return t == reflect.TypeOf(cur) && t.Comparable() && old == cur
+	return reflect.DeepEqual(old, v)
 }
