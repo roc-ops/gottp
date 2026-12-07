@@ -3402,9 +3402,21 @@
                 if (rows.length < 2) continue;
                 const n = L => L.pipeRow.cells.length;
                 if (rows.some((L, k) => k > 0 && n(L) > 2 && L.pipeRow.cells[0].value === '' && L.pipeRow.cells.filter(c => c.value !== '').length === 1)) continue;
-                // (Nor is a block of "Label:value" cells, "|Serv-Type:ETH
-                // |Encrypt:off |": its labels are read as other lines'.)
-                if (rows.some(L => L.pipeRow.cells.some(c => /^[A-Za-z][\w ./()-]*:/.test(c.value)))) continue;
+                // (Nor is a block with a row of "Label:value" cells,
+                // "|Serv-Type:ETH |Encrypt:off |": its labels are read as
+                // other lines'. A MAC, an address or a time is no label:
+                // value; a label has a letter past "f", and most of the
+                // row's cells are such pairs.)
+                const pair = c => {
+                    const v = c.value;
+                    const m = /^([A-Za-z][A-Za-z ._()/-]*):(?!:)/.exec(v);
+                    if (!m || MAC.test(v) || IPV4.test(v) || isIPv6(v.replace(/\/\d+$/, '')) || CLOCK.test(v)) return false;
+                    return /[g-zG-Z]/.test(m[1]);
+                };
+                if (rows.some(L => {
+                    const full = L.pipeRow.cells.filter(c => c.value !== '');
+                    return full.filter(pair).length * 2 > full.length;
+                })) continue;
                 const segs = [];
                 block.forEach((L, k) => {
                     if (!L.pipeRow) return;
@@ -3419,15 +3431,31 @@
                 // them with no frame between, or a column with a digit in
                 // each where the header has none. A frame under every row,
                 // "| alice | admin |" over "| bob | user |", heads nothing.)
-                const heads = (s, k) => {
+                // A frame under every one of three or more single rows of
+                // one cell count, each frame the same: no row of them heads
+                // the others (but a Parameter / Value one).
+                const frameBodies = new Set(block.filter(L => !L.pipeRow && block.indexOf(L) > block.indexOf(rows[0]) && block.indexOf(L) < block.indexOf(rows[rows.length - 1])).map(L => L.body));
+                const perRow = segs.length >= 3 && segs.every(x => x.rows.length === 1 && x.n === segs[0].n) && frameBodies.size === 1;
+                // A header-like row, a frame and one row of its cell count,
+                // and nothing else: the first row is the header.
+                const lone = segs.length === 2 && segs[0].rows.length === 1 && segs[1].rows.length === 1 && segs[0].n === segs[1].n;
+                const heads = (s, k, loose) => {
                     const next = segs[k + 1];
                     if (!next || !framed(s, next) || next.n !== s.n || s.rows.length > MAX_STACK) return false;
                     if (s.n === 2 && s.rows.every(GENERIC)) return true;
+                    if (perRow) return false;
                     // (No header cell is a bare number over numbers: "|Rack id
                     // | 0|" is a row. A ruler of port numbers over a bitmap
                     // is a header's.)
                     const bare = q => s.rows.some(L => BARE.test(L.pipeRow.cells[q].value)) && next.rows.every(L => BARE.test(L.pipeRow.cells[q].value) || L.pipeRow.cells[q].value === '');
-                    if (digits(s) || s.rows[0].pipeRow.cells.some((c, q) => bare(q))) return false;
+                    // (Header cells with digits, "Q1 Drop", "10G", head
+                    // numbers: every cell holds a letter, and some column
+                    // under it is all bare numbers where its header cell
+                    // isn't one.)
+                    const numbers = q => next.rows.every(L => BARE.test(L.pipeRow.cells[q].value)) && !s.rows.some(L => BARE.test(L.pipeRow.cells[q].value));
+                    const named = s.rows.every(L => L.pipeRow.cells.every(c => /[A-Za-z]/.test(c.value))) && s.rows[0].pipeRow.cells.some((c, q) => numbers(q));
+                    if ((digits(s) && !named) || (!loose && s.rows[0].pipeRow.cells.some((c, q) => bare(q)))) return false;
+                    if (lone) return !cellsOf(s).some(c => BARE.test(c.value));
                     const col = q => next.rows.every(L => /\d/.test(L.pipeRow.cells[q].value)) && !s.rows.some(L => /\d/.test(L.pipeRow.cells[q].value));
                     return next.rows.length >= 2 || s.rows[0].pipeRow.cells.some((c, q) => col(q));
                 };
@@ -3446,7 +3474,12 @@
                         // segment heads nothing unless it is Parameter /
                         // Value: a frame under every row, "| Location | TOAB
                         // |" over "| Date | 2021-W21 |", is rows.)
-                        const more = table && table.header && s.n === table.n && s.rows.length < 2 && !s.rows.every(L => s.n === 2 && GENERIC(L));
+                        // (Only when the segment after it is one row too:
+                        // a row over a frame and two or more rows is a new
+                        // table's header, "| Sensor | Value |" under a "|
+                        // Port | Link |" table.)
+                        const after = segs[k + 1];
+                        const more = table && table.header && s.n === table.n && s.rows.length < 2 && !s.rows.every(L => s.n === 2 && GENERIC(L)) && (!after || after.rows.length < 2);
                         if (!more && heads(s, k)) {
                             const above = [];
                             for (let m = k - 1; m >= 0 && !framed(segs[m], s) && !(table && table.rows.includes(segs[m].rows[0])); m--) above.unshift(...segs[m].rows);
@@ -3476,6 +3509,14 @@
                         }
                         if (table && !table.header && s.n === table.n) {
                             table.rows.push(...s.rows);
+                            return;
+                        }
+                        // (A row that would head the rows under it but for
+                        // a bare number among its words, "| Port | Speed |
+                        // 2023 |", may be a header or a row: it is left
+                        // unmatched rather than guessed.)
+                        if (!table && heads(s, k, true)) {
+                            s.rows.forEach(L => role.set(L, 'stray'));
                             return;
                         }
                         // (A title holds mostly words and no cell led by
@@ -5221,8 +5262,10 @@
             if (!caps.length || caps[0] !== S.tokens[0].text.replace(/[,;:]$/, '')) return '';
             vals.push(caps[0]);
         }
-        const kind = vals.length ? typeName(vals) : '';
+        let kind = vals.length ? typeName(vals) : '';
         if (kind === 'interface' && !vals.every(leadIface)) return '';
+        // ("25GE1/0/1" leads with a digit: typeName names no interface.)
+        if (!kind && vals.length && vals.every(leadIface)) kind = 'interface';
         return LEAD_KINDS[kind] || '';
     }
 
@@ -5232,7 +5275,7 @@
     // never an address family or instance ("IPv6", "inet6",
     // "EIGRP-IPv4", "VLAN0001"), a model ("RTX1200") or a label ("HA1",
     // "SlotID2").
-    const IFACE_TYPE = /^(?:ethernet|eth|gigabitethernet|gige|gi|ge|fastethernet|fa|tengigabitethernet|tengige|te|twentyfivegige|twe|tw|fortygigabitethernet|fortygige|fo|hundredgige|hundredgigabitethernet|hu|xe|et|port-channel|po|bundle-ether|be|loopback|lo|vlan|vlanif|serial|se|tunnel|tu|mgmt|management|null|nve|ae|irb|bond|br|wlan|eno|ens|enp\w*|dialer|cellular|multilink|atm|pos|cable|bdi|bvi|virtual-access|virtual-template)\d+(?:[/.:]\d+)*$/i;
+    const IFACE_TYPE = /^(?:ethernet|eth|gigabitethernet|gige|gi|ge|fastethernet|fa|tengigabitethernet|tengige|te|twentyfivegige|twe|tw|fortygigabitethernet|fortygige|fo|hundredgige|hundredgigabitethernet|hu|\d+ge|eth-trunk|meth|xe|et|port-channel|po|bundle-ether|be|loopback|lo|vlan|vlanif|serial|se|tunnel|tu|mgmt|management|null|nve|ae|irb|bond|br|wlan|eno|ens|enp\w*|dialer|cellular|multilink|atm|pos|cable|bdi|bvi|virtual-access|virtual-template)\d+(?:[/.:]\d+)*$/i;
     const leadIface = v => !/^(?:ipv\d|inet\d|vlan\d{4})$/i.test(v) && (IFACE_TYPE.test(v) || /^[A-Za-z][A-Za-z-]*\d+(?:\/\d+)+(?:[.:]\d+)?$/.test(v));
 
     /**

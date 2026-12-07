@@ -344,3 +344,129 @@ test('a "|" block of "Label:value" cells is left to the other passes, in its sec
     assert.equal(queues.length, 2, JSON.stringify(r.samples[0].output));
     assert.ok(JSON.stringify(queues[1]).includes('20'), JSON.stringify(queues));
 }));
+
+// ------------------------------------------------ re-review of #683
+
+test('two "|" tables of one width touching in a section: the second header heads its own rows (blocker 1)', withEngine(async (t, bridge) => {
+    const samples = [sample('trays', [
+        'Tray 5',
+        '  Mode: fast',
+        '  +------+------+',
+        '  | Lane | Rate |',
+        '  +------+------+',
+        '  | 5/1  | 25G  |',
+        '  | 5/2  | 10G  |',
+        '  +------+------+',
+        '  +-------+------+',
+        '  | Probe | Read |',
+        '  +-------+------+',
+        '  | front | 31   |',
+        '  | rear  | 38   |',
+        '  +-------+------+',
+        'Tray 6',
+        '  Mode: slow',
+        '  +------+------+',
+        '  | Lane | Rate |',
+        '  +------+------+',
+        '  | 6/1  | 25G  |',
+        '  +------+------+',
+        '  +-------+------+',
+        '  | Probe | Read |',
+        '  +-------+------+',
+        '  | front | 33   |',
+        '  | rear  | 40   |',
+        '  +-------+------+',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, true, failures(r) + '\n' + tpl);
+    const out = JSON.stringify(r.samples[0].output);
+    assert.ok(!/"Probe"|"Read"/.test(out), out + '\n' + tpl);
+    const trays = listAt(r.samples[0].output, 'tray');
+    assert.deepEqual(trays.map(x => (listAt(x, 'lanes') || []).map(y => y.lane)), [['5/1', '5/2'], ['6/1']], out);
+    assert.deepEqual(trays.map(x => (listAt(x, 'probes') || []).map(y => y.probe)), [['front', 'rear'], ['front', 'rear']], out);
+}));
+
+test('a header over a single row is a header, two or three columns (blocker 2)', withEngine(async (t, bridge) => {
+    for (const [lines, want] of [
+        [['+-------+-------+-------+', '| Login | Group | Shell |', '+-------+-------+-------+', '| dave  | ops   | ksh   |', '+-------+-------+-------+'], [{ login: 'dave', group: 'ops', shell: 'ksh' }]],
+        [['+-------+-------+', '| Login | Group |', '+-------+-------+', '| dave  | ops   |', '+-------+-------+'], [{ login: 'dave', group: 'ops' }]],
+    ]) {
+        const samples = [sample('one', lines)];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await check(bridge, samples, tpl);
+        assert.equal(r.gate1.passed, true, failures(r) + '\n' + tpl);
+        assert.deepEqual(listAt(r.samples[0].output, 'logins'), want, JSON.stringify(r.samples[0].output) + '\n' + tpl);
+    }
+}));
+
+test('three single rows each under the same frame: no row heads the others (blocker 2)', withEngine(async (t, bridge) => {
+    const samples = [sample('asset', [
+        '+----------+----------+',
+        '| Site     | Hall B   |',
+        '+----------+----------+',
+        '| Made     | 2019-W07 |',
+        '+----------+----------+',
+        '| Tag      | QX77     |',
+        '+----------+----------+',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, true, failures(r) + '\n' + tpl);
+    assert.deepEqual(listAt(r.samples[0].output, 'info'), [{ site: 'Hall B', made: '2019-W07', tag: 'QX77' }], tpl);
+}));
+
+test('a header with a bare number among its words is neither a header nor a record: left unmatched (blocker 2)', withEngine(async (t, bridge) => {
+    const samples = [sample('yr', [
+        '+------+-------+------+',
+        '| Lane | Rate  | 2030 |',
+        '+------+-------+------+',
+        '| 9/1  | 25G   | 4    |',
+        '| 9/2  | 10G   | 6    |',
+        '+------+-------+------+',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    assert.ok(r.samples[0].unmatchedLines.includes(2), JSON.stringify(r.samples[0].unmatchedLines) + '\n' + tpl);
+    assert.ok(!JSON.stringify(r.samples[0].output).includes('Rate'), JSON.stringify(r.samples[0].output));
+}));
+
+test('MACs, IPv6 addresses and times in cells are values, not Label:value pairs (should-fix 1)', withEngine(async (t, bridge) => {
+    for (const [col, vals] of [['MAC', ['0a:bc:de:00:11:22', '0a:bc:de:00:11:33']], ['Address', ['fe80::7', '2001:db8::9']], ['Since', ['10:20:30', '04:05:06']]]) {
+        const samples = [sample('t', [
+            '+------+-------------------+-------+',
+            `| Lane | ${col.padEnd(17)} | Note  |`,
+            '+------+-------------------+-------+',
+            `| 4/1  | ${vals[0].padEnd(17)} | east  |`,
+            `| 4/2  | ${vals[1].padEnd(17)} | west  |`,
+            '+------+-------------------+-------+',
+        ])];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await check(bridge, samples, tpl);
+        assert.equal(r.gate1.passed, true, failures(r) + '\n' + tpl);
+        const recs = listAt(r.samples[0].output, 'lanes');
+        assert.deepEqual(recs && recs.map(x => [x.lane, x[col.toLowerCase()], x.note]), [['4/1', vals[0], 'east'], ['4/2', vals[1], 'west']], JSON.stringify(r.samples[0].output) + '\n' + tpl);
+    }
+}));
+
+test('header cells with digits head numeric rows (should-fix 2)', withEngine(async (t, bridge) => {
+    const samples = [sample('q', [
+        '+------+---------+---------+',
+        '| Lane | Q3 Miss | Q4 Miss |',
+        '+------+---------+---------+',
+        '| 8/1  | 0       | 14      |',
+        '| 8/2  | 5       | 0       |',
+        '+------+---------+---------+',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, true, failures(r) + '\n' + tpl);
+    assert.deepEqual(listAt(r.samples[0].output, 'lanes'), [{ lane: '8/1', q3_miss: 0, q4_miss: 14 }, { lane: '8/2', q3_miss: 5, q4_miss: 0 }], tpl);
+}));
+
+test('section names: Eth-Trunk, MEth and 25GE interfaces are interfaces (nit)', () => {
+    const names = leads => groupNames(gc.heuristicTemplate([sample('s', leads.flatMap((l, i) => [l, `  uptime ${i + 2}d, flags S`]))]));
+    for (const leads of [['Eth-Trunk1', 'Eth-Trunk2'], ['MEth0/0/0', 'MEth0/0/1'], ['25GE1/0/1', '25GE1/0/2']]) {
+        assert.ok(names(leads).includes('interfaces'), leads.join(' ') + ': ' + names(leads));
+    }
+});
