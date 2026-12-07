@@ -56,10 +56,161 @@ func appendMergeDrops(drops []mergeDrop, el, data map[string]interface{}) []merg
 	return drops
 }
 
-// noteMergeDrops records the fields a "**" merge dropped from rec, for a
-// source map with detail.
-func (o *smObserver) noteMergeDrops(rec *smRecord, drops []mergeDrop) {
-	o.mergeDrops = append(o.mergeDrops, recordDrops{rec: rec, drops: drops})
+// MergeOverwrite is a captured value a "_" path's merge replaced (#715): a
+// later record merged into the dict holding it with dict.update (TTP's
+// value_to_list: DATA.update(result)) and set the field to a different
+// value. See MatchDetail.MergeOverwritten.
+type MergeOverwrite struct {
+	// Field is the field of the dict, Var the match's captured variable
+	// the lost value came from (Field, or the variable a group macro
+	// renamed to Field; see MergeDrop.Var).
+	Field string
+	Var   string
+	// Path is the field's path in the results ("system.mtu"), in
+	// MatchMapping.ResultPath's form.
+	Path string
+	// Lost is the match's record's value, which the output doesn't have;
+	// By the value that replaced it; Output the value the dict holds at
+	// the end of the parse, which differs from By when a still later
+	// record replaced it again (By when the field is no longer there).
+	// All are copies.
+	Lost, By, Output interface{}
+}
+
+// mergeNotes is what one save did to a dict already in the results, for
+// a source map with detail (saveCurElementsAt).
+type mergeNotes struct {
+	// drops are the record's fields a "**" merge dropped (#708).
+	drops []mergeDrop
+	// overwrites are the values a "_" merge replaced with the record's
+	// (#715).
+	overwrites []overwrite
+	// writes are the fields the record put into a dict that was already
+	// in the results, so a later overwrite finds whose value it replaced.
+	writes []dictWrite
+}
+
+// overwrite is a value of dict a "_" merge replaced with a different one.
+type overwrite struct {
+	dict     map[string]interface{}
+	field    string
+	lost, by interface{}
+}
+
+// dictWrite is the fields a save put into dict.
+type dictWrite struct {
+	dict   map[string]interface{}
+	fields []string
+}
+
+// wrote notes the fields of data a merge into el sets: all of them, or
+// with all false (a "**" merge, which keeps el's values), those el doesn't
+// hold yet. Call it before the merge.
+func (n *mergeNotes) wrote(el, data map[string]interface{}, all bool) {
+	fields := make([]string, 0, len(data))
+	for k := range data {
+		if _, ok := el[k]; all || !ok {
+			fields = append(fields, k)
+		}
+	}
+	if len(fields) > 0 {
+		n.writes = append(n.writes, dictWrite{dict: el, fields: fields})
+	}
+}
+
+// appendOverwrites appends to ows each field of el whose value the merge
+// of data into it (dict.update) replaces with a different one
+// (sameMergeValue). Fields come in name order. Call it before the merge.
+func appendOverwrites(ows []overwrite, el, data map[string]interface{}) []overwrite {
+	keys := make([]string, 0, len(data))
+	for k := range data {
+		if _, ok := el[k]; ok {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if !sameMergeValue(el[k], data[k]) {
+			ows = append(ows, overwrite{dict: el, field: k, lost: deepCopyValue(el[k]), by: deepCopyValue(data[k])})
+		}
+	}
+	return ows
+}
+
+// recordOverwrite is a value a "_" merge replaced: src's, the record that
+// put it into the dict.
+type recordOverwrite struct {
+	src *smRecord
+	ow  overwrite
+}
+
+// noteMerge records, for a source map with detail, what saving rec did to
+// the dicts in the results (mergeNotes): the fields a "**" merge dropped
+// from it, the values of earlier records its "_" merge replaced (each
+// tied to the record that wrote it: the last one that merged the field
+// into the dict, else the record stored as the dict), and the fields it
+// wrote.
+func (o *smObserver) noteMerge(rec *smRecord, n *mergeNotes) {
+	if len(n.drops) > 0 {
+		o.mergeDrops = append(o.mergeDrops, recordDrops{rec: rec, drops: n.drops})
+	}
+	for _, ow := range n.overwrites {
+		src := o.writers.at(ow.dict)[ow.field]
+		if src == nil {
+			src = o.owners.at(ow.dict)
+		}
+		if src != nil && src != rec {
+			o.overwrites = append(o.overwrites, recordOverwrite{src: src, ow: ow})
+		}
+	}
+	for _, w := range n.writes {
+		by := o.writers.at(w.dict)
+		if by == nil {
+			by = make(map[string]*smRecord, len(w.fields))
+			o.writers.set(w.dict, by)
+		}
+		for _, f := range w.fields {
+			by[f] = rec
+		}
+	}
+}
+
+// resolveOverwrites gives each value a "_" merge replaced the match of the
+// record that wrote it which captured it (dropSource: by name, or by the
+// value for a field a group macro only renamed). A value no match
+// captured, and one the dict holds again at the end of the parse (a still
+// later record set the field back to it), gets none. dictPath is a dict's
+// path in the results of rec's input, ok false when it isn't found there;
+// pathOf a record's path, used then.
+func (o *smObserver) resolveOverwrites(pathOf func(*smRecord) string, dictPath func(rec *smRecord, dict map[string]interface{}) (string, bool)) map[*smMatch][]MergeOverwrite {
+	if len(o.overwrites) == 0 {
+		return nil
+	}
+	out := make(map[*smMatch][]MergeOverwrite)
+	for _, ro := range o.overwrites {
+		ow := ro.ow
+		output, ok := ow.dict[ow.field]
+		if ok && sameMergeValue(output, ow.lost) {
+			continue
+		}
+		if !ok {
+			output = ow.by
+		}
+		m, v := o.dropSource(ro.src, mergeDrop{field: ow.field, dropped: ow.lost})
+		if m == nil {
+			continue
+		}
+		p, found := dictPath(ro.src, ow.dict)
+		if !found {
+			p = pathOf(ro.src)
+		}
+		path := escapePathKey(ow.field)
+		if p != "" {
+			path = p + "." + path
+		}
+		out[m] = append(out[m], MergeOverwrite{Field: ow.field, Var: v, Path: path, Lost: ow.lost, By: ow.by, Output: deepCopyValue(output)})
+	}
+	return out
 }
 
 // resolveMergeDrops gives each dropped field the match of its record that
