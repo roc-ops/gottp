@@ -91,6 +91,11 @@ type RecordOptions struct {
 	// path's list itself, per list instance in the results (EntryLimits):
 	// the records' count is then not warned about.
 	Counted bool
+	// Shaped is set when the caller checks, in the results after merges,
+	// that a container the path names has one instance where it is saved
+	// (#682): the records' count, which a "**" path's merge makes no
+	// measure of it, is then not checked.
+	Shaped bool
 	// Config validates the data as configuration (RFC 8342's intended
 	// configuration; yangson's content type "config"): a node under config
 	// false is an error, and the mandatory statements, min-elements and
@@ -119,7 +124,7 @@ type RecordOptions struct {
 
 // ValidateRecordsWith is ValidateRecords with its options in o.
 func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
-	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, config: o.Config, strict: o.RFC7951, instance: o.Instance, root: yangPath, res: &ValidationResult{
+	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -247,8 +252,13 @@ type walker struct {
 	incomplete func(item int) bool
 	dynamic    bool // the group's path is dynamic (ValidateRecords)
 	counted    bool // the caller counts the path's list entries (RecordOptions)
-	config     bool // the data is configuration (RecordOptions.Config)
-	strict     bool // the data is RFC 7951 JSON exactly (RecordOptions.RFC7951)
+	shaped     bool // the caller checks a container's instances (RecordOptions)
+	// shapeSeen holds the lists whose entries were checked as a field's
+	// value, by identity (backing array and length): records a "**" path merged share their child
+	// data, which is checked once.
+	shapeSeen map[[2]uintptr]bool
+	config    bool // the data is configuration (RecordOptions.Config)
+	strict    bool // the data is RFC 7951 JSON exactly (RecordOptions.RFC7951)
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -437,6 +447,14 @@ func (w *walker) validate(data interface{}, yangPath string) {
 		if e := levelError(d, schemaEntry, yangPath, w.group); e != nil {
 			result.Valid = false
 			result.Errors = append(result.Errors, e)
+		} else if len(d) > 1 && !w.shaped && isContainer(schemaEntry) && !w.recordsSpread(schemaEntry) {
+			// #682: a container has one instance, so one record; the
+			// records are still checked one by one below. (A level error
+			// already says the path names the container, not its list.)
+			result.Valid = false
+			result.Errors = append(result.Errors, &ValidationError{GroupName: w.group, Path: yangPath, Message: fmt.Sprintf(
+				"YANG path '%s' names container '%s', which holds one instance, but the group has %d records: bind the list they are entries of, or save one record",
+				yangPath, schemaEntry.Name, len(d))})
 		}
 		for i, item := range d {
 			w.validateItem(item, schemaEntry, scope{path: yangPath, index: i, item: i})
@@ -706,7 +724,7 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 	v := w.v
 	info := v.info(schemaEntry)
 	for _, name := range names {
-		value := data[name]
+		value := asList(data[name])
 		childEntry, exists := lookupChild(schemaEntry, name)
 		if !exists {
 			// Field not in schema - this might be okay if schema allows additional fields
@@ -747,8 +765,17 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 		// 9.9), and must be values of the target's instances (leafref.go).
 		if childEntry.Type != nil {
 			typ, typEntry := v.effectiveType(childEntry)
-			// Handle leaf-list: validate each element individually
-			if slice, ok := value.([]interface{}); ok {
+			slice, isList := value.([]interface{})
+			if isList && childEntry.ListAttr == nil && typ != nil && typ.Kind == yang.Yempty && len(slice) == 1 && slice[0] == nil {
+				// An empty leaf in RFC 7951's encoding, [null].
+				value, slice, isList = nil, nil, false
+			}
+			if isList && childEntry.ListAttr == nil {
+				// A leaf has one value; only a leaf-list takes a list
+				// (#682).
+				w.fail(s, name, fmt.Sprintf("Field '%s' is a leaf, which holds one value, but its value is a list of %d %s", name, len(slice), plural(len(slice), "value", "values"))+s.inItem())
+			} else if isList {
+				// A leaf-list: validate each element individually
 				for i, elem := range slice {
 					if !v.validateValueType(elem, typ, typEntry, w.strict) {
 						got, expected := describeMismatch(elem, typ)
@@ -773,12 +800,28 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 			}
 		}
 
-		// Recursively validate nested objects
+		// Recursively validate nested objects. A value of the wrong shape
+		// is an error, never skipped (#682); RFC 7951 data had
+		// checkEncoding say so already.
 		if childEntry.Dir != nil {
 			if nestedMap, ok := value.(map[string]interface{}); ok {
 				w.validateItem(nestedMap, childEntry, s.child(name, s.index))
-			} else if nestedArray, ok := value.([]interface{}); ok && childEntry.ListAttr != nil {
-				// Validate list items
+			} else if nestedArray, ok := value.([]interface{}); ok {
+				if len(nestedArray) > 0 {
+					id := [2]uintptr{reflect.ValueOf(nestedArray).Pointer(), uintptr(len(nestedArray))}
+					if w.shapeSeen[id] {
+						continue // checked already, in another record
+					}
+					if w.shapeSeen == nil {
+						w.shapeSeen = map[[2]uintptr]bool{}
+					}
+					w.shapeSeen[id] = true
+				}
+				if isContainer(childEntry) {
+					w.fail(s, name, fmt.Sprintf("Field '%s' is a container, which holds one instance, but its value is a list of %d %s", name, len(nestedArray), plural(len(nestedArray), "entry", "entries"))+s.inItem())
+				}
+				// Validate the entries, of a list or (wrongly) of a
+				// container alike.
 				var entries []map[string]interface{}
 				var indices []int
 				for i, item := range nestedArray {
@@ -786,11 +829,19 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 						w.validateItem(itemMap, childEntry, s.child(name, i))
 						entries = append(entries, itemMap)
 						indices = append(indices, i)
+					} else {
+						w.fail(s, name, fmt.Sprintf("Field '%s' entry [%d] has %s, expected an object", name, i, jsonKind(item))+s.inItem())
 					}
 				}
 				if childEntry.IsList() {
 					w.checkUnique(s, name, childEntry, entries, indices, false)
 				}
+			} else {
+				what := "a container"
+				if childEntry.IsList() {
+					what = "a list"
+				}
+				w.fail(s, name, fmt.Sprintf("Field '%s' is %s, but its value has %s, expected an object", name, what, jsonKind(value))+s.inItem())
 			}
 		}
 	}
@@ -958,7 +1009,7 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 	v := w.v
 	index := s.index
 	for _, name := range names {
-		value := data[name]
+		value := asList(data[name])
 		childEntry, exists := lookupChild(schemaEntry, name)
 		if !exists || childEntry.Type == nil || w.config && childEntry.ReadOnly() {
 			continue
@@ -1393,4 +1444,64 @@ func levelError(items []map[string]interface{}, entry *yang.Entry, yangPath, gro
 		msg += fmt.Sprintf(": did you mean %s?", strings.Join(suggestions, " or "))
 	}
 	return &ValidationError{GroupName: groupName, Path: yangPath, Message: msg}
+}
+
+// isContainer reports whether e is a container: a node with children that
+// is not a list (nor a choice or case, which aren't data nodes).
+func isContainer(e *yang.Entry) bool {
+	return e.Dir != nil && e.ListAttr == nil && !e.IsChoice() && !e.IsCase()
+}
+
+// jsonKind names the JSON kind of a decoded value, for a message.
+func jsonKind(v interface{}) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "a string"
+	case bool:
+		return "a boolean"
+	case map[string]interface{}:
+		return "an object"
+	case []interface{}, []map[string]interface{}:
+		return "an array"
+	default:
+		return fmt.Sprintf("a number (%T)", v)
+	}
+}
+
+// asList returns v as a []interface{} when it is a list of objects in
+// another Go type, so that the checks of a value's shape see a list.
+func asList(v interface{}) interface{} {
+	if l, ok := v.([]map[string]interface{}); ok {
+		out := make([]interface{}, len(l))
+		for i, m := range l {
+			out[i] = m
+		}
+		return out
+	}
+	return v
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// ContainerOf reports whether yangPath names a container, and whether
+// that container is under a list, whose every entry holds an instance of
+// it.
+func (v *Validator) ContainerOf(yangPath string) (name string, underList, ok bool) {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil || !isContainer(entry) {
+		return "", false, false
+	}
+	for p := entry.Parent; p != nil; p = p.Parent {
+		if p.IsList() {
+			return entry.Name, true, true
+		}
+	}
+	return entry.Name, false, true
 }

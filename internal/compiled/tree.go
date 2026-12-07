@@ -738,7 +738,11 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	t.pathVals.note(yrec, taken)
 	if t.r.notesPlaces() {
 		counts := tg == t.top && t.r.countsPlaces(tg.cg, tg.path)
-		t.r.noteYANGPlace(tg.cg, t.results, parts, counts, tg == t.top && t.topDefault)
+		key := tg.cg.Name
+		if tg.parent != nil {
+			key = fmt.Sprintf("%s[%d]", tg.cg.Name, t.parentIndex(tg))
+		}
+		t.r.noteYANGPlace(tg.cg, key, t.results, parts, counts, tg == t.top && t.topDefault)
 	}
 	if t.topLevel(tg) {
 		t.top0 = append(t.top0, m)
@@ -779,6 +783,17 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 	return nil
 }
 
+// parentIndex is the index of the parent record a child group's record
+// is saved in, as its key in the validation results names it.
+func (t *treeRun) parentIndex(tg *treeGroup) int {
+	for p := tg.parent; p != nil; p = p.parent {
+		if n := t.count[p]; n > 0 {
+			return n - 1
+		}
+	}
+	return 0
+}
+
 // noteYANG collects rec, a record of tg as it was parsed whose smRecord is
 // smr, for YANG validation: at the top group's path, or in the list of
 // tg's records under their parent record.
@@ -793,14 +808,7 @@ func (t *treeRun) noteYANG(tg *treeGroup, rec map[string]interface{}, smr *smRec
 		}
 	}
 	if tg.yang != "" && tg.parent != nil {
-		parentIdx := 0
-		for p := tg.parent; p != nil; p = p.parent {
-			if n := t.count[p]; n > 0 {
-				parentIdx = n - 1
-				break
-			}
-		}
-		key := yangKey{g: tg, parent: parentIdx}
+		key := yangKey{g: tg, parent: t.parentIndex(tg)}
 		if t.yangLists == nil {
 			t.yangLists = make(map[yangKey][]map[string]interface{})
 		}

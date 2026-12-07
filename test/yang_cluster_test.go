@@ -260,8 +260,16 @@ func TestYANGRecordsAsParsedKeepChildData(t *testing.T) {
 				if len(vrs) != 1 {
 					t.Fatalf("want one result, got %v", vrs)
 				}
+				var want []string
+				if tc.name == "merge" && strings.Contains(in, "P2") {
+					// port** merges both ports into one entry, whose
+					// state is then a list of two: the schema has a
+					// container there (#682). Each record as parsed
+					// holds the merged state, which is reported once.
+					want = append(want, "state: Field 'state' is a container, which holds one instance, but its value is a list of 2 entries in item 0")
+				}
 				for _, vr := range vrs {
-					wantErrors(t, vr)
+					wantErrors(t, vr, want...)
 				}
 			}
 		})
