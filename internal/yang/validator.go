@@ -120,11 +120,17 @@ type RecordOptions struct {
 	// is an object (5.2), and a member of another module than its
 	// parent's is module-qualified (4).
 	RFC7951 bool
+	// Secondary, when set, reports the fields of record item (by name; ""
+	// for the record itself; item 0 for a single record) whose findings
+	// repeat what another validation of the parse may report about the
+	// same value: DedupeResults may drop such a finding as a copy, never
+	// another (#710).
+	Secondary func(item int, field string) bool
 }
 
 // ValidateRecordsWith is ValidateRecords with its options in o.
 func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
-	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, root: yangPath, res: &ValidationResult{
+	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -259,6 +265,10 @@ type walker struct {
 	shapeSeen map[[2]uintptr]bool
 	config    bool // the data is configuration (RecordOptions.Config)
 	strict    bool // the data is RFC 7951 JSON exactly (RecordOptions.RFC7951)
+	// depth is the depth of the schema node validated (its ancestors), for
+	// DedupeResults, and secondary RecordOptions.Secondary.
+	depth     int
+	secondary func(item int, field string) bool
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -341,6 +351,10 @@ type scope struct {
 	index int    // the item messages name ("in item N"); -1 for none
 	item  int    // the validated record the node is in; -1 for a single record
 	top   string // the record's field the node is under; "" for the record itself
+	// schema and holder are the schema node and data node whose children
+	// are checked (set by validateItem), for DedupeResults; nil above.
+	schema *yang.Entry
+	holder map[string]interface{}
 	// node is the data node whose children are checked, for evaluating
 	// when conditions (set by validateItem); parent is the data node
 	// above it, nil above the record.
@@ -368,7 +382,18 @@ func (s scope) child(name string, index int) scope {
 // newError makes an error or warning about field of s's node, positioned
 // with the locator.
 func (w *walker) newError(s scope, field, msg string) *ValidationError {
-	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg}
+	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg, node: s.schema, holder: s.holder, depth: w.depth}
+	if w.secondary != nil {
+		top := s.top
+		if top == "" {
+			top = field
+		}
+		item := s.item
+		if item < 0 {
+			item = 0
+		}
+		e.secondary = w.secondary(item, top)
+	}
 	if w.loc == nil {
 		return e
 	}
@@ -414,6 +439,10 @@ func (w *walker) validate(data interface{}, yangPath string) {
 			once:      true,
 		})
 		return
+	}
+
+	for p := schemaEntry.Parent; p != nil; p = p.Parent {
+		w.depth++
 	}
 
 	if w.config && schemaEntry.ReadOnly() {
@@ -510,6 +539,7 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	s.schema, s.holder = schemaEntry, data
 	info := w.v.info(schemaEntry)
 	if s.top == "" && s.item < 0 && w.instance != nil && w.incomplete == nil && schemaEntry.Parent == nil {
 		// A module's top-level data of a whole document: its node is the

@@ -55,6 +55,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run := *r
 	run.validationResults = make(map[string]*yang.ValidationResult)
 	run.yangValidated = make(map[*compiler.CompiledGroup]bool)
+	run.yangCanon = mapTable[map[string]interface{}]{}
 	run.yangPlaces, run.yangPlaceOrder, run.yangCounted, run.yangInput, run.yangListInfo = nil, nil, nil, "", nil
 	run.keyFields = make(map[string][]string)
 	run.recordedVars = make(map[string]interface{})
@@ -105,6 +106,8 @@ func (r *Runtime) publishParse(run *Runtime) {
 	if run.releaseParse != nil {
 		run.releaseParse()
 	}
+	// One value can be checked by several groups' checks (#710).
+	yang.DedupeResults(run.validationResults, run.canonOf)
 	r.lastParse.mu.Lock()
 	defer r.lastParse.mu.Unlock()
 	r.lastParse.validationResults = run.validationResults
