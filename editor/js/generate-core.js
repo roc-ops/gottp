@@ -1966,6 +1966,7 @@
                 return cells;
             }
             cells.doubt = true;
+            cells.order = true;
         }
         // A word overlapping two columns as much goes to the later one when
         // the word before it in its chunk holds the earlier one ("cust-a
@@ -2005,8 +2006,10 @@
                 while (j < ch.length && ks[j] === ks[i]) j++;
                 const k = ks[i] > last ? ks[i] : last + 1;
                 // (A cell moved off the column it stands under is a guess:
-                // the row is in doubt, #513.)
-                if (k !== ks[i]) cells.doubt = true;
+                // the row is in doubt, #513. A second chunk under the last
+                // cell's own column, which joins that cell, stays where it
+                // stands: "0h  0m 10s" under Age.)
+                if (k >= n ? ks[i] !== last : k !== ks[i]) cells.doubt = cells.pushed = true;
                 if (k >= n) cells[last].push(ch.slice(i, j));
                 else {
                     cells[k] = [ch.slice(i, j)];
@@ -2015,6 +2018,11 @@
                 i = j;
             }
         });
+        // (Read by position as it would be in order, one chunk per column,
+        // with no cell moved: no guess after all.)
+        if (cells.order && !cells.pushed && chunks.every((c, k) => cells[k] && cells[k].length === 1 && cells[k][0].length === c.length && c.every((t, x) => cells[k][0][x] === t))) delete cells.doubt;
+        delete cells.order;
+        delete cells.pushed;
         return cells;
     }
 
