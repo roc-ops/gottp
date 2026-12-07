@@ -234,3 +234,45 @@ mtux {{ mtu | to_int }}
 </group>
 </group>`, one("mtux 99999\n"), "E system.limits (unnamed 2)[0] mtu Field 'mtu' value is out of range @Default_Input:1")
 }
+
+// #727 round 2, N1: a "**" view's copy of a value its own record didn't
+// set (the merge kept an earlier value) has no line of its own, and never
+// wins over the copy of the check whose record set it.
+func TestYANGMergeViewKeepsRealLine(t *testing.T) {
+	t.Run("d07 parent's value kept by a ** child", func(t *testing.T) {
+		wantOnce(t, `<group name="system.limits" yang="dm:system/limits">
+mtu {{ mtu | to_int }}
+<group name="/system.limits**" yang="dm:system/limits">
+  m {{ mtu | to_int }}
+</group>
+</group>`, one("mtu 99999\n  m 5\n"), "E system.limits mtu Field 'mtu' value is out of range in item 0 @Default_Input:1")
+	})
+	t.Run("d07 with the parent unbound: no line", func(t *testing.T) {
+		// Only the view checks mtu, which its record didn't set (it
+		// matched m 5): the finding has no line, not line 2.
+		wantOnce(t, `<group name="system.limits">
+mtu {{ mtu | to_int }}
+<group name="/system.limits**" yang="dm:system/limits">
+  m {{ mtu | to_int }}
+</group>
+</group>`, one("mtu 99999\n  m 5\n"), "E /system.limits**[0] mtu Field 'mtu' value is out of range @:0")
+	})
+	siblings := `<group name="system.limits" yang="dm:system/limits">
+mtu {{ mtu | to_int }}
+<group name="inner**" yang="dm:system/limits/inner">
+  b {{ b | to_int }}
+</group>
+%s
+</group>`
+	second := `<group name="/system.limits.inner**" yang="dm:system/limits/inner">
+  bb {{ b | to_int }}
+</group>`
+	t.Run("d04 two ** siblings", func(t *testing.T) {
+		wantOnce(t, fmt.Sprintf(siblings, second), one("mtu 5\n  b 99999\n  bb 30000\n"), "E inner**[0] "+bOut+" @Default_Input:2")
+	})
+	t.Run("d06 second sibling in an unbound group", func(t *testing.T) {
+		wantOnce(t, fmt.Sprintf(siblings, `<group name="wrap">
+`+second+`
+</group>`), one("mtu 5\n  b 99999\n  bb 30000\n"), "E inner**[0] "+bOut+" @Default_Input:2")
+	})
+}
