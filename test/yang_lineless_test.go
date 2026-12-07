@@ -194,6 +194,12 @@ port {{ id | to_int }}
 	})
 }
 
+// nullKeyMsg is the warning about the "_" key a '_' segment of group's
+// path leaves in the output (#709).
+func nullKeyMsg(group string) string {
+	return "Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group '" + group + "', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema"
+}
+
 // #711 review, B2-B4 and N1: a bound child group's check leaves out only
 // what it checks; the shape of what it saved, and the keys around it, are
 // still checked. In B2, the bound "**" child checks the value an unbound
@@ -244,7 +250,7 @@ func TestYANGLinelessOwnedValues(t *testing.T) {
 </group>
 </group>`, dm, one("  mtu 5\n  b 99999\n"),
 			"E system b Field 'b' value is out of range",
-			"W system _ Field '_' not defined in YANG schema")
+			"W _[0] _ "+nullKeyMsg("_"))
 	})
 	t.Run("B4 P17 bound child's records make a list where a container is", func(t *testing.T) {
 		wantFindings(t, `<group name="system.limits" yang="dm:system/limits">
@@ -321,7 +327,7 @@ req {{ req }}
 <group name="inner" yang="xm:system/other/inner">
   b {{ b }}
 </group>
-</group>`, xm, one("  req r\n  b zzz\n"), wantB, wantBRange, "W system.limits _ Field '_' not defined in YANG schema")
+</group>`, xm, one("  req r\n  b zzz\n"), wantB, wantBRange, "W system.limits _ "+nullKeyMsg("_"))
 	})
 	t.Run("a child bound to the node it saves at covers it", func(t *testing.T) {
 		wantFindings(t, `<group name="system.limits" yang="xm:system/limits">
