@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -13,6 +12,7 @@ import (
 	"github.com/roc-ops/gottp/internal/compiled"
 	"github.com/roc-ops/gottp/internal/compiler"
 	ttpparser "github.com/roc-ops/gottp/internal/parser"
+	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/smhook"
 )
 
@@ -652,7 +652,7 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 		// already held a different one.
 		for k, drops := range mergeDropped {
 			for _, d := range drops {
-				at(dataLines[k], RuleMergeDropped, mergeDroppedMessage(d))
+				at(dataLines[k], RuleMergeDropped, mergeDroppedMessage(d, capturedText(line, data[k], d.Var)))
 			}
 		}
 		// Rule 6: every digit inside a digit-bearing token is captured, or
@@ -698,21 +698,38 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 	}
 }
 
-// mergeDroppedMessage says what a "**" merge dropped: the field's path,
-// the value kept and the value dropped (this line's).
-func mergeDroppedMessage(d compiled.MergeDrop) string {
-	return fmt.Sprintf("the value %s of %s captured on this line never reaches the output: the group's path ends in \"**\", so its records merge into one dict, where %s already holds %s from an earlier record, and TTP keeps the first (kept %s, dropped %s); end the path in \"*\" to keep every record as a list item, give each record its own key with a dynamic path, or fix the sample if these values shouldn't differ",
-		valueText(d.Dropped), d.Field, d.Path, valueText(d.Kept), valueText(d.Kept), valueText(d.Dropped))
+// mergeDroppedMessage says what a "**" merge dropped: the line's text the
+// value was captured from (text, "" when unknown), the field's path, the
+// value kept and the value dropped (the record's, after any function or
+// macro).
+func mergeDroppedMessage(d compiled.MergeDrop, text string) string {
+	src := fmt.Sprintf("%s captured on this line", d.Var)
+	if text != "" {
+		src = fmt.Sprintf("the text %s captured as %s on this line", valueText(text), d.Var)
+	}
+	return fmt.Sprintf("%s gives the record %s: %s, which never reaches the output: the group's path ends in \"**\", so its records merge into one dict, where %s already holds %s from an earlier record, and TTP keeps the first (kept %s, dropped %s); end the path in \"*\" to keep every record as a list item, give each record its own key with a dynamic path, or fix the sample if these values shouldn't differ",
+		src, d.Field, valueText(d.Dropped), d.Path, valueText(d.Kept), valueText(d.Kept), valueText(d.Dropped))
 }
 
-// valueText is v as JSON, which tells a string from a number ("5" and 5),
-// or as Go prints it when it has no JSON form.
+// capturedText is the text of line that m captured as variable name, or
+// "" when m has no span for it.
+func capturedText(line string, m *compiled.MatchMapping, name string) string {
+	r := m.Variables[name]
+	if r == nil || r.StartCol < 0 || r.EndCol > len(line) || r.StartCol > r.EndCol {
+		return ""
+	}
+	return line[r.StartCol:r.EndCol]
+}
+
+// valueText is v as Python's json.dumps writes it, which tells a string
+// from a number ("5" and 5) and a whole float from an int (5.0 and 5), or
+// as Go prints it when it has no JSON form.
 func valueText(v interface{}) string {
-	b, err := json.Marshal(v)
+	s, err := pyjson.Dumps(v)
 	if err != nil {
 		return fmt.Sprint(v)
 	}
-	return string(b)
+	return s
 }
 
 // literalMatch reports whether match m of line holds its template line's

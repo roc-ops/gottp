@@ -10,8 +10,12 @@ import (
 // value, which TTP keeps (save_curelements: result_data.update(E);
 // E.update(result_data)). See MatchDetail.MergeDropped.
 type MergeDrop struct {
-	// Field is the record's field (the variable's name).
+	// Field is the record's field.
 	Field string
+	// Var is the match's captured variable the dropped value came from:
+	// Field, or for a field a group macro renamed (d["bw"] =
+	// d.pop("speed")), the variable whose captured value equals it.
+	Var string
 	// Path is the field's path in the results ("system.mtu"), in
 	// MatchMapping.ResultPath's form.
 	Path string
@@ -60,10 +64,13 @@ func (o *smObserver) noteMergeDrops(rec *smRecord, drops []mergeDrop) {
 
 // resolveMergeDrops gives each dropped field the match of its record that
 // captured the value the merge dropped: the first one that captured the
-// field and kept it (a later repeat in the record is dropped-match's). A
-// field no match captured (a default, set, let or a macro's value) isn't
-// a value from the input and gets none. pathOf is a record's path in the
-// results.
+// field and kept it (a later repeat in the record is dropped-match's).
+// For a field no match captured by name, in a group with a macro, it is
+// the first captured variable (in match order, then name order) whose
+// value equals the dropped one, as aliasMacroRenames ties a renamed field
+// (d["bw"] = d.pop("speed")). A field no match captured otherwise (a
+// default, set or let value, or one a macro renamed and changed) can't be
+// tied to a line and gets none. pathOf is a record's path in the results.
 func (o *smObserver) resolveMergeDrops(pathOf func(*smRecord) string) map[*smMatch][]MergeDrop {
 	if len(o.mergeDrops) == 0 {
 		return nil
@@ -71,13 +78,7 @@ func (o *smObserver) resolveMergeDrops(pathOf func(*smRecord) string) map[*smMat
 	out := make(map[*smMatch][]MergeDrop)
 	for _, rd := range o.mergeDrops {
 		for _, d := range rd.drops {
-			var m *smMatch
-			for _, cand := range rd.rec.matches {
-				if _, ok := cand.vars[d.field]; ok && !containsName(o.dropped[cand], d.field) {
-					m = cand
-					break
-				}
-			}
+			m, v := o.dropSource(rd.rec, d)
 			if m == nil {
 				continue
 			}
@@ -85,10 +86,39 @@ func (o *smObserver) resolveMergeDrops(pathOf func(*smRecord) string) map[*smMat
 			if p := pathOf(rd.rec); p != "" {
 				path = p + "." + path
 			}
-			out[m] = append(out[m], MergeDrop{Field: d.field, Path: path, Kept: d.kept, Dropped: d.dropped})
+			out[m] = append(out[m], MergeDrop{Field: d.field, Var: v, Path: path, Kept: d.kept, Dropped: d.dropped})
 		}
 	}
 	return out
+}
+
+// dropSource is the match of rec that captured d's dropped value, and the
+// variable it captured it as (resolveMergeDrops); nil when there is none.
+func (o *smObserver) dropSource(rec *smRecord, d mergeDrop) (*smMatch, string) {
+	for _, cand := range rec.matches {
+		if _, ok := cand.vars[d.field]; ok && !containsName(o.dropped[cand], d.field) {
+			return cand, d.field
+		}
+	}
+	if rec.group == nil || rec.group.Macro == "" {
+		return nil, ""
+	}
+	for _, cand := range rec.matches {
+		names := make([]string, 0, len(cand.vars))
+		for name := range cand.vars {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if name == d.field || containsName(o.dropped[cand], name) {
+				continue
+			}
+			if v, ok := cand.values[name]; ok && sameMergeValue(v, d.dropped) {
+				return cand, name
+			}
+		}
+	}
+	return nil, ""
 }
 
 func containsName(names []string, name string) bool {

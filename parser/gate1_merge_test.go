@@ -94,6 +94,10 @@ func TestGate1MergeDroppedSilent(t *testing.T) {
 		"one record":   {"<group name=\"system**\">\nmtu {{ mtu | to_int }}\n</group>\n", "mtu 5\n"},
 		"per parent": {"<group name=\"ifs*\">\ninterface {{ name }}\n<group name=\"stats**\">\n mtu {{ mtu | to_int }}\n</group>\n</group>\n",
 			"interface a\n mtu 1\ninterface b\n mtu 3\n"},
+		// A macro that renames and changes the value: the dropped value
+		// can't be tied to a line, so it isn't reported (a known gap).
+		"rename and change": {"<macro>\ndef rc(d):\n    d[\"bw\"] = int(d.pop(\"speed\")) * 2\n    return d\n</macro>\n<group name=\"system**\" macro=\"rc\">\nspeed {{ speed }}\n</group>\n",
+			"speed 10\nspeed 20\n"},
 		"dynamic keys": {"<group name=\"ifs.{{ name }}**\">\ninterface {{ name }} mtu {{ mtu | to_int }}\n</group>\n",
 			"interface a mtu 1\ninterface b mtu 2\ninterface a mtu 1\n"},
 	} {
@@ -140,4 +144,57 @@ func TestGate1MergeDroppedDefaultSilent(t *testing.T) {
 		t.Fatalf("want one merge-dropped failure (mtu), got:\n%s", describe(fs))
 	}
 	wantMergeDrop(t, fs[0], 3, 2, "system.mtu", "5", "6")
+}
+
+// A macro that only renames a field (speed to bw) still drops the line's
+// value: it is tied to the captured variable whose value equals it.
+// Python TTP 0.10.1 saves {"system": {"bw": "10"}}, losing "20".
+func TestGate1MergeDroppedRenameMacro(t *testing.T) {
+	tmpl := "<macro>\ndef ren(d):\n    d[\"bw\"] = d.pop(\"speed\")\n    return d\n</macro>\n<group name=\"system**\" macro=\"ren\">\nspeed {{ speed }}\n</group>\n"
+	fs := mergeDrops(t, gate1(t, humanMade, tmpl, map[string]string{"s": "speed 10\nspeed 20\n"}))
+	if len(fs) != 1 {
+		t.Fatalf("want one merge-dropped failure, got:\n%s", describe(fs))
+	}
+	wantMergeDrop(t, fs[0], 2, 7, "system.bw", `"10"`, `"20"`)
+	if !strings.Contains(fs[0].Message, "captured as speed") {
+		t.Errorf("message %q doesn't name the captured variable speed", fs[0].Message)
+	}
+}
+
+// A macro that keeps the name but changes the value: the message shows
+// the line's text and the value the record held after the macro.
+// Python TTP 0.10.1 saves {"system": {"speed": 20}}, dropping 40.
+func TestGate1MergeDroppedChangingMacro(t *testing.T) {
+	tmpl := "<macro>\ndef dbl(d):\n    d[\"speed\"] = int(d[\"speed\"]) * 2\n    return d\n</macro>\n<group name=\"system**\" macro=\"dbl\">\nspeed {{ speed }}\n</group>\n"
+	fs := mergeDrops(t, gate1(t, humanMade, tmpl, map[string]string{"s": "speed 10\nspeed 20\n"}))
+	if len(fs) != 1 {
+		t.Fatalf("want one merge-dropped failure, got:\n%s", describe(fs))
+	}
+	wantMergeDrop(t, fs[0], 2, 7, "system.speed", "20", "40")
+	if !strings.Contains(fs[0].Message, `text "20"`) {
+		t.Errorf("message %q doesn't show the line's captured text", fs[0].Message)
+	}
+}
+
+// A whole float and an int differ, and the float prints as Python's json
+// does (5.0). Python TTP 0.10.1 saves {"system": {"mtu": 5.0}}.
+func TestGate1MergeDroppedFloatInt(t *testing.T) {
+	tmpl := "<group name=\"system**\">\nmtu {{ mtu | to_float }}\n</group>\n<group name=\"system**\">\nmtuint {{ mtu | to_int }}\n</group>\n"
+	fs := mergeDrops(t, gate1(t, humanMade, tmpl, map[string]string{"s": "mtu 5\nmtuint 5\n"}))
+	if len(fs) != 1 {
+		t.Fatalf("want one merge-dropped failure, got:\n%s", describe(fs))
+	}
+	wantMergeDrop(t, fs[0], 2, 5, "system.mtu", "5.0", "dropped 5)")
+}
+
+// joinmatches: the record's value joins several lines; the failure is at
+// the first line that contributes to it, with the joined value shown.
+// Python TTP 0.10.1 saves {"system": {"host": "a", "mtu": "4"}}.
+func TestGate1MergeDroppedJoinmatches(t *testing.T) {
+	tmpl := "<group name=\"system**\">\nhost {{ host | _start_ }}\n mtu {{ mtu | joinmatches }}\n</group>\n"
+	fs := mergeDrops(t, gate1(t, humanMade, tmpl, map[string]string{"s": "host a\n mtu 4\nhost a\n mtu 5\n mtu 7\n"}))
+	if len(fs) != 1 {
+		t.Fatalf("want one merge-dropped failure, got:\n%s", describe(fs))
+	}
+	wantMergeDrop(t, fs[0], 4, 3, "system.mtu", `"4"`, `"5\n7"`)
 }
