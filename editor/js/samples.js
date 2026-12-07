@@ -187,9 +187,44 @@
                 out[name] = singleSet(text);
                 continue;
             }
-            out[name] = withActiveText(raw, typeof text === 'string' ? text : '');
+            out[name] = mergeShown(raw, typeof text === 'string' ? text : '');
         }
         return out;
+    }
+
+    /**
+     * mergeShown puts an input's shown text (inputs[name]) into its saved
+     * set, keeping every text the set stores, whatever state it is in
+     * (#585 review S2): the shown sample is the active one when active is
+     * a good index, else the one sample whose text is null (the shown one
+     * is saved as null), else one that already holds the shown text. That
+     * sample gets the shown text when its own is null or the same; when it
+     * stores another text, or there is no such sample, the shown text is
+     * added as a sample of its own, and shown.
+     */
+    function mergeShown(raw, text) {
+        // The stored samples that are objects, each with its index in raw.
+        const kept = [];
+        raw.samples.forEach((x, i) => {
+            if (x && typeof x === 'object') {
+                kept.push({ i, name: x.name, text: typeof x.text === 'string' ? x.text : null });
+            }
+        });
+        const c = cleanSet({ samples: kept.map(k => ({ name: k.name, text: k.text === null ? '' : k.text })), active: 0 });
+        const textOf = kept.map(k => k.text);
+        let a = Number.isInteger(raw.active) ? kept.findIndex(k => k.i === raw.active) : -1;
+        if (a < 0) {
+            const nulls = textOf.map((t, i) => (t === null ? i : -1)).filter(i => i >= 0);
+            a = nulls.length === 1 ? nulls[0] : textOf.indexOf(text);
+        }
+        if (a >= 0 && (textOf[a] === null || textOf[a] === text)) {
+            c.samples[a].text = text;
+            c.active = a;
+            return c;
+        }
+        c.samples.push({ name: nextSampleName(sampleNames(c)), text });
+        c.active = c.samples.length - 1;
+        return c;
     }
 
     /**
@@ -214,6 +249,67 @@
             }
         }
         return Object.keys(inputSamples).length ? { inputs, inputSamples } : { inputs };
+    }
+
+    // ---- A backup older pages never touch (#585 review S1) ---------------
+
+    /** hashText is a short, stable hash of a text (cyrb53), to tell whether a shown text changed. */
+    function hashText(str) {
+        let h1 = 0xdeadbeef;
+        let h2 = 0x41c6ce57;
+        const t = String(str);
+        for (let i = 0; i < t.length; i++) {
+            const ch = t.charCodeAt(i);
+            h1 = Math.imul(h1 ^ ch, 2654435761);
+            h2 = Math.imul(h2 ^ ch, 1597334677);
+        }
+        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+        return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+    }
+
+    /**
+     * samplesBackup is what the page keeps of the inputs' samples under a
+     * storage key of its own (app.js SAMPLES_BACKUP_KEY), which pages from
+     * before #585 never write: {inputs: {input: {set (as inputSamples
+     * keeps it), shown: hash of the shown text}}}, for each input with
+     * several samples. null when there is none.
+     */
+    function samplesBackup(sets) {
+        const saved = savedFromSets(sets);
+        const inputs = {};
+        for (const [name, set] of Object.entries(saved.inputSamples || {})) {
+            if (set.samples.length > 1) {
+                inputs[name] = { set, shown: hashText(saved.inputs[name]) };
+            }
+        }
+        return Object.keys(inputs).length ? { inputs } : null;
+    }
+
+    /**
+     * restorableSamples is the inputSamples a backup can give back, or
+     * null: only when the saved state has no inputSamples (an older page
+     * saved it, keeping only each shown sample), and only for inputs that
+     * still exist with the same shown text. The page offers them; it never
+     * restores them unasked.
+     */
+    function restorableSamples(inputs, inputSamples, backup) {
+        if (inputSamples && typeof inputSamples === 'object' && Object.keys(inputSamples).length) {
+            return null;
+        }
+        if (!backup || typeof backup !== 'object' || !backup.inputs || typeof backup.inputs !== 'object') {
+            return null;
+        }
+        const out = {};
+        for (const [name, b] of Object.entries(backup.inputs)) {
+            if (!b || !b.set || !Array.isArray(b.set.samples) || !has(inputs || {}, name) || typeof inputs[name] !== 'string') {
+                continue;
+            }
+            if (b.shown === hashText(inputs[name])) {
+                out[name] = b.set;
+            }
+        }
+        return Object.keys(out).length ? out : null;
     }
 
     // ---- Same-command inputs into one input's samples (#567, #585) -------
@@ -320,6 +416,9 @@
         moveSample,
         setsFromSaved,
         savedFromSets,
+        hashText,
+        samplesBackup,
+        restorableSamples,
         moveIntoSamples,
         sampleSetOf,
         sampleLabel,

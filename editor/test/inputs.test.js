@@ -14,8 +14,8 @@ test('validateInputName', () => {
     assert.equal(I.validateInputName('   ', ex), 'Name is empty');
     assert.equal(I.validateInputName('', ex), 'Name is empty');
     assert.equal(I.validateInputName(' sys', ex), 'Name has leading or trailing spaces');
-    for (const bad of ['a,b', 'a"b', '<x>', 'a>b']) {
-        assert.equal(I.validateInputName(bad, ex), 'Name can\'t contain , " < or >');
+    for (const bad of ['a,b', 'a"b', '<x>', 'a>b', 'a/b']) {
+        assert.equal(I.validateInputName(bad, ex), 'Name can\'t contain , " < > or /');
     }
     assert.equal(I.validateInputName('arp', ex), 'An input named arp already exists');
     assert.equal(I.validateInputName('arp', ex, 'arp'), null);

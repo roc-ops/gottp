@@ -1112,6 +1112,23 @@
     }
 
     /**
+     * rowTarget is where a failure row of the scratch pad goes: {input,
+     * sample, line}, or {error} when its input, or its sample of an input
+     * with several (#585), is gone since the check (deleted or renamed):
+     * the row then says so rather than show the line in another sample.
+     * tabs is the Input pane's (hasTab, hasSample).
+     */
+    function rowTarget(row, tabs) {
+        if (!tabs || !tabs.hasTab(row.input)) {
+            return { error: `Input "${row.input}" no longer exists; check again to update the failures.` };
+        }
+        if (row.inputSample && typeof tabs.hasSample === 'function' && !tabs.hasSample(row.input, row.inputSample)) {
+            return { error: `Sample "${row.input}/${row.inputSample}" no longer exists; check again to update the failures.` };
+        }
+        return { input: row.input, sample: row.inputSample || undefined, line: row.line };
+    }
+
+    /**
      * scratchSamples turns the scratch pad's inputs into samples for the
      * generator and gate 1: one sample set, as a library parser's samples
      * are. inputs is {name: text} (one sample per input, as before #585)
@@ -2079,7 +2096,12 @@
                     }
                     this.app.revealInput(null, row.line, 1);
                 } else {
-                    this.app.revealInput(row.input, row.line, 1, row.inputSample || undefined);
+                    const to = rowTarget(row, this.app.inputTabs);
+                    if (to.error) {
+                        this.app.showNotification(to.error, 'warning');
+                    } else {
+                        this.app.revealInput(to.input, to.line, 1, to.sample);
+                    }
                 }
                 return;
             }
@@ -2388,6 +2410,7 @@
         replaceWarning,
         failureRows,
         scratchSamples,
+        rowTarget,
         provenanceFor,
         statusText,
         GeneratePanel: typeof document !== 'undefined' ? GeneratePanel : undefined,

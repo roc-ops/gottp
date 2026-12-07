@@ -29,9 +29,11 @@
             return 'Name has leading or trailing spaces';
         }
         // gottp splits input= on commas; a quote or angle bracket would
-        // break the template attribute that names the input.
-        if (/[,"<>]/.test(n)) {
-            return 'Name can\'t contain , " < or >';
+        // break the template attribute that names the input. A / would
+        // make input/sample, how a sample of an input is named (#585),
+        // ambiguous; a saved name with one still loads.
+        if (/[,"<>/]/.test(n)) {
+            return 'Name can\'t contain , " < > or /';
         }
         // A plain object (the inputs map) can't hold it as its own key.
         if (n === '__proto__') {

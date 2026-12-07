@@ -1046,6 +1046,28 @@
     }
 
     /**
+     * extraSampleForm is the Add sample form for one of a scratch input's
+     * other samples (#585), added after New parser made the parser from
+     * its first sample (first: that sample's form; m: {name, text}). Its
+     * provenance is only what the person stated for it (#585 review B1):
+     * never the first sample's evidence, hardware, source file or based-on,
+     * since the captures may be of other devices. Only when the person
+     * ticked "all samples are from the same device and software version"
+     * (sameVersion) does it carry the first sample's software version, as
+     * the person's assertion (or unknown when the first's is unknown);
+     * otherwise there is no form (null): the sample isn't added, and the
+     * person adds it with Add sample, saying how its version is known.
+     */
+    function extraSampleForm(first, m, sameVersion) {
+        if (!sameVersion) {
+            return null;
+        }
+        const f = first || {};
+        const version = f.version && f.version !== 'unknown' ? String(f.version) : '';
+        return { name: m.name, text: m.text, expectEmpty: false, version, how: version ? 'asserted' : 'unknown' };
+    }
+
+    /**
      * outsideWrites lists the paths of a step's files that are not where it
      * may write: inside dir/ (and, for a new platform, its platform.yaml),
      * never an approved output or guard.yaml. The engine already keeps
@@ -1659,6 +1681,7 @@
         proposeInputName,
         renameTemplateInputs,
         scratchProposal,
+        extraSampleForm,
         outsideWrites,
         addSample,
         newParser,

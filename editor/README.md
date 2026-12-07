@@ -226,8 +226,9 @@ actions. The first input is `Default_Input`, so old workspaces open as they
 were.
 
 * **Names** must be unique (case-sensitive) and non-empty, with no leading
-  or trailing spaces and no `,` `"` `<` or `>` (gottp splits `input="…"` on
-  commas). Renaming an input that the template's `input="…"` names warns
+  or trailing spaces and no `,` `"` `<` `>` or `/` (gottp splits `input="…"`
+  on commas, and `input/sample` names a sample; a saved name with `/` still
+  loads). Sample names can't contain `/` either. Renaming an input that the template's `input="…"` names warns
   you; it doesn't change the template.
 * **Routing**: a top-level group with `input="name"` (or a comma list)
   parses only those inputs; a group without one parses every input. All
@@ -261,6 +262,11 @@ were.
   the shown one's text `null`, since it is in `inputs`); a workspace with
   none, every one saved before samples, opens as one sample per input. An
   older page that saves the workspace again keeps only the shown samples.
+  The page's own saved state also keeps a copy of the samples under a
+  storage key older pages never write (`gottp-input-samples`): when an
+  older page has saved the scratch pad without them, and an input still
+  shows the same text, a bar over the Input pane offers **Restore** or
+  **Discard**; nothing is restored unasked.
 * **Library mode**: a single-command parser is one input, its command, on
   the input row; its samples are that input's samples, on the sample
   strip, marked ✓, ○ or ✗ as the check left them; each sample is tested on

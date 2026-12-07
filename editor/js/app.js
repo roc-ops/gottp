@@ -1500,6 +1500,7 @@ class GottpEditor {
             autoProcess: this.state.autoProcess,
             outputFormat: this.state.outputFormat
         });
+        this.saveSamplesBackup();
         try {
             localStorage.setItem('gottp_state', JSON.stringify(state));
         } catch (e) {
@@ -1507,6 +1508,71 @@ class GottpEditor {
         }
     }
     
+    /**
+     * saveSamplesBackup keeps the inputs' samples also under a storage key
+     * of their own (#585 review S1), which pages from before sample sets
+     * never write: when such a page saves the scratch pad, gottp_state
+     * loses inputSamples, and offerSampleRestore offers them back. While
+     * an offer is open the backup is left as it is.
+     */
+    saveSamplesBackup() {
+        if (this.sampleRestore || !this.inputTabs || this.inputTabs.isSampleMode() || typeof EditorSamples === 'undefined') {
+            return;
+        }
+        try {
+            const backup = EditorSamples.samplesBackup(this.inputTabs.sampleSets());
+            if (backup) {
+                localStorage.setItem(GottpEditor.SAMPLES_BACKUP_KEY, JSON.stringify(backup));
+            } else {
+                localStorage.removeItem(GottpEditor.SAMPLES_BACKUP_KEY);
+            }
+        } catch (e) {
+            // storage unavailable or full: no backup this time
+        }
+    }
+
+    /**
+     * offerSampleRestore, on load: when the saved scratch pad has no
+     * inputSamples but the backup has samples of inputs that still show
+     * the same text (EditorSamples.restorableSamples), an older page saved
+     * it and dropped them. The hint over the Input pane offers them back
+     * (Restore or Discard); nothing is restored unasked.
+     */
+    offerSampleRestore(inputs, inputSamples) {
+        let backup = null;
+        try {
+            backup = JSON.parse(localStorage.getItem(GottpEditor.SAMPLES_BACKUP_KEY) || 'null');
+        } catch (e) {
+            backup = null;
+        }
+        const restorable = typeof EditorSamples === 'undefined' ? null : EditorSamples.restorableSamples(EditorInputs.normalizeSavedInputs(inputs), inputSamples, backup);
+        this.sampleRestore = restorable ? { inputSamples: restorable } : null;
+        this.updateInputHint();
+    }
+
+    /** restoreSamples answers the restore offer: Restore puts the samples back; Discard forgets the backup. */
+    restoreSamples(yes) {
+        const offer = this.sampleRestore;
+        if (!offer) {
+            return;
+        }
+        this.sampleRestore = null;
+        if (yes) {
+            const tabs = this.inputTabs;
+            const sets = EditorSamples.setsFromSaved(tabs.values(), offer.inputSamples);
+            this.applySets(sets, tabs.activeName());
+            this.showNotification(`Restored the samples of ${EditorInputHints.listNames(Object.keys(offer.inputSamples))}`, 'success');
+        } else {
+            try {
+                localStorage.removeItem(GottpEditor.SAMPLES_BACKUP_KEY);
+            } catch (e) {
+                // storage unavailable: nothing to forget
+            }
+        }
+        this.saveStateToStorage();
+        this.updateInputHint();
+    }
+
     loadWorkspaceFromStorage() {
         // Load options state first. Source maps are on unless a save made
         // after they became the default turned them off.
@@ -1546,6 +1612,7 @@ class GottpEditor {
             }
             if (state.inputs && typeof state.inputs === 'object') {
                 this.setInputs(state.inputs, state.activeInput, state.inputSamples);
+                this.offerSampleRestore(state.inputs, state.inputSamples);
             }
             if (state.variables) {
                 this.state.variables = state.variables;
@@ -2929,19 +2996,21 @@ class GottpEditor {
         }
         const tabs = this.inputTabs;
         this.dismissedInputHints = this.dismissedInputHints || new Set();
-        const move = this.sampleMove && !tabs.isSampleMode() ? this.sampleMove : null;
+        const restore = this.sampleRestore && !tabs.isSampleMode() ? this.sampleRestore : null;
+        const move = !restore && this.sampleMove && !tabs.isSampleMode() ? this.sampleMove : null;
         let group = null;
-        if (!move && !tabs.isSampleMode()) {
+        if (!restore && !move && !tabs.isSampleMode()) {
             const inputs = this.state.inputs || {};
             const list = tabs.names().map(name => ({ name, text: inputs[name] }));
             group = EditorInputHints.sameCommandGroups(list).find(g => !this.dismissedInputHints.has(EditorInputHints.groupKey(g))) || null;
         }
-        const key = move ? `move:${EditorInputHints.groupKey(move.group)}` : group ? EditorInputHints.groupKey(group) : '';
-        if (el.dataset.group === key && el.hidden === !(group || move)) {
+        const key = restore ? `restore:${EditorInputHints.groupKey(Object.keys(restore.inputSamples))}`
+            : move ? `move:${EditorInputHints.groupKey(move.group)}` : group ? EditorInputHints.groupKey(group) : '';
+        if (el.dataset.group === key && el.hidden === !(group || move || restore)) {
             return;
         }
         el.dataset.group = key;
-        el.hidden = !(group || move);
+        el.hidden = !(group || move || restore);
         const buttons = Array.from(el.children).filter(c => c !== textEl);
         buttons.forEach(b => b.remove());
         const button = (text, title, fn, primary) => {
@@ -2964,6 +3033,19 @@ class GottpEditor {
                 inputEditor.focus();
             }
         };
+        if (restore) {
+            const names = Object.keys(restore.inputSamples);
+            textEl.textContent = `The samples of ${EditorInputHints.listNames(names)} were left out when an older version of the editor saved the scratch pad; this page kept a copy. Restore them?`;
+            button('Restore', 'Put the samples back, each input\'s shown sample as it is', () => {
+                this.restoreSamples(true);
+                refocus();
+            }, true);
+            button('Discard', 'Forget the copy', () => {
+                this.restoreSamples(false);
+                refocus();
+            });
+            return;
+        }
         if (move) {
             textEl.textContent = EditorInputHints.sampleMoveText(move.group, move.moved);
             button('Undo', `Put ${EditorInputHints.listNames(move.group)} back as separate inputs`, () => {
@@ -3213,6 +3295,9 @@ class GottpEditor {
         });
     }
 }
+
+/** The storage key of the inputs' samples' backup (#585 review S1), which pages from before sample sets never write. */
+GottpEditor.SAMPLES_BACKUP_KEY = 'gottp-input-samples';
 
 // Initialize app when DOM is ready
 let app = null;

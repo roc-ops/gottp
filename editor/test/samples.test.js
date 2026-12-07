@@ -275,7 +275,9 @@ test('library round trip: an input\'s samples saved through New parser and Add s
     const added = [made.result.sample];
     for (const m of proposal.more) {
         ctx.files = await session.readAll();
-        const a = steps.addSampleRequest(made.result.parser, Object.assign({}, first, { name: m.name, text: m.text }), added);
+        // The person ticked "same device and software version": the
+        // version is their assertion; nothing else of the first is copied.
+        const a = steps.addSampleRequest(made.result.parser, steps.extraSampleForm(first, m, true), added);
         assert.equal(a.error, undefined, a.error);
         const r = await steps.addSample(ctx, a.options);
         assert.equal(r.status, 'added', JSON.stringify(r));

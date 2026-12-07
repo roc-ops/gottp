@@ -3127,7 +3127,7 @@
                 if (more.length) {
                     const form = view.read();
                     if (r.result.sample) {
-                        await this.addMoreSamples(r.result.parser, form.sample, r.result.sample, more);
+                        await this.addMoreSamples(r.result.parser, form.sample, r.result.sample, more, !!form.sameVersion);
                     } else {
                         this.notify(`The input's other samples (${more.map(m => m.name).join(', ')}) weren't added: the parser has no first sample. Add them with + on the sample tabs.`, 'warning');
                     }
@@ -3145,19 +3145,27 @@
          * (LibrarySteps.addSample, as gottp sample add: the engine's name
          * rule and clash check, the sample guard's findings, one change
          * set each, refused when the parser changed since it was read),
-         * each unapproved, at the first sample's software version and way
-         * of knowing it (first: its form). One that fails is said, and the
-         * rest are still tried.
+         * each unapproved. Their provenance is only what the person stated
+         * (LibrarySteps.extraSampleForm, #585 review B1): with "same device
+         * and software version" ticked (sameVersion), the first sample's
+         * version as the person's assertion, and never its evidence or
+         * hardware; unticked, none is added, and the person is told to add
+         * them with Add sample. One that fails is said, and the rest are
+         * still tried.
          */
-        async addMoreSamples(parser, first, firstName, more) {
+        async addMoreSamples(parser, first, firstName, more, sameVersion) {
             const Steps = root.LibrarySteps;
+            if (!sameVersion) {
+                this.notify(`The input's other sample${more.length === 1 ? '' : 's'} (${more.map(m => m.name).join(', ')}) ${more.length === 1 ? 'wasn\'t' : 'weren\'t'} added: you didn't say ${more.length === 1 ? 'it is' : 'they are'} from the same device and software version as ${firstName}. Add ${more.length === 1 ? 'it' : 'each'} with + on the sample tabs, saying how its version is known.`, 'warning');
+                return { added: [], failed: [] };
+            }
             const added = [];
             const failed = [];
             const findings = [];
             for (const m of more) {
                 const entry = this.loaded && this.loaded.parsers ? this.loaded.parsers.find(p => p.parser.path === parser) : null;
                 const existing = entry ? entry.samples.map(x => x.name) : [firstName].concat(added);
-                const req = Steps.addSampleRequest(parser, Object.assign({}, first, { name: m.name, text: m.text, expectEmpty: false, sourceName: undefined }), existing);
+                const req = Steps.addSampleRequest(parser, Steps.extraSampleForm(first, m, true), existing);
                 if (req.error) {
                     failed.push(`${m.name}: ${req.error}`);
                     continue;
@@ -3178,7 +3186,7 @@
                 }
             }
             if (added.length) {
-                this.notify(`Added the input's other sample${added.length === 1 ? '' : 's'} ${added.join(', ')} to ${parser}, unapproved.${this.guardNote(findings.length ? { findings } : null)}`, findings.length ? 'warning' : 'success');
+                this.notify(`Added the input's other sample${added.length === 1 ? '' : 's'} ${added.join(', ')} to ${parser}, unapproved, ${first && first.version && first.version !== 'unknown' ? `software version ${first.version} asserted by you` : 'software version unknown'}.${this.guardNote(findings.length ? { findings } : null)}`, findings.length ? 'warning' : 'success');
             }
             if (failed.length) {
                 this.notify(`Not added: ${failed.join('; ')}. Add ${failed.length === 1 ? 'it' : 'them'} with + on the sample tabs.`, 'error');

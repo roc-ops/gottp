@@ -567,7 +567,12 @@
                     const { name } = argsOf(input);
                     const all = page.inputs();
                     const shown = await guard.names(all);
-                    const i = all.find(x => shown.get(x.name) === name) || all.find(x => x.name === name && shown.get(x.name) === x.name);
+                    // A name two inputs share (an input named a/b, and
+                    // sample b of input a, #585) is refused, never guessed.
+                    const byShown = all.filter(x => shown.get(x.name) === name);
+                    const matches = byShown.length ? byShown : all.filter(x => x.name === name && shown.get(x.name) === x.name);
+                    if (matches.length > 1) return { error: `The name ${JSON.stringify(name)} is ambiguous: ${matches.length} inputs have it (an input whose name has a / and a sample of another input). Ask the person to rename one.` };
+                    const i = matches[0];
                     if (!i) return { error: `No input is named ${JSON.stringify(name)}. The inputs are: ${all.map(x => shown.get(x.name)).join(', ') || 'none'}.` };
                     const snap = { name: i.name, text: i.text, path: i.path };
                     const g = await guard.check([snap]);
