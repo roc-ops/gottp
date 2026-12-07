@@ -58,9 +58,9 @@ type smObserver struct {
 	mergeDrops []recordDrops
 	// overwrites are, with detail, the values "_" merges replaced
 	// (noteMerge, #715), and writers, by dict, the record that last
-	// merged each field into it.
+	// wrote each field into it and the value it wrote.
 	overwrites []recordOverwrite
-	writers    mapTable[map[string]*smRecord]
+	writers    mapTable[map[string]fieldWriter]
 }
 
 // smUnused is a match no record took (SourceMap.Unused).

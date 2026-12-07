@@ -198,3 +198,14 @@ func TestGate1MergeDroppedJoinmatches(t *testing.T) {
 	}
 	wantMergeDrop(t, fs[0], 4, 3, "system.mtu", `"4"`, `"5\n7"`)
 }
+
+// A value a "**" merge dropped that the dict holds at the end anyway (a
+// "_" merge set it later) reaches the output: not reported (#718 review
+// N2). Python TTP 0.10.1 saves {"sys": {"mtu": "2"}}; line 1's "1" is
+// merge-overwritten's.
+func TestGate1MergeDroppedOutputHoldsIt(t *testing.T) {
+	tmpl := "<group name=\"sys**\">\nmtu {{ mtu }}\n</group>\n<group name=\"sys._\">\nxmtu {{ mtu }}\n</group>\n"
+	if fs := mergeDrops(t, gate1(t, humanMade, tmpl, map[string]string{"s": "mtu 1\nmtu 2\nxmtu 2\n"}), parser.RuleMergeOverwritten); len(fs) != 0 {
+		t.Errorf("want no merge-dropped failure, got:\n%s", describe(fs))
+	}
+}

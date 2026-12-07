@@ -695,11 +695,22 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	}
 	if target != nil {
 		var before *smShape
+		var notes *mergeNotes
 		if smr != nil {
 			before = snapshotShape(target)
+			if t.obs.detail {
+				notes = new(mergeNotes)
+				notes.mergedWithLast(target, m)
+			}
 		}
 		if err := mergeRecursively(target, m, t.r.intKeys, t.r.keyOrder); err != nil {
 			return err
+		}
+		if notes != nil {
+			// The record's values replace the target's (#718 review B1),
+			// so a "_" merge that replaces one of them later is tied to
+			// this record's lines.
+			t.obs.noteWrites(smr, notes.writes)
 		}
 		if smr != nil {
 			// A macro on the record returns copies of the child records
@@ -1104,6 +1115,10 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 		return false, err
 	}
 	if notes != nil {
+		if dm, ok := data.(map[string]interface{}); ok && saved == saveStored {
+			// The record is the dict now: it wrote every field of it.
+			notes.wrote(dm, dm, true)
+		}
 		obs.noteMerge(smr, notes)
 	}
 	if saved == saveSkipped {
@@ -1315,6 +1330,9 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 				el[k] = v
 			}
 		default:
+			if notes != nil {
+				notes.untracked = append(notes.untracked, el)
+			}
 			if err := pyDictUpdate(el, data, ko); err != nil {
 				return saveSkipped, orig, err
 			}
@@ -1488,9 +1506,15 @@ func valueToList(data map[string]interface{}, parts []pathPart, result interface
 				if err := ik.strKeysOnto(m, result); err != nil {
 					return err
 				}
-				if rm, ok := result.(map[string]interface{}); ok && notes != nil {
-					notes.overwrites = appendOverwrites(notes.overwrites, m, rm)
-					notes.wrote(m, rm, true)
+				if notes != nil {
+					if rm, ok := result.(map[string]interface{}); ok {
+						notes.overwrites = appendOverwrites(notes.overwrites, m, rm)
+						notes.wrote(m, rm, true)
+					} else {
+						// A macro's list of pairs: not followed field by
+						// field.
+						notes.untracked = append(notes.untracked, m)
+					}
 				}
 				return pyDictUpdate(m, result, ko)
 			}

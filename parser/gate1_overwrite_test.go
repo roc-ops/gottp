@@ -236,3 +236,45 @@ func TestGate1MergeOverwrittenPaths(t *testing.T) {
 		})
 	}
 }
+
+// A parent line after a child group starts a merge_with_last record that
+// merges into the parent's dict (TTP's _merge_recursively): description b
+// replaces a there, and a later "_" child replaces b. The line whose value
+// the "_" merge replaced is line 4, not the parent's first line, whose
+// value differs (#718 review B1). Python TTP 0.10.1 saves, in order,
+// {"ifs": {"name": "e1", "desc": "a", "ipv4": {"ip": "192.0.2.1"}}},
+// {"ifs": [{"name": "e1", "desc": "c", "ipv4": {...}}]} and
+// {"ifs": [{"name": "e1", "ipv4": {...}, "desc": "c"}]}.
+func TestGate1MergeOverwrittenMergeWithLast(t *testing.T) {
+	for name, c := range map[string]struct {
+		tmpl, sample string
+		line, tline  int
+		path, by     string
+	}{
+		"restored": {"<group name=\"ifs\">\ninterface {{ name }}\n description {{ desc }}\n<group name=\"ipv4\">\n ip address {{ ip }}\n</group>\n<group name=\"_\">\n alias {{ desc }}\n</group>\n</group>\n",
+			"interface e1\n description a\n ip address 192.0.2.1\n description b\n alias a\n", 4, 3, "ifs.desc", `"a"`},
+		"list": {"<group name=\"ifs*\">\ninterface {{ name }}\n description {{ desc }}\n<group name=\"ipv4\">\n ip address {{ ip }}\n</group>\n<group name=\"_\">\n alias {{ desc }}\n</group>\n</group>\n",
+			"interface e1\n description a\n ip address 192.0.2.1\n description b\n alias c\n", 4, 3, "ifs[0].desc", `"c"`},
+		"no prior value": {"<group name=\"ifs*\">\ninterface {{ name }}\n<group name=\"ipv4\">\n ip address {{ ip }}\n</group>\n description {{ desc }}\n<group name=\"_\">\n alias {{ desc }}\n</group>\n</group>\n",
+			"interface e1\n ip address 192.0.2.1\n description b\n alias c\n", 3, 6, "ifs[0].desc", `"c"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs := overwrites(t, gate1(t, humanMade, c.tmpl, map[string]string{"s": c.sample}))
+			if len(fs) != 1 {
+				t.Fatalf("want one merge-overwritten failure, got:\n%s", describe(fs))
+			}
+			wantOverwrite(t, fs[0], c.line, c.tline, c.path, `"b"`, c.by)
+		})
+	}
+}
+
+// A group macro returning a list of pairs updates the dict in a way the
+// source map doesn't follow, so a value it wrote and a later record
+// replaced can't be tied to a line: silent, not reported at a line whose
+// value differs (#718 review N1). Python TTP 0.10.1 saves {"speed": "10"}.
+func TestGate1MergeOverwrittenListOfPairsSilent(t *testing.T) {
+	tmpl := "<macro>\ndef lp(d):\n    return [(\"speed\", d[\"speed\"])]\n</macro>\n<group name=\"_\">\na {{ speed }}\n</group>\n<group name=\"_\" macro=\"lp\">\nb {{ speed }}\n</group>\n<group name=\"_\">\nc {{ speed }}\n</group>\n"
+	if fs := overwrites(t, gate1(t, humanMade, tmpl, map[string]string{"s": "a 10\nb 20\nc 10\n"})); len(fs) != 0 {
+		t.Errorf("want no merge-overwritten failure, got:\n%s", describe(fs))
+	}
+}
