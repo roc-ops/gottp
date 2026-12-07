@@ -63,10 +63,9 @@ type treeGroup struct {
 	// default(), first pattern first.
 	defaults map[string]interface{}
 	yang     string
-	// pathKeys is the key leaves of the list yang names (nil for no list),
-	// set when YANG validates: path variables that are one of them are
-	// validated with the record (takenPathValues).
-	pathKeys []string
+	// pathVars is the path variables YANG validates with the records (see
+	// takenPathValues), set when YANG validates.
+	pathVars []string
 	void     bool
 }
 
@@ -347,7 +346,7 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 	if r.yangValidator != nil {
 		for _, g := range groups {
 			if g.yang != "" {
-				g.pathKeys = r.yangValidator.ListKeys(g.yang)
+				g.pathVars = r.pathVarsChecked(g.path, g.yang)
 			}
 		}
 	}
@@ -696,8 +695,12 @@ func (t *treeRun) topLevel(tg *treeGroup) bool {
 // merge_with_last record (target set) is merged into target.
 func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRecord, target map[string]interface{}) error {
 	var taken map[string]interface{}
-	if tg.yang != "" && t.r.yangValidator != nil && target == nil {
-		taken = takenPathValues(tg.path, m, tg.pathKeys)
+	var dynVals map[string]interface{}
+	if t.r.yangValidator != nil && target == nil {
+		if tg.yang != "" {
+			taken = takenPathValues(tg.path, m, tg.pathVars)
+		}
+		dynVals = t.r.pathVarValues(tg.path, m, t.vars)
 	}
 	parts, ok := t.formPath(tg, m)
 	if !ok {
@@ -759,6 +762,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
 	}
+	t.r.noteDynKeys(t.results, tg.path, parts, dynVals)
 	noteYANG := true
 	if merges {
 		// YANG validates the map the record merged into, as saved, once
@@ -974,14 +978,14 @@ func lastMap(v interface{}) (map[string]interface{}, bool) {
 type pathValues mapTable[map[string]interface{}]
 
 // takenPathValues is the values in m of the variables of the path segs
-// that are keys of the list the group binds (keys, see
-// yang.Validator.ListKeys), which formPath removes from m, or nil when m
-// has none. A path variable becomes a key in the output, not a field of
-// the record, so one that is no key of the bound list isn't validated as
-// a field (#713); one that is, is checked against its key leaf, as the
-// entry's key. A value the output holds as a field (a "**" record merged
-// into a dict that has it) is in the dict validated, so it is checked
-// there.
+// that YANG validates with the group's records (keys, see
+// yang.Validator.PathVarChecked), which formPath removes from m, or nil
+// when m has none. A path variable becomes a key in the output, not a
+// field of the record, so one the schema can't judge there isn't
+// validated as a field (#713): only a leaf the bound node defines, or a
+// key of a list above it, is. A value the output holds as a field (a
+// "**" record merged into a dict that has it) is in the dict validated,
+// so it is checked there.
 func takenPathValues(segs []string, m map[string]interface{}, keys []string) map[string]interface{} {
 	if len(keys) == 0 {
 		return nil

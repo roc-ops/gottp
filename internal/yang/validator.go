@@ -130,11 +130,21 @@ type RecordOptions struct {
 	// define in the data node holder: a key a '_' segment of a group's
 	// path left in the output (#709). "" keeps the usual message.
 	NullKey func(holder map[string]interface{}) string
+	// PathVar, when set, reports that field of the record holder is a
+	// path variable's value the caller put back into it, not a field of
+	// the output: one the node doesn't define is checked against the key
+	// leaf of a list above it of that name (#713, pathvars.go).
+	PathVar func(holder map[string]interface{}, field string) bool
+	// DynamicKeys, when set, reports for a map in the data that a group's
+	// dynamic path segment made, the variable the segment holds and its
+	// value for each key of the map. At a list node keyed by that
+	// variable, the map is the list's entries (#713, pathvars.go).
+	DynamicKeys func(m map[string]interface{}) (name string, values map[string]interface{}, ok bool)
 }
 
 // ValidateRecordsWith is ValidateRecords with its options in o.
 func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
-	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, root: yangPath, res: &ValidationResult{
+	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, pathVar: o.PathVar, dynKeys: o.DynamicKeys, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -274,6 +284,13 @@ type walker struct {
 	depth     int
 	secondary func(item int, field string) bool
 	nullKey   func(holder map[string]interface{}) string // RecordOptions.NullKey
+	// pathVar and dynKeys are RecordOptions.PathVar and DynamicKeys;
+	// aliases holds, per record (item; -1 for a single one), the path
+	// values put back that are checked against a key leaf above the node
+	// (pathvars.go).
+	pathVar func(holder map[string]interface{}, field string) bool
+	dynKeys func(m map[string]interface{}) (string, map[string]interface{}, bool)
+	aliases map[int]map[string]*yang.Entry
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -464,10 +481,12 @@ func (w *walker) validate(data interface{}, yangPath string) {
 	var item map[string]interface{}
 	switch d := data.(type) {
 	case map[string]interface{}:
+		w.pathVarAliases(-1, d, schemaEntry)
 		item = w.localNames(d, schemaEntry, scope{path: yangPath, index: -1, item: -1})
 	case []map[string]interface{}:
 		var local []map[string]interface{}
 		for i, rec := range d {
+			w.pathVarAliases(i, rec, schemaEntry)
 			if m := w.localNames(rec, schemaEntry, scope{path: yangPath, index: i, item: i}); !sameMap(m, rec) {
 				if local == nil {
 					local = append([]map[string]interface{}(nil), d...)
@@ -691,6 +710,11 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 		}
 		if child.ListAttr != nil && !p.skip {
 			n := entryCount(value)
+			if m, ok := value.(map[string]interface{}); ok {
+				if keyed, ok := w.keyedEntries(m, child); ok {
+					n = len(keyed)
+				}
+			}
 			if uint64(n) < p.min {
 				w.fail(s, name, countMessage(name, n, "fewer", "min-elements", p.min)+s.inItem())
 			}
@@ -762,6 +786,12 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 		value := asList(data[name])
 		childEntry, exists := lookupChild(schemaEntry, name)
 		if !exists {
+			if key, ok := w.alias(s, name); ok {
+				// A path value put back, the key of a list above the
+				// node: checked against that key leaf (#713).
+				w.checkAliasType(name, value, key, s)
+				continue
+			}
 			// Field not in schema - this might be okay if schema allows additional fields
 			// For now, we'll just warn
 			msg := fmt.Sprintf("Field '%s' not defined in YANG schema", name)
@@ -845,6 +875,13 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 		// is an error, never skipped (#682); RFC 7951 data had
 		// checkEncoding say so already.
 		if childEntry.Dir != nil {
+			if nestedMap, ok := value.(map[string]interface{}); ok {
+				if keyed, ok := w.keyedEntries(nestedMap, childEntry); ok {
+					// A map a dynamic path segment made: the list's
+					// entries, keyed by its variable (#713).
+					value = keyed
+				}
+			}
 			if nestedMap, ok := value.(map[string]interface{}); ok {
 				w.validateItem(nestedMap, childEntry, s.child(name, s.index))
 			} else if nestedArray, ok := value.([]interface{}); ok {
@@ -1052,6 +1089,11 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 	for _, name := range names {
 		value := asList(data[name])
 		childEntry, exists := lookupChild(schemaEntry, name)
+		if !exists {
+			// A path value put back is checked against the key leaf of a
+			// list above the node (#713).
+			childEntry, exists = w.alias(s, name)
+		}
 		if !exists || childEntry.Type == nil || w.config && childEntry.ReadOnly() {
 			continue
 		}
@@ -1529,18 +1571,6 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
-}
-
-// ListKeys is the names of the key leaves of the list yangPath names, or
-// nil when it names no list (or a list without keys). A bound group's
-// path variable that is one of them is validated with the group's records
-// (#713).
-func (v *Validator) ListKeys(yangPath string) []string {
-	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
-	if err != nil || entry == nil || !entry.IsList() {
-		return nil
-	}
-	return strings.Fields(entry.Key)
 }
 
 // ContainerOf reports whether yangPath names a container, and whether

@@ -51,6 +51,11 @@ type Runtime struct {
 	// yangCanon maps a map YANG validated (a copy, a merged dict's view)
 	// to the map in the results it stands for (canonOf).
 	yangCanon mapTable[map[string]interface{}]
+	// yangRestored holds, per copy of a record YANG validates, the path
+	// values put back into it, and yangDynKeys the maps a dynamic path
+	// segment made (yang_pathvars.go).
+	yangRestored mapTable[[]string]
+	yangDynKeys  mapTable[*dynKeyMap]
 	// yangNull holds the dicts with a "_" key a null segment of a group's
 	// path made, and nullChecks the checks of such keys pending
 	// (yang_nullkey.go).
@@ -1086,7 +1091,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage}))
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, DynamicKeys: r.dynKeys}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1282,9 +1287,9 @@ type flatSaver struct {
 	notes       bool
 	placeholder bool
 	pathVals    pathValues
-	// pathKeys is the key leaves of the list the group binds (see
+	// pathVars is the path variables YANG validates with the records (see
 	// takenPathValues).
-	pathKeys []string
+	pathVars []string
 	// yangRecs are the records YANG validates: each saved record as it
 	// was parsed, the map a "**" path merged records into as saved, once
 	// (merged), and the record an itemized value came from. yangSM holds
@@ -1314,7 +1319,7 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 	}
 	fs.yang = r.yangValidator != nil && group.Attributes["yang"] != ""
 	if fs.yang {
-		fs.pathKeys = r.yangValidator.ListKeys(group.Attributes["yang"])
+		fs.pathVars = r.pathVarsChecked(fs.segs, group.Attributes["yang"])
 	}
 	fs.counts = r.countsPlaces(group, fs.segs)
 	fs.notes = r.notesPlaces()
@@ -1327,10 +1332,14 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 // fails where TTP raises saving it (saveCurElementsAt).
 func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error) {
 	parts := fs.static
+	var dynVals map[string]interface{}
 	if parts == nil {
 		var taken map[string]interface{}
 		if fs.yang {
-			taken = takenPathValues(fs.segs, m, fs.pathKeys)
+			taken = takenPathValues(fs.segs, m, fs.pathVars)
+		}
+		if fs.r.yangValidator != nil {
+			dynVals = fs.r.pathVarValues(fs.segs, m, fs.vars)
 		}
 		var ok bool
 		if parts, ok = fs.r.formPath(fs.segs, m, fs.vars); !ok {
@@ -1371,6 +1380,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	}
 	if saved {
 		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr, pre)
+		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals)
 	}
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)
