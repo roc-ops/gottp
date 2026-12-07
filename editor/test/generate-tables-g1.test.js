@@ -567,3 +567,80 @@ test('Label:value cells with a-f labels, or beside a typed value, are left to th
         assert.doesNotMatch(tpl, /x7c|kind_gold/, tpl);
     }
 });
+
+// ------------------------------------------------ re-review 4 of #683
+
+test('a header cell that is a value of its column, or of its kind, heads nothing (item 1)', withEngine(async (t, bridge) => {
+    for (const [lines, vals] of [
+        [['+------+------+', '| Oob  | on   |', '+------+------+', '| ge0  | off  |', '| ge1  | on   |', '+------+------+'], ['on', 'oob']],
+        [['+------+------+', '| Oob  | on   |', '+------+------+', '| ge0  | off  |', '+------+------+', '| ge1  | on   |', '+------+------+'], ['on', 'oob']],
+        [['+------+------+', '| Oob  | on   |', '| Lp   | on   |', '+------+------+', '| ge0  | off  |', '| ge1  | on   |', '+------+------+'], ['oob_lp', 'on_on']],
+        [['+----+-------+------+', '| -- | gamma | on   |', '+----+-------+------+', '| 1  | delta | off  |', '| 2  | eps   | on   |', '+----+-------+------+'], ['gamma', 'on']],
+        [['+------+------+', '| Oob  | 1G   |', '+------+------+', '| ge0  | 100  |', '| ge1  | 10G  |', '+------+------+'], ['n_1g', 'oob']],
+    ]) {
+        const samples = [sample('h', lines)];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await check(bridge, samples, tpl);
+        assert.deepEqual(valueNames(r.samples[0].output, vals), [], JSON.stringify(r.samples[0].output) + '\n' + tpl);
+    }
+}));
+
+test('two-column rows whose values are all of one typed kind are no label table (item 2)', withEngine(async (t, bridge) => {
+    const samples = [sample('sites', [
+        '+------------------+-------------+',
+        '| North Campus     | 192.0.2.10  |',
+        '| South Depot      | 192.0.2.20  |',
+        '| East Annex       | 192.0.2.30  |',
+        '+------------------+-------------+',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    assert.deepEqual(valueNames(r.samples[0].output, ['north_campus', 'south_depot', 'east_annex']), [], JSON.stringify(r.samples[0].output) + '\n' + tpl);
+    assert.ok(JSON.stringify(r.samples[0].output).includes('"North Campus"'), JSON.stringify(r.samples[0].output));
+}));
+
+test('same-width tables that read each other\'s rows leave them unmatched, not read as one table (item 3)', withEngine(async (t, bridge) => {
+    const samples = [sample('three', [
+        'Tray 7',
+        '  +------+------+',
+        '  | Lane | Rate |',
+        '  +------+------+',
+        '  | 7/1  | 25G  |',
+        '  | 7/2  | 10G  |',
+        '  +------+------+',
+        '  +-------+------+',
+        '  | Probe | Read |',
+        '  +-------+------+',
+        '  | front | 31   |',
+        '  | rear  | 38   |',
+        '  +-------+------+',
+        '  +------+-------+',
+        '  | Fan  | Speed |',
+        '  +------+-------+',
+        '  | f1   | 4000  |',
+        '  | f2   | 4100  |',
+        '  +------+-------+',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    const out = JSON.stringify(r.samples[0].output);
+    assert.ok(!/"lane":"(?:front|rear|f1|f2)"/.test(out), out + '\n' + tpl);
+    assert.equal(r.gate1.passed, false, out);
+}));
+
+test('a header row with an empty first cell takes it from the spanning row above (item 4)', withEngine(async (t, bridge) => {
+    const samples = [sample('span', [
+        '+------+------------------+',
+        '| Lane |      Signal      |',
+        '|      +--------+---------+',
+        '|      | Level  | Rate    |',
+        '+------+--------+---------+',
+        '| 3/1  | good   | 1000    |',
+        '| 3/2  | weak   | 100     |',
+        '+------+--------+---------+',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, true, failures(r) + '\n' + tpl);
+    assert.deepEqual(listAt(r.samples[0].output, 'lanes'), [{ lane: '3/1', signal_level: 'good', signal_rate: 1000 }, { lane: '3/2', signal_level: 'weak', signal_rate: 100 }], tpl);
+}));

@@ -3451,11 +3451,28 @@
                 // kind test is skipped (to find a row that is neither).
                 const shape = v => v.replace(/[A-Z]+/g, 'A').replace(/[a-z]+/g, 'a').replace(/\d+/g, '0').replace(/\s+/g, ' ');
                 const kind = v => (BARE.test(v) ? 'num' : /^-?\d+(?:\.\d+)? ?[A-Za-z%/]+$/.test(v) ? 'unit' : MAC.test(v) ? 'mac' : IPV4.test(v) || isIPv6(v) ? 'ip' : PREFIX4.test(v) ? 'prefix' : CLOCK.test(v) ? 'time' : /\d/.test(v) ? 'digit' : 'word');
+                // The rows right above segment k joined to it by nothing or
+                // by partial frames only ("|      +--------+---------+"):
+                // a spanning header's.
+                const joined = (a, b) => block.slice(block.indexOf(a.rows[a.rows.length - 1]) + 1, block.indexOf(b.rows[0])).every(L => !L.pipeRow && /\|\s+\+/.test(L.raw));
+                const spanAbove = k => {
+                    const out = [];
+                    for (let m = k - 1; m >= 0 && joined(segs[m], segs[m + 1]); m--) out.unshift(...segs[m].rows);
+                    return out;
+                };
                 const heads = (s, k, loose) => {
                     const next = segs[k + 1];
                     if (!next || !framed(s, next) || next.n !== s.n || s.rows.length > MAX_STACK) return false;
                     if (s.n === 2 && s.rows.every(GENERIC)) return true;
-                    const h0 = s.rows.map(L => L.pipeRow.cells[0].value).find(Boolean);
+                    // (No header cell is a value of its column in any row of
+                    // its width in the block: "| Mgmt | up |" over "| eth0 |
+                    // down |" and "| eth1 | up |" is a row.)
+                    const values = q => new Set(rows.filter(L => n(L) === s.n && !s.rows.includes(L)).map(L => L.pipeRow.cells[q].value).filter(Boolean));
+                    if (s.rows.some(L => L.pipeRow.cells.some((c, q) => c.value !== '' && values(q).has(c.value)))) return false;
+                    // (A header row whose first cell is empty takes it from
+                    // the spanning rows above it: "| Port | Link |" over a
+                    // partial frame and "|      | State | Speed |".)
+                    const h0 = s.rows.concat(spanAbove(k)).map(L => L.pipeRow.cells[0].value).find(Boolean);
                     const b0 = next.rows.map(L => L.pipeRow.cells[0].value).filter(Boolean);
                     // ("##" over row numbers counts when the header's other
                     // cells are mostly words.)
@@ -3470,7 +3487,7 @@
                     return !s.rows.some(L => L.pipeRow.cells.some((c, q) => {
                         if (!/\d/.test(c.value)) return false;
                         const under = next.rows.map(R => R.pipeRow.cells[q].value).filter(Boolean);
-                        return under.length > 0 && under.every(v => kind(v) === kind(c.value));
+                        return under.some(v => kind(v) === kind(c.value));
                     }));
                 };
                 const found = [];
@@ -3482,9 +3499,16 @@
                 // may be data.
                 const labels = (ls, generic) => ls.length > 0 && ls.every(v => /[A-Za-z]{2}/.test(v)) && ls.filter(v => !/\d/.test(v)).length * 2 >= ls.length && new Set(ls).size === ls.length &&
                     (generic || ls.filter(v => / /.test(v)).length * 2 >= ls.length);
+                // (With no Parameter / Value header, values all of one
+                // typed kind, "| New York Office | 10.0.0.1 |", make the
+                // first cells names, not labels.)
+                const oneKind = rs => {
+                    const ks = new Set(rs.map(L => L.pipeRow.cells[1].value).filter(Boolean).map(kind));
+                    return ks.size === 1 && ['num', 'ip', 'mac', 'prefix'].includes([...ks][0]);
+                };
                 const data2 = rows.filter(L => !GENERIC(L));
                 const generic2 = rows.some(GENERIC);
-                if (rows.every(L => n(L) === 2) && !(heads(segs[0], 0) && !GENERIC(segs[0].rows[0])) && labels(data2.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')), generic2)) {
+                if (rows.every(L => n(L) === 2) && !(heads(segs[0], 0) && !GENERIC(segs[0].rows[0])) && labels(data2.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')), generic2) && (generic2 || !oneKind(data2))) {
                     // (A label with no value is a void line.)
                     rows.filter(L => GENERIC(L) || L.pipeRow.cells[1].value === '').forEach(L => role.set(L, 'header'));
                     found.push({ label: true, header: null, rows: data2.filter(L => L.pipeRow.cells[1].value !== '') });
@@ -3518,8 +3542,7 @@
                             return;
                         }
                         if (heads(s, k)) {
-                            const above = [];
-                            for (let m = k - 1; m >= 0 && !framed(segs[m], s) && !(table && table.rows.includes(segs[m].rows[0])); m--) above.unshift(...segs[m].rows);
+                            const above = spanAbove(k).filter(L => !(table && table.rows.includes(L)));
                             const header = above.concat(s.rows);
                             header.forEach(L => role.set(L, 'header'));
                             table = { n: s.n, header, rows: [] };
@@ -3579,7 +3602,7 @@
                 // cells are labels.
                 found.forEach(t => {
                     const generic = !!t.header && t.header.every(GENERIC);
-                    if (t.label || t.n !== 2 || (t.header && !generic) || !labels(t.rows.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')), generic)) return;
+                    if (t.label || t.n !== 2 || (t.header && !generic) || !labels(t.rows.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')), generic) || (!generic && oneKind(t.rows))) return;
                     t.label = true;
                     t.rows.filter(L => L.pipeRow.cells[1].value === '').forEach(L => role.set(L, 'header'));
                     t.rows = t.rows.filter(L => L.pipeRow.cells[1].value !== '');
@@ -3598,7 +3621,16 @@
                     role.delete(L);
                     t.rows.splice(t.rows.findIndex(R => block.indexOf(R) > block.indexOf(L)) >>> 0, 0, L);
                 });
-                if (back) continue;
+                // (Then its rows are left unmatched, its frames and header
+                // lines the void group's: never read by guess.)
+                if (back) {
+                    block.forEach(L => {
+                        taken.add(L);
+                        if (!L.pipeRow) voids.set(L, 'sep');
+                        else if (role.get(L) === 'header') voids.set(L, 'header');
+                    });
+                    continue;
+                }
                 tables.forEach(t => {
                     t.block = block;
                     const head = t.header ? t.header.filter(L => n(L) === t.n).map(L => L.pipeRow.cells.map(c => c.value.replace(/\s+/g, ' ')).join('|')).join('/') : '';
@@ -3615,7 +3647,7 @@
         });
         // Tables of one indent and cell count whose captures read each
         // other's rows can't be told apart by a template line (it sees no
-        // column widths): their blocks are read as other lines are.
+        // column widths): their rows are left unmatched.
         const insts = [...first.values()].filter(t => !t.label);
         const reads = (key, L) => pipeReads(insts.filter(t => t.key === key).flatMap(t => t.rows), L);
         const back = new Set();
@@ -3626,11 +3658,8 @@
                 back.add(b.block);
             }
         }));
-        back.forEach(block => block.forEach(L => {
-            taken.delete(L);
-            first.delete(L);
-            voids.delete(L);
-        }));
+        // (Their rows are left unmatched; frames and headers stay void.)
+        back.forEach(block => block.forEach(L => first.delete(L)));
         if (taken.size === 0) {
             all.forEach(lines => lines.forEach(L => delete L.pipeRow));
             return null;
