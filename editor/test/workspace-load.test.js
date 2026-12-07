@@ -65,7 +65,14 @@ function load(workspaces) {
         },
         localStorage: {
             getItem: k => (storage.has(k) ? storage.get(k) : null),
-            setItem: (k, v) => storage.set(k, String(v)),
+            setItem: (k, v) => {
+                if (storage.failKeys && storage.failKeys.has(k)) {
+                    const e = new Error('quota');
+                    e.name = 'QuotaExceededError';
+                    throw e;
+                }
+                storage.set(k, String(v));
+            },
             removeItem: k => storage.delete(k),
         },
         prompt: () => 'ws',
@@ -549,7 +556,7 @@ test('S1a: an older page edits the shown sample and saves: the samples are offer
     env.olderPageSaves({ routes: 'R2#show ip route\nedited there\n', v: 'Version 9.0\n' });
     env.reload();
     assert.match(env.text.textContent, /The samples of routes \(2 samples\) were left out/);
-    assert.match(env.text.textContent, /routes was edited there: its current text stays as the shown sample/);
+    assert.match(env.text.textContent, /Restore adds them to routes, which keeps its current samples and shown text/);
     assert.deepEqual(env.buttons(), ['Restore', 'Discard']);
     // One keystroke (a save) before answering: the backup still holds them.
     env.save();
@@ -559,7 +566,8 @@ test('S1a: an older page edits the shown sample and saves: the samples are offer
     assert.deepEqual(env.app.sampleRestore.offers.map(o => o.from), ['routes']);
     env.hint.children.find(c => c.textContent === 'Restore').click();
     const got = env.app.inputTabs.sampleSets().routes;
-    assert.deepEqual(got.samples.map(x => x.text), ['R1#show ip route\n', 'R2#show ip route\n', 'R2#show ip route\nedited there\n']);
+    // Restore adds the backed-up samples after the live one (round 3, B2).
+    assert.deepEqual(got.samples.map(x => x.text), ['R2#show ip route\nedited there\n', 'R1#show ip route\n', 'R2#show ip route\n']);
     assert.equal(got.samples[got.active].text, 'R2#show ip route\nedited there\n', 'the current text is the shown sample');
     assert.deepEqual(env.backup().pending, {});
     assert.equal(env.backup().inputs.routes.samples.length, 3);
@@ -570,7 +578,7 @@ test('S1a: an older page renames the input: its samples are offered as a new inp
     env.save();
     env.olderPageSaves({ r_table: 'R2#show ip route\n' });
     env.reload();
-    assert.match(env.text.textContent, /No input is named routes now \(renamed or deleted there\)/);
+    assert.match(env.text.textContent, /routes was renamed or deleted there: they come back as a new input of that name/);
     env.save();
     assert.ok(env.backup().pending.routes);
     env.hint.children.find(c => c.textContent === 'Restore').click();
@@ -616,4 +624,84 @@ test('S1: no offer when this page saved last; Discard forgets only what it was a
     again.storage.set(again.KEY, '{not json');
     again.reload();
     assert.equal(again.app.sampleRestore, null);
+});
+
+// ---- #585 review round 3 (S1 backup) ------------------------------------------------
+
+const R3 = { samples: [{ name: 'a', text: 'A\n' }, { name: 'b', text: 'B\n' }, { name: 'c', text: 'C\n' }], active: 0 };
+
+test('R3 B1: Add sample on the input before answering doesn\'t drop the offer; b and c are still offered after a reload', () => {
+    const env = s1Env({ r1: R3 });
+    env.save();
+    env.olderPageSaves({ r1: 'A edited\n' });
+    env.reload();
+    assert.ok(env.app.sampleRestore);
+    env.app.inputTabs.setSets({ r1: { samples: [{ name: 'sample-1', text: 'A edited\n' }, { name: 'sample-2', text: '' }], active: 1 } }, 'r1');
+    env.save();
+    assert.deepEqual(Object.keys(env.backup().pending), ['r1']);
+    env.reload();
+    assert.deepEqual(env.app.sampleRestore.offers.map(o => o.from), ['r1']);
+    env.hint.children.find(c => c.textContent === 'Restore').click();
+    assert.deepEqual(env.app.inputTabs.sampleSets().r1.samples.map(x => x.text), ['A edited\n', '', 'A\n', 'B\n', 'C\n'], 'every live sample kept, b and c back');
+});
+
+test('R3 B3: a renamed input\'s samples never merge into a new, unrelated input of that name; the bar says where they go', () => {
+    const env = s1Env({ r1: R3 });
+    env.save();
+    env.olderPageSaves({ routes: 'A\n' });
+    env.reload();
+    // The person makes a new r1 before answering.
+    env.app.inputTabs.setSets(Object.assign(env.app.inputTabs.sampleSets(), { r1: EditorSamples.singleSet('unrelated\n') }), 'r1');
+    env.app.state.inputs = env.app.inputTabs.values();
+    env.save();
+    env.reload();
+    assert.match(env.text.textContent, /come back as a new input, r1-restored/);
+    assert.doesNotMatch(env.text.textContent, /edited there/);
+    env.hint.children.find(c => c.textContent === 'Restore').click();
+    const sets = env.app.inputTabs.sampleSets();
+    assert.deepEqual(Object.keys(sets), ['routes', 'r1', 'r1-restored']);
+    assert.deepEqual(sets.r1.samples.map(x => x.text), ['unrelated\n']);
+    assert.deepEqual(sets['r1-restored'].samples.map(x => x.text), ['A\n', 'B\n', 'C\n']);
+});
+
+test('R3 B4/N1: gottp_state is written first; a backup that doesn\'t fit says so once and keeps the earlier stamp', () => {
+    const env = s1Env({ r1: R3 });
+    env.save();
+    const stamp = JSON.parse(env.storage.get('gottp_state')).samplesStamp;
+    assert.ok(stamp);
+    env.storage.failKeys = new Set([env.KEY]);
+    env.app.state.template = 'newest edit';
+    env.app.inputTabs.setSets({ r1: EditorSamples.singleSet('A\n') }, 'r1');
+    env.calls.notifications.length = 0;
+    env.save();
+    env.save();
+    const state = JSON.parse(env.storage.get('gottp_state'));
+    assert.equal(state.template, 'newest edit', 'the newest edits are saved');
+    assert.equal(state.samplesStamp, stamp, 'the earlier stamp: what was deleted on purpose isn\'t offered back');
+    const notes = env.calls.notifications.filter(n => /older versions of the editor/.test(n[0]));
+    assert.equal(notes.length, 1, 'said once');
+    env.reload();
+    assert.equal(env.app.sampleRestore, null);
+    // gottp_state itself failing: no backup is written either.
+    env.storage.failKeys = new Set(['gottp_state']);
+    const before = env.storage.get(env.KEY);
+    env.app.inputTabs.setSets({ r1: R3 }, 'r1');
+    env.save();
+    assert.equal(env.storage.get(env.KEY), before);
+});
+
+test('R3 N2: pending samples over the budget are kept, and the bar says they are waiting to be answered', () => {
+    const env = s1Env({ r1: R3 });
+    env.save();
+    env.olderPageSaves({ r1: 'A edited\n' });
+    const budget = env.ctx.GottpEditor.SAMPLES_PENDING_BUDGET;
+    env.ctx.GottpEditor.SAMPLES_PENDING_BUDGET = 4;
+    try {
+        env.reload();
+        assert.match(env.text.textContent, /take a lot of this browser's storage: answer this/);
+        env.save();
+        assert.deepEqual(Object.keys(env.backup().pending), ['r1'], 'kept, not dropped');
+    } finally {
+        env.ctx.GottpEditor.SAMPLES_PENDING_BUDGET = budget;
+    }
 });

@@ -267,10 +267,14 @@ were.
   (`gottp-input-samples`). When an older page has saved the scratch pad
   without an input's samples, a bar over the Input pane offers them back,
   input by input, with **Restore** or **Discard**; nothing is restored
-  unasked. An input edited there keeps its current text as its shown
-  sample; one renamed or deleted there comes back as a new input of its
-  old name. Until the offer is answered, saves keep the copy; it goes only
-  after Restore or Discard, or when the input holds those samples again.
+  unasked. Restore loses nothing: the missing samples are added after the
+  input's current ones, which stay, the shown one shown. An input renamed
+  or deleted there comes back as a new input of its old name, or
+  `<name>-restored` when that name is now another input; the bar says
+  which. Until the offer is answered, saves keep the copy; it goes only
+  after Restore or Discard, or once every text it holds is in the inputs
+  again. The scratch pad is saved before the copy, and if the copy doesn't
+  fit in the browser's storage, the editor says so once.
 * **Library mode**: a single-command parser is one input, its command, on
   the input row; its samples are that input's samples, on the sample
   strip, marked ✓, ○ or ✗ as the check left them; each sample is tested on

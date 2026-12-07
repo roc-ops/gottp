@@ -1500,7 +1500,15 @@ class GottpEditor {
             autoProcess: this.state.autoProcess,
             outputFormat: this.state.outputFormat
         });
-        const stamp = this.saveSamplesBackup();
+        // gottp_state first, so the person's edits are saved before the
+        // backup takes any room (#585 review round 3, B4); the backup
+        // second, under the stamp written with them. A backup that can't be
+        // written leaves the earlier stamp in the state (N1): the backup
+        // then still describes it, so nothing deleted on purpose since is
+        // offered back.
+        const backup = this.readSamplesBackup();
+        const stamp = this.newSamplesStamp();
+        const prevStamp = backup && typeof backup.stamp === 'string' ? backup.stamp : null;
         if (stamp) {
             state.samplesStamp = stamp;
         }
@@ -1508,7 +1516,34 @@ class GottpEditor {
             localStorage.setItem('gottp_state', JSON.stringify(state));
         } catch (e) {
             // storage unavailable or full: the state lasts for this page only
+            return;
         }
+        if (stamp && !this.saveSamplesBackup(backup, stamp)) {
+            if (prevStamp) {
+                state.samplesStamp = prevStamp;
+            } else {
+                delete state.samplesStamp;
+            }
+            try {
+                localStorage.setItem('gottp_state', JSON.stringify(state));
+            } catch (e) {
+                // as above
+            }
+            if (!this.samplesBackupWarned) {
+                this.samplesBackupWarned = true;
+                this.showNotification('This browser\'s storage is full: the copy of your samples that protects them from older versions of the editor isn\'t being kept. Your work is saved.', 'warning');
+            }
+        } else if (stamp) {
+            this.samplesBackupWarned = false;
+        }
+    }
+
+    /** newSamplesStamp is a fresh stamp for a save with a samples backup, or null when there is none to keep. */
+    newSamplesStamp() {
+        if (!this.inputTabs || this.inputTabs.isSampleMode() || typeof EditorSamples === 'undefined') {
+            return null;
+        }
+        return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     }
     
     /** readSamplesBackup is the backup (#585 review S1), or null when there is none or it can't be read. */
@@ -1528,21 +1563,18 @@ class GottpEditor {
      * gottp_state loses inputSamples, and offerSampleRestore offers them
      * back. It merges (EditorSamples.nextBackup): an offer not yet answered
      * stays until it is. stamp is also written in gottp_state
-     * (samplesStamp), so a load knows whether this page wrote it last. It
-     * returns the stamp, or null when nothing was written.
+     * (samplesStamp), so a load knows whether this page wrote it last
+     * (saveStateToStorage writes the state first). It returns whether the
+     * backup was written.
      */
-    saveSamplesBackup() {
-        if (!this.inputTabs || this.inputTabs.isSampleMode() || typeof EditorSamples === 'undefined') {
-            return null;
-        }
-        const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    saveSamplesBackup(prev, stamp) {
         try {
-            const next = EditorSamples.nextBackup(this.readSamplesBackup(), this.inputTabs.sampleSets(), stamp);
+            const next = EditorSamples.nextBackup(prev, this.inputTabs.sampleSets(), stamp);
             localStorage.setItem(GottpEditor.SAMPLES_BACKUP_KEY, JSON.stringify(next));
-            return stamp;
+            return true;
         } catch (e) {
             // storage unavailable or full: no backup this time
-            return null;
+            return false;
         }
     }
 
@@ -3037,7 +3069,8 @@ class GottpEditor {
             const list = tabs.names().map(name => ({ name, text: inputs[name] }));
             group = EditorInputHints.sameCommandGroups(list).find(g => !this.dismissedInputHints.has(EditorInputHints.groupKey(g))) || null;
         }
-        const key = restore ? `restore:${EditorInputHints.groupKey(restore.offers.map(o => o.from))}`
+        // The key holds where Restore puts each, so the text follows the inputs.
+        const key = restore ? `restore:${JSON.stringify(EditorSamples.offerTargets(tabs.sampleSets(), restore.offers))}`
             : move ? `move:${EditorInputHints.groupKey(move.group)}` : group ? EditorInputHints.groupKey(group) : '';
         if (el.dataset.group === key && el.hidden === !(group || move || restore)) {
             return;
@@ -3067,7 +3100,11 @@ class GottpEditor {
             }
         };
         if (restore) {
-            textEl.textContent = EditorInputHints.sampleRestoreText(restore.offers);
+            // Where Restore puts each, against the inputs as they are now
+            // (it is worked out again on the click).
+            const targets = EditorSamples.offerTargets(tabs.sampleSets(), restore.offers);
+            const heavy = EditorSamples.pendingChars(EditorSamples.pendingOf(restore.offers)) > GottpEditor.SAMPLES_PENDING_BUDGET;
+            textEl.textContent = EditorInputHints.sampleRestoreText(restore.offers, targets, heavy);
             button('Restore', 'Put the samples back; each input keeps its current text as its shown sample', () => {
                 this.restoreSamples(true);
                 refocus();
@@ -3330,6 +3367,13 @@ class GottpEditor {
 
 /** The storage key of the inputs' samples' backup (#585 review S1), which pages from before sample sets never write. */
 GottpEditor.SAMPLES_BACKUP_KEY = 'gottp-input-samples';
+
+/**
+ * How many characters of samples waiting for an answer the bar lets pass
+ * without saying they take a lot of storage (#585 review N2). They are
+ * kept whatever their size, until answered.
+ */
+GottpEditor.SAMPLES_PENDING_BUDGET = 1000000;
 
 // Initialize app when DOM is ready
 let app = null;

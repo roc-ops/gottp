@@ -82,19 +82,21 @@ test('S1: an input whose shown text an older page changed is still offered, and 
     // The older page typed a line and saved: no inputSamples, no stamp.
     const state = { inputs: { routes: 'B\nplus a line\n' } };
     const offers = S.sampleOffers(state, backup);
-    assert.deepEqual(offers.map(o => [o.from, o.into, o.changed, o.renamed]), [['routes', 'routes', true, false]]);
+    assert.deepEqual(offers.map(o => [o.from, o.changed, o.renamed]), [['routes', true, false]]);
+    // Restore adds the backed-up samples after the live one, which stays shown (round 3, B2).
     const sets = S.applyOffers(S.setsFromSaved(state.inputs), offers);
-    assert.deepEqual(plain(sets.routes), { samples: [{ name: 'r1', text: 'A\n' }, { name: 'r2', text: 'B\n' }, { name: 'sample-1', text: 'B\nplus a line\n' }], active: 2 });
-    // Unchanged text: it is r2 again, shown.
+    assert.deepEqual(plain(sets.routes), { samples: [{ name: 'sample-1', text: 'B\nplus a line\n' }, { name: 'r1', text: 'A\n' }, { name: 'r2', text: 'B\n' }], active: 0 });
+    // Unchanged text: only the missing sample is added.
     const same = S.applyOffers(S.setsFromSaved({ routes: 'B\n' }), S.sampleOffers({ inputs: { routes: 'B\n' } }, backup));
-    assert.deepEqual(plain(same.routes), plain(ROUTES));
+    assert.deepEqual(plain(same.routes), { samples: [{ name: 'sample-1', text: 'B\n' }, { name: 'r1', text: 'A\n' }], active: 0 });
 });
 
 test('S1: an input an older page renamed is offered into a new input of its old name', () => {
     const backup = plain(S.nextBackup(null, { routes: ROUTES }, 's1'));
     const state = { inputs: { r_table: 'B\n' } };
     const offers = S.sampleOffers(state, backup);
-    assert.deepEqual(offers.map(o => [o.from, o.into, o.renamed]), [['routes', 'routes', true]]);
+    assert.deepEqual(offers.map(o => [o.from, o.renamed]), [['routes', true]]);
+    assert.deepEqual(plain(S.offerTargets(S.setsFromSaved(state.inputs), offers)), [{ from: 'routes', into: 'routes', merge: false }]);
     const sets = S.applyOffers(S.setsFromSaved(state.inputs), offers);
     assert.deepEqual(Object.keys(sets), ['r_table', 'routes']);
     assert.deepEqual(plain(sets.routes), plain(ROUTES));
@@ -177,4 +179,67 @@ test('N2: a Generate row on a sample deleted since says so, rather than showing 
     assert.match(gone.error, /Sample "routes\/r2" no longer exists/);
     assert.match(gp.rowTarget({ input: 'nope', line: 2 }, tabs).error, /Input "nope" no longer exists/);
     assert.deepEqual(gp.rowTarget({ input: 'routes', line: 3 }, tabs), { input: 'routes', sample: undefined, line: 3 });
+});
+
+// ---- Round 3 (S1 backup) ------------------------------------------------------------
+
+const R3 = { samples: [{ name: 'a', text: 'A\n' }, { name: 'b', text: 'B\n' }, { name: 'c', text: 'C\n' }], active: 0 };
+
+test('R3 B1: a pending offer stays while the live set doesn\'t hold every backed-up text, whatever its sample count', () => {
+    const backup = plain(S.nextBackup(null, { r1: R3 }, 's1'));
+    const offers = S.sampleOffers({ inputs: { r1: 'A edited\n' } }, backup);
+    let b = Object.assign({}, backup, { pending: S.pendingOf(offers) });
+    // Add sample on r1: two samples live, but not b and c.
+    const live = { r1: { samples: [{ name: 'sample-1', text: 'A edited\n' }, { name: 'sample-2', text: '' }], active: 0 } };
+    b = plain(S.nextBackup(b, live, 's2'));
+    assert.deepEqual(Object.keys(b.pending), ['r1'], 'still pending');
+    // Once every backed-up text is live again (in any input), it goes.
+    const restored = { r1: { samples: R3.samples.concat([{ name: 'x', text: 'A edited\n' }]), active: 3 } };
+    assert.deepEqual(Object.keys(plain(S.nextBackup(b, restored, 's3')).pending), []);
+});
+
+test('R3 B2/N3: Restore adds the backed-up samples to the live set, keeping every live sample, the shown one and empty ones', () => {
+    const backup = plain(S.nextBackup(null, { r1: { samples: R3.samples.concat([{ name: 'e', text: '' }]), active: 0 } }, 's1'));
+    const offers = S.sampleOffers({ inputs: { r1: 'A edited\n' } }, backup);
+    const live = { r1: { samples: [{ name: 'sample-1', text: 'A edited\n' }, { name: 'mine', text: 'M\n' }], active: 1 } };
+    const out = plain(S.applyOffers(live, offers));
+    assert.deepEqual(out.r1.samples.map(x => x.text), ['A edited\n', 'M\n', 'A\n', 'B\n', 'C\n', '']);
+    assert.equal(out.r1.samples[out.r1.active].name, 'mine', 'the shown sample stays shown');
+    // Names don't clash.
+    assert.equal(new Set(out.r1.samples.map(x => x.name)).size, out.r1.samples.length);
+    // A text already live isn't added twice.
+    const again = plain(S.applyOffers(out, offers));
+    assert.equal(again.r1.samples.length, out.r1.samples.length);
+});
+
+test('R3 B3: an offer for a renamed or deleted input never merges into an unrelated input that now has its name; the bar says where it goes', () => {
+    const backup = plain(S.nextBackup(null, { r1: R3 }, 's1'));
+    // The older page renamed r1: offered as renamed.
+    const offers = S.sampleOffers({ inputs: { routes: 'A\n' } }, backup);
+    assert.equal(offers[0].renamed, true);
+    // Meanwhile the person made a new, unrelated r1.
+    const live = { routes: S.singleSet('A\n'), r1: S.singleSet('unrelated\n') };
+    const t = S.offerTargets(live, offers);
+    assert.deepEqual(plain(t), [{ from: 'r1', into: 'r1-restored', merge: false }]);
+    const out = plain(S.applyOffers(live, offers));
+    assert.deepEqual(Object.keys(out), ['routes', 'r1', 'r1-restored']);
+    assert.deepEqual(out.r1, plain(S.singleSet('unrelated\n')));
+    assert.deepEqual(out['r1-restored'].samples.map(x => x.text), ['A\n', 'B\n', 'C\n']);
+    // The flag is kept with the pending entry, so a reload doesn't relabel it "edited there".
+    const b2 = Object.assign({}, backup, { pending: S.pendingOf(offers) });
+    const again = S.sampleOffers({ inputs: { routes: 'A\n', r1: 'unrelated\n' }, samplesStamp: 'x' }, b2);
+    assert.deepEqual(again.map(o => [o.from, o.renamed]), [['r1', true]]);
+    // Name free: it comes back under its own name.
+    assert.deepEqual(plain(S.offerTargets({ routes: S.singleSet('A\n') }, offers)), [{ from: 'r1', into: 'r1', merge: false }]);
+    // An input still there (edited) merges into itself.
+    const edited = S.sampleOffers({ inputs: { r1: 'A x\n' } }, backup);
+    assert.deepEqual(plain(S.offerTargets({ r1: S.singleSet('A x\n') }, edited)), [{ from: 'r1', into: 'r1', merge: true }]);
+});
+
+test('R3 N2: the pending backup is measured, so the page can say when it is over budget', () => {
+    const big = { r1: { samples: [{ name: 'a', text: 'x'.repeat(50) }, { name: 'b', text: 'y'.repeat(50) }], active: 0 } };
+    const backup = plain(S.nextBackup(null, big, 's1'));
+    const pending = S.pendingOf(S.sampleOffers({ inputs: { r1: 'z' } }, backup));
+    assert.equal(S.pendingChars(pending), 100);
+    assert.equal(S.pendingChars({}), 0);
 });

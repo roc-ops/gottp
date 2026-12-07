@@ -296,22 +296,28 @@
     /**
      * sampleRestoreText is the bar offering back samples an older page
      * left out (#585 review S1): which inputs, how many samples each, and
-     * what Restore does with an input whose text changed since (it keeps
-     * the current text as the shown sample) or that is gone (renamed or
-     * deleted there: its samples come back as a new input of its old
-     * name).
+     * what Restore will do with each (targets: EditorSamples.offerTargets,
+     * worked out against the inputs as they are now): add them to the
+     * input they came from, which keeps its current samples and shown
+     * text, or bring them back as a new input under the name given (the
+     * input was renamed or deleted there). heavy: they are over the
+     * storage budget, and are waiting to be answered.
      */
-    function sampleRestoreText(offers) {
+    function sampleRestoreText(offers, targets, heavy) {
         const list = Array.isArray(offers) ? offers : [];
+        const ts = Array.isArray(targets) ? targets : [];
         const what = list.map(o => `${o.from} (${o.samples.length} samples)`);
+        const merged = ts.filter(t => t.merge).map(t => t.into);
+        const fresh = ts.filter(t => !t.merge);
         const notes = [];
-        const changed = list.filter(o => o.changed).map(o => o.from);
-        const renamed = list.filter(o => o.renamed).map(o => o.from);
-        if (changed.length) {
-            notes.push(` ${listNames(changed)} ${changed.length === 1 ? 'was' : 'were'} edited there: ${changed.length === 1 ? 'its' : 'each one\'s'} current text stays as the shown sample.`);
+        if (merged.length) {
+            notes.push(` Restore adds them to ${listNames(merged)}, which keep${merged.length === 1 ? 's' : ''} ${merged.length === 1 ? 'its' : 'their'} current samples and shown text.`);
         }
-        if (renamed.length) {
-            notes.push(` No input is named ${listNames(renamed)} now (renamed or deleted there): ${renamed.length === 1 ? 'its samples come' : 'their samples come'} back as a new input of that name.`);
+        for (const t of fresh) {
+            notes.push(` ${t.from} was renamed or deleted there: ${t.into === t.from ? 'they come back as a new input of that name' : `they come back as a new input, ${t.into}, since ${t.from} is now another input`}.`);
+        }
+        if (heavy) {
+            notes.push(' They take a lot of this browser\'s storage: answer this to free it.');
         }
         return `The samples of ${listNames(what)} were left out when an older version of the editor saved the scratch pad; this page kept a copy.${notes.join('')} Restore them?`;
     }

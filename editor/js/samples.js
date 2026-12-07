@@ -301,23 +301,44 @@
             && e.samples.every(x => x && typeof x === 'object' && typeof x.text === 'string'));
     }
 
+    /** textsOf is every text a map of sets holds, or a saved state ({inputs, inputSamples}) does. */
+    function textsOf(sets) {
+        const out = new Set();
+        for (const set of Object.values(sets || {})) {
+            for (const x of (set && Array.isArray(set.samples)) ? set.samples : []) {
+                if (x && typeof x.text === 'string') {
+                    out.add(x.text);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * missingFrom: whether a backup entry has a text (not empty) that texts
+     * (a Set) doesn't hold. Only then is there something to offer back.
+     */
+    function missingFrom(e, texts) {
+        return e.samples.some(x => x.text !== '' && !texts.has(x.text));
+    }
+
     /**
      * nextBackup is the backup a save writes (app.js SAMPLES_BACKUP_KEY,
      * which pages from before #585 never write; #585 review S1):
      * {stamp, inputs, pending}. stamp is also written in the saved state
      * (samplesStamp), so a load can tell whether this page wrote the state
      * last. inputs is the live inputs' samples (backupEntries). pending
-     * is the offers not yet answered (pendingOf), kept from prev until
-     * Restore or Discard answers them, or until the live state holds that
-     * input's samples again: a save never drops an entry that wasn't
-     * offered and answered.
+     * is the offers not yet answered (pendingOf): an entry stays until
+     * Restore or Discard answers it, or until every text it backs up is
+     * live again (in any input). A save never drops one otherwise.
      */
     function nextBackup(prev, sets, stamp) {
         const inputs = backupEntries(sets);
+        const live = textsOf(sets);
         const pending = {};
         const old = prev && typeof prev === 'object' && prev.pending && typeof prev.pending === 'object' ? prev.pending : {};
         for (const [name, e] of Object.entries(old)) {
-            if (!has(inputs, name) && goodEntry(e)) {
+            if (goodEntry(e) && missingFrom(e, live)) {
                 pending[name] = e;
             }
         }
@@ -327,14 +348,14 @@
     /**
      * sampleOffers is what a load offers back from the backup, per input:
      * every pending entry, and, when another page wrote the saved state
-     * last (its samplesStamp isn't the backup's), every backed-up input
-     * whose samples the state doesn't hold. An offer is {from, into,
-     * samples, active, shown, changed, renamed}: into is the input it
-     * restores into, from itself when that input is still there (changed:
-     * its shown text isn't the one backed up; Restore keeps the current
-     * text as the shown sample), or a new input of that name when it is
-     * gone (renamed or deleted by the other page). state is the saved
-     * state ({inputs, inputSamples, samplesStamp}).
+     * last (its samplesStamp isn't the backup's), every backed-up input;
+     * each only while a text of it is missing from the saved state. An
+     * offer is {from, samples, active, shown, changed, renamed}: renamed
+     * when no input of that name was there when it was first offered (the
+     * other page renamed or deleted it; kept with the pending entry, so a
+     * later load says the same); changed when the input is there with
+     * another shown text. Where Restore puts it is offerTargets'. state is
+     * the saved state ({inputs, inputSamples, samplesStamp}).
      */
     function sampleOffers(state, backup) {
         if (!backup || typeof backup !== 'object') {
@@ -343,7 +364,12 @@
         const st = state && typeof state === 'object' ? state : {};
         const inputs = st.inputs && typeof st.inputs === 'object' ? st.inputs : {};
         const saved = st.inputSamples && typeof st.inputSamples === 'object' ? st.inputSamples : {};
-        const holds = name => has(saved, name) && saved[name] && Array.isArray(saved[name].samples) && saved[name].samples.length > 1;
+        const texts = textsOf(saved);
+        for (const t of Object.values(inputs)) {
+            if (typeof t === 'string') {
+                texts.add(t);
+            }
+        }
         const cands = {};
         const stale = !backup.stamp || backup.stamp !== st.samplesStamp;
         if (stale && backup.inputs && typeof backup.inputs === 'object') {
@@ -354,13 +380,14 @@
         }
         const out = [];
         for (const [name, e] of Object.entries(cands)) {
-            if (!goodEntry(e) || holds(name)) {
+            if (!goodEntry(e) || !missingFrom(e, texts)) {
                 continue;
             }
             const here = has(inputs, name) && typeof inputs[name] === 'string';
+            const renamed = typeof e.renamed === 'boolean' ? e.renamed : !here;
             out.push({
-                from: name, into: name, samples: e.samples, active: e.active, shown: e.shown,
-                changed: here && hashText(inputs[name]) !== e.shown, renamed: !here,
+                from: name, samples: e.samples, active: e.active, shown: e.shown,
+                changed: !renamed && here && hashText(inputs[name]) !== e.shown, renamed,
             });
         }
         return out;
@@ -370,30 +397,88 @@
     function pendingOf(offers) {
         const out = {};
         for (const o of offers || []) {
-            out[o.from] = { samples: o.samples, active: o.active, shown: o.shown };
+            out[o.from] = { samples: o.samples, active: o.active, shown: o.shown, renamed: o.renamed };
+        }
+        return out;
+    }
+
+    /** pendingChars is how many characters of text the pending entries hold (#585 review N2). */
+    function pendingChars(pending) {
+        let n = 0;
+        for (const e of Object.values(pending || {})) {
+            for (const x of (e && Array.isArray(e.samples)) ? e.samples : []) {
+                n += typeof x.text === 'string' ? x.text.length : 0;
+            }
+        }
+        return n;
+    }
+
+    /**
+     * offerTargets is where Restore puts each offer, worked out against
+     * the live sets when it is shown and when it is clicked: [{from, into,
+     * merge}]. An input that was there when offered (edited by the other
+     * page) is merged into, when it still is. One that was renamed or
+     * deleted there comes back as a new input: under its own name when
+     * that is free, else <name>-restored (-2, -3, …), never merged into an
+     * unrelated input that now has its name.
+     */
+    function offerTargets(sets, offers) {
+        const used = new Set(Object.keys(sets || {}));
+        const out = [];
+        for (const o of offers || []) {
+            if (!o.renamed && has(sets || {}, o.from)) {
+                out.push({ from: o.from, into: o.from, merge: true });
+                continue;
+            }
+            let into = o.from;
+            if (used.has(into)) {
+                into = `${o.from}-restored`;
+                for (let i = 2; used.has(into); i++) {
+                    into = `${o.from}-restored-${i}`;
+                }
+            }
+            used.add(into);
+            out.push({ from: o.from, into, merge: false });
         }
         return out;
     }
 
     /**
-     * applyOffers restores offers into sets: an input still there gets its
-     * backed-up samples, its current text kept as its shown sample (the
-     * one holding that text, or a new sample of its own); one that is gone
-     * comes back as a new input, last, as it was backed up.
+     * applyOffers restores offers into sets, losing nothing: merged into an
+     * input, the backed-up samples whose text it doesn't hold are added
+     * after its own, under names of their own, and every live sample stays,
+     * the shown one shown; as a new input (offerTargets), the backed-up set
+     * as it was, empty samples included.
      */
     function applyOffers(sets, offers) {
         const out = {};
         for (const [k, v] of Object.entries(sets || {})) {
             out[k] = cleanSet(v);
         }
-        for (const o of offers || []) {
+        const targets = offerTargets(out, offers);
+        (offers || []).forEach((o, i) => {
+            const t = targets[i];
             const set = cleanSet({ samples: o.samples, active: o.active });
-            if (has(out, o.into)) {
-                out[o.into] = mergeShown({ samples: set.samples, active: -1 }, activeText(out[o.into]));
-            } else {
-                out[o.into] = set;
+            if (!t.merge) {
+                out[t.into] = set;
+                return;
             }
-        }
+            const into = out[t.into];
+            const have = new Set(into.samples.map(x => x.text));
+            const names = new Set(sampleNames(into));
+            for (const x of set.samples) {
+                if (have.has(x.text)) {
+                    continue;
+                }
+                let name = x.name;
+                for (let k = 2; names.has(name); k++) {
+                    name = `${x.name}-${k}`;
+                }
+                names.add(name);
+                have.add(x.text);
+                into.samples.push({ name, text: x.text });
+            }
+        });
         return out;
     }
 
@@ -505,6 +590,8 @@
         nextBackup,
         sampleOffers,
         pendingOf,
+        pendingChars,
+        offerTargets,
         applyOffers,
         moveIntoSamples,
         sampleSetOf,
