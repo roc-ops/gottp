@@ -63,6 +63,10 @@ type treeGroup struct {
 	// default(), first pattern first.
 	defaults map[string]interface{}
 	yang     string
+	// pathKeys is the key leaves of the list yang names (nil for no list),
+	// set when YANG validates: path variables that are one of them are
+	// validated with the record (takenPathValues).
+	pathKeys []string
 	void     bool
 }
 
@@ -340,6 +344,13 @@ type yangKey struct {
 // parseTree parses a top group with child groups (see the top of this file).
 func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (groupFinish, bool, error) {
 	root, groups := buildTree(top)
+	if r.yangValidator != nil {
+		for _, g := range groups {
+			if g.yang != "" {
+				g.pathKeys = r.yangValidator.ListKeys(g.yang)
+			}
+		}
+	}
 	t := &treeRun{
 		r:       r,
 		top:     root,
@@ -686,7 +697,7 @@ func (t *treeRun) topLevel(tg *treeGroup) bool {
 func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRecord, target map[string]interface{}) error {
 	var taken map[string]interface{}
 	if tg.yang != "" && t.r.yangValidator != nil && target == nil {
-		taken = takenPathValues(tg.path, m)
+		taken = takenPathValues(tg.path, m, tg.pathKeys)
 	}
 	parts, ok := t.formPath(tg, m)
 	if !ok {
@@ -956,20 +967,34 @@ func lastMap(v interface{}) (map[string]interface{}, bool) {
 }
 
 // pathValues maps a saved record (by identity) to the values of its path
-// variables that forming its path removed from it (see takenPathValues).
+// variables that forming its path removed from it and YANG validates with
+// it (see takenPathValues).
 // An entry holds its record (mapTable): a record the parse drops after
 // noting it can't pass its values to a later record given its memory.
 type pathValues mapTable[map[string]interface{}]
 
-// takenPathValues is the values in m of the variables of the path segs,
-// which formPath removes from m, or nil when m has none.
-func takenPathValues(segs []string, m map[string]interface{}) map[string]interface{} {
+// takenPathValues is the values in m of the variables of the path segs
+// that are keys of the list the group binds (keys, see
+// yang.Validator.ListKeys), which formPath removes from m, or nil when m
+// has none. A path variable becomes a key in the output, not a field of
+// the record, so one that is no key of the bound list isn't validated as
+// a field (#713); one that is, is checked against its key leaf, as the
+// entry's key. A value the output holds as a field (a "**" record merged
+// into a dict that has it) is in the dict validated, so it is checked
+// there.
+func takenPathValues(segs []string, m map[string]interface{}, keys []string) map[string]interface{} {
+	if len(keys) == 0 {
+		return nil
+	}
 	var taken map[string]interface{}
 	for _, seg := range segs {
 		if !strings.Contains(seg, "{{") {
 			continue
 		}
 		for _, sub := range dynPathVarRe.FindAllStringSubmatch(seg, -1) {
+			if !slices.Contains(keys, sub[1]) {
+				continue
+			}
 			if v, ok := m[sub[1]]; ok {
 				if taken == nil {
 					taken = make(map[string]interface{})

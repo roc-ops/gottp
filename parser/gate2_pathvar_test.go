@@ -51,20 +51,6 @@ func noNotDefined(t *testing.T, res *parser.Gate2Result, field string) {
 	}
 }
 
-// wantFinding wants a failure whose message holds msg.
-func wantFinding(t *testing.T, res *parser.Gate2Result, msg string) {
-	t.Helper()
-	if res.Passed {
-		t.Fatalf("want a failure mentioning %q, gate 2 passed", msg)
-	}
-	for _, f := range res.Failures {
-		if strings.Contains(f.Message, msg) {
-			return
-		}
-	}
-	t.Fatalf("want a failure mentioning %q, got:\n%s", msg, describe(res.Failures))
-}
-
 // groupFailures is res's failures from the YANG check of group.
 func groupFailures(res *parser.Gate2Result, group string) []parser.Failure {
 	var out []parser.Failure
@@ -233,7 +219,7 @@ keyed {{ k }} {{ mtu | to_int }}
 	const group = "system.keyed.{{ k }}**"
 	// The merged dict at system.keyed.a holds k from the seed group: it is
 	// in the output, and a wrong value there is reported.
-	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "seed 30000\nseed 99999\nkeyed a 5\n"}})
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "seed 99999\nkeyed a 5\n"}})
 	wantGroupFinding(t, res, group, "Field 'k' value is out of range")
 	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "seed 7\nkeyed a 5\n"}})
 	wantGroupClean(t, res, group)

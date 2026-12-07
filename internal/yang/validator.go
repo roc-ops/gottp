@@ -1531,6 +1531,18 @@ func plural(n int, one, many string) string {
 	return many
 }
 
+// ListKeys is the names of the key leaves of the list yangPath names, or
+// nil when it names no list (or a list without keys). A bound group's
+// path variable that is one of them is validated with the group's records
+// (#713).
+func (v *Validator) ListKeys(yangPath string) []string {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil || !entry.IsList() {
+		return nil
+	}
+	return strings.Fields(entry.Key)
+}
+
 // ContainerOf reports whether yangPath names a container, and whether
 // that container is under a list, whose every entry holds an instance of
 // it.

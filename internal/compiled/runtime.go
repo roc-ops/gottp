@@ -1282,6 +1282,9 @@ type flatSaver struct {
 	notes       bool
 	placeholder bool
 	pathVals    pathValues
+	// pathKeys is the key leaves of the list the group binds (see
+	// takenPathValues).
+	pathKeys []string
 	// yangRecs are the records YANG validates: each saved record as it
 	// was parsed, the map a "**" path merged records into as saved, once
 	// (merged), and the record an itemized value came from. yangSM holds
@@ -1310,6 +1313,9 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 		fs.static, _ = r.formPath(fs.segs, nil, vars)
 	}
 	fs.yang = r.yangValidator != nil && group.Attributes["yang"] != ""
+	if fs.yang {
+		fs.pathKeys = r.yangValidator.ListKeys(group.Attributes["yang"])
+	}
 	fs.counts = r.countsPlaces(group, fs.segs)
 	fs.notes = r.notesPlaces()
 	return fs
@@ -1324,7 +1330,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	if parts == nil {
 		var taken map[string]interface{}
 		if fs.yang {
-			taken = takenPathValues(fs.segs, m)
+			taken = takenPathValues(fs.segs, m, fs.pathKeys)
 		}
 		var ok bool
 		if parts, ok = fs.r.formPath(fs.segs, m, fs.vars); !ok {
