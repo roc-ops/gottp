@@ -195,7 +195,11 @@ type smRecord struct {
 // record that consumed no match (a default record).
 func (rec *smRecord) position(field string) (pos yang.Position, ok bool) {
 	if rec != nil && field != "" {
-		if o := rec.owners[field]; o != nil && o != rec {
+		if o := rec.owners[field]; o == noLine {
+			// A value no record of the merge put there (#727 review
+			// N1): located at no line, not the record's.
+			return yang.Position{}, true
+		} else if o != nil && o != rec {
 			// A value a later record merged into the map: its field, or
 			// that record's first line for one no match captured.
 			if pos, ok := o.position(field); ok {

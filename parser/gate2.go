@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/internal/compiler"
@@ -130,6 +131,9 @@ type engineRun struct {
 	inputOrder []string
 	// fingerprints stamps failures with their fingerprints (stamp).
 	fingerprints *fingerprinter
+	// bindingsList caches bindings, built once (bindingsOnce).
+	bindingsOnce sync.Once
+	bindingsList []binding
 }
 
 // stamp sets the fingerprint of every failure of fs that has none.
@@ -320,8 +324,15 @@ type binding struct {
 	unnamed string
 }
 
-// bindings lists the template's yang= attributes, in template order.
+// bindings lists the template's yang= attributes, in template order,
+// built once per run (groupBinding asks for them per finding). The list
+// is shared: callers don't change it.
 func (r *engineRun) bindings() []binding {
+	r.bindingsOnce.Do(func() { r.bindingsList = r.buildBindings() })
+	return r.bindingsList
+}
+
+func (r *engineRun) buildBindings() []binding {
 	var out []binding
 	var walk func(gs []*tmplGroup)
 	walk = func(gs []*tmplGroup) {

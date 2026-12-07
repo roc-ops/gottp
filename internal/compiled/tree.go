@@ -1279,7 +1279,8 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 				data = list[0]
 			}
 			jobs = append(jobs, yangJob{key: fmt.Sprintf("%s[%d]", key.g.label, key.parent), path: key.g.yang, name: key.g.label, group: key.g.cg, data: data,
-				loc: yangLocator(t.yangSMs[key]), incomplete: t.incomplete(recs), nesting: key.g.nesting()})
+				loc: yangLocator(t.yangSMs[key]), incomplete: t.incomplete(recs), nesting: key.g.nesting(),
+				secondary: t.mergedYANG.secondary(key.g.cg, recs)})
 		}
 		jobs = append(jobs, linelessJobs...)
 	}

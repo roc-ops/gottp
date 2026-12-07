@@ -27,8 +27,10 @@ type yangMerge struct {
 	view map[string]interface{}
 	// first is the smRecord of the first record merged into the map, which
 	// locates the view's fields (its owners), and last the latest one;
-	// both nil when source maps are off.
+	// both nil when source maps are off. firstOwn is the first record's
+	// own fields, as parsed.
 	first, last *smRecord
+	firstOwn    map[string]interface{}
 }
 
 // mergeSnapshot is what yangMerges.before saw of the map at a record's
@@ -68,16 +70,16 @@ func (ms *yangMerges) add(g *compiler.CompiledGroup, into map[string]interface{}
 	}
 	t := (*ms)[g]
 	if e, seen := t.get(into); seen {
-		e.claim(own, smr)
+		e.claimOwn(own, smr)
 		e.claim(into, smr)
 		e.last = smr
 		return nil, false
 	}
-	e := &yangMerge{into: into, view: map[string]interface{}{}, first: smr, last: smr}
+	e := &yangMerge{into: into, view: map[string]interface{}{}, first: smr, last: smr, firstOwn: own}
 	if snap.prev != nil && mapID(snap.prev) == mapID(into) {
 		e.pre = snap.vals
 	}
-	e.claim(own, smr)
+	e.claimOwn(own, smr)
 	e.claim(into, smr)
 	t.set(into, e)
 	(*ms)[g] = t
@@ -104,6 +106,55 @@ func (e *yangMerge) claim(m map[string]interface{}, smr *smRecord) {
 	}
 }
 
+// claimOwn is claim for own, a record's own fields as parsed, only those
+// whose value the map holds (the merge kept no earlier one): a value the
+// merge dropped is not the record's to be located at (#727 review N1).
+func (e *yangMerge) claimOwn(own map[string]interface{}, smr *smRecord) {
+	if e.first == nil || smr == nil {
+		return
+	}
+	kept := make(map[string]interface{}, len(own))
+	for k, v := range own {
+		if reflect.DeepEqual(v, e.into[k]) {
+			kept[k] = v
+		}
+	}
+	e.claim(kept, smr)
+}
+
+// noLine locates a field at no line: an owner with no matches.
+var noLine = &smRecord{}
+
+// unlocate gives no line to each field of the view that no record claimed
+// when the first record's own value for it isn't the map's (the merge kept
+// a value the map held before over the record's: its match captured a
+// value the output doesn't hold), or when the map held it before,
+// unchanged, and the record has none (no record of the merge put it
+// there) (#727 review N1). No line is better than a wrong one. A value the
+// map held before that this run changed keeps the record's first line,
+// the parent record of the child group that changed it.
+func (e *yangMerge) unlocate() {
+	if e.first == nil {
+		return
+	}
+	for k, v := range e.into {
+		if _, ok := e.first.owners[k]; ok {
+			continue
+		}
+		if own, ok := e.firstOwn[k]; ok {
+			if reflect.DeepEqual(own, v) {
+				continue
+			}
+		} else if old, held := e.pre[k]; !held || !unchanged(old, v) {
+			continue
+		}
+		if e.first.owners == nil {
+			e.first.owners = map[string]*smRecord{}
+		}
+		e.first.owners[k] = noLine
+	}
+}
+
 // finish fills each view with its map as saved, whole (#710): what the
 // map held before is checked too, so a value another group put there
 // unchecked, or checked against another schema node, or changed after its
@@ -117,6 +168,7 @@ func (ms yangMerges) finish(r *Runtime) {
 		for _, ent := range t {
 			e := ent.v
 			e.claim(e.into, e.last)
+			e.unlocate()
 			for k, v := range e.into {
 				e.view[k] = v
 			}
