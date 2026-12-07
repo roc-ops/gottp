@@ -37,17 +37,20 @@
  *   engine                      GottpWasmBridge (engineCheck, engineParse, engineGuard, …)
  *   context()                   {mode: 'scratch'|'library', parser?, platform?, software_version?, command?,
  *                               template?, template_used_by?, schema_revision?, …} (libraryContext)
- *   inputs()                    [{name, text, path?, command?}]: the scratch pad's tabs,
- *                               or the open parser's samples (path: the library file)
+ *   inputs()                    [{name, text, path?, command?, input?, sample?}]: the scratch pad's
+ *                               tabs (an input with several samples, #585: one per sample,
+ *                               named input/sample), or the open parser's samples (path: the
+ *                               library file)
  *   guardFiles()                in a library {saved, edited}: the library's files as saved,
  *                               and with the open parser's edits (null when it has none);
  *                               null in the scratch pad
  *   template()                  the Template pane's text
  *   setTemplate(text)           replace it as one undoable edit
  *   busy()                      a reason the template can't be set now (Generate running), or ''
- *   checkSource()               {samples, inputOf, check} (Generate's source) or {error}
- *   results()                   Promise<{output, error, parsed: [{name, text}]}>: a Process run
- *                               and the exact input texts it parsed
+ *   checkSource()               {samples, inputOf, sampleOf?, check} (Generate's source) or {error}
+ *   results()                   Promise<{output, error, parsed: [{name, text}], samples?: [{name,
+ *                               output, error}]}>: a Process run, the exact input texts it parsed,
+ *                               and each other sample's own output (an input's samples, #585)
  *   referenceDoc()              {name, text} or null
  * }
  */
@@ -514,7 +517,10 @@
         const snapshotOf = (src) => {
             const pathOf = new Map(page.inputs().map(i => [i.name, i.path]));
             return src.samples.map(s => {
-                const name = (src.inputOf || {})[s.name] || s.name;
+                const input = (src.inputOf || {})[s.name] || s.name;
+                // A sample of a scratch input with several (#585).
+                const smp = (src.sampleOf || {})[s.name];
+                const name = smp ? `${input}/${smp}` : input;
                 return { name, text: s.text, path: pathOf.get(name) };
             });
         };
@@ -531,7 +537,8 @@
                 name: 'list_inputs',
                 title: 'List the inputs',
                 description: 'Lists the inputs the template is built for: each one\'s name and line count, and what the editor knows about them '
-                    + '(in the scratch pad: nothing more; with a parser library open: the parser, its platform, software version and the command its samples are output of, '
+                    + '(in the scratch pad: nothing more, and an input with several samples, captures of one command, is listed once per sample as input/sample; '
+                    + 'with a parser library open: the parser, its platform, software version and the command its samples are output of, '
                     + 'and the template it uses, by its address <platform>/commands/<command_stem>/templates/<n>, with the software versions that share it). '
                     + 'No tool saves: the person does. '
                     + 'A name the sample guard flags is shown as "input <n>": use that name. Returns no input text: read one with read_input.',
@@ -650,7 +657,8 @@
                 title: 'Get the parse results',
                 description: 'Runs the Template pane\'s template over the inputs (as the editor\'s Process button does: the person sees the Output pane change and a notification) '
                     + 'and returns the results JSON, or the error (an empty or too short template, or a compile error). '
-                    + `In the scratch pad every input is parsed; with a library open, the open sample. Results hold input values. ${GUARDED}`,
+                    + 'In the scratch pad every input is parsed: output is each input\'s shown sample\'s; an input\'s other samples (input/sample) are each parsed on their own, '
+                    + `and their outputs are under samples. With a library open, the open sample. Results hold input values. ${GUARDED}`,
                 inputSchema: { type: 'object', properties: {} },
                 annotations: untrusted,
                 async execute() {
@@ -664,6 +672,12 @@
                     if (!g.ok) return blockedResult(page, g, shown);
                     if (r.error) return { error: r.error };
                     const inputs = parsed.map(p => shown.get(p.name) || 'input ?');
+                    if (Array.isArray(r.samples) && r.samples.length) {
+                        // Each other sample's own output (#585).
+                        const samples = r.samples.map(x => (x.error ? { name: shown.get(x.name) || 'input ?', error: x.error } : { name: shown.get(x.name) || 'input ?', output: x.output }));
+                        const all = JSON.stringify({ output: r.output, samples }, null, 1);
+                        return all.length <= MAX_RESULTS_CHARS ? { inputs, output: r.output, samples } : { inputs, output_cut: cut(all, MAX_RESULTS_CHARS, 'results') };
+                    }
                     const text = JSON.stringify(r.output, null, 1);
                     return text.length <= MAX_RESULTS_CHARS ? { inputs, output: r.output } : { inputs, output_cut: cut(text, MAX_RESULTS_CHARS, 'results') };
                 },

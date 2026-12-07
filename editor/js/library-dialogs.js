@@ -694,7 +694,11 @@
             loaded = { text: String(t), fileName: '' };
             text.value = String(t);
         };
-        return { node, read, startVersion, setText };
+        /** setName fills the sample's name (the person can change it). */
+        const setName = (n) => {
+            name.value = String(n);
+        };
+        return { node, read, startVersion, setText, setName };
     }
 
     /**
@@ -923,6 +927,14 @@
         if (start && start.kind === 'single' && start.text) {
             sample.setText(start.text);
         }
+        if (start && start.kind === 'single' && start.name) {
+            sample.setName(start.name);
+        }
+        // The scratch input's other samples (#585), added after the parser
+        // with Add sample, at the first sample's version.
+        const moreNote = start && start.kind === 'single' && Array.isArray(start.more) && start.more.length
+            ? el('p', { class: 'lib-muted', id: 'lib-new-parser-more', text: `The input's other ${start.more.length === 1 ? 'sample' : `${start.more.length} samples`} (${start.more.map(m => m.name).join(', ')}) ${start.more.length === 1 ? 'is' : 'are'} added after the parser, with Add sample, each unapproved, at the first sample's software version and with the same way of knowing it. Leave the first sample out to add none.` })
+            : null;
 
         // What the parser reads: one command, or several (a multi-input
         // parser: a name and its Inputs rows, input name → full command).
@@ -1008,7 +1020,8 @@
         const commandBox = el('label', { class: 'lib-field', hidden: multi }, el('span', { text: 'Command: ' }), command);
         const sampleBox = el('details', { class: 'lib-first-sample', hidden: multi, open: start && start.kind === 'single' && start.text ? true : undefined },
             el('summary', { text: 'First sample (optional)' }),
-            sample.node);
+            sample.node,
+            moreNote);
         const syncKind = () => {
             const m = kindMulti.checked;
             multiBox.hidden = !m;

@@ -614,9 +614,12 @@
                 return;
             }
             const s = this.app.state;
+            // Each input's samples too (#585), as a workspace keeps them.
+            const saved = typeof this.app.savedInputs === 'function' ? this.app.savedInputs() : { inputs: s.inputs };
             this.scratch = {
                 template: s.template,
-                inputs: { ...s.inputs },
+                inputs: { ...saved.inputs },
+                inputSamples: saved.inputSamples,
                 yangModules: { ...s.yangModules },
             };
         }
@@ -630,13 +633,13 @@
             this.applying = true;
             try {
                 templateEditor.setValue(sc.template);
-                // The scratch pad's input tabs come back, text and tab.
-                this.app.inputTabs.showScratch(sc.inputs);
+                // The scratch pad's input tabs come back, text, samples and tab.
+                this.app.inputTabs.showScratch(sc.inputs, sc.inputSamples);
             } finally {
                 this.applying = false;
             }
             this.app.state.template = sc.template;
-            this.app.state.inputs = sc.inputs;
+            this.app.state.inputs = this.app.inputTabs.values();
             this.app.state.yangModules = sc.yangModules;
             this.app.state.compiledTemplate = null;
             this.app.state.templateCacheKey = null;
@@ -934,7 +937,7 @@
         showEmptyParser() {
             this.current = null;
             this.ui.parserTitle.textContent = 'No parser';
-            this.app.inputTabs.showSamples([], null, () => {});
+            this.app.inputTabs.showSamples([], null, () => {}, '');
             this.ui.verdict.replaceChildren(el('div', { class: 'lib-muted', text: 'This library has no parsers yet.' }));
             this.ui.approved.textContent = '';
             this.ui.diff.replaceChildren();
@@ -1219,7 +1222,9 @@
             const check = this.checks.get(path);
             const marks = entry.samples.map(s => ({ name: s.name, mark: markOf(check && check.samples.find(x => x.sample === s.name)) }));
             if (!multi) {
-                this.app.inputTabs.showSamples(marks, keep ? keep.name : (entry.samples[0] ? entry.samples[0].name : null), name => this.selectSample(name));
+                // A single-command parser is one input, its command; its
+                // samples (samples/<sv>/) are that input's samples (#585).
+                this.app.inputTabs.showSamples(marks, keep ? keep.name : (entry.samples[0] ? entry.samples[0].name : null), name => this.selectSample(name), entry.parser.command || entry.parser.path);
             }
 
             this.applying = true;
@@ -3072,7 +3077,7 @@
             if (!this.isOpen() || this.busy) {
                 return;
             }
-            const sc = this.scratch || { template: this.app.state.template, inputs: this.app.state.inputs };
+            const sc = this.scratch || Object.assign({ template: this.app.state.template }, typeof this.app.savedInputs === 'function' ? this.app.savedInputs() : { inputs: this.app.state.inputs });
             const proposal = root.LibrarySteps.scratchProposal(sc);
             if (!proposal.template.trim()) {
                 this.notify('The scratch pad has no template to save: write one there first (close the library to go back to it).', 'warning');
@@ -3118,11 +3123,67 @@
                 const sample = r.result.sample ? ` with sample${set ? ' set' : ''} ${r.result.sample} (unapproved)` : '; add samples with + on the sample tabs';
                 this.notify(`Created parser ${r.result.parser}${sample}.${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
                 await this.afterWrite(r.files, r.result.parser);
+                const more = opts.start && opts.start.kind === 'single' && Array.isArray(opts.start.more) ? opts.start.more : [];
+                if (more.length) {
+                    const form = view.read();
+                    if (r.result.sample) {
+                        await this.addMoreSamples(r.result.parser, form.sample, r.result.sample, more);
+                    } else {
+                        this.notify(`The input's other samples (${more.map(m => m.name).join(', ')}) weren't added: the parser has no first sample. Add them with + on the sample tabs.`, 'warning');
+                    }
+                }
             } catch (err) {
                 await this.stepFailed('Creating the parser', err);
             } finally {
                 this.busy = false;
             }
+        }
+
+        /**
+         * addMoreSamples adds a scratch input's other samples (#585) to a
+         * parser New parser just made, one by one through Add sample
+         * (LibrarySteps.addSample, as gottp sample add: the engine's name
+         * rule and clash check, the sample guard's findings, one change
+         * set each, refused when the parser changed since it was read),
+         * each unapproved, at the first sample's software version and way
+         * of knowing it (first: its form). One that fails is said, and the
+         * rest are still tried.
+         */
+        async addMoreSamples(parser, first, firstName, more) {
+            const Steps = root.LibrarySteps;
+            const added = [];
+            const failed = [];
+            const findings = [];
+            for (const m of more) {
+                const entry = this.loaded && this.loaded.parsers ? this.loaded.parsers.find(p => p.parser.path === parser) : null;
+                const existing = entry ? entry.samples.map(x => x.name) : [firstName].concat(added);
+                const req = Steps.addSampleRequest(parser, Object.assign({}, first, { name: m.name, text: m.text, expectEmpty: false, sourceName: undefined }), existing);
+                if (req.error) {
+                    failed.push(`${m.name}: ${req.error}`);
+                    continue;
+                }
+                try {
+                    const r = await Steps.addSample(await this.stepContext(), req.options);
+                    if (r.status !== 'added') {
+                        failed.push(`${m.name}: ${r.error || r.status}`);
+                        continue;
+                    }
+                    added.push(r.result.sample);
+                    if (r.result.guard && r.result.guard.findings) {
+                        findings.push(...r.result.guard.findings);
+                    }
+                    await this.afterWrite(r.files, r.result.parser || parser);
+                } catch (err) {
+                    failed.push(`${m.name}: ${err.message || err}`);
+                }
+            }
+            if (added.length) {
+                this.notify(`Added the input's other sample${added.length === 1 ? '' : 's'} ${added.join(', ')} to ${parser}, unapproved.${this.guardNote(findings.length ? { findings } : null)}`, findings.length ? 'warning' : 'success');
+            }
+            if (failed.length) {
+                this.notify(`Not added: ${failed.join('; ')}. Add ${failed.length === 1 ? 'it' : 'them'} with + on the sample tabs.`, 'error');
+            }
+            return { added, failed };
         }
 
         /**

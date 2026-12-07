@@ -18,6 +18,9 @@ const JS = path.join(__dirname, '..', 'js');
 const HighlightColors = require('../js/highlight-colors.js');
 const EditorShell = require('../js/shell.js');
 const EditorInputHints = require('../js/input-hints.js');
+const EditorSamples = require('../js/samples.js');
+const EditorInputs = require('../js/inputs.js');
+const EditorProblems = require('../js/problems.js');
 
 const YANG = 'module ex { namespace "urn:example:ex"; prefix ex; }\n';
 
@@ -69,6 +72,9 @@ function load(workspaces) {
         HighlightColors,
         EditorShell,
         EditorInputHints,
+        EditorSamples,
+        EditorInputs,
+        EditorProblems,
         templateEditor: fakeEditor(),
         inputEditor: fakeEditor(),
         outputEditor: fakeEditor(),
@@ -326,6 +332,31 @@ function fakeEl(tag) {
     return el;
 }
 
+/**
+ * fakeTabs is the part of InputTabs (js/inputs.js) app.js uses for the
+ * scratch pad's inputs and samples, over a map of sample sets.
+ */
+function fakeTabs(sets, active) {
+    const t = {
+        sets: JSON.parse(JSON.stringify(sets)),
+        active: active || Object.keys(sets)[0],
+        isSampleMode: () => false,
+        names: () => Object.keys(t.sets),
+        activeName: () => t.active,
+        hasTab: n => Object.prototype.hasOwnProperty.call(t.sets, n),
+        hasSample: (i, smp) => t.hasTab(i) && t.sets[i].samples.some(x => x.name === smp),
+        sampleCount: i => (t.hasTab(i) ? t.sets[i].samples.length : 0),
+        sampleSets: () => JSON.parse(JSON.stringify(t.sets)),
+        values: () => EditorSamples.selectedTexts(t.sets),
+        setSets(next, a) {
+            t.sets = JSON.parse(JSON.stringify(next));
+            t.active = t.hasTab(a) ? a : Object.keys(t.sets)[0];
+        },
+        setCounts() {},
+    };
+    return t;
+}
+
 function hintEnv() {
     const env = load({});
     const hint = fakeEl('div');
@@ -336,23 +367,22 @@ function hintEnv() {
     env.ctx.document.createElement = fakeEl;
     let saved = 0;
     Object.assign(env.app, {
-        inputTabs: { isSampleMode: () => false, names: () => ['r1', 'r2'] },
+        inputTabs: fakeTabs({ r1: EditorSamples.singleSet('R1#show ip route\n'), r2: EditorSamples.singleSet('R2#show ip route\n') }),
         saveStateToStorage() { saved++; },
     });
     env.app.state.inputs = { r1: 'R1#show ip route\n', r2: 'R2#show ip route\n' };
     return { ...env, hint, text, saved: () => saved };
 }
 
-test('The same-command hint points to the library\'s samples and offers only Dismiss, no Merge', () => {
+test('The same-command hint offers to move the inputs into one input as samples, or Dismiss', () => {
     const env = hintEnv();
     env.app.updateInputHint();
     assert.equal(env.hint.hidden, false);
     assert.match(env.text.textContent, /^r1 and r2 look like captures of the same command\./);
     assert.match(env.text.textContent, /different commands or sources/);
-    assert.match(env.text.textContent, /gottp sample add/);
-    assert.doesNotMatch(env.text.textContent, /merge|#585/i);
+    assert.match(env.text.textContent, /samples of one input, each parsed on its own/);
     const buttons = env.hint.children.filter(c => c !== env.text);
-    assert.deepEqual(buttons.map(b => b.textContent), ['Dismiss']);
+    assert.deepEqual(buttons.map(b => b.textContent), ['Move into r1 as samples', 'Dismiss']);
     assert.equal(typeof env.app.mergeSameCommandInputs, 'undefined');
 });
 
@@ -366,4 +396,116 @@ test('Dismiss hides the same-command hint and keeps it dismissed', () => {
     // Still dismissed on the next redraw (as after a reload restores the set).
     env.app.updateInputHint();
     assert.equal(env.hint.hidden, true);
+});
+
+// ---- Sample sets (#585): the hint's move, Undo, the workspace format ----------
+
+test('Move into samples is lossless and undoable: each capture one sample, text unchanged; Undo puts the inputs back exactly', () => {
+    const env = hintEnv();
+    const version = EditorSamples.singleSet('Cisco IOS Software\n');
+    env.app.inputTabs.setSets({ r1: env.app.inputTabs.sets.r1, version, r2: env.app.inputTabs.sets.r2 }, 'version');
+    env.app.state.inputs = env.app.inputTabs.values();
+    env.app.state.template = '<group name="routes">\n{{ x }}\n</group>\n';
+    const before = env.app.inputTabs.sampleSets();
+    env.app.updateInputHint();
+    env.hint.children.find(c => c.textContent === 'Move into r1 as samples').click();
+    const after = env.app.inputTabs.sampleSets();
+    assert.deepEqual(Object.keys(after), ['r1', 'version']);
+    assert.deepEqual(after.r1.samples.map(s => [s.name, s.text]), [['r1', 'R1#show ip route\n'], ['r2', 'R2#show ip route\n']]);
+    assert.deepEqual(after.version, JSON.parse(JSON.stringify(version)));
+    assert.equal(env.app.inputTabs.activeName(), 'r1');
+    assert.deepEqual(JSON.parse(JSON.stringify(env.app.state.inputs)), { r1: 'R1#show ip route\n', version: 'Cisco IOS Software\n' });
+    assert.equal(env.calls.processed, 1, 'the checks run again');
+    // The hint now says what moved and offers Undo.
+    assert.match(env.text.textContent, /^Moved r2 into r1 as samples \(r2\), each capture's text unchanged/);
+    assert.deepEqual(env.hint.children.filter(c => c !== env.text).map(b => b.textContent), ['Undo', 'OK']);
+    env.hint.children.find(c => c.textContent === 'Undo').click();
+    assert.deepEqual(env.app.inputTabs.sampleSets(), before, 'Undo restores every input, sample and text');
+    assert.equal(env.app.inputTabs.activeName(), 'version');
+    assert.equal(env.app.sampleMove, null);
+    // The hint offers the move again.
+    assert.deepEqual(env.hint.children.filter(c => c !== env.text).map(b => b.textContent), ['Move into r1 as samples', 'Dismiss']);
+});
+
+test('Move into samples: an edit since takes Undo away (Undo would lose it); a template routing a moved input is warned about', () => {
+    const env = hintEnv();
+    env.app.state.template = '<group name="a" input="r2">\n{{ x }}\n</group>\n';
+    env.app.updateInputHint();
+    env.hint.children.find(c => c.textContent === 'Move into r1 as samples').click();
+    assert.ok(env.app.sampleMove);
+    assert.match(env.calls.notifications.at(-1)[0], /still routes input="r2", which is now samples of r1/);
+    assert.equal(env.calls.notifications.at(-1)[1], 'warning');
+    assert.equal(env.app.state.template, '<group name="a" input="r2">\n{{ x }}\n</group>\n', 'the template is not changed');
+    // Typing in the shown sample.
+    env.app.inputTabs.activeKey = () => 'r1';
+    env.app.library = null;
+    env.ctx.inputEditor.getValue = () => 'R1#show ip route\nedited\n';
+    env.app.onInputChange();
+    assert.equal(env.app.sampleMove, null);
+    env.app.undoSampleMove(); // nothing to undo
+    assert.deepEqual(Object.keys(env.app.inputTabs.sampleSets()), ['r1']);
+});
+
+test('Save workspace writes each input\'s samples (inputs: the shown ones, for older pages); both load paths give them back; an old workspace is one sample per input', async () => {
+    const env = load({});
+    const sets = { routes: { samples: [{ name: 'r1', text: 'R1#show ip route\n' }, { name: 'r2', text: 'R2#show ip route\n' }], active: 1 }, version: EditorSamples.singleSet('v\n') };
+    env.app.inputTabs = fakeTabs(sets);
+    env.app.state.inputs = env.app.inputTabs.values();
+    const snap = JSON.parse(JSON.stringify(env.app.workspaceSnapshot()));
+    assert.deepEqual(snap.inputs, { routes: 'R2#show ip route\n', version: 'v\n' });
+    assert.deepEqual(snap.inputSamples, { routes: { samples: [{ name: 'r1', text: 'R1#show ip route\n' }, { name: 'r2', text: null }], active: 1 } });
+    for (const [, run] of PATHS) {
+        const e = load({ ws: Object.assign(savedWorkspace(), { inputs: snap.inputs, inputSamples: snap.inputSamples }) });
+        const got = [];
+        e.app.setInputs = (inputs, active, inputSamples) => got.push(JSON.parse(JSON.stringify([inputs, inputSamples === undefined ? null : inputSamples])));
+        e.app.clearResults = () => {};
+        await run(e.app);
+        assert.deepEqual(got, [[snap.inputs, snap.inputSamples]]);
+        assert.deepEqual(JSON.parse(JSON.stringify(EditorSamples.setsFromSaved(got[0][0], got[0][1]))), sets);
+    }
+    // A workspace from before #585.
+    const old = load({ ws: savedWorkspace() });
+    const got = [];
+    old.app.setInputs = (inputs, active, inputSamples) => got.push([inputs, inputSamples]);
+    old.app.clearResults = () => {};
+    await old.app.loadWorkspaceByName('ws');
+    assert.equal(got[0][1], undefined);
+    assert.deepEqual(JSON.parse(JSON.stringify(EditorSamples.setsFromSaved(got[0][0], got[0][1]))), { show_ports: EditorSamples.singleSet('ge-0/0/1 up\n') });
+});
+
+test('Process parses each other sample of an input on its own, with its own output and problems (real engine)', async (t) => {
+    const { engine } = require('./engine.js');
+    const { bridge, skip } = await engine();
+    if (skip) {
+        t.skip(skip);
+        return;
+    }
+    const env = load({});
+    env.ctx.wasmBridge = bridge;
+    const R1 = 'S 192.0.2.0/24 via 198.51.100.1\n';
+    const R2 = 'S 198.51.100.0/24 via 192.0.2.1\nC 203.0.113.0/24 is directly connected\n';
+    env.app.inputTabs = fakeTabs({
+        routes: { samples: [{ name: 'r1', text: R1 }, { name: 'r2', text: R2 }], active: 0 },
+        version: EditorSamples.singleSet('Version 9.0\n'),
+    });
+    env.app.state.template = '<group name="routes*">\n{{ code }} {{ prefix }} via {{ nexthop }}\n</group>\n';
+    const compiled = await bridge.compileTemplate(env.app.state.template);
+    env.app.state.compiledTemplate = compiled.compiledJSON || compiled;
+    env.app.state.templateCacheKey = compiled.cacheKey || env.app.state.template;
+    env.app.state.sourceMapsEnabled = true;
+    const inputs = env.app.inputTabs.values();
+    const r = await env.app.parseOtherSamples(inputs, null, null, null);
+    assert.deepEqual(JSON.parse(JSON.stringify(r.shown)), { routes: 'r1' });
+    assert.equal(r.runs.length, 1);
+    const run = r.runs[0];
+    assert.deepEqual([run.input, run.sample, run.error], ['routes', 'r2', '']);
+    assert.equal(run.inputs.routes, R2, 'the sample\'s own text, under its input\'s name');
+    assert.equal(run.inputs.version, 'Version 9.0\n', 'the other inputs as shown');
+    assert.match(JSON.stringify(run.output), /198\.51\.100\.0\/24/, 'its own output');
+    assert.doesNotMatch(JSON.stringify(run.output), /192\.0\.2\.0\/24/);
+    const rows = EditorProblems.collectProblems({ sampleRuns: r.runs, shownSamples: r.shown }).filter(p => p.kind === 'unmatched');
+    assert.deepEqual(rows.map(p => [p.input, p.sample, p.line]), [['routes', 'r2', 2]]);
+    // A library's samples are the library's to check: none here.
+    env.app.inputTabs.isSampleMode = () => true;
+    assert.equal((await env.app.parseOtherSamples(inputs, null, null, null)).runs.length, 0);
 });

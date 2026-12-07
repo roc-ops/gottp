@@ -584,6 +584,11 @@
                 { id: 'inputs.duplicate', title: 'Duplicate input', run: () => app.inputTabs.duplicate(app.inputTabs.activeName()), when: scratchInputs },
                 { id: 'inputs.load', title: 'Load input from file…', run: () => app.inputTabs.loadFromFile(app.inputTabs.activeName()), when: scratchInputs },
                 { id: 'inputs.delete', title: 'Delete input', run: () => app.inputTabs.remove(app.inputTabs.activeName()), when: () => scratchInputs() && app.inputTabs.names().length > 1 },
+                // An input's samples (#585): captures of its command.
+                { id: 'samples.add', title: 'Add sample to input', run: () => app.inputTabs.addSample(), when: scratchInputs },
+                { id: 'samples.rename', title: 'Rename sample…', run: () => app.inputTabs.renameSample(app.inputTabs.activeSample()), when: () => scratchInputs() && app.inputTabs.sampleCount(app.inputTabs.activeName()) > 1 },
+                { id: 'samples.delete', title: 'Delete sample', run: () => app.inputTabs.removeSample(app.inputTabs.activeSample()), when: () => scratchInputs() && app.inputTabs.sampleCount(app.inputTabs.activeName()) > 1 },
+                { id: 'samples.undoMove', title: 'Undo move into samples', run: () => app.undoSampleMove(), when: () => scratchInputs() && !!app.sampleMove },
                 { id: 'panel.library', title: 'Show Library panel', run: () => this.openPanel('library') },
                 { id: 'panel.generate', title: 'Show Generate panel', run: () => this.openPanel('generate'), when: () => !!app.generate },
                 { id: 'panel.context', title: 'Show Context panel', run: () => this.openPanel('context') },

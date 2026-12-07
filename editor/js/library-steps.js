@@ -25,6 +25,9 @@
 (function (root) {
     'use strict';
 
+    /** The sample-set helpers (js/samples.js). */
+    const Samples = (typeof module !== 'undefined' && module.exports) ? require('./samples.js') : root.EditorSamples;
+
     function filesObject(map) {
         const o = {};
         for (const [p, b] of map) {
@@ -990,12 +993,41 @@
      * command is left for the person; the first sample set is the tabs'
      * texts. A tab whose name changes is renamed in the template's input=
      * too, so the template still routes each capture.
+     *
+     * With one tab of several samples (#585, scratch.inputSamples as a
+     * workspace keeps them), the single-command proposal also has name
+     * (the first sample's, under the sample name rule) and more: [{from,
+     * name, text}], the other samples, which "Save scratch pad as parser"
+     * adds with Add sample once the parser exists. With several tabs, each
+     * input's shown sample goes in the first sample set.
      */
     function scratchProposal(scratch) {
         const tabs = Object.entries((scratch && scratch.inputs) || {});
         const template = String((scratch && scratch.template) || '');
         if (tabs.length <= 1) {
-            return { kind: 'single', template, text: tabs.length ? String(tabs[0][1] || '') : '' };
+            const set = tabs.length ? Samples.setsFromSaved({ [tabs[0][0]]: tabs[0][1] }, scratch.inputSamples)[tabs[0][0]] : null;
+            if (!set || set.samples.length <= 1) {
+                return { kind: 'single', template, text: tabs.length ? String(tabs[0][1] || '') : '' };
+            }
+            // An input with several samples (#585): each becomes a library
+            // sample, the first through New parser's first sample, the
+            // others through Add sample, in the input's order, blank ones
+            // left out. Names follow the sample name rule.
+            const used = new Set();
+            const samples = set.samples.filter(x => String(x.text || '').trim() !== '').map(x => {
+                const base = proposeInputName(x.name) || 'sample';
+                let name = base;
+                for (let i = 2; used.has(name); i++) {
+                    const suffix = `-${i}`;
+                    name = base.slice(0, MAX_SAMPLE_NAME_BYTES - suffix.length) + suffix;
+                }
+                used.add(name);
+                return { from: x.name, name, text: x.text };
+            });
+            if (samples.length <= 1) {
+                return { kind: 'single', template, text: samples.length ? samples[0].text : '' };
+            }
+            return { kind: 'single', template, text: samples[0].text, name: samples[0].name, more: samples.slice(1) };
         }
         const used = new Set();
         const inputs = tabs.map(([tab, text]) => {

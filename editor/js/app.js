@@ -50,6 +50,8 @@ class GottpEditor {
             sourceMap: null,
             inputs: null, // the inputs the source map is of (a copy, at parse time)
             inputOrder: null, // their order in the output (EditorInputs.engineInputOrder)
+            sampleRuns: null, // each other sample of an input with several, parsed on its own (#585, parseOtherSamples)
+            shownSamples: null, // {input: shown sample} for inputs with several samples, at parse time
             compileError: null,
             macroMarkers: [],
             libraryNote: null, // what the library verdict checks, when the Generate panel has another schema bound
@@ -78,9 +80,11 @@ class GottpEditor {
             // The Input pane's tabs: one per named input (js/inputs.js).
             this.inputTabs = new EditorInputs.InputTabs({
                 container: document.getElementById('input-tabs'),
+                sampleContainer: document.getElementById('input-samples'),
                 editor: inputEditor,
                 onChange: (inputs) => this.onInputsChanged(inputs),
                 onSwitch: (name) => this.onInputSwitch(name),
+                onSampleSwitch: (input, sample) => this.onSampleSwitch(input, sample),
                 beforeSwitch: () => this.clearInputNavigation(),
                 notify: (msg, type) => this.showNotification(msg, type),
                 template: () => this.state.template,
@@ -271,6 +275,8 @@ class GottpEditor {
     onInputChange() {
         const value = inputEditor.getValue();
         this.state.inputs[this.inputTabs.activeKey()] = value;
+        // An edit since a move into samples: Undo would lose it, so it goes.
+        this.forgetSampleMove();
         this.saveStateToStorage();
         clearTimeout(this.inputHintTimer);
         this.inputHintTimer = setTimeout(() => this.updateInputViews(), 400);
@@ -288,7 +294,7 @@ class GottpEditor {
      * an example, Clear all). With a library open the tabs are its samples,
      * so, as before the tabs, the shown sample gets Default_Input's text.
      */
-    setInputs(inputs, active) {
+    setInputs(inputs, active, inputSamples) {
         const map = EditorInputs.normalizeSavedInputs(inputs);
         if (this.inputTabs.isCaptureMode()) {
             // A multi-input parser's set is open: the text goes in the
@@ -306,9 +312,39 @@ class GottpEditor {
         // The old models go, and their decorations with them.
         this.clearInputNavigation();
         this.clearInputDecorations();
-        this.inputTabs.setInputs(map, active);
+        this.forgetSampleMove();
+        this.inputTabs.setInputs(map, active, inputSamples);
         this.state.inputs = this.inputTabs.values();
         this.updateStatusBar();
+    }
+
+    /**
+     * savedInputs is the scratch pad's inputs as a workspace keeps them
+     * (#585, EditorSamples.savedFromSets): {inputs, inputSamples?}, inputs
+     * being each input's shown sample, so a page from before sample sets
+     * still opens it. With a library open, the tabs are its samples:
+     * state.inputs, as before.
+     */
+    savedInputs() {
+        if (!this.inputTabs || this.inputTabs.isSampleMode() || typeof EditorSamples === 'undefined') {
+            return { inputs: this.state.inputs };
+        }
+        return EditorSamples.savedFromSets(this.inputTabs.sampleSets());
+    }
+
+    /**
+     * onSampleSwitch: another sample of an input is shown (#585). Its
+     * output is its own, so, as a library sample's, it is parsed when
+     * there is a template to parse it with.
+     */
+    onSampleSwitch(input, sample) {
+        this.state.inputs = this.inputTabs.values();
+        this.saveStateToStorage();
+        this.buildInputNavigation();
+        this.updateInputViews();
+        if (this.state.template.trim().length >= 3) {
+            this.process();
+        }
     }
 
     /** A tab action (add, rename, duplicate, load, delete) changed the inputs. */
@@ -318,8 +354,15 @@ class GottpEditor {
         // had is gone (renamed or removed): its output, Problems and the
         // Output label's item are stale, so they go (#566 review).
         const parsed = this.problemSources.inputs;
-        if (parsed && Object.keys(parsed).some(n => !Object.prototype.hasOwnProperty.call(inputs || {}, n))) {
+        const runs = this.problemSources.sampleRuns || [];
+        const gone = (parsed && Object.keys(parsed).some(n => !Object.prototype.hasOwnProperty.call(inputs || {}, n)))
+            || runs.some(r => !this.inputTabs.hasSample(r.input, r.sample))
+            || Object.entries(this.problemSources.shownSamples || {}).some(([i, smp]) => !this.inputTabs.hasSample(i, smp));
+        if (gone) {
             this.clearResults();
+        }
+        if (!this.movingIntoSamples) {
+            this.forgetSampleMove();
         }
         this.state.inputs = inputs;
         this.saveStateToStorage();
@@ -535,6 +578,11 @@ class GottpEditor {
             this.problemSources.inputs = JSON.parse(inputsJSON);
             // The output has one outer item per input, in this order.
             this.problemSources.inputOrder = EditorInputs.engineInputOrder(this.state.compiledTemplate, Object.keys(this.problemSources.inputs));
+            // Each other sample of an input with several (#585), parsed on
+            // its own: its own output and problems.
+            const samples = await this.parseOtherSamples(this.problemSources.inputs, varsJSON, yangModulesJSON, lookupsJSON);
+            this.problemSources.sampleRuns = samples.runs;
+            this.problemSources.shownSamples = samples.shown;
             
             this.displayOutput(parseResult.data);
             this.updateOutputStats(compileTime, executionTime);
@@ -585,8 +633,54 @@ class GottpEditor {
             this.problemSources.sourceMap = null;
             this.problemSources.inputs = null;
             this.problemSources.inputOrder = null;
+            this.problemSources.sampleRuns = null;
+            this.problemSources.shownSamples = null;
             this.renderProblems();
         }
+    }
+
+    /**
+     * parseOtherSamples parses, on its own, each sample of a scratch input
+     * with several that the Input pane doesn't show (#585): the input's
+     * text is that sample's, the other inputs' their shown samples', so
+     * the template routes it as it routes the shown one. Its output and
+     * source map are its own; Problems lists its rows under its sample
+     * (EditorProblems.sampleRunProblems), and its sample tab shows its
+     * unmatched lines. shown is {input: shown sample} for each input with
+     * several samples. A library's samples are the library's to check.
+     */
+    async parseOtherSamples(inputs, varsJSON, yangModulesJSON, lookupsJSON) {
+        const runs = [];
+        const shown = {};
+        const tabs = this.inputTabs;
+        if (!tabs || tabs.isSampleMode() || typeof tabs.sampleSets !== 'function') {
+            return { runs, shown };
+        }
+        for (const [input, set] of Object.entries(tabs.sampleSets())) {
+            if (set.samples.length < 2 || !Object.prototype.hasOwnProperty.call(inputs, input)) {
+                continue;
+            }
+            shown[input] = set.samples[set.active].name;
+            for (let i = 0; i < set.samples.length; i++) {
+                if (i === set.active) {
+                    continue;
+                }
+                const sample = set.samples[i];
+                const these = Object.assign({}, inputs, { [input]: sample.text });
+                const run = { input, sample: sample.name, inputs: these, sourceMap: null, output: null, validationResults: null, error: '' };
+                try {
+                    const r = await wasmBridge.parseTemplate(this.state.compiledTemplate, JSON.stringify(these), varsJSON, yangModulesJSON,
+                        this.state.templateCacheKey || this.state.template, this.state.sourceMapsEnabled, lookupsJSON);
+                    run.output = r.data;
+                    run.sourceMap = r.sourceMap || null;
+                    run.validationResults = r.validationResults || null;
+                } catch (err) {
+                    run.error = String((err && err.message) || err);
+                }
+                runs.push(run);
+            }
+        }
+        return { runs, shown };
     }
     
     updateOutputStats(compileTime, executionTime) {
@@ -1122,9 +1216,9 @@ class GottpEditor {
      * Import read it back the same way (applyWorkspace).
      */
     workspaceSnapshot() {
-        return {
+        return Object.assign({
             template: this.state.template,
-            inputs: this.state.inputs,
+        }, this.savedInputs(), {
             variables: this.state.variables,
             lookups: this.state.lookups,
             yangModules: this.state.yangModules,
@@ -1136,7 +1230,7 @@ class GottpEditor {
                 template: localStorage.getItem('wordWrap_template') === 'on',
                 output: localStorage.getItem('wordWrap_output') === 'on'
             }
-        };
+        });
     }
 
     /** exportConfigData is the file Export… writes: a workspace snapshot. */
@@ -1308,7 +1402,7 @@ class GottpEditor {
         const hadYANG = Object.keys(this.state.yangModules || {}).length > 0;
         const hasYANG = !!(workspace.yangModules && Object.keys(workspace.yangModules).length > 0);
         templateEditor.setValue(workspace.template || '');
-        this.setInputs(workspace.inputs);
+        this.setInputs(workspace.inputs, undefined, workspace.inputSamples);
         
         this.state.template = workspace.template || '';
         this.state.variables = workspace.variables || null;
@@ -1397,15 +1491,15 @@ class GottpEditor {
         if (this.library && this.library.isOpen()) {
             return;
         }
-        const state = {
+        const state = Object.assign({
             template: this.state.template,
-            inputs: this.state.inputs,
+        }, this.savedInputs(), {
             activeInput: this.inputTabs ? this.inputTabs.activeName() : null,
             variables: this.state.variables,
             lookups: this.state.lookups,
             autoProcess: this.state.autoProcess,
             outputFormat: this.state.outputFormat
-        };
+        });
         try {
             localStorage.setItem('gottp_state', JSON.stringify(state));
         } catch (e) {
@@ -1451,7 +1545,7 @@ class GottpEditor {
                 this.state.template = state.template;
             }
             if (state.inputs && typeof state.inputs === 'object') {
-                this.setInputs(state.inputs, state.activeInput);
+                this.setInputs(state.inputs, state.activeInput, state.inputSamples);
             }
             if (state.variables) {
                 this.state.variables = state.variables;
@@ -2199,13 +2293,24 @@ class GottpEditor {
         this.buildInputNavigation();
         const counts = {};
         // Each tab's count: a scratch input's, or a capture's of the open set.
+        const sampleCounts = {};
         if (!this.inputTabs.isSampleMode() || this.inputTabs.isCaptureMode()) {
             const un = EditorProblems.unmatchedLines(sourceMap, this.problemSources.inputs || {});
             for (const [name, lines] of Object.entries(un)) {
                 counts[name] = lines.length;
             }
+            // Each sample's own count on the sample strip (#585), the
+            // shown one's from this parse.
+            for (const [input, sample] of Object.entries(this.problemSources.shownSamples || {})) {
+                sampleCounts[input] = { [sample]: counts[input] || 0 };
+            }
+            for (const r of this.problemSources.sampleRuns || []) {
+                const own = EditorProblems.unmatchedLines(r.sourceMap, { [r.input]: r.inputs[r.input] })[r.input] || [];
+                sampleCounts[r.input] = sampleCounts[r.input] || {};
+                sampleCounts[r.input][r.sample] = own.length;
+            }
         }
-        this.inputTabs.setCounts(counts);
+        this.inputTabs.setCounts(counts, sampleCounts);
     }
     
     // ---- Problems ------------------------------------------------------
@@ -2248,8 +2353,11 @@ class GottpEditor {
         }
         const list = $('problems-list');
         if (list) {
-            // With 2+ inputs, each row names its input (#566).
-            this.problemChipNames = this.inputHintContext().names;
+            // With 2+ inputs, each row names its input (#566), and with
+            // an input of several samples, its sample (#585).
+            const hc = this.inputHintContext();
+            this.problemChipNames = hc.names;
+            this.problemChipSamples = hc.sampleCounts;
             list.replaceChildren(...this.problems.map(p => this.problemRow(p)));
         }
         if (typeof this.updateStatusBar === 'function') {
@@ -2278,7 +2386,7 @@ class GottpEditor {
         loc.textContent = EditorProblems.problemLocation(p);
         row.append(icon, msg, loc);
         row.addEventListener('click', () => this.jumpToProblem(p));
-        const chip = typeof EditorInputHints === 'undefined' ? null : EditorInputHints.problemChip(p, this.problemChipNames);
+        const chip = typeof EditorInputHints === 'undefined' ? null : EditorInputHints.problemChip(p, this.problemChipNames, this.problemChipSamples);
         if (chip) {
             const c = document.createElement('button');
             c.type = 'button';
@@ -2331,7 +2439,11 @@ class GottpEditor {
                 this.showNotification(`Input "${chip.input}" no longer exists; process again to update Problems`, 'warning');
                 return;
             }
-            this.revealInput(chip.input, p.line || 1, p.line ? p.column || 1 : 1);
+            if (chip.sample && typeof this.inputTabs.hasSample === 'function' && !this.inputTabs.hasSample(chip.input, chip.sample)) {
+                this.showNotification(`Sample "${chip.input}/${chip.sample}" no longer exists; process again to update Problems`, 'warning');
+                return;
+            }
+            this.revealInput(chip.input, p.line || 1, p.line ? p.column || 1 : 1, chip.sample);
             return;
         }
         if (chip.kind === 'template') {
@@ -2361,7 +2473,7 @@ class GottpEditor {
                 return;
             }
             if (p.input && p.line) {
-                this.revealInput(p.input, p.line, p.column || 1);
+                this.revealInput(p.input, p.line, p.column || 1, p.sample);
                 return;
             }
             const line = P.templateGroupLine(this.state.template, p.group);
@@ -2376,8 +2488,8 @@ class GottpEditor {
             this.generate.goTo(p.row);
             return;
         }
-        if ((p.kind === 'unmatched' || p.kind === 'guard' || p.kind === 'library') && p.input && p.line) {
-            this.revealInput(p.input, p.line, p.column || 1);
+        if ((p.kind === 'unmatched' || p.kind === 'guard' || p.kind === 'library' || p.kind === 'sample') && p.input && (p.line || p.sample)) {
+            this.revealInput(p.input, p.line || 1, p.column || 1, p.sample);
             return;
         }
         this.revealTemplateLine(p.templateLine || 1);
@@ -2389,7 +2501,7 @@ class GottpEditor {
      * brings them back.
      */
     clearParseProblems() {
-        Object.assign(this.problemSources, { validationResults: null, sourceMap: null, inputs: null, inputOrder: null, compileError: null, macroMarkers: [] });
+        Object.assign(this.problemSources, { validationResults: null, sourceMap: null, inputs: null, inputOrder: null, sampleRuns: null, shownSamples: null, compileError: null, macroMarkers: [] });
         this.renderProblems();
     }
 
@@ -2493,7 +2605,10 @@ class GottpEditor {
         const inputs = $('status-inputs');
         if (inputs) {
             const k = Object.keys(this.state.inputs || {}).length;
-            inputs.textContent = `${k} input${k === 1 ? '' : 's'}`;
+            const tabs = this.inputTabs;
+            const n = tabs && !tabs.isSampleMode() && typeof tabs.sampleCount === 'function'
+                ? tabs.names().reduce((a, name) => a + tabs.sampleCount(name), 0) : k;
+            inputs.textContent = `${k} input${k === 1 ? '' : 's'}${n > k ? `, ${n} samples` : ''}`;
         }
         this.updateInputViews();
     }
@@ -2543,7 +2658,19 @@ class GottpEditor {
             inputs() {
                 const l = lib();
                 if (!l) {
-                    return Object.entries(app.inputTabs.values()).map(([name, text]) => ({ name, text }));
+                    // Each sample of an input with several is its own
+                    // input to the tools, named input/sample (#585).
+                    const out = [];
+                    for (const [name, set] of Object.entries(app.inputTabs.sampleSets())) {
+                        if (set.samples.length === 1) {
+                            out.push({ name, text: set.samples[0].text });
+                            continue;
+                        }
+                        for (const smp of set.samples) {
+                            out.push({ name: `${name}/${smp.name}`, text: smp.text, input: name, sample: smp.name });
+                        }
+                    }
+                    return out;
                 }
                 const e = l.current;
                 if (!e) return [];
@@ -2599,14 +2726,26 @@ class GottpEditor {
                 const copy = app.problemSources.inputs || {};
                 const l = lib();
                 let parsed;
+                let samples;
                 if (!l) {
-                    parsed = Object.entries(copy).map(([name, text]) => ({ name, text }));
+                    // An input with several samples is named input/sample:
+                    // its shown sample is in the output, each other one
+                    // was parsed on its own (#585), with its own output.
+                    const shown = app.problemSources.shownSamples || {};
+                    const runs = app.problemSources.sampleRuns || [];
+                    parsed = Object.entries(copy).map(([name, text]) => ({ name: shown[name] ? `${name}/${shown[name]}` : name, text }));
+                    for (const r of runs) {
+                        parsed.push({ name: `${r.input}/${r.sample}`, text: r.inputs[r.input] });
+                    }
+                    if (runs.length && !err) {
+                        samples = runs.map(r => ({ name: `${r.input}/${r.sample}`, output: r.error ? null : r.output, error: r.error || '' }));
+                    }
                 } else if (l.current && l.current.multi_input) {
                     parsed = Object.entries(copy).map(([input, text]) => ({ name: `${l.sample}/${input}`, text }));
                 } else {
                     parsed = l.sample !== null && copy[EditorInputs.DEFAULT_INPUT] !== undefined ? [{ name: l.sample, text: copy[EditorInputs.DEFAULT_INPUT] }] : [];
                 }
-                return { output: err ? null : app.state.lastResult, error: err || '', parsed };
+                return samples ? { output: err ? null : app.state.lastResult, error: err || '', parsed, samples } : { output: err ? null : app.state.lastResult, error: err || '', parsed };
             },
             referenceDoc: () => app.generate.referenceDoc(),
         };
@@ -2679,7 +2818,14 @@ class GottpEditor {
         if (tabs.isSampleMode()) {
             return { names: [], commands: {} };
         }
-        return { names: tabs.names(), commands: {} };
+        const names = tabs.names();
+        const sampleCounts = {};
+        if (typeof tabs.sampleCount === 'function') {
+            for (const n of names) {
+                sampleCounts[n] = tabs.sampleCount(n);
+            }
+        }
+        return { names, commands: {}, sampleCounts };
     }
 
     /** updateInputViews redraws the Output pane's input label and the same-command hint. */
@@ -2711,7 +2857,13 @@ class GottpEditor {
         const sm = this.state.lastSourceMap;
         const order = sm && Array.isArray(sm.TemplateNames) ? null : this.problemSources.inputOrder;
         const onResult = !this.outputTabs || this.outputTabs.current() === 'result';
-        const label = onResult ? EditorInputHints.outputLabel(ctx.names, active, ctx.commands, order) : null;
+        // The shown input's shown sample, when it has several (#585).
+        let sample = null;
+        if (ctx.sampleCounts && ctx.sampleCounts[active] > 1 && typeof this.inputTabs.sampleSets === 'function') {
+            const set = this.inputTabs.sampleSets()[active];
+            sample = { name: set.samples[set.active].name, index: set.active, count: set.samples.length };
+        }
+        const label = onResult ? EditorInputHints.outputLabel(ctx.names, active, ctx.commands, order, sample) : null;
         el.hidden = !label;
         el.textContent = label ? label.text : '';
         this.outputLabelItem = label ? label.item : null;
@@ -2757,16 +2909,17 @@ class GottpEditor {
     /**
      * updateInputHint shows, over the Input pane, a hint for scratch inputs
      * that look like captures of the same command
-     * (EditorInputHints.sameCommandGroups), with Dismiss. It's a hint
-     * only: inputs are for different commands or sources, and captures of
-     * one command belong together as samples, which the parser library
-     * keeps (`gottp sample add`, or the library's Samples). Sample sets in
-     * the editor itself are planned (#585); the owner chose not to merge
-     * inputs here (#567). Only the first group not dismissed shows. A
-     * dismissal is this viewer's preference, kept with the editor options
-     * (saveStateToStorage), keyed by the group's input names, so it lasts
-     * across reloads. The hint's text (#input-hint-text) is the status
-     * region, not its button.
+     * (EditorInputHints.sameCommandGroups): inputs are for different
+     * commands or sources, and captures of one command belong together as
+     * samples of one input. It offers **Move into <first> as samples**
+     * (#585, moveIntoSamples: lossless, each capture one sample, its text
+     * unchanged) and **Dismiss**. Only the first group not dismissed
+     * shows. A dismissal is this viewer's preference, kept with the editor
+     * options (saveStateToStorage), keyed by the group's input names, so
+     * it lasts across reloads. Right after a move, the hint says what
+     * moved and offers **Undo** until the next edit of the inputs. The
+     * hint's text (#input-hint-text) is the status region, not its
+     * buttons.
      */
     updateInputHint() {
         const el = document.getElementById('input-hint');
@@ -2776,45 +2929,143 @@ class GottpEditor {
         }
         const tabs = this.inputTabs;
         this.dismissedInputHints = this.dismissedInputHints || new Set();
+        const move = this.sampleMove && !tabs.isSampleMode() ? this.sampleMove : null;
         let group = null;
-        if (!tabs.isSampleMode()) {
+        if (!move && !tabs.isSampleMode()) {
             const inputs = this.state.inputs || {};
             const list = tabs.names().map(name => ({ name, text: inputs[name] }));
             group = EditorInputHints.sameCommandGroups(list).find(g => !this.dismissedInputHints.has(EditorInputHints.groupKey(g))) || null;
         }
-        const key = group ? EditorInputHints.groupKey(group) : '';
-        if (el.dataset.group === key && el.hidden === !group) {
+        const key = move ? `move:${EditorInputHints.groupKey(move.group)}` : group ? EditorInputHints.groupKey(group) : '';
+        if (el.dataset.group === key && el.hidden === !(group || move)) {
             return;
         }
         el.dataset.group = key;
-        el.hidden = !group;
+        el.hidden = !(group || move);
         const buttons = Array.from(el.children).filter(c => c !== textEl);
         buttons.forEach(b => b.remove());
-        if (!group) {
-            textEl.textContent = '';
-            return;
-        }
-        textEl.textContent = EditorInputHints.sameCommandHintText(group);
-        const dismiss = document.createElement('button');
-        dismiss.type = 'button';
-        dismiss.className = 'button-secondary';
-        dismiss.textContent = 'Dismiss';
-        dismiss.title = 'Keep them as separate inputs';
-        dismiss.addEventListener('click', () => {
-            this.dismissedInputHints.delete(key);
-            this.dismissedInputHints.add(key);
-            this.saveStateToStorage();
-            this.updateInputHint();
-            // The button is gone now; keep keyboard focus useful: the next
-            // hint's Dismiss if another group shows, else the Input editor.
-            const next = el.hidden ? null : el.querySelector('button');
+        const button = (text, title, fn, primary) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = primary ? 'action-button' : 'button-secondary';
+            b.textContent = text;
+            b.title = title;
+            b.addEventListener('click', fn);
+            el.append(b);
+            return b;
+        };
+        // Keyboard focus after a button goes: the hint's first button if
+        // it still shows, else the Input editor.
+        const refocus = () => {
+            const next = el.hidden ? null : el.querySelector && el.querySelector('button');
             if (next) {
                 next.focus();
             } else if (typeof inputEditor !== 'undefined' && inputEditor && typeof inputEditor.focus === 'function') {
                 inputEditor.focus();
             }
+        };
+        if (move) {
+            textEl.textContent = EditorInputHints.sampleMoveText(move.group, move.moved);
+            button('Undo', `Put ${EditorInputHints.listNames(move.group)} back as separate inputs`, () => {
+                this.undoSampleMove();
+                refocus();
+            }, true);
+            button('OK', 'Keep them as samples', () => {
+                this.forgetSampleMove();
+                refocus();
+            });
+            return;
+        }
+        if (!group) {
+            textEl.textContent = '';
+            return;
+        }
+        textEl.textContent = EditorInputHints.sameCommandHintText(group);
+        button(`Move into ${group[0]} as samples`, `Each capture becomes one sample of ${group[0]}, its text unchanged; ${EditorInputHints.listNames(group.slice(1))} go${group.length > 2 ? '' : 'es'}. You can undo it`, () => {
+            this.moveIntoSamples(group);
+            refocus();
+        }, true);
+        button('Dismiss', 'Keep them as separate inputs', () => {
+            this.dismissedInputHints.delete(key);
+            this.dismissedInputHints.add(key);
+            this.saveStateToStorage();
+            this.updateInputHint();
+            refocus();
         });
-        el.append(dismiss);
+    }
+
+    /**
+     * moveIntoSamples is the same-command hint's move (#585): the inputs
+     * of group (tab order) become samples of the first, each capture one
+     * sample with its text unchanged (EditorSamples.moveIntoSamples); the
+     * other inputs go. The template isn't changed: when it routes a moved
+     * input by name (input="…"), a warning says so. The hint then offers
+     * Undo (undoSampleMove), which puts back the inputs exactly as they
+     * were, until the next edit of the inputs.
+     */
+    moveIntoSamples(group) {
+        const tabs = this.inputTabs;
+        if (!tabs || tabs.isSampleMode()) {
+            return;
+        }
+        const before = tabs.sampleSets();
+        const active = tabs.activeName();
+        let r;
+        try {
+            r = EditorSamples.moveIntoSamples(before, group);
+        } catch (err) {
+            this.showNotification(err.message, 'error');
+            return;
+        }
+        this.applySets(r.sets, r.target);
+        this.sampleMove = { before, active, group: group.slice(), moved: r.moved, target: r.target };
+        this.updateInputHint();
+        const routed = group.slice(1).filter(n => EditorInputs.templateMentionsInput(this.state.template, n));
+        if (routed.length) {
+            this.showNotification(`The template still routes input="${routed.join(', ')}", which ${routed.length === 1 ? 'is' : 'are'} now samples of ${r.target}; update it to ${r.target}`, 'warning');
+        } else {
+            this.showNotification(`Moved ${EditorInputHints.listNames(group.slice(1))} into ${r.target} as samples`, 'success');
+        }
+        if (this.state.template.trim().length >= 3) {
+            this.process();
+        }
+    }
+
+    /** undoSampleMove puts back the inputs a move into samples changed, exactly as they were. */
+    undoSampleMove() {
+        const m = this.sampleMove;
+        if (!m || !this.inputTabs || this.inputTabs.isSampleMode()) {
+            return;
+        }
+        this.sampleMove = null;
+        this.applySets(m.before, m.active);
+        this.updateInputHint();
+        this.showNotification(`Undone: ${EditorInputHints.listNames(m.group)} are separate inputs again`, 'info');
+        if (this.state.template.trim().length >= 3) {
+            this.process();
+        }
+    }
+
+    /** forgetSampleMove drops a move's Undo (the inputs were edited since). */
+    forgetSampleMove() {
+        if (this.sampleMove) {
+            this.sampleMove = null;
+            this.updateInputHint();
+        }
+    }
+
+    /** applySets replaces the scratch pad's inputs and samples, as a tab action does. */
+    applySets(sets, active) {
+        this.clearInputNavigation();
+        this.clearInputDecorations();
+        this.movingIntoSamples = true;
+        try {
+            this.inputTabs.setSets(sets, active);
+            this.onInputsChanged(this.inputTabs.values());
+        } finally {
+            this.movingIntoSamples = false;
+        }
+        this.buildInputNavigation();
     }
 
     /** showProblems selects the Problems tab, expanding Output if it is collapsed. */
@@ -2850,10 +3101,17 @@ class GottpEditor {
      * first. In library mode the one shown sample is the input; for a
      * multi-input parser, the input names a capture of the open set.
      */
-    revealInput(input, line, column = 1) {
+    revealInput(input, line, column = 1, sample) {
         this.expandPane('input');
-        if (this.inputTabs && input && input !== this.inputTabs.activeName() && this.inputTabs.hasTab(input)) {
-            this.inputTabs.select(input);
+        const tabs = this.inputTabs;
+        if (tabs && input && sample && typeof tabs.hasSample === 'function' && tabs.hasSample(input, sample)) {
+            // A sample of a scratch input (#585): its tab, then the sample.
+            if (input !== tabs.activeName()) {
+                tabs.select(input);
+            }
+            tabs.selectSample(sample, input);
+        } else if (tabs && input && input !== tabs.activeName() && tabs.hasTab(input)) {
+            tabs.select(input);
         }
         this.revealIn(typeof inputEditor !== 'undefined' ? inputEditor : null, line, column, column);
     }

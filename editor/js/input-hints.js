@@ -12,9 +12,9 @@
  *   allowlist, provenance, <doc>, XML), or "output" for a difference from
  *   the approved output. None with one input.
  * - sameCommandGroups finds inputs that look like captures of the same
- *   command, and sameCommandHintText is the hint about them. It's a hint
- *   only (#567): captures of one command belong together as samples in
- *   the parser library. Sample sets in the editor are planned (#585).
+ *   command, and sameCommandHintText is the hint about them: captures of
+ *   one command belong together as samples of one input (#585), which the
+ *   hint offers to move them into (app.js moveIntoSamples, with Undo).
  *
  * Every function here is pure. Loaded as a plain script in the editor
  * (window.EditorInputHints) and as a CommonJS module by
@@ -40,16 +40,25 @@
      *   - "Input a" with no order (no parse yet, or child templates, whose
      *     items aren't one per input).
      * commands maps an input name to its command, when it has one (a
-     * multi-input parser's declared inputs).
+     * multi-input parser's declared inputs). sample (#585) is the shown
+     * input's shown sample, {name, index, count}, when it has several: the
+     * label then names it ("Input a, sample s2 (2 of 3) → …"), and shows
+     * even with one input.
      */
-    function outputLabel(names, active, commands, order) {
+    function outputLabel(names, active, commands, order, sample) {
         const list = Array.isArray(names) ? names : [];
         const i = list.indexOf(active);
-        if (list.length < 2 || i < 0) {
+        // sample (#585): {name, index, count} of the shown input's shown
+        // sample, when the input has several; the output is that sample's.
+        const several = !!(sample && sample.count > 1 && sample.name);
+        if ((list.length < 2 && !several) || i < 0) {
             return null;
         }
         const cmd = commands && has(commands, active) && commands[active] ? String(commands[active]) : '';
-        const head = `Input ${active}${cmd && cmd !== active ? ` (${cmd})` : ''}`;
+        const head = `Input ${active}${cmd && cmd !== active ? ` (${cmd})` : ''}${several ? `, sample ${sample.name} (${sample.index + 1} of ${sample.count})` : ''}`;
+        if (list.length < 2) {
+            return { text: head, index: i, item: null, total: null };
+        }
         if (!Array.isArray(order)) {
             return { text: head, index: i, item: null, total: null };
         }
@@ -62,9 +71,12 @@
 
     /**
      * problemChip is a Problems row's chip, or null with fewer than two
-     * inputs:
-     *   {kind: 'input', input, index, text, title}: the problem is on one
-     *     of names (index 0-based), at p.line when it has one;
+     * inputs and no input of several samples (sampleCounts: {input: how
+     * many samples}, #585):
+     *   {kind: 'input', input, sample?, index, text, title}: the problem
+     *     is on one of names (index 0-based), at p.line when it has one;
+     *     on an input with several samples, on p.sample, and the chip
+     *     reads input/sample;
      *   {kind: 'template', text: 'template', title}: about the template
      *     itself;
      *   {kind: 'output', text: 'output', title}: a difference from the
@@ -73,17 +85,26 @@
      * single-command parser's sample, a multi-input parser's sample set)
      * is treated as having none.
      */
-    function problemChip(p, names) {
+    function problemChip(p, names, sampleCounts) {
         const list = Array.isArray(names) ? names : [];
-        if (list.length < 2 || !p) {
+        const counts = sampleCounts && typeof sampleCounts === 'object' ? sampleCounts : {};
+        // With one input, chips still tell its samples apart (#585).
+        const severalSamples = list.some(n => has(counts, n) && counts[n] > 1);
+        if ((list.length < 2 && !severalSamples) || !p) {
             return null;
         }
         const i = p.input ? list.indexOf(p.input) : -1;
         if (i >= 0) {
-            return {
-                kind: 'input', input: p.input, index: i, text: p.input,
-                title: `Input ${i + 1}: ${p.input}. Open it${p.line ? ` at line ${p.line}` : ''}`,
+            const sample = p.sample && has(counts, p.input) && counts[p.input] > 1 ? p.sample : '';
+            const text = sample ? `${p.input}/${sample}` : p.input;
+            const chip = {
+                kind: 'input', input: p.input, index: i, text,
+                title: `Input ${i + 1}: ${p.input}${sample ? `, sample ${sample}` : ''}. Open it${p.line ? ` at line ${p.line}` : ''}`,
             };
+            if (sample) {
+                chip.sample = sample;
+            }
+            return chip;
         }
         if (p.kind === 'diff') {
             return { kind: 'output', text: 'output', title: 'A difference from the approved output. Show it' };
@@ -254,12 +275,22 @@
      * sameCommandHintText is the hint shown for a same-command group: the
      * inputs look like captures of one command; inputs are for different
      * commands or sources, and captures of one command belong together as
-     * samples, which the parser library keeps. It's a hint only: there is
-     * no merge (#567). Editor sample sets are planned (#585); the text
-     * doesn't promise them.
+     * samples of one input (#585), each parsed on its own. The hint offers
+     * the move (app.js moveIntoSamples) and Dismiss.
      */
     function sameCommandHintText(group) {
-        return `${listNames(group)} look like captures of the same command. Inputs are for different commands or sources; captures of one command belong together as samples. Keep them as samples in the parser library (gottp sample add, or the library's Samples).`;
+        return `${listNames(group)} look like captures of the same command. Inputs are for different commands or sources; captures of one command belong together as samples of one input, each parsed on its own.`;
+    }
+
+    /**
+     * sampleMoveText is the hint's text right after a move into samples:
+     * what moved, under which sample names (moved: [{from, sample, name}],
+     * EditorSamples.moveIntoSamples), and that Undo puts it back.
+     */
+    function sampleMoveText(group, moved) {
+        const g = Array.isArray(group) ? group : [];
+        const list = (Array.isArray(moved) ? moved : []).map(m => (m.name === m.from ? m.name : `${m.from} as ${m.name}`));
+        return `Moved ${listNames(g.slice(1))} into ${g[0]} as samples (${list.join(', ')}), each capture's text unchanged. Undo puts them back as separate inputs.`;
     }
 
     const api = {
@@ -271,6 +302,7 @@
         groupKey,
         listNames,
         sameCommandHintText,
+        sampleMoveText,
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
