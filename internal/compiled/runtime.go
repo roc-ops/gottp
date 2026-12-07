@@ -50,7 +50,12 @@ type Runtime struct {
 	yangValidated     map[*compiler.CompiledGroup]bool  // groups with a validation result in this parse
 	// yangCanon maps a map YANG validated (a copy, a merged dict's view)
 	// to the map in the results it stands for (canonOf).
-	yangCanon    mapTable[map[string]interface{}]
+	yangCanon mapTable[map[string]interface{}]
+	// yangNull holds the dicts with a "_" key a null segment of a group's
+	// path made, and nullChecks the checks of such keys pending
+	// (yang_nullkey.go).
+	yangNull     mapTable[*nullKeyOwner]
+	nullChecks   []*nullCheck
 	keyFields    map[string][]string    // group name -> key field names (from keys= attribute)
 	recordedVars map[string]interface{} // global recorded variables (from record() function)
 	cerberus     *cerberusCache         // the Cerberus schemas this parse checked
@@ -1041,6 +1046,7 @@ func (r *Runtime) finishGroup(finish groupFinish) (interface{}, error) {
 		return nil, err
 	}
 	r.validateYANG(jobs)
+	r.checkNullKeys()
 	return result, nil
 }
 
@@ -1080,7 +1086,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary}))
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1355,6 +1361,9 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 			fs.pathVals.note(yrec, fs.pathVals.of(m))
 		}
 		fs.noteYANG(yrec, smr)
+	}
+	if saved {
+		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr)
 	}
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)

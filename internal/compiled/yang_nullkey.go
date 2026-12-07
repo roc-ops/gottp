@@ -1,0 +1,143 @@
+package compiled
+
+import (
+	"fmt"
+
+	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/yang"
+)
+
+// A '_' segment of a group's path (a null segment) merges the group's
+// records into the element at the path before it. Where that element
+// doesn't exist yet, TTP's list_to_dict_fwd makes it with the rest of the
+// path below it, '_' included as a key, so the output holds a stray "_"
+// key there: "system._" gives {"system": {"_": {}, ...}}, "system._*"
+// "_": [], and "a._.b" "_": {"b": {}} (dictByPath). Wherever a bound
+// group's check sees such a key and the schema doesn't define '_' there,
+// it is a yang-warning (which fails gate 2), as any field the schema
+// doesn't define is, but its message says where the key comes from: the
+// '_' segment of the group's path, so the path is what to change (#709).
+//
+// After each save at a path with a null segment, the runtime notes the
+// dicts that hold a "_" key the segment would make (nullKeys), whichever
+// group made it. A check that sees the key (the dict a "**" path merged
+// into, a parent group's record, a lineless group's map) then reports it
+// with that message (nullKeyMessage). A bound group whose records merge
+// into the dict that holds the key ("system._", "system._*") validates
+// its records as they were parsed, which don't hold it, so the dict's key
+// is checked for it besides (nullChecks, checkNullKeys); when a check
+// above also sees it, the copy is dropped (yang.DedupeResults).
+//
+// A key outside every bound group's data (a "_" in the middle of a top
+// group's path puts it above the node the group binds) isn't checked, as
+// gate 2 checks nothing there.
+
+// nullKeyOwner is the group whose path made a dict's "_" key.
+type nullKeyOwner struct {
+	group string
+}
+
+// nullCheck is the check of the "_" key of holder for a bound group whose
+// records merge into holder: key is the group's key in the validation
+// results, path its yang= path, and smr the record that noted it (nil
+// when source maps are off), which locates the finding.
+type nullCheck struct {
+	key, path string
+	group     *compiler.CompiledGroup
+	holder    map[string]interface{}
+	smr       *smRecord
+}
+
+// nullSegments returns the indexes in parts of the null segments, as
+// walkKeys reads them: a "_" taken as a key after another isn't one.
+func nullSegments(parts []pathPart) []int {
+	var at []int
+	for i := 0; i < len(parts); i++ {
+		if parts[i].key == "_" {
+			at = append(at, i)
+			i++
+		}
+	}
+	return at
+}
+
+// noteNullKeys notes, after group (whose key in the validation results is
+// key, and yang= path yangPath, "" when unbound) saved a record at parts
+// below root, the dicts holding a "_" key a null segment of parts made
+// (nullKeyOwner), and the checks the group needs of them (nullCheck).
+func (r *Runtime) noteNullKeys(group *compiler.CompiledGroup, key, yangPath string, root map[string]interface{}, parts []pathPart, smr *smRecord) {
+	if r.yangValidator == nil {
+		return
+	}
+	segs := nullSegments(parts)
+	if len(segs) == 0 {
+		return
+	}
+	depth := len(walkKeys(parts))
+	for _, i := range segs {
+		if i == 0 {
+			continue // TTP drops a leading '_': it makes no key
+		}
+		holder := lastMapAt(root, parts[:i])
+		if holder == nil {
+			continue
+		}
+		if _, ok := holder["_"]; !ok {
+			continue // the element existed: the segment made no key
+		}
+		if _, ok := r.yangNull.get(holder); !ok {
+			r.yangNull.set(holder, &nullKeyOwner{group: group.Name})
+		}
+		// The group's records merge into holder when no key follows the
+		// segment.
+		if yangPath == "" || len(walkKeys(parts[:i])) != depth {
+			continue
+		}
+		seen := false
+		for _, c := range r.nullChecks {
+			if c.key == key && c.group == group && mapID(c.holder) == mapID(holder) {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			r.nullChecks = append(r.nullChecks, &nullCheck{key: key, path: yangPath, group: group, holder: holder, smr: smr})
+		}
+	}
+}
+
+// nullKeyMessage is the message for a field '_' the schema doesn't define
+// in holder (a map a check validated) when a null segment made it, else
+// "" (yang.RecordOptions.NullKey).
+func (r *Runtime) nullKeyMessage(holder map[string]interface{}) string {
+	o, ok := r.yangNull.get(r.canonOf(holder))
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group '%s', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema", o.group)
+}
+
+// checkNullKeys runs the pending nullChecks whose dict still holds its
+// "_" key, adding their findings to the validation results.
+func (r *Runtime) checkNullKeys() {
+	if r.yangValidator == nil || len(r.nullChecks) == 0 {
+		return
+	}
+	for _, c := range r.nullChecks {
+		if _, ok := c.holder["_"]; !ok {
+			continue
+		}
+		msg := r.nullKeyMessage(c.holder)
+		if msg == "" {
+			continue
+		}
+		var sms []*smRecord
+		if c.smr != nil {
+			sms = []*smRecord{c.smr}
+		}
+		if res := r.yangValidator.ValidateNullKey(c.path, c.group.Name, c.holder, msg, yangLocator(sms)); res != nil {
+			r.validationResults[c.key] = yang.MergeResults(r.validationResults[c.key], res)
+		}
+	}
+	r.nullChecks = nil
+}
