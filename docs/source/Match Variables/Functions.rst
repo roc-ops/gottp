@@ -112,7 +112,7 @@ Action functions transform match results into desired state.
    * - ``dns``, ``rdns`` ✅
      - DNS forward and reverse lookups; they need network access
    * - ``geoip_lookup``
-     - A placeholder: gives empty fields for every IP, with or without a database, and turns the value into a dict (into an empty string for a single field name, such as ``geoip_lookup("city")``). TTP leaves the value unchanged without a database
+     - Not supported: TTP looks the address up in a MaxMind GeoIP2 database, which gottp doesn't port (`#698 <https://github.com/roc-ops/gottp/issues/698>`_). The compile warns, and a parse that runs it fails with an error naming ``geoip_lookup`` and #698, rather than give a value. A custom match function of the name replaces it
    * - ``gpvlookup`` ✅
      - ``gpvlookup(name, add_field=False, record=False, multimatch=False)``: the table ``name`` maps keys to lists of glob patterns (``fnmatch``); the match becomes the list of the first key with a pattern that matches it or, with ``multimatch=True``, of every matching key; ``add_field`` adds the list as that field instead, and ``record`` saves it in that template variable, as in TTP (`#328 <https://github.com/roc-ops/gottp/issues/328>`_). Keys are taken in the table's written order, as for ``rlookup``
    * - ``to_unicode`` ✅

@@ -122,10 +122,10 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 ## Features Requiring External Dependencies
 
 ### GeoIP Lookup
-- **gottp:** `geoip_lookup` is a placeholder. It returns empty fields for every IP, with or without a database (the `database=` argument is ignored), and changes the value's shape: `ip {{ ip | geoip_lookup("country") }}` on `ip 8.8.8.8` gives `{"ip": {"country_code": "", "country_name": "", "ip": "8.8.8.8"}}`.
-- **Python TTP 0.10.1:** leaves the value unchanged without a database: `{"ip": "8.8.8.8"}`.
-- **Test Status**: Skipped in comparison tests
-- **Issue:** [#427](https://github.com/roc-ops/gottp/issues/427).
+- **gottp:** `geoip_lookup` is not supported. It fails loudly, as other features gottp doesn't port do: the compile warns (`match function "geoip_lookup" is not supported by gottp: Python TTP looks the address up in a MaxMind GeoIP2 database, which gottp doesn't port (#698); the parse fails`), and a parse that runs it fails with that error rather than give a value. A template whose `geoip_lookup` line never matches still parses. A custom match function named `geoip_lookup` replaces it. Given in `CompileOptions.Functions` or through `PythonParser.AddFunction` it also removes the warning; given only in `ParseOptions.Functions` the parse uses it but the compile warning stays, as for any function not known at compile time. Before #427 it was a placeholder that returned empty fields for every IP and changed the value's shape.
+- **Python TTP 0.10.1:** looks the address up in a GeoIP2 database (with `geoip2`) and leaves the value unchanged when it can't.
+- **Test status:** `TestGeoipLookupFailsLoudly`, `TestGeoipLookupNotRun`, `TestGeoipLookupCustomFunction`.
+- **Issue:** [#427](https://github.com/roc-ops/gottp/issues/427) (fails loudly); the port is [#698](https://github.com/roc-ops/gottp/issues/698).
 
 ### Database and URL loaders
 - **gottp:** not available: no template attribute loads data from a database or an HTTP URL. An `<input>`'s `url` names files, as in TTP. Pass other data to `Parse` instead.
