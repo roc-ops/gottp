@@ -435,3 +435,20 @@ host {{ name }}
 		})
 	}
 }
+
+// Under a "**" child, the entry is the merge's dict, no record's own: the
+// parent's finding about its key is at the line the record that made the
+// entry captured it, and one about another value has no line.
+func TestGate2DynamicPathVarParentFindingLineMerged(t *testing.T) {
+	tmpl := `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="port.{{ id }}**" yang="` + pvSys + `/port">
+  port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 300 rx 6\n"}})
+	wantGroupFindingAt(t, res, "system", "id", "out of range", 3)
+	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 4 rx 99999\n"}})
+	wantGroupFindingAt(t, res, "system", "rx", "out of range", 0)
+}

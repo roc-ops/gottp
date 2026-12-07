@@ -1,6 +1,7 @@
 package compiled
 
 import (
+	"github.com/roc-ops/gottp/internal/yang"
 	"regexp"
 	"slices"
 	"strings"
@@ -25,6 +26,13 @@ var wholeVarSegRe = regexp.MustCompile(`^\{\{\s*(\S+?)\s*\}\}(\**)$`)
 type dynKeyMap struct {
 	name string
 	vals map[string]interface{}
+}
+
+// dynEntry is the variable whose value keys an entry of a map a dynamic
+// segment made, and the record whose save made the entry.
+type dynEntry struct {
+	name string
+	rec  *smRecord
 }
 
 // pathVarsChecked is the variables of the path segs that YANG validates
@@ -78,7 +86,12 @@ func (r *Runtime) pathVarValues(segs []string, m, vars map[string]interface{}) m
 // formed path); vals is pathVarValues before the path was formed. A
 // segment with "*" makes a list at its key, not an entry, and is left
 // out; so is the first segment, whose map is the results.
-func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}) {
+//
+// smr is the saved record's smRecord (nil when source maps are off): the
+// entry each segment made at its key is noted with it, the first time,
+// so a finding about the entry's key is located where that record
+// captured it (locateIn).
+func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}, smr *smRecord) {
 	if len(vals) == 0 || len(segs) != len(parts) {
 		return
 	}
@@ -107,6 +120,11 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 		}
 		if _, seen := d.vals[parts[i].key]; !seen {
 			d.vals[parts[i].key] = v
+		}
+		if smr != nil {
+			if entry := lastMapAt(root, parts[:i+1]); entry != nil && r.yangDynEntry.at(entry) == nil {
+				r.yangDynEntry.set(entry, &dynEntry{name: sub[1], rec: smr})
+			}
 		}
 	}
 }
@@ -144,4 +162,23 @@ func (r *Runtime) notePathVars(list, recs []map[string]interface{}) {
 // back (notePathVars).
 func (r *Runtime) isPathVar(holder map[string]interface{}, field string) bool {
 	return slices.Contains(r.yangRestored.at(holder), field)
+}
+
+// locateIn is RecordOptions.LocateIn: where field of the record holder,
+// stored in the results as itself, came from (smRecord.position), or
+// false when source maps are off or holder is no record's map.
+func (r *Runtime) locateIn(holder map[string]interface{}, field string) (yang.Position, bool) {
+	if r.smObs == nil {
+		return yang.Position{}, false
+	}
+	if rec := r.smObs.owners.at(holder); rec != nil {
+		return rec.position(field)
+	}
+	// An entry that is no record's own map (a "**" merge's, or one above
+	// the record): only its key is located, where the record that made it
+	// captured the variable.
+	if d := r.yangDynEntry.at(holder); d != nil && field == d.name {
+		return d.rec.position(field)
+	}
+	return yang.Position{}, false
 }

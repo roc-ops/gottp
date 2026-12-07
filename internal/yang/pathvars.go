@@ -106,31 +106,35 @@ func (w *walker) alias(s scope, name string) (*yang.Entry, bool) {
 // keyedEntries reports whether m, the value of the list node entry, is a
 // map a dynamic path segment made (RecordOptions.DynamicKeys) whose
 // variable is entry's one key, and if so returns its entries, in key
-// order, each with its key leaf filled from the variable's value. Any
-// value that is not a map is returned as is.
-func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) ([]interface{}, bool) {
+// order, each with its key leaf filled from the variable's value, and
+// the entries' own maps in the data (nil for a value that is no map),
+// which their findings are located in. Any value that is not a map is
+// returned as is.
+func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) ([]interface{}, []map[string]interface{}, bool) {
 	if w.dynKeys == nil || !entry.IsList() {
-		return nil, false
+		return nil, nil, false
 	}
 	keys := keyNames(entry)
 	if len(keys) != 1 {
-		return nil, false
+		return nil, nil, false
 	}
 	name, vals, ok := w.dynKeys(m)
 	if !ok || name != keys[0] {
-		return nil, false
+		return nil, nil, false
 	}
 	mk := make([]string, 0, len(m))
 	for k := range m {
 		if _, ok := vals[k]; !ok {
-			return nil, false // a key no dynamic segment made
+			return nil, nil, false // a key no dynamic segment made
 		}
 		mk = append(mk, k)
 	}
 	sort.Strings(mk)
 	out := make([]interface{}, 0, len(mk))
+	origs := make([]map[string]interface{}, 0, len(mk))
 	for _, k := range mk {
 		e, ok := m[k].(map[string]interface{})
+		origs = append(origs, e)
 		if !ok {
 			out = append(out, m[k])
 			continue
@@ -145,7 +149,7 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) ([]in
 		}
 		out = append(out, e)
 	}
-	return out, true
+	return out, origs, true
 }
 
 // checkAliasType checks the type of the path value name of a record

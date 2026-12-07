@@ -56,6 +56,7 @@ type Runtime struct {
 	// segment made (yang_pathvars.go).
 	yangRestored mapTable[[]string]
 	yangDynKeys  mapTable[*dynKeyMap]
+	yangDynEntry mapTable[*dynEntry]
 	// yangNull holds the dicts with a "_" key a null segment of a group's
 	// path made, and nullChecks the checks of such keys pending
 	// (yang_nullkey.go).
@@ -1091,7 +1092,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, DynamicKeys: r.dynKeys}))
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, DynamicKeys: r.dynKeys, LocateIn: r.locateIn}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1380,7 +1381,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	}
 	if saved {
 		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr, pre)
-		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals)
+		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr)
 	}
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)
