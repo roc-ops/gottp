@@ -265,10 +265,8 @@ func TestYANGRecordsAsParsedKeepChildData(t *testing.T) {
 					// port** merges both ports into one entry, whose
 					// state is then a list of two: the schema has a
 					// container there (#682). Each record as parsed
-					// holds the merged state.
-					for i := range 2 {
-						want = append(want, fmt.Sprintf("state: Field 'state' is a container, which holds one instance, but its value is a list of 2 entries in item %d", i))
-					}
+					// holds the merged state, which is reported once.
+					want = append(want, "state: Field 'state' is a container, which holds one instance, but its value is a list of 2 entries in item 0")
 				}
 				for _, vr := range vrs {
 					wantErrors(t, vr, want...)

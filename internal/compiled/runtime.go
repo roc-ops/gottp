@@ -1065,8 +1065,10 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		// A top group's list entries are counted per place in the
 		// results (yang_counts.go), not here.
 		counted := j.key == j.group.Name && r.yangCounted[j.group]
+		// A container's instances are checked in the results, after
+		// merges (yang_counts.go), not by counting the records.
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted}))
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: true}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1323,7 +1325,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 		fs.noteYANG(yrec, smr)
 	}
 	if saved && fs.notes {
-		fs.r.noteYANGPlace(fs.group, fs.results, parts, fs.counts, fs.placeholder)
+		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)
 	}
 	return err == nil, err
 }

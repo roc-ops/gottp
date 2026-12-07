@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/parser"
 )
 
@@ -69,7 +70,7 @@ func TestGate2ContainerBound(t *testing.T) {
 		{"nested list entry type", "host r1 mtu 1500\n  limit 7\n  limit abc\n", sysPath + "/limits", "mtu", "expected int16"},
 		// Two records of the group bound to the container: the output
 		// has a list where the schema has a container.
-		{"list for container", "host r1 mtu 1500\nhost r2 mtu 1400\n", sysPath, "", "names container 'system', which holds one instance, but the group has 2 records"},
+		{"list for container", "host r1 mtu 1500\nhost r2 mtu 1400\n", sysPath, "", "Container 'system' is a list of 2 entries in the results at 'system'"},
 		{"list for container entry range", "host r1 mtu 1500\nhost r2 mtu 99999\n", sysPath, "mtu", "out of range in item 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,5 +102,125 @@ func TestGate2ContainerBoundStandard(t *testing.T) {
 			res := stdGate2(t, loadBound(t, boundFolder(stdTemplate, bad, "", b), mods))
 			wantYANGError(t, res, tc.path, tc.field, tc.msg)
 		})
+	}
+}
+
+// shapeSchema has a container at the top and one in each entry of a list,
+// for the shape of the results gate 2 checks a container's instances in.
+const shapeSchema = `module example-os-1-2-3-a-show-interfaces-brief {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:example-os:1-2-3-a:show-interfaces-brief";
+  prefix sib;
+  revision 2026-12-01;
+  container system {
+    config false;
+    leaf name { type string; }
+    leaf domain { type string; }
+    leaf mtu { type int16; }
+  }
+  container cpus {
+    config false;
+    list cpu {
+      key id;
+      leaf id { type uint8; }
+      container load { leaf pct { type uint8 { range "0..100"; } } }
+    }
+  }
+}
+`
+
+const shapeMod = "example-os-1-2-3-a-show-interfaces-brief"
+
+// A container's instances are judged in the results after merges, not by
+// the records as parsed: a "**" path merges its records into one dict,
+// which is the container's one instance (#682 review).
+func TestGate2ContainerMergedRecordsPass(t *testing.T) {
+	for _, tc := range []struct{ name, template, sample string }{
+		{"top", `<group name="system**" yang="` + shapeMod + `:system">
+hostname {{ name | _start_ }}
+domain {{ domain | _start_ }}
+</group>
+`, "hostname r1\nfoo\ndomain x.com\n"},
+		{"child", `<group name="cpus*" yang="` + shapeMod + `:cpus/cpu">
+cpu {{ id | to_int }}
+<group name="load**" yang="` + shapeMod + `:cpus/cpu/load">
+ load {{ pct | to_int | _start_ }}
+</group>
+</group>
+`, "cpu 1\n load 5\n load 30\ncpu 2\n load 6\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fixture{template: tc.template, schema: shapeSchema, samples: map[string]string{"a": tc.sample}}
+			if res := gate2(t, f); !res.Passed {
+				t.Fatalf("want pass, got:\n%s", describe(res.Failures))
+			}
+		})
+	}
+}
+
+// A child group bound to a container in a list entry, under a parent group
+// that isn't bound: its records saved in one parent record are of one
+// instance, so two of them there are a list where the container is.
+func TestGate2ContainerChildOfUnboundParent(t *testing.T) {
+	tmpl := `<group name="cpus*">
+cpu {{ id | to_int }}
+<group name="load" yang="` + shapeMod + `:cpus/cpu/load">
+ load {{ pct | to_int }}
+</group>
+</group>
+`
+	f := fixture{template: tmpl, schema: shapeSchema, samples: map[string]string{"a": "cpu 1\n load 5\ncpu 2\n load 6\n"}}
+	// The parent isn't bound, so gate 2 wants it covered: bind it to the
+	// list, and the child to the container in its entries.
+	f.template = strings.Replace(tmpl, `<group name="cpus*">`, `<group name="cpus*" yang="`+shapeMod+`:cpus/cpu">`, 1)
+	if res := gate2(t, f); !res.Passed {
+		t.Fatalf("want pass, got:\n%s", describe(res.Failures))
+	}
+
+	// ParseWithValidation, where an unbound parent is allowed.
+	ct, err := gottp.CompileTemplate(tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := ct.ParseWithValidation(gottp.Inputs{"Default_Input": "cpu 1\n load 5\n load 30\ncpu 2\n load 6\n"}, nil, &gottp.ParseOptions{YANGModules: &gottp.YANGModules{Modules: map[string]string{shapeMod: shapeSchema}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vr := pr.ValidationResults["load[0]"]
+	if vr == nil || vr.Valid || len(vr.Errors) != 1 || !strings.Contains(vr.Errors[0].Message, "Container 'load' is a list of 2 entries in the results at 'cpus.load'") {
+		t.Fatalf("want load[0] to fail as a list where container load is, got %+v", pr.ValidationResults)
+	}
+	if vr := pr.ValidationResults["load[1]"]; vr == nil || !vr.Valid {
+		t.Fatalf("want load[1] (one record) valid, got %+v", vr)
+	}
+
+	// With "load**" the two records merge into one dict: valid.
+	ct, err = gottp.CompileTemplate(strings.Replace(tmpl, `name="load"`, `name="load**"`, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err = ct.ParseWithValidation(gottp.Inputs{"Default_Input": "cpu 1\n load 5\n load 30\ncpu 2\n load 6\n"}, nil, &gottp.ParseOptions{YANGModules: &gottp.YANGModules{Modules: map[string]string{shapeMod: shapeSchema}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, vr := range pr.ValidationResults {
+		if !vr.Valid {
+			t.Errorf("merged: want %s valid, got %v", k, vr.Errors)
+		}
+	}
+}
+
+// A leaf has one value: a list of values (joinmatches) where the schema
+// has a leaf, not a leaf-list, fails, naming the path.
+func TestGate2LeafGivenAList(t *testing.T) {
+	tmpl := `<group name="system" yang="` + shapeMod + `:system">
+hostname {{ name }}
+ mtu {{ mtu | to_int | joinmatches }}
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: shapeSchema, samples: map[string]string{"a": "hostname r1\n mtu 1500\n mtu 99\n"}})
+	wantYANGError(t, res, shapeMod+":system", "mtu", "is a leaf, which holds one value, but its value is a list of 2 values")
+	if res := gate2(t, fixture{template: tmpl, schema: shapeSchema, samples: map[string]string{"a": "hostname r1\n mtu 1500\n"}}); !res.Passed {
+		t.Fatalf("one value: want pass, got:\n%s", describe(res.Failures))
 	}
 }

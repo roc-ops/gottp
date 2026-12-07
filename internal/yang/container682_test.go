@@ -47,3 +47,34 @@ func TestContainerShapes(t *testing.T) {
 	// A list's records are its entries.
 	assertValid(t, v.Validate([]map[string]interface{}{{"id": 1}, {"id": 2}}, "t-cont:cpu", "cpu*"))
 }
+
+// A leaf has one value: a list where the schema has a leaf is an error;
+// RFC 7951's [null] for an empty leaf and a leaf-list's list are not.
+func TestLeafGivenAList(t *testing.T) {
+	v := newTestValidator(t, "t-leaf", `module t-leaf { namespace "urn:t:leaf"; prefix tl;
+  container c { leaf mtu { type int16; } leaf flag { type empty; } leaf-list tags { type string; } } }`)
+	r := v.Validate(map[string]interface{}{"mtu": []interface{}{1500, 99}}, "t-leaf:c", "c")
+	assertInvalid(t, r, "mtu", "is a leaf, which holds one value, but its value is a list of 2 values")
+	assertValid(t, v.Validate(map[string]interface{}{"mtu": 1500, "flag": []interface{}{nil}, "tags": []interface{}{"a", "b"}}, "t-leaf:c", "c"))
+}
+
+// A list of objects in Go's []map[string]interface{} is a list like
+// []interface{}: one in place of a list is its entries, one in place of a
+// container is a list there (#682 review, N1).
+func TestTypedListOfObjects(t *testing.T) {
+	v := newTestValidator(t, "t-cont", containerYANG)
+	assertValid(t, v.Validate(map[string]interface{}{"port": []map[string]interface{}{{"name": "a"}}}, "t-cont:sys", "sys"))
+	assertInvalid(t, v.Validate(map[string]interface{}{"port": []map[string]interface{}{{"name": "a", "mtu": 99999}}}, "t-cont:sys", "sys"), "mtu", "out of range")
+	assertInvalid(t, v.Validate(map[string]interface{}{"limits": []map[string]interface{}{{"mtu": 1}, {"mtu": 2}}}, "t-cont:sys", "sys"), "limits", "is a container, which holds one instance, but its value is a list of 2 entries")
+}
+
+// With Shaped, the caller checks a container's instances in the results,
+// so the records' count isn't checked: a "**" path merges them.
+func TestShapedSkipsTheRecordCount(t *testing.T) {
+	v := newTestValidator(t, "t-cont", containerYANG)
+	r := v.ValidateRecordsWith([]map[string]interface{}{{"mtu": 1}, {"mtu": 99999}}, "t-cont:sys", "sys**", RecordOptions{Shaped: true})
+	if len(r.Errors) != 1 {
+		t.Fatalf("want only the range error, got: %s", formatErrors(r))
+	}
+	assertInvalid(t, r, "mtu", "out of range in item 1")
+}

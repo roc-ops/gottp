@@ -297,16 +297,10 @@ func TestPatternAcceptsMatchingValues(t *testing.T) {
 
 func TestPatternRE2CannotExpressIsReported(t *testing.T) {
 	v := newTestValidator(t, "t-pat", patternYANG)
-	items := []map[string]interface{}{
-		{"xml-name": "a", "block": "a"},
-		{"xml-name": "b", "block": "b"},
-	}
+	// One record: c is a container, which has one instance (#682).
+	items := []map[string]interface{}{{"xml-name": "a", "block": "a"}}
 	r := v.Validate(items, "t-pat:c", "g")
-	// Unknown, not wrong: the only error is that c, a container, has two
-	// records (#682).
-	if len(r.Errors) != 1 || !strings.Contains(r.Errors[0].Message, "names container 'c', which holds one instance, but the group has 2 records") {
-		t.Errorf("want only the container's record count error, got: %s", formatErrors(r))
-	}
+	assertValid(t, r) // unknown, not wrong
 	for _, field := range []string{"xml-name", "block"} {
 		n := 0
 		for _, w := range r.Warnings {
