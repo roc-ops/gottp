@@ -798,6 +798,7 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	r.earlierResult = nil
 	// Every record is saved: count the entries of the yang= groups' lists.
 	r.checkYANGCounts(nil)
+	r.checkNullKeys()
 	if obs != nil {
 		obs.build(sourceMap, getResultsMap)
 		r.smObs = nil
@@ -1087,6 +1088,7 @@ func (r *Runtime) parseDatumGroupsWithOutputs(groups []*compiler.CompiledGroup, 
 		}
 		// The group's results are saved; its outputs replace them.
 		r.checkYANGCounts(own[i])
+		r.checkNullKeys()
 		// TTP adds an item for a group whose patterns matched, even when
 		// its records were all filtered out.
 		if !matched[i] && len(own[i]) == 0 {

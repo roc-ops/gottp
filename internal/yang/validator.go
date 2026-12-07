@@ -126,11 +126,15 @@ type RecordOptions struct {
 	// same value: DedupeResults may drop such a finding as a copy, never
 	// another (#710).
 	Secondary func(item int, field string) bool
+	// NullKey, when set, is the message for a field '_' the schema doesn't
+	// define in the data node holder: a key a '_' segment of a group's
+	// path left in the output (#709). "" keeps the usual message.
+	NullKey func(holder map[string]interface{}) string
 }
 
 // ValidateRecordsWith is ValidateRecords with its options in o.
 func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
-	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, root: yangPath, res: &ValidationResult{
+	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -269,6 +273,7 @@ type walker struct {
 	// DedupeResults, and secondary RecordOptions.Secondary.
 	depth     int
 	secondary func(item int, field string) bool
+	nullKey   func(holder map[string]interface{}) string // RecordOptions.NullKey
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -759,7 +764,13 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 		if !exists {
 			// Field not in schema - this might be okay if schema allows additional fields
 			// For now, we'll just warn
-			w.warn(s, name, fmt.Sprintf("Field '%s' not defined in YANG schema", name), false)
+			msg := fmt.Sprintf("Field '%s' not defined in YANG schema", name)
+			if name == "_" && w.nullKey != nil {
+				if m := w.nullKey(data); m != "" {
+					msg = m
+				}
+			}
+			w.warn(s, name, msg, false)
 			continue
 		}
 

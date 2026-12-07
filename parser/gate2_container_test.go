@@ -256,7 +256,9 @@ hostname {{ name }} mtu {{ mtu | to_int }}
 
 // A path with a null segment ('_') merges each record into the one dict
 // at the path before it (the results for "_"), so its records are one
-// instance of the container, judged there (#682 round 3, B-1).
+// instance of the container, judged there (#682 round 3, B-1). "a._" and
+// "a*._" also leave a "_" key in that dict, which is reported (#709): it
+// is the only finding.
 func TestGate2ContainerNullPathMerges(t *testing.T) {
 	for _, name := range []string{"_", "a._", "a*._"} {
 		t.Run(name, func(t *testing.T) {
@@ -265,9 +267,14 @@ hostname {{ name | _start_ }}
 domain {{ domain | _start_ }}
 </group>
 `
-			if res := gate2(t, fixture{template: tmpl, schema: shapeSchema, samples: map[string]string{"a": "hostname r1\ndomain x\n"}}); !res.Passed {
-				t.Fatalf("want pass, got:\n%s", describe(res.Failures))
+			res := gate2(t, fixture{template: tmpl, schema: shapeSchema, samples: map[string]string{"a": "hostname r1\ndomain x\n"}})
+			if name == "_" {
+				if !res.Passed {
+					t.Fatalf("want pass, got:\n%s", describe(res.Failures))
+				}
+				return
 			}
+			wantNullKey(t, res, shapeMod+":system", name, 1)
 		})
 	}
 }

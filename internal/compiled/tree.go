@@ -744,6 +744,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if merges {
 		snap = t.mergedYANG.before(tg.cg, lastMapAt(t.results, parts))
 	}
+	pre := t.r.nullKeysBefore(t.results, parts, m)
 	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
 	}
@@ -760,13 +761,16 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if noteYANG {
 		t.pathVals.note(yrec, taken)
 	}
-	if t.r.notesPlaces() {
-		counts := tg == t.top && t.r.countsPlaces(tg.cg, tg.path)
+	if t.r.yangValidator != nil {
 		key := tg.cg.Name
 		if tg.parent != nil {
 			key = fmt.Sprintf("%s[%d]", tg.cg.Name, t.parentIndex(tg))
 		}
-		t.r.noteYANGPlace(tg.cg, key, t.results, parts, counts, tg == t.top && t.topDefault)
+		t.r.noteNullKeys(tg.cg, key, tg.yang, t.results, parts, smr, pre)
+		if t.r.notesPlaces() {
+			counts := tg == t.top && t.r.countsPlaces(tg.cg, tg.path)
+			t.r.noteYANGPlace(tg.cg, key, t.results, parts, counts, tg == t.top && t.topDefault)
+		}
 	}
 	if t.topLevel(tg) {
 		t.top0 = append(t.top0, m)
@@ -1479,6 +1483,11 @@ func listToDictFwd(parts []pathPart, ik *IntKeys) (map[string]interface{}, error
 	var inner interface{}
 	if parts[0].formatter == "*" && len(parts) == 1 {
 		inner = []interface{}{}
+		if name == "_" {
+			// A backing array of its own, so the stray "_" list a null
+			// segment makes has an identity (nullValueID).
+			inner = make([]interface{}, 0, 1)
+		}
 	} else {
 		sub, err := listToDictFwd(parts[1:], ik)
 		if err != nil {
