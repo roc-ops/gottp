@@ -3052,9 +3052,17 @@
     function optionalTail(group, indent, parts) {
         const sig = p => (p.lit !== undefined ? `l:${p.lit.replace(/,$/, '')}` : `c:${p.type || ''}|${p.re || ''}|${p.prefix || ''}|${p.suffix || ''}|${!!p.span}`);
         const mine = parts.map(sig);
-        const known = (group.tailLines = group.tailLines || []);
+        // (Lines that may pair share their indent and first two parts, the
+        // shorter line's two literal words at least: one bucket each, so a
+        // group of thousands of label lines isn't compared pair by pair,
+        // #523's 16,000 label lines.)
+        if (mine.length < 2) return;
+        const tails = (group.tailLines = group.tailLines || new Map());
+        const key = `${indent}\u0000${mine[0]}\u0000${mine[1]}`;
+        if (!tails.has(key)) tails.set(key, []);
+        const known = tails.get(key);
         for (const o of known) {
-            if (o.indent !== indent || o.sig.length === mine.length) continue;
+            if (o.sig.length === mine.length) continue;
             const [short, long] = o.sig.length < mine.length ? [o.sig, mine] : [mine, o.sig];
             if (short.filter(s => s.startsWith('l:')).length < 2 || !short.every((s, k) => s === long[k])) continue;
             // (Each shared value labelled: a literal word right after
