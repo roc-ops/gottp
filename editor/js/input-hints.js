@@ -300,8 +300,8 @@
      * worked out against the inputs as they are now): add them to the
      * input they came from, which keeps its current samples and shown
      * text, or bring them back as a new input under the name given (the
-     * input was renamed or deleted there). heavy: they are over the
-     * storage budget, and are waiting to be answered.
+     * input was renamed or deleted there). heavy: when they are over the
+     * storage budget, how many characters are waiting to be answered.
      */
     function sampleRestoreText(offers, targets, heavy) {
         const list = Array.isArray(offers) ? offers : [];
@@ -317,7 +317,9 @@
             notes.push(` ${t.from} was renamed or deleted there: ${t.into === t.from ? 'they come back as a new input of that name' : `they come back as a new input, ${t.into}, since ${t.from} is now another input`}.`);
         }
         if (heavy) {
-            notes.push(' They take a lot of this browser\'s storage: answer this to free it.');
+            // heavy: how many characters wait (a number), or true.
+            const n = typeof heavy === 'number' ? ` (${heavy.toLocaleString('en-US')} characters waiting)` : '';
+            notes.push(` They take a lot of this browser's storage${n}: answer this to free it.`);
         }
         return `The samples of ${listNames(what)} were left out when an older version of the editor saved the scratch pad; this page kept a copy.${notes.join('')} Restore them?`;
     }

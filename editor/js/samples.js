@@ -370,34 +370,69 @@
                 texts.add(t);
             }
         }
+        // A pending entry and a newer backed-up set of the same input are
+        // merged by text, never one replacing the other (#585 review
+        // round 4): the pending one's flags and samples first, then the
+        // newer texts it doesn't hold.
         const cands = {};
         const stale = !backup.stamp || backup.stamp !== st.samplesStamp;
-        if (stale && backup.inputs && typeof backup.inputs === 'object') {
-            Object.assign(cands, backup.inputs);
+        const pending = backup.pending && typeof backup.pending === 'object' ? backup.pending : {};
+        for (const [name, e] of Object.entries(pending)) {
+            if (goodEntry(e)) {
+                cands[name] = e;
+            }
         }
-        if (backup.pending && typeof backup.pending === 'object') {
-            Object.assign(cands, backup.pending);
+        if (stale && backup.inputs && typeof backup.inputs === 'object') {
+            for (const [name, e] of Object.entries(backup.inputs)) {
+                if (goodEntry(e)) {
+                    cands[name] = has(cands, name) ? unionEntry(cands[name], e) : e;
+                }
+            }
         }
         const out = [];
         for (const [name, e] of Object.entries(cands)) {
-            if (!goodEntry(e) || !missingFrom(e, texts)) {
+            if (!missingFrom(e, texts)) {
                 continue;
             }
             const here = has(inputs, name) && typeof inputs[name] === 'string';
             const renamed = typeof e.renamed === 'boolean' ? e.renamed : !here;
+            // live: the hash of the input's text when first offered, so
+            // Restore merges only into that input, not one that took its
+            // name since (offerTargets).
+            const live = typeof e.live === 'string' ? e.live : (here ? hashText(inputs[name]) : null);
             out.push({
                 from: name, samples: e.samples, active: e.active, shown: e.shown,
-                changed: !renamed && here && hashText(inputs[name]) !== e.shown, renamed,
+                changed: !renamed && here && hashText(inputs[name]) !== e.shown, renamed, live,
             });
         }
         return out;
+    }
+
+    /** unionEntry is a's samples, then b's whose text a doesn't hold, every name distinct; a's flags. */
+    function unionEntry(a, b) {
+        const samples = a.samples.map(x => ({ name: x.name, text: x.text }));
+        const texts = new Set(samples.map(x => x.text));
+        const names = new Set(samples.map(x => x.name));
+        for (const x of b.samples) {
+            if (texts.has(x.text)) {
+                continue;
+            }
+            let name = x.name;
+            for (let k = 2; names.has(name); k++) {
+                name = `${x.name}-${k}`;
+            }
+            names.add(name);
+            texts.add(x.text);
+            samples.push({ name, text: x.text });
+        }
+        return Object.assign({}, a, { samples });
     }
 
     /** pendingOf is the backup's pending entries for offers. */
     function pendingOf(offers) {
         const out = {};
         for (const o of offers || []) {
-            out[o.from] = { samples: o.samples, active: o.active, shown: o.shown, renamed: o.renamed };
+            out[o.from] = { samples: o.samples, active: o.active, shown: o.shown, renamed: o.renamed, live: o.live };
         }
         return out;
     }
@@ -425,8 +460,18 @@
     function offerTargets(sets, offers) {
         const used = new Set(Object.keys(sets || {}));
         const out = [];
+        // The input it was offered for: still there, and still holding the
+        // text it showed then or a text of the offer (#585 review round 4,
+        // N1). One that took the name since holds neither.
+        const same = (o) => {
+            if (o.renamed || !has(sets || {}, o.from)) {
+                return false;
+            }
+            const offered = new Set(o.samples.map(x => x.text).filter(t => t !== ''));
+            return typeof o.live !== 'string' || cleanSet(sets[o.from]).samples.some(x => hashText(x.text) === o.live || offered.has(x.text));
+        };
         for (const o of offers || []) {
-            if (!o.renamed && has(sets || {}, o.from)) {
+            if (same(o)) {
                 out.push({ from: o.from, into: o.from, merge: true });
                 continue;
             }

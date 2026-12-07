@@ -3103,7 +3103,8 @@ class GottpEditor {
             // Where Restore puts each, against the inputs as they are now
             // (it is worked out again on the click).
             const targets = EditorSamples.offerTargets(tabs.sampleSets(), restore.offers);
-            const heavy = EditorSamples.pendingChars(EditorSamples.pendingOf(restore.offers)) > GottpEditor.SAMPLES_PENDING_BUDGET;
+            const waiting = EditorSamples.pendingChars(EditorSamples.pendingOf(restore.offers));
+            const heavy = waiting > GottpEditor.SAMPLES_PENDING_BUDGET ? waiting : 0;
             textEl.textContent = EditorInputHints.sampleRestoreText(restore.offers, targets, heavy);
             button('Restore', 'Put the samples back; each input keeps its current text as its shown sample', () => {
                 this.restoreSamples(true);

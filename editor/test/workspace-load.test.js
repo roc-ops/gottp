@@ -698,7 +698,7 @@ test('R3 N2: pending samples over the budget are kept, and the bar says they are
     env.ctx.GottpEditor.SAMPLES_PENDING_BUDGET = 4;
     try {
         env.reload();
-        assert.match(env.text.textContent, /take a lot of this browser's storage: answer this/);
+        assert.match(env.text.textContent, /take a lot of this browser's storage \(6 characters waiting\): answer this/);
         env.save();
         assert.deepEqual(Object.keys(env.backup().pending), ['r1'], 'kept, not dropped');
     } finally {

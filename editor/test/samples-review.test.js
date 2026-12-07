@@ -243,3 +243,104 @@ test('R3 N2: the pending backup is measured, so the page can say when it is over
     assert.equal(S.pendingChars(pending), 100);
     assert.equal(S.pendingChars({}), 0);
 });
+
+// ---- Round 4 --------------------------------------------------------------------------
+
+/** r4Sim saves and loads as app.js does (state first, then the backup; a load writes its offers as pending). */
+function r4Sim() {
+    const sim = { backup: null, state: null, n: 0 };
+    sim.newSave = (sets) => {
+        const stamp = `st${++sim.n}`;
+        sim.state = Object.assign({}, S.savedFromSets(sets), { samplesStamp: stamp });
+        sim.backup = plain(S.nextBackup(sim.backup, sets, stamp));
+    };
+    sim.olderSave = (inputs) => { sim.state = { inputs }; };
+    sim.load = () => {
+        const offers = S.sampleOffers(sim.state, sim.backup);
+        if (offers.length) {
+            sim.backup = plain(Object.assign({}, sim.backup, { pending: Object.assign({}, sim.backup.pending || {}, S.pendingOf(offers)) }));
+        }
+        return { offers, sets: S.setsFromSaved(sim.state.inputs, sim.state.inputSamples) };
+    };
+    return sim;
+}
+const set = (texts, active = 0) => ({ samples: texts.map((t, i) => ({ name: `s${i + 1}`, text: t })), active });
+
+test('R4 B1: a pending entry and a newer backed-up set of the same input are merged by text, never one replacing the other', () => {
+    const sim = r4Sim();
+    sim.newSave({ r1: set(['A', 'B']) });
+    sim.olderSave({ r1: "A'" });
+    assert.deepEqual(sim.load().offers.map(o => o.samples.map(x => x.text)), [['A', 'B']]);
+    // Unanswered; the person adds C (live A', C); an older page saves again, keeping C.
+    sim.newSave({ r1: set(["A'", 'C'], 1) });
+    sim.olderSave({ r1: 'C' });
+    const { offers, sets } = sim.load();
+    assert.deepEqual(offers.map(o => [o.from, o.samples.map(x => x.text)]), [['r1', ['A', 'B', "A'", 'C']]]);
+    // Every name in the merged offer is distinct.
+    assert.equal(new Set(offers[0].samples.map(x => x.name)).size, offers[0].samples.length);
+    // Restore: C stays shown; A, B and A' come back.
+    const out = plain(S.applyOffers(sets, offers));
+    assert.deepEqual(out.r1.samples.map(x => x.text), ['C', 'A', 'B', "A'"]);
+    assert.equal(out.r1.samples[out.r1.active].text, 'C');
+});
+
+test('R4 B1 (invariant): over any sequence of saves, every non-empty text ever backed up and not answered is live or offered', () => {
+    // A small deterministic generator (no Math.random: the same run every time).
+    let seed = 7;
+    const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+    for (let run = 0; run < 200; run++) {
+        const sim = r4Sim();
+        const seen = new Set();
+        let live = { r1: set(['t0', 't1']), r2: set(['u0', 'u1']) };
+        let k = 2;
+        sim.newSave(live);
+        for (let step = 0; step < 12; step++) {
+            const op = rnd(5);
+            const names = Object.keys(live);
+            const name = names[rnd(names.length)];
+            if (op === 0) { // new page adds a sample
+                live[name].samples.push({ name: `n${k}`, text: `t${k}` });
+                k++;
+                sim.newSave(live);
+            } else if (op === 1) { // older page edits an input's shown text
+                const ins = Object.fromEntries(Object.entries(live).map(([n, s]) => [n, s.samples[s.active].text]));
+                ins[name] = `t${k++}`;
+                sim.olderSave(ins);
+                live = sim.load().sets;
+            } else if (op === 2) { // older page renames an input
+                const ins = {};
+                for (const [n, s] of Object.entries(live)) ins[n === name ? `${n}x` : n] = s.samples[s.active].text;
+                sim.olderSave(ins);
+                live = sim.load().sets;
+            } else if (op === 3) { // new page saves as it is
+                sim.newSave(live);
+            } else { // reload
+                live = sim.load().sets;
+            }
+            for (const e of Object.values((sim.backup && sim.backup.inputs) || {})) e.samples.forEach(x => x.text && seen.add(x.text));
+            const reach = new Set();
+            for (const s of Object.values(live)) s.samples.forEach(x => reach.add(x.text));
+            const offers = S.sampleOffers(sim.state, sim.backup);
+            offers.forEach(o => o.samples.forEach(x => reach.add(x.text)));
+            for (const e of Object.values((sim.backup && sim.backup.pending) || {})) e.samples.forEach(x => reach.add(x.text));
+            for (const t of seen) {
+                assert.ok(reach.has(t), `run ${run} step ${step}: ${t} is neither live nor offered`);
+            }
+        }
+    }
+});
+
+test('R4 N1: an offer made while its input existed doesn\'t merge into an unrelated input that took the name since', () => {
+    const sim = r4Sim();
+    sim.newSave({ r1: set(['A', 'B']) });
+    sim.olderSave({ r1: "A'" });
+    const { offers } = sim.load();
+    assert.equal(offers[0].renamed, false);
+    // The person deletes r1 and makes an unrelated r1.
+    const unrelated = { r1: S.singleSet('Z') };
+    assert.deepEqual(plain(S.offerTargets(unrelated, offers)), [{ from: 'r1', into: 'r1-restored', merge: false }]);
+    // The same input, still showing what it showed when offered: merged.
+    assert.deepEqual(plain(S.offerTargets({ r1: S.singleSet("A'") }, offers)), [{ from: 'r1', into: 'r1', merge: true }]);
+    // Stored with the pending entry, so it holds after a reload.
+    assert.equal(sim.backup.pending.r1.live, S.hashText("A'"));
+});
