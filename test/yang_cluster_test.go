@@ -201,9 +201,10 @@ interface {{ name }}
 	wantErrors(t, vr["interfaces*"], "speed: Field 'speed' has invalid value 5 in item 0, expected a value of one of the union member types")
 }
 
-// #183: YANG validates the records as they were parsed: a record a "**"
-// path merges into an earlier one, and the record an itemized value came
-// from.
+// #183: YANG validates the record an itemized value came from as it was
+// parsed. A "**" path is validated by its merged result, as saved (#704):
+// a value the merge dropped (the later record's; TTP keeps the first) is
+// not judged, and a value the result keeps is.
 func TestYANGValidatesRecordsAsParsed(t *testing.T) {
 	input := gottp.Inputs{"Default_Input": "CPU 3 load 5\nCPU 3 load 900\n"}
 	for _, tc := range []struct{ name, group, children string }{
@@ -220,8 +221,23 @@ func TestYANGValidatesRecordsAsParsed(t *testing.T) {
 			if len(vrs) != 1 {
 				t.Fatalf("want one result, got %v", vrs)
 			}
+			if !strings.HasPrefix(tc.name, "merge") {
+				for _, vr := range vrs {
+					wantErrors(t, vr, "load: Field 'load' value is out of range in item 1")
+				}
+				return
+			}
+			// The merge dropped load 900: the result is valid.
 			for _, vr := range vrs {
-				wantErrors(t, vr, "load: Field 'load' value is out of range in item 1")
+				wantErrors(t, vr)
+			}
+			// The result keeps load 900: it fails.
+			vrs = parseIfs(t, tpl, gottp.Inputs{"Default_Input": "CPU 3 load 900\nCPU 3 load 5\n"}, false)
+			if len(vrs) != 1 {
+				t.Fatalf("want one result, got %v", vrs)
+			}
+			for _, vr := range vrs {
+				wantErrors(t, vr, "load: Field 'load' value is out of range in item 0")
 			}
 		})
 	}
