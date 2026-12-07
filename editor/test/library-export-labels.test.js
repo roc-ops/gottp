@@ -58,7 +58,8 @@ const VER = 'example-os-show-version';
  * show-version's revision 3, a patch. New revisions are dated by
  * engine.day (the export day). It applies confirmations and raises as
  * library.ExportBundle does: a raise never lowers, and a raise to
- * incompatible of a revision classified lower confirms it.
+ * incompatible confirms the revision, one classified incompatible
+ * already too (#677).
  */
 function fakeEngine() {
     const engine = { day: '2026-12-06', calls: [], version: '0.4.0' };
@@ -73,9 +74,9 @@ function fakeEngine() {
             problems.push({ path: 'example-os/commands/show-arp/schema.yaml', message: `${arp}: the classifier finds a incompatible change, and a person may raise a class but never lower one (asked for compatible)` });
         } else {
             labels.push({ platform: 'example-os', module: ARP, date: engine.day, revisions: [2], label: '2.0.0', class: 'incompatible', based_on: '1.0.0', incompatible: true,
-                // Already incompatible: a raise to incompatible is no
-                // raise, so it confirms nothing (library.raiseAndFinish).
-                raised: false, confirmed: confirm.has(arp),
+                // Already incompatible: a raise to incompatible raises
+                // nothing, but confirms it (#677).
+                raised: false, confirmed: confirm.has(arp) || raise[arp] === 'incompatible',
                 changes: [{ against: '1.0.0', class: 'incompatible', path: '/show-arp/entry/flags', message: 'a new mandatory leaf' }] });
         }
         const ver = `${VER}@${engine.day}`;
@@ -258,10 +259,9 @@ test('a raise goes to the engine; a lowering is refused as the engine words it, 
         // The engine refused the lowering: the revision is gone from its
         // labels, and the raise stays to be withdrawn.
         (d) => { controls(d).raises[`${ARP}@${D}`].value = ''; return 'check'; },
-        // A raise to incompatible of the patch confirms it; the major,
-        // incompatible already, isn't raised by one: it needs its box.
+        // A raise to incompatible confirms each: the patch, raised, and
+        // the major, incompatible already, with no box ticked (#677).
         (d) => { const c = controls(d); c.raises[`${VER}@${D}`].value = 'incompatible'; c.raises[`${ARP}@${D}`].value = 'incompatible'; return 'check'; },
-        (d) => { controls(d).boxes[`${ARP}@${D}`].checked = true; return 'check'; },
         () => 'export',
         () => false,
     );
@@ -277,12 +277,16 @@ test('a raise goes to the engine; a lowering is refused as the engine words it, 
     assert.equal(engine.calls[3].confirm_incompatible, undefined);
     const raisedView = dialogs[4];
     assert.match(raisedView.text, /example-os-show-version@2026-12-06\s+2\.0\.0\s+· the next major, based on 1\.0\.0: an incompatible change \(raised by a person, confirmed\)/);
-    assert.match(raisedView.text, /example-os-show-arp@2026-12-06\s+2\.0\.0\s+· the next major, based on 1\.0\.0: an incompatible change \(NOT CONFIRMED\)/);
-    assert.match(dialogs[5].text, /example-os-show-arp@2026-12-06\s+2\.0\.0\s+· the next major, based on 1\.0\.0: an incompatible change \(confirmed\)/);
+    assert.match(raisedView.text, /example-os-show-arp@2026-12-06\s+2\.0\.0\s+· the next major, based on 1\.0\.0: an incompatible change \(confirmed\)/);
+    // Confirmed by the raise, not by a box: no unticked box beside
+    // "(confirmed)", but a line that says what confirmed it.
+    assert.equal(controls(raisedView).boxes[`${ARP}@${D}`], undefined);
+    assert.equal(controls(raisedView).boxes[`${VER}@${D}`], undefined);
+    assert.match(raisedView.text, /Confirmed by your raise to incompatible/);
+    assert.match(raisedView.text, /a raise to incompatible confirms the revision, whether or not the classifier already calls it incompatible; ticking its box confirms it too/);
     assert.deepEqual(engine.calls.slice(4).map(c => [c.dry_run, c.raise, c.confirm_incompatible]), [
-        [true, both, [`${ARP}@${D}`]],
-        [true, both, [`${ARP}@${D}`]],
-        [false, both, [`${ARP}@${D}`]],
+        [true, both, undefined],
+        [false, both, undefined],
     ]);
     assert.deepEqual(downloads, ['bundle-example-os.zip']);
 });

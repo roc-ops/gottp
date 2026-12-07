@@ -118,7 +118,6 @@ Test fixtures (templates and data files) are organized in the `fixtures/` direct
 Some features may have known differences or require external dependencies. See [KNOWN_DIFFERENCES.md](./KNOWN_DIFFERENCES.md) for details.
 
 Tests for these features are automatically skipped:
-- GeoIP lookup (requires external database)
 - Database loaders (requires database setup)
 - URL loader (requires network access)
 

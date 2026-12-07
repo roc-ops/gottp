@@ -377,9 +377,9 @@ Outputs and numbers
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-compiled-template-saved-as-yaml-loses-integers-beyond-64-bits>`__).
 * Group ``to_int`` keeps ``nan`` and ``inf`` as strings
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#group-to_int-with-nan-and-inf-deliberate-72>`__).
-* ``geoip_lookup`` is a placeholder: it returns empty fields for every IP,
-  with or without a database, and changes the value's shape; TTP leaves the
-  value unchanged (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#geoip-lookup>`__). Loading data from a
+* ``geoip_lookup`` is not supported: the compile warns, and a parse that runs
+  it fails, naming the function and
+  `#698 <https://github.com/roc-ops/gottp/issues/698>`__ (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#geoip-lookup>`__). Loading data from a
   database or an HTTP URL is not available.
 * The ``file`` and ``syslog`` returners and the ``excel`` formatter write
   and send what TTP does, with these differences: the time in a filename is
