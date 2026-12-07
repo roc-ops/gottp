@@ -45,6 +45,32 @@ dom {{ _ }}
 xx {{ dom }}
 </group>`, dm, one("host r1\ndom x\nxx d\n"), "W system _ "+generic)
 	})
+	t.Run("B2 a captured '_' saved after the path's, nested", func(t *testing.T) {
+		// {"system": {"limits": {"_": "zz", "b": 1, "name": "x"}, "name": "r1"}}
+		wantFindings(t, `<group name="system" yang="dm:system">
+host {{ name }}
+<group name="limits._">
+name {{ name }}
+</group>
+<group name="limits._">
+b {{ b | to_int }}
+c {{ _ }}
+</group>
+</group>`, dm, one("host r1\nname x\nb 1\nc zz\n"), "W system _ "+generic)
+	})
+	t.Run("B2 a captured '_' saved after the path's, top", func(t *testing.T) {
+		// {"system": {"limits": {"_": "zz", "b": 1, "name": "x"}}}
+		got := findings(t, `<group name="system.limits._" yang="dm:system/limits">
+name {{ name }}
+</group>
+<group name="system.limits._" yang="dm:system/limits">
+b {{ b | to_int }}
+c {{ _ }}
+</group>`, dm, one("name x\nb 1\nc zz\n"))
+		if len(got) != 1 || !strings.HasSuffix(got[0], " _ "+generic) {
+			t.Errorf("want one generic finding about '_', got:\n  %s", strings.Join(got, "\n  "))
+		}
+	})
 	macro := `<macro>
 def m(d):
     d["_"] = "mac"
@@ -78,6 +104,12 @@ port {{ id }} {{ name }}
 	if err != nil {
 		t.Fatal(err)
 	}
+	const (
+		smallRows   = 2500
+		largeRows   = smallRows * 8
+		maxSlowdown = 18.0
+		maxLarge    = 20 * time.Second
+	)
 	opts := &gottp.ParseOptions{YANGModules: &gottp.YANGModules{Modules: map[string]string{"dm": nullKeyMod}}}
 	measure := func(rows, runs int) time.Duration {
 		var sb strings.Builder
@@ -95,18 +127,12 @@ port {{ id }} {{ name }}
 			if d := time.Since(start); d < best {
 				best = d
 			}
-			if i == 0 && rows <= 1000 && len(res.ValidationResults) == 0 {
+			if i == 0 && rows == smallRows && len(res.ValidationResults) == 0 {
 				t.Fatal("want the '_' keys reported")
 			}
 		}
 		return best
 	}
-	const (
-		smallRows   = 2500
-		largeRows   = smallRows * 8
-		maxSlowdown = 18.0
-		maxLarge    = 20 * time.Second
-	)
 	ratio, small, large := bestScalingRatio(t, maxSlowdown, func() (time.Duration, time.Duration) {
 		l := measure(largeRows, 2)
 		return measure(smallRows, 3), l
