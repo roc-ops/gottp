@@ -54,20 +54,61 @@ const tags = sample('tags', [
     'other-tag                  other tag',
 ]);
 
-test('a one-word row between rows under a header is a row whose other cells are empty (#593)', withEngine(async (t, bridge) => {
+test('a one-word row between rows under a header leaves the table whole, and is a literal line of its own (#593)', withEngine(async (t, bridge) => {
     const tpl = gc.heuristicTemplate([tags]);
     const r = await gc.checkCandidate(bridge, { samples: [tags] }, tpl, { generator: 'heuristic' });
     assert.ok(r.gate1.passed, `gate 1: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
     // One table: no second group named from a value, no exclude() of a value.
     assert.deepEqual(groupNames(tpl), ['info', 'tag_names*'], tpl);
     assert.doesNotMatch(tpl, /exclude\(/, tpl);
+    // The one-word row is the void group's literal text, as on base: no
+    // line of the table reads a lone word.
+    assert.match(tpl, /^TG_Two \{\{ _start_ \}\}$/m, tpl);
     const recs = records(r.samples[0].output, 'tag_name');
     assert.deepEqual(recs.map(x => [x.tag_name, x.description || '']), [
         ['TG_One', 'TG_One'],
-        ['TG_Two', ''],
         ['TG_Three', 'TG_Three'],
         ['other-tag', 'other tag'],
     ], tpl);
+}));
+
+test('a template made with a one-word row reads no unseen one-word line: gate 1 fails on it (#593 review)', withEngine(async (t, bridge) => {
+    const seen = sample('seen', [
+        'Port      Status    Vlan',
+        '--------  --------  ----',
+        'Gi0/1     up        10',
+        'Gi0/2',
+        'Gi0/3     down      30',
+        'Gi0/4     up        40',
+    ]);
+    const tpl = gc.heuristicTemplate([seen]);
+    for (const lines of [
+        ['Port      Status    Vlan', '--------  --------  ----', 'Gi0/5     up        50', 'Po1', 'Gi0/6     up        60'],
+        ['Port      Status    Vlan', '--------  --------  ----', 'Gi0/5     up        50', 'Gi0/6     up        60', 'Te1/1'],
+    ]) {
+        const unseen = sample('unseen', lines);
+        const r = await gc.checkCandidate(bridge, { samples: [unseen] }, tpl, { generator: 'heuristic' });
+        assert.ok(!r.gate1.passed, `an unseen one-word line read in silence: ${JSON.stringify(r.samples[0].output)}\n${tpl}`);
+        const ports = records(r.samples[0].output, 'port').map(x => x.port);
+        assert.ok(!ports.includes('Po1') && !ports.includes('Te1/1'), `${ports}\n${tpl}`);
+    }
+}));
+
+test('a one-word divider among name rows is no record (#593 review)', withEngine(async (t, bridge) => {
+    const s = sample('divider', [
+        'Name       Type     State',
+        '---------  -------  -----',
+        'Alpha      core     up',
+        'Bravo      edge     up',
+        'Primary',
+        'Charlie    core     down',
+        'Delta      edge     up',
+    ]);
+    const tpl = gc.heuristicTemplate([s]);
+    const r = await gc.checkCandidate(bridge, { samples: [s] }, tpl, { generator: 'heuristic' });
+    const names = records(r.samples[0].output, 'name').map(x => x.name);
+    assert.ok(!names.includes('Primary'), `"Primary" read as a record: ${names}\n${tpl}`);
+    assert.deepEqual(names, ['Alpha', 'Bravo', 'Charlie', 'Delta'], tpl);
 }));
 
 test('a one-word title among rows of another kind ends the run and is no row (#593)', withEngine(async (t, bridge) => {
@@ -150,6 +191,13 @@ test('a label word seen in two samples stays a label beside host names (#601.9)'
     // (One host name alone is no evidence: the lines stay as before.)
     assert.match(tpl, /^System /m, tpl);
     assert.doesNotMatch(tpl, /\{\{ name /, tpl);
+    // Qualifiers, one per sample, are labels, not names (#601.9 review).
+    const rates = gc.heuristicTemplate([
+        sample('a', ['Input rate is 5 pps']),
+        sample('b', ['Output rate is 3 pps']),
+        sample('c', ['Drop rate is 1 pps']),
+    ]);
+    ['input', 'output', 'drop'].forEach(w => assert.match(rates, new RegExp(`\\{\\{ ${w}_rate`), rates));
     const counts = gc.heuristicTemplate([
         sample('a', ['12 bytes total (8 bytes free)']),
         sample('b', ['40 bytes total (20 bytes free)']),

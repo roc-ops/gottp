@@ -1095,6 +1095,13 @@
             if (L.kind === 'text') {
                 // A header: text with two or more words, then (past separators)
                 // rows of data that aren't label: value lines.
+                // (A one-word row among them, loneRow, stays inside the run
+                // but is no row: a void line of its literal text, so the
+                // table is one and no line reads a lone word, #593.)
+                const own = rs => {
+                    rs.forEach(r => rs.lone.has(r) && items.push({ kind: 'void', line: r, why: 'other' }));
+                    return rs.filter(r => !rs.lone.has(r));
+                };
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
                 // Its rows after other lines (promoteText's rowsFrom): those
@@ -1106,7 +1113,7 @@
                     items.push({ kind: 'void', line: L, why: 'header' });
                     for (let m = i + 1; m < j; m++) items.push({ kind: 'sep', line: lines[m] });
                     items.push(...structure(lines.slice(j, k), depth));
-                    items.push({ kind: 'table', header: L, rows: late, rule: null });
+                    items.push({ kind: 'table', header: L, rows: own(late), rule: null });
                     i = k + late.length;
                     continue;
                 }
@@ -1120,7 +1127,7 @@
                     for (let k = i + 1; k < j; k++) items.push({ kind: 'sep', line: lines[k] });
                     // A rule line right under the header marks its columns (#513).
                     const rule = j === i + 2 ? lines[i + 1] : null;
-                    items.push({ kind: 'table', header: L, rows, rule });
+                    items.push({ kind: 'table', header: L, rows: own(rows), rule });
                     i = j + rows.length;
                     // A sentence among the rows (prose, #594) is a line of
                     // its own; the rows after it are still the table's.
@@ -1130,7 +1137,7 @@
                         const more = tableRows(lines, i + 1, null, L);
                         if (more.length === 0 || more[0].indent !== rows[0].indent) break;
                         items.push({ kind: 'stmt', line: lines[i] });
-                        items.push({ kind: 'table', header: L, rows: more, rule, more: true });
+                        items.push({ kind: 'table', header: L, rows: own(more), rule, more: true });
                         i += 1 + more.length;
                     }
                     continue;
@@ -1368,9 +1375,12 @@
 
     /**
      * loneRow: line R, between rows P and N of a table under header H, is
-     * a row of one word whose other cells are empty (#593: "TG_Two"
-     * between "TG_One  TG_One" and "TG_Three  TG_Three"), not the table's
-     * end. Its word starts where P's and N's first words do, under the
+     * a one-word line inside the table (#593: "TG_Two" between "TG_One
+     * TG_One" and "TG_Three  TG_Three"), not the table's end: the row after
+     * it heads no second table. It is no row either: structure() gives it
+     * to the void group as its literal text, as before, so no template
+     * line reads a lone word, and an unseen one-word line (a title, a
+     * divider, a last row) stays unmatched (review of #695). Its word starts where P's and N's first words do, under the
      * header's first cell and ending before its second (H has two or more
      * cells); it is no label ("Uplinks:"), rule or legend, and it looks
      * like P's and N's first words (looks: value type and the case of its
@@ -1402,6 +1412,9 @@
      */
     function tableRows(lines, j, fits, head) {
         const rows = [];
+        // (The one-word rows it ran past, loneRow: rows of the run that are
+        // no rows of the table; structure() gives them to the void group.)
+        rows.lone = new Set();
         // Under a header, a row indented under the first column's header
         // cell (its first word ends before the second cell), lined up with
         // the header, is one more row (an inventory's
@@ -1425,6 +1438,7 @@
             const r = lines[j];
             if (lone(r, j)) {
                 rows.push(r);
+                rows.lone.add(r);
                 j++;
                 continue;
             }
@@ -3612,11 +3626,14 @@
      * indent that read the same after their first word (words with a digit
      * as "#", a date-time or duration as its kind), starting with a
      * lower-case word, in two samples or more, once in each, whose first
-     * words differ, two or more of them with no digit and each in one
-     * sample only. Such a line gets L.valueLead when its first word is
-     * in one sample only, or holds a digit; a first word seen in two
-     * samples or more stays a label ("System uptime is …" beside host
-     * names). The words stay literal text, as before; only names change
+     * words differ, two or more of them with no digit, each in one sample
+     * only and shaped as a device name (a "-" or "_" inside it: "edge-b",
+     * "my_device"). Such a line gets L.valueLead when its first word has
+     * a name's shape ("-", "_" or a digit) and is in one sample only, or
+     * holds a digit; a first word seen in two samples or more stays a
+     * label ("System uptime is …" beside host names), and so does a plain
+     * word ("Input rate is …", "Output rate is …": qualifiers, review of
+     * #695; "gemini uptime is …" too, for want of evidence). The words stay literal text, as before; only names change
      * (stmtLines): the lead names no value, and a captured lead is "name".
      */
     function markValueLeads(all) {
@@ -3642,10 +3659,16 @@
             const lead = L => (L.vtokens || L.tokens)[0].text;
             const samplesOf = new Map();
             list.forEach(({ L }) => samplesOf.set(lead(L), (samplesOf.get(lead(L)) || 0) + 1));
-            const value = L => samplesOf.get(lead(L)) === 1 || /\d/.test(lead(L));
-            // (Two or more first words with no digit, each in one sample:
-            // counts, "12 bytes total" and "40 bytes total", are no names.)
-            if (list.filter(({ L }) => samplesOf.get(lead(L)) === 1 && !/\d/.test(lead(L))).length < 2) return;
+            // A device name's shape (review of #695): a "-" or "_" inside
+            // it, or a digit ("edge-b", "my_device", "rtr1"). A qualifier
+            // ("Input rate is 5 pps", "Output rate is 3 pps") is a plain
+            // word: a label in each sample.
+            const named = w => /\w[-_]\w|\d/.test(w);
+            const value = L => named(lead(L)) && (samplesOf.get(lead(L)) === 1 || /\d/.test(lead(L)));
+            // (Two or more first words with no digit, each in one sample and
+            // of a name's shape: counts, "12 bytes total" and "40 bytes
+            // total", are no names.)
+            if (list.filter(({ L }) => samplesOf.get(lead(L)) === 1 && !/\d/.test(lead(L)) && named(lead(L))).length < 2) return;
             list.forEach(({ L }) => {
                 if (value(L)) L.valueLead = true;
             });
@@ -4801,8 +4824,8 @@
                 headers.add(H);
                 // (Past a row of one word, its other cells empty, between
                 // two rows: loneRow, #593. tableRows reads it.)
-                const lone = k => k > j0 && loneRow(lines[k], H, lines[k - 1], lines[k + 1]) && isRow(lines[k + 1]);
                 const j0 = j;
+                const lone = k => k > j0 && loneRow(lines[k], H, lines[k - 1], lines[k + 1]) && isRow(lines[k + 1]);
                 for (; isRow(lines[j]) || lone(j); j++) {
                     if (lines[j].tokens.length >= 2) lines[j].kind = 'data';
                 }
