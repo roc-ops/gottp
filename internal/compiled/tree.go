@@ -58,6 +58,9 @@ type treeGroup struct {
 	// anon is set on a child group without a name=, whose records are
 	// records of their own at its parent's path.
 	anon bool
+	// label names the group in its YANG validation results (see
+	// labelTree).
+	label string
 	// start, end and ordinary are the pattern indices of TTP's start_re,
 	// end_re and re, in template order. Lines TTP has no regex for
 	// (unconditional set() lines) are in none of them.
@@ -156,6 +159,7 @@ func buildTree(top *compiler.CompiledGroup) (*treeGroup, []*treeGroup) {
 		return tg
 	}
 	root := build(top, nil)
+	labelTree(root)
 	return root, groups
 }
 
@@ -713,10 +717,6 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		if err := mergeRecursively(target, m, t.r.intKeys, t.r.keyOrder); err != nil {
 			return err
 		}
-		if t.r.yangValidator != nil {
-			// The record merged into target stands for it (#714).
-			t.r.yangCanon.set(m, target)
-		}
 		if notes != nil {
 			// The record's values replace the target's (#718 review B1),
 			// so a "_" merge that replaces one of them later is tied to
@@ -755,14 +755,6 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	pre := t.r.nullKeysBefore(t.results, parts, m)
 	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
-	}
-	if t.r.yangValidator != nil && !merges {
-		// A record merged into a map already at its path (a "_" path's)
-		// stands for that map, which a parent group's validation sees
-		// (yang.DedupeResults, #714).
-		if into := lastMapAt(t.results, parts); into != nil && mapID(into) != mapID(m) {
-			t.r.yangCanon.set(m, into)
-		}
 	}
 	noteYANG := true
 	if merges {
@@ -837,20 +829,39 @@ func (t *treeRun) yangKey(tg *treeGroup) string {
 	if tg.parent == nil {
 		return tg.cg.Name
 	}
-	return fmt.Sprintf("%s[%d]", tg.label(), t.parentIndex(tg))
+	return fmt.Sprintf("%s[%d]", tg.label, t.parentIndex(tg))
 }
 
-// label names tg in its YANG validation results: its name, or, for a
-// child group without a name=, its parent's label and "(unnamed)" (#714),
-// as a bare "[0]" names no group.
-func (tg *treeGroup) label() string {
+// labelTree sets the label of tg and the groups below it: a group's name,
+// or, for a child group without a name=, its parent's label and
+// "(unnamed)" (#714), as a bare "[0]" names no group; when its parent has
+// several, "(unnamed N)", N counting them from 1 in template order, so
+// each has a label of its own (#727 review F2).
+func labelTree(tg *treeGroup) {
 	if !tg.anon {
-		return tg.cg.Name
+		tg.label = tg.cg.Name
 	}
-	if p := tg.parent.label(); p != "" {
-		return p + " (unnamed)"
+	n := 0
+	for _, c := range tg.children {
+		if c.anon {
+			n++
+		}
 	}
-	return "(unnamed)"
+	i := 0
+	for _, c := range tg.children {
+		if c.anon {
+			i++
+			u := "(unnamed)"
+			if n > 1 {
+				u = fmt.Sprintf("(unnamed %d)", i)
+			}
+			if tg.label != "" {
+				u = tg.label + " " + u
+			}
+			c.label = u
+		}
+		labelTree(c)
+	}
 }
 
 // nesting is how deep tg is in its template: 0 for the top group.
@@ -1267,7 +1278,7 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 			if len(list) == 1 {
 				data = list[0]
 			}
-			jobs = append(jobs, yangJob{key: fmt.Sprintf("%s[%d]", key.g.label(), key.parent), path: key.g.yang, name: key.g.label(), group: key.g.cg, data: data,
+			jobs = append(jobs, yangJob{key: fmt.Sprintf("%s[%d]", key.g.label, key.parent), path: key.g.yang, name: key.g.label, group: key.g.cg, data: data,
 				loc: yangLocator(t.yangSMs[key]), incomplete: t.incomplete(recs), nesting: key.g.nesting()})
 		}
 		jobs = append(jobs, linelessJobs...)

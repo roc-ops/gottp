@@ -925,8 +925,10 @@ func (ct *CompiledTemplate) ParseStream(
 // neither loads the modules nor validates.
 //
 // ValidationResults has an entry for every yang= group, keyed by group
-// name (a nested group's by name and parent record index, "name[0]"). A
-// group that produced no records still gets one, so a yang= path that
+// name (a nested group's by name and parent record index, "name[0]"; a
+// nested group without a name= by its parent's name and "(unnamed)", or
+// "(unnamed N)" when the parent has several, as in
+// "system.limits (unnamed)[0]"). A group that produced no records still gets one, so a yang= path that
 // names no schema node is reported. With several inputs a group's results
 // from each input are merged into its one entry. A nested group's index
 // counts parent records per input, so with several inputs "name[0]" merges

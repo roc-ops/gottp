@@ -20,13 +20,15 @@ import (
 // message once its item numbers (" in item N") are ignored. When one of
 // the same findings is not secondary (RecordOptions.Secondary), every
 // secondary one is dropped; else one is kept. Of the findings that are not
-// secondary, one is kept of those about the same value, as each check saw
-// it (#714: a bound group and its bound child both check the child's
-// values); one about a value that changed between the checks is kept too.
-// The one kept has a sample line if any has, then was found by the check
-// that started deepest in the schema, then by the group deepest in its
-// template (RecordOptions.Nesting): the nearest bound group's; then the
-// first in the results' keys, sorted. A finding about no one data node is
+// secondary, one is kept of those about the same scalar value, as each
+// check saw it (#714: a bound group and its bound child both check the
+// child's values): the one found by the check that started deepest in the
+// schema, then by the group deepest in its template
+// (RecordOptions.Nesting), the nearest bound group's, sample line or not;
+// then the first in the results' keys, sorted. One about a value that
+// changed between the checks, or about a list, a dict or a node itself
+// (Field ""), is kept too. Of secondary findings, the one kept has a
+// sample line if any has, then is the nearest's. A finding about no one data node is
 // never dropped. A result left without errors is valid.
 //
 // canon maps a data node a check validated to the node in the output it
@@ -79,14 +81,19 @@ func DedupeResults(results map[string]*ValidationResult, canon func(map[string]i
 		// not, by value.
 		var keep *ValidationError
 		keepFor := map[string]*ValidationError{}
+		primary := false
 		for _, p := range ps {
 			if e := at(results, p); !e.secondary {
-				if k := keepFor[e.value]; k == nil || better(e, k) {
+				primary = true
+				if !e.scalar {
+					continue // kept: its value wasn't printed
+				}
+				if k := keepFor[e.value]; k == nil || nearer(e, k) {
 					keepFor[e.value] = e
 				}
 			}
 		}
-		if len(keepFor) == 0 {
+		if !primary {
 			for _, p := range ps {
 				if e := at(results, p); keep == nil || better(e, keep) {
 					keep = e
@@ -95,7 +102,7 @@ func DedupeResults(results map[string]*ValidationResult, canon func(map[string]i
 		}
 		for _, p := range ps {
 			e := at(results, p)
-			if e.secondary && e != keep || !e.secondary && keepFor[e.value] != e {
+			if e.secondary && e != keep || !e.secondary && e.scalar && keepFor[e.value] != e {
 				gone[e] = true
 				touched[p.key] = true
 			}
@@ -130,12 +137,22 @@ func at(results map[string]*ValidationResult, p place) *ValidationError {
 	return r.Errors[p.i]
 }
 
-// better reports whether a is kept over b, the same finding (see
+// better reports whether a is kept over b, the same finding, both
+// secondary: the one with a sample line, then the nearer (see
 // DedupeResults).
 func better(a, b *ValidationError) bool {
 	if (a.Line > 0) != (b.Line > 0) {
 		return a.Line > 0
 	}
+	return nearer(a, b)
+}
+
+// nearer reports whether a was found by a nearer bound group than b: one
+// whose check started deeper in the schema, then deeper in its template.
+// Of findings that are not secondary the nearer is kept whether or not it
+// has a sample line (#727 review F3): a farther group's line is its own
+// record's, not the value's, and no line is better than a wrong one.
+func nearer(a, b *ValidationError) bool {
 	if a.depth != b.depth {
 		return a.depth > b.depth
 	}

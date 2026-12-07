@@ -354,19 +354,39 @@ func wrongModule(b binding, mod, can, example string) string {
 
 // unnamedLabel is the name the YANG validation results of g, a child
 // group without a name=, have (as the engine names it): its parent's name,
-// or its parent's unnamedLabel, and "(unnamed)". "" for any other group.
+// or its parent's unnamedLabel, and "(unnamed)", or "(unnamed N)" when the
+// parent has several, N counting them from 1. "" for any other group.
 func unnamedLabel(g *tmplGroup) string {
-	if _, named := g.cg.Attributes["name"]; named || g.cg.Name != "" || g.parent == nil {
+	if !isUnnamed(g) {
 		return ""
+	}
+	n, i := 0, 0
+	for _, c := range g.parent.children {
+		if isUnnamed(c) {
+			n++
+			if c == g {
+				i = n
+			}
+		}
+	}
+	u := "(unnamed)"
+	if n > 1 {
+		u = fmt.Sprintf("(unnamed %d)", i)
 	}
 	p := unnamedLabel(g.parent)
 	if p == "" {
 		p = g.parent.cg.Name
 	}
 	if p == "" {
-		return "(unnamed)"
+		return u
 	}
-	return p + " (unnamed)"
+	return p + " " + u
+}
+
+// isUnnamed reports whether g is a child group without a name=.
+func isUnnamed(g *tmplGroup) bool {
+	_, named := g.cg.Attributes["name"]
+	return g.parent != nil && !named && g.cg.Name == ""
 }
 
 func groupLabel(cg *compiler.CompiledGroup) string {

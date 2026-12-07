@@ -13,7 +13,7 @@ import (
 func TestGate2BoundChildReportedOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name, template, sample, group string
-		line, templateLine         int
+		line, templateLine            int
 	}{
 		{"group with lines", `<group name="system.limits" yang="` + llSys + `/limits">
 mtu {{ mtu | to_int }}

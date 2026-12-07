@@ -546,7 +546,7 @@ Submodules are accepted. A submodule is registered under its `belongs-to` module
 
 ### Results
 
-`ParseResult.ValidationResults` is a `map[string]*yang.ValidationResult` (an internal type: read its fields), keyed by group name. A nested group's key adds the parent record's index, for example `interfaces[0]`. Each result has:
+`ParseResult.ValidationResults` is a `map[string]*yang.ValidationResult` (an internal type: read its fields), keyed by group name. A nested group's key adds the parent record's index, for example `interfaces[0]`. A nested group without a `name=` is keyed by its parent's name and `(unnamed)`, for example `system.limits (unnamed)[0]`; when the parent has several such groups they are numbered from 1 in template order: `system.limits (unnamed 1)[0]`, `system.limits (unnamed 2)[0]`. Each result has:
 
 - `Valid`: false when there is at least one error
 - `Errors` and `Warnings`: `[]*yang.ValidationError`, with `GroupName`, `Path`, `Field` and `Message`. With `ParseOptions.EnableSourceMap`, `Input`, `Line` and `Column` say where the field came from: the input's source-map key, and a 1-based line and column. For a field no match captured, such as a missing one, they give the record's first line. Without source maps they are empty and 0.

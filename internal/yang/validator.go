@@ -391,18 +391,33 @@ func (s scope) child(name string, index int) scope {
 	return c
 }
 
+// isScalar reports whether v is a leaf's value: no list, dict or pointer.
+func isScalar(v interface{}) bool {
+	switch v.(type) {
+	case nil, string, bool, int, int64, uint64, float64, json.Number:
+		return true
+	case map[string]interface{}, []interface{}:
+		return false
+	}
+	switch reflect.ValueOf(v).Kind() {
+	case reflect.Map, reflect.Slice, reflect.Array, reflect.Struct, reflect.Ptr, reflect.Interface, reflect.Func, reflect.Chan:
+		return false
+	}
+	return true
+}
+
 // newError makes an error or warning about field of s's node, positioned
 // with the locator.
 func (w *walker) newError(s scope, field, msg string) *ValidationError {
 	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg, node: s.schema, holder: s.holder, depth: w.depth, nesting: w.nesting}
-	if s.holder != nil {
+	if s.holder != nil && field != "" {
 		// The value as this check saw it: DedupeResults drops a finding
-		// another check repeats only about the same value (#714).
-		var val interface{} = s.holder
-		if field != "" {
-			val = s.holder[field]
+		// another check repeats only about the same value (#714). Only a
+		// scalar is printed (#727 review F4); a finding about a list, a
+		// dict or the node itself is never dropped that way.
+		if val, ok := s.holder[field]; ok && isScalar(val) {
+			e.value, e.scalar = fmt.Sprintf("%#v", val), true
 		}
-		e.value = fmt.Sprintf("%#v", val)
 	}
 	if w.secondary != nil {
 		top := s.top

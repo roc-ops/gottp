@@ -67,7 +67,7 @@ func (t *treeRun) linelessJobs() []yangJob {
 		}
 		// Each finding may be a copy of another check's (a bound child
 		// group's, a group's that saved there before).
-		jobs = append(jobs, yangJob{key: t.yangKey(l.tg), path: l.tg.yang, name: l.tg.label(), group: l.tg.cg, data: into, loc: yangLocator(sms),
+		jobs = append(jobs, yangJob{key: t.yangKey(l.tg), path: l.tg.yang, name: l.tg.label, group: l.tg.cg, data: into, loc: yangLocator(sms),
 			secondary: func(int, string) bool { return true }, nesting: l.tg.nesting()})
 	}
 	return jobs
