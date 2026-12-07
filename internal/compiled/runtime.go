@@ -1053,6 +1053,10 @@ type yangJob struct {
 	// incomplete reports the records that hold only some of their data
 	// (yang.Validator.ValidateRecords); nil when all are complete.
 	incomplete func(item int) bool
+	// skip and skipNode leave out what other validations check
+	// (yang.RecordOptions); nil for none.
+	skip     func(holder map[string]interface{}, name string) bool
+	skipNode func(node map[string]interface{}) bool
 }
 
 // validateYANG runs the YANG validations of one top group's result. With
@@ -1073,7 +1077,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped}))
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Skip: j.skip, SkipNode: j.skipNode}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}

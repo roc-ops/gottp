@@ -120,11 +120,20 @@ type RecordOptions struct {
 	// is an object (5.2), and a member of another module than its
 	// parent's is module-qualified (4).
 	RFC7951 bool
+	// Skip, when set, reports a field of a data node (the validated map or
+	// one below it) whose value another validation checks: it counts as
+	// present (a mandatory leaf, a list key), but neither its value nor
+	// the nodes under it are checked here. SkipNode reports such a data
+	// node below the validated map, a container's instance or a list
+	// entry: where it is is checked (the field is in the schema, a
+	// container holds one instance), but not what it holds (#710).
+	Skip     func(holder map[string]interface{}, name string) bool
+	SkipNode func(node map[string]interface{}) bool
 }
 
 // ValidateRecordsWith is ValidateRecords with its options in o.
 func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
-	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, root: yangPath, res: &ValidationResult{
+	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, skip: o.Skip, skipNode: o.SkipNode, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -259,6 +268,9 @@ type walker struct {
 	shapeSeen map[[2]uintptr]bool
 	config    bool // the data is configuration (RecordOptions.Config)
 	strict    bool // the data is RFC 7951 JSON exactly (RecordOptions.RFC7951)
+	// skip and skipNode are RecordOptions.Skip and SkipNode.
+	skip     func(holder map[string]interface{}, name string) bool
+	skipNode func(node map[string]interface{}) bool
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -507,6 +519,9 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 	}
 	names := make([]string, 0, len(data))
 	for name := range data {
+		if w.skip != nil && w.skip(data, name) {
+			continue // another validation checks it
+		}
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -654,7 +669,7 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			}
 			continue
 		}
-		if child.ListAttr != nil && !p.skip {
+		if child.ListAttr != nil && !p.skip && (w.skip == nil || !w.skip(data, name)) {
 			n := entryCount(value)
 			if uint64(n) < p.min {
 				w.fail(s, name, countMessage(name, n, "fewer", "min-elements", p.min)+s.inItem())
@@ -805,7 +820,9 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 		// checkEncoding say so already.
 		if childEntry.Dir != nil {
 			if nestedMap, ok := value.(map[string]interface{}); ok {
-				w.validateItem(nestedMap, childEntry, s.child(name, s.index))
+				if w.skipNode == nil || !w.skipNode(nestedMap) {
+					w.validateItem(nestedMap, childEntry, s.child(name, s.index))
+				}
 			} else if nestedArray, ok := value.([]interface{}); ok {
 				if len(nestedArray) > 0 {
 					id := [2]uintptr{reflect.ValueOf(nestedArray).Pointer(), uintptr(len(nestedArray))}
@@ -826,6 +843,9 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 				var indices []int
 				for i, item := range nestedArray {
 					if itemMap, ok := item.(map[string]interface{}); ok {
+						if w.skipNode != nil && w.skipNode(itemMap) {
+							continue // another validation checks it
+						}
 						w.validateItem(itemMap, childEntry, s.child(name, i))
 						entries = append(entries, itemMap)
 						indices = append(indices, i)

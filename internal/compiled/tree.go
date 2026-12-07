@@ -320,10 +320,10 @@ type treeRun struct {
 	// group whose path ends in "**" (#706), or a top group, or a child of
 	// lineless groups, whose path doesn't (#710).
 	lineless []*linelessGroup
-	// yangOwned holds the maps in the results YANG validates for a bound
-	// child group (its records, or what they merged into), so a lineless
-	// group's check leaves them out (#710). An entry holds its map.
-	yangOwned mapTable[bool]
+	// yangOwned holds, per map in the results, what of it YANG validates
+	// for a bound child group or a nested lineless group, so a lineless
+	// group's check leaves that out (#710). An entry holds its map.
+	yangOwned mapTable[*owned]
 	// yangIncomplete holds the records YANG validates (by identity) that
 	// hold only some of their data: an itemized record of a group with
 	// children, whose records are saved nowhere. An entry holds its
@@ -764,7 +764,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if noteYANG {
 		t.noteYANG(tg, yrec, smr)
 	}
-	t.noteOwned(tg, parts)
+	t.noteOwned(tg, m, parts)
 	return nil
 }
 
@@ -1180,9 +1180,8 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 	r := t.r
 	var jobs []yangJob
 	if r.yangValidator != nil {
-		t.addLineless()
 		t.mergedYANG.finish()
-		linelessJobs := t.finishLineless()
+		linelessJobs := t.linelessJobs()
 		if t.top.yang != "" && len(t.topYang) > 0 {
 			jobs = append(jobs, yangJob{key: t.top.cg.Name, path: t.top.yang, name: t.top.cg.Name, group: t.top.cg,
 				data: oneMerged(t.mergedYANG, t.top.cg, t.pathVals.restoreAll(t.topYang), t.topYang), loc: yangLocator(t.topYangSM), incomplete: t.incomplete(t.topYang)})
