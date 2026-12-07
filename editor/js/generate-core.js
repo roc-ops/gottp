@@ -2106,11 +2106,12 @@
             // or the earlier ends where most of its column's end (a
             // right-aligned "unconf" under "a-10G").
             // A run of touching cells is still no guess when its words
-            // can be read one way only: each of its columns stands alone
-            // in another row, and each cell but the last is one word in a
-            // column of one-word cells, the last taking the rest
-            // ("Port-channel200 copper trunk to the edge …" across Port,
-            // Type and Description).
+            // can be read one way only: each cell is one word in a column
+            // of one-word cells (numbers one space apart, "65009 26930508
+            // 942614"), or each of its columns stands alone in another
+            // row and each cell but the last is such a word, the last
+            // taking the rest ("Port-channel200 copper trunk to the edge
+            // …" across Port, Type and Description).
             const t = touches[i];
             const runs = [];
             row.forEach((cs, k) => {
@@ -2119,7 +2120,8 @@
                 else runs.push([k]);
             });
             const oneWord = k => cols[k].one - (row[k].flat().length === 1 ? 1 : 0) === cols[k].filled - 1;
-            const forced = run => run.every(k => cols[k].alone > 0) && run.slice(0, -1).every(k => oneWord(k) && row[k].flat().length === 1) && row[run[run.length - 1]].flat().length > 1;
+            const single = k => oneWord(k) && row[k].flat().length === 1;
+            const forced = run => run.every(single) || (run.every(k => cols[k].alone > 0) && run.slice(0, -1).every(single));
             runs.forEach(run => {
                 if (run.length < 2 || forced(run)) return;
                 for (let x = 1; x < run.length; x++) {
