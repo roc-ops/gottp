@@ -105,3 +105,172 @@ func wantDeepErrors(t *testing.T, tpl string, inputs gottp.Inputs, want ...strin
 		t.Errorf("errors:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 }
+
+// guardMod is the #711 review's schema for B1: a list with a container in
+// each entry, and a container with a mandatory leaf.
+const guardMod = `module gm {
+  yang-version 1.1;
+  namespace "urn:gm";
+  prefix gm;
+  container system {
+    config false;
+    list port { key id; leaf id { type uint8; } container stats { leaf rx { type int16; } } }
+    container guard {
+      leaf req { type string; mandatory true; }
+      container inner { leaf b { type int16; } }
+    }
+  }
+}
+`
+
+// findings parses with mods and describes every error ("E key field
+// message") and warning ("W ..."), sorted.
+func findings(t *testing.T, tpl string, mods map[string]string, inputs gottp.Inputs) []string {
+	t.Helper()
+	ct, err := gottp.CompileTemplate(tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := ct.ParseWithValidation(inputs, nil, &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: mods}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for k, vr := range res.ValidationResults {
+		for _, e := range vr.Errors {
+			got = append(got, fmt.Sprintf("E %s %s %s", k, e.Field, e.Message))
+		}
+		for _, e := range vr.Warnings {
+			got = append(got, fmt.Sprintf("W %s %s %s", k, e.Field, e.Message))
+		}
+	}
+	sort.Strings(got)
+	return got
+}
+
+func wantFindings(t *testing.T, tpl string, mods map[string]string, inputs gottp.Inputs, want ...string) {
+	t.Helper()
+	got := findings(t, tpl, mods, inputs)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("findings:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+// #711 review, B1: what another group put in the map before counts as
+// present: a mandatory leaf or a list key it holds isn't missing, though
+// its value is that group's to check.
+func TestYANGLinelessPresenceFromBefore(t *testing.T) {
+	gm := map[string]string{"gm": guardMod}
+	guard := `<group name="system.guard" yang="gm:system/guard">
+req {{ req }}
+</group>
+<group name="system.guard%s" yang="gm:system/guard">
+<group name="inner">
+  b {{ b | to_int }}
+</group>
+</group>`
+	t.Run("F2 mandatory leaf", func(t *testing.T) {
+		wantFindings(t, fmt.Sprintf(guard, ""), gm, one("req x\n  b 5\n"))
+	})
+	t.Run("F2 mandatory leaf, ** path", func(t *testing.T) {
+		wantFindings(t, fmt.Sprintf(guard, "**"), gm, one("req x\n  b 5\n"))
+	})
+	t.Run("F5 per_template", func(t *testing.T) {
+		wantFindings(t, `<template results="per_template">`+fmt.Sprintf(guard, "")+`</template>`, gm, gottp.Inputs{"In1": "req x\n", "In2": "  b 5\n"})
+	})
+	t.Run("F1 list key", func(t *testing.T) {
+		wantFindings(t, `<group name="system.port" yang="gm:system/port">
+port {{ id | to_int }}
+</group>
+<group name="system.port" yang="gm:system/port">
+<group name="stats">
+  rx {{ rx | to_int }}
+</group>
+</group>`, gm, one("port 1\n  rx 5\n"))
+	})
+	t.Run("a bad value of the lineless group's is still reported", func(t *testing.T) {
+		wantFindings(t, fmt.Sprintf(guard, ""), gm, one("req x\n  b 99999\n"), "E system.guard b Field 'b' value is out of range")
+	})
+}
+
+// #711 review, B2-B4 and N1: a bound child group's check leaves out only
+// what it checks; the shape of what it saved, and the keys around it, are
+// still checked.
+func TestYANGLinelessOwnedValues(t *testing.T) {
+	dm := map[string]string{"dm": deepMod}
+	t.Run("B2 P1 bound ** child merged into a map an unbound one saved", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="dm:system/limits">
+<group name="inner**">
+  a {{ a | to_int }}
+</group>
+<group name="inner**" yang="dm:system/limits/inner">
+  b {{ b | to_int }}
+</group>
+</group>`, dm, one("  a 99999\n  b 5\n"), "E system.limits a Field 'a' value is out of range")
+	})
+	t.Run("B2 P25 unbound child without **", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="dm:system/limits">
+<group name="inner">
+  a {{ a | to_int }}
+</group>
+<group name="inner**" yang="dm:system/limits/inner">
+  b {{ b | to_int }}
+</group>
+</group>`, dm, one("  a 99999\n  b 5\n"), "E system.limits a Field 'a' value is out of range")
+	})
+	t.Run("B2 P5 bound ** child at a map holding another's values", func(t *testing.T) {
+		wantFindings(t, `<group name="system" yang="dm:system">
+<group name="limits.inner">
+  b {{ b | to_int }}
+</group>
+<group name="limits**" yang="dm:system/limits">
+  mtu {{ mtu | to_int }}
+</group>
+</group>`, dm, one("  b 99999\n  mtu 5\n"), "E system b Field 'b' value is out of range")
+	})
+	t.Run("B3 P21 bound _ child", func(t *testing.T) {
+		wantFindings(t, `<group name="system" yang="dm:system">
+<group name="limits">
+<group name="_" yang="dm:system/limits">
+  mtu {{ mtu | to_int }}
+</group>
+<group name="inner">
+  b {{ b | to_int }}
+</group>
+</group>
+</group>`, dm, one("  mtu 5\n  b 99999\n"),
+			"E system b Field 'b' value is out of range",
+			"W system _ Field '_' not defined in YANG schema")
+	})
+	t.Run("B4 P17 bound child's records make a list where a container is", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="dm:system/limits">
+<group name="inner" yang="dm:system/limits/inner">
+  b {{ b | to_int }}
+</group>
+</group>`, dm, one("  b 5\n  b 6\n"),
+			"E system.limits inner Field 'inner' is a container, which holds one instance, but its value is a list of 2 entries")
+	})
+	t.Run("B4 P13 a key not in the schema around a bound child's records", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="dm:system/limits">
+<group name="x">
+<group name="inner" yang="dm:system/limits/inner">
+  b {{ b | to_int }}
+</group>
+</group>
+</group>`, dm, one("  b 5\n"),
+			"E system.limits  YANG path 'dm:system/limits' defines none of the fields x; the path must name the node each match maps to (a list, not its container)",
+			"W system.limits x Field 'x' not defined in YANG schema")
+	})
+	t.Run("N1 P11 item counts", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="dm:system/limits">
+<group name="inner" yang="dm:system/limits/inner">
+  b {{ b | to_int }}
+</group>
+<group name="inner">
+  a {{ a | to_int }}
+</group>
+</group>`, dm, one("  b 5\n  a 99999\n"),
+			"E system.limits a Field 'a' value is out of range in item 1",
+			"E system.limits inner Field 'inner' is a container, which holds one instance, but its value is a list of 2 entries")
+	})
+}
