@@ -1751,7 +1751,9 @@
         // " ip-info mtu   9216", is no header to slice by). Other rows of
         // one word count keep their word positions.
         const one = !header ? null : Array.isArray(header) ? (header.length === 1 ? header[0] : null) : header;
-        const sliceable = one && one.tokens.filter(t => isAnchor(t.text)).length >= 2 && (rule || headerCells(one).length >= 2) &&
+        // (A rule line of one dash run under a one-cell title is no
+        // column layout.)
+        const sliceable = one && one.tokens.filter(t => isAnchor(t.text)).length >= 2 && ((rule && rule.tokens.length >= 2) || headerCells(one).length >= 2) &&
             !rows.some(r => r.tokens.some(t => one.tokens.some(h => h.text === t.text && overlap(h, t) > 0)));
         // Rows of one word count, more than the header has cells, whose
         // runs of single-spaced words are no more than its cells, hold
@@ -6049,7 +6051,10 @@
         // a template that reads one, whatever line reads it (#513). When
         // every row of the table is in doubt, they still give its lines.
         const doubted = [];
-        cols.forEach(c => c.rows.forEach(r => r.doubt && ctx.doubts && ctx.doubts.push(r.line)));
+        // (Recorded with the table's group: a table left out of the
+        // template, its lines read otherwise, has no rows in doubt.)
+        const mine = [];
+        cols.forEach(c => c.rows.forEach(r => r.doubt && mine.push(r.line)));
         if (!cols.every(c => c.rows.every(r => r.doubt))) {
             cols.forEach(c => {
                 const out = c.rows.filter(r => r.doubt);
@@ -6084,6 +6089,7 @@
         // no columns to judge them by, #594.)
         const columned = header && headerCells(header).length >= 2 && !sentences(header);
         const g = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
+        if (ctx.doubts) mine.forEach(L => ctx.doubts.push({ L, g }));
         // A headerless table united from runs of other shapes (#520) has
         // one set of columns per shape: each set's columns get their types,
         // literals and names from its own rows. A header's columns are one
@@ -9097,7 +9103,13 @@
             budget = null;
         }
         const { ctx, groups } = built;
-        rememberDoubts(list, ctx.doubts);
+        const kept = new Set();
+        const walk = gs => gs.forEach(x => {
+            kept.add(x);
+            walk(x.children || []);
+        });
+        walk(groups);
+        rememberDoubts(list, ctx.doubts.filter(d => kept.has(d.g)).map(d => d.L));
         renameChildren(ctx, groups);
         const out = [];
         renderLookups(built.tables || [], out);
@@ -9402,8 +9414,11 @@
                 const r = await engine.parseTemplate(compiled, JSON.stringify({ Default_Input: s.text }), null, null, null, true);
                 const inputs = (r && r.sourceMap && r.sourceMap.Inputs) || {};
                 const seen = new Map();
+                // (A match that captures nothing, a void group's, reads no
+                // value: the line is ignored, not guessed.)
                 Object.values(inputs).forEach(inp => (inp.Lines || []).forEach(L => {
-                    if ((L.Matches || []).length) seen.set(L.LineNumber + 1, L.Matches);
+                    const reads = (L.Matches || []).filter(m => Object.keys(m.Variables || {}).length > 0);
+                    if (reads.length) seen.set(L.LineNumber + 1, reads);
                 }));
                 const read = lines.filter(n => seen.has(n)).sort((a, b) => a - b);
                 if (read.length) {
