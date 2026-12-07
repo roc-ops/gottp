@@ -2,6 +2,7 @@ package test
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -379,11 +380,10 @@ lom {{ id | to_int }} {{ v | to_int }}
 	})
 }
 
-// #711 round 3, B7: coverage is by resolved schema node. Two modules
-// define the same unprefixed paths (m1 int16, m2 string); which one an
-// unprefixed path resolves to is random, so a child's unprefixed path
-// covers nothing. Whenever the lineless check resolved to m1 (it reports
-// mtu), it must report b too.
+// #711 round 3, B7: findings are the same only at the same resolved
+// schema node. Two modules define the same unprefixed paths (m1 int16, m2
+// string); which one an unprefixed path resolves to is random. Whenever
+// the lineless check resolved to m1 (it reports mtu), b is reported too.
 func TestYANGLinelessUnprefixedCoversNothing(t *testing.T) {
 	const m1 = `module m1 { yang-version 1.1; namespace "urn:m1"; prefix m1;
   container system { config false; container limits { leaf mtu { type int16; } container inner { leaf b { type int16; } } } } }`
@@ -405,7 +405,10 @@ func TestYANGLinelessUnprefixedCoversNothing(t *testing.T) {
 			continue // the lineless check resolved to m2, where both are strings
 		}
 		m1Runs++
-		if !strings.Contains(got, "E system.limits b ") {
+		// b, an int16 in m1, is reported: by the lineless check, or by
+		// the child when it resolved to m1 too (the lineless check's copy
+		// then dropped).
+		if !strings.Contains(got, " b Field 'b' has invalid type string, expected int16") {
 			t.Fatalf("run %d: the lineless check (m1) reported mtu but not b:\n%s", i, got)
 		}
 	}
@@ -508,5 +511,91 @@ b {{ b }}
 `+merge, mods, one("b zzz\nmtu 7\n"),
 			"E system.limits b Field 'b' has invalid type string in item 0, expected int16",
 			"E system.limits b Field 'b' value is out of range in item 0")
+	})
+}
+
+// wantFound wants, for each of subs, a finding (findings) that holds it.
+func wantFound(t *testing.T, tpl string, mods map[string]string, inputs gottp.Inputs, subs ...string) {
+	t.Helper()
+	got := findings(t, tpl, mods, inputs)
+	for _, sub := range subs {
+		if !slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, sub) }) {
+			t.Errorf("want a finding with %q, got:\n  %s", sub, strings.Join(got, "\n  "))
+		}
+	}
+}
+
+// pinMod is the #711 round-4 review's schema for B8.
+const pinMod = `module pm { yang-version 1.1; namespace "urn:pm"; prefix pm;
+  container system { config false; container limits { leaf mtu { type int16; } leaf b { type int16; }
+    container inner { leaf a { type int16; } } } } }`
+
+// #711 round 4, B8: a value a bound group saved and an unbound group then
+// changed in place is checked by a later check of the map, as it is.
+func TestYANGLinelessValueChangedAfterItsCheck(t *testing.T) {
+	pm := map[string]string{"pm": pinMod}
+	const first = `<group name="system.limits" yang="pm:system/limits">
+b {{ b | to_int }}
+</group>
+<group name="system">
+<group name="limits._">
+bx {{ b }}
+</group>
+</group>
+`
+	t.Run("then a lineless group", func(t *testing.T) {
+		wantFound(t, first+`<group name="system.limits" yang="pm:system/limits">
+<group name="_">
+  mtux {{ mtu | to_int }}
+</group>
+</group>`, pm, one("b 5\nbx zzz\n  mtux 7\n"), " b Field 'b' has invalid type string")
+	})
+	t.Run("then a ** group with lines", func(t *testing.T) {
+		wantFound(t, first+`<group name="system.limits**" yang="pm:system/limits">
+mtux {{ mtu | to_int }}
+</group>`, pm, one("b 5\nbx zzz\nmtux 7\n"), " b Field 'b' has invalid type string")
+	})
+	t.Run("T2 a map inside, then a lineless group", func(t *testing.T) {
+		wantFound(t, `<group name="system.limits.inner" yang="pm:system/limits/inner">
+a {{ a | to_int }}
+</group>
+<group name="system">
+<group name="limits.inner._">
+ax {{ a }}
+</group>
+</group>
+<group name="system.limits" yang="pm:system/limits">
+<group name="_">
+  mtux {{ mtu | to_int }}
+</group>
+</group>`, pm, one("a 5\nax zzz\n  mtux 7\n"), " a Field 'a' has invalid type string")
+	})
+}
+
+// #711 round 4, B9: a list whose entries two bound groups saved has its
+// keys compared by a later check of the map holding it.
+func TestYANGLinelessListFromTwoGroups(t *testing.T) {
+	um := map[string]string{"um": `module um { yang-version 1.1; namespace "urn:um"; prefix um;
+  container system { config true; container limits { leaf mtu { type int16; }
+    list lim { key id; leaf id { type uint8; } leaf v { type int16; } } } } }`}
+	const two = `<group name="system.limits.lim*" yang="um:system/limits/lim">
+lim {{ id | to_int }} {{ v | to_int }}
+</group>
+<group name="system.limits.lim*" yang="um:system/limits/lim">
+lom {{ id | to_int }} {{ v | to_int }}
+</group>
+`
+	const dup = "List 'lim' has 1 entry that repeats the key (id)"
+	t.Run("U1 then a ** group with lines", func(t *testing.T) {
+		wantFound(t, two+`<group name="system.limits**" yang="um:system/limits">
+mtux {{ mtu | to_int }}
+</group>`, um, one("lim 1 5\nlom 1 6\nmtux 7\n"), dup)
+	})
+	t.Run("U2 then a lineless group", func(t *testing.T) {
+		wantFound(t, two+`<group name="system.limits" yang="um:system/limits">
+<group name="_">
+  mtux {{ mtu | to_int }}
+</group>
+</group>`, um, one("lim 1 5\nlom 1 6\n  mtux 7\n"), dup)
 	})
 }

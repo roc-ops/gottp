@@ -120,25 +120,11 @@ type RecordOptions struct {
 	// is an object (5.2), and a member of another module than its
 	// parent's is module-qualified (4).
 	RFC7951 bool
-	// Skip, when set, reports a field of a data node (the validated map or
-	// one below it, whose schema node is node) whose value another
-	// validation checks at the same schema node: it counts as present (a
-	// mandatory leaf, a list key) and in a list's min-elements and
-	// max-elements, but neither its value nor the nodes under it are
-	// checked here. SkipNode reports such a data node below the validated
-	// map, a container's instance or a list entry whose schema node is
-	// node: where it is is checked (the field is in the schema, a
-	// container holds one instance), and a list entry's key is counted and
-	// compared with the other entries' (key presence, unique keys and
-	// unique statements), but not what it holds (#710). Schema nodes are
-	// compared by identity (Validator.SchemaNode).
-	Skip     func(holder map[string]interface{}, name string, node SchemaNode) bool
-	SkipNode func(data map[string]interface{}, node SchemaNode) bool
 }
 
 // ValidateRecordsWith is ValidateRecords with its options in o.
 func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
-	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, skip: o.Skip, skipNode: o.SkipNode, root: yangPath, res: &ValidationResult{
+	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -273,9 +259,6 @@ type walker struct {
 	shapeSeen map[[2]uintptr]bool
 	config    bool // the data is configuration (RecordOptions.Config)
 	strict    bool // the data is RFC 7951 JSON exactly (RecordOptions.RFC7951)
-	// skip and skipNode are RecordOptions.Skip and SkipNode.
-	skip     func(holder map[string]interface{}, name string, node SchemaNode) bool
-	skipNode func(data map[string]interface{}, node SchemaNode) bool
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -524,9 +507,6 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 	}
 	names := make([]string, 0, len(data))
 	for name := range data {
-		if w.skip != nil && w.skip(data, name, schemaEntry) {
-			continue // another validation checks it
-		}
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -549,19 +529,11 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 	}
 	w.anc = append(w.anc, data)
 	depth := len(w.anc) - 1
-	if !w.lacking(s) {
-		w.checkKeys(data, schemaEntry, s)
-	}
-	w.validateRequired(data, schemaEntry, s)
-	w.validateFieldTypes(data, names, schemaEntry, s)
-	w.validateConstraints(data, names, schemaEntry, s)
-	w.anc = w.anc[:depth]
-}
-
-// checkKeys checks that data, an entry of the list schemaEntry, holds
-// the list's keys.
-func (w *walker) checkKeys(data map[string]interface{}, schemaEntry *yang.Entry, s scope) {
-	for _, k := range w.v.info(schemaEntry).keys {
+	lacking := w.lacking(s)
+	for _, k := range info.keys {
+		if lacking {
+			break
+		}
 		_, ok := data[k]
 		if !w.v.StrictListKeys {
 			w.countKey(s, k, !ok)
@@ -569,6 +541,10 @@ func (w *walker) checkKeys(data map[string]interface{}, schemaEntry *yang.Entry,
 			w.fail(s, k, fmt.Sprintf("List key '%s' is missing", k)+s.inItem())
 		}
 	}
+	w.validateRequired(data, schemaEntry, s)
+	w.validateFieldTypes(data, names, schemaEntry, s)
+	w.validateConstraints(data, names, schemaEntry, s)
+	w.anc = w.anc[:depth]
 }
 
 // validateRequired checks the nodes of entry that the data tree must hold
@@ -829,9 +805,7 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 		// checkEncoding say so already.
 		if childEntry.Dir != nil {
 			if nestedMap, ok := value.(map[string]interface{}); ok {
-				if w.skipNode == nil || !w.skipNode(nestedMap, childEntry) {
-					w.validateItem(nestedMap, childEntry, s.child(name, s.index))
-				}
+				w.validateItem(nestedMap, childEntry, s.child(name, s.index))
 			} else if nestedArray, ok := value.([]interface{}); ok {
 				if len(nestedArray) > 0 {
 					id := [2]uintptr{reflect.ValueOf(nestedArray).Pointer(), uintptr(len(nestedArray))}
@@ -852,13 +826,7 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 				var indices []int
 				for i, item := range nestedArray {
 					if itemMap, ok := item.(map[string]interface{}); ok {
-						if cs := s.child(name, i); w.skipNode != nil && w.skipNode(itemMap, childEntry) {
-							// Another validation checks what it holds; it
-							// is still an entry of this list.
-							w.checkKeys(itemMap, childEntry, cs)
-						} else {
-							w.validateItem(itemMap, childEntry, cs)
-						}
+						w.validateItem(itemMap, childEntry, s.child(name, i))
 						entries = append(entries, itemMap)
 						indices = append(indices, i)
 					} else {
@@ -1276,36 +1244,6 @@ func (v *Validator) validateLength(value string, lengths yang.YangRange) bool {
 // isWhole reports whether f is a finite number with no fractional part.
 func isWhole(f float64) bool {
 	return !math.IsInf(f, 0) && !math.IsNaN(f) && f == math.Trunc(f)
-}
-
-// SchemaNode is a schema node, compared by identity: two paths name the
-// same node when they resolve to the same SchemaNode.
-type SchemaNode = *yang.Entry
-
-// SchemaNode resolves a yang= path to its schema node, deterministically:
-// a path whose first segment names no module (or prefix) may resolve in
-// any module that has it (ModuleSet.FindSchemaByPath tries them in no
-// set order), so it gives none, and false.
-func (v *Validator) SchemaNode(path string) (SchemaNode, bool) {
-	first := strings.TrimPrefix(path, "/")
-	if i := strings.Index(first, "/"); i >= 0 {
-		first = first[:i]
-	}
-	if !strings.Contains(first, ":") {
-		return nil, false
-	}
-	e, err := v.moduleSet.FindSchemaByPath(path)
-	if err != nil || e == nil {
-		return nil, false
-	}
-	return e, true
-}
-
-// ChildNode is the schema node of node's data node name (through choices
-// and cases), or nil.
-func ChildNode(node SchemaNode, name string) SchemaNode {
-	c, _ := lookupChild(node, name)
-	return c
 }
 
 // lookupChild finds the data node called name under entry. choice and case

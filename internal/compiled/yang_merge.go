@@ -105,19 +105,15 @@ func (e *yangMerge) claim(m map[string]interface{}, smr *smRecord) {
 }
 
 // finish fills each view with its map as saved, without the keys the map
-// held before, unchanged, that a check of this parse validated at the
-// group's schema node (Runtime.coveredBefore, #711 review N-a): a value
-// another group put there unchecked, or checked against another node, is
-// validated here. What the latest record's child groups saved is located
-// at that record.
-func (ms yangMerges) finish(r *Runtime) {
-	for g, t := range ms {
-		node := r.yangNode(g.Attributes["yang"])
+// held before; what the latest record's child groups saved is located at
+// that record.
+func (ms yangMerges) finish() {
+	for _, t := range ms {
 		for _, ent := range t {
 			e := ent.v
 			e.claim(e.into, e.last)
 			for k, v := range e.into {
-				if old, ok := e.pre[k]; !ok || !unchanged(old, v) || !r.coveredBefore(e.into, k, node) {
+				if old, ok := e.pre[k]; !ok || !unchanged(old, v) {
 					e.view[k] = v
 				}
 			}
