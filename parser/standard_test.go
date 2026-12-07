@@ -334,3 +334,38 @@ func TestStandardBindingText(t *testing.T) {
 		t.Error("SameBinding is order-sensitive")
 	}
 }
+
+const (
+	exSystem = "ex-system@2024-04-01.yang"
+	exClock  = "ex-system-clock@2024-04-01.yang"
+)
+
+const clockTemplate = `<group name="clock*" yang="ex-system:system/clock">
+Time zone {{ timezone }} offset {{ utc-offset | to_int }}
+</group>
+`
+
+// A model whose data comes from a submodule: pinning the module and its
+// submodule validates; leaving the submodule unpinned is refused.
+func TestStandardBindingSubmodule(t *testing.T) {
+	mods := stdModules(t, exSystem, exClock)
+	sample := "Time zone UTC offset 0\n"
+	res := stdGate2(t, loadBound(t, boundFolder(clockTemplate, sample, "", pin(t, mods, exSystem, exClock)), mods))
+	if !res.Passed {
+		t.Fatalf("want gate 2 to pass with the submodule pinned:\n%s", describe(res.Failures))
+	}
+	bad := strings.Replace(sample, "offset 0", "offset 99999", 1)
+	res = stdGate2(t, loadBound(t, boundFolder(clockTemplate, bad, "", pin(t, mods, exSystem, exClock)), mods))
+	wantGate2Fail(t, res, parser.RuleYANGError)
+	res = stdGate2(t, loadBound(t, boundFolder(clockTemplate, sample, "", pin(t, mods, exSystem)), mods))
+	f := wantGate2Fail(t, res, parser.RuleStandardModuleUnpinned)
+	if !strings.Contains(f[0].Message, "includes ex-system-clock") {
+		t.Errorf("want the include named: %s", f[0].Message)
+	}
+	// The submodule alone: its parent isn't pinned.
+	res = stdGate2(t, loadBound(t, boundFolder(clockTemplate, sample, "", pin(t, mods, exClock)), mods))
+	f = wantGate2Fail(t, res, parser.RuleStandardModuleUnpinned)
+	if !strings.Contains(f[0].Message, "belongs to ex-system") {
+		t.Errorf("want the belongs-to named: %s", f[0].Message)
+	}
+}

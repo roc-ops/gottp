@@ -179,7 +179,7 @@ func (s *server) listParsers(ctx context.Context, _ listInput) (*reply, error) {
 	if err != nil {
 		return nil, err
 	}
-	tr, err := library.Test(real, &library.TestOptions{Limits: v.lim, SkipUnapproved: true, YANGDir: s.opts.YANGDir})
+	tr, err := library.Test(real, &library.TestOptions{Limits: v.lim, SkipUnapproved: true, YANGDirs: s.opts.YANGDirs})
 	if err != nil {
 		return nil, failf(v.fsys, "%v", err)
 	}
@@ -951,7 +951,7 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := library.Test(real, &library.TestOptions{Paths: paths, GottpVersion: s.opts.Version, Limits: v.lim, SkipUnapproved: true, YANGDir: s.opts.YANGDir})
+	res, err := library.Test(real, &library.TestOptions{Paths: paths, GottpVersion: s.opts.Version, Limits: v.lim, SkipUnapproved: true, YANGDirs: s.opts.YANGDirs})
 	if err != nil {
 		return nil, failf(v.fsys, "%v", err)
 	}

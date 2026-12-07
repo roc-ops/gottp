@@ -33,7 +33,7 @@ func runParse(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	yangDir, err := e.yangDir(*yangFlag)
+	yangDir, err := e.yangDir(yangFlag)
 	if err != nil {
 		return err
 	}
@@ -92,7 +92,7 @@ func runParse(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return loadError(root, err)
 	}
-	lib.SupplyModules(yangDir)
+	lib.SupplyModules(yangDir...)
 	var p *parser.Parser
 	for _, q := range lib.Parsers {
 		if q.Dir == id.ParserDir() {

@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,7 +109,8 @@ func TestSchemaBindAndCheck(t *testing.T) {
 	// The schema inferrer refuses a bound parser, naming the binding.
 	for _, format := range []string{"text", "json"} {
 		r = run(t, root, "schema", "infer", "--format", format, stdParserID)
-		if r.code != 2 || !strings.Contains(r.stderr, "bound to a standard YANG model") || !strings.Contains(r.stderr, "ex-interfaces@2024-02-01") {
+		if r.code != 2 || !strings.Contains(r.stderr, "bound to a standard YANG model") || !strings.Contains(r.stderr, "ex-interfaces@2024-02-01") ||
+			!strings.Contains(r.stderr, "binding 1 in example-os/commands/show-interfaces/bindings.yaml") || strings.Contains(r.stderr, "command.yaml") {
 			t.Errorf("--format %s: want schema infer refused naming the binding: %+v", format, r)
 		}
 	}
@@ -158,7 +160,7 @@ func TestMCPStandardBinding(t *testing.T) {
 	if res.isError || !strings.Contains(res.text, "standard-module-missing") {
 		t.Fatalf("want standard-module-missing without a module folder: %+v", res)
 	}
-	cs = connect(t, cli.MCPConfig{Library: root, YANGDir: os.DirFS(yangDir)})
+	cs = connect(t, cli.MCPConfig{Library: root, YANGDirs: []fs.FS{os.DirFS(yangDir)}})
 	res = call(t, cs, "check", map[string]any{"parser": stdParserID})
 	if res.isError || strings.Contains(res.text, "standard-module") {
 		t.Fatalf("want the check to find the modules in the supplied folder: %+v", res)
@@ -171,5 +173,77 @@ func TestMCPStandardBinding(t *testing.T) {
 		if strings.Contains(tool.Name, "bind") {
 			t.Errorf("the MCP server offers %s: it never writes a binding", tool.Name)
 		}
+	}
+}
+
+// S1: save_parser over a bound parser keeps its binding, and refuses a
+// schema for it.
+func TestMCPSaveParserBound(t *testing.T) {
+	root, yangDir := stdLibrary(t)
+	if r := run(t, root, "schema", "bind", "--store", "--yang-dir", yangDir, stdParserID, "ex-interfaces"); r.code != 0 {
+		t.Fatalf("schema bind: %+v", r)
+	}
+	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true})
+	args := map[string]any{"platform": "Example OS", "software_version": "1.0", "command": "show interfaces", "template": stdTemplate + "\n", "schema": "module x { }\n"}
+	if r := call(t, cs, "save_parser", args); !r.isError || !strings.Contains(r.text, "bound to a standard YANG model") {
+		t.Errorf("want a schema for a bound version refused: %+v", r)
+	}
+	delete(args, "schema")
+	if r := call(t, cs, "save_parser", args); r.isError || r.data["saved"] != true {
+		t.Fatalf("a template-only save of a bound parser: %+v", r)
+	}
+	if l := readFile(t, filepath.Join(root, "example-os", "versions", "1-0.yaml")); !strings.Contains(l, "binding: 1") {
+		t.Errorf("the save moved the binding:\n%s", l)
+	}
+}
+
+// N3: --store runs the sample guard over the modules it writes into yang/
+// and reports its findings, as other writers do.
+func TestSchemaBindStoreGuard(t *testing.T) {
+	root, yangDir := stdLibrary(t)
+	p := filepath.Join(yangDir, "ex-types@2024-01-10.yang")
+	b := strings.Replace(readFile(t, p), "Initial revision.", "Initial revision. Lab server 10.20.30.40.", 1)
+	if err := os.WriteFile(p, []byte(b), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, root, "schema", "bind", "--store", "--yang-dir", yangDir, stdParserID, "ex-interfaces")
+	if r.code != 0 {
+		t.Fatalf("schema bind --store: %+v", r)
+	}
+	if !strings.Contains(r.stdout, "yang/ex-types@2024-01-10.yang") || !strings.Contains(r.stdout, "The sample guard finds 1 value") {
+		t.Errorf("want the guard's finding in the stored module reported:\n%s", r.stdout)
+	}
+}
+
+// N4, N6: --yang-dir may be given more than once; sample add starting a
+// new software version from a bound one notes its inherited deviation
+// modules.
+func TestSampleAddBoundNotesDeviations(t *testing.T) {
+	root, yangDir := stdLibrary(t)
+	if r := run(t, root, "schema", "bind", "--yang-dir", yangDir, stdParserID, "ex-interfaces", "ex-interfaces-dev"); r.code != 0 {
+		t.Fatalf("schema bind: %+v", r)
+	}
+	// The modules split over two folders.
+	second := filepath.Join(t.TempDir(), "second")
+	if err := os.MkdirAll(second, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dev := "ex-interfaces-dev@2024-03-01.yang"
+	if err := os.Rename(filepath.Join(yangDir, dev), filepath.Join(second, dev)); err != nil {
+		t.Fatal(err)
+	}
+	sample := filepath.Join(t.TempDir(), "edge-2.txt")
+	if err := os.WriteFile(sample, []byte(stdSample), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, root, "sample", "add", "--yang-dir", yangDir, "--yang-dir", second, "--version", "2.0", "--asserted", "--name", "edge-2", stdParserID, sample)
+	if r.code != 0 {
+		t.Fatalf("sample add: %+v", r)
+	}
+	if !strings.Contains(r.stdout, "note: example-os/2-0/show-interfaces inherits binding 1") || !strings.Contains(r.stdout, "ex-interfaces-dev@2024-03-01") {
+		t.Errorf("want a note naming the inherited deviation module:\n%s", r.stdout)
+	}
+	if strings.Contains(r.stdout, "FAIL ") {
+		t.Errorf("the new version's tests didn't read both module folders:\n%s", r.stdout)
 	}
 }

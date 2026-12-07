@@ -137,6 +137,20 @@ func (l *Library) Modules() fs.FS {
 	return l.asm.modules
 }
 
+// BindingOf returns the number of the binding to a standard YANG model the
+// parser at view folder dir points at, and the library file that holds it
+// (its command's bindings.yaml); 0 and "" when it points at none.
+func (l *Library) BindingOf(dir string) (int, string) {
+	if l == nil || l.asm == nil {
+		return 0, ""
+	}
+	ap := l.asm.parsers[dir]
+	if ap == nil || ap.binding == 0 {
+		return 0, ""
+	}
+	return ap.binding, ap.commandDir() + "/" + BindingsFile
+}
+
 // SupplyModules adds module folders a person supplies (such as gottp's
 // --yang-dir) to where every parser bound to a standard YANG model reads
 // its pinned modules from, after the library's own yang/ folder: a module
@@ -217,6 +231,7 @@ func Load(fsys fs.FS) (*Library, error) {
 	}
 	for _, p := range append(append([]*parser.Parser(nil), l.lib.Parsers...), l.lib.unplaced...) {
 		p.StandardModules = []fs.FS{a.modules}
+		p.BindingRecord = a.bindingRecord(p.Dir)
 	}
 	l.lib.Warnings = append([]parser.Problem{}, a.warnings...)
 	sort.SliceStable(l.lib.Warnings, func(i, j int) bool { return l.lib.Warnings[i].Path < l.lib.Warnings[j].Path })

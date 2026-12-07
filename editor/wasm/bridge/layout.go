@@ -24,6 +24,11 @@ import (
 
 // ApproveTemplateOptions are ApproveTemplate's options.
 type ApproveTemplateOptions struct {
+	// Modules is a module folder a person loaded into the editor for the
+	// parsers bound to a standard YANG model (TestOptions.Modules): read,
+	// never saved. Set by the WebAssembly glue, not the options JSON.
+	Modules Files `json:"-"`
+
 	// Template is the template's address,
 	// "<platform>/commands/<command_stem>/templates/<n>".
 	Template string `json:"template"`
@@ -56,7 +61,7 @@ func ApproveTemplate(files Files, opts ApproveTemplateOptions) (Written, *Respon
 	if err != nil {
 		return nil, &Response{Error: fmt.Sprintf("accepted: %v", err)}
 	}
-	res, err := library.ApproveTemplate(files.FS(), ref, library.ApproveOptions{GottpVersion: Version, Accepted: at})
+	res, err := library.ApproveTemplate(files.FS(), ref, library.ApproveOptions{GottpVersion: Version, Accepted: at, YANGDirs: nonNil(modulesFS(opts.Modules))})
 	if err != nil {
 		return nil, failure(err)
 	}
@@ -120,6 +125,11 @@ func SampleHardware(files Files, opts SampleHardwareOptions) (Written, *Response
 
 // BundleExportOptions are ExportBundle's options.
 type BundleExportOptions struct {
+	// Modules is a module folder a person loaded into the editor for the
+	// parsers bound to a standard YANG model (TestOptions.Modules): read,
+	// never saved. Set by the WebAssembly glue, not the options JSON.
+	Modules Files `json:"-"`
+
 	// Platforms are the platform folders to export; at least one.
 	Platforms []string `json:"platforms"`
 	// Record asks for the publication records (each draft revision's date
@@ -181,7 +191,7 @@ func ExportBundle(files Files, opts BundleExportOptions) (Written, []byte, *Resp
 		return nil, nil, &Response{Error: fmt.Sprintf("now: %v", err)}
 	}
 	fsys := files.FS()
-	res, err := library.ExportBundle(fsys, library.BundleOptions{Platforms: opts.Platforms, GottpVersion: Version, Now: now,
+	res, err := library.ExportBundle(fsys, library.BundleOptions{Platforms: opts.Platforms, GottpVersion: Version, Now: now, YANGDirs: nonNil(modulesFS(opts.Modules)),
 		ConfirmIncompatible: opts.ConfirmIncompatible, Raise: opts.Raise})
 	if blocked, ok := guard.IsBlocked(err); ok {
 		r := result(BundleExportResult{Bundle: &library.BundleResult{Kind: library.KindBundle, Guard: blocked, Problems: []parser.Problem{}, Warnings: []parser.Problem{}}, Kind: KindBundleExport, Recorded: []string{}})

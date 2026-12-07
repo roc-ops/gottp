@@ -53,7 +53,7 @@ type TestOptions struct {
 	// parsers bound to a standard YANG model: read after the library's
 	// own yang/ folder (Library.SupplyModules), never written or
 	// exported.
-	YANGDir fs.FS
+	YANGDirs []fs.FS
 }
 
 // TestResult is the outcome of a test run over a library: a check result
@@ -168,7 +168,7 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 	// bytes, even if the folder changes during the run.
 	snap, digest, digestErr := snapshot(fsys)
 	lib, loadErr := Load(snap)
-	lib.SupplyModules(opts.YANGDir)
+	lib.SupplyModules(opts.YANGDirs...)
 	paths, err := lib.commandSelection(opts.Paths)
 	if err != nil {
 		return nil, err

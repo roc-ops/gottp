@@ -184,8 +184,8 @@ func (w *writeback) sharedFailures(out []parser.File) ([]SharedFailure, []string
 				fail(SharedProvenance, nil)
 			}
 		}
-		before := checkedParser(w.a, dir, w.opts.YANGDir)
-		now := checkedParser(after, dir, w.opts.YANGDir)
+		before := checkedParser(w.a, dir, w.opts.YANGDirs)
+		now := checkedParser(after, dir, w.opts.YANGDirs)
 		switch {
 		case before == nil || now == nil:
 			fail(SharedNoLoad, nil)
@@ -284,7 +284,7 @@ func newlyFails(was, sr parser.SampleResult) bool {
 // checkedParser checks the parser at the view folder dir of a and parses
 // each of its samples; nil when it isn't put together, doesn't load or
 // can't be checked.
-func checkedParser(a *assembly, dir string, yangDir fs.FS) *sharedChecked {
+func checkedParser(a *assembly, dir string, yangDirs []fs.FS) *sharedChecked {
 	if a.parsers[dir] == nil {
 		return nil
 	}
@@ -292,10 +292,7 @@ func checkedParser(a *assembly, dir string, yangDir fs.FS) *sharedChecked {
 	if err != nil {
 		return nil
 	}
-	p.StandardModules = []fs.FS{a.modules}
-	if yangDir != nil {
-		p.StandardModules = append(p.StandardModules, yangDir)
-	}
+	p.StandardModules = append([]fs.FS{a.modules}, yangDirs...)
 	c := checkOne(p)
 	if c.err != nil {
 		return nil

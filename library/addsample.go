@@ -67,6 +67,11 @@ type AddSampleResult struct {
 	// pass, fail or unapproved (a parser with no sample of that version
 	// fails: it has no samples).
 	Tests []ParserStatus `json:"tests,omitempty"`
+	// Notes are worth a person's look and change nothing: the deviation
+	// modules a new software version inherits with a binding from its base
+	// (a deviation describes one software version's differences, so check
+	// it applies to the new one).
+	Notes []string `json:"notes,omitempty"`
 }
 
 // ParserStatus is one parser's check, in brief.
@@ -84,6 +89,10 @@ type AddSampleOptions struct {
 	// version list a new one is started from, in place of the nearest by
 	// natural sort.
 	BasedOn string
+	// YANGDirs is TestOptions.YANGDirs: module folders a person supplies
+	// for the parsers bound to a standard YANG model, which the tests of
+	// a new software version read. Never written.
+	YANGDirs []fs.FS
 }
 
 // AddSample is a person step (PersonSteps): never offer it over MCP.
@@ -104,6 +113,7 @@ func AddSample(fsys fs.FS, id ID, req *parser.AddSampleRequest, opts ...AddSampl
 		if x.BasedOn != "" {
 			o.BasedOn = x.BasedOn
 		}
+		o.YANGDirs = append(o.YANGDirs, x.YANGDirs...)
 	}
 	if id.Sample != "" {
 		return nil, fmt.Errorf("%s names a sample; give the parser, %s", id, id.ParserDir())
@@ -197,17 +207,18 @@ func AddSample(fsys fs.FS, id ID, req *parser.AddSampleRequest, opts ...AddSampl
 	res.Files = real
 	if seededDir != "" {
 		res.BasedOn = basedOn
-		if res.Tests, err = versionTests(after, seededDir); err != nil {
+		if res.Tests, err = versionTests(after, seededDir, o.YANGDirs); err != nil {
 			return nil, err
 		}
+		res.Notes = inheritedDeviations(after, seededDir, basedOn, o.YANGDirs)
 	}
 	return res, nil
 }
 
 // versionTests checks the parsers of one software version folder
 // ("<platform>/<software_version>") of the library at the root of fsys.
-func versionTests(fsys fs.FS, vdir string) ([]ParserStatus, error) {
-	t, err := Test(fsys, &TestOptions{Paths: []string{vdir}})
+func versionTests(fsys fs.FS, vdir string, yangDirs []fs.FS) ([]ParserStatus, error) {
+	t, err := Test(fsys, &TestOptions{Paths: []string{vdir}, YANGDirs: yangDirs})
 	if err != nil {
 		return nil, err
 	}
@@ -617,7 +628,7 @@ func (l *Library) seedVersion(snap fs.FS, p *parser.Parser, folder, sv, basedOn 
 				return vc
 			}
 		}
-		return VersionCommand{Template: ap.template, Schema: ap.schema}
+		return VersionCommand{Template: ap.template, Schema: ap.schema, Binding: ap.binding}
 	}
 	list := ap.platform + "/" + VersionsDir + "/" + folder + ".yaml"
 	var vl *VersionList
@@ -660,4 +671,39 @@ func (l *Library) seedVersion(snap fs.FS, p *parser.Parser, folder, sv, basedOn 
 		return nil, "", err
 	}
 	return []parser.File{{Path: list, Data: data}}, base, nil
+}
+
+// inheritedDeviations notes, for each parser of the new software version
+// folder vdir bound to a standard YANG model, the deviation modules its
+// binding pins: inherited from basedOn, they may not apply to the new
+// version. A pinned module that can't be read to tell is noted too.
+func inheritedDeviations(fsys fs.FS, vdir, basedOn string, yangDirs []fs.FS) []string {
+	lib, _ := Load(fsys)
+	lib.SupplyModules(yangDirs...)
+	var notes []string
+	for _, p := range lib.Parsers {
+		if !strings.HasPrefix(p.Dir, vdir+"/") || !p.Bound() {
+			continue
+		}
+		var devs, unread []string
+		for _, m := range parser.SortedBinding(p.Manifest.Binding) {
+			text, err := parser.ReadStandardModule(p.StandardModules, m)
+			if err != nil {
+				unread = append(unread, m.String())
+				continue
+			}
+			if h, err := moduleHeader(text, m); err == nil && len(h.deviates) > 0 {
+				devs = append(devs, m.String())
+			}
+		}
+		n, _ := lib.BindingOf(p.Dir)
+		if len(devs) > 0 {
+			notes = append(notes, fmt.Sprintf("%s inherits binding %d from %s, which pins the deviation module%s %s: a deviation describes one software version's differences, so check %s for %s too (if not, bind it with gottp schema bind)", p.Dir, n, basedOn, plural(len(devs), "", "s"), strings.Join(devs, ", "), plural(len(devs), "it applies", "they apply"), p.Manifest.SoftwareVersion))
+		}
+		if len(unread) > 0 {
+			notes = append(notes, fmt.Sprintf("%s inherits binding %d from %s; %s can't be read (supply --yang-dir), so whether %s deviation modules for %s isn't known", p.Dir, n, basedOn, strings.Join(unread, ", "), plural(len(unread), "it is a", "they are"), p.Manifest.SoftwareVersion))
+		}
+	}
+	sort.Strings(notes)
+	return notes
 }

@@ -2208,12 +2208,18 @@
             const input = el('input', { type: 'file', multiple: true });
             input.webkitdirectory = true;
             input.addEventListener('change', async () => {
-                const out = {};
+                const entries = [];
                 for (const f of Array.from(input.files || [])) {
                     if (MODULE_FILE_RE.test(f.name)) {
-                        out[f.name] = new Uint8Array(await f.arrayBuffer());
+                        entries.push({ path: f.webkitRelativePath || f.name, name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
                     }
                 }
+                const folder = wasmBridge.constructor.moduleFolder(entries);
+                if (folder.error) {
+                    this.notify(`Nothing was loaded: ${folder.error}`, 'error');
+                    return;
+                }
+                const out = folder.files;
                 if (!Object.keys(out).length) {
                     this.notify('The folder holds no <module>@<revision>.yang file: nothing was loaded', 'warning');
                     return;

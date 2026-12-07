@@ -69,7 +69,7 @@ func engineView(_ js.Value, args []js.Value) any {
 	})
 }
 
-// engineWriteback(files, changes, readsJSON?, optionsJSON?) →
+// engineWriteback(files, changes, readsJSON?, optionsJSON?, modules?) →
 // bridge.Writeback: changes (path → Uint8Array, at paths of the view) as
 // the library's own files to write, and the reads (paths) as the library's
 // own files. optionsJSON is bridge.WritebackOptions: the person's answer to
@@ -92,6 +92,11 @@ func engineWriteback(_ js.Value, args []js.Value) any {
 	if err := options(args, 3, &o); err != nil {
 		return map[string]any{"response": argError(err), "files": js.Null(), "data": js.Null(), "secrets": js.Null()}
 	}
+	mods, err := jsModules(args, 4)
+	if err != nil {
+		return map[string]any{"response": argError(err), "files": js.Null(), "data": js.Null(), "secrets": js.Null()}
+	}
+	o.Modules = mods
 	return stepCall(args[:1], &struct{}{}, func(f bridge.Files) (bridge.Written, []byte, *bridge.Secrets, *bridge.Response) {
 		w, r := bridge.Writeback(f, changes, o, reads...)
 		return w, nil, nil, r
@@ -307,9 +312,14 @@ func stepCall(args []js.Value, opts any, call func(bridge.Files) (bridge.Written
 	return out
 }
 
-// engineApprove(files, optionsJSON) → bridge.Approve.
+// engineApprove(files, optionsJSON, modules?) → bridge.Approve.
 func engineApprove(_ js.Value, args []js.Value) any {
 	var o bridge.ApproveOptions
+	mods, err := jsModules(args, 2)
+	if err != nil {
+		return map[string]any{"response": argError(err), "files": js.Null(), "data": js.Null(), "secrets": js.Null()}
+	}
+	o.Modules = mods
 	return stepCall(args, &o, func(f bridge.Files) (bridge.Written, []byte, *bridge.Secrets, *bridge.Response) {
 		w, r := bridge.Approve(f, o)
 		return w, nil, nil, r
@@ -371,9 +381,14 @@ func engineSaveGenerated(_ js.Value, args []js.Value) any {
 	})
 }
 
-// engineApproveTemplate(files, optionsJSON) → bridge.ApproveTemplate.
+// engineApproveTemplate(files, optionsJSON, modules?) → bridge.ApproveTemplate.
 func engineApproveTemplate(_ js.Value, args []js.Value) any {
 	var o bridge.ApproveTemplateOptions
+	mods, err := jsModules(args, 2)
+	if err != nil {
+		return map[string]any{"response": argError(err), "files": js.Null(), "data": js.Null(), "secrets": js.Null()}
+	}
+	o.Modules = mods
 	return stepCall(args, &o, func(f bridge.Files) (bridge.Written, []byte, *bridge.Secrets, *bridge.Response) {
 		w, r := bridge.ApproveTemplate(f, o)
 		return w, nil, nil, r
@@ -389,10 +404,15 @@ func engineSampleHardware(_ js.Value, args []js.Value) any {
 	})
 }
 
-// engineExportBundle(files, optionsJSON) → bridge.ExportBundle; data is the
+// engineExportBundle(files, optionsJSON, modules?) → bridge.ExportBundle; data is the
 // bundle zip, files the publication records to write.
 func engineExportBundle(_ js.Value, args []js.Value) any {
 	var o bridge.BundleExportOptions
+	mods, err := jsModules(args, 2)
+	if err != nil {
+		return map[string]any{"response": argError(err), "files": js.Null(), "data": js.Null(), "secrets": js.Null()}
+	}
+	o.Modules = mods
 	return stepCall(args, &o, func(f bridge.Files) (bridge.Written, []byte, *bridge.Secrets, *bridge.Response) {
 		w, z, r := bridge.ExportBundle(f, o)
 		return w, z, nil, r

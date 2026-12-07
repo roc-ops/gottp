@@ -246,7 +246,7 @@ func libraryModules(files Files) fs.FS {
 // prints. A selection path that isn't a folder of the library is an error.
 func Test(files Files, opts TestOptions) *Response {
 	return checked(files, func(fsys fs.FS) *Response {
-		res, err := library.Test(fsys, &library.TestOptions{Paths: opts.Paths, GottpVersion: opts.GottpVersion, YANGDir: modulesFS(opts.Modules)})
+		res, err := library.Test(fsys, &library.TestOptions{Paths: opts.Paths, GottpVersion: opts.GottpVersion, YANGDirs: nonNil(modulesFS(opts.Modules))})
 		if err != nil {
 			return failure(err)
 		}
@@ -455,6 +455,10 @@ type WritebackOptions struct {
 	// a new number for the software versions written, leaving it as it is
 	// for every other version.
 	NewNumber bool `json:"new_number"`
+	// Modules is a module folder a person loaded into the editor for the
+	// parsers bound to a standard YANG model (TestOptions.Modules): read,
+	// never saved. Set by the WebAssembly glue, not the options JSON.
+	Modules Files `json:"-"`
 }
 
 // SharedChangeRefusal is a refused Writeback's Result for the shared-change
@@ -501,7 +505,7 @@ func Writeback(files, changes Files, opts WritebackOptions, reads ...string) (Wr
 	if err != nil {
 		return nil, failure(err)
 	}
-	real, err := library.Writeback(files.FS(), in, library.WritebackOptions{CommandWide: opts.CommandWide, NewNumber: opts.NewNumber})
+	real, err := library.Writeback(files.FS(), in, library.WritebackOptions{CommandWide: opts.CommandWide, NewNumber: opts.NewNumber, YANGDirs: nonNil(modulesFS(opts.Modules))})
 	if err != nil {
 		return nil, refusal(err)
 	}
@@ -550,4 +554,12 @@ func sortedPaths(f Files) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// nonNil is the module folders of d: none when it is nil.
+func nonNil(d fs.FS) []fs.FS {
+	if d == nil {
+		return nil
+	}
+	return []fs.FS{d}
 }

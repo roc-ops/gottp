@@ -29,7 +29,7 @@ type MCPConfig struct {
 	ParseTimeout time.Duration
 	// YANGDir is a module folder for the parsers bound to a standard YANG
 	// model (gottp mcp --yang-dir), or nil.
-	YANGDir fs.FS
+	YANGDirs []fs.FS
 }
 
 // NewMCPServer returns the MCP server gottp mcp runs, without running it:
@@ -38,7 +38,7 @@ func NewMCPServer(cfg MCPConfig) (*mcp.Server, error) {
 	if cfg.AllowWrite && cfg.Anonymize {
 		return nil, broken("%s", mcpserver.WriteAnonymizeMessage)
 	}
-	opts := mcpserver.Options{Root: cfg.Library, AllowWrite: cfg.AllowWrite, Now: cfg.Now, ParseTimeout: cfg.ParseTimeout, YANGDir: cfg.YANGDir}
+	opts := mcpserver.Options{Root: cfg.Library, AllowWrite: cfg.AllowWrite, Now: cfg.Now, ParseTimeout: cfg.ParseTimeout, YANGDirs: cfg.YANGDirs}
 	if v := gottpVersion(); v != develVersion {
 		opts.Version = v
 	}
@@ -91,7 +91,7 @@ func runMCP(ctx context.Context, e *env, args []string) error {
 	if _, err := e.parse(fl, args, 0); err != nil {
 		return err
 	}
-	yangDir, err := e.yangDir(*yangFlag)
+	yangDir, err := e.yangDir(yangFlag)
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func runMCP(ctx context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	srv, err := NewMCPServer(MCPConfig{Library: root, AllowWrite: *allowWrite, Anonymize: *anonymize, Now: e.inv.Now, YANGDir: yangDir})
+	srv, err := NewMCPServer(MCPConfig{Library: root, AllowWrite: *allowWrite, Anonymize: *anonymize, Now: e.inv.Now, YANGDirs: yangDir})
 	if err != nil {
 		return err
 	}

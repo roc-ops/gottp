@@ -1087,3 +1087,23 @@ func (a *assembly) guardView() fs.FS {
 	})
 	return out
 }
+
+// bindingRecord is the record of the binding the parser at view folder dir
+// points at (parser.BindingRecord), or nil when it points at none.
+func (a *assembly) bindingRecord(dir string) *parser.BindingRecord {
+	ap := a.parsers[dir]
+	if ap == nil || ap.binding == 0 {
+		return nil
+	}
+	c := a.commands[ap.platform+"/"+ap.stem]
+	rec := &parser.BindingRecord{Number: ap.binding, Known: map[string]bool{}}
+	for _, b := range c.bindingsOf() {
+		rec.Known[parser.BindingDigest(b.Modules)] = true
+	}
+	for n := range c.schemaFiles {
+		if data, err := fs.ReadFile(a.fsys, fmt.Sprintf("%s/%s/%d.yang", c.dir, SchemaDir, n)); err == nil {
+			rec.Known[parser.TemplateDigest(data)] = true
+		}
+	}
+	return rec
+}

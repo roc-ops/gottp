@@ -27,7 +27,7 @@ func runTest(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	yangDir, err := e.yangDir(*yangFlag)
+	yangDir, err := e.yangDir(yangFlag)
 	if err != nil {
 		return err
 	}
@@ -42,7 +42,7 @@ func runTest(_ context.Context, e *env, args []string) error {
 		}
 	}
 	paths, typed := selectionPaths(pos)
-	opts := &library.TestOptions{Paths: paths, YANGDir: yangDir}
+	opts := &library.TestOptions{Paths: paths, YANGDirs: yangDir}
 	// A development build has no version a parser could be stamped with,
 	// so stamps are compared only for a released gottp.
 	if v := gottpVersion(); v != develVersion {

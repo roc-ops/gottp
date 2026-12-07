@@ -98,6 +98,9 @@ func Bind(fsys fs.FS, id ID, opts BindOptions) (*BindResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := lib.pinConflicts(files); err != nil {
+		return nil, err
+	}
 	binding := make([]parser.StandardModule, 0, len(files))
 	for _, f := range files {
 		binding = append(binding, f.m)
@@ -243,6 +246,15 @@ func moduleClosure(dir fs.FS, names []string) ([]boundModule, error) {
 		if len(stmts) != 1 || stmts[0].Argument != name {
 			return nil, fmt.Errorf("%s doesn't hold exactly the module %s", m.File(), name)
 		}
+		latest := ""
+		for _, s := range stmts[0].SubStatements() {
+			if s.Keyword == "revision" && s.Argument > latest {
+				latest = s.Argument
+			}
+		}
+		if latest != m.Revision {
+			return nil, fmt.Errorf("%s's latest revision is %s, not the %s its name says: rename the file to %s@%s.yang, or supply the right file", m.File(), orNone(latest), m.Revision, name, orNone(latest))
+		}
 		for _, s := range stmts[0].SubStatements() {
 			if s.Keyword != "import" && s.Keyword != "include" && s.Keyword != "belongs-to" {
 				continue
@@ -265,4 +277,35 @@ func moduleClosure(dir fs.FS, names []string) ([]boundModule, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].m.Name < out[j].m.Name })
 	return out, nil
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+	return s
+}
+
+// pinConflicts refuses a module the library already has at the same
+// name@revision with another sha256, in any command's bindings.yaml or in
+// its yang/ folder: one name@revision is one module.
+func (l *Library) pinConflicts(files []boundModule) error {
+	for _, f := range files {
+		for _, key := range sortedNames(l.asm.commands) {
+			c := l.asm.commands[key]
+			for _, n := range sortedNumbers(c.bindingsOf()) {
+				for _, m := range c.bindingsOf()[n].Modules {
+					if m.Name == f.m.Name && m.Revision == f.m.Revision && m.SHA256 != f.m.SHA256 {
+						return fmt.Errorf("%s in the module folder has sha256 %s, but binding %d in %s/%s pins %s with sha256 %s: one name@revision is one module. Use the library's copy, or find out which is right before binding", f.m.File(), f.m.SHA256, n, c.dir, BindingsFile, f.m, m.SHA256)
+					}
+				}
+			}
+		}
+		if have, ok := l.asm.modules[f.m.File()]; ok {
+			if sum := parser.ModuleSHA256(have.Data); sum != f.m.SHA256 {
+				return fmt.Errorf("%s in the module folder has sha256 %s, but the library's %s/%s has sha256 %s: one name@revision is one module. Use the library's copy, or find out which is right before binding", f.m.File(), f.m.SHA256, YANGDir, f.m.File(), sum)
+			}
+		}
+	}
+	return nil
 }

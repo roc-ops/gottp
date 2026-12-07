@@ -75,9 +75,7 @@ func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]par
 		o.NewNumber = o.NewNumber || x.NewNumber
 		o.checkWriters = o.checkWriters || x.checkWriters
 		o.noClaims = o.noClaims || x.noClaims
-		if x.YANGDir != nil {
-			o.YANGDir = x.YANGDir
-		}
+		o.YANGDirs = append(o.YANGDirs, x.YANGDirs...)
 	}
 	a := assemble(fsys)
 	if len(a.problems) > 0 && !o.InMemory {
@@ -164,7 +162,7 @@ type WritebackOptions struct {
 	// which the shared-change rule's checks of parsers bound to a
 	// standard YANG model read after the library's yang/ folder. Never
 	// written.
-	YANGDir fs.FS
+	YANGDirs []fs.FS
 }
 
 func newWriteback(a *assembly, o WritebackOptions) *writeback {

@@ -6,24 +6,28 @@ import (
 	"os"
 )
 
-// yangDirFlag adds --yang-dir: a module folder a person supplies for the
-// parsers bound to a standard YANG model (#633).
-func yangDirFlag(fl *flag.FlagSet) *string {
-	return fl.String("yang-dir", "", "a folder of standard YANG modules (<module>@<revision>.yang) for the parsers bound to a standard model, read after the library's yang/ folder: a module is used only when its sha256 is the one pinned. Only read; never written to the library or exported")
+// yangDirFlag adds --yang-dir, which may be given more than once: module
+// folders a person supplies for the parsers bound to a standard YANG model
+// (#633).
+func yangDirFlag(fl *flag.FlagSet) *stringList {
+	var dirs stringList
+	fl.Var(&dirs, "yang-dir", "a folder of standard YANG modules (<module>@<revision>.yang) for the parsers bound to a standard model, read after the library's yang/ folder (may be given more than once, read in order): a module is used only when its sha256 is the one pinned. Only read; never written to the library or exported")
+	return &dirs
 }
 
-// yangDir opens --yang-dir; nil when it isn't given.
-func (e *env) yangDir(v string) (fs.FS, error) {
-	if v == "" {
-		return nil, nil
+// yangDir opens each --yang-dir, in order; nil when none is given.
+func (e *env) yangDir(dirs *stringList) ([]fs.FS, error) {
+	var out []fs.FS
+	for _, v := range *dirs {
+		dir := e.abs(v)
+		fi, err := os.Stat(dir)
+		if err != nil {
+			return nil, broken("--yang-dir: %v", err)
+		}
+		if !fi.IsDir() {
+			return nil, broken("--yang-dir %s is not a folder", dir)
+		}
+		out = append(out, os.DirFS(dir))
 	}
-	dir := e.abs(v)
-	fi, err := os.Stat(dir)
-	if err != nil {
-		return nil, broken("--yang-dir: %v", err)
-	}
-	if !fi.IsDir() {
-		return nil, broken("--yang-dir %s is not a folder", dir)
-	}
-	return os.DirFS(dir), nil
+	return out, nil
 }

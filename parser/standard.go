@@ -346,3 +346,31 @@ func ReadStandardModule(sources []fs.FS, m StandardModule) ([]byte, error) {
 	}
 	return data, nil
 }
+
+// BindingRecord is what a library knows of a bound parser's binding: its
+// number in the command's bindings.yaml and, as Known, the digest (as a
+// sample record's schema_digest has it) of every binding and schema
+// revision the command has now.
+type BindingRecord struct {
+	Number int
+	Known  map[string]bool
+}
+
+// BindingDigest is a sample record's schema_digest of a binding.
+func BindingDigest(b []StandardModule) string { return TemplateDigest(BindingText(b)) }
+
+// bindingChanged is RuleBindingChanged for sample s: its output was
+// approved against a binding no longer in the command (the numbered
+// binding was edited in place since), or nil.
+func (p *Parser) bindingChanged(s Sample) *Failure {
+	rec := p.BindingRecord
+	if rec == nil || !p.Bound() || s.Meta.ApprovedWith == nil {
+		return nil
+	}
+	was := s.Meta.ApprovedWith.SchemaDigest
+	if was == "" || was == BindingDigest(p.Manifest.Binding) || rec.Known[was] {
+		return nil
+	}
+	msg := fmt.Sprintf("binding %d (bindings.yaml) has changed since this sample's output was approved: the modules it pins now (%s) aren't the ones the approval was against, and no binding or schema revision of the command is. A binding number never changes once written, since every software version on it moves with it: put binding %d back as it was, and make the new modules a new binding number (gottp schema bind) for the versions that need them", rec.Number, bindingList(p.Manifest.Binding), rec.Number)
+	return &Failure{Rule: RuleBindingChanged, Message: msg, Sample: s.Name}
+}

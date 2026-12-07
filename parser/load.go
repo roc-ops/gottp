@@ -36,6 +36,11 @@ type Parser struct {
 	// caller adds a folder a person supplies. They are read only, never
 	// written, exported or copied.
 	StandardModules []fs.FS
+	// BindingRecord, set by a library for a parser bound to one of its
+	// numbered bindings, lets the check tell a binding edited in place
+	// since a sample's approval from a version repointed to another
+	// binding or revision (RuleBindingChanged). Load leaves it nil.
+	BindingRecord *BindingRecord
 
 	// bundle, when set, replaces the standalone schema in gate 2
 	// (CheckBundle).

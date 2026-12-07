@@ -56,7 +56,7 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	yangDir, err := e.yangDir(*yangFlag)
+	yangDir, err := e.yangDir(yangFlag)
 	if err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 		return err
 	}
 	defer unlock()
-	res, err := library.Approve(os.DirFS(root), id, library.ApproveOptions{GottpVersion: version, Accepted: e.now(), YANGDir: yangDir})
+	res, err := library.Approve(os.DirFS(root), id, library.ApproveOptions{GottpVersion: version, Accepted: e.now(), YANGDirs: yangDir})
 	var le *parser.LoadError
 	switch {
 	case errors.As(err, &le):
@@ -301,7 +301,7 @@ func runStamp(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	yangDir, err := e.yangDir(*yangFlag)
+	yangDir, err := e.yangDir(yangFlag)
 	if err != nil {
 		return err
 	}
@@ -321,7 +321,7 @@ func runStamp(_ context.Context, e *env, args []string) error {
 	}
 	defer unlock()
 	paths, typed := selectionPaths(pos)
-	res, err := library.Stamp(os.DirFS(root), &library.StampOptions{Paths: paths, GottpVersion: version, YANGDir: yangDir})
+	res, err := library.Stamp(os.DirFS(root), &library.StampOptions{Paths: paths, GottpVersion: version, YANGDirs: yangDir})
 	var pe *library.PathError
 	if errors.As(err, &pe) {
 		return broken("%q: %s (want %s)", typed[pe.Path], pe.Reason, library.PathHint)
@@ -387,7 +387,7 @@ func runStamp(_ context.Context, e *env, args []string) error {
 
 // approveTemplate approves every software version that uses a template
 // (library.ApproveTemplate): addressed by platform, command and number.
-func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libFlag string, yes, dryRun bool, yangDir fs.FS) error {
+func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libFlag string, yes, dryRun bool, yangDir []fs.FS) error {
 	version, err := stampVersion(dryRun)
 	if err != nil {
 		return err
@@ -401,7 +401,7 @@ func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libF
 		return err
 	}
 	defer unlock()
-	res, err := library.ApproveTemplate(os.DirFS(root), ref, library.ApproveOptions{GottpVersion: version, Accepted: e.now(), YANGDir: yangDir})
+	res, err := library.ApproveTemplate(os.DirFS(root), ref, library.ApproveOptions{GottpVersion: version, Accepted: e.now(), YANGDirs: yangDir})
 	var le *parser.LoadError
 	switch {
 	case errors.As(err, &le):

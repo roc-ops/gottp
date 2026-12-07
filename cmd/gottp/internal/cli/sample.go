@@ -24,7 +24,7 @@ import (
 // gottp parser.
 var (
 	sampleCommands = []command{
-		{"sample add", "[--library <dir>] <parser> <file> [--name <name>] [--version <v> (--evidence <file> | --asserted)] [--based-on <v>] [--expect-empty] [--dry-run] | [--library <dir>] <parser> --name <name> --input <input>=<file>... [--version-input <input> | --version <v> (--evidence <file> | --asserted)] [--expect-empty-input <input>]... [--dry-run]", "add a sample (or a multi-input parser's sample set) to a parser, unapproved, and show what the sample guard finds in it (a person step)", runSampleAdd},
+		{"sample add", "[--library <dir>] <parser> <file> [--name <name>] [--version <v> (--evidence <file> | --asserted)] [--based-on <v>] [--yang-dir <dir>]... [--expect-empty] [--dry-run] | [--library <dir>] <parser> --name <name> --input <input>=<file>... [--version-input <input> | --version <v> (--evidence <file> | --asserted)] [--expect-empty-input <input>]... [--dry-run]", "add a sample (or a multi-input parser's sample set) to a parser, unapproved, and show what the sample guard finds in it (a person step)", runSampleAdd},
 	}
 	parserCommands = []command{
 		{"parser new", "[--library <dir>] --platform <name> --version <v> (--command <cmd> | --name <name> --input <input>=<command>...) --template <file> [--sample <name> --sample-input <input>=<file>... [--version-input <input> | --evidence <file> | --asserted] [--expect-empty-input <input>]...] [--dry-run]", "create a new, human-made parser from a template: a single-command parser, or a multi-input parser with an optional first sample set (a person step)", runParserNew},
@@ -98,7 +98,12 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 	versionInput := fl.String("version-input", "", "a multi-input parser's `input` whose capture in the set shows the sample's software version (version_source input): the version is the parser's")
 	dryRun := fl.Bool("dry-run", false, "check, show the files and the guard's findings, and write nothing")
 	basedOn := fl.String("based-on", "", "for a software version with no version list yet: the software version whose list it starts from (default: the nearest by natural sort, lower first, then higher)")
+	yangFlag := yangDirFlag(fl)
 	pos, err := e.parse(fl, args, 2)
+	if err != nil {
+		return err
+	}
+	yangDir, err := e.yangDir(yangFlag)
 	if err != nil {
 		return err
 	}
@@ -192,7 +197,7 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 		return err
 	}
 	defer unlock()
-	res, err := library.AddSample(os.DirFS(root), id, req, library.AddSampleOptions{BasedOn: *basedOn})
+	res, err := library.AddSample(os.DirFS(root), id, req, library.AddSampleOptions{BasedOn: *basedOn, YANGDirs: yangDir})
 	var le *parser.LoadError
 	switch {
 	case errors.As(err, &le):
@@ -265,6 +270,9 @@ func runSampleAdd(_ context.Context, e *env, args []string) error {
 		for _, t := range res.Tests {
 			e.printf("  %s %s\n", strings.ToUpper(t.Status), t.Parser)
 		}
+	}
+	for _, n := range res.Notes {
+		e.printf("note: %s\n", n)
 	}
 	if *dryRun {
 		e.printf("would add sample %s to %s, unapproved\n", res.Sample, res.Parser)

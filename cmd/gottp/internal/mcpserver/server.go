@@ -49,7 +49,7 @@ type Options struct {
 	// YANG model: every check reads it after the library's yang/ folder.
 	// Nil for none. The server only reads it, never names its files in a
 	// reply, and never writes a binding.
-	YANGDir fs.FS
+	YANGDirs []fs.FS
 	// AllowWrite registers save_parser. Without it the server never writes.
 	AllowWrite bool
 	// AnonymizeKey is the library's anonymizer key. When set, every
@@ -604,9 +604,7 @@ func (s *server) viewOf(disk fstest.MapFS, lim *parser.Limits) (*view, error) {
 		raw = gv
 	}
 	v := &view{fsys: raw, raw: raw, lim: lim, lib: lib, disk: disk, modules: []fs.FS{lib.Modules()}}
-	if s.opts.YANGDir != nil {
-		v.modules = append(v.modules, s.opts.YANGDir)
-	}
+	v.modules = append(v.modules, s.opts.YANGDirs...)
 	if f, ok := raw[library.LibraryFile]; ok {
 		if c, err := library.ParseConfig(f.Data); err == nil {
 			v.id = c.ID

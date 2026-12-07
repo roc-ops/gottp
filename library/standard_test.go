@@ -150,7 +150,7 @@ func TestStandardLibrarySuppliedModules(t *testing.T) {
 		t.Fatalf("want %s without the modules, got %s", parser.RuleStandardModuleMissing, failureRules(res.Parsers[0]))
 	}
 	supplied := fstest.MapFS{exTypes: {Data: stdModule(t, exTypes)}, exInterfaces: {Data: stdModule(t, exInterfaces)}}
-	res, err = library.Test(f, &library.TestOptions{YANGDir: supplied})
+	res, err = library.Test(f, &library.TestOptions{YANGDirs: []fs.FS{supplied}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestBind(t *testing.T) {
 		t.Fatalf("want 1.0 pointed at binding 1:\n%s", f["example-os/versions/1-0.yaml"].Data)
 	}
 	// Checked with the module folder supplied, it passes.
-	tr, err := library.Test(f, &library.TestOptions{Paths: []string{"example-os/1-0"}, YANGDir: dir})
+	tr, err := library.Test(f, &library.TestOptions{Paths: []string{"example-os/1-0"}, YANGDirs: []fs.FS{dir}})
 	if err != nil || !tr.Passed {
 		t.Fatalf("want 1.0 to pass bound: %v %s", err, failureRules(tr.Parsers[0]))
 	}
@@ -424,7 +424,7 @@ func TestBindRefuses(t *testing.T) {
 	// Store never replaces a library module.
 	f["yang/"+exTypes] = &fstest.MapFile{Data: []byte(other)}
 	dir = fstest.MapFS{exInterfaces: {Data: stdModule(t, exInterfaces)}, exTypes: {Data: stdModule(t, exTypes)}}
-	if _, err := library.Bind(f, id, library.BindOptions{Modules: []string{"ex-interfaces"}, Dir: dir, Store: true}); err == nil || !strings.Contains(err.Error(), "never replaced") {
+	if _, err := library.Bind(f, id, library.BindOptions{Modules: []string{"ex-interfaces"}, Dir: dir, Store: true}); err == nil || !strings.Contains(err.Error(), "one name@revision is one module") {
 		t.Errorf("want Store to refuse to replace a library module, got %v", err)
 	}
 }
@@ -493,7 +493,7 @@ func TestStandardBundle(t *testing.T) {
 	if res, err := library.ExportBundle(f, opts); err != nil || res.Passed {
 		t.Fatalf("want the export to stop without the modules: %v %+v", err, res.Problems)
 	}
-	opts.YANGDir = fstest.MapFS{exTypes: {Data: stdModule(t, exTypes)}, exInterfaces: {Data: stdModule(t, exInterfaces)}}
+	opts.YANGDirs = []fs.FS{fstest.MapFS{exTypes: {Data: stdModule(t, exTypes)}, exInterfaces: {Data: stdModule(t, exInterfaces)}}}
 	res2, err := library.ExportBundle(f, opts)
 	if err != nil || !res2.Passed {
 		t.Fatalf("want the export to pass with the modules supplied: %v %+v", err, res2)

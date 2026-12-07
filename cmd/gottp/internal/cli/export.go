@@ -114,11 +114,11 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 		}
 		raises[m] = c
 	}
-	yangDir, err := e.yangDir(*yangFlag)
+	yangDir, err := e.yangDir(yangFlag)
 	if err != nil {
 		return err
 	}
-	opts := library.BundleOptions{Platforms: platforms, NamespaceBase: *base, GottpVersion: version, Now: e.now(), ConfirmIncompatible: confirm, Raise: raises, YANGDir: yangDir}
+	opts := library.BundleOptions{Platforms: platforms, NamespaceBase: *base, GottpVersion: version, Now: e.now(), ConfirmIncompatible: confirm, Raise: raises, YANGDirs: yangDir}
 	if fi, err := os.Stat(outDir); err == nil && fi.IsDir() {
 		opts.Previous = os.DirFS(outDir)
 	}

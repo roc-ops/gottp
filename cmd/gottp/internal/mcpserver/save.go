@@ -106,7 +106,13 @@ func buildFiles(old *parser.Parser, dir string, id identity, prov parser.Provena
 		want.FormatVersion, want.Name, want.Inputs = parser.MultiInputFormatVersion, id.Name, id.Inputs
 	}
 	var data []byte
+	if old != nil && old.Bound() && schema != nil {
+		return nil, fmt.Errorf("parser %s is bound to a standard YANG model (%s): it has no schema.yang of its own, so a schema can't be saved for it. Save the template alone", old.Dir, parser.BindingList(old.Manifest.Binding))
+	}
 	if old != nil {
+		// A binding to a standard model is kept as it is: save_parser
+		// never writes one.
+		want.Binding = old.Manifest.Binding
 		want.Samples = old.Manifest.Samples
 		want.Sensitive = mergedSensitive(old.Manifest.Sensitive, sensitive)
 		var err error
