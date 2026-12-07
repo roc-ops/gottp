@@ -12,8 +12,10 @@ import "fmt"
 // group's that saved there before) can then be reported twice; the copies
 // are dropped from the parse's findings (yang.DedupeResults).
 //
-// A map the child groups saved nothing into is not validated, so an
-// untouched path can't give a false "missing" error. The errors have no
+// A map is validated only when a child group of the lineless group saved a
+// record (saved, tracked when it is saved, whatever it changed: one that
+// saves the value the map held already counts), so an untouched path can't
+// give a false "missing" error. The errors have no
 // sample line: the group has no record of its own.
 
 // linelessGroup is a bound group with no lines of its own whose map YANG
@@ -21,16 +23,11 @@ import "fmt"
 type linelessGroup struct {
 	tg    *treeGroup
 	parts []pathPart
-	// prev is the map at the path before the tree's records were saved,
-	// and vals its values then (preValue), by key: a map they left as it
-	// was is not validated.
-	prev map[string]interface{}
-	vals map[string]interface{}
 }
 
 // noteLineless notes, before the tree's records are saved, the bound
 // groups with no lines of their own whose map YANG validates, with what
-// the map at each one's path holds before. A path must form without a
+// A path must form without a
 // record (it is static, or its variables have values already).
 func (t *treeRun) noteLineless() {
 	if t.r.yangValidator == nil || len(t.top.cg.Patterns) > 0 {
@@ -44,14 +41,7 @@ func (t *treeRun) noteLineless() {
 		// An anonymous child has its parent's path, and map.
 		if tg.yang != "" && (tg == t.top || len(tg.rel) > 0) {
 			if parts, ok := t.formPath(tg, nil); ok && len(parts) > 0 && (tg == t.top || parts[len(parts)-1].formatter != "**") {
-				l := &linelessGroup{tg: tg, parts: parts, prev: lastMapAt(t.results, parts)}
-				if l.prev != nil {
-					l.vals = make(map[string]interface{}, len(l.prev))
-					for k, v := range l.prev {
-						l.vals[k] = preValue(v)
-					}
-				}
-				t.lineless = append(t.lineless, l)
+				t.lineless = append(t.lineless, &linelessGroup{tg: tg, parts: parts})
 			}
 		}
 		for _, c := range tg.children {
@@ -70,8 +60,8 @@ func (t *treeRun) linelessJobs() []yangJob {
 			continue // records at its path (an anonymous child's) hold it
 		}
 		into := lastMapAt(t.results, l.parts)
-		if into == nil || l.untouched(into) {
-			continue // the child groups put nothing there
+		if into == nil || !t.childSaved(l.tg) {
+			continue // no child group saved a record there
 		}
 		var sms []*smRecord
 		if t.obs != nil {
@@ -89,18 +79,16 @@ func (t *treeRun) linelessJobs() []yangJob {
 	return jobs
 }
 
-// untouched reports whether into is the map that was at l's path before
-// the records were saved, with nothing in it changed.
-func (l *linelessGroup) untouched(into map[string]interface{}) bool {
-	if l.prev == nil || mapID(l.prev) != mapID(into) {
-		return false
-	}
-	for k, v := range into {
-		if old, ok := l.vals[k]; !ok || !unchanged(old, v) {
-			return false
+// childSaved reports whether a group below tg, saving under its path (not
+// an outside group), saved a record, an itemized value or a macro's value
+// (treeRun.saved).
+func (t *treeRun) childSaved(tg *treeGroup) bool {
+	for _, c := range tg.children {
+		if !c.abs && (t.saved[c] || t.childSaved(c)) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // noteCanon notes, for yang.DedupeResults, that each of list, the records
@@ -133,4 +121,16 @@ func (r *Runtime) restoreAll(pv pathValues, recs []map[string]interface{}) []map
 	list := pv.restoreAll(recs)
 	r.noteCanon(list, recs)
 	return list
+}
+
+// markSaved notes that tg saved something, when a lineless group's map may
+// be validated.
+func (t *treeRun) markSaved(tg *treeGroup) {
+	if len(t.lineless) == 0 {
+		return
+	}
+	if t.saved == nil {
+		t.saved = make(map[*treeGroup]bool)
+	}
+	t.saved[tg] = true
 }

@@ -318,6 +318,9 @@ type treeRun struct {
 	// lineless holds the bound groups with no lines of their own, whose
 	// child groups save into the map at their path (noteLineless, #710).
 	lineless []*linelessGroup
+	// saved marks the groups that saved a record, an itemized value or a
+	// macro's value, for linelessJobs.
+	saved map[*treeGroup]bool
 	// yangIncomplete holds the records YANG validates (by identity) that
 	// hold only some of their data: an itemized record of a group with
 	// children, whose records are saved nowhere. An entry holds its
@@ -662,6 +665,7 @@ func (t *treeRun) saveNonDict(tg *treeGroup, value interface{}, smr *smRecord, m
 	if _, err := saveAt(t.results, parts, value, smr, t.obs, t.r.intKeys, t.r.keyOrder); err != nil {
 		return err
 	}
+	t.markSaved(tg)
 	t.count[tg]++
 	return nil
 }
@@ -713,6 +717,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 				smr.rel = locatePath(t.results, segmentKeys(parts))
 			}
 		}
+		t.markSaved(tg)
 		return nil
 	}
 	yrec := m
@@ -754,6 +759,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if t.topLevel(tg) {
 		t.top0 = append(t.top0, m)
 	}
+	t.markSaved(tg)
 	t.count[tg]++
 	if noteYANG {
 		t.noteYANG(tg, yrec, smr)
@@ -776,6 +782,7 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 	if saved, err := saveAt(t.results, parts, item, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
 	}
+	t.markSaved(tg)
 	if tg == t.top {
 		t.isItemized = true
 		t.itemized = append(t.itemized, item)
