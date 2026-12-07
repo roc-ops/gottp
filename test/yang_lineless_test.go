@@ -599,3 +599,59 @@ mtux {{ mtu | to_int }}
 </group>`, um, one("lim 1 5\nlom 1 6\n  mtux 7\n"), dup)
 	})
 }
+
+// #711 round 5: a lineless group's map is validated when its child groups
+// saved a record, even one that leaves the map as it was (the same value
+// saved again), not only when the map's values changed.
+func TestYANGLinelessChildReSavesSameValue(t *testing.T) {
+	pm := map[string]string{"pm": pinMod}
+	const bad = " b Field 'b' has invalid type string, expected int16"
+	t.Run("L6 a group bound elsewhere saved it first", func(t *testing.T) {
+		om := map[string]string{"om": `module om { yang-version 1.1; namespace "urn:om"; prefix om;
+  container system { config false;
+    container limits { container inner { leaf b { type int16; } } }
+    container other { container inner { leaf b { type string; } } } } }`}
+		wantFound(t, `<group name="system.limits.inner" yang="om:system/other/inner">
+bx {{ b }}
+</group>
+<group name="system.limits.inner" yang="om:system/limits/inner">
+<group name="_">
+by {{ b }}
+</group>
+</group>`, om, one("bx zzz\nby zzz\n"), bad)
+	})
+	t.Run("L1 an unbound group saved it first", func(t *testing.T) {
+		wantFound(t, `<group name="system.limits">
+bx {{ b }}
+</group>
+<group name="system.limits" yang="pm:system/limits">
+<group name="_">
+by {{ b }}
+</group>
+</group>`, pm, one("bx zzz\nby zzz\n"), bad)
+	})
+	t.Run("L3 nested lineless group", func(t *testing.T) {
+		wantFound(t, `<group name="system">
+<group name="limits">
+bx {{ b }}
+</group>
+</group>
+<group name="system" yang="pm:system">
+<group name="limits" yang="pm:system/limits">
+<group name="_">
+by {{ b }}
+</group>
+</group>
+</group>`, pm, one("bx zzz\nby zzz\n"), bad)
+	})
+	t.Run("untouched: no child record, no check", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits">
+bx {{ b }}
+</group>
+<group name="system.limits" yang="pm:system/limits">
+<group name="_">
+by {{ b }}
+</group>
+</group>`, pm, one("bx zzz\n"))
+	})
+}
