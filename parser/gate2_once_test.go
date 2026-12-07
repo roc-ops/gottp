@@ -28,6 +28,17 @@ mtu {{ mtu | to_int }}
 </group>
 </group>
 `, "mtu 99999\n", "system.limits (unnamed)", 1, 2},
+		// #727 review F2: each unnamed sibling has a label of its own,
+		// so the second's finding has its own <group> tag's line.
+		{"second of two unnamed children", `<group name="system.limits" yang="` + llSys + `/limits">
+<group yang="` + llSys + `/limits">
+mtu {{ mtu | to_int }}
+</group>
+<group yang="` + llSys + `/limits">
+mtux {{ mtu | to_int }}
+</group>
+</group>
+`, "mtux 99999\n", "system.limits (unnamed 2)", 1, 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := gate2(t, fixture{template: tc.template, schema: linelessSchema, samples: map[string]string{"a": tc.sample}})

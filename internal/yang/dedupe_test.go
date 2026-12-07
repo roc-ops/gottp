@@ -63,3 +63,45 @@ func TestDedupeResultsKeepsNearest(t *testing.T) {
 		}
 	})
 }
+
+// #727 review F3: the nearest check's finding is kept even when it has no
+// sample line and a farther one has: no line is better than another
+// record's line.
+func TestDedupeResultsNearestWithoutLine(t *testing.T) {
+	v := dedupeValidator(t)
+	limits := map[string]interface{}{"b": int64(99999)}
+	at := func(int, string) (Position, bool) { return Position{Input: "In", Line: 5, Column: 1}, true }
+	results := map[string]*ValidationResult{
+		"system": v.ValidateRecordsWith(map[string]interface{}{"limits": limits}, "dd:system", "system", RecordOptions{Loc: at}),
+		"limits": v.ValidateRecordsWith(limits, "dd:system/limits", "limits", RecordOptions{}),
+	}
+	DedupeResults(results, nil)
+	got := dedupeKeys(results)
+	if len(got) != 1 || got[0] != "limits b Field 'b' value is out of range" || results["limits"].Errors[0].Line != 0 {
+		t.Errorf("got %q", got)
+	}
+}
+
+// #727 review F4: only a scalar value is printed for the comparison; a
+// finding about a list or a dict is never merged with another check's
+// (a duplicate, never a miss).
+func TestDedupeResultsCompositeValueKept(t *testing.T) {
+	ms := NewModuleSet()
+	if err := ms.AddModule("dc", `module dc { namespace "urn:dc"; prefix dc; container system { config false; container limits { container inner { leaf b { type int16; } } } } }`); err != nil {
+		t.Fatal(err)
+	}
+	if err := ms.ProcessAllModules(); err != nil {
+		t.Fatal(err)
+	}
+	v := NewValidator(ms)
+	limits := map[string]interface{}{"inner": []interface{}{map[string]interface{}{"b": int64(1)}, map[string]interface{}{"b": int64(2)}}}
+	results := map[string]*ValidationResult{
+		"system": v.ValidateRecordsWith(map[string]interface{}{"limits": limits}, "dc:system", "system", RecordOptions{}),
+		"limits": v.ValidateRecordsWith(limits, "dc:system/limits", "limits", RecordOptions{}),
+	}
+	before := dedupeKeys(results)
+	DedupeResults(results, nil)
+	if got := dedupeKeys(results); len(before) < 2 || len(got) != len(before) {
+		t.Errorf("before %q, after %q: want none dropped", before, got)
+	}
+}
