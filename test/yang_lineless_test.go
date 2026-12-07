@@ -195,7 +195,10 @@ port {{ id | to_int }}
 
 // #711 review, B2-B4 and N1: a bound child group's check leaves out only
 // what it checks; the shape of what it saved, and the keys around it, are
-// still checked.
+// still checked. In B2, the bound "**" child checks the value an unbound
+// sibling put in the map it merges into (no check at its schema node had
+// validated it, #711 round 3), so the lineless group leaves it out: it is
+// reported once, at the child's node.
 func TestYANGLinelessOwnedValues(t *testing.T) {
 	dm := map[string]string{"dm": deepMod}
 	t.Run("B2 P1 bound ** child merged into a map an unbound one saved", func(t *testing.T) {
@@ -206,7 +209,7 @@ func TestYANGLinelessOwnedValues(t *testing.T) {
 <group name="inner**" yang="dm:system/limits/inner">
   b {{ b | to_int }}
 </group>
-</group>`, dm, one("  a 99999\n  b 5\n"), "E system.limits a Field 'a' value is out of range")
+</group>`, dm, one("  a 99999\n  b 5\n"), "E inner**[0] a Field 'a' value is out of range")
 	})
 	t.Run("B2 P25 unbound child without **", func(t *testing.T) {
 		wantFindings(t, `<group name="system.limits" yang="dm:system/limits">
@@ -216,7 +219,7 @@ func TestYANGLinelessOwnedValues(t *testing.T) {
 <group name="inner**" yang="dm:system/limits/inner">
   b {{ b | to_int }}
 </group>
-</group>`, dm, one("  a 99999\n  b 5\n"), "E system.limits a Field 'a' value is out of range")
+</group>`, dm, one("  a 99999\n  b 5\n"), "E inner**[0] a Field 'a' value is out of range")
 	})
 	t.Run("B2 P5 bound ** child at a map holding another's values", func(t *testing.T) {
 		wantFindings(t, `<group name="system" yang="dm:system">
@@ -226,7 +229,7 @@ func TestYANGLinelessOwnedValues(t *testing.T) {
 <group name="limits**" yang="dm:system/limits">
   mtu {{ mtu | to_int }}
 </group>
-</group>`, dm, one("  b 99999\n  mtu 5\n"), "E system b Field 'b' value is out of range")
+</group>`, dm, one("  b 99999\n  mtu 5\n"), "E limits**[0] b Field 'b' value is out of range")
 	})
 	t.Run("B3 P21 bound _ child", func(t *testing.T) {
 		wantFindings(t, `<group name="system" yang="dm:system">
@@ -373,5 +376,137 @@ lom {{ id | to_int }} {{ v | to_int }}
 </group>
 </group>`, dm, one("  lim 1 5\n  lim 1 6\n"),
 			"W lim*[0]  1 of 2 records repeat the key (id) of an earlier record (first: item 1 repeats item 0, id=1); if the records are entries of one list instance, YANG requires them to differ", dup)
+	})
+}
+
+// #711 round 3, B7: coverage is by resolved schema node. Two modules
+// define the same unprefixed paths (m1 int16, m2 string); which one an
+// unprefixed path resolves to is random, so a child's unprefixed path
+// covers nothing. Whenever the lineless check resolved to m1 (it reports
+// mtu), it must report b too.
+func TestYANGLinelessUnprefixedCoversNothing(t *testing.T) {
+	const m1 = `module m1 { yang-version 1.1; namespace "urn:m1"; prefix m1;
+  container system { config false; container limits { leaf mtu { type int16; } container inner { leaf b { type int16; } } } } }`
+	const m2 = `module m2 { yang-version 1.1; namespace "urn:m2"; prefix m2;
+  container system { config false; container limits { leaf mtu { type string; } container inner { leaf b { type string; } } } } }`
+	mods := map[string]string{"m1": m1, "m2": m2}
+	const tpl = `<group name="system.limits" yang="system/limits">
+<group name="inner" yang="system/limits/inner">
+  b {{ b }}
+</group>
+<group name="_">
+  mtu {{ mtu }}
+</group>
+</group>`
+	m1Runs := 0
+	for i := 0; i < 300; i++ {
+		got := strings.Join(findings(t, tpl, mods, one("  b zzz\n  mtu zzz\n")), "\n")
+		if !strings.Contains(got, "E system.limits mtu ") {
+			continue // the lineless check resolved to m2, where both are strings
+		}
+		m1Runs++
+		if !strings.Contains(got, "E system.limits b ") {
+			t.Fatalf("run %d: the lineless check (m1) reported mtu but not b:\n%s", i, got)
+		}
+	}
+	if m1Runs == 0 {
+		t.Fatal("the lineless check never resolved to m1")
+	}
+}
+
+// Prefixed paths naming the same node in other forms (an augment's
+// node with its module's prefix) cover it: b is reported once, by the
+// child.
+func TestYANGLinelessCoverageBySchemaNode(t *testing.T) {
+	const cm = `module cm { yang-version 1.1; namespace "urn:cm"; prefix cm;
+  container system { config false; container limits { leaf mtu { type int16; } }
+    container other { container inner { leaf b { type string; } } } } }`
+	const am = `module am { yang-version 1.1; namespace "urn:am"; prefix am; import cm { prefix cm; }
+  augment "/cm:system/cm:limits" { container aug { leaf b { type int16; } } } }`
+	wantFindings(t, `<group name="system.limits" yang="cm:system/limits">
+<group name="aug" yang="cm:system/limits/am:aug">
+  b {{ b | to_int }}
+</group>
+</group>`, map[string]string{"cm": cm, "am": am}, one("  b 99999\n"), "E aug[0] b Field 'b' value is out of range")
+}
+
+// #711 round 3, N-a: a value the map held before counts as checked only
+// when the check that validated it was at the same schema node.
+func TestYANGLinelessPriorValueSchemaNode(t *testing.T) {
+	const cm = `module cm { yang-version 1.1; namespace "urn:cm"; prefix cm;
+  container system { config false;
+    container limits { leaf mtu { type int16; } leaf b { type int16; } }
+    container other { container inner { leaf b { type string; } } } } }`
+	mods := map[string]string{"cm": cm}
+	for _, star := range []string{"", "**"} {
+		typeErr := "E system.limits" + star + " b Field 'b' has invalid type string, expected int16"
+		rangeErr := "E system.limits" + star + " b Field 'b' value is out of range"
+		t.Run("Q6 prior group bound elsewhere"+star, func(t *testing.T) {
+			wantFindings(t, `<group name="system.limits" yang="cm:system/other/inner">
+b {{ b }}
+</group>
+<group name="system.limits`+star+`" yang="cm:system/limits">
+<group name="_">
+  mtu {{ mtu | to_int }}
+</group>
+</group>`, mods, one("b zzz\n  mtu 7\n"), typeErr, rangeErr)
+		})
+		t.Run("prior unbound group"+star, func(t *testing.T) {
+			wantFindings(t, `<group name="system.limits">
+b {{ b }}
+</group>
+<group name="system.limits`+star+`" yang="cm:system/limits">
+<group name="_">
+  mtu {{ mtu | to_int }}
+</group>
+</group>`, mods, one("b zzz\n  mtu 7\n"), typeErr, rangeErr)
+		})
+		t.Run("prior group bound to the same node"+star, func(t *testing.T) {
+			wantFindings(t, `<group name="system.limits" yang="cm:system/limits">
+b {{ b }}
+</group>
+<group name="system.limits`+star+`" yang="cm:system/limits">
+<group name="_">
+  mtu {{ mtu | to_int }}
+</group>
+</group>`, mods, one("b zzz\n  mtu 7\n"),
+				"E system.limits b Field 'b' has invalid type string in item 0, expected int16",
+				"E system.limits b Field 'b' value is out of range in item 0")
+		})
+	}
+}
+
+// #711 round 3, N-a for #706's "**" merges of a group with lines: a value
+// the map held before is left to the check that validated it only when
+// that check was at the group's schema node.
+func TestYANGMergePriorValueSchemaNode(t *testing.T) {
+	const cm = `module cm { yang-version 1.1; namespace "urn:cm"; prefix cm;
+  container system { config false;
+    container limits { leaf mtu { type int16; } leaf b { type int16; } }
+    container other { container inner { leaf b { type string; } } } } }`
+	mods := map[string]string{"cm": cm}
+	const merge = `<group name="system.limits**" yang="cm:system/limits">
+mtu {{ mtu | to_int }}
+</group>`
+	const typeErr, rangeErr = "E system.limits** b Field 'b' has invalid type string, expected int16", "E system.limits** b Field 'b' value is out of range"
+	t.Run("prior group bound elsewhere", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="cm:system/other/inner">
+b {{ b }}
+</group>
+`+merge, mods, one("b zzz\nmtu 7\n"), typeErr, rangeErr)
+	})
+	t.Run("prior unbound group", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits">
+b {{ b }}
+</group>
+`+merge, mods, one("b zzz\nmtu 7\n"), typeErr, rangeErr)
+	})
+	t.Run("prior group bound to the same node", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="cm:system/limits">
+b {{ b }}
+</group>
+`+merge, mods, one("b zzz\nmtu 7\n"),
+			"E system.limits b Field 'b' has invalid type string in item 0, expected int16",
+			"E system.limits b Field 'b' value is out of range in item 0")
 	})
 }
