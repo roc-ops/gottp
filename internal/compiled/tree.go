@@ -697,11 +697,23 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	}
 	if target != nil {
 		var before *smShape
+		var notes *mergeNotes
 		if smr != nil {
 			before = snapshotShape(target)
+			if t.obs.detail {
+				notes = new(mergeNotes)
+				notes.mergedWithLast(target, m)
+				smr.noteVals(m)
+			}
 		}
 		if err := mergeRecursively(target, m, t.r.intKeys, t.r.keyOrder); err != nil {
 			return err
+		}
+		if notes != nil {
+			// The record's values replace the target's (#718 review B1),
+			// so a "_" merge that replaces one of them later is tied to
+			// this record's lines.
+			t.obs.noteWrites(smr, notes.writes)
 		}
 		if smr != nil {
 			// A macro on the record returns copies of the child records
@@ -1100,16 +1112,21 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 		}
 		fresh = !isMap && len(el) == 0 && parts[len(parts)-1].key != "_"
 	}
-	var drops *[]mergeDrop
+	var notes *mergeNotes
 	if smr != nil && obs != nil && obs.detail {
-		drops = new([]mergeDrop)
+		notes = new(mergeNotes)
+		smr.noteVals(data)
 	}
-	saved, at, err := saveCurElementsAt(root, parts, data, ik, ko, drops)
+	saved, at, err := saveCurElementsAt(root, parts, data, ik, ko, notes)
 	if err != nil {
 		return false, err
 	}
-	if drops != nil && len(*drops) > 0 {
-		obs.noteMergeDrops(smr, *drops)
+	if notes != nil {
+		if dm, ok := data.(map[string]interface{}); ok && saved == saveStored {
+			// The record is the dict now: it wrote every field of it.
+			notes.wrote(dm, dm, true)
+		}
+		obs.noteMerge(smr, notes)
 	}
 	if saved == saveSkipped {
 		if smr != nil {
@@ -1241,10 +1258,12 @@ func saveCurElements(root map[string]interface{}, parts []pathPart, data interfa
 // but an empty string or list, or a list of pairs, raises), it merges into
 // a "**" or "_" path, and so on (pyDictUpdate).
 //
-// When drops is not nil, a "**" merge adds to it each field of data whose
-// value the merge dropped: the element already held the field with a
-// different value (sameMergeValue), which TTP keeps (#708).
-func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys, ko *keyorder.Table, drops *[]mergeDrop) (saveResult, []pathPart, error) {
+// When notes is not nil, it gets what the save did to a dict already in
+// the results (mergeNotes): the fields of data a "**" merge dropped
+// because the element held a different value, which TTP keeps (#708); the
+// values a "_" merge replaced with a different one of data's (#715); and
+// the fields data put into such a dict.
+func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys, ko *keyorder.Table, notes *mergeNotes) (saveResult, []pathPart, error) {
 	orig := parts
 	parts = append([]pathPart(nil), parts...)
 	e, err := dictByPath(parts, root, ik, ko)
@@ -1281,8 +1300,9 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 			if err := ik.strKeysOnto(el, dataMap); err != nil {
 				return saveSkipped, orig, err
 			}
-			if drops != nil {
-				*drops = appendMergeDrops(*drops, el, dataMap)
+			if notes != nil {
+				notes.drops = appendMergeDrops(notes.drops, el, dataMap)
+				notes.wrote(el, dataMap, false)
 			}
 			ko.Update(dataMap, el)
 			for k, v := range el {
@@ -1296,7 +1316,7 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 			if err := ik.checkValueToList(parts); err != nil {
 				return saveSkipped, orig, err
 			}
-			if err := valueToList(root, parts, data, ik, ko); err != nil {
+			if err := valueToList(root, parts, data, ik, ko, notes); err != nil {
 				return saveSkipped, orig, err
 			}
 			if parts[len(parts)-1].key == "_" {
@@ -1311,11 +1331,21 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 			if replaceEmpty(root, parts, el, dataMap) {
 				return saveStored, orig, nil
 			}
+			if notes != nil {
+				notes.wrote(el, dataMap, true)
+			}
 			ko.Update(el, dataMap)
 			for k, v := range dataMap {
 				el[k] = v
 			}
 		default:
+			if notes != nil {
+				if pm, ok := pairsMap(data); ok {
+					notes.wrote(el, pm, true)
+				} else {
+					notes.untracked = append(notes.untracked, el)
+				}
+			}
 			if err := pyDictUpdate(el, data, ko); err != nil {
 				return saveSkipped, orig, err
 			}
@@ -1469,8 +1499,9 @@ func listToDictFwd(parts []pathPart, ik *IntKeys) (map[string]interface{}, error
 
 // valueToList ports value_to_list: the map at parts below data becomes a
 // list holding it and result; with a "_" last segment result is merged into
-// it instead.
-func valueToList(data map[string]interface{}, parts []pathPart, result interface{}, ik *IntKeys, ko *keyorder.Table) error {
+// it instead, and notes (when not nil) gets the values that merge replaced
+// and the fields it wrote (mergeNotes).
+func valueToList(data map[string]interface{}, parts []pathPart, result interface{}, ik *IntKeys, ko *keyorder.Table, notes *mergeNotes) error {
 	var cur interface{} = data
 	for i := 0; i < len(parts); i++ {
 		name := parts[i].key
@@ -1487,6 +1518,20 @@ func valueToList(data map[string]interface{}, parts []pathPart, result interface
 				}
 				if err := ik.strKeysOnto(m, result); err != nil {
 					return err
+				}
+				if notes != nil {
+					rm, ok := result.(map[string]interface{})
+					if !ok {
+						// A macro's list of pairs: the fields it sets, the
+						// last pair winning (#718 round 2 B2).
+						rm, ok = pairsMap(result)
+					}
+					if ok {
+						notes.overwrites = appendOverwrites(notes.overwrites, m, rm)
+						notes.wrote(m, rm, true)
+					} else {
+						notes.untracked = append(notes.untracked, m)
+					}
 				}
 				return pyDictUpdate(m, result, ko)
 			}

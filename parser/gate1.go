@@ -66,6 +66,13 @@ const (
 	// keeps (#708). Equal values (same type and value) are silent, and so
 	// is a value no match captured (a default, set, let or macro value).
 	RuleMergeDropped = "merge-dropped"
+	// RuleMergeOverwritten: a sample line a data group matched whose
+	// captured value a "_" path's merge replaced: another record merged
+	// into the same dict with dict.update and set the field to a
+	// different value, which TTP keeps (#715). Equal values (same type
+	// and value) are silent, and so is a value no match captured (a
+	// default, set, let or macro value) and one the output holds anyway.
+	RuleMergeOverwritten = "merge-overwritten"
 	// RuleAllowlist: a template feature outside the template allowlist. A
 	// failure for a generated template, a warning for a human-made or
 	// human-edited one.
@@ -586,6 +593,7 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 		var dataLines []*tmplLine
 		var dropped [][]string
 		var mergeDropped [][]compiled.MergeDrop
+		var overwritten [][]compiled.MergeOverwrite
 		var voidLines []*tmplLine
 		groups := map[*compiler.CompiledGroup]bool{}
 		for _, m := range lm.Matches {
@@ -606,6 +614,7 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 			dataLines = append(dataLines, tl)
 			dropped = append(dropped, d.Dropped)
 			mergeDropped = append(mergeDropped, d.MergeDropped)
+			overwritten = append(overwritten, d.MergeOverwritten)
 		}
 		var others []*tmplLine
 		for _, u := range unused[i] {
@@ -653,6 +662,13 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 		for k, drops := range mergeDropped {
 			for _, d := range drops {
 				at(dataLines[k], RuleMergeDropped, mergeDroppedMessage(d, capturedText(line, data[k], d.Var)))
+			}
+		}
+		// Rule 8 for a "_" path (#715): a record's captured value that
+		// another record's merge into the same dict replaced.
+		for k, ows := range overwritten {
+			for _, o := range ows {
+				at(dataLines[k], RuleMergeOverwritten, mergeOverwrittenMessage(o, capturedText(line, data[k], o.Var)))
 			}
 		}
 		// Rule 6: every digit inside a digit-bearing token is captured, or
@@ -709,6 +725,24 @@ func mergeDroppedMessage(d compiled.MergeDrop, text string) string {
 	}
 	return fmt.Sprintf("%s gives the record %s: %s, which never reaches the output: the group's path ends in \"**\", so its records merge into one dict, where %s already holds %s from an earlier record, and TTP keeps the first (kept %s, dropped %s); end the path in \"*\" to keep every record as a list item, give each record its own key with a dynamic path, or fix the sample if these values shouldn't differ",
 		src, d.Field, valueText(d.Dropped), d.Path, valueText(d.Kept), valueText(d.Kept), valueText(d.Dropped))
+}
+
+// mergeOverwrittenMessage says what a "_" merge replaced: the line's text
+// the value was captured from (text, "" when unknown), the field's path,
+// the value lost (the record's, after any function or macro), the value
+// that replaced it and, when another record changed it again, the
+// output's.
+func mergeOverwrittenMessage(o compiled.MergeOverwrite, text string) string {
+	src := fmt.Sprintf("%s captured on this line", o.Var)
+	if text != "" {
+		src = fmt.Sprintf("the text %s captured as %s on this line", valueText(text), o.Var)
+	}
+	output := ""
+	if valueText(o.Output) != valueText(o.By) {
+		output = fmt.Sprintf(", and the output has %s", valueText(o.Output))
+	}
+	return fmt.Sprintf("%s gives the record %s: %s, which never reaches the output: another record of a group whose path ends in \"_\" merged into the same dict, which keeps the last value, and replaced it at %s (lost %s, replaced by %s%s); give the group a name other than \"_\" so each record keeps its values (a name ending in \"*\" keeps a list of them; \"_*\" still merges), or a dynamic path, capture the field under another name, or fix the sample if these values shouldn't differ",
+		src, o.Field, valueText(o.Lost), o.Path, valueText(o.Lost), valueText(o.By), output)
 }
 
 // capturedText is the text of line that m captured as variable name, or
