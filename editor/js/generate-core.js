@@ -151,7 +151,7 @@
     //    Parameter/Value one is label: value lines. A section led by an
     //    interface name, address, prefix or MAC is named by its kind, not
     //    sections_N (#560).
-    const GENERATOR_VERSION = 'generate-core/26';
+    const GENERATOR_VERSION = 'generate-core/27';
 
     // ------------------------------------------------------------ samples
 
@@ -2379,6 +2379,10 @@
 
     // ------------------------------------------------------ template model
 
+    // A template line whose text starts "##" is a comment to TTP (#597.7):
+    // such a first word is written as an ignore() of itself.
+    const COMMENT_LEAD = /^##/;
+
     /**
      * A template line is {indent, parts}, each part a literal {lit} or a
      * variable {name, type, start?, exclude?, opt?, glue?}. An opt variable may
@@ -2387,7 +2391,8 @@
      * and the variable before it read one word (#605).
      */
     function renderLine(tl) {
-        const parts = tl.parts.map(p => {
+        const parts = tl.parts.map((p, k) => {
+            if (p.lit !== undefined && k === 0 && COMMENT_LEAD.test(p.lit) && ignoreLiteral(p.lit)) return ignoreLiteral(p.lit);
             if (p.lit !== undefined) return xmlText(p.lit);
             const reArg = re => ` | re("${xmlText(re.replace(/\\/g, '\\\\'))}")`;
             let cap;
@@ -3022,6 +3027,58 @@
     }
 
     /**
+     * optionalTail gives a statement line the names of another line of its
+     * group that it extends with an optional tail (#557 P3: "{{ a }} input
+     * errors, … {{ e }} ignored" and the same line with ", {{ f }} abort"
+     * after it, keyed apart by their word counts): the values both hold
+     * keep one name each (input_errors, never input_errors_2). The
+     * evidence: same group and indent; the shorter line's parts (literal
+     * words, a trailing "," aside, and each capture's type, pattern and
+     * affixes) are the longer line's first parts, in order; at least two
+     * literal words among them; a literal word right after each of its
+     * captures; and the longer line goes on after them.
+     * Only the shared captures are renamed. When both lines fall in one
+     * record, markRepeats still finds the name read twice and gives it a
+     * list or a name of its own, so no value is lost in silence; but
+     * undoTails first gives the longer line its own names back when both
+     * lines fall in one record (a list's rows, "seq 5 deny …" and "seq 10
+     * deny … ge 24 le 32" in one prefix list): they are two rows, not
+     * one line with an optional tail.
+     */
+    let tailIds = 0;
+
+    function optionalTail(group, indent, parts) {
+        const sig = p => (p.lit !== undefined ? `l:${p.lit.replace(/,$/, '')}` : `c:${p.type || ''}|${p.re || ''}|${p.prefix || ''}|${p.suffix || ''}|${!!p.span}`);
+        const mine = parts.map(sig);
+        const known = (group.tailLines = group.tailLines || []);
+        for (const o of known) {
+            if (o.indent !== indent || o.sig.length === mine.length) continue;
+            const [short, long] = o.sig.length < mine.length ? [o.sig, mine] : [mine, o.sig];
+            if (short.filter(s => s.startsWith('l:')).length < 2 || !short.every((s, k) => s === long[k])) continue;
+            // (Each shared value labelled: a literal word right after
+            // every capture of the shorter line, which ends in one. Words
+            // caught in a row of captures, "{{ a }} {{ a_2 }} …", name no
+            // role.)
+            if (!short.every((s, k) => !s.startsWith('c:') || (k + 1 < short.length && short[k + 1].startsWith('l:')))) continue;
+            const used = new Set(parts.map(p => p.name).filter(Boolean));
+            const id = ++tailIds;
+            short.forEach((s, k) => {
+                if (!s.startsWith('c:') || parts[k].name === o.parts[k].name || used.has(o.parts[k].name)) return;
+                used.delete(parts[k].name);
+                // (undoTails gives it back when both lines fall in one
+                // record.)
+                parts[k].tailOf = parts[k].name;
+                parts[k].tailId = id;
+                o.parts[k].tailIds = (o.parts[k].tailIds || []).concat(id);
+                parts[k].name = parts[k].tailName = o.parts[k].name;
+                used.add(parts[k].name);
+            });
+            break;
+        }
+        known.push({ indent, sig: mine, parts });
+    }
+
+    /**
      * stmtLines turns a cluster of statement lines (one key) into template
      * lines: words the same in every line stay literal, everything else is
      * captured, and digit-bearing tokens are always captured. A date-time
@@ -3426,6 +3483,7 @@
                 if (famKey && !famNames.has(famKey)) famNames.set(famKey, p.name);
                 inLine.add(p.name);
             });
+            optionalTail(group, ls[0].indent, parts);
             // Lines of two lengths that read alike ("server {{ server |
             // ORPHRASE }}" twice, review 2 of #518) are one line: the
             // second would never match.
@@ -3675,6 +3733,10 @@
         });
     }
 
+    // A sample line → its sample's lines (recordLines: what stands
+    // between two lines of a record).
+    const sampleLines = new WeakMap();
+
     /**
      * build turns the structure of every sample into the template. ctx
      * collects the void lines (one void group at the top).
@@ -3682,6 +3744,7 @@
     function buildHeuristic(samples) {
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [] };
         const all = samples.map(s => splitLines(s.text).map((raw, i) => lineInfo(raw, s.name, i)));
+        all.forEach(lines => lines.forEach(L => sampleLines.set(L, lines)));
         // Tables drawn with "|" borders (#600.4) are read first; the rest
         // of each sample sees a blank line in their place.
         const piped = pipeTables(ctx, all);
@@ -4607,7 +4670,9 @@
                 if (j === 0 && opts.first) want = opts.first;
                 else if (j === 0 && (kind === 'ip' || kind === 'prefix' || bare.every(v => IPV4.test(v) || PREFIX4.test(v)))) want = 'prefix';
                 else if (/^via$/i.test(prev) && (kind === 'ip' || part.type === 'ip')) want = 'nexthop';
-                else if (kind === 'age' || bare.every(v => CLOCK.test(v) || DURATION.test(v))) want = 'age';
+                // (In a route table, ntc's name and the meaning: how long
+                // the route has been up, #597.8.)
+                else if (kind === 'age' || bare.every(v => CLOCK.test(v) || DURATION.test(v))) want = opts.route ? 'uptime' : 'age';
                 else if (kind === 'interface' || bare.every(ifName)) want = 'interface';
                 else if (iface) want = 'interface';
                 // A count named by the word after it ("2 subnets", "2 masks",
@@ -4616,7 +4681,7 @@
                 else want = kind || label() || 'value';
                 // An age or an interface takes its kind's shape: a line of
                 // one never reads the other's row of its word count.
-                if (!part.span && part.type === 'digit' && want === 'age') Object.assign(part, { type: 're', re: AGE_RE });
+                if (!part.span && part.type === 'digit' && (want === 'age' || want === 'uptime')) Object.assign(part, { type: 're', re: AGE_RE });
                 if (!part.span && part.type === 'digit' && want === 'interface') Object.assign(part, { type: 're', re: IFACE_RE });
                 parts.push(Object.assign(part, { name: name(want) }));
             }
@@ -4782,6 +4847,45 @@
             const overDashes = lines[i + 1] && lines[i + 1].kind === 'sep' && /-{3}|={3}/.test(lines[i + 1].body);
             if (L.kind === 'data' && !L.kv && !L.eq && !L.legend && !overDashes && L.tokens.length >= 3 && isAnchor(L.tokens[0].text) && isAnchor(L.tokens[1].text)) stmtLeads.add(lead2(L));
         }));
+        // A word-only line at the top of rows shaped like it is no header
+        // when that place reads otherwise elsewhere (#557 P2): the first
+        // line of a header-less table of words ("alpha  red  north" over
+        // "bravo  blue  south") differs between samples, a header doesn't.
+        // The evidence: no separator under it; each row under it (one or
+        // more, lined up with it) has its word count and, word for word,
+        // words that overlap its words and look like them (looks); no
+        // column holds one word in the line and all its rows; and another
+        // line with the same indent, word count and word starts over such
+        // rows, in this sample or another, reads otherwise, its first word
+        // too. Such lines and their rows are data: a header-less table's
+        // rows. With one sample, or the same line everywhere, the line
+        // heads its rows, as before.
+        const rowLike = new Map();
+        all.forEach(lines => lines.forEach((H, i) => {
+            if (H.kind !== 'text' || H.legend || H.emptyLabel || H.kv || H.tokens.length < 2 || headers.has(H) || H.overSep || sentence(H)) return;
+            const prev = lines[i - 1];
+            if (prev && prev.kind !== 'blank' && prev.tokens.length === H.tokens.length && sameStarts(prev, H)) return;
+            const like = R => R && (R.kind === 'text' || R.kind === 'data') && !R.legend && !R.kv && R.indent === H.indent && R.tokens.length === H.tokens.length &&
+                R.tokens.every((t, k) => overlap(t, H.tokens[k]) > 0 && looks(t.text) === looks(H.tokens[k].text));
+            const rows = [];
+            for (let j = i + 1; like(lines[j]); j++) rows.push(lines[j]);
+            // (A word the same down a column, the line's too, is a label
+            // or connecting word: "config state up" over "loop state
+            // down" are statements, not a table's rows.)
+            if (!rows.length || H.tokens.some((t, k) => rows.every(R => R.tokens[k].text === t.text))) return;
+            const k = `${H.indent}|${H.tokens.map(t => t.start).join(',')}`;
+            if (!rowLike.has(k)) rowLike.set(k, []);
+            rowLike.get(k).push({ H, rows });
+        }));
+        rowLike.forEach(list => {
+            // (Its first word differs too: "config state up" and "config
+            // state down" are one label's line with two values.)
+            if (new Set(list.map(x => x.H.body.replace(/\s+/g, ' '))).size < 2 || new Set(list.map(x => x.H.tokens[0].text)).size < 2) return;
+            list.forEach(({ H, rows }) => [H, ...rows].forEach(L => {
+                L.kind = 'data';
+                L.notHeader = true;
+            }));
+        });
         all.forEach(lines => {
             for (let i = 0; i < lines.length; i++) {
                 const H = lines[i];
@@ -4806,7 +4910,7 @@
                 // ("system  Up  Up/Up  Network system" after "to-core-1
                 // Up  Down/Up  IES  lag-21:300" and its address lines).
                 const P = runBefore(lines, i);
-                if (P && P.indent === H.indent && P.tokens.length === H.tokens.length && (P.kind === 'data' || P.notHeader || (P.kind === 'text' && variesInSample(P))) && !P.kv && sameStarts(P, H)) {
+                if (P && P.indent === H.indent && P.tokens.length === H.tokens.length && (P.kind === 'data' || P.notHeader || (P.kind === 'text' && variesInSample(P))) && !P.kv && sameStarts(P, H) && !nextHeader(lines, i, headers)) {
                     // A row of that run: data ("SCALABLE_SERVICES_PKG  No  -
                     // Unused  -" under "VDC_LICENSES  No  0  Unused  -").
                     H.notHeader = true;
@@ -4826,7 +4930,9 @@
                 // two rows: loneRow, #593. tableRows reads it.)
                 const j0 = j;
                 const lone = k => k > j0 && loneRow(lines[k], H, lines[k - 1], lines[k + 1]) && isRow(lines[k + 1]);
-                for (; isRow(lines[j]) || lone(j); j++) {
+                // (Not past a second table's header of the same column
+                // starts: nextHeader, #557 1c.)
+                for (; (isRow(lines[j]) && !(lines[j].kind === 'text' && j > j0 && nextHeader(lines, j, headers))) || lone(j); j++) {
                     if (lines[j].tokens.length >= 2) lines[j].kind = 'data';
                 }
             }
@@ -5180,6 +5286,37 @@
         return i > 0 ? lines[i - 1] : null;
     }
 
+    /**
+     * nextHeader: digit-free line lines[i], right after the rows of a
+     * table, is the header of a second table of the same column starts
+     * (#557 1c/P1: "Vlan  Ports" right under "Gi0/2   down", below "Port
+     * State"), not one more row of the first. The evidence, all of it:
+     * the run of rows above it (one or more, its indent) sits under a
+     * header (headers: H0, past separators) whose words start where the
+     * line's do; none of the line's words is a value of its column in
+     * those rows; its first word looks like (looks) no first word of
+     * those rows; and the next line (past separators) is a row at its
+     * indent, two or more words lined up with it, whose first word
+     * doesn't look like the line's first word. Without it, the line is
+     * one more row, as before.
+     */
+    function nextHeader(lines, i, headers) {
+        const H = lines[i];
+        let k = i - 1;
+        while (k >= 0 && lines[k].kind === 'data' && !lines[k].kv && lines[k].indent === H.indent && lines[k].tokens.length >= 2) k--;
+        const rows = lines.slice(k + 1, i);
+        while (k >= 0 && lines[k].kind === 'sep') k--;
+        const H0 = k >= 0 ? lines[k] : null;
+        if (!rows.length || !H0 || !headers.has(H0) || H0.indent !== H.indent || !sameStarts(H0, H) || H.tokens.some(t => /\d/.test(t.text))) return false;
+        if (rows.some(r => r.tokens.some(t => H.tokens.some(h => h.text === t.text && overlap(h, t) > 0)))) return false;
+        const first = H.tokens[0].text;
+        if (rows.some(r => looks(r.tokens[0].text) === looks(first))) return false;
+        let j = i + 1;
+        while (j < lines.length && lines[j].kind === 'sep') j++;
+        const R = lines[j];
+        return !!R && R.kind === 'data' && !R.kv && !R.legend && R.indent === H.indent && R.tokens.length >= 2 && aligned(H, R) && looks(R.tokens[0].text) !== looks(first);
+    }
+
     /** sameStarts: every word of A starts where B's word in its place does (two rows of one run, #518). */
     function sameStarts(A, B) {
         return A.tokens.length === B.tokens.length && A.tokens.every((t, k) => t.start === B.tokens[k].start);
@@ -5220,7 +5357,9 @@
             const parts = L.tokens.map(t => sepRegex(t.text));
             text = parts.every(Boolean) ? L.indent + parts.map(r => `{{ ignore("${r}") }}`).join(' ') : `${L.indent}${L.body} {{ _start_ }}`;
         } else {
-            const parts = L.tokens.map(t => (UNSAFE.test(t.text) ? ignoreLiteral(t.text) : xmlText(t.text)));
+            // (A line's first word starting "##" is ignore()d too: TTP
+            // reads a template line starting "##" as a comment, #597.7.)
+            const parts = L.tokens.map((t, k) => (UNSAFE.test(t.text) || (k === 0 && COMMENT_LEAD.test(t.text)) ? ignoreLiteral(t.text) : xmlText(t.text)));
             if (parts.some(p => p === null)) return;
             text = `${L.indent}${parts.join(' ')} {{ _start_ }}`;
         }
@@ -5863,7 +6002,10 @@
                 x.set[0].names.forEach(n => {
                     const vals = x.values.get(n) || [];
                     const one = vals.length === rows.length && vals.every(v => v.length === 1 && v[0] === vals[0][0]) ? vals[0][0] : null;
-                    if (rows.length >= 2 && one !== null && literalCell(one)) {
+                    // (A connecting word with a mark glued before it,
+                    // "*via", is literal in one row too, #597.5: the mark
+                    // is a best-path flag, the word no value.)
+                    if (one !== null && (rows.length >= 2 || markedConnector(one)) && literalCell(one)) {
                         x.lits.set(n, one);
                         prev = isAnchor(one) && !STOPWORDS.has(one.toLowerCase()) ? snake(one) : '';
                         return;
@@ -5886,7 +6028,10 @@
                 const vals = own.flatMap(x => x.values.get(n) || []);
                 const prevs = new Set(own.map(x => x.prev.get(n)));
                 const prev = prevs.size === 1 ? [...prevs][0] : '';
-                const want = vals.length && vals.every(v => v.length === 1) ? typeName(vals.map(v => v[0])) || prev : prev;
+                let want = vals.length && vals.every(v => v.length === 1) ? typeName(vals.map(v => v[0])) || prev : prev;
+                // (A duration in rows led by "via", a route's next hops:
+                // how long the route has been up, ntc's uptime, #597.8.)
+                if (want === 'age' && own.every(x => [...x.lits.values()].some(v => /^[*>+]*via$/i.test(v)))) want = 'uptime';
                 if (!want) return;
                 rename.set(n, freeName(used, want));
             });
@@ -6701,7 +6846,10 @@
     // Words that connect the values of a header-less row (#519): kept as
     // literal text when every row has them in one place ("? (192.0.2.6) at
     // 02:01:… [ether] on vlan1").
+    // A connecting word with a best-path or selection mark glued before
+    // it ("*via", "*>via", #597.5).
     const CONNECTORS = new Set(['at', 'on', 'via', 'to', 'from', 'is', 'are', 'dev', 'src', 'dst', 'metric', 'proto', 'scope', 'in', 'of', 'for', 'with', 'by', 'and', 'or']);
+    const markedConnector = v => /^[*>+]{1,2}[a-z]+$/.test(v) && CONNECTORS.has(v.replace(/^[*>+]+/, ''));
 
     /**
      * literalCell: a header-less column's constant text that is no value:
@@ -6710,7 +6858,7 @@
      */
     function literalCell(v) {
         if (/\d/.test(v) || UNSAFE.test(v)) return false;
-        return CONNECTORS.has(v.toLowerCase()) || /^[^A-Za-z0-9*-]+$/.test(v) || /^[[(<][A-Za-z_-]+[\])>]$/.test(v);
+        return CONNECTORS.has(v.toLowerCase()) || markedConnector(v) || /^[^A-Za-z0-9*-]+$/.test(v) || /^[[(<][A-Za-z_-]+[\])>]$/.test(v);
     }
 
     // An interface name: letters, then numbers with "/", "." or ":"
@@ -7037,6 +7185,19 @@
         let first;
         const occ = new Map(); // key → [line]
         const parentOf = new Map();
+        // A line of another group or record between a sub-label and the
+        // label above it in its record (#597.2: hp_procurve's "IP Mgmt -
+        // Pkts Rx" line, in a group of its own, between "CPU Util (%)" and
+        // the "Pkts Tx" under it): that label is no parent of it, and
+        // names nothing of it (pkts_tx, never cpu_util_pkts_tx). Blank
+        // lines between don't count.
+        const foreignBetween = (P, L, rec) => {
+            const ls = sampleLines.get(L);
+            if (!ls || sampleLines.get(P) !== ls || P.index >= L.index) return false;
+            const inRec = rec.inRec || (rec.inRec = new Set(rec.lines));
+            for (let k = P.index + 1; k < L.index; k++) if (ls[k].kind !== 'blank' && !inRec.has(ls[k])) return true;
+            return false;
+        };
         rt.records.forEach(rec => {
             let prev;
             // The lines before L with less indent than every line after
@@ -7057,7 +7218,7 @@
                         after.set(k, after.get(prev));
                         after.set(prev, k);
                     }
-                    if (parent) parentOf.set(k, parent.pkv.label);
+                    if (parent && !foreignBetween(parent, L, rec)) parentOf.set(k, parent.pkv.label);
                 }
                 prev = k;
                 occ.get(k).push(L);
@@ -8640,6 +8801,38 @@
     }
 
     /**
+     * undoTails gives the captures optionalTail renamed their own names
+     * back (#557 P3) when a simulated record holds both lines of the pair:
+     * the shared names would join two rows' values into lists.
+     */
+    function undoTails(groups, all) {
+        const marked = [];
+        const walk = gs => gs.forEach(g => {
+            g.lines.forEach(tl => tl.parts.forEach(p => {
+                if (p.tailId) marked.push(p);
+            }));
+            walk(g.children);
+        });
+        walk(groups);
+        if (marked.length === 0) return;
+        const ids = p => (p.tailId ? [p.tailId] : []).concat(p.tailIds || []);
+        const clash = new Set();
+        const matches = matchMap(dataEntries(groups), all.flat().filter(L => L.kind !== 'blank'));
+        simRecords(groups, all, matches, (e, L, rec) => {
+            e.tl.parts.filter(isVar).forEach(p => ids(p).forEach(id => {
+                const k = `tail\u0000${id}`;
+                if (!rec.has(k)) rec.set(k, new Set());
+                rec.get(k).add(e.tl);
+                if (rec.get(k).size > 1) clash.add(id);
+            }));
+        });
+        marked.forEach(p => {
+            // (Unless a later pass renamed it.)
+            if (clash.has(p.tailId) && p.name === p.tailName) p.name = p.tailOf;
+        });
+    }
+
+    /**
      * markRepeats finds, by simulating TTP's records, a variable that a
      * group's record would get twice: a line that repeats inside one record
      * (several "via" lines under one route), or two lines sharing a name.
@@ -8713,6 +8906,7 @@
         // Lines narrowing left untyped (#530); the lines that rebuilds are
         // narrowed in turn.
         if (guardUntyped(ctx, groups, all)) resolveDoubles(groups, all);
+        undoTails(groups, all);
         markRepeats(groups, all);
         placeExcludes(ctx, groups, lines);
         checkExcludes(ctx, groups, lines);
@@ -9128,8 +9322,16 @@
                     const t = p.code ? tables.find(x => vs[k].some(v => [...x.pairs.keys()].some(key => v.split(/ +/).includes(key) || v.includes(key))))
                         : tables.find(x => vs[k].every(v => x.pairs.has(v)) && !vs[k].some(v => x.twoWord.has(v)));
                     if (!t) return;
-                    let field = `${p.name}_meaning`;
-                    for (let n = 2; names.has(field); n++) field = `${p.name}_meaning_${n}`;
+                    // A generic capture name (#590.3: "col6", "name_5", or
+                    // a word it drops, "ip" with exclude("IP")) says
+                    // nothing of the codes: the field is named from the
+                    // legend's title ("capability_codes_meaning",
+                    // "flags_meaning"). A legend with no title ("legend")
+                    // keeps the capture's name, as before.
+                    const generic = /^col\d+$|_\d+$/.test(p.name) || (p.exclude || []).some(w => snake(w) === p.name);
+                    const base = generic && t.name !== 'legend' ? t.name : p.name;
+                    let field = `${base}_meaning`;
+                    for (let n = 2; names.has(field); n++) field = `${base}_meaning_${n}`;
                     names.add(field);
                     p.lookup = { table: t.name, field };
                     used.add(t);
