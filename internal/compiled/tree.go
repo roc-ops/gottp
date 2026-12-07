@@ -1331,7 +1331,11 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 			}
 		default:
 			if notes != nil {
-				notes.untracked = append(notes.untracked, el)
+				if pm, ok := pairsMap(data); ok {
+					notes.wrote(el, pm, true)
+				} else {
+					notes.untracked = append(notes.untracked, el)
+				}
 			}
 			if err := pyDictUpdate(el, data, ko); err != nil {
 				return saveSkipped, orig, err
@@ -1507,12 +1511,16 @@ func valueToList(data map[string]interface{}, parts []pathPart, result interface
 					return err
 				}
 				if notes != nil {
-					if rm, ok := result.(map[string]interface{}); ok {
+					rm, ok := result.(map[string]interface{})
+					if !ok {
+						// A macro's list of pairs: the fields it sets, the
+						// last pair winning (#718 round 2 B2).
+						rm, ok = pairsMap(result)
+					}
+					if ok {
 						notes.overwrites = appendOverwrites(notes.overwrites, m, rm)
 						notes.wrote(m, rm, true)
 					} else {
-						// A macro's list of pairs: not followed field by
-						// field.
 						notes.untracked = append(notes.untracked, m)
 					}
 				}

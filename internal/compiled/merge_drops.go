@@ -95,8 +95,8 @@ type mergeNotes struct {
 	// values, so a later overwrite finds whose value it replaced.
 	writes []dictWrite
 	// untracked are the dicts the save changed in a way that isn't
-	// followed field by field (a group macro's list of pairs merged into
-	// one): who wrote their fields is no longer known.
+	// followed field by field (a group macro's result that pairsMap can't
+	// read): who wrote their fields is no longer known.
 	untracked []map[string]interface{}
 }
 
@@ -148,6 +148,18 @@ func (n *mergeNotes) mergedWithLast(target, data map[string]interface{}) {
 	if len(vals) > 0 {
 		n.writes = append(n.writes, dictWrite{dict: target, vals: vals})
 	}
+}
+
+// pairsMap is the dict a dict.update with v (a group macro's result that
+// is not a dict, such as a list of pairs) applies, the last pair winning
+// for a key given twice; ok is false when it can't be read without the
+// key order table (a pair given as a dict), or the update fails.
+func pairsMap(v interface{}) (map[string]interface{}, bool) {
+	m := make(map[string]interface{})
+	if err := pyUpdate(m, v, nil); err != nil {
+		return nil, false
+	}
+	return m, true
 }
 
 // appendOverwrites appends to ows each field of el whose value the merge
@@ -234,6 +246,10 @@ func (o *smObserver) resolveOverwrites(pathOf func(*smRecord) string, dictPath f
 		return nil
 	}
 	out := make(map[*smMatch][]MergeOverwrite)
+	// A dict a later merge took out of the results (a top-level "_"
+	// record replacing the key that held it) is still judged by what it
+	// holds: losing the whole dict isn't a replaced value, and isn't
+	// reported here (Python TTP reports nothing there either).
 	for _, ro := range o.overwrites {
 		ow := ro.ow
 		output, ok := ow.dict[ow.field]
@@ -303,12 +319,35 @@ func (o *smObserver) resolveMergeDrops(pathOf func(*smRecord) string) map[*smMat
 // value legitimately (sameOrChanged); a record whose value came from
 // elsewhere (set, let, a function) is not tied to that line.
 func (o *smObserver) dropSource(rec *smRecord, d mergeDrop) (*smMatch, string) {
+	// First a match that captured the field with the very value.
 	for _, cand := range rec.matches {
-		if _, ok := cand.vars[d.field]; ok && !containsName(o.dropped[cand], d.field) && sameOrChanged(cand, d.field, d.dropped) {
+		if _, ok := cand.vars[d.field]; ok && !containsName(o.dropped[cand], d.field) {
+			if v, ok := cand.values[d.field]; ok && sameMergeValue(v, d.dropped) {
+				return cand, d.field
+			}
+		}
+	}
+	// Then, where the group may have moved values between fields (a
+	// macro that renamed or swapped them), a match that captured the
+	// very value under another name; then one that captured the field by
+	// name, whose value the group, or its line's join, may have changed.
+	if m, name := o.renameSource(rec, d); m != nil {
+		return m, name
+	}
+	for _, cand := range rec.matches {
+		if _, ok := cand.vars[d.field]; ok && !containsName(o.dropped[cand], d.field) && mayChange(cand) {
 			return cand, d.field
 		}
 	}
-	if rec.group == nil || rec.group.Macro == "" {
+	return nil, ""
+}
+
+// renameSource is dropSource's match that captured d's value under another
+// name than d's field, in a group that may move values between fields
+// (groupMayChange): the first such variable in match order, then name
+// order, as aliasMacroRenames ties a renamed field.
+func (o *smObserver) renameSource(rec *smRecord, d mergeDrop) (*smMatch, string) {
+	if !groupMayChange(rec.group) {
 		return nil, ""
 	}
 	for _, cand := range rec.matches {
@@ -329,18 +368,37 @@ func (o *smObserver) dropSource(rec *smRecord, d mergeDrop) (*smMatch, string) {
 	return nil, ""
 }
 
-// sameOrChanged reports whether match m's value of field may be v: it is
-// v, or m's group has a macro (which may change it, #712's changing
-// macro) or m's line joins its value with others' (joinmatches, _line_).
-func sameOrChanged(m *smMatch, field string, v interface{}) bool {
-	if m.group != nil && m.group.Macro != "" {
+// mayChange reports whether the record's value of a variable match m
+// captured may differ from m's own value legitimately: m's group may
+// change values (groupMayChange), or m's line joins its value with
+// others' (joinmatches, _line_).
+func mayChange(m *smMatch) bool {
+	if groupMayChange(m.group) {
 		return true
 	}
-	if m.group != nil && m.patternIdx < len(m.group.Patterns) && m.group.Profile().Pattern(m.patternIdx).Action == compiler.ActionJoin {
+	return m.group != nil && m.patternIdx < len(m.group.Patterns) && m.group.Profile().Pattern(m.patternIdx).Action == compiler.ActionJoin
+}
+
+// valueChangingGroupAttrs are the group function attributes that may
+// change a record's values or move them between fields.
+var valueChangingGroupAttrs = []string{"to_int", "to_ip", "sformat", "set", "expand", "items2dict"}
+
+// groupMayChange reports whether g's record values may differ from what
+// its lines captured: g has a macro, functions= or chain=, or a group
+// function attribute that changes values (valueChangingGroupAttrs).
+func groupMayChange(g *compiler.CompiledGroup) bool {
+	if g == nil {
+		return false
+	}
+	if g.Macro != "" || g.Functions != "" || g.Chain != "" {
 		return true
 	}
-	mv, ok := m.values[field]
-	return ok && sameMergeValue(mv, v)
+	for _, a := range valueChangingGroupAttrs {
+		if _, ok := g.Attributes[a]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func containsName(names []string, name string) bool {

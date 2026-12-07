@@ -268,13 +268,70 @@ func TestGate1MergeOverwrittenMergeWithLast(t *testing.T) {
 	}
 }
 
-// A group macro returning a list of pairs updates the dict in a way the
-// source map doesn't follow, so a value it wrote and a later record
-// replaced can't be tied to a line: silent, not reported at a line whose
-// value differs (#718 review N1). Python TTP 0.10.1 saves {"speed": "10"}.
-func TestGate1MergeOverwrittenListOfPairsSilent(t *testing.T) {
+// A group macro returning a list of pairs updates the dict pair by pair:
+// b 20's speed, which the pairs wrote and c 10 replaced, is tied to the b
+// line, and a 10's "10", which the output holds, is silent (#718 review
+// N1, round 2 B2). Python TTP 0.10.1 saves {"speed": "10"}.
+func TestGate1MergeOverwrittenListOfPairs(t *testing.T) {
 	tmpl := "<macro>\ndef lp(d):\n    return [(\"speed\", d[\"speed\"])]\n</macro>\n<group name=\"_\">\na {{ speed }}\n</group>\n<group name=\"_\" macro=\"lp\">\nb {{ speed }}\n</group>\n<group name=\"_\">\nc {{ speed }}\n</group>\n"
-	if fs := overwrites(t, gate1(t, humanMade, tmpl, map[string]string{"s": "a 10\nb 20\nc 10\n"})); len(fs) != 0 {
-		t.Errorf("want no merge-overwritten failure, got:\n%s", describe(fs))
+	fs := overwrites(t, gate1(t, humanMade, tmpl, map[string]string{"s": "a 10\nb 20\nc 10\n"}))
+	if len(fs) != 1 {
+		t.Fatalf("want one merge-overwritten failure, got:\n%s", describe(fs))
+	}
+	wantOverwrite(t, fs[0], 2, 9, "speed", `"20"`, `"10"`)
+}
+
+// A group function that changes a value (to_int=, sformat) leaves the
+// record's value different from the line's text: the line is still the
+// one whose value was lost (#718 round 2 B1). Python TTP 0.10.1 saves
+// {"speed": 20}, {"speed": "20x"} and {"sys": {"mtu": "2"}}.
+func TestGate1MergeOverwrittenGroupFunctions(t *testing.T) {
+	for name, c := range map[string]struct {
+		tmpl, sample   string
+		path, lost, by string
+	}{
+		"to_int":  {"<group name=\"_\" to_int=\"speed\">\nspeed {{ speed }}\n</group>\n", "speed 10\nspeed 20\n", "speed", "10", "20"},
+		"sformat": {"<group name=\"_\" sformat=\"string='{speed}x', add_field='speed'\">\nspeed {{ speed }}\n</group>\n", "speed 10\nspeed 20\n", "speed", `"10x"`, `"20x"`},
+		"to_int under **": {"<group name=\"sys**\" to_int=\"mtu\">\nmtu {{ mtu }}\n</group>\n<group name=\"sys._\">\nxmtu {{ mtu }}\n</group>\n",
+			"mtu 1\nxmtu 2\n", "sys.mtu", "1", `"2"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs := overwrites(t, gate1(t, humanMade, c.tmpl, map[string]string{"s": c.sample}))
+			if len(fs) != 1 {
+				t.Fatalf("want one merge-overwritten failure, got:\n%s", describe(fs))
+			}
+			wantOverwrite(t, fs[0], 1, 2, c.path, c.lost, c.by)
+		})
+	}
+}
+
+// A group macro's list of pairs is applied pair by pair, so the fields it
+// doesn't set keep their writers: m 5's mtu, replaced by n 6, is still
+// reported (#718 round 2 B2). Python TTP 0.10.1 saves
+// {"mtu": "6", "speed": "20"}.
+func TestGate1MergeOverwrittenAfterListOfPairs(t *testing.T) {
+	tmpl := "<macro>\ndef lp(d):\n    return [(\"speed\", d[\"speed\"])]\n</macro>\n<group name=\"_\">\na {{ speed }}\nm {{ mtu }}\n</group>\n<group name=\"_\" macro=\"lp\">\nb {{ speed }}\n</group>\n<group name=\"_\">\nn {{ mtu }}\n</group>\n"
+	fs := overwrites(t, gate1(t, humanMade, tmpl, map[string]string{"s": "a 10\nm 5\nb 20\nn 6\n"}))
+	if len(fs) != 2 {
+		t.Fatalf("want two merge-overwritten failures, got:\n%s", describe(fs))
+	}
+	// a 10's speed, which the pairs replaced with "20", and m 5's mtu.
+	wantOverwrite(t, fs[0], 1, 6, "speed", `"10"`, `"20"`)
+	wantOverwrite(t, fs[1], 2, 7, "mtu", `"5"`, `"6"`)
+}
+
+// A macro that swaps two fields: the record's speed holds bw's line's
+// value, so a later "_" record that replaces speed loses line 2's "99",
+// not line 1's "10", which the output holds as bw (#718 round 2 N1).
+// Python TTP 0.10.1 saves {"bw": "10", "speed": "77"}.
+func TestGate1MergeOverwrittenSwapMacro(t *testing.T) {
+	tmpl := "<macro>\ndef sw(d):\n    d[\"speed\"], d[\"bw\"] = d[\"bw\"], d[\"speed\"]\n    return d\n</macro>\n<group name=\"_\" macro=\"sw\">\nspeed {{ speed }}\nbw {{ bw }}\n</group>\n<group name=\"_\">\nx {{ speed }}\n</group>\n"
+	fs := overwrites(t, gate1(t, humanMade, tmpl, map[string]string{"s": "speed 10\nbw 99\nx 77\n"}))
+	if len(fs) != 1 {
+		t.Fatalf("want one merge-overwritten failure, got:\n%s", describe(fs))
+	}
+	wantOverwrite(t, fs[0], 2, 8, "speed", `"99"`, `"77"`)
+	if !strings.Contains(fs[0].Message, "captured as bw") {
+		t.Errorf("message %q doesn't name the captured variable bw", fs[0].Message)
 	}
 }

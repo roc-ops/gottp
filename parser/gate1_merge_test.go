@@ -209,3 +209,27 @@ func TestGate1MergeDroppedOutputHoldsIt(t *testing.T) {
 		t.Errorf("want no merge-dropped failure, got:\n%s", describe(fs))
 	}
 }
+
+// A group function that changes the value (to_int=) still ties the
+// dropped value to its line (#712; #718 round 2 B1). Python TTP 0.10.1
+// saves {"sys": {"mtu": 1}}.
+func TestGate1MergeDroppedGroupFunction(t *testing.T) {
+	tmpl := "<group name=\"sys**\" to_int=\"mtu\">\nmtu {{ mtu }}\n</group>\n"
+	fs := mergeDrops(t, gate1(t, humanMade, tmpl, map[string]string{"s": "mtu 1\nmtu 2\n"}))
+	if len(fs) != 1 {
+		t.Fatalf("want one merge-dropped failure, got:\n%s", describe(fs))
+	}
+	wantMergeDrop(t, fs[0], 2, 2, "sys.mtu", "1", "2")
+}
+
+// A macro that swaps two fields: the dropped speed is bw's line's value
+// (#718 round 2 N1). Python TTP 0.10.1 saves
+// {"s": {"speed": "77", "bw": "10"}}, dropping "99".
+func TestGate1MergeDroppedSwapMacro(t *testing.T) {
+	tmpl := "<macro>\ndef sw(d):\n    d[\"speed\"], d[\"bw\"] = d[\"bw\"], d[\"speed\"]\n    return d\n</macro>\n<group name=\"s**\">\nx {{ speed }}\n</group>\n<group name=\"s**\" macro=\"sw\">\nspeed {{ speed }}\nbw {{ bw }}\n</group>\n"
+	fs := mergeDrops(t, gate1(t, humanMade, tmpl, map[string]string{"s": "x 77\nspeed 10\nbw 99\n"}))
+	if len(fs) != 1 {
+		t.Fatalf("want one merge-dropped failure, got:\n%s", describe(fs))
+	}
+	wantMergeDrop(t, fs[0], 3, 11, "s.speed", `"77"`, `"99"`)
+}
