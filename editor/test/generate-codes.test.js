@@ -227,7 +227,7 @@ test('a code column of any width is one list group, its code one capture reading
     const lines = routes.split('\n').filter(l => /^\{\{ protocol \|/.test(l));
     assert.ok(lines.length >= 3, fail);
     assert.ok(lines.every(l => l.startsWith('{{ protocol | re("') && /\| lookup\("codes", add_field="protocol_meaning"\) \| _start_ \}\}/.test(l)), fail);
-    assert.match(routes, /\{\{ prefix \| [^}]*\}\} \[\{\{ distance \| DIGIT \| to_int \}\}\/\{\{ metric \| DIGIT \| to_int \}\}\] via \{\{ nexthop \| IP \}\}, \{\{ age \| [^}]*\}\}, \{\{ interface \| [^}]*\}\}/, fail);
+    assert.match(routes, /\{\{ prefix \| [^}]*\}\} \[\{\{ distance \| DIGIT \| to_int \}\}\/\{\{ metric \| DIGIT \| to_int \}\}\] via \{\{ nexthop \| IP \}\}, \{\{ uptime \| [^}]*\}\}, \{\{ interface \| [^}]*\}\}/, fail);
     assert.match(routes, /\{\{ prefix \| PREFIX \}\} is directly connected, \{\{ interface \| [^}]*\}\}/, fail);
     // The summary lines are a flat list of their own (#605 review), never
     // a route's fields: the network's mask reaches the output.
@@ -244,7 +244,7 @@ test('a code column of any width is one list group, its code one capture reading
     const r2 = out[1].routes;
     assert.deepEqual(r2.map(x => x.protocol), ['O*E2', 'O E1', 'C', 'L', 'C', 'L', 'O IA', 'C', 'L'], fail);
     const ia = r2.find(x => x.protocol === 'O IA');
-    assert.deepEqual(ia, { protocol: 'O IA', prefix: '203.0.113.64/26', distance: 110, metric: 2, nexthop: '198.51.100.1', age: '00:08:09', interface: 'GigabitEthernet0/0' }, fail);
+    assert.deepEqual(ia, { protocol: 'O IA', prefix: '203.0.113.64/26', distance: 110, metric: 2, nexthop: '198.51.100.1', uptime: '00:08:09', interface: 'GigabitEthernet0/0' }, fail);
     const c = r2.find(x => x.protocol === 'C');
     assert.deepEqual(c, { protocol: 'C', protocol_meaning: 'connected', prefix: '203.0.113.0/27', interface: 'Vlan200' }, fail);
     // A code made of two keys is no key: lookup() passes it through.
@@ -265,14 +265,14 @@ test('next hops on lines of their own are a child list group of their route (#60
     assert.deepEqual(ecmp, {
         protocol: 'O', protocol_meaning: 'OSPF', prefix: '203.0.113.4/30',
         nexthops: [
-            { distance: 110, metric: 2, nexthop: '203.0.113.25', age: '00:08:09', interface: 'GigabitEthernet0/1' },
-            { distance: 110, metric: 2, nexthop: '203.0.113.1', age: '00:08:09', interface: 'GigabitEthernet0/0' },
+            { distance: 110, metric: 2, nexthop: '203.0.113.25', uptime: '00:08:09', interface: 'GigabitEthernet0/1' },
+            { distance: 110, metric: 2, nexthop: '203.0.113.1', uptime: '00:08:09', interface: 'GigabitEthernet0/0' },
         ],
     }, fail);
     // One record per route: the next hops make none of their own.
     assert.equal(routes.length, 10, fail);
     const last = routes[routes.length - 1];
-    assert.deepEqual(last.nexthops, [{ distance: 110, metric: 2, nexthop: '203.0.113.1', age: '00:08:09', interface: 'GigabitEthernet0/0' }], fail);
+    assert.deepEqual(last.nexthops, [{ distance: 110, metric: 2, nexthop: '203.0.113.1', uptime: '00:08:09', interface: 'GigabitEthernet0/0' }], fail);
 }));
 
 test('a sample of route lines alone, with no legend, gateway or summary line, is matched (#605)', withEngine(async (t, bridge) => {
