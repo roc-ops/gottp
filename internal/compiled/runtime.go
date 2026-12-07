@@ -1330,13 +1330,17 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 		// record as it was parsed.
 		yrec = copyRecord(m)
 	}
+	var snap mergeSnapshot
+	if merges {
+		snap = fs.merged.before(fs.group, lastMapAt(fs.results, parts))
+	}
 	saved, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
 	noteYANG := err == nil && fs.yang
 	if noteYANG && merges && saved {
 		// YANG validates the map the record merged into, as saved, once
 		// (yangMerges, #704).
 		if into := lastMapAt(fs.results, parts); into != nil {
-			yrec, noteYANG = fs.merged.add(fs.group, into, smr)
+			yrec, noteYANG = fs.merged.add(fs.group, into, snap, yrec, smr)
 		}
 	}
 	if noteYANG {
@@ -1575,8 +1579,9 @@ func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, f
 
 	var jobs []yangJob
 	if fs.yang && len(fs.yangRecs) > 0 {
+		fs.merged.finish()
 		jobs = append(jobs, yangJob{key: group.Name, path: group.Attributes["yang"], name: group.Name, group: group,
-			data: fs.pathVals.restoreAll(fs.yangRecs), loc: yangLocator(fs.yangSM)})
+			data: oneMerged(fs.merged, group, fs.pathVals.restoreAll(fs.yangRecs), fs.yangRecs), loc: yangLocator(fs.yangSM)})
 	}
 
 	if pl.itemizes {

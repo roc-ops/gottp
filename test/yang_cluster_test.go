@@ -202,17 +202,12 @@ interface {{ name }}
 }
 
 // #183: YANG validates the record an itemized value came from as it was
-// parsed. A "**" path is validated by its merged result, as saved (#704):
-// a value the merge dropped (the later record's; TTP keeps the first) is
-// not judged, and a value the result keeps is.
-func TestYANGValidatesRecordsAsParsed(t *testing.T) {
+// parsed.
+func TestYANGValidatesItemizedRecordsAsParsed(t *testing.T) {
 	input := gottp.Inputs{"Default_Input": "CPU 3 load 5\nCPU 3 load 900\n"}
 	for _, tc := range []struct{ name, group, children string }{
-		{"merge", `<group name="cpu**" yang="t-ifs:cpus/cpu">`, ""},
-		{"merge into a dynamic path", `<group name="cpu.{{ id }}**" yang="t-ifs:cpus/cpu">`, ""},
 		{"itemize", `<group name="cpu" yang="t-ifs:cpus/cpu" itemize="load">`, ""},
 		{"itemize with a path", `<group name="cpu" yang="t-ifs:cpus/cpu" itemize="load, loads">`, ""},
-		{"merge in a group with children", `<group name="cpu**" yang="t-ifs:cpus/cpu">`, "<group name=\"x\">\nx {{ x }}\n</group>\n"},
 		{"itemize in a group with children", `<group name="cpu" yang="t-ifs:cpus/cpu" itemize="load">`, "<group name=\"x\">\nx {{ x }}\n</group>\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -221,23 +216,38 @@ func TestYANGValidatesRecordsAsParsed(t *testing.T) {
 			if len(vrs) != 1 {
 				t.Fatalf("want one result, got %v", vrs)
 			}
-			if !strings.HasPrefix(tc.name, "merge") {
-				for _, vr := range vrs {
-					wantErrors(t, vr, "load: Field 'load' value is out of range in item 1")
+			for _, vr := range vrs {
+				wantErrors(t, vr, "load: Field 'load' value is out of range in item 1")
+			}
+		})
+	}
+}
+
+// #704 (was #183's): a "**" path is validated by its merged result, as
+// saved: a value the merge dropped (the later record's; TTP keeps the
+// first) is not judged, and a value the result keeps is.
+func TestYANGValidatesMergedResultAsSaved(t *testing.T) {
+	for _, tc := range []struct{ name, group, children string }{
+		{"merge", `<group name="cpu**" yang="t-ifs:cpus/cpu">`, ""},
+		{"merge into a dynamic path", `<group name="cpu.{{ id }}**" yang="t-ifs:cpus/cpu">`, ""},
+		{"merge in a group with children", `<group name="cpu**" yang="t-ifs:cpus/cpu">`, "<group name=\"x\">\nx {{ x }}\n</group>\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tpl := tc.group + "\nCPU {{ id | to_int }} load {{ load | to_int }}\n" + tc.children + "</group>"
+			for _, c := range []struct {
+				in   string
+				want []string
+			}{
+				{"CPU 3 load 5\nCPU 3 load 900\n", nil},
+				{"CPU 3 load 900\nCPU 3 load 5\n", []string{"load: Field 'load' value is out of range"}},
+			} {
+				vrs := parseIfs(t, tpl, gottp.Inputs{"Default_Input": c.in}, false)
+				if len(vrs) != 1 {
+					t.Fatalf("want one result, got %v", vrs)
 				}
-				return
-			}
-			// The merge dropped load 900: the result is valid.
-			for _, vr := range vrs {
-				wantErrors(t, vr)
-			}
-			// The result keeps load 900: it fails.
-			vrs = parseIfs(t, tpl, gottp.Inputs{"Default_Input": "CPU 3 load 900\nCPU 3 load 5\n"}, false)
-			if len(vrs) != 1 {
-				t.Fatalf("want one result, got %v", vrs)
-			}
-			for _, vr := range vrs {
-				wantErrors(t, vr, "load: Field 'load' value is out of range in item 0")
+				for _, vr := range vrs {
+					wantErrors(t, vr, c.want...)
+				}
 			}
 		})
 	}
@@ -247,7 +257,7 @@ func TestYANGValidatesRecordsAsParsed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := ct.ParseWithValidation(input, nil, &gottp.ParseOptions{YANGModules: &gottp.YANGModules{Files: []string{filepath.Join("testdata", "yang", "t-ifs.yang")}}})
+	res, err := ct.ParseWithValidation(gottp.Inputs{"Default_Input": "CPU 3 load 5\nCPU 3 load 900\n"}, nil, &gottp.ParseOptions{YANGModules: &gottp.YANGModules{Files: []string{filepath.Join("testdata", "yang", "t-ifs.yang")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,8 +266,8 @@ func TestYANGValidatesRecordsAsParsed(t *testing.T) {
 	}
 }
 
-// #183: a record a "**" path merges is validated with what its child
-// groups save into the merged map, and an itemized record of a group with
+// #183: the map a "**" path merges records into is validated with what
+// their child groups save into it (#704), and an itemized record of a group with
 // children, whose child data has nowhere to go, only for the fields it
 // holds.
 func TestYANGRecordsAsParsedKeepChildData(t *testing.T) {
@@ -280,9 +290,9 @@ func TestYANGRecordsAsParsedKeepChildData(t *testing.T) {
 				if tc.name == "merge" && strings.Contains(in, "P2") {
 					// port** merges both ports into one entry, whose
 					// state is then a list of two: the schema has a
-					// container there (#682). Each record as parsed
-					// holds the merged state, which is reported once.
-					want = append(want, "state: Field 'state' is a container, which holds one instance, but its value is a list of 2 entries in item 0")
+					// container there (#682). The merged result is
+					// validated once, as one map (#704).
+					want = append(want, "state: Field 'state' is a container, which holds one instance, but its value is a list of 2 entries")
 				}
 				for _, vr := range vrs {
 					wantErrors(t, vr, want...)
@@ -291,11 +301,11 @@ func TestYANGRecordsAsParsedKeepChildData(t *testing.T) {
 		})
 	}
 
-	// The child data is type-checked with the record.
+	// The child data is type-checked with the merged result, one map.
 	for _, tc := range groups[:2] {
 		vrs := parseIfs(t, tc.group+children, gottp.Inputs{"Default_Input": "port P1\n oper up\n mtu 10\n"}, false)
 		for _, vr := range vrs {
-			wantErrors(t, vr, "mtu: Field 'mtu' value is out of range in item 0")
+			wantErrors(t, vr, "mtu: Field 'mtu' value is out of range")
 		}
 	}
 

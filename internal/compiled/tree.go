@@ -719,6 +719,10 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		// record's own fields as it was parsed.
 		yrec = copyRecord(m)
 	}
+	var snap mergeSnapshot
+	if merges {
+		snap = t.mergedYANG.before(tg.cg, lastMapAt(t.results, parts))
+	}
 	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
 	}
@@ -729,7 +733,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		// each field), and what the records' child groups save into it
 		// (#704).
 		if into := lastMapAt(t.results, parts); into != nil {
-			yrec, noteYANG = t.mergedYANG.add(tg.cg, into, smr)
+			yrec, noteYANG = t.mergedYANG.add(tg.cg, into, snap, yrec, smr)
 		}
 	}
 	if noteYANG {
@@ -1165,9 +1169,10 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 	r := t.r
 	var jobs []yangJob
 	if r.yangValidator != nil {
+		t.mergedYANG.finish()
 		if t.top.yang != "" && len(t.topYang) > 0 {
 			jobs = append(jobs, yangJob{key: t.top.cg.Name, path: t.top.yang, name: t.top.cg.Name, group: t.top.cg,
-				data: t.pathVals.restoreAll(t.topYang), loc: yangLocator(t.topYangSM), incomplete: t.incomplete(t.topYang)})
+				data: oneMerged(t.mergedYANG, t.top.cg, t.pathVals.restoreAll(t.topYang), t.topYang), loc: yangLocator(t.topYangSM), incomplete: t.incomplete(t.topYang)})
 		}
 		for _, key := range t.yangOrder {
 			recs := t.yangLists[key]
