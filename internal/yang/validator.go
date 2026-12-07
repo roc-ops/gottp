@@ -121,14 +121,18 @@ type RecordOptions struct {
 	// parent's is module-qualified (4).
 	RFC7951 bool
 	// Skip, when set, reports a field of a data node (the validated map or
-	// one below it) whose value another validation checks: it counts as
-	// present (a mandatory leaf, a list key), but neither its value nor
-	// the nodes under it are checked here. SkipNode reports such a data
-	// node below the validated map, a container's instance or a list
-	// entry: where it is is checked (the field is in the schema, a
-	// container holds one instance), but not what it holds (#710).
-	Skip     func(holder map[string]interface{}, name string) bool
-	SkipNode func(node map[string]interface{}) bool
+	// one below it, which path, its schema node's path, names) whose value
+	// another validation checks at the same schema node: it counts as
+	// present (a mandatory leaf, a list key) and in a list's
+	// min-elements and max-elements, but neither its value nor the nodes
+	// under it are checked here. SkipNode reports such a data node below
+	// the validated map, a container's instance or a list entry at the
+	// schema node path names: where it is is checked (the field is in
+	// the schema, a container holds one instance), and a list entry's
+	// key is counted and compared with the other entries' (key presence,
+	// unique keys and unique statements), but not what it holds (#710).
+	Skip     func(holder map[string]interface{}, name, path string) bool
+	SkipNode func(node map[string]interface{}, path string) bool
 }
 
 // ValidateRecordsWith is ValidateRecords with its options in o.
@@ -269,8 +273,8 @@ type walker struct {
 	config    bool // the data is configuration (RecordOptions.Config)
 	strict    bool // the data is RFC 7951 JSON exactly (RecordOptions.RFC7951)
 	// skip and skipNode are RecordOptions.Skip and SkipNode.
-	skip     func(holder map[string]interface{}, name string) bool
-	skipNode func(node map[string]interface{}) bool
+	skip     func(holder map[string]interface{}, name, path string) bool
+	skipNode func(node map[string]interface{}, path string) bool
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -519,7 +523,7 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 	}
 	names := make([]string, 0, len(data))
 	for name := range data {
-		if w.skip != nil && w.skip(data, name) {
+		if w.skip != nil && w.skip(data, name, s.path) {
 			continue // another validation checks it
 		}
 		names = append(names, name)
@@ -544,11 +548,19 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 	}
 	w.anc = append(w.anc, data)
 	depth := len(w.anc) - 1
-	lacking := w.lacking(s)
-	for _, k := range info.keys {
-		if lacking {
-			break
-		}
+	if !w.lacking(s) {
+		w.checkKeys(data, schemaEntry, s)
+	}
+	w.validateRequired(data, schemaEntry, s)
+	w.validateFieldTypes(data, names, schemaEntry, s)
+	w.validateConstraints(data, names, schemaEntry, s)
+	w.anc = w.anc[:depth]
+}
+
+// checkKeys checks that data, an entry of the list schemaEntry, holds
+// the list's keys.
+func (w *walker) checkKeys(data map[string]interface{}, schemaEntry *yang.Entry, s scope) {
+	for _, k := range w.v.info(schemaEntry).keys {
 		_, ok := data[k]
 		if !w.v.StrictListKeys {
 			w.countKey(s, k, !ok)
@@ -556,10 +568,6 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 			w.fail(s, k, fmt.Sprintf("List key '%s' is missing", k)+s.inItem())
 		}
 	}
-	w.validateRequired(data, schemaEntry, s)
-	w.validateFieldTypes(data, names, schemaEntry, s)
-	w.validateConstraints(data, names, schemaEntry, s)
-	w.anc = w.anc[:depth]
 }
 
 // validateRequired checks the nodes of entry that the data tree must hold
@@ -669,7 +677,7 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			}
 			continue
 		}
-		if child.ListAttr != nil && !p.skip && (w.skip == nil || !w.skip(data, name)) {
+		if child.ListAttr != nil && !p.skip {
 			n := entryCount(value)
 			if uint64(n) < p.min {
 				w.fail(s, name, countMessage(name, n, "fewer", "min-elements", p.min)+s.inItem())
@@ -820,8 +828,8 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 		// checkEncoding say so already.
 		if childEntry.Dir != nil {
 			if nestedMap, ok := value.(map[string]interface{}); ok {
-				if w.skipNode == nil || !w.skipNode(nestedMap) {
-					w.validateItem(nestedMap, childEntry, s.child(name, s.index))
+				if cs := s.child(name, s.index); w.skipNode == nil || !w.skipNode(nestedMap, cs.path) {
+					w.validateItem(nestedMap, childEntry, cs)
 				}
 			} else if nestedArray, ok := value.([]interface{}); ok {
 				if len(nestedArray) > 0 {
@@ -843,10 +851,13 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 				var indices []int
 				for i, item := range nestedArray {
 					if itemMap, ok := item.(map[string]interface{}); ok {
-						if w.skipNode != nil && w.skipNode(itemMap) {
-							continue // another validation checks it
+						if cs := s.child(name, i); w.skipNode != nil && w.skipNode(itemMap, cs.path) {
+							// Another validation checks what it holds; it
+							// is still an entry of this list.
+							w.checkKeys(itemMap, childEntry, cs)
+						} else {
+							w.validateItem(itemMap, childEntry, cs)
 						}
-						w.validateItem(itemMap, childEntry, s.child(name, i))
 						entries = append(entries, itemMap)
 						indices = append(indices, i)
 					} else {

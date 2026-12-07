@@ -1055,8 +1055,8 @@ type yangJob struct {
 	incomplete func(item int) bool
 	// skip and skipNode leave out what other validations check
 	// (yang.RecordOptions); nil for none.
-	skip     func(holder map[string]interface{}, name string) bool
-	skipNode func(node map[string]interface{}) bool
+	skip     func(holder map[string]interface{}, name, path string) bool
+	skipNode func(node map[string]interface{}, path string) bool
 }
 
 // validateYANG runs the YANG validations of one top group's result. With
