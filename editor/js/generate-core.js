@@ -6164,13 +6164,15 @@
                 });
             });
         }
-        // A row in doubt that a line reads otherwise in a column not in
-        // doubt (a name read as "John's", status "Office") is kept after
-        // all: the table is built again with it, so it gets a line of its
-        // own, or one set apart that gate 1 reports, never a silent shift.
-        const misled = budget && budget.out ? [] : doubted.filter(({ r, c }) => r.unsure && final.some(tl => {
+        const apart = orderLines(final, all, misread);
+        // A row in doubt that the first line to match it (in the lines'
+        // order) reads otherwise in a column not in doubt (a name read as
+        // "John's", status "Office") is kept after all: the table is
+        // built again with it, so it gets a line of its own, or one set
+        // apart that gate 1 reports, never a silent shift.
+        const misled = budget && budget.out ? [] : doubted.filter(({ r, c }) => r.unsure && [final.find(tl => simMatch(tl, r.line.raw.trimEnd()) !== null)].some(tl => {
+            if (!tl) return false;
             const caps = simMatch(tl, r.line.raw.trimEnd());
-            if (caps === null) return false;
             const got = new Map();
             tl.parts.forEach((p, k) => p.lit === undefined && got.set(tl.cols[k], caps[got.size]));
             return c.names.some(n => !r.unsure.has(n) && (got.get(n) || '') !== (r.cells[n] || []).join(' '));
@@ -6181,7 +6183,6 @@
             t.keep = new Set([...(t.keep || []), ...(t.keep ? doubted : misled).map(d => d.r.line)]);
             return tableGroup(ctx, t);
         }
-        const apart = orderLines(final, all, misread);
         const lineOut = tl => ({ indent: tl.indent, parts: tl.parts, src: tl.src });
         final.filter(tl => !apart.has(tl)).forEach(tl => g.lines.push(lineOut(tl)));
         // (When every line is set apart, they are the group's own lines.)
