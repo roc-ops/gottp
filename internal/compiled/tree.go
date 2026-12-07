@@ -703,6 +703,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 			if t.obs.detail {
 				notes = new(mergeNotes)
 				notes.mergedWithLast(target, m)
+				smr.noteVals(m)
 			}
 		}
 		if err := mergeRecursively(target, m, t.r.intKeys, t.r.keyOrder); err != nil {
@@ -1114,6 +1115,7 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 	var notes *mergeNotes
 	if smr != nil && obs != nil && obs.detail {
 		notes = new(mergeNotes)
+		smr.noteVals(data)
 	}
 	saved, at, err := saveCurElementsAt(root, parts, data, ik, ko, notes)
 	if err != nil {

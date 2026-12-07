@@ -335,3 +335,37 @@ func TestGate1MergeOverwrittenSwapMacro(t *testing.T) {
 		t.Errorf("message %q doesn't name the captured variable bw", fs[0].Message)
 	}
 }
+
+// A group lookup= replaces the value: the lost "ten" is still tied to its
+// line (#718 round 3 B1). Python TTP 0.10.1 saves {"speed": "twenty"}.
+func TestGate1MergeOverwrittenGroupLookup(t *testing.T) {
+	tmpl := "<lookup name=\"L\" load=\"python\">\n{\"10\": \"ten\", \"20\": \"twenty\"}\n</lookup>\n<group name=\"_\" lookup=\"speed, name='L'\">\nspeed {{ speed }}\n</group>\n"
+	fs := overwrites(t, gate1(t, humanMade, tmpl, map[string]string{"s": "speed 10\nspeed 20\n"}))
+	if len(fs) != 1 {
+		t.Fatalf("want one merge-overwritten failure, got:\n%s", describe(fs))
+	}
+	wantOverwrite(t, fs[0], 1, 5, "speed", `"ten"`, `"twenty"`)
+}
+
+// The a line's "10x" is in the output as a: the lost "10x" is speed's,
+// from line 1 (#718 round 3 B2). Python TTP 0.10.1 saves
+// {"a": "10x", "speed": "20x"}.
+func TestGate1MergeOverwrittenNotAnEqualField(t *testing.T) {
+	tmpl := "<group name=\"_\" sformat=\"string='{speed}x', add_field='speed'\">\nspeed {{ speed }}\na {{ a }}\n</group>\n"
+	fs := overwrites(t, gate1(t, humanMade, tmpl, map[string]string{"s": "speed 10\na 10x\nspeed 20\n"}))
+	if len(fs) != 1 {
+		t.Fatalf("want one merge-overwritten failure, got:\n%s", describe(fs))
+	}
+	wantOverwrite(t, fs[0], 1, 2, "speed", `"10x"`, `"20x"`)
+}
+
+// A macro copies bw into speed; a later "_" record replaces the copy.
+// Line 2's "99" is in the output as bw and line 1's "10" was destroyed by
+// the macro, not a merge: no line lost its value to the merge, so it is
+// silent (#718 round 3). Python TTP 0.10.1 saves {"bw": "99", "speed": "77"}.
+func TestGate1MergeOverwrittenCopyMacroSilent(t *testing.T) {
+	tmpl := "<macro>\ndef cp(d):\n    d[\"speed\"] = d[\"bw\"]\n    return d\n</macro>\n<group name=\"_\" macro=\"cp\">\nspeed {{ speed }}\nbw {{ bw }}\n</group>\n<group name=\"_\">\nx {{ speed }}\n</group>\n"
+	if fs := overwrites(t, gate1(t, humanMade, tmpl, map[string]string{"s": "speed 10\nbw 99\nx 77\n"})); len(fs) != 0 {
+		t.Errorf("want no merge-overwritten failure, got:\n%s", describe(fs))
+	}
+}

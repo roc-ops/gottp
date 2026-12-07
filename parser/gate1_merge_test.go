@@ -233,3 +233,36 @@ func TestGate1MergeDroppedSwapMacro(t *testing.T) {
 	}
 	wantMergeDrop(t, fs[0], 3, 11, "s.speed", `"77"`, `"99"`)
 }
+
+// A group lookup= replaces the value (TTP's group lookup, replace=True):
+// the dropped "twenty" is still tied to its line (#718 round 3 B1).
+// Python TTP 0.10.1 saves {"sys": {"speed": "ten"}}.
+func TestGate1MergeDroppedGroupLookup(t *testing.T) {
+	tmpl := "<lookup name=\"L\" load=\"python\">\n{\"10\": \"ten\", \"20\": \"twenty\"}\n</lookup>\n<group name=\"sys**\" lookup=\"speed, name='L'\">\nspeed {{ speed }}\n</group>\n"
+	fs := mergeDrops(t, gate1(t, humanMade, tmpl, map[string]string{"s": "speed 10\nspeed 20\n"}))
+	if len(fs) != 1 {
+		t.Fatalf("want one merge-dropped failure, got:\n%s", describe(fs))
+	}
+	wantMergeDrop(t, fs[0], 2, 5, "sys.speed", `"ten"`, `"twenty"`)
+}
+
+// A field of the record holding a value equal to the dropped one (vlan 2,
+// to_int'd; vlan "2x") is accounted for by that field: the drop is the
+// mtu line's, not the vlan line's (#718 round 3 B2). Python TTP 0.10.1
+// saves {"sys": {"mtu": 1, "vlan": 2}} and
+// {"sys": {"mtu": "1x", "vlan": "2x"}}.
+func TestGate1MergeDroppedNotAnEqualField(t *testing.T) {
+	for name, c := range map[string]struct{ tmpl, sample, kept, dropped string }{
+		"to_int": {"<group name=\"sys**\" to_int=\"mtu\">\nmtu {{ mtu }}\nvlan {{ vlan | to_int }}\n</group>\n", "mtu 1\nmtu 2\nvlan 2\n", "1", "2"},
+		"sformat": {"<group name=\"sys**\" sformat=\"string='{mtu}x', add_field='mtu'\">\nmtu {{ mtu }}\nvlan {{ vlan }}\n</group>\n",
+			"mtu 1\nmtu 2\nvlan 2x\n", `"1x"`, `"2x"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs := mergeDrops(t, gate1(t, humanMade, c.tmpl, map[string]string{"s": c.sample}))
+			if len(fs) != 1 {
+				t.Fatalf("want one merge-dropped failure, got:\n%s", describe(fs))
+			}
+			wantMergeDrop(t, fs[0], 2, 2, "sys.mtu", c.kept, c.dropped)
+		})
+	}
+}

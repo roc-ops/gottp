@@ -279,13 +279,12 @@ func (o *smObserver) resolveOverwrites(pathOf func(*smRecord) string, dictPath f
 // resolveMergeDrops gives each dropped field the match of its record that
 // captured the value the merge dropped: the first one that captured the
 // field and kept it (a later repeat in the record is dropped-match's).
-// For a field no match captured by name, in a group with a macro, it is
-// the first captured variable (in match order, then name order) whose
-// value equals the dropped one, as aliasMacroRenames ties a renamed field
-// (d["bw"] = d.pop("speed")). A field no match captured otherwise (a
-// default, set or let value, or one a macro renamed and changed) can't be
-// tied to a line and gets none, and so does a value the dict holds at the
-// end of the parse anyway. pathOf is a record's path in the results.
+// dropSource finds it: by name with the very value, else (in a group that
+// may change values, groupMayChange) the same value captured under
+// another name, else by name where the group may have changed the value.
+// A value no match can be tied to that way (a default, set or let value,
+// or one a macro renamed and changed) gets none, and so does a value the
+// dict holds at the end of the parse anyway. pathOf is a record's path in the results.
 func (o *smObserver) resolveMergeDrops(pathOf func(*smRecord) string) map[*smMatch][]MergeDrop {
 	if len(o.mergeDrops) == 0 {
 		return nil
@@ -313,11 +312,21 @@ func (o *smObserver) resolveMergeDrops(pathOf func(*smRecord) string) map[*smMat
 }
 
 // dropSource is the match of rec that captured d's dropped value, and the
-// variable it captured it as (resolveMergeDrops); nil when there is none.
-// A match that captured the field by name is it only when its value is
-// the dropped one, unless something after the match may have changed the
-// value legitimately (sameOrChanged); a record whose value came from
-// elsewhere (set, let, a function) is not tied to that line.
+// variable it captured it as (resolveMergeDrops, resolveOverwrites); nil
+// when there is none. In order:
+//  1. a match that captured the field by name with the very value;
+//  2. in a group that may change values (groupMayChange), a match that
+//     captured the very value under another name the record doesn't hold
+//     it under (a macro that renamed or swapped fields; renameSource);
+//  3. a match that captured the field by name whose value the group, or
+//     the line's join, may have changed (mayChange), unless the group runs
+//     a macro and the record holds the value under another field too: the
+//     value is in the output there, and the field's own line lost its
+//     value to the macro, not the merge.
+//
+// So a line whose value differs is not named for a value that came from
+// elsewhere (set, let), and a line whose value is in the output is not
+// named for a copy of it (#718 review).
 func (o *smObserver) dropSource(rec *smRecord, d mergeDrop) (*smMatch, string) {
 	// First a match that captured the field with the very value.
 	for _, cand := range rec.matches {
@@ -334,6 +343,9 @@ func (o *smObserver) dropSource(rec *smRecord, d mergeDrop) (*smMatch, string) {
 	if m, name := o.renameSource(rec, d); m != nil {
 		return m, name
 	}
+	if macroLike(rec.group) && heldElsewhere(rec, d.field, d.dropped) {
+		return nil, ""
+	}
 	for _, cand := range rec.matches {
 		if _, ok := cand.vars[d.field]; ok && !containsName(o.dropped[cand], d.field) && mayChange(cand) {
 			return cand, d.field
@@ -342,10 +354,47 @@ func (o *smObserver) dropSource(rec *smRecord, d mergeDrop) (*smMatch, string) {
 	return nil, ""
 }
 
+// noteVals keeps a copy of data, the record as it is saved, in rec.vals
+// when rec's group may change its values (groupMayChange); a group
+// macro's list of pairs is kept as the dict it applies.
+func (rec *smRecord) noteVals(data interface{}) {
+	if !groupMayChange(rec.group) {
+		return
+	}
+	m, ok := data.(map[string]interface{})
+	if !ok {
+		if m, ok = pairsMap(data); !ok {
+			return
+		}
+	}
+	if c, ok := deepCopyValue(m).(map[string]interface{}); ok {
+		rec.vals = c
+	}
+}
+
+// heldElsewhere reports whether rec's saved values (vals) hold v under a
+// field other than field.
+func heldElsewhere(rec *smRecord, field string, v interface{}) bool {
+	for k, x := range rec.vals {
+		if k != field && sameMergeValue(x, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// macroLike reports whether g runs code that may move values between
+// fields: a macro, or functions= or chain= (which may call one).
+func macroLike(g *compiler.CompiledGroup) bool {
+	return g != nil && (g.Macro != "" || g.Functions != "" || g.Chain != "")
+}
+
 // renameSource is dropSource's match that captured d's value under another
 // name than d's field, in a group that may move values between fields
 // (groupMayChange): the first such variable in match order, then name
-// order, as aliasMacroRenames ties a renamed field.
+// order, as aliasMacroRenames ties a renamed field. A variable the record
+// still holds that value under is skipped: that line's value is accounted
+// for there (a field with an equal value, or a copy), not lost.
 func (o *smObserver) renameSource(rec *smRecord, d mergeDrop) (*smMatch, string) {
 	if !groupMayChange(rec.group) {
 		return nil, ""
@@ -358,6 +407,9 @@ func (o *smObserver) renameSource(rec *smRecord, d mergeDrop) (*smMatch, string)
 		sort.Strings(names)
 		for _, name := range names {
 			if name == d.field || containsName(o.dropped[cand], name) {
+				continue
+			}
+			if x, ok := rec.vals[name]; ok && sameMergeValue(x, d.dropped) {
 				continue
 			}
 			if v, ok := cand.values[name]; ok && sameMergeValue(v, d.dropped) {
@@ -381,7 +433,7 @@ func mayChange(m *smMatch) bool {
 
 // valueChangingGroupAttrs are the group function attributes that may
 // change a record's values or move them between fields.
-var valueChangingGroupAttrs = []string{"to_int", "to_ip", "sformat", "set", "expand", "items2dict"}
+var valueChangingGroupAttrs = []string{"to_int", "to_ip", "sformat", "set", "expand", "items2dict", "lookup", "validate"}
 
 // groupMayChange reports whether g's record values may differ from what
 // its lines captured: g has a macro, functions= or chain=, or a group

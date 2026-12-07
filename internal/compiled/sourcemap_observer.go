@@ -183,6 +183,10 @@ type smRecord struct {
 	// the fields of the map YANG validates for it (yangMerges): each at
 	// the record that put its value there, this one or a later one.
 	owners map[string]*smRecord
+	// vals is, with detail, for a record of a group that may change its
+	// values (groupMayChange), a copy of the record as it was saved, so
+	// dropSource can tell a field holding a value from a line that lost it.
+	vals map[string]interface{}
 }
 
 // position is where the record's field came from: the last of its matches
