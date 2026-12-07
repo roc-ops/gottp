@@ -1030,21 +1030,32 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 	cg := w.cmdGuards[cdir]
 	if cg == nil {
 		cg = &cmdGuard{had: map[[3]string]guard.Acceptance{}}
-		if cur, err := fs.ReadFile(w.a.fsys, cdir+"/"+GuardFile); err == nil {
-			if prev, err := guard.ParseFile(cur); err == nil {
-				for _, acc := range prev.Accepted {
-					k := acceptanceKey(acc)
-					if _, dup := cg.had[k]; !dup {
-						cg.had[k] = acc
-						cg.orig = append(cg.orig, acc)
-					}
-				}
+		cur, err := fs.ReadFile(w.a.fsys, cdir+"/"+GuardFile)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("%s/%s: %w", cdir, GuardFile, err)
+		default:
+			// One that reads but doesn't parse (an entry twice, an
+			// unknown kind, another format_version) is refused: written
+			// over, every acceptance in it would be lost.
+			prev, err := guard.ParseFile(cur)
+			if err != nil {
+				return fmt.Errorf("%s/%s doesn't parse, so a write can't keep its acceptances; fix it first: %w", cdir, GuardFile, err)
+			}
+			for _, acc := range prev.Accepted {
+				k := acceptanceKey(acc)
+				cg.had[k] = acc
+				cg.orig = append(cg.orig, acc)
 			}
 		}
 		w.cmdGuards[cdir] = cg
 	}
 	gw := &guardWrite{in: in, reach: map[[3]string]bool{}, recs: map[[3]string]guard.Acceptance{}}
 	for _, acc := range cg.orig {
+		if w.a.parsers[in.vdir] == nil {
+			break // a new software version: its view never held any
+		}
 		if acc.Scope == guard.ScopeLibrary || acc.Scope == guard.ScopeParser {
 			gw.reach[acceptanceKey(acc)] = true // the parser's view holds these
 			continue
@@ -1248,7 +1259,11 @@ func (w *writeback) finishGuards() error {
 				if !changes[0].removed {
 					what = "changing"
 				}
-				w.wide = append(w.wide, &CommandWideError{Command: cdir, Versions: missing, msg: fmt.Sprintf("%s/%s: %s the acceptance of %s %q %s for %s would change it for %s too, which use it: write it alike in each of them, or confirm that it applies command-wide", cdir, GuardFile, what, k[1], k[2], scopeText(k[0]), changes[0].vdir, strings.Join(missing, ", "))})
+				to := ""
+				if !changes[0].removed {
+					to = fmt.Sprintf(" (to reason %q, accepted_by %q)", changes[0].acc.Reason, changes[0].acc.AcceptedBy)
+				}
+				w.wide = append(w.wide, &CommandWideError{Command: cdir, Versions: missing, msg: fmt.Sprintf("%s/%s: %s the acceptance of %s %q %s%s for %s would change it for %s too, which use it: write it alike in each of them, or confirm that it applies command-wide", cdir, GuardFile, what, k[1], k[2], scopeText(k[0]), to, changes[0].vdir, strings.Join(missing, ", "))})
 			}
 			if !changes[0].removed {
 				out = append(out, merged(changes))

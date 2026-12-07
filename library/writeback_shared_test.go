@@ -798,3 +798,91 @@ func mustWriteback(t *testing.T, f fstest.MapFS, files []parser.File) []parser.F
 	}
 	return real
 }
+
+// #702 re-review: a command guard.yaml that reads but doesn't parse is
+// refused, naming it, never replaced (which lost every acceptance).
+func TestWritebackRefusesAnUnparsableCommandGuard(t *testing.T) {
+	a := acceptance("samples/2-0/lab-1.txt", "Gi0/0")
+	ok := string(encodeGuard(t, a).Data)
+	// The same entry twice, with another reason: the encoder refuses it,
+	// so it is written by hand.
+	_, entry, _ := strings.Cut(ok, "accepted:\n")
+	dup := ok + strings.Replace(entry, "reason: "+a.Reason, "reason: another reason", 1)
+	for name, data := range map[string]string{
+		"duplicate entries": dup,
+		"unknown kind":      strings.Replace(ok, "kind: hostname", "kind: no-such-kind", 1),
+		"format_version 2":  strings.Replace(ok, "format_version: 1", "format_version: 2", 1),
+	} {
+		if data == ok {
+			t.Fatalf("%s: the fixture didn't change", name)
+		}
+		f := taggedFS(t)
+		f[sharedCmd+"/guard.yaml"] = &fstest.MapFile{Data: []byte(data)}
+		real, err := library.Writeback(f, []parser.File{guardFile(t, shared20, acceptance("samples/lab-1.txt", "Gi0/5"))})
+		if err == nil || !strings.Contains(err.Error(), sharedCmd+"/guard.yaml") {
+			t.Errorf("%s: %v %v", name, err, guardOf(t, real))
+		}
+	}
+}
+
+// #702 re-review: a new software version never had the command's
+// acceptances in its view, so writing its guard.yaml without them
+// removes nothing.
+func TestWritebackNewVersionRemovesNothing(t *testing.T) {
+	f := taggedFS(t)
+	f[sharedCmd+"/guard.yaml"] = encodeGuard(t, acceptance(guard.ScopeParser, "Gi0/0"), acceptance("command.yaml", "Gi0/0"))
+	m, err := parser.ParseManifest(viewFile(f, shared20+"/manifest.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SoftwareVersion = "3.0"
+	m.Samples = nil
+	data, err := yaml.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := "example-os/3-0/show-arp"
+	real, err := library.Writeback(f, []parser.File{
+		{Path: dir + "/manifest.yaml", Data: data},
+		{Path: dir + "/template.ttp", Data: viewFile(f, shared20+"/template.ttp")},
+		guardFile(t, dir),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := guardOf(t, real); got != nil && len(got) != 2 {
+		t.Errorf("guard.yaml = %v, want both kept", got)
+	}
+}
+
+// #702 re-review: new acceptances are written in key order, whatever
+// order they come in; a command-wide change says what it changes to.
+func TestWritebackGuardOrderAndChangeMessage(t *testing.T) {
+	f := taggedFS(t)
+	x, y := acceptance("samples/lab-1.txt", "Gi0/1"), acceptance("samples/lab-1.txt", "Gi0/0")
+	one := mustWriteback(t, f, []parser.File{guardFile(t, shared10, x, y)})
+	two := mustWriteback(t, f, []parser.File{guardFile(t, shared10, y, x)})
+	var b1, b2 string
+	for _, r := range one {
+		if r.Path == sharedCmd+"/guard.yaml" {
+			b1 = string(r.Data)
+		}
+	}
+	for _, r := range two {
+		if r.Path == sharedCmd+"/guard.yaml" {
+			b2 = string(r.Data)
+		}
+	}
+	if b1 == "" || b1 != b2 {
+		t.Errorf("order matters:\n%s\n%s", b1, b2)
+	}
+
+	g := taggedFS(t)
+	g[sharedCmd+"/guard.yaml"] = encodeGuard(t, acceptance("command.yaml", "Gi0/0"))
+	c := acceptance("manifest.yaml", "Gi0/0")
+	c.Reason = "a documentation port name"
+	_, err := library.Writeback(g, []parser.File{guardFile(t, shared10, c)})
+	if err == nil || !strings.Contains(err.Error(), `reason "a documentation port name"`) {
+		t.Errorf("a command-wide change doesn't say what it changes to: %v", err)
+	}
+}
