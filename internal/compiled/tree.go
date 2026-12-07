@@ -11,6 +11,7 @@ import (
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/pymethod"
+	"github.com/roc-ops/gottp/internal/yang"
 )
 
 // A top group with child groups is parsed as Python TTP 0.10.1 parses it
@@ -324,6 +325,10 @@ type treeRun struct {
 	// for a bound child group or a nested lineless group, so a lineless
 	// group's check leaves that out (#710). An entry holds its map.
 	yangOwned mapTable[*owned]
+	// linelessMaps holds the map of each nested lineless group of this
+	// run that YANG validates, with its schema node; the checks of the
+	// lineless groups above it leave it out.
+	linelessMaps mapTable[yang.SchemaNode]
 	// yangIncomplete holds the records YANG validates (by identity) that
 	// hold only some of their data: an itemized record of a group with
 	// children, whose records are saved nowhere. An entry holds its
@@ -1187,7 +1192,7 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 	r := t.r
 	var jobs []yangJob
 	if r.yangValidator != nil {
-		t.mergedYANG.finish()
+		t.mergedYANG.finish(t.r)
 		linelessJobs := t.linelessJobs()
 		if t.top.yang != "" && len(t.topYang) > 0 {
 			jobs = append(jobs, yangJob{key: t.top.cg.Name, path: t.top.yang, name: t.top.cg.Name, group: t.top.cg,

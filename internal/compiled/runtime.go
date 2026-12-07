@@ -48,10 +48,15 @@ type Runtime struct {
 	yangValidator     *yang.Validator
 	validationResults map[string]*yang.ValidationResult // group name -> validation result
 	yangValidated     map[*compiler.CompiledGroup]bool  // groups with a validation result in this parse
-	keyFields         map[string][]string               // group name -> key field names (from keys= attribute)
-	recordedVars      map[string]interface{}            // global recorded variables (from record() function)
-	cerberus          *cerberusCache                    // the Cerberus schemas this parse checked
-	lookupOrders      *lookupOrderCache                 // the lookups' written key orders, for rlookup and gpvlookup
+	// yangCovered holds, per map in the results, what of it the YANG
+	// checks of this parse validate, at which schema node, and yangNodes
+	// the schema node of each yang= path (yang_lineless.go).
+	yangCovered  mapTable[*owned]
+	yangNodes    map[string]yang.SchemaNode
+	keyFields    map[string][]string    // group name -> key field names (from keys= attribute)
+	recordedVars map[string]interface{} // global recorded variables (from record() function)
+	cerberus     *cerberusCache         // the Cerberus schemas this parse checked
+	lookupOrders *lookupOrderCache      // the lookups' written key orders, for rlookup and gpvlookup
 	// saveDatumVars saves the <vars name> tags of the datum being parsed
 	// in a results map; datumMatched calls it on the first match saved in
 	// each results map of the datum while datumVarsPending is set.
@@ -1055,8 +1060,10 @@ type yangJob struct {
 	incomplete func(item int) bool
 	// skip and skipNode leave out what other validations check
 	// (yang.RecordOptions); nil for none.
-	skip     func(holder map[string]interface{}, name, path string) bool
-	skipNode func(node map[string]interface{}, path string) bool
+	skip     func(holder map[string]interface{}, name string, node yang.SchemaNode) bool
+	skipNode func(data map[string]interface{}, node yang.SchemaNode) bool
+	// after runs once the job is validated.
+	after func()
 }
 
 // validateYANG runs the YANG validations of one top group's result. With
@@ -1080,6 +1087,9 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Skip: j.skip, SkipNode: j.skipNode}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
+		}
+		if j.after != nil {
+			j.after()
 		}
 	}
 }
@@ -1356,6 +1366,17 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)
 	}
+	if saved && err == nil && fs.yang {
+		// What its check holds of the map, for a lineless group's check
+		// (yang_lineless.go).
+		var view map[string]interface{}
+		if merges {
+			if e, ok := fs.merged[fs.group].get(lastMapAt(fs.results, parts)); ok {
+				view = e.view
+			}
+		}
+		noteCovered(&fs.r.yangCovered, fs.results, parts, m, view, fs.r.yangNode(fs.group.Attributes["yang"]))
+	}
 	return err == nil, err
 }
 
@@ -1583,7 +1604,7 @@ func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, f
 
 	var jobs []yangJob
 	if fs.yang && len(fs.yangRecs) > 0 {
-		fs.merged.finish()
+		fs.merged.finish(fs.r)
 		jobs = append(jobs, yangJob{key: group.Name, path: group.Attributes["yang"], name: group.Name, group: group,
 			data: oneMerged(fs.merged, group, fs.pathVals.restoreAll(fs.yangRecs), fs.yangRecs), loc: yangLocator(fs.yangSM)})
 	}

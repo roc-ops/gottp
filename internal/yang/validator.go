@@ -121,18 +121,19 @@ type RecordOptions struct {
 	// parent's is module-qualified (4).
 	RFC7951 bool
 	// Skip, when set, reports a field of a data node (the validated map or
-	// one below it, which path, its schema node's path, names) whose value
-	// another validation checks at the same schema node: it counts as
-	// present (a mandatory leaf, a list key) and in a list's
-	// min-elements and max-elements, but neither its value nor the nodes
-	// under it are checked here. SkipNode reports such a data node below
-	// the validated map, a container's instance or a list entry at the
-	// schema node path names: where it is is checked (the field is in
-	// the schema, a container holds one instance), and a list entry's
-	// key is counted and compared with the other entries' (key presence,
-	// unique keys and unique statements), but not what it holds (#710).
-	Skip     func(holder map[string]interface{}, name, path string) bool
-	SkipNode func(node map[string]interface{}, path string) bool
+	// one below it, whose schema node is node) whose value another
+	// validation checks at the same schema node: it counts as present (a
+	// mandatory leaf, a list key) and in a list's min-elements and
+	// max-elements, but neither its value nor the nodes under it are
+	// checked here. SkipNode reports such a data node below the validated
+	// map, a container's instance or a list entry whose schema node is
+	// node: where it is is checked (the field is in the schema, a
+	// container holds one instance), and a list entry's key is counted and
+	// compared with the other entries' (key presence, unique keys and
+	// unique statements), but not what it holds (#710). Schema nodes are
+	// compared by identity (Validator.SchemaNode).
+	Skip     func(holder map[string]interface{}, name string, node SchemaNode) bool
+	SkipNode func(data map[string]interface{}, node SchemaNode) bool
 }
 
 // ValidateRecordsWith is ValidateRecords with its options in o.
@@ -273,8 +274,8 @@ type walker struct {
 	config    bool // the data is configuration (RecordOptions.Config)
 	strict    bool // the data is RFC 7951 JSON exactly (RecordOptions.RFC7951)
 	// skip and skipNode are RecordOptions.Skip and SkipNode.
-	skip     func(holder map[string]interface{}, name, path string) bool
-	skipNode func(node map[string]interface{}, path string) bool
+	skip     func(holder map[string]interface{}, name string, node SchemaNode) bool
+	skipNode func(data map[string]interface{}, node SchemaNode) bool
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -523,7 +524,7 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 	}
 	names := make([]string, 0, len(data))
 	for name := range data {
-		if w.skip != nil && w.skip(data, name, s.path) {
+		if w.skip != nil && w.skip(data, name, schemaEntry) {
 			continue // another validation checks it
 		}
 		names = append(names, name)
@@ -828,8 +829,8 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 		// checkEncoding say so already.
 		if childEntry.Dir != nil {
 			if nestedMap, ok := value.(map[string]interface{}); ok {
-				if cs := s.child(name, s.index); w.skipNode == nil || !w.skipNode(nestedMap, cs.path) {
-					w.validateItem(nestedMap, childEntry, cs)
+				if w.skipNode == nil || !w.skipNode(nestedMap, childEntry) {
+					w.validateItem(nestedMap, childEntry, s.child(name, s.index))
 				}
 			} else if nestedArray, ok := value.([]interface{}); ok {
 				if len(nestedArray) > 0 {
@@ -851,7 +852,7 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 				var indices []int
 				for i, item := range nestedArray {
 					if itemMap, ok := item.(map[string]interface{}); ok {
-						if cs := s.child(name, i); w.skipNode != nil && w.skipNode(itemMap, cs.path) {
+						if cs := s.child(name, i); w.skipNode != nil && w.skipNode(itemMap, childEntry) {
 							// Another validation checks what it holds; it
 							// is still an entry of this list.
 							w.checkKeys(itemMap, childEntry, cs)
@@ -1275,6 +1276,36 @@ func (v *Validator) validateLength(value string, lengths yang.YangRange) bool {
 // isWhole reports whether f is a finite number with no fractional part.
 func isWhole(f float64) bool {
 	return !math.IsInf(f, 0) && !math.IsNaN(f) && f == math.Trunc(f)
+}
+
+// SchemaNode is a schema node, compared by identity: two paths name the
+// same node when they resolve to the same SchemaNode.
+type SchemaNode = *yang.Entry
+
+// SchemaNode resolves a yang= path to its schema node, deterministically:
+// a path whose first segment names no module (or prefix) may resolve in
+// any module that has it (ModuleSet.FindSchemaByPath tries them in no
+// set order), so it gives none, and false.
+func (v *Validator) SchemaNode(path string) (SchemaNode, bool) {
+	first := strings.TrimPrefix(path, "/")
+	if i := strings.Index(first, "/"); i >= 0 {
+		first = first[:i]
+	}
+	if !strings.Contains(first, ":") {
+		return nil, false
+	}
+	e, err := v.moduleSet.FindSchemaByPath(path)
+	if err != nil || e == nil {
+		return nil, false
+	}
+	return e, true
+}
+
+// ChildNode is the schema node of node's data node name (through choices
+// and cases), or nil.
+func ChildNode(node SchemaNode, name string) SchemaNode {
+	c, _ := lookupChild(node, name)
+	return c
 }
 
 // lookupChild finds the data node called name under entry. choice and case

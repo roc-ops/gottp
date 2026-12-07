@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+
+	"github.com/roc-ops/gottp/internal/yang"
 )
 
 // A group bound to YANG with no lines of its own has no records to
@@ -46,22 +48,139 @@ type linelessGroup struct {
 	merged bool
 }
 
-// owned is what of a map in the results YANG validates for other groups
-// (treeRun.yangOwned), each at the schema node its yang= path names: all
-// of it (at the paths in all), or the fields a record of recs holds with
-// the values the map holds (at that record's path). A lineless group's
-// check leaves out only what is validated at the schema node it checks
-// the value at (#711 review, B5).
+// owned is what of a map in the results YANG validates for other groups,
+// each at its yang= path's schema node: all of it (at the nodes in all),
+// or the fields a record of recs holds with the values the map holds (at
+// that record's node). A lineless group's check leaves out only what was
+// validated at the schema node it checks the value at (#711 review, B5
+// and B7); an unprefixed path, which may resolve in any module, covers
+// nothing (yang.Validator.SchemaNode).
 type owned struct {
-	all  []string
+	all  []yang.SchemaNode
 	recs []ownedRec
 }
 
 // ownedRec is a record whose fields another group's YANG check holds, at
-// the schema node path.
+// the schema node node.
 type ownedRec struct {
 	rec  map[string]interface{}
-	path string
+	node yang.SchemaNode
+}
+
+// addAll notes that a check at node holds all of the map.
+func (o *owned) addAll(node yang.SchemaNode) {
+	if !slices.Contains(o.all, node) {
+		o.all = append(o.all, node)
+	}
+}
+
+// addRec notes that a check at node holds rec's fields.
+func (o *owned) addRec(rec map[string]interface{}, node yang.SchemaNode) {
+	for _, r := range o.recs {
+		if mapID(r.rec) == mapID(rec) && r.node == node {
+			return
+		}
+	}
+	o.recs = append(o.recs, ownedRec{rec: rec, node: node})
+}
+
+// coversAll reports whether a check at node holds all of the map.
+func (o *owned) coversAll(node yang.SchemaNode) bool {
+	return o != nil && node != nil && slices.Contains(o.all, node)
+}
+
+// covers reports whether a check at node holds the field name of holder,
+// the map o is about, with the value it holds.
+func (o *owned) covers(holder map[string]interface{}, name string, node yang.SchemaNode) bool {
+	if o == nil || node == nil {
+		return false
+	}
+	if slices.Contains(o.all, node) {
+		return true
+	}
+	for _, r := range o.recs {
+		if v, ok := r.rec[name]; ok && r.node == node && sameSaved(v, holder[name]) {
+			return true
+		}
+	}
+	return false
+}
+
+// ownedIn is into's entry in table, made when there is none.
+func ownedIn(table *mapTable[*owned], into map[string]interface{}) *owned {
+	o := table.at(into)
+	if o == nil {
+		o = &owned{}
+		table.set(into, o)
+	}
+	return o
+}
+
+// yangNode is the schema node path resolves to (yang.Validator.SchemaNode),
+// resolved once per parse; nil when it resolves to none deterministically.
+func (r *Runtime) yangNode(path string) yang.SchemaNode {
+	if r.yangValidator == nil || path == "" {
+		return nil
+	}
+	if n, ok := r.yangNodes[path]; ok {
+		return n
+	}
+	n, _ := r.yangValidator.SchemaNode(path)
+	if r.yangNodes != nil {
+		r.yangNodes[path] = n
+	}
+	return n
+}
+
+// noteCovered notes in table what a check at node holds of the map at
+// parts in results, once a bound group's record m was saved there: all of
+// it when m is that map; else the fields of view, the map's view a "**"
+// path's merges validate (yangMerges), when there is one, or m's own
+// fields (a "_" path, which updates the map at its parent's path).
+func noteCovered(table *mapTable[*owned], results map[string]interface{}, parts []pathPart, m, view map[string]interface{}, node yang.SchemaNode) {
+	if node == nil {
+		return
+	}
+	into := lastMapAt(results, parts)
+	if into == nil {
+		return
+	}
+	o := ownedIn(table, into)
+	switch {
+	case mapID(into) == mapID(m):
+		o.addAll(node)
+	case view != nil:
+		o.addRec(view, node)
+	default:
+		o.addRec(m, node)
+	}
+}
+
+// coveredBefore reports whether a check of this parse validated the field
+// name of into, as it held it before the tree's records were saved, at
+// node, into's schema node: the field of into, or the whole value, a map
+// or the maps of a list, at the field's schema node.
+func (r *Runtime) coveredBefore(into map[string]interface{}, name string, node yang.SchemaNode) bool {
+	if r.yangCovered.at(into).covers(into, name, node) {
+		return true
+	}
+	child := yang.ChildNode(node, name)
+	if child == nil {
+		return false
+	}
+	switch v := into[name].(type) {
+	case map[string]interface{}:
+		return r.yangCovered.at(v).coversAll(child)
+	case []interface{}:
+		for _, e := range v {
+			m, ok := e.(map[string]interface{})
+			if !ok || !r.yangCovered.at(m).coversAll(child) {
+				return false
+			}
+		}
+		return len(v) > 0
+	}
+	return false
 }
 
 // noteLineless notes, before the tree's records are saved, the bound
@@ -113,60 +232,30 @@ func (t *treeRun) prunes() bool {
 	return len(t.lineless) > 0 && !t.lineless[0].merged
 }
 
-// noteOwned notes what YANG validates for tg, a bound child group, of
-// the map its record m was just saved as, or merged into, at parts: all
-// of it when m is that map; else the fields of the map its records merged
-// into that its check holds ("**", yangMerges), or m's own fields (a "_"
-// path, which updates the map at its parent's path).
+// noteOwned notes what YANG validates for tg, a bound group, of the map
+// its record m was just saved as, or merged into, at parts
+// (noteCovered): in the parse's table, for the checks of lineless groups
+// of later runs, and in the run's, when tg is a child group whose check a
+// lineless group of this run leaves out.
 func (t *treeRun) noteOwned(tg *treeGroup, m map[string]interface{}, parts []pathPart) {
-	if t.r.yangValidator == nil || tg.yang == "" || tg.parent == nil || !t.prunes() {
+	if t.r.yangValidator == nil || tg.yang == "" {
 		return
 	}
-	into := lastMapAt(t.results, parts)
-	if into == nil {
+	node := t.r.yangNode(tg.yang)
+	if node == nil {
 		return
 	}
-	o := t.ownedOf(into)
-	switch {
-	case mapID(into) == mapID(m):
-		o.addAll(tg.yang)
-	case parts[len(parts)-1].formatter == "**":
-		if e, ok := t.mergedYANG[tg.cg].get(into); ok {
+	var view map[string]interface{}
+	if parts[len(parts)-1].formatter == "**" {
+		if e, ok := t.mergedYANG[tg.cg].get(lastMapAt(t.results, parts)); ok {
 			// Its view, filled by yangMerges.finish before validation.
-			o.addRec(e.view, tg.yang)
-			return
-		}
-		o.addRec(m, tg.yang)
-	default:
-		o.addRec(m, tg.yang)
-	}
-}
-
-// addAll notes that a check at path holds all of the map.
-func (o *owned) addAll(path string) {
-	if !slices.Contains(o.all, path) {
-		o.all = append(o.all, path)
-	}
-}
-
-// addRec notes that a check at path holds rec's fields.
-func (o *owned) addRec(rec map[string]interface{}, path string) {
-	for _, r := range o.recs {
-		if mapID(r.rec) == mapID(rec) && r.path == path {
-			return
+			view = e.view
 		}
 	}
-	o.recs = append(o.recs, ownedRec{rec: rec, path: path})
-}
-
-// ownedOf is into's entry in yangOwned, made when there is none.
-func (t *treeRun) ownedOf(into map[string]interface{}) *owned {
-	o := t.yangOwned.at(into)
-	if o == nil {
-		o = &owned{}
-		t.yangOwned.set(into, o)
+	noteCovered(&t.r.yangCovered, t.results, parts, m, view, node)
+	if tg.parent != nil && t.prunes() {
+		noteCovered(&t.yangOwned, t.results, parts, m, view, node)
 	}
-	return o
 }
 
 // linelessJobs, once the child groups have saved and yangMerges.finish
@@ -183,8 +272,11 @@ func (t *treeRun) linelessJobs() []yangJob {
 		if into == nil || l.untouched(into) {
 			continue // the child groups put nothing there
 		}
-		if l.tg != t.top {
-			t.ownedOf(into).addAll(l.tg.yang)
+		node := t.r.yangNode(l.tg.yang)
+		if node != nil && l.tg != t.top {
+			// Validated for l.tg at node: left out of the check of a
+			// lineless group above it.
+			t.linelessMaps.set(into, node)
 		}
 		var sms []*smRecord
 		if t.obs != nil {
@@ -197,6 +289,11 @@ func (t *treeRun) linelessJobs() []yangJob {
 		j := yangJob{key: key, path: l.tg.yang, name: l.tg.cg.Name, group: l.tg.cg, data: into, loc: yangLocator(sms), skip: t.skipFor(l, into)}
 		if !l.merged {
 			j.skipNode = t.ownedNode
+		}
+		if node != nil {
+			// Once validated, for a later run's check (coveredBefore).
+			r := t.r
+			j.after = func() { ownedIn(&r.yangCovered, into).addAll(node) }
 		}
 		jobs = append(jobs, j)
 	}
@@ -218,38 +315,28 @@ func (l *linelessGroup) untouched(into map[string]interface{}) bool {
 }
 
 // skipFor reports the fields l's check of into leaves to other
-// validations: a field of into it held before, unchanged, and (unless l
-// is merged) a field of any map that a bound child group checks at the
-// schema node path, where l's check validates the map.
-func (t *treeRun) skipFor(l *linelessGroup, into map[string]interface{}) func(map[string]interface{}, string, string) bool {
+// validations, each at the schema node node of the map holding the
+// field: a field of into it held before, unchanged, that a check of this
+// parse validated at node (coveredBefore); and, unless l is merged, a
+// field of any map that a bound child group, or a nested lineless group,
+// of this run checks at node.
+func (t *treeRun) skipFor(l *linelessGroup, into map[string]interface{}) func(map[string]interface{}, string, yang.SchemaNode) bool {
 	before := l.prev != nil && mapID(l.prev) == mapID(into)
-	return func(holder map[string]interface{}, name, path string) bool {
+	return func(holder map[string]interface{}, name string, node yang.SchemaNode) bool {
 		if before && mapID(holder) == mapID(into) {
-			if old, ok := l.vals[name]; ok && unchanged(old, holder[name]) {
+			if old, ok := l.vals[name]; ok && unchanged(old, holder[name]) && t.r.coveredBefore(into, name, node) {
 				return true
 			}
 		}
-		if l.merged {
-			return false
-		}
-		o := t.yangOwned.at(holder)
-		if o == nil {
-			return false
-		}
-		for _, r := range o.recs {
-			if v, ok := r.rec[name]; ok && r.path == path && sameSaved(v, holder[name]) {
-				return true
-			}
-		}
-		return false
+		return !l.merged && t.yangOwned.at(holder).covers(holder, name, node)
 	}
 }
 
-// ownedNode reports whether another group's check holds all of m, at
-// the schema node path, where the lineless check validates m.
-func (t *treeRun) ownedNode(m map[string]interface{}, path string) bool {
-	o := t.yangOwned.at(m)
-	return o != nil && slices.Contains(o.all, path)
+// ownedNode reports whether a check of this run holds all of m, at the
+// schema node node, m's: a bound child group's, or a nested lineless
+// group's.
+func (t *treeRun) ownedNode(m map[string]interface{}, node yang.SchemaNode) bool {
+	return t.yangOwned.at(m).coversAll(node) || node != nil && t.linelessMaps.at(m) == node
 }
 
 // sameSaved reports whether a and b are the same saved value: the same dict or
