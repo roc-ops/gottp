@@ -171,6 +171,10 @@ type smRecord struct {
 	// matches are the matches the record consumed, in order, for the
 	// positions of its YANG validation errors (position).
 	matches []*smMatch
+	// merged are the records a "**" path merged, after this one, into
+	// the map YANG validates for it (yangMerges), in order: a field this
+	// record lacks has the value of the first of them that has it.
+	merged []*smRecord
 }
 
 // position is where the record's field came from: the last of its matches
@@ -190,6 +194,11 @@ func (rec *smRecord) position(field string) (pos yang.Position, ok bool) {
 			}
 		}
 		if !found {
+			for _, o := range rec.merged {
+				if pos, ok := o.position(field); ok {
+					return pos, true
+				}
+			}
 			return yang.Position{}, false
 		}
 	}

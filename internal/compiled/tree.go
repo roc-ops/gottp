@@ -301,7 +301,7 @@ type treeRun struct {
 	ic itemizeCtx
 
 	// topYang and topYangSM are the records YANG validates at the top
-	// group's path, as they were parsed (see flatSaver.yangRecs), and
+	// group's path (see flatSaver.yangRecs), and
 	// their smRecords when source maps are on.
 	topYang   []map[string]interface{}
 	topYangSM []*smRecord
@@ -312,10 +312,9 @@ type treeRun struct {
 	yangOrder []yangKey
 	yangLists map[yangKey][]map[string]interface{}
 	yangSMs   map[yangKey][]*smRecord
-	// yangFills are the copies YANG validates of records a "**" path
-	// merged, which the child records saved into the merged map after
-	// them don't reach; result adds that data to them (fillYANG).
-	yangFills []yangFill
+	// mergedYANG holds the maps "**" paths merged records into, which
+	// YANG validates in their place.
+	mergedYANG yangMerges
 	// yangIncomplete holds the records YANG validates (by identity) that
 	// hold only some of their data: an itemized record of a group with
 	// children, whose records are saved nowhere. An entry holds its
@@ -330,12 +329,6 @@ type treeRun struct {
 type yangKey struct {
 	g      *treeGroup
 	parent int
-}
-
-// yangFill is the copy rec YANG validates of a record a "**" path merged
-// into stored, the map in the results.
-type yangFill struct {
-	rec, stored map[string]interface{}
 }
 
 // parseTree parses a top group with child groups (see the top of this file).
@@ -721,21 +714,27 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	yrec := m
 	merges := t.r.yangValidator != nil && parts[len(parts)-1].formatter == "**"
 	if merges {
-		// The merge updates m with the values already at the path; YANG
-		// validates the record's own fields as it was parsed.
+		// The merge updates m with the values already at the path; when
+		// the map it merges into can't be found, YANG validates the
+		// record's own fields as it was parsed.
 		yrec = copyRecord(m)
 	}
 	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
 	}
+	noteYANG := true
 	if merges {
-		// The record's child groups save into the map the record went to;
-		// result adds what they save to yrec.
-		if stored := lastMapAt(t.results, parts); stored != nil {
-			t.yangFills = append(t.yangFills, yangFill{rec: yrec, stored: stored})
+		// YANG validates the map the record merged into, as saved, once
+		// per group: it holds the values the merges kept (the first of
+		// each field), and what the records' child groups save into it
+		// (#704).
+		if into := lastMapAt(t.results, parts); into != nil {
+			yrec, noteYANG = t.mergedYANG.add(tg.cg, into, smr)
 		}
 	}
-	t.pathVals.note(yrec, taken)
+	if noteYANG {
+		t.pathVals.note(yrec, taken)
+	}
 	if t.r.notesPlaces() {
 		counts := tg == t.top && t.r.countsPlaces(tg.cg, tg.path)
 		key := tg.cg.Name
@@ -748,7 +747,9 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		t.top0 = append(t.top0, m)
 	}
 	t.count[tg]++
-	t.noteYANG(tg, yrec, smr)
+	if noteYANG {
+		t.noteYANG(tg, yrec, smr)
+	}
 	return nil
 }
 
@@ -1138,22 +1139,6 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 	return true, nil
 }
 
-// fillYANG adds to each copy in yangFills, under the keys it doesn't have,
-// the data in the map its record was merged into: what the record's child
-// groups saved into it, so that YANG validates and type-checks it with
-// the record (and, as in the results, what earlier records merged there).
-// The record's own fields keep their values as parsed.
-func (t *treeRun) fillYANG() {
-	for _, f := range t.yangFills {
-		for k, v := range f.stored {
-			if _, ok := f.rec[k]; !ok {
-				f.rec[k] = v
-			}
-		}
-	}
-	t.yangFills = nil
-}
-
 // incomplete reports which of recs, records YANG validates, hold only some
 // of their data (yangIncomplete), or is nil when all are complete.
 func (t *treeRun) incomplete(recs []map[string]interface{}) func(int) bool {
@@ -1180,7 +1165,6 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 	r := t.r
 	var jobs []yangJob
 	if r.yangValidator != nil {
-		t.fillYANG()
 		if t.top.yang != "" && len(t.topYang) > 0 {
 			jobs = append(jobs, yangJob{key: t.top.cg.Name, path: t.top.yang, name: t.top.cg.Name, group: t.top.cg,
 				data: t.pathVals.restoreAll(t.topYang), loc: yangLocator(t.topYangSM), incomplete: t.incomplete(t.topYang)})

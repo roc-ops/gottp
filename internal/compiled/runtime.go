@@ -1269,12 +1269,15 @@ type flatSaver struct {
 	notes       bool
 	placeholder bool
 	pathVals    pathValues
-	// yangRecs are the records YANG validates, as they were parsed: each
-	// saved record, a copy of one a "**" path merges (which the merge
-	// changes), and the record an itemized value came from. yangSM holds
+	// yangRecs are the records YANG validates: each saved record as it
+	// was parsed, the map a "**" path merged records into as saved, once
+	// (merged), and the record an itemized value came from. yangSM holds
 	// their smRecords when source maps are on.
 	yangRecs []map[string]interface{}
 	yangSM   []*smRecord
+	// merged holds the maps a "**" path merged records into, which YANG
+	// validates in their place (#704).
+	merged yangMerges
 }
 
 // noteYANG adds rec, whose smRecord is smr, to the records YANG validates.
@@ -1320,13 +1323,26 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 		fs.pathVals.note(m, taken)
 	}
 	yrec := m
-	if fs.yang && parts[len(parts)-1].formatter == "**" {
-		// The merge updates m with the values already at the path.
+	merges := fs.yang && parts[len(parts)-1].formatter == "**"
+	if merges {
+		// The merge updates m with the values already at the path; when
+		// the map it merges into can't be found, YANG validates the
+		// record as it was parsed.
 		yrec = copyRecord(m)
-		fs.pathVals.note(yrec, fs.pathVals.of(m))
 	}
 	saved, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
-	if err == nil && fs.yang {
+	noteYANG := err == nil && fs.yang
+	if noteYANG && merges && saved {
+		// YANG validates the map the record merged into, as saved, once
+		// (yangMerges, #704).
+		if into := lastMapAt(fs.results, parts); into != nil {
+			yrec, noteYANG = fs.merged.add(fs.group, into, smr)
+		}
+	}
+	if noteYANG {
+		if merges {
+			fs.pathVals.note(yrec, fs.pathVals.of(m))
+		}
 		fs.noteYANG(yrec, smr)
 	}
 	if saved && fs.notes {
