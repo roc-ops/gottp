@@ -274,3 +274,104 @@ func TestYANGLinelessOwnedValues(t *testing.T) {
 			"E system.limits inner Field 'inner' is a container, which holds one instance, but its value is a list of 2 entries")
 	})
 }
+
+// crossMod is the #711 round-2 review's schema: limits/inner/b is an
+// int16, other/inner/b a string.
+const crossMod = `module xm {
+  yang-version 1.1;
+  namespace "urn:xm";
+  prefix xm;
+  container system {
+    config false;
+    container limits {
+      leaf req { type string; mandatory true; }
+      container inner { leaf b { type int16; } }
+    }
+    container other { container inner { leaf b { type string; } } }
+  }
+}
+`
+
+// #711 round 2, B5: a bound child group covers a value only where it is
+// bound to the node the lineless group's check validates the value at; a
+// child bound elsewhere covers nothing there.
+func TestYANGLinelessChildBoundElsewhere(t *testing.T) {
+	xm := map[string]string{"xm": crossMod}
+	// A string where an int is expected: the validator's usual pair.
+	const wantB, wantBRange = "E system.limits b Field 'b' has invalid type string, expected int16", "E system.limits b Field 'b' value is out of range"
+	t.Run("PB5 child bound to another node", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="xm:system/limits">
+req {{ req }}
+</group>
+<group name="system.limits" yang="xm:system/limits">
+<group name="inner" yang="xm:system/other/inner">
+  b {{ b }}
+</group>
+</group>`, xm, one("req r\n  b zzz\n"), wantB, wantBRange)
+	})
+	t.Run("PB3 child bound to another node, beside a _ child", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="xm:system/limits">
+<group name="_">
+  req {{ req }}
+</group>
+<group name="inner" yang="xm:system/other/inner">
+  b {{ b }}
+</group>
+</group>`, xm, one("  req r\n  b zzz\n"), wantB, wantBRange, "W system.limits _ Field '_' not defined in YANG schema")
+	})
+	t.Run("a child bound to the node it saves at covers it", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="xm:system/limits">
+req {{ req }}
+</group>
+<group name="system.limits" yang="xm:system/limits">
+<group name="inner" yang="xm:system/limits/inner">
+  b {{ b | to_int }}
+</group>
+</group>`, xm, one("req r\n  b 99999\n"), "E inner[0] b Field 'b' value is out of range")
+	})
+}
+
+// #711 round 2, B6: entries a bound child group checks are still entries
+// of the list: their keys are compared with the others'.
+func TestYANGLinelessListEntriesCompared(t *testing.T) {
+	dm := map[string]string{"dm": deepMod}
+	const dup = "W system.limits lim List 'lim' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry 1 repeats entry 0, id=1); YANG requires them to differ"
+	t.Run("PC bound and unbound children", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="dm:system/limits">
+<group name="lim*" yang="dm:system/limits/lim">
+  lim {{ id | to_int }} {{ v | to_int }}
+</group>
+<group name="lim*">
+  lom {{ id | to_int }} {{ v | to_int }}
+</group>
+</group>`, dm, one("  lim 1 5\n  lom 1 6\n"), dup)
+	})
+	t.Run("PC4 two bound children", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="dm:system/limits">
+<group name="lim*" yang="dm:system/limits/lim">
+  lim {{ id | to_int }} {{ v | to_int }}
+</group>
+<group name="lim*" yang="dm:system/limits/lim">
+  lom {{ id | to_int }} {{ v | to_int }}
+</group>
+</group>`, dm, one("  lim 1 5\n  lom 1 6\n"), dup)
+	})
+	t.Run("PC3 an entry saved before and a bound child's", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits.lim*" yang="dm:system/limits/lim">
+lom {{ id | to_int }} {{ v | to_int }}
+</group>
+<group name="system.limits" yang="dm:system/limits">
+<group name="lim*" yang="dm:system/limits/lim">
+  lim {{ id | to_int }} {{ v | to_int }}
+</group>
+</group>`, dm, one("lom 1 6\n  lim 1 5\n"), dup)
+	})
+	t.Run("PC5 one bound child: reported by both checks", func(t *testing.T) {
+		wantFindings(t, `<group name="system.limits" yang="dm:system/limits">
+<group name="lim*" yang="dm:system/limits/lim">
+  lim {{ id | to_int }} {{ v | to_int }}
+</group>
+</group>`, dm, one("  lim 1 5\n  lim 1 6\n"),
+			"W lim*[0]  1 of 2 records repeat the key (id) of an earlier record (first: item 1 repeats item 0, id=1); if the records are entries of one list instance, YANG requires them to differ", dup)
+	})
+}
