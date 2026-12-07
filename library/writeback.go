@@ -166,7 +166,7 @@ type WritebackOptions struct {
 }
 
 func newWriteback(a *assembly, o WritebackOptions) *writeback {
-	return &writeback{a: a, opts: o, docs: map[string]*doc{}, alloc: map[string]map[int]bool{}, written: map[string][]byte{}, entries: map[string]TemplateEntry{}, tags: map[string]map[string]string{}, guardVals: map[string]map[string]bool{}, claims: map[string]*claim{}}
+	return &writeback{a: a, opts: o, docs: map[string]*doc{}, alloc: map[string]map[int]bool{}, written: map[string][]byte{}, entries: map[string]TemplateEntry{}, tags: map[string]map[string]string{}, guardVals: map[string]map[string]bool{}, claims: map[string]*claim{}, cmdGuards: map[string]*cmdGuard{}}
 }
 
 // claim is a shared template or draft revision this write changes in
@@ -192,6 +192,9 @@ type writeback struct {
 	// guardVals are the "<kind>\x00<value>" pairs each written parser's
 	// guard.yaml accepts, by view parser folder.
 	guardVals map[string]map[string]bool
+	// cmdGuards are the command guard.yaml files the write changes, by
+	// command folder: every written version's acceptances are merged.
+	cmdGuards map[string]*cmdGuard
 	// docs are the YAML files the writes change, by library path.
 	docs map[string]*doc
 	// alloc are the template ("<command dir>/t") and revision ("<command
@@ -1004,33 +1007,55 @@ func (w *writeback) rootGuard(data []byte) ([]byte, error) {
 // accepts the value in this write too, or the write is confirmed
 // command-wide. A new acceptance of a shared file is held to the same
 // rule.
+//
+// A write of several software versions of the command merges what each
+// of them writes (#673): every version's acceptances are kept, and one
+// version's change never changes another's. An acceptance two versions
+// both reach (of a file they share) is removed when one of them removes
+// it and the other keeps it as it was, as two writes one after the other
+// would; two versions writing the same acceptance (scope, kind, value)
+// differently, or one changing it while another removes it, are refused.
 func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byte) ([]byte, error) {
 	cdir := p.commandDir()
 	gf, err := guard.ParseFile(data)
 	if err != nil {
 		return nil, fmt.Errorf("%s/%s: %w", cdir, GuardFile, err)
 	}
-	out := &guard.GuardFile{FormatVersion: guard.FormatVersion}
-	seen := map[[3]string]bool{}
-	add := func(acc guard.Acceptance) {
-		k := [3]string{acc.Scope, acc.Kind, acc.Value}
-		if !seen[k] {
-			seen[k] = true
-			out.Accepted = append(out.Accepted, acc)
-		}
-	}
-	had := map[[3]string]bool{}
-	if cur, err := fs.ReadFile(w.a.fsys, cdir+"/"+GuardFile); err == nil {
-		if prev, err := guard.ParseFile(cur); err == nil {
-			for _, acc := range prev.Accepted {
-				had[[3]string{acc.Scope, acc.Kind, acc.Value}] = true
-				if acc.Scope == guard.ScopeLibrary || acc.Scope == guard.ScopeParser {
-					continue // the parser's view holds these: its file has them
-				}
-				if _, mine := old.viewRel(acc.Scope); !mine {
-					add(acc)
+	cg := w.cmdGuards[cdir]
+	if cg == nil {
+		cg = &cmdGuard{had: map[[3]string]guard.Acceptance{}}
+		if cur, err := fs.ReadFile(w.a.fsys, cdir+"/"+GuardFile); err == nil {
+			if prev, err := guard.ParseFile(cur); err == nil {
+				for _, acc := range prev.Accepted {
+					k := acceptanceKey(acc)
+					if _, dup := cg.had[k]; !dup {
+						cg.had[k] = acc
+						cg.orig = append(cg.orig, acc)
+					}
 				}
 			}
+		}
+		w.cmdGuards[cdir] = cg
+	}
+	gw := &guardWrite{vdir: in.vdir, reach: map[[3]string]bool{}, recs: map[[3]string]guard.Acceptance{}}
+	for _, acc := range cg.orig {
+		if acc.Scope == guard.ScopeLibrary || acc.Scope == guard.ScopeParser {
+			gw.reach[acceptanceKey(acc)] = true // the parser's view holds these
+			continue
+		}
+		if _, mine := old.viewRel(acc.Scope); mine {
+			gw.reach[acceptanceKey(acc)] = true
+		}
+	}
+	had := func(acc guard.Acceptance) bool {
+		_, ok := cg.had[acceptanceKey(acc)]
+		return ok
+	}
+	add := func(acc guard.Acceptance) {
+		k := acceptanceKey(acc)
+		if _, seen := gw.recs[k]; !seen {
+			gw.recs[k] = acc
+			gw.order = append(gw.order, k)
 		}
 	}
 	for _, acc := range gf.Accepted {
@@ -1039,7 +1064,7 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 			add(acc) // misplaced: the guard reports it
 			continue
 		case guard.ScopeParser:
-			if had[[3]string{acc.Scope, acc.Kind, acc.Value}] {
+			if had(acc) {
 				add(acc)
 				continue
 			}
@@ -1062,14 +1087,122 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 			continue
 		}
 		acc.Scope = p.realRel(acc.Scope)
-		if !had[[3]string{acc.Scope, acc.Kind, acc.Value}] {
+		if !had(acc) {
 			if cw := w.mayAccept(in, p, acc.Scope, acc); cw != nil {
 				w.wide = append(w.wide, cw)
 			}
 		}
 		add(acc)
 	}
-	return encodeGuardFile(out)
+	cg.writes = append(cg.writes, gw)
+	merged, err := cg.merge(cdir)
+	if err != nil {
+		return nil, err
+	}
+	return encodeGuardFile(&guard.GuardFile{FormatVersion: guard.FormatVersion, Accepted: merged})
+}
+
+// cmdGuard is a command's guard.yaml in a write: as the library has it
+// (orig, and had by acceptanceKey), and what each software version
+// written changes of it.
+type cmdGuard struct {
+	orig   []guard.Acceptance
+	had    map[[3]string]guard.Acceptance
+	writes []*guardWrite
+}
+
+// guardWrite is one software version's guard.yaml as written: the
+// acceptances it writes (recs, in order), with scopes mapped to the
+// command folder, and the ones of the library's command guard.yaml its
+// view holds (reach), which it keeps, changes or removes.
+type guardWrite struct {
+	vdir  string
+	reach map[[3]string]bool
+	recs  map[[3]string]guard.Acceptance
+	order [][3]string
+}
+
+func acceptanceKey(acc guard.Acceptance) [3]string {
+	return [3]string{acc.Scope, acc.Kind, acc.Value}
+}
+
+// guardChange is one version's change of an acceptance: written as acc,
+// or removed.
+type guardChange struct {
+	vdir    string
+	acc     guard.Acceptance
+	removed bool
+}
+
+func (c *guardChange) describe() string {
+	if c.removed {
+		return c.vdir + " removes it"
+	}
+	return fmt.Sprintf("%s has reason %q, accepted_by %q, accepted_at %q", c.vdir, c.acc.Reason, c.acc.AcceptedBy, c.acc.AcceptedAt)
+}
+
+// merge returns the command's acceptances after every version written so
+// far: the library's, each changed or removed as a version written
+// changes or removes it, then the new ones, in the order written. Two
+// versions' changes of the same acceptance that differ are an error.
+func (cg *cmdGuard) merge(cdir string) ([]guard.Acceptance, error) {
+	changes := map[[3]string]*guardChange{}
+	var added [][3]string
+	set := func(k [3]string, c *guardChange) error {
+		prev := changes[k]
+		if prev == nil {
+			changes[k] = c
+			if _, ok := cg.had[k]; !ok {
+				added = append(added, k)
+			}
+			return nil
+		}
+		if prev.removed == c.removed && (c.removed || prev.acc == c.acc) {
+			return nil
+		}
+		return fmt.Errorf("%s/%s: %s and %s write the acceptance of %s %q on %s differently (%s; %s): write them alike, or one at a time", cdir, GuardFile, prev.vdir, c.vdir, k[1], k[2], k[0], prev.describe(), c.describe())
+	}
+	for _, gw := range cg.writes {
+		for _, o := range cg.orig {
+			k := acceptanceKey(o)
+			if !gw.reach[k] {
+				continue
+			}
+			r, ok := gw.recs[k]
+			if ok && r == o {
+				continue // kept as it was
+			}
+			if err := set(k, &guardChange{vdir: gw.vdir, acc: r, removed: !ok}); err != nil {
+				return nil, err
+			}
+		}
+		for _, k := range gw.order {
+			if gw.reach[k] {
+				continue
+			}
+			r := gw.recs[k]
+			if o, ok := cg.had[k]; ok && o == r {
+				continue
+			}
+			if err := set(k, &guardChange{vdir: gw.vdir, acc: r}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	var out []guard.Acceptance
+	for _, o := range cg.orig {
+		c := changes[acceptanceKey(o)]
+		switch {
+		case c == nil:
+			out = append(out, o)
+		case !c.removed:
+			out = append(out, c.acc)
+		}
+	}
+	for _, k := range added {
+		out = append(out, changes[k].acc)
+	}
+	return out, nil
 }
 
 // versionOwn reports whether a command-folder-relative path is one
