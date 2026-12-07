@@ -17,13 +17,16 @@ import (
 // Two findings are the same when they have the same severity, the same
 // schema node (by identity, as each check resolved it), the same data node
 // in the output (by identity, after canon), the same field, and the same
-// message once its item numbers (" in item N") are ignored. Only secondary
-// findings (RecordOptions.Secondary) are dropped: when one of the same
-// findings is not secondary, every secondary one is dropped; else one is
-// kept, the one with a sample line if any has, then found by the check
-// that started deepest in the schema (the nearest bound group), then first
-// in the results' keys, sorted. Findings that are not secondary are kept
-// as they are, repeats included. A finding about no one data node is
+// message once its item numbers (" in item N") are ignored. When one of
+// the same findings is not secondary (RecordOptions.Secondary), every
+// secondary one is dropped; else one is kept. Of the findings that are not
+// secondary, one is kept of those about the same value, as each check saw
+// it (#714: a bound group and its bound child both check the child's
+// values); one about a value that changed between the checks is kept too.
+// The one kept has a sample line if any has, then was found by the check
+// that started deepest in the schema, then by the group deepest in its
+// template (RecordOptions.Nesting): the nearest bound group's; then the
+// first in the results' keys, sorted. A finding about no one data node is
 // never dropped. A result left without errors is valid.
 //
 // canon maps a data node a check validated to the node in the output it
@@ -71,14 +74,19 @@ func DedupeResults(results map[string]*ValidationResult, canon func(map[string]i
 		if len(ps) < 2 {
 			continue
 		}
+		// keep is the finding kept of the secondary ones (none when one
+		// is not secondary), and keepFor the one kept of those that are
+		// not, by value.
 		var keep *ValidationError
-		primary := false
+		keepFor := map[string]*ValidationError{}
 		for _, p := range ps {
-			if !at(results, p).secondary {
-				primary = true
+			if e := at(results, p); !e.secondary {
+				if k := keepFor[e.value]; k == nil || better(e, k) {
+					keepFor[e.value] = e
+				}
 			}
 		}
-		if !primary {
+		if len(keepFor) == 0 {
 			for _, p := range ps {
 				if e := at(results, p); keep == nil || better(e, keep) {
 					keep = e
@@ -86,7 +94,8 @@ func DedupeResults(results map[string]*ValidationResult, canon func(map[string]i
 			}
 		}
 		for _, p := range ps {
-			if e := at(results, p); e.secondary && e != keep {
+			e := at(results, p)
+			if e.secondary && e != keep || !e.secondary && keepFor[e.value] != e {
 				gone[e] = true
 				touched[p.key] = true
 			}
@@ -127,7 +136,10 @@ func better(a, b *ValidationError) bool {
 	if (a.Line > 0) != (b.Line > 0) {
 		return a.Line > 0
 	}
-	return a.depth > b.depth
+	if a.depth != b.depth {
+		return a.depth > b.depth
+	}
+	return a.nesting > b.nesting
 }
 
 // without is list without the findings in gone, in order.

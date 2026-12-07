@@ -123,18 +123,24 @@ type RecordOptions struct {
 	// Secondary, when set, reports the fields of record item (by name; ""
 	// for the record itself; item 0 for a single record) whose findings
 	// repeat what another validation of the parse may report about the
-	// same value: DedupeResults may drop such a finding as a copy, never
-	// another (#710).
+	// same value: DedupeResults drops such a finding as a copy whenever a
+	// finding that is not secondary repeats it (#710); one that is not
+	// secondary only for the nearest bound group's repeat of it (#714).
 	Secondary func(item int, field string) bool
 	// NullKey, when set, is the message for a field '_' the schema doesn't
 	// define in the data node holder: a key a '_' segment of a group's
 	// path left in the output (#709). "" keeps the usual message.
 	NullKey func(holder map[string]interface{}) string
+	// Nesting is how deep in its template the bound group whose records
+	// these are is (0 for a top group). Of the same findings of two
+	// checks that started at the same schema node depth, DedupeResults
+	// keeps the deeper group's: the nearest bound group's (#714).
+	Nesting int
 }
 
 // ValidateRecordsWith is ValidateRecords with its options in o.
 func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
-	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, root: yangPath, res: &ValidationResult{
+	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -273,6 +279,7 @@ type walker struct {
 	// DedupeResults, and secondary RecordOptions.Secondary.
 	depth     int
 	secondary func(item int, field string) bool
+	nesting   int                                        // RecordOptions.Nesting
 	nullKey   func(holder map[string]interface{}) string // RecordOptions.NullKey
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
@@ -387,7 +394,16 @@ func (s scope) child(name string, index int) scope {
 // newError makes an error or warning about field of s's node, positioned
 // with the locator.
 func (w *walker) newError(s scope, field, msg string) *ValidationError {
-	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg, node: s.schema, holder: s.holder, depth: w.depth}
+	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg, node: s.schema, holder: s.holder, depth: w.depth, nesting: w.nesting}
+	if s.holder != nil {
+		// The value as this check saw it: DedupeResults drops a finding
+		// another check repeats only about the same value (#714).
+		var val interface{} = s.holder
+		if field != "" {
+			val = s.holder[field]
+		}
+		e.value = fmt.Sprintf("%#v", val)
+	}
 	if w.secondary != nil {
 		top := s.top
 		if top == "" {

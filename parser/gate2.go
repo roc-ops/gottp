@@ -315,6 +315,9 @@ type binding struct {
 	// input is the input= of the group's top-level group: the input whose
 	// capture the group reads (empty for a single-command parser).
 	input string
+	// unnamed is, for a child group without a name=, the name its YANG
+	// validation results have: its parent's and "(unnamed)" (#714).
+	unnamed string
 }
 
 // bindings lists the template's yang= attributes, in template order.
@@ -329,7 +332,7 @@ func (r *engineRun) bindings() []binding {
 					top = top.parent
 				}
 				input, _ := inputAttr(top.cg)
-				out = append(out, binding{group: groupLabel(g.cg), value: v, line: g.tagLine, input: input})
+				out = append(out, binding{group: groupLabel(g.cg), value: v, line: g.tagLine, input: input, unnamed: unnamedLabel(g)})
 			}
 			walk(g.children)
 		}
@@ -347,6 +350,23 @@ func wrongModule(b binding, mod, can, example string) string {
 		return fmt.Sprintf("group %s binds yang=%q, which has no module prefix; %s: write yang=%q", b.group, b.value, can, example+":"+strings.TrimPrefix(b.value, "/"))
 	}
 	return fmt.Sprintf("group %s binds yang=%q, which names module %q; %s", b.group, b.value, mod, can)
+}
+
+// unnamedLabel is the name the YANG validation results of g, a child
+// group without a name=, have (as the engine names it): its parent's name,
+// or its parent's unnamedLabel, and "(unnamed)". "" for any other group.
+func unnamedLabel(g *tmplGroup) string {
+	if _, named := g.cg.Attributes["name"]; named || g.cg.Name != "" || g.parent == nil {
+		return ""
+	}
+	p := unnamedLabel(g.parent)
+	if p == "" {
+		p = g.parent.cg.Name
+	}
+	if p == "" {
+		return "(unnamed)"
+	}
+	return p + " (unnamed)"
 }
 
 func groupLabel(cg *compiler.CompiledGroup) string {
@@ -595,7 +615,7 @@ func (r *engineRun) validationFailures(sample string, results map[string]*yang.V
 func (r *engineRun) groupBinding(name string) *binding {
 	name, _, _ = strings.Cut(name, "[")
 	for _, b := range r.bindings() {
-		if b.group == fmt.Sprintf("%q", name) || b.group == fmt.Sprintf("%q", name+"*") {
+		if b.group == fmt.Sprintf("%q", name) || b.group == fmt.Sprintf("%q", name+"*") || b.unnamed != "" && b.unnamed == name {
 			return &b
 		}
 	}

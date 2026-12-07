@@ -55,6 +55,9 @@ type treeGroup struct {
 	path []string
 	rel  []string
 	abs  bool
+	// anon is set on a child group without a name=, whose records are
+	// records of their own at its parent's path.
+	anon bool
 	// start, end and ordinary are the pattern indices of TTP's start_re,
 	// end_re and re, in template order. Lines TTP has no regex for
 	// (unconditional set() lines) are in none of them.
@@ -124,6 +127,7 @@ func buildTree(top *compiler.CompiledGroup) (*treeGroup, []*treeGroup) {
 		if parent != nil {
 			parentID = parent.asm.id
 		}
+		tg.anon = anonymous && parent != nil
 		tg.asm = buildAsmGroup(cg, len(groups), parentID, name, strings.Join(tg.path, "\x00"), rankBase)
 		rankBase += 4*len(cg.Patterns) + 1
 		groups = append(groups, tg)
@@ -709,6 +713,10 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		if err := mergeRecursively(target, m, t.r.intKeys, t.r.keyOrder); err != nil {
 			return err
 		}
+		if t.r.yangValidator != nil {
+			// The record merged into target stands for it (#714).
+			t.r.yangCanon.set(m, target)
+		}
 		if notes != nil {
 			// The record's values replace the target's (#718 review B1),
 			// so a "_" merge that replaces one of them later is tied to
@@ -748,6 +756,14 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
 	}
+	if t.r.yangValidator != nil && !merges {
+		// A record merged into a map already at its path (a "_" path's)
+		// stands for that map, which a parent group's validation sees
+		// (yang.DedupeResults, #714).
+		if into := lastMapAt(t.results, parts); into != nil && mapID(into) != mapID(m) {
+			t.r.yangCanon.set(m, into)
+		}
+	}
 	noteYANG := true
 	if merges {
 		// YANG validates the map the record merged into, as saved, once
@@ -762,10 +778,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		t.pathVals.note(yrec, taken)
 	}
 	if t.r.yangValidator != nil {
-		key := tg.cg.Name
-		if tg.parent != nil {
-			key = fmt.Sprintf("%s[%d]", tg.cg.Name, t.parentIndex(tg))
-		}
+		key := t.yangKey(tg)
 		t.r.noteNullKeys(tg.cg, key, tg.yang, t.results, parts, smr, pre)
 		if t.r.notesPlaces() {
 			counts := tg == t.top && t.r.countsPlaces(tg.cg, tg.path)
@@ -817,6 +830,38 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 
 // parentIndex is the index of the parent record a child group's record
 // is saved in, as its key in the validation results names it.
+// yangKey is the key of tg's YANG validation results: its label, and,
+// for a child group, the index of the record of the nearest ancestor that
+// has records.
+func (t *treeRun) yangKey(tg *treeGroup) string {
+	if tg.parent == nil {
+		return tg.cg.Name
+	}
+	return fmt.Sprintf("%s[%d]", tg.label(), t.parentIndex(tg))
+}
+
+// label names tg in its YANG validation results: its name, or, for a
+// child group without a name=, its parent's label and "(unnamed)" (#714),
+// as a bare "[0]" names no group.
+func (tg *treeGroup) label() string {
+	if !tg.anon {
+		return tg.cg.Name
+	}
+	if p := tg.parent.label(); p != "" {
+		return p + " (unnamed)"
+	}
+	return "(unnamed)"
+}
+
+// nesting is how deep tg is in its template: 0 for the top group.
+func (tg *treeGroup) nesting() int {
+	n := 0
+	for p := tg.parent; p != nil; p = p.parent {
+		n++
+	}
+	return n
+}
+
 func (t *treeRun) parentIndex(tg *treeGroup) int {
 	for p := tg.parent; p != nil; p = p.parent {
 		if n := t.count[p]; n > 0 {
@@ -1222,8 +1267,8 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 			if len(list) == 1 {
 				data = list[0]
 			}
-			jobs = append(jobs, yangJob{key: fmt.Sprintf("%s[%d]", key.g.cg.Name, key.parent), path: key.g.yang, name: key.g.cg.Name, group: key.g.cg, data: data,
-				loc: yangLocator(t.yangSMs[key]), incomplete: t.incomplete(recs)})
+			jobs = append(jobs, yangJob{key: fmt.Sprintf("%s[%d]", key.g.label(), key.parent), path: key.g.yang, name: key.g.label(), group: key.g.cg, data: data,
+				loc: yangLocator(t.yangSMs[key]), incomplete: t.incomplete(recs), nesting: key.g.nesting()})
 		}
 		jobs = append(jobs, linelessJobs...)
 	}

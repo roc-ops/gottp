@@ -1,7 +1,5 @@
 package compiled
 
-import "fmt"
-
 // A group bound to YANG with no lines of its own has no records to
 // validate: its child groups save into the map at its path. YANG validates
 // that map for it, whole and as saved, once the child groups have saved
@@ -67,14 +65,10 @@ func (t *treeRun) linelessJobs() []yangJob {
 		if t.obs != nil {
 			sms = []*smRecord{nil}
 		}
-		key := l.tg.cg.Name
-		if l.tg != t.top {
-			key = fmt.Sprintf("%s[%d]", key, t.parentIndex(l.tg))
-		}
 		// Each finding may be a copy of another check's (a bound child
 		// group's, a group's that saved there before).
-		jobs = append(jobs, yangJob{key: key, path: l.tg.yang, name: l.tg.cg.Name, group: l.tg.cg, data: into, loc: yangLocator(sms),
-			secondary: func(int, string) bool { return true }})
+		jobs = append(jobs, yangJob{key: t.yangKey(l.tg), path: l.tg.yang, name: l.tg.label(), group: l.tg.cg, data: into, loc: yangLocator(sms),
+			secondary: func(int, string) bool { return true }, nesting: l.tg.nesting()})
 	}
 	return jobs
 }
