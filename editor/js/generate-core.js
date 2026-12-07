@@ -2380,7 +2380,9 @@
     // ------------------------------------------------------ template model
 
     // A template line whose text starts "##" is a comment to TTP (#597.7):
-    // such a first word is written as an ignore() of itself.
+    // on a void line, such a first word is written as an ignore() of
+    // itself (addVoid). ignore() is for void groups only (the allowlist),
+    // so a data line starting "##" is written as before.
     const COMMENT_LEAD = /^##/;
 
     /**
@@ -2391,8 +2393,7 @@
      * and the variable before it read one word (#605).
      */
     function renderLine(tl) {
-        const parts = tl.parts.map((p, k) => {
-            if (p.lit !== undefined && k === 0 && COMMENT_LEAD.test(p.lit) && ignoreLiteral(p.lit)) return ignoreLiteral(p.lit);
+        const parts = tl.parts.map(p => {
             if (p.lit !== undefined) return xmlText(p.lit);
             const reArg = re => ` | re("${xmlText(re.replace(/\\/g, '\\\\'))}")`;
             let cap;
@@ -3027,11 +3028,12 @@
     }
 
     /**
-     * optionalTail gives a statement line the names of another line of its
-     * group that it extends with an optional tail (#557 P3: "{{ a }} input
-     * errors, … {{ e }} ignored" and the same line with ", {{ f }} abort"
-     * after it, keyed apart by their word counts): the values both hold
-     * keep one name each (input_errors, never input_errors_2). The
+     * optionalTail gives a statement line that extends another line of
+     * its group with an optional tail (#557 P3: "{{ a }} input errors, …
+     * {{ e }} ignored" and the same line with ", {{ f }} abort" after it,
+     * keyed apart by their word counts) the shorter line's names: the
+     * values both hold keep one name each (input_errors, never
+     * input_errors_2), named from what the shorter line says. The
      * evidence: same group and indent; the shorter line's parts (literal
      * words, a trailing "," aside, and each capture's type, pattern and
      * affixes) are the longer line's first parts, in order; at least two
@@ -3060,18 +3062,30 @@
             // caught in a row of captures, "{{ a }} {{ a_2 }} …", name no
             // role.)
             if (!short.every((s, k) => !s.startsWith('c:') || (k + 1 < short.length && short[k + 1].startsWith('l:')))) continue;
-            const used = new Set(parts.map(p => p.name).filter(Boolean));
+            // (The longer line takes the shorter one's names, whichever
+            // came first: its shared values are what the shorter line
+            // says.)
+            const [from, to] = o.sig.length < mine.length ? [o.parts, parts] : [parts, o.parts];
+            // (A shorter line's name that is the longer one's with a
+            // suffix, "input_errors_2" for "input_errors", only lost the
+            // race for the name: the shorter line takes the plain one.)
+            const usedIn = ps => new Set(ps.map(p => p.name).filter(Boolean));
+            const usedTo = usedIn(to);
+            const usedFrom = usedIn(from);
             const id = ++tailIds;
             short.forEach((s, k) => {
-                if (!s.startsWith('c:') || parts[k].name === o.parts[k].name || used.has(o.parts[k].name)) return;
-                used.delete(parts[k].name);
+                if (!s.startsWith('c:') || to[k].name === from[k].name) return;
+                const plain = from[k].name.startsWith(`${to[k].name}_`) && /^\d+$/.test(from[k].name.slice(to[k].name.length + 1));
+                const [a, b, used] = plain ? [to, from, usedFrom] : [from, to, usedTo];
+                if (used.has(a[k].name)) return;
+                used.delete(b[k].name);
                 // (undoTails gives it back when both lines fall in one
                 // record.)
-                parts[k].tailOf = parts[k].name;
-                parts[k].tailId = id;
-                o.parts[k].tailIds = (o.parts[k].tailIds || []).concat(id);
-                parts[k].name = parts[k].tailName = o.parts[k].name;
-                used.add(parts[k].name);
+                b[k].tailOf = b[k].name;
+                b[k].tailId = id;
+                a[k].tailIds = (a[k].tailIds || []).concat(id);
+                b[k].name = b[k].tailName = a[k].name;
+                used.add(b[k].name);
             });
             break;
         }
@@ -4847,45 +4861,6 @@
             const overDashes = lines[i + 1] && lines[i + 1].kind === 'sep' && /-{3}|={3}/.test(lines[i + 1].body);
             if (L.kind === 'data' && !L.kv && !L.eq && !L.legend && !overDashes && L.tokens.length >= 3 && isAnchor(L.tokens[0].text) && isAnchor(L.tokens[1].text)) stmtLeads.add(lead2(L));
         }));
-        // A word-only line at the top of rows shaped like it is no header
-        // when that place reads otherwise elsewhere (#557 P2): the first
-        // line of a header-less table of words ("alpha  red  north" over
-        // "bravo  blue  south") differs between samples, a header doesn't.
-        // The evidence: no separator under it; each row under it (one or
-        // more, lined up with it) has its word count and, word for word,
-        // words that overlap its words and look like them (looks); no
-        // column holds one word in the line and all its rows; and another
-        // line with the same indent, word count and word starts over such
-        // rows, in this sample or another, reads otherwise, its first word
-        // too. Such lines and their rows are data: a header-less table's
-        // rows. With one sample, or the same line everywhere, the line
-        // heads its rows, as before.
-        const rowLike = new Map();
-        all.forEach(lines => lines.forEach((H, i) => {
-            if (H.kind !== 'text' || H.legend || H.emptyLabel || H.kv || H.tokens.length < 2 || headers.has(H) || H.overSep || sentence(H)) return;
-            const prev = lines[i - 1];
-            if (prev && prev.kind !== 'blank' && prev.tokens.length === H.tokens.length && sameStarts(prev, H)) return;
-            const like = R => R && (R.kind === 'text' || R.kind === 'data') && !R.legend && !R.kv && R.indent === H.indent && R.tokens.length === H.tokens.length &&
-                R.tokens.every((t, k) => overlap(t, H.tokens[k]) > 0 && looks(t.text) === looks(H.tokens[k].text));
-            const rows = [];
-            for (let j = i + 1; like(lines[j]); j++) rows.push(lines[j]);
-            // (A word the same down a column, the line's too, is a label
-            // or connecting word: "config state up" over "loop state
-            // down" are statements, not a table's rows.)
-            if (!rows.length || H.tokens.some((t, k) => rows.every(R => R.tokens[k].text === t.text))) return;
-            const k = `${H.indent}|${H.tokens.map(t => t.start).join(',')}`;
-            if (!rowLike.has(k)) rowLike.set(k, []);
-            rowLike.get(k).push({ H, rows });
-        }));
-        rowLike.forEach(list => {
-            // (Its first word differs too: "config state up" and "config
-            // state down" are one label's line with two values.)
-            if (new Set(list.map(x => x.H.body.replace(/\s+/g, ' '))).size < 2 || new Set(list.map(x => x.H.tokens[0].text)).size < 2) return;
-            list.forEach(({ H, rows }) => [H, ...rows].forEach(L => {
-                L.kind = 'data';
-                L.notHeader = true;
-            }));
-        });
         all.forEach(lines => {
             for (let i = 0; i < lines.length; i++) {
                 const H = lines[i];
@@ -4910,7 +4885,7 @@
                 // ("system  Up  Up/Up  Network system" after "to-core-1
                 // Up  Down/Up  IES  lag-21:300" and its address lines).
                 const P = runBefore(lines, i);
-                if (P && P.indent === H.indent && P.tokens.length === H.tokens.length && (P.kind === 'data' || P.notHeader || (P.kind === 'text' && variesInSample(P))) && !P.kv && sameStarts(P, H) && !nextHeader(lines, i, headers)) {
+                if (P && P.indent === H.indent && P.tokens.length === H.tokens.length && (P.kind === 'data' || P.notHeader || (P.kind === 'text' && variesInSample(P))) && !P.kv && sameStarts(P, H)) {
                     // A row of that run: data ("SCALABLE_SERVICES_PKG  No  -
                     // Unused  -" under "VDC_LICENSES  No  0  Unused  -").
                     H.notHeader = true;
@@ -4930,9 +4905,7 @@
                 // two rows: loneRow, #593. tableRows reads it.)
                 const j0 = j;
                 const lone = k => k > j0 && loneRow(lines[k], H, lines[k - 1], lines[k + 1]) && isRow(lines[k + 1]);
-                // (Not past a second table's header of the same column
-                // starts: nextHeader, #557 1c.)
-                for (; (isRow(lines[j]) && !(lines[j].kind === 'text' && j > j0 && nextHeader(lines, j, headers))) || lone(j); j++) {
+                for (; isRow(lines[j]) || lone(j); j++) {
                     if (lines[j].tokens.length >= 2) lines[j].kind = 'data';
                 }
             }
@@ -5284,37 +5257,6 @@
         while (k >= 0 && lines[k].kind !== 'blank' && lines[k].kind !== 'sep' && lines[k].indent.length > L.indent.length) k--;
         if (k >= 0 && k < i - 1 && lines[k].kind !== 'blank' && lines[k].kind !== 'sep') return lines[k];
         return i > 0 ? lines[i - 1] : null;
-    }
-
-    /**
-     * nextHeader: digit-free line lines[i], right after the rows of a
-     * table, is the header of a second table of the same column starts
-     * (#557 1c/P1: "Vlan  Ports" right under "Gi0/2   down", below "Port
-     * State"), not one more row of the first. The evidence, all of it:
-     * the run of rows above it (one or more, its indent) sits under a
-     * header (headers: H0, past separators) whose words start where the
-     * line's do; none of the line's words is a value of its column in
-     * those rows; its first word looks like (looks) no first word of
-     * those rows; and the next line (past separators) is a row at its
-     * indent, two or more words lined up with it, whose first word
-     * doesn't look like the line's first word. Without it, the line is
-     * one more row, as before.
-     */
-    function nextHeader(lines, i, headers) {
-        const H = lines[i];
-        let k = i - 1;
-        while (k >= 0 && lines[k].kind === 'data' && !lines[k].kv && lines[k].indent === H.indent && lines[k].tokens.length >= 2) k--;
-        const rows = lines.slice(k + 1, i);
-        while (k >= 0 && lines[k].kind === 'sep') k--;
-        const H0 = k >= 0 ? lines[k] : null;
-        if (!rows.length || !H0 || !headers.has(H0) || H0.indent !== H.indent || !sameStarts(H0, H) || H.tokens.some(t => /\d/.test(t.text))) return false;
-        if (rows.some(r => r.tokens.some(t => H.tokens.some(h => h.text === t.text && overlap(h, t) > 0)))) return false;
-        const first = H.tokens[0].text;
-        if (rows.some(r => looks(r.tokens[0].text) === looks(first))) return false;
-        let j = i + 1;
-        while (j < lines.length && lines[j].kind === 'sep') j++;
-        const R = lines[j];
-        return !!R && R.kind === 'data' && !R.kv && !R.legend && R.indent === H.indent && R.tokens.length >= 2 && aligned(H, R) && looks(R.tokens[0].text) !== looks(first);
     }
 
     /** sameStarts: every word of A starts where B's word in its place does (two rows of one run, #518). */
@@ -9329,7 +9271,9 @@
                     // "flags_meaning"). A legend with no title ("legend")
                     // keeps the capture's name, as before.
                     const generic = /^col\d+$|_\d+$/.test(p.name) || (p.exclude || []).some(w => snake(w) === p.name);
-                    const base = generic && t.name !== 'legend' ? t.name : p.name;
+                    // (A title already a field of the group's, the capture's
+                    // name, as before.)
+                    const base = generic && t.name !== 'legend' && !names.has(`${t.name}_meaning`) && !names.has(t.name) ? t.name : p.name;
                     let field = `${base}_meaning`;
                     for (let n = 2; names.has(field); n++) field = `${base}_meaning_${n}`;
                     names.add(field);

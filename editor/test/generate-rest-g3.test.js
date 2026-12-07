@@ -46,86 +46,40 @@ async function run(bridge, train, check = train) {
     return { tpl, r, out };
 }
 
-// ------------------------------------- two tables, no blank line (#557 1c/P1)
+// ---------------- no header guessed inside a table (review of #697, #557 1c/P2)
+// #557 1c/P1 and P2 stay open: a second header and a header-less word
+// table's first row need header evidence the heuristic doesn't have yet.
+// These guard base's reading against the rules tried and removed in #697.
 
-const twoTables = sample('two', [
-    'Port    State',
-    'Gi0/1   up',
-    'Gi0/2   down',
-    'Vlan    Ports',
-    '10      Gi0/1',
-    '20      Gi0/2',
-]);
-const twoTablesB = sample('two-b', [
-    'Port    State',
-    'Gi0/3   up',
-    'Vlan    Ports',
-    '30      Gi0/3',
-    '40      Gi0/4',
-]);
+/** rowsOf is every record of the template's one list group. */
+const rowsOf = (out, key) => records(out, key);
 
-test('a second header right under a table of the same column starts heads its own rows (#557 1c/P1)', withEngine(async (t, bridge) => {
-    const { tpl, r, out } = await run(bridge, [twoTables, twoTablesB]);
-    assert.ok(r.gate1.passed, `gate 1: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
-    assert.deepEqual(records(out('two'), 'port'), [{ port: 'Gi0/1', state: 'up' }, { port: 'Gi0/2', state: 'down' }], tpl);
-    assert.deepEqual(records(out('two'), 'vlan').map(x => [x.vlan, x.ports]), [[10, 'Gi0/1'], [20, 'Gi0/2']], tpl);
-    // No record holds the header's words or another table's values.
-    assert.ok(!JSON.stringify(out('two')).includes('"Vlan"'), tpl);
-    assert.ok(!records(out('two'), 'port').some(x => /^\d+$/.test(String(x.port))), tpl);
+test('a digit-free data row among a table\'s rows heads no second table (review of #697)', withEngine(async (t, bridge) => {
+    const cases = [
+        { s: sample('names', ['Name      Role      Site', 'alice     admin     hq1', 'bob       user      lab2', 'Carol     Owner     Core', 'dave      guest     dc3', 'erin      admin     lab2']), key: 'name', want: 'Carol' },
+        { s: sample('ports', ['Port      Name        Status', 'Gi0/1     uplink      connected', 'Gi0/2     server      notconnect', 'Mgmt      oob         disabled', 'Gi0/3     printer     connected', 'Gi0/4     camera      connected']), key: 'port', want: 'Mgmt' },
+        { s: sample('hosts', ['Host          Address        State', 'web1          192.0.2.1      up', 'web2          192.0.2.2      up', 'LOCALHOST     loopback       local', 'db1           192.0.2.9      down']), key: 'host', want: 'LOCALHOST' },
+    ];
+    for (const { s, key, want } of cases) {
+        const { tpl, r, out } = await run(bridge, [s]);
+        assert.ok(r.gate1.passed, `${s.name} gate 1: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
+        const recs = rowsOf(out(s.name), key);
+        // Every data row is a record of the one table, under the header's names.
+        assert.equal(recs.length, s.text.trim().split('\n').length - 1, `${s.name}:\n${tpl}\n${JSON.stringify(out(s.name))}`);
+        assert.ok(recs.some(x => x[key] === want), `${s.name}: ${want} is no row:\n${tpl}`);
+    }
 }));
 
-test('a template from one sample reads an unseen sample of the two tables right (#557 1c/P1)', withEngine(async (t, bridge) => {
-    const { tpl, r, out } = await run(bridge, [twoTables], [twoTablesB]);
-    assert.ok(r.gate1.passed, `gate 1: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
-    assert.deepEqual(records(out('two-b'), 'vlan').map(x => [x.vlan, x.ports]), [[30, 'Gi0/3'], [40, 'Gi0/4']], tpl);
-    assert.deepEqual(records(out('two-b'), 'port'), [{ port: 'Gi0/3', state: 'up' }], tpl);
-}));
-
-test('a digit-free row shaped like the rows above it stays a row (#557 1c guard)', withEngine(async (t, bridge) => {
-    // "spare  unused" looks like the rows' first words: no second header.
-    const s = sample('lic', [
-        'Name          State',
-        'alpha_pkg     used',
-        'bravo_pkg     unused',
-        'spare_pkg     unused',
-        'delta_pkg     used',
-    ]);
-    const { tpl, r, out } = await run(bridge, [s]);
-    assert.ok(r.gate1.passed, `gate 1: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
-    assert.equal(records(out('lic'), 'state').length, 4, tpl);
-}));
-
-// ------------------------------- header-less word-only table (#557 P2)
-
-const words1 = sample('w1', ['alpha   red     north', 'bravo   blue    south', 'charlie green   east']);
-const words2 = sample('w2', ['delta   cyan    west', 'echo    black   north']);
-const words3 = sample('w3', ['foxtrot amber   south', 'golf    white   east', 'hotel   grey    west']);
-
-test('the first row of a header-less table of words is a row, not a void header (#557 P2)', withEngine(async (t, bridge) => {
-    const { tpl, r, out } = await run(bridge, [words1, words2]);
-    assert.ok(r.gate1.passed, `gate 1: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
-    // No field is named from a value, and every row is a record.
-    for (const w of ['alpha', 'red', 'north', 'delta', 'cyan', 'west']) assert.ok(!fieldNames(tpl).includes(w), `${w} names a field:\n${tpl}`);
-    assert.ok(!/exclude\(/.test(tpl), tpl);
-    const vals = rs => rs.map(x => Object.values(x).join(' '));
-    const rows = x => records(x, Object.keys((records(x, 'col1')[0]) || { col1: 1 })[0]);
-    assert.deepEqual(vals(rows(out('w1'))), ['alpha red north', 'bravo blue south', 'charlie green east'], tpl);
-    assert.deepEqual(vals(rows(out('w2'))), ['delta cyan west', 'echo black north'], tpl);
-}));
-
-test('an unseen sample of the word table reads every row, the first too (#557 P2)', withEngine(async (t, bridge) => {
-    const { tpl, r, out } = await run(bridge, [words1, words2], [words3]);
-    assert.ok(r.gate1.passed, `gate 1: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
-    assert.equal(records(out('w3'), 'col1').length, 3, tpl);
-    assert.equal(records(out('w3'), 'col1')[0].col1, 'foxtrot', tpl);
-}));
-
-test('a header the same in every sample still heads its word rows (#557 P2 guard)', withEngine(async (t, bridge) => {
-    const a = sample('ha', ['Name    Role', 'alice   admin', 'bob     viewer']);
-    const b = sample('hb', ['Name    Role', 'carol   editor']);
+test('two samples with different headers keep them headers, an unseen header is no row (review of #697)', withEngine(async (t, bridge) => {
+    const a = sample('a', ['Port      Status    Mode', 'Uplink    Active    Trunk', 'Backup    Standby   Access']);
+    const b = sample('b', ['Name      State     Type', 'Primary   Active    Trunk', 'Spare     Down      Access']);
+    const u = sample('u', ['Port      Status    Mode', 'Mgmt      Active    Access']);
     const { tpl, r, out } = await run(bridge, [a, b]);
     assert.ok(r.gate1.passed, `gate 1: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
-    assert.deepEqual(records(out('ha'), 'name'), [{ name: 'alice', role: 'admin' }, { name: 'bob', role: 'viewer' }], tpl);
+    for (const w of ['Port', 'Name']) assert.ok(!JSON.stringify(out(w === 'Port' ? 'a' : 'b')).includes(`"${w}"`), `${w} is a value:\n${tpl}`);
+    const r2 = await gc.checkCandidate(bridge, { samples: [u] }, tpl, { generator: 'heuristic' });
+    const got = JSON.stringify((r2.samples[0] || {}).output);
+    assert.ok(!got.includes('"Port"') && !got.includes('"Status"'), `unseen header read as a row:\n${tpl}\n${got}`);
 }));
 
 // ------------------------------------------ optional counter parts (#557 P3)
@@ -160,6 +114,22 @@ test('an unseen interface with the optional tail reads under the same names (#55
     assert.ok(r.gate1.passed, `gate 1: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
     assert.deepEqual(records(out('if-b'), 'input_errors').map(x => [x.input_errors, x.crc, x.abort]), [[9, 2, 4]], tpl);
 }));
+
+test('the shorter line\'s names win when the longer line comes first (#557 P3, review of #697)', () => {
+    const s = sample('cap', [
+        'Neighbor 192.0.2.1',
+        '  4-Byte AS capability: advertised received',
+        'Neighbor 192.0.2.2',
+        '  4-Byte AS capability: advertised',
+    ]);
+    const tpl = gc.heuristicTemplate([s]);
+    const lines = tpl.split('\n').filter(l => /AS capability: advertised/.test(l));
+    assert.equal(lines.length, 2, tpl);
+    const nameOf = l => (l.match(/\{\{\s*(\w+)/) || [])[1];
+    const short = lines.find(l => /advertised$/.test(l.trim()));
+    assert.ok(short && !/received/.test(nameOf(short)), `the shorter line is named from words it lacks:\n${tpl}`);
+    assert.equal(nameOf(lines[0]), nameOf(lines[1]), tpl);
+});
 
 test('both forms in one record lose no value in silence (#557 P3 guard)', withEngine(async (t, bridge) => {
     const both = sample('both', [
@@ -213,7 +183,12 @@ test('a lookup on a generic capture is named from the legend title (#590.3)', ()
     const tpl = gc.heuristicTemplate([flagged]);
     const fields = [...tpl.matchAll(/add_field="([^"]+)"/g)].map(m => m[1]);
     assert.ok(fields.length > 0, tpl);
-    for (const f of fields) assert.ok(/^flags_meaning/.test(f), `${f}:\n${tpl}`);
+    // The first generic capture reading the legend is named from its
+    // title; once flags_meaning is taken in the group, another capture
+    // keeps its own name (review of #697), never flags_meaning_2.
+    assert.ok(fields.includes('flags_meaning'), tpl);
+    assert.ok(!fields.includes('col2_meaning'), tpl);
+    assert.ok(!fields.some(f => /^flags_meaning_\d/.test(f)), tpl);
 });
 
 // ------------------------------------ sub-label parents (#597.2)
@@ -304,6 +279,16 @@ test('an unseen sample with the "##" line passes gate 1 (#597.7)', withEngine(as
     const { tpl, r, out } = await run(bridge, [a], [b]);
     assert.ok(r.gate1.passed, `gate 1: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
     assert.equal(records(out('hash-b'), 'total')[0].total, 9, tpl);
+}));
+
+test('a data line starting "##" writes no ignore() outside the void group (#597.7, review of #697)', withEngine(async (t, bridge) => {
+    const a = sample('sa', ['Interface Gi0/1', '    ##pkts encaps: 10, ##pkts encrypt: 10', '    ##pkts replay failed (rcv): 0', 'Interface Gi0/2', '    ##pkts encaps: 20, ##pkts encrypt: 19', '    ##pkts replay failed (rcv): 3']);
+    const tpl = gc.heuristicTemplate([a]);
+    const body = tpl.replace(/<doc>[\s\S]*?<\/doc>\n?/, '');
+    const dataPart = body.replace(/<group void="">[\s\S]*?<\/group>\n?/g, '');
+    assert.ok(!/ignore\(/.test(dataPart), `ignore() in a data group:\n${tpl}`);
+    const r = await gc.checkCandidate(bridge, { samples: [a] }, tpl, { generator: 'heuristic' });
+    assert.ok(!r.gate1.failures.some(f => f.rule === 'allowlist' || /ignore-outside-void/.test(JSON.stringify(f))), `allowlist: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
 }));
 
 // ------------------------------------ route uptime (#597.8)
