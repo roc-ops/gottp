@@ -15,8 +15,8 @@ import "fmt"
 // A map is validated only when a child group of the lineless group saved a
 // record (saved, tracked when it is saved, whatever it changed: one that
 // saves the value the map held already counts), so an untouched path can't
-// give a false "missing" error. The errors have no
-// sample line: the group has no record of its own.
+// give a false "missing" error. The errors have no sample line: the group
+// has no record of its own.
 
 // linelessGroup is a bound group with no lines of its own whose map YANG
 // validates (treeRun.lineless).
@@ -26,9 +26,9 @@ type linelessGroup struct {
 }
 
 // noteLineless notes, before the tree's records are saved, the bound
-// groups with no lines of their own whose map YANG validates, with what
-// A path must form without a
-// record (it is static, or its variables have values already).
+// groups with no lines of their own whose map YANG validates. A path must
+// form without a record (it is static, or its variables have values
+// already).
 func (t *treeRun) noteLineless() {
 	if t.r.yangValidator == nil || len(t.top.cg.Patterns) > 0 {
 		return
