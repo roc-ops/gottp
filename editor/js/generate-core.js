@@ -151,7 +151,7 @@
     //    Parameter/Value one is label: value lines. A section led by an
     //    interface name, address, prefix or MAC is named by its kind, not
     //    sections_N (#560).
-    const GENERATOR_VERSION = 'generate-core/24';
+    const GENERATOR_VERSION = 'generate-core/25';
 
     // ------------------------------------------------------------ samples
 
@@ -278,12 +278,15 @@
     // no conversion: to_float fails on the empty string.
     const OPT = Object.assign({}, SIM, { mac: '[0-9a-fA-F]{2,4}(?:[:.-][0-9a-fA-F]{2,4}){2,5}' });
     /** cellRegex is a table cell's pattern of lo to hi words one space apart. */
-    function cellRegex([lo, hi], noDigit, noEq, letters) {
+    function cellRegex([lo, hi], noDigit, noEq, letters, sep = ' ') {
         // (letters: each word holds a letter, #605 review: "PL_10" is one,
         // "10" and "192.0.2.1" are not.)
         const w = letters ? '[^\\s]*[A-Za-z][^\\s]*' : noDigit ? '[^\\s\\d]+' : noEq ? '[^\\s=]+' : '\\S+';
-        if (hi === Infinity) return `${w}(?: ${w}){${lo - 1},}`;
-        return lo === hi ? `${w}(?: ${w}){${lo - 1}}` : `${w}(?: ${w}){${lo - 1},${hi - 1}}`;
+        // (sep: what parts the words, one space, or any spaces in a cell
+        // that overflowed, #513.)
+        if (hi === Infinity) return `${w}(?:${sep}${w}){${lo - 1},}`;
+        if (hi === 1) return w;
+        return lo === hi ? `${w}(?:${sep}${w}){${lo - 1}}` : `${w}(?:${sep}${w}){${lo - 1},${hi - 1}}`;
     }
     /** multiWord: a type whose capture spans several words. */
     const multiWord = t => t === 'phrase' || t === 'cell' || t === 'wide' || t === 'kv' || t === 'quoted' || t === 'pcell';
@@ -1977,6 +1980,9 @@
                 let j = i + 1;
                 while (j < ch.length && ks[j] === ks[i]) j++;
                 const k = ks[i] > last ? ks[i] : last + 1;
+                // (A cell moved off the column it stands under is a guess:
+                // the row is in doubt, #513.)
+                if (k !== ks[i]) cells.doubt = true;
                 if (k >= n) cells[last].push(ch.slice(i, j));
                 else {
                     cells[k] = [ch.slice(i, j)];
@@ -1997,6 +2003,136 @@
      * chunks start, once. A cell still holding several chunks makes its
      * column wide: words with any spaces between them (wide).
      */
+    /**
+     * doubtOf finds the rows of a table, read by position (sliced, sliceRow's
+     * per row), whose reading is a guess (#513). Returns a Map of row
+     * index → the indexes of the columns in doubt (null: all of them). A row with one word in every column is never in doubt (its
+     * words read the same in order). Otherwise a row is in doubt:
+     *
+     * - when sliceRow moved a cell off the column it stands under (doubt);
+     * - when a cell of two or more words, one space apart, is in a column
+     *   whose other cells are mostly one word each, beside a column that is
+     *   empty in this row and holds a value in another row, and its word
+     *   next to that column is of a kind that column's one-word values
+     *   have and its own column's don't ("10301 n/a" under "VNI", with
+     *   nothing under "Multicast-group"): it may hold its neighbour's
+     *   value;
+     * - when two cells one space apart are split where no column's edge
+     *   is: the later doesn't start where most of its column's cells start,
+     *   and the earlier doesn't end where most of its column's cells end
+     *   ("core link to the branch office notconnect 1" across Name, Status
+     *   and Vlan; "ATL1-AS3PR2 test" across Description and State). "Half
+     *   Duplex 2950-S notconnect", whose last word starts where Status
+     *   cells do, is no guess, nor is a right-aligned "a-full a-1000" or
+     *   "unconf unconf" under "a-full  a-10G".
+     */
+    function doubtOf(sliced) {
+        const n = sliced.length ? sliced[0].length : 0;
+        const span = cs => cs && { start: cs[0][0].start, end: cs[cs.length - 1][cs[cs.length - 1].length - 1].end };
+        // Per column: how many rows hold it, how many with one word, and
+        // where most of its cells start (or null).
+        const cols = Array.from({ length: n }, (_, k) => {
+            const starts = new Map();
+            const ends = new Map();
+            let filled = 0;
+            let one = 0;
+            const kinds = new Set(); // its one-word cells' value types
+            sliced.forEach(row => {
+                if (!row[k]) return;
+                filled++;
+                const words = row[k].flat();
+                if (words.length === 1) {
+                    one++;
+                    kinds.add(tokType(words[0].text));
+                }
+                const sp = span(row[k]);
+                starts.set(sp.start, (starts.get(sp.start) || 0) + 1);
+                ends.set(sp.end, (ends.get(sp.end) || 0) + 1);
+            });
+            const most = m => {
+                const [pos, count] = [...m].reduce((x, y) => (y[1] > x[1] ? y : x), [null, 0]);
+                return count * 2 > filled ? pos : null;
+            };
+            return { filled, one, kinds, edge: most(starts), end: most(ends), alone: 0 };
+        });
+        // Per row, which cells touch the one before them (one space
+        // between); per column, how many of its cells touch neither
+        // neighbour (alone).
+        const touches = sliced.map(row => {
+            const t = new Array(n).fill(false);
+            let before = null;
+            row.forEach((cs, k) => {
+                if (!cs) return;
+                const sp = span(cs);
+                if (before && sp.start - before.end === 1) t[k] = true;
+                before = sp;
+            });
+            return t;
+        });
+        sliced.forEach((row, i) => {
+            const t = touches[i];
+            row.forEach((cs, k) => {
+                const next = row.findIndex((x, j) => j > k && x);
+                if (cs && !t[k] && !(next >= 0 && t[next])) cols[k].alone++;
+            });
+        });
+        const out = new Map();
+        sliced.forEach((row, i) => {
+            // (A row with one word in every column reads the same by
+            // position and by word order: no guess.)
+            if (row.every(cs => cs && cs.length === 1 && cs[0].length === 1)) return;
+            if (row.doubt) {
+                out.set(i, null);
+                return;
+            }
+            const unsure = new Set();
+            // (The word at the cell's edge next to the empty column is of
+            // a kind that column holds and the cell's column doesn't: "n/a"
+            // beside "UnicastBGP", not beside numbers; a code "* i" before
+            // an empty network is no overflow.)
+            const from = (c, t) => c >= 0 && c < n && !row[c] && cols[c].filled > 0 && cols[c].kinds.has(tokType(t.text));
+            row.forEach((cs, k) => {
+                if (!cs || cs.length !== 1 || cs[0].length < 2) return;
+                const others = cols[k].filled - 1;
+                if (cols[k].one * 2 < others || others === 0) return;
+                const words = cs[0];
+                const own = t => cols[k].kinds.has(tokType(t.text));
+                [[k - 1, words[0]], [k + 1, words[words.length - 1]]].forEach(([c, t]) => {
+                    if (from(c, t) && !own(t)) unsure.add(k).add(c);
+                });
+            });
+            // Two cells one space apart are split where a column's edge
+            // is: the later starts where most of its column's cells start,
+            // or the earlier ends where most of its column's end (a
+            // right-aligned "unconf" under "a-10G").
+            // A run of touching cells is still no guess when its words
+            // can be read one way only: each of its columns stands alone
+            // in another row, and each cell but the last is one word in a
+            // column of one-word cells, the last taking the rest
+            // ("Port-channel200 copper trunk to the edge …" across Port,
+            // Type and Description).
+            const t = touches[i];
+            const runs = [];
+            row.forEach((cs, k) => {
+                if (!cs) return;
+                if (t[k] && runs.length) runs[runs.length - 1].push(k);
+                else runs.push([k]);
+            });
+            const oneWord = k => cols[k].one - (row[k].flat().length === 1 ? 1 : 0) === cols[k].filled - 1;
+            const forced = run => run.every(k => cols[k].alone > 0) && run.slice(0, -1).every(k => oneWord(k) && row[k].flat().length === 1) && row[run[run.length - 1]].flat().length > 1;
+            runs.forEach(run => {
+                if (run.length < 2 || forced(run)) return;
+                for (let x = 1; x < run.length; x++) {
+                    const a = span(row[run[x - 1]]);
+                    const b = span(row[run[x]]);
+                    if (b.start !== cols[run[x]].edge && a.end !== cols[run[x - 1]].end) unsure.add(run[x - 1]).add(run[x]);
+                }
+            });
+            if (unsure.size) out.set(i, unsure);
+        });
+        return out;
+    }
+
     function sliceTable(H, rows, rule) {
         let cols = headerSpans(H, rows, rule);
         let sliced = rows.map(r => sliceRow(r, cols));
@@ -2024,6 +2160,7 @@
             c.name = name;
         });
         const wide = new Set();
+        const doubt = doubtOf(sliced);
         const cellRows = rows.map((r, i) => {
             const cells = {};
             sliced[i].forEach((chunks, k) => {
@@ -2031,7 +2168,9 @@
                 if (chunks.length > 1) wide.add(cols[k].name);
                 cells[cols[k].name] = chunks.flat().map(t => t.text);
             });
-            return { line: r, cells };
+            // (unsure: the columns in doubt, by name; null for all.)
+            const unsure = doubt.get(i);
+            return { line: r, cells, doubt: doubt.has(i), unsure: unsure ? new Set([...unsure].map(k => cols[k].name)) : null };
         });
         return { names: cols.map(c => c.name), rows: cellRows, wide };
     }
@@ -2058,6 +2197,9 @@
             else if (p.opt && p.type === 'mac' && tl.vars) cap = ` | re("${OPT_MAC}")`;
             else if (p.opt) cap = reArg(`(?:${p.type === 're' ? p.re : OPT[p.type]})?`);
             else if (p.type === 'cell' && (p.words || p.noDigit || p.noEq || p.letters)) cap = reArg(cellRegex(p.words || [1, Infinity], p.noDigit, p.noEq, p.letters));
+            else if (p.type === 'wide' && p.words) cap = reArg(cellRegex(p.words, false, false, false, ' +'));
+            // (A word with no digit, #513: narrowKinds' for unseen rows.)
+            else if (p.type === 'word' && p.noDigit) cap = reArg('[^\\s\\d]+');
             else cap = p.type === 're' ? reArg(p.re) : CAPTURE[p.type];
             // A key with a digit is captured (its digits are then inside a
             // variable for gate 1), glued to its "=" and value (#519).
@@ -2231,6 +2373,7 @@
             if (p.lit !== undefined) return t.text === p.lit;
             if (p.compound) return compoundCaps(p, t.text) !== null;
             const v = value(p, t);
+            if (v !== null && p.type === 'word' && p.noDigit && /\d/.test(v)) return false;
             return v !== null && (p.type === 're' ? shapeRegex(p.re) : SIM_TOKEN[p.type]).test(v);
         };
         // One word per part: matched in a loop, not by recursion (a line of
@@ -5767,14 +5910,27 @@
         const header = t.instances[0].header;
         const chunked = !header && chunkColumns(t.instances);
         const cols = chunked || t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule));
+        // Rows whose reading by position is a guess (a value moved off its
+        // column, or one that may have overflowed into the next, #513)
+        // give no line and no column type: they are left unmatched unless
+        // a line of the other rows reads them (checked below: a row a line
+        // misreads is kept, t.keep).
+        const doubted = [];
+        cols.forEach(c => {
+            const out = c.rows.filter(r => r.doubt && !(t.keep && t.keep.has(r.line)));
+            if (out.length === 0 || out.length === c.rows.length) return;
+            doubted.push(...out.map(r => ({ r, c })));
+            c.rows = c.rows.filter(r => !out.includes(r));
+        });
         // The same number of columns as the first sample's: its names.
         cols.slice(1).forEach(c => {
             if (c.names.length !== cols[0].names.length) return;
             const to = new Map(c.names.map((n, k) => [n, cols[0].names[k]]));
             c.names = cols[0].names;
             if (c.wide) c.wide = new Set([...c.wide].map(n => to.get(n)));
-            c.rows.forEach(r => {
+            c.rows.concat(doubted.filter(d => d.c === c).map(d => d.r)).forEach(r => {
                 r.cells = Object.fromEntries(Object.entries(r.cells).map(([n, v]) => [to.get(n), v]));
+                if (r.unsure) r.unsure = new Set([...r.unsure].map(n => to.get(n)));
             });
         });
         const firstName = cols[0].names[0];
@@ -5782,7 +5938,9 @@
         // lines read as rows, "Configured speed auto, actual unknown", has
         // no columns to judge them by, #594.)
         const columned = header && headerCells(header).length >= 2 && !sentences(header);
-        const g = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
+        // (A second build, below, keeps the first's name.)
+        t.name = t.name || groupName(ctx, header ? plural(firstName) : 'rows');
+        const g = newGroup(t.name, true);
         // A headerless table united from runs of other shapes (#520) has
         // one set of columns per shape: each set's columns get their types,
         // literals and names from its own rows. A header's columns are one
@@ -5822,6 +5980,52 @@
         else columnTypes([...sets.values()], header);
         const typeOf = (r, n) => r.col.types.get(n);
         const litOf = (r, n) => r.col.lits.get(n);
+        // Under a header, a cell's words are one space apart, so a cell
+        // never runs across two or more spaces; a line can read a row two
+        // ways only where cells touch (one space between them, "a-full
+        // a-1000 1000BaseSX SFP") or a cell overflowed (wide, #513). Of
+        // such columns, the one whose cells vary most in word count (flex)
+        // takes as many words as there are; every other one is pinned to
+        // its row's word count, so a line reads each row it matches one way
+        // only, and a value never moves into the next column. Rows whose
+        // cells hold other word counts are lines of their own.
+        let flex = null;
+        const touching = new Set();
+        // (A table drawn with "|" borders that the "|" reader left to this
+        // one, #683, keeps its old reading: its borders aren't cells.)
+        const fixed = header && !cols.some(c => c.rows.some(r => /(?:^|\s)\||\|(?:\s|$)/.test(r.line.raw)));
+        if (fixed) {
+            const counts = new Map();
+            cols.forEach(c => c.rows.forEach(r => {
+                // (The cells' words are the row's words, in order.)
+                let at = 0;
+                let prev = null;
+                c.names.forEach(n => {
+                    const v = r.cells[n];
+                    if (!v) return;
+                    const first = r.line.tokens[at];
+                    at += v.length;
+                    const last = r.line.tokens[at - 1];
+                    if (prev && first && prev.tok && first.start - prev.tok.end === 1) {
+                        touching.add(prev.n);
+                        touching.add(n);
+                    }
+                    prev = { n, tok: last };
+                    if (!multiWord(typeOf(r, n))) return;
+                    if (!counts.has(n)) counts.set(n, new Set());
+                    counts.get(n).add(v.length);
+                });
+            }));
+            counts.forEach((set, n) => {
+                if (cols[0].types.get(n) === 'wide') touching.add(n);
+                if (!touching.has(n)) return;
+                // (Of as many word counts, the later column: a line's
+                // last cell takes the rest of it.)
+                if (flex === null || set.size >= counts.get(flex).size) flex = n;
+            });
+        }
+        const pinned = fixed ? (r, n) => n !== flex && touching.has(n) && multiWord(typeOf(r, n)) : () => false;
+        const pinKey = (r, order) => order.filter(n => pinned(r, n)).map(n => `${n}=${r.cells[n].length}`).join(',');
         // One template line per shape: the indent and the first and last
         // columns a row has (#513). A column between them that some row of
         // the shape leaves empty is optional, so rows with empty cells are
@@ -5836,7 +6040,7 @@
             if (at.length === 0) return;
             all.push(r);
             // (Samples whose columns differ keep their own lines.)
-            const key = `${r.line.indent}|${c.set}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}`;
+            const key = `${r.line.indent}|${c.set}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}|${pinKey(r, c.names.filter(n => r.cells[n]))}`;
             if (!shapes.has(key)) shapes.set(key, { indent: r.line.indent, names: c.names.slice(at[0], at[at.length - 1] + 1), rows: [] });
             shapes.get(key).rows.push(r);
         }));
@@ -5849,6 +6053,10 @@
                 if (lit !== undefined) return { lit: w ? w.pre + lit + w.suf : lit };
                 const p = { name: uniqueNameOnce(g, n), type: typeOf(rows[0], n) };
                 if (!rows.every(r => r.cells[n])) p.opt = true;
+                if (!p.opt && pinned(rows[0], n)) {
+                    const k = rows[0].cells[n].length;
+                    if (rows.every(r => r.cells[n].length === k)) p.words = [k, k];
+                }
                 if (w && w.pre) p.prefix = w.pre;
                 if (w && w.suf) p.suffix = w.suf;
                 return p;
@@ -5868,7 +6076,7 @@
         const exact = new Map();
         const toExact = r => {
             const present = r.col.names.filter(n => r.cells[n]);
-            const key = `${r.line.indent}|${r.col.set}|${present.join(',')}`;
+            const key = `${r.line.indent}|${r.col.set}|${present.join(',')}|${pinKey(r, present)}`;
             if (!exact.has(key)) exact.set(key, { indent: r.line.indent, names: present, rows: [] });
             exact.get(key).rows.push(r);
         };
@@ -5921,7 +6129,7 @@
         // Lines with the same parts are one.
         const byKey = new Map();
         lines.filter(Boolean).concat([...exact.values()].map(e => lineOf(e.indent, e.names, e.rows))).forEach(tl => {
-            const key = tl.indent + '|' + tl.parts.map(p => (p.lit !== undefined ? '=' + p.lit : `${p.name}:${p.type}${p.opt ? '?' : ''}`)).join(' ');
+            const key = tl.indent + '|' + tl.parts.map(p => (p.lit !== undefined ? '=' + p.lit : `${p.name}:${p.type}${p.opt ? '?' : ''}${p.words ? p.words.join('-') : ''}`)).join(' ');
             if (byKey.has(key)) byKey.set(key, lineOf(tl.indent, tl.cols, byKey.get(key).rows.concat(tl.rows)));
             else byKey.set(key, tl);
         });
@@ -5933,7 +6141,12 @@
         // with no name), so its columns that hold no digit in any row take
         // only words with no digit. A row with an empty cell is then read
         // by its own line, not shifted into the empty column.
-        if (columned && !(budget && budget.out) && final.length > 1) narrowKinds(final, all, misread);
+        // In a fixed-width header table, the column kinds also hold on
+        // every line with an optional cell or a cell of several words
+        // (#513): a line can't see where a column starts, so a row of an
+        // unseen sample with an empty cell reads a column off unless the
+        // kinds stop it ("name=notconnect, status=1").
+        if (columned && !(budget && budget.out)) narrowKinds(final, all, misread, fixed ? t.instances.map(it => it.header).filter(Boolean) : null);
         // Two cells next to each other can misread a row of their own line:
         // the first, greedy, takes the next one's words ("Slow periodic
         // Collecting" | "distributing", #515). In a table of single-spaced
@@ -5948,6 +6161,23 @@
                     if (counts.length) p.words = [Math.min(...counts), Math.max(...counts)];
                 });
             });
+        }
+        // A row in doubt that a line reads otherwise in a column not in
+        // doubt (a name read as "John's", status "Office") is kept after
+        // all: the table is built again with it, so it gets a line of its
+        // own, or one set apart that gate 1 reports, never a silent shift.
+        const misled = budget && budget.out ? [] : doubted.filter(({ r, c }) => r.unsure && final.some(tl => {
+            const caps = simMatch(tl, r.line.raw.trimEnd());
+            if (caps === null) return false;
+            const got = new Map();
+            tl.parts.forEach((p, k) => p.lit === undefined && got.set(tl.cols[k], caps[got.size]));
+            return c.names.some(n => !r.unsure.has(n) && (got.get(n) || '') !== (r.cells[n] || []).join(' '));
+        }));
+        if (misled.length) {
+            // (Built twice at most: the second time, every row in doubt
+            // is kept if one still is misread.)
+            t.keep = new Set([...(t.keep || []), ...(t.keep ? doubted : misled).map(d => d.r.line)]);
+            return tableGroup(ctx, t);
         }
         const apart = orderLines(final, all, misread);
         const lineOut = tl => ({ indent: tl.indent, parts: tl.parts, src: tl.src });
@@ -5976,20 +6206,38 @@
      * "Twe2/0/32  monitoring  1  full  10G  SFP" (no name) is no row of
      * the line with a name, whose status holds no number. (A cell of
      * several words, a name or description, keeps its pattern: another
-     * sample's may hold a digit.) Changes the lines' parts in place.
+     * sample's may hold a digit.) heads, a header table's header lines:
+     * also every line with an optional cell or a cell of several words,
+     * which can read a row of an unseen sample a column off (#513),
+     * unless it would then read one of heads. Sets the lines'
+     * parts in place.
      */
-    function narrowKinds(lines, rows, misread) {
+    function narrowKinds(lines, rows, misread, heads = null) {
         const digit = new Map();
+        const letter = new Map();
         rows.forEach(r => Object.entries(r.cells).forEach(([n, v]) => {
             if (v && v.length) digit.set(n, digit.get(n) || v.some(w => /\d/.test(w)));
+            if (v && v.length) letter.set(n, letter.get(n) || v.some(w => /[A-Za-z]/.test(w)));
         }));
         lines.forEach(tl => {
-            if (!rows.some(r => misread(tl, r) !== null)) return;
-            tl.parts.forEach((p, k) => {
-                if (p.lit !== undefined || p.type !== 'word' || digit.get(tl.cols[k]) !== false) return;
-                p.type = 're';
-                p.re = '[^\\s\\d]+';
+            // (A line of one-word cells, none optional, reads a row's
+            // words by their place: it can't read one a column off.)
+            const loose = tl.parts.some(p => p.lit === undefined && (p.opt || multiWord(p.type)));
+            const own = rows.some(r => misread(tl, r) !== null);
+            if (!(heads && loose) && !own) return;
+            const was = tl.parts;
+            tl.parts = tl.parts.map((p, k) => {
+                if (p.lit !== undefined || p.type !== 'word' || digit.get(tl.cols[k]) !== false) return p;
+                // (For unseen rows, a column of placeholders only, "--",
+                // tells nothing of its kind.)
+                if (!own && !letter.get(tl.cols[k])) return p;
+                // (Only for unseen rows, the word stays untyped, with no
+                // digit: the later passes still type it from its values.)
+                return Object.assign({}, p, own ? { type: 're', re: '[^\\s\\d]+' } : { noDigit: true });
             });
+            // (Narrowed for unseen rows only, a line that would then read
+            // its table's header keeps its captures.)
+            if (!own && heads.some(h => simMatch(tl, h.raw.trimEnd()) !== null)) tl.parts = was;
         });
     }
 
@@ -6934,7 +7182,7 @@
         return GENERIC_RES.some(g => g.test(m ? m[1] : re));
     };
 
-    /** untypedPart: a capture with no type: a word, words, or a re() of any words. */
+    /** untypedPart: a capture with no type: a word (one with no digit too), words, or a re() of any words. */
     function untypedPart(p) {
         if (p.type === 're') return genericRe(p.re);
         return p.type === 'word' || multiWord(p.type);
