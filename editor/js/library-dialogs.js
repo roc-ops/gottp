@@ -698,7 +698,11 @@
             loaded = { text: String(t), fileName: '' };
             text.value = String(t);
         };
-        return { node, read, startVersion, setText };
+        /** setName fills the sample's name (the person can change it). */
+        const setName = (n) => {
+            name.value = String(n);
+        };
+        return { node, read, startVersion, setText, setName };
     }
 
     /**
@@ -927,6 +931,22 @@
         if (start && start.kind === 'single' && start.text) {
             sample.setText(start.text);
         }
+        if (start && start.kind === 'single' && start.name) {
+            sample.setName(start.name);
+        }
+        // The scratch input's other samples (#585), added after the parser
+        // with Add sample, at the first sample's version.
+        // They get no provenance the person didn't state (#585 review B1):
+        // only with this box ticked do they take the first sample's
+        // software version, as the person's assertion; never its evidence
+        // or hardware. Unticked, they aren't added.
+        const hasMore = !!(start && start.kind === 'single' && Array.isArray(start.more) && start.more.length);
+        const sameVersion = hasMore ? el('input', { type: 'checkbox', id: 'lib-new-parser-same-version' }) : null;
+        const moreNote = hasMore
+            ? el('div', { class: 'lib-field', id: 'lib-new-parser-more' },
+                el('p', { class: 'lib-muted', text: `The input has ${start.more.length} other sample${start.more.length === 1 ? '' : 's'} (${start.more.map(m => m.name).join(', ')}). Tick the box to add ${start.more.length === 1 ? 'it' : 'them'} after the parser, with Add sample, each unapproved, at the first sample's software version as your assertion (its evidence file and hardware are not copied). Leave it unticked to add none, then add each with + on the sample tabs, saying how its version is known.` }),
+                el('label', {}, sameVersion, el('span', { text: ` All the input's samples are from the same software version as the first sample` })))
+            : null;
 
         // What the parser reads: one command, or several (a multi-input
         // parser: a name and its Inputs rows, input name → full command).
@@ -1012,7 +1032,8 @@
         const commandBox = el('label', { class: 'lib-field', hidden: multi }, el('span', { text: 'Command: ' }), command);
         const sampleBox = el('details', { class: 'lib-first-sample', hidden: multi, open: start && start.kind === 'single' && start.text ? true : undefined },
             el('summary', { text: 'First sample (optional)' }),
-            sample.node);
+            sample.node,
+            moreNote);
         const syncKind = () => {
             const m = kindMulti.checked;
             multiBox.hidden = !m;
@@ -1041,7 +1062,7 @@
                 template: loadedTemplate !== null ? loadedTemplate : template.value,
             };
             if (!kindMulti.checked) {
-                return Object.assign(base, { command: command.value, sample: sample.read() });
+                return Object.assign(base, { command: command.value, sample: sample.read(), sameVersion: !!(sameVersion && sameVersion.checked) });
             }
             return Object.assign(base, {
                 kind: 'multi',

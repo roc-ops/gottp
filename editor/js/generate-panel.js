@@ -35,6 +35,7 @@
 
     const node = typeof module !== 'undefined' && module.exports;
     const GC = node ? require('./generate-core.js') : root.GenerateCore;
+    const Samples = node ? require('./samples.js') : root.EditorSamples;
 
     /**
      * The one model offered (#46 measured it). contextTokens is the context
@@ -1087,17 +1088,21 @@
     /**
      * failureRows lists a check's gate 1 (and gate 2) failures for the panel
      * and Problems: one row per failure, at its first sample line, with the
-     * input tab that shows that sample (inputOf maps sample → tab name).
+     * input tab that shows that sample (inputOf maps sample → tab name)
+     * and, for a scratch input with several samples (#585), which of its
+     * samples it is (sampleOf maps sample → the input's sample name).
      */
-    function failureRows(check, inputOf) {
+    function failureRows(check, inputOf, sampleOf) {
         if (!check) return [];
         const map = inputOf || {};
+        const smap = sampleOf || {};
         const rows = [];
         const add = (f, gate) => {
             const line = f.lines && f.lines.length ? f.lines[0] : (f.validation && f.validation.line) || 0;
             rows.push({
                 gate, rule: f.rule, message: f.message, sample: f.sample || '',
                 input: f.sample ? (map[f.sample] || f.sample) : '',
+                inputSample: f.sample ? (smap[f.sample] || '') : '',
                 line: line > 0 ? line : 0, lines: f.lines || [], templateLine: f.template_line || 0,
             });
         };
@@ -1107,18 +1112,50 @@
     }
 
     /**
-     * scratchSamples turns the scratch pad's inputs ({name: text}, in tab
-     * order) into samples for the generator: blank inputs left out, names
-     * made sample names (GenerateCore.normalizeSamples), and the map back
-     * to each input's tab.
-     * @returns {{samples: Array<{name, text, expect_empty}>, inputOf: {[sample]: string}}}
+     * rowTarget is where a failure row of the scratch pad goes: {input,
+     * sample, line}, or {error} when its input, or its sample of an input
+     * with several (#585), is gone since the check (deleted or renamed):
+     * the row then says so rather than show the line in another sample.
+     * tabs is the Input pane's (hasTab, hasSample).
+     */
+    function rowTarget(row, tabs) {
+        if (!tabs || !tabs.hasTab(row.input)) {
+            return { error: `Input "${row.input}" no longer exists; check again to update the failures.` };
+        }
+        if (row.inputSample && typeof tabs.hasSample === 'function' && !tabs.hasSample(row.input, row.inputSample)) {
+            return { error: `Sample "${row.input}/${row.inputSample}" no longer exists; check again to update the failures.` };
+        }
+        return { input: row.input, sample: row.inputSample || undefined, line: row.line };
+    }
+
+    /**
+     * scratchSamples turns the scratch pad's inputs into samples for the
+     * generator and gate 1: one sample set, as a library parser's samples
+     * are. inputs is {name: text} (one sample per input, as before #585)
+     * or {name: sample set} (EditorSamples: each input's samples, in
+     * order). Blank samples are left out, names made sample names
+     * (GenerateCore.normalizeSamples: a lone sample goes by its input's
+     * name, several by input-sample), with the maps back to each sample's
+     * input tab (inputOf) and, for an input with several, its sample
+     * (sampleOf).
+     * @returns {{samples: Array<{name, text, expect_empty}>, inputOf: {[sample]: string}, sampleOf: {[sample]: string}}}
      */
     function scratchSamples(inputs) {
-        const entries = Object.entries(inputs || {}).filter(([, t]) => String(t || '').trim() !== '');
-        const samples = GC.normalizeSamples(entries.map(([name, text]) => ({ name, text })));
+        const sets = {};
+        for (const [name, v] of Object.entries(inputs || {})) {
+            sets[name] = v && typeof v === 'object' && Array.isArray(v.samples) ? v : Samples.singleSet(typeof v === 'string' ? v : '');
+        }
+        const entries = Samples.sampleSetOf(sets);
+        const samples = GC.normalizeSamples(entries.map(e => ({ name: e.name, text: e.text })));
         const inputOf = {};
-        samples.forEach((s, i) => { inputOf[s.name] = entries[i][0]; });
-        return { samples, inputOf };
+        const sampleOf = {};
+        samples.forEach((s, i) => {
+            inputOf[s.name] = entries[i].input;
+            if (sets[entries[i].input].samples.length > 1) {
+                sampleOf[s.name] = entries[i].sample;
+            }
+        });
+        return { samples, inputOf, sampleOf };
     }
 
     /**
@@ -1399,12 +1436,14 @@
                 const guard = { files: guardFiles, paths: [`${entry.parser.path}/samples`] };
                 return { samples, inputOf, check, guard, command: entry.parser.command, key: `lib:${entry.parser.path}` };
             }
-            const inputs = this.app.inputTabs ? this.app.inputTabs.values() : (this.app.state.inputs || {});
-            const { samples, inputOf } = scratchSamples(inputs);
+            // Every input's samples are one sample set (#585).
+            const tabs = this.app.inputTabs;
+            const inputs = tabs ? (typeof tabs.sampleSets === 'function' ? tabs.sampleSets() : tabs.values()) : (this.app.state.inputs || {});
+            const { samples, inputOf, sampleOf } = scratchSamples(inputs);
             if (samples.length === 0) return { error: 'Type or paste CLI output into an input first.' };
             const check = { samples };
             if (this.schema) check.schema = this.schema.schema;
-            return { samples, inputOf, check, command: '', key: 'scratch' };
+            return { samples, inputOf, sampleOf, check, command: '', key: 'scratch' };
         }
 
         templateText() {
@@ -1593,7 +1632,7 @@
 
         /** load shows a checked candidate in Template (no question asked). */
         load(c, src) {
-            this.current = { candidate: c, check: c, generator: c.generator, inputOf: src.inputOf, key: src.key };
+            this.current = { candidate: c, check: c, generator: c.generator, inputOf: src.inputOf, sampleOf: src.sampleOf, key: src.key };
             this.schemaCheck = null;
             this.baseline = c.template;
             this.setTemplate(c.template);
@@ -1647,6 +1686,7 @@
             c.label = this.current.candidate.label;
             this.current.check = c;
             this.current.inputOf = src.inputOf;
+            this.current.sampleOf = src.sampleOf;
             this.showCheck();
         }
 
@@ -2037,7 +2077,7 @@
             const check = this.current && this.current.check;
             // A gate 2 failure is fixed in the Schema section: show it.
             if (check && check.gate2 && !check.gate2.passed && this.ui) this.ui.schemaSection.open = true;
-            this.setProblems(check ? failureRows(check, this.current.inputOf) : null);
+            this.setProblems(check ? failureRows(check, this.current.inputOf, this.current.sampleOf) : null);
             this.render();
         }
 
@@ -2056,7 +2096,12 @@
                     }
                     this.app.revealInput(null, row.line, 1);
                 } else {
-                    this.app.revealInput(row.input, row.line, 1);
+                    const to = rowTarget(row, this.app.inputTabs);
+                    if (to.error) {
+                        this.app.showNotification(to.error, 'warning');
+                    } else {
+                        this.app.revealInput(to.input, to.line, 1, to.sample);
+                    }
                 }
                 return;
             }
@@ -2262,7 +2307,7 @@
             // The template in Template: its verdict and failures.
             const check = this.current && this.current.check;
             const fresh = check && check.template === this.templateText();
-            const rows = fresh ? failureRows(check, this.current.inputOf) : [];
+            const rows = fresh ? failureRows(check, this.current.inputOf, this.current.sampleOf) : [];
             ui.verdict.className = 'gen-verdict';
             if (!this.current) {
                 ui.verdict.textContent = '';
@@ -2365,6 +2410,7 @@
         replaceWarning,
         failureRows,
         scratchSamples,
+        rowTarget,
         provenanceFor,
         statusText,
         GeneratePanel: typeof document !== 'undefined' ? GeneratePanel : undefined,

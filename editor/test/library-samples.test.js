@@ -595,6 +595,23 @@ test('New parser form: reads the identity, template and first sample; the sample
     assert.deepEqual(steps.newParserRequest(form).options, { platform: 'Other-OS', software_version: '9.1', command: 'show clock', template: '<group>\n{{ x }}\n</group>\n' });
 });
 
+test('New parser form from a scratch input of several samples (#585 review B1): the name is filled in, and "same software version" starts unticked', () => {
+    const { el, nodes } = fakeEl();
+    const start = { kind: 'single', template: 'T', text: 'a\n', name: 'r1', more: [{ from: 'r2', name: 'r2', text: 'b\n' }] };
+    const view = dialogs.newParserView(el, { platforms: [], start, template: 'T' });
+    assert.equal(byId(nodes, 'lib-new-parser-sample-name').value, 'r1');
+    const box = byId(nodes, 'lib-new-parser-same-version');
+    assert.ok(box, 'the box is there');
+    assert.equal(!!box.checked, false, 'unticked by default');
+    assert.equal(view.read().sameVersion, false);
+    box.checked = true;
+    assert.equal(view.read().sameVersion, true);
+    // With no other samples there is no box.
+    const one = fakeEl();
+    dialogs.newParserView(one.el, { platforms: [], start: { kind: 'single', template: 'T', text: 'a\n' } });
+    assert.equal(one.nodes.some(n => n.attrs && n.attrs.id === 'lib-new-parser-same-version'), false);
+});
+
 test('New parser form: a loaded template is kept byte for byte; typing replaces it', async () => {
     const { el, nodes } = fakeEl();
     const view = dialogs.newParserView(el, { loadText: async (f) => ({ text: f.text }) });

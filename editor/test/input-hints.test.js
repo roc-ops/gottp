@@ -225,15 +225,29 @@ test('groupKey is the same whatever the order', () => {
 
 // ---- the hint's text (#567: a hint only) -----------------------------------
 
-test('sameCommandHintText names the inputs and points to the library\'s samples', () => {
+test('sameCommandHintText names the inputs and says captures belong together as samples of one input (#585)', () => {
     const t = H.sameCommandHintText(['r1', 'r2', 'r3']);
     assert.match(t, /^r1, r2 and r3 look like captures of the same command\./);
     assert.match(t, /Inputs are for different commands or sources/);
-    assert.match(t, /captures of one command belong together as samples/);
-    assert.match(t, /gottp sample add/);
-    assert.match(t, /library's Samples/);
+    assert.match(t, /captures of one command belong together as samples of one input, each parsed on its own/);
     assert.doesNotMatch(t, /merge|#585|planned/i);
     assert.equal(H.listNames(['a', 'b']), 'a and b');
+    const m = H.sampleMoveText(['r1', 'r2', 'r3'], [{ from: 'r2', sample: 'sample-1', name: 'r2' }, { from: 'r3', sample: 'a', name: 'r3-a' }]);
+    assert.equal(m, 'Moved r2 and r3 into r1 as samples (r2, r3 as r3-a), each capture\'s text unchanged. Undo puts them back as separate inputs.');
+});
+
+test('problemChip and outputLabel name the sample of an input with several (#585), even with one input', () => {
+    const one = ['routes'];
+    assert.equal(H.problemChip({ kind: 'unmatched', input: 'routes', sample: 'r2', line: 2 }, one), null, 'one input, one sample: no chip');
+    const c = H.problemChip({ kind: 'unmatched', input: 'routes', sample: 'r2', line: 2 }, one, { routes: 2 });
+    assert.deepEqual(c, { kind: 'input', input: 'routes', index: 0, text: 'routes/r2', title: 'Input 1: routes, sample r2. Open it at line 2', sample: 'r2' });
+    // A sample named on an input of one sample is just the input.
+    assert.equal(H.problemChip({ kind: 'unmatched', input: 'v', sample: 'sample-1', line: 1 }, ['routes', 'v'], { routes: 2, v: 1 }).text, 'v');
+    assert.equal(H.outputLabel(one, 'routes', {}, ['routes']), null);
+    assert.deepEqual(H.outputLabel(one, 'routes', {}, ['routes'], { name: 'r2', index: 1, count: 3 }),
+        { text: 'Input routes, sample r2 (2 of 3)', index: 0, item: null, total: null });
+    assert.equal(H.outputLabel(['a', 'routes'], 'routes', {}, ['routes', 'a'], { name: 'r2', index: 1, count: 2 }).text,
+        'Input routes, sample r2 (2 of 2) → output item 1 of 2');
 });
 
 test('there is no merge API any more (#567: hint only)', () => {

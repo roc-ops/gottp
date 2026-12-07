@@ -1896,6 +1896,50 @@ body:not(.library-open) .library-empty {
     outline-offset: -1px;
 }
 
+/* An input's sample count on its tab (#585). */
+.tab-samples {
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: normal;
+}
+
+/* The sample strip (#585): the shown input's samples, under the input
+   tabs; in library mode, a single-command parser's samples. */
+.input-samples {
+    display: flex;
+    flex: none;
+    align-items: stretch;
+    gap: 2px;
+    min-width: 0;
+    padding: 3px 8px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    border-bottom: 1px solid var(--border-color);
+    background-color: var(--bg-secondary);
+}
+
+.input-samples[hidden] {
+    display: none;
+}
+
+.input-samples-label {
+    flex: none;
+    align-self: center;
+    margin-right: 6px;
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
+.input-samples .input-tab-label {
+    font-size: 11px;
+    padding: 1px 6px;
+}
+
+/* The input row in library mode: the parser's one input, not a button. */
+.input-tab.inert .input-tab-label {
+    cursor: default;
+}
+
 /* A multi-input parser's sample-set picker, before its capture tabs. */
 .input-set-picker {
     flex: none;
