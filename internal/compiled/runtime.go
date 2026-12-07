@@ -48,10 +48,13 @@ type Runtime struct {
 	yangValidator     *yang.Validator
 	validationResults map[string]*yang.ValidationResult // group name -> validation result
 	yangValidated     map[*compiler.CompiledGroup]bool  // groups with a validation result in this parse
-	keyFields         map[string][]string               // group name -> key field names (from keys= attribute)
-	recordedVars      map[string]interface{}            // global recorded variables (from record() function)
-	cerberus          *cerberusCache                    // the Cerberus schemas this parse checked
-	lookupOrders      *lookupOrderCache                 // the lookups' written key orders, for rlookup and gpvlookup
+	// yangCanon maps a map YANG validated (a copy, a merged dict's view)
+	// to the map in the results it stands for (canonOf).
+	yangCanon    mapTable[map[string]interface{}]
+	keyFields    map[string][]string    // group name -> key field names (from keys= attribute)
+	recordedVars map[string]interface{} // global recorded variables (from record() function)
+	cerberus     *cerberusCache         // the Cerberus schemas this parse checked
+	lookupOrders *lookupOrderCache      // the lookups' written key orders, for rlookup and gpvlookup
 	// saveDatumVars saves the <vars name> tags of the datum being parsed
 	// in a results map; datumMatched calls it on the first match saved in
 	// each results map of the datum while datumVarsPending is set.
@@ -1053,6 +1056,10 @@ type yangJob struct {
 	// incomplete reports the records that hold only some of their data
 	// (yang.Validator.ValidateRecords); nil when all are complete.
 	incomplete func(item int) bool
+	// secondary reports the fields whose findings may be dropped as
+	// copies of another check's (yang.RecordOptions.Secondary); nil for
+	// none.
+	secondary func(item int, field string) bool
 }
 
 // validateYANG runs the YANG validations of one top group's result. With
@@ -1073,7 +1080,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped}))
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1579,9 +1586,9 @@ func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, f
 
 	var jobs []yangJob
 	if fs.yang && len(fs.yangRecs) > 0 {
-		fs.merged.finish()
+		fs.merged.finish(r)
 		jobs = append(jobs, yangJob{key: group.Name, path: group.Attributes["yang"], name: group.Name, group: group,
-			data: oneMerged(fs.merged, group, fs.pathVals.restoreAll(fs.yangRecs), fs.yangRecs), loc: yangLocator(fs.yangSM)})
+			data: oneMerged(fs.merged, group, r.restoreAll(fs.pathVals, fs.yangRecs), fs.yangRecs), loc: yangLocator(fs.yangSM), secondary: fs.merged.secondary(group, fs.yangRecs)})
 	}
 
 	if pl.itemizes {
