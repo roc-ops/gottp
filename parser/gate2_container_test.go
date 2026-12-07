@@ -224,3 +224,32 @@ hostname {{ name }}
 		t.Fatalf("one value: want pass, got:\n%s", describe(res.Failures))
 	}
 }
+
+// Nothing gate 2 can't judge passes silently (#682 re-review): records of
+// a group bound to a container saved where its instances can't be told
+// apart are a warning, which fails gate 2; a path ending in a dynamic
+// segment has its instances checked at each key.
+func TestGate2ContainerUnjudgeableOrDynamic(t *testing.T) {
+	anon := `<group yang="` + shapeMod + `:system">
+hostname {{ name }}
+</group>
+`
+	res := gate2(t, fixture{template: anon, schema: shapeSchema, samples: map[string]string{"a": "hostname r1\nhostname r2\n"}})
+	fs := wantGate2Fail(t, res, parser.RuleYANGWarning)
+	if !strings.Contains(fs[0].Message, "Container 'system' at '_anonymous_'") || !strings.Contains(fs[0].Message, "can't be checked for one instance") {
+		t.Errorf("want the can't-be-checked warning, got %s", fs[0].Message)
+	}
+	if res := gate2(t, fixture{template: anon, schema: shapeSchema, samples: map[string]string{"a": "hostname r1\n"}}); !res.Passed {
+		t.Fatalf("anonymous, one record: want pass, got:\n%s", describe(res.Failures))
+	}
+
+	dyn := `<group name="sys.{{ name }}" yang="` + shapeMod + `:system">
+hostname {{ name }} mtu {{ mtu | to_int }}
+</group>
+`
+	res = gate2(t, fixture{template: dyn, schema: shapeSchema, samples: map[string]string{"a": "hostname r1 mtu 5\nhostname r1 mtu 6\n"}})
+	wantYANGError(t, res, shapeMod+":system", "", "Container 'system' is a list of 2 entries in the results at 'sys.r1'")
+	if res := gate2(t, fixture{template: dyn, schema: shapeSchema, samples: map[string]string{"a": "hostname r1 mtu 5\nhostname r2 mtu 6\n"}}); !res.Passed {
+		t.Fatalf("dynamic, a record per key: want pass, got:\n%s", describe(res.Failures))
+	}
+}

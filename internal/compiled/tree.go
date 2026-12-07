@@ -783,9 +783,6 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 	return nil
 }
 
-// noteYANG collects rec, a record of tg as it was parsed whose smRecord is
-// smr, for YANG validation: at the top group's path, or in the list of
-// tg's records under their parent record.
 // parentIndex is the index of the parent record a child group's record
 // is saved in, as its key in the validation results names it.
 func (t *treeRun) parentIndex(tg *treeGroup) int {
@@ -797,6 +794,9 @@ func (t *treeRun) parentIndex(tg *treeGroup) int {
 	return 0
 }
 
+// noteYANG collects rec, a record of tg as it was parsed whose smRecord is
+// smr, for YANG validation: at the top group's path, or in the list of
+// tg's records under their parent record.
 func (t *treeRun) noteYANG(tg *treeGroup, rec map[string]interface{}, smr *smRecord) {
 	if t.r.yangValidator == nil {
 		return

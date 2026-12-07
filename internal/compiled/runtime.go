@@ -1065,10 +1065,15 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		// A top group's list entries are counted per place in the
 		// results (yang_counts.go), not here.
 		counted := j.key == j.group.Name && r.yangCounted[j.group]
-		// A container's instances are checked in the results, after
-		// merges (yang_counts.go), not by counting the records.
+		// A shaped group's container instances are checked in the
+		// results, after merges (yang_counts.go), not by counting the
+		// records; so are a child's of a bound group, in that group's
+		// records. Any other group's records are counted.
+		ls := r.yangListsOf()
+		_, shaped := ls.shaped[j.group]
+		shaped = shaped || ls.underBound[j.group]
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: true}))
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}

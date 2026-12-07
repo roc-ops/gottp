@@ -254,9 +254,9 @@ type walker struct {
 	counted    bool // the caller counts the path's list entries (RecordOptions)
 	shaped     bool // the caller checks a container's instances (RecordOptions)
 	// shapeSeen holds the lists whose entries were checked as a field's
-	// value, by identity: records a "**" path merged share their child
+	// value, by identity (backing array and length): records a "**" path merged share their child
 	// data, which is checked once.
-	shapeSeen map[uintptr]bool
+	shapeSeen map[[2]uintptr]bool
 	config    bool // the data is configuration (RecordOptions.Config)
 	strict    bool // the data is RFC 7951 JSON exactly (RecordOptions.RFC7951)
 	// instance is RecordOptions.Instance, and root the validated path.
@@ -808,12 +808,12 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 				w.validateItem(nestedMap, childEntry, s.child(name, s.index))
 			} else if nestedArray, ok := value.([]interface{}); ok {
 				if len(nestedArray) > 0 {
-					id := reflect.ValueOf(nestedArray).Pointer()
+					id := [2]uintptr{reflect.ValueOf(nestedArray).Pointer(), uintptr(len(nestedArray))}
 					if w.shapeSeen[id] {
 						continue // checked already, in another record
 					}
 					if w.shapeSeen == nil {
-						w.shapeSeen = map[uintptr]bool{}
+						w.shapeSeen = map[[2]uintptr]bool{}
 					}
 					w.shapeSeen[id] = true
 				}

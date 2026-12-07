@@ -115,9 +115,10 @@ type yangLists struct {
 	// every entry holds an instance), and a child group's, whose records
 	// saved in one parent record are of one instance, unless a group
 	// above it is bound, whose check sees the child's data in its records
-	// already. Not checked: a group whose path ends in a dynamic segment,
-	// whose records each have a place of their own.
+	// already. A path ending in a dynamic segment has a place per key.
 	shaped map[*compiler.CompiledGroup]string
+	// underBound holds the groups with a bound group above them.
+	underBound map[*compiler.CompiledGroup]bool
 }
 
 // yangListsOf returns the YANG lists of the template's groups.
@@ -125,7 +126,7 @@ func (r *Runtime) yangListsOf() *yangLists {
 	if r.yangListInfo != nil {
 		return r.yangListInfo
 	}
-	ls := &yangLists{byPath: map[string]*yangList{}, shaped: map[*compiler.CompiledGroup]string{}}
+	ls := &yangLists{byPath: map[string]*yangList{}, shaped: map[*compiler.CompiledGroup]string{}, underBound: map[*compiler.CompiledGroup]bool{}}
 	r.yangListInfo = ls
 	if r.yangValidator == nil || r.compiled == nil {
 		return ls
@@ -133,12 +134,13 @@ func (r *Runtime) yangListsOf() *yangLists {
 	byKey := map[string]*yangList{}
 	var visit func(g *compiler.CompiledGroup, top, boundAbove bool)
 	visit = func(g *compiler.CompiledGroup, top, boundAbove bool) {
+		if boundAbove {
+			ls.underBound[g] = true
+		}
 		if p := g.Attributes["yang"]; p != "" && !boundAbove {
 			if name, underList, ok := r.yangValidator.ContainerOf(p); ok && (!top || !underList) {
-				if segs := topPathSegments(g); len(segs) > 0 && !dynPathVarRe.MatchString(segs[len(segs)-1]) {
-					ls.shaped[g] = name
-					ls.counting = true
-				}
+				ls.shaped[g] = name
+				ls.counting = true
 			}
 		}
 		if p := g.Attributes["yang"]; p != "" {
@@ -472,22 +474,23 @@ func plural(n int, one, many string) string {
 
 // checkYANGShape checks that each container the shaped groups at p bind
 // has one instance there: the results hold one dict at p, not a list
-// (#682). Where the results there can't be told (p.uncertain), it is not
-// checked; the records are still validated one by one.
+// (#682). Where that can't be told (p.uncertain, or the results there
+// aren't records) and the group saved more than one record there, it is a
+// warning that says why, which gate 2 counts as a failure: nothing it
+// can't judge passes silently. The records are validated one by one
+// besides.
 func (r *Runtime) checkYANGShape(p *yangPlace) {
-	if p.uncertain != "" {
-		return
-	}
-	list, ok := p.container[p.key].([]interface{})
-	if !ok {
-		return
-	}
+	ls := r.yangListsOf()
+	val := p.container[p.key]
+	list, isList := val.([]interface{})
+	_, isDict := val.(map[string]interface{})
+	records := isList
 	for _, item := range list {
 		if _, ok := item.(map[string]interface{}); !ok {
-			return // not records: an itemized value or a macro's result
+			records = false
+			break
 		}
 	}
-	ls := r.yangListsOf()
 	done := map[string]bool{}
 	for _, s := range p.saves {
 		name, ok := ls.shaped[s.group]
@@ -498,9 +501,11 @@ func (r *Runtime) checkYANGShape(p *yangPlace) {
 		done[path] = true
 		var mine []*yangSaves
 		var other *compiler.CompiledGroup
+		saved := 0
 		for _, x := range p.saves {
 			if x.group.Attributes["yang"] == path {
 				mine = append(mine, x)
+				saved += x.saved
 			} else if other == nil {
 				other = x.group
 			}
@@ -509,12 +514,31 @@ func (r *Runtime) checkYANGShape(p *yangPlace) {
 		if p.input != "" {
 			where += fmt.Sprintf(" of input '%s'", p.input)
 		}
-		msg := fmt.Sprintf("Container '%s' is a list of %d %s in the results %s, where YANG has one instance", name, len(list), plural(len(list), "entry", "entries"), where)
-		errs := other == nil
-		if errs {
-			msg += ": bind the list they are entries of, or save one record there"
+		why := p.uncertain
+		switch {
+		case why != "":
+		case isDict:
+			continue // one instance
+		case !isList:
+			why = "the results no longer hold the records there"
+		case !records:
+			why = "the results there hold values that are not records (an itemized value, or a macro's result that isn't a dict)"
+		}
+		errs := false
+		var msg string
+		if why != "" {
+			if saved <= 1 {
+				continue // one record makes at most one instance
+			}
+			msg = fmt.Sprintf("Container '%s' %s can't be checked for one instance: %s; the group saved %d records there", name, where, why, saved)
 		} else {
-			msg += fmt.Sprintf("; not an error, as group '%s', whose records may not be instances of this container, saves records there too", other.Name)
+			msg = fmt.Sprintf("Container '%s' is a list of %d %s in the results %s, where YANG has one instance", name, len(list), plural(len(list), "entry", "entries"), where)
+			errs = other == nil
+			if errs {
+				msg += ": bind the list they are entries of, or save one record there"
+			} else {
+				msg += fmt.Sprintf("; not an error, as group '%s', whose records may not be instances of this container, saves records there too", other.Name)
+			}
 		}
 		reported := map[string]bool{}
 		for _, x := range mine {
