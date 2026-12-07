@@ -1020,7 +1020,9 @@ func (w *writeback) rootGuard(data []byte) ([]byte, error) {
 // when no other software version uses that file, or every one that does
 // accepts the value in this write too, or the write is confirmed
 // command-wide. A new acceptance of a shared file is held to the same
-// rule.
+// rule. One of manifest.yaml stands for the existing command.yaml or
+// templates.yaml acceptances of its kind and value, and keeps their
+// files (#703); only a new value goes to command.yaml.
 func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byte) error {
 	cdir := p.commandDir()
 	gf, err := guard.ParseFile(data)
@@ -1073,11 +1075,19 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 		_, ok := cg.had[acceptanceKey(acc)]
 		return ok
 	}
+	// Two entries landing on one acceptance (a parser-scope one
+	// expanded onto a file, and that file's own, say) are one when they
+	// say the same; else the write is refused rather than one dropped.
+	var clash error
 	add := func(acc guard.Acceptance) {
 		k := acceptanceKey(acc)
-		if _, seen := gw.recs[k]; !seen {
+		prev, seen := gw.recs[k]
+		switch {
+		case !seen:
 			gw.recs[k] = acc
 			gw.order = append(gw.order, k)
+		case !sameDecision(prev, acc) && clash == nil:
+			clash = fmt.Errorf("%s/%s: two of its entries write the acceptance of %s %q %s differently (reason %q, accepted_by %q; reason %q, accepted_by %q): write them alike", in.vdir, parser.GuardFile, acc.Kind, acc.Value, scopeText(acc.Scope), prev.Reason, prev.AcceptedBy, acc.Reason, acc.AcceptedBy)
 		}
 	}
 	for _, acc := range gf.Accepted {
@@ -1108,6 +1118,25 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 			}
 			continue
 		}
+		if acc.Scope == parser.ManifestFile {
+			// The view shows command.yaml's and templates.yaml's
+			// acceptances as manifest.yaml (#703): an existing one
+			// keeps its own file, and only a new one goes to
+			// command.yaml.
+			if ms := manifestAcceptances(cg.orig, acc); len(ms) > 0 {
+				shown := ms[0]
+				shown.Scope = acc.Scope
+				for _, m := range ms {
+					a := acc
+					if sameDecision(acc, shown) {
+						a = m // as the view showed it: each kept as it was
+					}
+					a.Scope = m.Scope
+					add(a)
+				}
+				continue
+			}
+		}
 		acc.Scope = p.realRel(acc.Scope)
 		if !had(acc) {
 			if cw := w.mayAccept(in, p, acc.Scope, acc); cw != nil {
@@ -1116,8 +1145,26 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 		}
 		add(acc)
 	}
+	if clash != nil {
+		return clash
+	}
 	cg.writes = append(cg.writes, gw)
 	return nil
+}
+
+// manifestAcceptances returns the acceptances of the library's command
+// guard.yaml (orig, in its order) that a view acceptance of manifest.yaml
+// stands for: those of command.yaml and templates.yaml with its kind and
+// value. The first is the one the view shows (commandGuardView keeps the
+// first of each).
+func manifestAcceptances(orig []guard.Acceptance, acc guard.Acceptance) []guard.Acceptance {
+	var out []guard.Acceptance
+	for _, o := range orig {
+		if (o.Scope == CommandFile || o.Scope == TemplatesFile) && o.Kind == acc.Kind && o.Value == acc.Value {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // cmdGuard is a command's guard.yaml in a write: as the library has it
