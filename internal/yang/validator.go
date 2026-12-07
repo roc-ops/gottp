@@ -437,6 +437,14 @@ func (w *walker) validate(data interface{}, yangPath string) {
 		if e := levelError(d, schemaEntry, yangPath, w.group); e != nil {
 			result.Valid = false
 			result.Errors = append(result.Errors, e)
+		} else if len(d) > 1 && isContainer(schemaEntry) && !w.recordsSpread(schemaEntry) {
+			// #682: a container has one instance, so one record; the
+			// records are still checked one by one below. (A level error
+			// already says the path names the container, not its list.)
+			result.Valid = false
+			result.Errors = append(result.Errors, &ValidationError{GroupName: w.group, Path: yangPath, Message: fmt.Sprintf(
+				"YANG path '%s' names container '%s', which holds one instance, but the group has %d records: bind a list, or make the group match once",
+				yangPath, schemaEntry.Name, len(d))})
 		}
 		for i, item := range d {
 			w.validateItem(item, schemaEntry, scope{path: yangPath, index: i, item: i})
@@ -773,12 +781,22 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 			}
 		}
 
-		// Recursively validate nested objects
+		// Recursively validate nested objects. A value of the wrong shape
+		// is an error, never skipped (#682); RFC 7951 data had
+		// checkEncoding say so already.
 		if childEntry.Dir != nil {
 			if nestedMap, ok := value.(map[string]interface{}); ok {
 				w.validateItem(nestedMap, childEntry, s.child(name, s.index))
-			} else if nestedArray, ok := value.([]interface{}); ok && childEntry.ListAttr != nil {
-				// Validate list items
+			} else if nestedArray, ok := value.([]interface{}); ok {
+				if isContainer(childEntry) {
+					noun := "entries"
+					if len(nestedArray) == 1 {
+						noun = "entry"
+					}
+					w.fail(s, name, fmt.Sprintf("Field '%s' is a container, which holds one instance, but its value is a list of %d %s", name, len(nestedArray), noun)+s.inItem())
+				}
+				// Validate the entries, of a list or (wrongly) of a
+				// container alike.
 				var entries []map[string]interface{}
 				var indices []int
 				for i, item := range nestedArray {
@@ -786,11 +804,19 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 						w.validateItem(itemMap, childEntry, s.child(name, i))
 						entries = append(entries, itemMap)
 						indices = append(indices, i)
+					} else {
+						w.fail(s, name, fmt.Sprintf("Field '%s' entry [%d] has %s, expected an object", name, i, jsonKind(item))+s.inItem())
 					}
 				}
 				if childEntry.IsList() {
 					w.checkUnique(s, name, childEntry, entries, indices, false)
 				}
+			} else {
+				what := "a container"
+				if childEntry.IsList() {
+					what = "a list"
+				}
+				w.fail(s, name, fmt.Sprintf("Field '%s' is %s, but its value has %s, expected an object", name, what, jsonKind(value))+s.inItem())
 			}
 		}
 	}
@@ -1393,4 +1419,28 @@ func levelError(items []map[string]interface{}, entry *yang.Entry, yangPath, gro
 		msg += fmt.Sprintf(": did you mean %s?", strings.Join(suggestions, " or "))
 	}
 	return &ValidationError{GroupName: groupName, Path: yangPath, Message: msg}
+}
+
+// isContainer reports whether e is a container: a node with children that
+// is not a list (nor a choice or case, which aren't data nodes).
+func isContainer(e *yang.Entry) bool {
+	return e.Dir != nil && e.ListAttr == nil && !e.IsChoice() && !e.IsCase()
+}
+
+// jsonKind names the JSON kind of a decoded value, for a message.
+func jsonKind(v interface{}) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "a string"
+	case bool:
+		return "a boolean"
+	case map[string]interface{}:
+		return "an object"
+	case []interface{}, []map[string]interface{}:
+		return "an array"
+	default:
+		return fmt.Sprintf("a number (%T)", v)
+	}
 }

@@ -302,7 +302,11 @@ func TestPatternRE2CannotExpressIsReported(t *testing.T) {
 		{"xml-name": "b", "block": "b"},
 	}
 	r := v.Validate(items, "t-pat:c", "g")
-	assertValid(t, r) // unknown, not wrong
+	// Unknown, not wrong: the only error is that c, a container, has two
+	// records (#682).
+	if len(r.Errors) != 1 || !strings.Contains(r.Errors[0].Message, "names container 'c', which holds one instance, but the group has 2 records") {
+		t.Errorf("want only the container's record count error, got: %s", formatErrors(r))
+	}
 	for _, field := range []string{"xml-name", "block"} {
 		n := 0
 		for _, w := range r.Warnings {
