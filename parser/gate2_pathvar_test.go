@@ -403,3 +403,35 @@ func wantFindingMsg(t *testing.T, res *parser.Gate2Result, msg string) {
 	}
 	t.Fatalf("want a finding mentioning %q, got:\n%s", msg, describe(res.Failures))
 }
+
+// The parent's finding about an entry of a child's dynamic map is at the
+// line the bad key or value came from, the child record's, never the
+// parent record's line (which doesn't hold it); with no such line, it
+// has none.
+func TestGate2DynamicPathVarParentFindingLine(t *testing.T) {
+	for _, tc := range []struct {
+		name, template string
+	}{
+		{"bound child", `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="port.{{ id }}" yang="` + pvSys + `/port">
+  port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+</group>
+`},
+		{"unbound child", `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="port.{{ id }}">
+  port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+</group>
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := gate2(t, fixture{template: tc.template, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 300 rx 6\n"}})
+			wantGroupFindingAt(t, res, "system", "id", "out of range", 3)
+			res = gate2(t, fixture{template: tc.template, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 99999\n  port 4 rx 6\n"}})
+			wantGroupFindingAt(t, res, "system", "rx", "out of range", 2)
+		})
+	}
+}
