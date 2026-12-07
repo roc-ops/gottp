@@ -104,6 +104,8 @@ func (r *Runtime) finishParse(run *Runtime) {
 // publishParse publishes run's outputs on r for GetValidationResults and
 // GetKeyFields.
 func (r *Runtime) publishParse(run *Runtime) {
+	// Any "_" key checks still pending (yang_nullkey.go).
+	run.checkNullKeys()
 	if run.releaseParse != nil {
 		run.releaseParse()
 	}

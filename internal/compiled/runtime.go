@@ -1047,7 +1047,6 @@ func (r *Runtime) finishGroup(finish groupFinish) (interface{}, error) {
 		return nil, err
 	}
 	r.validateYANG(jobs)
-	r.checkNullKeys()
 	return result, nil
 }
 

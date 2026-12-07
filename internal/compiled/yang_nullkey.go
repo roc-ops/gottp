@@ -28,10 +28,13 @@ import (
 // macro's) is the record's, not the path's: it gets the usual message.
 // A check that sees a noted key (the dict a "**" path merged into, a
 // parent group's record, a lineless group's map) reports it with the path
-// message (nullKeyMessage). A bound group whose records merge into the
+// message (nullKeyMessage) while the dict still holds the value the path
+// made, compared by identity: a later save of a record's own "_" into the
+// dict makes it the record's. A bound group whose records merge into the
 // dict that holds the key ("system._", "system._*") validates its records
 // as they were parsed, which don't hold it, so the dict's key is checked
-// for it besides (nullChecks, checkNullKeys); when a check above also
+// for it besides, once every record is saved (nullChecks, checkNullKeys);
+// when a check above also
 // sees it, the copy is dropped (yang.DedupeResults).
 //
 // A key outside every bound group's data isn't checked, as gate 2 checks
@@ -39,9 +42,31 @@ import (
 // the node the group binds, and "system._._" puts it in system, above the
 // list its records form at system["_"].
 
-// nullKeyOwner is the group whose path made a dict's "_" key.
+// nullKeyOwner is the group whose path made a dict's "_" key, and the
+// identity of the value the save made for it (nullValueID): the key is the
+// path's only while the dict holds that same value. A later save of a
+// record's own "_" into the dict replaces it, and the key is then the
+// record's.
 type nullKeyOwner struct {
 	group string
+	id    uintptr
+}
+
+// nullValueID is the identity of a "_" value a null segment can make (a
+// dict, or a list for "_*"), and false for any other value, which is a
+// record's own (a capture, a macro's). listToDictFwd gives an empty "_"
+// list a backing array of its own, so its identity is unique.
+func nullValueID(v interface{}) (uintptr, bool) {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		return mapID(t), true
+	case []interface{}:
+		if cap(t) == 0 {
+			return 0, false
+		}
+		return reflect.ValueOf(t).Pointer(), true
+	}
+	return 0, false
 }
 
 // nullCheck is the check of the "_" key of holder for a bound group whose
@@ -122,15 +147,15 @@ func (r *Runtime) noteNullKeys(group *compiler.CompiledGroup, key, yangPath stri
 		if holder == nil {
 			continue
 		}
-		v, ok := holder["_"]
+		id, ok := nullValueID(holder["_"])
 		if !ok {
-			continue
+			continue // no "_", or the record's own value
 		}
-		if pre.hasOwn && reflect.DeepEqual(v, pre.own) {
-			continue // the record's own "_", which the save kept
+		if own, isID := nullValueID(pre.own); pre.hasOwn && isID && own == id {
+			continue // the record's own "_" dict or list, which the save kept
 		}
 		if _, ok := r.yangNull.get(holder); !ok {
-			r.yangNull.set(holder, &nullKeyOwner{group: group.Name})
+			r.yangNull.set(holder, &nullKeyOwner{group: group.Name, id: id})
 		}
 		// The group's records merge into holder when no key follows the
 		// segment.
@@ -163,12 +188,17 @@ func (r *Runtime) nullKeyMessage(holder map[string]interface{}) string {
 	if !ok {
 		return ""
 	}
+	if id, ok := nullValueID(holder["_"]); !ok || id != o.id {
+		return "" // a later save put the record's own "_" there
+	}
 	return fmt.Sprintf("Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group '%s', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema", o.group)
 }
 
-// checkNullKeys runs the pending nullChecks whose dict still holds its
-// "_" key, adding their findings to the validation results, merged once
-// per key.
+// checkNullKeys runs the pending nullChecks whose dict still holds the
+// "_" value the path made, adding their findings to the validation
+// results, merged once per key. It runs once every record is saved (with
+// the entry counts, before outputs), so a later save of a record's own "_"
+// into the dict is seen.
 func (r *Runtime) checkNullKeys() {
 	if r.yangValidator == nil || len(r.nullChecks) == 0 {
 		return
@@ -177,9 +207,6 @@ func (r *Runtime) checkNullKeys() {
 	byKey := map[string]*yang.ValidationResult{}
 	var keys []string
 	for _, c := range r.nullChecks {
-		if _, ok := c.holder["_"]; !ok {
-			continue
-		}
 		msg := r.nullKeyMessage(c.holder)
 		if msg == "" {
 			continue

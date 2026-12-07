@@ -1453,6 +1453,11 @@ func listToDictFwd(parts []pathPart, ik *IntKeys) (map[string]interface{}, error
 	var inner interface{}
 	if parts[0].formatter == "*" && len(parts) == 1 {
 		inner = []interface{}{}
+		if name == "_" {
+			// A backing array of its own, so the stray "_" list a null
+			// segment makes has an identity (nullValueID).
+			inner = make([]interface{}, 0, 1)
+		}
 	} else {
 		sub, err := listToDictFwd(parts[1:], ik)
 		if err != nil {
