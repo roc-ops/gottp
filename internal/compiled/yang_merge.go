@@ -131,17 +131,27 @@ func (ms yangMerges) finish(r *Runtime) {
 // yang.DedupeResults may drop this check's findings as copies. Nil when
 // no record is a view.
 func (ms yangMerges) secondary(g *compiler.CompiledGroup, recs []map[string]interface{}) func(int, string) bool {
+	// The views that held something before, by identity: one lookup per
+	// record, not a scan of g's maps (#723), which a dynamic path makes
+	// one per record.
+	var views mapTable[*yangMerge]
+	for _, ent := range ms[g] {
+		if len(ent.v.pre) > 0 {
+			views.set(ent.v.view, ent.v)
+		}
+	}
+	if len(views) == 0 {
+		return nil
+	}
 	var pre []map[string]interface{}
 	var into []map[string]interface{}
 	for i, m := range recs {
-		for _, ent := range ms[g] {
-			if mapID(ent.v.view) == mapID(m) && len(ent.v.pre) > 0 {
-				if pre == nil {
-					pre = make([]map[string]interface{}, len(recs))
-					into = make([]map[string]interface{}, len(recs))
-				}
-				pre[i], into[i] = ent.v.pre, ent.v.into
+		if e, ok := views.get(m); ok {
+			if pre == nil {
+				pre = make([]map[string]interface{}, len(recs))
+				into = make([]map[string]interface{}, len(recs))
 			}
+			pre[i], into[i] = e.pre, e.into
 		}
 	}
 	if pre == nil {
