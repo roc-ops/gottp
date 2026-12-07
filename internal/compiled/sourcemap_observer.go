@@ -54,8 +54,13 @@ type smObserver struct {
 	// unused are, with detail, the matches no record took (addUnused).
 	unused []smUnused
 	// mergeDrops are, with detail, the fields "**" merges dropped from
-	// records (noteMergeDrops, #708).
+	// records (noteMerge, #708).
 	mergeDrops []recordDrops
+	// overwrites are, with detail, the values "_" merges replaced
+	// (noteMerge, #715), and writers, by dict, the record that last
+	// wrote each field into it and the value it wrote.
+	overwrites []recordOverwrite
+	writers    mapTable[map[string]fieldWriter]
 }
 
 // smUnused is a match no record took (SourceMap.Unused).
@@ -178,6 +183,10 @@ type smRecord struct {
 	// the fields of the map YANG validates for it (yangMerges): each at
 	// the record that put its value there, this one or a later one.
 	owners map[string]*smRecord
+	// vals is, with detail, for a record of a group that may change its
+	// values (groupMayChange), a copy of the record as it was saved, so
+	// dropSource can tell a field holding a value from a line that lost it.
+	vals map[string]interface{}
 }
 
 // position is where the record's field came from: the last of its matches
@@ -541,8 +550,17 @@ func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string)
 
 	o.aliasMacroRenames(root)
 	var mergeDropped map[*smMatch][]MergeDrop
+	var overwritten map[*smMatch][]MergeOverwrite
 	if o.detail {
 		mergeDropped = o.resolveMergeDrops(pathOf)
+		overwritten = o.resolveOverwrites(pathOf, func(rec *smRecord, dict map[string]interface{}) (string, bool) {
+			if results := resultsFor(rec); results != nil && mapID(results) == mapID(dict) {
+				return "", true
+			}
+			t := tableFor(rec)
+			p, ok := t[mapID(dict)]
+			return p, ok
+		})
 	}
 
 	for _, m := range o.matches {
@@ -566,7 +584,7 @@ func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string)
 			if sourceMap.Detail == nil {
 				sourceMap.Detail = make(map[*MatchMapping]*MatchDetail)
 			}
-			sourceMap.Detail[mm] = &MatchDetail{Group: m.group, Dropped: droppedVars(m, o.dropped[m], root), MergeDropped: mergeDropped[m]}
+			sourceMap.Detail[mm] = &MatchDetail{Group: m.group, Dropped: droppedVars(m, o.dropped[m], root), MergeDropped: mergeDropped[m], MergeOverwritten: overwritten[m]}
 		}
 	}
 }

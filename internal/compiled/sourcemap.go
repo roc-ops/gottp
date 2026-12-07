@@ -47,6 +47,10 @@ type MatchDetail struct {
 	// that a "**" path's merge dropped in favour of a different value the
 	// dict already held (#708), in field order; nil when none.
 	MergeDropped []MergeDrop
+	// MergeOverwritten lists the values of the match's captured variables
+	// that a "_" path's merge replaced with a different value from a later
+	// record (#715), in field order; nil when none.
+	MergeOverwritten []MergeOverwrite
 }
 
 // InputSourceMap contains source mapping for a single input
