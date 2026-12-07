@@ -542,6 +542,7 @@ Submodules are accepted. A submodule is registered under its `belongs-to` module
 
 - A path that doesn't exist is an error too (`YANG path not found: ...`).
 - A prefix that several loaded modules use is an error in a path. Use the module name instead.
+- A path with no prefix (`interfaces/interface`) is looked up in every loaded module. It works when exactly one module has it. When several do, it is an error that names them (`path 'interfaces/interface' resolves in more than one module (a, b): add a module prefix, ...`), so it never depends on which module is tried first.
 
 ### Results
 

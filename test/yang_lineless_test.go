@@ -381,40 +381,45 @@ lom {{ id | to_int }} {{ v | to_int }}
 }
 
 // #711 round 3, B7: findings are the same only at the same resolved
-// schema node. Two modules define the same unprefixed paths (m1 int16, m2
-// string); which one an unprefixed path resolves to is random. Whenever
-// the lineless check resolved to m1 (it reports mtu), b is reported too.
+// schema node. Two modules define the same paths (m1: mtu and inner/b
+// int16; m2: mtu string, inner/b int16). Unprefixed, the paths resolve in
+// both and are refused, the same on every run (#716; before, the module
+// was picked at random). Prefixed to different modules, the lineless check
+// (m1) and the child (m2) report b with the same messages at different
+// schema nodes, and dedup keeps both: they aren't the same finding.
 func TestYANGLinelessUnprefixedCoversNothing(t *testing.T) {
 	const m1 = `module m1 { yang-version 1.1; namespace "urn:m1"; prefix m1;
   container system { config false; container limits { leaf mtu { type int16; } container inner { leaf b { type int16; } } } } }`
 	const m2 = `module m2 { yang-version 1.1; namespace "urn:m2"; prefix m2;
-  container system { config false; container limits { leaf mtu { type string; } container inner { leaf b { type string; } } } } }`
+  container system { config false; container limits { leaf mtu { type string; } container inner { leaf b { type int16; } } } } }`
 	mods := map[string]string{"m1": m1, "m2": m2}
-	const tpl = `<group name="system.limits" yang="system/limits">
-<group name="inner" yang="system/limits/inner">
+	const tpl = `<group name="system.limits" yang="%ssystem/limits">
+<group name="inner" yang="%ssystem/limits/inner">
   b {{ b }}
 </group>
 <group name="_">
   mtu {{ mtu }}
 </group>
 </group>`
-	m1Runs := 0
-	for i := 0; i < 300; i++ {
-		got := strings.Join(findings(t, tpl, mods, one("  b zzz\n  mtu zzz\n")), "\n")
-		if !strings.Contains(got, "E system.limits mtu ") {
-			continue // the lineless check resolved to m2, where both are strings
-		}
-		m1Runs++
-		// b, an int16 in m1, is reported: by the lineless check, or by
-		// the child when it resolved to m1 too (the lineless check's copy
-		// then dropped).
-		if !strings.Contains(got, " b Field 'b' has invalid type string, expected int16") {
-			t.Fatalf("run %d: the lineless check (m1) reported mtu but not b:\n%s", i, got)
-		}
+	for i := 0; i < 50; i++ {
+		wantFindings(t, fmt.Sprintf(tpl, "", ""), mods, one("  b zzz\n  mtu zzz\n"),
+			"E inner[0]  YANG path not found: path 'system/limits/inner' resolves in more than one module (m1, m2): add a module prefix, such as 'm1:system/limits/inner'",
+			"E system.limits  YANG path not found: path 'system/limits' resolves in more than one module (m1, m2): add a module prefix, such as 'm1:system/limits'")
 	}
-	if m1Runs == 0 {
-		t.Fatal("the lineless check never resolved to m1")
-	}
+	wantFindings(t, fmt.Sprintf(tpl, "m1:", "m2:"), mods, one("  b zzz\n  mtu zzz\n"),
+		"E inner[0] b Field 'b' has invalid type string, expected int16",
+		"E inner[0] b Field 'b' value is out of range",
+		"E system.limits b Field 'b' has invalid type string, expected int16",
+		"E system.limits b Field 'b' value is out of range",
+		"E system.limits mtu Field 'mtu' has invalid type string, expected int16",
+		"E system.limits mtu Field 'mtu' value is out of range")
+	// Control: both at m1, the same node; the lineless check's copy of b
+	// is dropped for the child's.
+	wantFindings(t, fmt.Sprintf(tpl, "m1:", "m1:"), mods, one("  b zzz\n  mtu zzz\n"),
+		"E inner[0] b Field 'b' has invalid type string, expected int16",
+		"E inner[0] b Field 'b' value is out of range",
+		"E system.limits mtu Field 'mtu' has invalid type string, expected int16",
+		"E system.limits mtu Field 'mtu' value is out of range")
 }
 
 // Prefixed paths naming the same node in other forms (an augment's

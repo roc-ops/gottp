@@ -700,7 +700,7 @@ Every allowed feature except `yang` gives the same output in gottp and Python TT
 | Rule | Fails when |
 |---|---|
 | `schema-module` | `schema.yang` doesn't load on its own: a syntax error, an unknown type, an import (a standalone schema imports nothing), or anything but exactly one `module` statement. Gate 2 then validates no sample. |
-| `schema-binding` | No group binds to the schema's module with `yang="<module>:<path>"`, a `yang=` names another module, or a data group is neither bound with `yang=` nor inside a bound group (so some output would go unchecked). Void groups make no output and don't count. Only the outermost uncovered group is reported. |
+| `schema-binding` | No group binds to the schema's module with `yang="<module>:<path>"`, a `yang=` names another module or has no module prefix, or a data group is neither bound with `yang=` nor inside a bound group (so some output would go unchecked). Void groups make no output and don't count. Only the outermost uncovered group is reported. |
 | `yang-error` | The output breaks the schema: a missing mandatory leaf, a value outside its type, a path that names no node. |
 | `yang-warning` | YANG validation warns about the output: a field the schema doesn't define, a list entry without its key. |
 | `empty-output` | No bound group made a record from the sample (the output is `[{}]`, or `[]` for a 0-byte sample), so nothing in it was checked, and the sample isn't marked `expect_empty`. For a multi-input parser it is judged per input: an input's element of the output has no record and the sample's `expect_empty` doesn't list the input (the failure carries `input`). |
