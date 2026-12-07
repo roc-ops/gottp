@@ -186,6 +186,12 @@ type SampleRecord struct {
 	// for approved_with; absent from added_with when the gottp that added
 	// the sample had no version (a development build).
 	GottpVersion string `yaml:"gottp_version,omitempty"`
+	// Binding is, in a library, the number of the binding to a standard
+	// YANG model the parser pointed at (BindingRecord.Number); 0 (absent)
+	// for any other parser, and in a record written before gottp kept
+	// it. A check tells a binding changed in place (the same number, now
+	// another digest) from a version repointed to another binding by it.
+	Binding int `yaml:"binding,omitempty"`
 }
 
 // recordOf is the record of p as it is now, as gottp version.
@@ -195,6 +201,9 @@ func recordOf(p *Parser, gottpVersion string) *SampleRecord {
 		r.SchemaDigest = TemplateDigest(p.Schema)
 	} else if p.Bound() {
 		r.SchemaDigest = TemplateDigest(BindingText(p.Manifest.Binding))
+		if p.BindingRecord != nil {
+			r.Binding = p.BindingRecord.Number
+		}
 	}
 	return r
 }
@@ -205,6 +214,9 @@ func (r *SampleRecord) validate(at string, versionRequired bool) error {
 	}
 	if !digestRe.MatchString(r.TemplateDigest) {
 		return fmt.Errorf("%s.template_digest %q must be sha256: and 64 lowercase hex digits", at, r.TemplateDigest)
+	}
+	if r.Binding < 0 || r.Binding > 0 && r.SchemaDigest == "" {
+		return fmt.Errorf("%s.binding %d: a binding number is 1 or more, and goes with the binding's schema_digest", at, r.Binding)
 	}
 	if r.SchemaDigest != "" && !digestRe.MatchString(r.SchemaDigest) {
 		return fmt.Errorf("%s.schema_digest %q must be sha256: and 64 lowercase hex digits", at, r.SchemaDigest)

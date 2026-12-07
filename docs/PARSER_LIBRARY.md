@@ -197,7 +197,15 @@ bindings:
 
 A `yang=` naming a module the binding doesn't pin is a `schema-binding` failure, and so is a data group no bound group covers. Gate 1 and the approved-output compare are unchanged. A sample's `added_with` and `approved_with` record, as the `schema_digest` of a bound parser, the digest of its binding (one `<name>@<revision> <sha256>` line per module, sorted), so a new binding classifies a failure as a schema change.
 
-**A binding edited in place is caught.** A hand edit to `bindings.yaml` would move every software version on that binding unseen. So in a library, a sample whose `approved_with.schema_digest` is the digest of no binding and no schema revision the command has now fails its compare with `binding-changed`, naming the binding number and saying it changed since approval. The fix is to put the binding back and give the new modules a new binding number (`gottp schema bind`); a version repointed to another binding or revision isn't caught by this (its approval was against something the command still has) and is classified as a schema change, as before.
+**A binding edited in place is caught.** A hand edit to `bindings.yaml` would move every software version on that binding unseen. So in a library, approving a sample of a bound version records the binding's number with its digest (`approved_with.binding: N` next to `schema_digest`), and the check compares them with the binding the version points at now:
+
+- the same number with another digest is `binding-changed`, a failure of the sample's compare naming the binding number and saying it changed since approval: binding N was edited in place, whether or not its old content was kept under another number, and two bindings swapped are each caught. The fix is to put the binding back and give the new modules a new binding number (`gottp schema bind`);
+- another number is a repoint (the version moved to another binding, as `gottp schema bind` does), classified as a schema change, as before;
+- an approval from before the number was recorded (no `binding`) keeps the earlier rule: it fails only when its digest is the digest of no binding and no schema revision the command has now, so a kept copy or a swap gets past it until the sample is approved again.
+
+Two limits remain. Editing `bindings.yaml` and the samples' `approved_with` together is forging an approval: it changes the record the check trusts, and nothing short of a signature catches it (the library's history, such as git, shows it). And a binding with no approved sample has nothing to compare: editing it moves its software versions unseen, as editing a draft schema revision with no approved sample does.
+
+**One sha256 per module revision.** Across the whole library, the library's `yang/` copy of a module revision and every binding that pins it (in any command's `bindings.yaml`, and so every bound parser's manifest, which the loader writes from them) have one sha256: two different ones for one `name@revision` are a load error naming both. A schema bundle refuses two for one module revision too. Two bindings of one command with identical modules are a load warning: one is enough.
 
 **`gottp schema bind`** creates bindings (a person step on the command line; the MCP server never binds, and the editor shows a binding but doesn't make one):
 
@@ -288,7 +296,8 @@ Identity:
 | Field | Required | Meaning |
 |---|---|---|
 | `template_digest` | yes | `sha256:` and the SHA-256 of `template.ttp`'s bytes, as failure reports write `template_digest`. |
-| `schema_digest` | no | The same for `schema.yang`; absent when the parser had no schema. |
+| `schema_digest` | no | The same for `schema.yang`, or for a parser [bound to a standard model](#standard-models-bindings) the digest of its binding; absent when the parser had neither. |
+| `binding` | no | In a library, the number of the binding a bound parser pointed at (`binding-changed` compares it); absent for any other parser, and in a record written before gottp kept it. |
 | `gottp_version` | in `approved_with` | The gottp version that ran the step. Absent from `added_with` when a development build (with no version) added the sample. |
 
 ```yaml

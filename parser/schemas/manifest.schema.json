@@ -157,6 +157,7 @@
       "required": ["template_digest"],
       "properties": {
         "template_digest": {"description": "sha256: and the SHA-256 of template.ttp's bytes.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "binding": {"description": "In a library, the number of the binding to a standard YANG model the parser pointed at; absent for any other parser.", "type": "integer", "minimum": 1},
         "schema_digest": {"description": "sha256: and the SHA-256 of schema.yang's bytes; absent when the parser had no schema.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "gottp_version": {"description": "The gottp version that ran the step; absent from added_with when it had none (a development build).", "type": "string", "minLength": 1}
       }

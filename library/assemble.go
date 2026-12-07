@@ -153,6 +153,7 @@ func assemble(fsys fs.FS) *assembly {
 	for _, p := range a.platforms {
 		a.loadPlatform(p)
 	}
+	a.checkPins()
 	if rootGuard != nil {
 		a.view[GuardFile] = &fstest.MapFile{Data: a.rootGuardView(rootGuard), Mode: 0o644}
 	}
@@ -376,6 +377,14 @@ func (a *assembly) loadCommand(plat, stem string) {
 			a.fail(dir+"/"+BindingsFile, "%v", err)
 		} else {
 			c.bindings = b
+			ns := sortedNumbers(b.Bindings)
+			for i, n := range ns {
+				for _, m := range ns[i+1:] {
+					if parser.SameBinding(b.Bindings[n].Modules, b.Bindings[m].Modules) {
+						a.warn(dir+"/"+BindingsFile, "bindings %d and %d pin the same modules: one is enough. Point the software versions on %d at %d (a binding number is never removed or reused, so %d stays, unused)", n, m, m, n, m)
+					}
+				}
+			}
 		}
 	}
 	a.checkNumbers(c)
@@ -1106,4 +1115,33 @@ func (a *assembly) bindingRecord(dir string) *parser.BindingRecord {
 		}
 	}
 	return rec
+}
+
+// checkPins refuses two sha256s for one module revision anywhere in the
+// library: the library's yang/ copy and every binding of every command
+// must agree, since one name@revision is one module (#633).
+func (a *assembly) checkPins() {
+	type pin struct{ sha, what string }
+	seen := map[string]pin{}
+	add := func(key, sha, file, what string) {
+		if p, ok := seen[key]; ok {
+			if p.sha != sha {
+				a.fail(file, "%s pins %s with sha256 %s, but %s has sha256 %s: one name@revision is one module, library-wide. Make them agree (a different module is a different revision or name)", what, key, sha, p.what, p.sha)
+			}
+			return
+		}
+		seen[key] = pin{sha, what}
+	}
+	for _, name := range sortedNames(a.modules) {
+		add(strings.TrimSuffix(name, ".yang"), parser.ModuleSHA256(a.modules[name].Data), YANGDir+"/"+name, YANGDir+"/"+name)
+	}
+	for _, key := range sortedNames(a.commands) {
+		c := a.commands[key]
+		file := c.dir + "/" + BindingsFile
+		for _, n := range sortedNumbers(c.bindingsOf()) {
+			for _, m := range c.bindingsOf()[n].Modules {
+				add(m.String(), m.SHA256, file, fmt.Sprintf("binding %d in %s", n, file))
+			}
+		}
+	}
 }

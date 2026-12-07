@@ -185,20 +185,6 @@ func RenameModules(fsys fs.FS, opts *RenameOptions) (*RenameResult, error) {
 	}
 	lib.SupplyModules(opts.YANGDirs...)
 	r := &renamer{lib: lib, snap: snap, out: map[string][]byte{}, removed: map[string]bool{}, res: &RenameResult{}, reset: map[string]bool{}, names: map[string][2][2]string{}, yangDirs: opts.YANGDirs}
-	// A bound software version is checked before and after like any
-	// other: without its modules, its results can't be compared, so the
-	// rename is refused rather than called equivalent.
-	for _, p := range lib.Parsers {
-		if !p.Bound() {
-			continue
-		}
-		for _, m := range parser.SortedBinding(p.Manifest.Binding) {
-			if _, err := parser.ReadStandardModule(p.StandardModules, m); err != nil {
-				r.refuse("%s is bound to a standard YANG model, and its pinned module %s can't be read, so its test results before and after can't be compared: supply the modules with --yang-dir (%v)", p.Dir, m, err)
-				break
-			}
-		}
-	}
 	want := map[string]bool{}
 	for _, p := range opts.Platforms {
 		want[p] = true
@@ -223,6 +209,24 @@ func RenameModules(fsys fs.FS, opts *RenameOptions) (*RenameResult, error) {
 	}
 	if r.rootGuard != nil && r.rootGuard.changed {
 		r.putGuard(GuardFile, r.rootGuard.gf)
+	}
+	if len(r.out) > 0 || len(r.removed) > 0 {
+		// A bound software version of a platform renamed is checked
+		// before and after like any other: without its modules, its
+		// results can't be compared, so the rename is refused rather than
+		// called equivalent.
+		for _, p := range lib.Parsers {
+			plat, _, _ := strings.Cut(p.Dir, "/")
+			if !p.Bound() || len(want) > 0 && !want[plat] {
+				continue
+			}
+			for _, m := range parser.SortedBinding(p.Manifest.Binding) {
+				if _, err := parser.ReadStandardModule(p.StandardModules, m); err != nil {
+					r.refuse("%s is bound to a standard YANG model, and its pinned module %s can't be read, so its test results before and after can't be compared: supply the modules with --yang-dir (%v)", p.Dir, m, err)
+					break
+				}
+			}
+		}
 	}
 	if len(r.refused) > 0 {
 		return nil, &RenameRefusedError{Reasons: r.refused}

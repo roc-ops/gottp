@@ -879,6 +879,9 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	// The standard modules the bound parsers pin: named in their
 	// software version's list, never copied into the bundle.
 	std := map[string]map[string]stdModule{} // version folder -> module -> pin
+	// One sha256 per name@revision across the bundle (and the library:
+	// the loader refuses two), whichever version pins it.
+	platformPins := map[string]stdModule{}
 	for _, p := range bound {
 		vdir := path.Base(path.Dir(p.Dir))
 		if std[vdir] == nil {
@@ -887,6 +890,12 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		var pins []BundleVersionModule
 		for _, m := range parser.SortedBinding(p.Manifest.Binding) {
 			pins = append(pins, BundleVersionModule{Name: m.Name, Revision: m.Revision, SHA256: m.SHA256})
+			if have, ok := platformPins[m.String()]; ok && have.pin.SHA256 != m.SHA256 {
+				problem(path.Join(p.Dir, parser.ManifestFile), "%s pins %s with sha256 %s, and %s pins it with sha256 %s: one bundle holds one copy of each module revision", p.Dir, m, m.SHA256, have.by, have.pin.SHA256)
+				continue
+			} else if !ok {
+				platformPins[m.String()] = stdModule{pin: m, by: p.Dir}
+			}
 			if have, ok := std[vdir][m.Name]; ok {
 				if have.pin != m {
 					problem(path.Join(p.Dir, parser.ManifestFile), "%s pins %s, and %s pins %s with sha256 %s: one software version's schema context holds exactly one copy of each module", p.Dir, m, have.by, have.pin, have.pin.SHA256)

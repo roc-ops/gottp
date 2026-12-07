@@ -367,10 +367,19 @@ func (p *Parser) bindingChanged(s Sample) *Failure {
 	if rec == nil || !p.Bound() || s.Meta.ApprovedWith == nil {
 		return nil
 	}
-	was := s.Meta.ApprovedWith.SchemaDigest
-	if was == "" || was == BindingDigest(p.Manifest.Binding) || rec.Known[was] {
+	was := s.Meta.ApprovedWith
+	if was.SchemaDigest == "" || was.SchemaDigest == BindingDigest(p.Manifest.Binding) {
 		return nil
 	}
-	msg := fmt.Sprintf("binding %d (bindings.yaml) has changed since this sample's output was approved: the modules it pins now (%s) aren't the ones the approval was against, and no binding or schema revision of the command is. A binding number never changes once written, since every software version on it moves with it: put binding %d back as it was, and make the new modules a new binding number (gottp schema bind) for the versions that need them", rec.Number, bindingList(p.Manifest.Binding), rec.Number)
+	switch {
+	case was.Binding != 0 && was.Binding != rec.Number:
+		// Approved against another binding: the version was repointed.
+		return nil
+	case was.Binding == 0 && rec.Known[was.SchemaDigest]:
+		// An approval from before the number was recorded: only a
+		// digest the command no longer has at all is caught.
+		return nil
+	}
+	msg := fmt.Sprintf("binding %d (bindings.yaml) has changed since this sample's output was approved: the modules it pins now (%s) aren't the ones the approval was against. A binding number never changes once written, since every software version on it moves with it: put binding %d back as it was, and make the new modules a new binding number (gottp schema bind) for the versions that need them", rec.Number, bindingList(p.Manifest.Binding), rec.Number)
 	return &Failure{Rule: RuleBindingChanged, Message: msg, Sample: s.Name}
 }
