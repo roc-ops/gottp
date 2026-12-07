@@ -287,7 +287,14 @@ test('R4 B1: a pending entry and a newer backed-up set of the same input are mer
 test('R4 B1 (invariant): over any sequence of saves, every non-empty text ever backed up and not answered is live or offered', () => {
     // A small deterministic generator (no Math.random: the same run every time).
     let seed = 7;
-    const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+    // mulberry32: 32-bit integer steps, so every bit is used (a float LCG
+    // loses its low bits and would repeat the same few moves).
+    const rnd = (n) => {
+        seed = (seed + 0x6D2B79F5) | 0;
+        let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+        return ((x ^ (x >>> 14)) >>> 0) % n;
+    };
     for (let run = 0; run < 200; run++) {
         const sim = r4Sim();
         const seen = new Set();
@@ -343,4 +350,18 @@ test('R4 N1: an offer made while its input existed doesn\'t merge into an unrela
     assert.deepEqual(plain(S.offerTargets({ r1: S.singleSet("A'") }, offers)), [{ from: 'r1', into: 'r1', merge: true }]);
     // Stored with the pending entry, so it holds after a reload.
     assert.equal(sim.backup.pending.r1.live, S.hashText("A'"));
+});
+
+// ---- Round 5 ------------------------------------------------------------------------
+
+test('R5: answering an offer removes only the texts it held from the pending entry, not texts merged into it since', () => {
+    const pending = { r1: { samples: [{ name: 'a', text: '0' }, { name: 'b', text: '1' }, { name: 'c', text: '4' }], active: 0, shown: 'h', renamed: false } };
+    const answered = [{ from: 'r1', samples: [{ name: 'a', text: '0' }, { name: 'b', text: '1' }] }];
+    const left = plain(S.answerPending(pending, answered));
+    assert.deepEqual(left.r1.samples.map(x => x.text), ['4']);
+    // All its texts answered: the entry goes.
+    assert.deepEqual(plain(S.answerPending(pending, [{ from: 'r1', samples: pending.r1.samples }])), {});
+    // Other entries stay as they are.
+    const two = Object.assign({ r2: { samples: [{ name: 'x', text: 'X' }, { name: 'y', text: 'Y' }], active: 0 } }, pending);
+    assert.deepEqual(Object.keys(plain(S.answerPending(two, answered))), ['r2', 'r1']);
 });

@@ -45,12 +45,13 @@ function savedWorkspace() {
 }
 
 /** load runs app.js in a vm context with a fake page holding workspaces. */
-function load(workspaces) {
+function load(workspaces, shared) {
     const ids = {};
     for (const id of ['source-maps-enabled', 'input-word-wrap', 'template-word-wrap', 'output-word-wrap']) {
         ids[id] = { checked: id === 'source-maps-enabled' };
     }
-    const storage = new Map([['gottp_workspaces', JSON.stringify(workspaces)]]);
+    // shared: another tab's storage (one browser profile, several tabs).
+    const storage = shared || new Map([['gottp_workspaces', JSON.stringify(workspaces)]]);
     const loadedModules = [];
     const fakeEditor = () => ({ value: '', options: {}, setValue(v) { this.value = v; }, updateOptions(o) { Object.assign(this.options, o); } });
     const ctx = {
@@ -365,8 +366,8 @@ function fakeTabs(sets, active) {
     return t;
 }
 
-function hintEnv() {
-    const env = load({});
+function hintEnv(shared) {
+    const env = load({}, shared);
     const hint = fakeEl('div');
     const text = fakeEl('span');
     hint.append(text);
@@ -524,8 +525,8 @@ test('Process parses each other sample of an input on its own, with its own outp
  * s1Env is a page with the real saveStateToStorage, and reload() as a
  * reload: the inputs from gottp_state, then the restore offer.
  */
-function s1Env(sets) {
-    const env = hintEnv();
+function s1Env(sets, shared) {
+    const env = hintEnv(shared);
     delete env.app.saveStateToStorage; // the real one
     env.app.library = null;
     env.app.inputTabs = fakeTabs(sets);
@@ -703,5 +704,185 @@ test('R3 N2: pending samples over the budget are kept, and the bar says they are
         assert.deepEqual(Object.keys(env.backup().pending), ['r1'], 'kept, not dropped');
     } finally {
         env.ctx.GottpEditor.SAMPLES_PENDING_BUDGET = budget;
+    }
+});
+
+// ---- #585 review round 5: two tabs ----------------------------------------------------
+
+test('R5 B1: two tabs show the offer; one restores, the other saves an edit: the samples are still kept and offered', () => {
+    const t1 = s1Env({ r1: { samples: [{ name: 'a', text: 'A\n' }, { name: 'b', text: 'B\n' }], active: 0 } });
+    t1.save();
+    t1.olderPageSaves({ r1: 'A\n' });
+    const t2 = s1Env({ r1: EditorSamples.singleSet('A\n') }, t1.storage);
+    t1.reload();
+    t2.reload();
+    assert.ok(t1.app.sampleRestore && t2.app.sampleRestore, 'both tabs show the offer');
+    // Tab 1 restores: its state holds B; the pending entry goes.
+    t1.hint.children.find(c => c.textContent === 'Restore').click();
+    assert.deepEqual(t1.backup().pending, {});
+    // Tab 2, still showing the offer, saves an edit: its r1 is {A}.
+    t2.save();
+    const state = JSON.parse(t1.storage.get('gottp_state'));
+    assert.equal(JSON.stringify(state).includes('B\\n'), false, 'the state has no B now');
+    assert.deepEqual(t1.backup().pending.r1.samples.map(x => x.text), ['A\n', 'B\n'], 'tab 2 kept its own unanswered offer');
+    // A reload offers B again.
+    t1.reload();
+    assert.deepEqual(t1.app.sampleRestore.offers.map(o => o.from), ['r1']);
+});
+
+/**
+ * The backup invariant, over the real app code (#585 review round 5): two
+ * new-page tabs (s1Env, sharing one storage) and older pages (which write
+ * gottp_state with inputs only, as a page from before #585 does) make
+ * random moves: new-page add sample, save, reload, Restore, Discard,
+ * deliberate delete and Move into samples; older-page edit, rename,
+ * delete input, Clear all and workspace load. The protected texts are
+ * the non-empty texts a new page backed up (an input's several samples),
+ * and every text offered and not answered (waiting in the backup, or
+ * shown in a tab's bar) until a new page saves it live again. New-page tabs are last save wins with each
+ * other, as the whole scratch pad always was: a tab's save replaces what
+ * the other tab backed up, except what is offered and unanswered. After
+ * each move, every protected text is still in storage (gottp_state, the
+ * backup's inputs or pending) or in an open tab (live, or in its bar's
+ * unanswered offer, which its next save writes back). Discard answers
+ * its texts in every tab. A deliberate delete is never offered back.
+ */
+test('R5 invariant: over random moves of two tabs and older pages, nothing backed up is lost unanswered, and a deliberate delete is never offered back', () => {
+    let seed = 987; // reaches the answerPending case (round 5) at run 913
+    // mulberry32: 32-bit integer steps, so every bit is used (a float LCG
+    // loses its low bits and would repeat the same few moves).
+    const rnd = (n) => {
+        seed = (seed + 0x6D2B79F5) | 0;
+        let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+        return ((x ^ (x >>> 14)) >>> 0) % n;
+    };
+    const textsOfSets = sets => Object.values(sets).flatMap(s => s.samples.map(x => x.text));
+    for (let run = 0; run < 2000; run++) {
+        let k = 0;
+        const fresh = () => `t${run}-${k++}\n`;
+        const t1 = s1Env({ r1: { samples: [{ name: 'a', text: fresh() }, { name: 'b', text: fresh() }], active: 0 }, r2: EditorSamples.singleSet(fresh()) });
+        const t2 = s1Env({ r1: EditorSamples.singleSet('x\n') }, t1.storage);
+        const tabs = [t1, t2];
+        t1.save();
+        t2.reload();
+        const tracked = new Set();
+        const answered = new Set(); // discarded: answered, in every tab
+        const released = new Set(); // saved live by a new page since it was last backed up
+        const offersOf = t => (t.app.sampleRestore ? t.app.sampleRestore.offers : []);
+        const state = () => JSON.parse(t1.storage.get('gottp_state'));
+        const olderWrites = (fn) => {
+            const ins = Object.assign({}, EditorInputs.normalizeSavedInputs(state().inputs));
+            t1.storage.set('gottp_state', JSON.stringify({ template: '', inputs: fn(ins) }));
+        };
+        for (let step = 0; step < 20; step++) {
+            const t = tabs[rnd(2)];
+            const sets = t.app.inputTabs.sampleSets();
+            const names = Object.keys(sets);
+            const name = names[rnd(names.length)];
+            const op = rnd(12);
+            let what = '';
+            let newSave = false;
+            if (op === 0) {
+                what = 'add sample';
+                newSave = true;
+                sets[name].samples.push({ name: `n${k}`, text: fresh() });
+                t.app.inputTabs.setSets(sets, name);
+                t.save();
+            } else if (op === 1) {
+                what = 'save';
+                newSave = true;
+                t.save();
+            } else if (op === 2) {
+                what = 'reload';
+                t.reload();
+            } else if (op === 3 && t.app.sampleRestore) {
+                what = 'Restore';
+                newSave = true;
+                t.app.restoreSamples(true);
+            } else if (op === 4 && t.app.sampleRestore) {
+                what = 'Discard';
+                newSave = true;
+                offersOf(t).forEach(o => o.samples.forEach(x => { tracked.delete(x.text); answered.add(x.text); }));
+                t.app.restoreSamples(false);
+            } else if (op === 5) {
+                // A deliberate delete of a text held nowhere else: never offered back.
+                const s = sets[name];
+                const elsewhere = new Set(tabs.flatMap(x => (x === t ? [] : textsOfSets(x.app.inputTabs.sampleSets())))
+                    .concat(tabs.flatMap(x => offersOf(x).flatMap(o => o.samples.map(y => y.text))))
+                    .concat(Object.values((t1.backup() && t1.backup().pending) || {}).flatMap(e => e.samples.map(y => y.text))));
+                const i = s.samples.findIndex((x, j) => j !== s.active && !elsewhere.has(x.text) && textsOfSets(sets).filter(y => y === x.text).length === 1);
+                if (s.samples.length > 1 && i >= 0) {
+                    what = 'delete on purpose';
+                    newSave = true;
+                    const gone = s.samples[i].text;
+                    s.samples.splice(i, 1);
+                    if (s.active > i) s.active--;
+                    t.app.inputTabs.setSets(sets, name);
+                    t.save();
+                    tracked.delete(gone);
+                    t.reload();
+                    const offered = offersOf(t).some(o => o.samples.some(x => x.text === gone));
+                    assert.equal(offered, false, `run ${run} step ${step}: ${JSON.stringify(gone)}, deleted on purpose, was offered back`);
+                }
+            } else if (op === 6 && names.length >= 2) {
+                what = 'Move into samples';
+                newSave = true;
+                t.app.moveIntoSamples(names.slice(0, 2));
+                t.save();
+            } else if (op === 7) {
+                what = 'older: edit';
+                olderWrites(ins => { const n = Object.keys(ins)[rnd(Object.keys(ins).length)]; ins[n] = fresh(); return ins; });
+            } else if (op === 8) {
+                what = 'older: rename';
+                olderWrites(ins => { const o = {}; const ks = Object.keys(ins); const r = ks[rnd(ks.length)]; for (const n of ks) o[n === r ? `${n}x` : n] = ins[n]; return o; });
+            } else if (op === 9) {
+                what = 'older: delete input';
+                olderWrites(ins => { const ks = Object.keys(ins); if (ks.length > 1) delete ins[ks[rnd(ks.length)]]; return ins; });
+            } else if (op === 10) {
+                what = 'older: Clear all';
+                olderWrites(() => ({ Default_Input: '' }));
+            } else if (op === 11) {
+                what = 'older: load workspace';
+                olderWrites(() => ({ [`ws${k}`]: fresh() }));
+            }
+            const b = t1.backup();
+            const textsOf = part => Object.values((b && b[part]) || {}).flatMap(e => e.samples.map(x => x.text)).filter(Boolean);
+            const offered = new Set(tabs.flatMap(x => offersOf(x).flatMap(o => o.samples.map(y => y.text))).concat(textsOf('pending')));
+            const saved = new Set();
+            const st0 = state();
+            Object.values(st0.inputs || {}).forEach(x => saved.add(x));
+            Object.values(st0.inputSamples || {}).forEach(e => e.samples.forEach(x => typeof x.text === 'string' && saved.add(x.text)));
+            if (newSave) {
+                // A new page saved: it keeps what it backed up and what is
+                // offered and unanswered, unless this save holds it live: then
+                // it is the page's own text again (as a plain input, an older
+                // page may delete it, as before #585), released until it is
+                // backed up again. (Restore in one tab and a save in the other
+                // that still shows the offer: the R5 B1 test above.)
+                for (const text of [...tracked]) {
+                    if (!offered.has(text) || saved.has(text)) {
+                        tracked.delete(text);
+                        released.add(text);
+                    }
+                }
+            }
+            textsOf('inputs').forEach(x => { tracked.add(x); released.delete(x); });
+            offered.forEach(x => x && !answered.has(x) && !released.has(x) && tracked.add(x));
+            const reach = new Set();
+            const st = state();
+            Object.values(st.inputs || {}).forEach(x => reach.add(x));
+            Object.values(st.inputSamples || {}).forEach(e => e.samples.forEach(x => typeof x.text === 'string' && reach.add(x.text)));
+            for (const part of ['inputs', 'pending']) {
+                Object.values((b && b[part]) || {}).forEach(e => e.samples.forEach(x => reach.add(x.text)));
+            }
+            // An open tab's samples and its bar's unanswered offers (its next
+            // save writes them back) are reachable.
+            tabs.forEach(x => textsOfSets(x.app.inputTabs.sampleSets()).forEach(y => reach.add(y)));
+            tabs.forEach(x => offersOf(x).forEach(o => o.samples.forEach(y => reach.add(y.text))));
+            for (const text of tracked) {
+                assert.ok(reach.has(text), `run ${run} step ${step} (${what}): ${JSON.stringify(text)} was lost unanswered`);
+            }
+        }
     }
 });

@@ -1569,7 +1569,10 @@ class GottpEditor {
      */
     saveSamplesBackup(prev, stamp) {
         try {
-            const next = EditorSamples.nextBackup(prev, this.inputTabs.sampleSets(), stamp);
+            // This page's own unanswered offers stay too, whatever another
+            // tab did with the backup meanwhile (#585 review round 5).
+            const own = this.sampleRestore ? EditorSamples.pendingOf(this.sampleRestore.offers) : null;
+            const next = EditorSamples.nextBackup(prev, this.inputTabs.sampleSets(), stamp, own);
             localStorage.setItem(GottpEditor.SAMPLES_BACKUP_KEY, JSON.stringify(next));
             return true;
         } catch (e) {
@@ -1624,11 +1627,11 @@ class GottpEditor {
             this.showNotification(`Restored the samples of ${EditorInputHints.listNames(names)}`, 'success');
         }
         try {
+            // Only the answered offers' texts leave pending: texts another
+            // tab merged in since stay (#585 review round 5).
             const b = this.readSamplesBackup();
             if (b && b.pending) {
-                for (const n of names) {
-                    delete b.pending[n];
-                }
+                b.pending = EditorSamples.answerPending(b.pending, offer.offers);
                 localStorage.setItem(GottpEditor.SAMPLES_BACKUP_KEY, JSON.stringify(b));
             }
         } catch (e) {

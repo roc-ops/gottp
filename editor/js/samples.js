@@ -297,7 +297,9 @@
 
     /** goodEntry: a backup entry that can be restored. */
     function goodEntry(e) {
-        return !!(e && typeof e === 'object' && Array.isArray(e.samples) && e.samples.length > 1
+        // One sample is enough: what is left of a pending entry once part
+        // of it is answered (answerPending).
+        return !!(e && typeof e === 'object' && Array.isArray(e.samples) && e.samples.length >= 1
             && e.samples.every(x => x && typeof x === 'object' && typeof x.text === 'string'));
     }
 
@@ -330,15 +332,28 @@
      * last. inputs is the live inputs' samples (backupEntries). pending
      * is the offers not yet answered (pendingOf): an entry stays until
      * Restore or Discard answers it, or until every text it backs up is
-     * live again (in any input). A save never drops one otherwise.
+     * live again (in any input). A save never drops one otherwise. own
+     * is this page's unanswered offers (pendingOf), merged in by text.
      */
-    function nextBackup(prev, sets, stamp) {
+    function nextBackup(prev, sets, stamp, own) {
         const inputs = backupEntries(sets);
         const live = textsOf(sets);
         const pending = {};
         const old = prev && typeof prev === 'object' && prev.pending && typeof prev.pending === 'object' ? prev.pending : {};
-        for (const [name, e] of Object.entries(old)) {
-            if (goodEntry(e) && missingFrom(e, live)) {
+        // own: this page's offers not yet answered (pendingOf), kept too:
+        // another tab may have answered and dropped them from the backup
+        // while this page, still showing them, doesn't hold their texts
+        // (#585 review round 5). Merged by text with what is there.
+        const all = {};
+        for (const src of [old, own || {}]) {
+            for (const [name, e] of Object.entries(src)) {
+                if (goodEntry(e)) {
+                    all[name] = has(all, name) ? unionEntry(all[name], e) : e;
+                }
+            }
+        }
+        for (const [name, e] of Object.entries(all)) {
+            if (missingFrom(e, live)) {
                 pending[name] = e;
             }
         }
@@ -433,6 +448,33 @@
         const out = {};
         for (const o of offers || []) {
             out[o.from] = { samples: o.samples, active: o.active, shown: o.shown, renamed: o.renamed, live: o.live };
+        }
+        return out;
+    }
+
+    /**
+     * answerPending is pending once offers are answered (Restore or
+     * Discard): each offer's texts leave its input's entry, and an entry
+     * with no text left goes. Texts merged into the entry since the offer
+     * was shown (from another tab, #585 review round 5) stay pending.
+     */
+    function answerPending(pending, offers) {
+        const out = {};
+        for (const [name, e] of Object.entries(pending || {})) {
+            out[name] = e;
+        }
+        for (const o of offers || []) {
+            const e = out[o.from];
+            if (!e || !Array.isArray(e.samples)) {
+                continue;
+            }
+            const done = new Set(o.samples.map(x => x.text));
+            const samples = e.samples.filter(x => !done.has(x.text));
+            if (samples.some(x => x.text !== '')) {
+                out[o.from] = Object.assign({}, e, { samples, active: 0 });
+            } else {
+                delete out[o.from];
+            }
         }
         return out;
     }
@@ -635,6 +677,7 @@
         nextBackup,
         sampleOffers,
         pendingOf,
+        answerPending,
         pendingChars,
         offerTargets,
         applyOffers,
