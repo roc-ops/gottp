@@ -195,7 +195,7 @@ func (p *Parser) prepare() *engineRun {
 			bound = true
 			continue
 		}
-		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: fmt.Sprintf("group %s binds yang=%q, which names module %q; the template can bind only to %s's module %q", b.group, b.value, mod, SchemaFile, name), TemplateLine: b.line, TemplateText: r.templateLine(b.line)})
+		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: wrongModule(b, mod, fmt.Sprintf("the template can bind only to %s's module %q", SchemaFile, name), name), TemplateLine: b.line, TemplateText: r.templateLine(b.line)})
 	}
 	if !bound && len(r.schemaFailures) == 0 {
 		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: fmt.Sprintf("no group binds to %s's module %q: add yang=\"%s:<path to list>\" to the group whose records it describes", SchemaFile, name, name)})
@@ -336,6 +336,17 @@ func (r *engineRun) bindings() []binding {
 	}
 	walk(r.info.groups)
 	return out
+}
+
+// wrongModule says why binding b, whose path names module mod, is refused:
+// can says which modules it may name. A path with no module prefix
+// (#716) is told so, with example, a module it may name, as the prefix to
+// add: which module an unprefixed path names isn't left to the module set.
+func wrongModule(b binding, mod, can, example string) string {
+	if !strings.Contains(b.value, ":") {
+		return fmt.Sprintf("group %s binds yang=%q, which has no module prefix; %s: write yang=%q", b.group, b.value, can, example+":"+strings.TrimPrefix(b.value, "/"))
+	}
+	return fmt.Sprintf("group %s binds yang=%q, which names module %q; %s", b.group, b.value, mod, can)
 }
 
 func groupLabel(cg *compiler.CompiledGroup) string {
