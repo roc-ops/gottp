@@ -1767,8 +1767,27 @@
         // (Rows of one word count but other chunk counts, "spare 20" where
         // the others have a word and a Vlan apart, are read by position
         // too, #513.)
+        // So are rows of one shape with fewer chunks than the header has
+        // cells ("spare 20" with nothing under Vlan, in every row), or a
+        // chunk under another header cell than its place ("spare  unit"
+        // under Name, with Status empty).
         const chunks0 = chunksOf(rows[0]).length;
-        if (sliceable && (rule || rows.some(r => r.tokens.length !== rows[0].tokens.length || chunksOf(r).length !== chunks0))) return sliceTable(one, rows, rule);
+        const offPlace = () => {
+            const hc = headerCells(one);
+            return rows.some(r => {
+                const ch = chunksOf(r);
+                if (ch.length < hc.length) return true;
+                if (ch.length !== hc.length) return false;
+                return ch.some((c, k) => {
+                    const span = { start: c[0].start, end: c[c.length - 1].end };
+                    let best = hc.reduce((b, h, j) => (overlap(span, h) > (b < 0 ? 0 : overlap(span, hc[b])) ? j : b), -1);
+                    // (Over no header cell: the nearest.)
+                    if (best < 0) best = hc.indexOf(nearest(span, hc).c);
+                    return best !== k;
+                });
+            });
+        };
+        if (sliceable && (rule || rows.some(r => r.tokens.length !== rows[0].tokens.length || chunksOf(r).length !== chunks0) || offPlace())) return sliceTable(one, rows, rule);
         if (sliceable && spaced()) return Object.assign(sliceTable(one, rows, rule), { spaced: true });
         const spans = rowColumns(rows);
         const byPosition = spans.byPosition;
@@ -1966,7 +1985,9 @@
                 return cells;
             }
             cells.doubt = true;
-            cells.order = true;
+            cells.order = chunks;
+            // (Where each chunk stands, by itself: doubtOf's kind check.)
+            cells.stands = chunks.map(over);
         }
         // A word overlapping two columns as much goes to the later one when
         // the word before it in its chunk holds the earlier one ("cust-a
@@ -2020,8 +2041,10 @@
         });
         // (Read by position as it would be in order, one chunk per column,
         // with no cell moved: no guess after all.)
-        if (cells.order && !cells.pushed && chunks.every((c, k) => cells[k] && cells[k].length === 1 && cells[k][0].length === c.length && c.every((t, x) => cells[k][0][x] === t))) delete cells.doubt;
-        delete cells.order;
+        if (cells.order && !cells.pushed && chunks.every((c, k) => cells[k] && cells[k].length === 1 && cells[k][0].length === c.length && c.every((t, x) => cells[k][0][x] === t))) {
+            delete cells.doubt;
+            delete cells.order;
+        }
         delete cells.pushed;
         return cells;
     }
@@ -2107,6 +2130,44 @@
                 if (cs && !t[k] && !(next >= 0 && t[next])) cols[k].alone++;
             });
         });
+        // A row of as many chunks as columns read off its columns (its
+        // order reading, row.order) is read in order after all when both
+        // readings agree, or each chunk fits its column's kind and the
+        // position reading puts a value where its kind doesn't fit
+        // ("DYNAMIC" under Ports, "100" under Forwarding). Kinds come
+        // from rows not in doubt.
+        const clean = sliced.filter(row => !row.doubt);
+        // (A placeholder, "N/A", "--", tells nothing of a column's kind.)
+        const placeholder = w => /^(?:n\/?a|none|-+|\*)$/i.test(w);
+        // (Coarse kinds: a number, an address, a prefix, a MAC, or text.)
+        const coarse = w => ({ int: 'num', sint: 'num', float: 'num', ip: 'ip', prefix: 'prefix', mac: 'mac' })[tokType(w)] || 'text';
+        const kindsOf = (k, kind) => new Set(clean.filter(row => row[k] && row[k].flat().length === 1 && !placeholder(row[k].flat()[0].text)).map(row => kind(row[k].flat()[0].text)));
+        const multiOf = k => clean.some(row => row[k] && row[k].flat().length > 1);
+        const ck = Array.from({ length: n }, (_, k) => ({ kinds: kindsOf(k, coarse), fine: kindsOf(k, tokType), multi: multiOf(k) }));
+        // (Whether a value sits wrong is judged by the fine kinds: "DYNAMIC"
+        // is no "Et7"; whether it fits, by the coarse: "ISP1" is text.)
+        const wrong = (words, k) => (words.length === 1 ? ck[k].fine.size > 0 && !placeholder(words[0].text) && !ck[k].fine.has(tokType(words[0].text)) : !ck[k].multi && ck[k].kinds.size > 0);
+        const fits = (words, k) => (words.length === 1 ? ck[k].kinds.size === 0 || placeholder(words[0].text) || ck[k].kinds.has(coarse(words[0].text)) : ck[k].multi || ck[k].kinds.size === 0);
+        // (With no row out of doubt there are no kinds: the order reading
+        // stands when every chunk stands at or right of its place, values
+        // printed past their columns ("Enabled  5  5" right of State and
+        // Tout), never left of it ("spare  x", x inside Description).)
+        const rightward = row => row.stands.every((j, k) => j >= k);
+        sliced.forEach((row, i) => {
+            if (!row.doubt || !row.order) return;
+            const order = row.order;
+            const inOrder = order.every((c, k) => fits(c, k));
+            // (A chunk standing under another column than its place, of a
+            // kind that column's cells don't have: "100" under Forwarding.)
+            const misfit = order.some((c, k) => row.stands[k] !== k && row.stands[k] >= 0 && wrong(c, row.stands[k]));
+            if ((clean.length === 0 && rightward(row)) || (inOrder && misfit)) {
+                const read = order.map(c => [c]);
+                read.forEach((c, k) => (row[k] = c));
+                delete row.doubt;
+            }
+            delete row.order;
+            delete row.stands;
+        });
         const out = new Map();
         sliced.forEach((row, i) => {
             // (A row sliceRow read off its columns stays in doubt.)
@@ -2159,7 +2220,22 @@
                 for (let x = 1; x < run.length; x++) {
                     const a = span(row[run[x - 1]]);
                     const b = span(row[run[x]]);
-                    if (b.start !== cols[run[x]].edge && a.end !== cols[run[x - 1]].end) unsure.add(run[x - 1]).add(run[x]);
+                    // (A one-word cell where its column's cells start,
+                    // before the split, or end, after it, fixes it too:
+                    // "198.51.100.0/24 203.0.113.2", a right-aligned
+                    // "core a-1000".)
+                    const one = k => row[k].flat().length === 1;
+                    // (Or the kinds fix it: a one-word cell in a column of
+                    // one-word cells, of a kind they have, beside a word of
+                    // another kind: "198.51.100.0/24 203.0.113.2" under
+                    // Next Hop's addresses.)
+                    const kindOf = k => tokType(row[k].flat()[0].text);
+                    const lastOf = k => { const w = row[k].flat(); return tokType(w[w.length - 1].text); };
+                    const typed = (k, other) => one(k) && cols[k].one >= 2 && cols[k].one === cols[k].filled && cols[k].kinds.has(kindOf(k)) && !cols[k].kinds.has(other);
+                    const backed = b.start === cols[run[x]].edge || a.end === cols[run[x - 1]].end ||
+                        (one(run[x - 1]) && a.start === cols[run[x - 1]].edge) || (one(run[x]) && b.end === cols[run[x]].end) ||
+                        typed(run[x], lastOf(run[x - 1])) || typed(run[x - 1], kindOf(run[x]));
+                    if (!backed) unsure.add(run[x - 1]).add(run[x]);
                 }
             });
             if (unsure.size) out.set(i, unsure);
@@ -2195,6 +2271,26 @@
         });
         const wide = new Set();
         const doubt = doubtOf(sliced);
+        // A column with no header word inside a headed column's span (after
+        // its start, before the next headed column's: "-" of "FULL/  -"
+        // between State and Dead Time, "unit" of "spare  unit" under
+        // Name): whether its words are that column's or a column of their
+        // own is a guess, so a row with a value there is in doubt. (One
+        // left of the first header, status codes, or right of the last is
+        // no guess.)
+        cols.forEach((c, k) => {
+            if (c.words.length) return;
+            const prev = cols.slice(0, k).map((x, j) => (x.words.length ? j : -1)).filter(j => j >= 0).pop();
+            // (Past the last headed column, words continue it: a second
+            // port under Ports.)
+            if (prev === undefined || !cols.slice(k + 1).some(x => x.words.length)) return;
+            sliced.forEach((row, i) => {
+                if (!row[k]) return;
+                const was = doubt.has(i) ? doubt.get(i) : new Set();
+                if (was) was.add(prev).add(k);
+                doubt.set(i, was);
+            });
+        });
         const cellRows = rows.map((r, i) => {
             const cells = {};
             sliced[i].forEach((chunks, k) => {
@@ -3443,7 +3539,7 @@
      * collects the void lines (one void group at the top).
      */
     function buildHeuristic(samples) {
-        const ctx = { voids: new Map(), voidLines: [], groupNames: new Set() };
+        const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [] };
         const all = samples.map(s => splitLines(s.text).map((raw, i) => lineInfo(raw, s.name, i)));
         // Tables drawn with "|" borders (#600.4) are read first; the rest
         // of each sample sees a blank line in their place.
@@ -5949,16 +6045,31 @@
         // column, or one that may have overflowed into the next, #513)
         // give no line and no column type. Their reading is never taken
         // from a line of the other rows either (checked below).
+        // Every row in doubt is recorded (ctx.doubts): checkCandidate fails
+        // a template that reads one, whatever line reads it (#513). When
+        // every row of the table is in doubt, they still give its lines.
         const doubted = [];
-        cols.forEach(c => {
-            const out = c.rows.filter(r => r.doubt);
-            if (out.length === 0 || out.length === c.rows.length) return;
-            doubted.push(...out.map(r => ({ r, c })));
-            c.rows = c.rows.filter(r => !out.includes(r));
-        });
-        // The same number of columns as the first sample's: its names.
-        cols.slice(1).forEach(c => {
+        cols.forEach(c => c.rows.forEach(r => r.doubt && ctx.doubts && ctx.doubts.push(r.line)));
+        if (!cols.every(c => c.rows.every(r => r.doubt))) {
+            cols.forEach(c => {
+                const out = c.rows.filter(r => r.doubt);
+                if (out.length === 0) return;
+                doubted.push(...out.map(r => ({ r, c })));
+                c.rows = c.rows.filter(r => !out.includes(r));
+            });
+        }
+        // The same number of columns as the first sample's: its names, when
+        // the two headers hold the same words or their cells start in the
+        // same places (#513: never by count alone).
+        const headOf = it => (Array.isArray(it.headers) ? it.headers[it.headers.length - 1] : it.header);
+        const starts = h => {
+            const hc = headerCells(h);
+            return hc.map(x => x.start - hc[0].start).join(',');
+        };
+        const sameHead = (a, b) => !a || !b || a.tokens.map(x => x.text).join(' ') === b.tokens.map(x => x.text).join(' ') || starts(a) === starts(b);
+        cols.slice(1).forEach((c, i) => {
             if (c.names.length !== cols[0].names.length) return;
+            if (header && !sameHead(headOf(t.instances[i + 1]), headOf(t.instances[0]))) return;
             const to = new Map(c.names.map((n, k) => [n, cols[0].names[k]]));
             c.names = cols[0].names;
             if (c.wide) c.wide = new Set([...c.wide].map(n => to.get(n)));
@@ -8932,6 +9043,35 @@
      * past it the template is built again with no simulation.
      * @returns {string}
      */
+    // The sample lines Generate's heuristic read as table rows in doubt
+    // (#513), per set of samples: [{sample (index), line (1-based)}].
+    // checkCandidate fails a heuristic template that reads one. A few sets
+    // are kept, the latest first.
+    const DOUBTS = new Map();
+    const doubtKey = list => list.map(s => s.text).join('\u0000');
+    function rememberDoubts(list, lines) {
+        const at = new Map(list.map((s, i) => [s.name, i]));
+        const seen = new Set();
+        const out = [];
+        (lines || []).forEach(L => {
+            const k = `${L.sample}|${L.index}`;
+            if (seen.has(k) || !at.has(L.sample)) return;
+            seen.add(k);
+            out.push({ sample: at.get(L.sample), line: L.index + 1 });
+        });
+        const key = doubtKey(list);
+        DOUBTS.delete(key);
+        DOUBTS.set(key, out);
+        while (DOUBTS.size > 8) DOUBTS.delete(DOUBTS.keys().next().value);
+    }
+
+    /** positionDoubts is the sample lines heuristicTemplate reads as rows in doubt, for these samples (#513). */
+    function positionDoubts(samples) {
+        const list = normalizeSamples(samples);
+        if (!DOUBTS.has(doubtKey(list))) heuristicTemplate(samples);
+        return DOUBTS.get(doubtKey(list)) || [];
+    }
+
     function heuristicTemplate(samples, opts = {}) {
         const list = normalizeSamples(samples);
         let built;
@@ -8957,6 +9097,7 @@
             budget = null;
         }
         const { ctx, groups } = built;
+        rememberDoubts(list, ctx.doubts);
         renameChildren(ctx, groups);
         const out = [];
         renderLookups(built.tables || [], out);
@@ -9110,7 +9251,9 @@
 
     /** Gate 1's rule ids (parser/gate1.go). Any other rule is gate 2's or the check's. */
     const GATE1_RULES = new Set(['compile', 'parse', 'unmatched-line', 'ignore-outside-void', 'ignore-pattern', 'catch-all',
-        'uncaptured-digits', 'outside-group', 'double-match', 'dropped-match', 'allowlist', 'input-routing']);
+        'uncaptured-digits', 'outside-group', 'double-match', 'dropped-match', 'allowlist', 'input-routing',
+        // (Generate's own, on heuristic templates: positionFailures.)
+        'position-doubt']);
     /** Gate 2's rule ids (parser/gate2.go), with the check's schema-missing. */
     const GATE2_RULES = new Set(['schema-module', 'schema-binding', 'standard-module', 'standard-module-missing', 'standard-module-revision', 'standard-module-digest', 'standard-module-unpinned', 'yang-error', 'yang-warning', 'empty-output', 'expect-empty', 'input-group-name', 'input-output-shape', 'non-finite-number', 'schema-missing']);
 
@@ -9232,6 +9375,52 @@
      *   failed) counts every non-blank line as unmatched. Sample names are
      *   normalizeSamples' for pasted samples.
      */
+    /**
+     * positionFailures is a heuristic template's position-doubt failures
+     * (#513): each sample line the heuristic read as a table row in doubt
+     * (positionDoubts: one whose columns can't be told apart by position)
+     * that a template line matches, whatever group the line is in. Such a
+     * row's values would be a guess, so it must be left unmatched. Read
+     * from the engine's source map (compileTemplate and parseTemplate);
+     * an engine without them checks nothing.
+     */
+    async function positionFailures(engine, samples, template) {
+        if (!engine || typeof engine.compileTemplate !== 'function' || typeof engine.parseTemplate !== 'function') return [];
+        const doubts = positionDoubts(samples);
+        if (doubts.length === 0) return [];
+        const out = [];
+        try {
+            const compiled = await engine.compileTemplate(template);
+            const bySample = new Map();
+            doubts.forEach(d => {
+                if (!bySample.has(d.sample)) bySample.set(d.sample, []);
+                bySample.get(d.sample).push(d.line);
+            });
+            for (const [i, lines] of bySample) {
+                const s = samples[i];
+                if (!s) continue;
+                const r = await engine.parseTemplate(compiled, JSON.stringify({ Default_Input: s.text }), null, null, null, true);
+                const inputs = (r && r.sourceMap && r.sourceMap.Inputs) || {};
+                const seen = new Map();
+                Object.values(inputs).forEach(inp => (inp.Lines || []).forEach(L => {
+                    if ((L.Matches || []).length) seen.set(L.LineNumber + 1, L.Matches);
+                }));
+                const read = lines.filter(n => seen.has(n)).sort((a, b) => a - b);
+                if (read.length) {
+                    out.push({
+                        rule: 'position-doubt',
+                        message: 'a template line reads a table row whose columns can\'t be told apart by position (a value that ran into the next column, or a cell off its column): its values would be a guess, so the row must be left unmatched',
+                        sample: s.name,
+                        lines: read,
+                    });
+                }
+            }
+        } catch (err) {
+            // (A template that doesn't compile or parse fails gate 1 anyway.)
+        }
+        return out;
+    }
+
     async function checkCandidate(engine, source, template, opts = {}) {
         const generator = opts.generator || 'model';
         if (!GENERATORS.has(generator)) {
@@ -9294,6 +9483,8 @@
                 base.capturedDigitTokens += digitTokens(p.result.output);
             }
         }
+        // A heuristic template must read no row in doubt (#513).
+        if (generator === 'heuristic') g1.push(...(await positionFailures(engine, src.samples, template)));
         const parserGate1 = parserLevel.filter(f => GATE1_RULES.has(f.rule)).length === 0;
         perSample.forEach(ps => {
             ps.gate1Passed = parserGate1 && !g1.some(f => f.sample === ps.sample);
@@ -9645,6 +9836,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         FEWSHOT,
         normalizeSamples,
         heuristicTemplate,
+        positionDoubts,
         checkCandidate,
         latestAllowlistVersion,
         resolveSource,

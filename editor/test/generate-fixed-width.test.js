@@ -561,3 +561,106 @@ test('narrowing a loose line for unseen rows never makes it read its own header 
     assert.ok(r.gate1.passed, failures(r) + '\n' + tpl);
     assert.ok(!records(r.samples[0].output, 'name').some(rec => rec.name === 'Name'), tpl);
 }));
+
+// ------------------------------------------------ re-review of #690
+
+/** reported asserts that each listed line of sample i is a gate 1 failure's (unmatched, double match or position-doubt). */
+function reported(r, i, lines, tpl) {
+    const name = r.samples[i].sample;
+    const failed = new Set(r.gate1.failures.filter(f => f.sample === name).flatMap(f => f.lines || []));
+    lines.forEach(n => assert.ok(failed.has(n), `line ${n} of ${name} read in silence\n${failures(r)}\n${tpl}`));
+}
+
+test('a sample whose every row is in doubt is never read in silence (#513)', withEngine(async (t, bridge) => {
+    const b = sample('b', [
+        'Port    Description       Vlan  Status',
+        '------  ----------------  ----  ------',
+        'Gi0/3   spare  x                down',
+        'Gi0/5   desk  yy                down',
+    ]);
+    const one = [b];
+    let tpl = gc.heuristicTemplate(one);
+    reported(await run(bridge, one, tpl), 0, [3, 4], tpl);
+    const two = [sample('a', [
+        'Port    Description       Vlan  Status',
+        '------  ----------------  ----  ------',
+        'Gi0/1   uplink            10    up',
+        'Gi0/2   printer           20    up',
+    ]), b];
+    tpl = gc.heuristicTemplate(two);
+    reported(await run(bridge, two, tpl), 1, [3, 4], tpl);
+}));
+
+test('out of simulation budget, a row in doubt is still never read in silence (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Port      Name               Status       Vlan',
+        'Gi0/1     uplink-a           connected    10',
+        'Gi0/2     lab bench          connected    20',
+        'Gi0/3                        notconnect   1',
+        'Gi0/4     spare  unit                     1',
+        'Gi0/5     printer            connected    30',
+    ])];
+    const tpl = gc.heuristicTemplate(samples, { simBudget: 1 });
+    reported(await run(bridge, samples, tpl), 0, [5], tpl);
+}));
+
+test('a sample of one row shape is read by position too, and its columns keep its own header\'s names (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Port      Name               Status       Vlan',
+        'Gi0/1     uplink-a           connected    10',
+        'Gi0/2     lab bench          connected    20',
+        'Gi0/3                        notconnect   1',
+    ]), sample('b', [
+        'Port      Name               Status       Vlan',
+        'Gi0/4     spare  unit                     1',
+        'Gi0/5     desk  two                       1',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    // ("unit" and "two" stand under Name: never a status.)
+    reported(r, 1, [2, 3], tpl);
+}));
+
+test('a column with no header word inside a headed column\'s span puts its rows in doubt (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Port      Name               Status       Vlan',
+        'Gi0/4     spare  unit                     1',
+        'Gi0/5     desk  two                       1',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    reported(await run(bridge, samples, tpl), 0, [2, 3], tpl);
+}));
+
+test('a row off its columns is read in order when each value fits its column\'s kind and by position one would not (#513)', withEngine(async (t, bridge) => {
+    // "DYNAMIC" stands under Ports, whose values are interface names; in
+    // order it is the Type.
+    const samples = [sample('a', [
+        'Vlan    mac Address       Type        Ports      Moves   Last Move',
+        '----    -----------       ----        -----      -----   ---------',
+        '   3    0200.5e00.0301    STATIC      Et7',
+        '   4    0200.5e00.0302    STATIC      Et8',
+        '   5    0200.5e00.0303    STATIC      Et9',
+        '  55        0200.5e00.0355      DYNAMIC        Et32        1    0:08:16 ago',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    assert.ok(r.gate1.passed, failures(r) + '\n' + tpl);
+    const rec = records(r.samples[0].output, 'vlan').find(x => String(x.vlan) === '55');
+    assert.ok(rec && rec.type === 'DYNAMIC' && rec.ports === 'Et32', JSON.stringify(rec) + '\n' + tpl);
+}));
+
+test('a sample whose every row is offset the same way past its ruler is read in order (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Idx      Server Address        Port    State   Tout   MgmtTout',
+        '---  ----------------------   ------  -------  -----  --------',
+        '1    192.0.2.24                     49      Enabled  5      5',
+        '2    192.0.2.25                     49      Enabled  5      5',
+        '3    192.0.2.124                    49      Enabled  5      5',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    assert.ok(r.gate1.passed, failures(r) + '\n' + tpl);
+    const recs = records(r.samples[0].output, 'idx');
+    assert.equal(recs.length, 3, tpl);
+    recs.forEach(x => assert.equal(x.state, 'Enabled', JSON.stringify(x) + '\n' + tpl));
+}));
