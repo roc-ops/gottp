@@ -44,6 +44,12 @@ import (
 type Options struct {
 	// Root is the library root folder on disk.
 	Root string
+	// YANGDir is a module folder the person who started the server
+	// supplied (gottp mcp --yang-dir) for the parsers bound to a standard
+	// YANG model: every check reads it after the library's yang/ folder.
+	// Nil for none. The server only reads it, never names its files in a
+	// reply, and never writes a binding.
+	YANGDir fs.FS
 	// AllowWrite registers save_parser. Without it the server never writes.
 	AllowWrite bool
 	// AnonymizeKey is the library's anonymizer key. When set, every
@@ -543,6 +549,9 @@ type view struct {
 	// fsys in that layout (real), made on first use.
 	disk  fstest.MapFS
 	libFS fs.FS
+	// modules are the module folders the parsers bound to a standard
+	// YANG model read: the library's yang/ folder, then Options.YANGDir.
+	modules []fs.FS
 }
 
 // real returns what the view serves (fsys) in the library's own layout,
@@ -568,6 +577,7 @@ func (v *view) load(fsys fs.FS, dir string) (*parser.Parser, error) {
 	p, err := parser.Load(fsys, dir)
 	if p != nil {
 		p.Limits = v.lim
+		p.StandardModules = v.modules
 	}
 	return p, err
 }
@@ -593,7 +603,10 @@ func (s *server) viewOf(disk fstest.MapFS, lim *parser.Limits) (*view, error) {
 	if gv, ok := lib.GuardView().(fstest.MapFS); ok {
 		raw = gv
 	}
-	v := &view{fsys: raw, raw: raw, lim: lim, lib: lib, disk: disk}
+	v := &view{fsys: raw, raw: raw, lim: lim, lib: lib, disk: disk, modules: []fs.FS{lib.Modules()}}
+	if s.opts.YANGDir != nil {
+		v.modules = append(v.modules, s.opts.YANGDir)
+	}
 	if f, ok := raw[library.LibraryFile]; ok {
 		if c, err := library.ParseConfig(f.Data); err == nil {
 			v.id = c.ID

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -26,6 +27,9 @@ type MCPConfig struct {
 	// ParseTimeout bounds each parse; 0 is mcpserver.DefaultParseTimeout
 	// (10 s).
 	ParseTimeout time.Duration
+	// YANGDir is a module folder for the parsers bound to a standard YANG
+	// model (gottp mcp --yang-dir), or nil.
+	YANGDir fs.FS
 }
 
 // NewMCPServer returns the MCP server gottp mcp runs, without running it:
@@ -34,7 +38,7 @@ func NewMCPServer(cfg MCPConfig) (*mcp.Server, error) {
 	if cfg.AllowWrite && cfg.Anonymize {
 		return nil, broken("%s", mcpserver.WriteAnonymizeMessage)
 	}
-	opts := mcpserver.Options{Root: cfg.Library, AllowWrite: cfg.AllowWrite, Now: cfg.Now, ParseTimeout: cfg.ParseTimeout}
+	opts := mcpserver.Options{Root: cfg.Library, AllowWrite: cfg.AllowWrite, Now: cfg.Now, ParseTimeout: cfg.ParseTimeout, YANGDir: cfg.YANGDir}
 	if v := gottpVersion(); v != develVersion {
 		opts.Version = v
 	}
@@ -83,7 +87,12 @@ func runMCP(ctx context.Context, e *env, args []string) error {
 	libFlag := libraryFlag(fl)
 	allowWrite := fl.Bool("allow-write", false, "offer save_parser, which writes a parser's template, schema and manifest fields (never samples, approved outputs or guard.yaml); not with --anonymize")
 	anonymize := fl.Bool("anonymize", false, "build every response from a self-checked anonymized copy of the library, made in memory with the library's anonymizer key (which must exist); not with --allow-write")
+	yangFlag := yangDirFlag(fl)
 	if _, err := e.parse(fl, args, 0); err != nil {
+		return err
+	}
+	yangDir, err := e.yangDir(*yangFlag)
+	if err != nil {
 		return err
 	}
 	if e.format != "text" {
@@ -93,7 +102,7 @@ func runMCP(ctx context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	srv, err := NewMCPServer(MCPConfig{Library: root, AllowWrite: *allowWrite, Anonymize: *anonymize, Now: e.inv.Now})
+	srv, err := NewMCPServer(MCPConfig{Library: root, AllowWrite: *allowWrite, Anonymize: *anonymize, Now: e.inv.Now, YANGDir: yangDir})
 	if err != nil {
 		return err
 	}

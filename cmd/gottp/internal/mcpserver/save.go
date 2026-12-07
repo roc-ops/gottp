@@ -533,7 +533,7 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 		return nil, sharedFail(raw, err)
 	}
 	afterLib := overlay(disk, realFiles)
-	reasons, sampleFails, err := gateReasons(after, afterLib, dir, lim)
+	reasons, sampleFails, err := gateReasons(after, afterLib, dir, lim, v.modules)
 	if lim.Exceeded() {
 		return nil, failf(nil, "%s", s.limitMessage())
 	}
@@ -615,12 +615,13 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 // given), or (with no samples) its template doesn't compile or its schema
 // doesn't validate, or the library would no longer load. A compare
 // mismatch or an unapproved sample doesn't stop it.
-func gateReasons(fsys, lib fs.FS, dir string, lim *parser.Limits) (reasons []string, sampleFails bool, err error) {
+func gateReasons(fsys, lib fs.FS, dir string, lim *parser.Limits, modules []fs.FS) (reasons []string, sampleFails bool, err error) {
 	p, err := parser.Load(fsys, dir)
 	if err != nil {
 		return []string{fmt.Sprintf("the parser doesn't load: %v", err)}, false, nil
 	}
 	p.Limits = lim
+	p.StandardModules = modules
 	c, err := p.Check()
 	if err != nil {
 		return nil, len(p.Samples) > 0, err

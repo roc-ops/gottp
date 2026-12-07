@@ -20,6 +20,8 @@ type StampOptions struct {
 	GottpVersion string
 	// Parallelism is TestOptions.Parallelism.
 	Parallelism int
+	// YANGDir is TestOptions.YANGDir.
+	YANGDir fs.FS
 }
 
 // StampResult is the outcome of Stamp: the test run it rests on and, when
@@ -70,7 +72,7 @@ func Stamp(fsys fs.FS, opts *StampOptions) (*StampResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	test, err := Test(snap, &TestOptions{Paths: opts.Paths, GottpVersion: opts.GottpVersion, Parallelism: opts.Parallelism})
+	test, err := Test(snap, &TestOptions{Paths: opts.Paths, GottpVersion: opts.GottpVersion, Parallelism: opts.Parallelism, YANGDir: opts.YANGDir})
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +114,7 @@ func Stamp(fsys fs.FS, opts *StampOptions) (*StampResult, error) {
 		files = append(files, parser.File{Path: path, Data: stamped})
 	}
 	if len(files) > 0 {
-		if res.Files, res.Changes, err = realChanges(snap, lib, files, changes); err != nil {
+		if res.Files, res.Changes, err = realChanges(snap, lib, files, changes, WritebackOptions{YANGDir: opts.YANGDir}); err != nil {
 			return nil, err
 		}
 	}

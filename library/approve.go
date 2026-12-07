@@ -42,6 +42,9 @@ type ApproveOptions struct {
 	// Accepted is when the person approved, stamped as
 	// provenance.accepted. Required.
 	Accepted time.Time
+	// YANGDir is TestOptions.YANGDir: a module folder a person supplies
+	// for parsers bound to a standard YANG model. Never written.
+	YANGDir fs.FS
 }
 
 // Approve is a person step (PersonSteps): never offer it over MCP.
@@ -67,6 +70,7 @@ func Approve(fsys fs.FS, id ID, opts ApproveOptions) (*parser.ApproveResult, err
 	if err != nil {
 		return nil, err
 	}
+	lib.SupplyModules(opts.YANGDir)
 	var p *parser.Parser
 	for _, q := range lib.Parsers {
 		if q.Dir == id.ParserDir() {
@@ -87,7 +91,7 @@ func Approve(fsys fs.FS, id ID, opts ApproveOptions) (*parser.ApproveResult, err
 			return nil, err
 		}
 	}
-	if res.Files, res.Changes, err = realChanges(snap, lib, res.Files, res.Changes); err != nil {
+	if res.Files, res.Changes, err = realChanges(snap, lib, res.Files, res.Changes, WritebackOptions{YANGDir: opts.YANGDir}); err != nil {
 		return nil, err
 	}
 	res.SetLibrary(lib.Config.ID, digest)

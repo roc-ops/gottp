@@ -56,14 +56,18 @@ type assembly struct {
 	// covered are the library files the view holds a copy (or a
 	// translation) of.
 	covered map[string]bool
+	// modules are the library's standard YANG modules (YANGDir), by file
+	// name: the module folder its bound parsers read first.
+	modules fstest.MapFS
 }
 
 // assembledParser is what one view parser folder was put together from.
 type assembledParser struct {
 	platform, version, stem string
 	// template and schema are the numbers the version list names; schema
-	// is 0 when there is none.
-	template, schema int
+	// is 0 when there is none. binding is the number of the binding to a
+	// standard model the list names in schema's place, or 0.
+	template, schema, binding int
 }
 
 func (p *assembledParser) commandDir() string {
@@ -76,8 +80,10 @@ type commandFolder struct {
 	cfg                 *CommandConfig
 	templates           *TemplatesConfig
 	revisions           *RevisionsConfig
-	templateFiles       map[int]bool
-	schemaFiles         map[int]bool
+	// bindings is bindings.yaml, or nil when there is none.
+	bindings      *BindingsConfig
+	templateFiles map[int]bool
+	schemaFiles   map[int]bool
 	// sampleDirs are the software version folders under samples/,
 	// expected/ and evidence/, each with whether it holds anything under
 	// samples/.
@@ -115,6 +121,7 @@ func assemble(fsys fs.FS) *assembly {
 		commands: map[string]*commandFolder{}, lists: map[string]*versionListFile{},
 		parsers: map[string]*assembledParser{}, covered: map[string]bool{},
 		broken: map[string]*assembledParser{}, brokenView: fstest.MapFS{},
+		modules: fstest.MapFS{},
 	}
 	ents, err := fs.ReadDir(fsys, ".")
 	if err != nil {
@@ -126,6 +133,8 @@ func assemble(fsys fs.FS) *assembly {
 		name := e.Name()
 		switch {
 		case strings.HasPrefix(name, "."):
+		case e.IsDir() && name == YANGDir:
+			a.loadModules()
 		case e.IsDir():
 			a.platforms = append(a.platforms, name)
 		case name == GuardFile && e.Type().IsRegular():
@@ -148,6 +157,28 @@ func assemble(fsys fs.FS) *assembly {
 		a.view[GuardFile] = &fstest.MapFile{Data: a.rootGuardView(rootGuard), Mode: 0o644}
 	}
 	return a
+}
+
+// moduleFileRe is a standard module's file name in the library's yang/
+// folder: "<module>@<revision>.yang".
+var moduleFileRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*@[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])\.yang$`)
+
+// loadModules reads the library's standard YANG modules (YANGDir): a flat
+// folder of "<module>@<revision>.yang" files. They aren't checked as
+// YANG here: a binding pins each by its SHA-256, and gate 2 checks what
+// it pins. The folder is never a platform: no platform may clean to its
+// name.
+func (a *assembly) loadModules() {
+	for _, e := range a.entries(YANGDir) {
+		p := YANGDir + "/" + e.Name()
+		if e.IsDir() || !moduleFileRe.MatchString(e.Name()) {
+			a.fail(p, "unexpected %s in %s/: the library's standard YANG modules are flat files <module>@<revision>.yang (and %q is no platform's folder name)", kindOf(e), YANGDir, YANGDir)
+			continue
+		}
+		if data := a.read(p); data != nil {
+			a.modules[e.Name()] = &fstest.MapFile{Data: data, Mode: 0o644}
+		}
+	}
 }
 
 // copyEntry copies one library entry into the view at to, keeping a
@@ -283,7 +314,7 @@ func (a *assembly) loadCommand(plat, stem string) {
 	c := &commandFolder{platform: plat, stem: stem, dir: dir, templateFiles: map[int]bool{}, schemaFiles: map[int]bool{}, sampleDirs: map[string]bool{}}
 	a.commands[plat+"/"+stem] = c
 	before := len(a.problems)
-	var cfgData, tmplData, revData []byte
+	var cfgData, tmplData, revData, bindData []byte
 	var hasCfg, hasTmpl bool
 	for _, e := range a.entries(dir) {
 		name, p := e.Name(), dir+"/"+e.Name()
@@ -296,6 +327,8 @@ func (a *assembly) loadCommand(plat, stem string) {
 			tmplData = a.read(p)
 		case !e.IsDir() && name == RevisionsFile:
 			revData = a.read(p)
+		case !e.IsDir() && name == BindingsFile:
+			bindData = a.read(p)
 		case !e.IsDir() && name == GuardFile:
 			c.hasGuard = true
 		case e.IsDir() && name == TemplatesDir:
@@ -307,7 +340,7 @@ func (a *assembly) loadCommand(plat, stem string) {
 		case e.IsDir():
 			a.fail(p, "unexpected folder in a command folder (expected %s/, %s/, %s/, %s/, %s/)", TemplatesDir, SchemaDir, parser.SamplesDir, parser.ExpectedDir, parser.EvidenceDir)
 		default:
-			a.fail(p, "unexpected file in a command folder (expected %s, %s, %s, %s)", CommandFile, TemplatesFile, RevisionsFile, GuardFile)
+			a.fail(p, "unexpected file in a command folder (expected %s, %s, %s, %s, %s)", CommandFile, TemplatesFile, RevisionsFile, BindingsFile, GuardFile)
 		}
 	}
 	cfgPath, tmplPath, revPath := dir+"/"+CommandFile, dir+"/"+TemplatesFile, dir+"/"+RevisionsFile
@@ -336,6 +369,13 @@ func (a *assembly) loadCommand(plat, stem string) {
 			a.fail(revPath, "%v", err)
 		} else {
 			c.revisions = r
+		}
+	}
+	if bindData != nil {
+		if b, err := ParseBindingsConfig(bindData); err != nil {
+			a.fail(dir+"/"+BindingsFile, "%v", err)
+		} else {
+			c.bindings = b
 		}
 	}
 	a.checkNumbers(c)
@@ -529,6 +569,11 @@ func (a *assembly) assemblePlatform(plat string) {
 			if vc.Schema != 0 && !c.schemaFiles[vc.Schema] {
 				a.fail(l.path, "commands.%s.schema: revision %d doesn't exist (%s/%s/%d.yang not found)", stem, vc.Schema, c.dir, SchemaDir, vc.Schema)
 			}
+			if vc.Binding != 0 {
+				if _, ok := c.bindingsOf()[vc.Binding]; !ok {
+					a.fail(l.path, "commands.%s.binding: binding %d doesn't exist (no bindings.%d in %s/%s)", stem, vc.Binding, vc.Binding, c.dir, BindingsFile)
+				}
+			}
 			for _, name := range sortedNames(c.cfg.Samples[l.folder]) {
 				if sv := c.cfg.Samples[l.folder][name].SoftwareVersion; sv != l.list.SoftwareVersion {
 					a.fail(c.dir+"/"+CommandFile, "samples.%s.%s: software_version %q differs from %q in %s, which cleans to the same folder (a collision after cleanup)", l.folder, name, sv, l.list.SoftwareVersion, l.path)
@@ -616,9 +661,13 @@ func revisionText(n int) string {
 // assembleParser puts the parser version list l names for command c into
 // the view, as the parser folder <platform>/<software_version>/<stem>/.
 func (a *assembly) assembleParser(c *commandFolder, l *versionListFile, vc VersionCommand) {
-	p := &assembledParser{platform: c.platform, version: l.folder, stem: c.stem, template: vc.Template, schema: vc.Schema}
+	p := &assembledParser{platform: c.platform, version: l.folder, stem: c.stem, template: vc.Template, schema: vc.Schema, binding: vc.Binding}
 	vdir := c.platform + "/" + l.folder + "/" + c.stem
 	m := manifestOf(c.cfg, c.templates.Templates[vc.Template].Provenance)
+	if vc.Binding != 0 {
+		m.Binding = parser.SortedBinding(c.bindingsOf()[vc.Binding].Modules)
+		a.covered[c.dir+"/"+BindingsFile] = true
+	}
 	m.Platform = a.platform[c.platform]
 	m.SoftwareVersion = l.list.SoftwareVersion
 	if s := c.cfg.Samples[l.folder]; len(s) > 0 {
@@ -675,7 +724,7 @@ func (a *assembly) assembleParser(c *commandFolder, l *versionListFile, vc Versi
 // approved outputs and version evidence.
 func (a *assembly) brokenParser(c *commandFolder, l *versionListFile, vc VersionCommand) {
 	vdir := c.platform + "/" + l.folder + "/" + c.stem
-	a.broken[vdir] = &assembledParser{platform: c.platform, version: l.folder, stem: c.stem, template: vc.Template, schema: vc.Schema}
+	a.broken[vdir] = &assembledParser{platform: c.platform, version: l.folder, stem: c.stem, template: vc.Template, schema: vc.Schema, binding: vc.Binding}
 	put := func(from, to string) {
 		data, err := fs.ReadFile(a.fsys, from)
 		if err != nil {
@@ -698,6 +747,15 @@ func (a *assembly) brokenParser(c *commandFolder, l *versionListFile, vc Version
 			return nil
 		})
 	}
+}
+
+// bindingsOf returns the command's bindings by number; nil when it has no
+// bindings.yaml.
+func (c *commandFolder) bindingsOf() map[int]Binding {
+	if c == nil || c.bindings == nil {
+		return nil
+	}
+	return c.bindings.Bindings
 }
 
 // manifestOf is the manifest of a parser of command c with template

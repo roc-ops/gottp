@@ -49,6 +49,11 @@ type TestOptions struct {
 	// parser's checks, keeping the gates' details for the person who
 	// approves it.
 	SkipUnapproved bool
+	// YANGDir, when not nil, is a module folder a person supplies for the
+	// parsers bound to a standard YANG model: read after the library's
+	// own yang/ folder (Library.SupplyModules), never written or
+	// exported.
+	YANGDir fs.FS
 }
 
 // TestResult is the outcome of a test run over a library: a check result
@@ -163,6 +168,7 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 	// bytes, even if the folder changes during the run.
 	snap, digest, digestErr := snapshot(fsys)
 	lib, loadErr := Load(snap)
+	lib.SupplyModules(opts.YANGDir)
 	paths, err := lib.commandSelection(opts.Paths)
 	if err != nil {
 		return nil, err

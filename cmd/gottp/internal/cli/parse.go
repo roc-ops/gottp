@@ -28,7 +28,12 @@ func runParse(_ context.Context, e *env, args []string) error {
 	fl.Var(&emptyInputs, "expect-empty-input", "a multi-input parser's `input` whose capture legitimately has nothing to record (as a manifest's expect_empty list marks it); may be given more than once")
 	setName := fl.String("name", "set", "the sample set's name, with --input")
 	sourceMap := fl.Bool("source-map", false, "add the output's source map to the parse result (needs --format json): for each sample line, the template lines that matched it")
+	yangFlag := yangDirFlag(fl)
 	pos, err := e.parse(fl, args, 2)
+	if err != nil {
+		return err
+	}
+	yangDir, err := e.yangDir(*yangFlag)
 	if err != nil {
 		return err
 	}
@@ -87,6 +92,7 @@ func runParse(_ context.Context, e *env, args []string) error {
 	if err != nil {
 		return loadError(root, err)
 	}
+	lib.SupplyModules(yangDir)
 	var p *parser.Parser
 	for _, q := range lib.Parsers {
 		if q.Dir == id.ParserDir() {

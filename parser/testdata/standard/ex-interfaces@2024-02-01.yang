@@ -1,0 +1,62 @@
+module ex-interfaces {
+  yang-version 1.1;
+  namespace "urn:example:ex-interfaces";
+  prefix exif;
+
+  import ex-types { prefix ext; }
+
+  organization "Invented for gottp's tests.";
+  description
+    "An interfaces model in the style of openconfig-interfaces: its only
+     top-level data comes from a uses, and the list key is a leafref to
+     config/name.";
+
+  revision 2024-02-01 {
+    description "Initial revision.";
+  }
+
+  grouping interface-config {
+    leaf name { type string; }
+    leaf mtu { type uint16; }
+  }
+
+  grouping interface-counters {
+    container counters {
+      leaf in-octets { type ext:counter64; }
+      leaf out-octets { type ext:counter64; }
+      leaf in-errors { type ext:counter64; }
+    }
+  }
+
+  grouping interface-state {
+    uses interface-config;
+    leaf oper-status {
+      type enumeration {
+        enum UP;
+        enum DOWN;
+      }
+    }
+    leaf address { type ext:ipv4-address; }
+    uses interface-counters;
+  }
+
+  grouping interfaces-top {
+    container interfaces {
+      list interface {
+        key "name";
+        leaf name {
+          type leafref { path "../config/name"; }
+        }
+        container config {
+          uses interface-config;
+        }
+        container state {
+          config false;
+          uses interface-state;
+        }
+      }
+    }
+  }
+
+  uses interfaces-top;
+}

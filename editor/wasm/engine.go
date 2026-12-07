@@ -103,7 +103,21 @@ func engineLoad(_ js.Value, args []js.Value) any {
 	return filesCall(args, bridge.Load)
 }
 
-// engineTest(files, optionsJSON?) → bridge.Test.
+// jsModules reads the optional module folder argument at i: an object of
+// "<module>@<revision>.yang" → Uint8Array a person loaded into the editor
+// for the parsers bound to a standard YANG model, or nil.
+func jsModules(args []js.Value, i int) (bridge.Files, error) {
+	if len(args) <= i || args[i].Type() != js.TypeObject {
+		return nil, nil
+	}
+	m, err := jsFiles(args[i])
+	if err != nil {
+		return nil, fmt.Errorf("modules: %w", err)
+	}
+	return m, nil
+}
+
+// engineTest(files, optionsJSON?, modules?) → bridge.Test.
 func engineTest(_ js.Value, args []js.Value) any {
 	var opts bridge.TestOptions
 	if len(args) >= 2 && args[1].Type() == js.TypeString && args[1].String() != "" {
@@ -111,16 +125,25 @@ func engineTest(_ js.Value, args []js.Value) any {
 			return argError(fmt.Errorf("options: %w", err))
 		}
 	}
+	mods, err := jsModules(args, 2)
+	if err != nil {
+		return argError(err)
+	}
+	opts.Modules = mods
 	return filesCall(args, func(f bridge.Files) *bridge.Response { return bridge.Test(f, opts) })
 }
 
-// engineCheck(files, parserDir) → bridge.Check.
+// engineCheck(files, parserDir, modules?) → bridge.Check.
 func engineCheck(_ js.Value, args []js.Value) any {
 	if len(args) < 2 {
 		return argError(fmt.Errorf("missing argument: parser folder"))
 	}
 	dir := args[1].String()
-	return filesCall(args, func(f bridge.Files) *bridge.Response { return bridge.Check(f, dir) })
+	mods, err := jsModules(args, 2)
+	if err != nil {
+		return argError(err)
+	}
+	return filesCall(args, func(f bridge.Files) *bridge.Response { return bridge.Check(f, dir, mods) })
 }
 
 // engineParse(files, parserDir, sampleName, sampleText, expectEmpty) →
@@ -135,7 +158,11 @@ func engineParse(_ js.Value, args []js.Value) any {
 		return argError(fmt.Errorf("sample text: %w", err))
 	}
 	expectEmpty := len(args) >= 5 && args[4].Truthy()
-	return filesCall(args, func(f bridge.Files) *bridge.Response { return bridge.Parse(f, dir, name, text, expectEmpty) })
+	mods, err := jsModules(args, 5)
+	if err != nil {
+		return argError(err)
+	}
+	return filesCall(args, func(f bridge.Files) *bridge.Response { return bridge.Parse(f, dir, name, text, expectEmpty, mods) })
 }
 
 // engineParseInputs(files, parserDir, sampleName, inputs,
@@ -157,8 +184,12 @@ func engineParseInputs(_ js.Value, args []js.Value) any {
 			return argError(fmt.Errorf("expect-empty inputs: %w", err))
 		}
 	}
+	mods, err := jsModules(args, 5)
+	if err != nil {
+		return argError(err)
+	}
 	return filesCall(args, func(f bridge.Files) *bridge.Response {
-		return bridge.ParseInputs(f, dir, name, inputs, empty)
+		return bridge.ParseInputs(f, dir, name, inputs, empty, mods)
 	})
 }
 

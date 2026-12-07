@@ -219,11 +219,12 @@
       "required": ["rule", "message"],
       "properties": {
         "rule": {
-          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, allowlist. Gate 2: schema-module, schema-binding, yang-error, yang-warning, empty-output, expect-empty. Either gate (gate 2 when it runs): non-finite-number. Gate 1, multi-input routing: input-routing. Gate 2, multi-input parsers: input-group-name, input-output-shape. Check: no-samples, schema-missing, output-mismatch, approved-output.",
+          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, allowlist. Gate 2: schema-module, schema-binding, standard-module, standard-module-missing, standard-module-revision, standard-module-digest, standard-module-unpinned, yang-error, yang-warning, empty-output, expect-empty. Either gate (gate 2 when it runs): non-finite-number. Gate 1, multi-input routing: input-routing. Gate 2, multi-input parsers: input-group-name, input-output-shape. Check: no-samples, schema-missing, output-mismatch, approved-output.",
           "enum": [
             "compile", "parse", "unmatched-line", "ignore-outside-void", "ignore-pattern", "catch-all",
             "uncaptured-digits", "outside-group", "double-match", "dropped-match", "allowlist", "input-routing",
             "schema-module", "schema-binding", "yang-error", "yang-warning", "empty-output", "expect-empty", "input-group-name", "input-output-shape",
+            "standard-module", "standard-module-missing", "standard-module-revision", "standard-module-digest", "standard-module-unpinned",
             "non-finite-number",
             "no-samples", "schema-missing", "output-mismatch", "approved-output"
           ]
@@ -845,9 +846,27 @@
                 "items": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["module", "parser", "revision", "template"],
-                  "allOf": [{"if": {"required": ["name"]}, "then": {"required": ["inputs"]}}, {"if": {"required": ["inputs"]}, "then": {"required": ["name"]}}],
+                  "required": ["parser", "template"],
+                  "allOf": [
+                    {"if": {"required": ["name"]}, "then": {"required": ["inputs"]}}, {"if": {"required": ["inputs"]}, "then": {"required": ["name"]}},
+                    {"if": {"required": ["binding"]}, "then": {"not": {"required": ["module"]}}, "else": {"required": ["module", "revision"]}},
+                    {"if": {"required": ["binding"]}, "then": {"not": {"required": ["revision"]}}}
+                  ],
                   "properties": {
+                    "binding": {
+                      "description": "A parser bound to a standard YANG model: the modules and revisions its binding pins, sorted by name. Its template is the library's, unchanged, and it has no module or revision of ours.",
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["name", "revision"],
+                        "properties": {
+                          "name": {"type": "string", "minLength": 1},
+                          "revision": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+                        }
+                      }
+                    },
                     "inputs": {"description": "A multi-input parser's inputs: each input name its template routes with input= mapped to the full command whose captured output feeds it. Absent for a single-command parser.", "type": "object", "minProperties": 2, "additionalProperties": {"type": "string", "minLength": 1}},
                     "module": {"type": "string", "minLength": 1},
                     "name": {"description": "A multi-input parser's name. Absent for a single-command parser.", "type": "string", "minLength": 1},

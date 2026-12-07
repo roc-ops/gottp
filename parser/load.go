@@ -28,6 +28,14 @@ type Parser struct {
 	// Limits, when not nil, bound every parse p's methods run (see
 	// Limits). Load leaves it nil.
 	Limits *Limits
+	// StandardModules are the module folders a parser bound to a standard
+	// YANG model (Manifest.Binding) reads its pinned modules from, each
+	// holding "<name>@<revision>.yang" files at its top, in order: a
+	// module is taken from the first folder whose copy has the pinned
+	// SHA-256. Load leaves it nil; a library sets its yang/ folder, and a
+	// caller adds a folder a person supplies. They are read only, never
+	// written, exported or copied.
+	StandardModules []fs.FS
 
 	// bundle, when set, replaces the standalone schema in gate 2
 	// (CheckBundle).
@@ -262,6 +270,9 @@ func (l *loader) load() *Parser {
 		}
 	}
 	p := &Parser{Dir: l.dir, Manifest: *m, ManifestData: mData}
+	if hasSchema && len(m.Binding) > 0 {
+		l.fail(mPath, "binding is set, and the folder has %s: a parser has its own inferred schema or a binding to a standard YANG model, never both. Remove one", SchemaFile)
+	}
 	referenced := map[string]bool{}
 	for _, name := range sortedKeys(m.Samples) {
 		meta := m.Samples[name]

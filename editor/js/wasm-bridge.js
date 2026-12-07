@@ -32,6 +32,25 @@ class GottpWasmBridge {
         this.gottp = null;
         this.initialized = false;
         this.initPromise = null;
+        // A module folder a person loaded for the parsers bound to a
+        // standard YANG model ("<module>@<revision>.yang" → Uint8Array):
+        // held in memory only, passed to every check, never saved.
+        this.modules = null;
+    }
+
+    /**
+     * setModules holds a module folder in memory for the checks of parsers
+     * bound to a standard YANG model (#633); null or {} forgets it. It is
+     * never written anywhere: the engine reads it after the library's own
+     * yang/ folder, and only a copy with the pinned sha256 is used.
+     */
+    setModules(files) {
+        this.modules = files && Object.keys(files).length ? files : null;
+    }
+
+    /** moduleNames lists the loaded module folder's files, sorted. */
+    moduleNames() {
+        return this.modules ? Object.keys(this.modules).sort() : [];
     }
 
     /**
@@ -593,18 +612,18 @@ class GottpWasmBridge {
 
     /** engineTest: the test runner over the library (library.Test). */
     engineTest(files, options = {}) {
-        return this.engineCall('engineTest', files, JSON.stringify(options));
+        return this.engineCall('engineTest', files, JSON.stringify(options), this.modules || undefined);
     }
 
     /** engineCheck: every test case of one parser ((*parser.Parser).Check). */
     engineCheck(files, parserDir) {
-        return this.engineCall('engineCheck', files, parserDir);
+        return this.engineCall('engineCheck', files, parserDir, this.modules || undefined);
     }
 
     /** engineParse: gate 1 and gate 2 on one sample text ((*parser.Parser).Parse). */
     engineParse(files, parserDir, sampleName, sampleText, expectEmpty = false) {
         const text = sampleText instanceof Uint8Array ? sampleText : new TextEncoder().encode(sampleText);
-        return this.engineCall('engineParse', files, parserDir, sampleName, text, !!expectEmpty);
+        return this.engineCall('engineParse', files, parserDir, sampleName, text, !!expectEmpty, this.modules || undefined);
     }
 
     /**
@@ -618,7 +637,7 @@ class GottpWasmBridge {
         for (const [name, text] of Object.entries(inputs || {})) {
             enc[name] = text instanceof Uint8Array ? text : new TextEncoder().encode(text);
         }
-        return this.engineCall('engineParseInputs', files, parserDir, sampleName, enc, JSON.stringify(expectEmptyInputs || []));
+        return this.engineCall('engineParseInputs', files, parserDir, sampleName, enc, JSON.stringify(expectEmptyInputs || []), this.modules || undefined);
     }
 
     /**

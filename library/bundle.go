@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	goyang "github.com/openconfig/goyang/pkg/yang"
 	"gopkg.in/yaml.v3"
 
 	"github.com/roc-ops/gottp/guard"
@@ -91,6 +92,13 @@ type BundleOptions struct {
 	// export doesn't label. A raise to incompatible confirms it. A person
 	// step, as ConfirmIncompatible.
 	Raise map[string]string
+	// YANGDir is TestOptions.YANGDir: a module folder a person supplies
+	// for the parsers bound to a standard YANG model, read after the
+	// library's yang/ folder. A bundle never holds a standard module's
+	// file, from either: a bound software version's list names the
+	// pinned modules and revisions, and the proof checks each bound
+	// parser against them.
+	YANGDir fs.FS
 }
 
 // BundleResult is the outcome of ExportBundle.
@@ -250,14 +258,20 @@ type BundleParser struct {
 	// captured output a consumer feeds it. Nil for a single-command
 	// parser.
 	Inputs map[string]string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
+	// Binding is, for a parser bound to a standard YANG model (#633),
+	// the modules and revisions its binding pins, sorted by name; its
+	// template is the library's, unchanged, and it has no Module or
+	// Revision. Nil for any other parser.
+	Binding []BundleVersionModule `json:"binding,omitempty" yaml:"binding,omitempty"`
 	// Module is the module the rewritten template binds, and Revision
 	// the revision of it the parser's software version's list names.
-	Module string `json:"module" yaml:"module"`
+	// Both are empty for a bound parser (Binding).
+	Module string `json:"module,omitempty" yaml:"module,omitempty"`
 	// Name is a multi-input parser's name (its manifest's name); empty for
 	// a single-command parser.
 	Name     string `json:"name,omitempty" yaml:"name,omitempty"`
 	Parser   string `json:"parser" yaml:"parser"`
-	Revision string `json:"revision" yaml:"revision"`
+	Revision string `json:"revision,omitempty" yaml:"revision,omitempty"`
 	// Template is the rewritten template's path in the bundle folder.
 	Template string `json:"template" yaml:"template"`
 }
@@ -397,6 +411,7 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	lib.SupplyModules(opts.YANGDir)
 	var plats []*Platform
 	seen := map[string]bool{}
 	for _, name := range opts.Platforms {
@@ -466,7 +481,17 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 	passed := true
 	sort.Slice(jobs, func(i, j int) bool { return jobs[i].p.Dir < jobs[j].p.Dir })
 	for _, j := range jobs {
-		cr, err := j.p.CheckBundle(j.schema)
+		var cr *parser.CheckResult
+		if j.bound {
+			// Bound to a standard model: checked against its pinned
+			// modules, its template as it is.
+			cr, err = j.p.Check()
+			if cr != nil {
+				lib.asm.realCheck(cr)
+			}
+		} else {
+			cr, err = j.p.CheckBundle(j.schema)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", j.p.Dir, err)
 		}
@@ -515,6 +540,9 @@ var (
 type includedParser struct {
 	p      *parser.Parser
 	schema parser.BundleSchema
+	// bound is set for a parser bound to a standard YANG model: it adds
+	// no module of ours, and its proof is its own check.
+	bound bool
 }
 
 // builtBundle is one platform's bundle before the proof.
@@ -580,8 +608,10 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	}
 	platName := parser.CleanName(plat.Config.Platform)
 
-	// The parsers the bundle holds, by command stem.
+	// The parsers the bundle holds, by command stem, and those bound to a
+	// standard YANG model, which add no module of ours.
 	byStem := map[string][]*parser.Parser{}
+	var bound []*parser.Parser
 	for _, p := range lib.Parsers {
 		if !strings.HasPrefix(p.Dir, plat.Dir+"/") {
 			continue
@@ -589,6 +619,8 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		switch {
 		case p.Manifest.SoftwareVersion == "unknown":
 			bp.Skipped = append(bp.Skipped, BundleSkipped{Parser: p.Dir, Reason: SkipUnknownVersion})
+		case p.Bound():
+			bound = append(bound, p)
 		case p.Schema == nil:
 			bp.Skipped = append(bp.Skipped, BundleSkipped{Parser: p.Dir, Reason: SkipNoSchema})
 		default:
@@ -836,6 +868,68 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	}
 	sort.Strings(bp.Removed)
 
+	// The standard modules the bound parsers pin: named in their
+	// software version's list, never copied into the bundle.
+	std := map[string]map[string]stdModule{} // version folder -> module -> pin
+	for _, p := range bound {
+		vdir := path.Base(path.Dir(p.Dir))
+		if std[vdir] == nil {
+			std[vdir] = map[string]stdModule{}
+		}
+		var pins []BundleVersionModule
+		for _, m := range parser.SortedBinding(p.Manifest.Binding) {
+			pins = append(pins, BundleVersionModule{Name: m.Name, Revision: m.Revision})
+			if have, ok := std[vdir][m.Name]; ok {
+				if have.pin != m {
+					problem(path.Join(p.Dir, parser.ManifestFile), "%s pins %s, and %s pins %s with sha256 %s: one software version's schema context holds exactly one copy of each module", p.Dir, m, have.by, have.pin, have.pin.SHA256)
+				}
+				continue
+			}
+			text, err := parser.ReadStandardModule(p.StandardModules, m)
+			if err != nil {
+				problem(path.Join(p.Dir, parser.ManifestFile), "the bundle's version list for %s names %s, and %v", p.Manifest.SoftwareVersion, m, err)
+				continue
+			}
+			ns, sub, err := moduleHeader(text, m)
+			if err != nil {
+				problem(path.Join(p.Dir, parser.ManifestFile), "%v", err)
+				continue
+			}
+			std[vdir][m.Name] = stdModule{pin: m, by: p.Dir, text: text, namespace: ns, belongsTo: sub}
+		}
+		tmplRel := path.Join(BundleTemplates, p.Dir+".ttp")
+		tmplPath := path.Join(plat.Dir, tmplRel)
+		out.files = append(out.files, File{Path: tmplPath, Data: p.Template})
+		out.outgoing = append(out.outgoing, guard.Outgoing{Path: tmplPath, Data: p.Template, Sources: []string{path.Join(p.Dir, parser.TemplateFile)}})
+		inc := BundleParser{Binding: pins, Parser: p.Dir, Template: tmplRel}
+		if p.Manifest.MultiInput() {
+			inc.Name, inc.Inputs = p.Manifest.Name, maps.Clone(p.Manifest.Inputs)
+		}
+		bp.Included = append(bp.Included, inc)
+		out.parsers = append(out.parsers, includedParser{p: p, bound: true})
+		versionSV[vdir] = p.Manifest.SoftwareVersion
+	}
+	if len(res.Problems) > before {
+		return nil
+	}
+	for _, vdir := range sortedNames(std) {
+		if versionMods[vdir] == nil {
+			versionMods[vdir] = map[string][]byte{}
+		}
+		for _, name := range sortedNames(std[vdir]) {
+			s := std[vdir][name]
+			if _, ours := versionMods[vdir][name]; ours {
+				problem(s.by, "the standard module %s has the name of a module of ours", name)
+				continue
+			}
+			versionMods[vdir][name] = s.text
+			versionList[vdir] = append(versionList[vdir], BundleVersionModule{Name: name, Revision: s.pin.Revision})
+		}
+	}
+	if len(res.Problems) > before {
+		return nil
+	}
+
 	// The version lists, and the proof of each software version in its
 	// own schema context.
 	vdirs := make([]string, 0, len(versionMods))
@@ -853,7 +947,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		}
 		contexts[v] = ctx
 		listRel := path.Join(BundleVersions, v+".json")
-		data, err := versionListJSON(plat, v, versionSV[v], mods, versionMods[v], bp.Modules)
+		data, err := versionListJSON(plat, v, versionSV[v], mods, versionMods[v], bp.Modules, std[v])
 		if err != nil {
 			problem(plat.Dir, "%s: %v", listRel, err)
 			return nil
@@ -867,6 +961,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		out.parsers = append(out.parsers, includedParser{p: m.p, schema: parser.BundleSchema{
 			Template: m.tmpl, Module: m.module, Files: contexts[m.vdir]}})
 	}
+	sort.Slice(out.parsers, func(i, j int) bool { return out.parsers[i].p.Dir < out.parsers[j].p.Dir })
 	sort.Slice(bp.Included, func(i, j int) bool { return bp.Included[i].Parser < bp.Included[j].Parser })
 	sort.Slice(bp.Skipped, func(i, j int) bool { return bp.Skipped[i].Parser < bp.Skipped[j].Parser })
 	sort.Slice(bp.Modules, func(i, j int) bool { return bp.Modules[i].Name < bp.Modules[j].Name })
@@ -1144,15 +1239,23 @@ func bundleVersionWarnings(res *BundleResult, module string, g *revisionGroup) {
 // yang-library with one module-set, schema and operational datastore, as
 // RFC 9195 instance data in JSON. Its content-id is the SHA-256 of the
 // module files it names, so it changes exactly when they do.
-func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []BundleVersionModule, texts map[string][]byte, modules []BundleModule) ([]byte, error) {
+func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []BundleVersionModule, texts map[string][]byte, modules []BundleModule, std map[string]stdModule) ([]byte, error) {
 	namespaces := map[string]string{}
 	for _, m := range modules {
 		namespaces[m.Name] = m.Namespace
 	}
+	for name, s := range std {
+		namespaces[name] = s.namespace
+	}
+	type ylSubmodule struct {
+		Name     string `json:"name"`
+		Revision string `json:"revision"`
+	}
 	type ylModule struct {
-		Name      string `json:"name"`
-		Revision  string `json:"revision"`
-		Namespace string `json:"namespace"`
+		Name      string        `json:"name"`
+		Revision  string        `json:"revision"`
+		Namespace string        `json:"namespace"`
+		Submodule []ylSubmodule `json:"submodule,omitempty"`
 	}
 	type ylModuleSet struct {
 		Name   string     `json:"name"`
@@ -1185,10 +1288,22 @@ func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []Bundle
 		ContentData   contentData   `json:"content-data"`
 	}
 
+	description := fmt.Sprintf("The YANG modules of platform %s, software version %s: one revision of each command's module.", plat.Config.Platform, softwareVersion)
+	if len(std) > 0 {
+		description = fmt.Sprintf("The YANG modules of platform %s, software version %s: one revision of each command's module, and the standard modules its commands bound to a standard model pin.", plat.Config.Platform, softwareVersion)
+	}
 	h := sha256.New()
 	set := ylModuleSet{Name: vdir, Module: []ylModule{}}
+	subs := map[string][]ylSubmodule{} // a standard module's submodules (RFC 8525 lists them under it)
 	for _, m := range mods {
-		set.Module = append(set.Module, ylModule{Name: m.Name, Revision: m.Revision, Namespace: namespaces[m.Name]})
+		if s, ok := std[m.Name]; ok && s.belongsTo != "" {
+			subs[s.belongsTo] = append(subs[s.belongsTo], ylSubmodule(m))
+		}
+	}
+	for _, m := range mods {
+		if s, ok := std[m.Name]; !ok || s.belongsTo == "" {
+			set.Module = append(set.Module, ylModule{Name: m.Name, Revision: m.Revision, Namespace: namespaces[m.Name], Submodule: subs[m.Name]})
+		}
 		h.Write([]byte(m.Name + "@" + m.Revision + ".yang"))
 		h.Write([]byte{0})
 		h.Write(texts[m.Name])
@@ -1197,7 +1312,7 @@ func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []Bundle
 	doc := map[string]instanceDataSet{"ietf-yang-instance-data:instance-data-set": {
 		Name:          plat.Dir + "-" + vdir,
 		ContentSchema: contentSchema{Module: []string{datastoresModule, yangLibraryModule}},
-		Description:   []string{fmt.Sprintf("The YANG modules of platform %s, software version %s: one revision of each command's module.", plat.Config.Platform, softwareVersion)},
+		Description:   []string{description},
 		ContentData: contentData{YANGLibrary: yangLibrary{
 			ModuleSet: []ylModuleSet{set},
 			Schema:    []ylSchema{{Name: vdir, ModuleSet: []string{vdir}}},
@@ -1639,4 +1754,36 @@ func PublicationFiles(fsys fs.FS, pubs []PublicationRecord) ([]File, error) {
 		out = append(out, File{Path: file, Data: enc})
 	}
 	return out, nil
+}
+
+// stdModule is a standard module a bound parser of a bundle pins: its pin,
+// the parser that pinned it first, its text (read, never exported), its
+// namespace, and for a submodule the module it belongs to.
+type stdModule struct {
+	pin       parser.StandardModule
+	by        string
+	text      []byte
+	namespace string
+	belongsTo string
+}
+
+// moduleHeader reads a standard module's namespace, or a submodule's
+// belongs-to.
+func moduleHeader(text []byte, m parser.StandardModule) (namespace, belongsTo string, err error) {
+	stmts, err := goyang.Parse(string(text), m.File())
+	if err != nil || len(stmts) != 1 {
+		return "", "", fmt.Errorf("%s doesn't parse as one YANG module: %v", m.File(), err)
+	}
+	for _, s := range stmts[0].SubStatements() {
+		switch s.Keyword {
+		case "namespace":
+			namespace = s.Argument
+		case "belongs-to":
+			belongsTo = s.Argument
+		}
+	}
+	if stmts[0].Keyword == "module" && namespace == "" {
+		return "", "", fmt.Errorf("%s has no namespace", m.File())
+	}
+	return namespace, belongsTo, nil
 }

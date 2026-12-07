@@ -241,6 +241,7 @@ func ApproveTemplate(fsys fs.FS, r TemplateRef, opts ApproveOptions) (*ApproveTe
 	if err != nil {
 		return nil, err
 	}
+	lib.SupplyModules(opts.YANGDir)
 	users := lib.Users(r)
 	if len(users) == 0 {
 		return nil, fmt.Errorf("%w: no version list names %s", ErrNoSuchParser, r.Path())
@@ -299,7 +300,7 @@ func ApproveTemplate(fsys fs.FS, r TemplateRef, opts ApproveOptions) (*ApproveTe
 		return res, nil
 	}
 	if len(files) > 0 {
-		if res.Files, res.Changes, err = realChanges(snap, lib, files, changes); err != nil {
+		if res.Files, res.Changes, err = realChanges(snap, lib, files, changes, WritebackOptions{YANGDir: opts.YANGDir}); err != nil {
 			return nil, err
 		}
 	}

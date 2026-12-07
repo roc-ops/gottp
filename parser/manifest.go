@@ -95,6 +95,12 @@ type Manifest struct {
 	// Sensitive maps a variable path to a finding kind, adding a tag or,
 	// with "none", removing a default one.
 	Sensitive map[string]string `yaml:"sensitive,omitempty"`
+	// Binding binds the parser to a standard YANG model (OpenConfig, IETF
+	// or a vendor's native modules) in place of its own schema.yang: every
+	// module of the composed schema context, pinned by name, revision and
+	// SHA-256 (see StandardModule). A parser has a binding or a
+	// schema.yang, never both.
+	Binding []StandardModule `yaml:"binding,omitempty"`
 }
 
 // Provenance records how and when a parser was made.
@@ -172,8 +178,9 @@ type SampleMeta struct {
 type SampleRecord struct {
 	// TemplateDigest is TemplateDigest of template.ttp. Required.
 	TemplateDigest string `yaml:"template_digest"`
-	// SchemaDigest is TemplateDigest of schema.yang's bytes; absent when
-	// the parser had no schema.
+	// SchemaDigest is TemplateDigest of schema.yang's bytes, or for a
+	// parser bound to a standard model, of its binding (BindingText);
+	// absent when the parser had neither.
 	SchemaDigest string `yaml:"schema_digest,omitempty"`
 	// GottpVersion is the version of the gottp that ran the step. Required
 	// for approved_with; absent from added_with when the gottp that added
@@ -186,6 +193,8 @@ func recordOf(p *Parser, gottpVersion string) *SampleRecord {
 	r := &SampleRecord{TemplateDigest: TemplateDigest(p.Template), GottpVersion: gottpVersion}
 	if p.Schema != nil {
 		r.SchemaDigest = TemplateDigest(p.Schema)
+	} else if p.Bound() {
+		r.SchemaDigest = TemplateDigest(BindingText(p.Manifest.Binding))
 	}
 	return r
 }
@@ -422,6 +431,9 @@ func (m *Manifest) validate() error {
 		if err := m.Samples[name].validate(name, m); err != nil {
 			return err
 		}
+	}
+	if err := ValidateBinding("binding", m.Binding); err != nil {
+		return err
 	}
 	for _, path := range sortedKeys(m.Sensitive) {
 		if !noSpaceRe.MatchString(path) {

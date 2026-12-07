@@ -75,6 +75,9 @@ func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]par
 		o.NewNumber = o.NewNumber || x.NewNumber
 		o.checkWriters = o.checkWriters || x.checkWriters
 		o.noClaims = o.noClaims || x.noClaims
+		if x.YANGDir != nil {
+			o.YANGDir = x.YANGDir
+		}
 	}
 	a := assemble(fsys)
 	if len(a.problems) > 0 && !o.InMemory {
@@ -157,6 +160,11 @@ type WritebackOptions struct {
 	// version the write doesn't write alike: the writing versions get
 	// their own number (NewNumber's second pass).
 	noClaims bool
+	// YANGDir is TestOptions.YANGDir: a module folder a person supplies,
+	// which the shared-change rule's checks of parsers bound to a
+	// standard YANG model read after the library's yang/ folder. Never
+	// written.
+	YANGDir fs.FS
 }
 
 func newWriteback(a *assembly, o WritebackOptions) *writeback {
@@ -334,10 +342,16 @@ type intent struct {
 	// curT, curEntry and curS are the template, its templates.yaml entry
 	// and the revision the parser has now; desT, desProv and desS what
 	// the write wants.
-	curT, desT  []byte
-	curEntry    TemplateEntry
-	desProv     parser.Provenance
-	curS, desS  []byte
+	curT, desT []byte
+	curEntry   TemplateEntry
+	desProv    parser.Provenance
+	curS, desS []byte
+	// curB and desB are the binding to a standard YANG model the parser
+	// has now and the one the write wants (its manifest's binding); nil
+	// for none. binding is the number desB gets: a binding number never
+	// changes once written, so a different binding is another number.
+	curB, desB  []parser.StandardModule
+	binding     int
 	template    int
 	schema      int
 	writeT      bool
@@ -347,6 +361,8 @@ type intent struct {
 	listDoc     *doc
 	listPath    string
 	hadTemplate bool
+	// bindErr is why bindings.yaml can't be read.
+	bindErr error
 }
 
 func (w *writeback) intent(vdir string, files []parser.File) (*intent, error) {
@@ -400,6 +416,15 @@ func (w *writeback) intent(vdir string, files []parser.File) (*intent, error) {
 	}
 	if in.p.schema != 0 {
 		in.curS, _ = fs.ReadFile(w.a.fsys, fmt.Sprintf("%s/%s/%d.yang", in.cdir, SchemaDir, in.p.schema))
+	}
+	if in.p.binding != 0 {
+		if c := w.a.commands[in.plat+"/"+in.stem]; c != nil {
+			in.curB = c.bindingsOf()[in.p.binding].Modules
+		}
+	}
+	in.desB = in.curB
+	if in.m != nil {
+		in.desB = in.m.Binding
 	}
 	in.desT, in.desProv, in.desS = in.curT, in.curEntry.Provenance, in.curS
 	if tmpl != nil {
@@ -477,6 +502,9 @@ func (w *writeback) resolve(intents []*intent) {
 		byDir[in.vdir] = in
 	}
 	for _, in := range intents {
+		w.resolveBinding(in)
+	}
+	for _, in := range intents {
 		n := in.p.schema
 		switch {
 		case in.desS == nil:
@@ -533,6 +561,48 @@ func (w *writeback) resolve(intents []*intent) {
 		}
 		w.entries[fmt.Sprintf("%s/%d", in.cdir, in.template)] = entry
 	}
+}
+
+// resolveBinding decides the number of the binding a written parser
+// points at. A binding number never changes once written: the parser
+// keeps its number while its binding is the same, takes the number of an
+// identical binding the command has (or this write has numbered), and
+// otherwise the command's next number, a new entry in bindings.yaml. No
+// entry is ever changed or removed, so no other software version moves.
+func (w *writeback) resolveBinding(in *intent) {
+	switch {
+	case len(in.desB) == 0:
+		in.binding = 0
+		return
+	case in.p.binding != 0 && parser.SameBinding(in.desB, in.curB):
+		in.binding = in.p.binding
+		return
+	}
+	path := in.cdir + "/" + BindingsFile
+	d, err := w.load(path, func(b []byte) (any, error) { return ParseBindingsConfig(b) })
+	if err != nil {
+		in.bindErr = err
+		return
+	}
+	if d == nil {
+		d = &doc{value: &BindingsConfig{}}
+		w.docs[path] = d
+	}
+	bc := d.value.(*BindingsConfig)
+	next := 1
+	for _, n := range sortedNumbers(bc.Bindings) {
+		if parser.SameBinding(bc.Bindings[n].Modules, in.desB) {
+			in.binding = n
+			return
+		}
+		next = max(next, n+1)
+	}
+	if bc.Bindings == nil {
+		bc.Bindings = map[int]Binding{}
+	}
+	bc.Bindings[next] = Binding{Modules: parser.SortedBinding(in.desB)}
+	d.changed = true
+	in.binding = next
 }
 
 // identical returns the number of a template (kind "t") or revision
@@ -681,8 +751,14 @@ func (w *writeback) checkEntries(intents []*intent) error {
 // emit writes one parser's files and updates its command's and version's
 // YAML files.
 func (w *writeback) emit(in *intent) error {
+	if len(in.desB) > 0 && in.desS != nil {
+		return fmt.Errorf("%s: the parser has a %s and a binding to a standard YANG model: a software version uses the command's own schema or a binding, never both", in.vdir, parser.SchemaFile)
+	}
+	if in.bindErr != nil {
+		return in.bindErr
+	}
 	old := in.p
-	p := &assembledParser{platform: in.plat, version: in.folder, stem: in.stem, template: in.template, schema: in.schema}
+	p := &assembledParser{platform: in.plat, version: in.folder, stem: in.stem, template: in.template, schema: in.schema, binding: in.binding}
 	if in.writeS {
 		w.put(fmt.Sprintf("%s/%s/%d.yang", in.cdir, SchemaDir, in.schema), in.desS)
 		if err := w.recordBasedOn(in); err != nil {
@@ -773,7 +849,7 @@ func (w *writeback) emit(in *intent) error {
 	if vl.Commands == nil {
 		vl.Commands = map[string]VersionCommand{}
 	}
-	if want := (VersionCommand{Template: in.template, Schema: in.schema}); vl.Commands[in.stem] != want {
+	if want := (VersionCommand{Template: in.template, Schema: in.schema, Binding: in.binding}); vl.Commands[in.stem] != want {
 		vl.Commands[in.stem] = want
 		in.listDoc.changed = true
 	}
@@ -1298,7 +1374,7 @@ func encodeYAML(v any) ([]byte, error) {
 // after the files they name.
 func isLayoutDoc(p string) bool {
 	switch path.Base(p) {
-	case CommandFile, TemplatesFile, RevisionsFile, parser.ManifestFile:
+	case CommandFile, TemplatesFile, RevisionsFile, BindingsFile, parser.ManifestFile:
 		return true
 	}
 	parts := strings.Split(p, "/")
@@ -1315,8 +1391,8 @@ func IsLayoutDoc(p string) bool { return isLayoutDoc(p) }
 // change to a file the view copies names that file, and a manifest change
 // becomes a change of each layout file the write updates (command.yaml,
 // templates.yaml, the version list).
-func realChanges(snap fs.FS, lib *Library, files []parser.File, changes []parser.Change) ([]parser.File, []parser.Change, error) {
-	real, err := Writeback(snap, files)
+func realChanges(snap fs.FS, lib *Library, files []parser.File, changes []parser.Change, opts ...WritebackOptions) ([]parser.File, []parser.Change, error) {
+	real, err := Writeback(snap, files, opts...)
 	if err != nil {
 		return nil, nil, err
 	}

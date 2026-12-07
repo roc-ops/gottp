@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,7 +51,12 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 	libFlag := libraryFlag(fl)
 	yes := fl.Bool("yes", false, "approve without asking (for a script a person runs deliberately)")
 	dryRun := fl.Bool("dry-run", false, "show the diff and the files that would be written, and write nothing")
+	yangFlag := yangDirFlag(fl)
 	pos, err := e.parse(fl, args, 1)
+	if err != nil {
+		return err
+	}
+	yangDir, err := e.yangDir(*yangFlag)
 	if err != nil {
 		return err
 	}
@@ -66,7 +72,7 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 		if err != nil {
 			return broken("%v", err)
 		}
-		return e.approveTemplate(ctx, ref, *libFlag, *yes, *dryRun)
+		return e.approveTemplate(ctx, ref, *libFlag, *yes, *dryRun, yangDir)
 	}
 	id, err := library.ParseID(idArg)
 	if err != nil {
@@ -87,7 +93,7 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 		return err
 	}
 	defer unlock()
-	res, err := library.Approve(os.DirFS(root), id, library.ApproveOptions{GottpVersion: version, Accepted: e.now()})
+	res, err := library.Approve(os.DirFS(root), id, library.ApproveOptions{GottpVersion: version, Accepted: e.now(), YANGDir: yangDir})
 	var le *parser.LoadError
 	switch {
 	case errors.As(err, &le):
@@ -290,7 +296,12 @@ func runStamp(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
 	dryRun := fl.Bool("dry-run", false, "show the parsers that would be stamped and write nothing")
+	yangFlag := yangDirFlag(fl)
 	pos, err := e.parse(fl, args, -1)
+	if err != nil {
+		return err
+	}
+	yangDir, err := e.yangDir(*yangFlag)
 	if err != nil {
 		return err
 	}
@@ -310,7 +321,7 @@ func runStamp(_ context.Context, e *env, args []string) error {
 	}
 	defer unlock()
 	paths, typed := selectionPaths(pos)
-	res, err := library.Stamp(os.DirFS(root), &library.StampOptions{Paths: paths, GottpVersion: version})
+	res, err := library.Stamp(os.DirFS(root), &library.StampOptions{Paths: paths, GottpVersion: version, YANGDir: yangDir})
 	var pe *library.PathError
 	if errors.As(err, &pe) {
 		return broken("%q: %s (want %s)", typed[pe.Path], pe.Reason, library.PathHint)
@@ -376,7 +387,7 @@ func runStamp(_ context.Context, e *env, args []string) error {
 
 // approveTemplate approves every software version that uses a template
 // (library.ApproveTemplate): addressed by platform, command and number.
-func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libFlag string, yes, dryRun bool) error {
+func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libFlag string, yes, dryRun bool, yangDir fs.FS) error {
 	version, err := stampVersion(dryRun)
 	if err != nil {
 		return err
@@ -390,7 +401,7 @@ func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libF
 		return err
 	}
 	defer unlock()
-	res, err := library.ApproveTemplate(os.DirFS(root), ref, library.ApproveOptions{GottpVersion: version, Accepted: e.now()})
+	res, err := library.ApproveTemplate(os.DirFS(root), ref, library.ApproveOptions{GottpVersion: version, Accepted: e.now(), YANGDir: yangDir})
 	var le *parser.LoadError
 	switch {
 	case errors.As(err, &le):

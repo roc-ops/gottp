@@ -1,0 +1,18 @@
+module ex-interfaces-dev {
+  yang-version 1.1;
+  namespace "urn:example:ex-interfaces-dev";
+  prefix exifdev;
+
+  import ex-interfaces { prefix exif; }
+
+  organization "Invented for gottp's tests.";
+  description "A vendor deviation module for ex-interfaces: this platform has no in-errors counter.";
+
+  revision 2024-03-01 {
+    description "Initial revision.";
+  }
+
+  deviation "/exif:interfaces/exif:interface/exif:state/exif:counters/exif:in-errors" {
+    deviate not-supported;
+  }
+}
