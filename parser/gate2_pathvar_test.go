@@ -1,6 +1,7 @@
 package parser_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -42,6 +43,16 @@ const pvSchema = `module example-os-1-2-3-a-show-interfaces-brief {
       list sub { key idx; leaf idx { type uint8; } leaf v { type int16; } }
     }
     list pport { key "sib:id"; leaf id { type uint8; } leaf rx { type int16; } }
+    list uport { key id; unique rx; max-elements 2; leaf id { type uint8; } leaf rx { type int16; } }
+    list la {
+      key name;
+      leaf name { type string { pattern 'A.*'; } }
+      list lb {
+        key name;
+        leaf name { type string { pattern 'B.*'; } }
+        container c { leaf x { type int16; } }
+      }
+    }
   }
 }
 `
@@ -451,4 +462,120 @@ host {{ name }}
 	wantGroupFindingAt(t, res, "system", "id", "out of range", 3)
 	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 4 rx 99999\n"}})
 	wantGroupFindingAt(t, res, "system", "rx", "out of range", 0)
+}
+
+// Round 2, item 1: the map key itself is always checked against the key
+// leaf. An entry that holds the key leaf with another value isn't taken
+// for the list's entry: the finding about the map stays.
+func TestGate2DynamicPathVarMapKeyAlwaysChecked(t *testing.T) {
+	tmpl := `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="port.{{ id }}**">
+  port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+<group name="port.300**">
+  idx {{ id | to_int }}
+</group>
+</group>
+`
+	// port: {"300": {id: 7, rx: 5}}: the key 300 and the id 7 disagree.
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 300 rx 5\n  idx 7\n"}})
+	wantGroupFinding(t, res, "system", "Field '300' not defined")
+	// port: {"300": {id: 300, rx: 5}}: they agree, and 300 is out of
+	// range for the key.
+	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 300 rx 5\n  idx 300\n"}})
+	wantGroupFinding(t, res, "system", "Field 'id' value is out of range")
+}
+
+// Round 2, item 2: a path variable that is the key of a list above the
+// bound node is checked against the key leaf of the list its segment
+// belongs to in the path, not the nearest list with a key of that name.
+// Where the path can't be matched to the schema, the variable is put back
+// as it was on base ("not defined").
+func TestGate2DynamicPathVarAncestorKeyOfItsList(t *testing.T) {
+	tmpl := `<group name="la.{{ name }}.lb.B1.c" yang="` + pvSys + `/la/lb/c">
+a {{ name }} x {{ x | to_int }}
+</group>
+`
+	const g = "la.{{ name }}.lb.B1.c"
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "a A1 x 5\n"}})
+	wantGroupClean(t, res, g)
+	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "a B1 x 5\n"}})
+	wantGroupFindingAt(t, res, g, "name", "pattern", 1)
+
+	odd := `<group name="x.{{ name }}.y" yang="` + pvSys + `/iface/stats">
+if {{ name }} rx {{ rx | to_int }}
+</group>
+`
+	res = gate2(t, fixture{template: odd, schema: pvSchema, samples: map[string]string{"a": "if Gi1 rx 5\n"}})
+	wantGroupFinding(t, res, "x.{{ name }}.y", "Field 'name' not defined")
+}
+
+// Round 2, item 3: a finding about the whole list of a child's dynamic map
+// is at the line of an entry involved (for unique, the later repeating
+// entry), or has none; never the parent record's line. An entry is named
+// by its key.
+func TestGate2DynamicPathVarParentListFindingLines(t *testing.T) {
+	tmpl := `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="uport.{{ id }}">
+  port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 4 rx 5\n"}})
+	wantGroupFindingAt(t, res, "system", "uport", "repeats the unique", 3)
+	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 4 rx 6\n  port 5 rx 7\n"}})
+	wantGroupFindingAt(t, res, "system", "uport", "max-elements", 0)
+	// The same key twice without "**": the entry is a list of records.
+	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 3 rx 6\n"}})
+	wantGroupFindingAt(t, res, "system", "uport", "entry '3' has an array", 2)
+}
+
+// Round 2, item 4: a path value is judged by the key it is in the output:
+// its string form, read as the key leaf's type. "3.0" is no uint8; a
+// string "3" makes the same key as the number 3. The bound child and the
+// parent judge it alike.
+func TestGate2DynamicPathVarJudgedAsOutputKey(t *testing.T) {
+	for _, bound := range []bool{true, false} {
+		yang := ""
+		if bound {
+			yang = ` yang="` + pvSys + `/port"`
+		}
+		for _, tc := range []struct {
+			name, capture string
+			ok           bool
+		}{
+			{"to_float", "{{ id | to_float }}", false},
+			{"string", "{{ id }}", true},
+			{"to_int", "{{ id | to_int }}", true},
+		} {
+			t.Run(fmt.Sprintf("%s bound=%v", tc.name, bound), func(t *testing.T) {
+				tmpl := `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="port.{{ id }}"` + yang + `>
+  port ` + tc.capture + ` rx {{ rx | to_int }}
+</group>
+</group>
+`
+				res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n"}})
+				if tc.ok {
+					wantGate2Pass(t, res)
+					return
+				}
+				wantGroupFindingAt(t, res, "system", "id", "Field 'id'", 2)
+				if bound {
+					wantGroupFindingAt(t, res, "port.{{ id }}", "id", "Field 'id'", 2)
+				}
+			})
+		}
+	}
+	// A top group the same way.
+	top := `<group name="port.{{ id }}" yang="` + pvSys + `/port">
+port {{ id }} rx {{ rx | to_int }}
+</group>
+`
+	wantGate2Pass(t, gate2(t, fixture{template: top, schema: pvSchema, samples: map[string]string{"a": "port 3 rx 5\n"}}))
+	top = strings.Replace(top, "{{ id }} rx", "{{ id | to_float }} rx", 1)
+	wantGroupFindingAt(t, gate2(t, fixture{template: top, schema: pvSchema, samples: map[string]string{"a": "port 3 rx 5\n"}}), "port.{{ id }}", "id", "Field 'id'", 1)
 }
