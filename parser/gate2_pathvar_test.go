@@ -10,12 +10,18 @@ import (
 // #713: a variable used only as a dynamic segment of a bound group's path
 // ({{ k }}) becomes a key in the path, not a field of the output, so it is
 // not validated as a field of the group's records (no false "Field 'k' not
-// defined"). A path variable that is a key of the list node the group binds
-// is still checked against the key leaf's type, and a variable that the
-// output also holds as a field is still checked there.
+// defined"). Every real finding stays: a path variable that is a key of
+// the list node the group binds, or a leaf it defines, or a key of a list
+// above it, is still checked against that leaf; a variable that the output
+// also holds as a field is still checked there; and a bound parent judges
+// a map a bound child's dynamic segment made at a list node as that list's
+// entries, keyed by the variable.
 
 // pvSchema has a container with a leaf named after no path variable, a
-// list keyed by id, and a container with a leaf k.
+// list keyed by id, a container with a leaf k, a container whose leaf
+// name is short, a list keyed by name with a container config (whose name
+// has a pattern), a container stats and a list sub inside, and a list
+// whose key is module-qualified.
 const pvSchema = `module example-os-1-2-3-a-show-interfaces-brief {
   yang-version 1.1;
   namespace "urn:gottp:parser:example-os:1-2-3-a:show-interfaces-brief";
@@ -27,6 +33,15 @@ const pvSchema = `module example-os-1-2-3-a-show-interfaces-brief {
     container limits { leaf mtu { type int16; } }
     list port { key id; leaf id { type uint8; } leaf rx { type int16; } }
     container keyed { leaf k { type int16; } leaf mtu { type int16; } }
+    container cfg { leaf name { type string { length "1..3"; } } leaf mtu { type int16; } }
+    list iface {
+      key name;
+      leaf name { type string { pattern 'Gi.*'; } }
+      container config { leaf name { type string { pattern 'Gi.*'; } } leaf mtu { type int16; } }
+      container stats { leaf rx { type int16; } }
+      list sub { key idx; leaf idx { type uint8; } leaf v { type int16; } }
+    }
+    list pport { key "sib:id"; leaf id { type uint8; } leaf rx { type int16; } }
   }
 }
 `
@@ -148,6 +163,11 @@ limit {{ k }} {{ mtu | to_int }}
 				wantGate2Pass(t, res)
 			}
 			wantGroupClean(t, res, tc.group)
+			if !tc.pass {
+				// The parent's finding about the dynamic key, at a node
+				// that is no list, is true of the output and stays.
+				wantGroupFinding(t, res, "system", "Field 'a' not defined")
+			}
 			// A wrong value in the output is still reported.
 			res = gate2(t, fixture{template: tc.template, schema: pvSchema, samples: map[string]string{"a": tc.bad}})
 			noNotDefined(t, res, "k")
@@ -190,10 +210,14 @@ host {{ name }}
 			if strings.Contains(tc.template, "host {{ name }}") {
 				host = "host r1\n  "
 			}
-			// A bound parent holds the dynamic key as a field it doesn't
-			// define, which it reports: only the child's check is looked at.
+			// A bound parent judges the map the child's dynamic segment
+			// made at the list port as port's entries; with the segment in
+			// the middle, the map is at system, which is no list, and the
+			// parent's finding about it stays.
 			res := gate2(t, fixture{template: tc.template, schema: pvSchema, samples: map[string]string{"a": host + "port 3 rx 5\n"}})
-			if host == "" {
+			if strings.HasPrefix(tc.group, "{{") {
+				wantGroupFinding(t, res, "system", "Field '3' not defined")
+			} else {
 				wantGate2Pass(t, res)
 			}
 			wantGroupClean(t, res, tc.group)
@@ -228,4 +252,154 @@ keyed {{ k }} {{ mtu | to_int }}
 	lim := strings.Replace(tmpl, pvSys+"/keyed", pvSys+"/limits", 1)
 	res = gate2(t, fixture{template: lim, schema: pvSchema, samples: map[string]string{"a": "seed 7\nkeyed a 5\n"}})
 	wantGroupFinding(t, res, group, "Field 'k' not defined")
+}
+
+// wantGroupFindingAt wants a finding from group mentioning msg about
+// field, at sample line line.
+func wantGroupFindingAt(t *testing.T, res *parser.Gate2Result, group, field, msg string, line int) {
+	t.Helper()
+	for _, f := range groupFailures(res, group) {
+		if v := f.Validation; v.Field == field && strings.Contains(f.Message, msg) && v.Line == line {
+			return
+		}
+	}
+	t.Fatalf("want a finding from group %q about %q mentioning %q at line %d, got:\n%s", group, field, msg, line, describe(res.Failures))
+}
+
+// Review F1: a path variable named like a leaf the bound node defines is
+// checked against that leaf, as on base.
+func TestGate2DynamicPathVarLeafOfNodeChecked(t *testing.T) {
+	for _, tc := range []struct {
+		name, template, group, ok, bad, msg string
+	}{
+		{"var at end", `<group name="cfg.{{ name }}" yang="` + pvSys + `/cfg">
+cfg {{ name }} mtu {{ mtu | to_int }}
+</group>
+`, "cfg.{{ name }}", "cfg abc mtu 5\n", "cfg toolong mtu 5\n", "length"},
+		{"var in the middle", `<group name="iface.{{ name }}.config" yang="` + pvSys + `/iface/config">
+if {{ name }} mtu {{ mtu | to_int }}
+</group>
+`, "iface.{{ name }}.config", "if Gi1 mtu 5\n", "if Xx mtu 5\n", "pattern"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := gate2(t, fixture{template: tc.template, schema: pvSchema, samples: map[string]string{"a": tc.ok}})
+			wantGroupClean(t, res, tc.group)
+			res = gate2(t, fixture{template: tc.template, schema: pvSchema, samples: map[string]string{"a": tc.bad}})
+			wantGroupFindingAt(t, res, tc.group, "name", tc.msg, 1)
+		})
+	}
+}
+
+// Review F2: a path variable that is a key of a list above the bound node
+// is checked against that list's key leaf, named after the key, at the
+// line that captured it.
+func TestGate2DynamicPathVarAncestorKeyChecked(t *testing.T) {
+	stats := `<group name="iface.{{ name }}.stats" yang="` + pvSys + `/iface/stats">
+if {{ name }} rx {{ rx | to_int }}
+</group>
+`
+	res := gate2(t, fixture{template: stats, schema: pvSchema, samples: map[string]string{"a": "if Gi1 rx 5\n"}})
+	wantGroupClean(t, res, "iface.{{ name }}.stats")
+	res = gate2(t, fixture{template: stats, schema: pvSchema, samples: map[string]string{"a": "if Xx rx 5\n"}})
+	wantGroupFindingAt(t, res, "iface.{{ name }}.stats", "name", "pattern", 1)
+
+	sub := `<group name="iface.{{ name }}.sub.{{ idx }}" yang="` + pvSys + `/iface/sub">
+if {{ name }} sub {{ idx | to_int }} v {{ v | to_int }}
+</group>
+`
+	const g = "iface.{{ name }}.sub.{{ idx }}"
+	res = gate2(t, fixture{template: sub, schema: pvSchema, samples: map[string]string{"a": "if Gi1 sub 3 v 5\n"}})
+	wantGroupClean(t, res, g)
+	res = gate2(t, fixture{template: sub, schema: pvSchema, samples: map[string]string{"a": "if Xx sub 3 v 5\n"}})
+	wantGroupFindingAt(t, res, g, "name", "pattern", 1)
+	res = gate2(t, fixture{template: sub, schema: pvSchema, samples: map[string]string{"a": "if Gi1 sub 300 v 5\n"}})
+	wantGroupFindingAt(t, res, g, "idx", "out of range", 1)
+}
+
+// Review F3: a list whose key is module-qualified (key "sib:id") has the
+// path variable id checked as its key.
+func TestGate2DynamicPathVarQualifiedKey(t *testing.T) {
+	tmpl := `<group name="pport.{{ id }}" yang="` + pvSys + `/pport">
+port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "port 3 rx 5\n"}})
+	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "port 300 rx 5\n"}})
+	wantGroupFindingAt(t, res, "pport.{{ id }}", "id", "out of range", 1)
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "List key 'id' is missing") {
+			t.Fatalf("want no missing-key finding, got:\n%s", describe(res.Failures))
+		}
+	}
+}
+
+// Review F4: #713's case, a bound child under a bound parent. The map the
+// child's dynamic segment made at the list port is port's entries, keyed
+// by id: valid output passes, and a bad key or value is still reported.
+func TestGate2DynamicPathVarParentSeesKeyedEntries(t *testing.T) {
+	for _, tc := range []struct {
+		name, template, prefix string
+	}{
+		{"parent with lines", `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="port.{{ id }}" yang="` + pvSys + `/port">
+  port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+</group>
+`, "host r1\n"},
+		{"parent with lines, **", `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="port.{{ id }}**" yang="` + pvSys + `/port">
+  port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+</group>
+`, "host r1\n"},
+		{"lineless parent", `<group name="system" yang="` + pvSys + `">
+<group name="port.{{ id }}" yang="` + pvSys + `/port">
+  port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+</group>
+`, ""},
+		{"qualified key", `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="pport.{{ id }}" yang="` + pvSys + `/pport">
+  port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+</group>
+`, "host r1\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := gate2(t, fixture{template: tc.template, schema: pvSchema, samples: map[string]string{"a": tc.prefix + "  port 3 rx 5\n  port 4 rx 6\n"}})
+			wantGate2Pass(t, res)
+			res = gate2(t, fixture{template: tc.template, schema: pvSchema, samples: map[string]string{"a": tc.prefix + "  port 300 rx 5\n"}})
+			wantFindingMsg(t, res, "Field 'id' value is out of range")
+			res = gate2(t, fixture{template: tc.template, schema: pvSchema, samples: map[string]string{"a": tc.prefix + "  port 3 rx 99999\n"}})
+			wantFindingMsg(t, res, "Field 'rx' value is out of range")
+		})
+	}
+	// Only the parent bound: its check alone judges the entries, key
+	// included.
+	only := `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="port.{{ id }}">
+  port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: only, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n"}})
+	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: only, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 300 rx 5\n"}})
+	wantGroupFinding(t, res, "system", "Field 'id' value is out of range")
+}
+
+// wantFindingMsg wants gate 2 to fail with a finding mentioning msg.
+func wantFindingMsg(t *testing.T, res *parser.Gate2Result, msg string) {
+	t.Helper()
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, msg) {
+			return
+		}
+	}
+	t.Fatalf("want a finding mentioning %q, got:\n%s", msg, describe(res.Failures))
 }
