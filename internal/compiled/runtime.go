@@ -50,11 +50,17 @@ type Runtime struct {
 	yangValidated     map[*compiler.CompiledGroup]bool  // groups with a validation result in this parse
 	// yangCanon maps a map YANG validated (a copy, a merged dict's view)
 	// to the map in the results it stands for (canonOf).
-	yangCanon    mapTable[map[string]interface{}]
-	keyFields    map[string][]string    // group name -> key field names (from keys= attribute)
-	recordedVars map[string]interface{} // global recorded variables (from record() function)
-	cerberus     *cerberusCache         // the Cerberus schemas this parse checked
-	lookupOrders *lookupOrderCache      // the lookups' written key orders, for rlookup and gpvlookup
+	yangCanon mapTable[map[string]interface{}]
+	// yangNull holds the dicts with a "_" key a null segment of a group's
+	// path made, and nullChecks the checks of such keys pending
+	// (yang_nullkey.go).
+	yangNull      mapTable[*nullKeyOwner]
+	nullChecks    []*nullCheck
+	nullCheckSeen map[nullCheckKey]struct{}
+	keyFields     map[string][]string    // group name -> key field names (from keys= attribute)
+	recordedVars  map[string]interface{} // global recorded variables (from record() function)
+	cerberus      *cerberusCache         // the Cerberus schemas this parse checked
+	lookupOrders  *lookupOrderCache      // the lookups' written key orders, for rlookup and gpvlookup
 	// saveDatumVars saves the <vars name> tags of the datum being parsed
 	// in a results map; datumMatched calls it on the first match saved in
 	// each results map of the datum while datumVarsPending is set.
@@ -1080,7 +1086,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary}))
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1341,6 +1347,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	if merges {
 		snap = fs.merged.before(fs.group, lastMapAt(fs.results, parts))
 	}
+	pre := fs.r.nullKeysBefore(fs.results, parts, m)
 	saved, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
 	noteYANG := err == nil && fs.yang
 	if noteYANG && merges && saved {
@@ -1355,6 +1362,9 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 			fs.pathVals.note(yrec, fs.pathVals.of(m))
 		}
 		fs.noteYANG(yrec, smr)
+	}
+	if saved {
+		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr, pre)
 	}
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)
