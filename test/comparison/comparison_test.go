@@ -360,7 +360,6 @@ func findFirstDifference(a, b interface{}, path string) string {
 // skipIfKnownDifference skips a test if it's a known difference
 func skipIfKnownDifference(t *testing.T, feature string) {
 	knownDiffs := map[string]bool{
-		"geoip_lookup":              true, // Requires external GeoIP2 database
 		"database_loader":           true, // Requires database drivers
 		"url_loader":                true, // May have network dependencies
 		"dns":                       true, // May have network dependencies

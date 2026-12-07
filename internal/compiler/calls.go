@@ -562,6 +562,15 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 		if cl.Name == "lookup" {
 			c.lookupSource(cl, matchLookupParams)
 		}
+		if cl.Name == "geoip_lookup" {
+			// Not ported (#698): the parse fails where it runs. A custom
+			// function of the name drops the warning, as for an unknown
+			// name.
+			w := fmt.Sprintf("%s: %s; the parse fails", scope, match.GeoipLookupNotPorted)
+			c.unknown = append(c.unknown, UnknownCall{Scope: ScopeMatch, Name: cl.Name, Warning: w})
+			c.warnings = append(c.warnings, w)
+			continue
+		}
 		if scopeNames()[ScopeMatch].known[cl.Name] || matchTypeMethodName(cl.Name) {
 			continue
 		}
