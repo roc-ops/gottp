@@ -246,7 +246,11 @@
                     el('span', { text: ` ${c.class}${c.against ? ` (against ${c.against})` : ''}: ${c.message}` })))));
             }
             if (answer) {
-                if (l.incompatible) {
+                if (l.incompatible && l.confirmed && !confirmed.has(key) && raised[key] === 'incompatible') {
+                    // Confirmed by the raise (#677): no unticked box beside
+                    // "(confirmed)"; withdrawing the raise brings it back.
+                    li.append(el('p', { class: 'lib-muted', text: `Confirmed by your raise to incompatible: withdraw the raise to confirm ${key} with its box instead.` }));
+                } else if (l.incompatible) {
                     const box = el('input', { type: 'checkbox', checked: confirmed.has(key) });
                     box.checked = confirmed.has(key);
                     boxes.push({ key, box });
@@ -277,7 +281,7 @@
         }
         node.append(ul);
         if (answer) {
-            node.append(el('p', { class: 'lib-muted', text: 'A person may raise a class, never lower one; a raise to incompatible confirms the revision, an incompatible one too (as its box does). Changing a choice checks the bundle again before anything is exported.' }));
+            node.append(el('p', { class: 'lib-muted', text: 'A person may raise a class, never lower one; a raise to incompatible confirms the revision, whether or not the classifier already calls it incompatible; ticking its box confirms it too. Changing a choice checks the bundle again before anything is exported.' }));
         }
         const read = () => {
             const raise = {};

@@ -278,6 +278,12 @@ test('a raise goes to the engine; a lowering is refused as the engine words it, 
     const raisedView = dialogs[4];
     assert.match(raisedView.text, /example-os-show-version@2026-12-06\s+2\.0\.0\s+· the next major, based on 1\.0\.0: an incompatible change \(raised by a person, confirmed\)/);
     assert.match(raisedView.text, /example-os-show-arp@2026-12-06\s+2\.0\.0\s+· the next major, based on 1\.0\.0: an incompatible change \(confirmed\)/);
+    // Confirmed by the raise, not by a box: no unticked box beside
+    // "(confirmed)", but a line that says what confirmed it.
+    assert.equal(controls(raisedView).boxes[`${ARP}@${D}`], undefined);
+    assert.equal(controls(raisedView).boxes[`${VER}@${D}`], undefined);
+    assert.match(raisedView.text, /Confirmed by your raise to incompatible/);
+    assert.match(raisedView.text, /a raise to incompatible confirms the revision, whether or not the classifier already calls it incompatible; ticking its box confirms it too/);
     assert.deepEqual(engine.calls.slice(4).map(c => [c.dry_run, c.raise, c.confirm_incompatible]), [
         [true, both, undefined],
         [false, both, undefined],
