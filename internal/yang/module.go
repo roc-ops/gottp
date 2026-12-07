@@ -479,29 +479,7 @@ func (ms *ModuleSet) FindSchemaByPath(path string) (*yang.Entry, error) {
 			}
 		}
 	} else {
-		nodePath = path
-		// Try to find in all modules
-		var endErr error
-		for name, schema := range ms.schemas {
-			candidates := []string{nodePath}
-			if strings.HasPrefix(nodePath, name+":") {
-				candidates = append(candidates, strings.TrimPrefix(nodePath, name+":"))
-			}
-			for _, p := range candidates {
-				entry, err := resolvePath(schema, p)
-				if err == nil {
-					return entry, nil
-				}
-				var se *schemaNodeEndError
-				if errors.As(err, &se) && endErr == nil {
-					endErr = fmt.Errorf("path '%s' in module '%s' %v", path, name, err)
-				}
-			}
-		}
-		if endErr != nil {
-			return nil, endErr
-		}
-		return nil, fmt.Errorf("path '%s' not found in any module", path)
+		return ms.findUnprefixed(path)
 	}
 
 	// Get the module schema
@@ -522,6 +500,58 @@ func (ms *ModuleSet) FindSchemaByPath(path string) (*yang.Entry, error) {
 		return nil, fmt.Errorf("path '%s' not found in module '%s': %v", normalizedPath, moduleName, err)
 	}
 	return entry, nil
+}
+
+// findUnprefixed resolves a path with no module prefix in every module.
+// It names a node only when it resolves in exactly one module; a path
+// that resolves in several is refused, naming them, so the person adds a
+// prefix (#716). Modules are tried in name order, so which error a path
+// that resolves nowhere gets doesn't change from run to run. goyang keeps
+// a module with a revision under its name and its name@revision; that is
+// one module, counted once.
+func (ms *ModuleSet) findUnprefixed(path string) (*yang.Entry, error) {
+	names := make([]string, 0, len(ms.schemas))
+	for name := range ms.schemas {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var found *yang.Entry
+	var in []string
+	seen := map[*yang.Entry]bool{}
+	var endErr error
+	for _, name := range names {
+		schema := ms.schemas[name]
+		if seen[schema] {
+			continue
+		}
+		seen[schema] = true
+		if m := ms.modules[name]; m != nil && m.Name != "" {
+			name = m.Name
+		}
+		entry, err := resolvePath(schema, path)
+		if err == nil {
+			if found == nil {
+				found = entry
+			}
+			in = append(in, name)
+			continue
+		}
+		var se *schemaNodeEndError
+		if errors.As(err, &se) && endErr == nil {
+			endErr = fmt.Errorf("path '%s' in module '%s' %v", path, name, err)
+		}
+	}
+	switch {
+	case len(in) == 1:
+		return found, nil
+	case len(in) > 1:
+		sort.Strings(in)
+		return nil, fmt.Errorf("path '%s' resolves in more than one module (%s): add a module prefix, such as '%s:%s'",
+			path, strings.Join(in, ", "), in[0], path)
+	case endErr != nil:
+		return nil, endErr
+	}
+	return nil, fmt.Errorf("path '%s' not found in any module", path)
 }
 
 // normalizePath normalizes YANG paths by converting dots to slashes, removing wildcards, and stripping prefixes

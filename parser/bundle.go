@@ -196,7 +196,7 @@ func (r *engineRun) prepareBundle(b *BundleSchema) {
 			bound = true
 			continue
 		}
-		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: fmt.Sprintf("group %s binds yang=%q, which names module %q; the bundle template can bind only to the bundle module %q", bd.group, bd.value, mod, name), TemplateLine: bd.line, TemplateText: r.templateLine(bd.line)})
+		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: wrongModule(bd, mod, fmt.Sprintf("the bundle template can bind only to the bundle module %q", name), name), TemplateLine: bd.line, TemplateText: r.templateLine(bd.line)})
 	}
 	if !bound && len(r.schemaFailures) == 0 {
 		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: fmt.Sprintf("no group binds to the bundle module %q", name)})

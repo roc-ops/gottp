@@ -311,7 +311,7 @@ func (r *engineRun) prepareStandard() {
 			bound = true
 			continue
 		}
-		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: fmt.Sprintf("group %s binds yang=%q, which names module %q; the binding pins the modules %s, and the template can bind only to one of them", b.group, b.value, mod, strings.Join(mains, ", ")), TemplateLine: b.line, TemplateText: r.templateLine(b.line)})
+		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: wrongModule(b, mod, fmt.Sprintf("the binding pins the modules %s, and the template can bind only to one of them", strings.Join(mains, ", ")), firstOr(mains, "<module>")), TemplateLine: b.line, TemplateText: r.templateLine(b.line)})
 	}
 	if !bound && len(r.schemaFailures) == 0 {
 		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: fmt.Sprintf("no group binds to a module of the binding (%s): add yang=\"<module>:<path to list>\" to the group whose records it describes", strings.Join(mains, ", "))})
@@ -322,6 +322,14 @@ func (r *engineRun) prepareStandard() {
 	if r.p.Manifest.MultiInput() {
 		r.schemaFailures = append(r.schemaFailures, r.sharedNames()...)
 	}
+}
+
+// firstOr returns ss's first string, or def when ss is empty.
+func firstOr(ss []string, def string) string {
+	if len(ss) == 0 {
+		return def
+	}
+	return ss[0]
 }
 
 // bindingList names a binding's modules, "a@r1, b@r2".
