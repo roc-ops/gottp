@@ -277,7 +277,7 @@
         }
         node.append(ul);
         if (answer) {
-            node.append(el('p', { class: 'lib-muted', text: 'A person may raise a class, never lower one; raising a patch or compatible revision to incompatible confirms it (an incompatible one is confirmed by its box). Changing a choice checks the bundle again before anything is exported.' }));
+            node.append(el('p', { class: 'lib-muted', text: 'A person may raise a class, never lower one; a raise to incompatible confirms the revision, an incompatible one too (as its box does). Changing a choice checks the bundle again before anything is exported.' }));
         }
         const read = () => {
             const raise = {};

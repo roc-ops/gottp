@@ -90,7 +90,8 @@ type BundleOptions struct {
 	// more than the classifier finds). It never lowers one: a class above
 	// the raise is a problem, and so is a raise of a module's first
 	// revision (1.0.0, compared against nothing) or of a revision the
-	// export doesn't label. A raise to incompatible confirms it. A person
+	// export doesn't label. A raise to incompatible confirms it, also of a
+	// revision the classifier calls incompatible already (#677). A person
 	// step, as ConfirmIncompatible.
 	Raise map[string]string
 	// YANGDir is TestOptions.YANGDir: a module folder a person supplies
