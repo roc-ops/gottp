@@ -37,7 +37,7 @@ This document covers setting up a development environment, running the tests, an
 - `parser/`, `library/`, `guard/`: the engine for self-validating parsers, parser libraries and the sample guard (see [docs/PARSER_LIBRARY.md](docs/PARSER_LIBRARY.md)). Their JSON Schemas are in `parser/schemas/`, `library/schemas/` and `guard/schemas/`.
 - `cmd/gottp/`: the `gottp` command, a nested module on Go 1.25.
 - `internal/`: the parser, compiler, runtime, pattern engine, functions, macros, formatters and YANG validation.
-- `test/`: integration tests. `test/comparison/` compares GoTTP with Python TTP; `test/ttpsuite/` replays TTP 0.10.1's own test suite and the gottp issue repros.
+- `test/`: integration tests, and the behaviour tests of the root package's exported API (the root keeps only the few test files that need its unexported identifiers; see [test/README.md](test/README.md)). `test/comparison/` compares GoTTP with Python TTP; `test/ttpsuite/` replays TTP 0.10.1's own test suite and the gottp issue repros.
 - `examples/`: runnable example programs.
 - `editor/`: the browser editor (WebAssembly).
 - `docs/`: the user and migration guides (Markdown) and the reference documentation (Sphinx, `docs/source/`).
