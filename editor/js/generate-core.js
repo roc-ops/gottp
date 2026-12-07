@@ -1764,7 +1764,11 @@
             const multi = runs.flat().filter(c => c.length > 1);
             return rows[0].tokens.length > n && runs.every(c => c.length <= n) && multi.length > 0 && multi.every(c => c.every(t => !/\d/.test(t.text)));
         };
-        if (sliceable && (rule || rows.some(r => r.tokens.length !== rows[0].tokens.length))) return sliceTable(one, rows, rule);
+        // (Rows of one word count but other chunk counts, "spare 20" where
+        // the others have a word and a Vlan apart, are read by position
+        // too, #513.)
+        const chunks0 = chunksOf(rows[0]).length;
+        if (sliceable && (rule || rows.some(r => r.tokens.length !== rows[0].tokens.length || chunksOf(r).length !== chunks0))) return sliceTable(one, rows, rule);
         if (sliceable && spaced()) return Object.assign(sliceTable(one, rows, rule), { spaced: true });
         const spans = rowColumns(rows);
         const byPosition = spans.byPosition;
@@ -1919,8 +1923,9 @@
      * unless it overflowed, see below) or null.
      *
      * - A row with as many chunks as there are columns has one chunk per
-     *   column, in order (a cell that overflows its column pushes the ones
-     *   after it right, but each is still set apart by two spaces).
+     *   column, in order, when each chunk sits over its own column (the
+     *   one it overlaps most, or the nearest). Otherwise it is read as
+     *   below, and its reading is in doubt (cells.doubt, #513).
      * - Otherwise each word belongs to the column whose header it overlaps
      *   most; a word under no header word belongs with the chunk's words
      *   before it, or, before the chunk's first word under one, to the
@@ -1937,11 +1942,30 @@
         const chunks = chunksOf(r);
         const n = cols.length;
         const cells = new Array(n).fill(null);
-        if (chunks.length === n) {
-            chunks.forEach((c, k) => {
-                cells[k] = [c];
+        // (In order only when each chunk sits over its own column, the one
+        // it overlaps most, or, over none, the nearest: "spare  unit" under
+        // Name, with Status empty, is no name and status. Otherwise the
+        // row is read by position, and its reading is in doubt.)
+        const over = ch => {
+            const span = { start: ch[0].start, end: ch[ch.length - 1].end };
+            let b = -1;
+            let bo = 0;
+            cols.forEach((c, k) => {
+                if (overlap(span, c) > bo) {
+                    bo = overlap(span, c);
+                    b = k;
+                }
             });
-            return cells;
+            return b >= 0 ? b : cols.indexOf(nearest(span, cols).c);
+        };
+        if (chunks.length === n) {
+            if (chunks.every((c, k) => over(c) === k)) {
+                chunks.forEach((c, k) => {
+                    cells[k] = [c];
+                });
+                return cells;
+            }
+            cells.doubt = true;
         }
         // A word overlapping two columns as much goes to the later one when
         // the word before it in its chunk holds the earlier one ("cust-a
@@ -2006,8 +2030,7 @@
     /**
      * doubtOf finds the rows of a table, read by position (sliced, sliceRow's
      * per row), whose reading is a guess (#513). Returns a Map of row
-     * index → the indexes of the columns in doubt (null: all of them). A row with one word in every column is never in doubt (its
-     * words read the same in order). Otherwise a row is in doubt:
+     * index → the indexes of the columns in doubt (null: all of them). Otherwise a row is in doubt:
      *
      * - when sliceRow moved a cell off the column it stands under (doubt);
      * - when a cell of two or more words, one space apart, is in a column
@@ -2078,13 +2101,14 @@
         });
         const out = new Map();
         sliced.forEach((row, i) => {
-            // (A row with one word in every column reads the same by
-            // position and by word order: no guess.)
-            if (row.every(cs => cs && cs.length === 1 && cs[0].length === 1)) return;
+            // (A row sliceRow read off its columns stays in doubt.)
             if (row.doubt) {
                 out.set(i, null);
                 return;
             }
+            // (Otherwise a row with one word in every column reads the
+            // same by position and by word order: no guess.)
+            if (row.every(cs => cs && cs.length === 1 && cs[0].length === 1)) return;
             const unsure = new Set();
             // (The word at the cell's edge next to the empty column is of
             // a kind that column holds and the cell's column doesn't: "n/a"
@@ -2167,7 +2191,8 @@
             const cells = {};
             sliced[i].forEach((chunks, k) => {
                 if (!chunks) return;
-                if (chunks.length > 1) wide.add(cols[k].name);
+                // (A row in doubt makes no column wide, #513.)
+                if (chunks.length > 1 && !doubt.has(i)) wide.add(cols[k].name);
                 cells[cols[k].name] = chunks.flat().map(t => t.text);
             });
             // (unsure: the columns in doubt, by name; null for all.)
@@ -5914,12 +5939,11 @@
         const cols = chunked || t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule));
         // Rows whose reading by position is a guess (a value moved off its
         // column, or one that may have overflowed into the next, #513)
-        // give no line and no column type: they are left unmatched unless
-        // a line of the other rows reads them (checked below: a row a line
-        // misreads is kept, t.keep).
+        // give no line and no column type. Their reading is never taken
+        // from a line of the other rows either (checked below).
         const doubted = [];
         cols.forEach(c => {
-            const out = c.rows.filter(r => r.doubt && !(t.keep && t.keep.has(r.line)));
+            const out = c.rows.filter(r => r.doubt);
             if (out.length === 0 || out.length === c.rows.length) return;
             doubted.push(...out.map(r => ({ r, c })));
             c.rows = c.rows.filter(r => !out.includes(r));
@@ -5940,9 +5964,7 @@
         // lines read as rows, "Configured speed auto, actual unknown", has
         // no columns to judge them by, #594.)
         const columned = header && headerCells(header).length >= 2 && !sentences(header);
-        // (A second build, below, keeps the first's name.)
-        t.name = t.name || groupName(ctx, header ? plural(firstName) : 'rows');
-        const g = newGroup(t.name, true);
+        const g = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
         // A headerless table united from runs of other shapes (#520) has
         // one set of columns per shape: each set's columns get their types,
         // literals and names from its own rows. A header's columns are one
@@ -6165,23 +6187,42 @@
             });
         }
         const apart = orderLines(final, all, misread);
-        // A row in doubt that the first line to match it (in the lines'
-        // order) reads otherwise in a column not in doubt (a name read as
-        // "John's", status "Office") is kept after all: the table is
-        // built again with it, so it gets a line of its own, or one set
-        // apart that gate 1 reports, never a silent shift.
-        const misled = budget && budget.out ? [] : doubted.filter(({ r, c }) => r.unsure && [final.find(tl => simMatch(tl, r.line.raw.trimEnd()) !== null)].some(tl => {
-            if (!tl) return false;
-            const caps = simMatch(tl, r.line.raw.trimEnd());
-            const got = new Map();
-            tl.parts.forEach((p, k) => p.lit === undefined && got.set(tl.cols[k], caps[got.size]));
-            return c.names.some(n => !r.unsure.has(n) && (got.get(n) || '') !== (r.cells[n] || []).join(' '));
-        }));
-        if (misled.length) {
-            // (Built twice at most: the second time, every row in doubt
-            // is kept if one still is misread.)
-            t.keep = new Set([...(t.keep || []), ...(t.keep ? doubted : misled).map(d => d.r.line)]);
-            return tableGroup(ctx, t);
+        // A row in doubt that a line reads otherwise than by position, in
+        // any column ("spare", "20" for "spare 20" over an empty Vlan), or
+        // any line reads when sliceRow read it off its columns,
+        // gets a line of its own words in the group set apart, so gate 1
+        // reports the double match: its reading is never taken in
+        // silence. A row in doubt no line reads is left unmatched.
+        const own = [];
+        if (!(budget && budget.out)) {
+            doubted.forEach(({ r, c }) => {
+                const raw = r.line.raw.trimEnd();
+                const misled = final.some(tl => {
+                    const caps = simMatch(tl, raw);
+                    if (caps === null) return false;
+                    // (A row sliceRow read off its columns has no reading
+                    // to hold a line to: any line that reads it is a guess.)
+                    if (!r.unsure) return true;
+                    const got = new Map();
+                    tl.parts.forEach((p, k) => p.lit === undefined && got.set(tl.cols[k], caps[got.size]));
+                    return c.names.some(n => (got.get(n) || '') !== (r.cells[n] || []).join(' '));
+                });
+                if (!misled) return;
+                // (The passes that settle double matches leave this sample
+                // line alone: both readings stay, for gate 1 to report.)
+                r.line.inDoubt = true;
+                const names = c.names.filter(n => r.cells[n]);
+                const parts = names.map(n => {
+                    const v = r.cells[n];
+                    // (A cell of words one space apart is a cell; else wide.)
+                    const multi = r.line.raw.includes(v.join(' ')) ? 'cell' : 'wide';
+                    const p = { name: uniqueNameOnce(g, n), type: v.length > 1 ? multi : colType([tokType(v[0])]) };
+                    if (v.length > 1) p.words = [v.length, v.length];
+                    return p;
+                });
+                const tl = { indent: r.line.indent, parts, src: [r.line], rows: [r], cols: names };
+                if (simMatch(tl, raw) !== null && !own.some(x => renderLine(x) === renderLine(tl))) own.push(tl);
+            });
         }
         const lineOut = tl => ({ indent: tl.indent, parts: tl.parts, src: tl.src });
         final.filter(tl => !apart.has(tl)).forEach(tl => g.lines.push(lineOut(tl)));
@@ -6190,13 +6231,14 @@
         if (g.lines.length > 1) g.lines.forEach(markStart);
         // (The other shapes' tables follow, each a group of its own.)
         const withRest = out => (rest.length ? [].concat(out, ...rest.map(sub => tableGroup(ctx, sub))) : out);
-        if (apart.size === 0 || apart.size === final.length) return withRest(g);
+        if ((apart.size === 0 || apart.size === final.length) && own.length === 0) return withRest(g);
         // Lines no order keeps from misreading a row are a group of their
         // own, so gate 1 reports the double match rather than the values
-        // shifting in silence.
+        // shifting in silence; so are the lines of rows in doubt (above).
         const g2 = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
         g2.names = new Set(g.names);
-        final.filter(tl => apart.has(tl)).forEach(tl => g2.lines.push(lineOut(tl)));
+        if (apart.size !== final.length) final.filter(tl => apart.has(tl)).forEach(tl => g2.lines.push(lineOut(tl)));
+        own.forEach(tl => g2.lines.push(Object.assign(lineOut(tl), { doubt: true })));
         if (g2.lines.length > 1) g2.lines.forEach(markStart);
         return withRest(g.lines.length ? [g, g2] : g2);
     }
@@ -7599,6 +7641,8 @@
         const stolen = new Map(); // entry → sample lines of other groups it matches
         const kept = new Map(); // entry → the other sample lines it matches
         matches.forEach((es, L) => {
+            // (A row in doubt keeps its double match, #513.)
+            if (L.inDoubt) return;
             const owners = es.filter(e => (e.tl.src || []).includes(L) && usedBy.has(L) && usedBy.get(L).has(e));
             const ownGroups = new Set(owners.map(e => e.g));
             es.forEach(e => {
@@ -7981,7 +8025,8 @@
             const push = (m, k, v) => (m.has(k) ? m.get(k).push(v) : m.set(k, [v]));
             matches.forEach((es, L) => {
                 es.forEach(e => push(reads, e, L));
-                if (new Set(es.map(e => e.g)).size < 2) return;
+                // (A row in doubt keeps its double match, #513.)
+                if (new Set(es.map(e => e.g)).size < 2 || L.inDoubt) return;
                 // Of the lines made from it, the one whose names say most
                 // (fewest generic names), the first of those.
                 const makers = es.filter(e => e.g !== VOID_GROUP && (e.tl.src || []).includes(L));
@@ -8061,7 +8106,9 @@
             // line could be fixed instead.
             const order = [...stolen.keys()].sort((a, b) => (a.g === VOID_GROUP) - (b.g === VOID_GROUP));
             for (const e of order) {
-                if (gone.has(e)) continue;
+                // (A line of a row in doubt, tableGroup's, stays: the
+                // double match is what gate 1 must report, #513.)
+                if (gone.has(e) || e.tl.doubt) continue;
                 const ls = stolen.get(e);
                 const theirs = new Set(ls);
                 const mine = reads.get(e).filter(L => !theirs.has(L));
@@ -8181,7 +8228,7 @@
                     for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return x[k] < y[k];
                     return false;
                 };
-                const drop = [...stolen.keys()].filter(spare).reduce((a, e) => (!a || before(e, a) ? e : a), null);
+                const drop = [...stolen.keys()].filter(e => !e.tl.doubt && spare(e)).reduce((a, e) => (!a || before(e, a) ? e : a), null);
                 if (drop) {
                     // (selfCheck goes back to the lines as they were before
                     // the first copy left out when the double matches can't

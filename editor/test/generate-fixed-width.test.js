@@ -64,6 +64,26 @@ function noShift(r, truth, key, tpl) {
     });
 }
 
+/**
+ * neverSilent asserts that no wrong value is silent: every record that
+ * isn't its row of truth (noShift's check) comes from a sample line gate
+ * 1 reports (a double match or an unmatched line), found by the record's
+ * key at the start of the line. samples are the samples r was run on.
+ */
+function neverSilent(r, samples, truth, key, tpl) {
+    r.samples.forEach((s, i) => {
+        const lines = samples[i].text.split('\n');
+        const failed = new Set(r.gate1.failures.filter(f => f.sample === s.sample).flatMap(f => f.lines || []));
+        records(s.output, key).forEach(rec => {
+            const want = truth[rec[key]];
+            const right = want && Object.entries(rec).every(([f, v]) => (want[f] === undefined && v === '') || String(v) === String(want[f]));
+            if (right) return;
+            const at = lines.findIndex(l => l.trim().split(/\s+/)[0] === String(rec[key])) + 1;
+            assert.ok(at > 0 && failed.has(at), `a silent wrong record ${JSON.stringify(rec)} (line ${at})\n${failures(r)}\n${tpl}`);
+        });
+    });
+}
+
 async function run(bridge, samples, tpl) {
     return gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
 }
@@ -167,12 +187,16 @@ test('a value that overflowed into the next column, one space from it, is never 
     ])];
     const tpl = gc.heuristicTemplate(samples);
     const r = await run(bridge, samples, tpl);
-    // No record holds "20301 n/a" as one value: the overflowed row is read
-    // as its words stand or not at all.
+    // By position "20301 n/a" is under VNI with nothing under Group: which
+    // column "n/a" is from is a guess. Neither reading ("vni=20301 n/a"
+    // or "vni=20301, group=n/a") may pass in silence: the row is left
+    // unmatched or reported by gate 1.
     const recs = records(r.samples[0].output, 'interface');
+    const failed = new Set(r.gate1.failures.flatMap(f => f.lines || []));
     recs.forEach(rec => {
-        assert.ok(!/ /.test(String(rec.vni)), `${JSON.stringify(rec)}\n${tpl}`);
-        if (String(rec.vni).startsWith('2030')) assert.equal(rec.group, 'n/a', `${JSON.stringify(rec)}\n${tpl}`);
+        if (!String(rec.vni).startsWith('2030')) return;
+        const at = samples[0].text.split('\n').findIndex(l => l.includes(String(rec.vni).split(' ')[0])) + 1;
+        assert.ok(failed.has(at), `${JSON.stringify(rec)} read in silence\n${failures(r)}\n${tpl}`);
     });
 }));
 
@@ -345,4 +369,195 @@ test('a cell that runs up to the next one, one space before it, keeps its words:
         'Fan Tray 1': { item: 'Fan Tray 1', version: 'REV 01', part_number: '760-000004', serial_number: 'IJ0003', description: 'Fan Tray' },
     };
     assert.equal(noShift(r, truth, 'item', tpl)[0].length, 5, tpl);
+}));
+
+// ------------------------------------------------ review of #690
+
+test('a row whose position reading is a guess is never read otherwise in silence: "spare 20" beside an empty Vlan (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Port    Description  Vlan  Status',
+        'Gi0/1   uplink       10    up',
+        'Gi0/2   printer      20    up',
+        'Gi0/3   spare 20           down',
+        'Gi0/4   camera             down',
+        'Gi0/5   camera       30    up',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    neverSilent(r, samples, {
+        'Gi0/1': { port: 'Gi0/1', description: 'uplink', vlan: 10, status: 'up' },
+        'Gi0/2': { port: 'Gi0/2', description: 'printer', vlan: 20, status: 'up' },
+        'Gi0/3': { port: 'Gi0/3', description: 'spare 20', status: 'down' },
+        'Gi0/4': { port: 'Gi0/4', description: 'camera', status: 'down' },
+        'Gi0/5': { port: 'Gi0/5', description: 'camera', vlan: 30, status: 'up' },
+    }, 'port', tpl);
+}));
+
+test('cells two spaces apart inside one column make no column type for the other rows (#513)', withEngine(async (t, bridge) => {
+    // "Line Card  rev2" sits under Description with a gap: a guess. The
+    // other rows' cells are one-spaced words; Description must not take
+    // any spaces (wide) because of it, nor read "Line" / "Card".
+    const samples = [sample('a', [
+        'Slot  Description                 Status   Ports',
+        '1     Line Card  rev2             ok       48',
+        '2     Fan                         ok       0',
+        '3     Power Supply  AC            failed   0',
+        '4     Supervisor                  ok       2',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    neverSilent(r, samples, {
+        1: { slot: 1, description: 'Line Card  rev2', status: 'ok', ports: 48 },
+        2: { slot: 2, description: 'Fan', status: 'ok', ports: 0 },
+        3: { slot: 3, description: 'Power Supply  AC', status: 'failed', ports: 0 },
+        4: { slot: 4, description: 'Supervisor', status: 'ok', ports: 2 },
+    }, 'slot', tpl);
+}));
+
+test('a row moved by the overflow rule, with no column set in doubt, is checked on every column (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Neighbor ID     Pri   State           Peer        Role         Interface',
+        '192.0.2.9         0   FULL/  -        east        backup       outside link',
+        '192.0.2.3         1   FULL/DR         west        primary      transit',
+        '192.0.2.18        1   FULL/BDR        north       backup       inside lan',
+        '192.0.2.19        1   FULL/DROTHER    south       primary      inside lan',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    neverSilent(r, samples, {
+        '192.0.2.9': { neighbor_id: '192.0.2.9', pri: 0, state: 'FULL/  -', peer: 'east', role: 'backup', interface: 'outside link' },
+        '192.0.2.3': { neighbor_id: '192.0.2.3', pri: 1, state: 'FULL/DR', peer: 'west', role: 'primary', interface: 'transit' },
+        '192.0.2.18': { neighbor_id: '192.0.2.18', pri: 1, state: 'FULL/BDR', peer: 'north', role: 'backup', interface: 'inside lan' },
+        '192.0.2.19': { neighbor_id: '192.0.2.19', pri: 1, state: 'FULL/DROTHER', peer: 'south', role: 'primary', interface: 'inside lan' },
+    }, 'neighbor_id', tpl);
+}));
+
+test('as many chunks as columns are read in order only when each sits over its own column (#513)', withEngine(async (t, bridge) => {
+    // "spare  unit" is two chunks under Name; Status is empty. Read in
+    // order, "unit" was the status.
+    const samples = [sample('a', [
+        'Port      Name               Status       Vlan',
+        'Gi0/1     uplink-a           connected    10',
+        'Gi0/2     lab bench          connected    20',
+        'Gi0/3                        notconnect   1',
+        'Gi0/4     spare  unit                     1',
+        'Gi0/5     printer            connected    30',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    neverSilent(r, samples, {
+        'Gi0/1': { port: 'Gi0/1', name: 'uplink-a', status: 'connected', vlan: 10 },
+        'Gi0/2': { port: 'Gi0/2', name: 'lab bench', status: 'connected', vlan: 20 },
+        'Gi0/3': { port: 'Gi0/3', status: 'notconnect', vlan: 1 },
+        'Gi0/4': { port: 'Gi0/4', name: 'spare  unit', vlan: 1 },
+        'Gi0/5': { port: 'Gi0/5', name: 'printer', status: 'connected', vlan: 30 },
+    }, 'port', tpl);
+}));
+
+test('rows of one word count whose cells hold spaces are read by position too: "spare 20" is no description and Vlan (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Port    Description  Vlan  Status',
+        'Gi0/1   uplink       10    up',
+        'Gi0/2   printer      20    up',
+        'Gi0/3   spare 20           down',
+        'Gi0/4   camera       30    up',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    neverSilent(r, samples, {
+        'Gi0/1': { port: 'Gi0/1', description: 'uplink', vlan: 10, status: 'up' },
+        'Gi0/2': { port: 'Gi0/2', description: 'printer', vlan: 20, status: 'up' },
+        'Gi0/3': { port: 'Gi0/3', description: 'spare 20', status: 'down' },
+        'Gi0/4': { port: 'Gi0/4', description: 'camera', vlan: 30, status: 'up' },
+    }, 'port', tpl);
+}));
+
+const FOUR = {
+    'Gi0/1': { port: 'Gi0/1', name: 'uplink-a', status: 'connected', vlan: 10 },
+    'Gi0/2': { port: 'Gi0/2', name: 'lab bench', status: 'connected', vlan: 20 },
+    'Gi0/3': { port: 'Gi0/3', status: 'notconnect', vlan: 1 },
+    'Gi0/4': { port: 'Gi0/4', name: 'front desk', status: 'disabled', vlan: 30 },
+};
+
+test('a footer line under a fixed-width table is no row of it (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Port      Name               Status       Vlan',
+        'Gi0/1     uplink-a           connected    10',
+        'Gi0/2     lab bench          connected    20',
+        'Gi0/3                        notconnect   1',
+        'Gi0/4     front desk         disabled     30',
+        '',
+        'Total ports: 4  Up ports: 3',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    assert.ok(r.gate1.passed, failures(r) + '\n' + tpl);
+    assert.equal(noShift(r, FOUR, 'port', tpl)[0].length, 4, tpl);
+}));
+
+test('tabs between the columns are read at their tab stops (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Port\tName\t\tStatus\tVlan',
+        'Gi0/1\tuplink-a\tup\t10',
+        'Gi0/2\tlab bench\tup\t20',
+        'Gi0/3\t\t\tdown\t1',
+        'Gi0/4\tfront desk two\tdown\t30',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    assert.ok(r.gate1.passed, failures(r) + '\n' + tpl);
+    const truth = {
+        'Gi0/1': { port: 'Gi0/1', name: 'uplink-a', status: 'up', vlan: 10 },
+        'Gi0/2': { port: 'Gi0/2', name: 'lab bench', status: 'up', vlan: 20 },
+        'Gi0/3': { port: 'Gi0/3', status: 'down', vlan: 1 },
+        'Gi0/4': { port: 'Gi0/4', name: 'front desk two', status: 'down', vlan: 30 },
+    };
+    assert.equal(noShift(r, truth, 'port', tpl)[0].length, 4, tpl);
+}));
+
+test('two fixed-width tables in one sample: neither reads the other\'s rows with its names (#513)', { todo: 'follow-up: the second table is read with the first table\'s names (pre-existing)' }, withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Port      Name               Status       Vlan',
+        'Gi0/1     uplink-a           connected    10',
+        'Gi0/2     lab bench          connected    20',
+        'Gi0/3                        notconnect   1',
+        '',
+        'Port      Speed   Duplex  Type',
+        'Gi0/1     1000    full    copper link',
+        'Gi0/2     100     half    SFP',
+        'Gi0/3     auto    auto    Not Present',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    records(r.samples[0].output, 'port').forEach(rec => {
+        assert.ok(!('speed' in rec && 'name' in rec), JSON.stringify(rec));
+        assert.ok(!['1000', '100', 'auto'].includes(String(rec.name)), `${JSON.stringify(rec)}\n${tpl}`);
+    });
+}));
+
+test('rows holding "|" tokens keep the old reading: no cell is pinned to a word count (#513)', () => {
+    const tpl = gc.heuristicTemplate([sample('a', [
+        'Port      Name               Status       Vlan',
+        'Gi0/1     a | b              connected    10',
+        'Gi0/2     lab bench          connected    20',
+        'Gi0/3     front desk         disabled     30',
+        'Gi0/4     printer            connected    40',
+    ])]);
+    // (The same rows without "|" pin Name, which touches nothing, never;
+    // here no capture may carry a fixed word count.)
+    assert.doesNotMatch(tpl, /\(\?: \\\\S\+\)\{\d+\}/, tpl);
+});
+
+test('narrowing a loose line for unseen rows never makes it read its own header (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Name     Kind      Note',
+        'alpha    gold      first one',
+        'beta               second',
+        'gamma    silver    third one',
+        'delta    gold      fourth',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    assert.ok(r.gate1.passed, failures(r) + '\n' + tpl);
+    assert.ok(!records(r.samples[0].output, 'name').some(rec => rec.name === 'Name'), tpl);
 }));
