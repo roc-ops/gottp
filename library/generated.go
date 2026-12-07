@@ -292,7 +292,12 @@ func SaveGenerated(fsys fs.FS, req *GeneratedParser) (*GeneratedResult, error) {
 	}
 	var manifest []byte
 	res := &GeneratedResult{Kind: KindGeneratedSave, FormatVersion: parser.ResultFormatVersion, LibraryID: cfg.ID, Path: dir, Changed: []string{}, Unchanged: []string{}}
+	if old != nil && old.Bound() && req.Schema != nil {
+		return nil, fmt.Errorf("parser %s is bound to a standard YANG model (%s): it has no schema.yang of its own, so a schema can't be saved for it. Save the template alone", dir, parser.BindingList(old.Manifest.Binding))
+	}
 	if old != nil {
+		// A binding to a standard model is kept as it is.
+		want.Binding = old.Manifest.Binding
 		res.Replaces = true
 		prev := old.Manifest.Provenance
 		prov.Previous = &prev

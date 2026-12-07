@@ -68,8 +68,9 @@ type Gate2Result struct {
 	Failures []Failure `json:"failures"`
 }
 
-// ErrNoSchema is returned by Gate2 for a parser without schema.yang.
-var ErrNoSchema = errors.New("the parser has no " + SchemaFile + ", so gate 2 doesn't apply")
+// ErrNoSchema is returned by Gate2 for a parser without schema.yang and
+// without a binding to a standard YANG model.
+var ErrNoSchema = errors.New("the parser has no " + SchemaFile + " and no binding, so gate 2 doesn't apply")
 
 // Gate2 runs gate 2 over every sample of p: it parses each sample with the
 // template compiled with CompileOptions.Sandbox and validates the output
@@ -78,9 +79,17 @@ var ErrNoSchema = errors.New("the parser has no " + SchemaFile + ", so gate 2 do
 // too when schema.yang doesn't load on its own, or when the template
 // doesn't bind to its module. Gate 2 never writes.
 //
-// It returns ErrNoSchema for a parser without schema.yang.
+// A parser bound to a standard YANG model (Manifest.Binding) is validated
+// against the schema context of its pinned modules instead, read from
+// p.StandardModules; a pinned module that is missing, in another
+// revision, or with another SHA-256, and a module of the closure the
+// binding doesn't pin, is each its own gate 2 failure
+// (RuleStandardModuleMissing and the rules after it). Its result has no
+// Module.
+//
+// It returns ErrNoSchema for a parser with neither.
 func (p *Parser) Gate2() (*Gate2Result, error) {
-	if p.Schema == nil {
+	if p.Schema == nil && !p.Bound() {
 		return nil, ErrNoSchema
 	}
 	r := p.prepare()
@@ -149,6 +158,10 @@ func (p *Parser) prepare() *engineRun {
 
 	if p.bundle != nil {
 		r.prepareBundle(p.bundle)
+		return r
+	}
+	if p.Bound() {
+		r.prepareStandard()
 		return r
 	}
 	if p.Schema == nil {
@@ -536,6 +549,10 @@ func (r *engineRun) validationFailures(sample string, results map[string]*yang.V
 		add := func(errs []*yang.ValidationError, severity, rule string) {
 			for _, e := range errs {
 				ve := &ValidationError{Severity: severity, Message: e.Message, Module: r.module, Group: e.GroupName, Path: e.Path, Field: e.Field, Line: e.Line, Column: e.Column}
+				if ve.Module == "" {
+					// A bound parser's groups may bind several modules.
+					ve.Module, _, _ = strings.Cut(e.Path, ":")
+				}
 				if ve.Group == "" {
 					ve.Group = k
 				}

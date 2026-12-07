@@ -95,6 +95,19 @@
         return null;
     }
 
+    // MODULE_FILE_RE is a standard module's file name: <module>@<revision>.yang.
+    const MODULE_FILE_RE = /^[A-Za-z_][A-Za-z0-9_.-]*@[0-9]{4}-[0-9]{2}-[0-9]{2}\.yang$/;
+
+    /** isLibraryModule reports whether p is a file of the library's yang/ folder. */
+    function isLibraryModule(p) {
+        return p.startsWith('yang/') && MODULE_FILE_RE.test(p.slice(5));
+    }
+
+    /** isBound reports whether a parser entry is bound to a standard YANG model (#633). */
+    function isBound(entry) {
+        return !!(entry && entry.binding && entry.binding.length);
+    }
+
     function el(tag, attrs = {}, ...children) {
         const e = document.createElement(tag);
         for (const [k, v] of Object.entries(attrs)) {
@@ -1383,7 +1396,9 @@
             const prefix = entry.parser.path + '/';
             const out = {};
             for (const [p, b] of this.files) {
-                if (p.startsWith(prefix)) {
+                // The library's standard YANG modules too: a parser bound
+                // to a standard model (#633) reads its pinned modules there.
+                if (p.startsWith(prefix) || isLibraryModule(p)) {
                     out[p] = b;
                 }
             }
@@ -1403,7 +1418,7 @@
             const box = this.ui.verdict;
             this.ui.diff.replaceChildren();
             const multi = isMultiInput(entry);
-            const hasSchema = !!entry.schema || this.boundSchema(entry) !== null;
+            const hasSchema = !!entry.schema || isBound(entry) || this.boundSchema(entry) !== null;
             if (this.sample === null) {
                 this.guardSeq++;
                 this.setGuardMarks([], null);
@@ -1493,7 +1508,7 @@
          * unbound since Infer schema).
          */
         schemaNote(entry) {
-            return entry.schema || this.draftSchema(entry.parser.path) || !bindsYang(this.templateText(entry)) ? null : {
+            return entry.schema || isBound(entry) || this.draftSchema(entry.parser.path) || !bindsYang(this.templateText(entry)) ? null : {
                 short: 'no schema.yang',
                 text: 'The template binds yang= paths, but the parser has no schema.yang and no schema is bound, so its verdict runs no gate 2. Infer schema in the Generate panel binds one (Save parser writes it with the template), or remove the yang= bindings.',
             };
@@ -2138,6 +2153,9 @@
                     el('span', { text: `and schema revision ${r.number}${r.published ? ` (published ${r.published}: a change is the next number)` : ' (draft)'}` }),
                     el('span', { class: o.length ? 'lib-shared' : '', text: o.length ? `, shared with ${o.join(', ')}` : '' })));
             }
+            if (isBound(entry)) {
+                box.append(this.renderBinding(entry));
+            }
             const s = this.sample !== null && this.sample !== undefined ? Tree.sampleInfo(this.tree, me, this.sample) : null;
             if (s) {
                 box.append(el('div', { class: 'lib-sample-meta' },
@@ -2149,6 +2167,76 @@
                         onclick: () => this.editHardware(s),
                     })));
             }
+        }
+
+        /**
+         * renderBinding shows the open parser's binding to a standard YANG
+         * model (#633): the modules it pins, and the module folder loaded
+         * into memory for its checks, with Load module folder… and Forget.
+         * The editor shows a binding; it never makes or changes one (gottp
+         * schema bind does).
+         */
+        renderBinding(entry) {
+            const names = entry.binding.map(m => `${m.name}@${m.revision}`);
+            const loaded = wasmBridge.moduleNames();
+            const box = el('div', { class: 'lib-uses lib-binding', title: entry.binding.map(m => `${m.name}@${m.revision} sha256 ${m.sha256}`).join('\n') },
+                el('span', { text: `Bound to a standard YANG model: ${names.join(', ')}. Gate 2 reads the pinned modules from the library's yang/ folder, then from a module folder loaded here` }),
+                el('span', { class: 'lib-muted', text: loaded.length ? ` (${loaded.length} module file${loaded.length === 1 ? '' : 's'} loaded, in memory only: never saved) ` : ' (none loaded) ' }),
+                el('button', {
+                    class: 'lib-mini-button',
+                    text: 'Load module folder…',
+                    title: 'Load a folder of <module>@<revision>.yang files into memory for the checks: only a copy with the pinned sha256 is used, and nothing of it is saved to the library or exported',
+                    onclick: () => this.loadModuleFolder(),
+                }));
+            if (loaded.length) {
+                box.append(el('button', {
+                    class: 'lib-mini-button',
+                    text: 'Forget',
+                    title: 'Forget the loaded module folder',
+                    onclick: () => this.setModules(null),
+                }));
+            }
+            return box;
+        }
+
+        /**
+         * loadModuleFolder reads a folder the person picks into memory: its
+         * <module>@<revision>.yang files, for the checks of parsers bound
+         * to a standard model. Nothing of it is written anywhere.
+         */
+        loadModuleFolder() {
+            const input = el('input', { type: 'file', multiple: true });
+            input.webkitdirectory = true;
+            input.addEventListener('change', async () => {
+                const entries = [];
+                for (const f of Array.from(input.files || [])) {
+                    if (MODULE_FILE_RE.test(f.name)) {
+                        entries.push({ path: f.webkitRelativePath || f.name, name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+                    }
+                }
+                const folder = wasmBridge.constructor.moduleFolder(entries);
+                if (folder.error) {
+                    this.notify(`Nothing was loaded: ${folder.error}`, 'error');
+                    return;
+                }
+                const out = folder.files;
+                if (!Object.keys(out).length) {
+                    this.notify('The folder holds no <module>@<revision>.yang file: nothing was loaded', 'warning');
+                    return;
+                }
+                this.setModules(out);
+            });
+            input.click();
+        }
+
+        /** setModules holds (or, with null, forgets) a module folder for the checks, then checks again. */
+        async setModules(files) {
+            wasmBridge.setModules(files);
+            const n = wasmBridge.moduleNames().length;
+            this.notify(n ? `Loaded ${n} module file${n === 1 ? '' : 's'} into memory for the checks; nothing is saved` : 'Forgot the loaded module folder', 'info');
+            await this.refresh();
+            this.renderParserInfo();
+            this.runVerdict();
         }
 
         /** editHardware sets the open sample's hardware (information only), through the engine. */

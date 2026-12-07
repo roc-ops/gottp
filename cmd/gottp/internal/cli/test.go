@@ -22,7 +22,12 @@ func runTest(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
 	reportsFlag := fl.String("reports", "", "write the failure reports to this file (a JSON array), through the sample guard; exit 3 and write nothing when it blocks")
+	yangFlag := yangDirFlag(fl)
 	pos, err := e.parse(fl, args, -1)
+	if err != nil {
+		return err
+	}
+	yangDir, err := e.yangDir(yangFlag)
 	if err != nil {
 		return err
 	}
@@ -37,7 +42,7 @@ func runTest(_ context.Context, e *env, args []string) error {
 		}
 	}
 	paths, typed := selectionPaths(pos)
-	opts := &library.TestOptions{Paths: paths}
+	opts := &library.TestOptions{Paths: paths, YANGDirs: yangDir}
 	// A development build has no version a parser could be stamped with,
 	// so stamps are compared only for a released gottp.
 	if v := gottpVersion(); v != develVersion {

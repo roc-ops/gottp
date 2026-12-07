@@ -93,6 +93,10 @@ type ApproveOptions struct {
 	Accepted string `json:"accepted"`
 	// DryRun returns the diff and no file.
 	DryRun bool `json:"dry_run"`
+	// Modules is a module folder a person loaded into the editor for the
+	// parsers bound to a standard YANG model (TestOptions.Modules): read,
+	// never saved. Set by the WebAssembly glue, not the options JSON.
+	Modules Files `json:"-"`
 }
 
 // Approve runs library.Approve, what `gottp approve --format json` prints:
@@ -115,7 +119,7 @@ func Approve(files Files, opts ApproveOptions) (Written, *Response) {
 	if err != nil {
 		return nil, &Response{Error: fmt.Sprintf("accepted: %v", err)}
 	}
-	res, err := library.Approve(files.FS(), id, library.ApproveOptions{GottpVersion: Version, Accepted: at})
+	res, err := library.Approve(files.FS(), id, library.ApproveOptions{GottpVersion: Version, Accepted: at, YANGDirs: nonNil(modulesFS(opts.Modules))})
 	if err != nil {
 		return nil, failure(err)
 	}

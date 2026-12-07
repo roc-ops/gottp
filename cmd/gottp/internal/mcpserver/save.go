@@ -106,7 +106,13 @@ func buildFiles(old *parser.Parser, dir string, id identity, prov parser.Provena
 		want.FormatVersion, want.Name, want.Inputs = parser.MultiInputFormatVersion, id.Name, id.Inputs
 	}
 	var data []byte
+	if old != nil && old.Bound() && schema != nil {
+		return nil, fmt.Errorf("parser %s is bound to a standard YANG model (%s): it has no schema.yang of its own, so a schema can't be saved for it. Save the template alone", old.Dir, parser.BindingList(old.Manifest.Binding))
+	}
 	if old != nil {
+		// A binding to a standard model is kept as it is: save_parser
+		// never writes one.
+		want.Binding = old.Manifest.Binding
 		want.Samples = old.Manifest.Samples
 		want.Sensitive = mergedSensitive(old.Manifest.Sensitive, sensitive)
 		var err error
@@ -533,7 +539,7 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 		return nil, sharedFail(raw, err)
 	}
 	afterLib := overlay(disk, realFiles)
-	reasons, sampleFails, err := gateReasons(after, afterLib, dir, lim)
+	reasons, sampleFails, err := gateReasons(after, afterLib, dir, lim, v.modules)
 	if lim.Exceeded() {
 		return nil, failf(nil, "%s", s.limitMessage())
 	}
@@ -615,12 +621,13 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 // given), or (with no samples) its template doesn't compile or its schema
 // doesn't validate, or the library would no longer load. A compare
 // mismatch or an unapproved sample doesn't stop it.
-func gateReasons(fsys, lib fs.FS, dir string, lim *parser.Limits) (reasons []string, sampleFails bool, err error) {
+func gateReasons(fsys, lib fs.FS, dir string, lim *parser.Limits, modules []fs.FS) (reasons []string, sampleFails bool, err error) {
 	p, err := parser.Load(fsys, dir)
 	if err != nil {
 		return []string{fmt.Sprintf("the parser doesn't load: %v", err)}, false, nil
 	}
 	p.Limits = lim
+	p.StandardModules = modules
 	c, err := p.Check()
 	if err != nil {
 		return nil, len(p.Samples) > 0, err

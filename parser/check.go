@@ -32,6 +32,12 @@ const (
 	// RuleApprovedOutput: the approved output isn't one JSON value, or has
 	// an object with a repeated key.
 	RuleApprovedOutput = "approved-output"
+	// RuleBindingChanged: in a library, the numbered binding a sample's
+	// output was approved against has changed since (its approved_with
+	// schema_digest is the digest of no binding or schema revision the
+	// command has now): a binding number never changes once written, so
+	// the edit moved every software version on it unseen.
+	RuleBindingChanged = "binding-changed"
 )
 
 // ErrMultiInputUnsupported is the error of an engine step that can't run
@@ -562,7 +568,11 @@ func (r *engineRun) sample(s Sample, gate1 []Failure, compare, parserFailed bool
 			sr.Gate1 = step(append(append([]Failure{}, gate1...), *run.parseFailure))
 		}
 		if compare && s.Expected != nil && run.output != nil {
-			st := step(compareFailures(s, run.output))
+			fs := compareFailures(s, run.output)
+			if f := r.p.bindingChanged(s); f != nil {
+				fs = append(fs, *f)
+			}
+			st := step(fs)
 			sr.Compare = &st
 		}
 	}

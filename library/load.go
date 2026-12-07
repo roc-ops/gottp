@@ -128,6 +128,48 @@ func (l *Library) GuardView() fs.FS {
 	return l.asm.guardView()
 }
 
+// Modules returns the library's standard YANG modules (YANGDir) as a
+// module folder: "<module>@<revision>.yang" files at its top.
+func (l *Library) Modules() fs.FS {
+	if l == nil || l.asm == nil {
+		return fstest.MapFS{}
+	}
+	return l.asm.modules
+}
+
+// BindingOf returns the number of the binding to a standard YANG model the
+// parser at view folder dir points at, and the library file that holds it
+// (its command's bindings.yaml); 0 and "" when it points at none.
+func (l *Library) BindingOf(dir string) (int, string) {
+	if l == nil || l.asm == nil {
+		return 0, ""
+	}
+	ap := l.asm.parsers[dir]
+	if ap == nil || ap.binding == 0 {
+		return 0, ""
+	}
+	return ap.binding, ap.commandDir() + "/" + BindingsFile
+}
+
+// SupplyModules adds module folders a person supplies (such as gottp's
+// --yang-dir) to where every parser bound to a standard YANG model reads
+// its pinned modules from, after the library's own yang/ folder: a module
+// is taken from the first folder whose copy has the pinned SHA-256. The
+// folders are only read; nothing in them is written to the library or
+// exported.
+func (l *Library) SupplyModules(dirs ...fs.FS) {
+	if l == nil {
+		return
+	}
+	for _, p := range append(append([]*parser.Parser(nil), l.Parsers...), l.unplaced...) {
+		for _, d := range dirs {
+			if d != nil {
+				p.StandardModules = append(p.StandardModules, d)
+			}
+		}
+	}
+}
+
 // Platform is one platform folder.
 type Platform struct {
 	// Dir is the platform folder, the cleaned form of Config.Platform.
@@ -186,6 +228,10 @@ func Load(fsys fs.FS) (*Library, error) {
 			seen[*r] = true
 			problems = append(problems, r)
 		}
+	}
+	for _, p := range append(append([]*parser.Parser(nil), l.lib.Parsers...), l.lib.unplaced...) {
+		p.StandardModules = []fs.FS{a.modules}
+		p.BindingRecord = a.bindingRecord(p.Dir)
 	}
 	l.lib.Warnings = append([]parser.Problem{}, a.warnings...)
 	sort.SliceStable(l.lib.Warnings, func(i, j int) bool { return l.lib.Warnings[i].Path < l.lib.Warnings[j].Path })

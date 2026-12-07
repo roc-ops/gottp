@@ -19,10 +19,12 @@ import (
 //	<platform>/commands/<command_stem>/templates/<n>.ttp
 //	<platform>/commands/<command_stem>/schema.yaml     optional
 //	<platform>/commands/<command_stem>/schema/<n>.yang
+//	<platform>/commands/<command_stem>/bindings.yaml   optional
 //	<platform>/commands/<command_stem>/guard.yaml      optional
 //	<platform>/commands/<command_stem>/samples/<software_version>/<name>.txt
 //	<platform>/commands/<command_stem>/expected/<software_version>/<name>.json
 //	<platform>/commands/<command_stem>/evidence/<software_version>/<file>.txt
+//	yang/<module>@<revision>.yang                      standard modules, optional
 const (
 	CommandsDir   = "commands"
 	VersionsDir   = "versions"
@@ -33,7 +35,51 @@ const (
 	RevisionsFile = "schema.yaml"
 	TemplatesDir  = "templates"
 	SchemaDir     = "schema"
+	// BindingsFile is a command's bindings.yaml: its numbered bindings to
+	// standard YANG models.
+	BindingsFile = "bindings.yaml"
+	// YANGDir is the library's folder of standard YANG modules (#633),
+	// at the top of the library: freely licensed modules a binding pins,
+	// each "<module>@<revision>.yang". It is covered by the library digest
+	// and scanned by the sample guard like any other file.
+	YANGDir = "yang"
 )
+
+// BindingsConfig is a command folder's bindings.yaml: its numbered
+// bindings to standard YANG models (#633). A binding is a list of the
+// modules of one schema context, each pinned by name, revision and
+// SHA-256. A binding number never changes once written: a change is a new
+// number, so no software version moves that the change didn't name.
+type BindingsConfig struct {
+	Bindings map[int]Binding `yaml:"bindings"`
+}
+
+// Binding is one numbered binding of bindings.yaml.
+type Binding struct {
+	// Modules are the pinned modules, sorted by name: the model, every
+	// module it imports or includes, and any deviation module.
+	Modules []parser.StandardModule `yaml:"modules"`
+}
+
+// ParseBindingsConfig strictly decodes bindings.yaml.
+func ParseBindingsConfig(data []byte) (*BindingsConfig, error) {
+	var c BindingsConfig
+	if err := strictyaml.Decode(data, &c); err != nil {
+		return nil, err
+	}
+	for _, n := range sortedNumbers(c.Bindings) {
+		if n < 1 {
+			return nil, fmt.Errorf("bindings.%d: a binding number is 1 or more", n)
+		}
+		if len(c.Bindings[n].Modules) == 0 {
+			return nil, fmt.Errorf("bindings.%d.modules is empty: a binding pins at least one module", n)
+		}
+		if err := parser.ValidateBinding(fmt.Sprintf("bindings.%d.modules", n), c.Bindings[n].Modules); err != nil {
+			return nil, err
+		}
+	}
+	return &c, nil
+}
 
 // CommandConfig is a command folder's command.yaml: what the command is,
 // its sensitive tags, and the metadata of each of its samples, by software
@@ -234,6 +280,11 @@ type VersionList struct {
 
 // VersionCommand is one command's entry in a version list.
 type VersionCommand struct {
+	// Binding is the number of the command's binding to a standard YANG
+	// model (bindings.yaml) the template fills, in place of a schema
+	// revision; 0 (absent) when there is none. A version names a schema
+	// revision or a binding, never both.
+	Binding int `yaml:"binding,omitempty" json:"binding,omitempty"`
 	// Schema is the schema revision's number; 0 (absent) when the
 	// template fills none.
 	Schema   int `yaml:"schema,omitempty" json:"schema,omitempty"`
@@ -265,6 +316,12 @@ func ParseVersionList(data []byte) (*VersionList, error) {
 		}
 		if c.Schema < 0 {
 			return nil, fmt.Errorf("commands.%s.schema %d: a revision number is 1 or more", stem, c.Schema)
+		}
+		if c.Binding < 0 {
+			return nil, fmt.Errorf("commands.%s.binding %d: a binding number is 1 or more", stem, c.Binding)
+		}
+		if c.Binding != 0 && c.Schema != 0 {
+			return nil, fmt.Errorf("commands.%s names schema revision %d and binding %d: a software version uses the command's own schema or a binding to a standard YANG model, never both", stem, c.Schema, c.Binding)
 		}
 	}
 	return &v, nil

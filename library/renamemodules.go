@@ -30,6 +30,12 @@ type RenameOptions struct {
 	// Platforms limits the rename to these platform folders; empty means
 	// every platform.
 	Platforms []string
+	// YANGDirs is TestOptions.YANGDirs: module folders a person supplies
+	// for the parsers bound to a standard YANG model, which the before
+	// and after test runs read. A bound software version whose pinned
+	// modules can't be read refuses the rename: its results can't be
+	// compared.
+	YANGDirs []fs.FS
 }
 
 // RenameResult is a rename (RenameModules): the files to write and to
@@ -177,7 +183,8 @@ func RenameModules(fsys fs.FS, opts *RenameOptions) (*RenameResult, error) {
 		}
 		return nil, err
 	}
-	r := &renamer{lib: lib, snap: snap, out: map[string][]byte{}, removed: map[string]bool{}, res: &RenameResult{}, reset: map[string]bool{}, names: map[string][2][2]string{}}
+	lib.SupplyModules(opts.YANGDirs...)
+	r := &renamer{lib: lib, snap: snap, out: map[string][]byte{}, removed: map[string]bool{}, res: &RenameResult{}, reset: map[string]bool{}, names: map[string][2][2]string{}, yangDirs: opts.YANGDirs}
 	want := map[string]bool{}
 	for _, p := range opts.Platforms {
 		want[p] = true
@@ -203,6 +210,24 @@ func RenameModules(fsys fs.FS, opts *RenameOptions) (*RenameResult, error) {
 	if r.rootGuard != nil && r.rootGuard.changed {
 		r.putGuard(GuardFile, r.rootGuard.gf)
 	}
+	if len(r.out) > 0 || len(r.removed) > 0 {
+		// A bound software version of a platform renamed is checked
+		// before and after like any other: without its modules, its
+		// results can't be compared, so the rename is refused rather than
+		// called equivalent.
+		for _, p := range lib.Parsers {
+			plat, _, _ := strings.Cut(p.Dir, "/")
+			if !p.Bound() || len(want) > 0 && !want[plat] {
+				continue
+			}
+			for _, m := range parser.SortedBinding(p.Manifest.Binding) {
+				if _, err := parser.ReadStandardModule(p.StandardModules, m); err != nil {
+					r.refuse("%s is bound to a standard YANG model, and its pinned module %s can't be read, so its test results before and after can't be compared: supply the modules with --yang-dir (%v)", p.Dir, m, err)
+					break
+				}
+			}
+		}
+	}
 	if len(r.refused) > 0 {
 		return nil, &RenameRefusedError{Reasons: r.refused}
 	}
@@ -217,12 +242,14 @@ func RenameModules(fsys fs.FS, opts *RenameOptions) (*RenameResult, error) {
 }
 
 type renamer struct {
-	lib     *Library
-	snap    fstest.MapFS
-	out     map[string][]byte
-	removed map[string]bool
-	res     *RenameResult
-	refused []string
+	// yangDirs are RenameOptions.YANGDirs.
+	yangDirs []fs.FS
+	lib      *Library
+	snap     fstest.MapFS
+	out      map[string][]byte
+	removed  map[string]bool
+	res      *RenameResult
+	refused  []string
 	// rootGuard is the library root's guard.yaml, nil when there is none.
 	rootGuard *guardDoc
 	// reset are the commands' templates whose approval was reset, as
@@ -873,6 +900,7 @@ func (r *renamer) verify(gottpVersion string) {
 		delete(after, p)
 	}
 	nl, err := Load(after)
+	nl.SupplyModules(r.yangDirs...)
 	var le *parser.LoadError
 	switch {
 	case errors.As(err, &le):

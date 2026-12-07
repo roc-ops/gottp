@@ -50,8 +50,11 @@ type PlatformEntry struct {
 
 // ParserEntry is one parser and the library-relative paths of its files.
 type ParserEntry struct {
-	Generator   string `json:"generator"`
-	HumanEdited bool   `json:"human_edited,omitempty"`
+	// Binding is the parser's binding to a standard YANG model (#633),
+	// the modules it pins sorted by name; absent for any other parser.
+	Binding     []parser.StandardModule `json:"binding,omitempty"`
+	Generator   string                  `json:"generator"`
+	HumanEdited bool                    `json:"human_edited,omitempty"`
 	// Inputs are a multi-input parser's declared inputs: input name to
 	// the full command its capture comes from. Absent for a
 	// single-command parser.
@@ -172,6 +175,9 @@ func parserEntry(p *parser.Parser) ParserEntry {
 		for name, cmd := range m.Inputs {
 			e.Inputs[name] = cmd
 		}
+	}
+	if p.Bound() {
+		e.Binding = parser.SortedBinding(m.Binding)
 	}
 	if p.Schema != nil {
 		e.Schema = join(p.Dir, parser.SchemaFile)
