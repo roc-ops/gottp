@@ -11,7 +11,6 @@ import (
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/pymethod"
-	"github.com/roc-ops/gottp/internal/yang"
 )
 
 // A top group with child groups is parsed as Python TTP 0.10.1 parses it
@@ -317,18 +316,8 @@ type treeRun struct {
 	// YANG validates in their place.
 	mergedYANG yangMerges
 	// lineless holds the bound groups with no lines of their own, whose
-	// child groups save into the map at their path (noteLineless): a top
-	// group whose path ends in "**" (#706), or a top group, or a child of
-	// lineless groups, whose path doesn't (#710).
+	// child groups save into the map at their path (noteLineless, #710).
 	lineless []*linelessGroup
-	// yangOwned holds, per map in the results, what of it YANG validates
-	// for a bound child group or a nested lineless group, so a lineless
-	// group's check leaves that out (#710). An entry holds its map.
-	yangOwned mapTable[*owned]
-	// linelessMaps holds the map of each nested lineless group of this
-	// run that YANG validates, with its schema node; the checks of the
-	// lineless groups above it leave it out.
-	linelessMaps mapTable[yang.SchemaNode]
 	// yangIncomplete holds the records YANG validates (by identity) that
 	// hold only some of their data: an itemized record of a group with
 	// children, whose records are saved nowhere. An entry holds its
@@ -769,7 +758,6 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if noteYANG {
 		t.noteYANG(tg, yrec, smr)
 	}
-	t.noteOwned(tg, m, parts)
 	return nil
 }
 
@@ -1196,11 +1184,12 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 		linelessJobs := t.linelessJobs()
 		if t.top.yang != "" && len(t.topYang) > 0 {
 			jobs = append(jobs, yangJob{key: t.top.cg.Name, path: t.top.yang, name: t.top.cg.Name, group: t.top.cg,
-				data: oneMerged(t.mergedYANG, t.top.cg, t.pathVals.restoreAll(t.topYang), t.topYang), loc: yangLocator(t.topYangSM), incomplete: t.incomplete(t.topYang)})
+				data: oneMerged(t.mergedYANG, t.top.cg, r.restoreAll(t.pathVals, t.topYang), t.topYang), loc: yangLocator(t.topYangSM), incomplete: t.incomplete(t.topYang),
+				secondary: t.mergedYANG.secondary(t.top.cg, t.topYang)})
 		}
 		for _, key := range t.yangOrder {
 			recs := t.yangLists[key]
-			list := t.pathVals.restoreAll(recs)
+			list := r.restoreAll(t.pathVals, recs)
 			var data interface{} = list
 			if len(list) == 1 {
 				data = list[0]

@@ -104,20 +104,55 @@ func (e *yangMerge) claim(m map[string]interface{}, smr *smRecord) {
 	}
 }
 
-// finish fills each view with its map as saved, without the keys the map
-// held before; what the latest record's child groups saved is located at
-// that record.
-func (ms yangMerges) finish() {
+// finish fills each view with its map as saved, whole (#710): what the
+// map held before is checked too, so a value another group put there
+// unchecked, or checked against another schema node, or changed after its
+// check, is judged; a value the check that put it there reports too is
+// dropped from the parse's findings as a copy (yang.DedupeResults). Values
+// this group's records and their child groups put there are located at
+// those records (claim); the others have no line. The view stands for the
+// map (Runtime.canonOf).
+func (ms yangMerges) finish(r *Runtime) {
 	for _, t := range ms {
 		for _, ent := range t {
 			e := ent.v
 			e.claim(e.into, e.last)
 			for k, v := range e.into {
-				if old, ok := e.pre[k]; !ok || !unchanged(old, v) {
-					e.view[k] = v
+				e.view[k] = v
+			}
+			r.yangCanon.set(e.view, e.into)
+		}
+	}
+}
+
+// secondary reports, for the records recs YANG validates for g, the
+// fields of a view that the map held, unchanged, before g's first record
+// merged into it: a check that put them there may report them too, and
+// yang.DedupeResults may drop this check's findings as copies. Nil when
+// no record is a view.
+func (ms yangMerges) secondary(g *compiler.CompiledGroup, recs []map[string]interface{}) func(int, string) bool {
+	var pre []map[string]interface{}
+	var into []map[string]interface{}
+	for i, m := range recs {
+		for _, ent := range ms[g] {
+			if mapID(ent.v.view) == mapID(m) && len(ent.v.pre) > 0 {
+				if pre == nil {
+					pre = make([]map[string]interface{}, len(recs))
+					into = make([]map[string]interface{}, len(recs))
 				}
+				pre[i], into[i] = ent.v.pre, ent.v.into
 			}
 		}
+	}
+	if pre == nil {
+		return nil
+	}
+	return func(item int, field string) bool {
+		if item < 0 || item >= len(pre) || pre[item] == nil {
+			return false
+		}
+		old, ok := pre[item][field]
+		return ok && unchanged(old, into[item][field])
 	}
 }
 

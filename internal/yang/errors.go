@@ -1,6 +1,10 @@
 package yang
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/openconfig/goyang/pkg/yang"
+)
 
 // ValidationError represents a YANG validation error
 type ValidationError struct {
@@ -22,6 +26,18 @@ type ValidationError struct {
 	// keyCount is set on the warning about a list key missing in some of
 	// a list's entries: the entries counted, for its message.
 	keyCount *keyCount
+
+	// node is the schema node of the data node holder, whose field the
+	// finding is about (or holder itself, for Field ""), and depth the
+	// depth of the schema node the validation that found it started at;
+	// both unset for a finding about no one data node. DedupeResults
+	// compares them.
+	node   *yang.Entry
+	holder map[string]interface{}
+	depth  int
+	// secondary is set on a finding DedupeResults may drop as a copy
+	// (RecordOptions.Secondary).
+	secondary bool
 }
 
 // Error implements the error interface
