@@ -346,7 +346,7 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 	if r.yangValidator != nil {
 		for _, g := range groups {
 			if g.yang != "" {
-				g.pathVars = r.pathVarsChecked(g.path, g.yang)
+				g.pathVars = r.pathVarsChecked(g.cg, g.path, g.yang)
 			}
 		}
 	}

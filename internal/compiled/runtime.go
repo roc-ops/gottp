@@ -57,6 +57,9 @@ type Runtime struct {
 	yangRestored mapTable[[]string]
 	yangDynKeys  mapTable[*dynKeyMap]
 	yangDynEntry mapTable[*dynEntry]
+	// yangPathKeys maps a bound group to its path variables that are the
+	// key of a list above its node (yang.Validator.PathVarPlan).
+	yangPathKeys map[*compiler.CompiledGroup]yang.PathKeys
 	// yangNull holds the dicts with a "_" key a null segment of a group's
 	// path made, and nullChecks the checks of such keys pending
 	// (yang_nullkey.go).
@@ -1092,7 +1095,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, DynamicKeys: r.dynKeys, LocateIn: r.locateIn}))
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, PathKeys: r.yangPathKeys[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1320,7 +1323,7 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 	}
 	fs.yang = r.yangValidator != nil && group.Attributes["yang"] != ""
 	if fs.yang {
-		fs.pathVars = r.pathVarsChecked(fs.segs, group.Attributes["yang"])
+		fs.pathVars = r.pathVarsChecked(group, fs.segs, group.Attributes["yang"])
 	}
 	fs.counts = r.countsPlaces(group, fs.segs)
 	fs.notes = r.notesPlaces()

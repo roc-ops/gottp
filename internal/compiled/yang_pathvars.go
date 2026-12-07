@@ -1,6 +1,7 @@
 package compiled
 
 import (
+	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/yang"
 	"regexp"
 	"slices"
@@ -36,9 +37,16 @@ type dynEntry struct {
 }
 
 // pathVarsChecked is the variables of the path segs that YANG validates
-// with the records of a group bound to yangPath (see
-// yang.Validator.PathVarChecked).
-func (r *Runtime) pathVarsChecked(segs []string, yangPath string) []string {
+// with the records of group, bound to yangPath (see
+// yang.Validator.PathVarChecked). It notes the key leaves those that are
+// keys of a list above the node are checked against (yangPathKeys).
+func (r *Runtime) pathVarsChecked(group *compiler.CompiledGroup, segs []string, yangPath string) []string {
+	if pk := r.yangValidator.PathVarPlan(yangPath, segs); pk != nil {
+		if r.yangPathKeys == nil {
+			r.yangPathKeys = make(map[*compiler.CompiledGroup]yang.PathKeys)
+		}
+		r.yangPathKeys[group] = pk
+	}
 	var out []string
 	for _, seg := range segs {
 		if !strings.Contains(seg, "{{") {

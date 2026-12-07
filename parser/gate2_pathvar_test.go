@@ -544,7 +544,7 @@ func TestGate2DynamicPathVarJudgedAsOutputKey(t *testing.T) {
 		}
 		for _, tc := range []struct {
 			name, capture string
-			ok           bool
+			ok            bool
 		}{
 			{"to_float", "{{ id | to_float }}", false},
 			{"string", "{{ id }}", true},
