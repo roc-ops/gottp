@@ -142,7 +142,16 @@
     //    a record of the line's own (the
     //    double matches it kept: two copies of one table's rows), when that
     //    leaves no sample line read by two groups and none unread.
-    const GENERATOR_VERSION = 'generate-core/23';
+    // 24: tables drawn with "|" borders are read cell by cell where they
+    //    stand, in their section's records (#600.4, #513): rows placed by
+    //    their cell count, columns named from the header words over them,
+    //    a line per way a row's cells sit between the borders (a row that
+    //    sits otherwise, or of another cell count, is unmatched, not read
+    //    a column off); a two-column table of labels under no header or a
+    //    Parameter/Value one is label: value lines. A section led by an
+    //    interface name, address, prefix or MAC is named by its kind, not
+    //    sections_N (#560).
+    const GENERATOR_VERSION = 'generate-core/24';
 
     // ------------------------------------------------------------ samples
 
@@ -581,7 +590,7 @@
     function markPadded(lines) {
         let i = 0;
         while (i < lines.length) {
-            const p = lines[i].kind === 'blank' || lines[i].legend ? null : pkvOf(lines[i].raw);
+            const p = lines[i].kind === 'blank' || lines[i].kind === 'pipe' || lines[i].legend ? null : pkvOf(lines[i].raw);
             if (!p) {
                 i++;
                 continue;
@@ -589,7 +598,7 @@
             const run = [[lines[i], p]];
             let j = i + 1;
             for (; j < lines.length; j++) {
-                const q = lines[j].kind === 'blank' || lines[j].legend ? null : pkvOf(lines[j].raw);
+                const q = lines[j].kind === 'blank' || lines[j].kind === 'pipe' || lines[j].legend ? null : pkvOf(lines[j].raw);
                 if (!q) break;
                 run.push([lines[j], q]);
             }
@@ -642,6 +651,8 @@
     }
 
     function setPadded(L, q) {
+        // (A "|" table's stand-in line, pipeTables, is no label line.)
+        if (L.kind === 'pipe') return;
         L.pkv = q;
         delete L.pairs;
         L.kind = 'data';
@@ -983,6 +994,18 @@
         let i = 0;
         while (i < lines.length) {
             const L = lines[i];
+            // A "|" table (pipeTables): its first row stands for it.
+            if (L.pipeItem) {
+                items.push({ kind: 'pipe', inst: L.pipeItem });
+                i++;
+                continue;
+            }
+            // A "|" table's frame or header line (pipeTables).
+            if (L.pipeVoid) {
+                items.push(L.pipeVoid === 'sep' ? { kind: 'sep', line: L.of } : { kind: 'void', line: L.of, why: 'header' });
+                i++;
+                continue;
+            }
             if (L.kind === 'blank') {
                 i++;
                 continue;
@@ -2147,6 +2170,9 @@
      */
     function simParts(tl) {
         let sp = simPartsOf.get(tl);
+        // (A "|" table's line, pipeMatch's, is tried on any line at its
+        // indent: one phrase part.)
+        if (tl.pipe) return { parts: [{ type: 'cell' }], fixed: 0, need: 1 };
         if (!sp || sp.of !== tl.parts || sp.n !== tl.parts.length) {
             const parts = [];
             tl.parts.forEach(p => {
@@ -2178,6 +2204,7 @@
         // Every call is a step, also one that returns at once: the calls,
         // not only the steps inside one, must be bounded (#523).
         spend(1);
+        if (tl.pipe) return pipeMatch(tl, raw);
         const s = simLine(raw);
         if (s.indent !== tl.indent) return null;
         const toks = s.toks;
@@ -3240,27 +3267,590 @@
     function buildHeuristic(samples) {
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set() };
         const all = samples.map(s => splitLines(s.text).map((raw, i) => lineInfo(raw, s.name, i)));
-        const varying = varyingLegendLabels(all);
-        all.forEach(lines => markLegends(lines, varying));
-        all.forEach(markPadded);
-        joinGluedLabels(all);
-        all.forEach(markSequence);
+        // Tables drawn with "|" borders (#600.4) are read first; the rest
+        // of each sample sees a blank line in their place.
+        const piped = pipeTables(ctx, all);
+        // The other passes see, in a table's place, its first row standing
+        // for the table (pipeItem) and its frame and header lines
+        // (pipeVoid: structure gives them to the void group in their
+        // place), each a copy of kind "pipe" at its own indent, so a
+        // table inside a section stays in the section's records; its
+        // other rows are left out, as codeTable's are.
+        const stand = (L, extra) => Object.assign({}, L, { kind: 'pipe', of: L }, extra);
+        const rest = piped ? all.map(lines => lines.filter(L => !piped.taken.has(L) || piped.first.has(L) || piped.voids.has(L)).map(L => {
+            if (piped.first.has(L)) return stand(L, { pipeItem: piped.first.get(L) });
+            if (piped.voids.has(L)) return stand(L, { pipeVoid: piped.voids.get(L) });
+            return L;
+        })) : all;
+        const varying = varyingLegendLabels(rest);
+        rest.forEach(lines => markLegends(lines, varying));
+        rest.forEach(markPadded);
+        joinGluedLabels(rest);
+        rest.forEach(markSequence);
         // A label padded in one place is one everywhere (one group matches
         // it), also where its words are further apart ("PCB      Version :").
-        const padded = new Set(all.flat().filter(L => L.pkv).map(pkvKey));
-        all.flat().forEach(L => {
+        const padded = new Set(rest.flat().filter(L => L.pkv).map(pkvKey));
+        rest.flat().forEach(L => {
             const q = !L.pkv && !L.legend && L.kind !== 'blank' && (pkvOf(L.raw) || pkvOf(L.indent + L.body.replace(/\s+/g, ' ')));
             if (q && padded.has(`${L.indent}|${q.label}`)) setPadded(L, q);
         });
-        promoteText(all);
-        markLabelValues(all);
+        promoteText(rest);
+        markLabelValues(rest);
         // A code column (#605): its rows are one group, read before the
         // rest of each sample, which never sees them.
-        const coded = codeTable(ctx, all);
-        const perSample = all.map(lines => structure(coded ? lines.filter(L => !coded.taken.has(L)) : lines, 0));
+        const coded = codeTable(ctx, rest);
+        const perSample = rest.map(lines => structure(coded ? lines.filter(L => !coded.taken.has(L)) : lines, 0));
         const top = buildLevel(ctx, perSample.map(items => [items]), 1);
         if (coded) [{ group: coded.group, first: coded.first }].concat(coded.extra).forEach(x => placeGroup(top, x.group, x.first, all));
         return { ctx, groups: top, all };
+    }
+
+    // ------------------------------------------- "|" tables (#513, #600.4)
+
+    /**
+     * pipeCells reads a row of a table drawn with "|" borders (#513, #600.4:
+     * "| 1.11    |100/G    | Up |  30d 2h24m21s|Ena |"): three or more "|",
+     * the line starting and ending with one, a letter or digit in a cell,
+     * no tab. Each cell is the text between two "|": its value is that text
+     * trimmed (it may hold spaces, or be empty), and it is glued to the "|"
+     * before (lglue) or after it (rglue) when no space comes between.
+     * Returns {indent, layout (the "|" positions), cells}, or null.
+     */
+    function pipeCells(raw) {
+        if (/\t/.test(raw) || UNSAFE.test(raw)) return null;
+        const m = /^( *)\|.*\|$/.exec(raw);
+        if (!m) return null;
+        const pipes = [];
+        for (let k = 0; k < raw.length; k++) if (raw[k] === '|') pipes.push(k);
+        if (pipes.length < 3) return null;
+        const cells = [];
+        for (let k = 0; k + 1 < pipes.length; k++) {
+            const text = raw.slice(pipes[k] + 1, pipes[k + 1]);
+            const value = text.trim();
+            cells.push({ text, value, lglue: value !== '' && !/^ /.test(text), rglue: value !== '' && !/ $/.test(text) });
+        }
+        if (!cells.some(c => /[A-Za-z0-9]/.test(c.value))) return null;
+        return { indent: m[1], layout: pipes.join(','), cells };
+    }
+
+    // A frame line of a "|" table: a separator line drawn with "|" or "+"
+    // ("+------+----+", "|------+----|", "|      |    |").
+    const isFrame = L => L.kind === 'sep' && /[|+]/.test(L.body);
+
+    // A "|" table cell's patterns: no "|" in a value (TTP reads "|" in an
+    // argument as the end of a function, so it is written \x7c).
+    const PIPE_WORD = '[^\\s\\x7c]+';
+    const PIPE_CELL = `${PIPE_WORD}(?: +${PIPE_WORD})*`;
+
+    /**
+     * pipeTables finds the tables drawn with "|" borders (#513, #600.4):
+     * their cells are the text between the "|", so a value with spaces, an
+     * empty cell and a value glued to a border are all read where they
+     * stand, never a column off.
+     *
+     * - A block is two or more rows (pipeCells) at one indent with frame
+     *   lines between and around them. A block with a row that continues
+     *   the one above it (its first cell empty and one other filled:
+     *   "|  |  | Mgmt Addr: 192.0.2.1 |"), or with a "Label:value" cell
+     *   ("|Serv-Type:ETH |Encrypt:off |"), is no grid and is left to the
+     *   other passes.
+     * - Segments are runs of rows of one cell count with no frame line
+     *   between them. A row's "|" may sit elsewhere than its header's (a
+     *   wider value, or a "|" inside one): its cell count places it.
+     * - A two-column block is a label table (instance.label: a line per
+     *   label, pipeGroup) when its first cells are labels (two or more
+     *   letters each, none twice, half or more with no digit), under no
+     *   header or a Parameter/Key/Field over Value one; a block whose first
+     *   segment heads the rest (below) is a list instead ("Name | Role"
+     *   over "alice | admin": names are data).
+     * - A header is a segment of at most MAX_STACK rows over a frame line
+     *   and then a segment of its cell count, mostly with no digit and no
+     *   cell a bare number; rows right above it with no frame between
+     *   (a spanning header row, "|Rstp| Designated Root |…|Hops2|") are
+     *   header rows too. The segments of its cell count after it are the
+     *   table's rows; a row of another cell count under a header is left
+     *   unmatched, never a table of its own. A segment of no table is a
+     *   title when its cells mostly hold no digit and none is led by one,
+     *   else a table with no header (col1, col2, …).
+     *
+     * Frame lines, headers and titles are the void group's. Returns
+     * {taken: the lines read, first: Map of an instance's first row → the
+     * instance {key, header, rows, label}, voids: Map of a frame, header
+     * or title line → 'sep' | 'header'}, or null when there is no table.
+     */
+    function pipeTables(ctx, all) {
+        const taken = new Set();
+        const first = new Map();
+        const voids = new Map();
+        const BARE = /^-?\d+(?:\.\d+)?$/;
+        const GENERIC = L => /^(?:parameters?|keys?|fields?)$/i.test(L.pipeRow.cells[0].value) && /^values?$/i.test(L.pipeRow.cells[1].value);
+        all.forEach(lines => {
+            lines.forEach(L => {
+                if (L.kind !== 'blank' && L.kind !== 'sep') L.pipeRow = pipeCells(L.raw);
+            });
+            let i = 0;
+            while (i < lines.length) {
+                if (!lines[i].pipeRow) {
+                    i++;
+                    continue;
+                }
+                let j = i;
+                while (j < lines.length && (lines[j].pipeRow || isFrame(lines[j])) && lines[j].indent === lines[i].indent) j++;
+                const block = lines.slice(i, j);
+                i = j;
+                const rows = block.filter(L => L.pipeRow);
+                if (rows.length < 2) continue;
+                const n = L => L.pipeRow.cells.length;
+                if (rows.some((L, k) => k > 0 && n(L) > 2 && L.pipeRow.cells[0].value === '' && L.pipeRow.cells.filter(c => c.value !== '').length === 1)) continue;
+                // (Nor is a block with a row of "Label:value" cells,
+                // "|Serv-Type:ETH |Encrypt:off |", "|BFD:up |FEC:rs528 |":
+                // its labels are read as other lines'. A MAC, an address or
+                // a time is no such pair. A row is one of pairs when most of
+                // its cells are, or when its other cells are each a typed
+                // value: "| Kind:gold | aa:bb:cc:00:11:22 |".)
+                const pair = c => {
+                    const v = c.value;
+                    return /^[A-Za-z][A-Za-z ._()/-]*:(?!:)/.test(v) && !MAC.test(v) && !IPV4.test(v) && !isIPv6(v.replace(/\/\d+$/, '')) && !CLOCK.test(v);
+                };
+                const typed = v => BARE.test(v) || MAC.test(v) || IPV4.test(v) || PREFIX4.test(v) || isIPv6(v.replace(/\/\d+$/, '')) || CLOCK.test(v);
+                if (rows.some(L => {
+                    const full = L.pipeRow.cells.filter(c => c.value !== '');
+                    const p = full.filter(pair).length;
+                    return p * 2 > full.length || (p > 0 && full.every(c => pair(c) || typed(c.value)));
+                })) continue;
+                const segs = [];
+                block.forEach((L, k) => {
+                    if (!L.pipeRow) return;
+                    const prev = segs[segs.length - 1];
+                    if (prev && block[k - 1] === prev.rows[prev.rows.length - 1] && n(prev.rows[0]) === n(L)) prev.rows.push(L);
+                    else segs.push({ n: n(L), rows: [L] });
+                });
+                const cellsOf = s => s.rows.flatMap(L => L.pipeRow.cells.filter(c => c.value !== ''));
+                const digits = s => cellsOf(s).filter(c => /\d/.test(c.value)).length * 2 > cellsOf(s).length;
+                const framed = (a, b) => block.indexOf(b.rows[0]) > block.indexOf(a.rows[a.rows.length - 1]) + 1;
+                // A table break before segment s (after table t's rows):
+                // two frame lines in a row, or a frame whose columns are
+                // not t's.
+                const broken = (t, s) => {
+                    const prev = t.rows.length ? t.rows[t.rows.length - 1] : t.header[t.header.length - 1];
+                    const between = block.slice(block.indexOf(prev) + 1, block.indexOf(s.rows[0]));
+                    const cols = L => [...L.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
+                    const own = cols(t.header[t.header.length - 1]);
+                    return between.length >= 2 || between.some(L => cols(L) !== own);
+                };
+                // A header needs strong evidence (#683 review): the first
+                // column's header cell is a word (two or more letters, no
+                // digit) whose shape (its runs of capitals, lower-case
+                // letters, digits and others) differs from every cell
+                // under it ("Port" over "1/1", "Name" over "alice", not
+                // "eth0" over "eth1", "Site" over "Tag" or "dave" over
+                // "erin"), and no header cell with a digit is of the kind
+                // of the cells under it ("1G" over "10G", "2023" over "5":
+                // a number, a number with a unit, an address, a MAC, a
+                // time). Parameter / Value always heads. With loose, the
+                // kind test is skipped (to find a row that is neither).
+                const shape = v => v.replace(/[A-Z]+/g, 'A').replace(/[a-z]+/g, 'a').replace(/\d+/g, '0').replace(/\s+/g, ' ');
+                const kind = v => (BARE.test(v) ? 'num' : /^-?\d+(?:\.\d+)? ?[A-Za-z%/]+$/.test(v) ? 'unit' : MAC.test(v) ? 'mac' : IPV4.test(v) || isIPv6(v) ? 'ip' : PREFIX4.test(v) ? 'prefix' : CLOCK.test(v) ? 'time' : /\d/.test(v) ? 'digit' : 'word');
+                // The rows right above segment k joined to it by nothing or
+                // by partial frames only ("|      +--------+---------+"):
+                // a spanning header's.
+                const joined = (a, b) => block.slice(block.indexOf(a.rows[a.rows.length - 1]) + 1, block.indexOf(b.rows[0])).every(L => !L.pipeRow && /\|\s+\+/.test(L.raw));
+                const spanAbove = k => {
+                    const out = [];
+                    for (let m = k - 1; m >= 0 && joined(segs[m], segs[m + 1]); m--) out.unshift(...segs[m].rows);
+                    return out;
+                };
+                const heads = (s, k, loose) => {
+                    const next = segs[k + 1];
+                    if (!next || !framed(s, next) || next.n !== s.n || s.rows.length > MAX_STACK) return false;
+                    if (s.n === 2 && s.rows.every(GENERIC)) return true;
+                    // (No header cell is a value of its column in any row of
+                    // its width in the block: "| Mgmt | up |" over "| eth0 |
+                    // down |" and "| eth1 | up |" is a row.)
+                    const values = q => new Set(rows.filter(L => n(L) === s.n && !s.rows.includes(L)).map(L => L.pipeRow.cells[q].value).filter(Boolean));
+                    if (s.rows.some(L => L.pipeRow.cells.some((c, q) => c.value !== '' && values(q).has(c.value)))) return false;
+                    // (A header row whose first cell is empty takes it from
+                    // the spanning rows above it: "| Port | Link |" over a
+                    // partial frame and "|      | State | Speed |".)
+                    const h0 = s.rows.concat(spanAbove(k)).map(L => L.pipeRow.cells[0].value).find(Boolean);
+                    const b0 = next.rows.map(L => L.pipeRow.cells[0].value).filter(Boolean);
+                    // ("##" over row numbers counts when the header's other
+                    // cells are mostly words.)
+                    const words = cellsOf(s).filter(c => /[A-Za-z]{2}/.test(c.value) && !/\d/.test(c.value)).length * 2 > cellsOf(s).length;
+                    const word0 = h0 && !/\d/.test(h0) && (/^[A-Za-z][A-Za-z .()/_-]*$/.test(h0) && /[A-Za-z]{2}/.test(h0) ? true : /^[^\sA-Za-z0-9]+$/.test(h0) && words);
+                    if (!word0 || b0.length === 0 || b0.some(v => shape(v) === shape(h0))) return false;
+                    if (loose) return true;
+                    // (A one-row header has no bare number: "| Rack id | 0 |"
+                    // is a row. A ruler of port numbers is a stacked
+                    // header's.)
+                    if (s.rows.length === 1 && cellsOf(s).some(c => BARE.test(c.value))) return false;
+                    return !s.rows.some(L => L.pipeRow.cells.some((c, q) => {
+                        if (!/\d/.test(c.value)) return false;
+                        const under = next.rows.map(R => R.pipeRow.cells[q].value).filter(Boolean);
+                        return under.some(v => kind(v) === kind(c.value));
+                    }));
+                };
+                const found = [];
+                const role = new Map(); // row → 'header' | 'stray'
+                // Labels: two or more letters each, none twice, half or
+                // more with no digit, and (with no Parameter / Value
+                // header) half or more of several words ("Inner TPID
+                // State", "Rack id"): one-word cells, "alice", "Site",
+                // may be data.
+                const labels = (ls, generic) => ls.length > 0 && ls.every(v => /[A-Za-z]{2}/.test(v)) && ls.filter(v => !/\d/.test(v)).length * 2 >= ls.length && new Set(ls).size === ls.length &&
+                    (generic || ls.filter(v => / /.test(v)).length * 2 >= ls.length);
+                // (With no Parameter / Value header, values all of one
+                // typed kind, "| New York Office | 10.0.0.1 |", make the
+                // first cells names, not labels.)
+                const oneKind = rs => {
+                    const ks = new Set(rs.map(L => L.pipeRow.cells[1].value).filter(Boolean).map(kind));
+                    return ks.size === 1 && ['num', 'ip', 'mac', 'prefix'].includes([...ks][0]);
+                };
+                const data2 = rows.filter(L => !GENERIC(L));
+                const generic2 = rows.some(GENERIC);
+                if (rows.every(L => n(L) === 2) && !(heads(segs[0], 0) && !GENERIC(segs[0].rows[0])) && labels(data2.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')), generic2) && (generic2 || !oneKind(data2))) {
+                    // (A label with no value is a void line.)
+                    rows.filter(L => GENERIC(L) || L.pipeRow.cells[1].value === '').forEach(L => role.set(L, 'header'));
+                    found.push({ label: true, header: null, rows: data2.filter(L => L.pipeRow.cells[1].value !== '') });
+                } else {
+                    let table = null;
+                    let unsure = false;
+                    segs.forEach((s, k) => {
+                        // Under a table of its cell count, a segment starts
+                        // a new table only after a table break and with a
+                        // header's evidence; one that would head with no
+                        // break is unsure (and, over a single row, so is
+                        // that row): both are left unmatched. Else it is
+                        // more rows ("| Flash | 512MiB |" between frames).
+                        if (table && table.header && s.n === table.n) {
+                            if (heads(s, k) && broken(table, s)) {
+                                s.rows.forEach(L => role.set(L, 'header'));
+                                table = { n: s.n, header: s.rows.slice(), rows: [] };
+                                found.push(table);
+                                return;
+                            }
+                            if (heads(s, k) && !s.rows.every(GENERIC)) {
+                                s.rows.forEach(L => role.set(L, 'stray'));
+                                if (segs[k + 1].rows.length === 1) unsure = segs[k + 1];
+                                return;
+                            }
+                            if (unsure === s) {
+                                s.rows.forEach(L => role.set(L, 'stray'));
+                                return;
+                            }
+                            table.rows.push(...s.rows);
+                            return;
+                        }
+                        if (heads(s, k)) {
+                            const above = spanAbove(k).filter(L => !(table && table.rows.includes(L)));
+                            const header = above.concat(s.rows);
+                            header.forEach(L => role.set(L, 'header'));
+                            table = { n: s.n, header, rows: [] };
+                            found.push(table);
+                            return;
+                        }
+                        if (table && table.header) {
+                            // (Rows right above the next header are its own.)
+                            let m = k;
+                            while (segs[m + 1] && !framed(segs[m], segs[m + 1])) m++;
+                            if (m > k && heads(segs[m], m)) return;
+                            // (A title over a later header: "| Port Table |
+                            // Operational Status |".)
+                            if (!digits(s) && !cellsOf(s).some(c => /^\d/.test(c.value)) && segs.slice(k + 1).some((x, q) => heads(x, k + 1 + q))) {
+                                s.rows.forEach(L => role.set(L, 'header'));
+                                return;
+                            }
+                            s.rows.forEach(L => role.set(L, 'stray'));
+                            return;
+                        }
+                        if (table && !table.header && s.n === table.n) {
+                            table.rows.push(...s.rows);
+                            return;
+                        }
+                        // (A row that would head the rows under it but for
+                        // the kind of a cell with a digit, "| Port | Speed |
+                        // 2023 |", may be a header or a row: it is left
+                        // unmatched rather than guessed.)
+                        if (!table && heads(s, k, true)) {
+                            s.rows.forEach(L => role.set(L, 'stray'));
+                            return;
+                        }
+                        // (So is a row placed as a header, words only over
+                        // rows of its cell count, without a header's
+                        // evidence: "| Area | Size |" over "| Ram | 256MiB
+                        // |" may be either.)
+                        const next = segs[k + 1];
+                        if (!table && next && framed(s, next) && next.n === s.n && s.rows.length <= MAX_STACK && !digits(s) && !cellsOf(s).some(c => /^\d/.test(c.value))) {
+                            s.rows.forEach(L => role.set(L, 'stray'));
+                            return;
+                        }
+                        // (A title holds mostly words and no cell led by
+                        // a digit, and no segment of its cell count is
+                        // rows: "| alice | admin |" and "| bob | user |"
+                        // with a frame between are rows.)
+                        const twin = segs.some((x, m) => m !== k && x.n === s.n);
+                        if (!digits(s) && !cellsOf(s).some(c => /^\d/.test(c.value)) && !twin) {
+                            s.rows.forEach(L => role.set(L, 'header'));
+                            return;
+                        }
+                        table = { n: s.n, header: null, rows: s.rows.slice() };
+                        found.push(table);
+                    });
+                }
+                // A two-column table under no header or a Parameter/Key/
+                // Field over Value one is a label table when its first
+                // cells are labels.
+                found.forEach(t => {
+                    const generic = !!t.header && t.header.every(GENERIC);
+                    if (t.label || t.n !== 2 || (t.header && !generic) || !labels(t.rows.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')), generic) || (!generic && oneKind(t.rows))) return;
+                    t.label = true;
+                    t.rows.filter(L => L.pipeRow.cells[1].value === '').forEach(L => role.set(L, 'header'));
+                    t.rows = t.rows.filter(L => L.pipeRow.cells[1].value !== '');
+                });
+                const tables = found.filter(t => t.rows.length > 0);
+                // A row left unmatched must stay so. When a header-less
+                // table's captures would read it anyway ("| dave | ops |"
+                // over "| erin | dev |"), it is one of that table's rows:
+                // plain values, no header guessed. Under a header, the
+                // block is read as other lines are.
+                let back = false;
+                rows.filter(L => role.get(L) === 'stray').forEach(L => {
+                    const t = tables.find(x => !x.label && n(L) === x.n && pipeReads(x.rows, L));
+                    if (!t) return;
+                    if (t.header) back = true;
+                    role.delete(L);
+                    t.rows.splice(t.rows.findIndex(R => block.indexOf(R) > block.indexOf(L)) >>> 0, 0, L);
+                });
+                // (Then its rows are left unmatched, its frames and header
+                // lines the void group's: never read by guess.)
+                if (back) {
+                    block.forEach(L => {
+                        taken.add(L);
+                        if (!L.pipeRow) voids.set(L, 'sep');
+                        else if (role.get(L) === 'header') voids.set(L, 'header');
+                    });
+                    continue;
+                }
+                tables.forEach(t => {
+                    t.block = block;
+                    const head = t.header ? t.header.filter(L => n(L) === t.n).map(L => L.pipeRow.cells.map(c => c.value.replace(/\s+/g, ' ')).join('|')).join('/') : '';
+                    t.key = `${t.rows[0].indent}|${t.label ? 'label' : t.n}|${head}`;
+                    t.pipe = true;
+                    first.set(t.rows[0], t);
+                });
+                block.forEach(L => {
+                    taken.add(L);
+                    if (!L.pipeRow) voids.set(L, 'sep');
+                    else if (role.get(L) === 'header' || (!tables.some(t => t.rows.includes(L)) && role.get(L) !== 'stray')) voids.set(L, 'header');
+                });
+            }
+        });
+        // Tables of one indent and cell count whose captures read each
+        // other's rows can't be told apart by a template line (it sees no
+        // column widths): their rows are left unmatched.
+        const insts = [...first.values()].filter(t => !t.label);
+        const reads = (key, L) => pipeReads(insts.filter(t => t.key === key).flatMap(t => t.rows), L);
+        const back = new Set();
+        insts.forEach(a => insts.forEach(b => {
+            if (a.key === b.key || a.n !== b.n || a.rows[0].indent !== b.rows[0].indent) return;
+            if (b.rows.some(L => reads(a.key, L))) {
+                back.add(a.block);
+                back.add(b.block);
+            }
+        }));
+        // (Their rows are left unmatched; frames and headers stay void.)
+        back.forEach(block => block.forEach(L => first.delete(L)));
+        if (taken.size === 0) {
+            all.forEach(lines => lines.forEach(L => delete L.pipeRow));
+            return null;
+        }
+        return { taken, first, voids };
+    }
+
+    /**
+     * pipeReads: the captures pipeGroup makes from a table's rows (each
+     * column's pipeCapture) would read row L, cell by cell (an empty cell
+     * read by any). A template line sees no column widths, so such a row
+     * can't be kept off the table's lines.
+     */
+    function pipeReads(rows, L) {
+        return L.pipeRow.cells.every((c, q) => {
+            if (c.value === '') return true;
+            const p = pipeCapture('x', rows.map(R => (R.pipeRow.cells[q] ? R.pipeRow.cells[q].value : '')).filter(Boolean));
+            return new RegExp(`^(?:${p.type === 're' ? p.re : SIM[p.type]})$`).test(c.value);
+        });
+    }
+
+    /**
+     * pipeCapture is the capture part of a "|" table cell whose values are
+     * vals (#600.4): a number, address or MAC when they all are one; a
+     * value of words of one count in every row, each word's shape where
+     * the rows agree on it ("-40 C" and "65  C": -?\d+ +[A-Za-z]+, so the
+     * capture is typed, not gate 1's catch-all); else a word, or words
+     * with spaces, holding no "|".
+     */
+    function pipeCapture(name, vals) {
+        const p = { name };
+        const words = vals.map(v => v.split(/ +/));
+        if (words.every(w => w.length === 1)) {
+            const type = colType(vals.map(tokType));
+            if (['int', 'sint', 'float', 'ip', 'prefix', 'mac'].includes(type)) return Object.assign(p, { type });
+            return Object.assign(p, { type: 're', re: type === 'digit' ? '[^\\s\\x7c]*\\d[^\\s\\x7c]*' : PIPE_WORD });
+        }
+        const w = words.length ? words[0].length : 0;
+        // (Words of several counts: as many as the rows hold, so a column
+        // of two- and three-word keys reads no one-word row of another
+        // table.)
+        if (!w || words.some(x => x.length !== w)) {
+            const lo = Math.min(...words.map(x => x.length));
+            const hi = Math.max(...words.map(x => x.length));
+            return Object.assign(p, { type: 're', re: `${PIPE_WORD}(?: +${PIPE_WORD}){${lo - 1},${hi - 1}}` });
+        }
+        const shapes = [];
+        for (let k = 0; k < w; k++) {
+            const col = words.map(x => x[k]);
+            shapes.push(col.every(x => /^-?\d+(?:\.\d+)?$/.test(x)) ? '-?\\d+(?:\\.\\d+)?' : col.every(x => /^[A-Za-z]+$/.test(x)) ? '[A-Za-z]+' : col.every(x => /\d/.test(x)) ? '[^\\s\\x7c]*\\d[^\\s\\x7c]*' : PIPE_WORD);
+        }
+        return Object.assign(p, { type: 're', re: shapes.join(' +') });
+    }
+
+    /**
+     * pipeGroup is the group of one "|" table (pipeTables, #600.4), built
+     * where the table stands (in its section's records, buildLevel).
+     *
+     * - A label table (instance.label) is a line per label, the label
+     *   literal text (a word of it with a digit captured as <name>_key)
+     *   and its value captured and named from it: one record per instance,
+     *   a list when a sample has several.
+     * - Any other table is a list group: a column per cell, named from the
+     *   header words over it top to bottom (col<k> where it has none),
+     *   each value captured between its borders (pipeCapture); a column
+     *   under a ruler of numbers is captured raw, its spaces kept. One
+     *   template line per way a row's cells sit between the borders: which
+     *   are empty, and which are glued to a "|" (TTP reads a space in the
+     *   template as one or more). A row whose cells sit otherwise matches
+     *   no line: it is left unmatched, never read a column off.
+     */
+    function pipeGroup(ctx, t) {
+        const head = t.instances[0].header;
+        const n = t.instances[0].rows[0].pipeRow.cells.length;
+        const rows = t.instances.flatMap(it => it.rows);
+        const cellOf = (L, k) => (L.pipeRow.cells[k] ? L.pipeRow.cells[k].value : '');
+        const byShape = new Map();
+        if (t.instances[0].label) {
+            // One record per instance; a list when a sample has several.
+            const samples = new Set(t.instances.map(it => it.rows[0].sample));
+            const g = newGroup(groupName(ctx, 'info'), samples.size < t.instances.length);
+            const valuesOf = new Map();
+            rows.forEach(L => {
+                const label = cellOf(L, 0).replace(/\s+/g, ' ');
+                if (!valuesOf.has(label)) valuesOf.set(label, []);
+                valuesOf.get(label).push(cellOf(L, 1));
+            });
+            const caps = new Map([...valuesOf].map(([label, vals]) => [label, pipeCapture(uniqueNameOnce(g, snake(label) || 'value'), vals)]));
+            rows.forEach(L => {
+                const [a, b] = L.pipeRow.cells;
+                const label = a.value.replace(/\s+/g, ' ');
+                const shape = `${L.indent}|${label}|${a.lglue ? 1 : 0}${a.rglue ? 1 : 0}${b.lglue ? 1 : 0}${b.rglue ? 1 : 0}`;
+                if (!byShape.has(shape)) {
+                    // (A label's word with a digit, "mac0", "[MD5]", is
+                    // captured as <name>_key, its own text the pattern:
+                    // gate 1 takes no digit as literal text, #519.)
+                    const cap = caps.get(label);
+                    const lab = label.split(' ').map((w, i) => (/\d/.test(w) ? { name: uniqueNameOnce(g, `${cap.name}_key`), type: 're', re: reLiteral(w), glue: i === 0 && a.lglue } : { lit: w, glue: i === 0 && a.lglue }));
+                    const ps = [{ lit: '|' }, ...lab, { lit: '|', glue: a.rglue }, Object.assign({}, cap, { glue: b.lglue }), { lit: '|', glue: b.rglue }];
+                    byShape.set(shape, { indent: L.indent, parts: ps, src: [], pipe: true });
+                }
+                byShape.get(shape).src.push(L);
+            });
+            g.lines = [...byShape.values()];
+            // The record starts at the first label, when every instance
+            // has the same first label; else each label line starts one
+            // (a line no record is open for would be left unmatched).
+            const firsts = new Set(t.instances.map(it => it.rows[0].pipeRow.cells[0].value.replace(/\s+/g, ' ')));
+            if (firsts.size > 1) {
+                g.list = true;
+                g.lines.forEach(markStart);
+            } else if (g.list && g.lines.length) markStart(g.lines[0]);
+            return g;
+        }
+        // Column names: the header words over each column, top to bottom,
+        // by where they stand (a spanning header row's cell names every
+        // column under it: "Designated Root" over "Prio" and "MacAdd").
+        // A column whose header cells hold no letter (a ruler of port
+        // numbers over a port bitmap, "123456789012") is captured as its
+        // raw text, spaces and all: its positions are its values.
+        const spanOf = (L, k) => {
+            const ps = L.pipeRow.layout.split(',').map(Number);
+            return [ps[k], ps[k + 1]];
+        };
+        const bottom = head ? head.filter(L => L.pipeRow.cells.length === n).pop() : null;
+        const names = [];
+        const raw = new Set();
+        const used = new Set();
+        for (let k = 0; k < n; k++) {
+            let words = [];
+            if (bottom) {
+                const [x, y] = spanOf(bottom, k);
+                const mid = (x + y) / 2;
+                head.forEach(L => {
+                    const m = L.pipeRow.cells.findIndex((c, q) => {
+                        const [u, v] = spanOf(L, q);
+                        return u < mid && mid < v;
+                    });
+                    if (m >= 0 && cellOf(L, m)) words.push(cellOf(L, m));
+                });
+                if (words.length && words.every(w => /^[\d ]+$/.test(w))) raw.add(k);
+                words = words.filter(w => /[A-Za-z]/.test(w));
+            }
+            names.push(freeName(used, snake(words.join(' ')) || `col${k + 1}`));
+        }
+        const g = newGroup(groupName(ctx, plural(names[0])), true);
+        const parts = names.map((name, k) => (raw.has(k) ? { name: uniqueNameOnce(g, name), type: 're', re: '[^\\x7c]*' } : pipeCapture(uniqueNameOnce(g, name), rows.map(L => cellOf(L, k)).filter(Boolean))));
+        rows.forEach(L => {
+            const cs = L.pipeRow.cells;
+            const shape = L.indent + '|' + cs.map((c, k) => (raw.has(k) ? 'r' : c.value === '' ? 'e' : `${c.lglue ? 1 : 0}${c.rglue ? 1 : 0}`)).join(',');
+            if (!byShape.has(shape)) {
+                const ps = [{ lit: '|' }];
+                cs.forEach((c, k) => {
+                    if (raw.has(k)) {
+                        ps.push(Object.assign({}, parts[k], { glue: true }));
+                        ps.push({ lit: '|', glue: true });
+                        return;
+                    }
+                    if (c.value !== '') ps.push(Object.assign({}, parts[k], { glue: c.lglue }));
+                    ps.push({ lit: '|', glue: c.value === '' ? c.text === '' : c.rglue });
+                });
+                byShape.set(shape, { indent: L.indent, parts: ps, src: [], pipe: true });
+            }
+            byShape.get(shape).src.push(L);
+        });
+        g.lines = [...byShape.values()];
+        if (g.lines.length > 1) g.lines.forEach(markStart);
+        return g;
+    }
+
+    const pipeRes = new WeakMap();
+    /**
+     * pipeMatch is simMatch for a "|" table's line (pipeGroup): its line
+     * regex as TTP builds it, a space in the template one or more spaces.
+     * Returns each variable's captured text in order, or null.
+     */
+    function pipeMatch(tl, raw) {
+        let c = pipeRes.get(tl);
+        if (!c || c.of !== tl.parts) {
+            const esc = x => x.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+            let src = '^' + esc(tl.indent);
+            tl.parts.forEach((p, k) => {
+                if (k > 0 && !p.glue) src += '[ \\t]+';
+                if (p.lit !== undefined) src += esc(p.lit);
+                else src += `(${p.type === 're' ? p.re : SIM[p.type]})`;
+            });
+            c = { of: tl.parts, re: new RegExp(src + '$') };
+            pipeRes.set(tl, c);
+        }
+        const m = c.re.exec(raw.replace(/\s+$/, ''));
+        return m ? m.slice(1) : null;
     }
 
     // ------------------------------------------------ code columns (#605)
@@ -4287,6 +4877,7 @@
         const groups = [];
         const sections = new Map();
         const tables = new Map();
+        const pipes = new Map();
         const stmts = new Map();
         const order = { n: 0 };
         const stmtRuns = []; // per instance: ordered cluster keys
@@ -4437,6 +5028,11 @@
                     const key = it.eq ? 'eq' : it.header ? 'h|' + (it.headers || [it.header]).map(h => `${h.indent}|${h.tokens[0].text}|${h.tokens.length}`).join('/') : rowKey(it.rows[0]);
                     if (!tables.has(key)) tables.set(key, { order: order.n++, instances: [] });
                     tables.get(key).instances.push(it);
+                } else if (it.kind === 'pipe') {
+                    // A "|" table (pipeTables), read where it stands: in
+                    // its section's records.
+                    if (!pipes.has(it.inst.key)) pipes.set(it.inst.key, { order: order.n++, instances: [] });
+                    pipes.get(it.inst.key).instances.push(it.inst);
                 } else if (it.kind === 'stmt') {
                     run.push(addCluster(stmts, it.line, order));
                     runLines.push(it.line);
@@ -4473,6 +5069,7 @@
         const ordered = [];
         sections.forEach(s => ordered.push({ order: s.order, build: () => sectionGroup(ctx, s, depth) }));
         tables.forEach(t => ordered.push({ order: t.order, build: () => (t.instances[0].eq ? eqGroup(ctx, t) : tableGroup(ctx, t)) }));
+        pipes.forEach(t => ordered.push({ order: t.order, build: () => pipeGroup(ctx, t) }));
         // Record types of one record per occurrence that share a label are
         // one, so two groups (or two lines of the section's) don't match
         // one line. Types of several records keep their own start line.
@@ -4748,10 +5345,56 @@
             } else g.lines = [{ indent: L.indent, parts: L.tokens.slice(0, -1).map(t => (UNSAFE.test(t.text) ? { name: uniqueName(g, 'text'), type: 'word' } : { lit: t.text })).concat([{ name: uniqueName(g, snake(L.tokens[0].text) || 'name'), type: 'word' }]), src: sec.starts }];
         }
         if (g.lines.length > 1) g.lines.forEach(markStart);
+        // A section with no lead words is named by the kind of value that
+        // leads it (#560): interfaces, addresses, prefixes or
+        // mac_addresses, not sections, sections_2, …
+        if (!sec.leadText) {
+            const kind = leadKind(g, sec);
+            if (kind) {
+                ctx.groupNames.delete(g.name);
+                g.name = groupName(ctx, kind);
+            }
+        }
         const children = buildLevel(ctx, [sec.bodies], depth + 1, g);
         g.children.push(...children);
         return g;
     }
+
+    // A section's name by the kind of its leading value (leadKind).
+    const LEAD_KINDS = { interface: 'interfaces', ip: 'addresses', prefix: 'prefixes', mac: 'mac_addresses' };
+
+    /**
+     * leadKind is the name of a section group g by the kind of value its
+     * start lines lead with (#560): each start line's first capture, as
+     * its own line reads it, when that capture is the line's first word
+     * and every one is of one kind (typeName). '' when they aren't, or
+     * the simulation budget is spent.
+     */
+    function leadKind(g, sec) {
+        if (budget && budget.out) return '';
+        const vals = [];
+        for (const S of sec.starts) {
+            const tl = g.lines.find(x => simMatch(x, S.raw) !== null);
+            if (!tl || tl.parts.length === 0 || tl.parts[0].lit !== undefined || tl.parts[0].compound || tl.parts[0].prefix) return '';
+            const caps = simMatch(tl, S.raw);
+            if (!caps.length || caps[0] !== S.tokens[0].text.replace(/[,;:]$/, '')) return '';
+            vals.push(caps[0]);
+        }
+        let kind = vals.length ? typeName(vals) : '';
+        if (kind === 'interface' && !vals.every(leadIface)) return '';
+        // ("25GE1/0/1" leads with a digit: typeName names no interface.)
+        if (!kind && vals.length && vals.every(leadIface)) kind = 'interface';
+        return LEAD_KINDS[kind] || '';
+    }
+
+    // An interface name that names a section (leadKind): a known
+    // interface type and a number ("Ethernet1", "Gi0/1", "Port-channel10",
+    // "Vlan10"), or a name with a slot/port path ("Te1/0/1", "et-0/0/1");
+    // never an address family or instance ("IPv6", "inet6",
+    // "EIGRP-IPv4", "VLAN0001"), a model ("RTX1200") or a label ("HA1",
+    // "SlotID2").
+    const IFACE_TYPE = /^(?:ethernet|eth|gigabitethernet|gige|gi|ge|fastethernet|fa|tengigabitethernet|tengige|te|twentyfivegige|twe|tw|fortygigabitethernet|fortygige|fo|hundredgige|hundredgigabitethernet|hu|\d+ge|eth-trunk|meth|xe|et|port-channel|po|bundle-ether|be|loopback|lo|vlan|vlanif|serial|se|tunnel|tu|mgmt|management|null|nve|ae|irb|bond|br|wlan|eno|ens|enp\w*|dialer|cellular|multilink|atm|pos|cable|bdi|bvi|virtual-access|virtual-template)\d+(?:[/.:]\d+)*$/i;
+    const leadIface = v => !/^(?:ipv\d|inet\d|vlan\d{4})$/i.test(v) && (IFACE_TYPE.test(v) || /^[A-Za-z][A-Za-z-]*\d+(?:\/\d+)+(?:[.:]\d+)?$/.test(v));
 
     /**
      * columnTypes sets each table instance's column types (c.types) and,
