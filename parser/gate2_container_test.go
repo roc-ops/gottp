@@ -253,3 +253,38 @@ hostname {{ name }} mtu {{ mtu | to_int }}
 		t.Fatalf("dynamic, a record per key: want pass, got:\n%s", describe(res.Failures))
 	}
 }
+
+// A path with a null segment ('_') merges each record into the one dict
+// at the path before it (the results for "_"), so its records are one
+// instance of the container, judged there (#682 round 3, B-1).
+func TestGate2ContainerNullPathMerges(t *testing.T) {
+	for _, name := range []string{"_", "a._", "a*._"} {
+		t.Run(name, func(t *testing.T) {
+			tmpl := `<group name="` + name + `" yang="` + shapeMod + `:system">
+hostname {{ name | _start_ }}
+domain {{ domain | _start_ }}
+</group>
+`
+			if res := gate2(t, fixture{template: tmpl, schema: shapeSchema, samples: map[string]string{"a": "hostname r1\ndomain x\n"}}); !res.Passed {
+				t.Fatalf("want pass, got:\n%s", describe(res.Failures))
+			}
+		})
+	}
+}
+
+// The can't-be-checked warning names the groups that saved the records
+// (#682 round 3, N-1).
+func TestGate2ContainerUnjudgeableNamesTheGroups(t *testing.T) {
+	tmpl := `<group yang="` + shapeMod + `:system">
+hostname {{ name }}
+</group>
+<group yang="` + shapeMod + `:system">
+domain {{ domain }}
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: shapeSchema, samples: map[string]string{"a": "hostname r1\ndomain x\n"}})
+	fs := wantGate2Fail(t, res, parser.RuleYANGWarning)
+	if !strings.Contains(fs[0].Message, "; 2 unnamed groups saved 2 records there") {
+		t.Errorf("want the warning to name the groups, got %s", fs[0].Message)
+	}
+}
