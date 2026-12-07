@@ -1075,11 +1075,19 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 		_, ok := cg.had[acceptanceKey(acc)]
 		return ok
 	}
+	// Two entries landing on one acceptance (a parser-scope one
+	// expanded onto a file, and that file's own, say) are one when they
+	// say the same; else the write is refused rather than one dropped.
+	var clash error
 	add := func(acc guard.Acceptance) {
 		k := acceptanceKey(acc)
-		if _, seen := gw.recs[k]; !seen {
+		prev, seen := gw.recs[k]
+		switch {
+		case !seen:
 			gw.recs[k] = acc
 			gw.order = append(gw.order, k)
+		case !sameDecision(prev, acc) && clash == nil:
+			clash = fmt.Errorf("%s/%s: two of its entries write the acceptance of %s %q %s differently (reason %q, accepted_by %q; reason %q, accepted_by %q): write them alike", in.vdir, parser.GuardFile, acc.Kind, acc.Value, scopeText(acc.Scope), prev.Reason, prev.AcceptedBy, acc.Reason, acc.AcceptedBy)
 		}
 	}
 	for _, acc := range gf.Accepted {
@@ -1136,6 +1144,9 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 			}
 		}
 		add(acc)
+	}
+	if clash != nil {
+		return clash
 	}
 	cg.writes = append(cg.writes, gw)
 	return nil

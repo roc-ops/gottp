@@ -215,3 +215,32 @@ func checkTemplatesScope(t *testing.T, name string, real []parser.File, reason s
 func readView(lib *library.Library, p string) ([]byte, error) {
 	return fs.ReadFile(lib.View(), p)
 }
+
+// #707 review: two entries of one version's guard.yaml landing on the
+// same acceptance (a parser-scope one expanded onto templates.yaml, and
+// templates.yaml's own shown as manifest.yaml) with different decisions
+// are refused, naming both, instead of one being dropped.
+func TestWritebackRefusesTwoEntriesForOneAcceptance(t *testing.T) {
+	// "v0.5.0" is in templates.yaml (gottp_version), so a parser-scope
+	// acceptance of it reaches templates.yaml.
+	tv := acceptance("templates.yaml", "v0.5.0")
+	f := templatesScopedFS(t, tv)
+	ps := acceptance(guard.ScopeParser, "v0.5.0")
+	ps.Reason = "a version string, not a host"
+	shown := acceptance("manifest.yaml", "v0.5.0")
+	for name, write := range map[string]parser.File{
+		"parser first":   guardFile(t, shared10, ps, shown),
+		"manifest first": guardFile(t, shared10, shown, ps),
+	} {
+		_, err := library.Writeback(f, []parser.File{write}, library.WritebackOptions{CommandWide: []string{shared11, shared20}})
+		if err == nil || !strings.Contains(err.Error(), "templates.yaml") || !strings.Contains(err.Error(), ps.Reason) || !strings.Contains(err.Error(), tv.Reason) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The same decision twice is one acceptance, not a conflict.
+	same := ps
+	same.Reason = tv.Reason
+	if _, err := library.Writeback(f, []parser.File{guardFile(t, shared10, same, shown)}, library.WritebackOptions{CommandWide: []string{shared11, shared20}}); err != nil {
+		t.Errorf("alike: %v", err)
+	}
+}
