@@ -43,6 +43,10 @@ type MatchDetail struct {
 	// joinmatches or _line_ line adds nothing), or the whole record was
 	// dropped. nil when every captured value was kept.
 	Dropped []string
+	// MergeDropped lists the values of the match's captured variables
+	// that a "**" path's merge dropped in favour of a different value the
+	// dict already held (#708), in field order; nil when none.
+	MergeDropped []MergeDrop
 }
 
 // InputSourceMap contains source mapping for a single input
