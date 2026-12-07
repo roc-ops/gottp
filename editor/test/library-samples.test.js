@@ -595,7 +595,7 @@ test('New parser form: reads the identity, template and first sample; the sample
     assert.deepEqual(steps.newParserRequest(form).options, { platform: 'Other-OS', software_version: '9.1', command: 'show clock', template: '<group>\n{{ x }}\n</group>\n' });
 });
 
-test('New parser form from a scratch input of several samples (#585 review B1): the name is filled in, and "same device and software version" starts unticked', () => {
+test('New parser form from a scratch input of several samples (#585 review B1): the name is filled in, and "same software version" starts unticked', () => {
     const { el, nodes } = fakeEl();
     const start = { kind: 'single', template: 'T', text: 'a\n', name: 'r1', more: [{ from: 'r2', name: 'r2', text: 'b\n' }] };
     const view = dialogs.newParserView(el, { platforms: [], start, template: 'T' });

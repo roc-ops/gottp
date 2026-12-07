@@ -941,7 +941,7 @@
         const moreNote = hasMore
             ? el('div', { class: 'lib-field', id: 'lib-new-parser-more' },
                 el('p', { class: 'lib-muted', text: `The input has ${start.more.length} other sample${start.more.length === 1 ? '' : 's'} (${start.more.map(m => m.name).join(', ')}). Tick the box to add ${start.more.length === 1 ? 'it' : 'them'} after the parser, with Add sample, each unapproved, at the first sample's software version as your assertion (its evidence file and hardware are not copied). Leave it unticked to add none, then add each with + on the sample tabs, saying how its version is known.` }),
-                el('label', {}, sameVersion, el('span', { text: ` All the input's samples are from the same device and software version as the first sample` })))
+                el('label', {}, sameVersion, el('span', { text: ` All the input's samples are from the same software version as the first sample` })))
             : null;
 
         // What the parser reads: one command, or several (a multi-input

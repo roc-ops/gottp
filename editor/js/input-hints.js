@@ -293,7 +293,31 @@
         return `Moved ${listNames(g.slice(1))} into ${g[0]} as samples (${list.join(', ')}), each capture's text unchanged. Undo puts them back as separate inputs.`;
     }
 
+    /**
+     * sampleRestoreText is the bar offering back samples an older page
+     * left out (#585 review S1): which inputs, how many samples each, and
+     * what Restore does with an input whose text changed since (it keeps
+     * the current text as the shown sample) or that is gone (renamed or
+     * deleted there: its samples come back as a new input of its old
+     * name).
+     */
+    function sampleRestoreText(offers) {
+        const list = Array.isArray(offers) ? offers : [];
+        const what = list.map(o => `${o.from} (${o.samples.length} samples)`);
+        const notes = [];
+        const changed = list.filter(o => o.changed).map(o => o.from);
+        const renamed = list.filter(o => o.renamed).map(o => o.from);
+        if (changed.length) {
+            notes.push(` ${listNames(changed)} ${changed.length === 1 ? 'was' : 'were'} edited there: ${changed.length === 1 ? 'its' : 'each one\'s'} current text stays as the shown sample.`);
+        }
+        if (renamed.length) {
+            notes.push(` No input is named ${listNames(renamed)} now (renamed or deleted there): ${renamed.length === 1 ? 'its samples come' : 'their samples come'} back as a new input of that name.`);
+        }
+        return `The samples of ${listNames(what)} were left out when an older version of the editor saved the scratch pad; this page kept a copy.${notes.join('')} Restore them?`;
+    }
+
     const api = {
+        sampleRestoreText,
         outputLabel,
         problemChip,
         textKey,

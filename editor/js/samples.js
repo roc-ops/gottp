@@ -214,8 +214,18 @@
         const textOf = kept.map(k => k.text);
         let a = Number.isInteger(raw.active) ? kept.findIndex(k => k.i === raw.active) : -1;
         if (a < 0) {
+            // A broken set: the shown slot is the one null text, or a
+            // sample holding the shown text. Its other empty slots (null or
+            // '') hold nothing, so they go rather than become empty
+            // samples; every sample with text stays.
             const nulls = textOf.map((t, i) => (t === null ? i : -1)).filter(i => i >= 0);
             a = nulls.length === 1 ? nulls[0] : textOf.indexOf(text);
+            const keep = c.samples.map((x, i) => i === a || (textOf[i] !== null && textOf[i] !== ''));
+            c.samples = c.samples.filter((x, i) => keep[i]);
+            const kt = textOf.filter((t, i) => keep[i]);
+            a = a >= 0 ? keep.slice(0, a).filter(Boolean).length : -1;
+            textOf.length = 0;
+            textOf.push(...kt);
         }
         if (a >= 0 && (textOf[a] === null || textOf[a] === text)) {
             c.samples[a].text = text;
@@ -269,47 +279,122 @@
     }
 
     /**
-     * samplesBackup is what the page keeps of the inputs' samples under a
-     * storage key of its own (app.js SAMPLES_BACKUP_KEY), which pages from
-     * before #585 never write: {inputs: {input: {set (as inputSamples
-     * keeps it), shown: hash of the shown text}}}, for each input with
-     * several samples. null when there is none.
+     * backupEntries is each input with several samples, as the backup
+     * keeps it: {input: {samples: [{name, text}] (every text, the shown
+     * one's too, so an edit an older page makes loses nothing), active,
+     * shown: hash of the shown text}}.
      */
-    function samplesBackup(sets) {
-        const saved = savedFromSets(sets);
-        const inputs = {};
-        for (const [name, set] of Object.entries(saved.inputSamples || {})) {
-            if (set.samples.length > 1) {
-                inputs[name] = { set, shown: hashText(saved.inputs[name]) };
+    function backupEntries(sets) {
+        const out = {};
+        for (const [name, set] of Object.entries(sets || {})) {
+            const c = cleanSet(set);
+            if (c.samples.length > 1) {
+                out[name] = { samples: c.samples.map(x => ({ name: x.name, text: x.text })), active: c.active, shown: hashText(activeText(c)) };
             }
         }
-        return Object.keys(inputs).length ? { inputs } : null;
+        return out;
+    }
+
+    /** goodEntry: a backup entry that can be restored. */
+    function goodEntry(e) {
+        return !!(e && typeof e === 'object' && Array.isArray(e.samples) && e.samples.length > 1
+            && e.samples.every(x => x && typeof x === 'object' && typeof x.text === 'string'));
     }
 
     /**
-     * restorableSamples is the inputSamples a backup can give back, or
-     * null: only when the saved state has no inputSamples (an older page
-     * saved it, keeping only each shown sample), and only for inputs that
-     * still exist with the same shown text. The page offers them; it never
-     * restores them unasked.
+     * nextBackup is the backup a save writes (app.js SAMPLES_BACKUP_KEY,
+     * which pages from before #585 never write; #585 review S1):
+     * {stamp, inputs, pending}. stamp is also written in the saved state
+     * (samplesStamp), so a load can tell whether this page wrote the state
+     * last. inputs is the live inputs' samples (backupEntries). pending
+     * is the offers not yet answered (pendingOf), kept from prev until
+     * Restore or Discard answers them, or until the live state holds that
+     * input's samples again: a save never drops an entry that wasn't
+     * offered and answered.
      */
-    function restorableSamples(inputs, inputSamples, backup) {
-        if (inputSamples && typeof inputSamples === 'object' && Object.keys(inputSamples).length) {
-            return null;
+    function nextBackup(prev, sets, stamp) {
+        const inputs = backupEntries(sets);
+        const pending = {};
+        const old = prev && typeof prev === 'object' && prev.pending && typeof prev.pending === 'object' ? prev.pending : {};
+        for (const [name, e] of Object.entries(old)) {
+            if (!has(inputs, name) && goodEntry(e)) {
+                pending[name] = e;
+            }
         }
-        if (!backup || typeof backup !== 'object' || !backup.inputs || typeof backup.inputs !== 'object') {
-            return null;
+        return { stamp, inputs, pending };
+    }
+
+    /**
+     * sampleOffers is what a load offers back from the backup, per input:
+     * every pending entry, and, when another page wrote the saved state
+     * last (its samplesStamp isn't the backup's), every backed-up input
+     * whose samples the state doesn't hold. An offer is {from, into,
+     * samples, active, shown, changed, renamed}: into is the input it
+     * restores into, from itself when that input is still there (changed:
+     * its shown text isn't the one backed up; Restore keeps the current
+     * text as the shown sample), or a new input of that name when it is
+     * gone (renamed or deleted by the other page). state is the saved
+     * state ({inputs, inputSamples, samplesStamp}).
+     */
+    function sampleOffers(state, backup) {
+        if (!backup || typeof backup !== 'object') {
+            return [];
         }
-        const out = {};
-        for (const [name, b] of Object.entries(backup.inputs)) {
-            if (!b || !b.set || !Array.isArray(b.set.samples) || !has(inputs || {}, name) || typeof inputs[name] !== 'string') {
+        const st = state && typeof state === 'object' ? state : {};
+        const inputs = st.inputs && typeof st.inputs === 'object' ? st.inputs : {};
+        const saved = st.inputSamples && typeof st.inputSamples === 'object' ? st.inputSamples : {};
+        const holds = name => has(saved, name) && saved[name] && Array.isArray(saved[name].samples) && saved[name].samples.length > 1;
+        const cands = {};
+        const stale = !backup.stamp || backup.stamp !== st.samplesStamp;
+        if (stale && backup.inputs && typeof backup.inputs === 'object') {
+            Object.assign(cands, backup.inputs);
+        }
+        if (backup.pending && typeof backup.pending === 'object') {
+            Object.assign(cands, backup.pending);
+        }
+        const out = [];
+        for (const [name, e] of Object.entries(cands)) {
+            if (!goodEntry(e) || holds(name)) {
                 continue;
             }
-            if (b.shown === hashText(inputs[name])) {
-                out[name] = b.set;
+            const here = has(inputs, name) && typeof inputs[name] === 'string';
+            out.push({
+                from: name, into: name, samples: e.samples, active: e.active, shown: e.shown,
+                changed: here && hashText(inputs[name]) !== e.shown, renamed: !here,
+            });
+        }
+        return out;
+    }
+
+    /** pendingOf is the backup's pending entries for offers. */
+    function pendingOf(offers) {
+        const out = {};
+        for (const o of offers || []) {
+            out[o.from] = { samples: o.samples, active: o.active, shown: o.shown };
+        }
+        return out;
+    }
+
+    /**
+     * applyOffers restores offers into sets: an input still there gets its
+     * backed-up samples, its current text kept as its shown sample (the
+     * one holding that text, or a new sample of its own); one that is gone
+     * comes back as a new input, last, as it was backed up.
+     */
+    function applyOffers(sets, offers) {
+        const out = {};
+        for (const [k, v] of Object.entries(sets || {})) {
+            out[k] = cleanSet(v);
+        }
+        for (const o of offers || []) {
+            const set = cleanSet({ samples: o.samples, active: o.active });
+            if (has(out, o.into)) {
+                out[o.into] = mergeShown({ samples: set.samples, active: -1 }, activeText(out[o.into]));
+            } else {
+                out[o.into] = set;
             }
         }
-        return Object.keys(out).length ? out : null;
+        return out;
     }
 
     // ---- Same-command inputs into one input's samples (#567, #585) -------
@@ -417,8 +502,10 @@
         setsFromSaved,
         savedFromSets,
         hashText,
-        samplesBackup,
-        restorableSamples,
+        nextBackup,
+        sampleOffers,
+        pendingOf,
+        applyOffers,
         moveIntoSamples,
         sampleSetOf,
         sampleLabel,

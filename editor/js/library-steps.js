@@ -1052,7 +1052,7 @@
      * provenance is only what the person stated for it (#585 review B1):
      * never the first sample's evidence, hardware, source file or based-on,
      * since the captures may be of other devices. Only when the person
-     * ticked "all samples are from the same device and software version"
+     * ticked "all samples are from the same software version"
      * (sameVersion) does it carry the first sample's software version, as
      * the person's assertion (or unknown when the first's is unknown);
      * otherwise there is no form (null): the sample isn't added, and the

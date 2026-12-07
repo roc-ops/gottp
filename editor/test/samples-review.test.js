@@ -31,7 +31,7 @@ test('B1: an extra sample never gets the first sample\'s evidence, hardware, sou
     assert.equal(f.text, 'R2#show ip route\n');
 });
 
-test('B1: with "same device and software version" ticked, the version is the person\'s assertion; unticked, no extra sample is made', () => {
+test('B1: with "same software version" ticked, the version is the person\'s assertion; unticked, no extra sample is made', () => {
     const f = steps.extraSampleForm(FIRST, { name: 'r2', text: 'x\n' }, true);
     assert.deepEqual([f.version, f.how], ['9.0', 'asserted']);
     // An unknown first version stays unknown: no claim at all.
@@ -65,25 +65,85 @@ test('S2: an out-of-range active keeps every stored text; the shown text goes in
     assert.deepEqual(plain(ok.a), { samples: [{ name: 'x', text: 'A' }, { name: 'y', text: 'B' }], active: 1 });
 });
 
-// ---- S1: samples an older page dropped are offered back -------------------------
+// ---- S1: samples an older page dropped are offered back, per input ----------------
 
-test('S1: the backup of an input\'s samples is offered back only when gottp_state lost them and the shown text still matches', () => {
-    const sets = { routes: { samples: [{ name: 'r1', text: 'A\n' }, { name: 'r2', text: 'B\n' }], active: 1 }, v: S.singleSet('v\n') };
-    const backup = plain(S.samplesBackup(sets));
-    assert.deepEqual(Object.keys(backup.inputs), ['routes'], 'only inputs with several samples');
-    // An older page saved inputs only: routes still shows B → offered.
-    assert.deepEqual(plain(S.restorableSamples({ routes: 'B\n', v: 'v\n' }, undefined, backup)), plain(S.savedFromSets(sets).inputSamples));
-    // Its shown text changed since: not offered.
-    assert.equal(S.restorableSamples({ routes: 'B edited\n', v: 'v\n' }, undefined, backup), null);
-    // The input is gone: not offered.
-    assert.equal(S.restorableSamples({ other: 'B\n' }, undefined, backup), null);
-    // gottp_state still has inputSamples: nothing to restore.
-    assert.equal(S.restorableSamples({ routes: 'B\n' }, { routes: {} }, backup), null);
-    for (const bad of [null, undefined, 'x', {}, { inputs: 5 }]) {
-        assert.equal(S.restorableSamples({ routes: 'B\n' }, undefined, bad), null);
+const ROUTES = { samples: [{ name: 'r1', text: 'A\n' }, { name: 'r2', text: 'B\n' }], active: 1 };
+
+test('S1: the backup keeps every sample\'s full text, the shown one too', () => {
+    const b = plain(S.nextBackup(null, { routes: ROUTES, v: S.singleSet('v\n') }, 's1'));
+    assert.equal(b.stamp, 's1');
+    assert.deepEqual(Object.keys(b.inputs), ['routes'], 'only inputs with several samples');
+    assert.deepEqual(b.inputs.routes.samples, ROUTES.samples);
+    assert.deepEqual(b.pending, {});
+});
+
+test('S1: an input whose shown text an older page changed is still offered, and Restore keeps the new text as the shown sample', () => {
+    const backup = plain(S.nextBackup(null, { routes: ROUTES }, 's1'));
+    // The older page typed a line and saved: no inputSamples, no stamp.
+    const state = { inputs: { routes: 'B\nplus a line\n' } };
+    const offers = S.sampleOffers(state, backup);
+    assert.deepEqual(offers.map(o => [o.from, o.into, o.changed, o.renamed]), [['routes', 'routes', true, false]]);
+    const sets = S.applyOffers(S.setsFromSaved(state.inputs), offers);
+    assert.deepEqual(plain(sets.routes), { samples: [{ name: 'r1', text: 'A\n' }, { name: 'r2', text: 'B\n' }, { name: 'sample-1', text: 'B\nplus a line\n' }], active: 2 });
+    // Unchanged text: it is r2 again, shown.
+    const same = S.applyOffers(S.setsFromSaved({ routes: 'B\n' }), S.sampleOffers({ inputs: { routes: 'B\n' } }, backup));
+    assert.deepEqual(plain(same.routes), plain(ROUTES));
+});
+
+test('S1: an input an older page renamed is offered into a new input of its old name', () => {
+    const backup = plain(S.nextBackup(null, { routes: ROUTES }, 's1'));
+    const state = { inputs: { r_table: 'B\n' } };
+    const offers = S.sampleOffers(state, backup);
+    assert.deepEqual(offers.map(o => [o.from, o.into, o.renamed]), [['routes', 'routes', true]]);
+    const sets = S.applyOffers(S.setsFromSaved(state.inputs), offers);
+    assert.deepEqual(Object.keys(sets), ['r_table', 'routes']);
+    assert.deepEqual(plain(sets.routes), plain(ROUTES));
+    assert.deepEqual(plain(sets.r_table), plain(S.singleSet('B\n')));
+});
+
+test('S1: offers are per input: another input\'s samples in the saved state don\'t hide one', () => {
+    const backup = plain(S.nextBackup(null, { routes: ROUTES }, 's1'));
+    const v = { samples: [{ name: 'a', text: 'v1\n' }, { name: 'b', text: 'v2\n' }], active: 0 };
+    const saved = S.savedFromSets({ routes: S.singleSet('B\n'), v });
+    const offers = S.sampleOffers(Object.assign({ samplesStamp: 's2' }, saved), backup);
+    assert.deepEqual(offers.map(o => o.from), ['routes']);
+});
+
+test('S1: no offer when this page wrote the state last (same stamp), or when the state holds the input\'s samples again', () => {
+    const backup = plain(S.nextBackup(null, { routes: ROUTES }, 's1'));
+    // This page itself left routes with one sample: its choice, no offer.
+    assert.deepEqual(S.sampleOffers({ inputs: { routes: 'B\n' }, samplesStamp: 's1' }, backup), []);
+    assert.deepEqual(S.sampleOffers(Object.assign({}, S.savedFromSets({ routes: ROUTES })), backup), []);
+    for (const bad of [null, undefined, 'x', {}, { inputs: 5 }, { inputs: { routes: { samples: 'x' } } }]) {
+        assert.deepEqual(S.sampleOffers({ inputs: { routes: 'B\n' } }, bad), []);
     }
-    // No input with several samples: no backup.
-    assert.equal(S.samplesBackup({ v: S.singleSet('v\n') }), null);
+});
+
+test('S1: an offer not yet answered stays in the backup (pending) across saves; it goes once the live state holds those samples', () => {
+    const backup = plain(S.nextBackup(null, { routes: ROUTES }, 's1'));
+    const offers = S.sampleOffers({ inputs: { routes: 'B x\n' } }, backup);
+    // The page saves (one char typed): routes has one sample now.
+    let next = plain(S.nextBackup(Object.assign({}, backup, { pending: S.pendingOf(offers) }), { routes: S.singleSet('B xy\n') }, 's2'));
+    assert.deepEqual(Object.keys(next.inputs), []);
+    assert.deepEqual(Object.keys(next.pending), ['routes'], 'the pending offer is kept');
+    assert.deepEqual(next.pending.routes.samples, ROUTES.samples);
+    // Reload: the pending entry is offered whatever the stamp.
+    assert.deepEqual(S.sampleOffers({ inputs: { routes: 'B xy\n' }, samplesStamp: 's2' }, next).map(o => o.from), ['routes']);
+    // Another input gaining samples doesn't touch it.
+    next = plain(S.nextBackup(next, { routes: S.singleSet('B xy\n'), v: { samples: [{ name: 'a', text: '1' }, { name: 'b', text: '2' }], active: 0 } }, 's3'));
+    assert.deepEqual([Object.keys(next.inputs), Object.keys(next.pending)], [['v'], ['routes']]);
+    // Restored: routes has its samples live again, so the pending entry goes.
+    next = plain(S.nextBackup(next, { routes: ROUTES }, 's4'));
+    assert.deepEqual([Object.keys(next.inputs), Object.keys(next.pending)], [['routes'], []]);
+});
+
+// ---- Nit 3: a broken set's empty slots ---------------------------------------------
+
+test('a broken saved set doesn\'t become extra empty samples; nothing with text is dropped', () => {
+    const r = S.setsFromSaved({ a: 'SHOWN' }, { a: { samples: [{ name: 'x', text: null }, { name: 'y', text: 'Y' }, { name: 'z', text: null }, { name: 'w', text: '' }], active: 9 } });
+    assert.deepEqual(plain(r.a), { samples: [{ name: 'y', text: 'Y' }, { name: 'sample-1', text: 'SHOWN' }], active: 1 });
+    const one = S.setsFromSaved({ a: 'SHOWN' }, { a: { samples: [{ name: 'x', text: null }, { name: 'y', text: null }], active: -1 } });
+    assert.deepEqual(plain(one.a), { samples: [{ name: 'sample-1', text: 'SHOWN' }], active: 0 });
 });
 
 // ---- N1: input/sample names are unambiguous ------------------------------------

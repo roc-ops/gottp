@@ -511,54 +511,109 @@ test('Process parses each other sample of an input on its own, with its own outp
     assert.equal((await env.app.parseOtherSamples(inputs, null, null, null)).runs.length, 0);
 });
 
-// ---- #585 review S1: samples an older page dropped are offered back ------------
+// ---- #585 review S1: samples an older page dropped are offered back -------------
 
-test('S1: the page keeps a backup of the samples; after an older page saved without them, it offers them back, and Restore or Discard answers', () => {
+/**
+ * s1Env is a page with the real saveStateToStorage, and reload() as a
+ * reload: the inputs from gottp_state, then the restore offer.
+ */
+function s1Env(sets) {
     const env = hintEnv();
-    const sets = { routes: { samples: [{ name: 'r1', text: 'R1#show ip route\n' }, { name: 'r2', text: 'R2#show ip route\n' }], active: 1 }, v: EditorSamples.singleSet('v\n') };
+    delete env.app.saveStateToStorage; // the real one
+    env.app.library = null;
     env.app.inputTabs = fakeTabs(sets);
     env.app.state.inputs = env.app.inputTabs.values();
-    env.app.library = null;
-    env.ctx.GottpEditor.prototype.saveStateToStorage.call(env.app);
     const KEY = env.ctx.GottpEditor.SAMPLES_BACKUP_KEY;
-    assert.ok(env.storage.has(KEY), 'the backup is written');
-    assert.ok(JSON.parse(env.storage.get('gottp_state')).inputSamples);
-    // An older page saves the scratch pad: inputs only (each shown sample).
-    const older = { template: '', inputs: { routes: 'R2#show ip route\n', v: 'v\n' } };
-    env.app.inputTabs = fakeTabs({ routes: EditorSamples.singleSet('R2#show ip route\n'), v: EditorSamples.singleSet('v\n') });
-    env.app.state.inputs = env.app.inputTabs.values();
-    env.app.offerSampleRestore(older.inputs, undefined);
-    assert.equal(env.hint.hidden, false);
-    assert.match(env.text.textContent, /The samples of routes were left out when an older version of the editor saved the scratch pad/);
-    assert.deepEqual(env.hint.children.filter(c => c !== env.text).map(b => b.textContent), ['Restore', 'Discard']);
-    assert.deepEqual(env.app.inputTabs.sampleSets(), JSON.parse(JSON.stringify(EditorSamples.setsFromSaved(older.inputs))), 'nothing restored unasked');
-    // While the offer is open, saving leaves the backup alone.
-    const before = env.storage.get(KEY);
-    env.ctx.GottpEditor.prototype.saveStateToStorage.call(env.app);
-    assert.equal(env.storage.get(KEY), before);
+    const save = () => env.app.saveStateToStorage();
+    const reload = () => {
+        const state = JSON.parse(env.storage.get('gottp_state'));
+        env.app.sampleRestore = null;
+        env.app.inputTabs = fakeTabs(EditorSamples.setsFromSaved(EditorInputs.normalizeSavedInputs(state.inputs), state.inputSamples));
+        env.app.state.inputs = env.app.inputTabs.values();
+        env.app.offerSampleRestore(state);
+    };
+    /** olderPageSaves is a page from before #585 saving the scratch pad: inputs only. */
+    const olderPageSaves = (inputs) => env.storage.set('gottp_state', JSON.stringify({ template: '', inputs }));
+    const backup = () => JSON.parse(env.storage.get(KEY) || 'null');
+    const buttons = () => env.hint.children.filter(c => c !== env.text).map(b => b.textContent);
+    return Object.assign(env, { save, reload, olderPageSaves, backup, buttons, KEY });
+}
+
+const ROUTES = { samples: [{ name: 'r1', text: 'R1#show ip route\n' }, { name: 'r2', text: 'R2#show ip route\n' }], active: 1 };
+const V = EditorSamples.singleSet('Version 9.0\n');
+
+test('S1a: an older page edits the shown sample and saves: the samples are offered, and survive a keystroke before the answer', () => {
+    const env = s1Env({ routes: ROUTES, v: V });
+    env.save();
+    assert.ok(JSON.parse(env.storage.get('gottp_state')).samplesStamp);
+    env.olderPageSaves({ routes: 'R2#show ip route\nedited there\n', v: 'Version 9.0\n' });
+    env.reload();
+    assert.match(env.text.textContent, /The samples of routes \(2 samples\) were left out/);
+    assert.match(env.text.textContent, /routes was edited there: its current text stays as the shown sample/);
+    assert.deepEqual(env.buttons(), ['Restore', 'Discard']);
+    // One keystroke (a save) before answering: the backup still holds them.
+    env.save();
+    assert.deepEqual(env.backup().pending.routes.samples, ROUTES.samples);
+    // And after another reload, they are still offered.
+    env.reload();
+    assert.deepEqual(env.app.sampleRestore.offers.map(o => o.from), ['routes']);
     env.hint.children.find(c => c.textContent === 'Restore').click();
-    assert.deepEqual(env.app.inputTabs.sampleSets(), JSON.parse(JSON.stringify(sets)));
-    assert.equal(env.hint.hidden, true, 'the offer is gone (and no other hint applies)');
-    assert.equal(env.app.sampleRestore, null);
+    const got = env.app.inputTabs.sampleSets().routes;
+    assert.deepEqual(got.samples.map(x => x.text), ['R1#show ip route\n', 'R2#show ip route\n', 'R2#show ip route\nedited there\n']);
+    assert.equal(got.samples[got.active].text, 'R2#show ip route\nedited there\n', 'the current text is the shown sample');
+    assert.deepEqual(env.backup().pending, {});
+    assert.equal(env.backup().inputs.routes.samples.length, 3);
 });
 
-test('S1: no offer when the shown text changed or gottp_state has its samples; Discard forgets the backup', () => {
-    const env = hintEnv();
-    const KEY = env.ctx.GottpEditor.SAMPLES_BACKUP_KEY;
-    const sets = { routes: { samples: [{ name: 'r1', text: 'A\n' }, { name: 'r2', text: 'B\n' }], active: 1 } };
-    env.storage.set(KEY, JSON.stringify(EditorSamples.samplesBackup(sets)));
-    env.app.offerSampleRestore({ routes: 'B edited\n' }, undefined);
-    assert.equal(env.app.sampleRestore, null);
-    env.app.offerSampleRestore({ routes: 'B\n' }, EditorSamples.savedFromSets(sets).inputSamples);
-    assert.equal(env.app.sampleRestore, null);
-    env.storage.set(KEY, '{not json');
-    env.app.offerSampleRestore({ routes: 'B\n' }, undefined);
-    assert.equal(env.app.sampleRestore, null, 'a broken backup is ignored');
-    env.storage.set(KEY, JSON.stringify(EditorSamples.samplesBackup(sets)));
-    env.app.inputTabs = fakeTabs({ routes: EditorSamples.singleSet('B\n') });
-    env.app.offerSampleRestore({ routes: 'B\n' }, undefined);
+test('S1a: an older page renames the input: its samples are offered as a new input of the old name, not dropped', () => {
+    const env = s1Env({ routes: ROUTES });
+    env.save();
+    env.olderPageSaves({ r_table: 'R2#show ip route\n' });
+    env.reload();
+    assert.match(env.text.textContent, /No input is named routes now \(renamed or deleted there\)/);
+    env.save();
+    assert.ok(env.backup().pending.routes);
+    env.hint.children.find(c => c.textContent === 'Restore').click();
+    assert.deepEqual(Object.keys(env.app.inputTabs.sampleSets()), ['r_table', 'routes']);
+    assert.deepEqual(env.app.inputTabs.sampleSets().routes, JSON.parse(JSON.stringify(ROUTES)));
+});
+
+test('S1b: another input gaining samples while the offer is open doesn\'t hide it or drop it', () => {
+    const env = s1Env({ routes: ROUTES, v: V });
+    env.save();
+    env.olderPageSaves({ routes: 'R2#show ip route\n', v: 'Version 9.0\n' });
+    env.reload();
     assert.ok(env.app.sampleRestore);
-    env.app.restoreSamples(false);
-    assert.equal(env.storage.has(KEY), false);
-    assert.equal(env.app.inputTabs.sampleCount('routes'), 1);
+    // Add sample on v, then save and reload.
+    env.app.inputTabs.setSets(Object.assign(env.app.inputTabs.sampleSets(), { v: { samples: [V.samples[0], { name: 'sample-2', text: 'Version 9.1\n' }], active: 0 } }), 'v');
+    env.save();
+    assert.deepEqual([Object.keys(env.backup().inputs), Object.keys(env.backup().pending)], [['v'], ['routes']]);
+    env.reload();
+    assert.deepEqual(env.app.sampleRestore.offers.map(o => o.from), ['routes']);
+});
+
+test('S1: no offer when this page saved last; Discard forgets only what it was asked about', () => {
+    const env = s1Env({ routes: ROUTES });
+    env.save();
+    // This page itself takes routes down to one sample: its own choice.
+    env.app.inputTabs.setSets({ routes: EditorSamples.singleSet('R2#show ip route\n') });
+    env.save();
+    env.reload();
+    assert.equal(env.app.sampleRestore, null);
+    assert.equal(env.hint.hidden, true);
+    // An older page drops them; Discard answers.
+    const again = s1Env({ routes: ROUTES });
+    again.save();
+    again.olderPageSaves({ routes: 'R2#show ip route\n' });
+    again.reload();
+    again.hint.children.find(c => c.textContent === 'Discard').click();
+    assert.equal(again.app.sampleRestore, null);
+    assert.deepEqual(again.backup().pending, {});
+    again.reload();
+    assert.equal(again.app.sampleRestore, null, 'answered: not offered again');
+    assert.equal(again.app.inputTabs.sampleCount('routes'), 1);
+    // A backup that can't be read is ignored.
+    again.storage.set(again.KEY, '{not json');
+    again.reload();
+    assert.equal(again.app.sampleRestore, null);
 });

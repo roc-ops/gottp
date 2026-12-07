@@ -262,11 +262,15 @@ were.
   the shown one's text `null`, since it is in `inputs`); a workspace with
   none, every one saved before samples, opens as one sample per input. An
   older page that saves the workspace again keeps only the shown samples.
-  The page's own saved state also keeps a copy of the samples under a
-  storage key older pages never write (`gottp-input-samples`): when an
-  older page has saved the scratch pad without them, and an input still
-  shows the same text, a bar over the Input pane offers **Restore** or
-  **Discard**; nothing is restored unasked.
+  The page's own saved state also keeps a copy of every sample, each text
+  whole, under a storage key older pages never write
+  (`gottp-input-samples`). When an older page has saved the scratch pad
+  without an input's samples, a bar over the Input pane offers them back,
+  input by input, with **Restore** or **Discard**; nothing is restored
+  unasked. An input edited there keeps its current text as its shown
+  sample; one renamed or deleted there comes back as a new input of its
+  old name. Until the offer is answered, saves keep the copy; it goes only
+  after Restore or Discard, or when the input holds those samples again.
 * **Library mode**: a single-command parser is one input, its command, on
   the input row; its samples are that input's samples, on the sample
   strip, marked ✓, ○ or ✗ as the check left them; each sample is tested on

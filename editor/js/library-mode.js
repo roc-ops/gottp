@@ -3146,8 +3146,8 @@
          * rule and clash check, the sample guard's findings, one change
          * set each, refused when the parser changed since it was read),
          * each unapproved. Their provenance is only what the person stated
-         * (LibrarySteps.extraSampleForm, #585 review B1): with "same device
-         * and software version" ticked (sameVersion), the first sample's
+         * (LibrarySteps.extraSampleForm, #585 review B1): with "same
+         * software version" ticked (sameVersion), the first sample's
          * version as the person's assertion, and never its evidence or
          * hardware; unticked, none is added, and the person is told to add
          * them with Add sample. One that fails is said, and the rest are
@@ -3156,7 +3156,7 @@
         async addMoreSamples(parser, first, firstName, more, sameVersion) {
             const Steps = root.LibrarySteps;
             if (!sameVersion) {
-                this.notify(`The input's other sample${more.length === 1 ? '' : 's'} (${more.map(m => m.name).join(', ')}) ${more.length === 1 ? 'wasn\'t' : 'weren\'t'} added: you didn't say ${more.length === 1 ? 'it is' : 'they are'} from the same device and software version as ${firstName}. Add ${more.length === 1 ? 'it' : 'each'} with + on the sample tabs, saying how its version is known.`, 'warning');
+                this.notify(`The input's other sample${more.length === 1 ? '' : 's'} (${more.map(m => m.name).join(', ')}) ${more.length === 1 ? 'wasn\'t' : 'weren\'t'} added: you didn't say ${more.length === 1 ? 'it is' : 'they are'} from the same software version as ${firstName}. Add ${more.length === 1 ? 'it' : 'each'} with + on the sample tabs, saying how its version is known.`, 'warning');
                 return { added: [], failed: [] };
             }
             const added = [];
