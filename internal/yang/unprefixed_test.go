@@ -86,3 +86,34 @@ func TestFindSchemaByPathUnprefixedChoiceAndNode(t *testing.T) {
 		}
 	}
 }
+
+// Two revisions of one module are two modules a path can resolve in: the
+// error names each by name@revision, not "m, m".
+func TestFindSchemaByPathUnprefixedTwoRevisions(t *testing.T) {
+	ms := NewModuleSet()
+	for name, content := range map[string]string{
+		"m@2020-01-01": `module m { namespace "urn:m"; prefix m; revision 2020-01-01; container system { leaf b { type int16; } } }`,
+		"m@2021-01-01": `module m { namespace "urn:m"; prefix m; revision 2021-01-01; revision 2020-01-01; container system { leaf b { type string; } } }`,
+	} {
+		if err := ms.AddModule(name, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ms.ProcessAllModules(); err != nil {
+		t.Fatal(err)
+	}
+	const want = "path 'system/b' resolves in more than one module (m@2020-01-01, m@2021-01-01): add a module prefix, such as 'm@2020-01-01:system/b'"
+	for i := 0; i < 20; i++ {
+		e, err := ms.FindSchemaByPath("system/b")
+		if err == nil || err.Error() != want {
+			t.Fatalf("system/b: got %v %v, want %q", e, err, want)
+		}
+	}
+	// The prefix the error suggests resolves, in that revision.
+	for rev, typ := range map[string]string{"2020-01-01": "int16", "2021-01-01": "string"} {
+		e, err := ms.FindSchemaByPath("m@" + rev + ":system/b")
+		if err != nil || e.Type == nil || e.Type.Name != typ {
+			t.Fatalf("m@%s:system/b: %v %v, want type %s", rev, e, err, typ)
+		}
+	}
+}

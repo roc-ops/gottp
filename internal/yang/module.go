@@ -515,39 +515,53 @@ func (ms *ModuleSet) findUnprefixed(path string) (*yang.Entry, error) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	type hit struct{ name, rev string }
 	var found *yang.Entry
-	var in []string
+	var in []hit
 	seen := map[*yang.Entry]bool{}
 	var endErr error
-	for _, name := range names {
-		schema := ms.schemas[name]
+	for _, key := range names {
+		schema := ms.schemas[key]
 		if seen[schema] {
 			continue
 		}
 		seen[schema] = true
-		if m := ms.modules[name]; m != nil && m.Name != "" {
-			name = m.Name
+		h := hit{name: key}
+		if m := ms.modules[key]; m != nil && m.Name != "" {
+			h = hit{m.Name, m.Current()}
 		}
 		entry, err := resolvePath(schema, path)
 		if err == nil {
 			if found == nil {
 				found = entry
 			}
-			in = append(in, name)
+			in = append(in, h)
 			continue
 		}
 		var se *schemaNodeEndError
 		if errors.As(err, &se) && endErr == nil {
-			endErr = fmt.Errorf("path '%s' in module '%s' %v", path, name, err)
+			endErr = fmt.Errorf("path '%s' in module '%s' %v", path, h.name, err)
 		}
 	}
 	switch {
 	case len(in) == 1:
 		return found, nil
 	case len(in) > 1:
-		sort.Strings(in)
+		// Revisions of one module are told apart by name@revision.
+		count := map[string]int{}
+		for _, h := range in {
+			count[h.name]++
+		}
+		labels := make([]string, len(in))
+		for i, h := range in {
+			labels[i] = h.name
+			if count[h.name] > 1 && h.rev != "" {
+				labels[i] = h.name + "@" + h.rev
+			}
+		}
+		sort.Strings(labels)
 		return nil, fmt.Errorf("path '%s' resolves in more than one module (%s): add a module prefix, such as '%s:%s'",
-			path, strings.Join(in, ", "), in[0], path)
+			path, strings.Join(labels, ", "), labels[0], path)
 	case endErr != nil:
 		return nil, endErr
 	}
