@@ -54,12 +54,13 @@ type Runtime struct {
 	// yangNull holds the dicts with a "_" key a null segment of a group's
 	// path made, and nullChecks the checks of such keys pending
 	// (yang_nullkey.go).
-	yangNull     mapTable[*nullKeyOwner]
-	nullChecks   []*nullCheck
-	keyFields    map[string][]string    // group name -> key field names (from keys= attribute)
-	recordedVars map[string]interface{} // global recorded variables (from record() function)
-	cerberus     *cerberusCache         // the Cerberus schemas this parse checked
-	lookupOrders *lookupOrderCache      // the lookups' written key orders, for rlookup and gpvlookup
+	yangNull      mapTable[*nullKeyOwner]
+	nullChecks    []*nullCheck
+	nullCheckSeen map[nullCheckKey]struct{}
+	keyFields     map[string][]string    // group name -> key field names (from keys= attribute)
+	recordedVars  map[string]interface{} // global recorded variables (from record() function)
+	cerberus      *cerberusCache         // the Cerberus schemas this parse checked
+	lookupOrders  *lookupOrderCache      // the lookups' written key orders, for rlookup and gpvlookup
 	// saveDatumVars saves the <vars name> tags of the datum being parsed
 	// in a results map; datumMatched calls it on the first match saved in
 	// each results map of the datum while datumVarsPending is set.
@@ -1347,6 +1348,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	if merges {
 		snap = fs.merged.before(fs.group, lastMapAt(fs.results, parts))
 	}
+	pre := fs.r.nullKeysBefore(fs.results, parts, m)
 	saved, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
 	noteYANG := err == nil && fs.yang
 	if noteYANG && merges && saved {
@@ -1363,7 +1365,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 		fs.noteYANG(yrec, smr)
 	}
 	if saved {
-		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr)
+		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr, pre)
 	}
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)

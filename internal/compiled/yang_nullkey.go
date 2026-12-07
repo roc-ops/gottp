@@ -2,6 +2,7 @@ package compiled
 
 import (
 	"fmt"
+	"reflect"
 
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/yang"
@@ -18,19 +19,25 @@ import (
 // doesn't define is, but its message says where the key comes from: the
 // '_' segment of the group's path, so the path is what to change (#709).
 //
-// After each save at a path with a null segment, the runtime notes the
-// dicts that hold a "_" key the segment would make (nullKeys), whichever
-// group made it. A check that sees the key (the dict a "**" path merged
-// into, a parent group's record, a lineless group's map) then reports it
-// with that message (nullKeyMessage). A bound group whose records merge
-// into the dict that holds the key ("system._", "system._*") validates
-// its records as they were parsed, which don't hold it, so the dict's key
-// is checked for it besides (nullChecks, checkNullKeys); when a check
-// above also sees it, the copy is dropped (yang.DedupeResults).
+// Before each save at a path with a null segment, the runtime notes the
+// segments whose element (the path before them) doesn't exist yet
+// (nullKeysBefore): only there can the save make the key, as in Python
+// TTP. After it, the dicts that now hold a "_" key one of those segments
+// made are noted (noteNullKeys), with the group whose path made it. A
+// "_" the record itself holds and the save kept (a captured "_", a
+// macro's) is the record's, not the path's: it gets the usual message.
+// A check that sees a noted key (the dict a "**" path merged into, a
+// parent group's record, a lineless group's map) reports it with the path
+// message (nullKeyMessage). A bound group whose records merge into the
+// dict that holds the key ("system._", "system._*") validates its records
+// as they were parsed, which don't hold it, so the dict's key is checked
+// for it besides (nullChecks, checkNullKeys); when a check above also
+// sees it, the copy is dropped (yang.DedupeResults).
 //
-// A key outside every bound group's data (a "_" in the middle of a top
-// group's path puts it above the node the group binds) isn't checked, as
-// gate 2 checks nothing there.
+// A key outside every bound group's data isn't checked, as gate 2 checks
+// nothing there: a "_" in the middle of a top group's path puts it above
+// the node the group binds, and "system._._" puts it in system, above the
+// list its records form at system["_"].
 
 // nullKeyOwner is the group whose path made a dict's "_" key.
 type nullKeyOwner struct {
@@ -61,48 +68,90 @@ func nullSegments(parts []pathPart) []int {
 	return at
 }
 
-// noteNullKeys notes, after group (whose key in the validation results is
-// key, and yang= path yangPath, "" when unbound) saved a record at parts
-// below root, the dicts holding a "_" key a null segment of parts made
-// (nullKeyOwner), and the checks the group needs of them (nullCheck).
-func (r *Runtime) noteNullKeys(group *compiler.CompiledGroup, key, yangPath string, root map[string]interface{}, parts []pathPart, smr *smRecord) {
+// nullPre is what nullKeysBefore saw before a save: the null segments
+// whose element didn't exist (their indexes in the path), and the
+// record's own "_" value, if it has one.
+type nullPre struct {
+	missing []int
+	own     interface{}
+	hasOwn  bool
+}
+
+// nullKeysBefore is called before data is saved at parts below root.
+func (r *Runtime) nullKeysBefore(root map[string]interface{}, parts []pathPart, data interface{}) nullPre {
 	if r.yangValidator == nil {
-		return
+		return nullPre{}
 	}
-	segs := nullSegments(parts)
-	if len(segs) == 0 {
-		return
-	}
-	depth := len(walkKeys(parts))
-	for _, i := range segs {
+	var pre nullPre
+	for _, i := range nullSegments(parts) {
 		if i == 0 {
 			continue // TTP drops a leading '_': it makes no key
 		}
+		if lastItemAt(root, parts[:i]) == nil {
+			pre.missing = append(pre.missing, i)
+		}
+	}
+	if len(pre.missing) > 0 {
+		if m, ok := data.(map[string]interface{}); ok {
+			pre.own, pre.hasOwn = m["_"]
+		}
+	}
+	return pre
+}
+
+// nullCheckKey identifies a nullCheck: the group, its key in the
+// validation results, and the dict.
+type nullCheckKey struct {
+	key    string
+	group  *compiler.CompiledGroup
+	holder uintptr
+}
+
+// noteNullKeys notes, after group (whose key in the validation results is
+// key, and yang= path yangPath, "" when unbound) saved a record at parts
+// below root, the dicts holding a "_" key a null segment of parts made
+// (nullKeyOwner), and the checks the group needs of them (nullCheck). pre
+// is nullKeysBefore's for the save.
+func (r *Runtime) noteNullKeys(group *compiler.CompiledGroup, key, yangPath string, root map[string]interface{}, parts []pathPart, smr *smRecord, pre nullPre) {
+	if len(pre.missing) == 0 {
+		return
+	}
+	depth := -1
+	for _, i := range pre.missing {
 		holder := lastMapAt(root, parts[:i])
 		if holder == nil {
 			continue
 		}
-		if _, ok := holder["_"]; !ok {
-			continue // the element existed: the segment made no key
+		v, ok := holder["_"]
+		if !ok {
+			continue
+		}
+		if pre.hasOwn && reflect.DeepEqual(v, pre.own) {
+			continue // the record's own "_", which the save kept
 		}
 		if _, ok := r.yangNull.get(holder); !ok {
 			r.yangNull.set(holder, &nullKeyOwner{group: group.Name})
 		}
 		// The group's records merge into holder when no key follows the
 		// segment.
-		if yangPath == "" || len(walkKeys(parts[:i])) != depth {
+		if yangPath == "" {
 			continue
 		}
-		seen := false
-		for _, c := range r.nullChecks {
-			if c.key == key && c.group == group && mapID(c.holder) == mapID(holder) {
-				seen = true
-				break
-			}
+		if depth < 0 {
+			depth = len(walkKeys(parts))
 		}
-		if !seen {
-			r.nullChecks = append(r.nullChecks, &nullCheck{key: key, path: yangPath, group: group, holder: holder, smr: smr})
+		if len(walkKeys(parts[:i])) != depth {
+			continue
 		}
+		k := nullCheckKey{key: key, group: group, holder: mapID(holder)}
+		if _, seen := r.nullCheckSeen[k]; seen {
+			continue
+		}
+		if r.nullCheckSeen == nil {
+			r.nullCheckSeen = map[nullCheckKey]struct{}{}
+		}
+		r.nullCheckSeen[k] = struct{}{}
+		r.nullChecks = append(r.nullChecks, &nullCheck{key: key, path: yangPath, group: group, holder: holder, smr: smr})
 	}
 }
 
@@ -118,11 +167,15 @@ func (r *Runtime) nullKeyMessage(holder map[string]interface{}) string {
 }
 
 // checkNullKeys runs the pending nullChecks whose dict still holds its
-// "_" key, adding their findings to the validation results.
+// "_" key, adding their findings to the validation results, merged once
+// per key.
 func (r *Runtime) checkNullKeys() {
 	if r.yangValidator == nil || len(r.nullChecks) == 0 {
 		return
 	}
+	check := r.yangValidator.NullKeyChecker()
+	byKey := map[string]*yang.ValidationResult{}
+	var keys []string
 	for _, c := range r.nullChecks {
 		if _, ok := c.holder["_"]; !ok {
 			continue
@@ -131,13 +184,24 @@ func (r *Runtime) checkNullKeys() {
 		if msg == "" {
 			continue
 		}
-		var sms []*smRecord
+		var loc yang.Locator
 		if c.smr != nil {
-			sms = []*smRecord{c.smr}
+			loc = yangLocator([]*smRecord{c.smr})
 		}
-		if res := r.yangValidator.ValidateNullKey(c.path, c.group.Name, c.holder, msg, yangLocator(sms)); res != nil {
-			r.validationResults[c.key] = yang.MergeResults(r.validationResults[c.key], res)
+		e := check(c.path, c.group.Name, c.holder, msg, loc)
+		if e == nil {
+			continue
 		}
+		res := byKey[c.key]
+		if res == nil {
+			res = &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{}}
+			byKey[c.key] = res
+			keys = append(keys, c.key)
+		}
+		res.Warnings = append(res.Warnings, e)
 	}
-	r.nullChecks = nil
+	for _, k := range keys {
+		r.validationResults[k] = yang.MergeResults(r.validationResults[k], byKey[k])
+	}
+	r.nullChecks, r.nullCheckSeen = nil, nil
 }
