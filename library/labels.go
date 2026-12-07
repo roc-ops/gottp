@@ -52,7 +52,9 @@ type RevisionLabel struct {
 	// above the classifier's.
 	Raised bool `json:"raised,omitempty"`
 	// Confirmed is set for an incompatible change a person confirmed
-	// (BundleOptions.ConfirmIncompatible, or a raise to incompatible).
+	// (BundleOptions.ConfirmIncompatible, or a raise to incompatible,
+	// including one of a revision the classifier calls incompatible
+	// already, which doesn't set Raised).
 	// An export with an unconfirmed one writes nothing.
 	Confirmed bool `json:"confirmed,omitempty"`
 	// Changes are the changes that decided the class, with the label of
@@ -433,7 +435,10 @@ func (m *moduleLabels) compute(n *labelNode) string {
 	finish := func() string {
 		n.label, n.incompatible = rl.Label, rl.Incompatible
 		if rl.Incompatible {
-			rl.Confirmed = m.confirm[n.date] || rl.Raised
+			// A raise to incompatible confirms it, whether or not it
+			// raised the class (#677): asking for incompatible states
+			// the intent.
+			rl.Confirmed = m.confirm[n.date] || m.raise[n.date] == parser.ChangeIncompatible
 		}
 		return ""
 	}
