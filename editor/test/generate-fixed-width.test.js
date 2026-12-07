@@ -664,3 +664,52 @@ test('a sample whose every row is offset the same way past its ruler is read in 
     assert.equal(recs.length, 3, tpl);
     recs.forEach(x => assert.equal(x.state, 'Enabled', JSON.stringify(x) + '\n' + tpl));
 }));
+
+// ------------------------------------------------ round 3 re-review of #690
+
+test('one value split by two spaces under one column is no rightward offset: "admin  down" is no name and status (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Port      Name               Status       Vlan',
+        'Gi0/1     uplink1            connected    10',
+        'Gi0/2     srv2               connected    20',
+        'Gi0/3     printer3           notconnect   1',
+    ]), sample('b', [
+        'Port      Name               Status       Vlan',
+        'Gi0/7                        admin  down  10',
+    ])];
+    let tpl = gc.heuristicTemplate(samples);
+    reported(await run(bridge, samples, tpl), 1, [2], tpl);
+    const users = [sample('a', [
+        'User       Host              Login Time      Idle',
+        'alice      198.51.100.7      Dec 07 10:01    5',
+        'bob        198.51.100.8      Dec 06 09:12    7',
+    ]), sample('b', [
+        'User       Host              Login Time      Idle',
+        'admin                        Dec  7 10:01    5',
+    ])];
+    tpl = gc.heuristicTemplate(users);
+    reported(await run(bridge, users, tpl), 1, [2], tpl);
+}));
+
+test('a word beside its neighbour under one column sits wrong only by its coarse kind: "unit" under "uplink1" (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Port      Name               Status       Vlan',
+        'Gi0/1     uplink1            connected    10',
+        'Gi0/2     srv2               connected    20',
+        'Gi0/3     printer3           notconnect   1',
+        'Gi0/4     spare  unit                     1',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    reported(await run(bridge, samples, tpl), 0, [5], tpl);
+}));
+
+test('a one-word cell running past the next column\'s start, that column empty, puts its row in doubt (#513)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Device ID           Local Intf     Hold-time  Capability      Port ID',
+        'edge-a              Gi1/0/7        120        B               Gi0/1',
+        'edge-b              Gi1/0/8        120        R               Gi0/2',
+        'long_name_switch-01Gi0/2           120        R               Gi0/3',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    reported(await run(bridge, samples, tpl), 0, [4], tpl);
+}));

@@ -2082,7 +2082,7 @@
      *   cells do, is no guess, nor is a right-aligned "a-full a-1000" or
      *   "unconf unconf" under "a-full  a-10G".
      */
-    function doubtOf(sliced) {
+    function doubtOf(sliced, spans = []) {
         const n = sliced.length ? sliced[0].length : 0;
         const span = cs => cs && { start: cs[0][0].start, end: cs[cs.length - 1][cs[cs.length - 1].length - 1].end };
         // Per column: how many rows hold it, how many with one word, and
@@ -2154,14 +2154,21 @@
         // stands when every chunk stands at or right of its place, values
         // printed past their columns ("Enabled  5  5" right of State and
         // Tout), never left of it ("spare  x", x inside Description).)
-        const rightward = row => row.stands.every((j, k) => j >= k);
+        // (Two chunks side by side under one column, but for the last, are
+        // one value split by two spaces, "admin  down": no shift.)
+        const rightward = row => row.stands.every((j, k) => j >= k && !(k > 0 && j === row.stands[k - 1] && j < n - 1));
+        const shared = (row, k) => (k > 0 && row.stands[k - 1] === row.stands[k]) || (k + 1 < row.stands.length && row.stands[k + 1] === row.stands[k]);
         sliced.forEach((row, i) => {
             if (!row.doubt || !row.order) return;
             const order = row.order;
             const inOrder = order.every((c, k) => fits(c, k));
             // (A chunk standing under another column than its place, of a
             // kind that column's cells don't have: "100" under Forwarding.)
-            const misfit = order.some((c, k) => row.stands[k] !== k && row.stands[k] >= 0 && wrong(c, row.stands[k]));
+            // (A chunk that shares its column with a neighbour, perhaps one
+            // value split by two spaces, sits wrong only by its coarse kind:
+            // a number or address under text, not "unit" under "uplink1".)
+            const coarseWrong = (words, j) => words.length === 1 && ck[j].kinds.size > 0 && !placeholder(words[0].text) && !ck[j].kinds.has(coarse(words[0].text));
+            const misfit = order.some((c, k) => row.stands[k] !== k && row.stands[k] >= 0 && (shared(row, k) ? coarseWrong(c, row.stands[k]) : wrong(c, row.stands[k])));
             if ((clean.length === 0 && rightward(row)) || (inOrder && misfit)) {
                 const read = order.map(c => [c]);
                 read.forEach((c, k) => (row[k] = c));
@@ -2181,6 +2188,15 @@
             // same by position and by word order: no guess.)
             if (row.every(cs => cs && cs.length === 1 && cs[0].length === 1)) return;
             const unsure = new Set();
+            // A one-word cell that runs past where the next column starts,
+            // that column empty in this row ("long_name_swt.josh-vGi0/2"
+            // across Device ID and Local Intf): whose word it is, or
+            // whether it is two, is a guess.
+            row.forEach((cs, k) => {
+                if (!cs || k + 1 >= n || row[k + 1] || !spans[k + 1]) return;
+                const w = cs.flat();
+                if (w.length === 1 && w[0].start < spans[k + 1].start && w[0].end > spans[k + 1].start) unsure.add(k).add(k + 1);
+            });
             // (The word at the cell's edge next to the empty column is of
             // a kind that column holds and the cell's column doesn't: "n/a"
             // beside "UnicastBGP", not beside numbers; a code "* i" before
@@ -2272,7 +2288,7 @@
             c.name = name;
         });
         const wide = new Set();
-        const doubt = doubtOf(sliced);
+        const doubt = doubtOf(sliced, cols);
         // A column with no header word inside a headed column's span (after
         // its start, before the next headed column's: "-" of "FULL/  -"
         // between State and Dead Time, "unit" of "spare  unit" under
@@ -9398,10 +9414,10 @@
      */
     async function positionFailures(engine, samples, template) {
         if (!engine || typeof engine.compileTemplate !== 'function' || typeof engine.parseTemplate !== 'function') return [];
-        const doubts = positionDoubts(samples);
-        if (doubts.length === 0) return [];
         const out = [];
         try {
+            const doubts = positionDoubts(samples);
+            if (doubts.length === 0) return [];
             const compiled = await engine.compileTemplate(template);
             const bySample = new Map();
             doubts.forEach(d => {
@@ -9431,7 +9447,8 @@
                 }
             }
         } catch (err) {
-            // (A template that doesn't compile or parse fails gate 1 anyway.)
+            // (A template that doesn't compile or parse fails gate 1 anyway;
+            // samples the heuristic can't read have no rows in doubt.)
         }
         return out;
     }
