@@ -2189,10 +2189,14 @@
             if (row.every(cs => cs && cs.length === 1 && cs[0].length === 1)) return;
             const unsure = new Set();
             // A one-word cell that runs past where the next column starts,
-            // that column empty in this row ("long_name_swt.josh-vGi0/2"
+            // that column empty in this row and the row of fewer chunks
+            // than columns ("long_name_swt.josh-vGi0/2"
             // across Device ID and Local Intf): whose word it is, or
             // whether it is two, is a guess.
-            row.forEach((cs, k) => {
+            // (Only in a row of fewer chunks than columns: one of as many
+            // reads in order, "65000.1001  46083" a wide AS.)
+            const chunkCount = row.reduce((m, cs) => m + (cs ? cs.length : 0), 0);
+            if (chunkCount < n) row.forEach((cs, k) => {
                 if (!cs || k + 1 >= n || row[k + 1] || !spans[k + 1]) return;
                 const w = cs.flat();
                 if (w.length === 1 && w[0].start < spans[k + 1].start && w[0].end > spans[k + 1].start) unsure.add(k).add(k + 1);
