@@ -151,7 +151,7 @@
     //    Parameter/Value one is label: value lines. A section led by an
     //    interface name, address, prefix or MAC is named by its kind, not
     //    sections_N (#560).
-    const GENERATOR_VERSION = 'generate-core/25';
+    const GENERATOR_VERSION = 'generate-core/26';
 
     // ------------------------------------------------------------ samples
 
@@ -1367,6 +1367,33 @@
     }
 
     /**
+     * loneRow: line R, between rows P and N of a table under header H, is
+     * a row of one word whose other cells are empty (#593: "TG_Two"
+     * between "TG_One  TG_One" and "TG_Three  TG_Three"), not the table's
+     * end. Its word starts where P's and N's first words do, under the
+     * header's first cell and ending before its second (H has two or more
+     * cells); it is no label ("Uplinks:"), rule or legend, and it looks
+     * like P's and N's first words (looks: value type and the case of its
+     * first letter, and the same kinds of characters), so a title among
+     * rows ("Uplinks" among "Gi1/0/1" rows) ends the run as before. It is
+     * neither of their first words: "fab0" alone under "fab0  ge-0/1/0  Up"
+     * (a second, empty child of that row) is no record, and is left as
+     * before. N
+     * holds two or more words at R's indent: a one-word line at the end
+     * of the rows is left as it was.
+     */
+    function loneRow(R, H, P, N) {
+        if (!R || !P || !N || !H || R.tokens.length !== 1 || R.kv || R.legend || (R.kind !== 'text' && R.kind !== 'data')) return false;
+        if (N.kv || N.legend || N.tokens.length < 2 || (N.kind !== 'text' && N.kind !== 'data') || P.tokens.length < 1) return false;
+        const cells = headerCells(H);
+        const w = R.tokens[0];
+        if (cells.length < 2 || R.indent !== P.indent || N.indent !== R.indent || w.start !== P.tokens[0].start || w.start !== N.tokens[0].start) return false;
+        if (w.start < cells[0].start - 1 || w.end >= cells[1].start - 1 || /:$|^[-=*#~_.+|]+$/.test(w.text)) return false;
+        const chars = t => ['[A-Z]', '[a-z]', '\\d', '[^A-Za-z\\d]'].map(c => (new RegExp(c).test(t) ? 1 : 0)).join('');
+        return [P, N].every(X => X.tokens[0].text !== w.text && looks(X.tokens[0].text) === looks(w.text) && chars(X.tokens[0].text) === chars(w.text));
+    }
+
+    /**
      * tableRows is the run of table rows from index j: data lines, not
      * label: value, at one indent, not starting a section, and each one
      * fits (when given) — the run stops at the first that doesn't, so a
@@ -1391,8 +1418,16 @@
         // BUILTIN   FPC CPU".)
         const nested = r => cells.length >= 2 && (r.kind === 'data' || (r.kind === 'text' && !r.legend)) && !r.kv && r.tokens.length >= 2 &&
             r.indent.length > head.indent.length && r.tokens[0].end < cells[1].start - 1 && chunksOf(r).length >= 2 && lined(r);
+        // (A row of one word, its other cells empty, between two rows of
+        // the run: loneRow, #593.)
+        const lone = (r, k) => !!head && rows.length > 0 && loneRow(r, head, rows[rows.length - 1], lines[k + 1]) && !(fits && !fits(lines[k + 1])) && !prose(head, lines[k + 1], rows);
         while (j < lines.length) {
             const r = lines[j];
+            if (lone(r, j)) {
+                rows.push(r);
+                j++;
+                continue;
+            }
             if ((r.kind !== 'data' && !(rows.length && nested(r))) || r.kv || r.tokens.length < 2) break;
             if (fits && !fits(r)) break;
             // (A sentence after a row is no row: prose, #594.)
@@ -2745,7 +2780,7 @@
 
     /** nameWord is a literal part's word for a name (brackets and a trailing ",.:;" dropped), or '' (no literal, a number, a value word). */
     function nameWord(q) {
-        if (!q || q.lit === undefined) return '';
+        if (!q || q.lit === undefined || q.noName) return '';
         const w = q.lit.replace(/^[([]+/, '').replace(/[)\],.:;]+$/, '');
         if (!/^[A-Za-z%][A-Za-z_/%-]*$/.test(w) || VALUE_WORDS.has(w.toLowerCase())) return '';
         return w;
@@ -3305,12 +3340,18 @@
             // (counterNames, #516), prefixed with the label of a label:
             // value line; else the nearest literal word before; else the
             // lead.
+            // A first word that is a value (markValueLeads, #601.9) names
+            // nothing: "edge-b uptime is {{ uptime }}".
+            const valueLead = ls.every(l => l.valueLead);
+            if (valueLead && parts[0] && parts[0].lit !== undefined) parts[0] = Object.assign({}, parts[0], { noName: true });
             const named = counterNames(parts, { seq: ls.every(l => l.seqNo) });
             let firstVar = true;
+            let varNo = 0;
             parts.forEach((p, idx) => {
                 if (p.lit !== undefined) return;
                 let want = named.get(idx) || '';
                 if (idx === 0 && ls[0].variantName) want = ls[0].variantName;
+                if (idx === 0 && valueLead) want = 'name';
                 if (p.familyName) want = p.familyName;
                 if (!want && p.labelName) want = p.labelName;
                 // (A value after another "label:" on the line, "storage-type:
@@ -3355,12 +3396,20 @@
                     // ("{{ prefix | PREFIX }} is variably subnetted", #557).
                     want = prev || (VALUE_WORDS.has(leadName) ? '' : leadName) || (next && !STOPWORDS.has(next) ? next : '') || cluster.fallbackName || p.spanName || (p.type === 'prefix' ? 'prefix' : '') || 'value';
                 }
-                if (shared.has(want) && !inLine.has(shared.get(want))) {
+                // (Lines of one value-led family, markValueLeads: one line
+                // in each sample, so one name for each of their values,
+                // counted after the lead, captured or not.)
+                const famKey = valueLead ? `${ls[0].valueLeadKey}|${idx === 0 ? 'lead' : varNo++}` : null;
+                const famNames = famKey && (group.valueLeadNames = group.valueLeadNames || new Map());
+                if (famKey && famNames.has(famKey) && !inLine.has(famNames.get(famKey))) {
+                    p.name = famNames.get(famKey);
+                } else if (shared.has(want) && !inLine.has(shared.get(want))) {
                     p.name = shared.get(want);
                 } else {
                     p.name = uniqueName(group, want);
                     if (!shared.has(want)) shared.set(want, p.name);
                 }
+                if (famKey && !famNames.has(famKey)) famNames.set(famKey, p.name);
                 inLine.add(p.name);
             });
             // Lines of two lengths that read alike ("server {{ server |
@@ -3557,6 +3606,53 @@
     }
 
     /**
+     * markValueLeads marks lines led by a word that is a value, not a label
+     * (#601.9: "my_device uptime is 1 week, 2 days" and "edge-b uptime is
+     * 3 days": the host name leads the line). Evidence: lines at one
+     * indent that read the same after their first word (words with a digit
+     * as "#", a date-time or duration as its kind), starting with a
+     * lower-case word, in two samples or more, once in each, whose first
+     * words differ, two or more of them with no digit and each in one
+     * sample only. Such a line gets L.valueLead when its first word is
+     * in one sample only, or holds a digit; a first word seen in two
+     * samples or more stays a label ("System uptime is …" beside host
+     * names). The words stay literal text, as before; only names change
+     * (stmtLines): the lead names no value, and a captured lead is "name".
+     */
+    function markValueLeads(all) {
+        const fams = new Map(); // indent and the words after the first → [{si, L}]
+        all.forEach((lines, si) => lines.forEach(L => {
+            if (L.kind !== 'data' || L.kv || L.pkv || L.eq || L.legend || L.variantKey || L.rowOf || L.seqNo) return;
+            const toks = L.vtokens || L.tokens;
+            if (toks.length < 3 || toks[0].span || /[:=]$/.test(toks[0].text) || UNSAFE.test(toks[0].text)) return;
+            const rest = toks.slice(1);
+            // (The line goes on as a sentence about its first word: a
+            // lower-case word after it, "uptime is …", not "(Master) 1 :"
+            // or a MAC.)
+            if (!/^[a-z][a-z-]*[a-z]$/.test(rest[0].text) || rest[0].span || !rest.some(t => !t.span && isAnchor(t.text))) return;
+            const k = `${L.indent}|${rest.map(t => (t.span ? `#${t.span.kind}` : /\d/.test(t.text) ? '#' : t.text)).join(' ')}`;
+            if (!fams.has(k)) fams.set(k, []);
+            fams.get(k).push({ si, L });
+            L.valueLeadKey = k;
+        }));
+        fams.forEach(list => {
+            const bySample = new Map();
+            list.forEach(({ si, L }) => bySample.set(si, (bySample.get(si) || []).concat([L])));
+            if (bySample.size < 2 || [...bySample.values()].some(ls => ls.length !== 1)) return;
+            const lead = L => (L.vtokens || L.tokens)[0].text;
+            const samplesOf = new Map();
+            list.forEach(({ L }) => samplesOf.set(lead(L), (samplesOf.get(lead(L)) || 0) + 1));
+            const value = L => samplesOf.get(lead(L)) === 1 || /\d/.test(lead(L));
+            // (Two or more first words with no digit, each in one sample:
+            // counts, "12 bytes total" and "40 bytes total", are no names.)
+            if (list.filter(({ L }) => samplesOf.get(lead(L)) === 1 && !/\d/.test(lead(L))).length < 2) return;
+            list.forEach(({ L }) => {
+                if (value(L)) L.valueLead = true;
+            });
+        });
+    }
+
+    /**
      * build turns the structure of every sample into the template. ctx
      * collects the void lines (one void group at the top).
      */
@@ -3592,6 +3688,7 @@
         });
         promoteText(rest);
         markLabelValues(rest);
+        markValueLeads(rest);
         // A code column (#605): its rows are one group, read before the
         // rest of each sample, which never sees them.
         const coded = codeTable(ctx, rest);
@@ -4702,7 +4799,13 @@
                 // ("Auto-duplex, Auto-speed, media type is unknown", #518).
                 if (!isRow(lines[j]) || sentence(H)) continue;
                 headers.add(H);
-                for (; isRow(lines[j]); j++) lines[j].kind = 'data';
+                // (Past a row of one word, its other cells empty, between
+                // two rows: loneRow, #593. tableRows reads it.)
+                const lone = k => k > j0 && loneRow(lines[k], H, lines[k - 1], lines[k + 1]) && isRow(lines[k + 1]);
+                const j0 = j;
+                for (; isRow(lines[j]) || lone(j); j++) {
+                    if (lines[j].tokens.length >= 2) lines[j].kind = 'data';
+                }
             }
         });
         // A header over its rows in one place is a header where other data
