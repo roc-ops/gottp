@@ -3403,19 +3403,20 @@
                 const n = L => L.pipeRow.cells.length;
                 if (rows.some((L, k) => k > 0 && n(L) > 2 && L.pipeRow.cells[0].value === '' && L.pipeRow.cells.filter(c => c.value !== '').length === 1)) continue;
                 // (Nor is a block with a row of "Label:value" cells,
-                // "|Serv-Type:ETH |Encrypt:off |": its labels are read as
-                // other lines'. A MAC, an address or a time is no label:
-                // value; a label has a letter past "f", and most of the
-                // row's cells are such pairs.)
+                // "|Serv-Type:ETH |Encrypt:off |", "|BFD:up |FEC:rs528 |":
+                // its labels are read as other lines'. A MAC, an address or
+                // a time is no such pair. A row is one of pairs when most of
+                // its cells are, or when its other cells are each a typed
+                // value: "| Kind:gold | aa:bb:cc:00:11:22 |".)
                 const pair = c => {
                     const v = c.value;
-                    const m = /^([A-Za-z][A-Za-z ._()/-]*):(?!:)/.exec(v);
-                    if (!m || MAC.test(v) || IPV4.test(v) || isIPv6(v.replace(/\/\d+$/, '')) || CLOCK.test(v)) return false;
-                    return /[g-zG-Z]/.test(m[1]);
+                    return /^[A-Za-z][A-Za-z ._()/-]*:(?!:)/.test(v) && !MAC.test(v) && !IPV4.test(v) && !isIPv6(v.replace(/\/\d+$/, '')) && !CLOCK.test(v);
                 };
+                const typed = v => BARE.test(v) || MAC.test(v) || IPV4.test(v) || PREFIX4.test(v) || isIPv6(v.replace(/\/\d+$/, '')) || CLOCK.test(v);
                 if (rows.some(L => {
                     const full = L.pipeRow.cells.filter(c => c.value !== '');
-                    return full.filter(pair).length * 2 > full.length;
+                    const p = full.filter(pair).length;
+                    return p * 2 > full.length || (p > 0 && full.every(c => pair(c) || typed(c.value)));
                 })) continue;
                 const segs = [];
                 block.forEach((L, k) => {
@@ -3427,70 +3428,102 @@
                 const cellsOf = s => s.rows.flatMap(L => L.pipeRow.cells.filter(c => c.value !== ''));
                 const digits = s => cellsOf(s).filter(c => /\d/.test(c.value)).length * 2 > cellsOf(s).length;
                 const framed = (a, b) => block.indexOf(b.rows[0]) > block.indexOf(a.rows[a.rows.length - 1]) + 1;
-                // (The rows under a header differ from it: two or more of
-                // them with no frame between, or a column with a digit in
-                // each where the header has none. A frame under every row,
-                // "| alice | admin |" over "| bob | user |", heads nothing.)
-                // A frame under every one of three or more single rows of
-                // one cell count, each frame the same: no row of them heads
-                // the others (but a Parameter / Value one).
-                const frameBodies = new Set(block.filter(L => !L.pipeRow && block.indexOf(L) > block.indexOf(rows[0]) && block.indexOf(L) < block.indexOf(rows[rows.length - 1])).map(L => L.body));
-                const perRow = segs.length >= 3 && segs.every(x => x.rows.length === 1 && x.n === segs[0].n) && frameBodies.size === 1;
-                // A header-like row, a frame and one row of its cell count,
-                // and nothing else: the first row is the header.
-                const lone = segs.length === 2 && segs[0].rows.length === 1 && segs[1].rows.length === 1 && segs[0].n === segs[1].n;
+                // A table break before segment s (after table t's rows):
+                // two frame lines in a row, or a frame whose columns are
+                // not t's.
+                const broken = (t, s) => {
+                    const prev = t.rows.length ? t.rows[t.rows.length - 1] : t.header[t.header.length - 1];
+                    const between = block.slice(block.indexOf(prev) + 1, block.indexOf(s.rows[0]));
+                    const cols = L => [...L.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
+                    const own = cols(t.header[t.header.length - 1]);
+                    return between.length >= 2 || between.some(L => cols(L) !== own);
+                };
+                // A header needs strong evidence (#683 review): the first
+                // column's header cell is a word (two or more letters, no
+                // digit) whose shape (its runs of capitals, lower-case
+                // letters, digits and others) differs from every cell
+                // under it ("Port" over "1/1", "Name" over "alice", not
+                // "eth0" over "eth1", "Site" over "Tag" or "dave" over
+                // "erin"), and no header cell with a digit is of the kind
+                // of the cells under it ("1G" over "10G", "2023" over "5":
+                // a number, a number with a unit, an address, a MAC, a
+                // time). Parameter / Value always heads. With loose, the
+                // kind test is skipped (to find a row that is neither).
+                const shape = v => v.replace(/[A-Z]+/g, 'A').replace(/[a-z]+/g, 'a').replace(/\d+/g, '0').replace(/\s+/g, ' ');
+                const kind = v => (BARE.test(v) ? 'num' : /^-?\d+(?:\.\d+)? ?[A-Za-z%/]+$/.test(v) ? 'unit' : MAC.test(v) ? 'mac' : IPV4.test(v) || isIPv6(v) ? 'ip' : PREFIX4.test(v) ? 'prefix' : CLOCK.test(v) ? 'time' : /\d/.test(v) ? 'digit' : 'word');
                 const heads = (s, k, loose) => {
                     const next = segs[k + 1];
                     if (!next || !framed(s, next) || next.n !== s.n || s.rows.length > MAX_STACK) return false;
                     if (s.n === 2 && s.rows.every(GENERIC)) return true;
-                    if (perRow) return false;
-                    // (No header cell is a bare number over numbers: "|Rack id
-                    // | 0|" is a row. A ruler of port numbers over a bitmap
-                    // is a header's.)
-                    const bare = q => s.rows.some(L => BARE.test(L.pipeRow.cells[q].value)) && next.rows.every(L => BARE.test(L.pipeRow.cells[q].value) || L.pipeRow.cells[q].value === '');
-                    // (Header cells with digits, "Q1 Drop", "10G", head
-                    // numbers: every cell holds a letter, and some column
-                    // under it is all bare numbers where its header cell
-                    // isn't one.)
-                    const numbers = q => next.rows.every(L => BARE.test(L.pipeRow.cells[q].value)) && !s.rows.some(L => BARE.test(L.pipeRow.cells[q].value));
-                    const named = s.rows.every(L => L.pipeRow.cells.every(c => /[A-Za-z]/.test(c.value))) && s.rows[0].pipeRow.cells.some((c, q) => numbers(q));
-                    if ((digits(s) && !named) || (!loose && s.rows[0].pipeRow.cells.some((c, q) => bare(q)))) return false;
-                    if (lone) return !cellsOf(s).some(c => BARE.test(c.value));
-                    const col = q => next.rows.every(L => /\d/.test(L.pipeRow.cells[q].value)) && !s.rows.some(L => /\d/.test(L.pipeRow.cells[q].value));
-                    return next.rows.length >= 2 || s.rows[0].pipeRow.cells.some((c, q) => col(q));
+                    const h0 = s.rows.map(L => L.pipeRow.cells[0].value).find(Boolean);
+                    const b0 = next.rows.map(L => L.pipeRow.cells[0].value).filter(Boolean);
+                    // ("##" over row numbers counts when the header's other
+                    // cells are mostly words.)
+                    const words = cellsOf(s).filter(c => /[A-Za-z]{2}/.test(c.value) && !/\d/.test(c.value)).length * 2 > cellsOf(s).length;
+                    const word0 = h0 && !/\d/.test(h0) && (/^[A-Za-z][A-Za-z .()/_-]*$/.test(h0) && /[A-Za-z]{2}/.test(h0) ? true : /^[^\sA-Za-z0-9]+$/.test(h0) && words);
+                    if (!word0 || b0.length === 0 || b0.some(v => shape(v) === shape(h0))) return false;
+                    if (loose) return true;
+                    // (A one-row header has no bare number: "| Rack id | 0 |"
+                    // is a row. A ruler of port numbers is a stacked
+                    // header's.)
+                    if (s.rows.length === 1 && cellsOf(s).some(c => BARE.test(c.value))) return false;
+                    return !s.rows.some(L => L.pipeRow.cells.some((c, q) => {
+                        if (!/\d/.test(c.value)) return false;
+                        const under = next.rows.map(R => R.pipeRow.cells[q].value).filter(Boolean);
+                        return under.length > 0 && under.every(v => kind(v) === kind(c.value));
+                    }));
                 };
                 const found = [];
                 const role = new Map(); // row → 'header' | 'stray'
-                const labels = ls => ls.length > 0 && ls.every(v => /[A-Za-z]{2}/.test(v)) && ls.filter(v => !/\d/.test(v)).length * 2 >= ls.length && new Set(ls).size === ls.length;
+                // Labels: two or more letters each, none twice, half or
+                // more with no digit, and (with no Parameter / Value
+                // header) half or more of several words ("Inner TPID
+                // State", "Rack id"): one-word cells, "alice", "Site",
+                // may be data.
+                const labels = (ls, generic) => ls.length > 0 && ls.every(v => /[A-Za-z]{2}/.test(v)) && ls.filter(v => !/\d/.test(v)).length * 2 >= ls.length && new Set(ls).size === ls.length &&
+                    (generic || ls.filter(v => / /.test(v)).length * 2 >= ls.length);
                 const data2 = rows.filter(L => !GENERIC(L));
-                if (rows.every(L => n(L) === 2) && !(heads(segs[0], 0) && !GENERIC(segs[0].rows[0])) && labels(data2.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')))) {
+                const generic2 = rows.some(GENERIC);
+                if (rows.every(L => n(L) === 2) && !(heads(segs[0], 0) && !GENERIC(segs[0].rows[0])) && labels(data2.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')), generic2)) {
                     // (A label with no value is a void line.)
                     rows.filter(L => GENERIC(L) || L.pipeRow.cells[1].value === '').forEach(L => role.set(L, 'header'));
                     found.push({ label: true, header: null, rows: data2.filter(L => L.pipeRow.cells[1].value !== '') });
                 } else {
                     let table = null;
+                    let unsure = false;
                     segs.forEach((s, k) => {
-                        // (Under a table of its cell count, a one-row
-                        // segment heads nothing unless it is Parameter /
-                        // Value: a frame under every row, "| Location | TOAB
-                        // |" over "| Date | 2021-W21 |", is rows.)
-                        // (Only when the segment after it is one row too:
-                        // a row over a frame and two or more rows is a new
-                        // table's header, "| Sensor | Value |" under a "|
-                        // Port | Link |" table.)
-                        const after = segs[k + 1];
-                        const more = table && table.header && s.n === table.n && s.rows.length < 2 && !s.rows.every(L => s.n === 2 && GENERIC(L)) && (!after || after.rows.length < 2);
-                        if (!more && heads(s, k)) {
+                        // Under a table of its cell count, a segment starts
+                        // a new table only after a table break and with a
+                        // header's evidence; one that would head with no
+                        // break is unsure (and, over a single row, so is
+                        // that row): both are left unmatched. Else it is
+                        // more rows ("| Flash | 512MiB |" between frames).
+                        if (table && table.header && s.n === table.n) {
+                            if (heads(s, k) && broken(table, s)) {
+                                s.rows.forEach(L => role.set(L, 'header'));
+                                table = { n: s.n, header: s.rows.slice(), rows: [] };
+                                found.push(table);
+                                return;
+                            }
+                            if (heads(s, k) && !s.rows.every(GENERIC)) {
+                                s.rows.forEach(L => role.set(L, 'stray'));
+                                if (segs[k + 1].rows.length === 1) unsure = segs[k + 1];
+                                return;
+                            }
+                            if (unsure === s) {
+                                s.rows.forEach(L => role.set(L, 'stray'));
+                                return;
+                            }
+                            table.rows.push(...s.rows);
+                            return;
+                        }
+                        if (heads(s, k)) {
                             const above = [];
                             for (let m = k - 1; m >= 0 && !framed(segs[m], s) && !(table && table.rows.includes(segs[m].rows[0])); m--) above.unshift(...segs[m].rows);
                             const header = above.concat(s.rows);
                             header.forEach(L => role.set(L, 'header'));
                             table = { n: s.n, header, rows: [] };
                             found.push(table);
-                            return;
-                        }
-                        if (table && table.header && s.n === table.n) {
-                            table.rows.push(...s.rows);
                             return;
                         }
                         if (table && table.header) {
@@ -3512,19 +3545,27 @@
                             return;
                         }
                         // (A row that would head the rows under it but for
-                        // a bare number among its words, "| Port | Speed |
+                        // the kind of a cell with a digit, "| Port | Speed |
                         // 2023 |", may be a header or a row: it is left
                         // unmatched rather than guessed.)
                         if (!table && heads(s, k, true)) {
                             s.rows.forEach(L => role.set(L, 'stray'));
                             return;
                         }
+                        // (So is a row placed as a header, words only over
+                        // rows of its cell count, without a header's
+                        // evidence: "| Area | Size |" over "| Ram | 256MiB
+                        // |" may be either.)
+                        const next = segs[k + 1];
+                        if (!table && next && framed(s, next) && next.n === s.n && s.rows.length <= MAX_STACK && !digits(s) && !cellsOf(s).some(c => /^\d/.test(c.value))) {
+                            s.rows.forEach(L => role.set(L, 'stray'));
+                            return;
+                        }
                         // (A title holds mostly words and no cell led by
-                        // a digit: "1/1  Up" is a row.)
-                        // (Nor does a segment of the cell count of another
-                        // that heads nothing: "| alice | admin |" and "| bob
-                        // | user |" with a frame between are rows.)
-                        const twin = segs.some((x, m) => m !== k && x.n === s.n && !heads(x, m));
+                        // a digit, and no segment of its cell count is
+                        // rows: "| alice | admin |" and "| bob | user |"
+                        // with a frame between are rows.)
+                        const twin = segs.some((x, m) => m !== k && x.n === s.n);
                         if (!digits(s) && !cellsOf(s).some(c => /^\d/.test(c.value)) && !twin) {
                             s.rows.forEach(L => role.set(L, 'header'));
                             return;
@@ -3537,13 +3578,29 @@
                 // Field over Value one is a label table when its first
                 // cells are labels.
                 found.forEach(t => {
-                    if (t.label || t.n !== 2 || (t.header && !t.header.every(GENERIC)) || !labels(t.rows.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')))) return;
+                    const generic = !!t.header && t.header.every(GENERIC);
+                    if (t.label || t.n !== 2 || (t.header && !generic) || !labels(t.rows.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')), generic)) return;
                     t.label = true;
                     t.rows.filter(L => L.pipeRow.cells[1].value === '').forEach(L => role.set(L, 'header'));
                     t.rows = t.rows.filter(L => L.pipeRow.cells[1].value !== '');
                 });
                 const tables = found.filter(t => t.rows.length > 0);
+                // A row left unmatched must stay so. When a header-less
+                // table's captures would read it anyway ("| dave | ops |"
+                // over "| erin | dev |"), it is one of that table's rows:
+                // plain values, no header guessed. Under a header, the
+                // block is read as other lines are.
+                let back = false;
+                rows.filter(L => role.get(L) === 'stray').forEach(L => {
+                    const t = tables.find(x => !x.label && n(L) === x.n && pipeReads(x.rows, L));
+                    if (!t) return;
+                    if (t.header) back = true;
+                    role.delete(L);
+                    t.rows.splice(t.rows.findIndex(R => block.indexOf(R) > block.indexOf(L)) >>> 0, 0, L);
+                });
+                if (back) continue;
                 tables.forEach(t => {
+                    t.block = block;
                     const head = t.header ? t.header.filter(L => n(L) === t.n).map(L => L.pipeRow.cells.map(c => c.value.replace(/\s+/g, ' ')).join('|')).join('/') : '';
                     t.key = `${t.rows[0].indent}|${t.label ? 'label' : t.n}|${head}`;
                     t.pipe = true;
@@ -3556,11 +3613,43 @@
                 });
             }
         });
+        // Tables of one indent and cell count whose captures read each
+        // other's rows can't be told apart by a template line (it sees no
+        // column widths): their blocks are read as other lines are.
+        const insts = [...first.values()].filter(t => !t.label);
+        const reads = (key, L) => pipeReads(insts.filter(t => t.key === key).flatMap(t => t.rows), L);
+        const back = new Set();
+        insts.forEach(a => insts.forEach(b => {
+            if (a.key === b.key || a.n !== b.n || a.rows[0].indent !== b.rows[0].indent) return;
+            if (b.rows.some(L => reads(a.key, L))) {
+                back.add(a.block);
+                back.add(b.block);
+            }
+        }));
+        back.forEach(block => block.forEach(L => {
+            taken.delete(L);
+            first.delete(L);
+            voids.delete(L);
+        }));
         if (taken.size === 0) {
             all.forEach(lines => lines.forEach(L => delete L.pipeRow));
             return null;
         }
         return { taken, first, voids };
+    }
+
+    /**
+     * pipeReads: the captures pipeGroup makes from a table's rows (each
+     * column's pipeCapture) would read row L, cell by cell (an empty cell
+     * read by any). A template line sees no column widths, so such a row
+     * can't be kept off the table's lines.
+     */
+    function pipeReads(rows, L) {
+        return L.pipeRow.cells.every((c, q) => {
+            if (c.value === '') return true;
+            const p = pipeCapture('x', rows.map(R => (R.pipeRow.cells[q] ? R.pipeRow.cells[q].value : '')).filter(Boolean));
+            return new RegExp(`^(?:${p.type === 're' ? p.re : SIM[p.type]})$`).test(c.value);
+        });
     }
 
     /**
@@ -3682,7 +3771,7 @@
                     });
                     if (m >= 0 && cellOf(L, m)) words.push(cellOf(L, m));
                 });
-                if (words.length && !words.some(w => /[A-Za-z]/.test(w))) raw.add(k);
+                if (words.length && words.every(w => /^[\d ]+$/.test(w))) raw.add(k);
                 words = words.filter(w => /[A-Za-z]/.test(w));
             }
             names.push(freeName(used, snake(words.join(' ')) || `col${k + 1}`));
