@@ -63,6 +63,9 @@ type Runtime struct {
 	// yangPathKeys maps a bound group to its path variables that are the
 	// key of a list above its node (yang.Validator.PathVarPlan).
 	yangPathKeys map[*compiler.CompiledGroup]yang.PathKeys
+	// yangPathLits maps a bound group to its literal path segments at a
+	// single-key list's key, with their keys in the output (#740).
+	yangPathLits map[*compiler.CompiledGroup][]yang.PathLit
 	// yangOwnDyn holds the maps a bound group's last dynamic segment made,
 	// checked as the bound list's entries once every group has saved
 	// (checkOwnDyn), and yangOwnJobs each bound group's first results key.
@@ -1119,7 +1122,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		o := yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathLits: r.yangPathLits[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}
 		r.checkOptions(&o, j.group)
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, o))
 		if r.yangValidated != nil {
@@ -1320,6 +1323,9 @@ type flatSaver struct {
 	// pathVars is the path variables YANG validates with the records (see
 	// takenPathValues).
 	pathVars []string
+	// litKeys is the key leaf each literal segment of the path fills
+	// (noteDynKeys, #740).
+	litKeys map[int]string
 	// yangRecs are the records YANG validates: each saved record as it
 	// was parsed, the map a "**" path merged records into as saved, once
 	// (merged), and the record an itemized value came from. yangSM holds
@@ -1350,6 +1356,7 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 	fs.yang = r.yangValidator != nil && group.Attributes["yang"] != ""
 	if fs.yang {
 		fs.pathVars = r.pathVarsChecked(group, fs.segs, group.Attributes["yang"])
+		fs.litKeys = r.litKeysOf(r.yangPathLits[group])
 	}
 	fs.counts = r.countsPlaces(group, fs.segs)
 	fs.notes = r.notesPlaces()
@@ -1416,7 +1423,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 			bound = []boundPath{{g: fs.group, n: len(fs.segs), key: fs.group.Name}}
 			fs.r.noteSavedIn(fs.group, fs.results)
 		}
-		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, bound)
+		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, bound, fs.litKeys)
 	}
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)
