@@ -238,7 +238,7 @@ idx {{ id | to_int }} v {{ v | to_int }}
 		wantAfter(t, tpl, "idx 2 v 99999\n", "E system.limits.lim.{{ id }} v Field 'v' value is out of range"+fmt.Sprintf(at, "2")+" @Default_Input:1")
 	})
 	t.Run("a bad key", func(t *testing.T) {
-		wantAfter(t, tpl, "idx 999 v 7\n", "E system.limits.lim.{{ id }} id Field 'id' value is out of range"+fmt.Sprintf(at, "999")+" @:0")
+		wantAfter(t, tpl, "idx 999 v 7\n", "E system.limits.lim.{{ id }} id Field 'id' value is out of range"+fmt.Sprintf(at, "999")+" @Default_Input:1")
 	})
 }
 
@@ -333,9 +333,79 @@ idx {{ x }} id {{ id | to_int }} v {{ v | to_int }}
 		wantAfter(t, tpl, "id 1 v 5\nidx 2 id 3 v 7\n",
 			"E system.limits.lim.{{ id }} id List key 'id' is '3', but the path segment '2' keys this entry in the output; at 'system.limits.lim.2'"+by+" @Default_Input:2")
 	})
-	t.Run("an out-of-range key that disagrees", func(t *testing.T) {
+	t.Run("an out-of-range key: the key's finding, at its line", func(t *testing.T) {
+		// The key isn't a valid id: reported as such, not also as a
+		// disagreement with the id the entry holds.
 		wantAfter(t, tpl, "id 1 v 5\nidx 300 id 3 v 7\n",
-			"E system.limits.lim.{{ id }} id Field 'id' value is out of range; at 'system.limits.lim.300'"+by+" @:0",
-			"E system.limits.lim.{{ id }} id List key 'id' is '3', but the path segment '300' keys this entry in the output; at 'system.limits.lim.300'"+by+" @Default_Input:2")
+			"E system.limits.lim.{{ id }} id Field 'id' value is out of range; at 'system.limits.lim.300'"+by+" @Default_Input:2")
 	})
+}
+
+// #742 round 4, F1: an entry that holds its key leaf is checked with the
+// value it holds (its type and range), the path key on its own.
+func TestYANGGovernedHeldKeyType(t *testing.T) {
+	tpl := `<group name="system.limits.lim.{{ id }}" yang="am:system/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+<group name="system.limits.lim.{{ x }}">
+idx {{ x }} id {{ id }} v {{ v | to_int }}
+</group>`
+	const by = "; at 'system.limits.lim.%s' in the output of input 'Default_Input', saved by group 'system.limits.lim.{{ x }}' (unbound) @Default_Input:2"
+	for _, tc := range []struct{ name, x, id string }{{"a string", "3", "3"}, {"a string, key 03", "03", "3"}, {"a string with a sign", "3", "+3"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantAfter(t, tpl, "id 1 v 5\nidx "+tc.x+" id "+tc.id+" v 7\n",
+				"E system.limits.lim.{{ id }} id Field 'id' has invalid type string, expected uint8"+fmt.Sprintf(by, tc.x))
+		})
+	}
+	t.Run("an int held where the key leaf is a string", func(t *testing.T) {
+		wantAfter(t, `<group name="system.sk.e.{{ s }}" yang="am:system/sk/e">
+s {{ s }} v {{ v | to_int }}
+</group>
+<group name="system.sk.e.{{ x }}">
+x {{ x }} s {{ s | to_int }}
+</group>`, "s a v 1\nx 3 s 3\n",
+			"E system.sk.e.{{ s }} s Field 's' has invalid type int64, expected string; at 'system.sk.e.3' in the output of input 'Default_Input', saved by group 'system.sk.e.{{ x }}' (unbound) @Default_Input:2")
+	})
+}
+
+// #742 round 4, F2: a dict that holds more than the bound paths through
+// it put there is checked, or, where its node can't be told, reported:
+// never left to a bound group that checks only what is below it.
+func TestYANGGovernedPassThroughExtraKeys(t *testing.T) {
+	base := `<group name="system.{{ name }}" yang="am:system/limits">
+n {{ name }} b {{ b | to_int }}
+</group>
+<group name="system.wide.lim*" yang="am:system/wide/lim">
+v {{ v | to_int }}
+</group>
+`
+	const warn = "W system.{{ name }}  'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the value there is: 'am:system/limits' (the node of group 'system.{{ name }}') or 'am:system/wide' (the node the path of group 'system.wide.lim*' names there); give the groups that save there paths of their own @:0"
+	dyn := base + `<group name="system.{{ k }}.c">
+k {{ k }} cc {{ c }}
+</group>`
+	t.Run("an unbound dynamic path's key there", func(t *testing.T) {
+		wantAfter(t, dyn, "n x b 5\nv 3\nk wide cc hello\n", warn)
+	})
+	t.Run("the same without the bound entries", func(t *testing.T) {
+		wantAfter(t, dyn, "n x b 5\nk wide cc hello\n", warn)
+	})
+	t.Run("an unbound path with a dynamic first segment", func(t *testing.T) {
+		wantAfter(t, base+`<group name="{{ t }}.wide.c">
+t {{ t }} cc {{ c }}
+</group>`, "n x b 5\nv 3\nt system cc hello\n", warn)
+	})
+}
+
+// #742 round 4, F3: an unbound path through the key that saved nothing
+// in this output makes nothing uncertain.
+func TestYANGGovernedUnmatchedUnboundPath(t *testing.T) {
+	wantAfter(t, `<group name="system.{{ name }}" yang="am:system/limits">
+n {{ name }} b {{ b | to_int }}
+</group>
+<group name="system.wide.lim*" yang="am:system/wide/lim">
+v {{ v | to_int }}
+</group>
+<group name="system.wide.foo">
+foo {{ foo }}
+</group>`, "n x b 5\nv 3\n")
 }

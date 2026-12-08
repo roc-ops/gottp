@@ -1,6 +1,9 @@
 package parser_test
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 // #734: gate 2 checks every place in the output the bound schema governs,
 // whichever group saved there. Gate 2 requires every data group to be
@@ -256,7 +259,62 @@ host {{ name }}
 `
 	res := gate2(t, fixture{template: tmpl, schema: afterSchema, samples: map[string]string{"a": "id 1 v 5\nhost r1\n  idx 03 id 3 v 7\n"}})
 	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: tmpl, schema: afterSchema, samples: map[string]string{"a": "id 1 v 5\nhost r1\n  idx 2 id 3 v 7\n"}})
+	wantGroupFindingAt(t, res, "system.limits.lim.{{ id }}", "id", "List key 'id' is '3', but the path segment '2' keys this entry in the output", 3)
+	// An out-of-range key: its own finding, at the line that captured it
+	// (round 4, F4), not also a disagreement.
 	res = gate2(t, fixture{template: tmpl, schema: afterSchema, samples: map[string]string{"a": "id 1 v 5\nhost r1\n  idx 300 id 3 v 7\n"}})
-	wantGroupFindingAt(t, res, "system.limits.lim.{{ id }}", "id", "List key 'id' is '3', but the path segment '300' keys this entry in the output", 3)
-	wantGroupFinding(t, res, "system.limits.lim.{{ id }}", "Field 'id' value is out of range; at 'system.limits.lim.300' in the output")
+	wantGroupFindingAt(t, res, "system.limits.lim.{{ id }}", "id", "Field 'id' value is out of range; at 'system.limits.lim.300' in the output", 3)
+}
+
+// #742 round 4, F1: the key leaf an entry holds is checked as it holds it.
+func TestGate2GovernedHeldKeyType(t *testing.T) {
+	tmpl := `<group name="system.limits.lim.{{ id }}" yang="` + afterSys + `/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+<group name="top" yang="` + afterSys + `">
+host {{ name }}
+<group name="/system.limits.lim.{{ x }}">
+  idx {{ x }} id {{ id }} v {{ v | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: afterSchema, samples: map[string]string{"a": "id 1 v 5\nhost r1\n  idx 3 id 3 v 7\n"}})
+	wantGroupFindingAt(t, res, "system.limits.lim.{{ id }}", "id", "Field 'id' has invalid type string, expected uint8; at 'system.limits.lim.3' in the output", 3)
+}
+
+// #742 round 4, F2 and F3: a dict holding more than the bound paths
+// through it put there is reported; an unbound path that saved nothing
+// there makes nothing uncertain.
+func TestGate2GovernedPassThroughExtraKeys(t *testing.T) {
+	schema := `module example-os-1-2-3-a-show-interfaces-brief {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:example-os:1-2-3-a:show-interfaces-brief";
+  prefix sib;
+  revision 2026-12-01;
+  container system {
+    config false;
+    leaf name { type string; }
+    container limits { leaf b { type int16; } }
+    container wide { list lim { key v; leaf v { type int16; } } }
+  }
+}
+`
+	base := `<group name="system.{{ name }}" yang="` + afterSys + `/limits">
+n {{ name }} b {{ b | to_int }}
+</group>
+<group name="system.wide.lim*" yang="` + afterSys + `/wide/lim">
+v {{ v | to_int }}
+</group>
+<group name="top" yang="` + afterSys + `">
+host {{ name }}
+<group name="/system.%s">
+  k {{ k }} cc {{ c }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: fmt.Sprintf(base, "{{ k }}.c"), schema: schema, samples: map[string]string{"a": "n x b 5\nv 3\nhost r1\n  k wide cc hello\n"}})
+	wantGroupFinding(t, res, "system.{{ name }}", "'system.wide' in the output of input 'Default_Input' can't be checked")
+	res = gate2(t, fixture{template: fmt.Sprintf(base, "wide.foo"), schema: schema, samples: map[string]string{"a": "n x b 5\nv 3\nhost r1\n"}})
+	wantGate2Pass(t, res)
 }
