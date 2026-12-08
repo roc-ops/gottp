@@ -599,9 +599,12 @@ host {{ name }}
 					wantGate2Pass(t, res)
 					return
 				}
-				wantGroupFindingAt(t, res, "system", "id", "Field 'id'", 2)
+				// Once: by the bound child when there is one (the
+				// parent's copy is dropped, #714), else by the parent.
 				if bound {
-					wantGroupFindingAt(t, res, "port.{{ id }}", "id", "Field 'id'", 2)
+					wantOnlyFindingAt(t, res, "port.{{ id }}", "id", "Field 'id'", 2)
+				} else {
+					wantOnlyFindingAt(t, res, "system", "id", "Field 'id'", 2)
 				}
 			})
 		}

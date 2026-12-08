@@ -138,7 +138,11 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 			d.vals[parts[i].key] = v
 		}
 		if own != nil && i == len(segs)-1 {
-			r.noteOwnDyn(own, holder)
+			container := root
+			if i > 1 {
+				container = lastMapAt(root, parts[:i-1])
+			}
+			r.noteOwnDyn(own, holder, container)
 		}
 		if smr != nil {
 			if entry := lastMapAt(root, parts[:i+1]); entry != nil && r.yangDynEntry.at(entry) == nil {
@@ -228,36 +232,46 @@ func (r *Runtime) locateIn(holder map[string]interface{}, path []yang.PathStep, 
 
 // noteOwnDyn notes holder, a map the last segment of the bound group g's
 // path made keys in (noteDynKeys), once.
-func (r *Runtime) noteOwnDyn(g *compiler.CompiledGroup, holder map[string]interface{}) {
+func (r *Runtime) noteOwnDyn(g *compiler.CompiledGroup, holder, container map[string]interface{}) {
 	for _, o := range r.yangOwnDyn {
 		if o.group == g && mapID(o.holder) == mapID(holder) {
 			return
 		}
 	}
-	r.yangOwnDyn = append(r.yangOwnDyn, ownDyn{group: g, holder: holder})
+	r.yangOwnDyn = append(r.yangOwnDyn, ownDyn{group: g, holder: holder, container: container})
 }
 
-// ownDyn is a map a bound group's last path segment made keys in.
+// ownDyn is a map a bound group's last path segment made keys in, and
+// the map that holds it (container).
 type ownDyn struct {
-	group  *compiler.CompiledGroup
-	holder map[string]interface{}
+	group             *compiler.CompiledGroup
+	holder, container map[string]interface{}
 }
 
 // checkOwnDynKeys checks each map a bound group's last dynamic segment
 // made at the list the group binds as that list's entries
 // (yang.Validator.ValidateDynamicEntries: their keys and unique
-// constraints), adding the findings to the group's results at key (the
-// first of its keys in jobs), and forgets the maps.
-func (r *Runtime) checkOwnDynKeys(keys map[*compiler.CompiledGroup]string) {
+// constraints), adding the findings to the group's results at the first
+// of its keys in jobs (named after the group, at its nesting), and
+// forgets the maps.
+func (r *Runtime) checkOwnDynKeys(keys map[*compiler.CompiledGroup]ownJob) {
 	for _, o := range r.yangOwnDyn {
-		key, ok := keys[o.group]
+		job, ok := keys[o.group]
 		if !ok {
 			continue
 		}
-		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.group.Attributes["yang"], key, yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn})
+		key := job.key
+		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: job.nesting})
 		if len(res.Errors)+len(res.Warnings) > 0 {
 			r.validationResults[key] = yang.MergeResults(r.validationResults[key], res)
 		}
 	}
 	r.yangOwnDyn = nil
+}
+
+// ownJob is a group's first results key in a validateYANG run, and its
+// nesting, for checkOwnDynKeys.
+type ownJob struct {
+	key     string
+	nesting int
 }

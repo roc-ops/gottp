@@ -322,10 +322,14 @@ type walker struct {
 	renamed   map[int]map[string]string
 	// keyed is set while checkUnique checks a dynamic map's entries: their
 	// findings are located at the repeating entry and name it by its key.
-	// keyedCopies maps each entry copy keyedEntries made (by identity) to
-	// the entry in the data it stands for.
+	// keyedCopies maps each copy validated in place of a node of the data
+	// (by identity, holding the copy) to that node (noteCopy). keyedCopy
+	// is set while a parent's check of a dynamic map checks the list as a
+	// whole: those findings are secondary, copies of what the group whose
+	// map it is finds (ValidateDynamicEntries), dropped when it does.
 	keyed       *keyedSet
-	keyedCopies map[uintptr]map[string]interface{}
+	canonCopies map[uintptr]canonCopy
+	keyedCopy   bool
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -428,6 +432,10 @@ type scope struct {
 	// (its first line), whatever its field; noLine gives a finding no
 	// line (a count over a dynamic map's entries).
 	entWhole, noLine bool
+	// secondary marks the findings made in s secondary
+	// (RecordOptions.Secondary): a parent's copy of a finding about a
+	// dynamic map as a whole (keyedCopy).
+	secondary bool
 	// locAs, at a record's level, is the record's field a finding is
 	// located at in place of its own (a key checked for a path variable
 	// named otherwise, checkKeys).
@@ -474,9 +482,10 @@ func isScalar(v interface{}) bool {
 // with the locator.
 func (w *walker) newError(s scope, field, msg string) *ValidationError {
 	holder := s.holder
-	if orig := w.keyedCopies[reflect.ValueOf(holder).Pointer()]; orig != nil && holder != nil {
-		// A dynamic map's entry with its key filled in stands for the
-		// entry in the output (keyedEntries), for DedupeResults.
+	if orig := w.standsFor(holder); orig != nil {
+		// A copy validated in place of a node of the output (a record
+		// with its path values read as keys, a dynamic map's entry with
+		// its key filled in) stands for it, for DedupeResults.
 		holder = orig
 	}
 	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg, node: s.schema, holder: holder, depth: w.depth, nesting: w.nesting}
@@ -499,6 +508,9 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 			item = 0
 		}
 		e.secondary = w.secondary(item, top)
+	}
+	if s.secondary {
+		e.secondary = true
 	}
 	if s.noLine {
 		return e
@@ -1027,15 +1039,16 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 						es := s
 						es.ent, es.entWhole = firstMap(item), true
 						es.noLine = es.ent == nil
+						es.secondary = true
 						w.fail(es, name, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", name, ks.labels[i], jsonKind(item))+s.inItem())
 					} else {
 						w.fail(s, name, fmt.Sprintf("Field '%s' entry [%d] has %s, expected an object", name, i, jsonKind(item))+s.inItem())
 					}
 				}
 				if childEntry.IsList() {
-					w.keyed = ks
+					w.keyed, w.keyedCopy = ks, ks != nil
 					w.checkUnique(s, name, childEntry, entries, indices, false)
-					w.keyed = nil
+					w.keyed, w.keyedCopy = nil, false
 				}
 			} else {
 				what := "a container"

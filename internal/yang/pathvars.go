@@ -312,6 +312,7 @@ func (w *walker) pathVarRecord(item int, rec map[string]interface{}, entry *yang
 	if out == nil {
 		return rec
 	}
+	w.noteCopy(out, rec)
 	return out
 }
 
@@ -339,7 +340,12 @@ func (w *walker) checkKeys(item int, s scope) {
 // each is one entry, not a list of records. The entries' own fields are
 // the group's records', which ValidateRecordsWith checks. Findings are
 // located in the entries (o.LocateIn), or have no line (#713).
-func (v *Validator) ValidateDynamicEntries(holder map[string]interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
+//
+// container is the data node that holds the map (the parent group's
+// record, under a bound parent), which the findings are about, as a
+// parent's check of the map's entries finds them: the parent's copy is
+// then dropped (DedupeResults), and this check's kept.
+func (v *Validator) ValidateDynamicEntries(holder, container map[string]interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
 	w := v.newWalker(yangPath, groupName, o)
 	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
 	if err != nil || entry == nil || !entry.IsList() {
@@ -353,7 +359,13 @@ func (v *Validator) ValidateDynamicEntries(holder map[string]interface{}, yangPa
 	if i := strings.LastIndex(yangPath, "/"); i >= 0 {
 		parent = yangPath[:i]
 	}
-	s := scope{path: parent, index: -1, item: -1}
+	s := scope{path: parent, index: -1, item: -1, holder: container}
+	for p := entry.Parent; p != nil; p = p.Parent {
+		if !p.IsChoice() && !p.IsCase() {
+			s.schema = p
+			break
+		}
+	}
 	var entries []map[string]interface{}
 	var indices []int
 	for i, val := range ks.values {
@@ -440,10 +452,7 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 			c[f] = x
 		}
 		c[name] = w.v.leafKeyValue(k, leaf)
-		if w.keyedCopies == nil {
-			w.keyedCopies = map[uintptr]map[string]interface{}{}
-		}
-		w.keyedCopies[reflect.ValueOf(c).Pointer()] = e
+		w.noteCopy(c, e)
 		ks.values = append(ks.values, c)
 	}
 	return ks, true
@@ -472,6 +481,41 @@ func firstMap(v interface{}) map[string]interface{} {
 				return m
 			}
 		}
+	}
+	return nil
+}
+
+// canonCopy is a copy the walker validates in place of orig (a record
+// with its path values read as keys, a dynamic map's entry with its key
+// filled in). It holds the copy, so the copy's address can't be another
+// map's while the walker lives.
+type canonCopy struct {
+	copy, orig map[string]interface{}
+}
+
+// mapPtr is m's identity.
+func mapPtr(m map[string]interface{}) uintptr {
+	return reflect.ValueOf(m).Pointer()
+}
+
+// noteCopy notes that c is validated in place of orig.
+func (w *walker) noteCopy(c, orig map[string]interface{}) {
+	if w.canonCopies == nil {
+		w.canonCopies = map[uintptr]canonCopy{}
+	}
+	if o := w.standsFor(orig); o != nil {
+		orig = o
+	}
+	w.canonCopies[mapPtr(c)] = canonCopy{copy: c, orig: orig}
+}
+
+// standsFor is the map m is a copy of (noteCopy), or nil.
+func (w *walker) standsFor(m map[string]interface{}) map[string]interface{} {
+	if m == nil || w.canonCopies == nil {
+		return nil
+	}
+	if e, ok := w.canonCopies[mapPtr(m)]; ok && mapPtr(e.copy) == mapPtr(m) {
+		return e.orig
 	}
 	return nil
 }

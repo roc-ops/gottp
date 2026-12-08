@@ -1089,11 +1089,11 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 	if r.yangValidator == nil {
 		return
 	}
-	keys := map[*compiler.CompiledGroup]string{}
+	keys := map[*compiler.CompiledGroup]ownJob{}
 	defer r.checkOwnDynKeys(keys)
 	for _, j := range jobs {
 		if _, ok := keys[j.group]; !ok {
-			keys[j.group] = j.key
+			keys[j.group] = ownJob{key: j.key, nesting: j.nesting}
 		}
 		// A top group's list entries are counted per place in the
 		// results (yang_counts.go), not here.

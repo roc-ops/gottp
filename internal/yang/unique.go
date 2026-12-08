@@ -269,6 +269,7 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 					es.entPath = append(es.entPath, PathStep{Key: step, Index: -1})
 				}
 				es.noLine = es.ent == nil
+				es.secondary = w.keyedCopy
 				this, that = "'"+k.labels[indices[i]]+"'", "'"+k.labels[first]+"'"
 			}
 			if !records && w.v.StrictListKeys {
