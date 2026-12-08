@@ -1,0 +1,302 @@
+package test
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/roc-ops/gottp"
+)
+
+// #717, #722: gate 2 judges the output as saved at every bound path. A
+// value changed after its bound check, entries several groups saved into
+// one list, entries an unbound group added at a container path, and the
+// stray '_' keys of a path with two '_' segments are checked as the output
+// has them, each at the line that set the value, or at none.
+
+// afterMod is the #717 schema: limits/b, mtu and p int16, a nested
+// container, and a list keyed by id.
+const afterMod = `module am {
+  yang-version 1.1;
+  namespace "urn:am";
+  prefix am;
+  container system {
+    config false;
+    leaf name { type string; }
+    container limits {
+      leaf b { type int16; }
+      leaf mtu { type int16; }
+      leaf p { type int16; }
+      container inner { leaf b { type int16; } }
+      list lim { key id; leaf id { type uint8; } leaf v { type int16; } }
+    }
+  }
+}
+`
+
+// wantAfter wants exactly these findings ("E|W key field message
+// @input:line"), sorted, from validating against afterMod.
+func wantAfter(t *testing.T, tpl, input string, want ...string) {
+	t.Helper()
+	ct, err := gottp.CompileTemplate(tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := ct.ParseWithValidation(one(input), nil, &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"am": afterMod}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for k, vr := range res.ValidationResults {
+		for _, e := range vr.Errors {
+			got = append(got, fmt.Sprintf("E %s %s %s @%s:%d", k, e.Field, e.Message, e.Input, e.Line))
+		}
+		for _, e := range vr.Warnings {
+			got = append(got, fmt.Sprintf("W %s %s %s @%s:%d", k, e.Field, e.Message, e.Input, e.Line))
+		}
+	}
+	sort.Strings(got)
+	sort.Strings(want)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("findings:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+const (
+	afterOut = "Field 'b' value is out of range"
+	mtuOut   = "Field 'mtu' value is out of range"
+)
+
+// Item 1: a value changed after its bound check is checked as it is in
+// the output, at the line that changed it.
+func TestYANGValueChangedAfterBoundCheck(t *testing.T) {
+	bound := `<group name="system.limits" yang="am:system/limits">
+b {{ b | to_int }}
+</group>
+`
+	t.Run("an unbound '_' child", func(t *testing.T) {
+		// {"system": {"limits": {"b": 99999}}}
+		wantAfter(t, bound+`<group name="system">
+<group name="limits._">
+bx {{ b | to_int }}
+</group>
+</group>`, "b 5\nbx 99999\n", "E system.limits b "+afterOut+" @Default_Input:2")
+	})
+	t.Run("an unbound group on the same path", func(t *testing.T) {
+		wantAfter(t, bound+`<group name="system.limits._">
+bx {{ b | to_int }}
+</group>`, "b 5\nbx 99999\n", "E system.limits b "+afterOut+" @Default_Input:2")
+	})
+	t.Run("a later group adds a container", func(t *testing.T) {
+		// {"system": {"limits": {"b": 5, "inner": {"b": 99999}}}}
+		wantAfter(t, bound+`<group name="system.limits.inner">
+ib {{ b | to_int }}
+</group>`, "b 5\nib 99999\n", "E system.limits b "+afterOut+" @Default_Input:2")
+	})
+	t.Run("a later group adds a field", func(t *testing.T) {
+		wantAfter(t, bound+`<group name="system.limits._">
+x {{ x }}
+</group>`, "b 5\nx 1\n", "W system.limits x Field 'x' not defined in YANG schema @Default_Input:2")
+	})
+	t.Run("unchanged values are reported once", func(t *testing.T) {
+		// b is the bound record's; the later group adds a good mtu.
+		wantAfter(t, bound+`<group name="system.limits._">
+m {{ mtu | to_int }}
+</group>`, "b 99999\nm 5\n", "E system.limits b "+afterOut+" in item 0 @Default_Input:1")
+	})
+	t.Run("a bad value changed to another bad value: both", func(t *testing.T) {
+		// The check saw 99999 at line 1; the output holds 88888, set at
+		// line 2. Not the same value: both are kept.
+		wantAfter(t, bound+`<group name="system.limits._">
+bx {{ b | to_int }}
+</group>`, "b 99999\nbx 88888\n",
+			"E system.limits b "+afterOut+" in item 0 @Default_Input:1",
+			"E system.limits b "+afterOut+" @Default_Input:2")
+	})
+	t.Run("changed to a good value: the record's finding stays", func(t *testing.T) {
+		wantAfter(t, bound+`<group name="system.limits._">
+bx {{ b | to_int }}
+</group>`, "b 99999\nbx 5\n", "E system.limits b "+afterOut+" in item 0 @Default_Input:1")
+	})
+	t.Run("a bound group changes it: its own check", func(t *testing.T) {
+		wantAfter(t, bound+`<group name="system.limits._" yang="am:system/limits">
+bx {{ b | to_int }}
+</group>`, "b 5\nbx 99999\n", "E system.limits._ b "+afterOut+" in item 0 @Default_Input:2")
+	})
+}
+
+// Item 2: cross-entry rules are checked across the entries several
+// groups saved into one list.
+func TestYANGEntriesFromSeveralGroups(t *testing.T) {
+	two := `<group name="system.limits.lim*" yang="am:system/limits/lim">
+la {{ id | to_int }} {{ v | to_int }}
+</group>
+<group name="system.limits.lim*" yang="am:system/limits/lim">
+lb {{ id | to_int }} {{ v | to_int }}
+</group>`
+	t.Run("two bound groups save id 1", func(t *testing.T) {
+		wantAfter(t, two, "la 1 5\nlb 1 6\n",
+			"W system.limits.lim*  1 of 2 entries of list 'lim' in the output repeat the key (id) of an earlier entry (first: item 1 repeats item 0, id=1); YANG requires them to differ @Default_Input:2")
+	})
+	t.Run("different keys", func(t *testing.T) {
+		wantAfter(t, two, "la 1 5\nlb 2 6\n")
+	})
+	t.Run("one group's repeats are its own check's", func(t *testing.T) {
+		wantAfter(t, two, "la 1 5\nla 1 6\nlb 2 6\n",
+			"W system.limits.lim*  1 of 2 records repeat the key (id) of an earlier record (first: item 1 repeats item 0, id=1); if the records are entries of one list instance, YANG requires them to differ @Default_Input:2",
+			"W system.limits.lim*  1 of 3 entries of list 'lim' in the output repeat the key (id) of an earlier entry (first: item 1 repeats item 0, id=1); YANG requires them to differ @Default_Input:2")
+	})
+	t.Run("an unbound group's entry", func(t *testing.T) {
+		wantAfter(t, `<group name="system.limits.lim*" yang="am:system/limits/lim">
+la {{ id | to_int }} {{ v | to_int }}
+</group>
+<group name="system.limits.lim*">
+lb {{ id | to_int }} {{ v | to_int }}
+</group>`, "la 1 5\nlb 1 99999\n",
+			"E system.limits.lim* v Field 'v' value is out of range in item 1 @Default_Input:2",
+			"W system.limits.lim*  1 of 2 entries of list 'lim' in the output repeat the key (id) of an earlier entry (first: item 1 repeats item 0, id=1); YANG requires them to differ @Default_Input:2")
+	})
+}
+
+// Item 3: a non-"**" save to a bound container's map makes a list of
+// entries; each dict entry is checked as an instance, so a bad value in
+// an unbound group's entry is named.
+func TestYANGContainerEntriesChecked(t *testing.T) {
+	wantAfter(t, `<group name="system.limits" yang="am:system/limits">
+b {{ b | to_int }}
+</group>
+<group name="system.limits">
+bx {{ b | to_int }}
+</group>
+<group name="system.limits">
+mx {{ mtu | to_int }}
+</group>`, "b 5\nbx 99999\nmx 7\n",
+		"E system.limits b "+afterOut+" @Default_Input:2",
+		"W system.limits  Container 'limits' is a list of 3 entries in the results at 'system.limits' of input 'Default_Input', where YANG has one instance; not an error, as group 'system.limits', whose records may not be instances of this container, saves records there too @:0")
+}
+
+// #722: "system._._" bound to system puts the records in a list under a
+// stray '_' key: the key is reported with the path's message, and the
+// shape the output has.
+func TestYANGTwoNullSegments(t *testing.T) {
+	// {"system": {"_": [{"_": {}}, {"name": "r1"}]}}
+	wantAfter(t, `<group name="system._._" yang="am:system">
+name {{ name }}
+</group>`, "name r1\n",
+		"W system._._ _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'system._._', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema @:0",
+		`W system._._  The records of group 'system._._' are not at 'system' in the output: the '_' segments of its path put them in a list of 2 entries under the key '_' there, where the YANG node has no '_'; the output there is {"_":[{"_":{}},{"name":"r1"}]}; change the group's path @:0`)
+}
+
+// Item 5: a value another group changed is named at the line that set it,
+// or at none, never at the bound record's line (#717's f1 and h2).
+func TestYANGChangedValueLine(t *testing.T) {
+	t.Run("f1 a sibling '_' group changes a ** child's value", func(t *testing.T) {
+		wantAfter(t, `<group name="system" yang="am:system">
+name {{ name }}
+<group name="/system.limits**" yang="am:system/limits">
+  p {{ p | to_int }}
+</group>
+<group name="/system.limits._">
+  q {{ p | to_int }}
+</group>
+</group>`, "name r1\nx\n  p 5\ny\n  q 99999\n", "E /system.limits**[0] p Field 'p' value is out of range @Default_Input:5")
+	})
+	t.Run("h2 a later '_' group changes a held value", func(t *testing.T) {
+		wantAfter(t, `<group name="system.limits**" yang="am:system/limits">
+mtu {{ mtu | to_int }}
+</group>
+<group name="system.limits._">
+mx {{ mtu | to_int }}
+</group>`, "x\nmtu 5\n\nmx 99999\n", "E system.limits** mtu "+mtuOut+" @Default_Input:4")
+	})
+	t.Run("a sibling in the same tree changes a bound record's value", func(t *testing.T) {
+		wantAfter(t, `<group name="system" yang="am:system">
+name {{ name }}
+<group name="/system.limits" yang="am:system/limits">
+  mtu {{ mtu | to_int }}
+</group>
+<group name="/system.limits._">
+  m {{ mtu | to_int }}
+</group>
+</group>`, "name r1\n  mtu 5\n  m 99999\n", "E /system.limits[0] mtu "+mtuOut+" @Default_Input:3")
+	})
+	t.Run("a value no line captured: no line", func(t *testing.T) {
+		// The macro sets mtu: no match captured the value.
+		wantAfter(t, `<macro>
+def m(d):
+    d["mtu"] = 99999
+    return d
+</macro>
+<group name="system.limits" yang="am:system/limits">
+b {{ b | to_int }}
+</group>
+<group name="system.limits._" macro="m">
+x {{ b | to_int }}
+</group>`, "b 5\nx 6\n", "E system.limits mtu "+mtuOut+" @:0")
+	})
+}
+
+// The checks after the save must scale linearly (see
+// TestParseGroupScalesLinearly for the method): two groups, one bound and
+// one not, save entries into one list.
+func TestYANGAfterSaveScalesLinearly(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing-sensitive; skipped in -short mode")
+	}
+	ct, err := gottp.CompileTemplate(`<group name="system.limits.lim*" yang="am:system/limits/lim">
+la {{ id }} {{ v | to_int }}
+</group>
+<group name="system.limits.lim*">
+lb {{ id }} {{ v | to_int }}
+</group>
+<group name="system.limits._">
+m {{ mtu | to_int }}
+</group>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		smallRows   = 2500
+		largeRows   = smallRows * 8
+		maxSlowdown = 18.0
+		maxLarge    = 20 * time.Second
+	)
+	mod := strings.Replace(afterMod, "leaf id { type uint8; }", "leaf id { type string; }", 1)
+	opts := &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"am": mod}}}
+	measure := func(rows, runs int) time.Duration {
+		var sb strings.Builder
+		for i := 0; i < rows; i++ {
+			fmt.Fprintf(&sb, "la a%d 1\nlb b%d 99999\n", i, i)
+		}
+		sb.WriteString("m 99999\n")
+		in := gottp.Inputs{"Default_Input": sb.String()}
+		best := time.Duration(1<<62 - 1)
+		for i := 0; i < runs; i++ {
+			start := time.Now()
+			res, err := ct.ParseWithValidation(in, nil, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(start); d < best {
+				best = d
+			}
+			if i == 0 && rows == smallRows && len(res.ValidationResults) == 0 {
+				t.Fatal("want the unbound entries' values reported")
+			}
+		}
+		return best
+	}
+	ratio, small, large := bestScalingRatio(t, maxSlowdown, func() (time.Duration, time.Duration) {
+		l := measure(largeRows, 2)
+		return measure(smallRows, 3), l
+	})
+	t.Logf("%d rows: %v; %d rows: %v; ratio %.1fx (linear would be %dx)", smallRows, small, largeRows, large, ratio, largeRows/smallRows)
+	if ratio > maxSlowdown {
+		t.Errorf("checks after the save scaling regressed: %dx more records cost %.1fx more time (limit %.0fx)", largeRows/smallRows, ratio, maxSlowdown)
+	}
+	if large > maxLarge {
+		t.Errorf("%d records took %v, more than %v", largeRows, large, maxLarge)
+	}
+}
