@@ -637,6 +637,21 @@ func (w *walker) fail(s scope, field, msg string) {
 	w.res.Errors = append(w.res.Errors, w.newError(s, field, msg))
 }
 
+// failCount reports an entry count of the list field of s's node
+// (ValidationError.IsCount), at no line; at is the scope of the data node
+// whose check counted it (s's, or the record's above an absent
+// container), which CountedIn names.
+func (w *walker) failCount(s, at scope, field, msg string) {
+	s.noLine = true
+	w.fail(s, field, msg)
+	e := w.res.Errors[len(w.res.Errors)-1]
+	e.count, e.countNode = true, at.schema
+	e.countHolder = at.holder
+	if orig := w.standsFor(at.holder); orig != nil {
+		e.countHolder = orig
+	}
+}
+
 func (w *walker) warn(s scope, field, msg string, once bool) {
 	e := w.newError(s, field, msg)
 	e.once = once
@@ -892,7 +907,7 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			switch {
 			case child.ListAttr != nil:
 				if p.min > 0 && required() {
-					w.fail(s, name, countMessage(name, 0, "fewer", "min-elements", p.min)+s.inItem())
+					w.failCount(s, s, name, countMessage(name, 0, "fewer", "min-elements", p.min)+s.inItem())
 				}
 			case w.v.nonPresence(child):
 				if !w.absentRequires(child) || !required() {
@@ -908,6 +923,10 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 					msg := r.msg
 					if msg == "" {
 						msg = w.requiredMessage(cs.path, r.field)
+					}
+					if r.count {
+						w.failCount(cs, s, r.field, msg+s.inItem())
+						continue
 					}
 					w.fail(cs, r.field, msg+s.inItem())
 				}
@@ -931,10 +950,10 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 				}
 			}
 			if uint64(n) < p.min {
-				w.fail(cs, name, countMessage(name, n, "fewer", "min-elements", p.min)+s.inItem())
+				w.failCount(cs, s, name, countMessage(name, n, "fewer", "min-elements", p.min)+s.inItem())
 			}
 			if uint64(n) > p.max {
-				w.fail(cs, name, countMessage(name, n, "more", "max-elements", p.max)+s.inItem())
+				w.failCount(cs, s, name, countMessage(name, n, "more", "max-elements", p.max)+s.inItem())
 			}
 		}
 	}

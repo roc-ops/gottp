@@ -57,8 +57,40 @@ func LitKeySeg(seg string) (string, bool) {
 
 // PathPlan is PathVarPlan, with the literal segments of segs that the
 // path places at a single-key list's key (#740). Both are nil when the
-// path doesn't match the schema exactly.
+// path doesn't match the schema exactly, except that a literal last
+// segment after the bound list's name keys that list's entry whatever the
+// segments above it are (#746), as a dynamic one does: x.nport.9 bound
+// to system/nport saves the entry keyed 9.
 func (v *Validator) PathPlan(yangPath string, segs []string) (PathKeys, []PathLit) {
+	keys, lits := v.pathPlan(yangPath, segs)
+	if lits != nil {
+		return keys, lits
+	}
+	if own := v.ownLit(yangPath, segs); own != nil {
+		return keys, []PathLit{*own}
+	}
+	return keys, nil
+}
+
+// ownLit is the literal last segment of segs at the key of the list
+// yangPath names, when the segment before it is the list's name, or nil.
+func (v *Validator) ownLit(yangPath string, segs []string) *PathLit {
+	n := len(segs)
+	if n < 2 {
+		return nil
+	}
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil || !entry.IsList() || strings.TrimRight(segs[n-2], "*") != entry.Name {
+		return nil
+	}
+	lit := litAt(entry, segs[n-1], n-1)
+	if lit != nil {
+		lit.Own = true
+	}
+	return lit
+}
+
+func (v *Validator) pathPlan(yangPath string, segs []string) (PathKeys, []PathLit) {
 	keys := v.PathVarPlan(yangPath, segs)
 	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
 	if err != nil || entry == nil {

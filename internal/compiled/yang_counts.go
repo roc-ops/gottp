@@ -48,7 +48,9 @@ import (
 // Not counted here: a group whose path ends in a dynamic segment
 // ("interfaces.{{ name }}"), whose records each have a place of their own,
 // so that the list instance is the dict around them (its entries are
-// counted as the list's, ValidateDynamicEntries, #732); a list under another
+// counted as the list's, ValidateDynamicEntries, #732), or in a literal key
+// of the list it binds ("system.port.p1", whose map is counted the same
+// way, with every other group's entries there, #745); a list under another
 // list, whose instances a group's results don't tell apart; a child
 // group's records (its parent record's list, which the parent's yang=
 // check counts); and itemized groups, whose records aren't saved.
@@ -266,12 +268,38 @@ func staticPath(segs []string) bool {
 }
 
 // countsPlaces reports whether a top group's records are counted per
-// place: it has a yang= path and its path's last segment isn't dynamic.
+// place: it has a yang= path and its path's last segment isn't dynamic,
+// or a literal key of the list it binds (system.port.p1), whose map the
+// own-map check counts as the list's entries, with every other group's
+// entries there (checkOwnDyn, #745).
 func (r *Runtime) countsPlaces(group *compiler.CompiledGroup, segs []string) bool {
 	if r.yangValidator == nil || group.Attributes["yang"] == "" || len(segs) == 0 {
 		return false
 	}
-	return !dynPathVarRe.MatchString(segs[len(segs)-1])
+	return !dynPathVarRe.MatchString(segs[len(segs)-1]) && !r.ownLitLast(group, segs)
+}
+
+// ownLitLast reports whether the last of segs, group's path, is a literal
+// segment at the key of the list group binds (yang.Validator.PathPlan,
+// #740): its records are entries of a map counted by checkOwnDyn.
+func (r *Runtime) ownLitLast(group *compiler.CompiledGroup, segs []string) bool {
+	if v, ok := r.yangOwnLit[group]; ok {
+		return v
+	}
+	own := false
+	if p := group.Attributes["yang"]; p != "" && r.yangValidator != nil && len(segs) > 0 {
+		_, lits := r.yangValidator.PathPlan(p, segs)
+		for _, l := range lits {
+			if l.Own && l.Seg == len(segs)-1 {
+				own = true
+			}
+		}
+	}
+	if r.yangOwnLit == nil {
+		r.yangOwnLit = map[*compiler.CompiledGroup]bool{}
+	}
+	r.yangOwnLit[group] = own
+	return own
 }
 
 // notesPlaces reports whether the places of the records groups save are

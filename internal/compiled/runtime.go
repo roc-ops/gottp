@@ -66,6 +66,9 @@ type Runtime struct {
 	// yangPathLits maps a bound group to its literal path segments at a
 	// single-key list's key, with their keys in the output (#740).
 	yangPathLits map[*compiler.CompiledGroup][]yang.PathLit
+	// yangOwnLit caches, per bound group, whether its path ends in a
+	// literal key of the list it binds (ownLitLast).
+	yangOwnLit map[*compiler.CompiledGroup]bool
 	// yangOwnDyn holds the maps a bound group's last dynamic segment made,
 	// checked as the bound list's entries once every group has saved
 	// (checkOwnDyn), and yangOwnJobs each bound group's first results key.
@@ -1118,6 +1121,10 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		// A top group's list entries are counted per place in the
 		// results (yang_counts.go), not here.
 		counted := j.key == j.group.Name && r.yangCounted[j.group]
+		// A group whose path ends in a literal key of the list it binds:
+		// the map holding its entries is counted once every group has
+		// saved (checkOwnDyn), not its records here (#745).
+		counted = counted || slices.ContainsFunc(r.yangPathLits[j.group], func(l yang.PathLit) bool { return l.Own })
 		// A shaped group's container instances are checked in the
 		// results, after merges (yang_counts.go), not by counting the
 		// records; so are a child's of a bound group, in that group's

@@ -136,6 +136,9 @@ type yangWrites struct {
 	skeleton map[uintptr]map[string]bool
 	items    map[afterPlaceKey][]itemWrite
 	byGroup  map[*compiler.CompiledGroup]*govGroup
+	// counts are the entry counts the checks after the save made
+	// (pruneCounts).
+	counts map[*yang.ValidationError]afterCount
 }
 
 // writes returns the parse's yangWrites, nil when YANG doesn't validate.
@@ -657,6 +660,7 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 		if root == nil {
 			// The parse's last call (a group's outputs checked its places
 			// already): drop what the checks saw and the write log.
+			r.pruneCounts(w)
 			r.relocate(w)
 			w.drop()
 		}
@@ -695,9 +699,87 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 	}
 	acc.merge(r)
 	if root == nil && len(keep) == 0 {
+		r.pruneCounts(w)
 		r.relocate(w)
 		w.drop()
 	}
+}
+
+// afterCount is an entry count the check after the save of place made:
+// its order, and the place.
+type afterCount struct {
+	seq   int
+	place *afterPlace
+}
+
+// noteCount notes e, an entry count, as made by the check after the save
+// of p.
+func (w *yangWrites) noteCount(e *yang.ValidationError, p *afterPlace) {
+	if w.counts == nil {
+		w.counts = map[*yang.ValidationError]afterCount{}
+	}
+	w.counts[e] = afterCount{seq: len(w.counts), place: p}
+}
+
+// pruneCounts leaves each entry count of the parse judged once, on the
+// output as it holds the list once every group (and input) has saved
+// (#741, #745): a count the check of the records made is dropped where a
+// check after the save saw the node it counted in as the same schema node
+// (it counted the list as the output holds it, or found it within its
+// limits); of the checks after the save that counted one list in one
+// node, the nearest bound group's (then the first) is kept. A count no
+// check after the save made is kept: a miss is worse than a duplicate.
+func (r *Runtime) pruneCounts(w *yangWrites) {
+	type countKey struct {
+		holder, node uintptr
+		field        string
+	}
+	keyOf := func(e *yang.ValidationError) (countKey, bool) {
+		h, node := e.CountedIn()
+		if h == nil || node == 0 {
+			return countKey{}, false
+		}
+		return countKey{mapID(r.canonOf(h)), node, e.Field + "\x00" + e.Message}, true
+	}
+	best := map[countKey]*yang.ValidationError{}
+	for e, c := range w.counts {
+		k, ok := keyOf(e)
+		if !ok {
+			continue
+		}
+		b, seen := best[k]
+		if !seen {
+			best[k] = e
+			continue
+		}
+		bc := w.counts[b]
+		if c.place.nesting > bc.place.nesting || (c.place.nesting == bc.place.nesting && c.seq < bc.seq) {
+			best[k] = e
+		}
+	}
+	drop := func(e *yang.ValidationError) bool {
+		if !e.IsCount() {
+			return false
+		}
+		if _, after := w.counts[e]; after {
+			k, ok := keyOf(e)
+			return ok && best[k] != e
+		}
+		h, node := e.CountedIn()
+		return h != nil && node != 0 && w.afterSawAs(r.canonOf(h), node)
+	}
+	for _, res := range r.validationResults {
+		if res == nil {
+			continue
+		}
+		n := len(res.Errors)
+		res.Errors = slices.DeleteFunc(res.Errors, drop)
+		res.Warnings = slices.DeleteFunc(res.Warnings, drop)
+		if n > 0 && len(res.Errors) == 0 {
+			res.Valid = true
+		}
+	}
+	w.counts = nil
 }
 
 // drop forgets, once every place is checked, what the checks saw (copies
@@ -765,12 +847,22 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		// one of those (or an earlier governed place's) saw there is not
 		// reported again (yang_governed.go).
 		keepIt := func(e *yang.ValidationError) bool {
+			if e.IsCount() && !p.gov {
+				// An entry count is judged here, on the output once
+				// every group has saved, not by the check of the records
+				// (#741): pruneCounts drops that check's copy.
+				w.noteCount(e, p)
+				return true
+			}
 			if !r.newAfterSave(w, e, p.path, place, items, nullHeld) {
 				return false
 			}
 			if p.gov {
 				if r.afterSeen(w, e, items) || r.govCovered(w, e) {
 					return false
+				}
+				if e.IsCount() {
+					w.noteCount(e, p)
 				}
 				e.Message += r.govNote(w, p, e, items)
 				if h := e.Holder(); e.Line == 0 && h != nil && r.isPathVar(h, e.Field) {

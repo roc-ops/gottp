@@ -56,6 +56,12 @@ type ValidationError struct {
 	list *yang.Entry
 	// val is the scalar value the check saw (with scalar).
 	val interface{}
+	// count is set on an entry count (IsCount), and countHolder and
+	// countNode are the data node whose check counted it and its schema
+	// node (CountedIn).
+	count       bool
+	countHolder map[string]interface{}
+	countNode   *yang.Entry
 }
 
 // Error implements the error interface
@@ -92,6 +98,22 @@ func (r *ValidationResult) HasWarnings() bool {
 // finding about no one data node (a count, a level error, repeated keys
 // across records).
 func (e *ValidationError) Holder() map[string]interface{} { return e.holder }
+
+// IsCount reports whether the finding is a list's or leaf-list's entry
+// count against its min-elements or max-elements, made by the check of a
+// data node that holds the list (or lacks it). Such a count is judged on
+// the output once every group has saved (#741): the runtime drops a check
+// of the records' copy where the check after the save counted the same
+// node. A count has no line: no one line's captured text is the count.
+func (e *ValidationError) IsCount() bool { return e.count }
+
+// CountedIn is, for a count (IsCount), the data node whose check counted
+// it (the node holding the list, or, for a list under an absent container,
+// the node above the container) and the identity of its schema node, as
+// RecordOptions.Visit gives them; nil and 0 when not known.
+func (e *ValidationError) CountedIn() (map[string]interface{}, uintptr) {
+	return e.countHolder, entryID(e.countNode)
+}
 
 // UniqueLeaves are, for a finding about entries of a list that repeat its
 // key or a unique statement's values, the paths of those leaves from an

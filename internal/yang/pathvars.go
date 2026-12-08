@@ -441,6 +441,7 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 		es.ent, es.entWhole = firstMap(val), true
 		es.noLine = es.ent == nil
 		w.fail(es, outKey, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", outKey, ks.labels[i], jsonKind(val)))
+		w.mergedKeys(s, entry, val, ks.labels[i])
 	}
 	w.keyed = ks
 	w.checkUnique(s, outKey, entry, entries, indices, false)
@@ -464,6 +465,43 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 	w.finishDupWarnings()
 	w.res.Warnings = dedupeOnce(w.res.Warnings)
 	return w.res
+}
+
+// mergedKeys reports, for val, the records a list holds at the key k of a
+// map whose keys are the list entry's keys (several records saved at one
+// key, #748), each record whose key leaf holds another value than k,
+// both read as the leaf's type (sameKey): the output keys them all by k.
+// Each is at the line that captured the key leaf, or none. A value not of
+// the leaf's type is reported by its record's own check.
+func (w *walker) mergedKeys(s scope, entry *yang.Entry, val interface{}, k string) {
+	l, ok := val.([]interface{})
+	keys := keyNames(entry)
+	if !ok || len(keys) != 1 {
+		return
+	}
+	leaf, ok := lookupChild(entry, keys[0])
+	if !ok {
+		return
+	}
+	for _, x := range l {
+		m, ok := x.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		own, has := m[keys[0]]
+		if !has {
+			continue
+		}
+		switch own.(type) {
+		case map[string]interface{}, []interface{}, nil:
+			continue
+		}
+		if same, ok := w.v.sameKey(call.Str(own), k, leaf); ok && !same {
+			ds := s
+			ds.schema, ds.holder, ds.ent, ds.entPath, ds.noLine = entry, m, m, nil, false
+			w.fail(ds, keys[0], litDiffMessage(keys[0], call.Str(own), k))
+		}
+	}
 }
 
 // keyedSet is the entries of a map a dynamic path segment made, in key

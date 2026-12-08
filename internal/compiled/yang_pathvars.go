@@ -30,6 +30,11 @@ var wholeVarSegRe = regexp.MustCompile(`^\{\{\s*(\S+?)\s*\}\}(\**)$`)
 type dynKeyMap struct {
 	name string
 	vals map[string]interface{}
+	// bound is set when a bound group's path placed the segment that
+	// named the map (name is that key leaf): an unbound group's segment
+	// saving into the same map, whose variable may be named otherwise,
+	// makes entries of the same list and keeps the name (#748).
+	bound bool
 }
 
 // dynEntry is the key leaf (name) and the variable (varName) whose value
@@ -178,10 +183,19 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 			}
 		}
 		d := r.yangDynKeys.at(holder)
-		if d == nil {
-			d = &dynKeyMap{name: key, vals: map[string]interface{}{}}
+		switch {
+		case d == nil:
+			d = &dynKeyMap{name: key, vals: map[string]interface{}{}, bound: owner != nil}
 			r.yangDynKeys.set(holder, d)
-		} else if d.name != key {
+		case d.name == key:
+			d.bound = d.bound || owner != nil
+		case owner == nil && d.bound:
+			// An unbound group's key in a bound group's map: an entry of
+			// the same list, keyed by the bound path's key leaf (#748).
+		case owner != nil && !d.bound && d.name != "":
+			// A bound path names the map an unbound one made first.
+			d.name, d.bound = key, true
+		default:
 			d.name = ""
 		}
 		if _, seen := d.vals[parts[i].key]; !seen {
@@ -537,12 +551,22 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 		now = append(now, o)
 	}
 	r.yangOwnDyn = keep
+	// A map that several groups' literal last segments made
+	// (system.mport.1, system.mport.2) is one list instance, checked
+	// once, by the first of them (#745).
+	litDone := map[uintptr]bool{}
 	for _, o := range now {
 		if _, ok := r.yangOwnJobs[o.group]; !ok {
 			continue
 		}
 		if m, ok := o.container[o.key].(map[string]interface{}); !ok || mapID(m) != mapID(o.holder) {
 			continue
+		}
+		if slices.ContainsFunc(r.yangPathLits[o.group], func(l yang.PathLit) bool { return l.Own }) {
+			if litDone[mapID(o.holder)] {
+				continue
+			}
+			litDone[mapID(o.holder)] = true
 		}
 		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: o.nesting})
 		if len(res.Errors)+len(res.Warnings) > 0 {
