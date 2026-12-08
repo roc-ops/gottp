@@ -137,13 +137,23 @@ type RecordOptions struct {
 	// node doesn't define is checked against the key leaf PathKeys maps
 	// it to (#713, pathvars.go).
 	PathVar func(holder map[string]interface{}, field string) bool
+	// HeldPathValue, when set, reports the path value of the variable
+	// field that the caller didn't put back into the record holder,
+	// because holder holds field already (a "**" record merged into a
+	// dict that has it): the field is the output's, and the value is the
+	// key the record was saved at. Where the path places the variable at
+	// the bound list's own key under another name, that key leaf is set
+	// from it (#732).
+	HeldPathValue func(holder map[string]interface{}, field string) (interface{}, bool)
 	// PathKeys maps the group's path variables to the key leaf of the
 	// list above the node their segment is the key of (PathVarPlan).
 	PathKeys PathKeys
 	// DynamicKeys, when set, reports for a map in the data that a group's
-	// dynamic path segment made, the variable the segment holds and its
-	// value for each key of the map. At a list node keyed by that
-	// variable, the map is the list's entries (#713, pathvars.go).
+	// dynamic path segment made, the key leaf the segment fills (the
+	// variable, unless a bound group's path places it at a key leaf of
+	// another name, #732) and the variable's value for each key of the
+	// map. At a list node keyed by that leaf, the map is the list's
+	// entries (#713, pathvars.go).
 	DynamicKeys func(m map[string]interface{}) (name string, values map[string]interface{}, ok bool)
 	// LocateIn, when set, locates field of the data node holder (by
 	// identity), for the findings in an entry of a DynamicKeys map: the
@@ -187,7 +197,7 @@ type RecordOptions struct {
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, pathKeys: o.PathKeys, dynKeys: o.DynamicKeys, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, dynKeys: o.DynamicKeys, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -340,6 +350,7 @@ type walker struct {
 	// from a path variable named otherwise, with that variable, which
 	// locates them (pathvars.go).
 	pathVar   func(holder map[string]interface{}, field string) bool
+	heldPath  func(holder map[string]interface{}, field string) (interface{}, bool)
 	pathKeys  PathKeys
 	dynKeys   func(m map[string]interface{}) (string, map[string]interface{}, bool)
 	locIn     func(holder map[string]interface{}, path []PathStep, field string) (Position, bool)
@@ -886,8 +897,10 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			if m, ok := value.(map[string]interface{}); ok {
 				if keyed, ok := w.keyedEntries(m, child); ok {
 					// A count over a dynamic map's entries: no line
-					// holds it (#713).
-					n, cs.noLine = len(keyed.values), true
+					// holds it (#713). A bound group whose path made
+					// the map counts them too (ValidateDynamicEntries,
+					// #732): this copy is then dropped.
+					n, cs.noLine, cs.secondary = len(keyed.values), true, true
 				}
 			}
 			if uint64(n) < p.min {

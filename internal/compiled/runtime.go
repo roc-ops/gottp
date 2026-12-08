@@ -55,14 +55,22 @@ type Runtime struct {
 	// values put back into it, and yangDynKeys the maps a dynamic path
 	// segment made (yang_pathvars.go).
 	yangRestored mapTable[[]string]
+	// yangHeld holds, per record YANG validates, the path values not put
+	// back because it holds a field of that name (isHeldPathValue).
+	yangHeld     mapTable[map[string]interface{}]
 	yangDynKeys  mapTable[*dynKeyMap]
 	yangDynEntry mapTable[*dynEntry]
 	// yangPathKeys maps a bound group to its path variables that are the
 	// key of a list above its node (yang.Validator.PathVarPlan).
 	yangPathKeys map[*compiler.CompiledGroup]yang.PathKeys
 	// yangOwnDyn holds the maps a bound group's last dynamic segment made,
-	// checked as the bound list's entries (checkOwnDynKeys).
-	yangOwnDyn []ownDyn
+	// checked as the bound list's entries once every group has saved
+	// (checkOwnDyn), and yangOwnJobs each bound group's first results key.
+	yangOwnDyn  []ownDyn
+	yangOwnJobs map[*compiler.CompiledGroup]ownJob
+	// yangSavedIn holds, per bound group, the results roots it saved
+	// records in (noteSavedIn).
+	yangSavedIn map[*compiler.CompiledGroup]map[uintptr]bool
 	// yangNull holds the dicts with a "_" key a null segment of a group's
 	// path made, and nullChecks the checks of such keys pending
 	// (yang_nullkey.go).
@@ -1093,11 +1101,12 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 	if r.yangValidator == nil {
 		return
 	}
-	keys := map[*compiler.CompiledGroup]ownJob{}
-	defer r.checkOwnDynKeys(keys)
 	for _, j := range jobs {
-		if _, ok := keys[j.group]; !ok {
-			keys[j.group] = ownJob{key: j.key, nesting: j.nesting}
+		if _, ok := r.yangOwnJobs[j.group]; !ok {
+			if r.yangOwnJobs == nil {
+				r.yangOwnJobs = map[*compiler.CompiledGroup]ownJob{}
+			}
+			r.yangOwnJobs[j.group] = ownJob{key: j.key, nesting: j.nesting}
 		}
 		// A top group's list entries are counted per place in the
 		// results (yang_counts.go), not here.
@@ -1110,7 +1119,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		o := yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, PathKeys: r.yangPathKeys[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}
 		r.checkOptions(&o, j.group)
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, o))
 		if r.yangValidated != nil {
@@ -1402,11 +1411,12 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	if saved {
 		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr, pre)
 		fs.r.noteAfterPlace(fs.group, fs.group.Name, fs.group.Attributes["yang"], 0, fs.results, parts)
-		var own *compiler.CompiledGroup
+		var bound []boundPath
 		if fs.yang {
-			own = fs.group
+			bound = []boundPath{{g: fs.group, n: len(fs.segs), key: fs.group.Name}}
+			fs.r.noteSavedIn(fs.group, fs.results)
 		}
-		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, own)
+		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, bound)
 	}
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)

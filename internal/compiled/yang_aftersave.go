@@ -602,6 +602,8 @@ func hasNullSegment(parts []pathPart) bool {
 // checkAfterSave checks the places noted in the results map root (every
 // place when root is nil) as they are in the output, and forgets them.
 func (r *Runtime) checkAfterSave(root map[string]interface{}) {
+	// A bound group's own dynamic map, as the output holds it (#732).
+	r.checkOwnDyn(root)
 	w := r.yangW
 	if w == nil {
 		return
@@ -672,7 +674,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	run := func(data interface{}, items []map[string]interface{}) {
 		o := yang.RecordOptions{
 			Counted: true, Shaped: true, OneInstance: true,
-			NullKey: r.nullKeyMessage, PathVar: r.isPathVar, PathKeys: r.yangPathKeys[p.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: p.nesting,
+			NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[p.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: p.nesting,
 			Loc: func(item int, field string) (yang.Position, bool) {
 				if field != "" || item < 0 || item >= len(items) {
 					return yang.Position{}, true // no line

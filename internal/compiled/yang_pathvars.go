@@ -1,6 +1,7 @@
 package compiled
 
 import (
+	"fmt"
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/yang"
 	"regexp"
@@ -21,19 +22,22 @@ import (
 // else, with its formatter.
 var wholeVarSegRe = regexp.MustCompile(`^\{\{\s*(\S+?)\s*\}\}(\**)$`)
 
-// dynKeyMap is what a map a dynamic path segment made holds: the segment's
-// variable, and its value for each key of the map. name is "" when two
-// segments with different variables made keys in it.
+// dynKeyMap is what a map a dynamic path segment made holds: the key leaf
+// the segment fills (a bound group's path places it, PathVarPlan), or
+// else the segment's variable, and the variable's value for each key of
+// the map. name is "" when two segments that fill different keys made
+// keys in it.
 type dynKeyMap struct {
 	name string
 	vals map[string]interface{}
 }
 
-// dynEntry is the variable whose value keys an entry of a map a dynamic
-// segment made, and the record whose save made the entry.
+// dynEntry is the key leaf (name) and the variable (varName) whose value
+// keys an entry of a map a dynamic segment made, and the record whose
+// save made the entry.
 type dynEntry struct {
-	name string
-	rec  *smRecord
+	name, varName string
+	rec           *smRecord
 }
 
 // pathVarsChecked is the variables of the path segs that YANG validates
@@ -104,10 +108,14 @@ func (r *Runtime) pathVarValues(segs []string, m, vars map[string]interface{}) m
 // so a finding about the entry's key is located where that record
 // captured it (locateIn).
 //
-// own is the saving group when it is bound: a map its last segment made
-// at the list it binds is checked as that list's entries
-// (yangOwnDyn, checkOwnDynKeys).
-func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}, smr *smRecord, own *compiler.CompiledGroup) {
+// bound is the bound groups whose path segs begins with, deepest first
+// (the saving group, when bound, and the bound groups above it): a
+// segment is the key leaf the deepest one covering it places it at
+// (PathVarPlan), whatever the variable's name, so a map is noted under
+// that leaf even when an unbound group below saved the record (#732). A
+// map the last segment of such a group's path made at the list it binds
+// is checked as that list's entries (yangOwnDyn, checkOwnDyn).
+func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}, smr *smRecord, bound []boundPath) {
 	if len(vals) == 0 || len(segs) != len(parts) {
 		return
 	}
@@ -127,26 +135,42 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 		if _, ok := holder[parts[i].key]; !ok {
 			continue
 		}
+		// The map's entries are keyed by the key leaf the bound group's
+		// path places the segment at, whatever the variable's name
+		// (PathVarPlan), else by the variable (#732).
+		key := sub[1]
+		var owner *boundPath
+		for b := range bound {
+			if bound[b].n > i {
+				owner = &bound[b]
+				break
+			}
+		}
+		if owner != nil {
+			if k := r.yangPathKeys[owner.g].KeyAt(sub[1], i); k != "" {
+				key = k
+			}
+		}
 		d := r.yangDynKeys.at(holder)
 		if d == nil {
-			d = &dynKeyMap{name: sub[1], vals: map[string]interface{}{}}
+			d = &dynKeyMap{name: key, vals: map[string]interface{}{}}
 			r.yangDynKeys.set(holder, d)
-		} else if d.name != sub[1] {
+		} else if d.name != key {
 			d.name = ""
 		}
 		if _, seen := d.vals[parts[i].key]; !seen {
 			d.vals[parts[i].key] = v
 		}
-		if own != nil && i == len(segs)-1 {
+		if owner != nil && i == owner.n-1 {
 			container := root
 			if i > 1 {
 				container = lastMapAt(root, parts[:i-1])
 			}
-			r.noteOwnDyn(own, holder, container)
+			r.noteOwnDyn(*owner, root, holder, container, parts[i-1].key)
 		}
 		if smr != nil {
 			if entry := lastMapAt(root, parts[:i+1]); entry != nil && r.yangDynEntry.at(entry) == nil {
-				r.yangDynEntry.set(entry, &dynEntry{name: sub[1], rec: smr})
+				r.yangDynEntry.set(entry, &dynEntry{name: key, varName: sub[1], rec: smr})
 			}
 		}
 	}
@@ -179,6 +203,37 @@ func (r *Runtime) notePathVars(list, recs []map[string]interface{}) {
 			r.yangRestored.set(m, added)
 		}
 	}
+}
+
+// noteHeldPathValues notes, for each record of recs (validated as the map
+// of list at its index), the path values pv holds for it that weren't
+// put back because the record holds a field of that name (yangHeld).
+func (r *Runtime) noteHeldPathValues(pv pathValues, list, recs []map[string]interface{}) {
+	for i, m := range recs {
+		if i >= len(list) {
+			break
+		}
+		var held map[string]interface{}
+		for k, v := range pv.of(m) {
+			if _, ok := m[k]; ok {
+				if held == nil {
+					held = map[string]interface{}{}
+				}
+				held[k] = v
+			}
+		}
+		if held != nil {
+			r.yangHeld.set(list[i], held)
+		}
+	}
+}
+
+// heldPathValue is RecordOptions.HeldPathValue: the path value of field
+// that the record holder holds a field of that name in place of
+// (noteHeldPathValues).
+func (r *Runtime) heldPathValue(holder map[string]interface{}, field string) (interface{}, bool) {
+	v, ok := r.yangHeld.at(holder)[field]
+	return v, ok
 }
 
 // isPathVar is RecordOptions.PathVar: field of holder is a path value put
@@ -220,11 +275,18 @@ func (r *Runtime) locateIn(holder map[string]interface{}, path []yang.PathStep, 
 	}
 	if rec == nil {
 		if d := r.yangDynEntry.at(holder); d != nil && len(path) == 0 && field == d.name {
-			return d.rec.position(field)
+			return d.rec.position(d.varName)
 		}
 		return yang.Position{}, false
 	}
 	if depth == len(path) {
+		if d := r.yangDynEntry.at(node); d != nil && field == d.name && d.varName != field {
+			if _, held := node[field]; !held {
+				// The entry's key leaf, which the record captured under
+				// another name (#732).
+				return rec.position(d.varName)
+			}
+		}
 		if w := r.yangW; w != nil && field != "" {
 			// A value a later save merged into the record's map: at the
 			// line that wrote it, or none, never the record's (#733
@@ -238,48 +300,145 @@ func (r *Runtime) locateIn(holder map[string]interface{}, path []yang.PathStep, 
 	return rec.position(path[depth].Key)
 }
 
+// boundPath is a bound group, the number of segments of its path, and,
+// for the record being saved, the group's key in the validation results
+// (a child's names its parent record) and its nesting in its template.
+type boundPath struct {
+	g       *compiler.CompiledGroup
+	n       int
+	key     string
+	nesting int
+}
+
 // noteOwnDyn notes holder, a map the last segment of the bound group g's
-// path made keys in (noteDynKeys), once.
-func (r *Runtime) noteOwnDyn(g *compiler.CompiledGroup, holder, container map[string]interface{}) {
+// path made keys in (noteDynKeys), under key in container, in the results
+// root, once.
+func (r *Runtime) noteOwnDyn(b boundPath, root, holder, container map[string]interface{}, key string) {
 	for _, o := range r.yangOwnDyn {
-		if o.group == g && mapID(o.holder) == mapID(holder) {
+		if o.group == b.g && mapID(o.holder) == mapID(holder) {
 			return
 		}
 	}
-	r.yangOwnDyn = append(r.yangOwnDyn, ownDyn{group: g, holder: holder, container: container})
+	r.yangOwnDyn = append(r.yangOwnDyn, ownDyn{group: b.g, root: mapID(root), holder: holder, container: container, key: key, resKey: b.key, nesting: b.nesting})
 }
 
-// ownDyn is a map a bound group's last path segment made keys in, and
-// the map that holds it (container).
+// ownDyn is a map a bound group's last path segment made keys in, the
+// map that holds it (container) under key, and the results it is in.
 type ownDyn struct {
 	group             *compiler.CompiledGroup
+	root              uintptr
 	holder, container map[string]interface{}
+	key               string
+	// resKey and nesting are the group's results key for the record the
+	// map is in (the count has no line: the key names that record) and
+	// its nesting.
+	resKey  string
+	nesting int
 }
 
-// checkOwnDynKeys checks each map a bound group's last dynamic segment
-// made at the list the group binds as that list's entries
-// (yang.Validator.ValidateDynamicEntries: their keys and unique
-// constraints), adding the findings to the group's results at the first
-// of its keys in jobs (named after the group, at its nesting), and
-// forgets the maps.
-func (r *Runtime) checkOwnDynKeys(keys map[*compiler.CompiledGroup]ownJob) {
+// checkOwnDyn checks each map a bound group's last dynamic segment made
+// at the list the group binds, in the results root (every one when root
+// is nil), as that list's entries (yang.Validator.ValidateDynamicEntries:
+// their keys, unique constraints and count), and forgets them. It runs
+// once every group has saved (checkAfterSave), so the map is checked as
+// the output holds it, whichever groups saved into it (#732 review). The
+// findings go to the group's results at its first key (named after the
+// group, at its nesting); a map the output no longer holds there is not
+// checked.
+func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
+	if len(r.yangOwnDyn) == 0 {
+		return
+	}
+	var now, keep []ownDyn
 	for _, o := range r.yangOwnDyn {
-		job, ok := keys[o.group]
-		if !ok {
+		if root != nil && o.root != mapID(root) {
+			keep = append(keep, o)
 			continue
 		}
-		key := job.key
-		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: job.nesting})
+		now = append(now, o)
+	}
+	r.yangOwnDyn = keep
+	for _, o := range now {
+		if _, ok := r.yangOwnJobs[o.group]; !ok {
+			continue
+		}
+		if m, ok := o.container[o.key].(map[string]interface{}); !ok || mapID(m) != mapID(o.holder) {
+			continue
+		}
+		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: o.nesting})
 		if len(res.Errors)+len(res.Warnings) > 0 {
-			r.validationResults[key] = yang.MergeResults(r.validationResults[key], res)
+			r.validationResults[o.resKey] = yang.MergeResults(r.validationResults[o.resKey], res)
 		}
 	}
-	r.yangOwnDyn = nil
 }
 
-// ownJob is a group's first results key in a validateYANG run, and its
-// nesting, for checkOwnDynKeys.
+// ownJob is a group's first results key in the validation, and its
+// nesting, for checkOwnDyn.
 type ownJob struct {
 	key     string
 	nesting int
+}
+
+// ownDynSplit is why the map o may not hold every entry of its list's
+// instance, for its min-elements (yang.Validator.ValidateDynamicEntries),
+// or "": another group of the template that binds the same list saved
+// records elsewhere in the same results (all the maps noted, all), not
+// only into o's map. Under a bound group, whose check of
+// its record counts the map as the whole list too, it is "".
+func (r *Runtime) ownDynSplit(o ownDyn, all []ownDyn) string {
+	g := o.group
+	if r.yangListsOf().underBound[g] || r.compiled == nil {
+		return ""
+	}
+	id := r.yangValidator.SchemaNodeID(g.Attributes["yang"])
+	var other string
+	var visit func(c *compiler.CompiledGroup)
+	visit = func(c *compiler.CompiledGroup) {
+		if other != "" {
+			return
+		}
+		if p := c.Attributes["yang"]; c != g && p != "" && r.yangValidator.SchemaNodeID(p) == id && r.savesElsewhere(c, o, all) {
+			other = c.Name
+			return
+		}
+		for _, x := range c.Groups {
+			visit(x)
+		}
+	}
+	for _, c := range r.compiled.Groups {
+		visit(c)
+	}
+	if other == "" {
+		return ""
+	}
+	return fmt.Sprintf("group '%s' binds this list too", other)
+}
+
+// savesElsewhere reports whether group c saved records anywhere but the
+// map o holds, in o's results: into another map its path's last segment
+// made there, or, when it made none there, anywhere there.
+func (r *Runtime) savesElsewhere(c *compiler.CompiledGroup, o ownDyn, all []ownDyn) bool {
+	made := false
+	for _, x := range all {
+		if x.group != c || x.root != o.root {
+			continue // another input's results are another output
+		}
+		made = true
+		if mapID(x.holder) != mapID(o.holder) {
+			return true
+		}
+	}
+	return !made && r.yangSavedIn[c][o.root]
+}
+
+// noteSavedIn notes that the bound group g saved a record in the results
+// root (savesElsewhere).
+func (r *Runtime) noteSavedIn(g *compiler.CompiledGroup, root map[string]interface{}) {
+	if r.yangSavedIn == nil {
+		r.yangSavedIn = map[*compiler.CompiledGroup]map[uintptr]bool{}
+	}
+	if r.yangSavedIn[g] == nil {
+		r.yangSavedIn[g] = map[uintptr]bool{}
+	}
+	r.yangSavedIn[g][mapID(root)] = true
 }

@@ -783,11 +783,10 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder, t.r.writes(), tg.cg); !saved || err != nil {
 		return err
 	}
-	var own *compiler.CompiledGroup
 	if tg.yang != "" {
-		own = tg.cg
+		t.r.noteSavedIn(tg.cg, t.results)
 	}
-	t.r.noteDynKeys(t.results, tg.path, parts, dynVals, smr, own)
+	t.r.noteDynKeys(t.results, tg.path, parts, dynVals, smr, t.boundPaths(tg))
 	t.mergedYANG.hint(t.results, parts, m, tg)
 	noteYANG := true
 	if merges {
@@ -1747,4 +1746,21 @@ func mergeRecursively(element, data map[string]interface{}, ik *IntKeys, ko *key
 		element[k] = v
 	}
 	return nil
+}
+
+// boundPaths is the bound groups whose path tg's path begins with,
+// deepest first: tg and the groups above it, up to an outside group,
+// whose path is its own, each with its results key for the record being
+// saved (noteDynKeys).
+func (t *treeRun) boundPaths(tg *treeGroup) []boundPath {
+	var out []boundPath
+	for x := tg; x != nil; x = x.parent {
+		if x.yang != "" {
+			out = append(out, boundPath{g: x.cg, n: len(x.path), key: t.yangKey(x), nesting: x.nesting()})
+		}
+		if x.abs {
+			break
+		}
+	}
+	return out
 }
