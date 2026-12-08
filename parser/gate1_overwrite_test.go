@@ -259,11 +259,23 @@ func TestGate1MergeOverwrittenMergeWithLast(t *testing.T) {
 			"interface e1\n ip address 192.0.2.1\n description b\n alias c\n", 3, 6, "ifs[0].desc", `"c"`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fs := overwrites(t, gate1(t, humanMade, c.tmpl, map[string]string{"s": c.sample}))
+			res := gate1(t, humanMade, c.tmpl, map[string]string{"s": c.sample})
+			fs := overwrites(t, res, parser.RuleMergeWithLast)
 			if len(fs) != 1 {
 				t.Fatalf("want one merge-overwritten failure, got:\n%s", describe(fs))
 			}
 			wantOverwrite(t, fs[0], c.line, c.tline, c.path, `"b"`, c.by)
+			// "list": line 2's "a", which description b replaced, is
+			// merge-with-last's (#719); "restored": the output has "a".
+			wl := withLasts(t, res, parser.RuleMergeOverwritten)
+			if name == "list" {
+				if len(wl) != 1 {
+					t.Fatalf("want one merge-with-last failure, got:\n%s", describe(wl))
+				}
+				wantWithLast(t, wl[0], 2, 3, "ifs[0].desc", `"a"`, `"b"`)
+			} else if len(wl) != 0 {
+				t.Errorf("want no merge-with-last failure, got:\n%s", describe(wl))
+			}
 		})
 	}
 }
@@ -367,5 +379,22 @@ func TestGate1MergeOverwrittenCopyMacroSilent(t *testing.T) {
 	tmpl := "<macro>\ndef cp(d):\n    d[\"speed\"] = d[\"bw\"]\n    return d\n</macro>\n<group name=\"_\" macro=\"cp\">\nspeed {{ speed }}\nbw {{ bw }}\n</group>\n<group name=\"_\">\nx {{ speed }}\n</group>\n"
 	if fs := overwrites(t, gate1(t, humanMade, tmpl, map[string]string{"s": "speed 10\nbw 99\nx 77\n"})); len(fs) != 0 {
 		t.Errorf("want no merge-overwritten failure, got:\n%s", describe(fs))
+	}
+}
+
+// A macro copies the captured value into a nested list/dict: the output
+// holds the lost value there, so no line is reported (#730 review 1).
+// Python TTP 0.10.1 saves {"speed": "77", "meta": [{"orig": "10"}]} and
+// {"speed": "77", "meta": {"bw": "99"}}.
+func TestGate1MergeOverwrittenNestedCopySilent(t *testing.T) {
+	for name, c := range map[string]struct{ tmpl, sample string }{
+		"by name": {"<macro>\ndef m(d):\n    d[\"meta\"] = [{\"orig\": d[\"speed\"]}]\n    return d\n</macro>\n<group name=\"_\" macro=\"m\">\nspeed {{ speed }}\n</group>\n<group name=\"_\">\nx {{ speed }}\n</group>\n", "speed 10\nx 77\n"},
+		"renamed": {"<macro>\ndef m(d):\n    d[\"meta\"] = {\"bw\": d[\"bw\"]}\n    d[\"speed\"] = d.pop(\"bw\")\n    return d\n</macro>\n<group name=\"_\" macro=\"m\">\nspeed {{ speed }}\nbw {{ bw }}\n</group>\n<group name=\"_\">\nx {{ speed }}\n</group>\n", "speed 10\nbw 99\nx 77\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if fs := overwrites(t, gate1(t, humanMade, c.tmpl, map[string]string{"s": c.sample})); len(fs) != 0 {
+				t.Errorf("want no merge-overwritten failure, got:\n%s", describe(fs))
+			}
+		})
 	}
 }
