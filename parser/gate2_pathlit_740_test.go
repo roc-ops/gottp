@@ -33,6 +33,8 @@ const litSchema = `module example-os-1-2-3-a-show-interfaces-brief {
       container stats { leaf rx { type int16; } }
     }
     list mport { key id; max-elements 1; leaf id { type uint8; } leaf mtu { type int16; } }
+    list rng { key id; leaf id { type uint8 { range "1..10"; } } leaf mtu { type int16; } }
+    list pt { key id; leaf id { type string { pattern '[a-z].*'; } } leaf mtu { type int16; } }
     list mk { key "a b"; leaf a { type string; } leaf b { type string; } leaf mtu { type int16; } }
   }
 }
@@ -390,4 +392,49 @@ host {{ name }}
 			wantOnlyFailure(t, res, tc.group, "id", "List key 'id' is '8', but the path segment '9' keys this entry in the output", 2)
 		})
 	}
+}
+
+// Re-review d: a segment that fails its key leaf (type, range or pattern)
+// is named, at no line, also when the record holds the key leaf with
+// another value: the output holds the segment as the key. The
+// disagreement is reported too, at the line that captured the field,
+// where both are values of the key leaf's type.
+func TestGate2LiteralKeyBadSegmentBehindMismatch(t *testing.T) {
+	for _, tc := range []struct{ list, key, conv, val, msg string }{
+		{"nport", "999", " | to_int", "3", "Field 'id' value is out of range"},
+		{"rng", "20", " | to_int", "3", "Field 'id' value is out of range"},
+		{"pt", "11", "", "x1", "pattern"},
+	} {
+		t.Run(tc.list, func(t *testing.T) {
+			group := "system." + tc.list + "." + tc.key
+			tmpl := `<group name="` + group + `" yang="` + pvSys + `/` + tc.list + `">
+again {{ id` + tc.conv + ` }} {{ mtu | to_int }}
+</group>
+`
+			res := gate2(t, fixture{template: tmpl, schema: litSchema, samples: map[string]string{"a": "again " + tc.val + " 6\n"}})
+			wantLitAndMismatch(t, res, group, tc.msg, "List key 'id' is '"+tc.val+"', but the path segment '"+tc.key+"' keys this entry in the output", 1)
+		})
+	}
+	t.Run("unbound child under a bound parent", func(t *testing.T) {
+		tmpl := `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="rng.20">
+  again {{ id | to_int }} {{ mtu | to_int }}
+</group>
+</group>
+`
+		res := gate2(t, fixture{template: tmpl, schema: litSchema, samples: map[string]string{"a": "host r1\n  again 3 6\n"}})
+		wantLitAndMismatch(t, res, "system", "Field 'id' value is out of range", "List key 'id' is '3', but the path segment '20' keys this entry in the output", 2)
+	})
+}
+
+// wantLitAndMismatch wants exactly two findings from group about id: one
+// mentioning litMsg at no line, and the disagreement mismatch at line.
+func wantLitAndMismatch(t *testing.T, res *parser.Gate2Result, group, litMsg, mismatch string, line int) {
+	t.Helper()
+	if len(res.Failures) != 2 {
+		t.Fatalf("want two findings, got:\n%s", describe(res.Failures))
+	}
+	wantOnlyFindingAt(t, res, group, "id", litMsg, 0)
+	wantOnlyFindingAt(t, res, group, "id", mismatch, line)
 }
