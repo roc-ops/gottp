@@ -24,12 +24,14 @@ import (
 //     list's entries (the runtime notes it with RecordOptions.DynamicKeys).
 //
 // A literal segment is template text, not captured: a finding about its
-// value has no line. Only a list with one key is keyed by one segment;
-// at a list with several keys a literal segment is no key, as for a
-// dynamic one, and is judged as before.
+// value has no line. A list with one key is keyed by one segment; a list
+// with several keys by one segment per key, in the order of its key
+// statement (two.1.x for key "a c", #744). A single segment at a list
+// with several keys is no key, as for a dynamic one, and is judged as
+// before.
 
 // PathLit is a literal segment of a group's path that the path places at
-// the key leaf Leaf of a list with one key (PathPlan): of the bound list
+// the key leaf Leaf of a list (PathPlan): of the bound list
 // itself (Own), or of a list above the bound node. Seg is the segment's
 // index in the path, and Value its key in the output (the runtime may
 // normalize it, as it does the key).
@@ -56,38 +58,21 @@ func LitKeySeg(seg string) (string, bool) {
 }
 
 // PathPlan is PathVarPlan, with the literal segments of segs that the
-// path places at a single-key list's key (#740). Both are nil when the
-// path doesn't match the schema exactly, except that a literal last
-// segment after the bound list's name keys that list's entry whatever the
-// segments above it are (#746), as a dynamic one does: x.nport.9 bound
-// to system/nport saves the entry keyed 9.
+// path places at a list's key (#740). Both are nil when the path doesn't
+// match the schema exactly, except that the bound list's name and key
+// segments at the end of the path key that list's entry whatever the
+// segments above them are (ownTail; #746, #744 review 2): x.nport.9 bound
+// to system/nport saves the entry keyed 9, and x.two.5.{{ c }} bound to a
+// list with key "a c" the entry keyed 5 and c's value.
 func (v *Validator) PathPlan(yangPath string, segs []string) (PathKeys, []PathLit) {
 	keys, lits := v.pathPlan(yangPath, segs)
 	if lits != nil {
 		return keys, lits
 	}
-	if own := v.ownLit(yangPath, segs); own != nil {
-		return keys, []PathLit{*own}
+	if _, own := v.ownTail(yangPath, segs); own != nil {
+		return keys, own
 	}
 	return keys, nil
-}
-
-// ownLit is the literal last segment of segs at the key of the list
-// yangPath names, when the segment before it is the list's name, or nil.
-func (v *Validator) ownLit(yangPath string, segs []string) *PathLit {
-	n := len(segs)
-	if n < 2 {
-		return nil
-	}
-	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
-	if err != nil || entry == nil || !entry.IsList() || strings.TrimRight(segs[n-2], "*") != entry.Name {
-		return nil
-	}
-	lit := litAt(entry, segs[n-1], n-1)
-	if lit != nil {
-		lit.Own = true
-	}
-	return lit
 }
 
 func (v *Validator) pathPlan(yangPath string, segs []string) (PathKeys, []PathLit) {
@@ -107,12 +92,16 @@ func (v *Validator) pathPlan(yangPath string, segs []string) (PathKeys, []PathLi
 			continue
 		}
 		switch {
-		case e.IsList() && i >= 1 && names[i-1] == e.Name:
-			if lit := litAt(e, segs[i], i); lit != nil {
-				lit.Own = e == entry
-				lits = append(lits, *lit)
+		case e.IsList() && keySegs(e, names, i) > 0:
+			n := keySegs(e, names, i)
+			for j := 0; j < n; j++ {
+				seg := i - n + 1 + j
+				if lit := litKeyAt(e, segs[seg], seg, j, n); lit != nil {
+					lit.Own = e == entry
+					lits = append(lits, *lit)
+				}
 			}
-			i -= 2
+			i -= n + 1
 		case names[i] == e.Name && (!e.IsList() || e == entry):
 			i--
 		default:
@@ -128,15 +117,23 @@ func (v *Validator) pathPlan(yangPath string, segs []string) (PathKeys, []PathLi
 // litAt is the literal key segment seg (index i) of the list e, when e
 // has one key and seg is literal, or nil.
 func litAt(e *yang.Entry, seg string, i int) *PathLit {
+	return litKeyAt(e, seg, i, 0, 1)
+}
+
+// litKeyAt is the literal segment seg (index i of the path) at the j-th
+// of n key segments of the list e, when n is the number of e's keys (one
+// segment per key, in the order of its key statement, #744) and seg is
+// literal, or nil.
+func litKeyAt(e *yang.Entry, seg string, i, j, n int) *PathLit {
 	k := keyNames(e)
-	if len(k) != 1 {
+	if len(k) != n || j >= n {
 		return nil
 	}
 	val, ok := LitKeySeg(seg)
 	if !ok {
 		return nil
 	}
-	leaf, ok := lookupChild(e, k[0])
+	leaf, ok := lookupChild(e, k[j])
 	if !ok {
 		return nil
 	}
@@ -428,6 +425,18 @@ func (v *Validator) PathKeyFindings(yangPath, groupName, leaf, key string) *Vali
 		w.checkKeyValue(scope{index: -1, item: -1}, l, key)
 	}
 	return w.res
+}
+
+// PathKeyValue is the key string key that a path segment makes in the
+// output, read as the key leaf leaf of the list yangPath names (keyValue):
+// the value a record's check puts back for it (#744). key itself when
+// the leaf isn't known.
+func (v *Validator) PathKeyValue(yangPath, leaf, key string) interface{} {
+	l := v.keyLeafOf(yangPath, leaf)
+	if l == nil {
+		return key
+	}
+	return v.leafKeyValue(key, l)
 }
 
 // PathKeyDiff is the finding (litDiffMessage) about an entry at the key a

@@ -811,7 +811,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if t.r.yangValidator != nil {
 		key := t.yangKey(tg)
 		t.r.noteNullKeys(tg.cg, key, tg.yang, t.results, parts, smr, pre)
-		t.r.noteAfterPlace(tg.cg, key, tg.yang, tg.nesting(), t.results, parts)
+		t.r.noteAfterPlace(tg.cg, key, tg.yang, tg.nesting(), t.results, tg.path, parts)
 		if tg.yang != "" {
 			t.r.noteNullInto(tg.cg, t.results, parts, m, yrec)
 		}

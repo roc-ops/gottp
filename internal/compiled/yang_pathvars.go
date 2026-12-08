@@ -143,11 +143,7 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 			// dynamic segment: their count and repeated keys (#740
 			// review).
 			if b := ownerOf(bound, i); holder != nil && b != nil && i == b.n-1 {
-				container := root
-				if i > 1 {
-					container = lastMapAt(root, parts[:i-1])
-				}
-				r.noteOwnDyn(*b, root, holder, container, parts[i-1].key, partsWhere(parts[:i]))
+				r.noteOwnMap(*b, root, holder, parts, i)
 			}
 			continue
 		}
@@ -202,11 +198,7 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 			d.vals[parts[i].key] = v
 		}
 		if owner != nil && i == owner.n-1 {
-			container := root
-			if i > 1 {
-				container = lastMapAt(root, parts[:i-1])
-			}
-			r.noteOwnDyn(*owner, root, holder, container, parts[i-1].key, partsWhere(parts[:i]))
+			r.noteOwnMap(*owner, root, holder, parts, i)
 		}
 		if smr != nil {
 			if entry := lastMapAt(root, parts[:i+1]); entry != nil && r.yangDynEntry.at(entry) == nil {
@@ -503,6 +495,52 @@ type boundPath struct {
 	nesting int
 }
 
+// noteOwnMap notes the map the key segments of b's path that end at its
+// last segment i made at the list b binds (noteOwnDyn): holder, the map
+// segment i made a key in, for a list with one key; for a list with
+// several keys whose path takes one segment per key (PathVarPlan,
+// PathPlan: ownKeyCount), the map the first of them made a key in, whose
+// values hold the next ones' maps (#744).
+func (r *Runtime) noteOwnMap(b boundPath, root, holder map[string]interface{}, parts []pathPart, i int) {
+	if k := r.ownKeyCount(b.g); k > 1 {
+		if i-k+1 < 1 {
+			return
+		}
+		i -= k - 1
+		if holder = lastMapAt(root, parts[:i]); holder == nil {
+			return
+		}
+	}
+	container := root
+	if i > 1 {
+		container = lastMapAt(root, parts[:i-1])
+	}
+	if container == nil {
+		return
+	}
+	r.noteOwnDyn(b, root, holder, container, parts[i-1].key, partsWhere(parts[:i]))
+}
+
+// ownKeyCount is the number of segments of g's path that the path places
+// at the keys of the list g binds, dynamic (PathKeys) and literal
+// (PathLits): one per key.
+func (r *Runtime) ownKeyCount(g *compiler.CompiledGroup) int {
+	n := 0
+	for _, pks := range r.yangPathKeys[g] {
+		for _, k := range pks {
+			if k.Own {
+				n++
+			}
+		}
+	}
+	for _, l := range r.yangPathLits[g] {
+		if l.Own {
+			n++
+		}
+	}
+	return n
+}
+
 // noteOwnDyn notes holder, a map the last segment of the bound group g's
 // path made keys in (noteDynKeys), under key in container, in the results
 // root, once.
@@ -611,14 +649,24 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 }
 
 // ownLitValue is the key the literal last segment of group's path gives
-// the entry of the list it binds (#740), or "".
+// the entry of the list it binds (#740), or "". For a list with several
+// keys, it is the keys of its literal key segments joined with ".", as
+// the own-map check labels the entry (#744), when every key segment is
+// literal; else "": a dynamic segment keys entries of its own.
 func (r *Runtime) ownLitValue(group *compiler.CompiledGroup) string {
+	var vals []string
 	for _, l := range r.yangPathLits[group] {
 		if l.Own {
-			return l.Value
+			vals = append(vals, l.Value)
 		}
 	}
-	return ""
+	if len(vals) == 0 || (len(vals) > 1 && len(vals) != r.ownKeyCount(group)) {
+		return ""
+	}
+	if len(vals) == 1 && r.ownKeyCount(group) > 1 {
+		return "" // a mixed path: two.{{ a }}.7
+	}
+	return strings.Join(vals, ".")
 }
 
 // fileShared files the findings of the check of a map that the literal

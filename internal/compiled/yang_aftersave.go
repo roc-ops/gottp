@@ -106,6 +106,10 @@ type afterPlace struct {
 	// 3). The two are separate places (selfKey).
 	self   map[string]interface{}
 	merges bool
+	// own is, for a noted place of a bound list's entry, the keys the
+	// group's own key segments took there, put back into the entries
+	// they key (putBackKeys, #744).
+	own []ownKeyAt
 }
 
 type afterPlaceKey struct {
@@ -704,8 +708,8 @@ func isScalarValue(v interface{}) bool {
 
 // noteAfterPlace notes the place a record of group (bound to yangPath,
 // with resKey its key in the validation results, nesting its depth in its
-// template) saved at parts below root went to.
-func (r *Runtime) noteAfterPlace(group *compiler.CompiledGroup, resKey, yangPath string, nesting int, root map[string]interface{}, parts []pathPart) {
+// template) saved at parts below root went to; segs is group's path.
+func (r *Runtime) noteAfterPlace(group *compiler.CompiledGroup, resKey, yangPath string, nesting int, root map[string]interface{}, segs []string, parts []pathPart) {
 	w := r.writes()
 	if w == nil || yangPath == "" || len(parts) == 0 {
 		return
@@ -763,7 +767,22 @@ func (r *Runtime) noteAfterPlace(group *compiler.CompiledGroup, resKey, yangPath
 		w.placeSeen = map[afterPlaceKey]bool{}
 	}
 	w.placeSeen[pk] = true
-	w.places = append(w.places, &afterPlace{container: container, key: key, root: mapID(root), group: group, resKey: resKey, path: yangPath, nesting: nesting, where: where, null: null})
+	p := &afterPlace{container: container, key: key, root: mapID(root), group: group, resKey: resKey, path: yangPath, nesting: nesting, where: where, null: null}
+	if !null && len(segs) == len(parts) {
+		// The keys its own key segments took (#744).
+		if own := r.ownKeySegs(group, segs, yangPath); len(own) > 0 {
+			keys := make([]string, len(parts))
+			dicts := make([]map[string]interface{}, len(parts))
+			for i, pp := range parts {
+				keys[i] = pp.key
+				if i < len(parts)-1 && i >= own[0].seg {
+					dicts[i] = lastMapAt(root, parts[:i+1])
+				}
+			}
+			p.own = ownKeysAt(own, len(segs), keys, dicts)
+		}
+	}
+	w.places = append(w.places, p)
 }
 
 // trailingNulls reports whether every segment after parts' first null
@@ -991,6 +1010,15 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			}
 		}
 	}
+	// The entry as the records' check saw its record: with the keys its
+	// path took put back as its key leaves (#744). The entry itself stays
+	// the item, which the findings are located by. Records saved at one
+	// key (a list there) are judged as before: the own-map check reports
+	// that shape (yang_pathvars.go).
+	data := entries
+	if single && !p.gov && p.self == nil {
+		data = r.putBackKeys(entries, p.own, p.path, nil)
+	}
 	if len(entries) == 0 && p.self == nil {
 		return
 	}
@@ -1034,6 +1062,11 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		keepIt := func(e *yang.ValidationError) bool {
 			if p.self != nil && !e.IsCount() {
 				return false // the records' own check's (self)
+			}
+			if h := e.Holder(); !e.IsCount() && h != nil && slices.Contains(r.yangPutBack.at(h), e.Field) {
+				// A key put back from the group's own path: its records'
+				// check judged that path value (pathVarRecord).
+				return false
 			}
 			if e.IsCount() && !p.gov {
 				// An entry count is judged here, on the output once
@@ -1084,19 +1117,19 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	switch {
 	case len(entries) == 0:
 	case p.self != nil && !p.merges:
-		for _, e := range entries {
-			run(e, []map[string]interface{}{e})
+		for i, e := range entries {
+			run(data[i], []map[string]interface{}{e})
 		}
 	case single:
-		run(entries[0], entries)
+		run(data[0], entries)
 	case container:
 		// Each entry is an instance (the list itself fails the shape
 		// check, yang_counts.go).
-		for _, e := range entries {
-			run(e, []map[string]interface{}{e})
+		for i, e := range entries {
+			run(data[i], []map[string]interface{}{e})
 		}
 	default:
-		run(entries, entries)
+		run(data, entries)
 	}
 	for _, s := range pending {
 		w.afterSawAt(s.node, s.schema)
