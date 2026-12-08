@@ -271,3 +271,26 @@ func TestGate2DynKeyTwoKeysAbove(t *testing.T) {
 	wantGate2Pass(t, anc("system.dev.{{ name }}.two.{{ a }}.{{ c }}", "dev/two", "d {{ name }} {{ a | to_int }} {{ c }} v {{ v | to_int }}", "d r1 1 x v 5\n"))
 	wantGate2Pass(t, anc("system.dev.{{ dn }}.two.{{ a }}.{{ c }}", "dev/two", "d {{ dn }} {{ a | to_int }} {{ c }} v {{ v | to_int }}", "d r1 1 x v 5\n"))
 }
+
+// Review round 2: an unbound path ending in literal keys of the list a
+// bound two-key group binds, through that group's own segments, is that
+// list's entry for the governed pass (#748's rule, one segment per key):
+// valid output passes, a bad value or key is reported. Through a node a
+// dynamic segment took (wide), it keeps the can't-be-checked warning.
+func TestGate2DynKeyTwoKeysUnboundLiteral(t *testing.T) {
+	for _, pre := range []string{"", "x."} {
+		bound := dkGroup(pre+dkTwo, "two", dkTwoBody)
+		tmpl := bound + dkTop(pre+"system.limits.two.5.q", "w {{ v | to_int }}")
+		wantGate2Pass(t, dkGate2(t, tmpl, "t 1 x v 5\nhost r1\n  w 7\n"))
+		wantOnlyFindings(t, dkGate2(t, tmpl, "t 1 x v 5\nhost r1\n  w 99999\n"), pre+dkTwo, "v", map[string]int{"Field 'v' value is out of range; at '" + pre + "system.limits.two.5.q' in the output": 3})
+		bad := bound + dkTop(pre+"system.limits.two.500.q", "w {{ v | to_int }}")
+		wantOnlyFindings(t, dkGate2(t, bad, "t 1 x v 5\nhost r1\n  w 7\n"), pre+dkTwo, "a", map[string]int{"Field 'a' value is out of range; at '" + pre + "system.limits.two.500.q' in the output": 0})
+	}
+	wide := strings.Replace(dkSchema, "    container limits {", "    container wide { list two { key v; leaf v { type int16; } } }\n    container limits {", 1)
+	other := `<group name="system.{{ k }}.two.{{ a }}.{{ c }}" yang="` + afterSys + `/limits/two">
+k {{ k }} {{ a | to_int }} {{ c }} v {{ v | to_int }}
+</group>
+` + dkTop("system.wide.two.5.q", "w {{ v | to_int }}")
+	res := gate2(t, fixture{template: other, schema: wide, samples: map[string]string{"a": "k limits 1 x v 5\nhost r1\n  w 7\n"}})
+	wantOnlyFindings(t, res, "system.{{ k }}.two.{{ a }}.{{ c }}", "", map[string]int{"'system.wide.two.5.q' in the output of input 'Default_Input' can't be checked": 0})
+}
