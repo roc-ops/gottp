@@ -163,7 +163,18 @@
     //    headers of other names are a group each, whose lines never stand
     //    in for each other's and whose rows the other's lines can read are
     //    in doubt (splitDoubts); a "~" rule run marks a column.
-    const GENERATOR_VERSION = 'generate-core/29';
+    // 30: label lines and sections that passed gate 1 with wrong values
+    //    (#601 item 8, #687): an ACL rule's action, protocol, "any" and
+    //    "seq" name none of its values, and the whole number by its action
+    //    is its sequence (aclRule); a dot-leader label may hold words with a
+    //    digit after its first ("State of 802.11b Network....", DOT_KV_DIGIT;
+    //    not a last word that varies, undoDigitLabels);
+    //    a section goes on past one blank line only where every section
+    //    of its start does, into lines led by the same word, up to the next
+    //    one (markGoesOn); and inside a section a dot-leader label line with
+    //    no lines under it joins the sub-section its label starts
+    //    elsewhere.
+    const GENERATOR_VERSION = 'generate-core/30';
 
     // ------------------------------------------------------------ samples
 
@@ -360,6 +371,52 @@
     // ("System Contact........").
     const DOT_KV = /^(\s*)([A-Za-z][A-Za-z ()/_,&'-]*?[A-Za-z)'])( ?\.{4,}:?)(?:\s+(\S.*))?\s*$/;
     // (Three dots end a cell cut short: "lobby-ap-north...", a value.)
+    // A dot-leader label may hold words with a digit after its first word
+    // ("State of 802.11b Network....", "DUMMY Test 1 ....", #601 item 8):
+    // read as a row, its leader was a value ("Network....",
+    // "1 ................. PASS"). A label word of digits alone stays
+    // literal text, so gate 1 reports it (uncaptured-digits): the line
+    // fails rather than passes on a wrong value. A first word with a digit
+    // ("Gi1/0/1 Status....", a value leading the line) keeps the line as
+    // it was.
+    const DOT_KV_DIGIT = /^(\s*)([A-Za-z][A-Za-z()/_,&'-]*(?: [A-Za-z0-9()/_,&'.-]*[A-Za-z0-9)'])*?)( ?\.{4,}:?)(?:\s+(\S.*))?\s*$/;
+    const digitLabelOK = label => !/\.\./.test(label);
+
+    /**
+     * undoDigitLabels takes back the label reading of dot-leader lines
+     * (their leader after a space) whose label holds an address, or whose
+     * digits-alone words or last word with a digit change between lines of
+     * one shape (reviews of #764): "Neighbor 192.0.2.1 ........ Up", "Port
+     * 1 Status ........ up" beside "Port 2 Status …", "Rx Power 1 .... -2.1"
+     * beside "Rx Power 2 …" are rows, those words values, as base read
+     * them. A word of letters and digits inside the label ("State of
+     * 802.11b Network....") or a leader glued to the word ("Power Supply
+     * 1.....", where base read "1....." as the value) keeps the label.
+     */
+    function undoDigitLabels(all) {
+        const words = L => L.kv.label.split(/\s+/);
+        // A value word: digits alone, or an address.
+        const valueWord = w => /^\d+$/.test(w) || ['ip', 'prefix'].includes(tokType(w));
+        const shape = L => `${L.indent}|${words(L).map((w, k, ws) => (valueWord(w) || (k === ws.length - 1 && /\d/.test(w)) ? '#' : w)).join(' ')}`;
+        const groups = new Map();
+        const undo = new Set();
+        all.flat().forEach(L => {
+            if (!L.kv || !L.kv.digitLabel) return;
+            // (An address in the label is a value, line or no line beside it.)
+            if (words(L).some(w => ['ip', 'prefix'].includes(tokType(w)))) undo.add(L);
+            if (!groups.has(shape(L))) groups.set(shape(L), []);
+            groups.get(shape(L)).push(L);
+        });
+        groups.forEach(ls => {
+            if (new Set(ls.map(L => L.kv.label)).size >= 2) ls.forEach(L => undo.add(L));
+        });
+        undo.forEach(L => {
+            L.kv = null;
+            L.kind = L.hasDigit ? 'data' : 'text';
+            L.eq = eqOf(L.tokens);
+            if (L.eq) L.kind = 'data';
+        });
+    }
 
     // A short leader (one to three dots after a space) after a label of two
     // words or more, the value after it ("System Capabilities - Supported
@@ -368,8 +425,21 @@
     const SHORT_DOT_KV = /^(\s*)([A-Za-z][A-Za-z ()/_,&'-]*? [A-Za-z ()/_,&'-]*?[A-Za-z)'])( \.{1,3}:?)(?:\s+(\S.*))\s*$/;
 
     function kvOf(body) {
-        const d = body.match(DOT_KV) || body.match(SHORT_DOT_KV);
-        if (d && d[2].split(/\s+/).length <= 8 && !UNSAFE.test(d[2])) return { label: d[2].trim(), sep: d[3].trim().length >= 4 ? '...' : d[3].trim().replace(/:$/, ''), dots: true, empty: !d[4] };
+        let d = body.match(DOT_KV) || body.match(SHORT_DOT_KV);
+        let digit = false;
+        if (!d) {
+            const g = body.match(DOT_KV_DIGIT);
+            if (g && digitLabelOK(g[2])) {
+                d = g;
+                digit = true;
+            }
+        }
+        if (d && d[2].split(/\s+/).length <= 8 && !UNSAFE.test(d[2])) {
+            const kv = { label: d[2].trim(), sep: d[3].trim().length >= 4 ? '...' : d[3].trim().replace(/:$/, ''), dots: true, empty: !d[4] };
+            // (A label with a digit, its leader after a space: undoDigitLabels.)
+            if (digit && /^ /.test(d[3])) kv.digitLabel = true;
+            return kv;
+        }
         const m = body.match(KV);
         if (!m) return null;
         const label = m[2].trim();
@@ -1100,6 +1170,13 @@
                 (L.kind === 'data' || (L.tokens.length >= 2 && !/\d/.test(n.tokens[0].text)))) {
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
+                // One blank line run at most, where markGoesOn found it
+                // in every section of this start (#687).
+                const k = blankRunEnd(lines, j);
+                if (k > j && L.goesOn && sectionGoesOn(lines, i, k)) {
+                    j = k;
+                    while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
+                }
                 items.push({ kind: 'section', start: L, body: structure(lines.slice(i + 1, j), depth + 1) });
                 i = j;
                 continue;
@@ -1174,6 +1251,87 @@
             i++;
         }
         return items;
+    }
+
+    /** blankRunEnd is the index past the blank lines from j (j itself when lines[j] isn't blank). */
+    function blankRunEnd(lines, j) {
+        while (j < lines.length && lines[j].kind === 'blank') j++;
+        return j;
+    }
+
+    /**
+     * sectionGoesOn reports whether the section started by lines[i], whose
+     * start markGoesOn marked, goes on past blank lines to lines[k] (#687):
+     * not when the next line is at the section's own indent or less, or
+     * starts with the start's first word ("Slot 2" after "Slot 1"'s lines).
+     */
+    // A line led by decoration only ("**********", "=====", "-- "): a
+    // block's banner, never a line of the section before it.
+    const DECOR = /^[*=#~_+-]{2,}$/;
+
+    /** startKey is a section start's key across samples: its indent and first word, digits as "#". */
+    const startKey = L => `${L.indent}|${(L.tokens[0] ? L.tokens[0].text : '').replace(/\d+/g, '#')}`;
+
+    /**
+     * markGoesOn marks the section starts whose section goes on past a
+     * blank line (#687, review of #764), on evidence a footer, a banner
+     * or the next block can't give: every line of that start (its indent
+     * and first word, digits aside), two or more in one sample, has
+     * deeper lines under it, then one blank line run, then a deeper data
+     * line (or a "|" table's line) led by the same word in each, whose run
+     * ends at the next line of that start or the sample's end. A line led
+     * by decoration ("**********") never goes on. Sets L.goesOn.
+     */
+    function markGoesOn(all) {
+        const seen = new Map(); // start key → [{L, cont}]
+        all.forEach(lines => {
+            for (let i = 0; i + 1 < lines.length; i++) {
+                const L = lines[i];
+                const n = lines[i + 1];
+                if (L.kind === 'blank' || L.kind === 'sep' || !L.tokens.length || n.kind === 'blank' || n.indent.length <= L.indent.length) continue;
+                let j = i + 1;
+                while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
+                const k = blankRunEnd(lines, j);
+                const N = lines[k];
+                let cont = null;
+                if (k > j && N && N.indent.length > L.indent.length && N.tokens.length) {
+                    // (A "|" table's line, or its frame over one.)
+                    let f = k;
+                    while (f < lines.length && lines[f].kind === 'sep' && !lines[f].pipeVoid) f++;
+                    const pipe = !!(lines[f] && (lines[f].pipeItem || lines[f].pipeVoid));
+                    const word = N.tokens[0].text;
+                    cont = 'x';
+                    if ((pipe || (N.kind === 'data' && !DECOR.test(word))) && word !== L.tokens[0].text) {
+                        let m = k;
+                        while (m < lines.length && lines[m].kind !== 'blank' && lines[m].indent.length > L.indent.length) m++;
+                        const after = lines[blankRunEnd(lines, m)];
+                        if (!after || startKey(after) === startKey(L)) cont = `${N.indent}|${pipe ? 'pipe' : word.replace(/\d+/g, '#')}`;
+                    }
+                }
+                if (!seen.has(startKey(L))) seen.set(startKey(L), []);
+                seen.get(startKey(L)).push({ L, cont, lines });
+            }
+        });
+        seen.forEach(list => {
+            const c = list[0].cont;
+            // (Two or more in one sample: one section in each of two
+            // samples can't tell its lines from a footer, review 2 of #764.)
+            const perSample = new Map();
+            list.forEach(x => perSample.set(x.lines, (perSample.get(x.lines) || 0) + 1));
+            if (![...perSample.values()].some(n => n >= 2) || !c || c === 'x' || !list.every(x => x.cont === c)) return;
+            list.forEach(x => (x.L.goesOn = true));
+        });
+    }
+
+    function sectionGoesOn(lines, i, k) {
+        const L = lines[i];
+        const N = k < lines.length ? lines[k] : null;
+        if (!N || N.kind === 'blank' || N.indent.length <= L.indent.length) return false;
+        // (Only lines of a kind the section's body holds: a "|" table's
+        // lines are pipeItem/pipeVoid; a stacked header starts a table.)
+        if (N.stack) return false;
+        if (N.tokens.length && L.tokens.length && N.tokens[0].text === L.tokens[0].text) return false;
+        return true;
     }
 
     // A label and its colon at the start of a line: words starting with a
@@ -2958,6 +3116,74 @@
     // …"): the words after the number are the rule, not its name.
     const ACL_ACTION = /^(?:permit|deny|remark|evaluate|dynamic|reflect)$/i;
 
+    // Words of an ACL rule that are its values, never names (#601 item 8):
+    // the protocol after the action, and "any" (any address); before the
+    // action, "extended" and "standard" (the list's type).
+    const ACL_VALUE = /^(?:ip|ipv6|tcp|udp|icmp|icmpv6|igmp|gre|esp|ah|ahp|pim|ospf|eigrp|sctp|nos|pcp|any)$/i;
+
+    /**
+     * aclRule reads parts as an ACL rule (#601 item 8): an ACL action word
+     * ("permit", "deny", …) that is the line's first word, after nothing
+     * but captures and words with no letter ("10 permit tcp any …",
+     * "permit 10 …"), or a lower-case "permit"/"deny" after a rule's lead
+     * word (ACL_LEAD) with no label before it ("access-list OUT line 1
+     * extended permit …", "seq 5 deny …", "route-map EDGE permit 10").
+     * Its action, protocol and "any" are the rule's values:
+     * they name nothing ("{{ permit }} permit …" named the rule's number
+     * from its action). Returns {words: [part index] to name nothing, seq:
+     * the index of a whole number right before or after the action (the
+     * rule's sequence number), or -1, at: the action's index, lead: names
+     * the lead may not give, its action and "seq"}, or null.
+     */
+    // Words that lead an ACL, route-map or prefix-list rule before its
+    // action ("access-list OUT line 1 extended permit …", "route-map EDGE
+    // permit 10", "seq 5 deny 192.0.2.0/24").
+    const ACL_LEAD = /^(?:access-list|route-map|seq|extended|standard)$/;
+
+    /** aclLead reports whether tokens read as an ACL rule led by its action: "permit"/"deny", then a protocol, "any" or "host", an address or a number. */
+    function aclLead(toks) {
+        if (toks.length < 2 || !/^(?:permit|deny)$/.test(toks[0].text)) return false;
+        const w = toks[1].text;
+        const next = toks[2] ? toks[2].text : '';
+        const addrWord = x => ACL_VALUE.test(x) || /^host$/i.test(x) || ['ip', 'prefix'].includes(tokType(x));
+        return addrWord(w) || (/^\d+$/.test(w) && (!next || addrWord(next)));
+    }
+
+    function aclRule(parts) {
+        let a = parts.findIndex(p => p.lit !== undefined && /[A-Za-z]/.test(p.lit));
+        if (a < 0) return null;
+        if (!ACL_ACTION.test(parts[a].lit)) {
+            // Or a lower-case action after a rule's lead word, no label
+            // (no word glued to ":" or "=") before it.
+            const b = parts.findIndex(p => p.lit !== undefined && /^(?:permit|deny)$/.test(p.lit));
+            if (b < 0 || !parts.slice(0, b).some(p => p.lit !== undefined && ACL_LEAD.test(p.lit)) || parts.slice(0, b).some(p => p.lit !== undefined && /[:=]/.test(p.lit))) return null;
+            a = b;
+        }
+        // A real rule's shape: the action, then a protocol (literal, or
+        // captured before "any", "host" or an address), an address, "any"
+        // or "host", or a sequence number by it ("Evaluate interval
+        // 5 seconds" is a sentence, review of #764).
+        const nx = parts[a + 1];
+        const numBefore = a > 0 && parts[a - 1].lit === undefined && parts[a - 1].type === 'int';
+        const addr = q => q && (q.lit !== undefined ? ACL_VALUE.test(q.lit) || /^host$/i.test(q.lit) : ['ip', 'prefix'].includes(q.type));
+        // A number after the action is a sequence number when it ends the
+        // line ("route-map EDGE permit 10") or a protocol, address, "any"
+        // or "host" follows it; else a counter ("Permit 4000 Deny 12",
+        // "permit 4000 hits", review 2 of #764).
+        const seqAfter = nx && nx.lit === undefined && nx.type === 'int' && !nx.prefix && !nx.suffix && (a + 2 === parts.length || addr(parts[a + 2]));
+        // (A protocol captured, its values differing: "deny {{ … }} any any".)
+        const shaped = numBefore || seqAfter || (nx && (nx.lit !== undefined ? addr(nx) : ['ip', 'prefix'].includes(nx.type) || (nx.type !== 'int' && addr(parts[a + 2])) || (nx.type === 'phrase' && /^(?:permit|deny)$/.test(parts[a].lit))));
+        if (!shaped) return null;
+        const words = [a];
+        parts.forEach((p, k) => p.lit !== undefined && ((k > a && ACL_VALUE.test(p.lit)) || (k < a && /^(?:extended|standard)$/.test(p.lit))) && words.push(k));
+        const whole = k => parts[k] && parts[k].lit === undefined && parts[k].type === 'int' && !parts[k].prefix && !parts[k].suffix;
+        const noWords = k => parts.slice(0, k).every(p => p.lit === undefined || !/[A-Za-z]/.test(p.lit));
+        // The number before the action ("10 permit …"), or right after it
+        // as seqAfter reads it ("permit 10 any", "route-map EDGE permit 10").
+        const seq = a > 0 && whole(a - 1) && noWords(a - 1) ? a - 1 : seqAfter ? a + 1 : -1;
+        return { words, seq, at: a, lead: new Set([snake(parts[a].lit), 'seq']) };
+    }
+
     function counterNames(parts, opts = {}) {
         const seg = segmentsOf(parts);
         const vars = [];
@@ -3246,7 +3472,7 @@
         const leadParts = toksOf(first).slice(0, leadLen).map(t => ({ lit: t.text }));
         // A label: value line seen once can't tell fixed words from values:
         // its whole value is captured.
-        if (cluster.kv && cluster.lines.length === 1 && toksOf(first).length > leadLen) counts.add(-1);
+        if (cluster.kv && (cluster.lines.length === 1 || cluster.wholeValue) && toksOf(first).length > leadLen) counts.add(-1);
         const anchored = toksOf(first).slice(0, leadLen).some(t => isAnchor(t.text));
         if (counts.size > 1 && leadLen > 0 && anchored) {
             // The words every line shares after its lead word are lead too
@@ -3283,7 +3509,9 @@
             // The value is named from the whole lead ("Line speed", "admin
             // state is": line_speed, admin_state), not its first word alone
             // (review of #518).
-            const capName = lead > leadLen ? snake(toksOf(first).slice(0, lead).map(t => t.text).filter(w => !STOPWORDS.has(w.toLowerCase())).join(' ')) || leadName : leadName;
+            // (An ACL rule led by its action, "permit tcp any …" beside
+            // "permit udp …": the words after it are the rule, #601 item 8.)
+            const capName = !cluster.kv && aclLead(toksOf(first)) ? 'rule' : lead > leadLen ? snake(toksOf(first).slice(0, lead).map(t => t.text).filter(w => !STOPWORDS.has(w.toLowerCase())).join(' ')) || leadName : leadName;
             // A varying number of words before the same tail holding a
             // "label:" ('"Allow <rule name>; index: 1" {', #601): the words
             // are one value up to the tail (a "," or ";" glued to the end
@@ -3551,16 +3779,22 @@
             // nothing: "edge-b uptime is {{ uptime }}".
             const valueLead = ls.every(l => l.valueLead);
             if (valueLead && parts[0] && parts[0].lit !== undefined) parts[0] = Object.assign({}, parts[0], { noName: true });
+            // An ACL rule's words name none of its values (#601 item 8).
+            const acl = aclRule(parts);
+            if (acl) acl.words.forEach(k => (parts[k] = Object.assign({}, parts[k], { noName: true })));
             const named = counterNames(parts, { seq: ls.every(l => l.seqNo) });
             let firstVar = true;
             let varNo = 0;
             parts.forEach((p, idx) => {
                 if (p.lit !== undefined) return;
                 let want = named.get(idx) || '';
+                if (acl && idx === acl.seq) want = 'sequence';
                 if (idx === 0 && ls[0].variantName) want = ls[0].variantName;
                 if (idx === 0 && valueLead) want = 'name';
                 if (p.familyName) want = p.familyName;
-                if (!want && p.labelName) want = p.labelName;
+                if (!want && p.labelName && !acl) want = p.labelName;
+                // (An ACL rule's words after its action, as one phrase: the rule.)
+                if (!want && acl && p.type === 'phrase') want = 'rule';
                 // (A value after another "label:" on the line, "storage-type:
                 // nonvolatile active access-list: 10", is that label's,
                 // review 2 of #518.)
@@ -3575,15 +3809,23 @@
                     else if (leadName && !want.startsWith(leadName)) want = `${leadName}_${want}`;
                 }
                 firstVar = false;
+                let fallback = false;
                 if (!want) {
+                    fallback = true;
                     let prev = '';
                     for (let b = idx - 1; b >= 0; b--) {
+                        // (In an ACL rule, no word at or before the action
+                        // names a value after it: "extended deny {{ … }}".)
+                        if (acl && idx > acl.at && b <= acl.at) break;
                         // Not past another value: "from {{ a }} to {{ b }}"
                         // names b from "to", never "from" (review 2 of
                         // #518).
                         // (A value right before it is skipped: "Feb {{ a }}
                         // {{ b }}".)
                         if (parts[b].lit === undefined) {
+                            // (In an ACL rule, a word before another value
+                            // is that value's: "seq {{ seq }} deny {{ prefix }}".)
+                            if (acl) break;
                             if (b === idx - 1) continue;
                             const w = snake(nameWord(parts[idx - 1]));
                             if (parts[idx - 1].lit !== undefined && /^[a-z]{2,}$/.test(w)) {
@@ -3601,7 +3843,7 @@
                     const next = snake(nameWord(parts[idx + 1]));
                     // A prefix with no word to name it is named for its type
                     // ("{{ prefix | PREFIX }} is variably subnetted", #557).
-                    want = prev || (VALUE_WORDS.has(leadName) ? '' : leadName) || (next && !STOPWORDS.has(next) ? next : '') || cluster.fallbackName || p.spanName || (p.type === 'prefix' ? 'prefix' : '') || 'value';
+                    want = prev || (VALUE_WORDS.has(leadName) || (acl && (acl.lead.has(leadName) || idx > acl.at)) ? '' : leadName) || (next && !STOPWORDS.has(next) && !acl ? next : '') || cluster.fallbackName || p.spanName || (p.type === 'prefix' ? 'prefix' : '') || 'value';
                 }
                 // (Lines of one value-led family, markValueLeads: one line
                 // in each sample, so one name for each of their values,
@@ -3610,6 +3852,11 @@
                 const famNames = famKey && (group.valueLeadNames = group.valueLeadNames || new Map());
                 if (famKey && famNames.has(famKey) && !inLine.has(famNames.get(famKey))) {
                     p.name = famNames.get(famKey);
+                } else if (acl && (idx === acl.seq || fallback)) {
+                    // (Each rule's number its own, and each value named
+                    // for want of a word: rules of one key fall in one
+                    // record, #601 item 8.)
+                    p.name = uniqueName(group, want);
                 } else if (shared.has(want) && !inLine.has(shared.get(want))) {
                     p.name = shared.get(want);
                 } else {
@@ -3880,6 +4127,7 @@
     function buildHeuristic(samples) {
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [] };
         const all = samples.map(s => splitLines(s.text).map((raw, i) => lineInfo(raw, s.name, i)));
+        undoDigitLabels(all);
         all.forEach(lines => lines.forEach(L => sampleLines.set(L, lines)));
         // Tables drawn with "|" borders (#600.4) are read first; the rest
         // of each sample sees a blank line in their place.
@@ -3914,7 +4162,9 @@
         // A code column (#605): its rows are one group, read before the
         // rest of each sample, which never sees them.
         const coded = codeTable(ctx, rest);
-        const perSample = rest.map(lines => structure(coded ? lines.filter(L => !coded.taken.has(L)) : lines, 0));
+        const toRead = rest.map(lines => (coded ? lines.filter(L => !coded.taken.has(L)) : lines));
+        markGoesOn(toRead);
+        const perSample = toRead.map(lines => structure(lines, 0));
         const top = buildLevel(ctx, perSample.map(items => [items]), 1);
         if (coded) [{ group: coded.group, first: coded.first }].concat(coded.extra).forEach(x => placeGroup(top, x.group, x.first, all));
         return { ctx, groups: top, all };
@@ -5630,6 +5880,29 @@
             if (n > 0 && r.summarySplit) typeStarts.add(r.key);
         })));
         const headerKey = headerSplits(instances);
+        // A label line that starts a section elsewhere at this level, with
+        // no lines under it here ("Power Via MDI (PoE) .... [not
+        // advertised]" beside the same label over its "Port Class" lines),
+        // is one more start of that section, its body empty (#687): read as
+        // a line of its own too, both its group's line and the section's
+        // start matched it. Only dot-leader label lines: their leader says
+        // the line is a label and its value, never a row. (Colon labels
+        // are left as they were: "Port Members: NONE" beside the same
+        // label over continuation lines, under rows read as section
+        // starts, would pass gate 1 with the rows' values wrong.)
+        const secKey = S => {
+            const k = stmtKey(S);
+            return k.leadLen > 0 || S.variantKey ? k.key : `t|${S.indent}|${tokType(keyLine(S).tokens[0].text)}`;
+        };
+        if (parent) {
+            const secKeys = new Set();
+            instances.forEach(list => list.forEach(items => items.forEach(it => it.kind === 'section' && it.start.kv && it.start.kv.dots && secKeys.add(secKey(it.start)))));
+            if (secKeys.size) {
+                instances.forEach(list => list.forEach(items => items.forEach((it, k) => {
+                    if (it.kind === 'stmt' && it.line.kv && it.line.kv.dots && secKeys.has(secKey(it.line))) items[k] = { kind: 'section', start: it.line, body: [], joined: true };
+                })));
+            }
+        }
         const recordTypes = new Map(); // start key → {key, order, records: [{lines, at}]}
         let at = 0;
         const stmtRunLines = []; // per instance: the statement lines, as stmtRuns
@@ -5718,6 +5991,7 @@
                     const sec = sections.get(key);
                     sec.starts.push(it.start);
                     sec.bodies.push(it.body);
+                    if (it.joined) sec.joined = true;
                 } else if (it.kind === 'table') {
                     // A stacked header's lines are void items already.
                     if (it.header && !it.headers && !it.more) addVoid(ctx, it.header, false, 'header');
@@ -6054,7 +6328,10 @@
     function sectionGroup(ctx, sec, depth) {
         const lead = sec.leadText ? plural(snake(sec.leadText)) : 'sections';
         const g = newGroup(groupName(ctx, sec.leadText ? snake(sec.leadText) : lead), true);
-        const cluster = { lines: sec.starts, leadLen: sec.leadLen, leadText: sec.leadText, kv: sec.kv, fallbackName: 'name', sectionStart: true };
+        // (Starts joined from lines with no body, buildLevel: their values
+        // differ in kind, "[not advertised]" and "Not Supported", one value
+        // each, #687.)
+        const cluster = { lines: sec.starts, leadLen: sec.leadLen, leadText: sec.leadText, kv: sec.kv, fallbackName: 'name', sectionStart: true, wholeValue: !!sec.joined };
         g.lines = stmtLines(g, cluster);
         if (g.lines.length === 0) {
             // A start with no value: capture its last word. (Not a label
