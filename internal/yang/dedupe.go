@@ -29,8 +29,14 @@ import (
 // started as deep as the kept one's is dropped only when it points at the
 // same line (replaced). One about a value that
 // changed between the checks, or about a list, a dict or a node itself
-// (Field ""), is kept too. Of secondary findings, the one kept has a
-// sample line if any has, then is the nearest's. A finding about no one data node is
+// (Field ""), is kept too. Of secondary findings, the one kept is the
+// nearest's, then, of the nearest, one whose value the checking group's
+// subtree wrote (not foreign), then the first in the results' keys; never
+// chosen by its sample line, which only a parse with source maps has, so
+// the same group reports it with source maps on and off (#728). When the
+// kept one has no line and a dropped copy about the same scalar value
+// has, the kept one takes that line: a copy's line is the one that
+// captured the value it checked. A finding about no one data node is
 // never dropped. A result left without errors is valid.
 //
 // canon maps a data node a check validated to the node in the output it
@@ -107,6 +113,9 @@ func DedupeResults(results map[string]*ValidationResult, canon func(map[string]i
 			if e.secondary && e != keep || !e.secondary && e.scalar && replaced(e, keepFor[e.value]) {
 				gone[e] = true
 				touched[p.key] = true
+				if keep != nil && e.secondary && keep.Line == 0 && e.Line > 0 && keep.scalar && e.scalar && keep.value == e.value {
+					keep.Input, keep.Line, keep.Column = e.Input, e.Line, e.Column
+				}
 			}
 		}
 	}
@@ -140,13 +149,14 @@ func at(results map[string]*ValidationResult, p place) *ValidationError {
 }
 
 // better reports whether a is kept over b, the same finding, both
-// secondary: the one with a sample line, then the nearer (see
-// DedupeResults).
+// secondary: the nearer, then, of two as near, the one whose value the
+// checking group's subtree wrote (see DedupeResults). Not by sample line,
+// which a parse without source maps has none of (#728).
 func better(a, b *ValidationError) bool {
-	if (a.Line > 0) != (b.Line > 0) {
-		return a.Line > 0
+	if nearer(a, b) || nearer(b, a) {
+		return nearer(a, b)
 	}
-	return nearer(a, b)
+	return !a.foreign && b.foreign
 }
 
 // replaced reports whether e, a finding that is not secondary, is dropped

@@ -174,12 +174,19 @@ type RecordOptions struct {
 	// unique statements and count are checked whatever lists are above
 	// the node (#717).
 	OneInstance bool
+	// Foreign, when set, reports whether a group outside the checking
+	// group's subtree wrote field of the data node holder. Of the nearest
+	// copies of a secondary finding DedupeResults keeps one whose value
+	// the checking group's subtree wrote, not one by its sample line, so
+	// which group reports a value doesn't depend on whether source maps
+	// are on (#728).
+	Foreign func(holder map[string]interface{}, field string) bool
 }
 
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, pathKeys: o.PathKeys, dynKeys: o.DynamicKeys, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, oneInstance: o.OneInstance, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, pathKeys: o.PathKeys, dynKeys: o.DynamicKeys, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -337,10 +344,11 @@ type walker struct {
 	locIn     func(holder map[string]interface{}, path []PathStep, field string) (Position, bool)
 	keyChecks map[int][]keyCheck
 	renamed   map[int]map[string]string
-	// visit, writtenBy and oneInstance are RecordOptions.Visit, WrittenBy
-	// and OneInstance.
+	// visit, writtenBy, foreign and oneInstance are RecordOptions.Visit,
+	// WrittenBy, Foreign and OneInstance.
 	visit       func(node, seen map[string]interface{}, schema uintptr)
 	writtenBy   func(holder map[string]interface{}, field string) (Position, bool, bool)
+	foreign     func(holder map[string]interface{}, field string) bool
 	oneInstance bool
 	// keyed is set while checkUnique checks a dynamic map's entries: their
 	// findings are located at the repeating entry and name it by its key.
@@ -533,6 +541,9 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 	}
 	if s.secondary {
 		e.secondary = true
+	}
+	if e.secondary && w.foreign != nil && field != "" && holder != nil {
+		e.foreign = w.foreign(holder, field)
 	}
 	if s.noLine {
 		return e
