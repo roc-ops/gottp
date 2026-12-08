@@ -770,7 +770,7 @@ func mergeWithLastMessage(o compiled.MergeOverwrite, text string) string {
 	if valueText(o.Output) != valueText(o.By) {
 		output = fmt.Sprintf(", and the output has %s", valueText(o.Output))
 	}
-	return fmt.Sprintf("%s gives the record %s: %s, which never reaches the output: a later line of the same group matched after one of its child groups, so TTP merged it into this record (merge_with_last), which keeps the last value, and replaced it at %s (lost %s, replaced by %s%s); capture the later line under another name or in a group of its own, start a new record on it, or fix the sample if these values shouldn't differ",
+	return fmt.Sprintf("%s gives the record %s: %s, which never reaches the output: a later line of a parent group matched again after one of that group's child groups, so TTP merged that line's record into the dict holding this value (merge_with_last), which keeps the last value, and replaced it at %s (lost %s, replaced by %s%s); capture the later line under another name or in a group of its own, start a new record on it, or fix the sample if these values shouldn't differ",
 		src, o.Field, valueText(o.Lost), o.Path, valueText(o.Lost), valueText(o.By), output)
 }
 

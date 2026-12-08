@@ -190,3 +190,32 @@ func TestGate1MergeWithLastCarriedKeepsWriter(t *testing.T) {
 	}
 	wantOverwrite(t, fs[0], 2, 3, "ifs[0].desc", `"a"`, `"c"`)
 }
+
+// A macro that copies desc into a nested dict on the first record: the
+// output holds line 2's "a" at meta.orig, so line 2 lost nothing and is
+// not reported (#730 review 1). Python TTP 0.10.1 saves
+// {"ifs": [{"desc": "b", "name": "e1", "meta": {"orig": "a"}, ...}]}.
+func TestGate1MergeWithLastNestedCopySilent(t *testing.T) {
+	tmpl := "<macro>\ndef m(d):\n    if \"meta\" not in d:\n        d[\"meta\"] = {\"orig\": d[\"desc\"]}\n    return d\n</macro>\n<group name=\"ifs*\" macro=\"m\">\n" + ifsBody + "</group>\n"
+	if fs := withLasts(t, gate1(t, humanMade, tmpl, map[string]string{"s": "interface e1\n description a\n ip address 192.0.2.1\n description b\n"})); len(fs) != 0 {
+		t.Errorf("want no merge-with-last failure, got:\n%s", describe(fs))
+	}
+}
+
+// The lost value came from a "_" child's line (alias a), not from a line
+// of the group whose line repeated: the message must not say it was "the
+// same group" (#730 review 2). Python TTP 0.10.1 saves
+// {"ifs": [{"name": "e1", "desc": "b", ...}]}.
+func TestGate1MergeWithLastFromChildLine(t *testing.T) {
+	tmpl := "<group name=\"ifs*\">\ninterface {{ name }}\n<group name=\"_\">\n alias {{ desc }}\n</group>\n<group name=\"ipv4\">\n ip address {{ ip }}\n</group>\n description {{ desc }}\n</group>\n"
+	fs := withLasts(t, gate1(t, humanMade, tmpl, map[string]string{"s": "interface e1\n alias a\n ip address 192.0.2.1\n description b\n"}))
+	if len(fs) != 1 {
+		t.Fatalf("want one merge-with-last failure, got:\n%s", describe(fs))
+	}
+	wantWithLast(t, fs[0], 2, 4, "ifs[0].desc", `"a"`, `"b"`)
+	for _, bad := range []string{"same group", "merged it into this record"} {
+		if strings.Contains(fs[0].Message, bad) {
+			t.Errorf("message %q says %q, which isn't true for a child group's line", fs[0].Message, bad)
+		}
+	}
+}

@@ -381,3 +381,20 @@ func TestGate1MergeOverwrittenCopyMacroSilent(t *testing.T) {
 		t.Errorf("want no merge-overwritten failure, got:\n%s", describe(fs))
 	}
 }
+
+// A macro copies the captured value into a nested list/dict: the output
+// holds the lost value there, so no line is reported (#730 review 1).
+// Python TTP 0.10.1 saves {"speed": "77", "meta": [{"orig": "10"}]} and
+// {"speed": "77", "meta": {"bw": "99"}}.
+func TestGate1MergeOverwrittenNestedCopySilent(t *testing.T) {
+	for name, c := range map[string]struct{ tmpl, sample string }{
+		"by name": {"<macro>\ndef m(d):\n    d[\"meta\"] = [{\"orig\": d[\"speed\"]}]\n    return d\n</macro>\n<group name=\"_\" macro=\"m\">\nspeed {{ speed }}\n</group>\n<group name=\"_\">\nx {{ speed }}\n</group>\n", "speed 10\nx 77\n"},
+		"renamed": {"<macro>\ndef m(d):\n    d[\"meta\"] = {\"bw\": d[\"bw\"]}\n    d[\"speed\"] = d.pop(\"bw\")\n    return d\n</macro>\n<group name=\"_\" macro=\"m\">\nspeed {{ speed }}\nbw {{ bw }}\n</group>\n<group name=\"_\">\nx {{ speed }}\n</group>\n", "speed 10\nbw 99\nx 77\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if fs := overwrites(t, gate1(t, humanMade, c.tmpl, map[string]string{"s": c.sample})); len(fs) != 0 {
+				t.Errorf("want no merge-overwritten failure, got:\n%s", describe(fs))
+			}
+		})
+	}
+}

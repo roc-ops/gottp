@@ -231,11 +231,53 @@ func sameCarried(a, b interface{}) bool {
 	return sameMergeValue(a, b)
 }
 
-// heldInDict reports whether d holds v under any field.
+// heldInDict reports whether d holds v under any field, at any depth
+// (holdsValue).
 func heldInDict(d map[string]interface{}, v interface{}) bool {
 	for _, x := range d {
-		if sameMergeValue(x, v) {
+		if holdsValue(x, v) {
 			return true
+		}
+	}
+	return false
+}
+
+// heldInOutput reports whether dict, at the end of the parse, holds v at
+// any depth under one of the fields rec saved (rec.vals) other than field:
+// a copy rec's macro made that is still in the output. Only rec's fields
+// are searched, so the cost is the record's size, not the results'.
+func heldInOutput(rec *smRecord, dict map[string]interface{}, field string, v interface{}) bool {
+	for k := range rec.vals {
+		if k == field {
+			continue
+		}
+		if x, ok := dict[k]; ok && holdsValue(x, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsValue reports whether x is v (sameMergeValue) or holds it in a
+// nested dict or list, at any depth: a macro may copy a value into a
+// nested structure (d["meta"] = {"orig": d["desc"]}), where the output
+// still has it (#730 review).
+func holdsValue(x, v interface{}) bool {
+	if sameMergeValue(x, v) {
+		return true
+	}
+	switch t := x.(type) {
+	case map[string]interface{}:
+		for _, y := range t {
+			if holdsValue(y, v) {
+				return true
+			}
+		}
+	case []interface{}:
+		for _, y := range t {
+			if holdsValue(y, v) {
+				return true
+			}
 		}
 	}
 	return false
@@ -345,6 +387,13 @@ func (o *smObserver) resolveOverwrites(pathOf func(*smRecord) string, dictPath f
 		ow := ro.ow
 		output, ok := ow.dict[ow.field]
 		if ok && sameMergeValue(output, ow.lost) {
+			continue
+		}
+		if macroLike(ro.src.group) && heldInOutput(ro.src, ow.dict, ow.field, ow.lost) {
+			// The writer's macro copied the value into another of its
+			// fields, perhaps nested (d["meta"] = {"orig": d["speed"]}),
+			// and the dict still holds it there: the line's value is in
+			// the output (#730 review).
 			continue
 		}
 		if ow.withLast && groupMayChange(ro.src.group) && heldInDict(ow.dict, ow.lost) {
@@ -471,10 +520,10 @@ func (rec *smRecord) noteVals(data interface{}) {
 }
 
 // heldElsewhere reports whether rec's saved values (vals) hold v under a
-// field other than field.
+// field other than field, at any depth (holdsValue).
 func heldElsewhere(rec *smRecord, field string, v interface{}) bool {
 	for k, x := range rec.vals {
-		if k != field && sameMergeValue(x, v) {
+		if k != field && holdsValue(x, v) {
 			return true
 		}
 	}
