@@ -68,6 +68,9 @@ type Runtime struct {
 	// (checkOwnDyn), and yangOwnJobs each bound group's first results key.
 	yangOwnDyn  []ownDyn
 	yangOwnJobs map[*compiler.CompiledGroup]ownJob
+	// yangSavedIn holds, per bound group, the results roots it saved
+	// records in (noteSavedIn).
+	yangSavedIn map[*compiler.CompiledGroup]map[uintptr]bool
 	// yangNull holds the dicts with a "_" key a null segment of a group's
 	// path made, and nullChecks the checks of such keys pending
 	// (yang_nullkey.go).
@@ -1410,7 +1413,8 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 		fs.r.noteAfterPlace(fs.group, fs.group.Name, fs.group.Attributes["yang"], 0, fs.results, parts)
 		var bound []boundPath
 		if fs.yang {
-			bound = []boundPath{{g: fs.group, n: len(fs.segs)}}
+			bound = []boundPath{{g: fs.group, n: len(fs.segs), key: fs.group.Name}}
+			fs.r.noteSavedIn(fs.group, fs.results)
 		}
 		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, bound)
 	}

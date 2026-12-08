@@ -56,7 +56,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run.validationResults = make(map[string]*yang.ValidationResult)
 	run.yangValidated = make(map[*compiler.CompiledGroup]bool)
 	run.yangCanon = mapTable[map[string]interface{}]{}
-	run.yangHeld, run.yangOwnJobs = nil, nil
+	run.yangHeld, run.yangOwnJobs, run.yangSavedIn = nil, nil, nil
 	run.yangRestored, run.yangDynKeys, run.yangDynEntry, run.yangPathKeys, run.yangOwnDyn = nil, nil, nil, nil, nil
 	run.yangNull, run.nullChecks, run.nullCheckSeen = nil, nil, nil
 	run.yangW, run.yangWOff = nil, false

@@ -166,7 +166,7 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 			if i > 1 {
 				container = lastMapAt(root, parts[:i-1])
 			}
-			r.noteOwnDyn(owner.g, root, holder, container, parts[i-1].key)
+			r.noteOwnDyn(*owner, root, holder, container, parts[i-1].key)
 		}
 		if smr != nil {
 			if entry := lastMapAt(root, parts[:i+1]); entry != nil && r.yangDynEntry.at(entry) == nil {
@@ -300,22 +300,26 @@ func (r *Runtime) locateIn(holder map[string]interface{}, path []yang.PathStep, 
 	return rec.position(path[depth].Key)
 }
 
-// boundPath is a bound group and the number of segments of its path.
+// boundPath is a bound group, the number of segments of its path, and,
+// for the record being saved, the group's key in the validation results
+// (a child's names its parent record) and its nesting in its template.
 type boundPath struct {
-	g *compiler.CompiledGroup
-	n int
+	g       *compiler.CompiledGroup
+	n       int
+	key     string
+	nesting int
 }
 
 // noteOwnDyn notes holder, a map the last segment of the bound group g's
 // path made keys in (noteDynKeys), under key in container, in the results
 // root, once.
-func (r *Runtime) noteOwnDyn(g *compiler.CompiledGroup, root, holder, container map[string]interface{}, key string) {
+func (r *Runtime) noteOwnDyn(b boundPath, root, holder, container map[string]interface{}, key string) {
 	for _, o := range r.yangOwnDyn {
-		if o.group == g && mapID(o.holder) == mapID(holder) {
+		if o.group == b.g && mapID(o.holder) == mapID(holder) {
 			return
 		}
 	}
-	r.yangOwnDyn = append(r.yangOwnDyn, ownDyn{group: g, root: mapID(root), holder: holder, container: container, key: key})
+	r.yangOwnDyn = append(r.yangOwnDyn, ownDyn{group: b.g, root: mapID(root), holder: holder, container: container, key: key, resKey: b.key, nesting: b.nesting})
 }
 
 // ownDyn is a map a bound group's last path segment made keys in, the
@@ -325,6 +329,11 @@ type ownDyn struct {
 	root              uintptr
 	holder, container map[string]interface{}
 	key               string
+	// resKey and nesting are the group's results key for the record the
+	// map is in (the count has no line: the key names that record) and
+	// its nesting.
+	resKey  string
+	nesting int
 }
 
 // checkOwnDyn checks each map a bound group's last dynamic segment made
@@ -350,16 +359,15 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 	}
 	r.yangOwnDyn = keep
 	for _, o := range now {
-		job, ok := r.yangOwnJobs[o.group]
-		if !ok {
+		if _, ok := r.yangOwnJobs[o.group]; !ok {
 			continue
 		}
 		if m, ok := o.container[o.key].(map[string]interface{}); !ok || mapID(m) != mapID(o.holder) {
 			continue
 		}
-		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: job.nesting})
+		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: o.nesting})
 		if len(res.Errors)+len(res.Warnings) > 0 {
-			r.validationResults[job.key] = yang.MergeResults(r.validationResults[job.key], res)
+			r.validationResults[o.resKey] = yang.MergeResults(r.validationResults[o.resKey], res)
 		}
 	}
 }
@@ -374,8 +382,8 @@ type ownJob struct {
 // ownDynSplit is why the map o may not hold every entry of its list's
 // instance, for its min-elements (yang.Validator.ValidateDynamicEntries),
 // or "": another group of the template that binds the same list saved
-// records elsewhere in the same results (all the maps of those results
-// noted, all), not only into o's map. Under a bound group, whose check of
+// records elsewhere in the same results (all the maps noted, all), not
+// only into o's map. Under a bound group, whose check of
 // its record counts the map as the whole list too, it is "".
 func (r *Runtime) ownDynSplit(o ownDyn, all []ownDyn) string {
 	g := o.group
@@ -407,18 +415,30 @@ func (r *Runtime) ownDynSplit(o ownDyn, all []ownDyn) string {
 }
 
 // savesElsewhere reports whether group c saved records anywhere but the
-// map o holds: into another map its path's last segment made in the same
-// results, or, when it made none, anywhere (its records were validated).
+// map o holds, in o's results: into another map its path's last segment
+// made there, or, when it made none there, anywhere there.
 func (r *Runtime) savesElsewhere(c *compiler.CompiledGroup, o ownDyn, all []ownDyn) bool {
 	made := false
 	for _, x := range all {
-		if x.group != c {
-			continue
+		if x.group != c || x.root != o.root {
+			continue // another input's results are another output
 		}
 		made = true
 		if mapID(x.holder) != mapID(o.holder) {
 			return true
 		}
 	}
-	return !made && r.yangValidated[c]
+	return !made && r.yangSavedIn[c][o.root]
+}
+
+// noteSavedIn notes that the bound group g saved a record in the results
+// root (savesElsewhere).
+func (r *Runtime) noteSavedIn(g *compiler.CompiledGroup, root map[string]interface{}) {
+	if r.yangSavedIn == nil {
+		r.yangSavedIn = map[*compiler.CompiledGroup]map[uintptr]bool{}
+	}
+	if r.yangSavedIn[g] == nil {
+		r.yangSavedIn[g] = map[uintptr]bool{}
+	}
+	r.yangSavedIn[g][mapID(root)] = true
 }
