@@ -29,9 +29,10 @@ import (
 // started as deep as the kept one's is dropped only when it points at the
 // same line (replaced). One about a value that
 // changed between the checks, or about a list, a dict or a node itself
-// (Field ""), is kept too. Of secondary findings, the one kept is the
-// nearest's, then, of the nearest, one whose value the checking group's
-// subtree wrote (not foreign), then the first in the results' keys; never
+// (Field ""), is kept too. Of secondary findings, the one kept is the one
+// whose check started deepest in the schema, then one whose value the
+// checking group's subtree wrote (not foreign), then the group deepest in
+// its template, then the first in the results' keys; never
 // chosen by its sample line, which only a parse with source maps has, so
 // the same group reports it with source maps on and off (#728). When the
 // kept one has no line and a dropped copy about the same scalar value
@@ -149,14 +150,18 @@ func at(results map[string]*ValidationResult, p place) *ValidationError {
 }
 
 // better reports whether a is kept over b, the same finding, both
-// secondary: the nearer, then, of two as near, the one whose value the
-// checking group's subtree wrote (see DedupeResults). Not by sample line,
-// which a parse without source maps has none of (#728).
+// secondary: the one whose check started deeper in the schema, then the
+// one whose value the checking group's subtree wrote, then the one deeper
+// in its template (see DedupeResults). Not by sample line, which a parse
+// without source maps has none of (#728).
 func better(a, b *ValidationError) bool {
-	if nearer(a, b) || nearer(b, a) {
-		return nearer(a, b)
+	if a.depth != b.depth {
+		return a.depth > b.depth
 	}
-	return !a.foreign && b.foreign
+	if a.foreign != b.foreign {
+		return b.foreign
+	}
+	return a.nesting > b.nesting
 }
 
 // replaced reports whether e, a finding that is not secondary, is dropped

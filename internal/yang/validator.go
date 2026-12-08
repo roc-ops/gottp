@@ -175,9 +175,10 @@ type RecordOptions struct {
 	// the node (#717).
 	OneInstance bool
 	// Foreign, when set, reports whether a group outside the checking
-	// group's subtree wrote field of the data node holder. Of the nearest
-	// copies of a secondary finding DedupeResults keeps one whose value
-	// the checking group's subtree wrote, not one by its sample line, so
+	// group's subtree wrote field of the data node holder. Of the copies of
+	// a secondary finding from checks at the same schema depth,
+	// DedupeResults keeps one whose value the checking group's subtree
+	// wrote, before template nesting and never by its sample line, so
 	// which group reports a value doesn't depend on whether source maps
 	// are on (#728).
 	Foreign func(holder map[string]interface{}, field string) bool
