@@ -34,6 +34,7 @@ const afterMod = `module am {
       list lim { key id; leaf id { type uint8; } leaf v { type int16; } }
       list ul { key id; unique v; leaf id { type uint8; } leaf v { type int16; } }
     }
+    container wide { leaf c { type string; } list lim { key v; leaf id { type string; } leaf v { type int16; } } }
   }
 }
 `
@@ -429,4 +430,66 @@ name {{ name }}
 			t.Fatalf("pad %d: want the shape warning", pad)
 		}
 	}
+}
+
+// #733 round 2, M1: only a check at the place's own path counts as having
+// seen a value there: a group bound to another node that merges into the
+// same map hides nothing.
+func TestYANGSeenOnlyAtThePath(t *testing.T) {
+	t.Run("g1 a changed value", func(t *testing.T) {
+		wantAfter(t, `<group name="system.limits" yang="am:system/limits">
+b {{ b | to_int }}
+</group>
+<group name="system.limits._">
+bx {{ b | to_int }}
+</group>
+<group name="system.limits**" yang="am:system/wide">
+c {{ c }}
+</group>`, "b 5\nbx 99999\nc z\n",
+			"E system.limits b "+afterOut+" @Default_Input:2",
+			"W system.limits** b Field 'b' not defined in YANG schema @Default_Input:2")
+	})
+	t.Run("g3 a changed key", func(t *testing.T) {
+		// wide has a list lim keyed by v: its check sees the entries, with
+		// the changed id, and compares other keys.
+		wantAfter(t, `<group name="system.limits.lim*" yang="am:system/limits/lim">
+la {{ id | to_int }} {{ v | to_int }}
+</group>
+<group name="system.limits.lim._">
+lx {{ id | to_int }}
+</group>
+<group name="system.limits**" yang="am:system/wide">
+c {{ c }}
+</group>`, "la 1 5\nla 2 6\nlx 1\nc z\n",
+			"W system.limits.lim*  1 of 2 entries of list 'lim' in the output repeat the key (id) of an earlier entry (first: entry 1 repeats entry 0, id=1); YANG requires them to differ @Default_Input:3",
+			"E system.limits** id Field 'id' has invalid type int64 in item 0, expected string @Default_Input:1",
+			"E system.limits** id Field 'id' has invalid type int64 in item 1, expected string @Default_Input:3")
+	})
+}
+
+// #733 round 2: a value a macro produced is located at no line, never at
+// a line that holds another value.
+func TestYANGMacroValueNoLine(t *testing.T) {
+	macro := `<macro>
+def m(d):
+    if "b" in d or "x" in d:
+        d["b"] = 99999
+    return d
+</macro>
+`
+	t.Run("the group's own macro changes a captured value", func(t *testing.T) {
+		wantAfter(t, macro+`<group name="system.limits" yang="am:system/limits" macro="m">
+b {{ b | to_int }}
+</group>`, "b 5\n", "E system.limits b "+afterOut+" @:0")
+	})
+	t.Run("L-a a merge_with_last tail line after the macro", func(t *testing.T) {
+		wantAfter(t, macro+`<group name="system.limits" yang="am:system/limits" macro="m">
+mtu {{ mtu | to_int }}
+<group name="inner">
+  ib {{ b | to_int }}
+</group>
+bx {{ x }}
+</group>`, "mtu 5\n  ib 1\nbx 1\n", "E system.limits b "+afterOut+" in item 0 @:0",
+			"W system.limits x Field 'x' not defined in YANG schema in item 0 @Default_Input:3")
+	})
 }
