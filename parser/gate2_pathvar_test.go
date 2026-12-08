@@ -40,9 +40,16 @@ const pvSchema = `module example-os-1-2-3-a-show-interfaces-brief {
       leaf name { type string { pattern 'Gi.*'; } }
       container config { leaf name { type string { pattern 'Gi.*'; } } leaf mtu { type int16; } }
       container stats { leaf rx { type int16; } }
+      container cfg2 { leaf name { type string { pattern 'X.*'; } } leaf mtu { type int16; } }
       list sub { key idx; leaf idx { type uint8; } leaf v { type int16; } }
     }
     list pport { key "sib:id"; leaf id { type uint8; } leaf rx { type int16; } }
+    list dport { key id; leaf id { type decimal64 { fraction-digits 2; } } leaf rx { type int16; } }
+    list unport {
+      key id;
+      leaf id { type union { type decimal64 { fraction-digits 2; } type enumeration { enum auto; } } }
+      leaf rx { type int16; }
+    }
     list uport { key id; unique rx; max-elements 2; leaf id { type uint8; } leaf rx { type int16; } }
     list la {
       key name;
@@ -578,4 +585,141 @@ port {{ id }} rx {{ rx | to_int }}
 	wantGate2Pass(t, gate2(t, fixture{template: top, schema: pvSchema, samples: map[string]string{"a": "port 3 rx 5\n"}}))
 	top = strings.Replace(top, "{{ id }} rx", "{{ id | to_float }} rx", 1)
 	wantGroupFindingAt(t, gate2(t, fixture{template: top, schema: pvSchema, samples: map[string]string{"a": "port 3 rx 5\n"}}), "port.{{ id }}", "id", "Field 'id'", 1)
+}
+
+// Round 3, item 1: an entry of a dynamic map that holds the key leaf has
+// its own value checked; the key leaf is filled only when it is absent.
+func TestGate2DynamicPathVarEntryOwnKeyChecked(t *testing.T) {
+	tmpl := `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="port.{{ id }}">
+  port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+<group name="port.3**">
+  tag {{ id }}
+</group>
+</group>
+`
+	// port: {"3": {"id": "3", rx: 5}}: a string in a uint8 leaf.
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  tag 3\n"}})
+	wantGroupFinding(t, res, "system", "Field 'id' has invalid type string")
+}
+
+// Round 3, item 2: a key string is read with the validator's lexical
+// rules for its type: decimal64's (no 1e1), integers' (-0 is 0), and each
+// union member's.
+func TestGate2DynamicPathVarKeyLexical(t *testing.T) {
+	for _, tc := range []struct {
+		name, list, in string
+		ok             bool
+	}{
+		{"decimal64 exponent", "dport", "port 1e1 rx 5\n", false},
+		{"decimal64 hex", "dport", "port 0x1p3 rx 5\n", false},
+		{"decimal64 underscore", "dport", "port 1_0 rx 5\n", false},
+		{"decimal64", "dport", "port 1.5 rx 5\n", true},
+		{"union exponent", "unport", "port 1e1 rx 5\n", false},
+		{"union decimal", "unport", "port 1.5 rx 5\n", true},
+		{"union enum", "unport", "port auto rx 5\n", true},
+		{"uint8 -0", "port", "port -0 rx 5\n", true},
+		{"uint8 +3", "port", "port +3 rx 5\n", true},
+		{"uint8 1_0", "port", "port 1_0 rx 5\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpl := `<group name="` + tc.list + `.{{ id }}" yang="` + pvSys + `/` + tc.list + `">
+port {{ id }} rx {{ rx | to_int }}
+</group>
+`
+			res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": tc.in}})
+			if tc.ok {
+				wantGate2Pass(t, res)
+				return
+			}
+			wantGroupFindingAt(t, res, tc.list+".{{ id }}", "id", "Field 'id'", 1)
+		})
+	}
+}
+
+// Round 3, item 3: a key variable named otherwise than the key is mapped
+// to the key leaf by its place in the path, and the finding is named
+// after the key, at the line that captured the variable.
+func TestGate2DynamicPathVarKeyVarRenamed(t *testing.T) {
+	stats := `<group name="iface.{{ ifn }}.stats" yang="` + pvSys + `/iface/stats">
+if {{ ifn }} rx {{ rx | to_int }}
+</group>
+`
+	res := gate2(t, fixture{template: stats, schema: pvSchema, samples: map[string]string{"a": "if Gi1 rx 5\n"}})
+	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: stats, schema: pvSchema, samples: map[string]string{"a": "if Xx rx 5\n"}})
+	wantGroupFindingAt(t, res, "iface.{{ ifn }}.stats", "name", "Field 'name'", 1)
+
+	nested := `<group name="la.{{ name }}.lb.{{ n2 }}.c" yang="` + pvSys + `/la/lb/c">
+a {{ name }} b {{ n2 }} x {{ x | to_int }}
+</group>
+`
+	res = gate2(t, fixture{template: nested, schema: pvSchema, samples: map[string]string{"a": "a A1 b B1 x 5\n"}})
+	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: nested, schema: pvSchema, samples: map[string]string{"a": "a A1 b Xx x 5\n"}})
+	wantGroupFindingAt(t, res, "la.{{ name }}.lb.{{ n2 }}.c", "name", "B.*", 1)
+
+	// The bound list's own key segment: pid is the key id.
+	own := `<group name="port.{{ pid }}" yang="` + pvSys + `/port">
+port {{ pid | to_int }} rx {{ rx | to_int }}
+</group>
+`
+	res = gate2(t, fixture{template: own, schema: pvSchema, samples: map[string]string{"a": "port 3 rx 5\n"}})
+	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: own, schema: pvSchema, samples: map[string]string{"a": "port 300 rx 5\n"}})
+	wantGroupFindingAt(t, res, "port.{{ pid }}", "id", "Field 'id' value is out of range", 1)
+	// The key contradicts the entry's own id: not taken for its key.
+	both := `<group name="port.{{ pid }}" yang="` + pvSys + `/port">
+port {{ pid | to_int }} id {{ id | to_int }}
+</group>
+`
+	res = gate2(t, fixture{template: both, schema: pvSchema, samples: map[string]string{"a": "port 3 id 7\n"}})
+	wantGroupFinding(t, res, "port.{{ pid }}", "Field 'pid' not defined")
+	res = gate2(t, fixture{template: both, schema: pvSchema, samples: map[string]string{"a": "port 3 id 3\n"}})
+	wantGate2Pass(t, res)
+}
+
+// Round 3, item 4: keys that differ only in form ("03" and "3") make two
+// entries with one key: a group's own dynamic map at a list node is
+// checked for repeated keys, as a bound parent's check of it is.
+func TestGate2DynamicPathVarOwnMapKeysUnique(t *testing.T) {
+	tmpl := `<group name="port.{{ id }}" yang="` + pvSys + `/port">
+port {{ id }} rx {{ rx | to_int }}
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "port 03 rx 5\nport 3 rx 6\n"}})
+	wantGroupFindingAt(t, res, "port.{{ id }}", "port", "repeats the key", 2)
+	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "port 4 rx 5\nport 3 rx 6\n"}})
+	wantGate2Pass(t, res)
+}
+
+// Round 3, item 5: where the path places a variable at the key of a list
+// above the bound node, it is judged against that key, not against a leaf
+// of the same name in the bound node.
+func TestGate2DynamicPathVarPlanWins(t *testing.T) {
+	tmpl := `<group name="iface.{{ name }}.cfg2" yang="` + pvSys + `/iface/cfg2">
+if {{ name }} mtu {{ mtu | to_int }}
+</group>
+`
+	const g = "iface.{{ name }}.cfg2"
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "if Gi1 mtu 5\n"}})
+	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "if Xx mtu 5\n"}})
+	wantGroupFindingAt(t, res, g, "name", "Gi.*", 1)
+}
+
+// Round 3, nit: a value a record captured, nested below an entry of a
+// parent's dynamic map, is located at the line that captured it.
+func TestGate2DynamicPathVarNestedValueLine(t *testing.T) {
+	tmpl := `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="iface.{{ name }}.stats">
+  if {{ name }} rx {{ rx | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  if Gi1 rx 99999\n"}})
+	wantGroupFindingAt(t, res, "system", "rx", "out of range", 2)
 }
