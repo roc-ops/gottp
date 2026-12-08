@@ -103,7 +103,7 @@ type afterPlace struct {
 	// not in it: the results map is not counted, the shape is reported
 	// (nullShape), and the dicts under '_' that hold the records are
 	// counted where they are, each as the node, counts only (#750 round
-	// 3).
+	// 3). The two are separate places (selfKey).
 	self   map[string]interface{}
 	merges bool
 }
@@ -111,6 +111,17 @@ type afterPlace struct {
 type afterPlaceKey struct {
 	container uintptr
 	key, path string
+}
+
+// selfKey is the key of a self place (afterPlace.self) in its
+// afterPlaceKey, by whether its records merge into the results map ("_")
+// or nest under its '_' key ("_._"): two places, whichever group of the
+// two saves first (#750 round 4). A key no path segment can be.
+func selfKey(merges bool) string {
+	if merges {
+		return "\x00merge"
+	}
+	return "\x00nest"
 }
 
 // yangWrites is a parse's record of the saves into the results and the
@@ -709,7 +720,8 @@ func (r *Runtime) noteAfterPlace(group *compiler.CompiledGroup, resKey, yangPath
 		}
 		if t.container == nil {
 			// The results map itself: its counts (above).
-			pk := afterPlaceKey{container: mapID(root), path: yangPath}
+			merges := len(parts) == 1
+			pk := afterPlaceKey{container: mapID(root), key: selfKey(merges), path: yangPath}
 			if w.placeSeen[pk] {
 				return
 			}
@@ -717,7 +729,7 @@ func (r *Runtime) noteAfterPlace(group *compiler.CompiledGroup, resKey, yangPath
 				w.placeSeen = map[afterPlaceKey]bool{}
 			}
 			w.placeSeen[pk] = true
-			w.places = append(w.places, &afterPlace{root: mapID(root), group: group, resKey: resKey, path: yangPath, nesting: nesting, null: true, self: root, merges: len(parts) == 1})
+			w.places = append(w.places, &afterPlace{root: mapID(root), group: group, resKey: resKey, path: yangPath, nesting: nesting, null: true, self: root, merges: merges})
 			return
 		}
 		container, key, where, null = t.container, t.key, t.path, true
@@ -813,7 +825,7 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 		}
 		pk := afterPlaceKey{container: mapID(p.container), key: p.key, path: p.path}
 		if p.self != nil {
-			pk.container = mapID(p.self)
+			pk.container, pk.key = mapID(p.self), selfKey(p.merges)
 		}
 		delete(w.placeSeen, pk)
 		r.checkPlace(w, p, nullHeld, nil)
@@ -1228,7 +1240,11 @@ func (r *Runtime) nullShape(p *afterPlace, res *yang.ValidationResult) {
 
 // nullHeldRecords are the dicts under the '_' key a path of '_' segments
 // only made at the top that hold records: the dict itself ("_._"), or the
-// dict entries of its list with a key but '_' ("_._._").
+// dict entries of its list with a key but '_' ("_._._"). Only the list's
+// dict items: with several "_._._" records, TTP nests the earlier ones in
+// a list inside it ({"_":[[{"_":{}},{r1}],{r2}]}), whose records are not
+// counted here; their records' check count, not dropped as nothing after
+// the save counted them, stays (TestYANGCountNullNestedListRecords).
 func nullHeldRecords(v interface{}) []map[string]interface{} {
 	holds := func(m map[string]interface{}) bool {
 		for k := range m {
