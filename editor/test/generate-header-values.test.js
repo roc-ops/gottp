@@ -216,3 +216,81 @@ test('a mark in every row of a column stays part of the value (#600 item 4 guard
     assert.deepEqual(recs.map(x => x.queue), ['#q1', '#q2', '#q3'], why);
     assert.ok(recs.every(x => !('flag' in x)), why);
 }));
+
+// ------------------------------------------------- review of #754
+
+/**
+ * tableRight: every data line of samples is one record, each column under
+ * one field name in every record (named from the header: no field is
+ * named after a value of the rows), and no header word is read as a value.
+ */
+async function tableRight(bridge, train) {
+    const { tpl, r, out, why } = await run(bridge, train);
+    assert.ok(r.gate1.passed, why);
+    let names = null;
+    for (const s of train) {
+        const lines = s.text.trim().split('\n');
+        const head = lines[0].trim().split(/\s+/);
+        const recs = records(out(s.name));
+        assert.equal(recs.length, lines.length - 1, `${s.name}: every row is a record\n${why}\n${JSON.stringify(out(s.name))}`);
+        recs.forEach((x, k) => {
+            const want = lines[k + 1].trim().split(/\s+/);
+            if (!names) names = want.map(v => fieldOf(x, v));
+            assert.ok(names.every(Boolean), `${s.name}: ${JSON.stringify(x)}\n${why}`);
+            names.forEach((n, m) => assert.equal(String(x[n]), want[m], `${s.name} row ${k}: ${JSON.stringify(x)}\n${why}`));
+        });
+        // Field names come from the header, not from a row.
+        const rowWords = new Set(lines.slice(1).flatMap(l => l.trim().split(/\s+/)).map(w => w.toLowerCase()));
+        names.forEach((n, m) => assert.ok(n.startsWith(head[m].toLowerCase()) || !rowWords.has(n), `${s.name}: field ${n} named from a value\n${tpl}`));
+    }
+}
+
+test('a capitalised data row whose first word is of another kind heads no table (#557 1c guard, review of #754)', withEngine(async (t, bridge) => {
+    const ifs = sample('ifs', ['Interface     Status    Protocol', 'Gi0/1         up        up', 'Gi0/2         down      down', 'Loopback      Up        Up', 'Tunnel        Down      Down']);
+    await tableRight(bridge, [ifs]);
+    const users = sample('users', ['Line      User      Host', '10        alice     h1', '11        bob       h2', 'Console   Admin     Local', 'Vty       Guest     Remote']);
+    await tableRight(bridge, [users]);
+    const a = sample('ifs_1', ['Interface     Status    Protocol', 'Gi0/1         up        up', 'Loopback      Up        Up', 'Tunnel        Down      Down']);
+    const b = sample('ifs_2', ['Interface     Status    Protocol', 'Gi0/4         down      down', 'Gi0/5         up        up', 'Loopback      Up        Up', 'Tunnel        Down      Down']);
+    await tableRight(bridge, [a, b]);
+}));
+
+test('a header whose word is a value of its column in one row stays a header (#557 P2 guard, review of #754)', withEngine(async (t, bridge) => {
+    const cases = [
+        [[['Name      Type      Status', 'eth0      Type      up', 'eth1      vlan      down', 'eth2      vlan      up']], ['name', 'type', 'status']],
+        [[['Port      Mode      Status', 'gi1       access    Status', 'gi2       trunk     up', 'gi3       access    down']], ['port', 'mode', 'status']],
+        [[['Name      up        down', 'x1        up        down', 'x2        10        20', 'x3        30        40']], ['name', 'up', 'down']],
+        [[['interface   status    vlan', 'gi1         active    10', 'gi2         status    20', 'gi3         active    30']], ['interface', 'status', 'vlan']],
+        [[['Peer      State     Uptime', 'p1        Estab     1h', 'p2        Idle      2h'], ['Peer      State     Uptime', 'p3        State     3h', 'p4        Estab     4h']], ['peer', 'state', 'uptime']],
+    ];
+    for (const [texts] of cases) await tableRight(bridge, texts.map((ls, k) => sample(`h${k}`, ls)));
+}));
+
+test('two kinds of mark glued before rows\' first values are one flag field (#600 item 4, review of #754)', withEngine(async (t, bridge) => {
+    for (const [lines, key] of [
+        [['Switch    Role      Priority', '*1        Active    15', '+2        Standby   10', ' 3        Member    5'], 'switch'],
+        [['Port       Status     Vlan', '*Gi0/1     up         10', '>Gi0/2     down       20', ' Gi0/3     up         30'], 'port'],
+    ]) {
+        const s = sample('marks', lines);
+        const { r, out, why } = await run(bridge, [s]);
+        assert.ok(r.gate1.passed, why);
+        const recs = records(out('marks'));
+        assert.equal(recs.length, 3, why);
+        recs.forEach((x, k) => {
+            const w = lines[k + 1].trim().split(/\s+/)[0];
+            const m = /^[*+>]/.test(w) ? w[0] : undefined;
+            assert.equal(String(x[key]), m ? w.slice(1) : w, `${JSON.stringify(x)}\n${why}`);
+            assert.equal(x.flag, m, `${JSON.stringify(x)}\n${why}`);
+        });
+    }
+}));
+
+test('a sign before a number is no mark (#600 item 4 guard, review of #754)', withEngine(async (t, bridge) => {
+    const s = sample('signed', ['Offset    Site      State', '+10       east      up', ' 10       west      up', ' 20       north     down']);
+    const { r, out, why } = await run(bridge, [s]);
+    assert.ok(r.gate1.passed, why);
+    const recs = records(out('signed'));
+    assert.equal(recs.length, 3, why);
+    assert.ok(recs.every(x => !('flag' in x)), why);
+    assert.equal(String(recs[0].offset).replace(/^\+/, ''), '10', why);
+}));

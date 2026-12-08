@@ -1426,14 +1426,19 @@
      *    lines) at its indent, lined up with it.
      * 3. None of its words is a word of a row above or below it: a column
      *    name is no value.
-     * 4. The rows differ: the first words of the rows above and below are
-     *    of kinds no column holds together (kindsFit: "Gi0/1" over "10").
-     *    Or, when a rule line is under it or it occurs twice or more in
-     *    the samples (recurring), every row below has its word count and
-     *    no row above or H has.
+     * 4. The rows differ, and the line is no row of H's shape: the first
+     *    words of the rows above and below are of kinds no column holds
+     *    together (kindsFit: "Gi0/1" over "10"), and its word count isn't
+     *    H's, or a rule line is under it, or it recurs (it occurs twice
+     *    or more in the samples with other lines after it: recurring).
+     *    Or, with a rule line or recurrence, every row below has its word
+     *    count and no row above or H has.
      * A digit-free row among rows like it ("Carol  Owner  Core" among
      * "alice  admin  hq1") meets none of 4, and stays a row (review of
-     * #697).
+     * #697). So does a capitalised row of H's word count whose first word
+     * is of another kind ("Loopback  Up  Up" under "Gi0/2  down  down",
+     * review of #754), also when it occurs in every sample with the same
+     * row after it.
      */
     function secondHeader(lines, H, j0, k, recurring) {
         const X = lines[k];
@@ -1456,9 +1461,11 @@
         const words = new Set(X.tokens.map(t => t.text));
         if (above.concat(below).some(r => r.tokens.some(t => words.has(t.text)))) return false;
         const firsts = rs => new Set(rs.map(r => kindOf(r.tokens[0].text)));
-        if (!kindsFit(firsts(above), firsts(below))) return true;
         const n = X.tokens.length;
-        return (rule || (recurring.get(headerBody(X)) || 0) >= 2) && n !== H.tokens.length &&
+        const rec = recurring.get(headerBody(X));
+        const recurs = !!rec && rec.n >= 2 && rec.next.size >= 2;
+        if (!kindsFit(firsts(above), firsts(below)) && (n !== H.tokens.length || rule || recurs)) return true;
+        return (rule || recurs) && n !== H.tokens.length &&
             below.every(r => r.tokens.length === n) && above.every(r => r.tokens.length !== n);
     }
 
@@ -1475,7 +1482,12 @@
      * Time:" over "Restart happened …", is a label), each in a row of H's
      * word count, so the words are in one place. A header's words are no values
      * of its columns ("Port  Status  Mode" over "Uplink  Active  Trunk"),
-     * so it stays a header (review of #697).
+     * so it stays a header (review of #697). And every word of H looks
+     * like the words in its place in the rows under it of its shape (same
+     * value kind and first-letter case): a header whose word is a value of
+     * one row ("Name  Type  Status" over "eth0  Type  up") has names that
+     * look like no value of their column, and stays a header (review of
+     * #754).
      */
     function firstRow(H, lines, j, isRow, rowWords) {
         const n = H.tokens.length;
@@ -1483,14 +1495,22 @@
         // own, two or more spaces from the next, so the places are columns,
         // not the words of two sentences.)
         if (chunksOf(H).length !== n) return false;
+        // Its run's rows of its shape (each word a cell, as many as H's).
+        const rows = [];
+        for (let k = j; isRow(lines[k]); k++) {
+            const R = lines[k];
+            if (headerBody(R) !== headerBody(H) && R.tokens.length === n && chunksOf(R).length === n) rows.push(R);
+        }
+        // Every word of H looks like (looks: kind of value, case of the
+        // first letter) every word in its place in those rows: a header's
+        // names don't ("Name" over "eth0", "vlan" over "10", review of
+        // #754), so a header with one of its words as a value of a row
+        // ("Type" in "eth0  Type  up") stays a header.
+        if (rows.length === 0 || !H.tokens.every((t, k) => rows.every(R => looks(R.tokens[k].text) === looks(t.text)))) return false;
         const value = (t, k) => k > 0 && isAnchor(t.text);
         const elsewhere = (t, k) => [...(rowWords.get(`${H.indent}|${n}|${k}|${t.text}`) || [])].some(b => b !== headerBody(H));
         if (H.tokens.some((t, k) => value(t, k) && elsewhere(t, k))) return true;
-        for (let k = j; isRow(lines[k]); k++) {
-            const R = lines[k];
-            if (headerBody(R) === headerBody(H) || R.tokens.length !== n || chunksOf(R).length !== n) continue;
-            if (H.tokens.some((t, m) => value(t, m) && R.tokens[m].text === t.text)) return true;
-        }
+        if (rows.some(R => H.tokens.some((t, m) => value(t, m) && R.tokens[m].text === t.text))) return true;
         return false;
     }
 
@@ -4949,13 +4969,17 @@
                 i += st.span - 1;
             }
         });
-        // How often each digit-free line occurs, in every sample
-        // (secondHeader: a header recurs).
+        // How often each digit-free line occurs, in every sample, and the
+        // lines right after it (secondHeader: a header recurs over other
+        // rows; a data row recurs with the same rows after it).
         const recurring = new Map();
-        all.forEach(lines => lines.forEach(L => {
+        all.forEach(lines => lines.forEach((L, i) => {
             if (L.kind !== 'text') return;
             const k = headerBody(L);
-            recurring.set(k, (recurring.get(k) || 0) + 1);
+            if (!recurring.has(k)) recurring.set(k, { n: 0, next: new Set() });
+            const x = recurring.get(k);
+            x.n++;
+            x.next.add(lines[i + 1] ? lines[i + 1].body : '');
         }));
         // A line led by the two words of a data line at its indent (not a
         // label line) is that statement with a value that has no digit
@@ -6619,7 +6643,7 @@
             if (at.length === 0) return;
             all.push(r);
             // (Samples whose columns differ keep their own lines.)
-            const key = `${r.line.indent}|${r.mark || ''}|${c.set}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}|${pinKey(r, c.names.filter(n => r.cells[n]))}`;
+            const key = `${r.line.indent}|${r.markRe || ''}|${c.set}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}|${pinKey(r, c.names.filter(n => r.cells[n]))}`;
             if (!shapes.has(key)) shapes.set(key, { indent: r.line.indent, names: c.names.slice(at[0], at[at.length - 1] + 1), rows: [] });
             shapes.get(key).rows.push(r);
         }));
@@ -6644,7 +6668,7 @@
             // before its first value.)
             if (rows[0].mark && parts.length && parts[0].lit === undefined) {
                 parts[0].glue = true;
-                parts.unshift({ name: uniqueNameOnce(g, rows[0].markName), type: 're', re: reLiteral(rows[0].mark) });
+                parts.unshift({ name: uniqueNameOnce(g, rows[0].markName), type: 're', re: rows[0].markRe });
                 return { indent, parts, src: rows.map(r => r.line), rows, cols: [rows[0].markName].concat(order) };
             }
             return { indent, parts, src: rows.map(r => r.line), rows, cols: order };
@@ -6662,7 +6686,7 @@
         const exact = new Map();
         const toExact = r => {
             const present = r.col.names.filter(n => r.cells[n]);
-            const key = `${r.line.indent}|${r.mark || ''}|${r.col.set}|${present.join(',')}|${pinKey(r, present)}`;
+            const key = `${r.line.indent}|${r.markRe || ''}|${r.col.set}|${present.join(',')}|${pinKey(r, present)}`;
             if (!exact.has(key)) exact.set(key, { indent: r.line.indent, names: present, rows: [] });
             exact.get(key).rows.push(r);
         };
@@ -6810,12 +6834,16 @@
      * header table off it (#600 item 4): "*Gi0/1" among " Gi0/2" rows, the
      * mark in the space before the column. Read as part of the value, it
      * made "*Gi0/1" a port no other output names so. The mark ("*", "#",
-     * ">", "+" or "!", one character, then a letter or digit) is the
+     * ">", "+" or "!", one character, then a letter or digit; "+" before
+     * a digit only beside another mark, else it is a number's sign) is the
      * row's flag: a field of its own (flag), captured glued before the
      * value. It needs rows with no mark whose line is indented one more
      * space than the marked rows' (their first value starts where the
      * marked value's does after its mark), in any sample of the table, so a
-     * value that starts with the character in every row stays whole.
+     * value that starts with the character in every row stays whole. The
+     * marks of one table are one field with one pattern of them all
+     * ("[*>]"), so each marked row's line reads any of them (review of
+     * #754: two marks gave "{{ flag | re("\\*") }}{{ flag }}").
      */
     function markFlags(cols) {
         const firstOf = (r, c) => c.names.find(n => r.cells[n] && r.cells[n].length);
@@ -6829,11 +6857,20 @@
             if (/^[*#>+!][A-Za-z0-9]/.test(v) && t0 && t0.text === v && t0.start === r.line.indent.length) marked.push({ r, c, n });
             else if (!/^[*#>+!]/.test(v)) plain.add(r.line.indent.length);
         }));
-        marked.forEach(({ r, c, n }) => {
-            if (!plain.has(r.line.indent.length + 1)) return;
+        let taken = marked.filter(({ r }) => plain.has(r.line.indent.length + 1));
+        // (A "+" before a digit is a number's sign, "+10" over " 10", unless
+        // another mark of the table is no sign: "*1", "+2", " 3".)
+        const sign = ({ r, n }) => /^\+\d/.test(r.cells[n][0]);
+        if (taken.every(sign)) taken = [];
+        // Every mark of the table is one flag field: one pattern of them
+        // all ("*" and "+" are [*+]), so a row's line takes either.
+        const marks = [...new Set(taken.map(({ r, c, n }) => r.cells[n][0][0]))].sort();
+        const re = marks.length === 1 ? reLiteral(marks[0]) : `[${marks.map(m => (m === '#' || m === '!' ? m : '\\' + m)).join('')}]`;
+        taken.forEach(({ r, c, n }) => {
             const name = c.names.includes('flag') ? `${n}_flag` : 'flag';
             const v = r.cells[n];
             r.mark = v[0][0];
+            r.markRe = re;
             r.markName = name;
             r.cells[n] = [v[0].slice(1)].concat(v.slice(1));
             r.cells[name] = [r.mark];
