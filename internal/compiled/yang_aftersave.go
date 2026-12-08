@@ -550,8 +550,10 @@ func pyFloat(s string) (float64, bool) {
 // that holds another value, or at a line that captured nothing of it
 // (a parent record's line for its child's value), is moved to the capture
 // of the record that wrote the value when that holds it, or has no line.
-// A value no line captured (let, set, a field a macro added) keeps its
-// record's line (#706).
+// A value no line captured (set(), let, a default, a field a macro added)
+// has no line and its message says the template set it (#747; #706 gave
+// it its record's line), as do repeated key or unique values all of which
+// are the template's.
 func (r *Runtime) relocate(w *yangWrites) {
 	if r.smObs == nil {
 		return
@@ -561,15 +563,35 @@ func (r *Runtime) relocate(w *yangWrites) {
 		line  int
 	}
 	var byLine map[at][]*smMatch
+	tv := &templateValues{r: r, w: w}
 	for _, res := range r.validationResults {
 		if res == nil {
 			continue
 		}
 		for _, list := range [][]*yang.ValidationError{res.Errors, res.Warnings} {
 			for _, e := range list {
+				if rep := e.RepeatedEntry(); rep != nil {
+					if tv.tuple(rep, e.UniqueLeaves()) {
+						// The repeated key or unique values are all the
+						// template's: no line holds them (#747).
+						e.Input, e.Line, e.Column = "", 0, 0
+						yang.MarkTemplateValue(e)
+					}
+					continue
+				}
 				v, scalar := e.CheckedValue()
 				holder := e.Holder()
-				if e.Line == 0 || e.Field == "" || !scalar || holder == nil {
+				if e.Field == "" || !scalar || holder == nil {
+					continue
+				}
+				if tv.value(holder, e.Field, v) {
+					// No line captured the value: the template made it
+					// (set(), let, a default, a macro), at no line (#747).
+					e.Input, e.Line, e.Column = "", 0, 0
+					yang.MarkTemplateValue(e)
+					continue
+				}
+				if e.Line == 0 {
 					continue
 				}
 				if byLine == nil {
@@ -599,7 +621,10 @@ func (r *Runtime) relocate(w *yangWrites) {
 					if capture {
 						e.Input, e.Line, e.Column = "", 0, 0
 					}
-					continue // no line captured it: its record's line (#706)
+					// Not a value the template made (templateValues): a
+					// path variable's key, or one whose write isn't
+					// known; located as before #747.
+					continue
 				}
 				if pos, ok := capturedAt(wr.rec, e.Field, v); ok {
 					e.Input, e.Line, e.Column = pos.Input, pos.Line, pos.Column
@@ -609,6 +634,84 @@ func (r *Runtime) relocate(w *yangWrites) {
 			}
 		}
 	}
+}
+
+// templateValues decides which findings are about values the template
+// made, not ones captured from the input (#747), remembering per record
+// which fields its matches captured: one record (a "**" merge's) can hold
+// many lines and many findings.
+type templateValues struct {
+	r        *Runtime
+	w        *yangWrites
+	captured map[*smRecord]map[string]bool
+}
+
+// value reports whether the value v of field of the data node holder
+// (the output's, or a copy standing for it) was made by the template: the
+// record that last wrote the field still holds v there, and none of its
+// matches captured the field (an unconditional or conditional set(), let,
+// default=, default(), a group macro's field). A field no write is known
+// for, or whose value changed since the finding's check, is not (its
+// line, if any, is decided as before).
+func (tv *templateValues) value(holder map[string]interface{}, field string, v interface{}) bool {
+	r := tv.r
+	if r.isPathVar(holder, field) {
+		return false // a dynamic path key: its own rules (#733)
+	}
+	node := r.canonOf(holder)
+	cur, ok := node[field]
+	if !ok || !isScalarValue(cur) || fmt.Sprintf("%#v", cur) != fmt.Sprintf("%#v", v) {
+		return false
+	}
+	wr := tv.w.last(node, field)
+	if wr == nil || wr.rec == nil {
+		return false
+	}
+	seen := tv.captured[wr.rec]
+	if seen == nil {
+		if tv.captured == nil {
+			tv.captured = map[*smRecord]map[string]bool{}
+		}
+		seen = map[string]bool{}
+		for _, m := range wr.rec.matches {
+			for name := range m.vars {
+				if !isSetVar(m, name) {
+					seen[name] = true
+				}
+			}
+		}
+		tv.captured[wr.rec] = seen
+	}
+	return !seen[field]
+}
+
+// tuple reports whether every leaf of a key or unique constraint (paths,
+// each from the entry) holds, in the entry rep, a value the template made
+// (value).
+func (tv *templateValues) tuple(rep map[string]interface{}, paths [][]string) bool {
+	if len(paths) == 0 {
+		return false
+	}
+	for _, p := range paths {
+		if len(p) != 1 {
+			return false
+		}
+		v, ok := rep[p[0]]
+		if !ok || !tv.value(rep, p[0], v) {
+			return false
+		}
+	}
+	return true
+}
+
+// isSetVar reports whether name is a set() variable of m's line: it is
+// among the line's variables, but the line's text is not its value.
+func isSetVar(m *smMatch, name string) bool {
+	if m.group == nil || m.patternIdx < 0 || m.patternIdx >= len(m.group.Patterns) {
+		return false
+	}
+	pv := m.group.Patterns[m.patternIdx].Variables[name]
+	return pv != nil && pv.HasSet
 }
 
 // outside reports whether wr's group is neither g nor a group below it.

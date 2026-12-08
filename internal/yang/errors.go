@@ -69,7 +69,38 @@ type ValidationError struct {
 	// at such a key whose key leaf disagrees with it (MergedRecord).
 	entries []string
 	merged  bool
+	// rep is, with leaves, the entry (or record) that first repeats the
+	// constraint's values (RepeatedEntry).
+	rep map[string]interface{}
+	// template is set on a finding about a value the template made, not
+	// one captured from the input (MarkTemplateValue).
+	template bool
 }
+
+// TemplateValueNote ends the message of a finding about a value no input
+// line captured: the template set it (set(), let, a default, a macro), so
+// the finding has no line (#747).
+const TemplateValueNote = " (value set by the template, not read from the input)"
+
+// MarkTemplateValue notes that e is about a value the template made, not
+// one captured from the input, ending its message with TemplateValueNote
+// once.
+func MarkTemplateValue(e *ValidationError) {
+	if e.template {
+		return
+	}
+	e.template = true
+	e.Message += TemplateValueNote
+}
+
+// RepeatedEntry is, for a finding about entries (or records) that repeat
+// a key or unique value (UniqueLeaves), the first entry that repeats
+// them, or nil.
+func (e *ValidationError) RepeatedEntry() map[string]interface{} { return e.rep }
+
+// TemplateValue reports whether e is about a value the template made
+// (MarkTemplateValue).
+func (e *ValidationError) TemplateValue() bool { return e.template }
 
 // Error implements the error interface
 func (e *ValidationError) Error() string {
