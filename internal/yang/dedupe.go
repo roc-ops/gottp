@@ -17,9 +17,14 @@ import (
 // Two findings are the same when they have the same severity, the same
 // schema node (by identity, as each check resolved it), the same data node
 // in the output (by identity, after canon), the same field, and the same
-// message once its item numbers (" in item N") are ignored. When one of
-// the same findings is not secondary (RecordOptions.Secondary), every
-// secondary one is dropped; else one is kept. Of the findings that are not
+// message once its item numbers (" in item N") are ignored. A secondary
+// finding (RecordOptions.Secondary) is dropped when one that is not
+// secondary is about the same value (the same scalar value, or, for
+// findings about a list, a dict or a node itself, whose value isn't
+// printed, any such value); else one secondary finding is kept per value.
+// A copy about another value than the finding kept is never dropped: a
+// value that changed between the checks is reported by each, so the value
+// the output holds is named (#737). Of the findings that are not
 // secondary, one is kept of those about the same scalar value, as each
 // check saw it (#714: a bound group and its bound child both check the
 // child's values): the one found by the check that started deepest in the
@@ -29,7 +34,8 @@ import (
 // started as deep as the kept one's is dropped only when it points at the
 // same line (replaced). One about a value that
 // changed between the checks, or about a list, a dict or a node itself
-// (Field ""), is kept too. Of secondary findings, the one kept is the one
+// (Field ""), is kept too. Of secondary findings about one value, the one
+// kept is the one
 // whose check started deepest in the schema, then one whose value the
 // checking group's subtree wrote (not foreign), then the group deepest in
 // its template, then the first in the results' keys; never
@@ -85,15 +91,16 @@ func DedupeResults(results map[string]*ValidationResult, canon func(map[string]i
 		if len(ps) < 2 {
 			continue
 		}
-		// keep is the finding kept of the secondary ones (none when one
-		// is not secondary), and keepFor the one kept of those that are
-		// not, by value.
-		var keep *ValidationError
+		// keepFor is the finding kept of those that are not secondary, by
+		// value; covered the values a finding that is not secondary is
+		// about (composite for one whose value wasn't printed), whose
+		// secondary copies are dropped; keepSec the secondary one kept,
+		// by value, of those no finding that is not secondary covers.
 		keepFor := map[string]*ValidationError{}
-		primary := false
+		covered := map[string]bool{}
 		for _, p := range ps {
 			if e := at(results, p); !e.secondary {
-				primary = true
+				covered[valueClass(e)] = true
 				if !e.scalar {
 					continue // kept: its value wasn't printed
 				}
@@ -102,19 +109,21 @@ func DedupeResults(results map[string]*ValidationResult, canon func(map[string]i
 				}
 			}
 		}
-		if !primary {
-			for _, p := range ps {
-				if e := at(results, p); keep == nil || better(e, keep) {
-					keep = e
+		keepSec := map[string]*ValidationError{}
+		for _, p := range ps {
+			if e := at(results, p); e.secondary && !covered[valueClass(e)] {
+				if k := keepSec[valueClass(e)]; k == nil || better(e, k) {
+					keepSec[valueClass(e)] = e
 				}
 			}
 		}
 		for _, p := range ps {
 			e := at(results, p)
+			keep := keepSec[valueClass(e)]
 			if e.secondary && e != keep || !e.secondary && e.scalar && replaced(e, keepFor[e.value]) {
 				gone[e] = true
 				touched[p.key] = true
-				if keep != nil && e.secondary && keep.Line == 0 && e.Line > 0 && keep.scalar && e.scalar && keep.value == e.value {
+				if keep != nil && e.secondary && keep.Line == 0 && e.Line > 0 && keep.scalar && e.scalar {
 					keep.Input, keep.Line, keep.Column = e.Input, e.Line, e.Column
 				}
 			}
@@ -128,6 +137,17 @@ func DedupeResults(results map[string]*ValidationResult, canon func(map[string]i
 			r.Valid = true
 		}
 	}
+}
+
+// valueClass is the value e is about, for DedupeResults: its value,
+// printed, when it is a scalar, else one class for every finding whose
+// value wasn't printed (a list, a dict, or the node itself), which can't
+// be told apart.
+func valueClass(e *ValidationError) string {
+	if e.scalar {
+		return "=" + e.value
+	}
+	return "composite"
 }
 
 // inItemRe matches the item number in a finding's message.
