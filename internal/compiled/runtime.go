@@ -186,6 +186,10 @@ type Runtime struct {
 	// unknown.
 	sharedCycle bool
 	resultRoots func() []interface{}
+	// afterRoots are the parse's results maps (one per input, per_input),
+	// in input order, which checkAfterSave walks to the governed places
+	// (yang_governed.go).
+	afterRoots func() []afterRoot
 	// sharedCopies are the parse's copies of lookup table values and
 	// template variables' values, shared by every record that holds one
 	// (match.SharedCopies, shareCopy); nil on a Runtime not made by

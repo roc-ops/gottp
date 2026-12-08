@@ -704,6 +704,18 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 		r.datumNames[i] = d.name
 	}
 	var groupItems map[string][]interface{}
+	r.afterRoots = func() []afterRoot {
+		var roots []afterRoot
+		if !perInput {
+			return append(roots, afterRoot{m: results})
+		}
+		for _, d := range datums {
+			if m, ok := resultsPerInput[d.key]; ok {
+				roots = append(roots, afterRoot{m: m, input: d.name})
+			}
+		}
+		return roots
+	}
 	r.resultRoots = func() []interface{} {
 		var roots []interface{}
 		if perInput {

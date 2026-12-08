@@ -83,6 +83,10 @@ type afterPlace struct {
 	nesting   int
 	where     string // the place's keys, joined with "."
 	null      bool   // the group's path has a null segment
+	// gov is set on a governed place no bound group's save noted
+	// (yang_governed.go), and input is its input, for per_input results.
+	gov   bool
+	input string
 }
 
 type afterPlaceKey struct {
@@ -108,6 +112,15 @@ type yangWrites struct {
 	placeSeen map[afterPlaceKey]bool
 	// below caches, per group, the groups below it.
 	below map[*compiler.CompiledGroup]map[*compiler.CompiledGroup]bool
+	// The governed places (yang_governed.go): the bound groups walked to,
+	// the results maps walked, each bound group's key in the validation
+	// results, and, by data node, the schema nodes the checks after the
+	// save saw it as.
+	bound     []*govGroup
+	boundDone bool
+	walked    map[uintptr]bool
+	resKeys   map[*compiler.CompiledGroup]string
+	afterSaw  mapTable[[]uintptr]
 }
 
 // writes returns the parse's yangWrites, nil when YANG doesn't validate.
@@ -540,6 +553,12 @@ func (r *Runtime) noteAfterPlace(group *compiler.CompiledGroup, resKey, yangPath
 	if w == nil || yangPath == "" || len(parts) == 0 {
 		return
 	}
+	if _, ok := w.resKeys[group]; !ok {
+		if w.resKeys == nil {
+			w.resKeys = map[*compiler.CompiledGroup]string{}
+		}
+		w.resKeys[group] = resKey
+	}
 	var container map[string]interface{}
 	var key, where string
 	null := false
@@ -606,7 +625,18 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 	if w == nil {
 		return
 	}
-	if len(w.places) == 0 {
+	// The governed places no bound group saved to, in root, or in every
+	// results map (yang_governed.go), found before the noted places are
+	// checked and forgotten.
+	var gov []*afterPlace
+	if root != nil {
+		gov = r.governedPlaces(w, root, r.yangInput)
+	} else if r.afterRoots != nil {
+		for _, ar := range r.afterRoots() {
+			gov = append(gov, r.governedPlaces(w, ar.m, ar.input)...)
+		}
+	}
+	if len(w.places) == 0 && len(gov) == 0 {
 		if root == nil {
 			// The parse's last call (a group's outputs checked its places
 			// already): drop what the checks saw and the write log.
@@ -630,12 +660,19 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 			continue
 		}
 		delete(w.placeSeen, afterPlaceKey{container: mapID(p.container), key: p.key, path: p.path})
-		r.checkPlace(w, p, nullHeld)
+		r.checkPlace(w, p, nullHeld, nil)
 	}
 	for i := len(keep); i < len(w.places); i++ {
 		w.places[i] = nil
 	}
 	w.places = keep
+	// The governed places' findings are merged once per key: one merge
+	// per place would cost the findings so far each time.
+	acc := &govResults{}
+	for _, p := range gov {
+		r.checkPlace(w, p, nullHeld, acc)
+	}
+	acc.merge(r)
 	if root == nil && len(keep) == 0 {
 		r.relocate(w)
 		w.drop()
@@ -645,12 +682,13 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 // drop forgets, once every place is checked, what the checks saw (copies
 // included) and who wrote what.
 func (w *yangWrites) drop() {
-	w.seen, w.fields, w.stored, w.placeSeen = nil, nil, nil, nil
+	w.seen, w.fields, w.stored, w.placeSeen, w.afterSaw = nil, nil, nil, nil, nil
 }
 
 // checkPlace checks the value at p as it is in the output, adding the
-// findings no check of the records saw to p's group's results.
-func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]bool) {
+// findings no check of the records saw to p's group's results (to acc,
+// when set, for one merge later).
+func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]bool, acc *govResults) {
 	var entries []map[string]interface{}
 	single := false
 	switch v := p.container[p.key].(type) {
@@ -669,9 +707,17 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	_, _, container := r.yangValidator.ContainerOf(p.path)
 	place := r.yangValidator.SchemaNodeID(p.path)
 	res := &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{}}
+	type sawAs struct {
+		node   map[string]interface{}
+		schema uintptr
+	}
+	var pending []sawAs
 	run := func(data interface{}, items []map[string]interface{}) {
 		o := yang.RecordOptions{
 			Counted: true, Shaped: true, OneInstance: true,
+			Visit: func(node, _ map[string]interface{}, schema uintptr) {
+				pending = append(pending, sawAs{r.canonOf(node), schema})
+			},
 			NullKey: r.nullKeyMessage, PathVar: r.isPathVar, PathKeys: r.yangPathKeys[p.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: p.nesting,
 			Loc: func(item int, field string) (yang.Position, bool) {
 				if field != "" || item < 0 || item >= len(items) {
@@ -689,15 +735,30 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 				return pos, ok, true
 			},
 		}
+		// A governed place's check runs after the noted places': what
+		// one of those (or an earlier governed place's) saw there is not
+		// reported again (yang_governed.go).
+		keepIt := func(e *yang.ValidationError) bool {
+			if !r.newAfterSave(w, e, p.path, place, items, nullHeld) {
+				return false
+			}
+			if p.gov {
+				if r.afterSeen(w, e, items) {
+					return false
+				}
+				e.Message += r.govNote(w, p, e, items)
+			}
+			return true
+		}
 		got := r.yangValidator.ValidateRecordsWith(data, p.path, p.group.Name, o)
 		for _, e := range got.Errors {
-			if r.newAfterSave(w, e, p.path, place, items, nullHeld) {
+			if keepIt(e) {
 				res.Valid = false
 				res.Errors = append(res.Errors, e)
 			}
 		}
 		for _, e := range got.Warnings {
-			if r.newAfterSave(w, e, p.path, place, items, nullHeld) {
+			if keepIt(e) {
 				res.Warnings = append(res.Warnings, e)
 			}
 		}
@@ -714,10 +775,17 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	default:
 		run(entries, entries)
 	}
+	for _, s := range pending {
+		w.afterSawAt(s.node, s.schema)
+	}
 	if p.null {
 		r.nullShape(p, res)
 	}
 	if len(res.Errors) == 0 && len(res.Warnings) == 0 {
+		return
+	}
+	if acc != nil {
+		acc.add(p.resKey, res)
 		return
 	}
 	r.validationResults[p.resKey] = yang.MergeResults(r.validationResults[p.resKey], res)

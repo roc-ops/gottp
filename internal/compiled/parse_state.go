@@ -92,6 +92,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run.dictOrders = &dictOrderSet{}
 	run.sharedCycle = false
 	run.resultRoots = nil
+	run.afterRoots = nil
 	run.sharedCopies = match.NewSharedCopies(nil)
 	return &run
 }

@@ -1787,3 +1787,27 @@ func (v *Validator) SchemaNodeID(yangPath string) uintptr {
 	}
 	return entryID(entry)
 }
+
+// Ancestor is a data node above a schema node (AncestorsOf).
+type Ancestor struct {
+	Name      string
+	Container bool // a container, not a list
+}
+
+// AncestorsOf lists the data nodes above the node yangPath names, nearest
+// first, up to its module (choices and cases, which aren't data nodes,
+// left out); nil when the path names no node.
+func (v *Validator) AncestorsOf(yangPath string) []Ancestor {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil {
+		return nil
+	}
+	var out []Ancestor
+	for p := entry.Parent; p != nil && p.Parent != nil; p = p.Parent {
+		if p.IsChoice() || p.IsCase() {
+			continue
+		}
+		out = append(out, Ancestor{Name: p.Name, Container: isContainer(p)})
+	}
+	return out
+}
