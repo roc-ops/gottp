@@ -203,3 +203,139 @@ more {{ id | to_int }} rx {{ rx | to_int }}
 	res = gate2(t, fixture{template: tmpl, schema: cntSchema, samples: map[string]string{"a": ports("", 4) + "more 5 rx 5\nmore 6 rx 5\n"}})
 	wantOnlyFindingAt(t, res, "mport.{{ id }}", "mport", "more than max-elements 3", 0)
 }
+
+// Review F1: the map is counted as the output holds it, once every group
+// has saved: two bound groups that save into the same map make one list
+// instance, whose entries are counted together. Too few is then an error
+// (the other group binding the list saves into this map, not elsewhere).
+func TestGate2DynamicPathVarOwnMapCountShared(t *testing.T) {
+	for _, tc := range []struct {
+		name, template, group string
+	}{
+		{"two top groups", `<group name="mport.{{ id }}" yang="` + pvSys + `/mport">
+port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+<group name="mport.{{ id }}" yang="` + pvSys + `/mport">
+more {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+`, "mport.{{ id }}"},
+		{"second **", `<group name="mport.{{ id }}" yang="` + pvSys + `/mport">
+port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+<group name="mport.{{ id }}**" yang="` + pvSys + `/mport">
+more {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+`, ""},
+		{"next to a bound system", `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+</group>
+<group name="system.mport.{{ id }}" yang="` + pvSys + `/mport">
+port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+<group name="system.mport.{{ id }}" yang="` + pvSys + `/mport">
+more {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prefix := ""
+			if strings.Contains(tc.template, "host {{ name }}") {
+				prefix = "host r1\n"
+			}
+			res := gate2(t, fixture{template: tc.template, schema: cntSchema, samples: map[string]string{"a": prefix + "more 2 rx 5\nport 1 rx 5\n"}})
+			if prefix == "" {
+				wantGate2Pass(t, res)
+			} else {
+				// system's own check runs before the later top groups
+				// save mport, and reports it missing, as on base: not
+				// this check's finding.
+				wantGroupClean(t, res, "system.mport.{{ id }}")
+			}
+			res = gate2(t, fixture{template: tc.template, schema: cntSchema, samples: map[string]string{"a": prefix + "more 2 rx 5\nport 1 rx 5\nport 3 rx 5\nmore 4 rx 5\n"}})
+			wantFindingMsg(t, res, "Field 'mport' has 4 entries, more than max-elements 3")
+			res = gate2(t, fixture{template: tc.template, schema: cntSchema, samples: map[string]string{"a": prefix + "port 1 rx 5\n"}})
+			wantFindingMsg(t, res, "Field 'mport' has 1 entry, fewer than min-elements 2")
+			for _, f := range res.Failures {
+				if strings.Contains(f.Message, "min-elements") && !strings.Contains(f.Message, "validation error") {
+					t.Fatalf("want an error, got:\n%s", describe(res.Failures))
+				}
+			}
+		})
+	}
+}
+
+// Review F4: entries an unbound group adds to a bound group's map are in
+// the output, and counted.
+func TestGate2DynamicPathVarOwnMapCountUnboundAdds(t *testing.T) {
+	tmpl := `<group name="mport.{{ id }}" yang="` + pvSys + `/mport">
+port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+<group name="mport.{{ id }}">
+more {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: cntSchema, samples: map[string]string{"a": "port 1 rx 5\nport 2 rx 5\nmore 3 rx 5\nmore 4 rx 5\n"}})
+	wantGroupFindingAt(t, res, "mport.{{ id }}", "mport", "Field 'mport' has 4 entries, more than max-elements 3", 0)
+	// The bound group with a child (a tree parse).
+	tree := `<group name="mport.{{ id }}" yang="` + pvSys + `/mport">
+port {{ id | to_int }}
+<group name="st">
+  rx {{ v | to_int }}
+</group>
+</group>
+<group name="mport.{{ id }}">
+more {{ id | to_int }}
+</group>
+`
+	res = gate2(t, fixture{template: tree, schema: cntTreeSchema, samples: map[string]string{"a": "port 1\n  rx 5\nport 2\n  rx 5\nmore 3\nmore 4\n"}})
+	wantGroupFindingAt(t, res, "mport.{{ id }}", "mport", "Field 'mport' has 4 entries, more than max-elements 3", 0)
+}
+
+// cntTreeSchema is cntSchema with a container st in mport.
+var cntTreeSchema = strings.Replace(cntSchema, "leaf rx { type int16; } }", "leaf rx { type int16; } container st { leaf v { type int16; } } }", 1)
+
+// Review nit: the count names the map's key in the output.
+func TestGate2DynamicPathVarOwnMapCountNamesOutputKey(t *testing.T) {
+	tmpl := `<group name="mport.{{ id }}" yang="` + pvSys + `/mport">
+port {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+<group name="more.{{ id }}" yang="` + pvSys + `/mport">
+more {{ id | to_int }} rx {{ rx | to_int }}
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: cntSchema, samples: map[string]string{"a": "port 1 rx 5\nport 2 rx 5\nmore 3 rx 5\n"}})
+	wantOnlyFindingAt(t, res, "more.{{ id }}", "more", "Field 'more' has 1 entry, fewer than min-elements 2; group 'mport.{{ id }}' binds this list too", 0)
+}
+
+// Review F2: a bound group with no lines of its own whose path holds the
+// key under another name (port.{{ pid }}, pid from <vars>), whose records
+// an unbound child saves: the parent reads the map as port's entries, as
+// for the same-named port.{{ id }}.
+func TestGate2DynamicPathVarRenamedKeyLinelessChild(t *testing.T) {
+	for _, v := range []string{"pid", "id"} {
+		t.Run(v, func(t *testing.T) {
+			tmpl := `<vars>
+` + v + ` = "VAL"
+</vars>
+<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="port.{{ ` + v + ` }}" yang="` + pvSys + `/port">
+<group name="stats">
+  stats {{ rx | to_int }}
+</group>
+</group>
+</group>
+`
+			res := gate2(t, fixture{template: strings.Replace(tmpl, "VAL", "3", 1), schema: pvSchema, samples: map[string]string{"a": "host r1\n  stats 5\n"}})
+			noNotDefined(t, res, "3")
+			for _, f := range res.Failures {
+				if strings.Contains(f.Message, "List key 'id' is missing") {
+					t.Fatalf("want no missing-key finding, got:\n%s", describe(res.Failures))
+				}
+			}
+			res = gate2(t, fixture{template: strings.Replace(tmpl, "VAL", "300", 1), schema: pvSchema, samples: map[string]string{"a": "host r1\n  stats 5\n"}})
+			wantFindingMsg(t, res, "Field 'id' value is out of range")
+			noNotDefined(t, res, "300")
+		})
+	}
+}
