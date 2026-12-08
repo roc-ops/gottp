@@ -195,12 +195,20 @@ type RecordOptions struct {
 	// which group reports a value doesn't depend on whether source maps
 	// are on (#728).
 	Foreign func(holder map[string]interface{}, field string) bool
+	// CountSeen, when set, is called for each list (or leaf-list) whose
+	// entry count the check judged within min-elements and max-elements
+	// (or not required: absent, its container existing or its condition
+	// false), with the data node holder whose check counted it, the
+	// identity of its schema node, and the list's path from it ("/mport",
+	// or "/limits/lim" under a non-presence container), as
+	// ValidationError.CountedIn names a count (#741).
+	CountSeen func(holder map[string]interface{}, schema uintptr, key string)
 }
 
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -375,6 +383,8 @@ type walker struct {
 	writtenBy   func(holder map[string]interface{}, field string) (Position, bool, bool)
 	foreign     func(holder map[string]interface{}, field string) bool
 	oneInstance bool
+	// countOK is RecordOptions.CountSeen.
+	countOK func(holder map[string]interface{}, schema uintptr, key string)
 	// keyed is set while checkUnique checks a dynamic map's entries: their
 	// findings are located at the repeating entry and name it by its key.
 	// keyedCopies maps each copy validated in place of a node of the data
@@ -640,15 +650,46 @@ func (w *walker) fail(s scope, field, msg string) {
 // failCount reports an entry count of the list field of s's node
 // (ValidationError.IsCount), at no line; at is the scope of the data node
 // whose check counted it (s's, or the record's above an absent
-// container), which CountedIn names.
-func (w *walker) failCount(s, at scope, field, msg string) {
+// container), and key the list's path from it ("/mport",
+// "/limits/lim"), which CountedIn names.
+func (w *walker) failCount(s, at scope, key, field, msg string) {
 	s.noLine = true
 	w.fail(s, field, msg)
 	e := w.res.Errors[len(w.res.Errors)-1]
-	e.count, e.countNode = true, at.schema
-	e.countHolder = at.holder
-	if orig := w.standsFor(at.holder); orig != nil {
-		e.countHolder = orig
+	e.count, e.countNode, e.countKey = true, at.schema, key
+	e.countHolder = w.countHolderOf(at)
+}
+
+// countHolderOf is the data node of the output scope s checks: the node a
+// copy validated in its place stands for.
+func (w *walker) countHolderOf(s scope) map[string]interface{} {
+	if orig := w.standsFor(s.holder); orig != nil {
+		return orig
+	}
+	return s.holder
+}
+
+// countSeen tells RecordOptions.CountSeen that the list at key below s's
+// node was counted (or not required) and is within its limits.
+func (w *walker) countSeen(s scope, key string) {
+	if w.countOK == nil || s.holder == nil {
+		return
+	}
+	w.countOK(w.countHolderOf(s), entryID(s.schema), key)
+}
+
+// absentCountsSeen tells RecordOptions.CountSeen that the counts the
+// non-presence container child of s's node requires when it is absent
+// are not reported at s's node: the container exists, and its own check
+// counts them, or they don't apply.
+func (w *walker) absentCountsSeen(s scope, child *yang.Entry) {
+	if w.countOK == nil {
+		return
+	}
+	for _, r := range w.v.info(child).absent {
+		if r.count {
+			w.countSeen(s, r.path+"/"+r.field)
+		}
 	}
 }
 
@@ -907,10 +948,13 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			switch {
 			case child.ListAttr != nil:
 				if p.min > 0 && required() {
-					w.failCount(s, s, name, countMessage(name, 0, "fewer", "min-elements", p.min)+s.inItem())
+					w.failCount(s, s, "/"+name, name, countMessage(name, 0, "fewer", "min-elements", p.min)+s.inItem())
+				} else {
+					w.countSeen(s, "/"+name)
 				}
 			case w.v.nonPresence(child):
 				if !w.absentRequires(child) || !required() {
+					w.absentCountsSeen(s, child)
 					continue
 				}
 				for _, r := range w.v.info(child).absent {
@@ -925,7 +969,7 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 						msg = w.requiredMessage(cs.path, r.field)
 					}
 					if r.count {
-						w.failCount(cs, s, r.field, msg+s.inItem())
+						w.failCount(cs, s, r.path+"/"+r.field, r.field, msg+s.inItem())
 						continue
 					}
 					w.fail(cs, r.field, msg+s.inItem())
@@ -936,6 +980,11 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 				}
 			}
 			continue
+		}
+		if w.v.nonPresence(child) {
+			// The container exists: the counts it requires are judged
+			// in it (absentCountsSeen).
+			w.absentCountsSeen(s, child)
 		}
 		if child.ListAttr != nil && !p.skip {
 			n := entryCount(value)
@@ -950,10 +999,13 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 				}
 			}
 			if uint64(n) < p.min {
-				w.failCount(cs, s, name, countMessage(name, n, "fewer", "min-elements", p.min)+s.inItem())
+				w.failCount(cs, s, "/"+name, name, countMessage(name, n, "fewer", "min-elements", p.min)+s.inItem())
 			}
 			if uint64(n) > p.max {
-				w.failCount(cs, s, name, countMessage(name, n, "more", "max-elements", p.max)+s.inItem())
+				w.failCount(cs, s, "/"+name, name, countMessage(name, n, "more", "max-elements", p.max)+s.inItem())
+			}
+			if uint64(n) >= p.min && uint64(n) <= p.max {
+				w.countSeen(s, "/"+name)
 			}
 		}
 	}

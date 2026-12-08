@@ -441,6 +441,7 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 		es.ent, es.entWhole = firstMap(val), true
 		es.noLine = es.ent == nil
 		w.fail(es, outKey, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", outKey, ks.labels[i], jsonKind(val)))
+		w.res.Errors[len(w.res.Errors)-1].entries = []string{ks.labels[i]}
 		w.mergedKeys(s, entry, val, ks.labels[i])
 	}
 	w.keyed = ks
@@ -500,6 +501,8 @@ func (w *walker) mergedKeys(s scope, entry *yang.Entry, val interface{}, k strin
 			ds := s
 			ds.schema, ds.holder, ds.ent, ds.entPath, ds.noLine = entry, m, m, nil, false
 			w.fail(ds, keys[0], litDiffMessage(keys[0], call.Str(own), k))
+			e := w.res.Errors[len(w.res.Errors)-1]
+			e.entries, e.merged = []string{k}, true
 		}
 	}
 }

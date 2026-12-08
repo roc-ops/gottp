@@ -137,8 +137,26 @@ type yangWrites struct {
 	items    map[afterPlaceKey][]itemWrite
 	byGroup  map[*compiler.CompiledGroup]*govGroup
 	// counts are the entry counts the checks after the save made
-	// (pruneCounts).
+	// (pruneCounts), and within the lists they judged within their
+	// limits, by the node that holds them.
 	counts map[*yang.ValidationError]afterCount
+	within map[countAt]bool
+}
+
+// countAt is a list counted in a data node: the node, its schema node's
+// identity, and the list's path from it (yang.ValidationError.CountedIn).
+type countAt struct {
+	holder, node uintptr
+	key          string
+}
+
+// countWithin notes that a check after the save judged the list at key
+// below holder (checked as the schema node node) within its limits.
+func (w *yangWrites) countWithin(holder map[string]interface{}, node uintptr, key string) {
+	if w.within == nil {
+		w.within = map[countAt]bool{}
+	}
+	w.within[countAt{mapID(holder), node, key}] = true
 }
 
 // writes returns the parse's yangWrites, nil when YANG doesn't validate.
@@ -723,50 +741,57 @@ func (w *yangWrites) noteCount(e *yang.ValidationError, p *afterPlace) {
 
 // pruneCounts leaves each entry count of the parse judged once, on the
 // output as it holds the list once every group (and input) has saved
-// (#741, #745): a count the check of the records made is dropped where a
-// check after the save saw the node it counted in as the same schema node
-// (it counted the list as the output holds it, or found it within its
-// limits); of the checks after the save that counted one list in one
-// node, the nearest bound group's (then the first) is kept. A count no
-// check after the save made is kept: a miss is worse than a duplicate.
+// (#741, #745). A count the check of the records made is dropped only
+// where a check after the save judged the same list in the same node (as
+// the same schema node): it made a count there that is kept, or found the
+// list within its limits. A check after the save that saw the node but
+// reported nothing (its count dropped as one already reported, at a
+// governed place) proves nothing, and the records' count stays: a miss is
+// worse than a duplicate. Of the checks after the save that counted one
+// list in one node, the nearest bound group's (then the first) is kept.
 func (r *Runtime) pruneCounts(w *yangWrites) {
-	type countKey struct {
-		holder, node uintptr
-		field        string
-	}
-	keyOf := func(e *yang.ValidationError) (countKey, bool) {
-		h, node := e.CountedIn()
-		if h == nil || node == 0 {
-			return countKey{}, false
+	keyOf := func(e *yang.ValidationError) (countAt, bool) {
+		h, node, key := e.CountedIn()
+		if h == nil || node == 0 || key == "" {
+			return countAt{}, false
 		}
-		return countKey{mapID(r.canonOf(h)), node, e.Field + "\x00" + e.Message}, true
+		return countAt{mapID(r.canonOf(h)), node, key}, true
 	}
-	best := map[countKey]*yang.ValidationError{}
+	type countMsg struct {
+		at  countAt
+		msg string
+	}
+	best := map[countMsg]*yang.ValidationError{}
+	kept := map[countAt]bool{}
 	for e, c := range w.counts {
 		k, ok := keyOf(e)
 		if !ok {
 			continue
 		}
-		b, seen := best[k]
+		kept[k] = true
+		km := countMsg{k, e.Message}
+		b, seen := best[km]
 		if !seen {
-			best[k] = e
+			best[km] = e
 			continue
 		}
 		bc := w.counts[b]
 		if c.place.nesting > bc.place.nesting || (c.place.nesting == bc.place.nesting && c.seq < bc.seq) {
-			best[k] = e
+			best[km] = e
 		}
 	}
 	drop := func(e *yang.ValidationError) bool {
 		if !e.IsCount() {
 			return false
 		}
-		if _, after := w.counts[e]; after {
-			k, ok := keyOf(e)
-			return ok && best[k] != e
+		k, ok := keyOf(e)
+		if !ok {
+			return false
 		}
-		h, node := e.CountedIn()
-		return h != nil && node != 0 && w.afterSawAs(r.canonOf(h), node)
+		if _, after := w.counts[e]; after {
+			return best[countMsg{k, e.Message}] != e
+		}
+		return kept[k] || w.within[k]
 	}
 	for _, res := range r.validationResults {
 		if res == nil {
@@ -779,7 +804,7 @@ func (r *Runtime) pruneCounts(w *yangWrites) {
 			res.Valid = true
 		}
 	}
-	w.counts = nil
+	w.counts, w.within = nil, nil
 }
 
 // drop forgets, once every place is checked, what the checks saw (copies
@@ -825,6 +850,9 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			Counted: true, Shaped: true, OneInstance: true,
 			Visit: func(node, _ map[string]interface{}, schema uintptr) {
 				pending = append(pending, sawAs{r.canonOf(node), schema})
+			},
+			CountSeen: func(holder map[string]interface{}, schema uintptr, key string) {
+				w.countWithin(r.canonOf(holder), schema, key)
 			},
 			NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[p.group], PathLits: r.yangPathLits[p.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: p.nesting,
 			Loc: func(item int, field string) (yang.Position, bool) {

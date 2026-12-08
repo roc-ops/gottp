@@ -507,6 +507,11 @@ func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, 
 		}
 		d := govCand{cg: c.cg, full: c.full, next: c.next}
 		switch {
+		case !bound && c.full && c.litNode == 0 && ownKeyPlace(gg, path):
+			// An unbound path ending in a literal key where gg's last
+			// segment keys the list gg binds: that list's entry, as
+			// #740 reads the literal (#748 review).
+			d.desc, d.node, d.bound = fmt.Sprintf("'%s' (the entry the last segment of the path of %s keys)", gg.yang, govGroupName(c.cg)), gg.node, true
 		case c.litNode != 0:
 			// A literal key under a bound group (the entry #740 reads it
 			// as), or a '_' child merging into its bound parent's place:
@@ -528,6 +533,22 @@ func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, 
 		cands = append(cands, d)
 	}
 	return false, cands
+}
+
+// ownKeyPlace reports whether path, a place gg's walk reached, is the key
+// gg's last segment, a variable, makes in the map of the list gg binds,
+// and its last key is a literal key segment (yang.LitKeySeg).
+func ownKeyPlace(gg *govGroup, path string) bool {
+	n := len(gg.segs)
+	if gg.kind != "list" || gg.lastVar == "" || n < 2 || gg.segs[n-2] != gg.name {
+		return false
+	}
+	keys := strings.Split(path, ".")
+	if len(keys) != n {
+		return false
+	}
+	_, ok := yang.LitKeySeg(keys[n-1])
+	return ok
 }
 
 // judgePlace judges a governed place, once the noted places' checks have

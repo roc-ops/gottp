@@ -62,6 +62,13 @@ type ValidationError struct {
 	count       bool
 	countHolder map[string]interface{}
 	countNode   *yang.Entry
+	countKey    string
+	// entries are, for a finding about entries of a map a path segment
+	// keys (its shape, a key, a repeated key), the keys of the entries it
+	// is about (EntryKeys); merged is set on a record merged into a list
+	// at such a key whose key leaf disagrees with it (MergedRecord).
+	entries []string
+	merged  bool
 }
 
 // Error implements the error interface
@@ -109,11 +116,23 @@ func (e *ValidationError) IsCount() bool { return e.count }
 
 // CountedIn is, for a count (IsCount), the data node whose check counted
 // it (the node holding the list, or, for a list under an absent container,
-// the node above the container) and the identity of its schema node, as
-// RecordOptions.Visit gives them; nil and 0 when not known.
-func (e *ValidationError) CountedIn() (map[string]interface{}, uintptr) {
-	return e.countHolder, entryID(e.countNode)
+// the node above the container), the identity of its schema node, as
+// RecordOptions.Visit gives them, and the list's path from it, as
+// RecordOptions.CountSeen gives them; nil, 0 and "" when not known.
+func (e *ValidationError) CountedIn() (map[string]interface{}, uintptr, string) {
+	return e.countHolder, entryID(e.countNode), e.countKey
 }
+
+// EntryKeys are, for a finding of ValidateDynamicEntries about entries of
+// the map (an entry that holds a list, a merged record's key, a repeated
+// key), the keys of those entries in the map (the repeating ones, for a
+// repeated key); nil for a finding about the map as a whole (a count).
+func (e *ValidationError) EntryKeys() []string { return e.entries }
+
+// MergedRecord reports whether the finding is about a record merged into
+// a list at a key of such a map whose key leaf disagrees with the key
+// (ValidateDynamicEntries, #748): Holder is that record.
+func (e *ValidationError) MergedRecord() bool { return e.merged }
 
 // UniqueLeaves are, for a finding about entries of a list that repeat its
 // key or a unique statement's values, the paths of those leaves from an
