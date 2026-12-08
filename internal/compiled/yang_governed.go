@@ -82,8 +82,12 @@ type govGroup struct {
 	// aligned[i] is the schema node segs[i] stands for, or nil.
 	segs    []string
 	aligned []*yang.Ancestor
-	// raw is segs with their formatters (ownKeySegs).
-	raw []string
+	// raw is segs with their formatters (ownKeySegs), and ownKeys,
+	// for a group bound to a list, which of its last segments key that
+	// list's entry (one per key, PathPlan's Own keys and literals), true
+	// for a dynamic one (#744).
+	raw     []string
+	ownKeys []bool
 	// lastVar is the variable of the path's last segment when it is one
 	// variable alone (its key in the output is the variable's value).
 	lastVar string
@@ -177,6 +181,7 @@ func (r *Runtime) boundGroups(w *yangWrites) []*govGroup {
 				gg.lastVar = sub[1]
 			}
 			gg.node, gg.kind = r.yangValidator.SchemaNodeID(tg.yang), r.yangValidator.NodeKind(tg.yang)
+			gg.ownKeys = r.ownKeyKinds(gg.raw, tg.yang)
 			gg.name = tg.yang[strings.LastIndexAny(tg.yang, "/:")+1:]
 			gg.aligned = make([]*yang.Ancestor, len(gg.segs))
 			anc := r.yangValidator.AncestorsOf(tg.yang)
@@ -548,23 +553,36 @@ func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, 
 	return false, cands
 }
 
-// ownKeyPlace reports whether path, a place gg's walk reached, is the key
-// gg's last segment, a variable, makes in the map of the list gg binds:
-// its keys above are gg's own segments, literally, and its last key is a
-// literal key segment (yang.LitKeySeg).
+// ownKeyPlace reports whether path, a place gg's walk reached, is the
+// entry gg's key segments, one of them a variable, make in the map of
+// the list gg binds (one segment per key, #744): its keys above them are
+// gg's own segments, literally, each key at a variable's segment is a
+// literal key segment (yang.LitKeySeg), and each at a literal one is that
+// literal.
 func ownKeyPlace(gg *govGroup, path string) bool {
-	n := len(gg.segs)
-	if gg.kind != "list" || gg.lastVar == "" || n < 2 || gg.segs[n-2] != gg.name {
+	n, k := len(gg.segs), len(gg.ownKeys)
+	if gg.kind != "list" || k == 0 || n < k+1 || gg.segs[n-k-1] != gg.name || !slices.Contains(gg.ownKeys, true) {
 		return false
 	}
 	keys := strings.Split(path, ".")
-	if len(keys) != n || !slices.Equal(keys[:n-1], gg.segs[:n-1]) {
+	if len(keys) != n || !slices.Equal(keys[:n-k], gg.segs[:n-k]) {
 		// A key above it another segment took (a dynamic one's to
 		// another node, #750 round 2): not gg's list.
 		return false
 	}
-	_, ok := yang.LitKeySeg(keys[n-1])
-	return ok
+	for j, dyn := range gg.ownKeys {
+		i := n - k + j
+		if !dyn {
+			if keys[i] != gg.segs[i] {
+				return false
+			}
+			continue
+		}
+		if _, ok := yang.LitKeySeg(keys[i]); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // judgePlace judges a governed place, once the noted places' checks have

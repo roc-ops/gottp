@@ -139,9 +139,62 @@ func wholeVar(seg string) string {
 // segment there fills none of them. When the path doesn't
 // match the schema exactly, it returns nil: no variable is mapped (#713).
 func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
+	if keys, ok := v.exactVarPlan(yangPath, segs); ok {
+		return keys
+	}
+	keys, _ := v.ownTail(yangPath, segs)
+	return keys
+}
+
+// ownTail is the plan of the bound list's own key segments alone, when
+// the path ends in the list's name and one segment per key (or one, for
+// a list with one key), whatever the segments above them (#746, #744
+// review 2): x.system.limits.two.{{ p }}.{{ q }} bound to limits/two
+// keys two's entry by p and q though x isn't in the schema. The keys of
+// the lists above, which the path can't be matched to, aren't placed.
+// Dynamic segments are mapped (Own), literal ones returned as PathLits.
+func (v *Validator) ownTail(yangPath string, segs []string) (PathKeys, []PathLit) {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil || !entry.IsList() {
+		return nil, nil
+	}
+	names := make([]string, len(segs))
+	for i, s := range segs {
+		names[i] = strings.TrimRight(s, "*")
+	}
+	i := len(names) - 1
+	k := keyNames(entry)
+	n := keySegs(entry, names, i)
+	if n == 0 || n != len(k) {
+		return nil, nil
+	}
+	var keys PathKeys
+	var lits []PathLit
+	for j, key := range k {
+		seg := i - n + 1 + j
+		if name := wholeVar(names[seg]); name != "" {
+			if leaf, ok := lookupChild(entry, key); ok {
+				if keys == nil {
+					keys = PathKeys{}
+				}
+				keys[name] = append(keys[name], PathKey{Leaf: leaf, Own: true, Seg: seg})
+			}
+			continue
+		}
+		if lit := litKeyAt(entry, segs[seg], seg, j, n); lit != nil {
+			lit.Own = true
+			lits = append(lits, *lit)
+		}
+	}
+	return keys, lits
+}
+
+// exactVarPlan is PathVarPlan where the path matches the schema exactly
+// (ok), else not ok.
+func (v *Validator) exactVarPlan(yangPath string, segs []string) (PathKeys, bool) {
 	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
 	if err != nil || entry == nil {
-		return nil
+		return nil, false
 	}
 	names := make([]string, len(segs))
 	for i, s := range segs {
@@ -174,13 +227,13 @@ func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
 		case names[i] == e.Name && (!e.IsList() || e == entry):
 			i--
 		default:
-			return nil
+			return nil, false
 		}
 	}
 	if i >= 0 {
-		return nil
+		return nil, false
 	}
-	return out
+	return out, true
 }
 
 // keySegs is the number of key segments of the list e that end at
@@ -191,7 +244,7 @@ func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
 // keyed by one segment, which fills none of them); 0 when the path
 // doesn't take e's name and key segments there.
 func keySegs(e *yang.Entry, names []string, i int) int {
-	if k := len(keyNames(e)); k > 1 && i >= k && names[i-k] == e.Name {
+	if k := len(keyNames(e)); k > 1 && i >= k && names[i-k] == e.Name && !slices.Contains(names[i-k+1:i+1], "_") {
 		return k
 	}
 	if i >= 1 && names[i-1] == e.Name {

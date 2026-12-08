@@ -157,3 +157,34 @@ func (r *Runtime) keyPosAt(e map[string]interface{}, k ownKeyAt) (yang.Position,
 	}
 	return r.keyPos(e, k.key)
 }
+
+// ownKeyKinds is, for segs, the path of a group bound to the list
+// yangPath (formatters included), whether each of its last segments that
+// key that list's entry is dynamic (true) or literal (false), in path
+// order: one per key (yang.Validator.PathPlan, Own), or nil.
+func (r *Runtime) ownKeyKinds(segs []string, yangPath string) []bool {
+	pk, lits := r.yangValidator.PathPlan(yangPath, segs)
+	kind := map[int]bool{}
+	for _, list := range pk {
+		for _, k := range list {
+			if k.Own {
+				kind[k.Seg] = true
+			}
+		}
+	}
+	for _, l := range lits {
+		if l.Own {
+			kind[l.Seg] = false
+		}
+	}
+	n := len(segs)
+	out := make([]bool, 0, len(kind))
+	for i := n - len(kind); i < n; i++ {
+		dyn, ok := kind[i]
+		if !ok || i < 0 {
+			return nil
+		}
+		out = append(out, dyn)
+	}
+	return out
+}
