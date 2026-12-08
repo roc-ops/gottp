@@ -673,7 +673,7 @@ func (t *treeRun) saveNonDict(tg *treeGroup, value interface{}, smr *smRecord, m
 	if _, err := saveAt(t.results, parts, value, smr, t.obs, t.r.intKeys, t.r.keyOrder); err != nil {
 		return err
 	}
-	t.mergedYANG.hint(t.results, parts, value)
+	t.mergedYANG.hint(t.results, parts, value, tg)
 	t.markSaved(tg)
 	t.count[tg]++
 	return nil
@@ -718,7 +718,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		if err := mergeRecursively(target, m, t.r.intKeys, t.r.keyOrder); err != nil {
 			return err
 		}
-		t.mergedYANG.hint(t.results, parts, m)
+		t.mergedYANG.hint(t.results, parts, m, tg)
 		if notes != nil {
 			// The record's values replace the target's (#718 review B1),
 			// so a "_" merge that replaces one of them later is tied to
@@ -758,7 +758,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
 	}
-	t.mergedYANG.hint(t.results, parts, m)
+	t.mergedYANG.hint(t.results, parts, m, tg)
 	noteYANG := true
 	if merges {
 		// YANG validates the map the record merged into, as saved, once
@@ -806,7 +806,7 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 	if saved, err := saveAt(t.results, parts, item, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
 	}
-	t.mergedYANG.hint(t.results, parts, item)
+	t.mergedYANG.hint(t.results, parts, item, tg)
 	t.markSaved(tg)
 	if tg == t.top {
 		t.isItemized = true
@@ -824,8 +824,6 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 	return nil
 }
 
-// parentIndex is the index of the parent record a child group's record
-// is saved in, as its key in the validation results names it.
 // yangKey is the key of tg's YANG validation results: its label, and,
 // for a child group, the index of the record of the nearest ancestor that
 // has records.
@@ -877,6 +875,8 @@ func (tg *treeGroup) nesting() int {
 	return n
 }
 
+// parentIndex is the index of the parent record a child group's record
+// is saved in, as its key in the validation results names it.
 func (t *treeRun) parentIndex(tg *treeGroup) int {
 	for p := tg.parent; p != nil; p = p.parent {
 		if n := t.count[p]; n > 0 {
@@ -1272,8 +1272,8 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 		linelessJobs := t.linelessJobs()
 		if t.top.yang != "" && len(t.topYang) > 0 {
 			jobs = append(jobs, yangJob{key: t.top.cg.Name, path: t.top.yang, name: t.top.cg.Name, group: t.top.cg,
-				data: oneMerged(t.mergedYANG, t.top.cg, r.restoreAll(t.pathVals, t.topYang), t.topYang), loc: yangLocator(t.topYangSM), incomplete: t.incomplete(t.topYang),
-				secondary: t.mergedYANG.secondary(t.top.cg, t.topYang)})
+				data: oneMerged(r, t.mergedYANG, t.top.cg, r.restoreAll(t.pathVals, t.topYang), t.topYang), loc: yangLocator(t.topYangSM), incomplete: t.incomplete(t.topYang),
+				secondary: t.mergedYANG.secondary(r, t.top.cg, t.topYang)})
 		}
 		for _, key := range t.yangOrder {
 			recs := t.yangLists[key]
@@ -1284,7 +1284,7 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 			}
 			jobs = append(jobs, yangJob{key: fmt.Sprintf("%s[%d]", key.g.label, key.parent), path: key.g.yang, name: key.g.label, group: key.g.cg, data: data,
 				loc: yangLocator(t.yangSMs[key]), incomplete: t.incomplete(recs), nesting: key.g.nesting(),
-				secondary: t.mergedYANG.secondary(key.g.cg, recs)})
+				secondary: t.mergedYANG.secondary(r, key.g.cg, recs)})
 		}
 		jobs = append(jobs, linelessJobs...)
 	}

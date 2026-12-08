@@ -1601,7 +1601,7 @@ func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, f
 	if fs.yang && len(fs.yangRecs) > 0 {
 		fs.merged.finish(r)
 		jobs = append(jobs, yangJob{key: group.Name, path: group.Attributes["yang"], name: group.Name, group: group,
-			data: oneMerged(fs.merged, group, r.restoreAll(fs.pathVals, fs.yangRecs), fs.yangRecs), loc: yangLocator(fs.yangSM), secondary: fs.merged.secondary(group, fs.yangRecs)})
+			data: oneMerged(r, fs.merged, group, r.restoreAll(fs.pathVals, fs.yangRecs), fs.yangRecs), loc: yangLocator(fs.yangSM), secondary: fs.merged.secondary(r, group, fs.yangRecs)})
 	}
 
 	if pl.itemizes {

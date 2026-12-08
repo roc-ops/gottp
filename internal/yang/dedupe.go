@@ -25,7 +25,9 @@ import (
 // child's values): the one found by the check that started deepest in the
 // schema, then by the group deepest in its template
 // (RecordOptions.Nesting), the nearest bound group's, sample line or not;
-// then the first in the results' keys, sorted. One about a value that
+// then the first in the results' keys, sorted. A copy from a check that
+// started as deep as the kept one's is dropped only when it points at the
+// same line (replaced). One about a value that
 // changed between the checks, or about a list, a dict or a node itself
 // (Field ""), is kept too. Of secondary findings, the one kept has a
 // sample line if any has, then is the nearest's. A finding about no one data node is
@@ -88,7 +90,7 @@ func DedupeResults(results map[string]*ValidationResult, canon func(map[string]i
 				if !e.scalar {
 					continue // kept: its value wasn't printed
 				}
-				if k := keepFor[e.value]; k == nil || nearer(e, k) {
+				if k := keepFor[e.value]; k == nil || nearer(e, k) || sameDepthWithLine(e, k) {
 					keepFor[e.value] = e
 				}
 			}
@@ -102,7 +104,7 @@ func DedupeResults(results map[string]*ValidationResult, canon func(map[string]i
 		}
 		for _, p := range ps {
 			e := at(results, p)
-			if e.secondary && e != keep || !e.secondary && e.scalar && keepFor[e.value] != e {
+			if e.secondary && e != keep || !e.secondary && e.scalar && replaced(e, keepFor[e.value]) {
 				gone[e] = true
 				touched[p.key] = true
 			}
@@ -145,6 +147,26 @@ func better(a, b *ValidationError) bool {
 		return a.Line > 0
 	}
 	return nearer(a, b)
+}
+
+// replaced reports whether e, a finding that is not secondary, is dropped
+// for k, the one kept of its same findings: k is not e, and k's check
+// started deeper in the schema, or as deep and e has no line or k points
+// at e's line (#727 round 3, M1). Two checks at the same depth that point
+// at different lines may each locate the value at another record: both
+// are kept, as a duplicate is better than a miss.
+func replaced(e, k *ValidationError) bool {
+	if k == nil || k == e {
+		return false
+	}
+	return k.depth > e.depth || e.Line == 0 || k.Input == e.Input && k.Line == e.Line
+}
+
+// sameDepthWithLine reports whether a, from a check as deep as b's and
+// not nearer by template depth, is kept over b for its sample line, which
+// b lacks.
+func sameDepthWithLine(a, b *ValidationError) bool {
+	return a.depth == b.depth && !nearer(b, a) && a.Line > 0 && b.Line == 0
 }
 
 // nearer reports whether a was found by a nearer bound group than b: one

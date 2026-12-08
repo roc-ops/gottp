@@ -290,7 +290,7 @@ mtu {{ mtu | to_int }}
 <group name="inner**" yang="dm:system/limits/inner">
   bb {{ b | to_int }}
 </group>
-</group>`, one("mtu 5\n  a 1\n  bb 99999\n"), "X")
+</group>`, one("mtu 5\n  a 1\n  bb 99999\n"), "E inner**[0] "+bOut+" @Default_Input:3")
 	})
 	t.Run("r1 a ** child's view, the parent's later record", func(t *testing.T) {
 		wantOnce(t, `<group name="system.limits**" yang="dm:system/limits">
@@ -299,6 +299,12 @@ mtu {{ mtu | to_int }}
 <group name="/system.limits**" yang="dm:system/limits">
   x {{ x }}
 </group>
-</group>`, one("s 1\n  x 1\ns 2\nmtu 99999\n"), "X")
+</group>`, one("s 1\n  x 1\ns 2\nmtu 99999\n"),
+			"E system.limits** mtu Field 'mtu' value is out of range in item 0 @Default_Input:4",
+			"W /system.limits**[0] x Field 'x' not defined in YANG schema @Default_Input:2",
+			"W system.limits** s Field 's' not defined in YANG schema @Default_Input:1",
+			// The child's key, at its parent record (#706), as deep as the
+			// child's copy and at another line: both are kept.
+			"W system.limits** x Field 'x' not defined in YANG schema @Default_Input:1")
 	})
 }
