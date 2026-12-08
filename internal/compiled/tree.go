@@ -675,6 +675,7 @@ func (t *treeRun) saveNonDict(tg *treeGroup, value interface{}, smr *smRecord, m
 	if _, err := saveAt(t.results, parts, value, smr, t.obs, t.r.intKeys, t.r.keyOrder); err != nil {
 		return err
 	}
+	t.mergedYANG.hint(t.results, parts, value)
 	t.markSaved(tg)
 	t.count[tg]++
 	return nil
@@ -723,6 +724,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		if err := mergeRecursively(target, m, t.r.intKeys, t.r.keyOrder); err != nil {
 			return err
 		}
+		t.mergedYANG.hint(t.results, parts, m)
 		if notes != nil {
 			// The record's values replace the target's (#718 review B1),
 			// so a "_" merge that replaces one of them later is tied to
@@ -767,6 +769,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		own = tg.cg
 	}
 	t.r.noteDynKeys(t.results, tg.path, parts, dynVals, smr, own)
+	t.mergedYANG.hint(t.results, parts, m)
 	noteYANG := true
 	if merges {
 		// YANG validates the map the record merged into, as saved, once
@@ -817,6 +820,7 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 	if saved, err := saveAt(t.results, parts, item, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
 	}
+	t.mergedYANG.hint(t.results, parts, item)
 	t.markSaved(tg)
 	if tg == t.top {
 		t.isItemized = true
@@ -1341,13 +1345,16 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 				notes.drops = appendMergeDrops(notes.drops, el, dataMap)
 				notes.wrote(el, dataMap, false)
 			}
-			ko.Update(dataMap, el)
-			for k, v := range el {
-				dataMap[k] = v
-			}
-			ko.Update(el, dataMap)
+			// TTP's data.update(E); E.update(data): E keeps its values
+			// and gains data's other keys, in data's order. Only data's
+			// keys are walked, not E's (#725): E may hold every earlier
+			// record's child groups. data, which TTP leaves holding all of
+			// E, is not read after the save.
+			ko.UpdateMissing(el, dataMap)
 			for k, v := range dataMap {
-				el[k] = v
+				if _, ok := el[k]; !ok {
+					el[k] = v
+				}
 			}
 		case len(el) != 0:
 			if err := ik.checkValueToList(parts); err != nil {
