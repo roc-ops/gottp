@@ -409,3 +409,112 @@ v {{ v | to_int }}
 foo {{ foo }}
 </group>`, "n x b 5\nv 3\n")
 }
+
+// #742 round 5, G1: a literal key an unbound child's path makes under a
+// bound group is the list entry #740 reads it as: the same node as a
+// dynamic group's at that list, no "can't be checked".
+func TestYANGGovernedLiteralKeyUnderBound(t *testing.T) {
+	tpl := `<group name="system.limits" yang="am:system/limits">
+b {{ b | to_int }}
+<group name="lim.7">
+w {{ v | to_int }}%s
+</group>
+</group>
+<group name="system.limits.lim.{{ id }}" yang="am:system/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>`
+	t.Run("valid", func(t *testing.T) {
+		wantAfter(t, fmt.Sprintf(tpl, ""), "b 5\nw 3\nid 1 v 5\n")
+	})
+	t.Run("the same key held", func(t *testing.T) {
+		wantAfter(t, fmt.Sprintf(tpl, " id {{ id | to_int }}"), "b 5\nw 3 id 7\nid 1 v 5\n")
+	})
+	t.Run("another key held: the disagreement, no can't-be-checked", func(t *testing.T) {
+		const diff = "List key 'id' is '8', but the path segment '7' keys this entry in the output"
+		wantAfter(t, fmt.Sprintf(tpl, " id {{ id | to_int }}"), "b 5\nw 3 id 8\nid 1 v 5\n",
+			"E system.limits id "+diff+" @Default_Input:2",
+			"E system.limits.lim.{{ id }} id "+diff+"; at 'system.limits.lim.7' in the output of input 'Default_Input', saved by group 'lim.7' (unbound) @Default_Input:2")
+	})
+}
+
+// #742 round 5, G2: a bound path's '_' segment merges (no level of its
+// own) and may leave a '_' key: neither makes the node uncertain.
+func TestYANGGovernedPassThroughNullSegment(t *testing.T) {
+	t.Run("the same node", func(t *testing.T) {
+		wantAfter(t, `<group name="system.{{ name }}" yang="am:system/limits">
+n {{ name }} b {{ b | to_int }}
+</group>
+<group name="system.limits._.lim*" yang="am:system/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>`, "id 1 v 3\n")
+	})
+	t.Run("another node", func(t *testing.T) {
+		wantAfter(t, `<group name="system.{{ name }}" yang="am:system/limits">
+n {{ name }} b {{ b | to_int }}
+</group>
+<group name="system.wide._.lim*" yang="am:system/wide/lim">
+v {{ v | to_int }}
+</group>`, "n x b 5\nv 3\n")
+	})
+}
+
+// #742 round 5, G3: a value that isn't a record where the bound node is
+// a container or a list (its instances and entries are records) is
+// reported, never skipped.
+func TestYANGGovernedNotARecord(t *testing.T) {
+	scalar := `<group name="system.limits" yang="am:system/limits">
+b {{ b | to_int }}
+</group>
+<group name="system">
+lx {{ limits }}
+</group>`
+	const unboundSystem = ", saved by group 'system' (unbound) @:0"
+	t.Run("a scalar at a container place", func(t *testing.T) {
+		wantAfter(t, scalar, "lx foo\n",
+			"E system.limits  'system.limits' in the output of input 'Default_Input' is \"foo\", not a record, where YANG has an instance of the container 'limits' there"+unboundSystem)
+	})
+	t.Run("in an entry of a list above: the shape and the value", func(t *testing.T) {
+		wantAfter(t, scalar, "b 5\nlx foo\n",
+			"E system.limits  'system[1].limits' in the output of input 'Default_Input' is \"foo\", not a record, where YANG has an instance of the container 'limits' there"+unboundSystem,
+			"W system.limits  'system' in the output of input 'Default_Input' is a list of 2 entries, where the YANG node 'system' is a container; the bound node 'limits' is checked in each entry; saved there by group 'system' (unbound) @:0")
+	})
+	t.Run("valid: a record there", func(t *testing.T) {
+		wantAfter(t, scalar, "b 5\n")
+	})
+	keyed := `<group name="system.limits.lim.{{ id }}" yang="am:system/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+<group name="system.limits.lim%s">
+yv {{ v | to_int }}
+</group>`
+	const lim = " not a record, where YANG has an entry of the list 'lim' there, saved by group 'system.limits.lim%s' (unbound) @:0"
+	t.Run("a scalar in a keyed map", func(t *testing.T) {
+		wantAfter(t, fmt.Sprintf(keyed, ""), "yv 99999\n",
+			"E system.limits.lim.{{ id }}  'system.limits.lim.v' in the output of input 'Default_Input' is 99999,"+fmt.Sprintf(lim, ""))
+	})
+	t.Run("a list where keyed entries are expected", func(t *testing.T) {
+		wantAfter(t, fmt.Sprintf(keyed, "*"), "yv 99999\nyv 5\n",
+			"E system.limits.lim.{{ id }}  'system.limits.lim[0].v' in the output of input 'Default_Input' is 99999,"+fmt.Sprintf(lim, "*"),
+			"E system.limits.lim.{{ id }}  'system.limits.lim[1].v' in the output of input 'Default_Input' is 5,"+fmt.Sprintf(lim, "*"))
+	})
+	t.Run("valid: keyed records", func(t *testing.T) {
+		wantAfter(t, fmt.Sprintf(keyed, ""), "id 1 v 5\n")
+	})
+	t.Run("a key leaf the path makes", func(t *testing.T) {
+		wantAfter(t, `<group name="system.wide.lim.{{ v }}" yang="am:system/wide/lim">
+v {{ v | to_int }} id {{ id }}
+</group>
+<group name="system.wide.lim">
+vx {{ v | to_int }}
+</group>`, "vx 99999\n",
+			"E system.wide.lim.{{ v }}  'system.wide.lim.v' in the output of input 'Default_Input' is 99999, not a record, where YANG has an entry of the list 'lim' there, saved by group 'system.wide.lim' (unbound) @:0")
+	})
+	t.Run("itemized values of the bound group itself: its own check's", func(t *testing.T) {
+		wantAfter(t, `<group name="system.limits.lim*" yang="am:system/limits/lim" itemize="v">
+v {{ v | to_int }}
+</group>`, "v 5\n",
+			// The group's own record check (as on base); nothing about
+			// the itemized values being no records.
+			"W system.limits.lim* id List key 'id' is missing in item 0; YANG requires it in instance data @Default_Input:1")
+	})
+}

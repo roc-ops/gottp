@@ -318,3 +318,42 @@ host {{ name }}
 	res = gate2(t, fixture{template: fmt.Sprintf(base, "wide.foo"), schema: schema, samples: map[string]string{"a": "n x b 5\nv 3\nhost r1\n"}})
 	wantGate2Pass(t, res)
 }
+
+// #742 round 5: G1 a literal key an unbound child makes under a bound
+// group is the list entry #740 reads it as; G2 a bound path's '_'
+// segment makes no node uncertain; G3 a value that isn't a record at a
+// container place fails gate 2.
+func TestGate2GovernedRound5(t *testing.T) {
+	g1 := `<group name="system.limits" yang="` + afterSys + `/limits">
+b {{ b | to_int }}
+<group name="lim.7">
+  w {{ v | to_int }}
+</group>
+</group>
+<group name="system.limits.lim.{{ id }}" yang="` + afterSys + `/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+`
+	wantGate2Pass(t, gate2(t, fixture{template: g1, schema: afterSchema, samples: map[string]string{"a": "b 5\n  w 3\nid 1 v 5\n"}}))
+	g2 := `<group name="system.{{ name }}" yang="` + afterSys + `/limits">
+n {{ name }} b {{ b | to_int }}
+</group>
+<group name="system.limits._.lim*" yang="` + afterSys + `/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+`
+	wantGate2Pass(t, gate2(t, fixture{template: g2, schema: afterSchema, samples: map[string]string{"a": "id 1 v 3\n"}}))
+	g3 := `<group name="system.limits" yang="` + afterSys + `/limits">
+b {{ b | to_int }}
+</group>
+<group name="top" yang="` + afterSys + `">
+host {{ name }}
+<group name="/system">
+  lx {{ limits }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: g3, schema: afterSchema, samples: map[string]string{"a": "host r1\n  lx foo\n"}})
+	wantGroupFinding(t, res, "system.limits", "'system.limits' in the output of input 'Default_Input' is \"foo\", not a record")
+	wantGate2Pass(t, gate2(t, fixture{template: g3, schema: afterSchema, samples: map[string]string{"a": "b 5\nhost r1\n"}}))
+}
