@@ -132,3 +132,43 @@ func TestDedupeResultsSameDepthOtherLine(t *testing.T) {
 		})
 	}
 }
+
+// #737: a secondary copy about another value than the finding that is not
+// secondary (the value changed between the checks) is never dropped for
+// it: the value the output holds is named too. A secondary copy about the
+// same value is dropped, as before.
+func TestDedupeResultsSecondaryOtherValueKept(t *testing.T) {
+	v := dedupeValidator(t)
+	sec := func(int, string) bool { return true }
+	for _, tc := range []struct {
+		name    string
+		changed bool
+		want    []string
+	}{
+		{"value changed", true, []string{"first b -99999", "view b 99999"}},
+		{"same value", false, []string{"first b 99999"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limits := map[string]interface{}{"b": int64(99999)}
+			if tc.changed {
+				limits["b"] = int64(-99999)
+			}
+			first := v.ValidateRecordsWith(limits, "dd:system/limits", "first", RecordOptions{})
+			limits["b"] = int64(99999)
+			results := map[string]*ValidationResult{
+				"first": first,
+				"view":  v.ValidateRecordsWith(limits, "dd:system/limits", "view", RecordOptions{Secondary: sec}),
+			}
+			DedupeResults(results, nil)
+			var got []string
+			for _, k := range []string{"first", "view"} {
+				for _, e := range results[k].Errors {
+					got = append(got, fmt.Sprintf("%s %s %v", k, e.Field, e.val))
+				}
+			}
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
