@@ -91,6 +91,21 @@ type govClaim struct {
 	cg   *compiler.CompiledGroup
 	yang string
 	full bool
+	// node is, for a bound group's path that goes through the place, the
+	// schema node its segment there stands for (its aligned ancestor), 0
+	// when not known; nodePath is that node's path.
+	node     uintptr
+	nodePath string
+}
+
+// govCand is a candidate for the node of a place a dynamic segment's key
+// reached, besides the dynamic group's own: a group's static path that
+// names it or goes through it. node is the schema node it stands for
+// there (0: not known, an unbound group's), bound whether the group is.
+type govCand struct {
+	desc  string
+	node  uintptr
+	bound bool
 }
 
 // boundGroups are the template's bound groups whose places are walked,
@@ -111,8 +126,8 @@ func (r *Runtime) boundGroups(w *yangWrites) []*govGroup {
 		}
 		_, tgs := buildTree(g)
 		for _, tg := range tgs {
-			r.noteClaims(w, tg)
 			if tg.yang == "" || r.yangValidator.SchemaNodeID(tg.yang) == 0 {
+				r.noteClaims(w, tg, nil)
 				continue
 			}
 			gg := &govGroup{cg: tg.cg, yang: tg.yang, label: tg.label, nesting: tg.nesting()}
@@ -125,6 +140,7 @@ func (r *Runtime) boundGroups(w *yangWrites) []*govGroup {
 			if len(gg.segs) == 0 {
 				// "_" alone merges into the results themselves: the
 				// group's records' own check is all there is.
+				r.noteClaims(w, tg, nil)
 				continue
 			}
 			if sub := wholeVarSegRe.FindStringSubmatch(tg.path[len(gg.segs)-1]); sub != nil && sub[2] == "" {
@@ -140,6 +156,7 @@ func (r *Runtime) boundGroups(w *yangWrites) []*govGroup {
 				gg.aligned[i] = &anc[j]
 				j++
 			}
+			r.noteClaims(w, tg, gg)
 			w.bound = append(w.bound, gg)
 		}
 	}
@@ -148,8 +165,18 @@ func (r *Runtime) boundGroups(w *yangWrites) []*govGroup {
 
 // noteClaims notes the static paths tg's path reaches or goes through:
 // its keys up to its first dynamic segment, '_' segments (which merge)
-// left out.
-func (r *Runtime) noteClaims(w *yangWrites, tg *treeGroup) {
+// left out; gg is tg as a bound group (nil when unbound), whose segments'
+// aligned nodes say which node a path through a place names there.
+func (r *Runtime) noteClaims(w *yangWrites, tg *treeGroup, gg *govGroup) {
+	// The path's own place: its keys, trailing '_'s (which merge into
+	// it) left out.
+	var own []string
+	for _, s := range tg.path {
+		if k := strings.TrimRight(s, "*"); k != "_" {
+			own = append(own, k)
+		}
+	}
+	ownPath := strings.Join(own, ".")
 	var keys []string
 	for i, s := range tg.path {
 		k := strings.TrimRight(s, "*")
@@ -164,9 +191,16 @@ func (r *Runtime) noteClaims(w *yangWrites, tg *treeGroup) {
 		}
 		path := strings.Join(keys, ".")
 		full := i == len(tg.path)-1
+		if !full && path == ownPath {
+			continue // its own place, before trailing '_'s
+		}
 		list := w.claims[path]
 		if !slices.ContainsFunc(list, func(c govClaim) bool { return c.cg == tg.cg && c.full == full }) {
-			w.claims[path] = append(list, govClaim{cg: tg.cg, yang: tg.yang, full: full})
+			c := govClaim{cg: tg.cg, yang: tg.yang, full: full}
+			if gg != nil && !full && i < len(gg.aligned) && gg.aligned[i] != nil {
+				c.node, c.nodePath = gg.aligned[i].ID, gg.aligned[i].Path
+			}
+			w.claims[path] = append(list, c)
 		}
 	}
 }
@@ -179,7 +213,7 @@ type govAt struct {
 	m       map[string]interface{}
 	where   string
 	path    string
-	claimed []string
+	claimed []govCand
 }
 
 func joinWhere(where, key string) string {
@@ -214,7 +248,7 @@ type govPlace struct {
 	key       string
 	where     string
 	groups    []*govGroup
-	claimed   []string
+	claimed   []govCand
 }
 
 // governedPlaces walks root (of input) along every bound group's path and
@@ -295,7 +329,7 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 							gp.groups = append(gp.groups, gg)
 						}
 						for _, c := range at.claimed {
-							if !slices.Contains(gp.claimed, c) {
+							if !slices.ContainsFunc(gp.claimed, func(x govCand) bool { return x.desc == c.desc }) {
 								gp.claimed = append(gp.claimed, c)
 							}
 						}
@@ -324,33 +358,33 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 
 // dynamicClaim judges a key a dynamic segment of gg's path took, at path:
 // skip when a group bound to another node saves at that path (its place,
-// its own checks); else the groups whose static paths make the node there
-// uncertain (an unbound group's path that names it, or any other group's
-// path that goes through it: that group's checks cover what is below, not
-// the value there), or none.
-func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, []string) {
-	var claimed []string
-	other := false
+// its own checks); else the other groups whose static paths name it or go
+// through it, as candidates for its node (splitPlace).
+func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, []govCand) {
+	var cands []govCand
 	for _, c := range w.claims[path] {
 		if c.cg == gg.cg || (c.yang == gg.yang && c.full) {
 			continue
 		}
 		if c.yang != "" && c.full {
-			other = true
-			continue
+			return true, nil
 		}
-		d := "the path of " + govGroupName(c.cg)
-		if !c.full {
-			d = "a path through it of " + govGroupName(c.cg)
+		var d govCand
+		switch {
+		case c.yang == "" && c.full:
+			d = govCand{desc: "the path of " + govGroupName(c.cg)}
+		case c.yang == "":
+			d = govCand{desc: "a path through it of " + govGroupName(c.cg)}
+		case c.node != 0:
+			d = govCand{desc: fmt.Sprintf("'%s' (the node the path of %s names there)", c.nodePath, govGroupName(c.cg)), node: c.node, bound: true}
+		default:
+			d = govCand{desc: "a path through it of " + govGroupName(c.cg), bound: true}
 		}
-		if !slices.Contains(claimed, d) {
-			claimed = append(claimed, d)
+		if !slices.ContainsFunc(cands, func(x govCand) bool { return x.desc == d.desc }) {
+			cands = append(cands, d)
 		}
 	}
-	if other {
-		return true, nil
-	}
-	return false, claimed
+	return false, cands
 }
 
 // splitPlace turns a governed place into its checks: each entry (the
@@ -375,7 +409,23 @@ func (r *Runtime) splitPlace(w *yangWrites, gp *govPlace, root map[string]interf
 	if len(entries) == 0 {
 		return nil
 	}
-	ambiguous := len(gp.groups) > 1 || len(gp.claimed) > 0
+	// The place's node is uncertain when its candidates differ: the
+	// bound groups' nodes, and those the other paths that name it or go
+	// through it stand for there (an unbound one's, or one not aligned,
+	// is not known). A value no group saved (a dict a path made on its
+	// way) is uncertain only when two bound groups reach the place or an
+	// unbound path does: a bound group's path through it is that group's,
+	// checked below it.
+	nodes := map[uintptr]bool{}
+	for _, gg := range gp.groups {
+		nodes[r.yangValidator.SchemaNodeID(gg.yang)] = true
+	}
+	unboundPath := false
+	for _, c := range gp.claimed {
+		nodes[c.node] = true
+		unboundPath = unboundPath || !c.bound
+	}
+	ambiguous := len(nodes) > 1 || nodes[0]
 	assigned := map[*govGroup][]map[string]interface{}{}
 	var unchecked []map[string]interface{}
 	for _, e := range entries {
@@ -387,7 +437,9 @@ func (r *Runtime) splitPlace(w *yangWrites, gp *govPlace, root map[string]interf
 			continue // another node's record: its own checks
 		}
 		if ambiguous {
-			unchecked = append(unchecked, e)
+			if w.stored.at(e) != nil || unboundPath || len(gp.groups) > 1 {
+				unchecked = append(unchecked, e)
+			}
 		} else {
 			assigned[gp.groups[0]] = append(assigned[gp.groups[0]], e)
 		}
@@ -398,7 +450,7 @@ func (r *Runtime) splitPlace(w *yangWrites, gp *govPlace, root map[string]interf
 		if len(es) == 0 {
 			continue
 		}
-		es = r.restoreKey(gg, gp.key, es)
+		es = r.restoreKey(w, gg, gp, es, input)
 		out = append(out, &afterPlace{container: gp.container, key: gp.key, root: mapID(root), group: gg.cg, resKey: r.govKey(w, gg), path: gg.yang, nesting: gg.nesting, where: gp.where, gov: true, input: input, entries: es, single: single})
 	}
 	if len(unchecked) > 0 {
@@ -406,7 +458,17 @@ func (r *Runtime) splitPlace(w *yangWrites, gp *govPlace, root map[string]interf
 		for _, gg := range gp.groups {
 			cands = append(cands, fmt.Sprintf("'%s' (the node of %s)", gg.yang, govGroupName(gg.cg)))
 		}
-		cands = append(cands, gp.claimed...)
+		named := map[uintptr]bool{}
+		for _, gg := range gp.groups {
+			named[r.yangValidator.SchemaNodeID(gg.yang)] = true
+		}
+		for _, c := range gp.claimed {
+			if c.node != 0 && named[c.node] {
+				continue // a node named already
+			}
+			named[c.node] = c.node != 0
+			cands = append(cands, c.desc)
+		}
 		gg := gp.groups[0]
 		// A record a group saved, or a value no group saved as one (a
 		// dict a deeper path made on its way).
@@ -531,7 +593,9 @@ func (r *Runtime) govNote(w *yangWrites, p *afterPlace, e *yang.ValidationError,
 	var wr *yangWrite
 	if _, ok := node[e.Field]; ok && e.Field != "" {
 		wr = w.last(node, e.Field)
-	} else {
+	}
+	if wr == nil {
+		// A field no write names (a key the path put back): the record's.
 		wr = w.stored.at(node)
 	}
 	if wr == nil || wr.group == nil {
@@ -594,14 +658,16 @@ func (g *govResults) merge(r *Runtime) {
 	}
 }
 
-// restoreKey is the entries at key, a key gg's last segment (one variable
-// alone) made, as gg's records' own checks see theirs (restoreAll): the
-// key is the variable's value, so where the schema judges the variable
-// with the records (a leaf of the node, its list's key), each entry is
-// checked as a copy with the key put back as that field (judged as the
-// key it is in the output, its type checked), or, when the entry holds a
-// field of that name, with the key held beside it (#713, #732).
-func (r *Runtime) restoreKey(gg *govGroup, key string, entries []map[string]interface{}) []map[string]interface{} {
+// restoreKey is the entries at gp's key, a key gg's last segment (one
+// variable alone) made, as gg's records' own checks see theirs
+// (restoreAll): the key is the variable's value, so where the schema
+// judges the variable with the records (a leaf of the node, its list's
+// key), each entry is checked as a copy with the key put back as that
+// field, judged as the key it is in the output (its type checked). An
+// entry that holds that field itself with another value, read as the
+// leaf's type, is reported: the output holds both, and they disagree
+// (#713, #732; the wording of #740's literal keys).
+func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries []map[string]interface{}, input string) []map[string]interface{} {
 	if gg.lastVar == "" {
 		return entries
 	}
@@ -614,19 +680,38 @@ func (r *Runtime) restoreKey(gg *govGroup, key string, entries []map[string]inte
 	}
 	out := make([]map[string]interface{}, len(entries))
 	for i, e := range entries {
-		if _, has := e[field]; has {
-			r.yangHeld.set(e, map[string]interface{}{field: key})
-			out[i] = e
-			continue
+		if held, has := e[field]; has {
+			if same, ok := r.yangValidator.SamePathKey(gg.yang, field, gp.key, held); ok && !same {
+				r.keyDisagrees(w, gg, gp, e, field, held, input)
+			}
 		}
 		c := make(map[string]interface{}, len(e)+1)
 		for k, v := range e {
 			c[k] = v
 		}
-		c[field] = key
+		c[field] = gp.key
 		out[i] = c
+		r.yangRestored.set(c, []string{field})
 	}
 	r.noteCanon(out, entries)
-	r.notePathVars(out, entries)
 	return out
+}
+
+// keyDisagrees reports that entry e at gp holds its list key leaf field
+// as held, another value than the path segment's key: at the line that
+// captured held, or at none.
+func (r *Runtime) keyDisagrees(w *yangWrites, gg *govGroup, gp *govPlace, e map[string]interface{}, field string, held interface{}, input string) {
+	msg := fmt.Sprintf("List key '%s' is '%v', but the path segment '%s' keys this entry in the output; at '%s' in the output%s", field, held, gp.key, gp.where, ofInput(input))
+	wr := w.last(e, field)
+	if wr == nil {
+		wr = w.stored.at(e)
+	}
+	if wr != nil && wr.group != nil {
+		msg += ", saved by " + govGroupName(wr.group)
+	}
+	ve := &yang.ValidationError{GroupName: gg.cg.Name, Path: gg.yang, Field: field, Message: msg}
+	if pos, ok := wr.position(field, held); ok {
+		ve.Input, ve.Line, ve.Column = pos.Input, pos.Line, pos.Column
+	}
+	r.addGovFinding(r.govKey(w, gg), ve, true)
 }

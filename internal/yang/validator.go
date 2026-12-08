@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/openconfig/goyang/pkg/yang"
+	"github.com/roc-ops/gottp/internal/call"
 )
 
 // Validator validates JSON data against YANG schemas. It is safe for
@@ -1805,6 +1806,10 @@ func (v *Validator) SchemaNodeID(yangPath string) uintptr {
 type Ancestor struct {
 	Name      string
 	Container bool // a container, not a list
+	// ID is the node's identity (SchemaNodeID), and Path its path as a
+	// yang= path names it ("<module>:a/b").
+	ID   uintptr
+	Path string
 }
 
 // AncestorsOf lists the data nodes above the node yangPath names, nearest
@@ -1815,12 +1820,37 @@ func (v *Validator) AncestorsOf(yangPath string) []Ancestor {
 	if err != nil || entry == nil {
 		return nil
 	}
+	mod, _, _ := strings.Cut(yangPath, ":")
 	var out []Ancestor
 	for p := entry.Parent; p != nil && p.Parent != nil; p = p.Parent {
 		if p.IsChoice() || p.IsCase() {
 			continue
 		}
-		out = append(out, Ancestor{Name: p.Name, Container: isContainer(p)})
+		var names []string
+		for q := p; q != nil && q.Parent != nil; q = q.Parent {
+			if !q.IsChoice() && !q.IsCase() {
+				names = append([]string{q.Name}, names...)
+			}
+		}
+		out = append(out, Ancestor{Name: p.Name, Container: isContainer(p), ID: entryID(p), Path: mod + ":" + strings.Join(names, "/")})
 	}
 	return out
+}
+
+// SamePathKey reports whether the value held, which an entry holds as
+// its list key leaf leaf (of the list yangPath names), is the key the
+// output's path segment key stands for, both read as the leaf's type
+// (keyValue): "03" and 3 agree. ok is false when the leaf isn't found.
+func (v *Validator) SamePathKey(yangPath, leaf, key string, held interface{}) (same, ok bool) {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil || entry.Dir == nil || entry.Dir[leaf] == nil {
+		return false, false
+	}
+	l := entry.Dir[leaf]
+	switch held.(type) {
+	case map[string]interface{}, []interface{}, nil:
+		return false, true
+	}
+	a, b := v.leafKeyValue(key, l), v.leafKeyValue(call.Str(held), l)
+	return fmt.Sprint(a) == fmt.Sprint(b) && fmt.Sprintf("%T", a) == fmt.Sprintf("%T", b), true
 }
