@@ -425,3 +425,31 @@ nm {{ name }}
 	res = gate2(t, fixture{template: other, schema: afterSchema, samples: map[string]string{"a": "nm r1\n"}})
 	wantGroupFinding(t, res, "system.limits", "'system.limits' in the output of input 'Default_Input' can't be checked")
 }
+
+// #742 round 8: a path ending above the place is no candidate at it; an
+// unbound child under a bound parent has the node the parent's schema
+// gives it; both valid shapes pass gate 2.
+func TestGate2GovernedRound8(t *testing.T) {
+	above := `<group name="top" yang="` + afterSys + `">
+host {{ name }}
+<group name="/system.limits">
+  b {{ b | to_int }}
+</group>
+</group>
+<group name="system.{{ k }}.lim*" yang="` + afterSys + `/limits/lim">
+k {{ k }} id {{ id | to_int }} v {{ v | to_int }}
+</group>
+`
+	wantGate2Pass(t, gate2(t, fixture{template: above, schema: afterSchema, samples: map[string]string{"a": "host r1\n  b 5\nk limits id 1 v 6\n"}}))
+	child := `<group name="system.{{ k }}" yang="` + afterSys + `/limits">
+k {{ k }} b {{ b | to_int }}
+</group>
+<group name="system" yang="` + afterSys + `">
+nm {{ name }}
+<group name="limits">
+  lb {{ b | to_int }}
+</group>
+</group>
+`
+	wantGate2Pass(t, gate2(t, fixture{template: child, schema: afterSchema, samples: map[string]string{"a": "nm r1\n  lb 4\n"}}))
+}

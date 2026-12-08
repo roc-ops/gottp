@@ -28,6 +28,7 @@ const afterMod = `module am {
   container system {
     config false;
     leaf name { type string; }
+    leaf-list tags { type string; }
     container limits {
       leaf b { type int16; }
       leaf mtu { type int16; }
