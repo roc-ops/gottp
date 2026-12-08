@@ -1,6 +1,7 @@
 package compiled
 
 import (
+	"fmt"
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/yang"
 	"regexp"
@@ -21,19 +22,22 @@ import (
 // else, with its formatter.
 var wholeVarSegRe = regexp.MustCompile(`^\{\{\s*(\S+?)\s*\}\}(\**)$`)
 
-// dynKeyMap is what a map a dynamic path segment made holds: the segment's
-// variable, and its value for each key of the map. name is "" when two
-// segments with different variables made keys in it.
+// dynKeyMap is what a map a dynamic path segment made holds: the key leaf
+// the segment fills (a bound group's path places it, PathVarPlan), or
+// else the segment's variable, and the variable's value for each key of
+// the map. name is "" when two segments that fill different keys made
+// keys in it.
 type dynKeyMap struct {
 	name string
 	vals map[string]interface{}
 }
 
-// dynEntry is the variable whose value keys an entry of a map a dynamic
-// segment made, and the record whose save made the entry.
+// dynEntry is the key leaf (name) and the variable (varName) whose value
+// keys an entry of a map a dynamic segment made, and the record whose
+// save made the entry.
 type dynEntry struct {
-	name string
-	rec  *smRecord
+	name, varName string
+	rec           *smRecord
 }
 
 // pathVarsChecked is the variables of the path segs that YANG validates
@@ -127,11 +131,20 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 		if _, ok := holder[parts[i].key]; !ok {
 			continue
 		}
+		// The map's entries are keyed by the key leaf the bound group's
+		// path places the segment at, whatever the variable's name
+		// (PathVarPlan), else by the variable (#732).
+		key := sub[1]
+		if own != nil {
+			if k := r.yangPathKeys[own].KeyAt(sub[1], i); k != "" {
+				key = k
+			}
+		}
 		d := r.yangDynKeys.at(holder)
 		if d == nil {
-			d = &dynKeyMap{name: sub[1], vals: map[string]interface{}{}}
+			d = &dynKeyMap{name: key, vals: map[string]interface{}{}}
 			r.yangDynKeys.set(holder, d)
-		} else if d.name != sub[1] {
+		} else if d.name != key {
 			d.name = ""
 		}
 		if _, seen := d.vals[parts[i].key]; !seen {
@@ -146,7 +159,7 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 		}
 		if smr != nil {
 			if entry := lastMapAt(root, parts[:i+1]); entry != nil && r.yangDynEntry.at(entry) == nil {
-				r.yangDynEntry.set(entry, &dynEntry{name: sub[1], rec: smr})
+				r.yangDynEntry.set(entry, &dynEntry{name: key, varName: sub[1], rec: smr})
 			}
 		}
 	}
@@ -179,6 +192,37 @@ func (r *Runtime) notePathVars(list, recs []map[string]interface{}) {
 			r.yangRestored.set(m, added)
 		}
 	}
+}
+
+// noteHeldPathValues notes, for each record of recs (validated as the map
+// of list at its index), the path values pv holds for it that weren't
+// put back because the record holds a field of that name (yangHeld).
+func (r *Runtime) noteHeldPathValues(pv pathValues, list, recs []map[string]interface{}) {
+	for i, m := range recs {
+		if i >= len(list) {
+			break
+		}
+		var held map[string]interface{}
+		for k, v := range pv.of(m) {
+			if _, ok := m[k]; ok {
+				if held == nil {
+					held = map[string]interface{}{}
+				}
+				held[k] = v
+			}
+		}
+		if held != nil {
+			r.yangHeld.set(list[i], held)
+		}
+	}
+}
+
+// heldPathValue is RecordOptions.HeldPathValue: the path value of field
+// that the record holder holds a field of that name in place of
+// (noteHeldPathValues).
+func (r *Runtime) heldPathValue(holder map[string]interface{}, field string) (interface{}, bool) {
+	v, ok := r.yangHeld.at(holder)[field]
+	return v, ok
 }
 
 // isPathVar is RecordOptions.PathVar: field of holder is a path value put
@@ -220,11 +264,18 @@ func (r *Runtime) locateIn(holder map[string]interface{}, path []yang.PathStep, 
 	}
 	if rec == nil {
 		if d := r.yangDynEntry.at(holder); d != nil && len(path) == 0 && field == d.name {
-			return d.rec.position(field)
+			return d.rec.position(d.varName)
 		}
 		return yang.Position{}, false
 	}
 	if depth == len(path) {
+		if d := r.yangDynEntry.at(node); d != nil && field == d.name && d.varName != field {
+			if _, held := node[field]; !held {
+				// The entry's key leaf, which the record captured under
+				// another name (#732).
+				return rec.position(d.varName)
+			}
+		}
 		if w := r.yangW; w != nil && field != "" {
 			// A value a later save merged into the record's map: at the
 			// line that wrote it, or none, never the record's (#733
@@ -269,7 +320,7 @@ func (r *Runtime) checkOwnDynKeys(keys map[*compiler.CompiledGroup]ownJob) {
 			continue
 		}
 		key := job.key
-		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: job.nesting})
+		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, r.ownDynSplit(o.group), yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: job.nesting})
 		if len(res.Errors)+len(res.Warnings) > 0 {
 			r.validationResults[key] = yang.MergeResults(r.validationResults[key], res)
 		}
@@ -282,4 +333,37 @@ func (r *Runtime) checkOwnDynKeys(keys map[*compiler.CompiledGroup]ownJob) {
 type ownJob struct {
 	key     string
 	nesting int
+}
+
+// ownDynSplit is why a map the bound group g's last dynamic segment made
+// may not hold every entry of its list's instance, for its min-elements
+// (yang.Validator.ValidateDynamicEntries), or "": under a bound group,
+// whose check of its record counts the map as the whole list too; or
+// when no other group of the template binds the same list (#732).
+func (r *Runtime) ownDynSplit(g *compiler.CompiledGroup) string {
+	if r.yangListsOf().underBound[g] || r.compiled == nil {
+		return ""
+	}
+	id := r.yangValidator.SchemaNodeID(g.Attributes["yang"])
+	var other string
+	var visit func(c *compiler.CompiledGroup)
+	visit = func(c *compiler.CompiledGroup) {
+		if other != "" {
+			return
+		}
+		if p := c.Attributes["yang"]; c != g && p != "" && r.yangValidator.SchemaNodeID(p) == id {
+			other = c.Name
+			return
+		}
+		for _, x := range c.Groups {
+			visit(x)
+		}
+	}
+	for _, c := range r.compiled.Groups {
+		visit(c)
+	}
+	if other == "" {
+		return ""
+	}
+	return fmt.Sprintf("group '%s' binds this list too", other)
 }

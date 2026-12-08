@@ -192,12 +192,13 @@ interface {{ name }}
 	}
 	// A dynamic segment that is the list's key keeps the records in one
 	// instance (ifs: {a: ..., b: ..., c: ...}): the repeated unique value
-	// is in the output, and reported (#713).
+	// is in the output, and reported (#713), as is the instance's count
+	// beyond max-elements 2 (#732).
 	vr = parse(`<group name="ifs.{{ name }}" yang="t-v03:interfaces/interface">
 interface {{ name }}
  ip {{ ip }}
 </group>`, "interface a\n ip 1\ninterface b\n ip 1\ninterface c\n ip 1\n", "ifs.{{ name }}")
-	wantErrors(t, vr)
+	wantErrors(t, vr, "interface: Field 'interface' has 3 entries, more than max-elements 2")
 	if got := warningLines(vr); len(got) != 2 || got[0] != ethernetUndecided || !strings.Contains(got[1], "has 2 entries that repeat the unique (ip)") {
 		t.Errorf("dynamic key: warnings %q", got)
 	}

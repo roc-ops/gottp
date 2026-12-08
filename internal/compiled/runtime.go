@@ -55,6 +55,9 @@ type Runtime struct {
 	// values put back into it, and yangDynKeys the maps a dynamic path
 	// segment made (yang_pathvars.go).
 	yangRestored mapTable[[]string]
+	// yangHeld holds, per record YANG validates, the path values not put
+	// back because it holds a field of that name (isHeldPathValue).
+	yangHeld     mapTable[map[string]interface{}]
 	yangDynKeys  mapTable[*dynKeyMap]
 	yangDynEntry mapTable[*dynEntry]
 	// yangPathKeys maps a bound group to its path variables that are the
@@ -1110,7 +1113,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		o := yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, PathKeys: r.yangPathKeys[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}
 		r.checkOptions(&o, j.group)
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, o))
 		if r.yangValidated != nil {

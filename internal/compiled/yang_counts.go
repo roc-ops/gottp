@@ -45,9 +45,10 @@ import (
 // null segment ("_"), which merges a record into another element, or the
 // place is "_anonymous_", which holds every anonymous group's records.
 //
-// Not counted, as before: a group whose path ends in a dynamic segment
+// Not counted here: a group whose path ends in a dynamic segment
 // ("interfaces.{{ name }}"), whose records each have a place of their own,
-// so that the list instance is the dict around them; a list under another
+// so that the list instance is the dict around them (its entries are
+// counted as the list's, ValidateDynamicEntries, #732); a list under another
 // list, whose instances a group's results don't tell apart; a child
 // group's records (its parent record's list, which the parent's yang=
 // check counts); and itemized groups, whose records aren't saved.

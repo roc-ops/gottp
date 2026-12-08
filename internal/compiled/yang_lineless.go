@@ -117,6 +117,7 @@ func (r *Runtime) restoreAll(pv pathValues, recs []map[string]interface{}) []map
 	list := pv.restoreAll(recs)
 	r.noteCanon(list, recs)
 	r.notePathVars(list, recs)
+	r.noteHeldPathValues(pv, list, recs)
 	return list
 }
 
