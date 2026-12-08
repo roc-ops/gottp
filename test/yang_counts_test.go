@@ -156,7 +156,10 @@ interface {{ name }}
 <group name="ifs" itemize="name">
 port {{ name }}
 </group>`, gottp.Inputs{"in": "interface a\ninterface b\ninterface c\ninterface d\nport x\n"}, "ifs")
-	wantErrors(t, vr)
+	// The itemized "x" is no record where the list's entries are: an
+	// error since #734 (gate 2 checks every value the bound schema
+	// governs, whichever group saved it).
+	wantErrors(t, vr, ": 'ifs[4]' in the output of input 'in' is \"x\", not a record, where YANG has an entry of the list 'intf' there, saved by group 'ifs' (unbound)")
 	want := ": The group saved 4 records for list 'intf' at 'ifs' of input 'in', more than its max-elements 3; not an error, as its entries there can't be counted: the results there hold values that are not records (an itemized value, or a macro's result that isn't a dict)"
 	if got := warningLines(vr); len(got) != 1 || got[0] != want {
 		t.Errorf("warnings %q\nwant %q", got, want)

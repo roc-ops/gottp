@@ -357,3 +357,41 @@ host {{ name }}
 	wantGroupFinding(t, res, "system.limits", "'system.limits' in the output of input 'Default_Input' is \"foo\", not a record")
 	wantGate2Pass(t, gate2(t, fixture{template: g3, schema: afterSchema, samples: map[string]string{"a": "b 5\nhost r1\n"}}))
 }
+
+// #742 round 6: a dynamic key naming a leaf of the parent is checked as
+// that leaf (valid output passes); an unbound itemized scalar among a
+// bound list's entries, and a scalar above the place, fail gate 2.
+func TestGate2GovernedRound6(t *testing.T) {
+	leaf := `<group name="system" yang="` + afterSys + `">
+host {{ name }}
+<group name="{{ lname }}" yang="` + afterSys + `/limits">
+  n {{ lname }} b {{ b | to_int }}
+</group>
+</group>
+`
+	wantGate2Pass(t, gate2(t, fixture{template: leaf, schema: afterSchema, samples: map[string]string{"a": "host r1\n  n limits b 5\n"}}))
+	items := `<group name="system.limits.lim*" yang="` + afterSys + `/limits/lim" itemize="id">
+id {{ id | to_int }}
+</group>
+<group name="top" yang="` + afterSys + `">
+host {{ name }}
+<group name="/system.limits.lim*" itemize="x">
+  x {{ x }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: items, schema: afterSchema, samples: map[string]string{"a": "id 1\nhost r1\n  x foo\n"}})
+	wantGroupFinding(t, res, "system.limits.lim*", "'system.limits.lim[1]' in the output of input 'Default_Input' is \"foo\", not a record")
+	above := `<group name="system.limits.lim.{{ id }}" yang="` + afterSys + `/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+<group name="top" yang="` + afterSys + `">
+host {{ name }}
+<group name="/system.limits">
+  lim {{ lim }}
+</group>
+</group>
+`
+	res = gate2(t, fixture{template: above, schema: afterSchema, samples: map[string]string{"a": "host r1\n  lim foo\n"}})
+	wantGroupFinding(t, res, "system.limits.lim.{{ id }}", "'system.limits.lim' in the output of input 'Default_Input' is \"foo\", not a record")
+}
