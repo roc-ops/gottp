@@ -271,7 +271,7 @@ func capturedAt(rec *smRecord, field string, cur interface{}) (yang.Position, bo
 	var m *smMatch
 	var col int
 	for _, cand := range rec.matches {
-		if vr, has := cand.vars[field]; has && cand.holds(field, cur) {
+		if vr, has := cand.vars[field]; has && cand.holds(field, cur, false) {
 			m, col = cand, vr.StartCol
 		}
 	}
@@ -282,47 +282,53 @@ func capturedAt(rec *smRecord, field string, cur interface{}) (yang.Position, bo
 }
 
 // holds reports whether the text m's line captured for field, read as
-// cur's type, is cur; true when the text isn't known.
-func (m *smMatch) holds(field string, cur interface{}) bool {
+// cur's type, is cur; true when the text isn't known. key is set when cur
+// is a dynamic path key, a string made from the value (textIs).
+func (m *smMatch) holds(field string, cur interface{}, key bool) bool {
 	raw, ok := m.raw[field]
 	if !ok {
 		return true
 	}
-	return textIs(raw, cur)
+	return textIs(raw, cur, key)
 }
 
 // textIs reports whether raw, a line's captured text, read as v's type (as
-// to_int or to_float read it), is v.
-func textIs(raw string, v interface{}) bool {
+// to_int or to_float read it, Python's digit separators included), is v.
+// A string is compared as text (raw trimmed, not v: a function that added
+// spaces changed it), or, for a dynamic path key (key), as the number it
+// was made from: 3 | to_float makes the key "3.0" (#733 round 5).
+func textIs(raw string, v interface{}, key bool) bool {
 	t := strings.TrimSpace(raw)
 	switch x := v.(type) {
 	case string:
-		if raw == x || t == strings.TrimSpace(x) {
+		if raw == x || t == x {
 			return true
 		}
-		// A number made a string (a path key, "3.0" from 3 | to_float).
-		a, err1 := strconv.ParseFloat(t, 64)
-		b, err2 := strconv.ParseFloat(strings.TrimSpace(x), 64)
-		return err1 == nil && err2 == nil && a == b
+		if !key {
+			return false
+		}
+		a, ok1 := pyFloat(t)
+		b, ok2 := pyFloat(x)
+		return ok1 && ok2 && a == b
 	case int:
-		n, err := strconv.ParseInt(t, 10, 64)
-		return err == nil && n == int64(x)
+		n, ok := pyInt(t)
+		return ok && n == int64(x)
 	case int64:
-		n, err := strconv.ParseInt(t, 10, 64)
-		return err == nil && n == x
+		n, ok := pyInt(t)
+		return ok && n == x
 	case uint64:
-		n, err := strconv.ParseUint(t, 10, 64)
+		n, err := strconv.ParseUint(pyDigits(t), 10, 64)
 		return err == nil && n == x
 	case float64:
-		f, err := strconv.ParseFloat(t, 64)
-		return err == nil && f == x
+		f, ok := pyFloat(t)
+		return ok && f == x
 	case json.Number:
 		if t == x.String() {
 			return true
 		}
-		a, err1 := strconv.ParseFloat(t, 64)
-		b, err2 := x.Float64()
-		return err1 == nil && err2 == nil && a == b
+		a, ok := pyFloat(t)
+		b, err := x.Float64()
+		return ok && err == nil && a == b
 	case bool:
 		b, err := strconv.ParseBool(t)
 		return err == nil && b == x
@@ -330,6 +336,38 @@ func textIs(raw string, v interface{}) bool {
 		return false
 	}
 	return fmt.Sprint(v) == t
+}
+
+// pyDigits is s without the '_' digit separators Python's int() and
+// float() accept (one between two digits), or s when one is elsewhere.
+func pyDigits(s string) string {
+	if !strings.Contains(s, "_") {
+		return s
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] != '_' {
+			continue
+		}
+		if i == 0 || i == len(s)-1 || !isDigit(s[i-1]) || !isDigit(s[i+1]) {
+			return s
+		}
+	}
+	return strings.ReplaceAll(s, "_", "")
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// pyInt reads s as Python's int() does a decimal: sign, leading zeros and
+// digit separators.
+func pyInt(s string) (int64, bool) {
+	n, err := strconv.ParseInt(pyDigits(s), 10, 64)
+	return n, err == nil
+}
+
+// pyFloat reads s as Python's float() does, digit separators included.
+func pyFloat(s string) (float64, bool) {
+	f, err := strconv.ParseFloat(pyDigits(s), 64)
+	return f, err == nil
 }
 
 // relocate applies the line rule to every finding of the parse (#733
@@ -367,17 +405,22 @@ func (r *Runtime) relocate(w *yangWrites) {
 						byLine[k] = append(byLine[k], m)
 					}
 				}
+				// A dynamic path key: the output holds the value as a
+				// key, not in the node.
+				node := r.canonOf(holder)
+				_, inNode := node[e.Field]
+				key := !inNode || r.isPathVar(holder, e.Field)
 				// At a capture of the field that holds the value: kept.
 				capture, holds := false, false
 				for _, m := range byLine[at{e.Input, e.Line}] {
 					if vr, ok := m.vars[e.Field]; ok && vr.StartCol+1 == e.Column {
-						capture, holds = true, m.holds(e.Field, v)
+						capture, holds = true, m.holds(e.Field, v, key)
 					}
 				}
 				if holds {
 					continue
 				}
-				wr := w.last(r.canonOf(holder), e.Field)
+				wr := w.last(node, e.Field)
 				if wr == nil || wr.rec == nil || !capturedBy(wr.rec, e.Field) {
 					if capture {
 						e.Input, e.Line, e.Column = "", 0, 0
