@@ -114,14 +114,15 @@ type afterPlaceKey struct {
 }
 
 // selfKey is the key of a self place (afterPlace.self) in its
-// afterPlaceKey, by whether its records merge into the results map ("_")
-// or nest under its '_' key ("_._"): two places, whichever group of the
-// two saves first (#750 round 4). A key no path segment can be.
-func selfKey(merges bool) string {
+// afterPlaceKey: one place for the groups whose records merge into the
+// results map ("_"), and one per group whose records nest under its '_'
+// key ("_._", "_._._"), each judged on its own records, whichever group
+// saves first (#750 rounds 4-5). A key no path segment can be.
+func selfKey(merges bool, group *compiler.CompiledGroup) string {
 	if merges {
 		return "\x00merge"
 	}
-	return "\x00nest"
+	return fmt.Sprintf("\x00nest %p", group)
 }
 
 // yangWrites is a parse's record of the saves into the results and the
@@ -165,8 +166,11 @@ type yangWrites struct {
 	counts map[*yang.ValidationError]afterCount
 	within map[countAt]bool
 	// nullInto maps a record of a path ending in '_' segments to the dict
-	// it merged into (noteNullInto): its counts are that dict's.
+	// it merged into (noteNullInto): its counts are that dict's. heldBy
+	// holds, for a dict under the '_' key at the top, the groups whose
+	// records went into it.
 	nullInto map[uintptr]map[string]interface{}
+	heldBy   map[uintptr][]*compiler.CompiledGroup
 	// inputs names, with per_input results, the input of each results map
 	// (rootInput).
 	inputs map[uintptr]string
@@ -217,7 +221,7 @@ func countInput(msg, input string) string {
 // noteNullInto notes, for the records recs saved at parts below root by a
 // path ending in '_' segments, the dict they merged into: the value before
 // the first '_', or the results map itself.
-func (r *Runtime) noteNullInto(root map[string]interface{}, parts []pathPart, recs ...map[string]interface{}) {
+func (r *Runtime) noteNullInto(group *compiler.CompiledGroup, root map[string]interface{}, parts []pathPart, recs ...map[string]interface{}) {
 	w := r.writes()
 	if w == nil || !hasNullSegment(parts) || !trailingNulls(parts) {
 		return
@@ -236,6 +240,12 @@ func (r *Runtime) noteNullInto(root map[string]interface{}, parts []pathPart, re
 			return
 		}
 		into = held[len(held)-1]
+		if w.heldBy == nil {
+			w.heldBy = map[uintptr][]*compiler.CompiledGroup{}
+		}
+		if by := w.heldBy[mapID(into)]; !slices.Contains(by, group) {
+			w.heldBy[mapID(into)] = append(by, group)
+		}
 	}
 	if t.container != nil {
 		m, ok := t.container[t.key].(map[string]interface{})
@@ -721,7 +731,7 @@ func (r *Runtime) noteAfterPlace(group *compiler.CompiledGroup, resKey, yangPath
 		if t.container == nil {
 			// The results map itself: its counts (above).
 			merges := len(parts) == 1
-			pk := afterPlaceKey{container: mapID(root), key: selfKey(merges), path: yangPath}
+			pk := afterPlaceKey{container: mapID(root), key: selfKey(merges, group), path: yangPath}
 			if w.placeSeen[pk] {
 				return
 			}
@@ -825,7 +835,7 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 		}
 		pk := afterPlaceKey{container: mapID(p.container), key: p.key, path: p.path}
 		if p.self != nil {
-			pk.container, pk.key = mapID(p.self), selfKey(p.merges)
+			pk.container, pk.key = mapID(p.self), selfKey(p.merges, p.group)
 		}
 		delete(w.placeSeen, pk)
 		r.checkPlace(w, p, nullHeld, nil)
@@ -937,7 +947,7 @@ func (r *Runtime) pruneCounts(w *yangWrites) {
 			res.Valid = true
 		}
 	}
-	w.counts, w.within, w.nullInto = nil, nil, nil
+	w.counts, w.within, w.nullInto, w.heldBy = nil, nil, nil, nil
 }
 
 // drop forgets, once every place is checked, what the checks saw (copies
@@ -960,8 +970,15 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		entries, single = []map[string]interface{}{p.self}, true
 	case p.self != nil:
 		// The records are under the '_' key: counted where they are, as
-		// each is an instance of the node (the results map isn't one).
-		entries = nullHeldRecords(p.self["_"])
+		// each is an instance of the node (the results map isn't one),
+		// only the dicts that hold this group's records and no other
+		// group's (heldBy, #750 round 5); another dict's records keep
+		// their records' check count.
+		for _, d := range nullHeldRecords(p.self["_"]) {
+			if by := w.heldBy[mapID(d)]; len(by) == 1 && by[0] == p.group {
+				entries = append(entries, d)
+			}
+		}
 	default:
 		switch v := p.container[p.key].(type) {
 		case map[string]interface{}:

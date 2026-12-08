@@ -1442,7 +1442,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr, pre)
 		fs.r.noteAfterPlace(fs.group, fs.group.Name, fs.group.Attributes["yang"], 0, fs.results, parts)
 		if fs.yang {
-			fs.r.noteNullInto(fs.results, parts, m, yrec)
+			fs.r.noteNullInto(fs.group, fs.results, parts, m, yrec)
 		}
 		var bound []boundPath
 		if fs.yang {
