@@ -180,14 +180,26 @@ sub {{ idx | to_int }}
 	if got := warningLines(vr); len(got) != 0 {
 		t.Errorf("nested list: warnings %q", got)
 	}
-	// A dynamic path spreads the records over several instances.
+	// A dynamic path spreads the records over several instances: a
+	// segment above the list, one instance per value.
+	vr = parse(`<group name="{{ name }}.ifs" yang="t-v03:interfaces/interface">
+interface {{ name }}
+ ip {{ ip }}
+</group>`, "interface a\n ip 1\ninterface b\n ip 1\ninterface c\n ip 1\n", "{{ name }}.ifs")
+	wantErrors(t, vr)
+	if got := warningLines(vr); len(got) != 1 || got[0] != ethernetUndecided {
+		t.Errorf("dynamic path: warnings %q", got)
+	}
+	// A dynamic segment that is the list's key keeps the records in one
+	// instance (ifs: {a: ..., b: ..., c: ...}): the repeated unique value
+	// is in the output, and reported (#713).
 	vr = parse(`<group name="ifs.{{ name }}" yang="t-v03:interfaces/interface">
 interface {{ name }}
  ip {{ ip }}
 </group>`, "interface a\n ip 1\ninterface b\n ip 1\ninterface c\n ip 1\n", "ifs.{{ name }}")
 	wantErrors(t, vr)
-	if got := warningLines(vr); len(got) != 1 || got[0] != ethernetUndecided {
-		t.Errorf("dynamic path: warnings %q", got)
+	if got := warningLines(vr); len(got) != 2 || got[0] != ethernetUndecided || !strings.Contains(got[1], "has 2 entries that repeat the unique (ip)") {
+		t.Errorf("dynamic key: warnings %q", got)
 	}
 }
 

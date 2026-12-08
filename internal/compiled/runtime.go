@@ -51,6 +51,18 @@ type Runtime struct {
 	// yangCanon maps a map YANG validated (a copy, a merged dict's view)
 	// to the map in the results it stands for (canonOf).
 	yangCanon mapTable[map[string]interface{}]
+	// yangRestored holds, per copy of a record YANG validates, the path
+	// values put back into it, and yangDynKeys the maps a dynamic path
+	// segment made (yang_pathvars.go).
+	yangRestored mapTable[[]string]
+	yangDynKeys  mapTable[*dynKeyMap]
+	yangDynEntry mapTable[*dynEntry]
+	// yangPathKeys maps a bound group to its path variables that are the
+	// key of a list above its node (yang.Validator.PathVarPlan).
+	yangPathKeys map[*compiler.CompiledGroup]yang.PathKeys
+	// yangOwnDyn holds the maps a bound group's last dynamic segment made,
+	// checked as the bound list's entries (checkOwnDynKeys).
+	yangOwnDyn []ownDyn
 	// yangNull holds the dicts with a "_" key a null segment of a group's
 	// path made, and nullChecks the checks of such keys pending
 	// (yang_nullkey.go).
@@ -1077,7 +1089,12 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 	if r.yangValidator == nil {
 		return
 	}
+	keys := map[*compiler.CompiledGroup]ownJob{}
+	defer r.checkOwnDynKeys(keys)
 	for _, j := range jobs {
+		if _, ok := keys[j.group]; !ok {
+			keys[j.group] = ownJob{key: j.key, nesting: j.nesting}
+		}
 		// A top group's list entries are counted per place in the
 		// results (yang_counts.go), not here.
 		counted := j.key == j.group.Name && r.yangCounted[j.group]
@@ -1089,7 +1106,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, Nesting: j.nesting}))
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, PathKeys: r.yangPathKeys[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1285,6 +1302,9 @@ type flatSaver struct {
 	notes       bool
 	placeholder bool
 	pathVals    pathValues
+	// pathVars is the path variables YANG validates with the records (see
+	// takenPathValues).
+	pathVars []string
 	// yangRecs are the records YANG validates: each saved record as it
 	// was parsed, the map a "**" path merged records into as saved, once
 	// (merged), and the record an itemized value came from. yangSM holds
@@ -1313,6 +1333,9 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 		fs.static, _ = r.formPath(fs.segs, nil, vars)
 	}
 	fs.yang = r.yangValidator != nil && group.Attributes["yang"] != ""
+	if fs.yang {
+		fs.pathVars = r.pathVarsChecked(group, fs.segs, group.Attributes["yang"])
+	}
 	fs.counts = r.countsPlaces(group, fs.segs)
 	fs.notes = r.notesPlaces()
 	return fs
@@ -1324,10 +1347,14 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 // fails where TTP raises saving it (saveCurElementsAt).
 func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error) {
 	parts := fs.static
+	var dynVals map[string]interface{}
 	if parts == nil {
 		var taken map[string]interface{}
 		if fs.yang {
-			taken = takenPathValues(fs.segs, m)
+			taken = takenPathValues(fs.segs, m, fs.pathVars)
+		}
+		if fs.r.yangValidator != nil {
+			dynVals = fs.r.pathVarValues(fs.segs, m, fs.vars)
 		}
 		var ok bool
 		if parts, ok = fs.r.formPath(fs.segs, m, fs.vars); !ok {
@@ -1368,6 +1395,11 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	}
 	if saved {
 		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr, pre)
+		var own *compiler.CompiledGroup
+		if fs.yang {
+			own = fs.group
+		}
+		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, own)
 	}
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)

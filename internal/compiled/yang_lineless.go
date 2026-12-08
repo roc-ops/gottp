@@ -114,6 +114,7 @@ func (r *Runtime) canonOf(m map[string]interface{}) map[string]interface{} {
 func (r *Runtime) restoreAll(pv pathValues, recs []map[string]interface{}) []map[string]interface{} {
 	list := pv.restoreAll(recs)
 	r.noteCanon(list, recs)
+	r.notePathVars(list, recs)
 	return list
 }
 

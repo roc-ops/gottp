@@ -1,0 +1,521 @@
+package yang
+
+import (
+	"fmt"
+	"math/big"
+	"reflect"
+	"sort"
+	"strings"
+
+	"github.com/openconfig/goyang/pkg/yang"
+
+	"github.com/roc-ops/gottp/internal/call"
+)
+
+// A group's dynamic path segment ({{ k }}) takes the variable out of the
+// record: the output holds its value as a key, not as a field (#713). The
+// runtime puts the value back into the copy of the record it validates
+// only where the schema can judge it
+// (PathVarChecked): a leaf the bound node defines (a key of the bound list
+// included), or a key of a list above the bound node. A value put back is
+// judged as the key it is in the output: its string (as the path got it),
+// read as the leaf's type (keyValue), so "3" and 3 make the same key and
+// 3.0 (key "3.0") is no uint8.
+// One the bound node doesn't define is checked against the key leaf of
+// the list its segment belongs to in the group's path (PathVarPlan,
+// RecordOptions.PathKeys); where the path can't be matched to the schema,
+// it is reported as a field the node doesn't define, as before.
+//
+// A map a dynamic segment made (results "port" → {"3": {...}, "4": ...})
+// sits where a bound parent's record holds the list node port. It is that
+// list's entries keyed by the variable (RecordOptions.DynamicKeys): each
+// entry is validated as a list entry with its key leaf set to the map key,
+// read as the key leaf's type, so a bad key or value is still reported.
+// An entry that holds the key leaf with another value is no entry of it:
+// the map is then judged as before.
+
+// keyNames is the names of entry's keys, without a module prefix.
+func keyNames(entry *yang.Entry) []string {
+	if entry == nil || !entry.IsList() || entry.Key == "" {
+		return nil
+	}
+	var out []string
+	for _, k := range strings.Fields(entry.Key) {
+		if _, name, ok := strings.Cut(k, ":"); ok {
+			k = name
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+// ancestorKey reports whether a list above entry has a key named name.
+func ancestorKey(entry *yang.Entry, name string) bool {
+	for p := entry.Parent; p != nil; p = p.Parent {
+		for _, k := range keyNames(p) {
+			if k == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// PathVarChecked reports whether a group bound to yangPath has its path
+// variable name put back into its records: when the node defines a leaf
+// of that name (its list's keys included), or a list above the node has
+// a key of that name. Otherwise putting it back would only give a false
+// "not defined" (#713).
+func (v *Validator) PathVarChecked(yangPath, name string) bool {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil {
+		return false
+	}
+	if _, ok := lookupChild(entry, name); ok {
+		return true
+	}
+	return ancestorKey(entry, name)
+}
+
+// PathKey is the key leaf a path variable's segment is the key of
+// (PathVarPlan): of a list above the bound node, or (Own) of the bound
+// list itself.
+type PathKey struct {
+	Leaf *yang.Entry
+	Own  bool
+}
+
+// PathKeys maps a group's path variables to the keys their segments fill,
+// one for each key segment the variable is (a variable in two key
+// segments fills both keys, and is checked against each).
+type PathKeys map[string][]PathKey
+
+// PathStep is one step from a data node down to a node under it: the key
+// of a map, and the index in the list there (-1 for no list).
+type PathStep struct {
+	Key   string
+	Index int
+}
+
+// wholeVar is the variable of seg when seg is one variable and nothing
+// else, or "".
+func wholeVar(seg string) string {
+	s := strings.TrimSpace(seg)
+	if !strings.HasPrefix(s, "{{") || !strings.HasSuffix(s, "}}") {
+		return ""
+	}
+	name := strings.TrimSpace(s[2 : len(s)-2])
+	if name == "" || strings.ContainsAny(name, "{} \t") {
+		return ""
+	}
+	return name
+}
+
+// PathVarPlan matches the path segments segs of a group bound to yangPath
+// (formatters included) to the schema, from the bound node up: a
+// container is its name's segment, and a list its name's segment
+// followed by its key's (the bound list may also be its name's segment
+// alone). Each segment that is one variable and the key of a list with
+// one key is mapped to that key leaf, whatever the variable's name, for a
+// list above the node and for the bound list (Own); a variable in several
+// key segments is mapped to each of their keys. When the path doesn't
+// match the schema exactly, it returns nil: no variable is mapped (#713).
+func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil {
+		return nil
+	}
+	names := make([]string, len(segs))
+	for i, s := range segs {
+		names[i] = strings.TrimRight(s, "*")
+	}
+	var out PathKeys
+	i := len(names) - 1
+	for e := entry; e != nil && e.Parent != nil && i >= 0; e = e.Parent {
+		if e.IsChoice() || e.IsCase() {
+			continue
+		}
+		switch {
+		case e.IsList() && i >= 1 && names[i-1] == e.Name:
+			if k := keyNames(e); len(k) == 1 {
+				if name := wholeVar(names[i]); name != "" {
+					if leaf, ok := lookupChild(e, k[0]); ok {
+						if out == nil {
+							out = PathKeys{}
+						}
+						out[name] = append(out[name], PathKey{Leaf: leaf, Own: e == entry})
+					}
+				}
+			}
+			i -= 2
+		case names[i] == e.Name && (!e.IsList() || e == entry):
+			i--
+		default:
+			return nil
+		}
+	}
+	if i >= 0 {
+		return nil
+	}
+	return out
+}
+
+// keyValue is the value a key string s of the output stands for, as a
+// leaf of yangType, read with the validator's lexical rules (RFC 7950
+// 9.2.1, 9.3.1): an integer type's s with an optional sign and decimal
+// digits as that integer, a decimal64's s as itself (which the validator
+// takes in decimal64's lexical form only, compared exactly), a boolean's
+// "true" or "false", and s itself for any other type or when it doesn't
+// read as one (which the type check then reports). A union takes its
+// first member type that s reads as and accepts.
+func (v *Validator) keyValue(s string, yangType *yang.YangType, entry *yang.Entry) interface{} {
+	if yangType == nil {
+		return s
+	}
+	switch yangType.Kind {
+	case yang.Yint8, yang.Yint16, yang.Yint32, yang.Yint64, yang.Yuint8, yang.Yuint16, yang.Yuint32, yang.Yuint64:
+		if integerLexical(s) {
+			if n, ok := new(big.Int).SetString(strings.TrimPrefix(s, "+"), 10); ok {
+				switch {
+				case n.IsInt64():
+					return n.Int64()
+				case n.IsUint64():
+					return n.Uint64()
+				}
+				return n
+			}
+		}
+	case yang.Ybool:
+		switch s {
+		case "true":
+			return true
+		case "false":
+			return false
+		}
+	case yang.Yunion:
+		for _, m := range yangType.Type {
+			if val := v.keyValue(s, m, entry); v.validateValueType(val, m, entry, false) {
+				return val
+			}
+		}
+	}
+	return s
+}
+
+// leafKeyValue is keyValue for the leaf entry (a leafref's target type).
+func (v *Validator) leafKeyValue(s string, leaf *yang.Entry) interface{} {
+	typ, typEntry := v.effectiveType(leaf)
+	return v.keyValue(s, typ, typEntry)
+}
+
+// keyCheck is a path value of a record checked against the key leaf of a
+// list above the record's node (checkKeys): the variable that captured
+// it, the leaf, and the value read as the leaf's type.
+type keyCheck struct {
+	name  string
+	leaf  *yang.Entry
+	value interface{}
+}
+
+// pathVarRecord returns rec, the record of item item, as it is validated:
+// each path value put back (RecordOptions.PathVar) read as the key it is
+// in the output (keyValue). One the path places at keys (PathKeys) is
+// checked against each list above the node's key leaf (keyChecks,
+// checkKeys), and is the bound list's key leaf when its segment is that
+// list's key: kept as the record's field when named as the key, else set
+// as the key leaf (renamed) unless the record holds the key leaf already
+// (with another value, the variable stays as it is: not a field the node
+// defines). A path value at no bound list key is taken out of the record.
+// It is a copy, or rec when nothing changes.
+func (w *walker) pathVarRecord(item int, rec map[string]interface{}, entry *yang.Entry) map[string]interface{} {
+	if w.pathVar == nil || entry == nil {
+		return rec
+	}
+	var out map[string]interface{}
+	edit := func() {
+		if out == nil {
+			out = make(map[string]interface{}, len(rec))
+			for k, x := range rec {
+				out[k] = x
+			}
+		}
+	}
+	names := make([]string, 0, len(rec))
+	for name := range rec {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		val := rec[name]
+		if !w.pathVar(rec, name) {
+			continue
+		}
+		switch val.(type) {
+		case map[string]interface{}, []interface{}, nil:
+			continue
+		}
+		str := call.Str(val)
+		if pks := w.pathKeys[name]; len(pks) > 0 {
+			var ownKey *yang.Entry
+			for _, pk := range pks {
+				if pk.Own {
+					ownKey = pk.Leaf
+					continue
+				}
+				if w.keyChecks == nil {
+					w.keyChecks = map[int][]keyCheck{}
+				}
+				w.keyChecks[item] = append(w.keyChecks[item], keyCheck{name: name, leaf: pk.Leaf, value: w.v.leafKeyValue(str, pk.Leaf)})
+			}
+			if ownKey == nil {
+				edit()
+				delete(out, name)
+				continue
+			}
+			kv := w.v.leafKeyValue(str, ownKey)
+			key := ownKey.Name
+			if key == name {
+				if !sameScalar(kv, val) {
+					edit()
+					out[name] = kv
+				}
+				continue
+			}
+			if own, has := rec[key]; has {
+				if call.Str(own) == str {
+					edit()
+					delete(out, name) // the record holds its key already
+				}
+				continue
+			}
+			edit()
+			delete(out, name)
+			out[key] = kv
+			if w.renamed == nil {
+				w.renamed = map[int]map[string]string{}
+			}
+			if w.renamed[item] == nil {
+				w.renamed[item] = map[string]string{}
+			}
+			w.renamed[item][key] = name
+			continue
+		}
+		leaf, ok := lookupChild(entry, name)
+		if !ok || leaf.Type == nil {
+			continue
+		}
+		if kv := w.v.leafKeyValue(str, leaf); !sameScalar(kv, val) {
+			edit()
+			out[name] = kv
+		}
+	}
+	if out == nil {
+		return rec
+	}
+	w.noteCopy(out, rec)
+	return out
+}
+
+// checkKeys checks the path values of the record of item item (s its
+// scope) that the path places at the key of a list above the node
+// (pathVarRecord) against that key leaf, as the key's own field, located
+// where the variable was captured.
+func (w *walker) checkKeys(item int, s scope) {
+	for _, kc := range w.keyChecks[item] {
+		data := map[string]interface{}{kc.leaf.Name: kc.value}
+		ks := s
+		ks.locAs = kc.name
+		ks.schema, ks.holder = kc.leaf.Parent, data
+		depth := len(w.anc)
+		w.anc = append(w.anc, data)
+		w.validateFieldTypes(data, []string{kc.leaf.Name}, kc.leaf.Parent, ks)
+		w.validateConstraints(data, []string{kc.leaf.Name}, kc.leaf.Parent, ks)
+		w.anc = w.anc[:depth]
+	}
+}
+
+// ValidateDynamicEntries checks a map a dynamic path segment of a group
+// bound to the list yangPath made, as the list's entries keyed by the
+// variable (keyedEntries): their keys and unique constraints, and that
+// each is one entry, not a list of records. The entries' own fields are
+// the group's records', which ValidateRecordsWith checks. Findings are
+// located in the entries (o.LocateIn), or have no line (#713).
+//
+// container is the data node that holds the map (the parent group's
+// record, under a bound parent), which the findings are about, as a
+// parent's check of the map's entries finds them: the parent's copy is
+// then dropped (DedupeResults), and this check's kept.
+func (v *Validator) ValidateDynamicEntries(holder, container map[string]interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
+	w := v.newWalker(yangPath, groupName, o)
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil || !entry.IsList() {
+		return w.res
+	}
+	ks, ok := w.keyedEntries(holder, entry)
+	if !ok {
+		return w.res
+	}
+	parent := yangPath
+	if i := strings.LastIndex(yangPath, "/"); i >= 0 {
+		parent = yangPath[:i]
+	}
+	s := scope{path: parent, index: -1, item: -1, holder: container}
+	for p := entry.Parent; p != nil; p = p.Parent {
+		if !p.IsChoice() && !p.IsCase() {
+			s.schema = p
+			break
+		}
+	}
+	var entries []map[string]interface{}
+	var indices []int
+	for i, val := range ks.values {
+		if m, ok := val.(map[string]interface{}); ok {
+			entries = append(entries, m)
+			indices = append(indices, i)
+			continue
+		}
+		es := s
+		es.ent, es.entWhole = firstMap(val), true
+		es.noLine = es.ent == nil
+		w.fail(es, entry.Name, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", entry.Name, ks.labels[i], jsonKind(val)))
+	}
+	w.keyed = ks
+	w.checkUnique(s, entry.Name, entry, entries, indices, false)
+	w.keyed = nil
+	w.finishDupWarnings()
+	w.res.Warnings = dedupeOnce(w.res.Warnings)
+	return w.res
+}
+
+// keyedSet is the entries of a map a dynamic path segment made, in key
+// order: each value with its key leaf set (values), the entry's own map
+// in the data, which its findings are located in (origs; nil for a value
+// that is no map), and its key (labels).
+type keyedSet struct {
+	values []interface{}
+	origs  []map[string]interface{}
+	labels []string
+}
+
+// keyedEntries reports whether m, the value of the list node entry, is a
+// map a dynamic path segment made (RecordOptions.DynamicKeys) whose
+// variable is entry's one key, and if so returns its entries, each with
+// its key leaf set to the map key read as the leaf's type, or, when it
+// holds the key leaf, as it is (its own value is checked). An entry that
+// holds the key leaf with a value whose string isn't its map key makes m
+// no such map. Any value that is not a map is returned as is.
+func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*keyedSet, bool) {
+	if w.dynKeys == nil || !entry.IsList() {
+		return nil, false
+	}
+	keys := keyNames(entry)
+	if len(keys) != 1 {
+		return nil, false
+	}
+	name, vals, ok := w.dynKeys(m)
+	if !ok || name != keys[0] {
+		return nil, false
+	}
+	leaf, ok := lookupChild(entry, name)
+	if !ok {
+		return nil, false
+	}
+	mk := make([]string, 0, len(m))
+	for k := range m {
+		if _, ok := vals[k]; !ok {
+			return nil, false // a key no dynamic segment made
+		}
+		if e, ok := m[k].(map[string]interface{}); ok {
+			if own, has := e[name]; has && call.Str(own) != k {
+				return nil, false // the entry says another key
+			}
+		}
+		mk = append(mk, k)
+	}
+	sort.Strings(mk)
+	ks := &keyedSet{}
+	for _, k := range mk {
+		e, ok := m[k].(map[string]interface{})
+		ks.origs = append(ks.origs, e)
+		ks.labels = append(ks.labels, k)
+		if !ok {
+			ks.values = append(ks.values, m[k])
+			continue
+		}
+		if _, has := e[name]; has {
+			// The entry holds its key leaf: its own value is checked.
+			ks.values = append(ks.values, e)
+			continue
+		}
+		c := make(map[string]interface{}, len(e)+1)
+		for f, x := range e {
+			c[f] = x
+		}
+		c[name] = w.v.leafKeyValue(k, leaf)
+		w.noteCopy(c, e)
+		ks.values = append(ks.values, c)
+	}
+	return ks, true
+}
+
+// sameScalar reports whether a and b are the same value: equal numbers of
+// any Go type, or equal otherwise.
+func sameScalar(a, b interface{}) bool {
+	if x, y := exactInt(a), exactInt(b); x != nil && y != nil {
+		return x.Cmp(y) == 0
+	}
+	if exactInt(a) != nil || exactInt(b) != nil {
+		return false
+	}
+	if a == nil || b == nil || !reflect.TypeOf(a).Comparable() || !reflect.TypeOf(b).Comparable() {
+		return false
+	}
+	return a == b
+}
+
+// firstMap is the first map of v, a list of records, or nil.
+func firstMap(v interface{}) map[string]interface{} {
+	if l, ok := v.([]interface{}); ok {
+		for _, x := range l {
+			if m, ok := x.(map[string]interface{}); ok {
+				return m
+			}
+		}
+	}
+	return nil
+}
+
+// canonCopy is a copy the walker validates in place of orig (a record
+// with its path values read as keys, a dynamic map's entry with its key
+// filled in). It holds the copy, so the copy's address can't be another
+// map's while the walker lives.
+type canonCopy struct {
+	copy, orig map[string]interface{}
+}
+
+// mapPtr is m's identity.
+func mapPtr(m map[string]interface{}) uintptr {
+	return reflect.ValueOf(m).Pointer()
+}
+
+// noteCopy notes that c is validated in place of orig.
+func (w *walker) noteCopy(c, orig map[string]interface{}) {
+	if w.canonCopies == nil {
+		w.canonCopies = map[uintptr]canonCopy{}
+	}
+	if o := w.standsFor(orig); o != nil {
+		orig = o
+	}
+	w.canonCopies[mapPtr(c)] = canonCopy{copy: c, orig: orig}
+}
+
+// standsFor is the map m is a copy of (noteCopy), or nil.
+func (w *walker) standsFor(m map[string]interface{}) map[string]interface{} {
+	if m == nil || w.canonCopies == nil {
+		return nil
+	}
+	if e, ok := w.canonCopies[mapPtr(m)]; ok && mapPtr(e.copy) == mapPtr(m) {
+		return e.orig
+	}
+	return nil
+}
