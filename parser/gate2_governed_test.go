@@ -395,3 +395,33 @@ host {{ name }}
 	res = gate2(t, fixture{template: above, schema: afterSchema, samples: map[string]string{"a": "host r1\n  lim foo\n"}})
 	wantGroupFinding(t, res, "system.limits.lim.{{ id }}", "'system.limits.lim' in the output of input 'Default_Input' is \"foo\", not a record")
 }
+
+// #742 round 7: a scalar key a dynamic segment reaches but the walk
+// doesn't enter is checked (not a skeleton key); a value proven only as
+// another candidate node gets the can't-be-checked warning.
+func TestGate2GovernedRound7(t *testing.T) {
+	scalar := `<group name="system" yang="` + afterSys + `">
+nm {{ name }}
+</group>
+<group name="system.{{ k }}.lim*" yang="` + afterSys + `/limits/lim">
+k {{ k }} id {{ id | to_int }} v {{ v | to_int }}
+</group>
+<group name="top" yang="` + afterSys + `">
+host {{ name }}
+<group name="/system._">
+  hn {{ name | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: scalar, schema: afterSchema, samples: map[string]string{"a": "k limits id 1 v 3\nhost r1\n  hn 7\n"}})
+	wantGroupFinding(t, res, "system", "Field 'name' has invalid type int64, expected string; at 'system' in the output")
+	other := `<group name="system.limits" yang="` + afterSys + `/limits">
+b {{ b | to_int }}
+</group>
+<group name="system.limits._" yang="` + afterSys + `">
+nm {{ name }}
+</group>
+`
+	res = gate2(t, fixture{template: other, schema: afterSchema, samples: map[string]string{"a": "nm r1\n"}})
+	wantGroupFinding(t, res, "system.limits", "'system.limits' in the output of input 'Default_Input' can't be checked")
+}

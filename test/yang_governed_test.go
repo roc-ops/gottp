@@ -610,6 +610,14 @@ func TestYANGGovernedShapes(t *testing.T) {
 		{"6", "a list of scalars above the place", bound + "<group name=\"_\">\nsy {{ system | to_list }}\n</group>", "sy foo\n", []string{"'system[0]' in the output of input 'Default_Input' is \"foo\", not a record"}},
 		{"6", "a scalar at a keyed list's map", keyedLim + "<group name=\"system.limits\">\nlim {{ lim }}\n</group>", "lim foo\n", []string{"'system.limits.lim' in the output of input 'Default_Input' is \"foo\", not a record, where YANG has the list 'lim' there; its entries can't be in it"}},
 		{"6", "the same under a literal key", "<group name=\"system.limits.lim.7\" yang=\"am:system/limits/lim\">\nv {{ v | to_int }}\n</group>\n<group name=\"system.limits\">\nlim {{ lim }}\n</group>", "lim foo\n", []string{"'system.limits.lim' in the output of input 'Default_Input' is \"foo\", not a record"}},
+		// Round 7: skeleton keys only where a bound path goes on; broken
+		// yang= claims; a proof counts only as each candidate node.
+		{"7", "a scalar key the walk never enters", "<group name=\"system\" yang=\"am:system\">\nnm {{ name }}\n</group>\n<group name=\"system.{{ k }}.lim*\" yang=\"am:system/limits/lim\">\nk {{ k }} id {{ id | to_int }} v {{ v | to_int }}\n</group>\n<group name=\"system._\">\nhost {{ name | to_int }}\n</group>", "k limits id 1 v 3\nhost 7\n", []string{"Field 'name' has invalid type int64, expected string; at 'system'"}},
+		{"7", "a scalar key the schema doesn't define", "<group name=\"system\" yang=\"am:system\">\nnm {{ name }}\n</group>\n<group name=\"system.{{ k }}.lim*\" yang=\"am:system/limits/lim\">\nk {{ k }} id {{ id | to_int }} v {{ v | to_int }}\n</group>\n<group name=\"system._\">\nhost {{ zzz | to_int }}\n</group>", "k limits id 1 v 3\nhost 7\n", []string{"Field 'zzz' not defined in YANG schema; at 'system'"}},
+		{"7", "a scalar key: valid", "<group name=\"system\" yang=\"am:system\">\nnm {{ name }}\n</group>\n<group name=\"system.{{ k }}.lim*\" yang=\"am:system/limits/lim\">\nk {{ k }} id {{ id | to_int }} v {{ v | to_int }}\n</group>\n<group name=\"system._\">\nhost {{ name }}\n</group>", "k limits id 1 v 3\nhost r1\n", nil},
+		{"7", "a static path whose yang= names no node", dynLim + "<group name=\"system.wide\" yang=\"am:system/nope\">\nby {{ c }}\n</group>\n<group name=\"system.wide\">\nbx {{ b | to_int }}\n</group>", "n x b 5\nbx 99999\n", []string{"'system.wide' in the output of input 'Default_Input' can't be checked", "YANG path not found"}},
+		{"7", "a value proven only as another candidate", "<group name=\"system.limits\" yang=\"am:system/limits\">\nb {{ b | to_int }}\n</group>\n<group name=\"system.limits._\" yang=\"am:system/wide\">\nc {{ c }}\n</group>", "c hello\n", []string{"'system.limits' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the value there is: 'am:system/limits' (the node of group 'system.limits') or 'am:system/wide' (the node of group 'system.limits._')", "Field '_' not defined in YANG schema: it comes from the '_' segment"}},
+		{"7", "two groups each checked as their node: no warning", "<group name=\"system.limits\" yang=\"am:system/limits\">\nb {{ b | to_int }}\n</group>\n<group name=\"system.limits._\" yang=\"am:system/wide\">\nc {{ c }}\n</group>", "b 5\nc hello\n", []string{"Field 'b' not defined in YANG schema", "Field 'c' not defined in YANG schema"}},
 	} {
 		t.Run(tc.round+" "+tc.name, func(t *testing.T) {
 			inputs, ok := tc.in.(gottp.Inputs)
@@ -631,5 +639,76 @@ func TestYANGGovernedShapes(t *testing.T) {
 				t.Errorf("findings:\n  %s\nwant one each of:\n  %s", strings.Join(got, "\n  "), strings.Join(tc.want, "\n  "))
 			}
 		})
+	}
+}
+
+// #742 round 7, F1: the governed pass stays linear with itemize lists:
+// the six-group shape of the review (a bound itemize list beside bound
+// and unbound groups), N rows each.
+func TestYANGGovernedItemizeScalesLinearly(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing-sensitive; skipped in -short mode")
+	}
+	const pm = `module pm { yang-version 1.1; namespace "urn:pm7"; prefix pm;
+  container top { config false;
+    leaf name { type string; }
+    leaf-list tags { type string; }
+    container a { leaf x { type int8; } list l { key id; leaf id { type uint32; } leaf v { type int16; } } } } }`
+	ct, err := gottp.CompileTemplate(`<group name="top" yang="pm:top">
+nm {{ name }}
+</group>
+<group name="top.{{ k }}" yang="pm:top/a">
+k {{ k }} x {{ x | to_int }}
+</group>
+<group name="top.a.l*" yang="pm:top/a/l">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+<group name="top.tags*" yang="pm:top" itemize="tags">
+tg {{ tags }}
+</group>
+<group name="top.a.l*">
+uid {{ id | to_int }} uv {{ v | to_int }}
+</group>
+<group name="top._">
+host {{ host }}
+</group>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		smallRows   = 2500
+		largeRows   = smallRows * 8
+		maxSlowdown = 18.0
+		maxLarge    = 20 * time.Second
+	)
+	opts := &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"pm": pm}}}
+	measure := func(rows, runs int) time.Duration {
+		var sb strings.Builder
+		for i := 0; i < rows; i++ {
+			fmt.Fprintf(&sb, "k k%d x 3\nid %d v 2\ntg t%d\nuid %d uv 999\nhost h\n", i, i, i, i)
+		}
+		in := gottp.Inputs{"Default_Input": sb.String()}
+		best := time.Duration(1<<62 - 1)
+		for i := 0; i < runs; i++ {
+			start := time.Now()
+			if _, err := ct.ParseWithValidation(in, nil, opts); err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(start); d < best {
+				best = d
+			}
+		}
+		return best
+	}
+	ratio, small, large := bestScalingRatio(t, maxSlowdown, func() (time.Duration, time.Duration) {
+		l := measure(largeRows, 1)
+		return measure(smallRows, 2), l
+	})
+	t.Logf("%d rows: %v; %d rows: %v; ratio %.1fx (linear would be %dx)", smallRows, small, largeRows, large, ratio, largeRows/smallRows)
+	if ratio > maxSlowdown {
+		t.Errorf("governed itemize scaling regressed: %dx more rows cost %.1fx more time (limit %.0fx)", largeRows/smallRows, ratio, maxSlowdown)
+	}
+	if large > maxLarge {
+		t.Errorf("%d rows took %v, more than %v", largeRows, large, maxLarge)
 	}
 }
