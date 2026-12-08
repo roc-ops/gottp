@@ -762,7 +762,11 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
 		return err
 	}
-	t.r.noteDynKeys(t.results, tg.path, parts, dynVals, smr)
+	var own *compiler.CompiledGroup
+	if tg.yang != "" {
+		own = tg.cg
+	}
+	t.r.noteDynKeys(t.results, tg.path, parts, dynVals, smr, own)
 	noteYANG := true
 	if merges {
 		// YANG validates the map the record merged into, as saved, once

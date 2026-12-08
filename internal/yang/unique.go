@@ -263,7 +263,11 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 				// A dynamic map's entries (#713): at the repeating
 				// entry's line for the constraint's first leaf, or none,
 				// each entry named by its key.
-				es.ent, es.entTop = k.origs[indices[i]], c.paths[0][0]
+				leaf := c.paths[0]
+				es.ent, es.entField = k.origs[indices[i]], leaf[len(leaf)-1]
+				for _, step := range leaf[:len(leaf)-1] {
+					es.entPath = append(es.entPath, PathStep{Key: step, Index: -1})
+				}
 				es.noLine = es.ent == nil
 				this, that = "'"+k.labels[indices[i]]+"'", "'"+k.labels[first]+"'"
 			}

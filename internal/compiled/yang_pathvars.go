@@ -38,10 +38,11 @@ type dynEntry struct {
 
 // pathVarsChecked is the variables of the path segs that YANG validates
 // with the records of group, bound to yangPath (see
-// yang.Validator.PathVarChecked). It notes the key leaves those that are
-// keys of a list above the node are checked against (yangPathKeys).
+// yang.Validator.PathVarChecked), and those the path places at a list's
+// key (yang.Validator.PathVarPlan, noted in yangPathKeys).
 func (r *Runtime) pathVarsChecked(group *compiler.CompiledGroup, segs []string, yangPath string) []string {
-	if pk := r.yangValidator.PathVarPlan(yangPath, segs); pk != nil {
+	pk := r.yangValidator.PathVarPlan(yangPath, segs)
+	if pk != nil {
 		if r.yangPathKeys == nil {
 			r.yangPathKeys = make(map[*compiler.CompiledGroup]yang.PathKeys)
 		}
@@ -53,7 +54,10 @@ func (r *Runtime) pathVarsChecked(group *compiler.CompiledGroup, segs []string, 
 			continue
 		}
 		for _, sub := range dynPathVarRe.FindAllStringSubmatch(seg, -1) {
-			if !slices.Contains(out, sub[1]) && r.yangValidator.PathVarChecked(yangPath, sub[1]) {
+			if slices.Contains(out, sub[1]) {
+				continue
+			}
+			if _, mapped := pk[sub[1]]; mapped || r.yangValidator.PathVarChecked(yangPath, sub[1]) {
 				out = append(out, sub[1])
 			}
 		}
@@ -99,7 +103,11 @@ func (r *Runtime) pathVarValues(segs []string, m, vars map[string]interface{}) m
 // entry each segment made at its key is noted with it, the first time,
 // so a finding about the entry's key is located where that record
 // captured it (locateIn).
-func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}, smr *smRecord) {
+//
+// own is the saving group when it is bound: a map its last segment made
+// at the list it binds is checked as that list's entries
+// (yangOwnDyn, checkOwnDynKeys).
+func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}, smr *smRecord, own *compiler.CompiledGroup) {
 	if len(vals) == 0 || len(segs) != len(parts) {
 		return
 	}
@@ -128,6 +136,9 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 		}
 		if _, seen := d.vals[parts[i].key]; !seen {
 			d.vals[parts[i].key] = v
+		}
+		if own != nil && i == len(segs)-1 {
+			r.noteOwnDyn(own, holder)
 		}
 		if smr != nil {
 			if entry := lastMapAt(root, parts[:i+1]); entry != nil && r.yangDynEntry.at(entry) == nil {
@@ -172,21 +183,81 @@ func (r *Runtime) isPathVar(holder map[string]interface{}, field string) bool {
 	return slices.Contains(r.yangRestored.at(holder), field)
 }
 
-// locateIn is RecordOptions.LocateIn: where field of the record holder,
-// stored in the results as itself, came from (smRecord.position), or
-// false when source maps are off or holder is no record's map.
-func (r *Runtime) locateIn(holder map[string]interface{}, field string) (yang.Position, bool) {
+// locateIn is RecordOptions.LocateIn: where the field at path below
+// holder came from. The deepest map on the way that a record stored as
+// itself (smObserver.owners) locates it: the field when that map is the
+// node's, else the key under the record the value is in, when the record
+// captured that key's variable (smRecord.position). An entry that is no
+// record's own map locates only its key, where the record that made it
+// captured the variable. Otherwise, and when source maps are off, false.
+func (r *Runtime) locateIn(holder map[string]interface{}, path []yang.PathStep, field string) (yang.Position, bool) {
 	if r.smObs == nil {
 		return yang.Position{}, false
 	}
-	if rec := r.smObs.owners.at(holder); rec != nil {
+	rec, depth := r.smObs.owners.at(holder), 0
+	node := holder
+	for k, st := range path {
+		v := node[st.Key]
+		if st.Index >= 0 {
+			l, ok := v.([]interface{})
+			if !ok || st.Index >= len(l) {
+				break
+			}
+			v = l[st.Index]
+		}
+		m, ok := v.(map[string]interface{})
+		if !ok {
+			break
+		}
+		node = m
+		if o := r.smObs.owners.at(m); o != nil {
+			rec, depth = o, k+1
+		}
+	}
+	if rec == nil {
+		if d := r.yangDynEntry.at(holder); d != nil && len(path) == 0 && field == d.name {
+			return d.rec.position(field)
+		}
+		return yang.Position{}, false
+	}
+	if depth == len(path) {
 		return rec.position(field)
 	}
-	// An entry that is no record's own map (a "**" merge's, or one above
-	// the record): only its key is located, where the record that made it
-	// captured the variable.
-	if d := r.yangDynEntry.at(holder); d != nil && field == d.name {
-		return d.rec.position(field)
+	return rec.position(path[depth].Key)
+}
+
+// noteOwnDyn notes holder, a map the last segment of the bound group g's
+// path made keys in (noteDynKeys), once.
+func (r *Runtime) noteOwnDyn(g *compiler.CompiledGroup, holder map[string]interface{}) {
+	for _, o := range r.yangOwnDyn {
+		if o.group == g && mapID(o.holder) == mapID(holder) {
+			return
+		}
 	}
-	return yang.Position{}, false
+	r.yangOwnDyn = append(r.yangOwnDyn, ownDyn{group: g, holder: holder})
+}
+
+// ownDyn is a map a bound group's last path segment made keys in.
+type ownDyn struct {
+	group  *compiler.CompiledGroup
+	holder map[string]interface{}
+}
+
+// checkOwnDynKeys checks each map a bound group's last dynamic segment
+// made at the list the group binds as that list's entries
+// (yang.Validator.ValidateDynamicEntries: their keys and unique
+// constraints), adding the findings to the group's results at key (the
+// first of its keys in jobs), and forgets the maps.
+func (r *Runtime) checkOwnDynKeys(keys map[*compiler.CompiledGroup]string) {
+	for _, o := range r.yangOwnDyn {
+		key, ok := keys[o.group]
+		if !ok {
+			continue
+		}
+		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.group.Attributes["yang"], key, yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn})
+		if len(res.Errors)+len(res.Warnings) > 0 {
+			r.validationResults[key] = yang.MergeResults(r.validationResults[key], res)
+		}
+	}
+	r.yangOwnDyn = nil
 }

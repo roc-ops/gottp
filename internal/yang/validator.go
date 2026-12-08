@@ -148,16 +148,24 @@ type RecordOptions struct {
 	// identity), for the findings in an entry of a DynamicKeys map: the
 	// record that entry is. Without it, or when it finds no position,
 	// such a finding has none (never the validated record's).
-	LocateIn func(holder map[string]interface{}, field string) (pos Position, ok bool)
+	// The field is at path below holder (empty for holder's own field;
+	// "" locates the record holder is, its first line).
+	LocateIn func(holder map[string]interface{}, path []PathStep, field string) (pos Position, ok bool)
 }
 
-// ValidateRecordsWith is ValidateRecords with its options in o.
-func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
-	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, pathVar: o.PathVar, pathKeys: o.PathKeys, dynKeys: o.DynamicKeys, locIn: o.LocateIn, root: yangPath, res: &ValidationResult{
+// newWalker is a walker of a validation of yangPath for groupName with
+// the options o.
+func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, pathVar: o.PathVar, pathKeys: o.PathKeys, dynKeys: o.DynamicKeys, locIn: o.LocateIn, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
 	}}
+}
+
+// ValidateRecordsWith is ValidateRecords with its options in o.
+func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
+	w := v.newWalker(yangPath, groupName, o)
 	if fw := w.featureWarning(); fw != nil {
 		w.res.Warnings = append(w.res.Warnings, fw)
 	}
@@ -293,18 +301,21 @@ type walker struct {
 	depth     int
 	secondary func(item int, field string) bool
 	nullKey   func(holder map[string]interface{}) string // RecordOptions.NullKey
-	// pathVar and dynKeys are RecordOptions.PathVar and DynamicKeys;
-	// aliases holds, per record (item; -1 for a single one), the path
-	// values put back that are checked against a key leaf above the node
-	// (pathvars.go).
-	pathVar  func(holder map[string]interface{}, field string) bool
-	pathKeys PathKeys
-	dynKeys  func(m map[string]interface{}) (string, map[string]interface{}, bool)
-	aliases  map[int]map[string]*yang.Entry
+	// pathVar, pathKeys, dynKeys and locIn are RecordOptions.PathVar,
+	// PathKeys, DynamicKeys and LocateIn. Per record (item; -1 for a
+	// single one), keyChecks holds the path values checked against the
+	// key leaf of a list above the node, and renamed the key leaves set
+	// from a path variable named otherwise, with that variable, which
+	// locates them (pathvars.go).
+	pathVar   func(holder map[string]interface{}, field string) bool
+	pathKeys  PathKeys
+	dynKeys   func(m map[string]interface{}) (string, map[string]interface{}, bool)
+	locIn     func(holder map[string]interface{}, path []PathStep, field string) (Position, bool)
+	keyChecks map[int][]keyCheck
+	renamed   map[int]map[string]string
 	// keyed is set while checkUnique checks a dynamic map's entries: their
 	// findings are located at the repeating entry and name it by its key.
 	keyed *keyedSet
-	locIn func(holder map[string]interface{}, field string) (Position, bool)
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -396,15 +407,21 @@ type scope struct {
 	// above it, nil above the record.
 	node, parent *xnode
 	// ent is, under an entry of a map a dynamic path segment made
-	// (keyedEntries), the entry's map in the data, and entTop the entry's
-	// field the node is under ("" for the entry itself): its findings are
-	// located there (RecordOptions.LocateIn), or nowhere.
-	ent    map[string]interface{}
-	entTop string
+	// (keyedEntries), the entry's map in the data, and entPath the steps
+	// from it to the node: findings are located there
+	// (RecordOptions.LocateIn), or nowhere. entField, when set, is the
+	// field they are located at in place of their own.
+	ent      map[string]interface{}
+	entPath  []PathStep
+	entField string
 	// entWhole locates a finding under ent at the entry's record itself
 	// (its first line), whatever its field; noLine gives a finding no
 	// line (a count over a dynamic map's entries).
 	entWhole, noLine bool
+	// locAs, at a record's level, is the record's field a finding is
+	// located at in place of its own (a key checked for a path variable
+	// named otherwise, checkKeys).
+	locAs string
 }
 
 // inItem is the suffix of a message about a node of item s.index.
@@ -418,12 +435,12 @@ func (s scope) inItem() string {
 // child is the scope of the node under field name of s's node. index is
 // the item the messages under it name.
 func (s scope) child(name string, index int) scope {
-	c := scope{path: s.path + "/" + name, index: index, item: s.item, top: s.top, parent: s.node, ent: s.ent, entTop: s.entTop, entWhole: s.entWhole, noLine: s.noLine}
+	c := scope{path: s.path + "/" + name, index: index, item: s.item, top: s.top, parent: s.node, ent: s.ent, entWhole: s.entWhole, noLine: s.noLine}
 	if c.top == "" {
 		c.top = name
 	}
-	if c.ent != nil && c.entTop == "" {
-		c.entTop = name
+	if c.ent != nil {
+		c.entPath = append(append([]PathStep(nil), s.entPath...), PathStep{Key: name, Index: -1})
 	}
 	return c
 }
@@ -449,12 +466,15 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 	if s.ent != nil {
 		// Under an entry of a dynamic map: at the line its value came
 		// from, or none, never the record's (#713).
-		key := s.entTop
-		if key == "" && !s.entWhole {
-			key = field
+		path, key := s.entPath, field
+		if s.entField != "" {
+			key = s.entField
+		}
+		if s.entWhole {
+			path, key = nil, ""
 		}
 		if w.locIn != nil {
-			if pos, ok := w.locIn(s.ent, key); ok {
+			if pos, ok := w.locIn(s.ent, path, key); ok {
 				e.Input, e.Line, e.Column = pos.Input, pos.Line, pos.Column
 			}
 		}
@@ -470,6 +490,11 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 	key := s.top
 	if key == "" {
 		key = field
+	}
+	if s.locAs != "" && s.top == "" {
+		key = s.locAs
+	} else if alt := w.renamed[s.item][key]; alt != "" {
+		key = alt
 	}
 	pos, ok := w.loc(item, key)
 	if !ok && key != "" {
@@ -555,6 +580,7 @@ func (w *walker) validate(data interface{}, yangPath string) {
 		}
 		for i, item := range d {
 			w.validateItem(item, schemaEntry, scope{path: yangPath, index: i, item: i})
+			w.checkKeys(i, scope{path: yangPath, index: i, item: i})
 		}
 		if !w.recordsSpread(schemaEntry) {
 			w.checkRecordCount(schemaEntry, yangPath, len(d))
@@ -590,6 +616,7 @@ func (w *walker) validate(data interface{}, yangPath string) {
 		result.Errors = append(result.Errors, e)
 	}
 	w.validateItem(item, schemaEntry, scope{path: yangPath, index: -1, item: -1})
+	w.checkKeys(-1, scope{path: yangPath, index: -1, item: -1})
 	if !w.recordsSpread(schemaEntry) {
 		w.checkRecordCount(schemaEntry, yangPath, 1)
 	}
@@ -833,12 +860,6 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 		value := asList(data[name])
 		childEntry, exists := lookupChild(schemaEntry, name)
 		if !exists {
-			if key, ok := w.alias(s, name); ok {
-				// A path value put back, the key of a list above the
-				// node: checked against that key leaf (#713).
-				w.checkAliasType(name, value, key, s)
-				continue
-			}
 			// Field not in schema - this might be okay if schema allows additional fields
 			// For now, we'll just warn
 			msg := fmt.Sprintf("Field '%s' not defined in YANG schema", name)
@@ -954,7 +975,9 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 					if itemMap, ok := item.(map[string]interface{}); ok {
 						cs := s.child(name, i)
 						if ks != nil {
-							cs.ent, cs.entTop = ks.origs[i], ""
+							cs.ent, cs.entPath = ks.origs[i], nil
+						} else if cs.ent != nil {
+							cs.entPath[len(cs.entPath)-1].Index = i
 						}
 						w.validateItem(itemMap, childEntry, cs)
 						entries = append(entries, itemMap)
@@ -1149,11 +1172,6 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 	for _, name := range names {
 		value := asList(data[name])
 		childEntry, exists := lookupChild(schemaEntry, name)
-		if !exists {
-			// A path value put back is checked against the key leaf of a
-			// list above the node (#713).
-			childEntry, exists = w.alias(s, name)
-		}
 		if !exists || childEntry.Type == nil || w.config && childEntry.ReadOnly() {
 			continue
 		}

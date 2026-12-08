@@ -2,9 +2,9 @@ package yang
 
 import (
 	"fmt"
+	"math/big"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/openconfig/goyang/pkg/yang"
@@ -77,9 +77,23 @@ func (v *Validator) PathVarChecked(yangPath, name string) bool {
 	return ancestorKey(entry, name)
 }
 
-// PathKeys maps a path variable of a group to the key leaf of the list
-// above the bound node that its path segment is the key of (PathVarPlan).
-type PathKeys map[string]*yang.Entry
+// PathKey is the key leaf a path variable's segment is the key of
+// (PathVarPlan): of a list above the bound node, or (Own) of the bound
+// list itself when the variable is named otherwise than its key.
+type PathKey struct {
+	Leaf *yang.Entry
+	Own  bool
+}
+
+// PathKeys maps a group's path variables to their PathKey.
+type PathKeys map[string]PathKey
+
+// PathStep is one step from a data node down to a node under it: the key
+// of a map, and the index in the list there (-1 for no list).
+type PathStep struct {
+	Key   string
+	Index int
+}
 
 // wholeVar is the variable of seg when seg is one variable and nothing
 // else, or "".
@@ -97,12 +111,13 @@ func wholeVar(seg string) string {
 
 // PathVarPlan matches the path segments segs of a group bound to yangPath
 // (formatters included) to the schema, from the bound node up: a
-// container is its name's segment, and a list above the node its name's
-// segment followed by its key's (the bound list may also be its name's
-// segment alone). It returns, for each segment that is one variable and
-// the key of a list above the node with one key, that key leaf. When the
-// path doesn't match the schema exactly, it returns nil: no variable is
-// mapped (#713).
+// container is its name's segment, and a list its name's segment
+// followed by its key's (the bound list may also be its name's segment
+// alone). Each segment that is one variable and the key of a list with
+// one key is mapped to that key leaf, whatever the variable's name: for a
+// list above the node always, for the bound list when the variable isn't
+// named as the key (Own). When the path doesn't match the schema exactly,
+// it returns nil: no variable is mapped (#713).
 func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
 	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
 	if err != nil || entry == nil {
@@ -120,15 +135,13 @@ func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
 		}
 		switch {
 		case e.IsList() && i >= 1 && names[i-1] == e.Name:
-			if e != entry {
-				if k := keyNames(e); len(k) == 1 {
-					if name := wholeVar(names[i]); name != "" {
-						if leaf, ok := lookupChild(e, k[0]); ok && name == k[0] {
-							if out == nil {
-								out = PathKeys{}
-							}
-							out[name] = leaf
+			if k := keyNames(e); len(k) == 1 {
+				if name := wholeVar(names[i]); name != "" && (e != entry || name != k[0]) {
+					if leaf, ok := lookupChild(e, k[0]); ok {
+						if out == nil {
+							out = PathKeys{}
 						}
+						out[name] = PathKey{Leaf: leaf, Own: e == entry}
 					}
 				}
 			}
@@ -146,8 +159,11 @@ func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
 }
 
 // keyValue is the value a key string s of the output stands for, as a
-// leaf of yangType: s read as a number of an integer or decimal64 type,
-// or as a boolean, and s itself for any other type or when it doesn't
+// leaf of yangType, read with the validator's lexical rules (RFC 7950
+// 9.2.1, 9.3.1): an integer type's s with an optional sign and decimal
+// digits as that integer, a decimal64's s as itself (which the validator
+// takes in decimal64's lexical form only, compared exactly), a boolean's
+// "true" or "false", and s itself for any other type or when it doesn't
 // read as one (which the type check then reports). A union takes its
 // first member type that s reads as and accepts.
 func (v *Validator) keyValue(s string, yangType *yang.YangType, entry *yang.Entry) interface{} {
@@ -155,17 +171,17 @@ func (v *Validator) keyValue(s string, yangType *yang.YangType, entry *yang.Entr
 		return s
 	}
 	switch yangType.Kind {
-	case yang.Yint8, yang.Yint16, yang.Yint32, yang.Yint64:
-		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
-			return n
-		}
-	case yang.Yuint8, yang.Yuint16, yang.Yuint32, yang.Yuint64:
-		if n, err := strconv.ParseUint(s, 10, 64); err == nil {
-			return n
-		}
-	case yang.Ydecimal64:
-		if f, err := strconv.ParseFloat(s, 64); err == nil {
-			return f
+	case yang.Yint8, yang.Yint16, yang.Yint32, yang.Yint64, yang.Yuint8, yang.Yuint16, yang.Yuint32, yang.Yuint64:
+		if integerLexical(s) {
+			if n, ok := new(big.Int).SetString(strings.TrimPrefix(s, "+"), 10); ok {
+				switch {
+				case n.IsInt64():
+					return n.Int64()
+				case n.IsUint64():
+					return n.Uint64()
+				}
+				return n
+			}
 		}
 	case yang.Ybool:
 		switch s {
@@ -190,48 +206,88 @@ func (v *Validator) leafKeyValue(s string, leaf *yang.Entry) interface{} {
 	return v.keyValue(s, typ, typEntry)
 }
 
-// pathVarRecord notes, for the record rec of item item, the path values
-// put back (RecordOptions.PathVar) which entry doesn't define but whose
-// segment is the key of a list above it (PathKeys), which are checked
-// against that key leaf; and returns rec with each path value it judges
-// read as the key it is in the output (keyValue): a copy, or rec when
-// there is none.
+// keyCheck is a path value of a record checked against the key leaf of a
+// list above the record's node (checkKeys): the variable that captured
+// it, the leaf, and the value read as the leaf's type.
+type keyCheck struct {
+	name  string
+	leaf  *yang.Entry
+	value interface{}
+}
+
+// pathVarRecord returns rec, the record of item item, as it is validated:
+// each path value put back (RecordOptions.PathVar) read as the key it is
+// in the output (keyValue), and those the path places at a list's key
+// (PathKeys) taken out of it, a list above the node's to be checked
+// against its key leaf (keyChecks, checkKeys), the bound list's set as
+// its key leaf (renamed) unless the record holds the key leaf already
+// (with another value, the variable stays as it is: not a field the node
+// defines). It is a copy, or rec when nothing changes.
 func (w *walker) pathVarRecord(item int, rec map[string]interface{}, entry *yang.Entry) map[string]interface{} {
 	if w.pathVar == nil || entry == nil {
 		return rec
 	}
 	var out map[string]interface{}
-	for name, val := range rec {
+	edit := func() {
+		if out == nil {
+			out = make(map[string]interface{}, len(rec))
+			for k, x := range rec {
+				out[k] = x
+			}
+		}
+	}
+	names := make([]string, 0, len(rec))
+	for name := range rec {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		val := rec[name]
 		if !w.pathVar(rec, name) {
 			continue
-		}
-		leaf, ok := lookupChild(entry, name)
-		if !ok {
-			if leaf = w.pathKeys[name]; leaf == nil {
-				continue
-			}
-			if w.aliases == nil {
-				w.aliases = map[int]map[string]*yang.Entry{}
-			}
-			if w.aliases[item] == nil {
-				w.aliases[item] = map[string]*yang.Entry{}
-			}
-			w.aliases[item][name] = leaf
 		}
 		switch val.(type) {
 		case map[string]interface{}, []interface{}, nil:
 			continue
 		}
-		if leaf.Type == nil {
+		str := call.Str(val)
+		if pk, ok := w.pathKeys[name]; ok {
+			kv := w.v.leafKeyValue(str, pk.Leaf)
+			if !pk.Own {
+				edit()
+				delete(out, name)
+				if w.keyChecks == nil {
+					w.keyChecks = map[int][]keyCheck{}
+				}
+				w.keyChecks[item] = append(w.keyChecks[item], keyCheck{name: name, leaf: pk.Leaf, value: kv})
+				continue
+			}
+			key := pk.Leaf.Name
+			if own, has := rec[key]; has {
+				if call.Str(own) == str {
+					edit()
+					delete(out, name) // the record holds its key already
+				}
+				continue
+			}
+			edit()
+			delete(out, name)
+			out[key] = kv
+			if w.renamed == nil {
+				w.renamed = map[int]map[string]string{}
+			}
+			if w.renamed[item] == nil {
+				w.renamed[item] = map[string]string{}
+			}
+			w.renamed[item][key] = name
 			continue
 		}
-		if kv := w.v.leafKeyValue(call.Str(val), leaf); !sameScalar(kv, val) {
-			if out == nil {
-				out = make(map[string]interface{}, len(rec))
-				for k, x := range rec {
-					out[k] = x
-				}
-			}
+		leaf, ok := lookupChild(entry, name)
+		if !ok || leaf.Type == nil {
+			continue
+		}
+		if kv := w.v.leafKeyValue(str, leaf); !sameScalar(kv, val) {
+			edit()
 			out[name] = kv
 		}
 	}
@@ -241,14 +297,64 @@ func (w *walker) pathVarRecord(item int, rec map[string]interface{}, entry *yang
 	return out
 }
 
-// alias is the key leaf a record's field name is checked against
-// (pathVarRecord), at a record's own level only.
-func (w *walker) alias(s scope, name string) (*yang.Entry, bool) {
-	if s.top != "" || w.aliases == nil {
-		return nil, false
+// checkKeys checks the path values of the record of item item (s its
+// scope) that the path places at the key of a list above the node
+// (pathVarRecord) against that key leaf, as the key's own field, located
+// where the variable was captured.
+func (w *walker) checkKeys(item int, s scope) {
+	for _, kc := range w.keyChecks[item] {
+		data := map[string]interface{}{kc.leaf.Name: kc.value}
+		ks := s
+		ks.locAs = kc.name
+		ks.schema, ks.holder = kc.leaf.Parent, data
+		depth := len(w.anc)
+		w.anc = append(w.anc, data)
+		w.validateFieldTypes(data, []string{kc.leaf.Name}, kc.leaf.Parent, ks)
+		w.validateConstraints(data, []string{kc.leaf.Name}, kc.leaf.Parent, ks)
+		w.anc = w.anc[:depth]
 	}
-	e, ok := w.aliases[s.item][name]
-	return e, ok
+}
+
+// ValidateDynamicEntries checks a map a dynamic path segment of a group
+// bound to the list yangPath made, as the list's entries keyed by the
+// variable (keyedEntries): their keys and unique constraints, and that
+// each is one entry, not a list of records. The entries' own fields are
+// the group's records', which ValidateRecordsWith checks. Findings are
+// located in the entries (o.LocateIn), or have no line (#713).
+func (v *Validator) ValidateDynamicEntries(holder map[string]interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
+	w := v.newWalker(yangPath, groupName, o)
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil || !entry.IsList() {
+		return w.res
+	}
+	ks, ok := w.keyedEntries(holder, entry)
+	if !ok {
+		return w.res
+	}
+	parent := yangPath
+	if i := strings.LastIndex(yangPath, "/"); i >= 0 {
+		parent = yangPath[:i]
+	}
+	s := scope{path: parent, index: -1, item: -1}
+	var entries []map[string]interface{}
+	var indices []int
+	for i, val := range ks.values {
+		if m, ok := val.(map[string]interface{}); ok {
+			entries = append(entries, m)
+			indices = append(indices, i)
+			continue
+		}
+		es := s
+		es.ent, es.entWhole = firstMap(val), true
+		es.noLine = es.ent == nil
+		w.fail(es, entry.Name, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", entry.Name, ks.labels[i], jsonKind(val)))
+	}
+	w.keyed = ks
+	w.checkUnique(s, entry.Name, entry, entries, indices, false)
+	w.keyed = nil
+	w.finishDupWarnings()
+	w.res.Warnings = dedupeOnce(w.res.Warnings)
+	return w.res
 }
 
 // keyedSet is the entries of a map a dynamic path segment made, in key
@@ -264,7 +370,8 @@ type keyedSet struct {
 // keyedEntries reports whether m, the value of the list node entry, is a
 // map a dynamic path segment made (RecordOptions.DynamicKeys) whose
 // variable is entry's one key, and if so returns its entries, each with
-// its key leaf set to the map key read as the leaf's type. An entry that
+// its key leaf set to the map key read as the leaf's type, or, when it
+// holds the key leaf, as it is (its own value is checked). An entry that
 // holds the key leaf with a value whose string isn't its map key makes m
 // no such map. Any value that is not a map is returned as is.
 func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*keyedSet, bool) {
@@ -305,6 +412,11 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 			ks.values = append(ks.values, m[k])
 			continue
 		}
+		if _, has := e[name]; has {
+			// The entry holds its key leaf: its own value is checked.
+			ks.values = append(ks.values, e)
+			continue
+		}
 		c := make(map[string]interface{}, len(e)+1)
 		for f, x := range e {
 			c[f] = x
@@ -313,24 +425,6 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 		ks.values = append(ks.values, c)
 	}
 	return ks, true
-}
-
-// checkAliasType checks the type of the path value name of a record
-// against key, the key leaf of a list above the record's node (its
-// restrictions are checked with the other fields', validateConstraints).
-func (w *walker) checkAliasType(name string, value interface{}, key *yang.Entry, s scope) {
-	typ, typEntry := w.v.effectiveType(key)
-	if typ == nil {
-		return
-	}
-	if !w.v.validateValueType(value, typ, typEntry, w.strict) {
-		got, expected := describeMismatch(value, typ)
-		msg := fmt.Sprintf("Field '%s' has %s, expected %s", name, got, expected)
-		if s.index >= 0 {
-			msg = fmt.Sprintf("Field '%s' has %s in item %d, expected %s", name, got, s.index, expected)
-		}
-		w.fail(s, name, msg)
-	}
 }
 
 // sameScalar reports whether a and b are the same value: equal numbers of

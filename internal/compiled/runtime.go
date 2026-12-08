@@ -60,6 +60,9 @@ type Runtime struct {
 	// yangPathKeys maps a bound group to its path variables that are the
 	// key of a list above its node (yang.Validator.PathVarPlan).
 	yangPathKeys map[*compiler.CompiledGroup]yang.PathKeys
+	// yangOwnDyn holds the maps a bound group's last dynamic segment made,
+	// checked as the bound list's entries (checkOwnDynKeys).
+	yangOwnDyn []ownDyn
 	// yangNull holds the dicts with a "_" key a null segment of a group's
 	// path made, and nullChecks the checks of such keys pending
 	// (yang_nullkey.go).
@@ -1083,7 +1086,12 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 	if r.yangValidator == nil {
 		return
 	}
+	keys := map[*compiler.CompiledGroup]string{}
+	defer r.checkOwnDynKeys(keys)
 	for _, j := range jobs {
+		if _, ok := keys[j.group]; !ok {
+			keys[j.group] = j.key
+		}
 		// A top group's list entries are counted per place in the
 		// results (yang_counts.go), not here.
 		counted := j.key == j.group.Name && r.yangCounted[j.group]
@@ -1384,7 +1392,11 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	}
 	if saved {
 		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr, pre)
-		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr)
+		var own *compiler.CompiledGroup
+		if fs.yang {
+			own = fs.group
+		}
+		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, own)
 	}
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)
