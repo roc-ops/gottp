@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/roc-ops/gottp"
+	"github.com/roc-ops/gottp/internal/yang"
 )
 
 // #717, #722: gate 2 judges the output as saved at every bound path. A
@@ -31,6 +32,7 @@ const afterMod = `module am {
       leaf b { type int16; }
       leaf mtu { type int16; }
       leaf p { type int16; }
+      leaf s { type string { pattern '[a-z]+'; } }
       container inner { leaf b { type int16; } }
       list lim { key id; leaf id { type uint8; } leaf v { type int16; } }
       list ul { key id; unique v; leaf id { type uint8; } leaf v { type int16; } }
@@ -654,5 +656,46 @@ x {{ s }}
 				t.Errorf("parent's finding about the child's s at line %d, want 2", e.Line)
 			}
 		}
+	}
+}
+
+// #733 round 5: a string a function changed keeps no line that holds
+// other text: strings compare as text, the captured text trimmed only; a
+// number is read as Python reads it, digit separators included.
+func TestYANGStringLineHoldsTheText(t *testing.T) {
+	ct := func(t *testing.T, line, input string) []string {
+		t.Helper()
+		tpl, err := gottp.CompileTemplate(`<group name="system.limits" yang="am:system/limits">
+` + line + `
+</group>`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := tpl.ParseWithValidation(one(input), nil, &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"am": afterMod}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, vr := range res.ValidationResults {
+			for _, e := range append(append([]*yang.ValidationError{}, vr.Errors...), vr.Warnings...) {
+				got = append(got, fmt.Sprintf("%s@%d", e.Field, e.Line))
+			}
+		}
+		sort.Strings(got)
+		return got
+	}
+	for _, tc := range []struct{ name, line, input, want string }{
+		{"prepend", `s {{ s | prepend("0") }}`, "s 1\n", "s@0"},
+		{"append", `s {{ s | append(".0") }}`, "s 1\n", "s@0"},
+		{"replace", `s {{ s | replace("inf", "Infinity") }}`, "s inf\n", "s@0"},
+		{"sformat", `s {{ s | sformat(" {}") }}`, "s ab\n", "s@0"},
+		{"unchanged string", `s {{ s }}`, "s A1\n", "s@1"},
+		{"digit separators", `b {{ b | to_int }}`, "b 99_999\n", "b@1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ct(t, tc.line, tc.input); len(got) != 1 || got[0] != tc.want {
+				t.Errorf("findings (field@line) %v, want [%s]", got, tc.want)
+			}
+		})
 	}
 }
