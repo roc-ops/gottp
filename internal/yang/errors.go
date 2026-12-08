@@ -80,7 +80,3 @@ func (r *ValidationResult) HasWarnings() bool {
 // finding about no one data node (a count, a level error, repeated keys
 // across records).
 func (e *ValidationError) Holder() map[string]interface{} { return e.holder }
-
-// Value is the field's value as the check that found it saw it, printed,
-// and whether it is a scalar's (only a scalar's is printed).
-func (e *ValidationError) Value() (string, bool) { return e.value, e.scalar }
