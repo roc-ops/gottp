@@ -151,7 +151,14 @@
     //    Parameter/Value one is label: value lines. A section led by an
     //    interface name, address, prefix or MAC is named by its kind, not
     //    sections_N (#560).
-    const GENERATOR_VERSION = 'generate-core/27';
+    // 28: header tables that passed gate 1 with wrong values (#557 1c/P1
+    //    and P2, #600 items 4 and 6): a second header right under a
+    //    table's rows heads its own rows (secondHeader); the first row of
+    //    a header-less table is a row when a word of it is a value of its
+    //    column (firstRow); two headers of one first word and word count
+    //    in one occurrence are two tables (headerSplits); a mark glued
+    //    before some rows' first value is a flag of its own (markFlags).
+    const GENERATOR_VERSION = 'generate-core/28';
 
     // ------------------------------------------------------------ samples
 
@@ -1401,6 +1408,86 @@
         if (w.start < cells[0].start - 1 || w.end >= cells[1].start - 1 || /:$|^[-=*#~_.+|]+$/.test(w.text)) return false;
         const chars = t => ['[A-Z]', '[a-z]', '\\d', '[^A-Za-z\\d]'].map(c => (new RegExp(c).test(t) ? 1 : 0)).join('');
         return [P, N].every(X => X.tokens[0].text !== w.text && looks(X.tokens[0].text) === looks(w.text) && chars(X.tokens[0].text) === chars(w.text));
+    }
+
+    /** headerBody is a line's indent and words, one space apart. */
+    const headerBody = L => `${L.indent}|${L.body.replace(/\s+/g, ' ')}`;
+
+    /**
+     * secondHeader: line k, among the rows of header H (its first row at
+     * j0), is the header of a second table that follows the first with no
+     * blank line between them (#557 1c/P1: "Vlan  Ports" under the rows of
+     * "Port  State  Speed"), not one more row. Read as a row, the second
+     * table's rows took the first one's names (port "10", state "Gi0/1").
+     * It needs all of:
+     * 1. Column names: two or more words with no digit, each starting with
+     *    a capital letter, at H's indent; no label, legend or rule.
+     * 2. Rows of its own: one or more rows right under it (past rule
+     *    lines) at its indent, lined up with it.
+     * 3. None of its words is a word of a row above or below it: a column
+     *    name is no value.
+     * 4. The rows differ: the first words of the rows above and below are
+     *    of kinds no column holds together (kindsFit: "Gi0/1" over "10").
+     *    Or, when a rule line is under it or it occurs twice or more in
+     *    the samples (recurring), every row below has its word count and
+     *    no row above or H has.
+     * A digit-free row among rows like it ("Carol  Owner  Core" among
+     * "alice  admin  hq1") meets none of 4, and stays a row (review of
+     * #697).
+     */
+    function secondHeader(lines, H, j0, k, recurring) {
+        const X = lines[k];
+        if (X.kind !== 'text' || X.legend || X.kv || X.emptyLabel || X.tokens.length < 2 || X.indent !== H.indent) return false;
+        if (!X.tokens.every(t => /^[A-Z][A-Za-z]/.test(t.text))) return false;
+        const above = lines.slice(j0, k).filter(r => r.tokens.length >= 2);
+        let m = k + 1;
+        let rule = false;
+        while (m < lines.length && lines[m].kind === 'sep') {
+            m++;
+            rule = true;
+        }
+        const below = [];
+        for (; m < lines.length; m++) {
+            const r = lines[m];
+            if ((r.kind !== 'data' && r.kind !== 'text') || r.kv || r.legend || r.tokens.length < 2 || r.indent !== X.indent || !aligned(X, r)) break;
+            below.push(r);
+        }
+        if (above.length === 0 || below.length === 0) return false;
+        const words = new Set(X.tokens.map(t => t.text));
+        if (above.concat(below).some(r => r.tokens.some(t => words.has(t.text)))) return false;
+        const firsts = rs => new Set(rs.map(r => kindOf(r.tokens[0].text)));
+        if (!kindsFit(firsts(above), firsts(below))) return true;
+        const n = X.tokens.length;
+        return (rule || (recurring.get(headerBody(X)) || 0) >= 2) && n !== H.tokens.length &&
+            below.every(r => r.tokens.length === n) && above.every(r => r.tokens.length !== n);
+    }
+
+    /**
+     * firstRow: digit-free line H, over the lined-up rows from index j, is
+     * the first row of a table with no header (#557 P2: "alpha  enabled
+     * trunk" over "beta  disabled  access"), not a header naming columns
+     * by its values. One of its words is a value of its column: a word of
+     * a row of its run under it (the row's word in that place), or, for a
+     * row of its word count at its indent in any sample, the word in the
+     * same place (rowWords). A line that repeats H (a header again after
+     * a page break) is no evidence. Only words with no digit after the
+     * first count (a lead word shared by a header and its rows, "Restart
+     * Time:" over "Restart happened …", is a label), each in a row of H's
+     * word count, so the words are in one place. A header's words are no values
+     * of its columns ("Port  Status  Mode" over "Uplink  Active  Trunk"),
+     * so it stays a header (review of #697).
+     */
+    function firstRow(H, lines, j, isRow, rowWords) {
+        const n = H.tokens.length;
+        const value = (t, k) => k > 0 && isAnchor(t.text);
+        const elsewhere = (t, k) => [...(rowWords.get(`${H.indent}|${n}|${k}|${t.text}`) || [])].some(b => b !== headerBody(H));
+        if (H.tokens.some((t, k) => value(t, k) && elsewhere(t, k))) return true;
+        for (let k = j; isRow(lines[k]); k++) {
+            const R = lines[k];
+            if (headerBody(R) === headerBody(H) || R.tokens.length !== n) continue;
+            if (H.tokens.some((t, m) => value(t, m) && R.tokens[m].text === t.text)) return true;
+        }
+        return false;
     }
 
     /**
@@ -4858,11 +4945,36 @@
                 i += st.span - 1;
             }
         });
+        // How often each digit-free line occurs, in every sample
+        // (secondHeader: a header recurs).
+        const recurring = new Map();
+        all.forEach(lines => lines.forEach(L => {
+            if (L.kind !== 'text') return;
+            const k = headerBody(L);
+            recurring.set(k, (recurring.get(k) || 0) + 1);
+        }));
         // A line led by the two words of a data line at its indent (not a
         // label line) is that statement with a value that has no digit
         // ("Line speed unknown" and "Line speed 1000000 kbps", #518): data,
         // not a header. (Neither line is over a dashed separator: a header
         // in another sample may have a digit, "PMIPv6 Mobility".)
+        // The words of the rows under each digit-free line that heads lined-
+        // up rows, by indent, word count and place (firstRow: a word of a
+        // row of another sample).
+        const rowWords = new Map(); // indent|count|place|word → the bodies of the rows holding it
+        all.forEach(lines => lines.forEach((H, i) => {
+            if (H.kind !== 'text' || H.legend || H.kv || H.tokens.length < 2) return;
+            for (let k = i + 1; k < lines.length; k++) {
+                const R = lines[k];
+                if ((R.kind !== 'text' && R.kind !== 'data') || R.legend || R.kv || R.tokens.length < 2 || R.indent !== H.indent || !aligned(H, R)) break;
+                if (headerBody(R) === headerBody(H)) continue;
+                R.tokens.forEach((t, n) => {
+                    const k = `${R.indent}|${R.tokens.length}|${n}|${t.text}`;
+                    if (!rowWords.has(k)) rowWords.set(k, new Set());
+                    rowWords.get(k).add(headerBody(R));
+                });
+            }
+        }));
         const lead2 = L => `${L.indent}|${L.tokens[0].text} ${L.tokens[1].text}`;
         const stmtLeads = new Set();
         all.forEach(lines => lines.forEach((L, i) => {
@@ -4893,7 +5005,7 @@
                 // ("system  Up  Up/Up  Network system" after "to-core-1
                 // Up  Down/Up  IES  lag-21:300" and its address lines).
                 const P = runBefore(lines, i);
-                if (P && P.indent === H.indent && P.tokens.length === H.tokens.length && (P.kind === 'data' || P.notHeader || (P.kind === 'text' && variesInSample(P))) && !P.kv && sameStarts(P, H)) {
+                if (P && !H.nextHeader && P.indent === H.indent && P.tokens.length === H.tokens.length && (P.kind === 'data' || P.notHeader || (P.kind === 'text' && variesInSample(P))) && !P.kv && sameStarts(P, H)) {
                     // A row of that run: data ("SCALABLE_SERVICES_PKG  No  -
                     // Unused  -" under "VDC_LICENSES  No  0  Unused  -").
                     H.notHeader = true;
@@ -4908,12 +5020,26 @@
                 // A sentence (a word glued to "," or ";") names no columns
                 // ("Auto-duplex, Auto-speed, media type is unknown", #518).
                 if (!isRow(lines[j]) || sentence(H)) continue;
+                // A first row that holds a value of its column is a row
+                // (#557 P2: firstRow), and so is the rest of the run.
+                if (!H.nextHeader && firstRow(H, lines, j, isRow, rowWords)) {
+                    H.notHeader = true;
+                    H.kind = 'data';
+                    for (let k = j; isRow(lines[k]); k++) lines[k].kind = 'data';
+                    continue;
+                }
                 headers.add(H);
                 // (Past a row of one word, its other cells empty, between
                 // two rows: loneRow, #593. tableRows reads it.)
                 const j0 = j;
                 const lone = k => k > j0 && loneRow(lines[k], H, lines[k - 1], lines[k + 1]) && isRow(lines[k + 1]);
                 for (; isRow(lines[j]) || lone(j); j++) {
+                    // (A second header among the rows ends them, #557 1c:
+                    // secondHeader.)
+                    if (j > j0 && secondHeader(lines, H, j0, j, recurring)) {
+                        lines[j].nextHeader = true;
+                        break;
+                    }
                     if (lines[j].tokens.length >= 2) lines[j].kind = 'data';
                 }
             }
@@ -5380,6 +5506,58 @@
     }
 
     /**
+     * headerSplits gives buildLevel the key of a table under a header. The
+     * key is the header's indent, first word and word count (each line's,
+     * when stacked), so a column renamed in another software version is
+     * still the same table. Two headers of one key with other words in one
+     * occurrence of a level are two tables (#600 item 6: "Interface
+     * Status Protocol" and "Interface Address Mask" in one sample): each
+     * gets a key of its own, and their rows are never read under one
+     * line's names. A header of that key seen in no such occurrence joins
+     * the one it shares the most words with, in place (a renamed column);
+     * with no one best, it is a table of its own.
+     */
+    function headerSplits(instances) {
+        const base = it => 'h|' + (it.headers || [it.header]).map(h => `${h.indent}|${h.tokens[0].text}|${h.tokens.length}`).join('/');
+        const words = it => (it.headers || [it.header]).map(h => h.tokens.map(t => t.text).join(' ')).join('\n');
+        const seen = new Map(); // base key → [Set of words, per occurrence]
+        instances.forEach(list => list.forEach(items => {
+            const here = new Map();
+            items.forEach(it => {
+                if (it.kind !== 'table' || !it.header || it.eq) return;
+                if (!here.has(base(it))) here.set(base(it), new Set());
+                here.get(base(it)).add(words(it));
+            });
+            here.forEach((ws, k) => {
+                if (!seen.has(k)) seen.set(k, []);
+                seen.get(k).push(ws);
+            });
+        }));
+        const split = new Map(); // base key → Map(words → key)
+        seen.forEach((occ, k) => {
+            const apart = [...new Set(occ.filter(ws => ws.size >= 2).flatMap(ws => [...ws]))];
+            if (apart.length === 0) return;
+            const to = new Map(apart.map((w, n) => [w, `${k}|#${n}`]));
+            const same = (a, b) => {
+                const x = a.split(/\s+/);
+                const y = b.split(/\s+/);
+                return x.filter((v, n) => v === y[n]).length;
+            };
+            new Set(occ.flatMap(ws => [...ws])).forEach(w => {
+                if (to.has(w)) return;
+                const score = apart.map(a => same(a, w));
+                const best = Math.max(...score);
+                to.set(w, best > 0 && score.filter(s => s === best).length === 1 ? to.get(apart[score.indexOf(best)]) : `${k}|#${to.size}`);
+            });
+            split.set(k, to);
+        });
+        return it => {
+            const k = base(it);
+            return split.has(k) ? split.get(k).get(words(it)) : k;
+        };
+    }
+
+    /**
      * buildLevel builds the groups for one level. instances is, per sample,
      * a list of item lists: each list is one occurrence of the enclosing
      * section's body (or the whole sample at the top level).
@@ -5442,6 +5620,7 @@
         instances.forEach(list => list.forEach(items => recordsOf(items, new Set()).forEach((r, n) => {
             if (n > 0 && r.summarySplit) typeStarts.add(r.key);
         })));
+        const headerKey = headerSplits(instances);
         const recordTypes = new Map(); // start key → {key, order, records: [{lines, at}]}
         let at = 0;
         const stmtRunLines = []; // per instance: the statement lines, as stmtRuns
@@ -5536,7 +5715,7 @@
                     // A header's first word and word count (each line's, when
                     // stacked): a column renamed in another software version is
                     // still the same table.
-                    const key = it.eq ? 'eq' : it.header ? 'h|' + (it.headers || [it.header]).map(h => `${h.indent}|${h.tokens[0].text}|${h.tokens.length}`).join('/') : rowKey(it.rows[0]);
+                    const key = it.eq ? 'eq' : it.header ? headerKey(it) : rowKey(it.rows[0]);
                     if (!tables.has(key)) tables.set(key, { order: order.n++, instances: [] });
                     tables.get(key).instances.push(it);
                 } else if (it.kind === 'pipe') {
@@ -6324,6 +6503,9 @@
                 if (r.unsure) r.unsure = new Set([...r.unsure].map(n => to.get(n)));
             });
         });
+        // A mark glued to some rows' first value is a field of its own
+        // (#600 item 4: markFlags).
+        if (header) markFlags(cols);
         const firstName = cols[0].names[0];
         // (A header of two or more cells that isn't text: a sentence over
         // lines read as rows, "Configured speed auto, actual unknown", has
@@ -6430,7 +6612,7 @@
             if (at.length === 0) return;
             all.push(r);
             // (Samples whose columns differ keep their own lines.)
-            const key = `${r.line.indent}|${c.set}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}|${pinKey(r, c.names.filter(n => r.cells[n]))}`;
+            const key = `${r.line.indent}|${r.mark || ''}|${c.set}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}|${pinKey(r, c.names.filter(n => r.cells[n]))}`;
             if (!shapes.has(key)) shapes.set(key, { indent: r.line.indent, names: c.names.slice(at[0], at[at.length - 1] + 1), rows: [] });
             shapes.get(key).rows.push(r);
         }));
@@ -6451,6 +6633,13 @@
                 if (w && w.suf) p.suffix = w.suf;
                 return p;
             });
+            // (The mark of a marked row, markFlags, is captured glued
+            // before its first value.)
+            if (rows[0].mark && parts.length && parts[0].lit === undefined) {
+                parts[0].glue = true;
+                parts.unshift({ name: uniqueNameOnce(g, rows[0].markName), type: 're', re: reLiteral(rows[0].mark) });
+                return { indent, parts, src: rows.map(r => r.line), rows, cols: [rows[0].markName].concat(order) };
+            }
             return { indent, parts, src: rows.map(r => r.line), rows, cols: order };
         };
         // An optional cell must not shift the values after it (#513): an
@@ -6466,7 +6655,7 @@
         const exact = new Map();
         const toExact = r => {
             const present = r.col.names.filter(n => r.cells[n]);
-            const key = `${r.line.indent}|${r.col.set}|${present.join(',')}|${pinKey(r, present)}`;
+            const key = `${r.line.indent}|${r.mark || ''}|${r.col.set}|${present.join(',')}|${pinKey(r, present)}`;
             if (!exact.has(key)) exact.set(key, { indent: r.line.indent, names: present, rows: [] });
             exact.get(key).rows.push(r);
         };
@@ -6607,6 +6796,41 @@
         own.forEach(tl => g2.lines.push(Object.assign(lineOut(tl), { doubt: true })));
         if (g2.lines.length > 1) g2.lines.forEach(markStart);
         return withRest(g.lines.length ? [g, g2] : g2);
+    }
+
+    /**
+     * markFlags splits a mark glued to the first value of some rows of a
+     * header table off it (#600 item 4): "*Gi0/1" among " Gi0/2" rows, the
+     * mark in the space before the column. Read as part of the value, it
+     * made "*Gi0/1" a port no other output names so. The mark ("*", "#",
+     * ">", "+" or "!", one character, then a letter or digit) is the
+     * row's flag: a field of its own (flag), captured glued before the
+     * value. It needs rows with no mark whose line is indented one more
+     * space than the marked rows' (their first value starts where the
+     * marked value's does after its mark), in any sample of the table, so a
+     * value that starts with the character in every row stays whole.
+     */
+    function markFlags(cols) {
+        const firstOf = (r, c) => c.names.find(n => r.cells[n] && r.cells[n].length);
+        const marked = [];
+        const plain = new Set();
+        cols.forEach(c => c.rows.forEach(r => {
+            const n = firstOf(r, c);
+            if (!n) return;
+            const v = r.cells[n][0];
+            const t0 = r.line.tokens[0];
+            if (/^[*#>+!][A-Za-z0-9]/.test(v) && t0 && t0.text === v && t0.start === r.line.indent.length) marked.push({ r, c, n });
+            else if (!/^[*#>+!]/.test(v)) plain.add(r.line.indent.length);
+        }));
+        marked.forEach(({ r, c, n }) => {
+            if (!plain.has(r.line.indent.length + 1)) return;
+            const name = c.names.includes('flag') ? `${n}_flag` : 'flag';
+            const v = r.cells[n];
+            r.mark = v[0][0];
+            r.markName = name;
+            r.cells[n] = [v[0].slice(1)].concat(v.slice(1));
+            r.cells[name] = [r.mark];
+        });
     }
 
     /**
