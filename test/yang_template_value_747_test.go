@@ -383,3 +383,52 @@ jumbo {{ mtu | set(99999) }}
 </group>`, one("b 5\nmtu 99999\n"), km747(), "E system.limits mtu "+mtuOut+" in item 0 @Default_Input:2")
 	})
 }
+
+// #747 review round 2, item 1: a macro computing from the field's value
+// after a set() line matched is no template value unless it is the
+// set() (or let()) argument itself: no note.
+func TestYANGTemplateValueMacroAfterSet(t *testing.T) {
+	tpl := `<macro>
+def m(d):
+    d["mtu"] = d["mtu"] * 1000
+    return d
+</macro>
+<group name="system.limits" yang="km:system/limits" macro="m">
+b {{ b | to_int }}
+mtu {{ mtu | to_int }}
+jumbo {{ mtu | set(99) }}
+</group>`
+	want747(t, tpl, one("b 5\nmtu 50\njumbo\n"), km747(), "E system.limits mtu "+mtuOut+" in item 0 @:0")
+}
+
+// #747 review round 2, item 2: a path key under "**" is judged by its
+// segment's variable, as without "**".
+func TestYANGTemplateValuePathKeyMerge(t *testing.T) {
+	for _, tc := range []struct{ name, tpl, in, want string }{
+		{"set()", `<group name="system.limits.lim.{{ id }}**" yang="km:system/limits/lim">
+v {{ v | to_int }}
+ {{ id | set(999) }}
+</group>`, "v 5\n", "E system.limits.lim.{{ id }}** id Field 'id' value is out of range" + tv747Note + " @:0"},
+		{"two records", `<group name="system.limits.lim.{{ id }}**" yang="km:system/limits/lim">
+v {{ v | to_int }}
+ {{ id | set(999) }}
+</group>`, "v 5\nv 6\n", "E system.limits.lim.{{ id }}** id Field 'id' value is out of range" + tv747Note + " @:0"},
+		{"a renamed key", `<group name="system.limits.lim.{{ y }}**" yang="km:system/limits/lim">
+v {{ v | to_int }}
+ {{ y | set(999) }}
+</group>`, "v 5\n", "E system.limits.lim.{{ y }}** id Field 'id' value is out of range" + tv747Note + " @:0"},
+		{"one key of two", `<group name="system.limits.two.{{ a }}.{{ c }}**" yang="km:system/limits/two">
+t {{ a | to_int }} {{ v | to_int }}
+ {{ c | set(999) }}
+</group>`, "t 3 5\n", "E system.limits.two.{{ a }}.{{ c }}** c Field 'c' value is out of range" + tv747Note + " @:0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want747(t, tc.tpl, one(tc.in), km747(), tc.want)
+		})
+	}
+	t.Run("captured keeps its line", func(t *testing.T) {
+		want747(t, `<group name="system.limits.two.{{ x }}.{{ y }}**" yang="km:system/limits/two">
+t {{ x | to_int }} {{ y | to_int }}
+</group>`, one("t 300 7\n"), km747(), "E system.limits.two.{{ x }}.{{ y }}** a Field 'a' value is out of range @Default_Input:1")
+	})
+}

@@ -754,19 +754,37 @@ func (tv *templateValues) judge(rec *smRecord, name string, v interface{}) tvKin
 		return tvUnknown
 	}
 	// A set() or let() line beside a capture of the field: the
-	// template's, unless a capture holds v.
+	// template's when v is that set() or let()'s argument and no capture
+	// holds v. Any other value was computed (a macro scaling what the
+	// line held): not known to be the template's.
+	argument := false
 	for _, m := range rec.matches {
 		if _, has := m.vars[name]; !has {
 			continue
 		}
 		if pv := patternVar(m, name); pv != nil && (pv.HasSet || letsValue(pv)) {
+			argument = argument || setsValue(pv, v)
 			continue
 		}
 		if m.holds(name, v, false) {
 			return tvUnknown
 		}
 	}
+	if !argument {
+		return tvUnknown
+	}
 	return tvTemplate
+}
+
+// setsValue reports whether a set() or one-argument let() of v gives the
+// value x: its argument, read as x's type, is x.
+func setsValue(v *pattern.MatchVariable, x interface{}) bool {
+	for _, c := range v.Calls().All {
+		if (c.Name == "set" || c.Name == "let" && len(c.Args) == 1 && len(c.Kwargs) == 0) && len(c.Strs) > 0 && textIs(c.Strs[0], x, false) {
+			return true
+		}
+	}
+	return false
 }
 
 // pathVar is, for a finding about field of holder (a record with its path
@@ -781,35 +799,59 @@ func (tv *templateValues) pathVar(holder, node map[string]interface{}, field str
 	if slices.Contains(restored, field) {
 		return field, true
 	}
-	wr := tv.writer(node)
-	if wr == nil || wr.group == nil {
-		return "", false
-	}
-	for _, name := range restored {
-		for _, pk := range tv.r.yangPathKeys[wr.group][name] {
-			if pk.Own && pk.Leaf != nil && pk.Leaf.Name == field {
-				return name, true
+	for _, wr := range tv.writes(node) {
+		if wr.group == nil {
+			continue
+		}
+		for _, name := range restored {
+			for _, pk := range tv.r.yangPathKeys[wr.group][name] {
+				if pk.Own && pk.Leaf != nil && pk.Leaf.Name == field {
+					return name, true
+				}
 			}
 		}
 	}
 	return "", false
 }
 
-// pathKey judges a path key by its segment's variable name, of the
-// record that saved node: one no match of it captured is the
-// template's (a set(), a default()); a captured one keeps its line. Only
-// a segment of the saving group's own path counts: a literal segment
-// another group's check put back as the key (#744) is #740's, and keeps
-// its own message.
+// pathKey judges a path key by its segment's variable name, in the
+// records that saved node: one no match of them captured is the
+// template's (a set(), a default()); a captured one keeps its line. A
+// "**" path merges several records into node: each that wrote there
+// counts. Only a segment of the saving group's own path counts: a literal
+// segment another group's check put back as the key (#744) is #740's, and
+// keeps its own message.
 func (tv *templateValues) pathKey(node map[string]interface{}, name string, v interface{}) tvKind {
-	wr := tv.writer(node)
-	if wr == nil || wr.rec == nil || wr.group == nil || len(wr.rec.matches) == 0 || !pathHasVar(wr.group.Name, name) {
+	var recs []*smRecord
+	add := func(wr *yangWrite) {
+		if wr == nil || wr.rec == nil || wr.group == nil || len(wr.rec.matches) == 0 || !pathHasVar(wr.group.Name, name) {
+			return
+		}
+		if !slices.Contains(recs, wr.rec) {
+			recs = append(recs, wr.rec)
+		}
+	}
+	for _, wr := range tv.writes(node) {
+		add(wr)
+	}
+	if len(recs) == 0 {
 		return tvUnknown
 	}
-	if tv.info(wr.rec).captured[name] {
-		return tvUnknown
+	kind := tvUnknown
+	for _, rec := range recs {
+		if tv.info(rec).captured[name] {
+			return tvUnknown
+		}
+		switch tv.judge(rec, name, v) {
+		case tvMoved:
+			kind = tvMoved
+		case tvTemplate:
+			if kind == tvUnknown {
+				kind = tvTemplate
+			}
+		}
 	}
-	return tv.judge(wr.rec, name, v)
+	return kind
 }
 
 // pathHasVar reports whether the group path path has a {{ name }}
@@ -823,9 +865,21 @@ func pathHasVar(path, name string) bool {
 	return false
 }
 
-// writer is the save that stored node as its record, or nil.
-func (tv *templateValues) writer(node map[string]interface{}) *yangWrite {
-	return tv.w.stored.at(node)
+// writes are the saves that wrote node: the one that stored it as its
+// record, then those that wrote its fields (a "**" merge's records), in
+// the order of their saves.
+func (tv *templateValues) writes(node map[string]interface{}) []*yangWrite {
+	var out []*yangWrite
+	if wr := tv.w.stored.at(node); wr != nil {
+		out = append(out, wr)
+	}
+	for _, wr := range tv.w.fields.at(node) {
+		if wr != nil && !slices.Contains(out, wr) {
+			out = append(out, wr)
+		}
+	}
+	slices.SortStableFunc(out[min(1, len(out)):], func(a, b *yangWrite) int { return a.seq - b.seq })
+	return out
 }
 
 // tuple reports whether every leaf of a key or unique constraint (paths,
