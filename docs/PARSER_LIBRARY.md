@@ -766,7 +766,9 @@ A skeleton key isn't a value of the place, because a bound path owns it. Only ke
 - groups bound to different nodes that reach the place;
 - a bound path through it that names another node there;
 - the schema's child of that name under the parent container;
-- an unbound group's static path that names it, or a path whose `yang=` names no node: neither names a node. An unbound `_` child that merges into its bound parent's place, or a child whose path passes through it, takes that parent's node.
+- an unbound group's static path that names it, or a path whose `yang=` names no node: neither names a node. An unbound child under a bound parent takes the node the parent's schema gives its path, at any depth (its own place for a `_` child, a list's key segment an entry of it); only a path the schema can't resolve names no node.
+
+Other groups' paths are candidates only at the place a dynamic key led to: a path that ends above the place is not a candidate at it.
 
 A dict a bound group stored as its record has that group's node. A literal key that #740 reads as a list key under a bound group has that list's entry node. Nothing is skipped because a place, or the last writer of a key, is covered: the decision is made per value.
 
@@ -777,7 +779,8 @@ A dict a bound group stored as its record has that group's node. A literal key t
 A segment stands for a schema node when it, and every segment after it up to the place, name the node's data ancestors in order. `_` segments, which merge, are left out. The place stands for the bound node; for a list bound with a key segment last, the segment before it stands for the list's map. A dynamic or `_anonymous_` segment, or another name, ends the match.
 
 **Keys and leaves.**
-- A scalar at a dynamic key that names a leaf of the parent container is that leaf's value, and is checked as the leaf.
+- A scalar at a dynamic key that names a leaf of the parent container is that leaf's value, and is checked as the leaf. One at a key the parent doesn't define is "not defined in YANG schema".
+- The items another group's `itemize` puts in a leaf-list of a bound node (the place's key, a static last segment, names it) are checked as elements of that leaf-list.
 - At a dynamic or literal list-key segment, each entry is checked with the key its path holds, as the bound group's own records are. An entry without the key leaf gets the path key put back as it, so its type is checked, at the line that captured the key. An entry that holds the key leaf is checked with the value it holds, and the path key on its own; when both are valid but differ, #740's error is given (`List key 'id' is '3', but the path segment '2' keys this entry in the output; …`).
 
 **How findings read.** A kept finding says where it is in the output and names the group that saved the value (`(unbound)` for a group without `yang=`). It has a line only under the line rule above. It is filed under the bound group whose path the place is on. A template with no bound group behaves as before, and the walk is linear in the output.

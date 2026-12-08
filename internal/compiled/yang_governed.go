@@ -253,9 +253,9 @@ func (r *Runtime) noteClaims(w *yangWrites, tg *treeGroup, gg *govGroup) {
 				c.node, c.nodePath = gg.aligned[i].ID, gg.aligned[i].Path
 			}
 			if gg == nil && !full {
-				// An unbound child's path through its bound parent's own
-				// place: its records are in the parent's, of its node.
-				c.node = r.mergedNode(tg, path)
+				// An unbound child's path under its bound parent: the
+				// node the parent's schema gives it there.
+				c.node = r.childNode(tg, path)
 			}
 			if !full {
 				for _, n := range tg.path[i+1:] {
@@ -273,7 +273,7 @@ func (r *Runtime) noteClaims(w *yangWrites, tg *treeGroup, gg *govGroup) {
 			} else if gg == nil {
 				c.litNode = r.litEntryNode(tg)
 				if c.litNode == 0 {
-					c.litNode = r.mergedNode(tg, ownPath)
+					c.litNode = r.childNode(tg, ownPath)
 				}
 			}
 			w.claims[path] = append(list, c)
@@ -290,6 +290,8 @@ type govAt struct {
 	where   string
 	path    string
 	claimed []govCand
+	// dyn is set once the path took a dynamic segment's key.
+	dyn bool
 }
 
 func joinWhere(where, key string) string {
@@ -305,11 +307,11 @@ func appendDicts(next []govAt, v interface{}, at govAt, key string) []govAt {
 	where, path := joinWhere(at.where, key), joinWhere(at.path, key)
 	switch x := v.(type) {
 	case map[string]interface{}:
-		next = append(next, govAt{x, where, path, at.claimed})
+		next = append(next, govAt{x, where, path, at.claimed, at.dyn})
 	case []interface{}:
 		for i, item := range x {
 			if m, ok := item.(map[string]interface{}); ok {
-				next = append(next, govAt{m, fmt.Sprintf("%s[%d]", where, i), path, at.claimed})
+				next = append(next, govAt{m, fmt.Sprintf("%s[%d]", where, i), path, at.claimed, at.dyn})
 			}
 		}
 	}
@@ -399,7 +401,11 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 						continue
 					}
 					at := at
-					if dynamic {
+					at.dyn = at.dyn || dynamic
+					if last && at.dyn {
+						// The other groups' static paths at the place a
+						// dynamic key led to (a path that ends above the
+						// place is no candidate at it).
 						skip, claimed := r.dynamicClaim(w, gg, joinWhere(at.path, k))
 						if skip {
 							// A group bound to another node saves at that
@@ -562,6 +568,23 @@ func (r *Runtime) judgePlace(w *yangWrites, gp *govPlace, acc *govResults) []*af
 	}
 	single := len(nodes) == 1 && !nodes[0]
 	gg0 := gp.groups[0]
+	leafParent := ""
+	if leaf != "" {
+		leafParent = gp.parent.Path
+	} else if gg0.lastVar == "" && (gg0.kind == "container" || gg0.kind == "list") {
+		// The bound node's own leaf-list (or leaf) the place's key, the
+		// path's last (static) segment, names: an itemize there writes
+		// its values. (A dynamic last segment's keys are entries' keys.)
+		if kind, _, path := r.yangValidator.ChildOf(gg0.yang, gp.key); kind == "leaf" || kind == "leaf-list" {
+			leaf, leafParent = path, gg0.yang
+		}
+	}
+	undefined := false // a dynamic key the parent container doesn't define
+	if gp.parent != nil && leaf == "" {
+		if kind, _, _ := r.yangValidator.ChildOf(gp.parent.Path, gp.key); kind == "" {
+			undefined = true
+		}
+	}
 
 	// The values: the dicts (the value, a list's dict entries, and the
 	// dicts under the skeleton's '_' keys of those, which merge into
@@ -648,7 +671,9 @@ func (r *Runtime) judgePlace(w *yangWrites, gp *govPlace, acc *govResults) []*af
 	for _, sc := range scalars {
 		switch {
 		case leaf != "":
-			r.checkAsLeaf(w, gg0, gp, leaf, sc.v, sc.by, acc)
+			r.checkAsLeaf(w, gg0, gp, leafParent, leaf, sc.where, sc.v, sc.by, acc)
+		case undefined:
+			r.notDefined(w, gg0, gp, sc.v, sc.by, acc)
 		case single && (gg0.kind == "container" || gg0.kind == "list"):
 			r.notRecord(w, gg0, sc.where, gp.input, sc.v, sc.by, acc)
 		case !single:
@@ -1187,11 +1212,16 @@ func (r *Runtime) scalarAbove(w *yangWrites, gg *govGroup, anc *yang.Ancestor, m
 	r.addGovFinding(r.govKey(w, gg), &yang.ValidationError{GroupName: gg.cg.Name, Path: gg.yang, Message: msg}, true)
 }
 
-// checkAsLeaf checks v, at a dynamic key of gp that names a leaf (or
-// leaf-list) leafPath of the parent container, as that leaf's value.
-func (r *Runtime) checkAsLeaf(w *yangWrites, gg *govGroup, gp *govPlace, leafPath string, v interface{}, by *yangWrite, acc *govResults) {
-	parent := gp.parent.Path
-	probe := map[string]interface{}{gp.key: v}
+// checkAsLeaf checks v, at gp, whose key names the leaf (or leaf-list)
+// leafPath of the container parent (the parent a dynamic key is under,
+// or the bound node an itemize writes the leaf-list of), as that leaf's
+// value (an element of a leaf-list).
+func (r *Runtime) checkAsLeaf(w *yangWrites, gg *govGroup, gp *govPlace, parent, leafPath, where string, v interface{}, by *yangWrite, acc *govResults) {
+	var val interface{} = v
+	if r.yangValidator.NodeKind(leafPath) == "leaf-list" {
+		val = []interface{}{v} // an element of it
+	}
+	probe := map[string]interface{}{gp.key: val}
 	res := r.yangValidator.ValidateRecordsWith(probe, parent, gg.cg.Name, yang.RecordOptions{Counted: true, Shaped: true, OneInstance: true})
 	out := &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{}}
 	for i, list := range [][]*yang.ValidationError{res.Errors, res.Warnings} {
@@ -1199,7 +1229,9 @@ func (r *Runtime) checkAsLeaf(w *yangWrites, gg *govGroup, gp *govPlace, leafPat
 			if e.Field != gp.key || e.Holder() == nil || mapID(e.Holder()) != mapID(probe) {
 				continue
 			}
-			ve := &yang.ValidationError{GroupName: gg.cg.Name, Path: leafPath, Field: e.Field, Message: e.Message + fmt.Sprintf("; at '%s' in the output%s", gp.where, ofInput(gp.input))}
+			// The probe's one element is the item at where.
+			m := strings.Replace(e.Message, "leaf-list element [0]", "leaf-list element", 1)
+			ve := &yang.ValidationError{GroupName: gg.cg.Name, Path: leafPath, Field: e.Field, Message: m + fmt.Sprintf("; at '%s' in the output%s", where, ofInput(gp.input))}
 			if by != nil && by.group != nil {
 				ve.Message += ", saved by " + govGroupName(by.group)
 			}
@@ -1219,27 +1251,60 @@ func (r *Runtime) checkAsLeaf(w *yangWrites, gg *govGroup, gp *govPlace, leafPat
 	}
 }
 
-// mergedNode is the node of the nearest bound group above tg, an unbound
-// group whose path ends at or goes through ownPath, when that group's own
-// place is ownPath (a '_' child merges its records into the bound
-// group's; a child's records are in the bound group's), or 0.
-func (r *Runtime) mergedNode(tg *treeGroup, ownPath string) uintptr {
+// childNode is the node at path, which tg's path (an unbound group's)
+// ends at or goes through, as the nearest bound group above tg places it:
+// that group's node when path is its own place (a '_' child merges into
+// it), else the node its schema gives the keys below its place (a list's
+// key segment an entry of it), at any depth; 0 when path isn't below it
+// or the schema has no node there.
+func (r *Runtime) childNode(tg *treeGroup, path string) uintptr {
 	for x := tg.parent; x != nil; x = x.parent {
-		if x.yang != "" {
-			var keys []string
-			for _, s := range x.path {
-				if k := strings.TrimRight(s, "*"); k != "_" {
-					keys = append(keys, k)
+		if x.yang == "" {
+			if x.abs {
+				return 0
+			}
+			continue
+		}
+		var keys []string
+		for _, s := range x.path {
+			if k := strings.TrimRight(s, "*"); k != "_" {
+				keys = append(keys, k)
+			}
+		}
+		own := strings.Join(keys, ".")
+		if path == own {
+			return r.yangValidator.SchemaNodeID(x.yang)
+		}
+		if !strings.HasPrefix(path, own+".") {
+			return 0
+		}
+		node, kind := x.yang, r.yangValidator.NodeKind(x.yang)
+		entry := false // at a list's entry (its key segment taken)
+		for _, k := range strings.Split(strings.TrimPrefix(path, own+"."), ".") {
+			if kind == "list" && !entry {
+				if ck, _, _ := r.yangValidator.ChildOf(node, k); ck == "" {
+					entry = true // a key segment: an entry of the list
+					continue
 				}
 			}
-			if strings.Join(keys, ".") == ownPath {
-				return r.yangValidator.SchemaNodeID(x.yang)
+			ck, _, cp := r.yangValidator.ChildOf(node, k)
+			if ck != "container" && ck != "list" {
+				return 0
 			}
-			return 0
+			node, kind, entry = cp, ck, false
 		}
-		if x.abs {
-			return 0
-		}
+		return r.yangValidator.SchemaNodeID(node)
 	}
 	return 0
+}
+
+// notDefined reports v, a scalar at a dynamic key of gp that the parent
+// container doesn't define: not defined in the schema, as the parent's
+// check would say.
+func (r *Runtime) notDefined(w *yangWrites, gg *govGroup, gp *govPlace, v interface{}, by *yangWrite, acc *govResults) {
+	msg := fmt.Sprintf("Field '%s' not defined in YANG schema; at '%s' in the output%s (%s)", gp.key, gp.where, ofInput(gp.input), shownValue(v))
+	if by != nil && by.group != nil {
+		msg += ", saved by " + govGroupName(by.group)
+	}
+	acc.add(r.govKey(w, gg), &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{{GroupName: gg.cg.Name, Path: gp.parent.Path, Field: gp.key, Message: msg}}})
 }
