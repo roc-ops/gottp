@@ -723,3 +723,47 @@ host {{ name }}
 	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  if Gi1 rx 99999\n"}})
 	wantGroupFindingAt(t, res, "system", "rx", "out of range", 2)
 }
+
+// Round 4: one variable in several key segments fills each of those keys
+// in the output, and is checked against each key leaf, each finding at
+// the line that captured it.
+func TestGate2DynamicPathVarOneVarSeveralKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name, template, group string
+	}{
+		{"named otherwise", `<group name="la.{{ n }}.lb.{{ n }}.c" yang="` + pvSys + `/la/lb/c">
+r {{ n }} x {{ x | to_int }}
+</group>
+`, "la.{{ n }}.lb.{{ n }}.c"},
+		{"named as the keys", `<group name="la.{{ name }}.lb.{{ name }}.c" yang="` + pvSys + `/la/lb/c">
+r {{ name }} x {{ x | to_int }}
+</group>
+`, "la.{{ name }}.lb.{{ name }}.c"},
+		{"bound list's own key too", `<group name="la.{{ name }}.lb.{{ name }}" yang="` + pvSys + `/la/lb">
+r {{ name }} x {{ x | to_int }}
+</group>
+`, "la.{{ name }}.lb.{{ name }}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpl := tc.template
+			if strings.HasSuffix(tc.group, "}}") {
+				// lb holds no x: capture only the key.
+				tmpl = strings.Replace(tmpl, " x {{ x | to_int }}", "", 1)
+			}
+			res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "r A1 x 5\n"}})
+			wantGroupFindingAt(t, res, tc.group, "name", "B.*", 1)
+			res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "r B1 x 5\n"}})
+			wantGroupFindingAt(t, res, tc.group, "name", "A.*", 1)
+		})
+	}
+	// An ancestor's key and the bound list's own key (idx, uint8).
+	tmpl := `<group name="iface.{{ name }}.sub.{{ name }}" yang="` + pvSys + `/iface/sub">
+if {{ name }} v {{ v | to_int }}
+</group>
+`
+	const g = "iface.{{ name }}.sub.{{ name }}"
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "if Gi1 v 5\n"}})
+	wantGroupFindingAt(t, res, g, "idx", "Field 'idx'", 1)
+	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "if 3 v 5\n"}})
+	wantGroupFindingAt(t, res, g, "name", "Gi.*", 1)
+}
