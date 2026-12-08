@@ -79,14 +79,16 @@ func (v *Validator) PathVarChecked(yangPath, name string) bool {
 
 // PathKey is the key leaf a path variable's segment is the key of
 // (PathVarPlan): of a list above the bound node, or (Own) of the bound
-// list itself when the variable is named otherwise than its key.
+// list itself.
 type PathKey struct {
 	Leaf *yang.Entry
 	Own  bool
 }
 
-// PathKeys maps a group's path variables to their PathKey.
-type PathKeys map[string]PathKey
+// PathKeys maps a group's path variables to the keys their segments fill,
+// one for each key segment the variable is (a variable in two key
+// segments fills both keys, and is checked against each).
+type PathKeys map[string][]PathKey
 
 // PathStep is one step from a data node down to a node under it: the key
 // of a map, and the index in the list there (-1 for no list).
@@ -114,10 +116,10 @@ func wholeVar(seg string) string {
 // container is its name's segment, and a list its name's segment
 // followed by its key's (the bound list may also be its name's segment
 // alone). Each segment that is one variable and the key of a list with
-// one key is mapped to that key leaf, whatever the variable's name: for a
-// list above the node always, for the bound list when the variable isn't
-// named as the key (Own). When the path doesn't match the schema exactly,
-// it returns nil: no variable is mapped (#713).
+// one key is mapped to that key leaf, whatever the variable's name, for a
+// list above the node and for the bound list (Own); a variable in several
+// key segments is mapped to each of their keys. When the path doesn't
+// match the schema exactly, it returns nil: no variable is mapped (#713).
 func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
 	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
 	if err != nil || entry == nil {
@@ -136,12 +138,12 @@ func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
 		switch {
 		case e.IsList() && i >= 1 && names[i-1] == e.Name:
 			if k := keyNames(e); len(k) == 1 {
-				if name := wholeVar(names[i]); name != "" && (e != entry || name != k[0]) {
+				if name := wholeVar(names[i]); name != "" {
 					if leaf, ok := lookupChild(e, k[0]); ok {
 						if out == nil {
 							out = PathKeys{}
 						}
-						out[name] = PathKey{Leaf: leaf, Own: e == entry}
+						out[name] = append(out[name], PathKey{Leaf: leaf, Own: e == entry})
 					}
 				}
 			}
@@ -217,12 +219,14 @@ type keyCheck struct {
 
 // pathVarRecord returns rec, the record of item item, as it is validated:
 // each path value put back (RecordOptions.PathVar) read as the key it is
-// in the output (keyValue), and those the path places at a list's key
-// (PathKeys) taken out of it, a list above the node's to be checked
-// against its key leaf (keyChecks, checkKeys), the bound list's set as
-// its key leaf (renamed) unless the record holds the key leaf already
+// in the output (keyValue). One the path places at keys (PathKeys) is
+// checked against each list above the node's key leaf (keyChecks,
+// checkKeys), and is the bound list's key leaf when its segment is that
+// list's key: kept as the record's field when named as the key, else set
+// as the key leaf (renamed) unless the record holds the key leaf already
 // (with another value, the variable stays as it is: not a field the node
-// defines). It is a copy, or rec when nothing changes.
+// defines). A path value at no bound list key is taken out of the record.
+// It is a copy, or rec when nothing changes.
 func (w *walker) pathVarRecord(item int, rec map[string]interface{}, entry *yang.Entry) map[string]interface{} {
 	if w.pathVar == nil || entry == nil {
 		return rec
@@ -251,18 +255,32 @@ func (w *walker) pathVarRecord(item int, rec map[string]interface{}, entry *yang
 			continue
 		}
 		str := call.Str(val)
-		if pk, ok := w.pathKeys[name]; ok {
-			kv := w.v.leafKeyValue(str, pk.Leaf)
-			if !pk.Own {
-				edit()
-				delete(out, name)
+		if pks := w.pathKeys[name]; len(pks) > 0 {
+			var ownKey *yang.Entry
+			for _, pk := range pks {
+				if pk.Own {
+					ownKey = pk.Leaf
+					continue
+				}
 				if w.keyChecks == nil {
 					w.keyChecks = map[int][]keyCheck{}
 				}
-				w.keyChecks[item] = append(w.keyChecks[item], keyCheck{name: name, leaf: pk.Leaf, value: kv})
+				w.keyChecks[item] = append(w.keyChecks[item], keyCheck{name: name, leaf: pk.Leaf, value: w.v.leafKeyValue(str, pk.Leaf)})
+			}
+			if ownKey == nil {
+				edit()
+				delete(out, name)
 				continue
 			}
-			key := pk.Leaf.Name
+			kv := w.v.leafKeyValue(str, ownKey)
+			key := ownKey.Name
+			if key == name {
+				if !sameScalar(kv, val) {
+					edit()
+					out[name] = kv
+				}
+				continue
+			}
 			if own, has := rec[key]; has {
 				if call.Str(own) == str {
 					edit()

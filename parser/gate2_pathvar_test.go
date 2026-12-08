@@ -745,14 +745,14 @@ r {{ name }} x {{ x | to_int }}
 `, "la.{{ name }}.lb.{{ name }}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tmpl := tc.template
+			tmpl, x := tc.template, " x 5"
 			if strings.HasSuffix(tc.group, "}}") {
 				// lb holds no x: capture only the key.
-				tmpl = strings.Replace(tmpl, " x {{ x | to_int }}", "", 1)
+				tmpl, x = strings.Replace(tmpl, " x {{ x | to_int }}", "", 1), ""
 			}
-			res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "r A1 x 5\n"}})
+			res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "r A1" + x + "\n"}})
 			wantGroupFindingAt(t, res, tc.group, "name", "B.*", 1)
-			res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "r B1 x 5\n"}})
+			res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "r B1" + x + "\n"}})
 			wantGroupFindingAt(t, res, tc.group, "name", "A.*", 1)
 		})
 	}
