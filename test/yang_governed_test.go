@@ -258,7 +258,7 @@ k {{ k }} bx {{ b | to_int }}
 	t.Run("the key another bound path goes through", func(t *testing.T) {
 		wantAfter(t, tpl, "n x b 5\nk wide bx 99999\nk y bx 99999\n",
 			"E system.{{ name }} b "+afterOut+"; at 'system.y' in the output of input 'Default_Input', saved by group 'system.{{ k }}' (unbound) @Default_Input:3",
-			"W system.{{ name }}  'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.{{ k }}' (unbound), is: 'am:system/limits' (the node of group 'system.{{ name }}') or a path through it of group 'system.wide.lim*'; bind the group that saved it, or give it a path of its own @:0")
+			"W system.{{ name }}  'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.{{ k }}' (unbound), is: 'am:system/limits' (the node of group 'system.{{ name }}') or 'am:system/wide' (the node the path of group 'system.wide.lim*' names there); bind the group that saved it, or give it a path of its own @:0")
 	})
 	t.Run("valid without it", func(t *testing.T) {
 		wantAfter(t, tpl, "n x b 5\nk y bx 7\n")
@@ -275,4 +275,67 @@ n {{ name }} b {{ b | to_int }}
 c {{ c }}
 </group>`, "n x b 5\nc hello\n",
 		"W system.{{ name }}  'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the value there is: 'am:system/limits' (the node of group 'system.{{ name }}') or a path through it of group 'system.wide.x' (unbound); give the groups that save there paths of their own @:0")
+}
+
+// #742 round 3, A: a bound group's path through a dynamic segment's key
+// names the node there (its aligned node): with no unbound group there,
+// the key is that group's (checked below it), or, when it names the
+// dynamic group's own node, checked as it.
+func TestYANGGovernedBoundPassThrough(t *testing.T) {
+	limits := `<group name="system.{{ name }}" yang="am:system/limits">
+n {{ name }} b {{ b | to_int }}
+</group>
+`
+	t.Run("another node's path through it: valid", func(t *testing.T) {
+		tpl := limits + `<group name="system.wide.lim*" yang="am:system/wide/lim">
+v {{ v | to_int }}
+</group>`
+		wantAfter(t, tpl, "n x b 5\nv 3\n")
+		wantAfter(t, tpl, "v 3\n")
+	})
+	same := limits + `<group name="system.limits.lim*" yang="am:system/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>`
+	t.Run("the same node's path through it: valid", func(t *testing.T) {
+		wantAfter(t, same, "n x b 5\nid 1 v 3\n")
+		wantAfter(t, same, "id 1 v 3\n")
+	})
+	t.Run("an unbound group's path there too: the node can't be told", func(t *testing.T) {
+		// The unbound path names no node: the value there is not
+		// guessed to be limits (round 1), it is reported unchecked.
+		wantAfter(t, same+`
+<group name="system.limits._">
+bx {{ b | to_int }}
+</group>`, "id 1 v 3\nbx 99999\n",
+			"W system.{{ name }}  'system.limits' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the value there is: 'am:system/limits' (the node of group 'system.{{ name }}') or the path of group 'system.limits._' (unbound); give the groups that save there paths of their own @:0")
+	})
+}
+
+// #742 round 3, B and D: at a dynamic list-key segment the key the path
+// holds is checked as the key leaf, and an entry that holds the key leaf
+// with another value is reported; the same value read as the leaf's type
+// ("03" and 3) agrees.
+func TestYANGGovernedHeldListKey(t *testing.T) {
+	tpl := `<group name="system.limits.lim.{{ id }}" yang="am:system/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+<group name="system.limits.lim.{{ x }}">
+idx {{ x }} id {{ id | to_int }} v {{ v | to_int }}
+</group>`
+	const by = " in the output of input 'Default_Input', saved by group 'system.limits.lim.{{ x }}' (unbound)"
+	t.Run("agrees", func(t *testing.T) {
+		wantAfter(t, tpl, "id 1 v 5\nidx 3 id 3 v 7\n")
+	})
+	t.Run("agrees as the leaf's type", func(t *testing.T) {
+		wantAfter(t, tpl, "id 1 v 5\nidx 03 id 3 v 7\n")
+	})
+	t.Run("disagrees", func(t *testing.T) {
+		wantAfter(t, tpl, "id 1 v 5\nidx 2 id 3 v 7\n",
+			"E system.limits.lim.{{ id }} id List key 'id' is '3', but the path segment '2' keys this entry in the output; at 'system.limits.lim.2'"+by+" @Default_Input:2")
+	})
+	t.Run("an out-of-range key that disagrees", func(t *testing.T) {
+		wantAfter(t, tpl, "id 1 v 5\nidx 300 id 3 v 7\n",
+			"E system.limits.lim.{{ id }} id Field 'id' value is out of range; at 'system.limits.lim.300'"+by+" @:0",
+			"E system.limits.lim.{{ id }} id List key 'id' is '3', but the path segment '300' keys this entry in the output; at 'system.limits.lim.300'"+by+" @Default_Input:2")
+	})
 }

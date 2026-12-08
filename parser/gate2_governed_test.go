@@ -200,3 +200,63 @@ host {{ name }}
 	res = gate2(t, fixture{template: tmpl, schema: schema, samples: map[string]string{"a": "n x b 5\nhost r1\n  k y bx 7\n"}})
 	wantGate2Pass(t, res)
 }
+
+// #742 round 3, A: a bound group's path through a dynamic segment's key
+// names the node there; with no unbound group there, valid output passes.
+func TestGate2GovernedBoundPassThrough(t *testing.T) {
+	schema := `module example-os-1-2-3-a-show-interfaces-brief {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:example-os:1-2-3-a:show-interfaces-brief";
+  prefix sib;
+  revision 2026-12-01;
+  container system {
+    config false;
+    leaf name { type string; }
+    container limits { leaf b { type int16; } list lim { key id; leaf id { type uint8; } leaf v { type int16; } } }
+    container wide { list lim { key v; leaf v { type int16; } } }
+  }
+}
+`
+	dyn := `<group name="system.{{ name }}" yang="` + afterSys + `/limits">
+n {{ name }} b {{ b | to_int }}
+</group>
+`
+	for _, tc := range []struct{ tmpl, sample string }{
+		{dyn + `<group name="system.wide.lim*" yang="` + afterSys + `/wide/lim">
+v {{ v | to_int }}
+</group>
+`, "n x b 5\nv 3\n"},
+		{dyn + `<group name="system.wide.lim*" yang="` + afterSys + `/wide/lim">
+v {{ v | to_int }}
+</group>
+`, "v 3\n"},
+		{dyn + `<group name="system.limits.lim*" yang="` + afterSys + `/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+`, "n x b 5\nid 1 v 3\n"},
+	} {
+		res := gate2(t, fixture{template: tc.tmpl, schema: schema, samples: map[string]string{"a": tc.sample}})
+		wantGate2Pass(t, res)
+	}
+}
+
+// #742 round 3, B: an unbound entry at a dynamic list-key segment that
+// holds the key leaf with another value than its key fails gate 2; the
+// key itself is type-checked.
+func TestGate2GovernedHeldListKey(t *testing.T) {
+	tmpl := `<group name="system.limits.lim.{{ id }}" yang="` + afterSys + `/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+<group name="top" yang="` + afterSys + `">
+host {{ name }}
+<group name="/system.limits.lim.{{ x }}">
+  idx {{ x }} id {{ id | to_int }} v {{ v | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: afterSchema, samples: map[string]string{"a": "id 1 v 5\nhost r1\n  idx 03 id 3 v 7\n"}})
+	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: tmpl, schema: afterSchema, samples: map[string]string{"a": "id 1 v 5\nhost r1\n  idx 300 id 3 v 7\n"}})
+	wantGroupFindingAt(t, res, "system.limits.lim.{{ id }}", "id", "List key 'id' is '3', but the path segment '300' keys this entry in the output", 3)
+	wantGroupFinding(t, res, "system.limits.lim.{{ id }}", "Field 'id' value is out of range; at 'system.limits.lim.300' in the output")
+}
