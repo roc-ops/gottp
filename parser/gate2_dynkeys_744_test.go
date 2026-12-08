@@ -294,3 +294,23 @@ k {{ k }} {{ a | to_int }} {{ c }} v {{ v | to_int }}
 	res := gate2(t, fixture{template: other, schema: wide, samples: map[string]string{"a": "k limits 1 x v 5\nhost r1\n  w 7\n"}})
 	wantOnlyFindings(t, res, "system.{{ k }}.two.{{ a }}.{{ c }}", "", map[string]int{"'system.wide.two.5.q' in the output of input 'Default_Input' can't be checked": 0})
 }
+
+// Review round 3: a single segment at a two-key list fills no key (#743),
+// but an unbound literal entry beside it is still the bound list's entry
+// for the governed pass (#748's one-segment rule), as before round 2.
+func TestGate2DynKeyOneSegmentUnboundLiteral(t *testing.T) {
+	const group = "system.limits.two.{{ a }}"
+	bound := dkGroup(group, "two", "t {{ a | to_int }} {{ c }} v {{ v | to_int }}")
+	tmpl := bound + dkTop("system.limits.two.5", "w {{ c }} {{ v | to_int }}")
+	wantGate2Pass(t, dkGate2(t, tmpl, "t 1 x v 5\nhost r1\n  w q 7\n"))
+	wantOnlyFindings(t, dkGate2(t, tmpl, "t 1 x v 5\nhost r1\n  w Q 7\n"), group, "c", map[string]int{`Field 'c' value "Q" does not match pattern`: 3})
+	bad := bound + dkTop("system.limits.two.500", "w {{ c }} {{ v | to_int }}")
+	wantOnlyFindings(t, dkGate2(t, bad, "t 1 x v 5\nhost r1\n  w q 7\n"), group, "a", map[string]int{"Field 'a' value is out of range; at 'system.limits.two.500' in the output": 0})
+	res := dkGate2(t, bound+dkTop("system.limits.two.5", "w {{ v }}"), "t 1 x v 5\nhost r1\n  w zz\n")
+	wantGroupFindingAt(t, res, group, "v", "Field 'v' has invalid type string, expected int16; at 'system.limits.two.5' in the output", 3)
+	wantGroupFindingAt(t, res, group, "v", "Field 'v' value is out of range; at 'system.limits.two.5' in the output", 3)
+	wantGroupFindingAt(t, res, group, "c", "List key 'c' is missing", 0)
+	if len(res.Failures) != 3 {
+		t.Fatalf("want three findings, got:\n%s", describe(res.Failures))
+	}
+}
