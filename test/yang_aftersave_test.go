@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/roc-ops/gottp"
 )
@@ -31,6 +32,7 @@ const afterMod = `module am {
       leaf p { type int16; }
       container inner { leaf b { type int16; } }
       list lim { key id; leaf id { type uint8; } leaf v { type int16; } }
+      list ul { key id; unique v; leaf id { type uint8; } leaf v { type int16; } }
     }
   }
 }
@@ -40,11 +42,17 @@ const afterMod = `module am {
 // @input:line"), sorted, from validating against afterMod.
 func wantAfter(t *testing.T, tpl, input string, want ...string) {
 	t.Helper()
+	wantAfterIn(t, tpl, one(input), want...)
+}
+
+// wantAfterIn is wantAfter with several inputs.
+func wantAfterIn(t *testing.T, tpl string, inputs gottp.Inputs, want ...string) {
+	t.Helper()
 	ct, err := gottp.CompileTemplate(tpl)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := ct.ParseWithValidation(one(input), nil, &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"am": afterMod}}})
+	res, err := ct.ParseWithValidation(inputs, nil, &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"am": afterMod}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +146,7 @@ lb {{ id | to_int }} {{ v | to_int }}
 </group>`
 	t.Run("two bound groups save id 1", func(t *testing.T) {
 		wantAfter(t, two, "la 1 5\nlb 1 6\n",
-			"W system.limits.lim*  1 of 2 entries of list 'lim' in the output repeat the key (id) of an earlier entry (first: item 1 repeats item 0, id=1); YANG requires them to differ @Default_Input:2")
+			"W system.limits.lim*  1 of 2 entries of list 'lim' in the output repeat the key (id) of an earlier entry (first: entry 1 repeats entry 0, id=1); YANG requires them to differ @Default_Input:2")
 	})
 	t.Run("different keys", func(t *testing.T) {
 		wantAfter(t, two, "la 1 5\nlb 2 6\n")
@@ -146,7 +154,7 @@ lb {{ id | to_int }} {{ v | to_int }}
 	t.Run("one group's repeats are its own check's", func(t *testing.T) {
 		wantAfter(t, two, "la 1 5\nla 1 6\nlb 2 6\n",
 			"W system.limits.lim*  1 of 2 records repeat the key (id) of an earlier record (first: item 1 repeats item 0, id=1); if the records are entries of one list instance, YANG requires them to differ @Default_Input:2",
-			"W system.limits.lim*  1 of 3 entries of list 'lim' in the output repeat the key (id) of an earlier entry (first: item 1 repeats item 0, id=1); YANG requires them to differ @Default_Input:2")
+			"W system.limits.lim*  1 of 3 entries of list 'lim' in the output repeat the key (id) of an earlier entry (first: entry 1 repeats entry 0, id=1); YANG requires them to differ @Default_Input:2")
 	})
 	t.Run("an unbound group's entry", func(t *testing.T) {
 		wantAfter(t, `<group name="system.limits.lim*" yang="am:system/limits/lim">
@@ -156,7 +164,7 @@ la {{ id | to_int }} {{ v | to_int }}
 lb {{ id | to_int }} {{ v | to_int }}
 </group>`, "la 1 5\nlb 1 99999\n",
 			"E system.limits.lim* v Field 'v' value is out of range in item 1 @Default_Input:2",
-			"W system.limits.lim*  1 of 2 entries of list 'lim' in the output repeat the key (id) of an earlier entry (first: item 1 repeats item 0, id=1); YANG requires them to differ @Default_Input:2")
+			"W system.limits.lim*  1 of 2 entries of list 'lim' in the output repeat the key (id) of an earlier entry (first: entry 1 repeats entry 0, id=1); YANG requires them to differ @Default_Input:2")
 	})
 }
 
@@ -298,5 +306,127 @@ m {{ mtu | to_int }}
 	}
 	if large > maxLarge {
 		t.Errorf("%d records took %v, more than %v", largeRows, large, maxLarge)
+	}
+}
+
+// #733 review A1: a key or unique value changed after the check that saw
+// every entry is compared again: the entries' keys as the output holds
+// them, at the line that changed the repeating one.
+func TestYANGKeyChangedAfterCheck(t *testing.T) {
+	const dup = "1 of 2 entries of list 'lim' in the output repeat the key (id) of an earlier entry (first: entry 1 repeats entry 0, id=1); YANG requires them to differ"
+	lim := `<group name="system.limits.lim*" yang="am:system/limits/lim">
+la {{ id | to_int }} {{ v | to_int }}
+</group>
+`
+	t.Run("an unbound '_' group changes a key", func(t *testing.T) {
+		// {"lim": [{"id": 1, "v": 5}, {"id": 1, "v": 6}]}
+		wantAfter(t, lim+`<group name="system.limits.lim._">
+lx {{ id | to_int }}
+</group>`, "la 1 5\nla 2 6\nlx 1\n", "W system.limits.lim*  "+dup+" @Default_Input:3")
+	})
+	t.Run("a bound '_' group changes a key", func(t *testing.T) {
+		wantAfter(t, lim+`<group name="system.limits.lim._" yang="am:system/limits/lim">
+lx {{ id | to_int }}
+</group>`, "la 1 5\nla 2 6\nlx 1\n", "W system.limits.lim*  "+dup+" @Default_Input:3")
+	})
+	t.Run("a unique value changed", func(t *testing.T) {
+		wantAfter(t, `<group name="system.limits.ul*" yang="am:system/limits/ul">
+la {{ id | to_int }} {{ v | to_int }}
+</group>
+<group name="system.limits.ul._">
+lx {{ v | to_int }}
+</group>`, "la 1 5\nla 2 6\nlx 5\n",
+			"W system.limits.ul*  1 of 2 entries of list 'ul' in the output repeat the unique (v) of an earlier entry (first: entry 1 repeats entry 0, v=5); YANG requires them to differ @Default_Input:3")
+	})
+	t.Run("per_template across inputs", func(t *testing.T) {
+		wantAfterIn(t, `<template results="per_template">`+lim+`<group name="system.limits.lim._">
+lx {{ id | to_int }}
+</group></template>`, gottp.Inputs{"In1": "la 1 5\n", "In2": "la 2 6\nlx 1\n"}, "W system.limits.lim*  "+dup+" @In2:2")
+	})
+	t.Run("a nested list under a bound container", func(t *testing.T) {
+		wantAfter(t, `<group name="system.limits" yang="am:system/limits">
+mtu {{ mtu | to_int }}
+<group name="lim*">
+  la {{ id | to_int }} {{ v | to_int }}
+</group>
+</group>
+<group name="system.limits.lim._">
+lx {{ id | to_int }}
+</group>`, "mtu 5\n  la 1 5\n  la 2 6\nlx 1\n",
+			"W system.limits lim List 'lim' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry 1 repeats entry 0, id=1); YANG requires them to differ @Default_Input:4")
+	})
+}
+
+// #733 review A2: a bound group's write counts as checked only at its own
+// path: one bound to system that puts name into limits isn't limits'
+// check.
+func TestYANGWriteCheckedAtOtherNode(t *testing.T) {
+	wantAfter(t, `<group name="system.limits" yang="am:system/limits">
+b {{ b | to_int }}
+</group>
+<group name="system.limits._" yang="am:system">
+nm {{ name }}
+</group>`, "b 5\nnm r1\n", "W system.limits name Field 'name' not defined in YANG schema @Default_Input:2")
+}
+
+// #733 review L1-L3: a bound group's own check names a value its child
+// group or its own later line changed at that line, and a nested list's
+// repeated key at the repeating entry's line, never the record's.
+func TestYANGOwnCheckLines(t *testing.T) {
+	t.Run("L1 its own '_' child changes the value", func(t *testing.T) {
+		wantAfter(t, `<group name="system.limits" yang="am:system/limits">
+b {{ b | to_int }}
+<group name="_">
+bx {{ b | to_int }}
+</group>
+</group>`, "b 5\nbx 99999\n", "E system.limits b "+afterOut+" in item 0 @Default_Input:2")
+	})
+	t.Run("L2 a merge_with_last line after a child", func(t *testing.T) {
+		wantAfter(t, `<group name="system.limits" yang="am:system/limits">
+b {{ b | to_int }}
+<group name="inner">
+  ib {{ b | to_int }}
+</group>
+bx {{ b | to_int }}
+</group>`, "b 5\n  ib 1\nbx 99999\n", "E system.limits b "+afterOut+" in item 0 @Default_Input:3")
+	})
+	t.Run("L3 an unbound nested list's repeated key", func(t *testing.T) {
+		wantAfter(t, `<group name="system.limits" yang="am:system/limits">
+mtu {{ mtu | to_int }}
+<group name="lim*">
+  la {{ id | to_int }} {{ v | to_int }}
+</group>
+</group>`, "mtu 5\n  la 1 5\n  la 1 6\n",
+			"W system.limits lim List 'lim' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry 1 repeats entry 0, id=1 in item 0); YANG requires them to differ @Default_Input:3")
+	})
+}
+
+// #733 review nit: the #722 shape is cut on a character boundary.
+func TestYANGTwoNullSegmentsShapeCutOnRune(t *testing.T) {
+	ct, err := gottp.CompileTemplate(`<group name="system._._" yang="am:system">
+name {{ name }}
+</group>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for pad := 0; pad < 3; pad++ {
+		res, err := ct.ParseWithValidation(one("name "+strings.Repeat("x", pad)+strings.Repeat("é", 150)+"\n"), nil, &gottp.ParseOptions{YANGModules: &gottp.YANGModules{Modules: map[string]string{"am": afterMod}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, vr := range res.ValidationResults {
+			for _, e := range vr.Warnings {
+				if strings.Contains(e.Message, "are not at 'system'") {
+					found = true
+					if !utf8.ValidString(e.Message) {
+						t.Errorf("pad %d: message is not valid UTF-8: %q", pad, e.Message)
+					}
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("pad %d: want the shape warning", pad)
+		}
 	}
 }
