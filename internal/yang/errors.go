@@ -35,6 +35,12 @@ type ValidationError struct {
 	node   *yang.Entry
 	holder map[string]interface{}
 	depth  int
+	// nesting is RecordOptions.Nesting of the validation that found it,
+	// and value the field's value as that validation saw it, printed,
+	// when scalar is set (a scalar value): DedupeResults compares them.
+	nesting int
+	value   string
+	scalar  bool
 	// secondary is set on a finding DedupeResults may drop as a copy
 	// (RecordOptions.Secondary).
 	secondary bool
