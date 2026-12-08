@@ -271,3 +271,194 @@ b {{ b | to_int }}
 	wantGate2Pass(t, res)
 	wantNoCount(t, res)
 }
+
+// #750 review 1: a bound "_anonymous_" group's count is not lost. The
+// check after the save of "_anonymous_" is a governed place, whose copy
+// of the count is dropped as one already reported: the records' copy
+// stays.
+func TestGate2CountAnonymous(t *testing.T) {
+	anon := `<group yang="` + lcSys + `">
+host {{ name }}
+</group>
+`
+	res := gate2(t, fixture{template: anon, schema: lcSchema, samples: map[string]string{"a": "host r1\n"}})
+	wantCount(t, res, "Field 'mport' has 0 entries, fewer than min-elements 2")
+	child := `<group yang="` + lcSys + `">
+host {{ name }}
+<group name="mport*">
+  port {{ id | to_int }}
+</group>
+</group>
+`
+	res = gate2(t, fixture{template: child, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n"}})
+	wantCount(t, res, "Field 'mport' has 1 entry, fewer than min-elements 2")
+	res = gate2(t, fixture{template: child, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n  port 2\n"}})
+	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: child, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n  port 2\n  port 3\n  port 4\n"}})
+	wantCount(t, res, "Field 'mport' has 4 entries, more than max-elements 3")
+	// Next to a named bound system: each node's count.
+	both := `<group name="system" yang="` + lcSys + `">
+host {{ name }}
+</group>
+` + strings.Replace(anon, "host", "hx", 1)
+	res = gate2(t, fixture{template: both, schema: lcSchema, samples: map[string]string{"a": "host r1\nhx r2\n"}})
+	n := 0
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "Field 'mport' has 0 entries") {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("want the count of system and of the anonymous group, got:\n%s", describe(res.Failures))
+	}
+	wantCount(t, res, "Field 'mport' has 0 entries")
+}
+
+// groupMsgs is res's failures from group mentioning msg.
+func groupMsgs(res *parser.Gate2Result, group, msg string) []parser.Failure {
+	var out []parser.Failure
+	for _, f := range groupFailures(res, group) {
+		if strings.Contains(f.Message, msg) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// #750 review 2: literal-key groups sharing a list: the count is reported
+// once, and a finding about an entry is filed under the group whose
+// segment keys it, never another.
+func TestGate2LiteralKeysSharedBlame(t *testing.T) {
+	for _, prefix := range []string{"system", "x"} {
+		t.Run(prefix, func(t *testing.T) {
+			tmpl := `<group name="` + prefix + `.nport.1" yang="` + lcSys + `/nport">
+alpha {{ rx | to_int }}
+</group>
+<group name="` + prefix + `.nport.2" yang="` + lcSys + `/nport">
+beta {{ id | to_int }} {{ rx | to_int }}
+</group>
+`
+			res := gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "alpha 5\nbeta 2 6\nbeta 2 7\n"}})
+			msg := "Field 'nport' entry '2' has an array"
+			if len(groupMsgs(res, prefix+".nport.2", msg)) != 1 || len(groupMsgs(res, prefix+".nport.1", msg)) != 0 {
+				t.Fatalf("want the shape of entry 2 under group %s.nport.2 alone, got:\n%s", prefix, describe(res.Failures))
+			}
+			rep := `<group name="system" yang="` + lcSys + `">
+host {{ name }}
+</group>
+<group name="` + prefix + `.nport.9" yang="` + lcSys + `/nport">
+a {{ rx | to_int }}
+</group>
+<group name="` + prefix + `.nport.03" yang="` + lcSys + `/nport">
+b {{ rx | to_int }}
+</group>
+<group name="` + prefix + `.nport.3" yang="` + lcSys + `/nport">
+c {{ rx | to_int }}
+</group>
+`
+			res = gate2(t, fixture{template: rep, schema: lcSchema, samples: map[string]string{"a": "host r1\na 5\nb 6\nc 7\n"}})
+			msg = "repeats the key (id) of an earlier entry"
+			if len(groupMsgs(res, prefix+".nport.3", msg)) != 1 || len(groupMsgs(res, prefix+".nport.9", msg)) != 0 || len(groupMsgs(res, prefix+".nport.03", msg)) != 0 {
+				t.Fatalf("want the repeated key under group %s.nport.3 alone, got:\n%s", prefix, describe(res.Failures))
+			}
+			// The count of the shared map: once.
+			cnt := `<group name="` + prefix + `.mport.1" yang="` + lcSys + `/mport">
+a {{ rx | to_int }}
+</group>
+<group name="` + prefix + `.mport.2" yang="` + lcSys + `/mport">
+b {{ rx | to_int }}
+</group>
+<group name="` + prefix + `.mport.3" yang="` + lcSys + `/mport">
+c {{ rx | to_int }}
+</group>
+<group name="` + prefix + `.mport.4" yang="` + lcSys + `/mport">
+d {{ rx | to_int }}
+</group>
+`
+			res = gate2(t, fixture{template: cnt, schema: lcSchema, samples: map[string]string{"a": "a 5\nb 6\nc 7\nd 8\n"}})
+			n := 0
+			for _, f := range res.Failures {
+				if strings.Contains(f.Message, "4 entries, more than max-elements 3") {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Fatalf("want the count once, got:\n%s", describe(res.Failures))
+			}
+		})
+	}
+}
+
+// #750 review 3: a merged record's key disagreement names the group that
+// saved the record, as the same disagreement without a merge does.
+func TestGate2MergedKeyNamesSaver(t *testing.T) {
+	bound := `<group name="system.limits.lim.{{ id }}" yang="` + lcSys + `/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+`
+	top := func(child string) string {
+		return `<group name="top" yang="` + lcSys + `/limits">
+b {{ b | to_int }}
+` + child + `
+</group>
+`
+	}
+	dyn := `<group name="/system.limits.lim.{{ x }}">
+  idx {{ x }} id {{ id | to_int }} v {{ v | to_int }}
+</group>`
+	note := "; at 'system.limits.lim.1' in the output of input 'Default_Input', saved by group '/system.limits.lim.{{ x }}' (unbound)"
+	for _, tc := range []struct {
+		name, tmpl, sample string
+		lines              []int
+		ids                []string
+	}{
+		{"one", bound + top(dyn), "id 1 v 5\nb 5\n  idx 1 id 2 v 7\n", []int{3}, []string{"2"}},
+		{"several", bound + top(dyn), "id 1 v 5\nb 5\n  idx 1 id 2 v 7\n  idx 1 id 3 v 8\n", []int{3, 4}, []string{"2", "3"}},
+		{"unbound first", top(dyn) + bound, "b 5\n  idx 1 id 2 v 7\nid 1 v 5\n", []int{2}, []string{"2"}},
+		{"key on its own line", bound + top(`<group name="/system.limits.lim.{{ x }}">
+  idx {{ x }} v {{ v | to_int }}
+  kid {{ id | to_int }}
+</group>`), "id 1 v 5\nb 5\n  idx 1 v 7\n  kid 2\n", []int{4}, []string{"2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := gate2(t, fixture{template: tc.tmpl, schema: lcSchema, samples: map[string]string{"a": tc.sample}})
+			for i, id := range tc.ids {
+				wantGroupFindingAt(t, res, "system.limits.lim.{{ id }}", "id", "List key 'id' is '"+id+"', but the path segment '1' keys this entry in the output"+note, tc.lines[i])
+			}
+		})
+	}
+}
+
+// #750 review 4: a literal unbound key at a bound list's key is that
+// list's entry: checked (its values too), with no can't-be-checked
+// warning.
+func TestGate2UnboundLiteralKeyChecked(t *testing.T) {
+	tmpl := func(key string) string {
+		return `<group name="system.limits.lim.{{ id }}" yang="` + lcSys + `/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+<group name="top" yang="` + lcSys + `/limits">
+b {{ b | to_int }}
+<group name="/system.limits.lim.` + key + `">
+  idx {{ id | to_int }} v {{ v | to_int }}
+</group>
+</group>
+`
+	}
+	noUnchecked := func(res *parser.Gate2Result) {
+		t.Helper()
+		for _, f := range res.Failures {
+			if strings.Contains(f.Message, "can't be checked") {
+				t.Fatalf("want no can't-be-checked warning, got:\n%s", describe(res.Failures))
+			}
+		}
+	}
+	res := gate2(t, fixture{template: tmpl("1"), schema: lcSchema, samples: map[string]string{"a": "id 1 v 5\nb 5\n  idx 2 v 7\n"}})
+	noUnchecked(res)
+	wantFindingMsg(t, res, "List key 'id' is '2', but the path segment '1' keys this entry")
+	res = gate2(t, fixture{template: tmpl("7"), schema: lcSchema, samples: map[string]string{"a": "id 1 v 5\nb 5\n  idx 7 v 9\n"}})
+	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: tmpl("7"), schema: lcSchema, samples: map[string]string{"a": "id 1 v 5\nb 5\n  idx 7 v 99999\n"}})
+	noUnchecked(res)
+	wantGroupFindingAt(t, res, "system.limits.lim.{{ id }}", "v", "Field 'v' value is out of range", 3)
+}
