@@ -248,7 +248,7 @@ b {{ b | to_int }}
 </group>
 <group name="system.limits._" macro="m">
 x {{ b | to_int }}
-</group>`, "b 5\nx 6\n", "E system.limits mtu "+mtuOut+" @:0")
+</group>`, "b 5\nx 6\n", "E system.limits mtu "+mtuOut+tv747Note+" @:0")
 	})
 }
 
@@ -499,7 +499,7 @@ mtu {{ mtu | to_int }}
   ib {{ b | to_int }}
 </group>
 bx {{ x }}
-</group>`, "mtu 5\n  ib 1\nbx 1\n", "E system.limits b "+afterOut+" in item 0 @:0",
+</group>`, "mtu 5\n  ib 1\nbx 1\n", "E system.limits b "+afterOut+" in item 0"+tv747Note+" @:0",
 			"W system.limits x Field 'x' not defined in YANG schema @Default_Input:3")
 	})
 }
@@ -576,8 +576,8 @@ b {{ b | macro("big") | to_int }}
 // #733 round 4: one rule for lines. A finding is at a line only when the
 // text the line captured, read as the checked value's type (as to_int
 // would), is the value checked; else it has no line. A value no line
-// captured (let, set, a field only a macro added) keeps its record's line
-// (#706).
+// captured (let, set, a field only a macro added) has no line and says
+// the template set it (#747; #706 gave it its record's line).
 func TestYANGLineHoldsTheValue(t *testing.T) {
 	macros := `<macro>
 def big(v):

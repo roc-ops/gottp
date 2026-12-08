@@ -70,8 +70,9 @@ other {{ other | to_int | _start_ }}
 </group>`
 
 // A value the first record got without a match (let, set, default=, a
-// macro) is located at that record, not at a later record whose value the
-// merge dropped (#706 review, B1).
+// macro) is not located at a later record whose value the merge dropped
+// (#706 review, B1), nor at its own record, whose lines didn't capture it:
+// no line, and the template set it (#747).
 func TestYANGMergeLocatesValuesWithoutAMatch(t *testing.T) {
 	for _, tc := range []struct{ name, tpl string }{
 		{"let", `<group name="system**" yang="mm:system">
@@ -95,7 +96,7 @@ mtu {{ mtu | to_int | _start_ }}
 </group>`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			wantMergeErrors(t, tc.tpl, one("hostname r1\nmtu 5\n"), "system** mtu Field 'mtu' value is out of range @Default_Input:1")
+			wantMergeErrors(t, tc.tpl, one("hostname r1\nmtu 5\n"), "system** mtu Field 'mtu' value is out of range"+tv747Note+" @:0")
 		})
 	}
 	t.Run("default", func(t *testing.T) {
@@ -104,8 +105,8 @@ hostname {{ name | _start_ }}
 mtuz {{ mtu | to_int }}
 mtu {{ mtu | to_int | _start_ }}
 </group>`, one("hostname r1\nmtu 5\n"),
-			"system** mtu Field 'mtu' has invalid type string, expected int16 @Default_Input:1",
-			"system** mtu Field 'mtu' value is out of range @Default_Input:1")
+			"system** mtu Field 'mtu' has invalid type string, expected int16"+tv747Note+" @:0",
+			"system** mtu Field 'mtu' value is out of range"+tv747Note+" @:0")
 	})
 	// A value a later record put there is located at that record.
 	wantMergeErrors(t, mergeSys, one("hostname r1\nmtu 5\nmtu 7\nother 999\n"), "system** other Field 'other' value is out of range @Default_Input:4")
