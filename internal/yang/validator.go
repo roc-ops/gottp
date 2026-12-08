@@ -1830,3 +1830,73 @@ func (v *Validator) SchemaNodeID(yangPath string) uintptr {
 	}
 	return entryID(entry)
 }
+
+// Ancestor is a data node above a schema node (AncestorsOf).
+type Ancestor struct {
+	Name      string
+	Container bool // a container, not a list
+	// ID is the node's identity (SchemaNodeID), and Path its path as a
+	// yang= path names it ("<module>:a/b").
+	ID   uintptr
+	Path string
+}
+
+// AncestorsOf lists the data nodes above the node yangPath names, nearest
+// first, up to its module (choices and cases, which aren't data nodes,
+// left out); nil when the path names no node.
+func (v *Validator) AncestorsOf(yangPath string) []Ancestor {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil {
+		return nil
+	}
+	mod, _, _ := strings.Cut(yangPath, ":")
+	var out []Ancestor
+	for p := entry.Parent; p != nil && p.Parent != nil; p = p.Parent {
+		if p.IsChoice() || p.IsCase() {
+			continue
+		}
+		var names []string
+		for q := p; q != nil && q.Parent != nil; q = q.Parent {
+			if !q.IsChoice() && !q.IsCase() {
+				names = append([]string{q.Name}, names...)
+			}
+		}
+		out = append(out, Ancestor{Name: p.Name, Container: isContainer(p), ID: entryID(p), Path: mod + ":" + strings.Join(names, "/")})
+	}
+	return out
+}
+
+// NodeKind is the kind of data node yangPath names: "container", "list",
+// "leaf" or "leaf-list", or "" when it names none of those.
+func (v *Validator) NodeKind(yangPath string) string {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	switch {
+	case err != nil || entry == nil:
+		return ""
+	case entry.IsList():
+		return "list"
+	case isContainer(entry):
+		return "container"
+	case entry.IsLeafList():
+		return "leaf-list"
+	case entry.IsLeaf():
+		return "leaf"
+	}
+	return ""
+}
+
+// ChildOf is the data node named name directly under the node parentPath
+// names (choices and cases looked through): its kind (NodeKind), identity
+// and path; "" when there is none.
+func (v *Validator) ChildOf(parentPath, name string) (kind string, id uintptr, path string) {
+	entry, err := v.moduleSet.FindSchemaByPath(parentPath)
+	if err != nil || entry == nil {
+		return "", 0, ""
+	}
+	child, ok := lookupChild(entry, name)
+	if !ok || child == nil {
+		return "", 0, ""
+	}
+	path = parentPath + "/" + name
+	return v.NodeKind(path), entryID(child), path
+}

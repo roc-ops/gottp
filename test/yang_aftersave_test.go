@@ -28,6 +28,7 @@ const afterMod = `module am {
   container system {
     config false;
     leaf name { type string; }
+    leaf-list tags { type string; }
     container limits {
       leaf b { type int16; }
       leaf mtu { type int16; }
@@ -38,6 +39,7 @@ const afterMod = `module am {
       list ul { key id; unique v; leaf id { type uint8; } leaf v { type int16; } }
     }
     container wide { leaf c { type string; } list lim { key v; leaf id { type string; } leaf v { type int16; } } }
+    container sk { list e { key s; leaf s { type string; } leaf v { type int16; } } }
   }
 }
 `

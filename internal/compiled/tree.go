@@ -843,6 +843,7 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 	if saved, err := saveAt(t.results, parts, item, smr, t.obs, t.r.intKeys, t.r.keyOrder, t.r.writes(), tg.cg); !saved || err != nil {
 		return err
 	}
+	t.r.noteItem(tg.cg, t.results, parts, item)
 	t.mergedYANG.hint(t.results, parts, item, tg)
 	t.markSaved(tg)
 	if tg == t.top {

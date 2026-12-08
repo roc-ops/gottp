@@ -660,7 +660,9 @@ by {{ b }}
 </group>
 </group>`, pm, one("bx zzz\nby zzz\n"), bad)
 	})
-	t.Run("untouched: no child record, no check", func(t *testing.T) {
+	t.Run("untouched: no child record, no check of its own", func(t *testing.T) {
+		// The lineless group checks nothing, but the place is the bound
+		// group's, so its value is checked as the output has it (#734).
 		wantFindings(t, `<group name="system.limits">
 bx {{ b }}
 </group>
@@ -668,6 +670,8 @@ bx {{ b }}
 <group name="_">
 by {{ b }}
 </group>
-</group>`, pm, one("bx zzz\n"))
+</group>`, pm, one("bx zzz\n"),
+			"E system.limits"+bad+"; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits' (unbound)",
+			"E system.limits b Field 'b' value is out of range; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits' (unbound)")
 	})
 }

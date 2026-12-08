@@ -376,3 +376,63 @@ func (v *Validator) keyValid(s string, leaf *yang.Entry) bool {
 	w.checkKeyValue(scope{index: -1, item: -1}, leaf, s)
 	return len(w.res.Errors) == 0 && len(w.res.Warnings) == 0
 }
+
+// keyLeafOf is the key leaf leaf of the list yangPath names, or nil.
+func (v *Validator) keyLeafOf(yangPath, leaf string) *yang.Entry {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil || entry.Dir == nil {
+		return nil
+	}
+	return entry.Dir[leaf]
+}
+
+// PathKeyFindings are the findings about the key string key that a path
+// segment makes in the output, as the key leaf leaf of the list yangPath
+// names: its type and restrictions, as keyValid judges them
+// (checkKeyValue).
+func (v *Validator) PathKeyFindings(yangPath, groupName, leaf, key string) *ValidationResult {
+	w := v.newWalker(yangPath, groupName, RecordOptions{})
+	if l := v.keyLeafOf(yangPath, leaf); l != nil {
+		w.checkKeyValue(scope{index: -1, item: -1}, l, key)
+	}
+	return w.res
+}
+
+// PathKeyDiff is the finding (litDiffMessage) about an entry at the key a
+// path segment makes in the output that holds the key leaf leaf of the
+// list yangPath names as held, another value (sameKey): only when both
+// are valid values of the leaf. A key that isn't is reported on its own
+// (PathKeyFindings), and a held value that isn't (a map, a list, null, or
+// a value of another type or out of its restrictions) by its own check.
+func (v *Validator) PathKeyDiff(yangPath, leaf, key string, held interface{}) (string, bool) {
+	l := v.keyLeafOf(yangPath, leaf)
+	if l == nil {
+		return "", false
+	}
+	switch held.(type) {
+	case map[string]interface{}, []interface{}, nil:
+		return "", false
+	}
+	if !v.keyValid(key, l) || !v.heldValid(held, l) {
+		return "", false
+	}
+	h := call.Str(held)
+	if same, ok := v.sameKey(h, key, l); ok && !same {
+		return litDiffMessage(leaf, h, key), true
+	}
+	return "", false
+}
+
+// heldValid reports whether held, as a record holds it, is a valid value
+// of the leaf: its type and restrictions (checkKeyValue's checks, on the
+// value itself rather than a key string).
+func (v *Validator) heldValid(held interface{}, leaf *yang.Entry) bool {
+	w := v.newWalker("", "", RecordOptions{})
+	data := map[string]interface{}{leaf.Name: held}
+	s := scope{index: -1, item: -1}
+	s.schema, s.holder = leaf.Parent, data
+	w.anc = append(w.anc, data)
+	w.validateFieldTypes(data, []string{leaf.Name}, leaf.Parent, s)
+	w.validateConstraints(data, []string{leaf.Name}, leaf.Parent, s)
+	return len(w.res.Errors) == 0 && len(w.res.Warnings) == 0
+}
