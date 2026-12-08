@@ -510,3 +510,34 @@ host {{ name }}
 		t.Fatalf("want the count once, got:\n%s", describe(res.Failures))
 	}
 }
+
+// #750 round 3, item 1: only a single '_' merges its records into the
+// results map, which is then counted. "_._" and "_._._" put them under a
+// '_' key there: the shape is reported, and the results map isn't
+// counted as the node. "_.system" is judged as before.
+func TestGate2CountNullPathNested(t *testing.T) {
+	mk := func(path string) string {
+		return `<group name="` + path + `" yang="` + lcSys + `">
+host {{ name }}
+<group name="mport*">
+  port {{ id | to_int }}
+</group>
+</group>
+`
+	}
+	for _, path := range []string{"_._", "_._._"} {
+		t.Run(path, func(t *testing.T) {
+			for _, in := range []string{"host r1\n  port 1\n  port 2\n", "host r1\n  port 1\n"} {
+				res := gate2(t, fixture{template: mk(path), schema: lcSchema, samples: map[string]string{"a": in}})
+				wantFindingMsg(t, res, "The records of group '"+path+"' are not at the top of the output")
+				for _, f := range res.Failures {
+					if strings.Contains(f.Message, "0 entries") {
+						t.Fatalf("want no count of the results map, got:\n%s", describe(res.Failures))
+					}
+				}
+			}
+		})
+	}
+	res := gate2(t, fixture{template: mk("_.system"), schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n  port 2\n"}})
+	wantGate2Pass(t, res)
+}

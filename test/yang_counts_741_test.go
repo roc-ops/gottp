@@ -236,3 +236,16 @@ w {{ v | to_int }}
 		})
 	}
 }
+
+// #750 round 3, item 2: a records' check count that names its item reads
+// "in item 0 of the output of input 'X'".
+func TestYANGCountNamesInputAfterItem(t *testing.T) {
+	tmpl := `<group yang="t-lc:system">
+host {{ name }}
+</group>`
+	got := lc741Counts(t, tmpl, gottp.Inputs{"In1": "host r1\n", "In2": "host r2\n"})
+	want := "Field 'mport' has 0 entries, fewer than min-elements 2 in item 0 of the output of input 'In1'"
+	if !strings.Contains(strings.Join(got, "\n"), want) {
+		t.Errorf("want %q, got %q", want, got)
+	}
+}
