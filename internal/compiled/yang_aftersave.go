@@ -3,6 +3,7 @@ package compiled
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -94,11 +95,17 @@ type afterPlace struct {
 	// value itself when single), not every entry the value holds.
 	entries []map[string]interface{}
 	single  bool
-	// self is set on the place of a path of '_' segments only ("_",
-	// "_._"), whose records merge into the results map itself: its value
-	// is the results map, and only its entry counts are kept there (#750
-	// round 2), the rest being its records' own check's.
-	self map[string]interface{}
+	// self is set on the place of a path of '_' segments only, which is
+	// the results map itself. With one '_' ("_"), the records merge into
+	// it (merges): it is checked as the node, and only its entry counts
+	// are kept there (#750 round 2), the rest being its records' own
+	// check's. With more ("_._", "_._._") they are under a '_' key there,
+	// not in it: the results map is not counted, the shape is reported
+	// (nullShape), and the dicts under '_' that hold the records are
+	// counted where they are, each as the node, counts only (#750 round
+	// 3).
+	self   map[string]interface{}
+	merges bool
 }
 
 type afterPlaceKey struct {
@@ -182,14 +189,18 @@ func (r *Runtime) inputNames() map[uintptr]string {
 	return out
 }
 
-// countInput is the suffix of an entry count's message naming input, the
-// input whose output it counted ("" for none: per_template results): a
-// count has no line, which would name it (#750 round 2).
-func countInput(input string) string {
+// countInput is msg, an entry count's message, naming input, the input
+// whose output it counted (msg itself for none): a count has no line,
+// which would name it (#750 round 2). After the item it names ("… in
+// item 0"), the input's output is that item's: "of the output".
+func countInput(msg, input string) string {
 	if input == "" {
-		return ""
+		return msg
 	}
-	return fmt.Sprintf(" in the output of input '%s'", input)
+	if i := strings.LastIndex(msg, " in item "); i >= 0 && !strings.ContainsAny(msg[i+len(" in item "):], " ;") {
+		return fmt.Sprintf("%s of the output of input '%s'", msg, input)
+	}
+	return fmt.Sprintf("%s in the output of input '%s'", msg, input)
 }
 
 // noteNullInto notes, for the records recs saved at parts below root by a
@@ -205,6 +216,16 @@ func (r *Runtime) noteNullInto(root map[string]interface{}, parts []pathPart, re
 		return
 	}
 	into := root
+	if t.container == nil && len(parts) > 1 {
+		// "_._" at the top: the records are under the '_' key, in its
+		// dict ("_._") or the last dict of its list ("_._._"), not in
+		// the results.
+		held := nullHeldRecords(root["_"])
+		if len(held) == 0 {
+			return
+		}
+		into = held[len(held)-1]
+	}
 	if t.container != nil {
 		m, ok := t.container[t.key].(map[string]interface{})
 		if !ok {
@@ -696,7 +717,7 @@ func (r *Runtime) noteAfterPlace(group *compiler.CompiledGroup, resKey, yangPath
 				w.placeSeen = map[afterPlaceKey]bool{}
 			}
 			w.placeSeen[pk] = true
-			w.places = append(w.places, &afterPlace{root: mapID(root), group: group, resKey: resKey, path: yangPath, nesting: nesting, null: true, self: root})
+			w.places = append(w.places, &afterPlace{root: mapID(root), group: group, resKey: resKey, path: yangPath, nesting: nesting, null: true, self: root, merges: len(parts) == 1})
 			return
 		}
 		container, key, where, null = t.container, t.key, t.path, true
@@ -923,8 +944,12 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	switch {
 	case p.gov:
 		entries, single = p.entries, p.single
-	case p.self != nil:
+	case p.self != nil && p.merges:
 		entries, single = []map[string]interface{}{p.self}, true
+	case p.self != nil:
+		// The records are under the '_' key: counted where they are, as
+		// each is an instance of the node (the results map isn't one).
+		entries = nullHeldRecords(p.self["_"])
 	default:
 		switch v := p.container[p.key].(type) {
 		case map[string]interface{}:
@@ -937,7 +962,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			}
 		}
 	}
-	if len(entries) == 0 {
+	if len(entries) == 0 && p.self == nil {
 		return
 	}
 	_, _, container := r.yangValidator.ContainerOf(p.path)
@@ -986,7 +1011,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 				// every group has saved, not by the check of the records
 				// (#741): pruneCounts drops that check's copy. It has no
 				// line: it names the input whose output it is about.
-				e.Message += countInput(r.rootInput(w, p.root))
+				e.Message = countInput(e.Message, r.rootInput(w, p.root))
 				w.noteCount(e, p)
 				return true
 			}
@@ -998,7 +1023,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 					return false
 				}
 				if e.IsCount() {
-					e.Message += countInput(p.input)
+					e.Message = countInput(e.Message, p.input)
 					w.noteCount(e, p)
 				}
 				e.Message += r.govNote(w, p, e, items)
@@ -1028,6 +1053,11 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		}
 	}
 	switch {
+	case len(entries) == 0:
+	case p.self != nil && !p.merges:
+		for _, e := range entries {
+			run(e, []map[string]interface{}{e})
+		}
 	case single:
 		run(entries[0], entries)
 	case container:
@@ -1042,7 +1072,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	for _, s := range pending {
 		w.afterSawAt(s.node, s.schema)
 	}
-	if p.null && p.self == nil {
+	if p.null && !p.merges {
 		r.nullShape(p, res)
 	}
 	if len(res.Errors) == 0 && len(res.Warnings) == 0 {
@@ -1150,8 +1180,23 @@ func sawCurrent(w *yangWrites, entries []map[string]interface{}, leaves [][]stri
 // records into, the shape the output has there when the records are not
 // directly in it: a '_' key holding a list, where they went (#722).
 func (r *Runtime) nullShape(p *afterPlace, res *yang.ValidationResult) {
-	m, ok := p.container[p.key].(map[string]interface{})
-	if !ok {
+	m, at := p.self, "the top of the output"
+	if m == nil {
+		var ok bool
+		if m, ok = p.container[p.key].(map[string]interface{}); !ok {
+			return
+		}
+		at = fmt.Sprintf("'%s' in the output", p.where)
+	}
+	if d, ok := m["_"].(map[string]interface{}); ok && p.self != nil {
+		// "_._" at the top: the records went into the dict under '_'
+		// (#750 round 3); at the top only a path of '_' segments, this
+		// group's, makes it (the leading '_' is noted as making no key).
+		if slices.ContainsFunc(slices.Collect(maps.Keys(d)), func(k string) bool { return k != "_" }) {
+			res.Warnings = append(res.Warnings, &yang.ValidationError{GroupName: p.group.Name, Path: p.path, Message: fmt.Sprintf(
+				"The records of group '%s' are not at %s: the '_' segments of its path put them in a dict under the key '_' there, where the YANG node has no '_'; the output there is %s; change the group's path",
+				p.group.Name, at, shapeOf(m))})
+		}
 		return
 	}
 	l, ok := m["_"].([]interface{})
@@ -1161,7 +1206,8 @@ func (r *Runtime) nullShape(p *afterPlace, res *yang.ValidationResult) {
 	// The path made the '_' value, and the save put the records in a
 	// list there ("system._._"); else they merged into the node, as the
 	// path means ("system._*" leaves an empty list).
-	if _, ok := r.yangNull.get(m); !ok || !slices.ContainsFunc(l, func(item interface{}) bool {
+	_, made := r.yangNull.get(m)
+	if (!made && p.self == nil) || !slices.ContainsFunc(l, func(item interface{}) bool {
 		e, ok := item.(map[string]interface{})
 		if !ok {
 			return false
@@ -1175,20 +1221,53 @@ func (r *Runtime) nullShape(p *afterPlace, res *yang.ValidationResult) {
 	}) {
 		return
 	}
+	res.Warnings = append(res.Warnings, &yang.ValidationError{GroupName: p.group.Name, Path: p.path, Message: fmt.Sprintf(
+		"The records of group '%s' are not at %s: the '_' segments of its path put them in a list of %d %s under the key '_' there, where the YANG node has no '_'; the output there is %s; change the group's path",
+		p.group.Name, at, len(l), plural(len(l), "entry", "entries"), shapeOf(m))})
+}
+
+// nullHeldRecords are the dicts under the '_' key a path of '_' segments
+// only made at the top that hold records: the dict itself ("_._"), or the
+// dict entries of its list with a key but '_' ("_._._").
+func nullHeldRecords(v interface{}) []map[string]interface{} {
+	holds := func(m map[string]interface{}) bool {
+		for k := range m {
+			if k != "_" {
+				return true
+			}
+		}
+		return false
+	}
+	switch x := v.(type) {
+	case map[string]interface{}:
+		if holds(x) {
+			return []map[string]interface{}{x}
+		}
+	case []interface{}:
+		var out []map[string]interface{}
+		for _, item := range x {
+			if m, ok := item.(map[string]interface{}); ok && holds(m) {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// shapeOf is m as JSON, cut at 200 bytes on a character boundary.
+func shapeOf(m map[string]interface{}) string {
 	shape, err := json.Marshal(m)
 	if err != nil {
-		return
+		return "?"
 	}
 	s := string(shape)
 	if len(s) > 200 {
-		// Cut on a character boundary.
 		cut := 200
 		for cut > 0 && !utf8.RuneStart(s[cut]) {
 			cut--
 		}
 		s = s[:cut] + "…"
 	}
-	res.Warnings = append(res.Warnings, &yang.ValidationError{GroupName: p.group.Name, Path: p.path, Message: fmt.Sprintf(
-		"The records of group '%s' are not at '%s' in the output: the '_' segments of its path put them in a list of %d %s under the key '_' there, where the YANG node has no '_'; the output there is %s; change the group's path",
-		p.group.Name, p.where, len(l), plural(len(l), "entry", "entries"), s)})
+	return s
 }

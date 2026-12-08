@@ -593,9 +593,9 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 			for _, e := range list {
 				if e.IsCount() {
 					if i := strings.Index(e.Message, "; group '"); i >= 0 {
-						e.Message = e.Message[:i] + countInput(inputs[o.root]) + e.Message[i:]
+						e.Message = countInput(e.Message[:i], inputs[o.root]) + e.Message[i:]
 					} else {
-						e.Message += countInput(inputs[o.root])
+						e.Message = countInput(e.Message, inputs[o.root])
 					}
 				}
 			}

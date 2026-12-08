@@ -1143,7 +1143,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 			// A count has no line: it names the input (#750 round 2).
 			for _, e := range res.Errors {
 				if e.IsCount() {
-					e.Message += countInput(r.yangInput)
+					e.Message = countInput(e.Message, r.yangInput)
 				}
 			}
 		}
