@@ -198,7 +198,7 @@ interface {{ name }}
 interface {{ name }}
  ip {{ ip }}
 </group>`, "interface a\n ip 1\ninterface b\n ip 1\ninterface c\n ip 1\n", "ifs.{{ name }}")
-	wantErrors(t, vr, "interface: Field 'interface' has 3 entries, more than max-elements 2")
+	wantErrors(t, vr, "ifs: Field 'ifs' has 3 entries, more than max-elements 2")
 	if got := warningLines(vr); len(got) != 2 || got[0] != ethernetUndecided || !strings.Contains(got[1], "has 2 entries that repeat the unique (ip)") {
 		t.Errorf("dynamic key: warnings %q", got)
 	}

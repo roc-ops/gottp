@@ -403,11 +403,12 @@ func (w *walker) checkKeys(item int, s scope) {
 // parent's check of the map's entries finds them: the parent's copy is
 // then dropped (DedupeResults), and this check's kept.
 //
-// The entries are counted against the list's min-elements and
+// outKey is the map's key in container, which names the list in the
+// findings, as the output does. The entries are counted against the list's min-elements and
 // max-elements (#732), at no line: no one line holds a count. Too many is
 // an error; too few is one unless split says why the map may not hold
 // every entry of the list instance, which the warning then says.
-func (v *Validator) ValidateDynamicEntries(holder, container map[string]interface{}, yangPath, groupName, split string, o RecordOptions) *ValidationResult {
+func (v *Validator) ValidateDynamicEntries(holder, container map[string]interface{}, yangPath, groupName, outKey, split string, o RecordOptions) *ValidationResult {
 	w := v.newWalker(yangPath, groupName, o)
 	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
 	if err != nil || entry == nil || !entry.IsList() {
@@ -439,24 +440,24 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 		es := s
 		es.ent, es.entWhole = firstMap(val), true
 		es.noLine = es.ent == nil
-		w.fail(es, entry.Name, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", entry.Name, ks.labels[i], jsonKind(val)))
+		w.fail(es, outKey, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", outKey, ks.labels[i], jsonKind(val)))
 	}
 	w.keyed = ks
-	w.checkUnique(s, entry.Name, entry, entries, indices, false)
+	w.checkUnique(s, outKey, entry, entries, indices, false)
 	w.keyed = nil
 	if p := v.props(entry); !p.skip && entry.ListAttr != nil {
 		cs := s
 		cs.noLine = true
 		n := len(ks.values)
 		if uint64(n) > p.max {
-			w.fail(cs, entry.Name, countMessage(entry.Name, n, "more", "max-elements", p.max))
+			w.fail(cs, outKey, countMessage(outKey, n, "more", "max-elements", p.max))
 		}
 		if uint64(n) < p.min {
-			msg := countMessage(entry.Name, n, "fewer", "min-elements", p.min)
+			msg := countMessage(outKey, n, "fewer", "min-elements", p.min)
 			if split == "" {
-				w.fail(cs, entry.Name, msg)
+				w.fail(cs, outKey, msg)
 			} else {
-				w.warn(cs, entry.Name, msg+"; "+split+", so the list may have more entries elsewhere", false)
+				w.warn(cs, outKey, msg+"; "+split+", so the list may have more entries elsewhere", false)
 			}
 		}
 	}

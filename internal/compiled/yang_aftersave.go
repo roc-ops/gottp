@@ -602,6 +602,8 @@ func hasNullSegment(parts []pathPart) bool {
 // checkAfterSave checks the places noted in the results map root (every
 // place when root is nil) as they are in the output, and forgets them.
 func (r *Runtime) checkAfterSave(root map[string]interface{}) {
+	// A bound group's own dynamic map, as the output holds it (#732).
+	r.checkOwnDyn(root)
 	w := r.yangW
 	if w == nil {
 		return

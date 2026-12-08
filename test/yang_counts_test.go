@@ -164,11 +164,12 @@ port {{ name }}
 
 	// A path ending in a dynamic segment gives each record a place of its
 	// own: the list instance is the dict around them, whose entries are
-	// counted as the list's (#732), not the records per place.
+	// counted as the list's (#732), named by its key in the output, not the
+	// records per place.
 	vr = parseCounts(t, `<group name="ifs.{{ name }}" yang="t-counts:ifs/intf">
 interface {{ name }}
 </group>`, gottp.Inputs{"in": ifLines("a", "b", "c", "d")}, "ifs.{{ name }}")
-	wantErrors(t, vr, "intf: Field 'intf' has 4 entries, more than max-elements 3")
+	wantErrors(t, vr, "ifs: Field 'ifs' has 4 entries, more than max-elements 3")
 	if got := warningLines(vr); len(got) != 0 {
 		t.Errorf("dynamic last segment: warnings %q", got)
 	}
