@@ -1426,19 +1426,20 @@
      *    lines) at its indent, lined up with it.
      * 3. None of its words is a word of a row above or below it: a column
      *    name is no value.
-     * 4. The rows differ, and the line is no row of H's shape: the first
-     *    words of the rows above and below are of kinds no column holds
-     *    together (kindsFit: "Gi0/1" over "10"), and its word count isn't
-     *    H's, or a rule line is under it, or it recurs (it occurs twice
-     *    or more in the samples with other lines after it: recurring).
-     *    Or, with a rule line or recurrence, every row below has its word
-     *    count and no row above or H has.
+     * 4. Every column differs: in each place, the words of the rows below
+     *    are of kinds no column holds together with those of the rows
+     *    above (kindsFit: "10" under "Gi0/1", "Gi0/1" under "up").
+     * 5. It is no row of H's columns: a rule line is under it, or it recurs
+     *    (twice or more in the samples, with other lines after it), or a
+     *    word of it starts where no word of H or a row above does.
      * A digit-free row among rows like it ("Carol  Owner  Core" among
-     * "alice  admin  hq1") meets none of 4, and stays a row (review of
-     * #697). So does a capitalised row of H's word count whose first word
-     * is of another kind ("Loopback  Up  Up" under "Gi0/2  down  down",
-     * review of #754), also when it occurs in every sample with the same
-     * row after it.
+     * "alice  admin  hq1") fails 4 and stays a row (review of #697), and
+     * so do a capitalised row whose first word is of another kind
+     * ("Loopback  Up  Up" under "Gi0/2  down  down") and a row with a blank
+     * last cell ("Loopback  Up"), in one sample or in every one (reviews
+     * of #754). With only one sample and no rule line, a second header
+     * whose words sit under the first's is not told from such a row: base's
+     * reading is kept.
      */
     function secondHeader(lines, H, j0, k, recurring) {
         const X = lines[k];
@@ -1460,13 +1461,22 @@
         if (above.length === 0 || below.length === 0) return false;
         const words = new Set(X.tokens.map(t => t.text));
         if (above.concat(below).some(r => r.tokens.some(t => words.has(t.text)))) return false;
-        const firsts = rs => new Set(rs.map(r => kindOf(r.tokens[0].text)));
         const n = X.tokens.length;
+        // Every column differs: the words in each place of the rows below
+        // are of kinds no column holds together with those of the rows
+        // above ("10" under "Gi0/1", "Gi0/1" under "up"). A row with blank
+        // cells ("Loopback  Up" under "Gi0/2  down  down") has a cell of
+        // its column's kind.
+        const kinds = (rs, q) => new Set(rs.filter(r => r.tokens.length > q).map(r => kindOf(r.tokens[q].text)));
+        const differ = [...Array(n).keys()].every(q => kinds(above, q).size > 0 && kinds(below, q).size > 0 && !kindsFit(kinds(above, q), kinds(below, q)));
+        if (!differ) return false;
+        // And it is no row of H's columns: a rule line is under it, it
+        // recurs (twice or more in the samples, with other lines after it),
+        // or a word of it starts where no word of H or a row above does.
         const rec = recurring.get(headerBody(X));
         const recurs = !!rec && rec.n >= 2 && rec.next.size >= 2;
-        if (!kindsFit(firsts(above), firsts(below)) && (n !== H.tokens.length || rule || recurs)) return true;
-        return (rule || recurs) && n !== H.tokens.length &&
-            below.every(r => r.tokens.length === n) && above.every(r => r.tokens.length !== n);
+        const starts = new Set(above.concat([H]).flatMap(r => r.tokens.map(t => t.start)));
+        return rule || recurs || X.tokens.some(t => !starts.has(t.start));
     }
 
     /**
@@ -1507,10 +1517,15 @@
         // #754), so a header with one of its words as a value of a row
         // ("Type" in "eth0  Type  up") stays a header.
         if (rows.length === 0 || !H.tokens.every((t, k) => rows.every(R => looks(R.tokens[k].text) === looks(t.text)))) return false;
-        const value = (t, k) => k > 0 && isAnchor(t.text);
+        // Every word after the first is a value of its column: the word in
+        // its place of a row under it, or of a row of its shape in any
+        // sample (rowWords). One such word is no evidence: a header's word
+        // can be a value of one row ("Second  Role  Ready" under "Unit
+        // Role  State", review 2 of #754). (Three words or more.)
+        if (n < 3) return false;
         const elsewhere = (t, k) => [...(rowWords.get(`${H.indent}|${n}|${k}|${t.text}`) || [])].some(b => b !== headerBody(H));
-        if (H.tokens.some((t, k) => value(t, k) && elsewhere(t, k))) return true;
-        if (rows.some(R => H.tokens.some((t, m) => value(t, m) && R.tokens[m].text === t.text))) return true;
+        const inRun = (t, k) => rows.some(R => R.tokens[k].text === t.text);
+        if (H.tokens.every((t, k) => k === 0 || (isAnchor(t.text) && (inRun(t, k) || elsewhere(t, k))))) return true;
         return false;
     }
 

@@ -69,7 +69,12 @@ const TWO_B = sample('two_b', [
 ]);
 
 test('a second header right under a table\'s rows heads its own rows (#557 1c/P1)', withEngine(async (t, bridge) => {
-    for (const train of [[TWO_A, TWO_B], [TWO_A]]) {
+    // (Two samples: the header recurs with other rows after it. One
+    // sample: a rule line under it. With neither, a header whose words sit
+    // under the first's is not told from a data row, and base's reading
+    // is kept: review 2 of #754.)
+    const ruled = sample('two_rule', ['Port      State     Speed', 'Gi0/1     up        1000', 'Gi0/2     down      100', 'Vlan      Ports', '----      -----', '10        Gi0/1', '20        Gi0/2']);
+    for (const train of [[TWO_A, TWO_B], [ruled]]) {
         const { r, out, why } = await run(bridge, train);
         assert.ok(r.gate1.passed, why);
         for (const s of train) {
@@ -103,8 +108,10 @@ test('a digit-free row of the same kind stays a row, though its word count diffe
 
 // --------------------------- a header-less word table's first row (#557 P2)
 
-const WORDS_A = sample('words_a', ['alpha    enabled   trunk', 'beta     disabled  access', 'gamma    enabled   access']);
-const WORDS_B = sample('words_b', ['delta    disabled  trunk', 'epsilon  enabled   access']);
+// (Every word of the first line after its first is a value of its column
+// in a row: the evidence firstRow needs, review 2 of #754.)
+const WORDS_A = sample('words_a', ['alpha    enabled   trunk', 'beta     disabled  access', 'gamma    enabled   trunk']);
+const WORDS_B = sample('words_b', ['delta    disabled  access', 'epsilon  enabled   trunk', 'zeta     disabled  access']);
 
 test('the first row of a header-less word table is a row, not a header (#557 P2)', withEngine(async (t, bridge) => {
     for (const train of [[WORDS_A, WORDS_B], [WORDS_A]]) {
@@ -233,11 +240,17 @@ async function tableRight(bridge, train) {
         const head = lines[0].trim().split(/\s+/);
         const recs = records(out(s.name));
         assert.equal(recs.length, lines.length - 1, `${s.name}: every row is a record\n${why}\n${JSON.stringify(out(s.name))}`);
+        const wants = lines.slice(1).map(l => l.trim().split(/\s+/));
+        // Each column's field: the one holding its values in every record.
+        if (!names && recs.length === wants.length) {
+            const keys = [...new Set(recs.flatMap(x => Object.keys(x)))];
+            names = wants[0].map((v, m) => keys.find(f => recs.every((x, k) => m >= wants[k].length || String(x[f]) === wants[k][m])));
+        }
         recs.forEach((x, k) => {
-            const want = lines[k + 1].trim().split(/\s+/);
-            if (!names) names = want.map(v => fieldOf(x, v));
+            const want = wants[k];
             assert.ok(names.every(Boolean), `${s.name}: ${JSON.stringify(x)}\n${why}`);
-            names.forEach((n, m) => assert.equal(String(x[n]), want[m], `${s.name} row ${k}: ${JSON.stringify(x)}\n${why}`));
+            // (A row with blank last cells holds no value there.)
+            names.forEach((n, m) => assert.equal(m < want.length ? String(x[n]) : x[n] || undefined, want[m], `${s.name} row ${k}: ${JSON.stringify(x)}\n${why}`));
         });
         // Field names come from the header, not from a row.
         const rowWords = new Set(lines.slice(1).flatMap(l => l.trim().split(/\s+/)).map(w => w.toLowerCase()));
@@ -293,4 +306,36 @@ test('a sign before a number is no mark (#600 item 4 guard, review of #754)', wi
     assert.equal(recs.length, 3, why);
     assert.ok(recs.every(x => !('flag' in x)), why);
     assert.equal(String(recs[0].offset).replace(/^\+/, ''), '10', why);
+}));
+
+// ------------------------------------------------- review 2 of #754
+
+test('data rows with a blank last cell head no table (#557 1c guard, review 2 of #754)', withEngine(async (t, bridge) => {
+    const ifs = sample('blank', ['Interface     Status    Protocol', 'Gi0/1         up        up', 'Gi0/2         down      down', 'Loopback      Up', 'Tunnel        Down']);
+    await tableRight(bridge, [ifs]);
+    const b = sample('blank_2', ['Interface     Status    Protocol', 'Gi0/7         up        up', 'Null          Up', 'Vlan          Down']);
+    await tableRight(bridge, [ifs, b]);
+}));
+
+test('a digit-free data row in every sample, with other rows after it, heads no table (#557 1c guard, review 2 of #754)', withEngine(async (t, bridge) => {
+    const a = sample('rec_1', ['Interface     Status    Protocol', 'Gi0/1         up        up', 'Loopback      Up        Up', 'Tunnel        Down      Down']);
+    const b = sample('rec_2', ['Interface     Status    Protocol', 'Gi0/4         down      down', 'Loopback      Up        Up', 'Null          Down      Down']);
+    await tableRight(bridge, [a, b]);
+}));
+
+test('a header over title-case values, one of them its own word, stays a header (#557 P2 guard, review 2 of #754)', withEngine(async (t, bridge) => {
+    const cases = [
+        [['Unit      Role      State', 'Primary   Active    Ready', 'Second    Role      Ready', 'Third     Standby   Init']],
+        [['Name      Type      Status', 'Eth       Type      Up', 'Vlan      Phys      Down']],
+        [['Port      Mode      Status', 'Uplink    Mode      Active', 'Downlink  Trunk     Standby']],
+        [['name      type      status', 'eth       type      up', 'vlan      phys      down']],
+        [['Peer      State     Uptime', 'Core      Estab     Long', 'Edge      Idle      Brief'], ['Peer      State     Uptime', 'Hub       State     Short', 'Spoke     Estab     Long']],
+    ];
+    for (const texts of cases) await tableRight(bridge, texts.map((ls, k) => sample(`t${k}`, ls)));
+    // A sample of the header alone, and one with a row holding a header word.
+    const { r, out, why } = await run(bridge, [sample('only', ['Name      Type      State']), sample('one', ['Name      Type      State', 'Edge      Type      Down', 'Core      Phys      Up'])]);
+    assert.ok(r.gate1.passed, why);
+    const got = JSON.stringify(out('one'));
+    assert.ok(!got.includes('"Name"') && !got.includes('"State"'), `header read as a row:\n${why}\n${got}`);
+    assert.equal(records(out('one')).length, 2, why);
 }));
