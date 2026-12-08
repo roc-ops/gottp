@@ -132,7 +132,18 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 	}
 	for i := 1; i < len(segs); i++ {
 		if key, ok := lits[i]; ok {
-			r.noteLitKey(root, parts, i, key)
+			holder := r.noteLitKey(root, parts, i, key)
+			// A bound group's own map at the list it binds, made by its
+			// last segment, is checked as the list's entries, as for a
+			// dynamic segment: their count and repeated keys (#740
+			// review).
+			if b := ownerOf(bound, i); holder != nil && b != nil && i == b.n-1 {
+				container := root
+				if i > 1 {
+					container = lastMapAt(root, parts[:i-1])
+				}
+				r.noteOwnDyn(*b, root, holder, container, parts[i-1].key)
+			}
 			continue
 		}
 		sub := wholeVarSegRe.FindStringSubmatch(segs[i])
@@ -193,14 +204,15 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 
 // noteLitKey notes the map in root that the literal segment i of a path
 // (formed as parts) made a key in, as keyed by the key leaf key, the
-// segment's key its value (noteDynKeys).
-func (r *Runtime) noteLitKey(root map[string]interface{}, parts []pathPart, i int, key string) {
+// segment's key its value (yang.LitKey), and returns it (nil when the
+// output holds no such key there; noteDynKeys).
+func (r *Runtime) noteLitKey(root map[string]interface{}, parts []pathPart, i int, key string) map[string]interface{} {
 	holder := lastMapAt(root, parts[:i])
 	if holder == nil {
-		return
+		return nil
 	}
 	if _, ok := holder[parts[i].key]; !ok {
-		return
+		return nil
 	}
 	d := r.yangDynKeys.at(holder)
 	if d == nil {
@@ -210,8 +222,20 @@ func (r *Runtime) noteLitKey(root map[string]interface{}, parts []pathPart, i in
 		d.name = ""
 	}
 	if _, seen := d.vals[parts[i].key]; !seen {
-		d.vals[parts[i].key] = parts[i].key
+		d.vals[parts[i].key] = yang.LitKey(parts[i].key)
 	}
+	return holder
+}
+
+// ownerOf is the deepest of bound (deepest first) whose path covers the
+// segment i, or nil.
+func ownerOf(bound []boundPath, i int) *boundPath {
+	for b := range bound {
+		if bound[b].n > i {
+			return &bound[b]
+		}
+	}
+	return nil
 }
 
 // normalizeLits is lits, the literal key segments of the path segs, with

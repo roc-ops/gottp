@@ -365,6 +365,10 @@ type walker struct {
 	pathLits   []PathLit
 	lineless   map[int]map[string]bool
 	litDiffers map[int][]litDiff
+	// litOwnChecked is set when a record's key leaf or the literal
+	// segment at the bound list's own key isn't of the key leaf's type:
+	// checkLitKeys then checks the segment too.
+	litOwnChecked bool
 	// visit, writtenBy, foreign and oneInstance are RecordOptions.Visit,
 	// WrittenBy, Foreign and OneInstance.
 	visit       func(node, seen map[string]interface{}, schema uintptr)
@@ -1117,6 +1121,9 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 							cs.entPath[len(cs.entPath)-1].Index = i
 						}
 						w.validateItem(itemMap, childEntry, cs)
+						if ks != nil {
+							w.checkLitEntry(ks, i, childEntry, cs)
+						}
 						entries = append(entries, itemMap)
 						indices = append(indices, i)
 					} else if ks != nil {

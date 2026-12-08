@@ -165,11 +165,18 @@ func (w *walker) litRecord(item int, rec map[string]interface{}, entry *yang.Ent
 			case map[string]interface{}, []interface{}, nil:
 				continue // reported as the field it is
 			}
-			if s := call.Str(own); s != lit.Value {
+			same, ok := w.v.sameKey(call.Str(own), lit.Value, lit.Leaf)
+			switch {
+			case !ok:
+				// One side isn't of the key leaf's type: that is the
+				// finding (the field's at its line; the segment's, at
+				// none, by checkLitKeys), not a guess at a mismatch.
+				w.litOwnChecked = true
+			case !same:
 				if w.litDiffers == nil {
 					w.litDiffers = map[int][]litDiff{}
 				}
-				w.litDiffers[item] = append(w.litDiffers[item], litDiff{key: key, value: s, lit: lit.Value})
+				w.litDiffers[item] = append(w.litDiffers[item], litDiff{key: key, value: call.Str(own), lit: lit.Value, rec: rec, entry: entry})
 			}
 			continue
 		}
@@ -195,6 +202,10 @@ func (w *walker) litRecord(item int, rec map[string]interface{}, entry *yang.Ent
 // literal segment lit keys in the output.
 type litDiff struct {
 	key, value, lit string
+	// rec is the record holding the key leaf, and entry its list: the
+	// data and schema nodes the finding is about (DedupeResults).
+	rec   map[string]interface{}
+	entry *yang.Entry
 }
 
 // checkLits reports each key leaf of the record of item item (s its
@@ -203,7 +214,9 @@ type litDiff struct {
 // it: the output holds both, and they disagree.
 func (w *walker) checkLits(item int, s scope) {
 	for _, d := range w.litDiffers[item] {
-		w.fail(s, d.key, fmt.Sprintf("List key '%s' is '%s', but the path segment '%s' keys this entry in the output", d.key, d.value, d.lit))
+		ds := s
+		ds.schema, ds.holder = d.entry, d.rec
+		w.fail(ds, d.key, litDiffMessage(d.key, d.value, d.lit))
 	}
 }
 
@@ -223,18 +236,15 @@ func (w *walker) checkLitKeys(s scope) {
 		}
 	}()
 	for _, lit := range w.pathLits {
-		if lit.Own {
+		if lit.Own && !w.litOwnChecked {
 			continue
 		}
-		data := map[string]interface{}{lit.Leaf.Name: w.v.leafKeyValue(lit.Value, lit.Leaf)}
+		if lit.Own && w.v.keyOfType(lit.Value, lit.Leaf) {
+			continue // the record's own key leaf is checked
+		}
 		ks := s
 		ks.noLine = true
-		ks.schema, ks.holder = lit.Leaf.Parent, data
-		depth := len(w.anc)
-		w.anc = append(w.anc, data)
-		w.validateFieldTypes(data, []string{lit.Leaf.Name}, lit.Leaf.Parent, ks)
-		w.validateConstraints(data, []string{lit.Leaf.Name}, lit.Leaf.Parent, ks)
-		w.anc = w.anc[:depth]
+		w.checkKeyValue(ks, lit.Leaf, lit.Value)
 	}
 }
 
@@ -252,4 +262,98 @@ func (w *walker) litTuple(item int, paths [][]string) bool {
 		}
 	}
 	return true
+}
+
+// LitKey is the value a map a literal path segment made holds for its key
+// (RecordOptions.DynamicKeys): the segment's key. An entry there that
+// holds the key leaf with another value is still the list's entry, and
+// the disagreement is reported (keyedEntries).
+type LitKey string
+
+// keyOfType reports whether the key string s reads as a value of the key
+// leaf's type (keyValue), its restrictions aside.
+func (v *Validator) keyOfType(s string, leaf *yang.Entry) bool {
+	typ, typEntry := v.effectiveType(leaf)
+	if typ == nil {
+		return true
+	}
+	return v.validateValueType(v.keyValue(s, typ, typEntry), typ, typEntry, false)
+}
+
+// sameKey reports whether the key strings a and b are the same value of
+// the key leaf's type (read with keyValue: "03" and "3" are the uint8 3),
+// and ok when both read as that type.
+func (v *Validator) sameKey(a, b string, leaf *yang.Entry) (same, ok bool) {
+	if !v.keyOfType(a, leaf) || !v.keyOfType(b, leaf) {
+		return a == b, false
+	}
+	return sameScalar(v.leafKeyValue(a, leaf), v.leafKeyValue(b, leaf)), true
+}
+
+// litDiffMessage is the finding about a key leaf key holding value at an
+// entry the literal path segment lit keys in the output.
+func litDiffMessage(key, value, lit string) string {
+	return fmt.Sprintf("List key '%s' is '%s', but the path segment '%s' keys this entry in the output", key, value, lit)
+}
+
+// litEntry notes, for the entry i of ks that a literal segment keys as k
+// and that holds the key leaf as own, a value that disagrees with k, or
+// that k isn't of the key leaf's type (when own isn't, its own check
+// says so).
+func (w *walker) litEntry(ks *keyedSet, i int, own interface{}, k string, leaf *yang.Entry) {
+	switch own.(type) {
+	case map[string]interface{}, []interface{}, nil:
+		return
+	}
+	same, ok := w.v.sameKey(call.Str(own), k, leaf)
+	switch {
+	case !ok && !w.v.keyOfType(k, leaf):
+		if ks.badLits == nil {
+			ks.badLits = map[int]bool{}
+		}
+		ks.badLits[i] = true
+	case ok && !same:
+		if ks.diffs == nil {
+			ks.diffs = map[int]string{}
+		}
+		ks.diffs[i] = call.Str(own)
+	}
+}
+
+// checkLitEntry reports what litEntry noted about the entry i of ks, the
+// value of the list node entry (s the entry's scope, located in it): a
+// key leaf that disagrees with the literal segment keying the entry, at
+// the line that captured it, and a literal key not of the key leaf's
+// type, at no line. Both are secondary: a bound group whose record the
+// entry is reports them too.
+func (w *walker) checkLitEntry(ks *keyedSet, i int, entry *yang.Entry, s scope) {
+	keys := keyNames(entry)
+	if len(keys) != 1 {
+		return
+	}
+	s.secondary = true
+	if v, ok := ks.diffs[i]; ok {
+		ds := s
+		ds.schema, ds.holder = entry, ks.origs[i]
+		w.fail(ds, keys[0], litDiffMessage(keys[0], v, ks.labels[i]))
+	}
+	if ks.badLits[i] {
+		if leaf, ok := lookupChild(entry, keys[0]); ok {
+			ls := s
+			ls.noLine, ls.ent = true, nil
+			w.checkKeyValue(ls, leaf, ks.labels[i])
+		}
+	}
+}
+
+// checkKeyValue checks the key string value against the key leaf leaf,
+// as the key's own field (s its scope).
+func (w *walker) checkKeyValue(s scope, leaf *yang.Entry, value string) {
+	data := map[string]interface{}{leaf.Name: w.v.leafKeyValue(value, leaf)}
+	s.schema, s.holder = leaf.Parent, data
+	depth := len(w.anc)
+	w.anc = append(w.anc, data)
+	w.validateFieldTypes(data, []string{leaf.Name}, leaf.Parent, s)
+	w.validateConstraints(data, []string{leaf.Name}, leaf.Parent, s)
+	w.anc = w.anc[:depth]
 }
