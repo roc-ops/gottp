@@ -671,7 +671,7 @@ bx {{ b }}
 by {{ b }}
 </group>
 </group>`, pm, one("bx zzz\n"),
-			"E system.limits"+bad+"; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits'",
-			"E system.limits b Field 'b' value is out of range; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits'")
+			"E system.limits"+bad+"; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits' (unbound)",
+			"E system.limits b Field 'b' value is out of range; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits' (unbound)")
 	})
 }

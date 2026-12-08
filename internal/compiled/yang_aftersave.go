@@ -87,6 +87,10 @@ type afterPlace struct {
 	// (yang_governed.go), and input is its input, for per_input results.
 	gov   bool
 	input string
+	// entries are, for a governed place, the entries checked there (the
+	// value itself when single), not every entry the value holds.
+	entries []map[string]interface{}
+	single  bool
 }
 
 type afterPlaceKey struct {
@@ -121,6 +125,7 @@ type yangWrites struct {
 	walked    map[uintptr]bool
 	resKeys   map[*compiler.CompiledGroup]string
 	afterSaw  mapTable[[]uintptr]
+	claims    map[string][]govClaim
 }
 
 // writes returns the parse's yangWrites, nil when YANG doesn't validate.
@@ -691,13 +696,17 @@ func (w *yangWrites) drop() {
 func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]bool, acc *govResults) {
 	var entries []map[string]interface{}
 	single := false
-	switch v := p.container[p.key].(type) {
-	case map[string]interface{}:
-		entries, single = []map[string]interface{}{v}, true
-	case []interface{}:
-		for _, item := range v {
-			if m, ok := item.(map[string]interface{}); ok {
-				entries = append(entries, m)
+	if p.gov {
+		entries, single = p.entries, p.single
+	} else {
+		switch v := p.container[p.key].(type) {
+		case map[string]interface{}:
+			entries, single = []map[string]interface{}{v}, true
+		case []interface{}:
+			for _, item := range v {
+				if m, ok := item.(map[string]interface{}); ok {
+					entries = append(entries, m)
+				}
 			}
 		}
 	}

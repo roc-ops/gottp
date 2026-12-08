@@ -42,6 +42,16 @@ import (
 // "system" the container "system"; a dynamic, '_' or "_anonymous_"
 // segment, or another name, ends that.
 //
+// A place a bound group saved to, and a record or entry at a governed
+// place that a group bound to another node saved, is that group's: its
+// own checks cover it. So is a key a dynamic segment took that a group
+// bound to another node names with its static path. A record no bound
+// group saved is checked as the place's node when the place has one; when
+// it could have several (groups bound to different nodes reach it, or an
+// unbound group's static path names a dynamic segment's key), one
+// warning says it can't be checked and names the candidates
+// (splitPlace): never a guessed node, never silence.
+//
 // A finding at such a place that a check of the records, or the check of
 // a noted place, saw already (as the same schema node) is not reported
 // again (newAfterSave). A kept finding says where it is in the output and
@@ -72,8 +82,17 @@ type afterRoot struct {
 	input string
 }
 
+// govClaim is a group whose path, with no dynamic segment up to there,
+// reaches a place (full) or goes through it.
+type govClaim struct {
+	cg   *compiler.CompiledGroup
+	yang string
+	full bool
+}
+
 // boundGroups are the template's bound groups whose places are walked,
-// computed once per parse.
+// computed once per parse, with the static paths every group's path
+// reaches or goes through (w.claims).
 func (r *Runtime) boundGroups(w *yangWrites) []*govGroup {
 	if w.boundDone {
 		return w.bound
@@ -82,12 +101,14 @@ func (r *Runtime) boundGroups(w *yangWrites) []*govGroup {
 	if r.compiled == nil {
 		return nil
 	}
+	w.claims = map[string][]govClaim{}
 	for _, g := range r.compiled.Groups {
 		if g.IsNested {
 			continue
 		}
 		_, tgs := buildTree(g)
 		for _, tg := range tgs {
+			r.noteClaims(w, tg)
 			if tg.yang == "" || r.yangValidator.SchemaNodeID(tg.yang) == 0 {
 				continue
 			}
@@ -119,11 +140,40 @@ func (r *Runtime) boundGroups(w *yangWrites) []*govGroup {
 	return w.bound
 }
 
-// govAt is a dict the walk of a bound group's path reached, and where it
-// is in the output.
+// noteClaims notes the static paths tg's path reaches or goes through:
+// its keys up to its first dynamic segment, '_' segments (which merge)
+// left out.
+func (r *Runtime) noteClaims(w *yangWrites, tg *treeGroup) {
+	var keys []string
+	for i, s := range tg.path {
+		k := strings.TrimRight(s, "*")
+		if dynPathVarRe.MatchString(k) {
+			return
+		}
+		if k != "_" {
+			keys = append(keys, k)
+		}
+		if len(keys) == 0 || (k == "_" && i < len(tg.path)-1) {
+			continue
+		}
+		path := strings.Join(keys, ".")
+		full := i == len(tg.path)-1
+		list := w.claims[path]
+		if !slices.ContainsFunc(list, func(c govClaim) bool { return c.cg == tg.cg && c.full == full }) {
+			w.claims[path] = append(list, govClaim{cg: tg.cg, yang: tg.yang, full: full})
+		}
+	}
+}
+
+// govAt is a dict the walk of a bound group's path reached, where it is
+// in the output (with list indices), its path of keys, and, for a branch
+// a dynamic segment took to a key another group's static path names, the
+// groups that make the node there uncertain.
 type govAt struct {
-	m     map[string]interface{}
-	where string
+	m       map[string]interface{}
+	where   string
+	path    string
+	claimed []string
 }
 
 func joinWhere(where, key string) string {
@@ -134,24 +184,37 @@ func joinWhere(where, key string) string {
 }
 
 // appendDicts appends v's dicts to next: v itself, or a list's dict
-// entries.
-func appendDicts(next []govAt, v interface{}, where string) []govAt {
+// entries, reached from at by key.
+func appendDicts(next []govAt, v interface{}, at govAt, key string) []govAt {
+	where, path := joinWhere(at.where, key), joinWhere(at.path, key)
 	switch x := v.(type) {
 	case map[string]interface{}:
-		next = append(next, govAt{x, where})
+		next = append(next, govAt{x, where, path, at.claimed})
 	case []interface{}:
 		for i, item := range x {
 			if m, ok := item.(map[string]interface{}); ok {
-				next = append(next, govAt{m, fmt.Sprintf("%s[%d]", where, i)})
+				next = append(next, govAt{m, fmt.Sprintf("%s[%d]", where, i), path, at.claimed})
 			}
 		}
 	}
 	return next
 }
 
+// govPlace is a governed place: the bound groups whose paths reach it
+// (one per YANG path), and the other groups whose static paths make the
+// node there uncertain.
+type govPlace struct {
+	container map[string]interface{}
+	key       string
+	where     string
+	groups    []*govGroup
+	claimed   []string
+}
+
 // governedPlaces walks root (of input) along every bound group's path and
-// returns the places there no bound group's save noted (afterPlace.gov),
-// adding the shape warnings of the lists on the way.
+// returns the checks of the places there no bound group's save noted
+// (afterPlace.gov), adding the shape warnings of the lists on the way and
+// a warning for each place holding records whose node can't be told.
 func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, input string) []*afterPlace {
 	if w.walked == nil {
 		w.walked = map[uintptr]bool{}
@@ -160,14 +223,17 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 		return nil
 	}
 	w.walked[mapID(root)] = true
-	var out []*afterPlace
-	found := map[afterPlaceKey]bool{}
-	shaped := map[afterPlaceKey]bool{}
-	// A list at a place a bound group saved to is that group's: its
-	// shape is checked there (checkYANGShape), or the group binds a list.
+	// The places bound groups saved to are theirs: checked by their own
+	// checks there (whatever node another bound path names them), and a
+	// list there is that group's (its shape is checked by
+	// checkYANGShape, or the group binds a list).
+	noted := map[afterPlaceKey]bool{}
 	for _, p := range w.places {
-		shaped[afterPlaceKey{container: mapID(p.container), key: p.key}] = true
+		noted[afterPlaceKey{container: mapID(p.container), key: p.key}] = true
 	}
+	shaped := map[afterPlaceKey]bool{}
+	byKey := map[afterPlaceKey]*govPlace{}
+	var order []*govPlace
 	for _, gg := range r.boundGroups(w) {
 		cur := []govAt{{m: root}}
 		for i, seg := range gg.segs {
@@ -178,7 +244,7 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 				// went under a '_' key it left there.
 				for _, at := range cur {
 					next = append(next, at)
-					next = appendDicts(next, at.m["_"], joinWhere(at.where, "_"))
+					next = appendDicts(next, at.m["_"], at, "_")
 				}
 				cur = next
 				continue
@@ -198,29 +264,144 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 					if !ok {
 						continue
 					}
-					where := joinWhere(at.where, k)
-					if last {
-						pk := afterPlaceKey{container: mapID(at.m), key: k, path: gg.yang}
-						if w.placeSeen[pk] || found[pk] {
+					at := at
+					if dynamic {
+						skip, claimed := r.dynamicClaim(w, gg, joinWhere(at.path, k))
+						if skip {
 							continue
 						}
-						found[pk] = true
-						out = append(out, &afterPlace{container: at.m, key: k, root: mapID(root), group: gg.cg, resKey: r.govKey(w, gg), path: gg.yang, nesting: gg.nesting, where: where, gov: true, input: input})
+						if len(claimed) > 0 {
+							at.claimed = append(slices.Clip(at.claimed), claimed...)
+						}
+					}
+					if last {
+						pk := afterPlaceKey{container: mapID(at.m), key: k}
+						if noted[pk] {
+							continue
+						}
+						gp := byKey[pk]
+						if gp == nil {
+							gp = &govPlace{container: at.m, key: k, where: joinWhere(at.where, k)}
+							byKey[pk] = gp
+							order = append(order, gp)
+						}
+						if !slices.ContainsFunc(gp.groups, func(x *govGroup) bool { return x.yang == gg.yang }) {
+							gp.groups = append(gp.groups, gg)
+						}
+						for _, c := range at.claimed {
+							if !slices.Contains(gp.claimed, c) {
+								gp.claimed = append(gp.claimed, c)
+							}
+						}
 						continue
 					}
 					n := len(next)
-					next = appendDicts(next, v, where)
-					if _, list := v.([]interface{}); list && len(next)-n > 1 && gg.aligned[i] != nil && gg.aligned[i].Container {
+					next = appendDicts(next, v, at, k)
+					if _, list := v.([]interface{}); list && len(next)-n > 1 && gg.aligned[i] != nil && gg.aligned[i].Container && len(at.claimed) == 0 {
 						sk := afterPlaceKey{container: mapID(at.m), key: k}
-						if !shaped[sk] {
+						if !shaped[sk] && !noted[sk] {
 							shaped[sk] = true
-							r.govShape(w, gg, gg.aligned[i], where, input, next[n:])
+							r.govShape(w, gg, gg.aligned[i], joinWhere(at.where, k), input, next[n:])
 						}
 					}
 				}
 			}
 			cur = next
 		}
+	}
+	var out []*afterPlace
+	for _, gp := range order {
+		out = append(out, r.splitPlace(w, gp, root, input)...)
+	}
+	return out
+}
+
+// dynamicClaim judges a key a dynamic segment of gg's path took, at path:
+// skip when another group's static path names it and only groups bound
+// to other nodes do (their own checks cover it); else the groups that
+// make its node uncertain (an unbound group's path names it), or none.
+func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, []string) {
+	var unbound []string
+	other := false
+	for _, c := range w.claims[path] {
+		switch {
+		case c.cg == gg.cg:
+		case c.yang == "":
+			if d := "the path of " + govGroupName(c.cg); !slices.Contains(unbound, d) {
+				unbound = append(unbound, d)
+			}
+		case c.yang != gg.yang:
+			other = true
+		}
+	}
+	if len(unbound) > 0 {
+		return false, unbound
+	}
+	return other, nil
+}
+
+// splitPlace turns a governed place into its checks: each entry (the
+// value itself, or a list's dict entries) a bound group saved is checked
+// as that group's node when a group bound to it governs the place, and
+// left to its own checks when not; an entry no bound group saved is
+// checked as the place's one node, or, where the place has several
+// candidate nodes, reported in one warning as unchecked.
+func (r *Runtime) splitPlace(w *yangWrites, gp *govPlace, root map[string]interface{}, input string) []*afterPlace {
+	var entries []map[string]interface{}
+	single := false
+	switch v := gp.container[gp.key].(type) {
+	case map[string]interface{}:
+		entries, single = []map[string]interface{}{v}, true
+	case []interface{}:
+		for _, item := range v {
+			if m, ok := item.(map[string]interface{}); ok {
+				entries = append(entries, m)
+			}
+		}
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	ambiguous := len(gp.groups) > 1 || len(gp.claimed) > 0
+	assigned := map[*govGroup][]map[string]interface{}{}
+	var unchecked []map[string]interface{}
+	for _, e := range entries {
+		if wr := w.stored.at(e); wr != nil && wr.group != nil && wr.group.Attributes["yang"] != "" {
+			i := slices.IndexFunc(gp.groups, func(g *govGroup) bool { return g.yang == wr.group.Attributes["yang"] })
+			if i >= 0 {
+				assigned[gp.groups[i]] = append(assigned[gp.groups[i]], e)
+			}
+			continue // another node's record: its own checks
+		}
+		if ambiguous {
+			unchecked = append(unchecked, e)
+		} else {
+			assigned[gp.groups[0]] = append(assigned[gp.groups[0]], e)
+		}
+	}
+	var out []*afterPlace
+	for _, gg := range gp.groups {
+		es := assigned[gg]
+		if len(es) == 0 {
+			continue
+		}
+		out = append(out, &afterPlace{container: gp.container, key: gp.key, root: mapID(root), group: gg.cg, resKey: r.govKey(w, gg), path: gg.yang, nesting: gg.nesting, where: gp.where, gov: true, input: input, entries: es, single: single})
+	}
+	if len(unchecked) > 0 {
+		var cands []string
+		for _, gg := range gp.groups {
+			cands = append(cands, fmt.Sprintf("'%s' (the node of %s)", gg.yang, govGroupName(gg.cg)))
+		}
+		cands = append(cands, gp.claimed...)
+		gg := gp.groups[0]
+		by := ""
+		if names := w.savers(unchecked); len(names) > 0 {
+			by = ", saved by " + strings.Join(names, " and ") + ","
+		}
+		msg := fmt.Sprintf("'%s' in the output%s can't be checked: nothing tells which YANG node the %d %s there%s %s: %s; bind the %s that saved %s, or give it a path of its own",
+			gp.where, ofInput(input), len(unchecked), plural(len(unchecked), "record", "records"), by, plural(len(unchecked), "is", "are"), strings.Join(cands, " or "),
+			plural(len(unchecked), "group", "groups"), plural(len(unchecked), "it", "them"))
+		r.addGovFinding(r.govKey(w, gg), &yang.ValidationError{GroupName: gg.cg.Name, Path: gg.yang, Message: msg}, false)
 	}
 	return out
 }
@@ -268,17 +449,31 @@ func (r *Runtime) addGovFinding(key string, e *yang.ValidationError, isErr bool)
 	r.validationResults[key] = yang.MergeResults(r.validationResults[key], res)
 }
 
-// govGroupName names a group in a message.
+// govGroupName names a group in a message, "(unbound)" for a group
+// without yang= (an unbound and a bound group may share a name).
 func govGroupName(g *compiler.CompiledGroup) string {
+	name := fmt.Sprintf("group '%s'", g.Name)
 	if g.Name == "" {
-		return "an unnamed group"
+		name = "an unnamed group"
 	}
-	return fmt.Sprintf("group '%s'", g.Name)
+	if g.Attributes["yang"] == "" {
+		name += " (unbound)"
+	}
+	return name
 }
 
 // savedEntries names the groups that stored entries as records, as
 // "; saved there by group 'x'", or "" when none is known.
 func (w *yangWrites) savedEntries(entries []map[string]interface{}) string {
+	names := w.savers(entries)
+	if len(names) == 0 {
+		return ""
+	}
+	return "; saved there by " + strings.Join(names, " and ")
+}
+
+// savers names the groups that stored entries as records.
+func (w *yangWrites) savers(entries []map[string]interface{}) []string {
 	var names []string
 	for _, e := range entries {
 		if wr := w.stored.at(e); wr != nil && wr.group != nil {
@@ -287,10 +482,7 @@ func (w *yangWrites) savedEntries(entries []map[string]interface{}) string {
 			}
 		}
 	}
-	if len(names) == 0 {
-		return ""
-	}
-	return "; saved there by " + strings.Join(names, " and ")
+	return names
 }
 
 // govNote is what a kept finding at a governed place p adds to its
