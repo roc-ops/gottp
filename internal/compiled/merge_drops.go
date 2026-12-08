@@ -80,6 +80,10 @@ type MergeOverwrite struct {
 	// replaced it again (By when the field is no longer there).
 	// All are copies.
 	Lost, By, Output interface{}
+	// WithLast is set when the merge was a merge_with_last merge (#719):
+	// a line of the dict's own group matched again after one of its child
+	// groups, and TTP merged that record into the group's last record.
+	WithLast bool
 }
 
 // mergeNotes is what one save did to a dict already in the results, for
@@ -105,6 +109,8 @@ type overwrite struct {
 	dict     map[string]interface{}
 	field    string
 	lost, by interface{}
+	// withLast: a merge_with_last record replaced it (#719).
+	withLast bool
 }
 
 // dictWrite is the fields a save put into dict, with copies of their
@@ -133,21 +139,106 @@ func (n *mergeNotes) wrote(el, data map[string]interface{}, all bool) {
 // mergedWithLast notes the fields a merge_with_last record (data) sets
 // in target, the dict it merges into (mergeRecursively: a dict value
 // merges into a non-empty dict target holds, field by field; any other
-// value replaces target's). Call it before the merge.
+// value replaces target's). The record is rebuilt on target's values, so
+// a field it carries over unchanged keeps its writer: the record didn't
+// write it (#719). Call it before the merge.
 func (n *mergeNotes) mergedWithLast(target, data map[string]interface{}) {
 	vals := make(map[string]interface{}, len(data))
 	for k, v := range data {
 		if dm, ok := v.(map[string]interface{}); ok {
 			if em, ok := target[k].(map[string]interface{}); ok && len(em) > 0 {
-				n.mergedWithLast(em, dm)
+				if mapID(em) != mapID(dm) {
+					n.mergedWithLast(em, dm)
+				}
 				continue
 			}
+		}
+		if old, ok := target[k]; ok && sameCarried(old, v) {
+			continue
 		}
 		vals[k] = deepCopyValue(v)
 	}
 	if len(vals) > 0 {
 		n.writes = append(n.writes, dictWrite{dict: target, vals: vals})
 	}
+}
+
+// withLastOverwrites appends to n.overwrites each field of target whose
+// value the merge_with_last record data (rec's) replaces with a different
+// one (#719). Only a field the record's own lines may have set counts: one
+// a match of rec captured, or one whose new value is a value a match of
+// rec captured (a macro that renamed it). A field whose value changed only
+// because the group's functions ran again on the value carried over from
+// target (a macro appending to it, say) lost nothing to another line. A
+// dict value, which merges into target's dict field by field, is not
+// followed. Fields come in name order. Call it before the merge.
+func (o *smObserver) withLastOverwrites(n *mergeNotes, rec *smRecord, target, data map[string]interface{}) {
+	keys := make([]string, 0, len(data))
+	for k, v := range data {
+		old, ok := target[k]
+		if !ok || sameCarried(old, v) {
+			continue
+		}
+		if _, isMap := v.(map[string]interface{}); isMap {
+			if em, ok := old.(map[string]interface{}); ok && len(em) > 0 {
+				continue
+			}
+		}
+		keys = append(keys, k)
+	}
+	if len(keys) == 0 {
+		return
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if o.capturedBy(rec, k, data[k]) {
+			n.overwrites = append(n.overwrites, overwrite{dict: target, field: k, lost: deepCopyValue(target[k]), by: deepCopyValue(data[k]), withLast: true})
+		}
+	}
+}
+
+// capturedBy reports whether a match of rec captured field, or captured
+// v under any name (values the record kept, not those it dropped).
+func (o *smObserver) capturedBy(rec *smRecord, field string, v interface{}) bool {
+	for _, m := range rec.matches {
+		for name, x := range m.values {
+			if containsName(o.dropped[m], name) {
+				continue
+			}
+			if name == field || sameMergeValue(x, v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sameCarried is sameMergeValue for a value a merge_with_last record may
+// carry over from its target: the record is rebuilt on target's values,
+// so a carried list or dict is the very one target holds, and is equal
+// without walking it (a child group's list grows with every record).
+func sameCarried(a, b interface{}) bool {
+	switch x := a.(type) {
+	case map[string]interface{}:
+		if y, ok := b.(map[string]interface{}); ok && mapID(x) == mapID(y) {
+			return true
+		}
+	case []interface{}:
+		if y, ok := b.([]interface{}); ok && len(x) == len(y) && (len(x) == 0 || &x[0] == &y[0]) {
+			return true
+		}
+	}
+	return sameMergeValue(a, b)
+}
+
+// heldInDict reports whether d holds v under any field.
+func heldInDict(d map[string]interface{}, v interface{}) bool {
+	for _, x := range d {
+		if sameMergeValue(x, v) {
+			return true
+		}
+	}
+	return false
 }
 
 // pairsMap is the dict a dict.update with v (a group macro's result that
@@ -256,6 +347,13 @@ func (o *smObserver) resolveOverwrites(pathOf func(*smRecord) string, dictPath f
 		if ok && sameMergeValue(output, ow.lost) {
 			continue
 		}
+		if ow.withLast && groupMayChange(ro.src.group) && heldInDict(ow.dict, ow.lost) {
+			// The group's functions ran again on the merged record and
+			// may have moved the value to another field (a macro swapping
+			// two): the output may hold the line's value there. Silence
+			// over a wrong line.
+			continue
+		}
 		if !ok {
 			output = ow.by
 		}
@@ -271,7 +369,7 @@ func (o *smObserver) resolveOverwrites(pathOf func(*smRecord) string, dictPath f
 		if p != "" {
 			path = p + "." + path
 		}
-		out[m] = append(out[m], MergeOverwrite{Field: ow.field, Var: v, Path: path, Lost: ow.lost, By: ow.by, Output: deepCopyValue(output)})
+		out[m] = append(out[m], MergeOverwrite{Field: ow.field, Var: v, Path: path, Lost: ow.lost, By: ow.by, Output: deepCopyValue(output), WithLast: ow.withLast})
 	}
 	return out
 }

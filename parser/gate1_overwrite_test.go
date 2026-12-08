@@ -259,11 +259,23 @@ func TestGate1MergeOverwrittenMergeWithLast(t *testing.T) {
 			"interface e1\n ip address 192.0.2.1\n description b\n alias c\n", 3, 6, "ifs[0].desc", `"c"`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fs := overwrites(t, gate1(t, humanMade, c.tmpl, map[string]string{"s": c.sample}))
+			res := gate1(t, humanMade, c.tmpl, map[string]string{"s": c.sample})
+			fs := overwrites(t, res, parser.RuleMergeWithLast)
 			if len(fs) != 1 {
 				t.Fatalf("want one merge-overwritten failure, got:\n%s", describe(fs))
 			}
 			wantOverwrite(t, fs[0], c.line, c.tline, c.path, `"b"`, c.by)
+			// "list": line 2's "a", which description b replaced, is
+			// merge-with-last's (#719); "restored": the output has "a".
+			wl := withLasts(t, res, parser.RuleMergeOverwritten)
+			if name == "list" {
+				if len(wl) != 1 {
+					t.Fatalf("want one merge-with-last failure, got:\n%s", describe(wl))
+				}
+				wantWithLast(t, wl[0], 2, 3, "ifs[0].desc", `"a"`, `"b"`)
+			} else if len(wl) != 0 {
+				t.Errorf("want no merge-with-last failure, got:\n%s", describe(wl))
+			}
 		})
 	}
 }

@@ -73,6 +73,15 @@ const (
 	// and value) are silent, and so is a value no match captured (a
 	// default, set, let or macro value) and one the output holds anyway.
 	RuleMergeOverwritten = "merge-overwritten"
+	// RuleMergeWithLast: a sample line a data group matched whose
+	// captured value a merge_with_last merge replaced: a parent group's
+	// line matched again after one of its child groups, and TTP merged
+	// that record into the parent's last record, setting the field to a
+	// different value (#719). Equal values (same type and value) are
+	// silent, and so is a value no match captured (a default, set, let
+	// or macro value), one the output holds anyway, and a value only the
+	// group's functions changed when they ran again on the merged record.
+	RuleMergeWithLast = "merge-with-last"
 	// RuleAllowlist: a template feature outside the template allowlist. A
 	// failure for a generated template, a warning for a human-made or
 	// human-edited one.
@@ -668,6 +677,11 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 		// another record's merge into the same dict replaced.
 		for k, ows := range overwritten {
 			for _, o := range ows {
+				if o.WithLast {
+					// #719: a merge_with_last merge replaced it.
+					at(dataLines[k], RuleMergeWithLast, mergeWithLastMessage(o, capturedText(line, data[k], o.Var)))
+					continue
+				}
 				at(dataLines[k], RuleMergeOverwritten, mergeOverwrittenMessage(o, capturedText(line, data[k], o.Var)))
 			}
 		}
@@ -742,6 +756,21 @@ func mergeOverwrittenMessage(o compiled.MergeOverwrite, text string) string {
 		output = fmt.Sprintf(", and the output has %s", valueText(o.Output))
 	}
 	return fmt.Sprintf("%s gives the record %s: %s, which never reaches the output: another record of a group whose path ends in \"_\" merged into the same dict, which keeps the last value, and replaced it at %s (lost %s, replaced by %s%s); give the group a name other than \"_\" so each record keeps its values (a name ending in \"*\" keeps a list of them; \"_*\" still merges), or a dynamic path, capture the field under another name, or fix the sample if these values shouldn't differ",
+		src, o.Field, valueText(o.Lost), o.Path, valueText(o.Lost), valueText(o.By), output)
+}
+
+// mergeWithLastMessage is merge-with-last's message for o (#719), in
+// mergeOverwrittenMessage's form.
+func mergeWithLastMessage(o compiled.MergeOverwrite, text string) string {
+	src := fmt.Sprintf("%s captured on this line", o.Var)
+	if text != "" {
+		src = fmt.Sprintf("the text %s captured as %s on this line", valueText(text), o.Var)
+	}
+	output := ""
+	if valueText(o.Output) != valueText(o.By) {
+		output = fmt.Sprintf(", and the output has %s", valueText(o.Output))
+	}
+	return fmt.Sprintf("%s gives the record %s: %s, which never reaches the output: a later line of the same group matched after one of its child groups, so TTP merged it into this record (merge_with_last), which keeps the last value, and replaced it at %s (lost %s, replaced by %s%s); capture the later line under another name or in a group of its own, start a new record on it, or fix the sample if these values shouldn't differ",
 		src, o.Field, valueText(o.Lost), o.Path, valueText(o.Lost), valueText(o.By), output)
 }
 

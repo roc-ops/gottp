@@ -9563,7 +9563,7 @@
 
     /** Gate 1's rule ids (parser/gate1.go). Any other rule is gate 2's or the check's. */
     const GATE1_RULES = new Set(['compile', 'parse', 'unmatched-line', 'ignore-outside-void', 'ignore-pattern', 'catch-all',
-        'uncaptured-digits', 'outside-group', 'double-match', 'dropped-match', 'merge-dropped', 'merge-overwritten', 'allowlist', 'input-routing',
+        'uncaptured-digits', 'outside-group', 'double-match', 'dropped-match', 'merge-dropped', 'merge-overwritten', 'merge-with-last', 'allowlist', 'input-routing',
         // (Generate's own, on heuristic templates: positionFailures.)
         'position-doubt']);
     /** Gate 2's rule ids (parser/gate2.go), with the check's schema-missing. */
@@ -9985,6 +9985,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         'dropped-match': 'This line matched but its values never reach the output (a repeated line needs its own list group)',
         'merge-dropped': 'A "**" path merged this record into one dict that already had a different value here, so this line\'s value is dropped (end the path in "*" or give each record its own key)',
         'merge-overwritten': 'Another record of a "_" path merged into the same dict and replaced this line\'s value with a different one (give the group a name other than "_", such as one ending in "*", so each record keeps its values)',
+        'merge-with-last': 'A later line of this group matched after one of its child groups, so TTP merged it into this record and replaced this line\'s value with a different one (capture the later line under another name or in a group of its own)',
         'allowlist': 'The template uses a feature generated templates may not use',
         'input-routing': 'Remove input=: this template reads one command\'s output, so no group routes to a named input',
     };
