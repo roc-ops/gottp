@@ -667,7 +667,9 @@ func TestYANGGovernedShapes(t *testing.T) {
 		{"9", "y05 an unbound sibling under list entries", "<group name=\"sys\" yang=\"pq:sys\">\nhostname {{ name }}\n<group name=\"intf*\" yang=\"pq:sys/intf\">\ninterface {{ name }}\n<group name=\"{{ kind }}\" yang=\"pq:sys/intf/stats\">\n counters {{ kind }} {{ in | to_int }}\n</group>\n<group name=\"sub*\">\n sub {{ id | to_int }}\n</group>\n</group>\n</group>", "hostname r1\ninterface e0\n counters stats 4\n sub 1\n", nil},
 		// Dynamic keys of keyed lists keep the governed check: another
 		// group's static path at a key.
-		{"9", "keyed list: an unbound static path at a key", keyedLim + "<group name=\"system.limits.lim.7\">\nw {{ v | to_int }}\n</group>", "id 1 v 5\nw 99999\n", []string{"'system.limits.lim.7' in the output of input 'Default_Input' can't be checked"}},
+		// The literal key is the list's entry its path keys (#750 review
+		// 4): checked as it, not "can't be checked".
+		{"9", "keyed list: an unbound static path at a key", keyedLim + "<group name=\"system.limits.lim.7\">\nw {{ v | to_int }}\n</group>", "id 1 v 5\nw 99999\n", []string{"Field 'v' value is out of range; at 'system.limits.lim.7' in the output of input 'Default_Input', saved by group 'system.limits.lim.7' (unbound) @Default_Input:2"}},
 		{"9", "keyed list: a bound static path at a key: valid", keyedLim + "<group name=\"system.limits.lim.7\" yang=\"am:system/limits/lim\">\nw {{ v | to_int }}\n</group>", "id 1 v 5\nw 3\n", nil},
 	} {
 		t.Run(tc.round+" "+tc.name, func(t *testing.T) {

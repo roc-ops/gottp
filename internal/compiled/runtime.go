@@ -66,6 +66,12 @@ type Runtime struct {
 	// yangPathLits maps a bound group to its literal path segments at a
 	// single-key list's key, with their keys in the output (#740).
 	yangPathLits map[*compiler.CompiledGroup][]yang.PathLit
+	// yangOwnLit caches, per bound group, whether its path ends in a
+	// literal key of the list it binds (ownLitLast).
+	yangOwnLit map[*compiler.CompiledGroup]bool
+	// yangInputs is, with per_input results, the number of inputs parsed
+	// (a count names its input when there are several).
+	yangInputs int
 	// yangOwnDyn holds the maps a bound group's last dynamic segment made,
 	// checked as the bound list's entries once every group has saved
 	// (checkOwnDyn), and yangOwnJobs each bound group's first results key.
@@ -1118,6 +1124,10 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		// A top group's list entries are counted per place in the
 		// results (yang_counts.go), not here.
 		counted := j.key == j.group.Name && r.yangCounted[j.group]
+		// A group whose path ends in a literal key of the list it binds:
+		// the map holding its entries is counted once every group has
+		// saved (checkOwnDyn), not its records here (#745).
+		counted = counted || slices.ContainsFunc(r.yangPathLits[j.group], func(l yang.PathLit) bool { return l.Own })
 		// A shaped group's container instances are checked in the
 		// results, after merges (yang_counts.go), not by counting the
 		// records; so are a child's of a bound group, in that group's
@@ -1128,7 +1138,16 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		o := yang.RecordOptions{
 			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathLits: r.yangPathLits[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}
 		r.checkOptions(&o, j.group)
-		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, o))
+		res := r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, o)
+		if r.yangInput != "" && r.yangInputs > 1 {
+			// A count has no line: it names the input (#750 round 2).
+			for _, e := range res.Errors {
+				if e.IsCount() {
+					e.Message = countInput(e.Message, r.yangInput)
+				}
+			}
+		}
+		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], res)
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1422,6 +1441,9 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	if saved {
 		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr, pre)
 		fs.r.noteAfterPlace(fs.group, fs.group.Name, fs.group.Attributes["yang"], 0, fs.results, parts)
+		if fs.yang {
+			fs.r.noteNullInto(fs.group, fs.results, parts, m, yrec)
+		}
 		var bound []boundPath
 		if fs.yang {
 			bound = []boundPath{{g: fs.group, n: len(fs.segs), key: fs.group.Name}}

@@ -3,6 +3,7 @@ package compiled
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -94,11 +95,34 @@ type afterPlace struct {
 	// value itself when single), not every entry the value holds.
 	entries []map[string]interface{}
 	single  bool
+	// self is set on the place of a path of '_' segments only, which is
+	// the results map itself. With one '_' ("_"), the records merge into
+	// it (merges): it is checked as the node, and only its entry counts
+	// are kept there (#750 round 2), the rest being its records' own
+	// check's. With more ("_._", "_._._") they are under a '_' key there,
+	// not in it: the results map is not counted, the shape is reported
+	// (nullShape), and the dicts under '_' that hold the records are
+	// counted where they are, each as the node, counts only (#750 round
+	// 3). The two are separate places (selfKey).
+	self   map[string]interface{}
+	merges bool
 }
 
 type afterPlaceKey struct {
 	container uintptr
 	key, path string
+}
+
+// selfKey is the key of a self place (afterPlace.self) in its
+// afterPlaceKey: one place for the groups whose records merge into the
+// results map ("_"), and one per group whose records nest under its '_'
+// key ("_._", "_._._"), each judged on its own records, whichever group
+// saves first (#750 rounds 4-5). A key no path segment can be.
+func selfKey(merges bool, group *compiler.CompiledGroup) string {
+	if merges {
+		return "\x00merge"
+	}
+	return fmt.Sprintf("\x00nest %p", group)
 }
 
 // yangWrites is a parse's record of the saves into the results and the
@@ -136,6 +160,124 @@ type yangWrites struct {
 	skeleton map[uintptr]map[string]bool
 	items    map[afterPlaceKey][]itemWrite
 	byGroup  map[*compiler.CompiledGroup]*govGroup
+	// counts are the entry counts the checks after the save made
+	// (pruneCounts), and within the lists they judged within their
+	// limits, by the node that holds them.
+	counts map[*yang.ValidationError]afterCount
+	within map[countAt]bool
+	// nullInto maps a record of a path ending in '_' segments to the dict
+	// it merged into (noteNullInto): its counts are that dict's. heldBy
+	// holds, for a dict under the '_' key at the top, the groups whose
+	// records went into it.
+	nullInto map[uintptr]map[string]interface{}
+	heldBy   map[uintptr][]*compiler.CompiledGroup
+	// inputs names, with per_input results, the input of each results map
+	// (rootInput).
+	inputs map[uintptr]string
+}
+
+// rootInput is the input whose results map root is, with per_input
+// results of several inputs; "" otherwise (inputNames).
+func (r *Runtime) rootInput(w *yangWrites, root uintptr) string {
+	if w.inputs == nil {
+		w.inputs = r.inputNames()
+	}
+	return w.inputs[root]
+}
+
+// inputNames names the input of each results map, with per_input results
+// of more than one input, where a count, which has no line, must say
+// which output it is about; empty with one output (one input, or
+// per_template results), where it can only be that one.
+func (r *Runtime) inputNames() map[uintptr]string {
+	out := map[uintptr]string{}
+	if r.afterRoots == nil {
+		return out
+	}
+	roots := r.afterRoots()
+	if len(roots) < 2 {
+		return out
+	}
+	for _, ar := range roots {
+		out[mapID(ar.m)] = ar.input
+	}
+	return out
+}
+
+// countInput is msg, an entry count's message, naming input, the input
+// whose output it counted (msg itself for none): a count has no line,
+// which would name it (#750 round 2). After the item it names ("… in
+// item 0"), the input's output is that item's: "of the output".
+func countInput(msg, input string) string {
+	if input == "" {
+		return msg
+	}
+	if i := strings.LastIndex(msg, " in item "); i >= 0 && !strings.ContainsAny(msg[i+len(" in item "):], " ;") {
+		return fmt.Sprintf("%s of the output of input '%s'", msg, input)
+	}
+	return fmt.Sprintf("%s in the output of input '%s'", msg, input)
+}
+
+// noteNullInto notes, for the records recs saved at parts below root by a
+// path ending in '_' segments, the dict they merged into: the value before
+// the first '_', or the results map itself.
+func (r *Runtime) noteNullInto(group *compiler.CompiledGroup, root map[string]interface{}, parts []pathPart, recs ...map[string]interface{}) {
+	w := r.writes()
+	if w == nil || !hasNullSegment(parts) || !trailingNulls(parts) {
+		return
+	}
+	t, ok := nullTargetOf(root, parts)
+	if !ok {
+		return
+	}
+	into := root
+	if t.container == nil && len(parts) > 1 {
+		// "_._" at the top: the records are under the '_' key, in its
+		// dict ("_._") or the last dict of its list ("_._._"), not in
+		// the results.
+		held := nullHeldRecords(root["_"])
+		if len(held) == 0 {
+			return
+		}
+		into = held[len(held)-1]
+		if w.heldBy == nil {
+			w.heldBy = map[uintptr][]*compiler.CompiledGroup{}
+		}
+		if by := w.heldBy[mapID(into)]; !slices.Contains(by, group) {
+			w.heldBy[mapID(into)] = append(by, group)
+		}
+	}
+	if t.container != nil {
+		m, ok := t.container[t.key].(map[string]interface{})
+		if !ok {
+			return
+		}
+		into = m
+	}
+	if w.nullInto == nil {
+		w.nullInto = map[uintptr]map[string]interface{}{}
+	}
+	for _, rec := range recs {
+		if rec != nil && mapID(rec) != mapID(into) {
+			w.nullInto[mapID(rec)] = into
+		}
+	}
+}
+
+// countAt is a list counted in a data node: the node, its schema node's
+// identity, and the list's path from it (yang.ValidationError.CountedIn).
+type countAt struct {
+	holder, node uintptr
+	key          string
+}
+
+// countWithin notes that a check after the save judged the list at key
+// below holder (checked as the schema node node) within its limits.
+func (w *yangWrites) countWithin(holder map[string]interface{}, node uintptr, key string) {
+	if w.within == nil {
+		w.within = map[countAt]bool{}
+	}
+	w.within[countAt{mapID(holder), node, key}] = true
 }
 
 // writes returns the parse's yangWrites, nil when YANG doesn't validate.
@@ -583,7 +725,21 @@ func (r *Runtime) noteAfterPlace(group *compiler.CompiledGroup, resKey, yangPath
 		// ("system._", "system._._"); else the '_' is above the node,
 		// where gate 2 checks nothing (yang_nullkey.go).
 		t, ok := nullTargetOf(root, parts)
-		if !ok || t.container == nil || !trailingNulls(parts) {
+		if !ok || !trailingNulls(parts) {
+			return
+		}
+		if t.container == nil {
+			// The results map itself: its counts (above).
+			merges := len(parts) == 1
+			pk := afterPlaceKey{container: mapID(root), key: selfKey(merges, group), path: yangPath}
+			if w.placeSeen[pk] {
+				return
+			}
+			if w.placeSeen == nil {
+				w.placeSeen = map[afterPlaceKey]bool{}
+			}
+			w.placeSeen[pk] = true
+			w.places = append(w.places, &afterPlace{root: mapID(root), group: group, resKey: resKey, path: yangPath, nesting: nesting, null: true, self: root, merges: merges})
 			return
 		}
 		container, key, where, null = t.container, t.key, t.path, true
@@ -657,6 +813,7 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 		if root == nil {
 			// The parse's last call (a group's outputs checked its places
 			// already): drop what the checks saw and the write log.
+			r.pruneCounts(w)
 			r.relocate(w)
 			w.drop()
 		}
@@ -676,7 +833,11 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 			keep = append(keep, p)
 			continue
 		}
-		delete(w.placeSeen, afterPlaceKey{container: mapID(p.container), key: p.key, path: p.path})
+		pk := afterPlaceKey{container: mapID(p.container), key: p.key, path: p.path}
+		if p.self != nil {
+			pk.container, pk.key = mapID(p.self), selfKey(p.merges, p.group)
+		}
+		delete(w.placeSeen, pk)
 		r.checkPlace(w, p, nullHeld, nil)
 	}
 	for i := len(keep); i < len(w.places); i++ {
@@ -695,9 +856,98 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 	}
 	acc.merge(r)
 	if root == nil && len(keep) == 0 {
+		r.pruneCounts(w)
 		r.relocate(w)
 		w.drop()
 	}
+}
+
+// afterCount is an entry count the check after the save of place made:
+// its order, and the place.
+type afterCount struct {
+	seq   int
+	place *afterPlace
+}
+
+// noteCount notes e, an entry count, as made by the check after the save
+// of p.
+func (w *yangWrites) noteCount(e *yang.ValidationError, p *afterPlace) {
+	if w.counts == nil {
+		w.counts = map[*yang.ValidationError]afterCount{}
+	}
+	w.counts[e] = afterCount{seq: len(w.counts), place: p}
+}
+
+// pruneCounts leaves each entry count of the parse judged once, on the
+// output as it holds the list once every group (and input) has saved
+// (#741, #745). A count the check of the records made is dropped only
+// where a check after the save judged the same list in the same node (as
+// the same schema node): it made a count there that is kept, or found the
+// list within its limits. A check after the save that saw the node but
+// reported nothing (its count dropped as one already reported, at a
+// governed place) proves nothing, and the records' count stays: a miss is
+// worse than a duplicate. Of the checks after the save that counted one
+// list in one node, the nearest bound group's (then the first) is kept.
+func (r *Runtime) pruneCounts(w *yangWrites) {
+	keyOf := func(e *yang.ValidationError) (countAt, bool) {
+		h, node, key := e.CountedIn()
+		if h == nil || node == 0 || key == "" {
+			return countAt{}, false
+		}
+		h = r.canonOf(h)
+		if into := w.nullInto[mapID(h)]; into != nil {
+			h = into // a record a '_' path merged into it
+		}
+		return countAt{mapID(h), node, key}, true
+	}
+	type countMsg struct {
+		at  countAt
+		msg string
+	}
+	best := map[countMsg]*yang.ValidationError{}
+	kept := map[countAt]bool{}
+	for e, c := range w.counts {
+		k, ok := keyOf(e)
+		if !ok {
+			continue
+		}
+		kept[k] = true
+		km := countMsg{k, e.Message}
+		b, seen := best[km]
+		if !seen {
+			best[km] = e
+			continue
+		}
+		bc := w.counts[b]
+		if c.place.nesting > bc.place.nesting || (c.place.nesting == bc.place.nesting && c.seq < bc.seq) {
+			best[km] = e
+		}
+	}
+	drop := func(e *yang.ValidationError) bool {
+		if !e.IsCount() {
+			return false
+		}
+		k, ok := keyOf(e)
+		if !ok {
+			return false
+		}
+		if _, after := w.counts[e]; after {
+			return best[countMsg{k, e.Message}] != e
+		}
+		return kept[k] || w.within[k]
+	}
+	for _, res := range r.validationResults {
+		if res == nil {
+			continue
+		}
+		n := len(res.Errors)
+		res.Errors = slices.DeleteFunc(res.Errors, drop)
+		res.Warnings = slices.DeleteFunc(res.Warnings, drop)
+		if n > 0 && len(res.Errors) == 0 {
+			res.Valid = true
+		}
+	}
+	w.counts, w.within, w.nullInto, w.heldBy = nil, nil, nil, nil
 }
 
 // drop forgets, once every place is checked, what the checks saw (copies
@@ -713,9 +963,23 @@ func (w *yangWrites) drop() {
 func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]bool, acc *govResults) {
 	var entries []map[string]interface{}
 	single := false
-	if p.gov {
+	switch {
+	case p.gov:
 		entries, single = p.entries, p.single
-	} else {
+	case p.self != nil && p.merges:
+		entries, single = []map[string]interface{}{p.self}, true
+	case p.self != nil:
+		// The records are under the '_' key: counted where they are, as
+		// each is an instance of the node (the results map isn't one),
+		// only the dicts that hold this group's records and no other
+		// group's (heldBy, #750 round 5); another dict's records keep
+		// their records' check count.
+		for _, d := range nullHeldRecords(p.self["_"]) {
+			if by := w.heldBy[mapID(d)]; len(by) == 1 && by[0] == p.group {
+				entries = append(entries, d)
+			}
+		}
+	default:
 		switch v := p.container[p.key].(type) {
 		case map[string]interface{}:
 			entries, single = []map[string]interface{}{v}, true
@@ -727,7 +991,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			}
 		}
 	}
-	if len(entries) == 0 {
+	if len(entries) == 0 && p.self == nil {
 		return
 	}
 	_, _, container := r.yangValidator.ContainerOf(p.path)
@@ -743,6 +1007,9 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			Counted: true, Shaped: true, OneInstance: true,
 			Visit: func(node, _ map[string]interface{}, schema uintptr) {
 				pending = append(pending, sawAs{r.canonOf(node), schema})
+			},
+			CountSeen: func(holder map[string]interface{}, schema uintptr, key string) {
+				w.countWithin(r.canonOf(holder), schema, key)
 			},
 			NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[p.group], PathLits: r.yangPathLits[p.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: p.nesting,
 			Loc: func(item int, field string) (yang.Position, bool) {
@@ -765,12 +1032,28 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		// one of those (or an earlier governed place's) saw there is not
 		// reported again (yang_governed.go).
 		keepIt := func(e *yang.ValidationError) bool {
+			if p.self != nil && !e.IsCount() {
+				return false // the records' own check's (self)
+			}
+			if e.IsCount() && !p.gov {
+				// An entry count is judged here, on the output once
+				// every group has saved, not by the check of the records
+				// (#741): pruneCounts drops that check's copy. It has no
+				// line: it names the input whose output it is about.
+				e.Message = countInput(e.Message, r.rootInput(w, p.root))
+				w.noteCount(e, p)
+				return true
+			}
 			if !r.newAfterSave(w, e, p.path, place, items, nullHeld) {
 				return false
 			}
 			if p.gov {
 				if r.afterSeen(w, e, items) || r.govCovered(w, e) {
 					return false
+				}
+				if e.IsCount() {
+					e.Message = countInput(e.Message, p.input)
+					w.noteCount(e, p)
 				}
 				e.Message += r.govNote(w, p, e, items)
 				if h := e.Holder(); e.Line == 0 && h != nil && r.isPathVar(h, e.Field) {
@@ -799,6 +1082,11 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		}
 	}
 	switch {
+	case len(entries) == 0:
+	case p.self != nil && !p.merges:
+		for _, e := range entries {
+			run(e, []map[string]interface{}{e})
+		}
 	case single:
 		run(entries[0], entries)
 	case container:
@@ -813,7 +1101,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	for _, s := range pending {
 		w.afterSawAt(s.node, s.schema)
 	}
-	if p.null {
+	if p.null && !p.merges {
 		r.nullShape(p, res)
 	}
 	if len(res.Errors) == 0 && len(res.Warnings) == 0 {
@@ -921,8 +1209,23 @@ func sawCurrent(w *yangWrites, entries []map[string]interface{}, leaves [][]stri
 // records into, the shape the output has there when the records are not
 // directly in it: a '_' key holding a list, where they went (#722).
 func (r *Runtime) nullShape(p *afterPlace, res *yang.ValidationResult) {
-	m, ok := p.container[p.key].(map[string]interface{})
-	if !ok {
+	m, at := p.self, "the top of the output"
+	if m == nil {
+		var ok bool
+		if m, ok = p.container[p.key].(map[string]interface{}); !ok {
+			return
+		}
+		at = fmt.Sprintf("'%s' in the output", p.where)
+	}
+	if d, ok := m["_"].(map[string]interface{}); ok && p.self != nil {
+		// "_._" at the top: the records went into the dict under '_'
+		// (#750 round 3); at the top only a path of '_' segments, this
+		// group's, makes it (the leading '_' is noted as making no key).
+		if slices.ContainsFunc(slices.Collect(maps.Keys(d)), func(k string) bool { return k != "_" }) {
+			res.Warnings = append(res.Warnings, &yang.ValidationError{GroupName: p.group.Name, Path: p.path, Message: fmt.Sprintf(
+				"The records of group '%s' are not at %s: the '_' segments of its path put them in a dict under the key '_' there, where the YANG node has no '_'; the output there is %s; change the group's path",
+				p.group.Name, at, shapeOf(m))})
+		}
 		return
 	}
 	l, ok := m["_"].([]interface{})
@@ -932,7 +1235,8 @@ func (r *Runtime) nullShape(p *afterPlace, res *yang.ValidationResult) {
 	// The path made the '_' value, and the save put the records in a
 	// list there ("system._._"); else they merged into the node, as the
 	// path means ("system._*" leaves an empty list).
-	if _, ok := r.yangNull.get(m); !ok || !slices.ContainsFunc(l, func(item interface{}) bool {
+	_, made := r.yangNull.get(m)
+	if (!made && p.self == nil) || !slices.ContainsFunc(l, func(item interface{}) bool {
 		e, ok := item.(map[string]interface{})
 		if !ok {
 			return false
@@ -946,20 +1250,57 @@ func (r *Runtime) nullShape(p *afterPlace, res *yang.ValidationResult) {
 	}) {
 		return
 	}
+	res.Warnings = append(res.Warnings, &yang.ValidationError{GroupName: p.group.Name, Path: p.path, Message: fmt.Sprintf(
+		"The records of group '%s' are not at %s: the '_' segments of its path put them in a list of %d %s under the key '_' there, where the YANG node has no '_'; the output there is %s; change the group's path",
+		p.group.Name, at, len(l), plural(len(l), "entry", "entries"), shapeOf(m))})
+}
+
+// nullHeldRecords are the dicts under the '_' key a path of '_' segments
+// only made at the top that hold records: the dict itself ("_._"), or the
+// dict entries of its list with a key but '_' ("_._._"). Only the list's
+// dict items: with several "_._._" records, TTP nests the earlier ones in
+// a list inside it ({"_":[[{"_":{}},{r1}],{r2}]}), whose records are not
+// counted here; their records' check count, not dropped as nothing after
+// the save counted them, stays (TestYANGCountNullNestedListRecords).
+func nullHeldRecords(v interface{}) []map[string]interface{} {
+	holds := func(m map[string]interface{}) bool {
+		for k := range m {
+			if k != "_" {
+				return true
+			}
+		}
+		return false
+	}
+	switch x := v.(type) {
+	case map[string]interface{}:
+		if holds(x) {
+			return []map[string]interface{}{x}
+		}
+	case []interface{}:
+		var out []map[string]interface{}
+		for _, item := range x {
+			if m, ok := item.(map[string]interface{}); ok && holds(m) {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// shapeOf is m as JSON, cut at 200 bytes on a character boundary.
+func shapeOf(m map[string]interface{}) string {
 	shape, err := json.Marshal(m)
 	if err != nil {
-		return
+		return "?"
 	}
 	s := string(shape)
 	if len(s) > 200 {
-		// Cut on a character boundary.
 		cut := 200
 		for cut > 0 && !utf8.RuneStart(s[cut]) {
 			cut--
 		}
 		s = s[:cut] + "…"
 	}
-	res.Warnings = append(res.Warnings, &yang.ValidationError{GroupName: p.group.Name, Path: p.path, Message: fmt.Sprintf(
-		"The records of group '%s' are not at '%s' in the output: the '_' segments of its path put them in a list of %d %s under the key '_' there, where the YANG node has no '_'; the output there is %s; change the group's path",
-		p.group.Name, p.where, len(l), plural(len(l), "entry", "entries"), s)})
+	return s
 }

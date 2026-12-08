@@ -700,6 +700,10 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	r.groupOutputs, globalOutputs = resolveGroupOutputs(r.compiled)
 	r.outputVars = vars
 	r.datumNames = make([]string, len(datums))
+	r.yangInputs = 0
+	if perInput {
+		r.yangInputs = len(datums)
+	}
 	for i, d := range datums {
 		r.datumNames[i] = d.name
 	}

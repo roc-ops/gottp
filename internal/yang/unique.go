@@ -286,9 +286,16 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 				es.secondary = w.keyedCopy
 				this, that = "'"+k.labels[indices[i]]+"'", "'"+k.labels[first]+"'"
 			}
+			var label string
+			if k := w.keyed; k != nil && !records {
+				label = k.labels[indices[i]]
+			}
 			if !records && w.v.StrictListKeys {
 				e := w.newError(es, listName, fmt.Sprintf("List '%s' entry %s repeats the %s of entry %s: %s", listName, this, c.what, that, desc)+es.inItem())
 				e.leaves, e.list = c.paths, entry
+				if label != "" {
+					e.entries = []string{label}
+				}
 				w.res.Valid = false
 				w.res.Errors = append(w.res.Errors, e)
 				continue
@@ -307,6 +314,9 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 				}
 			}
 			count.dups++
+			if label != "" {
+				count.warning.entries = append(count.warning.entries, label)
+			}
 		}
 		if count != nil {
 			count.total += len(entries)

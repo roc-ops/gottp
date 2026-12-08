@@ -64,7 +64,8 @@ more {{ name }}
 			}
 			found := false
 			for _, e := range errorLines(vr) {
-				if e == "intf: Field 'intf' has 1 entry, fewer than min-elements 2" {
+				// Two inputs: the count names its input (#750 round 2).
+				if strings.HasPrefix(e, "intf: Field 'intf' has 1 entry, fewer than min-elements 2 in the output of input '") {
 					found = true
 				}
 			}

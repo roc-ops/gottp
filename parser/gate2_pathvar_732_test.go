@@ -243,14 +243,9 @@ more {{ id | to_int }} rx {{ rx | to_int }}
 				prefix = "host r1\n"
 			}
 			res := gate2(t, fixture{template: tc.template, schema: cntSchema, samples: map[string]string{"a": prefix + "more 2 rx 5\nport 1 rx 5\n"}})
-			if prefix == "" {
-				wantGate2Pass(t, res)
-			} else {
-				// system's own check runs before the later top groups
-				// save mport, and reports it missing, as on base: not
-				// this check's finding.
-				wantGroupClean(t, res, "system.mport.{{ id }}")
-			}
+			// system's lists are counted once the later top groups have
+			// saved into them (#741).
+			wantGate2Pass(t, res)
 			res = gate2(t, fixture{template: tc.template, schema: cntSchema, samples: map[string]string{"a": prefix + "more 2 rx 5\nport 1 rx 5\nport 3 rx 5\nmore 4 rx 5\n"}})
 			wantFindingMsg(t, res, "Field 'mport' has 4 entries, more than max-elements 3")
 			res = gate2(t, fixture{template: tc.template, schema: cntSchema, samples: map[string]string{"a": prefix + "port 1 rx 5\n"}})
