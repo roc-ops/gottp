@@ -192,3 +192,82 @@ func TestGate2DynKeyTwoKeysFindings(t *testing.T) {
 	// The entries of both levels are counted.
 	wantOnlyFindings(t, dkGate2(t, two, "t 1 x v 5\nt 1 y v 6\nt 2 x v 6\nt 2 y v 6\n"), dkTwo, "two", map[string]int{"Field 'two' has 4 entries, more than max-elements 3": 0})
 }
+
+// Review round 2, A: under a prefix the schema doesn't hold (x., #746),
+// the bound list's name and key segments at the end of the path are its
+// keys still, dynamic or literal, with one key or several.
+func TestGate2DynKeyNonSchemaPrefix(t *testing.T) {
+	const x = "x.system.limits."
+	renamed := x + "two.{{ p }}.{{ q }}"
+	rbody := "t {{ p | to_int }} {{ q }} v {{ v | to_int }}"
+	for _, tc := range []struct{ name, group, list, body, sample string }{
+		{"renamed", renamed, "two", rbody, "t 1 x v 5\n"},
+		{"literal", x + "two.5.q", "two", "t {{ v | to_int }}", "t 5\n"},
+		{"literal second", x + "two.{{ a }}.q", "two", "t {{ a | to_int }} v {{ v | to_int }}", "t 1 v 5\n"},
+		{"literal first", x + "two.5.{{ c }}", "two", "t {{ c }} v {{ v | to_int }}", "t x v 5\n"},
+		{"one key renamed", x + "lim.{{ y }}", "lim", "id {{ y | to_int }} v {{ v | to_int }}", "id 1 v 5\nid 2 v 6\n"},
+		{"one key renamed **", x + "lim.{{ y }}**", "lim", "id {{ y | to_int }} v {{ v | to_int }}", "id 1 v 5\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantGate2Pass(t, dkGate2(t, dkGroup(tc.group, tc.list, tc.body), tc.sample))
+		})
+	}
+	// Another group saving into the same map.
+	same := dkGroup(x+"two.{{ p }}.{{ q }}", "two", rbody) + dkTop(x+"two.{{ a }}.{{ c }}", "idx {{ a | to_int }} {{ c }} v {{ v | to_int }}")
+	wantGate2Pass(t, dkGate2(t, same, "t 1 x v 5\nhost r1\n  idx 3 z v 7\n"))
+
+	// The true findings, as without the prefix.
+	wantOnlyFindings(t, dkGate2(t, dkGroup(renamed, "two", rbody), "t 300 x v 5\n"), renamed, "a", map[string]int{"Field 'a' value is out of range": 1})
+	wantOnlyFindings(t, dkGate2(t, dkGroup(x+"two.500.q", "two", "t {{ v | to_int }}"), "t 5\n"), x+"two.500.q", "a", map[string]int{"Field 'a' value is out of range": 0})
+	two := x + "two.{{ a }}.{{ c }}"
+	wantOnlyFindings(t, dkGate2(t, dkGroup(two, "two", dkTwoBody), "t 1 x v 5\nt 1 x v 6\n"), two, "two", map[string]int{"Field 'two' entry '1.x' has an array, expected an object": 1})
+	wantOnlyFindings(t, dkGate2(t, dkGroup(two, "two", dkTwoBody), "t 1 x v 5\nt 1 y v 6\nt 2 x v 6\nt 2 y v 6\n"), two, "two", map[string]int{"Field 'two' has 4 entries, more than max-elements 3": 0})
+	lim := x + "lim.{{ y }}"
+	wantOnlyFindings(t, dkGate2(t, dkGroup(lim, "lim", "id {{ y | to_int }} v {{ v | to_int }}"), "id 300 v 5\n"), lim, "id", map[string]int{"Field 'id' value is out of range": 1})
+}
+
+// ancSchema has a list with two keys above the bound list, and a list
+// with two keys under a list with one.
+const ancSchema = `module example-os-1-2-3-a-show-interfaces-brief {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:example-os:1-2-3-a:show-interfaces-brief";
+  prefix sib;
+  revision 2026-12-01;
+  container system {
+    config false;
+    leaf name { type string; }
+    list pp {
+      key "n m";
+      leaf n { type string; }
+      leaf m { type uint8; }
+      list lim { key id; leaf id { type uint8; } leaf v { type int16; } }
+    }
+    list dev {
+      key name;
+      leaf name { type string; }
+      list two { key "a c"; leaf a { type uint8; } leaf c { type string; } leaf v { type int16; } }
+    }
+  }
+}
+`
+
+// Review round 2, item 2: a list with two keys above the bound node is
+// keyed by one segment per key too, each checked against its key leaf;
+// a list with two keys under a keyed list reads both levels' keys.
+func TestGate2DynKeyTwoKeysAbove(t *testing.T) {
+	anc := func(group, list, body, sample string) *parser.Gate2Result {
+		t.Helper()
+		tmpl := `<group name="` + group + `" yang="` + afterSys + `/` + list + `">
+` + body + `
+</group>
+`
+		return gate2(t, fixture{template: tmpl, schema: ancSchema, samples: map[string]string{"a": sample}})
+	}
+	wantGate2Pass(t, anc("system.pp.{{ n }}.{{ m }}.lim.{{ id }}", "pp/lim", "p {{ n }} {{ m | to_int }} {{ id | to_int }} v {{ v | to_int }}", "p r 1 2 v 5\n"))
+	wantOnlyFindings(t, anc("system.pp.r.{{ m }}.lim.{{ id }}", "pp/lim", "p {{ m | to_int }} {{ id | to_int }} v {{ v | to_int }}", "p 300 2 v 5\n"),
+		"system.pp.r.{{ m }}.lim.{{ id }}", "m", map[string]int{"Field 'm' value is out of range": 1})
+	wantOnlyFindings(t, anc("system.pp.r.300.lim.{{ id }}", "pp/lim", "p {{ id | to_int }} v {{ v | to_int }}", "p 2 v 5\n"),
+		"system.pp.r.300.lim.{{ id }}", "m", map[string]int{"Field 'm' value is out of range": 0})
+	wantGate2Pass(t, anc("system.dev.{{ name }}.two.{{ a }}.{{ c }}", "dev/two", "d {{ name }} {{ a | to_int }} {{ c }} v {{ v | to_int }}", "d r1 1 x v 5\n"))
+	wantGate2Pass(t, anc("system.dev.{{ dn }}.two.{{ a }}.{{ c }}", "dev/two", "d {{ dn }} {{ a | to_int }} {{ c }} v {{ v | to_int }}", "d r1 1 x v 5\n"))
+}
