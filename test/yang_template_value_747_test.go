@@ -16,7 +16,7 @@ import (
 // no line and says the template set the value: no line's text produced
 // it. A value captured from a line keeps that line.
 
-const tv747Note = " (value set by the template, not read from the input)"
+const tv747Note = " (value set by the template, not captured by this record's lines)"
 
 // tv747Mod is afterMod with a when condition and a mandatory leaf.
 const tv747Mod = `module wm {
@@ -258,4 +258,128 @@ id {{ id | to_int }}
 	if large > 24*small+50*time.Millisecond {
 		t.Errorf("8x the records took %v against %v: not linear", large, small)
 	}
+}
+
+// tv747KeyMod has a list keyed by two leaves, for path keys.
+const tv747KeyMod = `module km {
+  yang-version 1.1;
+  namespace "urn:km";
+  prefix km;
+  container system {
+    config false;
+    container limits {
+      leaf b { type int16; }
+      leaf mtu { type int16; }
+      leaf s { type string { length "1..3"; } }
+      list lim { key id; leaf id { type uint8; } leaf v { type int16; } }
+      list two { key "a c"; leaf a { type uint8; } leaf c { type uint8; } leaf v { type int16; } }
+    }
+  }
+}
+`
+
+func km747() map[string]string { return map[string]string{"km": tv747KeyMod} }
+
+// #747 review A1: a group macro that copies or renames a captured value
+// doesn't make it the template's: a line captured it under another name.
+// No line (a macro changed the field, #733), and no note.
+func TestYANGTemplateValueMacroMovesCapture(t *testing.T) {
+	group := `<group name="system.limits" yang="km:system/limits" macro="m">
+b {{ b | to_int }}
+q {{ q | to_int }}
+</group>`
+	t.Run("pop", func(t *testing.T) {
+		want747(t, `<macro>
+def m(d):
+    d["mtu"] = d.pop("q")
+    return d
+</macro>
+`+group, one("b 5\nq 99999\n"), km747(), "E system.limits mtu "+mtuOut+" in item 0 @:0")
+	})
+	t.Run("copy", func(t *testing.T) {
+		want747(t, `<macro>
+def m(d):
+    d["mtu"] = d["q"]
+    return d
+</macro>
+`+group, one("b 5\nq 99999\n"), km747(), "E system.limits mtu "+mtuOut+" in item 0 @:0",
+			"W system.limits q Field 'q' not defined in YANG schema @Default_Input:2")
+	})
+	t.Run("a string renamed", func(t *testing.T) {
+		want747(t, `<macro>
+def m(d):
+    d["s"] = d.pop("n")
+    return d
+</macro>
+<group name="system.limits" yang="km:system/limits" macro="m">
+b {{ b | to_int }}
+n {{ n }}
+</group>`, one("b 5\nn toolong\n"), km747(), "E system.limits s Field 's' length is out of range in item 0 @:0")
+	})
+}
+
+// #747 review call 3: a path key is judged by its segment's variable: one
+// no line of the record captured (set(), default() on a line that didn't
+// match) has no line; a captured one keeps its line (#744).
+func TestYANGTemplateValuePathKey(t *testing.T) {
+	for _, tc := range []struct{ name, tpl, in, want string }{
+		{"set()", `<group name="system.limits.lim.{{ id }}" yang="km:system/limits/lim">
+v {{ v | to_int }}
+ {{ id | set(999) }}
+</group>`, "v 5\n", "E system.limits.lim.{{ id }} id Field 'id' value is out of range in item 0" + tv747Note + " @:0"},
+		{"a renamed key", `<group name="system.limits.lim.{{ y }}" yang="km:system/limits/lim">
+v {{ v | to_int }}
+ {{ y | set(999) }}
+</group>`, "v 5\n", "E system.limits.lim.{{ y }} id Field 'id' value is out of range in item 0" + tv747Note + " @:0"},
+		{"one key of two", `<group name="system.limits.two.{{ a }}.{{ c }}" yang="km:system/limits/two">
+t {{ a | to_int }} {{ v | to_int }}
+ {{ c | set(999) }}
+</group>`, "t 3 5\n", "E system.limits.two.{{ a }}.{{ c }} c Field 'c' value is out of range in item 0" + tv747Note + " @:0"},
+		{"default() on a line that didn't match", `<group name="system.limits.lim.{{ id }}" yang="km:system/limits/lim">
+v {{ v | to_int }}
+id {{ id | default(999) }}
+</group>`, "v 5\n", "E system.limits.lim.{{ id }} id Field 'id' value is out of range in item 0" + tv747Note + " @:0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want747(t, tc.tpl, one(tc.in), km747(), tc.want)
+		})
+	}
+	t.Run("captured under another name keeps its line", func(t *testing.T) {
+		got := tv747Findings(t, `<group name="system.limits.two.{{ x }}.{{ y }}" yang="km:system/limits/two">
+t {{ x | to_int }} {{ y }}
+</group>`, one("t 300 x\n"), km747(), true)
+		want := []string{
+			"E system.limits.two.{{ x }}.{{ y }} a Field 'a' value is out of range in item 0 @Default_Input:1",
+			"E system.limits.two.{{ x }}.{{ y }} c Field 'c' has invalid type string in item 0, expected uint8 @Default_Input:1",
+			"E system.limits.two.{{ x }}.{{ y }} c Field 'c' value is out of range in item 0 @Default_Input:1",
+		}
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("findings:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+		}
+	})
+}
+
+// #747 review B1: a set() line, or a one-argument let(), replacing what
+// the field's capture held in the same record: the template's value.
+func TestYANGTemplateValueOverridesCapture(t *testing.T) {
+	t.Run("set()", func(t *testing.T) {
+		want747(t, `<group name="system.limits" yang="km:system/limits">
+b {{ b | to_int }}
+mtu {{ mtu | to_int }}
+jumbo {{ mtu | set(99999) }}
+</group>`, one("b 5\njumbo\nmtu 5\n"), km747(), "E system.limits mtu "+mtuOut+" in item 0"+tv747Note+" @:0")
+	})
+	t.Run("let()", func(t *testing.T) {
+		want747(t, `<group name="system.limits" yang="km:system/limits">
+b {{ b | to_int }}
+mtu {{ mtu | to_int | let(99999) }}
+</group>`, one("b 5\nmtu 5\n"), km747(), "E system.limits mtu "+mtuOut+" in item 0"+tv747Note+" @:0")
+	})
+	t.Run("a capture that holds the value keeps its line", func(t *testing.T) {
+		want747(t, `<group name="system.limits" yang="km:system/limits">
+b {{ b | to_int }}
+mtu {{ mtu | to_int }}
+jumbo {{ mtu | set(99999) }}
+</group>`, one("b 5\nmtu 99999\n"), km747(), "E system.limits mtu "+mtuOut+" in item 0 @Default_Input:2")
+	})
 }

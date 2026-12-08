@@ -80,7 +80,7 @@ type ValidationError struct {
 // TemplateValueNote ends the message of a finding about a value no input
 // line captured: the template set it (set(), let, a default, a macro), so
 // the finding has no line (#747).
-const TemplateValueNote = " (value set by the template, not read from the input)"
+const TemplateValueNote = " (value set by the template, not captured by this record's lines)"
 
 // MarkTemplateValue notes that e is about a value the template made, not
 // one captured from the input, ending its message with TemplateValueNote

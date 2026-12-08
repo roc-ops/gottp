@@ -9,7 +9,7 @@ import (
 // default), not captured from the sample, have no line and say so; a
 // value captured from a line keeps it.
 
-const tv747Note = "(value set by the template, not read from the input)"
+const tv747Note = "(value set by the template, not captured by this record's lines)"
 
 func TestGate2TemplateValueHasNoLine(t *testing.T) {
 	for _, tc := range []struct {
@@ -82,4 +82,36 @@ m {{ mtu | to_int | default(5) }}
 	if strings.Contains(res.Failures[0].Message, tv747Note) {
 		t.Errorf("a captured value has no template note: %q", res.Failures[0].Message)
 	}
+}
+
+// #747 review: a path key set by the template has no line, and a captured
+// value a group macro renamed has no line and no note.
+func TestGate2TemplateValuePathKeyAndRename(t *testing.T) {
+	t.Run("a path key set()", func(t *testing.T) {
+		res := gate2(t, fixture{template: `<group name="system.nport.{{ id }}" yang="` + pvSys + `/nport">
+x {{ mtu | to_int }}
+ {{ id | set(999) }}
+</group>
+`, schema: litSchema, samples: map[string]string{"a": "x 1\n"}})
+		wantOnlyFindingAt(t, res, "system.nport.{{ id }}", "id", "out of range", 0)
+		if !strings.Contains(res.Failures[0].Message, tv747Note) {
+			t.Errorf("want the template note, got %q", res.Failures[0].Message)
+		}
+	})
+	t.Run("a macro renames a capture", func(t *testing.T) {
+		res := gate2(t, fixture{template: `<macro>
+def m(d):
+    d["mtu"] = d.pop("q")
+    return d
+</macro>
+<group name="system.nport*" yang="` + pvSys + `/nport" macro="m">
+n {{ id | to_int }}
+q {{ q | to_int }}
+</group>
+`, schema: litSchema, samples: map[string]string{"a": "n 1\nq 99999\n"}})
+		wantOnlyFindingAt(t, res, "system.nport*", "mtu", "out of range", 0)
+		if strings.Contains(res.Failures[0].Message, tv747Note) {
+			t.Errorf("a renamed capture has no template note: %q", res.Failures[0].Message)
+		}
+	})
 }

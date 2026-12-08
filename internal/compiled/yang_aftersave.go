@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -571,6 +572,9 @@ func (r *Runtime) relocate(w *yangWrites) {
 		for _, list := range [][]*yang.ValidationError{res.Errors, res.Warnings} {
 			for _, e := range list {
 				if rep := e.RepeatedEntry(); rep != nil {
+					// One warning counts every repeat of the list: its
+					// line, and so its note, follow its first repeating
+					// entry, the one it names (first: ...).
 					if tv.tuple(rep, e.UniqueLeaves()) {
 						// The repeated key or unique values are all the
 						// template's: no line holds them (#747).
@@ -584,11 +588,18 @@ func (r *Runtime) relocate(w *yangWrites) {
 				if e.Field == "" || !scalar || holder == nil {
 					continue
 				}
-				if tv.value(holder, e.Field, v) {
+				switch tv.value(holder, e.Field, v) {
+				case tvTemplate:
 					// No line captured the value: the template made it
 					// (set(), let, a default, a macro), at no line (#747).
 					e.Input, e.Line, e.Column = "", 0, 0
 					yang.MarkTemplateValue(e)
+					continue
+				case tvMoved:
+					// A group macro copied or renamed a captured value:
+					// no line, as for other macro-changed values (#733),
+					// and no note, since a line captured it.
+					e.Input, e.Line, e.Column = "", 0, 0
 					continue
 				}
 				if e.Line == 0 {
@@ -636,53 +647,185 @@ func (r *Runtime) relocate(w *yangWrites) {
 	}
 }
 
+// tvKind is what templateValues.value tells of a finding's value.
+type tvKind int
+
+const (
+	// tvUnknown: a value a line captured, or one whose write isn't
+	// known; its line is decided as before.
+	tvUnknown tvKind = iota
+	// tvTemplate: a value the template made, which no line captured.
+	tvTemplate
+	// tvMoved: a value no line captured as this field, but a line of
+	// the record captured as another (a group macro copied or renamed
+	// it, #25's equal-value rule).
+	tvMoved
+)
+
 // templateValues decides which findings are about values the template
-// made, not ones captured from the input (#747), remembering per record
-// which fields its matches captured: one record (a "**" merge's) can hold
-// many lines and many findings.
+// made, not ones captured from the input (#747), remembering what each
+// record's matches captured: one record (a "**" merge's) can hold many
+// lines and many findings.
 type templateValues struct {
-	r        *Runtime
-	w        *yangWrites
-	captured map[*smRecord]map[string]bool
+	r     *Runtime
+	w     *yangWrites
+	infos map[*smRecord]*tvRecord
 }
 
-// value reports whether the value v of field of the data node holder
-// (the output's, or a copy standing for it) was made by the template: the
+// tvRecord is what a record's matches captured: the variables (a set()
+// variable of a line isn't captured from it), the captured values,
+// printed, and the variables a set() or a one-argument let() of a line
+// gives a value of the template's.
+type tvRecord struct {
+	captured map[string]bool
+	values   map[string]bool
+	set      map[string]bool
+}
+
+// info is rec's tvRecord.
+func (tv *templateValues) info(rec *smRecord) *tvRecord {
+	if in := tv.infos[rec]; in != nil {
+		return in
+	}
+	in := &tvRecord{captured: map[string]bool{}, values: map[string]bool{}, set: map[string]bool{}}
+	for _, m := range rec.matches {
+		for name := range m.vars {
+			pv := patternVar(m, name)
+			if pv != nil && pv.HasSet {
+				in.set[name] = true
+				continue
+			}
+			in.captured[name] = true
+			if pv != nil && letsValue(pv) {
+				in.set[name] = true
+				continue
+			}
+			if x, ok := m.values[name]; ok && isScalarValue(x) {
+				in.values[fmt.Sprintf("%#v", x)] = true
+			}
+		}
+	}
+	if tv.infos == nil {
+		tv.infos = map[*smRecord]*tvRecord{}
+	}
+	tv.infos[rec] = in
+	return in
+}
+
+// value tells whether the value v of field of the data node holder (the
+// output's, or a copy standing for it) was made by the template: the
 // record that last wrote the field still holds v there, and none of its
 // matches captured the field (an unconditional or conditional set(), let,
-// default=, default(), a group macro's field). A field no write is known
-// for, or whose value changed since the finding's check, is not (its
-// line, if any, is decided as before).
-func (tv *templateValues) value(holder map[string]interface{}, field string, v interface{}) bool {
+// default=, default(), a group macro's field), or a line's set() or
+// one-argument let() replaced what the field's capture held. A value
+// another match of the record captured under another name is tvMoved. A
+// path key is judged by its segment's variable (pathKey).
+func (tv *templateValues) value(holder map[string]interface{}, field string, v interface{}) tvKind {
 	r := tv.r
-	if r.isPathVar(holder, field) {
-		return false // a dynamic path key: its own rules (#733)
-	}
 	node := r.canonOf(holder)
+	if name, ok := tv.pathVar(holder, node, field); ok {
+		return tv.pathKey(node, name, v)
+	}
+	if r.isPathVar(holder, field) {
+		return tvUnknown
+	}
 	cur, ok := node[field]
 	if !ok || !isScalarValue(cur) || fmt.Sprintf("%#v", cur) != fmt.Sprintf("%#v", v) {
-		return false
+		return tvUnknown
 	}
 	wr := tv.w.last(node, field)
 	if wr == nil || wr.rec == nil {
-		return false
+		return tvUnknown
 	}
-	seen := tv.captured[wr.rec]
-	if seen == nil {
-		if tv.captured == nil {
-			tv.captured = map[*smRecord]map[string]bool{}
+	return tv.judge(wr.rec, field, v)
+}
+
+// judge is value's verdict on the variable name, holding v, of the record
+// rec.
+func (tv *templateValues) judge(rec *smRecord, name string, v interface{}) tvKind {
+	in := tv.info(rec)
+	if !in.captured[name] {
+		if in.values[fmt.Sprintf("%#v", v)] {
+			return tvMoved
 		}
-		seen = map[string]bool{}
-		for _, m := range wr.rec.matches {
-			for name := range m.vars {
-				if !isSetVar(m, name) {
-					seen[name] = true
-				}
+		return tvTemplate
+	}
+	if !in.set[name] {
+		return tvUnknown
+	}
+	// A set() or let() line beside a capture of the field: the
+	// template's, unless a capture holds v.
+	for _, m := range rec.matches {
+		if _, has := m.vars[name]; !has {
+			continue
+		}
+		if pv := patternVar(m, name); pv != nil && (pv.HasSet || letsValue(pv)) {
+			continue
+		}
+		if m.holds(name, v, false) {
+			return tvUnknown
+		}
+	}
+	return tvTemplate
+}
+
+// pathVar is, for a finding about field of holder (a record with its path
+// values put back), the path variable whose segment holds the value: field
+// itself, or the variable a segment at the bound list's key puts back as
+// that key leaf under another name (#744).
+func (tv *templateValues) pathVar(holder, node map[string]interface{}, field string) (string, bool) {
+	restored := tv.r.yangRestored.at(holder)
+	if len(restored) == 0 {
+		return "", false
+	}
+	if slices.Contains(restored, field) {
+		return field, true
+	}
+	wr := tv.writer(node)
+	if wr == nil || wr.group == nil {
+		return "", false
+	}
+	for _, name := range restored {
+		for _, pk := range tv.r.yangPathKeys[wr.group][name] {
+			if pk.Own && pk.Leaf != nil && pk.Leaf.Name == field {
+				return name, true
 			}
 		}
-		tv.captured[wr.rec] = seen
 	}
-	return !seen[field]
+	return "", false
+}
+
+// pathKey judges a path key by its segment's variable name, of the
+// record that saved node: one no match of it captured is the
+// template's (a set(), a default()); a captured one keeps its line. Only
+// a segment of the saving group's own path counts: a literal segment
+// another group's check put back as the key (#744) is #740's, and keeps
+// its own message.
+func (tv *templateValues) pathKey(node map[string]interface{}, name string, v interface{}) tvKind {
+	wr := tv.writer(node)
+	if wr == nil || wr.rec == nil || wr.group == nil || len(wr.rec.matches) == 0 || !pathHasVar(wr.group.Name, name) {
+		return tvUnknown
+	}
+	if tv.info(wr.rec).captured[name] {
+		return tvUnknown
+	}
+	return tv.judge(wr.rec, name, v)
+}
+
+// pathHasVar reports whether the group path path has a {{ name }}
+// segment.
+func pathHasVar(path, name string) bool {
+	for _, sub := range dynPathVarRe.FindAllStringSubmatch(path, -1) {
+		if sub[1] == name {
+			return true
+		}
+	}
+	return false
+}
+
+// writer is the save that stored node as its record, or nil.
+func (tv *templateValues) writer(node map[string]interface{}) *yangWrite {
+	return tv.w.stored.at(node)
 }
 
 // tuple reports whether every leaf of a key or unique constraint (paths,
@@ -697,21 +840,30 @@ func (tv *templateValues) tuple(rep map[string]interface{}, paths [][]string) bo
 			return false
 		}
 		v, ok := rep[p[0]]
-		if !ok || !tv.value(rep, p[0], v) {
+		if !ok || tv.value(rep, p[0], v) != tvTemplate {
 			return false
 		}
 	}
 	return true
 }
 
-// isSetVar reports whether name is a set() variable of m's line: it is
-// among the line's variables, but the line's text is not its value.
-func isSetVar(m *smMatch, name string) bool {
+// patternVar is the variable name of m's line, or nil.
+func patternVar(m *smMatch, name string) *pattern.MatchVariable {
 	if m.group == nil || m.patternIdx < 0 || m.patternIdx >= len(m.group.Patterns) {
-		return false
+		return nil
 	}
-	pv := m.group.Patterns[m.patternIdx].Variables[name]
-	return pv != nil && pv.HasSet
+	return m.group.Patterns[m.patternIdx].Variables[name]
+}
+
+// letsValue reports whether v has a one-argument let(): it replaces the
+// captured value with the template's.
+func letsValue(v *pattern.MatchVariable) bool {
+	for _, c := range v.Calls().All {
+		if c.Name == "let" && len(c.Args) == 1 && len(c.Kwargs) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // outside reports whether wr's group is neither g nor a group below it.
