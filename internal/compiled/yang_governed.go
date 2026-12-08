@@ -118,6 +118,7 @@ type govClaim struct {
 	// list entry its last segment, a literal key, makes there as the
 	// bound group above it places it (#740's PathLitsBelow), or 0.
 	litNode uintptr
+	litPath string
 }
 
 // govCand is a candidate for the node of a place a dynamic segment's key
@@ -255,7 +256,7 @@ func (r *Runtime) noteClaims(w *yangWrites, tg *treeGroup, gg *govGroup) {
 			if gg == nil && !full {
 				// An unbound child's path under its bound parent: the
 				// node the parent's schema gives it there.
-				c.node = r.childNode(tg, path)
+				c.node, c.nodePath = r.childNode(tg, path)
 			}
 			if !full {
 				for _, n := range tg.path[i+1:] {
@@ -271,9 +272,9 @@ func (r *Runtime) noteClaims(w *yangWrites, tg *treeGroup, gg *govGroup) {
 					break
 				}
 			} else if gg == nil {
-				c.litNode = r.litEntryNode(tg)
+				c.litNode, c.litPath = r.litEntryNode(tg)
 				if c.litNode == 0 {
-					c.litNode = r.childNode(tg, ownPath)
+					c.litNode, c.litPath = r.childNode(tg, ownPath)
 				}
 			}
 			w.claims[path] = append(list, c)
@@ -387,6 +388,13 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 			}
 			keys := []string{seg}
 			dynamic := dynPathVarRe.MatchString(seg)
+			if dynamic && last && gg.kind != "list" {
+				// A dynamic key bound to a container (not a list's key):
+				// its siblings aren't this group's places. Left as before
+				// #734 (the group's own saves are noted places); a known
+				// gap, #749.
+				break
+			}
 			for _, at := range cur {
 				if dynamic {
 					keys = keys[:0]
@@ -503,9 +511,9 @@ func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, 
 			// A literal key under a bound group (the entry #740 reads it
 			// as), or a '_' child merging into its bound parent's place:
 			// that names the node.
-			d.desc, d.node, d.bound = fmt.Sprintf("the node of the bound group %s's path merges into", govGroupName(c.cg)), c.litNode, true
+			d.desc, d.node, d.bound = fmt.Sprintf("'%s' (where the path of %s ends, under its bound parent)", c.litPath, govGroupName(c.cg)), c.litNode, true
 		case !bound && !c.full && c.node != 0:
-			d.desc, d.node, d.bound = fmt.Sprintf("the node of the bound group above %s", govGroupName(c.cg)), c.node, true
+			d.desc, d.node, d.bound = fmt.Sprintf("'%s' (where the path of %s goes through, under its bound parent)", c.nodePath, govGroupName(c.cg)), c.node, true
 		case !bound && c.full && c.yang != "":
 			d.desc = "the path of " + govGroupName(c.cg) + ", whose yang= names no node"
 		case !bound && c.full:
@@ -1065,7 +1073,7 @@ func (r *Runtime) keyDisagrees(w *yangWrites, gg *govGroup, gp *govPlace, e map[
 // group's path, keys as a literal key under the deepest bound group
 // above it (yang.Validator.PathLitsBelow, as litKeysOfTree reads it), or
 // 0.
-func (r *Runtime) litEntryNode(tg *treeGroup) uintptr {
+func (r *Runtime) litEntryNode(tg *treeGroup) (uintptr, string) {
 	var deepest *treeGroup
 	for x := tg.parent; x != nil; x = x.parent {
 		if x.yang != "" {
@@ -1077,14 +1085,21 @@ func (r *Runtime) litEntryNode(tg *treeGroup) uintptr {
 		}
 	}
 	if deepest == nil || len(deepest.path) >= len(tg.path) {
-		return 0
+		return 0, ""
 	}
 	for _, l := range r.yangValidator.PathLitsBelow(deepest.yang, tg.path, len(deepest.path)) {
 		if l.Seg == len(tg.path)-1 && l.Leaf != nil && l.Leaf.Parent != nil {
-			return reflect.ValueOf(l.Leaf.Parent).Pointer()
+			var names []string
+			for e := l.Leaf.Parent; e != nil && e.Parent != nil; e = e.Parent {
+				if !e.IsChoice() && !e.IsCase() {
+					names = append([]string{e.Name}, names...)
+				}
+			}
+			mod, _, _ := strings.Cut(deepest.yang, ":")
+			return reflect.ValueOf(l.Leaf.Parent).Pointer(), mod + ":" + strings.Join(names, "/")
 		}
 	}
-	return 0
+	return 0, ""
 }
 
 // itemWrite is a scalar itemize appended to a list, and its group.
@@ -1257,11 +1272,11 @@ func (r *Runtime) checkAsLeaf(w *yangWrites, gg *govGroup, gp *govPlace, parent,
 // it), else the node its schema gives the keys below its place (a list's
 // key segment an entry of it), at any depth; 0 when path isn't below it
 // or the schema has no node there.
-func (r *Runtime) childNode(tg *treeGroup, path string) uintptr {
+func (r *Runtime) childNode(tg *treeGroup, path string) (uintptr, string) {
 	for x := tg.parent; x != nil; x = x.parent {
 		if x.yang == "" {
 			if x.abs {
-				return 0
+				return 0, ""
 			}
 			continue
 		}
@@ -1273,10 +1288,10 @@ func (r *Runtime) childNode(tg *treeGroup, path string) uintptr {
 		}
 		own := strings.Join(keys, ".")
 		if path == own {
-			return r.yangValidator.SchemaNodeID(x.yang)
+			return r.yangValidator.SchemaNodeID(x.yang), x.yang
 		}
 		if !strings.HasPrefix(path, own+".") {
-			return 0
+			return 0, ""
 		}
 		node, kind := x.yang, r.yangValidator.NodeKind(x.yang)
 		entry := false // at a list's entry (its key segment taken)
@@ -1289,13 +1304,13 @@ func (r *Runtime) childNode(tg *treeGroup, path string) uintptr {
 			}
 			ck, _, cp := r.yangValidator.ChildOf(node, k)
 			if ck != "container" && ck != "list" {
-				return 0
+				return 0, ""
 			}
 			node, kind, entry = cp, ck, false
 		}
-		return r.yangValidator.SchemaNodeID(node)
+		return r.yangValidator.SchemaNodeID(node), node
 	}
-	return 0
+	return 0, ""
 }
 
 // notDefined reports v, a scalar at a dynamic key of gp that the parent
