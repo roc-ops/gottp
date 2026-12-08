@@ -247,15 +247,16 @@ mtu {{ mtu | to_int }}
 </group>
 </group>`, one("mtu 99999\n  m 5\n"), "E system.limits mtu Field 'mtu' value is out of range in item 0 @Default_Input:1")
 	})
-	t.Run("d07 with the parent unbound: no line", func(t *testing.T) {
+	t.Run("d07 with the parent unbound: the parent's line", func(t *testing.T) {
 		// Only the view checks mtu, which its record didn't set (it
-		// matched m 5): the finding has no line, not line 2.
+		// matched m 5): the finding is at the line that set the value the
+		// output holds, the unbound parent's (#717), not line 2.
 		wantOnce(t, `<group name="system.limits">
 mtu {{ mtu | to_int }}
 <group name="/system.limits**" yang="dm:system/limits">
   m {{ mtu | to_int }}
 </group>
-</group>`, one("mtu 99999\n  m 5\n"), "E /system.limits**[0] mtu Field 'mtu' value is out of range @:0")
+</group>`, one("mtu 99999\n  m 5\n"), "E /system.limits**[0] mtu Field 'mtu' value is out of range @Default_Input:1")
 	})
 	siblings := `<group name="system.limits" yang="dm:system/limits">
 mtu {{ mtu | to_int }}

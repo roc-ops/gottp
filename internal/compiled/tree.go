@@ -680,7 +680,7 @@ func (t *treeRun) saveNonDict(tg *treeGroup, value interface{}, smr *smRecord, m
 		}
 		return nil
 	}
-	if _, err := saveAt(t.results, parts, value, smr, t.obs, t.r.intKeys, t.r.keyOrder); err != nil {
+	if _, err := saveAt(t.results, parts, value, smr, t.obs, t.r.intKeys, t.r.keyOrder, t.r.writes(), tg.cg); err != nil {
 		return err
 	}
 	t.mergedYANG.hint(t.results, parts, value, tg)
@@ -730,6 +730,15 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 				smr.noteVals(m)
 			}
 		}
+		yw := t.r.writes()
+		if yw != nil {
+			wn := notes
+			if wn == nil {
+				wn = &mergeNotes{keysOnly: true}
+				wn.mergedWithLast(target, m)
+			}
+			yw.noteSave(tg.cg, smr, wn, nil, saveMerged)
+		}
 		if err := mergeRecursively(target, m, t.r.intKeys, t.r.keyOrder); err != nil {
 			return err
 		}
@@ -771,7 +780,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		snap = t.mergedYANG.before(tg.cg, lastMapAt(t.results, parts))
 	}
 	pre := t.r.nullKeysBefore(t.results, parts, m)
-	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
+	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder, t.r.writes(), tg.cg); !saved || err != nil {
 		return err
 	}
 	var own *compiler.CompiledGroup
@@ -796,6 +805,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if t.r.yangValidator != nil {
 		key := t.yangKey(tg)
 		t.r.noteNullKeys(tg.cg, key, tg.yang, t.results, parts, smr, pre)
+		t.r.noteAfterPlace(tg.cg, key, tg.yang, tg.nesting(), t.results, parts)
 		if t.r.notesPlaces() {
 			counts := tg == t.top && t.r.countsPlaces(tg.cg, tg.path)
 			t.r.noteYANGPlace(tg.cg, key, t.results, parts, counts, tg == t.top && t.topDefault)
@@ -824,7 +834,7 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 	}
 	parts[len(parts)-1].formatter = "*"
 	rec := t.ic.rec // the record item came from, for YANG
-	if saved, err := saveAt(t.results, parts, item, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
+	if saved, err := saveAt(t.results, parts, item, smr, t.obs, t.r.intKeys, t.r.keyOrder, t.r.writes(), tg.cg); !saved || err != nil {
 		return err
 	}
 	t.mergedYANG.hint(t.results, parts, item, tg)
@@ -1195,7 +1205,7 @@ func (r *Runtime) resolveSegment(seg string, m map[string]interface{}, vars map[
 // was stored at. It reports whether data was stored (an empty record or
 // value is not added to a list), and fails where TTP raises saving a value
 // that is not a dict (saveCurElementsAt).
-func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr *smRecord, obs *smObserver, ik *IntKeys, ko *keyorder.Table) (bool, error) {
+func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr *smRecord, obs *smObserver, ik *IntKeys, ko *keyorder.Table, yw *yangWrites, group *compiler.CompiledGroup) (bool, error) {
 	// An empty record already at the path is filled by data (TTP updates
 	// it; saveCurElements stores data in its place), so its matches belong
 	// to data's record.
@@ -1215,12 +1225,17 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 	if smr != nil && obs != nil && obs.detail {
 		notes = new(mergeNotes)
 		smr.noteVals(data)
+	} else if yw != nil {
+		// The check after the save wants the fields the save wrote
+		// (yang_aftersave.go).
+		notes = &mergeNotes{keysOnly: true}
 	}
 	saved, at, err := saveCurElementsAt(root, parts, data, ik, ko, notes)
 	if err != nil {
 		return false, err
 	}
-	if notes != nil {
+	yw.noteSave(group, smr, notes, data, saved)
+	if notes != nil && !notes.keysOnly {
 		if dm, ok := data.(map[string]interface{}); ok && saved == saveStored {
 			// The record is the dict now: it wrote every field of it.
 			notes.wrote(dm, dm, true)
@@ -1366,7 +1381,7 @@ func saveCurElements(root map[string]interface{}, parts []pathPart, data interfa
 func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys, ko *keyorder.Table, notes *mergeNotes) (saveResult, []pathPart, error) {
 	orig := parts
 	parts = append([]pathPart(nil), parts...)
-	e, err := dictByPath(parts, root, ik, ko)
+	e, err := dictByPath(parts, root, ik, ko, notes)
 	if err != nil {
 		return saveSkipped, orig, err
 	}
@@ -1388,6 +1403,7 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 		}
 		*el.list = append(*el.list, data)
 		el.store()
+		notes.turn(el.dict, el.key)
 		return saveStored, orig, nil
 	case map[string]interface{}:
 		switch {
@@ -1401,7 +1417,9 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 				return saveSkipped, orig, err
 			}
 			if notes != nil {
-				notes.drops = appendMergeDrops(notes.drops, el, dataMap)
+				if !notes.keysOnly {
+					notes.drops = appendMergeDrops(notes.drops, el, dataMap)
+				}
 				notes.wrote(el, dataMap, false)
 			}
 			// TTP's data.update(E); E.update(data): E keeps its values
@@ -1462,6 +1480,9 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 type listRef struct {
 	list  *[]interface{}
 	store func()
+	// dict and key are where the list is.
+	dict map[string]interface{}
+	key  string
 }
 
 func truthy(v interface{}) bool {
@@ -1490,7 +1511,7 @@ func truthy(v interface{}) bool {
 // missing keys as list_to_dict_fwd does and entering the last item of every
 // list, and returns the element at the end (a map, or a *listRef). With ik
 // (dynamic_path_key_to_int) it records the keys TTP makes ints.
-func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys, ko *keyorder.Table) (interface{}, error) {
+func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys, ko *keyorder.Table, notes *mergeNotes) (interface{}, error) {
 	cur := element
 	for i := 0; i < len(parts); i++ {
 		name := parts[i].key
@@ -1520,6 +1541,7 @@ func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys, k
 			ko.Add(cur, name)
 			for k, nv := range branch {
 				cur[k] = nv
+				notes.turn(cur, k)
 			}
 			v = cur[name]
 		}
@@ -1531,7 +1553,7 @@ func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys, k
 		if i == len(parts)-1 {
 			if l, ok := v.([]interface{}); ok {
 				c, key := cur, name
-				ref := &listRef{list: &l}
+				ref := &listRef{list: &l, dict: c, key: key}
 				ref.store = func() { c[key] = *ref.list }
 				return ref, nil
 			}
@@ -1556,6 +1578,7 @@ func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys, k
 				}
 				t = append(t, m)
 				cur[name] = t
+				notes.turn(cur, name)
 			}
 			last, ok := t[len(t)-1].(map[string]interface{})
 			if !ok {
@@ -1635,7 +1658,9 @@ func valueToList(data map[string]interface{}, parts []pathPart, result interface
 						rm, ok = pairsMap(result)
 					}
 					if ok {
-						notes.overwrites = appendOverwrites(notes.overwrites, m, rm)
+						if !notes.keysOnly {
+							notes.overwrites = appendOverwrites(notes.overwrites, m, rm)
+						}
 						notes.wrote(m, rm, true)
 					} else {
 						notes.untracked = append(notes.untracked, m)
@@ -1656,6 +1681,7 @@ func valueToList(data map[string]interface{}, parts []pathPart, result interface
 		}
 		if i == len(parts)-1 {
 			m[name] = []interface{}{v, result}
+			notes.turn(m, name)
 			return nil
 		}
 		cur = v

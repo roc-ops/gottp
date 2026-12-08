@@ -33,6 +33,9 @@ import (
 // under another list, whose every entry holds an instance of it (a
 // subinterface 0 of each interface, say).
 func (w *walker) recordsSpread(entry *yang.Entry) bool {
+	if w.oneInstance {
+		return false
+	}
 	if w.dynamic {
 		return true
 	}
@@ -329,6 +332,11 @@ func (w *walker) finishDupWarnings() {
 	for _, id := range w.dupOrder {
 		c := w.dups[id]
 		listName := id[0][strings.LastIndex(id[0], "/")+1:]
+		if id[2] == "records" && w.oneInstance {
+			c.warning.Message = fmt.Sprintf("%d of %d entries of list '%s' in the output repeat the %s of an earlier entry (first: %s); YANG requires them to differ",
+				c.dups, c.total, listName, id[1], c.first)
+			continue
+		}
 		if id[2] == "records" {
 			c.warning.Message = fmt.Sprintf("%d of %d records repeat the %s of an earlier record (first: %s); if the records are entries of one list instance, YANG requires them to differ",
 				c.dups, c.total, id[1], c.first)

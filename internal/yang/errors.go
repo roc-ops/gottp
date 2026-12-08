@@ -74,3 +74,13 @@ func (r *ValidationResult) HasErrors() bool {
 func (r *ValidationResult) HasWarnings() bool {
 	return len(r.Warnings) > 0
 }
+
+// Holder is the data node whose field the finding is about (or the node
+// itself, for Field ""), as the check that found it resolved it; nil for a
+// finding about no one data node (a count, a level error, repeated keys
+// across records).
+func (e *ValidationError) Holder() map[string]interface{} { return e.holder }
+
+// Value is the field's value as the check that found it saw it, printed,
+// and whether it is a scalar's (only a scalar's is printed).
+func (e *ValidationError) Value() (string, bool) { return e.value, e.scalar }

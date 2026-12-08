@@ -58,6 +58,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run.yangCanon = mapTable[map[string]interface{}]{}
 	run.yangRestored, run.yangDynKeys, run.yangDynEntry, run.yangPathKeys, run.yangOwnDyn = nil, nil, nil, nil, nil
 	run.yangNull, run.nullChecks, run.nullCheckSeen = nil, nil, nil
+	run.yangW = nil
 	run.yangPlaces, run.yangPlaceOrder, run.yangCounted, run.yangInput, run.yangListInfo = nil, nil, nil, "", nil
 	run.keyFields = make(map[string][]string)
 	run.recordedVars = make(map[string]interface{})
@@ -105,7 +106,9 @@ func (r *Runtime) finishParse(run *Runtime) {
 // publishParse publishes run's outputs on r for GetValidationResults and
 // GetKeyFields.
 func (r *Runtime) publishParse(run *Runtime) {
-	// Any "_" key checks still pending (yang_nullkey.go).
+	// Any checks after the save and "_" key checks still pending
+	// (yang_aftersave.go, yang_nullkey.go).
+	run.checkAfterSave(nil)
 	run.checkNullKeys()
 	if run.releaseParse != nil {
 		run.releaseParse()
