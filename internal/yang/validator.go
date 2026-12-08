@@ -1865,3 +1865,22 @@ func (v *Validator) AncestorsOf(yangPath string) []Ancestor {
 	}
 	return out
 }
+
+// NodeKind is the kind of data node yangPath names: "container", "list",
+// "leaf" or "leaf-list", or "" when it names none of those.
+func (v *Validator) NodeKind(yangPath string) string {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	switch {
+	case err != nil || entry == nil:
+		return ""
+	case entry.IsList():
+		return "list"
+	case isContainer(entry):
+		return "container"
+	case entry.IsLeafList():
+		return "leaf-list"
+	case entry.IsLeaf():
+		return "leaf"
+	}
+	return ""
+}

@@ -1,10 +1,13 @@
 package compiled
 
 import (
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/yang"
@@ -96,9 +99,14 @@ type govClaim struct {
 	// when not known; nodePath is that node's path.
 	node     uintptr
 	nodePath string
-	// next is, for a path through the place, the key its next segment
-	// makes there ("*" for a dynamic one: any key).
-	next string
+	// next is, for a path through the place, the keys its next segments
+	// make there: the next key's ("*" for a dynamic one: any key), and
+	// "_" when a '_' segment comes first (a '_' key it may leave).
+	next []string
+	// litNode is, for an unbound group's path that ends at the place, the
+	// list entry its last segment, a literal key, makes there as the
+	// bound group above it places it (#740's PathLitsBelow), or 0.
+	litNode uintptr
 }
 
 // govCand is a candidate for the node of a place a dynamic segment's key
@@ -112,7 +120,7 @@ type govCand struct {
 	// cg, full and next are the claim's (govClaim).
 	cg   *compiler.CompiledGroup
 	full bool
-	next string
+	next []string
 }
 
 // boundGroups are the template's bound groups whose places are walked,
@@ -157,6 +165,9 @@ func (r *Runtime) boundGroups(w *yangWrites) []*govGroup {
 			anc := r.yangValidator.AncestorsOf(tg.yang)
 			j := 0
 			for i := len(gg.segs) - 2; i >= 0 && j < len(anc); i-- {
+				if gg.segs[i] == "_" {
+					continue // merges: no level of its own
+				}
 				if gg.segs[i] != anc[j].Name {
 					break
 				}
@@ -211,14 +222,17 @@ func (r *Runtime) noteClaims(w *yangWrites, tg *treeGroup, gg *govGroup) {
 				for _, n := range tg.path[i+1:] {
 					n = strings.TrimRight(n, "*")
 					if n == "_" {
+						c.next = append(c.next, "_")
 						continue
 					}
-					c.next = n
 					if dynPathVarRe.MatchString(n) {
-						c.next = "*"
+						n = "*"
 					}
+					c.next = append(c.next, n)
 					break
 				}
+			} else if gg == nil {
+				c.litNode = r.litEntryNode(tg)
 			}
 			w.claims[path] = append(list, c)
 		}
@@ -361,7 +375,7 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 						sk := afterPlaceKey{container: mapID(at.m), key: k}
 						if !shaped[sk] && !noted[sk] {
 							shaped[sk] = true
-							r.govShape(w, gg, gg.aligned[i], joinWhere(at.where, k), input, next[n:])
+							r.govShape(w, gg, gg.aligned[i], joinWhere(at.where, k), input, next[n:], len(v.([]interface{})))
 						}
 					}
 				}
@@ -391,6 +405,10 @@ func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, 
 		}
 		d := govCand{cg: c.cg, full: c.full, next: c.next}
 		switch {
+		case c.litNode != 0:
+			// A literal key under a bound group: the entry #740 reads it
+			// as names the node.
+			d.desc, d.node, d.bound = fmt.Sprintf("the list entry the literal key of the path of %s names", govGroupName(c.cg)), c.litNode, true
 		case c.yang == "" && c.full:
 			d.desc = "the path of " + govGroupName(c.cg)
 		case c.yang == "":
@@ -413,6 +431,7 @@ func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, 
 // candidate nodes, reported in one warning as unchecked.
 func (r *Runtime) splitPlace(w *yangWrites, gp *govPlace, root map[string]interface{}, input string) []*afterPlace {
 	var entries []map[string]interface{}
+	var others []interface{} // values that aren't records
 	single := false
 	switch v := gp.container[gp.key].(type) {
 	case map[string]interface{}:
@@ -421,8 +440,15 @@ func (r *Runtime) splitPlace(w *yangWrites, gp *govPlace, root map[string]interf
 		for _, item := range v {
 			if m, ok := item.(map[string]interface{}); ok {
 				entries = append(entries, m)
+			} else {
+				others = append(others, item)
 			}
 		}
+	default:
+		others = append(others, v)
+	}
+	if len(others) > 0 {
+		r.notRecords(w, gp, others, input)
 	}
 	if len(entries) == 0 {
 		return nil
@@ -442,11 +468,15 @@ func (r *Runtime) splitPlace(w *yangWrites, gp *govPlace, root map[string]interf
 		switch {
 		case c.bound:
 			nodes[c.node] = true
-			boundNext[c.next] = true
+			for _, n := range c.next {
+				boundNext[n] = true
+			}
 		case c.full:
 			unboundHere[c.cg] = true
 		default:
-			unboundNext[c.next] = true
+			for _, n := range c.next {
+				unboundNext[n] = true
+			}
 		}
 	}
 	multi := len(nodes) > 1 || nodes[0]
@@ -563,7 +593,7 @@ func (r *Runtime) govKey(w *yangWrites, gg *govGroup) string {
 
 // govShape warns that the value at where, a segment of gg's path that
 // stands for the container anc of the schema, is a list of entries.
-func (r *Runtime) govShape(w *yangWrites, gg *govGroup, anc *yang.Ancestor, where, input string, entries []govAt) {
+func (r *Runtime) govShape(w *yangWrites, gg *govGroup, anc *yang.Ancestor, where, input string, entries []govAt, total int) {
 	ms := make([]map[string]interface{}, len(entries))
 	for i, e := range entries {
 		ms[i] = e.m
@@ -572,8 +602,12 @@ func (r *Runtime) govShape(w *yangWrites, gg *govGroup, anc *yang.Ancestor, wher
 	if i := strings.LastIndex(node, ":"); i >= 0 {
 		node = node[i+1:]
 	}
-	msg := fmt.Sprintf("'%s' in the output%s is a list of %d entries, where the YANG node '%s' is a container; the bound node '%s' is checked in each entry%s",
-		where, ofInput(input), len(entries), anc.Name, node, w.savedEntries(ms))
+	checked := "each entry"
+	if other := total - len(entries); other > 0 {
+		checked = fmt.Sprintf("each entry that is a record (%d %s not)", other, plural(other, "is", "are"))
+	}
+	msg := fmt.Sprintf("'%s' in the output%s is a list of %d entries, where the YANG node '%s' is a container; the bound node '%s' is checked in %s%s",
+		where, ofInput(input), total, anc.Name, node, checked, w.savedEntries(ms))
 	r.addGovFinding(r.govKey(w, gg), &yang.ValidationError{GroupName: gg.cg.Name, Path: gg.yang, Message: msg}, false)
 }
 
@@ -803,4 +837,90 @@ func (r *Runtime) keyDisagrees(w *yangWrites, gg *govGroup, gp *govPlace, e map[
 		ve.Input, ve.Line, ve.Column = pos.Input, pos.Line, pos.Column
 	}
 	r.addGovFinding(r.govKey(w, gg), ve, true)
+}
+
+// litEntryNode is the list entry the last segment of tg, an unbound
+// group's path, keys as a literal key under the deepest bound group
+// above it (yang.Validator.PathLitsBelow, as litKeysOfTree reads it), or
+// 0.
+func (r *Runtime) litEntryNode(tg *treeGroup) uintptr {
+	var deepest *treeGroup
+	for x := tg.parent; x != nil; x = x.parent {
+		if x.yang != "" {
+			deepest = x
+			break
+		}
+		if x.abs {
+			break
+		}
+	}
+	if deepest == nil || len(deepest.path) >= len(tg.path) {
+		return 0
+	}
+	for _, l := range r.yangValidator.PathLitsBelow(deepest.yang, tg.path, len(deepest.path)) {
+		if l.Seg == len(tg.path)-1 && l.Leaf != nil && l.Leaf.Parent != nil {
+			return reflect.ValueOf(l.Leaf.Parent).Pointer()
+		}
+	}
+	return 0
+}
+
+// notRecords reports the values at gp that aren't records (dicts) where
+// the bound node is a container or a list, whose instances and entries
+// are: a scalar, a list's scalar items. A bound node that is a leaf or a
+// leaf-list holds such values; nothing is reported for one, nor for the
+// values a bound group wrote there (itemize: its own check's).
+func (r *Runtime) notRecords(w *yangWrites, gp *govPlace, others []interface{}, input string) {
+	var gg *govGroup
+	var kind string
+	for _, g := range gp.groups {
+		if k := r.yangValidator.NodeKind(g.yang); k == "container" || k == "list" {
+			gg, kind = g, k
+			break
+		}
+	}
+	if gg == nil {
+		return
+	}
+	wr := w.last(gp.container, gp.key)
+	if wr != nil && wr.group != nil && wr.group.Attributes["yang"] != "" {
+		return // a bound group's own values (itemize): its own check's
+	}
+	shown := func(v interface{}) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return fmt.Sprint(v)
+		}
+		t := string(b)
+		if len(t) > 60 {
+			cut := 60
+			for cut > 0 && !utf8.RuneStart(t[cut]) {
+				cut--
+			}
+			t = t[:cut] + "…"
+		}
+		return t
+	}
+	var what string
+	if _, list := gp.container[gp.key].([]interface{}); list {
+		what = fmt.Sprintf("holds %d %s that %s not a record (first: %s)", len(others), plural(len(others), "value", "values"), plural(len(others), "is", "are"), shown(others[0]))
+	} else {
+		what = fmt.Sprintf("is %s, not a record", shown(others[0]))
+	}
+	node := gg.yang[strings.LastIndex(gg.yang, "/")+1:]
+	if i := strings.LastIndex(node, ":"); i >= 0 {
+		node = node[i+1:]
+	}
+	inst := "an instance of the container"
+	if kind == "list" {
+		inst = "an entry of the list"
+	}
+	msg := fmt.Sprintf("'%s' in the output%s %s, where YANG has %s '%s' there", gp.where, ofInput(input), what, inst, node)
+	if wr != nil && wr.group != nil {
+		msg += ", saved by " + govGroupName(wr.group)
+	}
+	if len(gp.groups) > 1 || len(gp.claimed) > 0 {
+		msg += " (or of another node a path there names: no node there takes it)"
+	}
+	r.addGovFinding(r.govKey(w, gg), &yang.ValidationError{GroupName: gg.cg.Name, Path: gg.yang, Message: msg}, true)
 }
