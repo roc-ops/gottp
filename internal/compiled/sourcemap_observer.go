@@ -2,6 +2,7 @@ package compiled
 
 import (
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -292,6 +293,9 @@ type smMatch struct {
 	vars       map[string]*VarRange
 	values     map[string]interface{} // the match's extracted values (for #25 aliasing)
 	rec        *smRecord
+	// raw holds, for a variable with a macro, the text the line holds
+	// there: what the value is compared with to be located there (#733).
+	raw map[string]string
 }
 
 // smMatchInfo carries a match's submatch indices from the matching phase to
@@ -378,6 +382,7 @@ func (o *smObserver) addMatches(rec *smRecord, group *compiler.CompiledGroup, al
 		}
 		act := group.Profile().Pattern(m.patternIdx).Action
 		sm.vars = o.varRanges(group.Patterns[m.patternIdx], m.sm, line, act == compiler.ActionAdd || act == compiler.ActionJoin)
+		o.noteRaw(sm, group.Patterns[m.patternIdx])
 		o.matches = append(o.matches, sm)
 		rec.matches = append(rec.matches, sm)
 	}
@@ -848,4 +853,24 @@ func segmentKeys(parts []pathPart) []string {
 		}
 	}
 	return out
+}
+
+// noteRaw keeps, for each variable of cp with a macro, the text sm's line
+// holds there (smMatch.raw).
+func (o *smObserver) noteRaw(sm *smMatch, cp *pattern.CompiledPattern) {
+	for name, vr := range sm.vars {
+		v := cp.Variables[name]
+		if v == nil || !slices.ContainsFunc(v.Functions, func(f string) bool { return pattern.FunctionName(f) == "macro" }) {
+			continue
+		}
+		start := o.lineOffsets[sm.line]
+		s, e := start+vr.StartCol, start+vr.EndCol
+		if s < 0 || e > len(o.data) || s > e {
+			continue
+		}
+		if sm.raw == nil {
+			sm.raw = map[string]string{}
+		}
+		sm.raw[name] = o.data[s:e]
+	}
 }
