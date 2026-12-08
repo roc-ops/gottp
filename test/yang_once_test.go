@@ -90,7 +90,7 @@ mtu {{ mtu | to_int }}
 			// The record merged into the map at inner is not that map
 			// (#727 review F1): the parent's finding is kept too.
 			"E inner._[0] "+bOut+" @Default_Input:2",
-			"E system.limits "+bOut+" in item 0 @Default_Input:1",
+			"E system.limits "+bOut+" in item 0 @Default_Input:2",
 			"W system.limits _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'inner._', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema @Default_Input:1")
 	})
 	t.Run("two parent records", func(t *testing.T) {
@@ -146,7 +146,9 @@ mtu {{ mtu | to_int }}
 </group>
 </group>`, one("mtu 5\n  b 99999\n"),
 			"E inner[0] "+bOut+" @Default_Input:2",
-			"E system.limits "+bOut+" in item 0 @Default_Input:1")
+			// The parent's copy is at the line that captured the value
+			// (#733 round 4), not the parent record's.
+			"E system.limits "+bOut+" in item 0 @Default_Input:2")
 	})
 	t.Run("child bound to another node, bad for it only", func(t *testing.T) {
 		wantOnce(t, `<group name="system.limits" yang="dm:system/limits">
@@ -182,7 +184,8 @@ mtu {{ mtu | to_int }}
 }
 
 // #727 review F1: a "_" record merged into a map is not that map: a
-// finding about another record's equal value at another line is kept.
+// finding about another record's equal value is kept. The parent's copy
+// is at the line that wrote the value its map holds (#733 review L1).
 func TestYANGUnderscoreRecordsKeptApart(t *testing.T) {
 	t.Run("two records of one _ child", func(t *testing.T) {
 		wantOnce(t, `<group name="system.limits" yang="dm:system/limits">
@@ -193,7 +196,7 @@ mtu {{ mtu | to_int }}
 </group>`, one("mtu 5\n  b 99999\n  b 99999\n"),
 			"E inner._[0] "+bOut+" in item 0 @Default_Input:2",
 			"E inner._[0] "+bOut+" in item 1 @Default_Input:3",
-			"E system.limits "+bOut+" in item 0 @Default_Input:1",
+			"E system.limits "+bOut+" in item 0 @Default_Input:3",
 			"W system.limits _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'inner._', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema @Default_Input:1")
 	})
 	t.Run("two _ siblings", func(t *testing.T) {
@@ -208,7 +211,7 @@ mtu {{ mtu | to_int }}
 </group>`, one("mtu 5\n  b 99999\n  bb 99999\n"),
 			"E inner._[0] "+bOut+" @Default_Input:2",
 			"E inner._[0] "+bOut+" @Default_Input:3",
-			"E system.limits "+bOut+" in item 0 @Default_Input:1",
+			"E system.limits "+bOut+" in item 0 @Default_Input:3",
 			"W system.limits _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'inner._', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema @Default_Input:1")
 	})
 	t.Run("parent's value overwritten by an equal one", func(t *testing.T) {
@@ -219,7 +222,7 @@ mtu {{ mtu | to_int }}
 </group>
 </group>`, one("mtu 99999\n  m 99999\n"),
 			"E _[0] mtu Field 'mtu' value is out of range @Default_Input:2",
-			"E system.limits mtu Field 'mtu' value is out of range in item 0 @Default_Input:1")
+			"E system.limits mtu Field 'mtu' value is out of range in item 0 @Default_Input:2")
 	})
 }
 
@@ -247,15 +250,16 @@ mtu {{ mtu | to_int }}
 </group>
 </group>`, one("mtu 99999\n  m 5\n"), "E system.limits mtu Field 'mtu' value is out of range in item 0 @Default_Input:1")
 	})
-	t.Run("d07 with the parent unbound: no line", func(t *testing.T) {
+	t.Run("d07 with the parent unbound: the parent's line", func(t *testing.T) {
 		// Only the view checks mtu, which its record didn't set (it
-		// matched m 5): the finding has no line, not line 2.
+		// matched m 5): the finding is at the line that set the value the
+		// output holds, the unbound parent's (#717), not line 2.
 		wantOnce(t, `<group name="system.limits">
 mtu {{ mtu | to_int }}
 <group name="/system.limits**" yang="dm:system/limits">
   m {{ mtu | to_int }}
 </group>
-</group>`, one("mtu 99999\n  m 5\n"), "E /system.limits**[0] mtu Field 'mtu' value is out of range @:0")
+</group>`, one("mtu 99999\n  m 5\n"), "E /system.limits**[0] mtu Field 'mtu' value is out of range @Default_Input:1")
 	})
 	siblings := `<group name="system.limits" yang="dm:system/limits">
 mtu {{ mtu | to_int }}
@@ -302,9 +306,8 @@ mtu {{ mtu | to_int }}
 </group>`, one("s 1\n  x 1\ns 2\nmtu 99999\n"),
 			"E system.limits** mtu Field 'mtu' value is out of range in item 0 @Default_Input:4",
 			"W /system.limits**[0] x Field 'x' not defined in YANG schema @Default_Input:2",
-			"W system.limits** s Field 's' not defined in YANG schema @Default_Input:1",
-			// The child's key, at its parent record (#706), as deep as the
-			// child's copy and at another line: both are kept.
-			"W system.limits** x Field 'x' not defined in YANG schema @Default_Input:1")
+			// The child's key, at the line that set it (#733 review), the
+			// child's copy's line: one is kept.
+			"W system.limits** s Field 's' not defined in YANG schema @Default_Input:1")
 	})
 }

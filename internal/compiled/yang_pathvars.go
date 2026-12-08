@@ -225,6 +225,14 @@ func (r *Runtime) locateIn(holder map[string]interface{}, path []yang.PathStep, 
 		return yang.Position{}, false
 	}
 	if depth == len(path) {
+		if w := r.yangW; w != nil && field != "" {
+			// A value a later save merged into the record's map: at the
+			// line that wrote it, or none, never the record's (#733
+			// review A1, L3).
+			if wr := w.fields.at(node)[field]; wr != nil {
+				return wr.position(field, node[field])
+			}
+		}
 		return rec.position(field)
 	}
 	return rec.position(path[depth].Key)

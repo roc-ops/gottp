@@ -44,6 +44,13 @@ type ValidationError struct {
 	// secondary is set on a finding DedupeResults may drop as a copy
 	// (RecordOptions.Secondary).
 	secondary bool
+	// leaves are, for a finding about entries of a list that repeat a key
+	// or unique value, the paths of the constraint's leaves from an entry.
+	leaves [][]string
+	// list is, with leaves, the list's schema node (its entries').
+	list *yang.Entry
+	// val is the scalar value the check saw (with scalar).
+	val interface{}
 }
 
 // Error implements the error interface
@@ -74,3 +81,26 @@ func (r *ValidationResult) HasErrors() bool {
 func (r *ValidationResult) HasWarnings() bool {
 	return len(r.Warnings) > 0
 }
+
+// Holder is the data node whose field the finding is about (or the node
+// itself, for Field ""), as the check that found it resolved it; nil for a
+// finding about no one data node (a count, a level error, repeated keys
+// across records).
+func (e *ValidationError) Holder() map[string]interface{} { return e.holder }
+
+// UniqueLeaves are, for a finding about entries of a list that repeat its
+// key or a unique statement's values, the paths of those leaves from an
+// entry (each a list of field names); nil for any other finding.
+func (e *ValidationError) UniqueLeaves() [][]string { return e.leaves }
+
+// NodeID is the identity of the schema node of the data node the finding
+// is about (Holder), as RecordOptions.Visit gives it; 0 for none.
+func (e *ValidationError) NodeID() uintptr { return entryID(e.node) }
+
+// ListNodeID is, for a finding with UniqueLeaves, the identity of the
+// list's schema node, which its entries are checked as; 0 otherwise.
+func (e *ValidationError) ListNodeID() uintptr { return entryID(e.list) }
+
+// CheckedValue is the field's value as the check that found it saw it,
+// when it is a scalar (a leaf's value); ok is false otherwise.
+func (e *ValidationError) CheckedValue() (v interface{}, ok bool) { return e.val, e.scalar }

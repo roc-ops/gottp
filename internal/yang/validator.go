@@ -157,12 +157,29 @@ type RecordOptions struct {
 	// checks that started at the same schema node depth, DedupeResults
 	// keeps the deeper group's: the nearest bound group's (#714).
 	Nesting int
+	// Visit, when set, is called with each data node (JSON object) whose
+	// fields the validation checks: node is the node of the data it stands
+	// for (a copy validated in its place maps to it), and seen is the map
+	// as checked, whose keys are the fields it saw (#717), and schema the
+	// identity of the schema node it was checked as (SchemaNodeID).
+	Visit func(node, seen map[string]interface{}, schema uintptr)
+	// WrittenBy, when set, locates a finding about field of the data node
+	// holder at the line that wrote the value there, in place of the
+	// record's (Loc): set reports that it does, and ok that the line is
+	// known (no line when not). A value another group changed is named at
+	// its line, or at none, never at the record's (#717).
+	WrittenBy func(holder map[string]interface{}, field string) (pos Position, ok, set bool)
+	// OneInstance is set when the records are the entries of one list
+	// instance (the entries at one place in the output): their keys,
+	// unique statements and count are checked whatever lists are above
+	// the node (#717).
+	OneInstance bool
 }
 
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, pathKeys: o.PathKeys, dynKeys: o.DynamicKeys, locIn: o.LocateIn, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, pathKeys: o.PathKeys, dynKeys: o.DynamicKeys, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, oneInstance: o.OneInstance, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -320,6 +337,11 @@ type walker struct {
 	locIn     func(holder map[string]interface{}, path []PathStep, field string) (Position, bool)
 	keyChecks map[int][]keyCheck
 	renamed   map[int]map[string]string
+	// visit, writtenBy and oneInstance are RecordOptions.Visit, WrittenBy
+	// and OneInstance.
+	visit       func(node, seen map[string]interface{}, schema uintptr)
+	writtenBy   func(holder map[string]interface{}, field string) (Position, bool, bool)
+	oneInstance bool
 	// keyed is set while checkUnique checks a dynamic map's entries: their
 	// findings are located at the repeating entry and name it by its key.
 	// keyedCopies maps each copy validated in place of a node of the data
@@ -495,7 +517,7 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 		// scalar is printed (#727 review F4); a finding about a list, a
 		// dict or the node itself is never dropped that way.
 		if val, ok := s.holder[field]; ok && isScalar(val) {
-			e.value, e.scalar = fmt.Sprintf("%#v", val), true
+			e.value, e.scalar, e.val = fmt.Sprintf("%#v", val), true, val
 		}
 	}
 	if w.secondary != nil {
@@ -531,6 +553,14 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 			}
 		}
 		return e
+	}
+	if w.writtenBy != nil && field != "" && holder != nil {
+		if pos, ok, set := w.writtenBy(holder, field); set {
+			if ok {
+				e.Input, e.Line, e.Column = pos.Input, pos.Line, pos.Column
+			}
+			return e
+		}
 	}
 	if w.loc == nil {
 		return e
@@ -687,6 +717,13 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 	}
 	sort.Strings(names)
 	s.schema, s.holder = schemaEntry, data
+	if w.visit != nil {
+		node := data
+		if orig := w.standsFor(data); orig != nil {
+			node = orig
+		}
+		w.visit(node, data, entryID(schemaEntry))
+	}
 	info := w.v.info(schemaEntry)
 	if s.top == "" && s.item < 0 && w.instance != nil && w.incomplete == nil && schemaEntry.Parent == nil {
 		// A module's top-level data of a whole document: its node is the
@@ -1718,4 +1755,23 @@ func (v *Validator) ContainerOf(yangPath string) (name string, underList, ok boo
 		}
 	}
 	return entry.Name, false, true
+}
+
+// entryID is the identity of a schema node.
+func entryID(e *yang.Entry) uintptr {
+	if e == nil {
+		return 0
+	}
+	return reflect.ValueOf(e).Pointer()
+}
+
+// SchemaNodeID is the identity of the schema node yangPath names (0 when
+// it names none): the same node a finding's NodeID and a RecordOptions.Visit
+// give for data checked as that node.
+func (v *Validator) SchemaNodeID(yangPath string) uintptr {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil {
+		return 0
+	}
+	return entryID(entry)
 }

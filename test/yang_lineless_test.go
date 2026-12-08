@@ -463,7 +463,11 @@ b {{ b }}
 <group name="_">
   mtu {{ mtu | to_int }}
 </group>
-</group>`, mods, one("b zzz\n  mtu 7\n"), typeErr, rangeErr)
+</group>`, mods, one("b zzz\n  mtu 7\n"), typeErr, rangeErr,
+				// The first group, bound to other/inner, is judged by its
+				// binding: mtu, which the other group wrote into its map,
+				// is no field there (#733 round 2).
+				"W system.limits mtu Field 'mtu' not defined in YANG schema")
 		})
 		t.Run("prior unbound group"+star, func(t *testing.T) {
 			wantFindings(t, `<group name="system.limits">
@@ -507,7 +511,8 @@ mtu {{ mtu | to_int }}
 		wantFindings(t, `<group name="system.limits" yang="cm:system/other/inner">
 b {{ b }}
 </group>
-`+merge, mods, one("b zzz\nmtu 7\n"), typeErr, rangeErr)
+`+merge, mods, one("b zzz\nmtu 7\n"), typeErr, rangeErr,
+			"W system.limits mtu Field 'mtu' not defined in YANG schema")
 	})
 	t.Run("prior unbound group", func(t *testing.T) {
 		wantFindings(t, `<group name="system.limits">

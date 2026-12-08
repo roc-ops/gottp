@@ -61,6 +61,8 @@ func (t *treeRun) linelessJobs() []yangJob {
 		if into == nil || !t.childSaved(l.tg) {
 			continue // no child group saved a record there
 		}
+		// The check after the save checks the map as the output has it.
+		t.r.noteAfterPlace(l.tg.cg, t.yangKey(l.tg), l.tg.yang, l.tg.nesting(), t.results, l.parts)
 		var sms []*smRecord
 		if t.obs != nil {
 			sms = []*smRecord{nil}

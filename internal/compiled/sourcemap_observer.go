@@ -292,6 +292,9 @@ type smMatch struct {
 	vars       map[string]*VarRange
 	values     map[string]interface{} // the match's extracted values (for #25 aliasing)
 	rec        *smRecord
+	// raw holds, for each captured variable, the text the line holds
+	// there: a value is located there only when it is that text (#733).
+	raw map[string]string
 }
 
 // smMatchInfo carries a match's submatch indices from the matching phase to
@@ -378,6 +381,7 @@ func (o *smObserver) addMatches(rec *smRecord, group *compiler.CompiledGroup, al
 		}
 		act := group.Profile().Pattern(m.patternIdx).Action
 		sm.vars = o.varRanges(group.Patterns[m.patternIdx], m.sm, line, act == compiler.ActionAdd || act == compiler.ActionJoin)
+		o.noteRaw(sm)
 		o.matches = append(o.matches, sm)
 		rec.matches = append(rec.matches, sm)
 	}
@@ -848,4 +852,20 @@ func segmentKeys(parts []pathPart) []string {
 		}
 	}
 	return out
+}
+
+// noteRaw keeps, for each variable sm captured, the text its line holds
+// there (smMatch.raw).
+func (o *smObserver) noteRaw(sm *smMatch) {
+	for name, vr := range sm.vars {
+		start := o.lineOffsets[sm.line]
+		s, e := start+vr.StartCol, start+vr.EndCol
+		if s < 0 || e > len(o.data) || s > e {
+			continue
+		}
+		if sm.raw == nil {
+			sm.raw = map[string]string{}
+		}
+		sm.raw[name] = o.data[s:e]
+	}
 }

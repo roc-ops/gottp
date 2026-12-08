@@ -66,7 +66,11 @@ type Runtime struct {
 	// yangNull holds the dicts with a "_" key a null segment of a group's
 	// path made, and nullChecks the checks of such keys pending
 	// (yang_nullkey.go).
-	yangNull      mapTable[*nullKeyOwner]
+	yangNull mapTable[*nullKeyOwner]
+	// yangW records the saves into the results and the checks of the
+	// records, for the check after the save (yang_aftersave.go).
+	yangW         *yangWrites
+	yangWOff      bool // no group is bound: yangW records nothing
 	nullChecks    []*nullCheck
 	nullCheckSeen map[nullCheckKey]struct{}
 	keyFields     map[string][]string    // group name -> key field names (from keys= attribute)
@@ -1105,8 +1109,10 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		ls := r.yangListsOf()
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
-		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, PathKeys: r.yangPathKeys[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}))
+		o := yang.RecordOptions{
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, PathKeys: r.yangPathKeys[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}
+		r.checkOptions(&o, j.group)
+		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, o))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1378,7 +1384,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 		snap = fs.merged.before(fs.group, lastMapAt(fs.results, parts))
 	}
 	pre := fs.r.nullKeysBefore(fs.results, parts, m)
-	saved, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
+	saved, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder, fs.r.writes(), fs.group)
 	noteYANG := err == nil && fs.yang
 	if noteYANG && merges && saved {
 		// YANG validates the map the record merged into, as saved, once
@@ -1395,6 +1401,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	}
 	if saved {
 		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr, pre)
+		fs.r.noteAfterPlace(fs.group, fs.group.Name, fs.group.Attributes["yang"], 0, fs.results, parts)
 		var own *compiler.CompiledGroup
 		if fs.yang {
 			own = fs.group
@@ -1435,7 +1442,7 @@ func (fs *flatSaver) saveNonDict(value interface{}, smr *smRecord) (bool, error)
 			return false, nil
 		}
 	}
-	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
+	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder, fs.r.writes(), fs.group)
 	return err == nil, err
 }
 
@@ -1451,7 +1458,7 @@ func (fs *flatSaver) saveItem(value interface{}, smr *smRecord) (bool, error) {
 		return false, nil
 	}
 	parts[len(parts)-1].formatter = "*"
-	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
+	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder, fs.r.writes(), fs.group)
 	return err == nil, err
 }
 

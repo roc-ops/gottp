@@ -102,6 +102,27 @@ type mergeNotes struct {
 	// followed field by field (a group macro's result that pairsMap can't
 	// read): who wrote their fields is no longer known.
 	untracked []map[string]interface{}
+	// turned are the fields of dicts in the results the save gave a new
+	// value without merging into it: a key the path added, a list it
+	// appended to, a value it turned into a list.
+	turned []dictField
+	// keysOnly is set when only the fields written are wanted (the check
+	// after the save, yang_aftersave.go), not what a source map with
+	// detail notes: no drops, overwrites or copies of the values.
+	keysOnly bool
+}
+
+// dictField is a field of a dict in the results.
+type dictField struct {
+	dict map[string]interface{}
+	key  string
+}
+
+// turn notes that the save gave field key of dict a new value.
+func (n *mergeNotes) turn(dict map[string]interface{}, key string) {
+	if n != nil {
+		n.turned = append(n.turned, dictField{dict: dict, key: key})
+	}
 }
 
 // overwrite is a value of dict a "_" merge replaced with a different one.
@@ -128,7 +149,11 @@ func (n *mergeNotes) wrote(el, data map[string]interface{}, all bool) {
 	vals := make(map[string]interface{}, len(data))
 	for k, v := range data {
 		if _, ok := el[k]; all || !ok {
-			vals[k] = deepCopyValue(v)
+			if n.keysOnly {
+				vals[k] = nil
+			} else {
+				vals[k] = deepCopyValue(v)
+			}
 		}
 	}
 	if len(vals) > 0 {
@@ -154,6 +179,10 @@ func (n *mergeNotes) mergedWithLast(target, data map[string]interface{}) {
 			}
 		}
 		if old, ok := target[k]; ok && sameCarried(old, v) {
+			continue
+		}
+		if n.keysOnly {
+			vals[k] = nil
 			continue
 		}
 		vals[k] = deepCopyValue(v)
