@@ -1,5 +1,5 @@
-// Tests for header tables that passed gate 1 with wrong values (#557 1c/P1
-// and P2, #600 items 4 and 6): each case gives the right fields with the
+// Tests for header tables that passed gate 1 with wrong values (#557 1c/P1,
+// #600 items 4 and 6; #557 P2 guards): each case gives the right fields with the
 // right values, or leaves the doubtful part out; never a value under
 // another column's name. Run from the repo root:
 //   node --test editor/test/*.test.js
@@ -108,29 +108,10 @@ test('a digit-free row of the same kind stays a row, though its word count diffe
 
 // --------------------------- a header-less word table's first row (#557 P2)
 
-// (Every word of the first line after its first is a value of its column
-// in a row: the evidence firstRow needs, review 2 of #754.)
-const WORDS_A = sample('words_a', ['alpha    enabled   trunk', 'beta     disabled  access', 'gamma    enabled   trunk']);
-const WORDS_B = sample('words_b', ['delta    disabled  access', 'epsilon  enabled   trunk', 'zeta     disabled  access']);
-
-test('the first row of a header-less word table is a row, not a header (#557 P2)', withEngine(async (t, bridge) => {
-    for (const train of [[WORDS_A, WORDS_B], [WORDS_A]]) {
-        const { tpl, r, out, why } = await run(bridge, train);
-        assert.ok(r.gate1.passed, why);
-        // No field is named after a value of the first row.
-        for (const w of ['alpha', 'enabled', 'trunk', 'delta', 'disabled']) assert.ok(!new RegExp(`\\{\\{ ${w}\\b`).test(tpl), `${w} names a field:\n${tpl}`);
-        for (const s of train) {
-            const recs = records(out(s.name));
-            const lines = s.text.trim().split('\n');
-            assert.equal(recs.length, lines.length, `${s.name}: every line is a record\n${why}`);
-            // Each column keeps one name in every record.
-            const first = lines[0].split(/\s+/);
-            const names = first.map(v => fieldOf(recs[0], v));
-            assert.ok(names.every(Boolean), `${s.name}: ${JSON.stringify(recs[0])}`);
-            recs.forEach((x, k) => lines[k].split(/\s+/).forEach((v, m) => assert.equal(String(x[names[m]]), v, `${s.name} row ${k}\n${why}`)));
-        }
-    }
-}));
+// The P2 change (firstRow) was taken out (review 3 of #754): a header
+// whose words are values of their own columns ("Role  Read  Write" over
+// "Admin  Read  Write") can't be told from a header-less table's first
+// row. These guard base's reading: the line is a header.
 
 test('a header repeated among its rows, and a header over unlike values, stay headers (#557 P2 guard)', withEngine(async (t, bridge) => {
     const s = sample('rep', ['Port      Status    Mode', 'Uplink    Active    Trunk', 'Backup    Standby   Access', 'Port      Status    Mode', 'Spare     Active    Trunk']);
@@ -338,4 +319,20 @@ test('a header over title-case values, one of them its own word, stays a header 
     const got = JSON.stringify(out('one'));
     assert.ok(!got.includes('"Name"') && !got.includes('"State"'), `header read as a row:\n${why}\n${got}`);
     assert.equal(records(out('one')).length, 2, why);
+}));
+
+// ------------------------------------------------- review 3 of #754
+
+test('a header whose words are values of their own columns stays a header (#557 P2 guard, review 3 of #754)', withEngine(async (t, bridge) => {
+    const cases = [
+        [['Role      Read      Write     Delete', 'Admin     Read      Write     Delete', 'Operator  Read      Write     None', 'Guest     Read      None      None']],
+        [['Role      Read      Write', 'Admin     Read      Write', 'Operator  Read      None', 'Guest     Read      None']],
+        [['Role      Read      Write     Delete', 'Admin     Read      Write     Delete', 'Guest     Read      None      None'], ['Role      Read      Write     Delete', 'Operator  Read      Write     None', 'Auditor   Read      None      None']],
+        [['Feature   Enabled   Licensed', 'Bgp       Enabled   Licensed', 'Ospf      Disabled  Licensed']],
+        [['Service   Enabled   Running', 'Ssh       Enabled   Running', 'Telnet    Disabled  Stopped']],
+        [['Port      Mode      Status', 'Uplink    Mode      Status', 'Spare     Access    Down']],
+        [['Name      State     Mode', 'Eth       State     Mode', 'Wan       Up        Auto']],
+        [['name      read      write', 'admin     read      write', 'guest     read      none']],
+    ];
+    for (const texts of cases) await tableRight(bridge, texts.map((ls, k) => sample(`r${k}`, ls)));
 }));

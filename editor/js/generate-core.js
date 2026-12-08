@@ -151,13 +151,12 @@
     //    Parameter/Value one is label: value lines. A section led by an
     //    interface name, address, prefix or MAC is named by its kind, not
     //    sections_N (#560).
-    // 28: header tables that passed gate 1 with wrong values (#557 1c/P1
-    //    and P2, #600 items 4 and 6): a second header right under a
-    //    table's rows heads its own rows (secondHeader); the first row of
-    //    a header-less table is a row when a word of it is a value of its
-    //    column (firstRow); two headers of one first word and word count
-    //    in one occurrence are two tables (headerSplits); a mark glued
-    //    before some rows' first value is a flag of its own (markFlags).
+    // 28: header tables that passed gate 1 with wrong values (#557 1c/P1,
+    //    #600 items 4 and 6): a second header right under a table's rows
+    //    heads its own rows (secondHeader); two headers of one first word
+    //    and word count in one occurrence are two tables (headerSplits); a
+    //    mark glued before some rows' first value is a flag of its own
+    //    (markFlags).
     const GENERATOR_VERSION = 'generate-core/28';
 
     // ------------------------------------------------------------ samples
@@ -1477,56 +1476,6 @@
         const recurs = !!rec && rec.n >= 2 && rec.next.size >= 2;
         const starts = new Set(above.concat([H]).flatMap(r => r.tokens.map(t => t.start)));
         return rule || recurs || X.tokens.some(t => !starts.has(t.start));
-    }
-
-    /**
-     * firstRow: digit-free line H, over the lined-up rows from index j, is
-     * the first row of a table with no header (#557 P2: "alpha  enabled
-     * trunk" over "beta  disabled  access"), not a header naming columns
-     * by its values. One of its words is a value of its column: a word of
-     * a row of its run under it (the row's word in that place), or, for a
-     * row of its word count at its indent in any sample, the word in the
-     * same place (rowWords). A line that repeats H (a header again after
-     * a page break) is no evidence. Only words with no digit after the
-     * first count (a lead word shared by a header and its rows, "Restart
-     * Time:" over "Restart happened …", is a label), each in a row of H's
-     * word count, so the words are in one place. A header's words are no values
-     * of its columns ("Port  Status  Mode" over "Uplink  Active  Trunk"),
-     * so it stays a header (review of #697). And every word of H looks
-     * like the words in its place in the rows under it of its shape (same
-     * value kind and first-letter case): a header whose word is a value of
-     * one row ("Name  Type  Status" over "eth0  Type  up") has names that
-     * look like no value of their column, and stays a header (review of
-     * #754).
-     */
-    function firstRow(H, lines, j, isRow, rowWords) {
-        const n = H.tokens.length;
-        // (Cells: every word of the line and of the row is a cell of its
-        // own, two or more spaces from the next, so the places are columns,
-        // not the words of two sentences.)
-        if (chunksOf(H).length !== n) return false;
-        // Its run's rows of its shape (each word a cell, as many as H's).
-        const rows = [];
-        for (let k = j; isRow(lines[k]); k++) {
-            const R = lines[k];
-            if (headerBody(R) !== headerBody(H) && R.tokens.length === n && chunksOf(R).length === n) rows.push(R);
-        }
-        // Every word of H looks like (looks: kind of value, case of the
-        // first letter) every word in its place in those rows: a header's
-        // names don't ("Name" over "eth0", "vlan" over "10", review of
-        // #754), so a header with one of its words as a value of a row
-        // ("Type" in "eth0  Type  up") stays a header.
-        if (rows.length === 0 || !H.tokens.every((t, k) => rows.every(R => looks(R.tokens[k].text) === looks(t.text)))) return false;
-        // Every word after the first is a value of its column: the word in
-        // its place of a row under it, or of a row of its shape in any
-        // sample (rowWords). One such word is no evidence: a header's word
-        // can be a value of one row ("Second  Role  Ready" under "Unit
-        // Role  State", review 2 of #754). (Three words or more.)
-        if (n < 3) return false;
-        const elsewhere = (t, k) => [...(rowWords.get(`${H.indent}|${n}|${k}|${t.text}`) || [])].some(b => b !== headerBody(H));
-        const inRun = (t, k) => rows.some(R => R.tokens[k].text === t.text);
-        if (H.tokens.every((t, k) => k === 0 || (isAnchor(t.text) && (inRun(t, k) || elsewhere(t, k))))) return true;
-        return false;
     }
 
     /**
@@ -5001,23 +4950,6 @@
         // ("Line speed unknown" and "Line speed 1000000 kbps", #518): data,
         // not a header. (Neither line is over a dashed separator: a header
         // in another sample may have a digit, "PMIPv6 Mobility".)
-        // The words of the rows under each digit-free line of one-word cells
-        // that heads lined-up rows of its word count, by indent, word count
-        // and place (firstRow: a word of a row of another sample).
-        const rowWords = new Map(); // indent|count|place|word → the bodies of the rows holding it
-        all.forEach(lines => lines.forEach((H, i) => {
-            if (H.kind !== 'text' || H.legend || H.kv || H.tokens.length < 2 || chunksOf(H).length !== H.tokens.length) return;
-            for (let k = i + 1; k < lines.length; k++) {
-                const R = lines[k];
-                if ((R.kind !== 'text' && R.kind !== 'data') || R.legend || R.kv || R.tokens.length < 2 || R.indent !== H.indent || !aligned(H, R)) break;
-                if (headerBody(R) === headerBody(H) || R.tokens.length !== H.tokens.length || chunksOf(R).length !== R.tokens.length) continue;
-                R.tokens.forEach((t, n) => {
-                    const k = `${R.indent}|${R.tokens.length}|${n}|${t.text}`;
-                    if (!rowWords.has(k)) rowWords.set(k, new Set());
-                    rowWords.get(k).add(headerBody(R));
-                });
-            }
-        }));
         const lead2 = L => `${L.indent}|${L.tokens[0].text} ${L.tokens[1].text}`;
         const stmtLeads = new Set();
         all.forEach(lines => lines.forEach((L, i) => {
@@ -5063,14 +4995,6 @@
                 // A sentence (a word glued to "," or ";") names no columns
                 // ("Auto-duplex, Auto-speed, media type is unknown", #518).
                 if (!isRow(lines[j]) || sentence(H)) continue;
-                // A first row that holds a value of its column is a row
-                // (#557 P2: firstRow), and so is the rest of the run.
-                if (!H.nextHeader && firstRow(H, lines, j, isRow, rowWords)) {
-                    H.notHeader = true;
-                    H.kind = 'data';
-                    for (let k = j; isRow(lines[k]); k++) lines[k].kind = 'data';
-                    continue;
-                }
                 headers.add(H);
                 // (Past a row of one word, its other cells empty, between
                 // two rows: loneRow, #593. tableRows reads it.)
