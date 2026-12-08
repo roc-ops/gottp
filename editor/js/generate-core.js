@@ -157,7 +157,13 @@
     //    and word count in one occurrence are two tables (headerSplits); a
     //    mark glued before some rows' first value is a flag of its own
     //    (markFlags).
-    const GENERATOR_VERSION = 'generate-core/28';
+    // 29: fixed-width tables that passed gate 1 with values under
+    //    another column's name (#693, #694 e4, #692): a header takes
+    //    another's names by place only with one cell renamed (renamesInPlace);
+    //    headers of other names are a group each, whose lines never stand
+    //    in for each other's and whose rows the other's lines can read are
+    //    in doubt (splitDoubts); a "~" rule run marks a column.
+    const GENERATOR_VERSION = 'generate-core/29';
 
     // ------------------------------------------------------------ samples
 
@@ -1987,15 +1993,48 @@
      */
     function headerSpans(H, rows, rule, split) {
         const words = tokensOf(H.raw);
-        const runs = rule ? tokensOf(rule.raw).filter(t => /^-+$/.test(t.text)) : [];
+        // (A run of "~", xr's rule, marks a column as one of "-" does:
+        // "~~~~~~~~~~" under "Time Stamp" is one column, #692.)
+        const runs = rule ? tokensOf(rule.raw).filter(t => /^(?:-+|~+)$/.test(t.text)) : [];
         if (runs.length >= 2 && runs.length === rule.tokens.length) {
             const out = runs.map(t => ({ start: t.start, end: t.end, words: [] }));
+            const wordsOf = new Map(out.map(c => [c, []]));
             words.forEach(w => {
                 const over = out.filter(c => overlap(w, c) > 0);
                 const c = over.length ? over.reduce((x, y) => (overlap(w, y) > overlap(w, x) ? y : x)) : nearest(w, out).c;
                 c.words.push(w.text);
+                wordsOf.get(c).push(w);
             });
-            return out;
+            // A run under two or more header words is split before a word
+            // that every row with a word in the run has a word starting
+            // under, two spaces or more after a word of the run's part
+            // before it, and where the part before ends in other places in
+            // other rows: evidence of two columns, a value of its own of
+            // varying width ("Admin Oper" over "~~~~~~~~~~", "up    down"
+            // and "down  up"). A value with padding inside it stays one:
+            // "Last Change" over "Jan  5 10:00:01" ("Jan" and "Feb" end in
+            // one place), "Time Stamp" over "Tue Jun  7", "DSE Location"
+            // over "[0 ,0 ,0 ]" and "Peer Tunnel Add" over a right-aligned
+            // address (#753 review).
+            const split = [];
+            out.forEach(c => {
+                const ws = wordsOf.get(c);
+                let cur = { start: c.start, end: c.end, words: [ws.length ? ws[0].text : null].filter(Boolean) };
+                ws.forEach((w, k) => {
+                    if (k === 0) return;
+                    const inRun = rows.filter(r => r.tokens.some(t => t.end > cur.start && t.start < c.end));
+                    const lastEnd = r => r.tokens.filter(t => t.start >= cur.start && t.end < w.start - 1).reduce((m, t) => Math.max(m, t.end), -1);
+                    const cut = inRun.length > 1 && inRun.every(r => r.tokens.some(t => t.start === w.start) && lastEnd(r) >= 0 && !r.tokens.some(t => t.start < w.start && t.end > w.start - 2)) &&
+                        new Set(inRun.map(lastEnd)).size > 1;
+                    if (cut) {
+                        cur.end = w.start - 1;
+                        split.push(cur);
+                        cur = { start: w.start, end: c.end, words: [w.text] };
+                    } else cur.words.push(w.text);
+                });
+                split.push(cur);
+            });
+            return split;
         }
         const out = [];
         headerCells(H).forEach(cell => {
@@ -5728,7 +5767,31 @@
         }
         const ordered = [];
         sections.forEach(s => ordered.push({ order: s.order, build: () => sectionGroup(ctx, s, depth) }));
-        tables.forEach(t => ordered.push({ order: t.order, build: () => (t.instances[0].eq ? eqGroup(ctx, t) : tableGroup(ctx, t)) }));
+        // Tables headerSplits keyed apart (one key, other words) are one
+        // split, as tableGroup's are: their groups are tagged alike, so
+        // no line of one stands in for another's and a row another's line
+        // can read is in doubt (splitDoubts, #753 review).
+        // So are all tables at this level under headers of one indent and
+        // first word, of any word count ("Age (min)" and "Age").
+        const splitFams = new Map();
+        const tagSplit = (k, t, made) => {
+            const m = /^h\|([^|]*)\|([^|]*)\|/.exec(k);
+            if (!m) return made;
+            const fk = `${m[1]}|${m[2]}`;
+            if (!splitFams.has(fk)) splitFams.set(fk, {});
+            const fam = splitFams.get(fk);
+            const rows = new Set(t.instances.flatMap(it => it.rows));
+            const first = t.instances[0];
+            const head = Array.isArray(first.headers) ? first.headers[first.headers.length - 1] : first.header;
+            const cols = tableColumns(first.headers || first.header, first.rows, first.rule);
+            // (A group tableGroup split keeps its own rows, header and columns.)
+            [].concat(made).forEach(g => {
+                if (g.split) g.split.fam = fam;
+                else g.split = { fam, rows, head, cols };
+            });
+            return made;
+        };
+        tables.forEach((t, k) => ordered.push({ order: t.order, build: () => (t.instances[0].eq ? eqGroup(ctx, t) : tagSplit(k, t, tableGroup(ctx, t))) }));
         pipes.forEach(t => ordered.push({ order: t.order, build: () => pipeGroup(ctx, t) }));
         // Record types of one record per occurrence that share a label are
         // one, so two groups (or two lines of the section's) don't match
@@ -6429,10 +6492,254 @@
         return clusters.map(cl => cl.sets);
     }
 
+    /**
+     * sameCell: two header cells name one column: the same text, or one
+     * the other shortened (its letters, in order, the same first letter:
+     * "Dplx" and "Duplex", #753 review).
+     */
+    function sameCell(a, b) {
+        if (a === undefined || b === undefined) return false;
+        if (a === b) return true;
+        const x = a.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const y = b.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const [s, l] = x.length <= y.length ? [x, y] : [y, x];
+        if (s.length < 2 || s === l || s[0] !== l[0]) return false;
+        let i = 0;
+        for (const c of l) if (c === s[i]) i++;
+        return i === s.length;
+    }
+
+    /**
+     * unitIn: a header cell names a unit ("Age (min)", "Age(sec)", "Age
+     * Mins"): a bracketed part, or a unit word (UNIT_WORD).
+     */
+    function unitIn(cell) {
+        return /[([][^)\]]*[)\]]/.test(cell) || cell.split(/[\s()[\]]+/).some(w => w && UNIT_WORD.test(w));
+    }
+
+    /**
+     * renamesInPlace: header b's columns may take header a's names by
+     * place (#513, #693, #753 review): b holds a's words, or, in another
+     * sample, it is a's cells at the same places (the same widths) with
+     * one renamed at most,
+     * a column renamed in another software version ("RingNo" and
+     * "BridgeNo"). Never when a cell of one is the other's in another
+     * place, also shortened ("Dplx Spd" and "Speed Duplex"); when a
+     * renamed cell names a unit ("Age (min)" and "Age (sec)", "Age" and
+     * "Age (min)", "Age Mins" and "Age Secs"): it measures something else;
+     * or when a renamed column's values are of another kind than a's
+     * ("Status" over "up" and "Speed" over "1000"). ca and cb are the two
+     * headers' columns (tableColumns), one name per column, in order.
+     */
+    function renamesInPlace(a, b, ca, cb) {
+        if (!a || !b) return true;
+        const text = h => h.tokens.map(x => x.text).join(' ');
+        if (text(a) === text(b)) return true;
+        // (Two tables in one sample are two tables: "Port Input Drops"
+        // then "Port Output Drops", #753 review 3.)
+        if (a.sample === b.sample) return false;
+        if (!ca || !cb || ca.names.length !== cb.names.length) return false;
+        const ac = headerCells(a);
+        const bc = headerCells(b);
+        if (ac.length !== bc.length) return false;
+        const at = cs => cs.map(x => x.start - cs[0].start).join(',');
+        if (at(ac) !== at(bc)) return false;
+        const at2 = bc.map((x, k) => [ac[k].text, x.text]);
+        if (at2.some(([x, w], k) => !sameCell(x, w) && ac.some((y, j) => j !== k && sameCell(y.text, w)))) return false;
+        const other = at2.filter(([x, w]) => x !== w);
+        if (other.length > 1 || other.some(([x, w]) => unitIn(x) || unitIn(w))) return false;
+        const kinds = (c, n) => {
+            const out = new Set();
+            c.rows.forEach(r => {
+                const v = r.cells[n];
+                if (v && v.length) out.add(v.length > 1 ? 'word' : kindOf(v[0]));
+            });
+            return out;
+        };
+        return ca.names.every((n, k) => n === cb.names[k] || kindsFit(kinds(ca, n), kinds(cb, cb.names[k])));
+    }
+
+    /**
+     * splitSiblings: a and b are groups of one table split (tableGroup's,
+     * or headerSplits' keys) from headers of other names, which
+     * renamesInPlace would not give one name set.
+     */
+    const siblingMemo = new WeakMap();
+    function splitSiblings(a, b) {
+        if (!a || !b || a === b || !a.split || !b.split || a.split.fam !== b.split.fam || a.split.rows === b.split.rows) return false;
+        if (!siblingMemo.has(a.split)) siblingMemo.set(a.split, new Map());
+        const memo = siblingMemo.get(a.split);
+        if (!memo.has(b.split)) {
+            const x = a.split;
+            const y = b.split;
+            memo.set(b.split, !(renamesInPlace(x.head, y.head, x.cols, y.cols) || renamesInPlace(y.head, x.head, y.cols, x.cols)));
+        }
+        return memo.get(b.split);
+    }
+
+    /**
+     * splitDoubts puts in doubt every row of a group a table split made
+     * that a line of another group of that split can read (#753 review):
+     * the two read it under other names, so whichever reads it, gate 1
+     * fails rather than pass with a value under another column's name.
+     */
+    function splitDoubts(ctx, groups) {
+        const made = [];
+        const walk = gs => gs.forEach(g => {
+            if (g.split) made.push(g);
+            walk(g.children);
+        });
+        walk(groups);
+        // (A check of what is already built: it runs past the simulation
+        // budget, which only bounds the building.)
+        const limit = budget && budget.limit;
+        if (budget) budget.limit = Infinity;
+        try {
+            made.forEach(g => g.split.rows.forEach(L => {
+                // (Its own reading: by its lines, or a line left out for
+                // another that reads its lines alike, anchorLines.)
+                const own = g.lines.concat(g.split.gone || []).find(tl => readingOf(tl, L.raw));
+                made.forEach(h => {
+                    if (!splitSiblings(g, h)) return;
+                    if (h.lines.some(tl => readingOf(tl, L.raw) && !(own && sameReading(own, tl, L.raw, sameSample(g, h))))) ctx.doubts.push({ L, g: h });
+                });
+            }));
+        } finally {
+            if (budget) budget.limit = limit;
+        }
+    }
+
+    /**
+     * readingOf is what line tl reads from sample line raw: {name: value}
+     * of its captures that hold a value, spaces collapsed, or null. A cell
+     * of dashes only is no value ("-" under "RingNo" or "BridgeNo", IOS
+     * "show vlan", #753 review 3).
+     */
+    function readingOf(tl, raw) {
+        const caps = simKeep(tl, raw);
+        if (!caps) return null;
+        const out = new Map();
+        tl.parts.filter(isVar).forEach((p, i) => {
+            const v = String(caps[i] === undefined ? '' : caps[i]).trim().replace(/\s+/g, ' ');
+            if (v !== '' && !/^-+$/.test(v) && p.name) out.set(p.name, v);
+        });
+        return out;
+    }
+
+    /**
+     * sameReading: line b reads raw as line a does, or less: each value b
+     * reads, a reads too, under a name of the same words or more ("age"
+     * for a's "age_min", "poe_priority" for "poe_voltage_poe_priority"
+     * is less said, not wrong; "age_min" for "age", or "speed" for
+     * "duplex", is wrong). strict: names must be the same (two tables in
+     * one sample: "port" for "Remote Port" is another column, #753
+     * review 3).
+     */
+    function sameReading(a, b, raw, strict = false) {
+        const x = readingOf(a, raw);
+        const y = readingOf(b, raw);
+        if (!x || !y) return false;
+        const words = n => n.split('_').filter(w => w && !/^\d+$/.test(w));
+        return [...y].every(([n, v]) => [...x].some(([m, u]) => u === v && (strict ? n === m : words(n).every(w => words(m).includes(w)))));
+    }
+
+    /** sameSample: groups g and h (a split's) were made from rows of one sample, both: two tables of one output. */
+    function sameSample(g, h) {
+        if (!g.split || !h.split) return false;
+        const of = new Set([...g.split.rows].map(M => M.sample));
+        return [...h.split.rows].some(M => of.has(M.sample));
+    }
+
+    /**
+     * releaseSplitNames keeps the names of groups a table split made from
+     * shifting the names of the groups after them (#753 review): a split
+     * group left with no line renders nothing, so it takes no "_<k>"; and
+     * the groups a split adds after a table's first take the last
+     * suffixes of their base name, so every other group keeps the name it
+     * had with no split ("ap_names_2" stays the next table's).
+     */
+    function releaseSplitNames(groups) {
+        const order = [];
+        const walk = gs => gs.forEach(g => {
+            order.push(g);
+            walk(g.children);
+        });
+        walk(groups);
+        const empty = g => g.lines.length === 0 && g.children.length === 0;
+        // (Only around groups a split added, live or emptied: the names
+        // of others are as base gives them.)
+        const baseOf = n => n.replace(/_\d+$/, '');
+        const suffix = (n, base) => (n === base ? 1 : n.startsWith(base + '_') && /^\d+$/.test(n.slice(base.length + 1)) ? Number(n.slice(base.length + 1)) : 0);
+        const split = order.filter(g => g.split && g.split.added);
+        new Set(split.map(g => baseOf(g.name))).forEach(base => {
+            const mine = order.filter(g => suffix(g.name, base) > 0).sort((a, b) => suffix(a.name, base) - suffix(b.name, base));
+            const extra = g => !!g.split && !!g.split.added;
+            const live = mine.filter(g => !empty(g));
+            const ordered = live.filter(g => !extra(g)).concat(live.filter(extra));
+            ordered.forEach((g, i) => {
+                g.name = i === 0 ? base : `${base}_${i + 1}`;
+            });
+        });
+        // A family (tagSplit's) whose group of a name was left with no line
+        // gives that name to the next of its live groups, and so on: its
+        // names, in order, go to its live groups ("Age (min)" left empty
+        // beside "Age": the survivor is "address", not "address_2", #753
+        // review 3). Other groups keep theirs.
+        const fams = new Map();
+        order.filter(g => g.split).forEach(g => {
+            if (!fams.has(g.split.fam)) fams.set(g.split.fam, []);
+            fams.get(g.split.fam).push(g);
+        });
+        fams.forEach(gs => {
+            if (!gs.some(empty)) return;
+            new Set(gs.map(g => baseOf(g.name))).forEach(base => {
+                const mine = gs.filter(g => suffix(g.name, base) > 0).sort((a, b) => suffix(a.name, base) - suffix(b.name, base));
+                const names = mine.map(g => g.name);
+                mine.filter(g => !empty(g)).forEach((g, i) => {
+                    g.name = names[i];
+                });
+            });
+        });
+    }
+
     function tableGroup(ctx, t) {
         const header = t.instances[0].header;
         const chunked = !header && chunkColumns(t.instances);
         const cols = chunked || t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule));
+        const headOf = it => (Array.isArray(it.headers) ? it.headers[it.headers.length - 1] : it.header);
+        // Instances whose columns keep names of their own (a header of
+        // other words, not renamed to the first's below) are tables of
+        // their own: in one group, a line made from one table's rows could
+        // read the other's rows under its names ("Port Name Status Vlan"
+        // and "Port Speed Duplex Type" in one sample, #694).
+        // (A header of the same words is the same table, whatever columns
+        // its rows give it.)
+        if (header && t.instances.length > 1) {
+            const text = it => [].concat(it.headers || it.header).map(h => h.tokens.map(x => x.text).join(' ')).join('\n');
+            const renamed = (c, i) => text(t.instances[i]) === text(t.instances[0]) || renamesInPlace(headOf(t.instances[0]), headOf(t.instances[i]), cols[0], c);
+            const byNames = new Map();
+            cols.forEach((c, i) => {
+                const k = (renamed(c, i) ? cols[0] : c).names.join(',');
+                if (!byNames.has(k)) byNames.set(k, []);
+                byNames.get(k).push(t.instances[i]);
+            });
+            if (byNames.size > 1) {
+                // (Each group made is tagged with the split, fam, and the
+                // rows it was made from: no line of one may stand in for
+                // another's, anchorLines, and a row another's line can read
+                // is in doubt, splitDoubts, #753 review.)
+                const fam = {};
+                return [].concat(...[...byNames.values()].map((instances, n) => {
+                    const made = [].concat(tableGroup(ctx, { order: t.order, instances }));
+                    const rows = new Set(instances.flatMap(it => it.rows));
+                    // (added: a group the split adds to the table's first.)
+                    made.forEach(g => {
+                        g.split = { fam, rows, head: headOf(instances[0]), cols: cols[t.instances.indexOf(instances[0])], added: n > 0 };
+                    });
+                    return made;
+                }));
+            }
+        }
         // Rows whose reading by position is a guess (a value moved off its
         // column, or one that may have overflowed into the next, #513)
         // give no line and no column type. Their reading is never taken
@@ -6454,17 +6761,12 @@
             });
         }
         // The same number of columns as the first sample's: its names, when
-        // the two headers hold the same words or their cells start in the
-        // same places (#513: never by count alone).
-        const headOf = it => (Array.isArray(it.headers) ? it.headers[it.headers.length - 1] : it.header);
-        const starts = h => {
-            const hc = headerCells(h);
-            return hc.map(x => x.start - hc[0].start).join(',');
-        };
-        const sameHead = (a, b) => !a || !b || a.tokens.map(x => x.text).join(' ') === b.tokens.map(x => x.text).join(' ') || starts(a) === starts(b);
+        // the two headers hold the same words, or the same cells in the same
+        // order with one renamed at most (renamesInPlace; #513: never by count
+        // alone).
         cols.slice(1).forEach((c, i) => {
             if (c.names.length !== cols[0].names.length) return;
-            if (header && !sameHead(headOf(t.instances[i + 1]), headOf(t.instances[0]))) return;
+            if (header && !renamesInPlace(headOf(t.instances[0]), headOf(t.instances[i + 1]), cols[0], c)) return;
             const to = new Map(c.names.map((n, k) => [n, cols[0].names[k]]));
             c.names = cols[0].names;
             if (c.wide) c.wide = new Set([...c.wide].map(n => to.get(n)));
@@ -8676,7 +8978,11 @@
                 walk(g.children, g);
             });
             walk(groups, null);
-            const readsAlso = e => data.filter(x => x.g !== e.g && !gone.has(x) && reads.has(x) && parentOf.get(x.g) === parentOf.get(e.g) && !x.tl.parts.some(p => p.join) &&
+            // (A line of another table of the level's split, splitSiblings,
+            // stands in for e only where it reads e's lines alike: every
+            // value under e's name, #753 review.)
+            const misreads = (x, e, L) => splitSiblings(x.g, e.g) && !sameReading(e.tl, x.tl, L.raw, sameSample(x.g, e.g));
+            const readsAlso = e => data.filter(x => x.g !== e.g && !reads.get(e).some(L => misreads(x, e, L)) && !gone.has(x) && reads.has(x) && parentOf.get(x.g) === parentOf.get(e.g) && !x.tl.parts.some(p => p.join) &&
                 (stolen.get(x) || []).every(L => ownerOf.get(L) === e.g) && ownCount(x) >= ownCount(e) &&
                 reads.get(e).every(L => keeps(x, L)) &&
                 // (While copies left out may still pay, #605 review 2: the
@@ -8745,6 +9051,7 @@
                 const also = mine.length > 0 && readsAlso(e);
                 if (!opens(e) && (mine.length === 0 || also)) {
                     e.g.lines = e.g.lines.filter(tl => tl !== e.tl);
+                    if (e.g.split) (e.g.split.gone = e.g.split.gone || []).push(e.tl);
                     // The line that reads its lines now owns them, in the
                     // more general form of the two (#592 review).
                     if (also) {
@@ -8808,7 +9115,7 @@
                     const es = (recordOf.get(L) || new Map()).get(e.g) || new Set([L]);
                     return !!xs && [...xs].every(M => M === L || es.has(M));
                 };
-                const spare = e => e.g !== VOID_GROUP && reads.get(e).every(L => (used.get(L) || []).some(x => x.g !== e.g && beside(x, e) && starts(x) && keepsValues(x, e, L) && ownRecord(x, e, L))) &&
+                const spare = e => e.g !== VOID_GROUP && reads.get(e).every(L => (used.get(L) || []).some(x => x.g !== e.g && !misreads(x, e, L) && beside(x, e) && starts(x) && keepsValues(x, e, L) && ownRecord(x, e, L))) &&
                     !(opens(e) && (e.g.lines.length > 1 || e.g.children.length > 0));
                 const rank = e => [e.tl.parts.some(p => p.join) ? 0 : 1, -genericNames(e.tl), opens(e) ? 1 : 0, ownCount(e)];
                 const before = (a, b) => {
@@ -8829,6 +9136,7 @@
                         ctx.spareLimit = budget ? budget.steps + (budget.limit - budget.steps) / 2 : Infinity;
                     }
                     drop.g.lines = drop.g.lines.filter(tl => tl !== drop.tl);
+                    if (drop.g.split) (drop.g.split.gone = drop.g.split.gone || []).push(drop.tl);
                     changed = true;
                 }
             }
@@ -9594,6 +9902,7 @@
                 built = buildHeuristic(list);
                 guardCatchAll(built.ctx, built.groups);
                 selfCheck(built.ctx, built.groups, built.all);
+                splitDoubts(built.ctx, built.groups);
                 built.tables = addLookups(built.ctx, built.groups, built.all);
             } catch (err) {
                 if (!(err instanceof BudgetExceeded)) throw err;
@@ -9617,6 +9926,7 @@
         });
         walk(groups);
         rememberDoubts(list, ctx.doubts.filter(d => kept.has(d.g)).map(d => d.L));
+        releaseSplitNames(groups);
         renameChildren(ctx, groups);
         const out = [];
         renderLookups(built.tables || [], out);
