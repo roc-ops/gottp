@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -132,7 +133,10 @@ func wholeVar(seg string) string {
 // alone). Each segment that is one variable and the key of a list with
 // one key is mapped to that key leaf, whatever the variable's name, for a
 // list above the node and for the bound list (Own); a variable in several
-// key segments is mapped to each of their keys. When the path doesn't
+// key segments is mapped to each of their keys. A list with several keys
+// is its name's segment followed by one segment per key, in the order of
+// its key statement, each mapped to its key leaf (#744); a single key
+// segment there fills none of them. When the path doesn't
 // match the schema exactly, it returns nil: no variable is mapped (#713).
 func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
 	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
@@ -150,18 +154,23 @@ func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
 			continue
 		}
 		switch {
-		case e.IsList() && i >= 1 && names[i-1] == e.Name:
-			if k := keyNames(e); len(k) == 1 {
-				if name := wholeVar(names[i]); name != "" {
-					if leaf, ok := lookupChild(e, k[0]); ok {
-						if out == nil {
-							out = PathKeys{}
+		case e.IsList() && keySegs(e, names, i) > 0:
+			k := keyNames(e)
+			n := keySegs(e, names, i)
+			if n == len(k) {
+				for j, key := range k {
+					seg := i - n + 1 + j
+					if name := wholeVar(names[seg]); name != "" {
+						if leaf, ok := lookupChild(e, key); ok {
+							if out == nil {
+								out = PathKeys{}
+							}
+							out[name] = append(out[name], PathKey{Leaf: leaf, Own: e == entry, Seg: seg})
 						}
-						out[name] = append(out[name], PathKey{Leaf: leaf, Own: e == entry, Seg: i})
 					}
 				}
 			}
-			i -= 2
+			i -= n + 1
 		case names[i] == e.Name && (!e.IsList() || e == entry):
 			i--
 		default:
@@ -172,6 +181,23 @@ func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
 		return nil
 	}
 	return out
+}
+
+// keySegs is the number of key segments of the list e that end at
+// index i of the path names (formatters dropped), whose list name's
+// segment comes before them: all of its keys, one segment each in the
+// order of its key statement (two.{{ a }}.{{ c }} for key "a c", #744),
+// or else one segment (a list with one key, or a list with several keys
+// keyed by one segment, which fills none of them); 0 when the path
+// doesn't take e's name and key segments there.
+func keySegs(e *yang.Entry, names []string, i int) int {
+	if k := len(keyNames(e)); k > 1 && i >= k && names[i-k] == e.Name {
+		return k
+	}
+	if i >= 1 && names[i-1] == e.Name {
+		return 1
+	}
+	return 0
 }
 
 // keyValue is the value a key string s of the output stands for, as a
@@ -416,7 +442,9 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 	}
 	ks, ok := w.keyedEntries(holder, entry)
 	if !ok {
-		return w.res
+		if ks, ok = w.keyedMulti(holder, entry); !ok {
+			return w.res
+		}
 	}
 	parent := yangPath
 	if i := strings.LastIndex(yangPath, "/"); i >= 0 {
@@ -590,6 +618,93 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 		c[name] = w.v.leafKeyValue(k, leaf)
 		w.noteCopy(c, e)
 		ks.values = append(ks.values, c)
+	}
+	return ks, true
+}
+
+// keyedMulti is keyedEntries for a list entry with several keys (#744):
+// m is the map its path's first key segment made, each of whose values is
+// the map the next key segment made, and so on, one level per key in the
+// order of the key statement (two.{{ a }}.{{ c }} for key "a c"), each
+// level a map the runtime noted as keyed by that key leaf
+// (RecordOptions.DynamicKeys). Its entries are the values at the last
+// level, each with its key leaves set from its keys, read as the leaves'
+// types, or, when it holds one, as it is; each is labeled by its keys,
+// joined with "." as the output's path is. A value above the last level
+// that is not a map is returned as is, an entry where the next level's
+// map should be. A key no segment made at a level, or an entry holding a
+// key leaf whose string isn't its key there, makes m no such map.
+func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyedSet, bool) {
+	keys := keyNames(entry)
+	if w.dynKeys == nil || len(keys) < 2 {
+		return nil, false
+	}
+	leaves := make([]*yang.Entry, len(keys))
+	for j, k := range keys {
+		leaf, ok := lookupChild(entry, k)
+		if !ok {
+			return nil, false
+		}
+		leaves[j] = leaf
+	}
+	ks := &keyedSet{}
+	var walk func(m map[string]interface{}, depth int, path []string) bool
+	walk = func(m map[string]interface{}, depth int, path []string) bool {
+		name, vals, ok := w.dynKeys(m)
+		if !ok || name != keys[depth] {
+			return false
+		}
+		mk := make([]string, 0, len(m))
+		for k := range m {
+			if _, ok := vals[k]; !ok {
+				return false // a key no segment made
+			}
+			mk = append(mk, k)
+		}
+		sort.Strings(mk)
+		for _, k := range mk {
+			at := append(slices.Clip(path), k)
+			v := m[k]
+			e, isMap := v.(map[string]interface{})
+			if isMap && depth < len(keys)-1 {
+				if !walk(e, depth+1, at) {
+					return false
+				}
+				continue
+			}
+			ks.origs = append(ks.origs, e)
+			ks.labels = append(ks.labels, strings.Join(at, "."))
+			if !isMap || depth < len(keys)-1 {
+				ks.values = append(ks.values, v)
+				continue
+			}
+			var c map[string]interface{}
+			for j, leaf := range leaves {
+				if own, has := e[leaf.Name]; has {
+					if call.Str(own) != at[j] {
+						return false // the entry says another key
+					}
+					continue
+				}
+				if c == nil {
+					c = make(map[string]interface{}, len(e)+len(leaves))
+					for f, x := range e {
+						c[f] = x
+					}
+				}
+				c[leaf.Name] = w.v.leafKeyValue(at[j], leaf)
+			}
+			if c == nil {
+				ks.values = append(ks.values, e)
+				continue
+			}
+			w.noteCopy(c, e)
+			ks.values = append(ks.values, c)
+		}
+		return true
+	}
+	if !walk(m, 0, nil) {
+		return nil, false
 	}
 	return ks, true
 }

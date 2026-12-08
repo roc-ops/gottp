@@ -82,6 +82,8 @@ type govGroup struct {
 	// aligned[i] is the schema node segs[i] stands for, or nil.
 	segs    []string
 	aligned []*yang.Ancestor
+	// raw is segs with their formatters (ownKeySegs).
+	raw []string
 	// lastVar is the variable of the path's last segment when it is one
 	// variable alone (its key in the output is the variable's value).
 	lastVar string
@@ -164,13 +166,14 @@ func (r *Runtime) boundGroups(w *yangWrites) []*govGroup {
 			for len(gg.segs) > 0 && gg.segs[len(gg.segs)-1] == "_" {
 				gg.segs = gg.segs[:len(gg.segs)-1]
 			}
+			gg.raw = tg.path[:len(gg.segs)]
 			if len(gg.segs) == 0 {
 				// "_" alone merges into the results themselves: the
 				// group's records' own check is all there is.
 				r.noteClaims(w, tg, nil)
 				continue
 			}
-			if sub := wholeVarSegRe.FindStringSubmatch(tg.path[len(gg.segs)-1]); sub != nil && sub[2] == "" {
+			if sub := wholeVarSegRe.FindStringSubmatch(tg.path[len(gg.segs)-1]); sub != nil && sub[2] != "*" {
 				gg.lastVar = sub[1]
 			}
 			gg.node, gg.kind = r.yangValidator.SchemaNodeID(tg.yang), r.yangValidator.NodeKind(tg.yang)
@@ -293,6 +296,11 @@ type govAt struct {
 	claimed []govCand
 	// dyn is set once the path took a dynamic segment's key.
 	dyn bool
+	// keys and dicts are the keys the walk took to m, and the dict at
+	// each (m last), for the keys a path's own key segments took
+	// (ownKeysAt, #744).
+	keys  []string
+	dicts []map[string]interface{}
 }
 
 func joinWhere(where, key string) string {
@@ -306,13 +314,14 @@ func joinWhere(where, key string) string {
 // entries, reached from at by key.
 func appendDicts(next []govAt, v interface{}, at govAt, key string) []govAt {
 	where, path := joinWhere(at.where, key), joinWhere(at.path, key)
+	keys := append(slices.Clip(at.keys), key)
 	switch x := v.(type) {
 	case map[string]interface{}:
-		next = append(next, govAt{x, where, path, at.claimed, at.dyn})
+		next = append(next, govAt{x, where, path, at.claimed, at.dyn, keys, append(slices.Clip(at.dicts), x)})
 	case []interface{}:
 		for i, item := range x {
 			if m, ok := item.(map[string]interface{}); ok {
-				next = append(next, govAt{m, fmt.Sprintf("%s[%d]", where, i), path, at.claimed, at.dyn})
+				next = append(next, govAt{m, fmt.Sprintf("%s[%d]", where, i), path, at.claimed, at.dyn, keys, append(slices.Clip(at.dicts), m)})
 			}
 		}
 	}
@@ -334,6 +343,10 @@ type govPlace struct {
 	root   map[string]interface{}
 	input  string
 	parent *yang.Ancestor
+	// keys and dicts are the keys from root to the place (its own key
+	// last) and the dict at each but the last (govAt).
+	keys  []string
+	dicts []map[string]interface{}
 }
 
 // governedPlaces walks root (of input) along every bound group's path and
@@ -430,7 +443,7 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 						pk := afterPlaceKey{container: mapID(at.m), key: k}
 						gp := byKey[pk]
 						if gp == nil {
-							gp = &govPlace{container: at.m, key: k, where: joinWhere(at.where, k), root: root, input: input}
+							gp = &govPlace{container: at.m, key: k, where: joinWhere(at.where, k), root: root, input: input, keys: append(slices.Clip(at.keys), k), dicts: at.dicts}
 							if dynamic && i > 0 && gg.aligned[i-1] != nil && gg.aligned[i-1].Container {
 								gp.parent = gg.aligned[i-1]
 							}
@@ -1008,50 +1021,24 @@ func (g *govResults) merge(r *Runtime) {
 // type, that is reported: the output holds both, and they disagree
 // (#713, #732; the wording of #740's literal keys).
 func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries []map[string]interface{}, input string) []map[string]interface{} {
-	if gg.lastVar == "" {
-		return entries
-	}
-	field := r.yangPathKeys[gg.cg].KeyAt(gg.lastVar, len(gg.segs)-1)
-	if field == "" {
-		if !r.yangValidator.PathVarChecked(gg.yang, gg.lastVar) {
-			return entries
-		}
-		field = gg.lastVar
-	}
-	out := make([]map[string]interface{}, len(entries))
-	var copies, of []map[string]interface{}
-	for i, e := range entries {
-		held, has := e[field]
-		if !has {
-			c := make(map[string]interface{}, len(e)+1)
-			for k, v := range e {
-				c[k] = v
-			}
-			c[field] = gp.key
-			r.yangRestored.set(c, []string{field})
-			out[i] = c
-			copies, of = append(copies, c), append(of, e)
-			continue
-		}
-		out[i] = e
+	own := ownKeysAt(r.ownKeySegs(gg.cg, gg.raw, gg.yang), len(gg.segs), gp.keys, gp.dicts)
+	return r.putBackKeys(entries, own, "", func(e map[string]interface{}, k ownKeyAt, held interface{}) {
 		// The key on its own, as the leaf (the value the entry holds is
 		// checked with it, as it holds it).
-		kr := r.yangValidator.PathKeyFindings(gg.yang, gg.cg.Name, field, gp.key)
+		kr := r.yangValidator.PathKeyFindings(gg.yang, gg.cg.Name, k.field, k.key)
 		for li, list := range [][]*yang.ValidationError{kr.Errors, kr.Warnings} {
 			for _, ke := range list {
 				ve := &yang.ValidationError{GroupName: gg.cg.Name, Path: gg.yang, Field: ke.Field, Message: ke.Message + r.recordNote(w, gp, e, input)}
-				if pos, ok := r.keyPos(e, gp.key); ok {
+				if pos, ok := r.keyPosAt(e, k); ok {
 					ve.Input, ve.Line, ve.Column = pos.Input, pos.Line, pos.Column
 				}
 				r.addGovFinding(r.govKey(w, gg), ve, li == 0)
 			}
 		}
-		if msg, differ := r.yangValidator.PathKeyDiff(gg.yang, field, gp.key, held); differ {
-			r.keyDisagrees(w, gg, gp, e, field, held, msg, input)
+		if msg, differ := r.yangValidator.PathKeyDiff(gg.yang, k.field, k.key, held); differ {
+			r.keyDisagrees(w, gg, gp, e, k.field, held, msg, input)
 		}
-	}
-	r.noteCanon(copies, of)
-	return out
+	})
 }
 
 // recordNote is a finding's place at gp and the group that saved the

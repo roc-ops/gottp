@@ -66,6 +66,13 @@ type Runtime struct {
 	// yangPathLits maps a bound group to its literal path segments at a
 	// single-key list's key, with their keys in the output (#740).
 	yangPathLits map[*compiler.CompiledGroup][]yang.PathLit
+	// yangOwnKeys maps a bound group to its path's dynamic segments at
+	// the keys of the list it binds (ownKeySegs), once computed.
+	yangOwnKeys map[*compiler.CompiledGroup][]ownKeySeg
+	// yangPutBack holds, per copy of an output entry a check after the
+	// save validates, the key leaves put back into it from its path
+	// (putBackKeys).
+	yangPutBack mapTable[[]string]
 	// yangOwnLit caches, per bound group, whether its path ends in a
 	// literal key of the list it binds (ownLitLast).
 	yangOwnLit map[*compiler.CompiledGroup]bool
@@ -1440,7 +1447,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	}
 	if saved {
 		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr, pre)
-		fs.r.noteAfterPlace(fs.group, fs.group.Name, fs.group.Attributes["yang"], 0, fs.results, parts)
+		fs.r.noteAfterPlace(fs.group, fs.group.Name, fs.group.Attributes["yang"], 0, fs.results, fs.segs, parts)
 		if fs.yang {
 			fs.r.noteNullInto(fs.group, fs.results, parts, m, yrec)
 		}
