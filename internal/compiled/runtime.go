@@ -1066,6 +1066,9 @@ type yangJob struct {
 	// copies of another check's (yang.RecordOptions.Secondary); nil for
 	// none.
 	secondary func(item int, field string) bool
+	// nesting is how deep the group is in its template
+	// (yang.RecordOptions.Nesting).
+	nesting int
 }
 
 // validateYANG runs the YANG validations of one top group's result. With
@@ -1086,7 +1089,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage}))
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, Nesting: j.nesting}))
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1598,7 +1601,7 @@ func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, f
 	if fs.yang && len(fs.yangRecs) > 0 {
 		fs.merged.finish(r)
 		jobs = append(jobs, yangJob{key: group.Name, path: group.Attributes["yang"], name: group.Name, group: group,
-			data: oneMerged(fs.merged, group, r.restoreAll(fs.pathVals, fs.yangRecs), fs.yangRecs), loc: yangLocator(fs.yangSM), secondary: fs.merged.secondary(group, fs.yangRecs)})
+			data: oneMerged(r, fs.merged, group, r.restoreAll(fs.pathVals, fs.yangRecs), fs.yangRecs), loc: yangLocator(fs.yangSM), secondary: fs.merged.secondary(r, group, fs.yangRecs)})
 	}
 
 	if pl.itemizes {

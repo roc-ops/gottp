@@ -18,7 +18,7 @@ const mergeScaleMod = `module dm {
   container system {
     config false;
     leaf name { type string; }
-    list port { key id; leaf id { type string; } leaf name { type string; } }
+    list port { key id; leaf id { type string; } leaf name { type string; } container info { leaf desc { type string; } } }
   }
 }
 `
@@ -50,6 +50,9 @@ func TestYANGMergeScalesLinearly(t *testing.T) {
 		{"dynamic _", "system.port.{{id}}._", flat},
 		// A child group makes the tree path save the records.
 		{"nested dynamic **", "system.port.{{id}}**", "<group name=%q yang=\"dm:system/port\">\nport {{ id }} {{ name }}\n<group name=\"name\">\n desc {{ name }}\n</group>\n</group>"},
+		// #727 review M2: a bound "**" child of a list group, one map per
+		// parent record, each checked under its own key.
+		{"bound ** child", "system.port*", "<group name=%q yang=\"dm:system/port\">\nport {{ id }} {{ name }}\n<group name=\"info**\" yang=\"dm:system/port/info\">\n desc {{ desc }}\n</group>\n</group>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ct, err := gottp.CompileTemplate(fmt.Sprintf(tc.tmpl, tc.path))

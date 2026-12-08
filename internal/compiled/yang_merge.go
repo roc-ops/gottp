@@ -27,8 +27,10 @@ type yangMerge struct {
 	view map[string]interface{}
 	// first is the smRecord of the first record merged into the map, which
 	// locates the view's fields (its owners), and last the latest one;
-	// both nil when source maps are off.
+	// both nil when source maps are off. firstOwn is the first record's
+	// own fields, as parsed.
 	first, last *smRecord
+	firstOwn    map[string]interface{}
 	// pending are keys into may have gained since claimInto last ran
 	// (hint), counted the keys of into it has seen, and done how many of
 	// them into holds.
@@ -74,16 +76,16 @@ func (ms *yangMerges) add(g *compiler.CompiledGroup, into map[string]interface{}
 	}
 	t := (*ms)[g]
 	if e, seen := t.get(into); seen {
-		e.claim(own, smr)
+		e.claimOwn(own, smr)
 		e.claimInto(smr, own)
 		e.last = smr
 		return nil, false
 	}
-	e := &yangMerge{into: into, view: map[string]interface{}{}, first: smr, last: smr}
+	e := &yangMerge{into: into, view: map[string]interface{}{}, first: smr, last: smr, firstOwn: own}
 	if snap.prev != nil && mapID(snap.prev) == mapID(into) {
 		e.pre = snap.vals
 	}
-	e.claim(own, smr)
+	e.claimOwn(own, smr)
 	e.claimInto(smr, own)
 	t.set(into, e)
 	(*ms)[g] = t
@@ -107,6 +109,55 @@ func (e *yangMerge) claim(m map[string]interface{}, smr *smRecord) {
 			e.first.owners = map[string]*smRecord{}
 		}
 		e.first.owners[k] = smr
+	}
+}
+
+// claimOwn is claim for own, a record's own fields as parsed, only those
+// whose value the map holds (the merge kept no earlier one): a value the
+// merge dropped is not the record's to be located at (#727 review N1).
+func (e *yangMerge) claimOwn(own map[string]interface{}, smr *smRecord) {
+	if e.first == nil || smr == nil {
+		return
+	}
+	kept := make(map[string]interface{}, len(own))
+	for k, v := range own {
+		if reflect.DeepEqual(v, e.into[k]) {
+			kept[k] = v
+		}
+	}
+	e.claim(kept, smr)
+}
+
+// noLine locates a field at no line: an owner with no matches.
+var noLine = &smRecord{}
+
+// unlocate gives no line to each field of the view that no record claimed
+// when the first record's own value for it isn't the map's (the merge kept
+// a value the map held before over the record's: its match captured a
+// value the output doesn't hold), or when the map held it before,
+// unchanged, and the record has none (no record of the merge put it
+// there) (#727 review N1). No line is better than a wrong one. A value the
+// map held before that this run changed keeps the record's first line,
+// the parent record of the child group that changed it.
+func (e *yangMerge) unlocate() {
+	if e.first == nil {
+		return
+	}
+	for k, v := range e.into {
+		if _, ok := e.first.owners[k]; ok {
+			continue
+		}
+		if own, ok := e.firstOwn[k]; ok {
+			if reflect.DeepEqual(own, v) {
+				continue
+			}
+		} else if old, held := e.pre[k]; !held || !unchanged(old, v) {
+			continue
+		}
+		if e.first.owners == nil {
+			e.first.owners = map[string]*smRecord{}
+		}
+		e.first.owners[k] = noLine
 	}
 }
 
@@ -181,14 +232,32 @@ func (e *yangMerge) own(k string, smr *smRecord) {
 // in the map at its end (a merge adds them). It costs a lookup per map on
 // the path, and nothing when no record merged anywhere or source maps are
 // off.
-func (ms yangMerges) hint(root map[string]interface{}, parts []pathPart, data interface{}) {
+//
+// saver is the group that saved. A key it adds to a map another group g
+// merged into, when saver is neither g nor below it, is not g's (#727
+// review M1): it is noted in g's pre, as a key the map held before, so g's
+// view has no line for it and its findings about it are copies of the
+// check of the group that put it there.
+func (ms yangMerges) hint(root map[string]interface{}, parts []pathPart, data interface{}, saver *treeGroup) {
 	if len(ms) == 0 {
 		return
 	}
 	note := func(m map[string]interface{}, keys ...string) {
-		for _, t := range ms {
-			if e, ok := t.get(m); ok && e.first != nil {
-				e.pending = append(e.pending, keys...)
+		for g, t := range ms {
+			e, ok := t.get(m)
+			if !ok {
+				continue
+			}
+			if saver.under(g) {
+				if e.first != nil {
+					e.pending = append(e.pending, keys...)
+				} else {
+					e.mine(keys)
+				}
+				continue
+			}
+			for _, k := range keys {
+				e.foreign(k)
 			}
 		}
 	}
@@ -213,6 +282,62 @@ func (ms yangMerges) hint(root map[string]interface{}, parts []pathPart, data in
 	}
 }
 
+// foreign notes that k, if it is new to into, was put there by another
+// group than e's (hint): in pre, as a key into held before.
+func (e *yangMerge) foreign(k string) {
+	v, ok := e.into[k]
+	if !ok {
+		return
+	}
+	if _, ok := e.pre[k]; ok {
+		return
+	}
+	if e.first != nil && e.last != nil {
+		// The keys g's own saves noted are g's: locate them now, as
+		// claimInto would, so k is told from them.
+		if e.counted == nil {
+			e.counted = make(map[string]struct{}, len(e.into))
+		}
+		for _, p := range e.pending {
+			e.count(p, e.last)
+		}
+		e.pending = e.pending[:0]
+		if _, ok := e.first.owners[k]; ok {
+			return
+		}
+	}
+	if _, ok := e.counted[k]; ok {
+		return
+	}
+	if e.pre == nil {
+		e.pre = map[string]interface{}{}
+	}
+	e.pre[k] = preValue(v)
+}
+
+// mine notes, with source maps off (no claimInto), keys a save by e's
+// group or a group below it noted, which foreign then leaves to it.
+func (e *yangMerge) mine(keys []string) {
+	if e.counted == nil {
+		e.counted = make(map[string]struct{}, len(e.into))
+	}
+	for _, k := range keys {
+		if _, ok := e.into[k]; ok {
+			e.counted[k] = struct{}{}
+		}
+	}
+}
+
+// under reports whether tg is g's group or below it; a nil tg is not.
+func (tg *treeGroup) under(g *compiler.CompiledGroup) bool {
+	for ; tg != nil; tg = tg.parent {
+		if tg.cg == g {
+			return true
+		}
+	}
+	return false
+}
+
 // finish fills each view with its map as saved, whole (#710): what the
 // map held before is checked too, so a value another group put there
 // unchecked, or checked against another schema node, or changed after its
@@ -226,6 +351,7 @@ func (ms yangMerges) finish(r *Runtime) {
 		for _, ent := range t {
 			e := ent.v
 			e.claimInto(e.last)
+			e.unlocate()
 			for k, v := range e.into {
 				e.view[k] = v
 			}
@@ -239,23 +365,14 @@ func (ms yangMerges) finish(r *Runtime) {
 // merged into it: a check that put them there may report them too, and
 // yang.DedupeResults may drop this check's findings as copies. Nil when
 // no record is a view.
-func (ms yangMerges) secondary(g *compiler.CompiledGroup, recs []map[string]interface{}) func(int, string) bool {
-	// The views that held something before, by identity: one lookup per
-	// record, not a scan of g's maps (#723), which a dynamic path makes
-	// one per record.
-	var views mapTable[*yangMerge]
-	for _, ent := range ms[g] {
-		if len(ent.v.pre) > 0 {
-			views.set(ent.v.view, ent.v)
-		}
-	}
-	if len(views) == 0 {
+func (ms yangMerges) secondary(r *Runtime, g *compiler.CompiledGroup, recs []map[string]interface{}) func(int, string) bool {
+	if len(ms[g]) == 0 {
 		return nil
 	}
 	var pre []map[string]interface{}
 	var into []map[string]interface{}
 	for i, m := range recs {
-		if e, ok := views.get(m); ok {
+		if e := ms.viewOf(r, g, m); e != nil && len(e.pre) > 0 {
 			if pre == nil {
 				pre = make([]map[string]interface{}, len(recs))
 				into = make([]map[string]interface{}, len(recs))
@@ -275,21 +392,30 @@ func (ms yangMerges) secondary(g *compiler.CompiledGroup, recs []map[string]inte
 	}
 }
 
-// isView reports whether m is a view of a map merged into.
-func (ms yangMerges) isView(g *compiler.CompiledGroup, m map[string]interface{}) bool {
-	for _, ent := range ms[g] {
-		if mapID(ent.v.view) == mapID(m) {
-			return true
-		}
+// viewOf is the merge of g whose view m is, or nil: one lookup by
+// identity, through the map the view stands for (finish), not a scan of
+// g's maps (#723, #727 review M2: secondary runs per parent record).
+func (ms yangMerges) viewOf(r *Runtime, g *compiler.CompiledGroup, m map[string]interface{}) *yangMerge {
+	into := r.yangCanon.at(m)
+	if into == nil {
+		return nil
 	}
-	return false
+	if e, ok := ms[g].get(into); ok && mapID(e.view) == mapID(m) {
+		return e
+	}
+	return nil
+}
+
+// isView reports whether m is a view of a map g's records merged into.
+func (ms yangMerges) isView(r *Runtime, g *compiler.CompiledGroup, m map[string]interface{}) bool {
+	return ms.viewOf(r, g, m) != nil
 }
 
 // oneMerged is the data YANG validates for g's records recs (restored, as
 // list): the one map they merged into, alone, when that is all there is,
 // as a nested group's one record is, so its messages name no item.
-func oneMerged(ms yangMerges, g *compiler.CompiledGroup, list []map[string]interface{}, recs []map[string]interface{}) interface{} {
-	if len(recs) == 1 && ms.isView(g, recs[0]) {
+func oneMerged(r *Runtime, ms yangMerges, g *compiler.CompiledGroup, list []map[string]interface{}, recs []map[string]interface{}) interface{} {
+	if len(recs) == 1 && ms.isView(r, g, recs[0]) {
 		return list[0]
 	}
 	return list

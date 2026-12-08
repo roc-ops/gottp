@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/internal/compiler"
@@ -130,6 +131,9 @@ type engineRun struct {
 	inputOrder []string
 	// fingerprints stamps failures with their fingerprints (stamp).
 	fingerprints *fingerprinter
+	// bindingsList caches bindings, built once (bindingsOnce).
+	bindingsOnce sync.Once
+	bindingsList []binding
 }
 
 // stamp sets the fingerprint of every failure of fs that has none.
@@ -315,10 +319,20 @@ type binding struct {
 	// input is the input= of the group's top-level group: the input whose
 	// capture the group reads (empty for a single-command parser).
 	input string
+	// unnamed is, for a child group without a name=, the name its YANG
+	// validation results have: its parent's and "(unnamed)" (#714).
+	unnamed string
 }
 
-// bindings lists the template's yang= attributes, in template order.
+// bindings lists the template's yang= attributes, in template order,
+// built once per run (groupBinding asks for them per finding). The list
+// is shared: callers don't change it.
 func (r *engineRun) bindings() []binding {
+	r.bindingsOnce.Do(func() { r.bindingsList = r.buildBindings() })
+	return r.bindingsList
+}
+
+func (r *engineRun) buildBindings() []binding {
 	var out []binding
 	var walk func(gs []*tmplGroup)
 	walk = func(gs []*tmplGroup) {
@@ -329,7 +343,7 @@ func (r *engineRun) bindings() []binding {
 					top = top.parent
 				}
 				input, _ := inputAttr(top.cg)
-				out = append(out, binding{group: groupLabel(g.cg), value: v, line: g.tagLine, input: input})
+				out = append(out, binding{group: groupLabel(g.cg), value: v, line: g.tagLine, input: input, unnamed: unnamedLabel(g)})
 			}
 			walk(g.children)
 		}
@@ -347,6 +361,43 @@ func wrongModule(b binding, mod, can, example string) string {
 		return fmt.Sprintf("group %s binds yang=%q, which has no module prefix; %s: write yang=%q", b.group, b.value, can, example+":"+strings.TrimPrefix(b.value, "/"))
 	}
 	return fmt.Sprintf("group %s binds yang=%q, which names module %q; %s", b.group, b.value, mod, can)
+}
+
+// unnamedLabel is the name the YANG validation results of g, a child
+// group without a name=, have (as the engine names it): its parent's name,
+// or its parent's unnamedLabel, and "(unnamed)", or "(unnamed N)" when the
+// parent has several, N counting them from 1. "" for any other group.
+func unnamedLabel(g *tmplGroup) string {
+	if !isUnnamed(g) {
+		return ""
+	}
+	n, i := 0, 0
+	for _, c := range g.parent.children {
+		if isUnnamed(c) {
+			n++
+			if c == g {
+				i = n
+			}
+		}
+	}
+	u := "(unnamed)"
+	if n > 1 {
+		u = fmt.Sprintf("(unnamed %d)", i)
+	}
+	p := unnamedLabel(g.parent)
+	if p == "" {
+		p = g.parent.cg.Name
+	}
+	if p == "" {
+		return u
+	}
+	return p + " " + u
+}
+
+// isUnnamed reports whether g is a child group without a name=.
+func isUnnamed(g *tmplGroup) bool {
+	_, named := g.cg.Attributes["name"]
+	return g.parent != nil && !named && g.cg.Name == ""
 }
 
 func groupLabel(cg *compiler.CompiledGroup) string {
@@ -595,7 +646,7 @@ func (r *engineRun) validationFailures(sample string, results map[string]*yang.V
 func (r *engineRun) groupBinding(name string) *binding {
 	name, _, _ = strings.Cut(name, "[")
 	for _, b := range r.bindings() {
-		if b.group == fmt.Sprintf("%q", name) || b.group == fmt.Sprintf("%q", name+"*") {
+		if b.group == fmt.Sprintf("%q", name) || b.group == fmt.Sprintf("%q", name+"*") || b.unnamed != "" && b.unnamed == name {
 			return &b
 		}
 	}
