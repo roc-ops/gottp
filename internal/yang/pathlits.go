@@ -165,14 +165,16 @@ func (w *walker) litRecord(item int, rec map[string]interface{}, entry *yang.Ent
 			case map[string]interface{}, []interface{}, nil:
 				continue // reported as the field it is
 			}
-			same, ok := w.v.sameKey(call.Str(own), lit.Value, lit.Leaf)
-			switch {
-			case !ok:
-				// One side isn't of the key leaf's type: that is the
-				// finding (the field's at its line; the segment's, at
-				// none, by checkLitKeys), not a guess at a mismatch.
+			// The output holds the segment as the key: when it fails
+			// its leaf (type or restrictions), that is reported, at no
+			// line, by checkLitKeys, whatever the field holds. The two
+			// are compared only when both are values of the key leaf's
+			// type; otherwise the type finding is the report (the
+			// field's at its line), not a guess at a mismatch.
+			if !w.v.keyValid(lit.Value, lit.Leaf) {
 				w.litOwnChecked = true
-			case !same:
+			}
+			if same, ok := w.v.sameKey(call.Str(own), lit.Value, lit.Leaf); ok && !same {
 				if w.litDiffers == nil {
 					w.litDiffers = map[int][]litDiff{}
 				}
@@ -239,7 +241,7 @@ func (w *walker) checkLitKeys(s scope) {
 		if lit.Own && !w.litOwnChecked {
 			continue
 		}
-		if lit.Own && w.v.keyOfType(lit.Value, lit.Leaf) {
+		if lit.Own && w.v.keyValid(lit.Value, lit.Leaf) {
 			continue // the record's own key leaf is checked
 		}
 		ks := s
@@ -297,22 +299,22 @@ func litDiffMessage(key, value, lit string) string {
 }
 
 // litEntry notes, for the entry i of ks that a literal segment keys as k
-// and that holds the key leaf as own, a value that disagrees with k, or
-// that k isn't of the key leaf's type (when own isn't, its own check
-// says so).
+// and that holds the key leaf as own, a value that disagrees with k (both
+// of the key leaf's type), and that k fails the key leaf (its type or
+// restrictions): the output holds k as the key, so it is named whatever
+// the entry holds (when own fails, its own check says so).
 func (w *walker) litEntry(ks *keyedSet, i int, own interface{}, k string, leaf *yang.Entry) {
 	switch own.(type) {
 	case map[string]interface{}, []interface{}, nil:
 		return
 	}
-	same, ok := w.v.sameKey(call.Str(own), k, leaf)
-	switch {
-	case !ok && !w.v.keyOfType(k, leaf):
+	if !w.v.keyValid(k, leaf) {
 		if ks.badLits == nil {
 			ks.badLits = map[int]bool{}
 		}
 		ks.badLits[i] = true
-	case ok && !same:
+	}
+	if same, ok := w.v.sameKey(call.Str(own), k, leaf); ok && !same {
 		if ks.diffs == nil {
 			ks.diffs = map[int]string{}
 		}
@@ -341,7 +343,15 @@ func (w *walker) checkLitEntry(ks *keyedSet, i int, entry *yang.Entry, s scope) 
 		if leaf, ok := lookupChild(entry, keys[0]); ok {
 			ls := s
 			ls.noLine, ls.ent = true, nil
+			ne, nw := len(w.res.Errors), len(w.res.Warnings)
 			w.checkKeyValue(ls, leaf, ks.labels[i])
+			// Once, however many checks see the entry (MergeResults).
+			for _, e := range w.res.Errors[ne:] {
+				e.once = true
+			}
+			for _, e := range w.res.Warnings[nw:] {
+				e.once = true
+			}
 		}
 	}
 }
@@ -356,4 +366,13 @@ func (w *walker) checkKeyValue(s scope, leaf *yang.Entry, value string) {
 	w.validateFieldTypes(data, []string{leaf.Name}, leaf.Parent, s)
 	w.validateConstraints(data, []string{leaf.Name}, leaf.Parent, s)
 	w.anc = w.anc[:depth]
+}
+
+// keyValid reports whether the key string s is a valid value of the key
+// leaf: its type and its restrictions (range, length, patterns), as the
+// leaf's own check judges it (checkKeyValue, on a walker of its own).
+func (v *Validator) keyValid(s string, leaf *yang.Entry) bool {
+	w := v.newWalker("", "", RecordOptions{})
+	w.checkKeyValue(scope{index: -1, item: -1}, leaf, s)
+	return len(w.res.Errors) == 0 && len(w.res.Warnings) == 0
 }
