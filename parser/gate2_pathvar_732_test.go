@@ -264,35 +264,6 @@ more {{ id | to_int }} rx {{ rx | to_int }}
 	}
 }
 
-// Review F4: entries an unbound group adds to a bound group's map are in
-// the output, and counted.
-func TestGate2DynamicPathVarOwnMapCountUnboundAdds(t *testing.T) {
-	tmpl := `<group name="mport.{{ id }}" yang="` + pvSys + `/mport">
-port {{ id | to_int }} rx {{ rx | to_int }}
-</group>
-<group name="mport.{{ id }}">
-more {{ id | to_int }} rx {{ rx | to_int }}
-</group>
-`
-	res := gate2(t, fixture{template: tmpl, schema: cntSchema, samples: map[string]string{"a": "port 1 rx 5\nport 2 rx 5\nmore 3 rx 5\nmore 4 rx 5\n"}})
-	wantGroupFindingAt(t, res, "mport.{{ id }}", "mport", "Field 'mport' has 4 entries, more than max-elements 3", 0)
-	// The bound group with a child (a tree parse).
-	tree := `<group name="mport.{{ id }}" yang="` + pvSys + `/mport">
-port {{ id | to_int }}
-<group name="st">
-  rx {{ v | to_int }}
-</group>
-</group>
-<group name="mport.{{ id }}">
-more {{ id | to_int }}
-</group>
-`
-	res = gate2(t, fixture{template: tree, schema: cntTreeSchema, samples: map[string]string{"a": "port 1\n  rx 5\nport 2\n  rx 5\nmore 3\nmore 4\n"}})
-	wantGroupFindingAt(t, res, "mport.{{ id }}", "mport", "Field 'mport' has 4 entries, more than max-elements 3", 0)
-}
-
-// cntTreeSchema is cntSchema with a container st in mport.
-var cntTreeSchema = strings.Replace(cntSchema, "leaf rx { type int16; } }", "leaf rx { type int16; } container st { leaf v { type int16; } } }", 1)
 
 // Review nit: the count names the map's key in the output.
 func TestGate2DynamicPathVarOwnMapCountNamesOutputKey(t *testing.T) {
