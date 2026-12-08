@@ -263,11 +263,11 @@ k {{ k }} bx {{ b | to_int }}
 		// has no 'b'; 'y', which 'system' doesn't define.
 		wantAfter(t, tpl, "n x b 5\nk wide bx 99999\nk y bx 99999\n",
 			"W system.{{ name }} b Field 'b' not defined in YANG schema; at 'system.wide' in the output of input 'Default_Input', saved by group 'system.{{ k }}' (unbound) @Default_Input:2",
-			"W system.{{ name }} y Field 'y' not defined in YANG schema; at 'system.y' in the output of input 'Default_Input' ({\"b\":99999}), saved by group 'system.{{ k }}' (unbound) @:0")
+			"W system.{{ name }} y Field 'y' not defined in YANG schema; at 'system.y' in the output of input 'Default_Input', saved by group 'system.{{ k }}' (unbound) @:0")
 	})
 	t.Run("a key the parent doesn't define, without it", func(t *testing.T) {
 		wantAfter(t, tpl, "n x b 5\nk y bx 7\n",
-			"W system.{{ name }} y Field 'y' not defined in YANG schema; at 'system.y' in the output of input 'Default_Input' ({\"b\":7}), saved by group 'system.{{ k }}' (unbound) @:0")
+			"W system.{{ name }} y Field 'y' not defined in YANG schema; at 'system.y' in the output of input 'Default_Input', saved by group 'system.{{ k }}' (unbound) @:0")
 	})
 	t.Run("valid", func(t *testing.T) {
 		wantAfter(t, tpl, "n x b 5\nk limits bx 7\n")

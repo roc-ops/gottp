@@ -1956,6 +1956,16 @@ func (v *Validator) NodeKind(yangPath string) string {
 	return ""
 }
 
+// ListKeys is the key leaves of the list yangPath names, in the order of
+// its key statement, without a module prefix; nil for another node.
+func (v *Validator) ListKeys(yangPath string) []string {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil {
+		return nil
+	}
+	return keyNames(entry)
+}
+
 // ChildOf is the data node named name directly under the node parentPath
 // names (choices and cases looked through): its kind (NodeKind), identity
 // and path; "" when there is none.

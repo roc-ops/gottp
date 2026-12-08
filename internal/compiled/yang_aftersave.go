@@ -111,11 +111,11 @@ type afterPlace struct {
 	// group's own key segments took there, put back into the entries
 	// they key (putBackKeys, #744).
 	own []ownKeyAt
-	// probe is, for a governed place's key judged as its parent node
-	// judges it (judgeSibling), the one-key dict checked as that node in
-	// place of the dict: its findings about the probe itself are kept
-	// only for that key, and the check is not the dict seen as the node.
-	probe map[string]interface{}
+	// probe is, for a check of a dict's sibling keys (judgeSiblings),
+	// what is kept of it: the findings about those keys and what is
+	// under them, each where it is; the check is not the dict, nor
+	// anything outside those keys, seen as its node.
+	probe *sibProbe
 }
 
 type afterPlaceKey struct {
@@ -1449,8 +1449,10 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		o := yang.RecordOptions{
 			Counted: true, Shaped: true, OneInstance: true,
 			Visit: func(node, _ map[string]interface{}, schema uintptr) {
-				if p.probe != nil && mapID(node) == mapID(p.probe) {
-					return
+				if p.probe != nil {
+					if _, ok := p.probe.where[mapID(r.canonOf(node))]; !ok {
+						return
+					}
 				}
 				pending = append(pending, sawAs{r.canonOf(node), schema})
 			},
@@ -1482,8 +1484,8 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 				return false // the records' own check's (self)
 			}
 			if p.probe != nil {
-				if h := e.Holder(); h == nil || (mapID(h) == mapID(p.probe) && e.Field != p.key) {
-					return false // about the node's other fields, not in the probe
+				if _, ok := p.probe.keeps(r, e); !ok {
+					return false // about the dict's other keys, or the dict
 				}
 			}
 			if h := e.Holder(); !e.IsCount() && h != nil && slices.Contains(r.yangPutBack.at(h), e.Field) {
@@ -1523,6 +1525,11 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 				}
 			}
 			return true
+		}
+		if p.probe != nil {
+			// The node's check of the dict, not the group's records: its
+			// path's plan is not the dict's.
+			o.PathKeys, o.PathLits, o.DynamicKeys = nil, nil, p.probe.dynKeys(r)
 		}
 		got := r.yangValidator.ValidateRecordsWith(data, p.path, p.group.Name, o)
 		for _, e := range got.Errors {

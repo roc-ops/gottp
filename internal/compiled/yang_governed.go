@@ -360,13 +360,18 @@ type govPlace struct {
 	// last) and the dict at each but the last (govAt).
 	keys  []string
 	dicts []map[string]interface{}
-	// sib is, for a key of a dict a dynamic segment bound to a container
-	// takes that its group didn't save (a sibling of its instances), that
-	// group, and sibParent the node the dict is an instance (or a list's
-	// entry) of: the key is judged by the schema under it (#749). A place
-	// a bound path also reaches (groups) is judged as that.
+	// sib is, for the keys of a dict a dynamic segment bound to a
+	// container takes that its group didn't save (siblings of its
+	// instances), that group, and sibParent the node the dict is an
+	// instance (or a list's entry) of: sibKeys, the keys no bound path
+	// reaches too, are judged by the schema under it, the dict their
+	// conditions' context (#749). Such a place is the dict's (key "",
+	// where the dict's); each key's own place (byKey) is judged only
+	// when a bound path reaches it (inOrder).
 	sib       *govGroup
 	sibParent *yang.Ancestor
+	sibKeys   []string
+	inOrder   bool
 }
 
 // governedPlaces walks root (of input) along every bound group's path and
@@ -403,6 +408,7 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 	}
 	shaped := map[afterPlaceKey]bool{}
 	byKey := map[afterPlaceKey]*govPlace{}
+	sibs := map[uintptr]*govPlace{}
 	var order []*govPlace
 	for _, gg := range r.boundGroups(w) {
 		cur := []govAt{{m: root}}
@@ -455,14 +461,19 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 							continue
 						}
 						pk := afterPlaceKey{container: mapID(at.m), key: k}
-						gp := byKey[pk]
-						if gp == nil {
-							gp = &govPlace{container: at.m, key: k, where: joinWhere(at.where, k), root: root, input: input, keys: append(slices.Clip(at.keys), k), dicts: at.dicts}
-							byKey[pk] = gp
-							order = append(order, gp)
+						if byKey[pk] == nil {
+							// The key's own place, for a bound path that
+							// reaches it too.
+							byKey[pk] = &govPlace{container: at.m, key: k, where: joinWhere(at.where, k), root: root, input: input, keys: append(slices.Clip(at.keys), k), dicts: at.dicts}
 						}
-						if gp.sib == nil {
-							gp.sib, gp.sibParent = gg, parent
+						sb := sibs[mapID(at.m)]
+						if sb == nil {
+							sb = &govPlace{container: at.m, where: at.where, root: root, input: input, keys: at.keys, dicts: at.dicts, sib: gg, sibParent: parent, inOrder: true}
+							sibs[mapID(at.m)] = sb
+							order = append(order, sb)
+						}
+						if !slices.Contains(sb.sibKeys, k) {
+							sb.sibKeys = append(sb.sibKeys, k)
 						}
 						continue
 					}
@@ -488,6 +499,9 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 						if gp == nil {
 							gp = &govPlace{container: at.m, key: k, where: joinWhere(at.where, k), root: root, input: input, keys: append(slices.Clip(at.keys), k), dicts: at.dicts}
 							byKey[pk] = gp
+						}
+						if !gp.inOrder {
+							gp.inOrder = true
 							order = append(order, gp)
 						}
 						if len(gp.groups) == 0 && dynamic && i > 0 && gg.aligned[i-1] != nil && gg.aligned[i-1].Container {
@@ -545,6 +559,16 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 			}
 			cur = next
 		}
+	}
+	// A sibling key a bound path reaches too is that path's place.
+	for _, sb := range sibs {
+		keep := sb.sibKeys[:0]
+		for _, k := range sb.sibKeys {
+			if gp := byKey[afterPlaceKey{container: mapID(sb.container), key: k}]; gp == nil || len(gp.groups) == 0 {
+				keep = append(keep, k)
+			}
+		}
+		sb.sibKeys = keep
 	}
 	return order
 }
@@ -684,12 +708,12 @@ func ownKeyPlace(gg *govGroup, path string) bool {
 // on is checked as its one candidate node (the checks it returns, and a
 // scalar's finding), or reported in one warning naming the candidates.
 func (r *Runtime) judgePlace(w *yangWrites, gp *govPlace, acc *govResults) []*afterPlace {
+	if gp.sib != nil && gp.key == "" {
+		return r.judgeSiblings(w, gp)
+	}
 	val, ok := gp.container[gp.key]
 	if !ok {
 		return nil
-	}
-	if len(gp.groups) == 0 {
-		return r.judgeSibling(w, gp, val, acc)
 	}
 	// The candidates: the bound groups' nodes, the nodes the bound paths
 	// through it name there (0: one not aligned, not known), the
@@ -1050,7 +1074,15 @@ func (w *yangWrites) savers(entries []map[string]interface{}) []string {
 // govNote is what a kept finding at a governed place p adds to its
 // message: where it is, and who saved the value there when known.
 func (r *Runtime) govNote(w *yangWrites, p *afterPlace, e *yang.ValidationError, items []map[string]interface{}) string {
-	at := fmt.Sprintf("; at '%s' in the output%s", p.where, ofInput(p.input))
+	where := p.where
+	if p.probe != nil {
+		if w, ok := p.probe.keeps(r, e); ok && w != "" {
+			where = w
+		} else if ok {
+			where = joinWhere(p.where, e.Field)
+		}
+	}
+	at := fmt.Sprintf("; at '%s' in the output%s", where, ofInput(p.input))
 	holder := e.Holder()
 	if holder == nil {
 		return at + w.savedEntries(items)
@@ -1454,58 +1486,224 @@ func (r *Runtime) notDefined(w *yangWrites, gg *govGroup, gp *govPlace, v interf
 	acc.add(r.govKey(w, gg), &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{{GroupName: gg.cg.Name, Path: parent.Path, Field: gp.key, Message: msg}}})
 }
 
-// judgeSibling judges gp, a key of a dict a dynamic segment bound to a
-// container took that its group didn't save (#749), by the schema under
-// the node the dict is (gp.sibParent): a leaf's (or a leaf-list's) values
-// as it, a key the node doesn't define as not defined, and a container
-// or a list as the node's check judges its child: a check of the node
-// on that key alone, the node's other fields left out (its findings
-// about the dict itself kept only for that key). A value a check is
-// proven to have run on as the node, where it is, is skipped.
-func (r *Runtime) judgeSibling(w *yangWrites, gp *govPlace, val interface{}, acc *govResults) []*afterPlace {
+// judgeSiblings judges gp's sibling keys (sibKeys), the keys of a dict a
+// dynamic segment bound to a container took that its group didn't save
+// (#749), by the schema under the node the dict is (gp.sibParent): the
+// node's check of the dict, its other keys left in as the context the
+// schema's conditions (when, must) read, and only the findings about
+// those keys and what is under them kept. A key a check is proven to
+// have run on as the node, where it is, is left out (a dict the node's
+// check after the save saw, all of them).
+//
+// Under them, a map at a list that an unbound path's segment made, a
+// variable's or a literal's, holds that list's entries keyed by its key
+// leaf, whatever the variable is called, as a bound path's map is read
+// (#748, #756): the segment is the key.
+func (r *Runtime) judgeSiblings(w *yangWrites, gp *govPlace) []*afterPlace {
 	gg, parent := gp.sib, gp.sibParent
-	if w.afterSawAs(gp.container, parent.ID) {
-		return nil // the node's check after the save saw it as it is
+	if len(gp.sibKeys) == 0 || w.afterSawAs(gp.container, parent.ID) {
+		return nil
 	}
-	kind, _, path := r.yangValidator.ChildOf(parent.Path, gp.key)
-	switch kind {
-	case "leaf", "leaf-list":
-		if w.fieldCheckedAs(gp.container, gp.key, map[uintptr]bool{parent.ID: true}) {
-			return nil
+	proven := map[uintptr]bool{parent.ID: true}
+	report := map[string]bool{}
+	sv := &sibWalk{r: r, w: w, where: map[uintptr]string{}, keyed: map[uintptr]sibKeyed{}}
+	var out []*afterPlace
+	for _, k := range gp.sibKeys {
+		val, ok := gp.container[k]
+		if !ok {
+			continue
 		}
-		if x, ok := val.([]interface{}); ok && kind == "leaf-list" {
-			writers := w.itemWriters(gp.container, gp.key, x)
-			for i, item := range x {
-				if !w.boundItem(writers[i]) {
-					r.checkAsLeaf(w, gg, gp, parent.Path, path, fmt.Sprintf("%s[%d]", gp.where, i), item, writers[i], acc)
+		kind, _, path := r.yangValidator.ChildOf(parent.Path, k)
+		switch kind {
+		case "leaf", "leaf-list", "":
+			if w.fieldCheckedAs(gp.container, k, proven) {
+				continue
+			}
+			if x, ok := val.([]interface{}); ok && kind == "leaf-list" && len(x) > 0 {
+				writers := w.itemWriters(gp.container, k, x)
+				if !slices.ContainsFunc(writers, func(wr *yangWrite) bool { return !w.boundItem(wr) }) {
+					continue // each item a bound itemize's
 				}
 			}
-			return nil
 		}
-		r.checkAsLeaf(w, gg, gp, parent.Path, path, gp.where, val, w.last(gp.container, gp.key), acc)
-		return nil
-	case "":
-		if w.fieldCheckedAs(gp.container, gp.key, map[uintptr]bool{parent.ID: true}) {
-			return nil
-		}
-		by := w.last(gp.container, gp.key)
-		if d, ok := val.(map[string]interface{}); ok {
-			if s := w.stored.at(d); s != nil {
-				by = s
+		report[k] = true
+		where := joinWhere(gp.where, k)
+		sv.walk(path, kind, val, where)
+		if kind == "container" || kind == "list" {
+			if p := r.nullMerged(w, gg, gp, k, val, path, where); p != nil {
+				out = append(out, p)
 			}
 		}
-		r.notDefined(w, gg, gp, val, by, acc)
-		return nil
 	}
-	// A container or a list: the node's check of that key alone. The
-	// probe stands for the dict (its findings' lines and notes are the
-	// dict's), and what that check sees of the probe is not the dict
-	// seen as the node.
-	probe := map[string]interface{}{gp.key: val}
-	r.noteCanon([]map[string]interface{}{probe}, []map[string]interface{}{gp.container})
-	out := []*afterPlace{{container: gp.container, key: gp.key, root: mapID(gp.root), group: gg.cg, resKey: r.govKey(w, gg), path: parent.Path, nesting: gg.nesting, where: gp.where, gov: true, input: gp.input, entries: []map[string]interface{}{probe}, single: true, probe: probe}}
-	// The dicts under the skeleton's '_' keys of its dicts merge into
-	// their level: each is the child node, as judgePlace takes them.
+	if len(report) == 0 {
+		return out
+	}
+	ctx := make(map[string]interface{}, len(gp.container)+1)
+	for k, v := range gp.container {
+		ctx[k] = v
+	}
+	// A list's entry that its key segment keys, without its key leaf:
+	// the key put back, as the segment's key (checked with the keys).
+	if keys := r.yangValidator.ListKeys(parent.Path); len(keys) == 1 && len(gp.dicts) >= 2 && len(gp.keys) >= 1 {
+		if _, has := ctx[keys[0]]; !has {
+			if m, ok := gp.dicts[len(gp.dicts)-2][gp.keys[len(gp.keys)-1]].(map[string]interface{}); ok && mapID(m) == mapID(gp.container) {
+				ctx[keys[0]] = r.yangValidator.PathKeyValue(parent.Path, keys[0], gp.keys[len(gp.keys)-1])
+				report[keys[0]] = true
+			}
+		}
+	}
+	r.noteCanon([]map[string]interface{}{ctx}, []map[string]interface{}{gp.container})
+	p := &afterPlace{container: gp.container, root: mapID(gp.root), group: gg.cg, resKey: r.govKey(w, gg), path: parent.Path, nesting: gg.nesting, where: gp.where, gov: true, input: gp.input, entries: []map[string]interface{}{ctx}, single: true,
+		probe: &sibProbe{ctx: ctx, keys: report, where: sv.where, keyed: sv.keyed}}
+	return append([]*afterPlace{p}, out...)
+}
+
+// sibProbe is a check of a dict's sibling keys (judgeSiblings): ctx, the
+// copy of the dict checked, keys, the keys whose findings at it are kept,
+// where, where each dict under them is in the output (the findings in
+// other dicts are not kept), and keyed, the maps under them read as a
+// list's entries keyed by its key leaf.
+type sibProbe struct {
+	ctx   map[string]interface{}
+	keys  map[string]bool
+	where map[uintptr]string
+	keyed map[uintptr]sibKeyed
+}
+
+// sibKeyed is a map read as a list's entries keyed by the key leaf name,
+// its keys' path values vals (RecordOptions.DynamicKeys).
+type sibKeyed struct {
+	name string
+	vals map[string]interface{}
+}
+
+// dynKeys is RecordOptions.DynamicKeys for p's check.
+func (p *sibProbe) dynKeys(r *Runtime) func(m map[string]interface{}) (string, map[string]interface{}, bool) {
+	return func(m map[string]interface{}) (string, map[string]interface{}, bool) {
+		if k, ok := p.keyed[mapID(m)]; ok {
+			return k.name, k.vals, true
+		}
+		return r.dynKeys(m)
+	}
+}
+
+// keeps reports whether e, a finding of p's check, is about one of its
+// keys or what is under them, and where that is in the output.
+func (p *sibProbe) keeps(r *Runtime, e *yang.ValidationError) (string, bool) {
+	h := e.Holder()
+	if h == nil {
+		return "", false
+	}
+	if mapID(h) == mapID(p.ctx) {
+		return "", p.keys[e.Field]
+	}
+	where, ok := p.where[mapID(r.canonOf(h))]
+	return where, ok
+}
+
+// sibWalk notes where each dict under a sibling key is (every dict,
+// whatever the schema says of it), and, where the schema is known, the
+// maps at a list that are its entries keyed by its key leaf.
+type sibWalk struct {
+	r     *Runtime
+	w     *yangWrites
+	where map[uintptr]string
+	keyed map[uintptr]sibKeyed
+}
+
+func (s *sibWalk) walk(path, kind string, v interface{}, where string) {
+	switch x := v.(type) {
+	case []interface{}:
+		for i, item := range x {
+			s.walk(path, kind, item, fmt.Sprintf("%s[%d]", where, i))
+		}
+	case map[string]interface{}:
+		if _, seen := s.where[mapID(x)]; seen {
+			return
+		}
+		s.where[mapID(x)] = where
+		if kind == "list" {
+			if name, vals, ok := s.keyedMap(x, path); ok {
+				if n, _, ok := s.r.dynKeys(x); !ok || n != name {
+					s.keyed[mapID(x)] = sibKeyed{name, vals}
+				}
+				for k, e := range x {
+					s.entry(path, e, joinWhere(where, k))
+				}
+				return
+			}
+		}
+		s.children(path, kind, x, where)
+	}
+}
+
+// entry walks e, an entry of the list path.
+func (s *sibWalk) entry(path string, e interface{}, where string) {
+	m, ok := e.(map[string]interface{})
+	if !ok {
+		return
+	}
+	if _, seen := s.where[mapID(m)]; seen {
+		return
+	}
+	s.where[mapID(m)] = where
+	s.children(path, "list", m, where)
+}
+
+func (s *sibWalk) children(path, kind string, m map[string]interface{}, where string) {
+	for k, c := range m {
+		ck, cp := "", ""
+		if kind == "container" || kind == "list" {
+			ck, _, cp = s.r.yangValidator.ChildOf(path, k)
+		}
+		s.walk(cp, ck, c, joinWhere(where, k))
+	}
+}
+
+// keyedMap reports whether m, at the list path, is a map of its entries
+// keyed by its one key leaf: one a dynamic segment made (noted, under
+// whatever name), or, no group having stored m itself, one whose values
+// are all dicts and whose keys aren't all the list's children (a literal
+// segment's). Its path values are the noted ones, or its keys.
+func (s *sibWalk) keyedMap(m map[string]interface{}, path string) (string, map[string]interface{}, bool) {
+	keys := s.r.yangValidator.ListKeys(path)
+	if len(keys) != 1 || len(m) == 0 {
+		return "", nil, false
+	}
+	if d := s.r.yangDynKeys.at(m); d != nil {
+		vals := d.vals
+		for k := range m {
+			if _, ok := vals[k]; !ok {
+				return "", nil, false
+			}
+		}
+		return keys[0], vals, true
+	}
+	if s.w.stored.at(m) != nil {
+		return "", nil, false
+	}
+	child := true
+	vals := make(map[string]interface{}, len(m))
+	for k, v := range m {
+		if _, ok := v.(map[string]interface{}); !ok {
+			return "", nil, false
+		}
+		if ck, _, _ := s.r.yangValidator.ChildOf(path, k); ck == "" {
+			child = false
+		}
+		vals[k] = k
+	}
+	if child {
+		return "", nil, false
+	}
+	return keys[0], vals, true
+}
+
+// nullMerged is the check, as the container or list path, of the dicts
+// under the skeleton's '_' keys of val, the value of the sibling key k:
+// they merge into their level (as judgePlace takes them); nil when there
+// are none no check after the save saw as it.
+func (r *Runtime) nullMerged(w *yangWrites, gg *govGroup, gp *govPlace, k string, val interface{}, path, where string) *afterPlace {
 	var merged []map[string]interface{}
 	var dicts []map[string]interface{}
 	switch x := val.(type) {
@@ -1518,6 +1716,7 @@ func (r *Runtime) judgeSibling(w *yangWrites, gp *govPlace, val interface{}, acc
 			}
 		}
 	}
+	node := r.yangValidator.SchemaNodeID(path)
 	for i := 0; i < len(dicts); i++ {
 		if !w.skeleton[mapID(dicts[i])]["_"] {
 			continue
@@ -1535,13 +1734,13 @@ func (r *Runtime) judgeSibling(w *yangWrites, gp *govPlace, val interface{}, acc
 		}
 		for _, m := range under {
 			dicts = append(dicts, m)
-			if !w.afterSawAs(m, r.yangValidator.SchemaNodeID(path)) {
+			if !w.afterSawAs(m, node) {
 				merged = append(merged, m)
 			}
 		}
 	}
-	if len(merged) > 0 {
-		out = append(out, &afterPlace{container: gp.container, key: gp.key, root: mapID(gp.root), group: gg.cg, resKey: r.govKey(w, gg), path: path, nesting: gg.nesting, where: gp.where, gov: true, input: gp.input, entries: merged})
+	if len(merged) == 0 {
+		return nil
 	}
-	return out
+	return &afterPlace{container: gp.container, key: k, root: mapID(gp.root), group: gg.cg, resKey: r.govKey(w, gg), path: path, nesting: gg.nesting, where: where, gov: true, input: gp.input, entries: merged}
 }
