@@ -73,6 +73,9 @@ type govGroup struct {
 	// aligned[i] is the schema node segs[i] stands for, or nil.
 	segs    []string
 	aligned []*yang.Ancestor
+	// lastVar is the variable of the path's last segment when it is one
+	// variable alone (its key in the output is the variable's value).
+	lastVar string
 }
 
 // afterRoot is a results map checkAfterSave walks, and its input, for
@@ -123,6 +126,9 @@ func (r *Runtime) boundGroups(w *yangWrites) []*govGroup {
 				// "_" alone merges into the results themselves: the
 				// group's records' own check is all there is.
 				continue
+			}
+			if sub := wholeVarSegRe.FindStringSubmatch(tg.path[len(gg.segs)-1]); sub != nil && sub[2] == "" {
+				gg.lastVar = sub[1]
 			}
 			gg.aligned = make([]*yang.Ancestor, len(gg.segs))
 			anc := r.yangValidator.AncestorsOf(tg.yang)
@@ -317,27 +323,34 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 }
 
 // dynamicClaim judges a key a dynamic segment of gg's path took, at path:
-// skip when another group's static path names it and only groups bound
-// to other nodes do (their own checks cover it); else the groups that
-// make its node uncertain (an unbound group's path names it), or none.
+// skip when a group bound to another node saves at that path (its place,
+// its own checks); else the groups whose static paths make the node there
+// uncertain (an unbound group's path that names it, or any other group's
+// path that goes through it: that group's checks cover what is below, not
+// the value there), or none.
 func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, []string) {
-	var unbound []string
+	var claimed []string
 	other := false
 	for _, c := range w.claims[path] {
-		switch {
-		case c.cg == gg.cg:
-		case c.yang == "":
-			if d := "the path of " + govGroupName(c.cg); !slices.Contains(unbound, d) {
-				unbound = append(unbound, d)
-			}
-		case c.yang != gg.yang:
+		if c.cg == gg.cg || (c.yang == gg.yang && c.full) {
+			continue
+		}
+		if c.yang != "" && c.full {
 			other = true
+			continue
+		}
+		d := "the path of " + govGroupName(c.cg)
+		if !c.full {
+			d = "a path through it of " + govGroupName(c.cg)
+		}
+		if !slices.Contains(claimed, d) {
+			claimed = append(claimed, d)
 		}
 	}
-	if len(unbound) > 0 {
-		return false, unbound
+	if other {
+		return true, nil
 	}
-	return other, nil
+	return false, claimed
 }
 
 // splitPlace turns a governed place into its checks: each entry (the
@@ -385,6 +398,7 @@ func (r *Runtime) splitPlace(w *yangWrites, gp *govPlace, root map[string]interf
 		if len(es) == 0 {
 			continue
 		}
+		es = r.restoreKey(gg, gp.key, es)
 		out = append(out, &afterPlace{container: gp.container, key: gp.key, root: mapID(root), group: gg.cg, resKey: r.govKey(w, gg), path: gg.yang, nesting: gg.nesting, where: gp.where, gov: true, input: input, entries: es, single: single})
 	}
 	if len(unchecked) > 0 {
@@ -394,13 +408,33 @@ func (r *Runtime) splitPlace(w *yangWrites, gp *govPlace, root map[string]interf
 		}
 		cands = append(cands, gp.claimed...)
 		gg := gp.groups[0]
-		by := ""
-		if names := w.savers(unchecked); len(names) > 0 {
-			by = ", saved by " + strings.Join(names, " and ") + ","
+		// A record a group saved, or a value no group saved as one (a
+		// dict a deeper path made on its way).
+		stored := 0
+		for _, e := range unchecked {
+			if w.stored.at(e) != nil {
+				stored++
+			}
 		}
-		msg := fmt.Sprintf("'%s' in the output%s can't be checked: nothing tells which YANG node the %d %s there%s %s: %s; bind the %s that saved %s, or give it a path of its own",
-			gp.where, ofInput(input), len(unchecked), plural(len(unchecked), "record", "records"), by, plural(len(unchecked), "is", "are"), strings.Join(cands, " or "),
-			plural(len(unchecked), "group", "groups"), plural(len(unchecked), "it", "them"))
+		n := len(unchecked)
+		var what string
+		switch {
+		case stored == n:
+			what = fmt.Sprintf("the %d %s there", n, plural(n, "record", "records"))
+		case n == 1:
+			what = "the value there"
+		case stored == 0:
+			what = fmt.Sprintf("the %d values there", n)
+		default:
+			what = fmt.Sprintf("the %d entries there", n)
+		}
+		advice := "give the groups that save there paths of their own"
+		if names := w.savers(unchecked); len(names) > 0 {
+			what += ", saved by " + strings.Join(names, " and ") + ","
+			advice = fmt.Sprintf("bind the %s that saved %s, or give %s a path of its own", plural(len(names), "group", "groups"), plural(stored, "it", "them"), plural(len(names), "it", "them"))
+		}
+		msg := fmt.Sprintf("'%s' in the output%s can't be checked: nothing tells which YANG node %s %s: %s; %s",
+			gp.where, ofInput(input), what, plural(n, "is", "are"), strings.Join(cands, " or "), advice)
 		r.addGovFinding(r.govKey(w, gg), &yang.ValidationError{GroupName: gg.cg.Name, Path: gg.yang, Message: msg}, false)
 	}
 	return out
@@ -558,4 +592,41 @@ func (g *govResults) merge(r *Runtime) {
 	for _, k := range g.keys {
 		r.validationResults[k] = yang.MergeResults(r.validationResults[k], g.by[k])
 	}
+}
+
+// restoreKey is the entries at key, a key gg's last segment (one variable
+// alone) made, as gg's records' own checks see theirs (restoreAll): the
+// key is the variable's value, so where the schema judges the variable
+// with the records (a leaf of the node, its list's key), each entry is
+// checked as a copy with the key put back as that field (judged as the
+// key it is in the output, its type checked), or, when the entry holds a
+// field of that name, with the key held beside it (#713, #732).
+func (r *Runtime) restoreKey(gg *govGroup, key string, entries []map[string]interface{}) []map[string]interface{} {
+	if gg.lastVar == "" {
+		return entries
+	}
+	field := r.yangPathKeys[gg.cg].KeyAt(gg.lastVar, len(gg.segs)-1)
+	if field == "" {
+		if !r.yangValidator.PathVarChecked(gg.yang, gg.lastVar) {
+			return entries
+		}
+		field = gg.lastVar
+	}
+	out := make([]map[string]interface{}, len(entries))
+	for i, e := range entries {
+		if _, has := e[field]; has {
+			r.yangHeld.set(e, map[string]interface{}{field: key})
+			out[i] = e
+			continue
+		}
+		c := make(map[string]interface{}, len(e)+1)
+		for k, v := range e {
+			c[k] = v
+		}
+		c[field] = key
+		out[i] = c
+	}
+	r.noteCanon(out, entries)
+	r.notePathVars(out, entries)
+	return out
 }
