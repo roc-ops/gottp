@@ -3,6 +3,7 @@ package compiled
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/roc-ops/gottp/internal/compiler"
@@ -44,9 +45,12 @@ import (
 // null segment ("_"), which merges a record into another element, or the
 // place is "_anonymous_", which holds every anonymous group's records.
 //
-// Not counted, as before: a group whose path ends in a dynamic segment
+// Not counted here: a group whose path ends in a dynamic segment
 // ("interfaces.{{ name }}"), whose records each have a place of their own,
-// so that the list instance is the dict around them; a list under another
+// so that the list instance is the dict around them (its entries are
+// counted as the list's, ValidateDynamicEntries, #732), or in a literal key
+// of the list it binds ("system.port.p1", whose map is counted the same
+// way, with every other group's entries there, #745); a list under another
 // list, whose instances a group's results don't tell apart; a child
 // group's records (its parent record's list, which the parent's yang=
 // check counts); and itemized groups, whose records aren't saved.
@@ -61,8 +65,10 @@ type yangPlace struct {
 	root      uintptr // the results map the place is in
 	// saves are the groups that saved records there, in order.
 	saves []*yangSaves
-	// counted is set when a counted group saved there.
+	// counted is set when a counted group saved there, and shaped when a
+	// group whose container's instances are checked there did (#682).
 	counted bool
+	shaped  bool
 	// uncertain says why the entries there can't be counted, or "".
 	uncertain string
 }
@@ -70,10 +76,77 @@ type yangPlace struct {
 // yangSaves is what one group saved at a place.
 type yangSaves struct {
 	group *compiler.CompiledGroup
+	// key is the group's key in the validation results: its name, or a
+	// nested group's "name[parent]".
+	key   string
 	saved int // records saved
 	// placeholders are the records saved that matched no input: a
 	// default= record of a group whose start lines matched nothing.
 	placeholders int
+	// nullTargets are, for a shaped group whose path has a null segment
+	// ('_'), the values its records merged into (nullTargetOf), and
+	// nullUnknown is set when one couldn't be found.
+	nullTargets []nullTarget
+	nullUnknown bool
+}
+
+// nullTarget is the value a record saved at a path with a null segment
+// ('_') merges into: the value at the path before the segment, in
+// container under key, or the results themselves (container nil), which
+// are one dict.
+type nullTarget struct {
+	container map[string]interface{}
+	key       string
+	path      string
+}
+
+// nullTargetOf returns the value a record saved at parts below root
+// merges into, when parts has a null segment: ok is false when it has
+// none, or when the value can't be found.
+func nullTargetOf(root map[string]interface{}, parts []pathPart) (nullTarget, bool) {
+	at := -1
+	for i, part := range parts {
+		if part.key == "_" {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return nullTarget{}, false
+	}
+	if at == 0 {
+		return nullTarget{}, true
+	}
+	cur := root
+	keys := make([]string, at)
+	for i, part := range parts[:at] {
+		keys[i] = part.key
+		if i == at-1 {
+			return nullTarget{container: cur, key: part.key, path: strings.Join(keys, ".")}, true
+		}
+		switch v := cur[part.key].(type) {
+		case map[string]interface{}:
+			cur = v
+		case []interface{}:
+			last, ok := lastDict(v)
+			if !ok {
+				return nullTarget{}, false
+			}
+			cur = last
+		default:
+			return nullTarget{}, false
+		}
+	}
+	return nullTarget{}, false
+}
+
+// lastDict is the last item of l when it is a dict.
+func lastDict(l []interface{}) (map[string]interface{}, bool) {
+	if len(l) == 0 {
+		return nil, false
+	}
+	m, ok := l[len(l)-1].(map[string]interface{})
+	return m, ok
 }
 
 type yangPlaceKey struct {
@@ -98,9 +171,22 @@ type yangList struct {
 // yangLists is the template's groups' YANG lists, found once per parse.
 type yangLists struct {
 	byPath map[string]*yangList // by yang= path; nil when it names no list with limits
-	// counting is set when a top group's record places are counted:
-	// every group's saves are then noted.
+	// counting is set when a top group's record places are counted, or
+	// a group's container instances checked: every group's saves are
+	// then noted.
 	counting bool
+	// shaped holds the groups whose yang= path names a container whose
+	// instances are checked per place in the results (#682), with the
+	// container's name. A "**" path merges records into one instance, so
+	// the records' count says nothing; the results after the merges do.
+	// Checked: a top group's container that isn't under a list (whose
+	// every entry holds an instance), and a child group's, whose records
+	// saved in one parent record are of one instance, unless a group
+	// above it is bound, whose check sees the child's data in its records
+	// already. A path ending in a dynamic segment has a place per key.
+	shaped map[*compiler.CompiledGroup]string
+	// underBound holds the groups with a bound group above them.
+	underBound map[*compiler.CompiledGroup]bool
 }
 
 // yangListsOf returns the YANG lists of the template's groups.
@@ -108,14 +194,23 @@ func (r *Runtime) yangListsOf() *yangLists {
 	if r.yangListInfo != nil {
 		return r.yangListInfo
 	}
-	ls := &yangLists{byPath: map[string]*yangList{}}
+	ls := &yangLists{byPath: map[string]*yangList{}, shaped: map[*compiler.CompiledGroup]string{}, underBound: map[*compiler.CompiledGroup]bool{}}
 	r.yangListInfo = ls
 	if r.yangValidator == nil || r.compiled == nil {
 		return ls
 	}
 	byKey := map[string]*yangList{}
-	var visit func(g *compiler.CompiledGroup, top bool)
-	visit = func(g *compiler.CompiledGroup, top bool) {
+	var visit func(g *compiler.CompiledGroup, top, boundAbove bool)
+	visit = func(g *compiler.CompiledGroup, top, boundAbove bool) {
+		if boundAbove {
+			ls.underBound[g] = true
+		}
+		if p := g.Attributes["yang"]; p != "" && !boundAbove {
+			if name, underList, ok := r.yangValidator.ContainerOf(p); ok && (!top || !underList) {
+				ls.shaped[g] = name
+				ls.counting = true
+			}
+		}
 		if p := g.Attributes["yang"]; p != "" {
 			l, seen := ls.byPath[p]
 			if !seen {
@@ -151,11 +246,11 @@ func (r *Runtime) yangListsOf() *yangLists {
 			}
 		}
 		for _, c := range g.Groups {
-			visit(c, false)
+			visit(c, false, boundAbove || g.Attributes["yang"] != "")
 		}
 	}
 	for _, g := range r.compiled.Groups {
-		visit(g, true)
+		visit(g, true, false)
 	}
 	return ls
 }
@@ -173,12 +268,38 @@ func staticPath(segs []string) bool {
 }
 
 // countsPlaces reports whether a top group's records are counted per
-// place: it has a yang= path and its path's last segment isn't dynamic.
+// place: it has a yang= path and its path's last segment isn't dynamic,
+// or a literal key of the list it binds (system.port.p1), whose map the
+// own-map check counts as the list's entries, with every other group's
+// entries there (checkOwnDyn, #745).
 func (r *Runtime) countsPlaces(group *compiler.CompiledGroup, segs []string) bool {
 	if r.yangValidator == nil || group.Attributes["yang"] == "" || len(segs) == 0 {
 		return false
 	}
-	return !dynPathVarRe.MatchString(segs[len(segs)-1])
+	return !dynPathVarRe.MatchString(segs[len(segs)-1]) && !r.ownLitLast(group, segs)
+}
+
+// ownLitLast reports whether the last of segs, group's path, is a literal
+// segment at the key of the list group binds (yang.Validator.PathPlan,
+// #740): its records are entries of a map counted by checkOwnDyn.
+func (r *Runtime) ownLitLast(group *compiler.CompiledGroup, segs []string) bool {
+	if v, ok := r.yangOwnLit[group]; ok {
+		return v
+	}
+	own := false
+	if p := group.Attributes["yang"]; p != "" && r.yangValidator != nil && len(segs) > 0 {
+		_, lits := r.yangValidator.PathPlan(p, segs)
+		for _, l := range lits {
+			if l.Own && l.Seg == len(segs)-1 {
+				own = true
+			}
+		}
+	}
+	if r.yangOwnLit == nil {
+		r.yangOwnLit = map[*compiler.CompiledGroup]bool{}
+	}
+	r.yangOwnLit[group] = own
+	return own
 }
 
 // notesPlaces reports whether the places of the records groups save are
@@ -189,10 +310,11 @@ func (r *Runtime) notesPlaces() bool {
 
 func mapPtr(m map[string]interface{}) uintptr { return reflect.ValueOf(m).Pointer() }
 
-// noteYANGPlace notes that group saved a record at parts below root;
-// counts is set when the group's places are counted (countsPlaces), and
-// placeholder when the record matched no input (a default= record).
-func (r *Runtime) noteYANGPlace(group *compiler.CompiledGroup, root map[string]interface{}, parts []pathPart, counts, placeholder bool) {
+// noteYANGPlace notes that group, whose key in the validation results is
+// resultKey, saved a record at parts below root; counts is set when the group's
+// places are counted (countsPlaces), and placeholder when the record
+// matched no input (a default= record).
+func (r *Runtime) noteYANGPlace(group *compiler.CompiledGroup, resultKey string, root map[string]interface{}, parts []pathPart, counts, placeholder bool) {
 	container, key, uncertain := placeOf(root, parts)
 	if container == nil {
 		return
@@ -219,8 +341,18 @@ func (r *Runtime) noteYANGPlace(group *compiler.CompiledGroup, root map[string]i
 		}
 	}
 	if s == nil {
-		s = &yangSaves{group: group}
+		s = &yangSaves{group: group, key: resultKey}
 		p.saves = append(p.saves, s)
+	}
+	if _, ok := r.yangListsOf().shaped[group]; ok {
+		p.shaped = true
+		if t, ok := nullTargetOf(root, parts); ok {
+			if !slices.ContainsFunc(s.nullTargets, func(x nullTarget) bool { return x.key == t.key && mapPtr(x.container) == mapPtr(t.container) }) {
+				s.nullTargets = append(s.nullTargets, t)
+			}
+		} else if slices.ContainsFunc(parts, func(x pathPart) bool { return x.key == "_" }) {
+			s.nullUnknown = true
+		}
 	}
 	s.saved++
 	if placeholder {
@@ -309,6 +441,9 @@ func (r *Runtime) checkYANGCounts(root map[string]interface{}) {
 		delete(r.yangPlaces, yangPlaceKey{container: mapPtr(p.container), key: p.key})
 		if p.counted {
 			r.checkYANGPlace(p)
+		}
+		if p.shaped {
+			r.checkYANGShape(p)
 		}
 	}
 	for i := len(keep); i < len(r.yangPlaceOrder); i++ {
@@ -436,4 +571,161 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// shapeSavers names the groups that saved records at a place: "the
+// group", or the groups by name, an unnamed group counted.
+func shapeSavers(saves []*yangSaves) string {
+	if len(saves) == 1 {
+		return "the group"
+	}
+	var names []string
+	unnamed := 0
+	for _, s := range saves {
+		if s.group.Name == "" {
+			unnamed++
+		} else {
+			names = append(names, "'"+s.group.Name+"'")
+		}
+	}
+	switch unnamed {
+	case 0:
+	case 1:
+		names = append(names, "an unnamed group")
+	default:
+		names = append(names, fmt.Sprintf("%d unnamed groups", unnamed))
+	}
+	if len(names) == 1 {
+		return names[0]
+	}
+	return "groups " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// checkYANGShape checks that each container the shaped groups at p bind
+// has one instance where their records went: the results hold one dict
+// there, not a list (#682). For a path with a null segment ('_') that is
+// the value its records merge into (nullTarget). Where that can't be told
+// (p.uncertain, a merge target not found, or results there that aren't
+// records) and the groups saved more than one record there, it is a
+// warning that says why, which gate 2 counts as a failure: nothing it
+// can't judge passes silently. The records are validated one by one
+// besides.
+func (r *Runtime) checkYANGShape(p *yangPlace) {
+	ls := r.yangListsOf()
+	null := slices.ContainsFunc(strings.Split(p.path, "."), func(k string) bool { return k == "_" })
+	done := map[string]bool{}
+	for _, s := range p.saves {
+		name, ok := ls.shaped[s.group]
+		path := s.group.Attributes["yang"]
+		if !ok || done[path] {
+			continue
+		}
+		done[path] = true
+		var mine []*yangSaves
+		var other *compiler.CompiledGroup
+		saved := 0
+		for _, x := range p.saves {
+			if x.group.Attributes["yang"] == path {
+				mine = append(mine, x)
+				saved += x.saved
+			} else if other == nil {
+				other = x.group
+			}
+		}
+		at := func(path string) string {
+			where := fmt.Sprintf("at '%s'", path)
+			if p.input != "" {
+				where += fmt.Sprintf(" of input '%s'", p.input)
+			}
+			return where
+		}
+		type finding struct {
+			msg string
+			err bool
+		}
+		var found []finding
+		cantCheck := func(where, why string) {
+			if saved > 1 { // one record makes at most one instance
+				found = append(found, finding{msg: fmt.Sprintf("Container '%s' %s can't be checked for one instance: %s; %s saved %d records there", name, where, why, shapeSavers(mine), saved)})
+			}
+		}
+		// The values the records went into, by where they are.
+		type target struct {
+			where string
+			val   interface{}
+		}
+		var targets []target
+		switch {
+		case null:
+			unknown := false
+			for _, x := range mine {
+				unknown = unknown || x.nullUnknown
+				for _, t := range x.nullTargets {
+					if t.container == nil {
+						continue // the results are one dict
+					}
+					// A record merges into the dict at the path, or the
+					// last of a list there (the '*' of the path, or
+					// another group's records): one instance.
+					v := t.container[t.key]
+					if l, ok := v.([]interface{}); ok {
+						if m, ok := lastDict(l); ok {
+							v = m
+						} else {
+							v = nil
+						}
+					}
+					targets = append(targets, target{at(t.path), v})
+				}
+			}
+			if unknown {
+				cantCheck(at(p.path), "its path has a null segment ('_'), and the value its records merge into can't be found")
+			}
+		case p.uncertain != "":
+			cantCheck(at(p.path), p.uncertain)
+		default:
+			targets = append(targets, target{at(p.path), p.container[p.key]})
+		}
+		for _, t := range targets {
+			switch v := t.val.(type) {
+			case map[string]interface{}:
+				// one instance
+			case []interface{}:
+				if !slices.ContainsFunc(v, func(item interface{}) bool { _, ok := item.(map[string]interface{}); return !ok }) {
+					msg := fmt.Sprintf("Container '%s' is a list of %d %s in the results %s, where YANG has one instance", name, len(v), plural(len(v), "entry", "entries"), t.where)
+					if other == nil {
+						msg += ": bind the list they are entries of, or save one record there"
+					} else {
+						msg += fmt.Sprintf("; not an error, as group '%s', whose records may not be instances of this container, saves records there too", other.Name)
+					}
+					found = append(found, finding{msg: msg, err: other == nil})
+				} else {
+					cantCheck(t.where, "the results there hold values that are not records (an itemized value, or a macro's result that isn't a dict)")
+				}
+			default:
+				cantCheck(t.where, "the results no longer hold the records there")
+			}
+		}
+		if len(found) == 0 {
+			continue
+		}
+		reported := map[string]bool{}
+		for _, x := range mine {
+			if reported[x.key] {
+				continue
+			}
+			reported[x.key] = true
+			res := &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{}}
+			for _, f := range found {
+				e := &yang.ValidationError{GroupName: x.group.Name, Path: path, Message: f.msg}
+				if f.err {
+					res.Valid = false
+					res.Errors = append(res.Errors, e)
+				} else {
+					res.Warnings = append(res.Warnings, e)
+				}
+			}
+			r.validationResults[x.key] = yang.MergeResults(r.validationResults[x.key], res)
+		}
+	}
 }

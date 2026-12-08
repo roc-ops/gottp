@@ -226,8 +226,9 @@ actions. The first input is `Default_Input`, so old workspaces open as they
 were.
 
 * **Names** must be unique (case-sensitive) and non-empty, with no leading
-  or trailing spaces and no `,` `"` `<` or `>` (gottp splits `input="…"` on
-  commas). Renaming an input that the template's `input="…"` names warns
+  or trailing spaces and no `,` `"` `<` `>` or `/` (gottp splits `input="…"`
+  on commas, and `input/sample` names a sample; a saved name with `/` still
+  loads). Sample names can't contain `/` either. Renaming an input that the template's `input="…"` names warns
   you; it doesn't change the template.
 * **Routing**: a top-level group with `input="name"` (or a comma list)
   parses only those inputs; a group without one parses every input. All
@@ -238,11 +239,47 @@ were.
   marks, and a red count of its unmatched lines. Hovering or clicking an
   output value shows the tab of the input it came from; Problems rows and
   marker links open the input's tab.
+* **Samples** (#585): an input is one command or source, and it can hold
+  several **samples**, captures of that command (as a parser library keeps
+  several samples of one command). **Add sample** in the input's ⋯ menu
+  (or the palette) adds one; with two or more, a **sample strip** under the
+  tabs shows the input's samples, with **+** and a ⋯ menu per sample
+  (rename, move left, move right, load a file, delete; the last sample
+  can't be deleted). The input's tab shows how many it has (`×3`). Each
+  sample is parsed on its own: the Output pane shows the shown sample's
+  output (showing another sample parses it), and Process also parses each
+  other sample, the input's text being that sample's and the other inputs'
+  their shown samples', so Problems lists every sample's rows, each chip
+  reading `input/sample`, and each sample tab has its own count of
+  unmatched lines. Generate and gate 1 read the samples as one sample set,
+  as they read a library parser's samples: every input's samples, a lone
+  sample under its input's name (as before), several as `input-sample`.
 * **Saved**: workspaces, Export/Import and the page's saved state keep
-  every input (`inputs` is a `{name: text}` map, as before).
-* **Library mode**: the tabs are the open parser's samples, marked ✓, ○ or
-  ✗ as the check left them; each sample is tested on its own. **+** adds a
-  sample; samples have no ⋯ menu.
+  every input and sample. `inputs` is still a `{name: text}` map, each
+  input's shown sample, so a page from before samples opens the workspace
+  with that sample in each tab. `inputSamples` holds each input's samples
+  when it has more than one (`{name: {samples: [{name, text}], active}}`,
+  the shown one's text `null`, since it is in `inputs`); a workspace with
+  none, every one saved before samples, opens as one sample per input. An
+  older page that saves the workspace again keeps only the shown samples.
+  The page's own saved state also keeps a copy of every sample, each text
+  whole, under a storage key older pages never write
+  (`gottp-input-samples`). When an older page has saved the scratch pad
+  without an input's samples, a bar over the Input pane offers them back,
+  input by input, with **Restore** or **Discard**; nothing is restored
+  unasked. Restore loses nothing: the missing samples are added after the
+  input's current ones, which stay, the shown one shown. An input renamed
+  or deleted there comes back as a new input of its old name, or
+  `<name>-restored` when that name is now another input; the bar says
+  which. Until the offer is answered, saves keep the copy; it goes only
+  after Restore or Discard, or once every text it holds is in the inputs
+  again. The scratch pad is saved before the copy, and if the copy doesn't
+  fit in the browser's storage, the editor says so once.
+* **Library mode**: a single-command parser is one input, its command, on
+  the input row; its samples are that input's samples, on the sample
+  strip, marked ✓, ○ or ✗ as the check left them; each sample is tested on
+  its own. **+** adds a sample (Add sample, with the sample guard); library
+  samples have no ⋯ menu.
 * **A multi-input parser** (one that reads several commands, #477): a
   **sample-set picker** comes first in the strip, each set marked ✓, ○ or
   ✗; the tabs are the open set's **captures**, one per declared input, each
@@ -270,9 +307,14 @@ were.
 * **Same-command inputs** (#567): when two or more scratch inputs look like
   captures of the same command, a hint over the Input pane says so: inputs
   are for different commands or sources, and captures of one command
-  belong together as samples, which the parser library keeps
-  (`gottp sample add`, or the library's Samples). It is a hint only; the
-  editor doesn't merge inputs. Two inputs look alike when
+  belong together as samples of one input. **Move into <first> as
+  samples** (#585) moves them: each capture becomes one sample of the
+  first input, its text unchanged (named after the input it came from),
+  and the other inputs go. The template isn't changed; if it routes a moved
+  input by name (`input="…"`), a warning says so. The hint then says what
+  moved and offers **Undo**, which puts the inputs back exactly as they
+  were, until the next edit of the inputs (an edit since would be lost).
+  Two inputs look alike when
   they have the same command (and platform), when one of their first lines
   is a device prompt with the same command after it (`R1#show ip route`,
   `R2# show ip route`; a URL is not a prompt), or when their first two

@@ -303,3 +303,15 @@ Total {{ total }}
 		t.Fatalf("want template line 7, got %d %q", fs[0].TemplateLine, fs[0].TemplateText)
 	}
 }
+
+// #716: a binding with no module prefix is refused at the schema-binding
+// rule, saying so, before any value is validated: which module an
+// unprefixed path names isn't left to the module set.
+func TestGate2UnprefixedBindingIsRefused(t *testing.T) {
+	tmpl := strings.Replace(ifTemplate, `yang="example-os-1-2-3-a-show-interfaces-brief:`, `yang="`, 1)
+	res := gate2(t, fixture{template: tmpl, schema: ifSchema, samples: map[string]string{"edge-1": ifSample}})
+	fs := wantGate2Fail(t, res, parser.RuleSchemaBinding)
+	if fs[0].TemplateLine != 1 || !strings.Contains(fs[0].Message, `has no module prefix`) || !strings.Contains(fs[0].Message, `"example-os-1-2-3-a-show-interfaces-brief:interfaces/interface"`) {
+		t.Errorf("want the binding's template line and the prefixed path to write, got:\n%s", describe(fs))
+	}
+}

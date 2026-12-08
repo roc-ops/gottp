@@ -212,13 +212,41 @@ func problems(le *parser.LoadError) []parser.Problem {
 type TestOptions struct {
 	Paths        []string `json:"paths"`
 	GottpVersion string   `json:"gottp_version"`
+	// Modules is a module folder a person loaded into the editor for the
+	// parsers bound to a standard YANG model ("<module>@<revision>.yang"
+	// → bytes): read after the library's yang/ folder, never saved.
+	Modules Files `json:"-"`
+}
+
+// modulesFS is a module folder the editor holds in memory, or nil.
+func modulesFS(m Files) fs.FS {
+	if len(m) == 0 {
+		return nil
+	}
+	out := fstest.MapFS{}
+	for p, data := range m {
+		out[p] = &fstest.MapFile{Data: data, Mode: 0o644}
+	}
+	return out
+}
+
+// libraryModules is the library's own yang/ folder among files (its
+// standard YANG modules), as a module folder.
+func libraryModules(files Files) fs.FS {
+	out := fstest.MapFS{}
+	for p, data := range files {
+		if rest, ok := strings.CutPrefix(p, library.YANGDir+"/"); ok && !strings.Contains(rest, "/") {
+			out[rest] = &fstest.MapFile{Data: data, Mode: 0o644}
+		}
+	}
+	return out
 }
 
 // Test runs library.Test over the files: what `gottp test --format json`
 // prints. A selection path that isn't a folder of the library is an error.
 func Test(files Files, opts TestOptions) *Response {
 	return checked(files, func(fsys fs.FS) *Response {
-		res, err := library.Test(fsys, &library.TestOptions{Paths: opts.Paths, GottpVersion: opts.GottpVersion})
+		res, err := library.Test(fsys, &library.TestOptions{Paths: opts.Paths, GottpVersion: opts.GottpVersion, YANGDirs: nonNil(modulesFS(opts.Modules))})
 		if err != nil {
 			return failure(err)
 		}
@@ -229,7 +257,11 @@ func Test(files Files, opts TestOptions) *Response {
 // loadParser loads the parser folder dir from files, which need hold no
 // more than that parser's files (keyed library-relative, so dir is the
 // parser's library-relative path and results name it so).
-func loadParser(files Files, dir string) (*parser.Parser, *Response) {
+//
+// A parser bound to a standard YANG model reads its pinned modules from
+// the library's yang/ folder among files, then from modules, a folder a
+// person loaded into the editor (never saved).
+func loadParser(files Files, dir string, modules ...Files) (*parser.Parser, *Response) {
 	if dir == "" {
 		dir = "."
 	}
@@ -248,13 +280,19 @@ func loadParser(files Files, dir string) (*parser.Parser, *Response) {
 	if err != nil {
 		return nil, failure(err)
 	}
+	p.StandardModules = []fs.FS{libraryModules(files)}
+	for _, m := range modules {
+		if d := modulesFS(m); d != nil {
+			p.StandardModules = append(p.StandardModules, d)
+		}
+	}
 	return p, nil
 }
 
 // Check runs (*parser.Parser).Check on the parser folder dir: gate 1,
 // gate 2 when it has a schema, and the exact compare of every sample.
-func Check(files Files, dir string) *Response {
-	p, resp := loadParser(files, dir)
+func Check(files Files, dir string, modules ...Files) *Response {
+	p, resp := loadParser(files, dir, modules...)
 	if resp != nil {
 		return resp
 	}
@@ -268,8 +306,8 @@ func Check(files Files, dir string) *Response {
 // Parse runs (*parser.Parser).Parse on the parser folder dir: gate 1 and
 // gate 2 on text, as a sample named name, and its output. It never
 // compares.
-func Parse(files Files, dir, name string, text []byte, expectEmpty bool) *Response {
-	p, resp := loadParser(files, dir)
+func Parse(files Files, dir, name string, text []byte, expectEmpty bool, modules ...Files) *Response {
+	p, resp := loadParser(files, dir, modules...)
 	if resp != nil {
 		return resp
 	}
@@ -285,8 +323,8 @@ func Parse(files Files, dir, name string, text []byte, expectEmpty bool) *Respon
 // declared input's name to its capture), as a sample set named name, and
 // its one output document. expectEmptyInputs lists the inputs whose
 // capture legitimately has nothing to record. It never compares.
-func ParseInputs(files Files, dir, name string, inputs map[string][]byte, expectEmptyInputs []string) *Response {
-	p, resp := loadParser(files, dir)
+func ParseInputs(files Files, dir, name string, inputs map[string][]byte, expectEmptyInputs []string, modules ...Files) *Response {
+	p, resp := loadParser(files, dir, modules...)
 	if resp != nil {
 		return resp
 	}
@@ -417,6 +455,10 @@ type WritebackOptions struct {
 	// a new number for the software versions written, leaving it as it is
 	// for every other version.
 	NewNumber bool `json:"new_number"`
+	// Modules is a module folder a person loaded into the editor for the
+	// parsers bound to a standard YANG model (TestOptions.Modules): read,
+	// never saved. Set by the WebAssembly glue, not the options JSON.
+	Modules Files `json:"-"`
 }
 
 // SharedChangeRefusal is a refused Writeback's Result for the shared-change
@@ -463,7 +505,7 @@ func Writeback(files, changes Files, opts WritebackOptions, reads ...string) (Wr
 	if err != nil {
 		return nil, failure(err)
 	}
-	real, err := library.Writeback(files.FS(), in, library.WritebackOptions{CommandWide: opts.CommandWide, NewNumber: opts.NewNumber})
+	real, err := library.Writeback(files.FS(), in, library.WritebackOptions{CommandWide: opts.CommandWide, NewNumber: opts.NewNumber, YANGDirs: nonNil(modulesFS(opts.Modules))})
 	if err != nil {
 		return nil, refusal(err)
 	}
@@ -512,4 +554,12 @@ func sortedPaths(f Files) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// nonNil is the module folders of d: none when it is nil.
+func nonNil(d fs.FS) []fs.FS {
+	if d == nil {
+		return nil
+	}
+	return []fs.FS{d}
 }

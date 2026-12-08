@@ -55,6 +55,12 @@ type treeGroup struct {
 	path []string
 	rel  []string
 	abs  bool
+	// anon is set on a child group without a name=, whose records are
+	// records of their own at its parent's path.
+	anon bool
+	// label names the group in its YANG validation results (see
+	// labelTree).
+	label string
 	// start, end and ordinary are the pattern indices of TTP's start_re,
 	// end_re and re, in template order. Lines TTP has no regex for
 	// (unconditional set() lines) are in none of them.
@@ -63,7 +69,13 @@ type treeGroup struct {
 	// default(), first pattern first.
 	defaults map[string]interface{}
 	yang     string
-	void     bool
+	// pathVars is the path variables YANG validates with the records (see
+	// takenPathValues), set when YANG validates.
+	pathVars []string
+	// litKeys is the key leaf each literal segment of path fills, by the
+	// bound groups' paths (litKeysOfTree, noteDynKeys, #740).
+	litKeys map[int]string
+	void    bool
 }
 
 // buildTree builds the tree of top; groups[i] is the group with asm id i.
@@ -124,6 +136,7 @@ func buildTree(top *compiler.CompiledGroup) (*treeGroup, []*treeGroup) {
 		if parent != nil {
 			parentID = parent.asm.id
 		}
+		tg.anon = anonymous && parent != nil
 		tg.asm = buildAsmGroup(cg, len(groups), parentID, name, strings.Join(tg.path, "\x00"), rankBase)
 		rankBase += 4*len(cg.Patterns) + 1
 		groups = append(groups, tg)
@@ -152,6 +165,7 @@ func buildTree(top *compiler.CompiledGroup) (*treeGroup, []*treeGroup) {
 		return tg
 	}
 	root := build(top, nil)
+	labelTree(root)
 	return root, groups
 }
 
@@ -301,7 +315,7 @@ type treeRun struct {
 	ic itemizeCtx
 
 	// topYang and topYangSM are the records YANG validates at the top
-	// group's path, as they were parsed (see flatSaver.yangRecs), and
+	// group's path (see flatSaver.yangRecs), and
 	// their smRecords when source maps are on.
 	topYang   []map[string]interface{}
 	topYangSM []*smRecord
@@ -312,10 +326,15 @@ type treeRun struct {
 	yangOrder []yangKey
 	yangLists map[yangKey][]map[string]interface{}
 	yangSMs   map[yangKey][]*smRecord
-	// yangFills are the copies YANG validates of records a "**" path
-	// merged, which the child records saved into the merged map after
-	// them don't reach; result adds that data to them (fillYANG).
-	yangFills []yangFill
+	// mergedYANG holds the maps "**" paths merged records into, which
+	// YANG validates in their place.
+	mergedYANG yangMerges
+	// lineless holds the bound groups with no lines of their own, whose
+	// child groups save into the map at their path (noteLineless, #710).
+	lineless []*linelessGroup
+	// saved marks the groups that saved a record, an itemized value or a
+	// macro's value, for linelessJobs.
+	saved map[*treeGroup]bool
 	// yangIncomplete holds the records YANG validates (by identity) that
 	// hold only some of their data: an itemized record of a group with
 	// children, whose records are saved nowhere. An entry holds its
@@ -332,15 +351,20 @@ type yangKey struct {
 	parent int
 }
 
-// yangFill is the copy rec YANG validates of a record a "**" path merged
-// into stored, the map in the results.
-type yangFill struct {
-	rec, stored map[string]interface{}
-}
-
 // parseTree parses a top group with child groups (see the top of this file).
 func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars map[string]interface{}) (groupFinish, bool, error) {
 	root, groups := buildTree(top)
+	if r.yangValidator != nil {
+		for _, g := range groups {
+			if g.yang != "" {
+				g.pathVars = r.pathVarsChecked(g.cg, g.path, g.yang)
+			}
+		}
+		for _, g := range groups {
+			g.litKeys = r.litKeysOfTree(g)
+			r.dropCoveredLits(g)
+		}
+	}
 	t := &treeRun{
 		r:       r,
 		top:     root,
@@ -368,6 +392,7 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 // its group's pipeline as it is saved.
 func (t *treeRun) finish(inputLen int) (interface{}, []yangJob, error) {
 	r := t.r
+	t.noteLineless()
 	if len(t.matches) > 0 {
 		if err := r.datumMatched(); err != nil {
 			return nil, nil, err
@@ -662,9 +687,11 @@ func (t *treeRun) saveNonDict(tg *treeGroup, value interface{}, smr *smRecord, m
 		}
 		return nil
 	}
-	if _, err := saveAt(t.results, parts, value, smr, t.obs, t.r.intKeys, t.r.keyOrder); err != nil {
+	if _, err := saveAt(t.results, parts, value, smr, t.obs, t.r.intKeys, t.r.keyOrder, t.r.writes(), tg.cg); err != nil {
 		return err
 	}
+	t.mergedYANG.hint(t.results, parts, value, tg)
+	t.markSaved(tg)
 	t.count[tg]++
 	return nil
 }
@@ -684,8 +711,12 @@ func (t *treeRun) topLevel(tg *treeGroup) bool {
 // merge_with_last record (target set) is merged into target.
 func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRecord, target map[string]interface{}) error {
 	var taken map[string]interface{}
-	if tg.yang != "" && t.r.yangValidator != nil && target == nil {
-		taken = takenPathValues(tg.path, m)
+	var dynVals map[string]interface{}
+	if t.r.yangValidator != nil && target == nil {
+		if tg.yang != "" {
+			taken = takenPathValues(tg.path, m, tg.pathVars)
+		}
+		dynVals = t.r.pathVarValues(tg.path, m, t.vars)
 	}
 	parts, ok := t.formPath(tg, m)
 	if !ok {
@@ -696,11 +727,35 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	}
 	if target != nil {
 		var before *smShape
+		var notes *mergeNotes
 		if smr != nil {
 			before = snapshotShape(target)
+			if t.obs.detail {
+				notes = new(mergeNotes)
+				t.obs.withLastOverwrites(notes, smr, target, m)
+				notes.mergedWithLast(target, m)
+				smr.noteVals(m)
+			}
+		}
+		yw := t.r.writes()
+		if yw != nil {
+			wn := notes
+			if wn == nil {
+				wn = &mergeNotes{keysOnly: true}
+				wn.mergedWithLast(target, m)
+			}
+			yw.noteSave(tg.cg, smr, wn, nil, saveMerged, true)
 		}
 		if err := mergeRecursively(target, m, t.r.intKeys, t.r.keyOrder); err != nil {
 			return err
+		}
+		t.mergedYANG.hint(t.results, parts, m, tg)
+		if notes != nil {
+			// The record's values replace the target's (#718 review B1),
+			// so a "_" merge that replaces one of them later is tied to
+			// this record's lines; the values it replaced are tied to
+			// their writers' lines (#719).
+			t.obs.noteMerge(smr, notes)
 		}
 		if smr != nil {
 			// A macro on the record returns copies of the child records
@@ -716,35 +771,63 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 				smr.rel = locatePath(t.results, segmentKeys(parts))
 			}
 		}
+		t.markSaved(tg)
 		return nil
 	}
 	yrec := m
 	merges := t.r.yangValidator != nil && parts[len(parts)-1].formatter == "**"
 	if merges {
-		// The merge updates m with the values already at the path; YANG
-		// validates the record's own fields as it was parsed.
+		// The merge updates m with the values already at the path; when
+		// the map it merges into can't be found, YANG validates the
+		// record's own fields as it was parsed.
 		yrec = copyRecord(m)
 	}
-	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
+	var snap mergeSnapshot
+	if merges {
+		snap = t.mergedYANG.before(tg.cg, lastMapAt(t.results, parts))
+	}
+	pre := t.r.nullKeysBefore(t.results, parts, m)
+	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder, t.r.writes(), tg.cg); !saved || err != nil {
 		return err
 	}
+	if tg.yang != "" {
+		t.r.noteSavedIn(tg.cg, t.results)
+	}
+	t.r.noteDynKeys(t.results, tg.path, parts, dynVals, smr, t.boundPaths(tg), tg.litKeys)
+	t.mergedYANG.hint(t.results, parts, m, tg)
+	noteYANG := true
 	if merges {
-		// The record's child groups save into the map the record went to;
-		// result adds what they save to yrec.
-		if stored := lastMapAt(t.results, parts); stored != nil {
-			t.yangFills = append(t.yangFills, yangFill{rec: yrec, stored: stored})
+		// YANG validates the map the record merged into, as saved, once
+		// per group: it holds the values the merges kept (the first of
+		// each field), and what the records' child groups save into it
+		// (#704).
+		if into := lastMapAt(t.results, parts); into != nil {
+			yrec, noteYANG = t.mergedYANG.add(tg.cg, into, snap, yrec, smr)
 		}
 	}
-	t.pathVals.note(yrec, taken)
-	if t.r.notesPlaces() {
-		counts := tg == t.top && t.r.countsPlaces(tg.cg, tg.path)
-		t.r.noteYANGPlace(tg.cg, t.results, parts, counts, tg == t.top && t.topDefault)
+	if noteYANG {
+		t.pathVals.note(yrec, taken)
+	}
+	if t.r.yangValidator != nil {
+		key := t.yangKey(tg)
+		t.r.noteNullKeys(tg.cg, key, tg.yang, t.results, parts, smr, pre)
+		t.r.noteAfterPlace(tg.cg, key, tg.yang, tg.nesting(), t.results, tg.path, parts)
+		if tg.yang != "" {
+			t.r.noteNullInto(tg.cg, t.results, parts, m, yrec)
+		}
+		if t.r.notesPlaces() {
+			counts := tg == t.top && t.r.countsPlaces(tg.cg, tg.path)
+			t.r.noteYANGPlace(tg.cg, key, t.results, parts, counts, tg == t.top && t.topDefault)
+		}
 	}
 	if t.topLevel(tg) {
 		t.top0 = append(t.top0, m)
 	}
+	t.markSaved(tg)
 	t.count[tg]++
-	t.noteYANG(tg, yrec, smr)
+	if noteYANG {
+		t.noteYANG(tg, yrec, smr)
+	}
 	return nil
 }
 
@@ -760,9 +843,12 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 	}
 	parts[len(parts)-1].formatter = "*"
 	rec := t.ic.rec // the record item came from, for YANG
-	if saved, err := saveAt(t.results, parts, item, smr, t.obs, t.r.intKeys, t.r.keyOrder); !saved || err != nil {
+	if saved, err := saveAt(t.results, parts, item, smr, t.obs, t.r.intKeys, t.r.keyOrder, t.r.writes(), tg.cg); !saved || err != nil {
 		return err
 	}
+	t.r.noteItem(tg.cg, t.results, parts, item)
+	t.mergedYANG.hint(t.results, parts, item, tg)
+	t.markSaved(tg)
 	if tg == t.top {
 		t.isItemized = true
 		t.itemized = append(t.itemized, item)
@@ -779,6 +865,68 @@ func (t *treeRun) saveItem(tg *treeGroup, item interface{}, smr *smRecord) error
 	return nil
 }
 
+// yangKey is the key of tg's YANG validation results: its label, and,
+// for a child group, the index of the record of the nearest ancestor that
+// has records.
+func (t *treeRun) yangKey(tg *treeGroup) string {
+	if tg.parent == nil {
+		return tg.cg.Name
+	}
+	return fmt.Sprintf("%s[%d]", tg.label, t.parentIndex(tg))
+}
+
+// labelTree sets the label of tg and the groups below it: a group's name,
+// or, for a child group without a name=, its parent's label and
+// "(unnamed)" (#714), as a bare "[0]" names no group; when its parent has
+// several, "(unnamed N)", N counting them from 1 in template order, so
+// each has a label of its own (#727 review F2).
+func labelTree(tg *treeGroup) {
+	if !tg.anon {
+		tg.label = tg.cg.Name
+	}
+	n := 0
+	for _, c := range tg.children {
+		if c.anon {
+			n++
+		}
+	}
+	i := 0
+	for _, c := range tg.children {
+		if c.anon {
+			i++
+			u := "(unnamed)"
+			if n > 1 {
+				u = fmt.Sprintf("(unnamed %d)", i)
+			}
+			if tg.label != "" {
+				u = tg.label + " " + u
+			}
+			c.label = u
+		}
+		labelTree(c)
+	}
+}
+
+// nesting is how deep tg is in its template: 0 for the top group.
+func (tg *treeGroup) nesting() int {
+	n := 0
+	for p := tg.parent; p != nil; p = p.parent {
+		n++
+	}
+	return n
+}
+
+// parentIndex is the index of the parent record a child group's record
+// is saved in, as its key in the validation results names it.
+func (t *treeRun) parentIndex(tg *treeGroup) int {
+	for p := tg.parent; p != nil; p = p.parent {
+		if n := t.count[p]; n > 0 {
+			return n - 1
+		}
+	}
+	return 0
+}
+
 // noteYANG collects rec, a record of tg as it was parsed whose smRecord is
 // smr, for YANG validation: at the top group's path, or in the list of
 // tg's records under their parent record.
@@ -793,14 +941,7 @@ func (t *treeRun) noteYANG(tg *treeGroup, rec map[string]interface{}, smr *smRec
 		}
 	}
 	if tg.yang != "" && tg.parent != nil {
-		parentIdx := 0
-		for p := tg.parent; p != nil; p = p.parent {
-			if n := t.count[p]; n > 0 {
-				parentIdx = n - 1
-				break
-			}
-		}
-		key := yangKey{g: tg, parent: parentIdx}
+		key := yangKey{g: tg, parent: t.parentIndex(tg)}
 		if t.yangLists == nil {
 			t.yangLists = make(map[yangKey][]map[string]interface{})
 		}
@@ -916,20 +1057,34 @@ func lastMap(v interface{}) (map[string]interface{}, bool) {
 }
 
 // pathValues maps a saved record (by identity) to the values of its path
-// variables that forming its path removed from it (see takenPathValues).
+// variables that forming its path removed from it and YANG validates with
+// it (see takenPathValues).
 // An entry holds its record (mapTable): a record the parse drops after
 // noting it can't pass its values to a later record given its memory.
 type pathValues mapTable[map[string]interface{}]
 
-// takenPathValues is the values in m of the variables of the path segs,
-// which formPath removes from m, or nil when m has none.
-func takenPathValues(segs []string, m map[string]interface{}) map[string]interface{} {
+// takenPathValues is the values in m of the variables of the path segs
+// that YANG validates with the group's records (keys, see
+// yang.Validator.PathVarChecked), which formPath removes from m, or nil
+// when m has none. A path variable becomes a key in the output, not a
+// field of the record, so one the schema can't judge there isn't
+// validated as a field (#713): only a leaf the bound node defines, or a
+// key of a list above it, is. A value the output holds as a field (a
+// "**" record merged into a dict that has it) is in the dict validated,
+// so it is checked there.
+func takenPathValues(segs []string, m map[string]interface{}, keys []string) map[string]interface{} {
+	if len(keys) == 0 {
+		return nil
+	}
 	var taken map[string]interface{}
 	for _, seg := range segs {
 		if !strings.Contains(seg, "{{") {
 			continue
 		}
 		for _, sub := range dynPathVarRe.FindAllStringSubmatch(seg, -1) {
+			if !slices.Contains(keys, sub[1]) {
+				continue
+			}
 			if v, ok := m[sub[1]]; ok {
 				if taken == nil {
 					taken = make(map[string]interface{})
@@ -1060,7 +1215,7 @@ func (r *Runtime) resolveSegment(seg string, m map[string]interface{}, vars map[
 // was stored at. It reports whether data was stored (an empty record or
 // value is not added to a list), and fails where TTP raises saving a value
 // that is not a dict (saveCurElementsAt).
-func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr *smRecord, obs *smObserver, ik *IntKeys, ko *keyorder.Table) (bool, error) {
+func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr *smRecord, obs *smObserver, ik *IntKeys, ko *keyorder.Table, yw *yangWrites, group *compiler.CompiledGroup) (bool, error) {
 	// An empty record already at the path is filled by data (TTP updates
 	// it; saveCurElements stores data in its place), so its matches belong
 	// to data's record.
@@ -1076,9 +1231,26 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 		}
 		fresh = !isMap && len(el) == 0 && parts[len(parts)-1].key != "_"
 	}
-	saved, at, err := saveCurElementsAt(root, parts, data, ik, ko)
+	var notes *mergeNotes
+	if smr != nil && obs != nil && obs.detail {
+		notes = new(mergeNotes)
+		smr.noteVals(data)
+	} else if yw != nil {
+		// The check after the save wants the fields the save wrote
+		// (yang_aftersave.go).
+		notes = &mergeNotes{keysOnly: true}
+	}
+	saved, at, err := saveCurElementsAt(root, parts, data, ik, ko, notes)
 	if err != nil {
 		return false, err
+	}
+	yw.noteSave(group, smr, notes, data, saved, false)
+	if notes != nil && !notes.keysOnly {
+		if dm, ok := data.(map[string]interface{}); ok && saved == saveStored {
+			// The record is the dict now: it wrote every field of it.
+			notes.wrote(dm, dm, true)
+		}
+		obs.noteMerge(smr, notes)
 	}
 	if saved == saveSkipped {
 		if smr != nil {
@@ -1130,22 +1302,6 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 	return true, nil
 }
 
-// fillYANG adds to each copy in yangFills, under the keys it doesn't have,
-// the data in the map its record was merged into: what the record's child
-// groups saved into it, so that YANG validates and type-checks it with
-// the record (and, as in the results, what earlier records merged there).
-// The record's own fields keep their values as parsed.
-func (t *treeRun) fillYANG() {
-	for _, f := range t.yangFills {
-		for k, v := range f.stored {
-			if _, ok := f.rec[k]; !ok {
-				f.rec[k] = v
-			}
-		}
-	}
-	t.yangFills = nil
-}
-
 // incomplete reports which of recs, records YANG validates, hold only some
 // of their data (yangIncomplete), or is nil when all are complete.
 func (t *treeRun) incomplete(recs []map[string]interface{}) func(int) bool {
@@ -1172,21 +1328,25 @@ func (t *treeRun) result() (interface{}, []yangJob, error) {
 	r := t.r
 	var jobs []yangJob
 	if r.yangValidator != nil {
-		t.fillYANG()
+		t.mergedYANG.finish(t.r)
+		linelessJobs := t.linelessJobs()
 		if t.top.yang != "" && len(t.topYang) > 0 {
 			jobs = append(jobs, yangJob{key: t.top.cg.Name, path: t.top.yang, name: t.top.cg.Name, group: t.top.cg,
-				data: t.pathVals.restoreAll(t.topYang), loc: yangLocator(t.topYangSM), incomplete: t.incomplete(t.topYang)})
+				data: oneMerged(r, t.mergedYANG, t.top.cg, r.restoreAll(t.pathVals, t.topYang), t.topYang), loc: yangLocator(t.topYangSM), incomplete: t.incomplete(t.topYang),
+				secondary: t.mergedYANG.secondary(r, t.top.cg, t.topYang)})
 		}
 		for _, key := range t.yangOrder {
 			recs := t.yangLists[key]
-			list := t.pathVals.restoreAll(recs)
+			list := r.restoreAll(t.pathVals, recs)
 			var data interface{} = list
 			if len(list) == 1 {
 				data = list[0]
 			}
-			jobs = append(jobs, yangJob{key: fmt.Sprintf("%s[%d]", key.g.cg.Name, key.parent), path: key.g.yang, name: key.g.cg.Name, group: key.g.cg, data: data,
-				loc: yangLocator(t.yangSMs[key]), incomplete: t.incomplete(recs)})
+			jobs = append(jobs, yangJob{key: fmt.Sprintf("%s[%d]", key.g.label, key.parent), path: key.g.yang, name: key.g.label, group: key.g.cg, data: data,
+				loc: yangLocator(t.yangSMs[key]), incomplete: t.incomplete(recs), nesting: key.g.nesting(),
+				secondary: t.mergedYANG.secondary(r, key.g.cg, recs)})
 		}
+		jobs = append(jobs, linelessJobs...)
 	}
 	if t.isItemized {
 		return t.itemized, jobs, nil
@@ -1209,7 +1369,7 @@ const (
 // saveCurElements ports save_curelements for a record saved at parts below
 // root (the top group's last record).
 func saveCurElements(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys, ko *keyorder.Table) (saveResult, error) {
-	saved, _, err := saveCurElementsAt(root, parts, data, ik, ko)
+	saved, _, err := saveCurElementsAt(root, parts, data, ik, ko, nil)
 	return saved, err
 }
 
@@ -1222,10 +1382,16 @@ func saveCurElements(root map[string]interface{}, parts []pathPart, data interfa
 // calls a dict method on it raises: it updates an empty element (any value
 // but an empty string or list, or a list of pairs, raises), it merges into
 // a "**" or "_" path, and so on (pyDictUpdate).
-func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys, ko *keyorder.Table) (saveResult, []pathPart, error) {
+//
+// When notes is not nil, it gets what the save did to a dict already in
+// the results (mergeNotes): the fields of data a "**" merge dropped
+// because the element held a different value, which TTP keeps (#708); the
+// values a "_" merge replaced with a different one of data's (#715); and
+// the fields data put into such a dict.
+func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data interface{}, ik *IntKeys, ko *keyorder.Table, notes *mergeNotes) (saveResult, []pathPart, error) {
 	orig := parts
 	parts = append([]pathPart(nil), parts...)
-	e, err := dictByPath(parts, root, ik, ko)
+	e, err := dictByPath(parts, root, ik, ko, notes)
 	if err != nil {
 		return saveSkipped, orig, err
 	}
@@ -1247,6 +1413,7 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 		}
 		*el.list = append(*el.list, data)
 		el.store()
+		notes.turn(el.dict, el.key)
 		return saveStored, orig, nil
 	case map[string]interface{}:
 		switch {
@@ -1259,19 +1426,28 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 			if err := ik.strKeysOnto(el, dataMap); err != nil {
 				return saveSkipped, orig, err
 			}
-			ko.Update(dataMap, el)
-			for k, v := range el {
-				dataMap[k] = v
+			if notes != nil {
+				if !notes.keysOnly {
+					notes.drops = appendMergeDrops(notes.drops, el, dataMap)
+				}
+				notes.wrote(el, dataMap, false)
 			}
-			ko.Update(el, dataMap)
+			// TTP's data.update(E); E.update(data): E keeps its values
+			// and gains data's other keys, in data's order. Only data's
+			// keys are walked, not E's (#725): E may hold every earlier
+			// record's child groups. data, which TTP leaves holding all of
+			// E, is not read after the save.
+			ko.UpdateMissing(el, dataMap)
 			for k, v := range dataMap {
-				el[k] = v
+				if _, ok := el[k]; !ok {
+					el[k] = v
+				}
 			}
 		case len(el) != 0:
 			if err := ik.checkValueToList(parts); err != nil {
 				return saveSkipped, orig, err
 			}
-			if err := valueToList(root, parts, data, ik, ko); err != nil {
+			if err := valueToList(root, parts, data, ik, ko, notes); err != nil {
 				return saveSkipped, orig, err
 			}
 			if parts[len(parts)-1].key == "_" {
@@ -1286,11 +1462,21 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 			if replaceEmpty(root, parts, el, dataMap) {
 				return saveStored, orig, nil
 			}
+			if notes != nil {
+				notes.wrote(el, dataMap, true)
+			}
 			ko.Update(el, dataMap)
 			for k, v := range dataMap {
 				el[k] = v
 			}
 		default:
+			if notes != nil {
+				if pm, ok := pairsMap(data); ok {
+					notes.wrote(el, pm, true)
+				} else {
+					notes.untracked = append(notes.untracked, el)
+				}
+			}
 			if err := pyDictUpdate(el, data, ko); err != nil {
 				return saveSkipped, orig, err
 			}
@@ -1304,6 +1490,9 @@ func saveCurElementsAt(root map[string]interface{}, parts []pathPart, data inter
 type listRef struct {
 	list  *[]interface{}
 	store func()
+	// dict and key are where the list is.
+	dict map[string]interface{}
+	key  string
 }
 
 func truthy(v interface{}) bool {
@@ -1332,7 +1521,7 @@ func truthy(v interface{}) bool {
 // missing keys as list_to_dict_fwd does and entering the last item of every
 // list, and returns the element at the end (a map, or a *listRef). With ik
 // (dynamic_path_key_to_int) it records the keys TTP makes ints.
-func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys, ko *keyorder.Table) (interface{}, error) {
+func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys, ko *keyorder.Table, notes *mergeNotes) (interface{}, error) {
 	cur := element
 	for i := 0; i < len(parts); i++ {
 		name := parts[i].key
@@ -1362,6 +1551,7 @@ func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys, k
 			ko.Add(cur, name)
 			for k, nv := range branch {
 				cur[k] = nv
+				notes.turn(cur, k)
 			}
 			v = cur[name]
 		}
@@ -1373,7 +1563,7 @@ func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys, k
 		if i == len(parts)-1 {
 			if l, ok := v.([]interface{}); ok {
 				c, key := cur, name
-				ref := &listRef{list: &l}
+				ref := &listRef{list: &l, dict: c, key: key}
 				ref.store = func() { c[key] = *ref.list }
 				return ref, nil
 			}
@@ -1398,6 +1588,7 @@ func dictByPath(parts []pathPart, element map[string]interface{}, ik *IntKeys, k
 				}
 				t = append(t, m)
 				cur[name] = t
+				notes.turn(cur, name)
 			}
 			last, ok := t[len(t)-1].(map[string]interface{})
 			if !ok {
@@ -1424,6 +1615,11 @@ func listToDictFwd(parts []pathPart, ik *IntKeys) (map[string]interface{}, error
 	var inner interface{}
 	if parts[0].formatter == "*" && len(parts) == 1 {
 		inner = []interface{}{}
+		if name == "_" {
+			// A backing array of its own, so the stray "_" list a null
+			// segment makes has an identity (nullValueID).
+			inner = make([]interface{}, 0, 1)
+		}
 	} else {
 		sub, err := listToDictFwd(parts[1:], ik)
 		if err != nil {
@@ -1444,8 +1640,9 @@ func listToDictFwd(parts []pathPart, ik *IntKeys) (map[string]interface{}, error
 
 // valueToList ports value_to_list: the map at parts below data becomes a
 // list holding it and result; with a "_" last segment result is merged into
-// it instead.
-func valueToList(data map[string]interface{}, parts []pathPart, result interface{}, ik *IntKeys, ko *keyorder.Table) error {
+// it instead, and notes (when not nil) gets the values that merge replaced
+// and the fields it wrote (mergeNotes).
+func valueToList(data map[string]interface{}, parts []pathPart, result interface{}, ik *IntKeys, ko *keyorder.Table, notes *mergeNotes) error {
 	var cur interface{} = data
 	for i := 0; i < len(parts); i++ {
 		name := parts[i].key
@@ -1463,6 +1660,22 @@ func valueToList(data map[string]interface{}, parts []pathPart, result interface
 				if err := ik.strKeysOnto(m, result); err != nil {
 					return err
 				}
+				if notes != nil {
+					rm, ok := result.(map[string]interface{})
+					if !ok {
+						// A macro's list of pairs: the fields it sets, the
+						// last pair winning (#718 round 2 B2).
+						rm, ok = pairsMap(result)
+					}
+					if ok {
+						if !notes.keysOnly {
+							notes.overwrites = appendOverwrites(notes.overwrites, m, rm)
+						}
+						notes.wrote(m, rm, true)
+					} else {
+						notes.untracked = append(notes.untracked, m)
+					}
+				}
 				return pyDictUpdate(m, result, ko)
 			}
 			i++
@@ -1478,6 +1691,7 @@ func valueToList(data map[string]interface{}, parts []pathPart, result interface
 		}
 		if i == len(parts)-1 {
 			m[name] = []interface{}{v, result}
+			notes.turn(m, name)
 			return nil
 		}
 		cur = v
@@ -1543,4 +1757,21 @@ func mergeRecursively(element, data map[string]interface{}, ik *IntKeys, ko *key
 		element[k] = v
 	}
 	return nil
+}
+
+// boundPaths is the bound groups whose path tg's path begins with,
+// deepest first: tg and the groups above it, up to an outside group,
+// whose path is its own, each with its results key for the record being
+// saved (noteDynKeys).
+func (t *treeRun) boundPaths(tg *treeGroup) []boundPath {
+	var out []boundPath
+	for x := tg; x != nil; x = x.parent {
+		if x.yang != "" {
+			out = append(out, boundPath{g: x.cg, n: len(x.path), key: t.yangKey(x), nesting: x.nesting()})
+		}
+		if x.abs {
+			break
+		}
+	}
+	return out
 }

@@ -53,6 +53,14 @@ type smObserver struct {
 	dropped map[*smMatch][]string
 	// unused are, with detail, the matches no record took (addUnused).
 	unused []smUnused
+	// mergeDrops are, with detail, the fields "**" merges dropped from
+	// records (noteMerge, #708).
+	mergeDrops []recordDrops
+	// overwrites are, with detail, the values "_" merges replaced
+	// (noteMerge, #715), and writers, by dict, the record that last
+	// wrote each field into it and the value it wrote.
+	overwrites []recordOverwrite
+	writers    mapTable[map[string]fieldWriter]
 }
 
 // smUnused is a match no record took (SourceMap.Unused).
@@ -171,6 +179,14 @@ type smRecord struct {
 	// matches are the matches the record consumed, in order, for the
 	// positions of its YANG validation errors (position).
 	matches []*smMatch
+	// owners locate, for the first record a "**" path merged into a map,
+	// the fields of the map YANG validates for it (yangMerges): each at
+	// the record that put its value there, this one or a later one.
+	owners map[string]*smRecord
+	// vals is, with detail, for a record of a group that may change its
+	// values (groupMayChange), a copy of the record as it was saved, so
+	// dropSource can tell a field holding a value from a line that lost it.
+	vals map[string]interface{}
 }
 
 // position is where the record's field came from: the last of its matches
@@ -178,6 +194,20 @@ type smRecord struct {
 // captured, such as one a function set) its first match. ok is false for a
 // record that consumed no match (a default record).
 func (rec *smRecord) position(field string) (pos yang.Position, ok bool) {
+	if rec != nil && field != "" {
+		if o := rec.owners[field]; o == noLine {
+			// A value no record of the merge put there (#727 review
+			// N1): located at no line, not the record's.
+			return yang.Position{}, true
+		} else if o != nil && o != rec {
+			// A value a later record merged into the map: its field, or
+			// that record's first line for one no match captured.
+			if pos, ok := o.position(field); ok {
+				return pos, true
+			}
+			return o.position("")
+		}
+	}
 	if rec == nil || len(rec.matches) == 0 {
 		return yang.Position{}, false
 	}
@@ -262,6 +292,9 @@ type smMatch struct {
 	vars       map[string]*VarRange
 	values     map[string]interface{} // the match's extracted values (for #25 aliasing)
 	rec        *smRecord
+	// raw holds, for each captured variable, the text the line holds
+	// there: a value is located there only when it is that text (#733).
+	raw map[string]string
 }
 
 // smMatchInfo carries a match's submatch indices from the matching phase to
@@ -348,6 +381,7 @@ func (o *smObserver) addMatches(rec *smRecord, group *compiler.CompiledGroup, al
 		}
 		act := group.Profile().Pattern(m.patternIdx).Action
 		sm.vars = o.varRanges(group.Patterns[m.patternIdx], m.sm, line, act == compiler.ActionAdd || act == compiler.ActionJoin)
+		o.noteRaw(sm)
 		o.matches = append(o.matches, sm)
 		rec.matches = append(rec.matches, sm)
 	}
@@ -523,6 +557,19 @@ func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string)
 	}
 
 	o.aliasMacroRenames(root)
+	var mergeDropped map[*smMatch][]MergeDrop
+	var overwritten map[*smMatch][]MergeOverwrite
+	if o.detail {
+		mergeDropped = o.resolveMergeDrops(pathOf)
+		overwritten = o.resolveOverwrites(pathOf, func(rec *smRecord, dict map[string]interface{}) (string, bool) {
+			if results := resultsFor(rec); results != nil && mapID(results) == mapID(dict) {
+				return "", true
+			}
+			t := tableFor(rec)
+			p, ok := t[mapID(dict)]
+			return p, ok
+		})
+	}
 
 	for _, m := range o.matches {
 		in := sourceMap.Inputs[m.input]
@@ -545,7 +592,7 @@ func (o *smObserver) build(sourceMap *SourceMap, inputResults func(input string)
 			if sourceMap.Detail == nil {
 				sourceMap.Detail = make(map[*MatchMapping]*MatchDetail)
 			}
-			sourceMap.Detail[mm] = &MatchDetail{Group: m.group, Dropped: droppedVars(m, o.dropped[m], root)}
+			sourceMap.Detail[mm] = &MatchDetail{Group: m.group, Dropped: droppedVars(m, o.dropped[m], root), MergeDropped: mergeDropped[m], MergeOverwritten: overwritten[m]}
 		}
 	}
 }
@@ -805,4 +852,20 @@ func segmentKeys(parts []pathPart) []string {
 		}
 	}
 	return out
+}
+
+// noteRaw keeps, for each variable sm captured, the text its line holds
+// there (smMatch.raw).
+func (o *smObserver) noteRaw(sm *smMatch) {
+	for name, vr := range sm.vars {
+		start := o.lineOffsets[sm.line]
+		s, e := start+vr.StartCol, start+vr.EndCol
+		if s < 0 || e > len(o.data) || s > e {
+			continue
+		}
+		if sm.raw == nil {
+			sm.raw = map[string]string{}
+		}
+		sm.raw[name] = o.data[s:e]
+	}
 }

@@ -19,7 +19,7 @@ import (
 
 // exportCommands are the subcommands of gottp export.
 var exportCommands = []command{
-	{"export bundle", "[--library <dir>] --out <dir> [--namespace-base <base>] [--confirm-incompatible <module>@<date>]... [--raise <module>@<date>=<class>]... [--record] [--dry-run] <platform>...", "build, prove and write the schema bundle of each platform named, outside the library (a person step)", runExportBundle},
+	{"export bundle", "[--library <dir>] --out <dir> [--namespace-base <base>] [--confirm-incompatible <module>@<date>]... [--raise <module>@<date>=<class>]... [--record] [--yang-dir <dir>] [--dry-run] <platform>...", "build, prove and write the schema bundle of each platform named, outside the library (a person step)", runExportBundle},
 }
 
 func runExport(ctx context.Context, e *env, args []string) error {
@@ -55,6 +55,7 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 	out := fl.String("out", "", "the folder to write the bundles to, one folder per platform (required; outside the library). Point it at the previous bundles: every export publishes: a revision keeps its date while the bundle there has its content, any other is dated from the export date, after its module's latest date ever exported, and no module@date ever takes other content. These guarantees hold only when --out is the previously published bundle; a new folder starts a new history. The bundle there is replaced. Only the files its bundle.yaml lists are removed; any other file there is refused")
 	base := fl.String("namespace-base", "", "the schema namespace base (default: each platform's, from platform.yaml or library.yaml)")
 	dryRun := fl.Bool("dry-run", false, "build and prove the bundles, list the files, and write nothing")
+	yangFlag := yangDirFlag(fl)
 	record := fl.Bool("record", false, "also record each draft revision the bundles publish (its date, sha256, based_on and revision label) in its command's schema.yaml in the library, never overwriting a record: re-exports then reuse the dates and labels, and changing a recorded revision is a load error")
 	var confirm, raise stringList
 	fl.Var(&confirm, "confirm-incompatible", "confirm, as the person exporting, an incompatible revision this export labels, named `module@date` as the export lists it: without a confirmation of each, the export lists the changes and writes nothing; may be given more than once")
@@ -113,7 +114,11 @@ func runExportBundle(_ context.Context, e *env, args []string) error {
 		}
 		raises[m] = c
 	}
-	opts := library.BundleOptions{Platforms: platforms, NamespaceBase: *base, GottpVersion: version, Now: e.now(), ConfirmIncompatible: confirm, Raise: raises}
+	yangDir, err := e.yangDir(yangFlag)
+	if err != nil {
+		return err
+	}
+	opts := library.BundleOptions{Platforms: platforms, NamespaceBase: *base, GottpVersion: version, Now: e.now(), ConfirmIncompatible: confirm, Raise: raises, YANGDirs: yangDir}
 	if fi, err := os.Stat(outDir); err == nil && fi.IsDir() {
 		opts.Previous = os.DirFS(outDir)
 	}

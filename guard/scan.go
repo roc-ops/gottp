@@ -759,9 +759,18 @@ func isResultPath(l jsonLeaf) bool {
 	return k == "result_path" || k == "ResultPath"
 }
 
+// libraryYANGDir is the parser library's folder of standard YANG modules
+// (library.YANGDir), at the top of a library.
+const libraryYANGDir = "yang"
+
 // modeOf returns how the pattern layer reads a file: a parser's own
-// template.ttp and schema.yang, at their exact paths, are read as such.
+// template.ttp and schema.yang, at their exact paths, are read as such,
+// and so is a standard module in the library's yang/ folder
+// ("yang/<module>@<revision>.yang"), which is YANG like a schema.yang.
 func (s *scanner) modeOf(name string) textMode {
+	if path.Dir(name) == libraryYANGDir && strings.HasSuffix(name, ".yang") {
+		return modeYANG
+	}
 	if !s.parserDirs[path.Dir(name)] {
 		return modePlain
 	}

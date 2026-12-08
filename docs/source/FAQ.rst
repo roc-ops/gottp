@@ -174,8 +174,9 @@ variables, read-only. TTP's functions and Python objects in ``_ttp_``
 
 **Q: Are all TTP functions available?**
 
-A: Most are. ``geoip_lookup`` is a placeholder that returns empty fields for
-every IP. ``to_ip`` and ``to_net`` return ``ipaddress`` objects whose
+A: Most are. ``geoip_lookup`` is not supported: the compile warns and a
+parse that runs it fails
+(`#698 <https://github.com/roc-ops/gottp/issues/698>`_). ``to_ip`` and ``to_net`` return ``ipaddress`` objects whose
 attributes later functions read, as in TTP, and the variable keeps the
 object's text once its functions are done
 (`#324 <https://github.com/roc-ops/gottp/issues/324>`_). Group

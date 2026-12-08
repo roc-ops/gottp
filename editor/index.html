@@ -390,8 +390,13 @@
                     </label>
                 </div>
                 <button class="pane-strip" data-expand="input" title="Expand Input"><span>Input</span></button>
+                <!-- The shown input's samples, when it has several (#585,
+                     js/inputs.js and js/samples.js); in library mode, a
+                     single-command parser's samples. -->
+                <div id="input-samples" class="input-samples" role="tablist" aria-label="Samples" hidden></div>
                 <!-- Inputs that look like captures of the same command (#567,
-                     js/input-hints.js): a hint only, dismissable. -->
+                     js/input-hints.js): the hint offers to move them into one
+                     input as samples (#585), with Undo, or Dismiss. -->
                 <div id="input-hint" class="input-hint" hidden><span id="input-hint-text" class="input-hint-text" role="status" aria-live="polite"></span></div>
                 <div id="input-editor" class="editor-container"></div>
             </div>
@@ -552,6 +557,7 @@
     <script src="js/wasm-bridge.js?v=dev"></script>
     <script src="js/result-path.js?v=dev"></script>
     <script src="js/problems.js?v=dev"></script>
+    <script src="js/samples.js?v=dev"></script>
     <script src="js/inputs.js?v=dev"></script>
     <script src="js/input-hints.js?v=dev"></script>
     <script src="js/safe-dom.js?v=dev"></script>

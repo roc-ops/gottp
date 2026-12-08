@@ -149,6 +149,9 @@ func yangIdent(s string) bool {
 // type, output it can't trace to a group or variable, and a schema that
 // doesn't pass gate 2.
 func (p *Parser) InferSchema(opts InferOptions) (*InferResult, error) {
+	if p.Bound() {
+		return nil, &InferError{Message: fmt.Sprintf("%v (%s): its manifest binds it to %s. A parser has its own inferred schema or a binding, never both; remove the binding first to infer one", ErrBound, p.Dir, bindingList(p.Manifest.Binding))}
+	}
 	if opts.NamespaceBase == "" || whitespaceRe.MatchString(opts.NamespaceBase) {
 		return nil, inferFail("the namespace base %q is empty or holds whitespace", opts.NamespaceBase)
 	}

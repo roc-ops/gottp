@@ -298,6 +298,19 @@ func TestRevisionLabelRaise(t *testing.T) {
 	if err != nil || res.Passed || !problemSays(res, "never lower one") {
 		t.Errorf("lowered: %v %+v", err, res.Problems)
 	}
+	// #677: a raise to incompatible of a revision the classifier calls
+	// incompatible already confirms it (asking for incompatible states the
+	// intent); the class isn't raised.
+	if l := labelOf(t, first, 2); !l.Incompatible || l.Confirmed {
+		t.Fatalf("revision 2 unconfirmed first: %+v", l)
+	}
+	opts.Raise = map[string]string{arpModule + "@" + labelOf(t, first, 2).Date: parser.ChangeIncompatible}
+	res, err = library.ExportBundle(h, opts)
+	if err != nil || !res.Passed || len(res.Unconfirmed()) != 0 {
+		t.Errorf("raised to incompatible, incompatible already: %v %+v %+v", err, res.Problems, res.Unconfirmed())
+	} else if l := labelOf(t, res, 2); l.Label != labelOf(t, first, 2).Label || !l.Incompatible || !l.Confirmed || l.Raised {
+		t.Errorf("raised to incompatible, incompatible already: %+v", l)
+	}
 	opts.Raise = map[string]string{arpModule + "@" + labelOf(t, first, 1).Date: parser.ChangeIncompatible}
 	res, err = library.ExportBundle(h, opts)
 	if err != nil || res.Passed || !problemSays(res, "no class to raise") {

@@ -55,6 +55,13 @@ func (r *Runtime) beginParse() *Runtime {
 	run := *r
 	run.validationResults = make(map[string]*yang.ValidationResult)
 	run.yangValidated = make(map[*compiler.CompiledGroup]bool)
+	run.yangCanon = mapTable[map[string]interface{}]{}
+	run.yangHeld, run.yangOwnJobs, run.yangSavedIn = nil, nil, nil
+	run.yangRestored, run.yangDynKeys, run.yangDynEntry, run.yangPathKeys, run.yangOwnDyn, run.yangOwnKeys = nil, nil, nil, nil, nil, nil
+	run.yangOwnDynAt = nil
+	run.yangPutBack = mapTable[[]string]{}
+	run.yangNull, run.nullChecks, run.nullCheckSeen = nil, nil, nil
+	run.yangW, run.yangWOff = nil, false
 	run.yangPlaces, run.yangPlaceOrder, run.yangCounted, run.yangInput, run.yangListInfo = nil, nil, nil, "", nil
 	run.keyFields = make(map[string][]string)
 	run.recordedVars = make(map[string]interface{})
@@ -88,6 +95,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run.dictOrders = &dictOrderSet{}
 	run.sharedCycle = false
 	run.resultRoots = nil
+	run.afterRoots = nil
 	run.sharedCopies = match.NewSharedCopies(nil)
 	return &run
 }
@@ -102,9 +110,15 @@ func (r *Runtime) finishParse(run *Runtime) {
 // publishParse publishes run's outputs on r for GetValidationResults and
 // GetKeyFields.
 func (r *Runtime) publishParse(run *Runtime) {
+	// Any checks after the save and "_" key checks still pending
+	// (yang_aftersave.go, yang_nullkey.go).
+	run.checkAfterSave(nil)
+	run.checkNullKeys()
 	if run.releaseParse != nil {
 		run.releaseParse()
 	}
+	// One value can be checked by several groups' checks (#710).
+	yang.DedupeResults(run.validationResults, run.canonOf)
 	r.lastParse.mu.Lock()
 	defer r.lastParse.mu.Unlock()
 	r.lastParse.validationResults = run.validationResults

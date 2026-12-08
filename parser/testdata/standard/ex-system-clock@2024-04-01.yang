@@ -1,0 +1,19 @@
+submodule ex-system-clock {
+  yang-version 1.1;
+  belongs-to ex-system { prefix exsys; }
+
+  organization "Invented for gottp's tests.";
+  description "The clock of ex-system.";
+
+  revision 2024-04-01 {
+    description "Initial revision.";
+  }
+
+  grouping clock-top {
+    list clock {
+      key "timezone";
+      leaf timezone { type string; }
+      leaf utc-offset { type int16; }
+    }
+  }
+}

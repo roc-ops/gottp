@@ -11,10 +11,12 @@ import (
 	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	goyang "github.com/openconfig/goyang/pkg/yang"
 	"gopkg.in/yaml.v3"
 
 	"github.com/roc-ops/gottp/guard"
@@ -88,9 +90,17 @@ type BundleOptions struct {
 	// more than the classifier finds). It never lowers one: a class above
 	// the raise is a problem, and so is a raise of a module's first
 	// revision (1.0.0, compared against nothing) or of a revision the
-	// export doesn't label. A raise to incompatible confirms it. A person
+	// export doesn't label. A raise to incompatible confirms it, also of a
+	// revision the classifier calls incompatible already (#677). A person
 	// step, as ConfirmIncompatible.
 	Raise map[string]string
+	// YANGDir is TestOptions.YANGDir: a module folder a person supplies
+	// for the parsers bound to a standard YANG model, read after the
+	// library's yang/ folder. A bundle never holds a standard module's
+	// file, from either: a bound software version's list names the
+	// pinned modules and revisions, and the proof checks each bound
+	// parser against them.
+	YANGDirs []fs.FS
 }
 
 // BundleResult is the outcome of ExportBundle.
@@ -238,8 +248,12 @@ type BundleVersion struct {
 
 // BundleVersionModule is a module revision a version list names.
 type BundleVersionModule struct {
-	Name     string `json:"name"`
-	Revision string `json:"revision"`
+	Name     string `json:"name" yaml:"name"`
+	Revision string `json:"revision" yaml:"revision"`
+	// SHA256 is, for a standard module a bound parser pins (#633), the
+	// sha256 its binding pins, 64 lowercase hex digits; empty for a
+	// module of ours (its revision's digest is in the module's entry).
+	SHA256 string `json:"sha256,omitempty" yaml:"sha256,omitempty"`
 }
 
 // BundleParser is a parser included in a bundle. Its fields are declared
@@ -250,14 +264,20 @@ type BundleParser struct {
 	// captured output a consumer feeds it. Nil for a single-command
 	// parser.
 	Inputs map[string]string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
+	// Binding is, for a parser bound to a standard YANG model (#633),
+	// the modules and revisions its binding pins, sorted by name; its
+	// template is the library's, unchanged, and it has no Module or
+	// Revision. Nil for any other parser.
+	Binding []BundleVersionModule `json:"binding,omitempty" yaml:"binding,omitempty"`
 	// Module is the module the rewritten template binds, and Revision
 	// the revision of it the parser's software version's list names.
-	Module string `json:"module" yaml:"module"`
+	// Both are empty for a bound parser (Binding).
+	Module string `json:"module,omitempty" yaml:"module,omitempty"`
 	// Name is a multi-input parser's name (its manifest's name); empty for
 	// a single-command parser.
 	Name     string `json:"name,omitempty" yaml:"name,omitempty"`
 	Parser   string `json:"parser" yaml:"parser"`
-	Revision string `json:"revision" yaml:"revision"`
+	Revision string `json:"revision,omitempty" yaml:"revision,omitempty"`
 	// Template is the rewritten template's path in the bundle folder.
 	Template string `json:"template" yaml:"template"`
 }
@@ -305,6 +325,9 @@ type bundleManifestVersion struct {
 	Dir             string `yaml:"dir"`
 	List            string `yaml:"list"`
 	SoftwareVersion string `yaml:"software_version"`
+	// Standard are the standard modules the version's bound parsers pin,
+	// each with its sha256, sorted by name; absent when there are none.
+	Standard []BundleVersionModule `yaml:"standard,omitempty"`
 }
 
 // ExportBundle is a person step (PersonSteps): never offer it over MCP.
@@ -397,6 +420,7 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	lib.SupplyModules(opts.YANGDirs...)
 	var plats []*Platform
 	seen := map[string]bool{}
 	for _, name := range opts.Platforms {
@@ -466,7 +490,17 @@ func ExportBundle(fsys fs.FS, opts BundleOptions) (*BundleResult, error) {
 	passed := true
 	sort.Slice(jobs, func(i, j int) bool { return jobs[i].p.Dir < jobs[j].p.Dir })
 	for _, j := range jobs {
-		cr, err := j.p.CheckBundle(j.schema)
+		var cr *parser.CheckResult
+		if j.bound {
+			// Bound to a standard model: checked against its pinned
+			// modules, its template as it is.
+			cr, err = j.p.Check()
+			if cr != nil {
+				lib.asm.realCheck(cr)
+			}
+		} else {
+			cr, err = j.p.CheckBundle(j.schema)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", j.p.Dir, err)
 		}
@@ -515,6 +549,9 @@ var (
 type includedParser struct {
 	p      *parser.Parser
 	schema parser.BundleSchema
+	// bound is set for a parser bound to a standard YANG model: it adds
+	// no module of ours, and its proof is its own check.
+	bound bool
 }
 
 // builtBundle is one platform's bundle before the proof.
@@ -580,8 +617,10 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	}
 	platName := parser.CleanName(plat.Config.Platform)
 
-	// The parsers the bundle holds, by command stem.
+	// The parsers the bundle holds, by command stem, and those bound to a
+	// standard YANG model, which add no module of ours.
 	byStem := map[string][]*parser.Parser{}
+	var bound []*parser.Parser
 	for _, p := range lib.Parsers {
 		if !strings.HasPrefix(p.Dir, plat.Dir+"/") {
 			continue
@@ -589,6 +628,8 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		switch {
 		case p.Manifest.SoftwareVersion == "unknown":
 			bp.Skipped = append(bp.Skipped, BundleSkipped{Parser: p.Dir, Reason: SkipUnknownVersion})
+		case p.Bound():
+			bound = append(bound, p)
 		case p.Schema == nil:
 			bp.Skipped = append(bp.Skipped, BundleSkipped{Parser: p.Dir, Reason: SkipNoSchema})
 		default:
@@ -836,6 +877,78 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	}
 	sort.Strings(bp.Removed)
 
+	// The standard modules the bound parsers pin: named in their
+	// software version's list, never copied into the bundle.
+	std := map[string]map[string]stdModule{} // version folder -> module -> pin
+	// One sha256 per name@revision across the bundle (and the library:
+	// the loader refuses two), whichever version pins it.
+	platformPins := map[string]stdModule{}
+	for _, p := range bound {
+		vdir := path.Base(path.Dir(p.Dir))
+		if std[vdir] == nil {
+			std[vdir] = map[string]stdModule{}
+		}
+		var pins []BundleVersionModule
+		for _, m := range parser.SortedBinding(p.Manifest.Binding) {
+			pins = append(pins, BundleVersionModule{Name: m.Name, Revision: m.Revision, SHA256: m.SHA256})
+			if have, ok := platformPins[m.String()]; ok && have.pin.SHA256 != m.SHA256 {
+				problem(path.Join(p.Dir, parser.ManifestFile), "%s pins %s with sha256 %s, and %s pins it with sha256 %s: one bundle holds one copy of each module revision", p.Dir, m, m.SHA256, have.by, have.pin.SHA256)
+				continue
+			} else if !ok {
+				platformPins[m.String()] = stdModule{pin: m, by: p.Dir}
+			}
+			if have, ok := std[vdir][m.Name]; ok {
+				if have.pin != m {
+					problem(path.Join(p.Dir, parser.ManifestFile), "%s pins %s, and %s pins %s with sha256 %s: one software version's schema context holds exactly one copy of each module", p.Dir, m, have.by, have.pin, have.pin.SHA256)
+				}
+				continue
+			}
+			text, err := parser.ReadStandardModule(p.StandardModules, m)
+			if err != nil {
+				problem(path.Join(p.Dir, parser.ManifestFile), "the bundle's version list for %s names %s, and %v", p.Manifest.SoftwareVersion, m, err)
+				continue
+			}
+			sm, err := moduleHeader(text, m)
+			if err != nil {
+				problem(path.Join(p.Dir, parser.ManifestFile), "%v", err)
+				continue
+			}
+			sm.pin, sm.by, sm.text = m, p.Dir, text
+			std[vdir][m.Name] = sm
+		}
+		tmplRel := path.Join(BundleTemplates, p.Dir+".ttp")
+		tmplPath := path.Join(plat.Dir, tmplRel)
+		out.files = append(out.files, File{Path: tmplPath, Data: p.Template})
+		out.outgoing = append(out.outgoing, guard.Outgoing{Path: tmplPath, Data: p.Template, Sources: []string{path.Join(p.Dir, parser.TemplateFile)}})
+		inc := BundleParser{Binding: pins, Parser: p.Dir, Template: tmplRel}
+		if p.Manifest.MultiInput() {
+			inc.Name, inc.Inputs = p.Manifest.Name, maps.Clone(p.Manifest.Inputs)
+		}
+		bp.Included = append(bp.Included, inc)
+		out.parsers = append(out.parsers, includedParser{p: p, bound: true})
+		versionSV[vdir] = p.Manifest.SoftwareVersion
+	}
+	if len(res.Problems) > before {
+		return nil
+	}
+	for _, vdir := range sortedNames(std) {
+		if versionMods[vdir] == nil {
+			versionMods[vdir] = map[string][]byte{}
+		}
+		for _, name := range sortedNames(std[vdir]) {
+			s := std[vdir][name]
+			if _, ours := versionMods[vdir][name]; ours {
+				problem(s.by, "the standard module %s has the name of a module of ours", name)
+				continue
+			}
+			versionMods[vdir][name] = s.text
+			versionList[vdir] = append(versionList[vdir], BundleVersionModule{Name: name, Revision: s.pin.Revision, SHA256: s.pin.SHA256})
+		}
+	}
+	if len(res.Problems) > before {
+		return nil
+	}
+
 	// The version lists, and the proof of each software version in its
 	// own schema context.
 	vdirs := make([]string, 0, len(versionMods))
@@ -853,7 +966,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		}
 		contexts[v] = ctx
 		listRel := path.Join(BundleVersions, v+".json")
-		data, err := versionListJSON(plat, v, versionSV[v], mods, versionMods[v], bp.Modules)
+		data, err := versionListJSON(plat, v, versionSV[v], mods, versionMods[v], bp.Modules, std[v])
 		if err != nil {
 			problem(plat.Dir, "%s: %v", listRel, err)
 			return nil
@@ -867,6 +980,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		out.parsers = append(out.parsers, includedParser{p: m.p, schema: parser.BundleSchema{
 			Template: m.tmpl, Module: m.module, Files: contexts[m.vdir]}})
 	}
+	sort.Slice(out.parsers, func(i, j int) bool { return out.parsers[i].p.Dir < out.parsers[j].p.Dir })
 	sort.Slice(bp.Included, func(i, j int) bool { return bp.Included[i].Parser < bp.Included[j].Parser })
 	sort.Slice(bp.Skipped, func(i, j int) bool { return bp.Skipped[i].Parser < bp.Skipped[j].Parser })
 	sort.Slice(bp.Modules, func(i, j int) bool { return bp.Modules[i].Name < bp.Modules[j].Name })
@@ -880,7 +994,13 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		bm.Modules = append(bm.Modules, bundleManifestModule{Name: m.Name, Namespace: m.Namespace, Revisions: m.Revisions})
 	}
 	for _, v := range bp.Versions {
-		bm.Versions = append(bm.Versions, bundleManifestVersion{Dir: v.Dir, List: v.List, SoftwareVersion: v.SoftwareVersion})
+		mv := bundleManifestVersion{Dir: v.Dir, List: v.List, SoftwareVersion: v.SoftwareVersion}
+		for _, m := range v.Modules {
+			if m.SHA256 != "" {
+				mv.Standard = append(mv.Standard, m)
+			}
+		}
+		bm.Versions = append(bm.Versions, mv)
 	}
 	data, err := encodeBundleManifest(&bm)
 	if err != nil {
@@ -1144,19 +1264,29 @@ func bundleVersionWarnings(res *BundleResult, module string, g *revisionGroup) {
 // yang-library with one module-set, schema and operational datastore, as
 // RFC 9195 instance data in JSON. Its content-id is the SHA-256 of the
 // module files it names, so it changes exactly when they do.
-func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []BundleVersionModule, texts map[string][]byte, modules []BundleModule) ([]byte, error) {
+func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []BundleVersionModule, texts map[string][]byte, modules []BundleModule, std map[string]stdModule) ([]byte, error) {
 	namespaces := map[string]string{}
 	for _, m := range modules {
 		namespaces[m.Name] = m.Namespace
 	}
+	for name, s := range std {
+		namespaces[name] = s.namespace
+	}
+	type ylSubmodule struct {
+		Name     string `json:"name"`
+		Revision string `json:"revision"`
+	}
 	type ylModule struct {
-		Name      string `json:"name"`
-		Revision  string `json:"revision"`
-		Namespace string `json:"namespace"`
+		Name      string        `json:"name"`
+		Revision  string        `json:"revision"`
+		Namespace string        `json:"namespace"`
+		Submodule []ylSubmodule `json:"submodule,omitempty"`
+		Deviation []string      `json:"deviation,omitempty"`
 	}
 	type ylModuleSet struct {
-		Name   string     `json:"name"`
-		Module []ylModule `json:"module"`
+		Name       string     `json:"name"`
+		Module     []ylModule `json:"module"`
+		ImportOnly []ylModule `json:"import-only-module,omitempty"`
 	}
 	type ylSchema struct {
 		Name      string   `json:"name"`
@@ -1185,10 +1315,49 @@ func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []Bundle
 		ContentData   contentData   `json:"content-data"`
 	}
 
+	description := fmt.Sprintf("The YANG modules of platform %s, software version %s: one revision of each command's module.", plat.Config.Platform, softwareVersion)
+	if len(std) > 0 {
+		description = fmt.Sprintf("The YANG modules of platform %s, software version %s: one revision of each command's module, and the standard modules its commands bound to a standard model pin.", plat.Config.Platform, softwareVersion)
+	}
 	h := sha256.New()
 	set := ylModuleSet{Name: vdir, Module: []ylModule{}}
+	// RFC 8525: a standard module's submodules are listed under it; a
+	// module that defines no data, augment, RPC, notification or
+	// deviation (in itself or its submodules) is an import-only module;
+	// a deviation module is named in its target module's deviation list.
+	subs := map[string][]ylSubmodule{}
+	implemented := map[string]bool{}
+	deviations := map[string][]string{}
 	for _, m := range mods {
-		set.Module = append(set.Module, ylModule{Name: m.Name, Revision: m.Revision, Namespace: namespaces[m.Name]})
+		s, ok := std[m.Name]
+		if !ok {
+			continue
+		}
+		owner := m.Name
+		if s.belongsTo != "" {
+			owner = s.belongsTo
+			subs[owner] = append(subs[owner], ylSubmodule{Name: m.Name, Revision: m.Revision})
+		}
+		if s.implements {
+			implemented[owner] = true
+		}
+		for _, target := range s.deviates {
+			if !slices.Contains(deviations[target], owner) {
+				deviations[target] = append(deviations[target], owner)
+			}
+		}
+	}
+	for _, m := range mods {
+		s, isStd := std[m.Name]
+		switch {
+		case isStd && s.belongsTo != "":
+		case isStd && !implemented[m.Name]:
+			set.ImportOnly = append(set.ImportOnly, ylModule{Name: m.Name, Revision: m.Revision, Namespace: namespaces[m.Name], Submodule: subs[m.Name]})
+		default:
+			dev := deviations[m.Name]
+			sort.Strings(dev)
+			set.Module = append(set.Module, ylModule{Name: m.Name, Revision: m.Revision, Namespace: namespaces[m.Name], Submodule: subs[m.Name], Deviation: dev})
+		}
 		h.Write([]byte(m.Name + "@" + m.Revision + ".yang"))
 		h.Write([]byte{0})
 		h.Write(texts[m.Name])
@@ -1197,7 +1366,7 @@ func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []Bundle
 	doc := map[string]instanceDataSet{"ietf-yang-instance-data:instance-data-set": {
 		Name:          plat.Dir + "-" + vdir,
 		ContentSchema: contentSchema{Module: []string{datastoresModule, yangLibraryModule}},
-		Description:   []string{fmt.Sprintf("The YANG modules of platform %s, software version %s: one revision of each command's module.", plat.Config.Platform, softwareVersion)},
+		Description:   []string{description},
 		ContentData: contentData{YANGLibrary: yangLibrary{
 			ModuleSet: []ylModuleSet{set},
 			Schema:    []ylSchema{{Name: vdir, ModuleSet: []string{vdir}}},
@@ -1308,6 +1477,25 @@ func parseBundleManifest(data []byte) (*bundleManifest, error) {
 			if want := path.Join(BundleYANGDir, m.Name+"@"+r.Date+".yang"); r.File != want {
 				return nil, fmt.Errorf("module %s revision %s: file %q, want %q", m.Name, r.Date, r.File, want)
 			}
+		}
+	}
+	// An included parser fills a module of ours (module and revision) or
+	// is bound to a standard model (binding), never both nor neither.
+	for _, inc := range bm.Included {
+		ours := inc.Module != "" || inc.Revision != ""
+		if ours == (len(inc.Binding) > 0) {
+			return nil, fmt.Errorf("included %s: an included parser has a module and revision, or a binding to a standard model, and this one has %s", inc.Parser, map[bool]string{true: "both", false: "neither"}[ours])
+		}
+		if ours && (inc.Module == "" || !validDate(inc.Revision)) {
+			return nil, fmt.Errorf("included %s: module %q revision %q: give both, the revision a date YYYY-MM-DD", inc.Parser, inc.Module, inc.Revision)
+		}
+		if err := checkPins("included "+inc.Parser, inc.Binding); err != nil {
+			return nil, err
+		}
+	}
+	for _, v := range bm.Versions {
+		if err := checkPins("versions "+v.Dir, v.Standard); err != nil {
+			return nil, err
 		}
 	}
 	return &bm, nil
@@ -1639,4 +1827,85 @@ func PublicationFiles(fsys fs.FS, pubs []PublicationRecord) ([]File, error) {
 		out = append(out, File{Path: file, Data: enc})
 	}
 	return out, nil
+}
+
+// stdModule is a standard module a bound parser of a bundle pins: its pin,
+// the parser that pinned it first, its text (read, never exported), its
+// namespace, for a submodule the module it belongs to, whether it
+// implements anything (RFC 8525: else it is import-only), and the modules
+// its deviations target.
+type stdModule struct {
+	pin        parser.StandardModule
+	by         string
+	text       []byte
+	namespace  string
+	belongsTo  string
+	implements bool
+	deviates   []string
+}
+
+// implementing are the top-level statements that make a module
+// implemented rather than import-only (RFC 8525 5.6).
+var implementing = map[string]bool{"container": true, "list": true, "leaf": true, "leaf-list": true, "choice": true,
+	"anydata": true, "anyxml": true, "uses": true, "augment": true, "rpc": true, "notification": true, "deviation": true}
+
+// moduleHeader reads a standard module's header: its namespace, or a
+// submodule's belongs-to, whether it implements anything, and the modules
+// its deviations target (by their prefixes).
+func moduleHeader(text []byte, m parser.StandardModule) (stdModule, error) {
+	var out stdModule
+	stmts, err := goyang.Parse(string(text), m.File())
+	if err != nil || len(stmts) != 1 {
+		return out, fmt.Errorf("%s doesn't parse as one YANG module: %v", m.File(), err)
+	}
+	prefixes := map[string]string{} // prefix -> module
+	var devPaths []string
+	for _, s := range stmts[0].SubStatements() {
+		switch s.Keyword {
+		case "namespace":
+			out.namespace = s.Argument
+		case "prefix":
+			prefixes[s.Argument] = m.Name
+		case "belongs-to":
+			out.belongsTo = s.Argument
+			for _, p := range s.SubStatements() {
+				if p.Keyword == "prefix" {
+					prefixes[p.Argument] = s.Argument
+				}
+			}
+		case "import":
+			for _, p := range s.SubStatements() {
+				if p.Keyword == "prefix" {
+					prefixes[p.Argument] = s.Argument
+				}
+			}
+		case "deviation":
+			devPaths = append(devPaths, s.Argument)
+		}
+		if implementing[s.Keyword] {
+			out.implements = true
+		}
+	}
+	for _, dp := range devPaths {
+		first, _, _ := strings.Cut(strings.TrimPrefix(dp, "/"), "/")
+		prefix, _, ok := strings.Cut(first, ":")
+		if target := prefixes[prefix]; ok && target != "" && !slices.Contains(out.deviates, target) {
+			out.deviates = append(out.deviates, target)
+		}
+	}
+	if stmts[0].Keyword == "module" && out.namespace == "" {
+		return out, fmt.Errorf("%s has no namespace", m.File())
+	}
+	return out, nil
+}
+
+// checkPins checks the standard modules a bundle.yaml entry names: each a
+// module name, a revision date and a sha256.
+func checkPins(where string, pins []BundleVersionModule) error {
+	for _, p := range pins {
+		if !yangIdentRe.MatchString(p.Name) || !validDate(p.Revision) || !sha256Re.MatchString(p.SHA256) {
+			return fmt.Errorf("%s: standard module %q revision %q sha256 %q: give a module name, a revision date YYYY-MM-DD and 64 lowercase hex digits", where, p.Name, p.Revision, p.SHA256)
+		}
+	}
+	return nil
 }

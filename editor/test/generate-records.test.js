@@ -343,7 +343,9 @@ function nearLinear(make, n) {
     };
     const small = time(make(n));
     const big = time(make(4 * n));
-    assert.ok(big < 6000, `${4 * n}: ${Math.round(big)} ms`);
+    // The cap only catches a hang; the ratio below is what catches quadratic
+    // work. Shared CI runners have taken 7 s on linear work, so the cap is loose.
+    assert.ok(big < 30000, `${4 * n}: ${Math.round(big)} ms`);
     // A floor on the small time keeps timer noise from failing a fast run.
     // 4x the input: linear is ~4x, quadratic 16x; 10x leaves room for a noisy runner.
     assert.ok(big < 10 * Math.max(small, 100), `${n}: ${Math.round(small)} ms, ${4 * n}: ${Math.round(big)} ms`);

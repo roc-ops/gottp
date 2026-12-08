@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/internal/compiler"
@@ -68,8 +69,9 @@ type Gate2Result struct {
 	Failures []Failure `json:"failures"`
 }
 
-// ErrNoSchema is returned by Gate2 for a parser without schema.yang.
-var ErrNoSchema = errors.New("the parser has no " + SchemaFile + ", so gate 2 doesn't apply")
+// ErrNoSchema is returned by Gate2 for a parser without schema.yang and
+// without a binding to a standard YANG model.
+var ErrNoSchema = errors.New("the parser has no " + SchemaFile + " and no binding, so gate 2 doesn't apply")
 
 // Gate2 runs gate 2 over every sample of p: it parses each sample with the
 // template compiled with CompileOptions.Sandbox and validates the output
@@ -78,9 +80,17 @@ var ErrNoSchema = errors.New("the parser has no " + SchemaFile + ", so gate 2 do
 // too when schema.yang doesn't load on its own, or when the template
 // doesn't bind to its module. Gate 2 never writes.
 //
-// It returns ErrNoSchema for a parser without schema.yang.
+// A parser bound to a standard YANG model (Manifest.Binding) is validated
+// against the schema context of its pinned modules instead, read from
+// p.StandardModules; a pinned module that is missing, in another
+// revision, or with another SHA-256, and a module of the closure the
+// binding doesn't pin, is each its own gate 2 failure
+// (RuleStandardModuleMissing and the rules after it). Its result has no
+// Module.
+//
+// It returns ErrNoSchema for a parser with neither.
 func (p *Parser) Gate2() (*Gate2Result, error) {
-	if p.Schema == nil {
+	if p.Schema == nil && !p.Bound() {
 		return nil, ErrNoSchema
 	}
 	r := p.prepare()
@@ -121,6 +131,9 @@ type engineRun struct {
 	inputOrder []string
 	// fingerprints stamps failures with their fingerprints (stamp).
 	fingerprints *fingerprinter
+	// bindingsList caches bindings, built once (bindingsOnce).
+	bindingsOnce sync.Once
+	bindingsList []binding
 }
 
 // stamp sets the fingerprint of every failure of fs that has none.
@@ -149,6 +162,10 @@ func (p *Parser) prepare() *engineRun {
 
 	if p.bundle != nil {
 		r.prepareBundle(p.bundle)
+		return r
+	}
+	if p.Bound() {
+		r.prepareStandard()
 		return r
 	}
 	if p.Schema == nil {
@@ -182,7 +199,7 @@ func (p *Parser) prepare() *engineRun {
 			bound = true
 			continue
 		}
-		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: fmt.Sprintf("group %s binds yang=%q, which names module %q; the template can bind only to %s's module %q", b.group, b.value, mod, SchemaFile, name), TemplateLine: b.line, TemplateText: r.templateLine(b.line)})
+		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: wrongModule(b, mod, fmt.Sprintf("the template can bind only to %s's module %q", SchemaFile, name), name), TemplateLine: b.line, TemplateText: r.templateLine(b.line)})
 	}
 	if !bound && len(r.schemaFailures) == 0 {
 		r.schemaFailures = append(r.schemaFailures, Failure{Rule: RuleSchemaBinding, Message: fmt.Sprintf("no group binds to %s's module %q: add yang=\"%s:<path to list>\" to the group whose records it describes", SchemaFile, name, name)})
@@ -302,10 +319,20 @@ type binding struct {
 	// input is the input= of the group's top-level group: the input whose
 	// capture the group reads (empty for a single-command parser).
 	input string
+	// unnamed is, for a child group without a name=, the name its YANG
+	// validation results have: its parent's and "(unnamed)" (#714).
+	unnamed string
 }
 
-// bindings lists the template's yang= attributes, in template order.
+// bindings lists the template's yang= attributes, in template order,
+// built once per run (groupBinding asks for them per finding). The list
+// is shared: callers don't change it.
 func (r *engineRun) bindings() []binding {
+	r.bindingsOnce.Do(func() { r.bindingsList = r.buildBindings() })
+	return r.bindingsList
+}
+
+func (r *engineRun) buildBindings() []binding {
 	var out []binding
 	var walk func(gs []*tmplGroup)
 	walk = func(gs []*tmplGroup) {
@@ -316,13 +343,61 @@ func (r *engineRun) bindings() []binding {
 					top = top.parent
 				}
 				input, _ := inputAttr(top.cg)
-				out = append(out, binding{group: groupLabel(g.cg), value: v, line: g.tagLine, input: input})
+				out = append(out, binding{group: groupLabel(g.cg), value: v, line: g.tagLine, input: input, unnamed: unnamedLabel(g)})
 			}
 			walk(g.children)
 		}
 	}
 	walk(r.info.groups)
 	return out
+}
+
+// wrongModule says why binding b, whose path names module mod, is refused:
+// can says which modules it may name. A path with no module prefix
+// (#716) is told so, with example, a module it may name, as the prefix to
+// add: which module an unprefixed path names isn't left to the module set.
+func wrongModule(b binding, mod, can, example string) string {
+	if !strings.Contains(b.value, ":") {
+		return fmt.Sprintf("group %s binds yang=%q, which has no module prefix; %s: write yang=%q", b.group, b.value, can, example+":"+strings.TrimPrefix(b.value, "/"))
+	}
+	return fmt.Sprintf("group %s binds yang=%q, which names module %q; %s", b.group, b.value, mod, can)
+}
+
+// unnamedLabel is the name the YANG validation results of g, a child
+// group without a name=, have (as the engine names it): its parent's name,
+// or its parent's unnamedLabel, and "(unnamed)", or "(unnamed N)" when the
+// parent has several, N counting them from 1. "" for any other group.
+func unnamedLabel(g *tmplGroup) string {
+	if !isUnnamed(g) {
+		return ""
+	}
+	n, i := 0, 0
+	for _, c := range g.parent.children {
+		if isUnnamed(c) {
+			n++
+			if c == g {
+				i = n
+			}
+		}
+	}
+	u := "(unnamed)"
+	if n > 1 {
+		u = fmt.Sprintf("(unnamed %d)", i)
+	}
+	p := unnamedLabel(g.parent)
+	if p == "" {
+		p = g.parent.cg.Name
+	}
+	if p == "" {
+		return u
+	}
+	return p + " " + u
+}
+
+// isUnnamed reports whether g is a child group without a name=.
+func isUnnamed(g *tmplGroup) bool {
+	_, named := g.cg.Attributes["name"]
+	return g.parent != nil && !named && g.cg.Name == ""
 }
 
 func groupLabel(cg *compiler.CompiledGroup) string {
@@ -536,6 +611,10 @@ func (r *engineRun) validationFailures(sample string, results map[string]*yang.V
 		add := func(errs []*yang.ValidationError, severity, rule string) {
 			for _, e := range errs {
 				ve := &ValidationError{Severity: severity, Message: e.Message, Module: r.module, Group: e.GroupName, Path: e.Path, Field: e.Field, Line: e.Line, Column: e.Column}
+				if ve.Module == "" {
+					// A bound parser's groups may bind several modules.
+					ve.Module, _, _ = strings.Cut(e.Path, ":")
+				}
 				if ve.Group == "" {
 					ve.Group = k
 				}
@@ -567,7 +646,7 @@ func (r *engineRun) validationFailures(sample string, results map[string]*yang.V
 func (r *engineRun) groupBinding(name string) *binding {
 	name, _, _ = strings.Cut(name, "[")
 	for _, b := range r.bindings() {
-		if b.group == fmt.Sprintf("%q", name) || b.group == fmt.Sprintf("%q", name+"*") {
+		if b.group == fmt.Sprintf("%q", name) || b.group == fmt.Sprintf("%q", name+"*") || b.unnamed != "" && b.unnamed == name {
 			return &b
 		}
 	}

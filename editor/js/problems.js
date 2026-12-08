@@ -151,6 +151,48 @@
     }
 
     /**
+     * sampleRunProblems are the problems of an input's other samples
+     * (#585): each was parsed on its own (sampleRuns: [{input, sample,
+     * inputs, sourceMap, validationResults, error}]), and only its own
+     * input's rows count (the other inputs were their shown samples, which
+     * the main parse lists). Each row names its sample.
+     */
+    function sampleRunProblems(runs) {
+        const out = [];
+        for (const r of runs || []) {
+            if (!r || !r.input) {
+                continue;
+            }
+            if (r.error) {
+                out.push(problem({ severity: 'error', kind: 'sample', message: `Sample ${r.input}/${r.sample} didn't parse: ${r.error}`, input: r.input, sample: r.sample }));
+                continue;
+            }
+            for (const [group, v] of Object.entries(r.validationResults || {})) {
+                for (const [list, severity] of [[v && v.Errors, 'error'], [v && v.Warnings, 'warning']]) {
+                    for (const e of list || []) {
+                        if (!(e.Line > 0) || e.Input !== r.input) {
+                            continue;
+                        }
+                        out.push(problem({
+                            severity, kind: 'yang', message: e.Message || e.message || 'Validation failed', group,
+                            field: e.Field || undefined, input: r.input, sample: r.sample, line: e.Line,
+                            column: e.Column > 0 ? e.Column : undefined,
+                        }));
+                    }
+                }
+            }
+            const own = {};
+            if (r.inputs && Object.prototype.hasOwnProperty.call(r.inputs, r.input)) {
+                own[r.input] = r.inputs[r.input];
+            }
+            for (const line of unmatchedLines(r.sourceMap, own)[r.input] || []) {
+                out.push({ severity: 'info', kind: 'unmatched', message: 'No group matched this line', input: r.input, sample: r.sample, line });
+            }
+        }
+        return out;
+    }
+
+    /**
      * Every problem, sorted errors, then warnings, then infos, in source
      * order within each.
      * @param {{validationResults?: object, sourceMap?: object, inputs?: object, compileError?: string|null,
@@ -158,7 +200,7 @@
      *   library?: {failures: object[], warnings: object[], input: string|null}|null,
      *   generate?: Array<{gate, rule, message, input, line, templateLine}>|null,
      *   compare?: object|null, guard?: {findings: object[], input: string|null}|null,
-     *   libraryNote?: string|null}} src
+     *   libraryNote?: string|null, sampleRuns?: object[]|null, shownSamples?: {[input]: string}|null}} src
      */
     function collectProblems(src) {
         const s = src || {};
@@ -211,6 +253,7 @@
             all.push(problem({
                 severity: 'error', kind: 'generate', message: `Generate: gate ${r.gate} ${r.rule}: ${r.message}`,
                 input: r.line > 0 ? r.input || undefined : undefined,
+                sample: r.line > 0 ? r.inputSample || undefined : undefined,
                 line: r.line > 0 ? r.line : undefined,
                 templateLine: r.templateLine || undefined,
                 row: r,
@@ -221,6 +264,15 @@
         for (const [input, lines] of Object.entries(unmatchedLines(s.sourceMap, s.inputs))) {
             for (const line of lines) {
                 all.push({ severity: 'info', kind: 'unmatched', message: 'No group matched this line', input, line });
+            }
+        }
+        all.push(...sampleRunProblems(s.sampleRuns));
+        // An input with several samples (#585): the main parse's rows on
+        // it are of its shown sample.
+        const shown = s.shownSamples || {};
+        for (const p of all) {
+            if (p.input && p.sample === undefined && Object.prototype.hasOwnProperty.call(shown, p.input) && p.kind !== 'generate') {
+                p.sample = shown[p.input];
             }
         }
         return all
@@ -247,7 +299,7 @@
     /** A row's location label: "<input> <line>:<column>", "template line <n>" or "output". */
     function problemLocation(p) {
         if (p.input && p.line) {
-            return `${p.input} ${p.line}${p.column ? ':' + p.column : ''}`;
+            return `${p.input}${p.sample ? '/' + p.sample : ''} ${p.line}${p.column ? ':' + p.column : ''}`;
         }
         if (p.templateLine) {
             return `template line ${p.templateLine}`;

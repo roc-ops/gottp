@@ -91,6 +91,11 @@ type RecordOptions struct {
 	// path's list itself, per list instance in the results (EntryLimits):
 	// the records' count is then not warned about.
 	Counted bool
+	// Shaped is set when the caller checks, in the results after merges,
+	// that a container the path names has one instance where it is saved
+	// (#682): the records' count, which a "**" path's merge makes no
+	// measure of it, is then not checked.
+	Shaped bool
 	// Config validates the data as configuration (RFC 8342's intended
 	// configuration; yangson's content type "config"): a node under config
 	// false is an error, and the mandatory statements, min-elements and
@@ -115,15 +120,104 @@ type RecordOptions struct {
 	// is an object (5.2), and a member of another module than its
 	// parent's is module-qualified (4).
 	RFC7951 bool
+	// Secondary, when set, reports the fields of record item (by name; ""
+	// for the record itself; item 0 for a single record) whose findings
+	// repeat what another validation of the parse may report about the
+	// same value: DedupeResults drops such a finding as a copy whenever a
+	// finding that is not secondary repeats it (#710); one that is not
+	// secondary only for the nearest bound group's repeat of it (#714).
+	Secondary func(item int, field string) bool
+	// NullKey, when set, is the message for a field '_' the schema doesn't
+	// define in the data node holder: a key a '_' segment of a group's
+	// path left in the output (#709). "" keeps the usual message.
+	NullKey func(holder map[string]interface{}) string
+	// PathVar, when set, reports that field of the record holder is a
+	// path variable's value the caller put back into it, not a field of
+	// the output: it is judged as the key it is in the output, and one the
+	// node doesn't define is checked against the key leaf PathKeys maps
+	// it to (#713, pathvars.go).
+	PathVar func(holder map[string]interface{}, field string) bool
+	// HeldPathValue, when set, reports the path value of the variable
+	// field that the caller didn't put back into the record holder,
+	// because holder holds field already (a "**" record merged into a
+	// dict that has it): the field is the output's, and the value is the
+	// key the record was saved at. Where the path places the variable at
+	// the bound list's own key under another name, that key leaf is set
+	// from it (#732).
+	HeldPathValue func(holder map[string]interface{}, field string) (interface{}, bool)
+	// PathKeys maps the group's path variables to the key leaf of the
+	// list above the node their segment is the key of (PathVarPlan).
+	PathKeys PathKeys
+	// PathLits is the group's literal path segments at a single-key
+	// list's key (PathPlan, #740), each with its key in the output.
+	PathLits []PathLit
+	// DynamicKeys, when set, reports for a map in the data that a group's
+	// dynamic path segment made, the key leaf the segment fills (the
+	// variable, unless a bound group's path places it at a key leaf of
+	// another name, #732) and the variable's value for each key of the
+	// map. At a list node keyed by that leaf, the map is the list's
+	// entries (#713, pathvars.go).
+	DynamicKeys func(m map[string]interface{}) (name string, values map[string]interface{}, ok bool)
+	// LocateIn, when set, locates field of the data node holder (by
+	// identity), for the findings in an entry of a DynamicKeys map: the
+	// record that entry is. Without it, or when it finds no position,
+	// such a finding has none (never the validated record's).
+	// The field is at path below holder (empty for holder's own field;
+	// "" locates the record holder is, its first line).
+	LocateIn func(holder map[string]interface{}, path []PathStep, field string) (pos Position, ok bool)
+	// Nesting is how deep in its template the bound group whose records
+	// these are is (0 for a top group). Of the same findings of two
+	// checks that started at the same schema node depth, DedupeResults
+	// keeps the deeper group's: the nearest bound group's (#714).
+	Nesting int
+	// Visit, when set, is called with each data node (JSON object) whose
+	// fields the validation checks: node is the node of the data it stands
+	// for (a copy validated in its place maps to it), and seen is the map
+	// as checked, whose keys are the fields it saw (#717), and schema the
+	// identity of the schema node it was checked as (SchemaNodeID).
+	Visit func(node, seen map[string]interface{}, schema uintptr)
+	// WrittenBy, when set, locates a finding about field of the data node
+	// holder at the line that wrote the value there, in place of the
+	// record's (Loc): set reports that it does, and ok that the line is
+	// known (no line when not). A value another group changed is named at
+	// its line, or at none, never at the record's (#717).
+	WrittenBy func(holder map[string]interface{}, field string) (pos Position, ok, set bool)
+	// OneInstance is set when the records are the entries of one list
+	// instance (the entries at one place in the output): their keys,
+	// unique statements and count are checked whatever lists are above
+	// the node (#717).
+	OneInstance bool
+	// Foreign, when set, reports whether a group outside the checking
+	// group's subtree wrote field of the data node holder. Of the copies of
+	// a secondary finding from checks at the same schema depth,
+	// DedupeResults keeps one whose value the checking group's subtree
+	// wrote, before template nesting and never by its sample line, so
+	// which group reports a value doesn't depend on whether source maps
+	// are on (#728).
+	Foreign func(holder map[string]interface{}, field string) bool
+	// CountSeen, when set, is called for each list (or leaf-list) whose
+	// entry count the check judged within min-elements and max-elements
+	// (or not required: absent, its container existing or its condition
+	// false), with the data node holder whose check counted it, the
+	// identity of its schema node, and the list's path from it ("/mport",
+	// or "/limits/lim" under a non-presence container), as
+	// ValidationError.CountedIn names a count (#741).
+	CountSeen func(holder map[string]interface{}, schema uintptr, key string)
 }
 
-// ValidateRecordsWith is ValidateRecords with its options in o.
-func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
-	w := &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, config: o.Config, strict: o.RFC7951, instance: o.Instance, root: yangPath, res: &ValidationResult{
+// newWalker is a walker of a validation of yangPath for groupName with
+// the options o.
+func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
 	}}
+}
+
+// ValidateRecordsWith is ValidateRecords with its options in o.
+func (v *Validator) ValidateRecordsWith(data interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
+	w := v.newWalker(yangPath, groupName, o)
 	if fw := w.featureWarning(); fw != nil {
 		w.res.Warnings = append(w.res.Warnings, fw)
 	}
@@ -247,8 +341,60 @@ type walker struct {
 	incomplete func(item int) bool
 	dynamic    bool // the group's path is dynamic (ValidateRecords)
 	counted    bool // the caller counts the path's list entries (RecordOptions)
-	config     bool // the data is configuration (RecordOptions.Config)
-	strict     bool // the data is RFC 7951 JSON exactly (RecordOptions.RFC7951)
+	shaped     bool // the caller checks a container's instances (RecordOptions)
+	// shapeSeen holds the lists whose entries were checked as a field's
+	// value, by identity (backing array and length): records a "**" path merged share their child
+	// data, which is checked once.
+	shapeSeen map[[2]uintptr]bool
+	config    bool // the data is configuration (RecordOptions.Config)
+	strict    bool // the data is RFC 7951 JSON exactly (RecordOptions.RFC7951)
+	// depth is the depth of the schema node validated (its ancestors), for
+	// DedupeResults, and secondary RecordOptions.Secondary.
+	depth     int
+	secondary func(item int, field string) bool
+	nesting   int                                        // RecordOptions.Nesting
+	nullKey   func(holder map[string]interface{}) string // RecordOptions.NullKey
+	// pathVar, pathKeys, dynKeys and locIn are RecordOptions.PathVar,
+	// PathKeys, DynamicKeys and LocateIn. Per record (item; -1 for a
+	// single one), keyChecks holds the path values checked against the
+	// key leaf of a list above the node, and renamed the key leaves set
+	// from a path variable named otherwise, with that variable, which
+	// locates them (pathvars.go).
+	pathVar   func(holder map[string]interface{}, field string) bool
+	heldPath  func(holder map[string]interface{}, field string) (interface{}, bool)
+	pathKeys  PathKeys
+	dynKeys   func(m map[string]interface{}) (string, map[string]interface{}, bool)
+	locIn     func(holder map[string]interface{}, path []PathStep, field string) (Position, bool)
+	keyChecks map[int][]keyCheck
+	renamed   map[int]map[string]string
+	// pathLits is RecordOptions.PathLits. Per record, lineless holds the
+	// key leaves set from a literal segment (no line holds them), and
+	// litDiffers the key leaves that disagree with one (pathlits.go).
+	pathLits   []PathLit
+	lineless   map[int]map[string]bool
+	litDiffers map[int][]litDiff
+	// litOwnChecked is set when a record's key leaf or the literal
+	// segment at the bound list's own key isn't of the key leaf's type:
+	// checkLitKeys then checks the segment too.
+	litOwnChecked bool
+	// visit, writtenBy, foreign and oneInstance are RecordOptions.Visit,
+	// WrittenBy, Foreign and OneInstance.
+	visit       func(node, seen map[string]interface{}, schema uintptr)
+	writtenBy   func(holder map[string]interface{}, field string) (Position, bool, bool)
+	foreign     func(holder map[string]interface{}, field string) bool
+	oneInstance bool
+	// countOK is RecordOptions.CountSeen.
+	countOK func(holder map[string]interface{}, schema uintptr, key string)
+	// keyed is set while checkUnique checks a dynamic map's entries: their
+	// findings are located at the repeating entry and name it by its key.
+	// keyedCopies maps each copy validated in place of a node of the data
+	// (by identity, holding the copy) to that node (noteCopy). keyedCopy
+	// is set while a parent's check of a dynamic map checks the list as a
+	// whole: those findings are secondary, copies of what the group whose
+	// map it is finds (ValidateDynamicEntries), dropped when it does.
+	keyed       *keyedSet
+	canonCopies map[uintptr]canonCopy
+	keyedCopy   bool
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -331,10 +477,34 @@ type scope struct {
 	index int    // the item messages name ("in item N"); -1 for none
 	item  int    // the validated record the node is in; -1 for a single record
 	top   string // the record's field the node is under; "" for the record itself
+	// schema and holder are the schema node and data node whose children
+	// are checked (set by validateItem), for DedupeResults; nil above.
+	schema *yang.Entry
+	holder map[string]interface{}
 	// node is the data node whose children are checked, for evaluating
 	// when conditions (set by validateItem); parent is the data node
 	// above it, nil above the record.
 	node, parent *xnode
+	// ent is, under an entry of a map a dynamic path segment made
+	// (keyedEntries), the entry's map in the data, and entPath the steps
+	// from it to the node: findings are located there
+	// (RecordOptions.LocateIn), or nowhere. entField, when set, is the
+	// field they are located at in place of their own.
+	ent      map[string]interface{}
+	entPath  []PathStep
+	entField string
+	// entWhole locates a finding under ent at the entry's record itself
+	// (its first line), whatever its field; noLine gives a finding no
+	// line (a count over a dynamic map's entries).
+	entWhole, noLine bool
+	// secondary marks the findings made in s secondary
+	// (RecordOptions.Secondary): a parent's copy of a finding about a
+	// dynamic map as a whole (keyedCopy).
+	secondary bool
+	// locAs, at a record's level, is the record's field a finding is
+	// located at in place of its own (a key checked for a path variable
+	// named otherwise, checkKeys).
+	locAs string
 }
 
 // inItem is the suffix of a message about a node of item s.index.
@@ -348,17 +518,104 @@ func (s scope) inItem() string {
 // child is the scope of the node under field name of s's node. index is
 // the item the messages under it name.
 func (s scope) child(name string, index int) scope {
-	c := scope{path: s.path + "/" + name, index: index, item: s.item, top: s.top, parent: s.node}
+	c := scope{path: s.path + "/" + name, index: index, item: s.item, top: s.top, parent: s.node, ent: s.ent, entWhole: s.entWhole, noLine: s.noLine}
 	if c.top == "" {
 		c.top = name
 	}
+	if c.ent != nil {
+		c.entPath = append(append([]PathStep(nil), s.entPath...), PathStep{Key: name, Index: -1})
+	}
 	return c
+}
+
+// isScalar reports whether v is a leaf's value: no list, dict or pointer.
+func isScalar(v interface{}) bool {
+	switch v.(type) {
+	case nil, string, bool, int, int64, uint64, float64, json.Number:
+		return true
+	case map[string]interface{}, []interface{}:
+		return false
+	}
+	switch reflect.ValueOf(v).Kind() {
+	case reflect.Map, reflect.Slice, reflect.Array, reflect.Struct, reflect.Ptr, reflect.Interface, reflect.Func, reflect.Chan:
+		return false
+	}
+	return true
 }
 
 // newError makes an error or warning about field of s's node, positioned
 // with the locator.
 func (w *walker) newError(s scope, field, msg string) *ValidationError {
-	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg}
+	holder := s.holder
+	if orig := w.standsFor(holder); orig != nil {
+		// A copy validated in place of a node of the output (a record
+		// with its path values read as keys, a dynamic map's entry with
+		// its key filled in) stands for it, for DedupeResults.
+		holder = orig
+	}
+	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg, node: s.schema, holder: holder, depth: w.depth, nesting: w.nesting}
+	if s.holder != nil && field != "" {
+		// The value as this check saw it: DedupeResults drops a finding
+		// another check repeats only about the same value (#714). Only a
+		// scalar is printed (#727 review F4); a finding about a list, a
+		// dict or the node itself is never dropped that way.
+		if val, ok := s.holder[field]; ok && isScalar(val) {
+			e.value, e.scalar, e.val = fmt.Sprintf("%#v", val), true, val
+		}
+	}
+	if w.secondary != nil {
+		top := s.top
+		if top == "" {
+			top = field
+		}
+		item := s.item
+		if item < 0 {
+			item = 0
+		}
+		e.secondary = w.secondary(item, top)
+	}
+	if s.secondary {
+		e.secondary = true
+	}
+	if e.secondary && w.foreign != nil && field != "" && holder != nil {
+		e.foreign = w.foreign(holder, field)
+	}
+	if s.noLine {
+		return e
+	}
+	if s.ent != nil {
+		// Under an entry of a dynamic map: at the line its value came
+		// from, or none, never the record's (#713).
+		path, key := s.entPath, field
+		if s.entField != "" {
+			key = s.entField
+		}
+		if s.entWhole {
+			path, key = nil, ""
+		}
+		if w.locIn != nil {
+			if pos, ok := w.locIn(s.ent, path, key); ok {
+				e.Input, e.Line, e.Column = pos.Input, pos.Line, pos.Column
+			}
+		}
+		return e
+	}
+	if top := s.top; w.lineless != nil && (top != "" || field != "") {
+		if top == "" {
+			top = field
+		}
+		if w.lineless[s.item][top] {
+			return e // a key a literal path segment set (#740)
+		}
+	}
+	if w.writtenBy != nil && field != "" && holder != nil {
+		if pos, ok, set := w.writtenBy(holder, field); set {
+			if ok {
+				e.Input, e.Line, e.Column = pos.Input, pos.Line, pos.Column
+			}
+			return e
+		}
+	}
 	if w.loc == nil {
 		return e
 	}
@@ -369,6 +626,11 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 	key := s.top
 	if key == "" {
 		key = field
+	}
+	if s.locAs != "" && s.top == "" {
+		key = s.locAs
+	} else if alt := w.renamed[s.item][key]; alt != "" {
+		key = alt
 	}
 	pos, ok := w.loc(item, key)
 	if !ok && key != "" {
@@ -383,6 +645,52 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 func (w *walker) fail(s scope, field, msg string) {
 	w.res.Valid = false
 	w.res.Errors = append(w.res.Errors, w.newError(s, field, msg))
+}
+
+// failCount reports an entry count of the list field of s's node
+// (ValidationError.IsCount), at no line; at is the scope of the data node
+// whose check counted it (s's, or the record's above an absent
+// container), and key the list's path from it ("/mport",
+// "/limits/lim"), which CountedIn names.
+func (w *walker) failCount(s, at scope, key, field, msg string) {
+	s.noLine = true
+	w.fail(s, field, msg)
+	e := w.res.Errors[len(w.res.Errors)-1]
+	e.count, e.countNode, e.countKey = true, at.schema, key
+	e.countHolder = w.countHolderOf(at)
+}
+
+// countHolderOf is the data node of the output scope s checks: the node a
+// copy validated in its place stands for.
+func (w *walker) countHolderOf(s scope) map[string]interface{} {
+	if orig := w.standsFor(s.holder); orig != nil {
+		return orig
+	}
+	return s.holder
+}
+
+// countSeen tells RecordOptions.CountSeen that the list at key below s's
+// node was counted (or not required) and is within its limits.
+func (w *walker) countSeen(s scope, key string) {
+	if w.countOK == nil || s.holder == nil {
+		return
+	}
+	w.countOK(w.countHolderOf(s), entryID(s.schema), key)
+}
+
+// absentCountsSeen tells RecordOptions.CountSeen that the counts the
+// non-presence container child of s's node requires when it is absent
+// are not reported at s's node: the container exists, and its own check
+// counts them, or they don't apply.
+func (w *walker) absentCountsSeen(s scope, child *yang.Entry) {
+	if w.countOK == nil {
+		return
+	}
+	for _, r := range w.v.info(child).absent {
+		if r.count {
+			w.countSeen(s, r.path+"/"+r.field)
+		}
+	}
 }
 
 func (w *walker) warn(s scope, field, msg string, once bool) {
@@ -406,6 +714,10 @@ func (w *walker) validate(data interface{}, yangPath string) {
 		return
 	}
 
+	for p := schemaEntry.Parent; p != nil; p = p.Parent {
+		w.depth++
+	}
+
 	if w.config && schemaEntry.ReadOnly() {
 		result.Valid = false
 		result.Errors = append(result.Errors, &ValidationError{
@@ -420,11 +732,13 @@ func (w *walker) validate(data interface{}, yangPath string) {
 	var item map[string]interface{}
 	switch d := data.(type) {
 	case map[string]interface{}:
+		d = w.litRecord(-1, w.pathVarRecord(-1, d, schemaEntry), schemaEntry)
 		item = w.localNames(d, schemaEntry, scope{path: yangPath, index: -1, item: -1})
 	case []map[string]interface{}:
 		var local []map[string]interface{}
-		for i, rec := range d {
-			if m := w.localNames(rec, schemaEntry, scope{path: yangPath, index: i, item: i}); !sameMap(m, rec) {
+		for i, orig := range d {
+			rec := w.litRecord(i, w.pathVarRecord(i, orig, schemaEntry), schemaEntry)
+			if m := w.localNames(rec, schemaEntry, scope{path: yangPath, index: i, item: i}); !sameMap(m, orig) {
 				if local == nil {
 					local = append([]map[string]interface{}(nil), d...)
 				}
@@ -437,9 +751,22 @@ func (w *walker) validate(data interface{}, yangPath string) {
 		if e := levelError(d, schemaEntry, yangPath, w.group); e != nil {
 			result.Valid = false
 			result.Errors = append(result.Errors, e)
+		} else if len(d) > 1 && !w.shaped && isContainer(schemaEntry) && !w.recordsSpread(schemaEntry) {
+			// #682: a container has one instance, so one record; the
+			// records are still checked one by one below. (A level error
+			// already says the path names the container, not its list.)
+			result.Valid = false
+			result.Errors = append(result.Errors, &ValidationError{GroupName: w.group, Path: yangPath, Message: fmt.Sprintf(
+				"YANG path '%s' names container '%s', which holds one instance, but the group has %d records: bind the list they are entries of, or save one record",
+				yangPath, schemaEntry.Name, len(d))})
 		}
 		for i, item := range d {
 			w.validateItem(item, schemaEntry, scope{path: yangPath, index: i, item: i})
+			w.checkKeys(i, scope{path: yangPath, index: i, item: i})
+			w.checkLits(i, scope{path: yangPath, index: i, item: i})
+		}
+		if len(d) > 0 {
+			w.checkLitKeys(scope{path: yangPath, index: -1, item: -1})
 		}
 		if !w.recordsSpread(schemaEntry) {
 			w.checkRecordCount(schemaEntry, yangPath, len(d))
@@ -475,6 +802,9 @@ func (w *walker) validate(data interface{}, yangPath string) {
 		result.Errors = append(result.Errors, e)
 	}
 	w.validateItem(item, schemaEntry, scope{path: yangPath, index: -1, item: -1})
+	w.checkKeys(-1, scope{path: yangPath, index: -1, item: -1})
+	w.checkLits(-1, scope{path: yangPath, index: -1, item: -1})
+	w.checkLitKeys(scope{path: yangPath, index: -1, item: -1})
 	if !w.recordsSpread(schemaEntry) {
 		w.checkRecordCount(schemaEntry, yangPath, 1)
 	}
@@ -492,6 +822,14 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	s.schema, s.holder = schemaEntry, data
+	if w.visit != nil {
+		node := data
+		if orig := w.standsFor(data); orig != nil {
+			node = orig
+		}
+		w.visit(node, data, entryID(schemaEntry))
+	}
 	info := w.v.info(schemaEntry)
 	if s.top == "" && s.item < 0 && w.instance != nil && w.incomplete == nil && schemaEntry.Parent == nil {
 		// A module's top-level data of a whole document: its node is the
@@ -610,10 +948,13 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			switch {
 			case child.ListAttr != nil:
 				if p.min > 0 && required() {
-					w.fail(s, name, countMessage(name, 0, "fewer", "min-elements", p.min)+s.inItem())
+					w.failCount(s, s, "/"+name, name, countMessage(name, 0, "fewer", "min-elements", p.min)+s.inItem())
+				} else {
+					w.countSeen(s, "/"+name)
 				}
 			case w.v.nonPresence(child):
 				if !w.absentRequires(child) || !required() {
+					w.absentCountsSeen(s, child)
 					continue
 				}
 				for _, r := range w.v.info(child).absent {
@@ -627,6 +968,10 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 					if msg == "" {
 						msg = w.requiredMessage(cs.path, r.field)
 					}
+					if r.count {
+						w.failCount(cs, s, r.path+"/"+r.field, r.field, msg+s.inItem())
+						continue
+					}
 					w.fail(cs, r.field, msg+s.inItem())
 				}
 			case p.mandatory:
@@ -636,13 +981,31 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			}
 			continue
 		}
+		if w.v.nonPresence(child) {
+			// The container exists: the counts it requires are judged
+			// in it (absentCountsSeen).
+			w.absentCountsSeen(s, child)
+		}
 		if child.ListAttr != nil && !p.skip {
 			n := entryCount(value)
+			cs := s
+			if m, ok := value.(map[string]interface{}); ok {
+				if keyed, ok := w.keyedEntries(m, child); ok {
+					// A count over a dynamic map's entries: no line
+					// holds it (#713). A bound group whose path made
+					// the map counts them too (ValidateDynamicEntries,
+					// #732): this copy is then dropped.
+					n, cs.noLine, cs.secondary = len(keyed.values), true, true
+				}
+			}
 			if uint64(n) < p.min {
-				w.fail(s, name, countMessage(name, n, "fewer", "min-elements", p.min)+s.inItem())
+				w.failCount(cs, s, "/"+name, name, countMessage(name, n, "fewer", "min-elements", p.min)+s.inItem())
 			}
 			if uint64(n) > p.max {
-				w.fail(s, name, countMessage(name, n, "more", "max-elements", p.max)+s.inItem())
+				w.failCount(cs, s, "/"+name, name, countMessage(name, n, "more", "max-elements", p.max)+s.inItem())
+			}
+			if uint64(n) >= p.min && uint64(n) <= p.max {
+				w.countSeen(s, "/"+name)
 			}
 		}
 	}
@@ -706,12 +1069,18 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 	v := w.v
 	info := v.info(schemaEntry)
 	for _, name := range names {
-		value := data[name]
+		value := asList(data[name])
 		childEntry, exists := lookupChild(schemaEntry, name)
 		if !exists {
 			// Field not in schema - this might be okay if schema allows additional fields
 			// For now, we'll just warn
-			w.warn(s, name, fmt.Sprintf("Field '%s' not defined in YANG schema", name), false)
+			msg := fmt.Sprintf("Field '%s' not defined in YANG schema", name)
+			if name == "_" && w.nullKey != nil {
+				if m := w.nullKey(data); m != "" {
+					msg = m
+				}
+			}
+			w.warn(s, name, msg, false)
 			continue
 		}
 
@@ -747,8 +1116,17 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 		// 9.9), and must be values of the target's instances (leafref.go).
 		if childEntry.Type != nil {
 			typ, typEntry := v.effectiveType(childEntry)
-			// Handle leaf-list: validate each element individually
-			if slice, ok := value.([]interface{}); ok {
+			slice, isList := value.([]interface{})
+			if isList && childEntry.ListAttr == nil && typ != nil && typ.Kind == yang.Yempty && len(slice) == 1 && slice[0] == nil {
+				// An empty leaf in RFC 7951's encoding, [null].
+				value, slice, isList = nil, nil, false
+			}
+			if isList && childEntry.ListAttr == nil {
+				// A leaf has one value; only a leaf-list takes a list
+				// (#682).
+				w.fail(s, name, fmt.Sprintf("Field '%s' is a leaf, which holds one value, but its value is a list of %d %s", name, len(slice), plural(len(slice), "value", "values"))+s.inItem())
+			} else if isList {
+				// A leaf-list: validate each element individually
 				for i, elem := range slice {
 					if !v.validateValueType(elem, typ, typEntry, w.strict) {
 						got, expected := describeMismatch(elem, typ)
@@ -773,24 +1151,74 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 			}
 		}
 
-		// Recursively validate nested objects
+		// Recursively validate nested objects. A value of the wrong shape
+		// is an error, never skipped (#682); RFC 7951 data had
+		// checkEncoding say so already.
 		if childEntry.Dir != nil {
+			var ks *keyedSet
+			if nestedMap, ok := value.(map[string]interface{}); ok {
+				if keyed, ok := w.keyedEntries(nestedMap, childEntry); ok {
+					// A map a dynamic path segment made: the list's
+					// entries, keyed by its variable (#713).
+					value, ks = keyed.values, keyed
+				}
+			}
 			if nestedMap, ok := value.(map[string]interface{}); ok {
 				w.validateItem(nestedMap, childEntry, s.child(name, s.index))
-			} else if nestedArray, ok := value.([]interface{}); ok && childEntry.ListAttr != nil {
-				// Validate list items
+			} else if nestedArray, ok := value.([]interface{}); ok {
+				if len(nestedArray) > 0 {
+					id := [2]uintptr{reflect.ValueOf(nestedArray).Pointer(), uintptr(len(nestedArray))}
+					if w.shapeSeen[id] {
+						continue // checked already, in another record
+					}
+					if w.shapeSeen == nil {
+						w.shapeSeen = map[[2]uintptr]bool{}
+					}
+					w.shapeSeen[id] = true
+				}
+				if isContainer(childEntry) {
+					w.fail(s, name, fmt.Sprintf("Field '%s' is a container, which holds one instance, but its value is a list of %d %s", name, len(nestedArray), plural(len(nestedArray), "entry", "entries"))+s.inItem())
+				}
+				// Validate the entries, of a list or (wrongly) of a
+				// container alike.
 				var entries []map[string]interface{}
 				var indices []int
 				for i, item := range nestedArray {
 					if itemMap, ok := item.(map[string]interface{}); ok {
-						w.validateItem(itemMap, childEntry, s.child(name, i))
+						cs := s.child(name, i)
+						if ks != nil {
+							cs.ent, cs.entPath = ks.origs[i], nil
+						} else if cs.ent != nil {
+							cs.entPath[len(cs.entPath)-1].Index = i
+						}
+						w.validateItem(itemMap, childEntry, cs)
+						if ks != nil {
+							w.checkLitEntry(ks, i, childEntry, cs)
+						}
 						entries = append(entries, itemMap)
 						indices = append(indices, i)
+					} else if ks != nil {
+						// At the first record the entry holds, or no line.
+						es := s
+						es.ent, es.entWhole = firstMap(item), true
+						es.noLine = es.ent == nil
+						es.secondary = true
+						w.fail(es, name, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", name, ks.labels[i], jsonKind(item))+s.inItem())
+					} else {
+						w.fail(s, name, fmt.Sprintf("Field '%s' entry [%d] has %s, expected an object", name, i, jsonKind(item))+s.inItem())
 					}
 				}
 				if childEntry.IsList() {
+					w.keyed, w.keyedCopy = ks, ks != nil
 					w.checkUnique(s, name, childEntry, entries, indices, false)
+					w.keyed, w.keyedCopy = nil, false
 				}
+			} else {
+				what := "a container"
+				if childEntry.IsList() {
+					what = "a list"
+				}
+				w.fail(s, name, fmt.Sprintf("Field '%s' is %s, but its value has %s, expected an object", name, what, jsonKind(value))+s.inItem())
 			}
 		}
 	}
@@ -958,7 +1386,7 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 	v := w.v
 	index := s.index
 	for _, name := range names {
-		value := data[name]
+		value := asList(data[name])
 		childEntry, exists := lookupChild(schemaEntry, name)
 		if !exists || childEntry.Type == nil || w.config && childEntry.ReadOnly() {
 			continue
@@ -1393,4 +1821,163 @@ func levelError(items []map[string]interface{}, entry *yang.Entry, yangPath, gro
 		msg += fmt.Sprintf(": did you mean %s?", strings.Join(suggestions, " or "))
 	}
 	return &ValidationError{GroupName: groupName, Path: yangPath, Message: msg}
+}
+
+// isContainer reports whether e is a container: a node with children that
+// is not a list (nor a choice or case, which aren't data nodes).
+func isContainer(e *yang.Entry) bool {
+	return e.Dir != nil && e.ListAttr == nil && !e.IsChoice() && !e.IsCase()
+}
+
+// jsonKind names the JSON kind of a decoded value, for a message.
+func jsonKind(v interface{}) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "a string"
+	case bool:
+		return "a boolean"
+	case map[string]interface{}:
+		return "an object"
+	case []interface{}, []map[string]interface{}:
+		return "an array"
+	default:
+		return fmt.Sprintf("a number (%T)", v)
+	}
+}
+
+// asList returns v as a []interface{} when it is a list of objects in
+// another Go type, so that the checks of a value's shape see a list.
+func asList(v interface{}) interface{} {
+	if l, ok := v.([]map[string]interface{}); ok {
+		out := make([]interface{}, len(l))
+		for i, m := range l {
+			out[i] = m
+		}
+		return out
+	}
+	return v
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// ContainerOf reports whether yangPath names a container, and whether
+// that container is under a list, whose every entry holds an instance of
+// it.
+func (v *Validator) ContainerOf(yangPath string) (name string, underList, ok bool) {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil || !isContainer(entry) {
+		return "", false, false
+	}
+	for p := entry.Parent; p != nil; p = p.Parent {
+		if p.IsList() {
+			return entry.Name, true, true
+		}
+	}
+	return entry.Name, false, true
+}
+
+// entryID is the identity of a schema node.
+func entryID(e *yang.Entry) uintptr {
+	if e == nil {
+		return 0
+	}
+	return reflect.ValueOf(e).Pointer()
+}
+
+// SchemaNodeID is the identity of the schema node yangPath names (0 when
+// it names none): the same node a finding's NodeID and a RecordOptions.Visit
+// give for data checked as that node.
+func (v *Validator) SchemaNodeID(yangPath string) uintptr {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil {
+		return 0
+	}
+	return entryID(entry)
+}
+
+// Ancestor is a data node above a schema node (AncestorsOf).
+type Ancestor struct {
+	Name      string
+	Container bool // a container, not a list
+	// ID is the node's identity (SchemaNodeID), and Path its path as a
+	// yang= path names it ("<module>:a/b").
+	ID   uintptr
+	Path string
+}
+
+// AncestorsOf lists the data nodes above the node yangPath names, nearest
+// first, up to its module (choices and cases, which aren't data nodes,
+// left out); nil when the path names no node.
+func (v *Validator) AncestorsOf(yangPath string) []Ancestor {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil {
+		return nil
+	}
+	mod, _, _ := strings.Cut(yangPath, ":")
+	var out []Ancestor
+	for p := entry.Parent; p != nil && p.Parent != nil; p = p.Parent {
+		if p.IsChoice() || p.IsCase() {
+			continue
+		}
+		var names []string
+		for q := p; q != nil && q.Parent != nil; q = q.Parent {
+			if !q.IsChoice() && !q.IsCase() {
+				names = append([]string{q.Name}, names...)
+			}
+		}
+		out = append(out, Ancestor{Name: p.Name, Container: isContainer(p), ID: entryID(p), Path: mod + ":" + strings.Join(names, "/")})
+	}
+	return out
+}
+
+// NodeKind is the kind of data node yangPath names: "container", "list",
+// "leaf" or "leaf-list", or "" when it names none of those.
+func (v *Validator) NodeKind(yangPath string) string {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	switch {
+	case err != nil || entry == nil:
+		return ""
+	case entry.IsList():
+		return "list"
+	case isContainer(entry):
+		return "container"
+	case entry.IsLeafList():
+		return "leaf-list"
+	case entry.IsLeaf():
+		return "leaf"
+	}
+	return ""
+}
+
+// ListKeys is the key leaves of the list yangPath names, in the order of
+// its key statement, without a module prefix; nil for another node.
+func (v *Validator) ListKeys(yangPath string) []string {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil {
+		return nil
+	}
+	return keyNames(entry)
+}
+
+// ChildOf is the data node named name directly under the node parentPath
+// names (choices and cases looked through): its kind (NodeKind), identity
+// and path; "" when there is none.
+func (v *Validator) ChildOf(parentPath, name string) (kind string, id uintptr, path string) {
+	entry, err := v.moduleSet.FindSchemaByPath(parentPath)
+	if err != nil || entry == nil {
+		return "", 0, ""
+	}
+	child, ok := lookupChild(entry, name)
+	if !ok || child == nil {
+		return "", 0, ""
+	}
+	path = parentPath + "/" + name
+	return v.NodeKind(path), entryID(child), path
 }

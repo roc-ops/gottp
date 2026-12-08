@@ -12,6 +12,7 @@ import (
 	"github.com/roc-ops/gottp/internal/compiled"
 	"github.com/roc-ops/gottp/internal/compiler"
 	ttpparser "github.com/roc-ops/gottp/internal/parser"
+	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/smhook"
 )
 
@@ -59,6 +60,28 @@ const (
 	// values never reach the output, such as a repeated line TTP keeps
 	// only once per record.
 	RuleDroppedMatch = "dropped-match"
+	// RuleMergeDropped: a sample line a data group matched whose captured
+	// value a "**" path's merge dropped: the record merged into a dict
+	// that already held the field with a different value, which TTP
+	// keeps (#708). Equal values (same type and value) are silent, and so
+	// is a value no match captured (a default, set, let or macro value).
+	RuleMergeDropped = "merge-dropped"
+	// RuleMergeOverwritten: a sample line a data group matched whose
+	// captured value a "_" path's merge replaced: another record merged
+	// into the same dict with dict.update and set the field to a
+	// different value, which TTP keeps (#715). Equal values (same type
+	// and value) are silent, and so is a value no match captured (a
+	// default, set, let or macro value) and one the output holds anyway.
+	RuleMergeOverwritten = "merge-overwritten"
+	// RuleMergeWithLast: a sample line a data group matched whose
+	// captured value a merge_with_last merge replaced: a parent group's
+	// line matched again after one of its child groups, and TTP merged
+	// that record into the parent's last record, setting the field to a
+	// different value (#719). Equal values (same type and value) are
+	// silent, and so is a value no match captured (a default, set, let
+	// or macro value), one the output holds anyway, and a value only the
+	// group's functions changed when they ran again on the merged record.
+	RuleMergeWithLast = "merge-with-last"
 	// RuleAllowlist: a template feature outside the template allowlist. A
 	// failure for a generated template, a warning for a human-made or
 	// human-edited one.
@@ -578,6 +601,8 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 		var data []*compiled.MatchMapping
 		var dataLines []*tmplLine
 		var dropped [][]string
+		var mergeDropped [][]compiled.MergeDrop
+		var overwritten [][]compiled.MergeOverwrite
 		var voidLines []*tmplLine
 		groups := map[*compiler.CompiledGroup]bool{}
 		for _, m := range lm.Matches {
@@ -597,6 +622,8 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 			data = append(data, m)
 			dataLines = append(dataLines, tl)
 			dropped = append(dropped, d.Dropped)
+			mergeDropped = append(mergeDropped, d.MergeDropped)
+			overwritten = append(overwritten, d.MergeOverwritten)
 		}
 		var others []*tmplLine
 		for _, u := range unused[i] {
@@ -636,6 +663,26 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 		for k, drop := range dropped {
 			if len(drop) > 0 {
 				at(dataLines[k], RuleDroppedMatch, fmt.Sprintf("the %s %s captured on this line never %s the output: the record already had %s from an earlier line (TTP keeps the first), or the record was dropped; start a new record on this line or capture it in a group of its own", plural(len(drop), "value of", "values of"), quoteAll(drop), plural(len(drop), "reaches", "reach"), plural(len(drop), "it", "them")))
+			}
+		}
+		// Rule 8 for a "**" path (#708): a record's captured value that
+		// the merge into the dict at the path dropped, because the dict
+		// already held a different one.
+		for k, drops := range mergeDropped {
+			for _, d := range drops {
+				at(dataLines[k], RuleMergeDropped, mergeDroppedMessage(d, capturedText(line, data[k], d.Var)))
+			}
+		}
+		// Rule 8 for a "_" path (#715): a record's captured value that
+		// another record's merge into the same dict replaced.
+		for k, ows := range overwritten {
+			for _, o := range ows {
+				if o.WithLast {
+					// #719: a merge_with_last merge replaced it.
+					at(dataLines[k], RuleMergeWithLast, mergeWithLastMessage(o, capturedText(line, data[k], o.Var)))
+					continue
+				}
+				at(dataLines[k], RuleMergeOverwritten, mergeOverwrittenMessage(o, capturedText(line, data[k], o.Var)))
 			}
 		}
 		// Rule 6: every digit inside a digit-bearing token is captured, or
@@ -679,6 +726,73 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 			at(tl, RuleUncapturedDigits, fmt.Sprintf("digit-bearing token %q is not inside a captured variable", tok))
 		}
 	}
+}
+
+// mergeDroppedMessage says what a "**" merge dropped: the line's text the
+// value was captured from (text, "" when unknown), the field's path, the
+// value kept and the value dropped (the record's, after any function or
+// macro).
+func mergeDroppedMessage(d compiled.MergeDrop, text string) string {
+	src := fmt.Sprintf("%s captured on this line", d.Var)
+	if text != "" {
+		src = fmt.Sprintf("the text %s captured as %s on this line", valueText(text), d.Var)
+	}
+	return fmt.Sprintf("%s gives the record %s: %s, which never reaches the output: the group's path ends in \"**\", so its records merge into one dict, where %s already holds %s from an earlier record, and TTP keeps the first (kept %s, dropped %s); end the path in \"*\" to keep every record as a list item, give each record its own key with a dynamic path, or fix the sample if these values shouldn't differ",
+		src, d.Field, valueText(d.Dropped), d.Path, valueText(d.Kept), valueText(d.Kept), valueText(d.Dropped))
+}
+
+// mergeOverwrittenMessage says what a "_" merge replaced: the line's text
+// the value was captured from (text, "" when unknown), the field's path,
+// the value lost (the record's, after any function or macro), the value
+// that replaced it and, when another record changed it again, the
+// output's.
+func mergeOverwrittenMessage(o compiled.MergeOverwrite, text string) string {
+	src := fmt.Sprintf("%s captured on this line", o.Var)
+	if text != "" {
+		src = fmt.Sprintf("the text %s captured as %s on this line", valueText(text), o.Var)
+	}
+	output := ""
+	if valueText(o.Output) != valueText(o.By) {
+		output = fmt.Sprintf(", and the output has %s", valueText(o.Output))
+	}
+	return fmt.Sprintf("%s gives the record %s: %s, which never reaches the output: another record of a group whose path ends in \"_\" merged into the same dict, which keeps the last value, and replaced it at %s (lost %s, replaced by %s%s); give the group a name other than \"_\" so each record keeps its values (a name ending in \"*\" keeps a list of them; \"_*\" still merges), or a dynamic path, capture the field under another name, or fix the sample if these values shouldn't differ",
+		src, o.Field, valueText(o.Lost), o.Path, valueText(o.Lost), valueText(o.By), output)
+}
+
+// mergeWithLastMessage is merge-with-last's message for o (#719), in
+// mergeOverwrittenMessage's form.
+func mergeWithLastMessage(o compiled.MergeOverwrite, text string) string {
+	src := fmt.Sprintf("%s captured on this line", o.Var)
+	if text != "" {
+		src = fmt.Sprintf("the text %s captured as %s on this line", valueText(text), o.Var)
+	}
+	output := ""
+	if valueText(o.Output) != valueText(o.By) {
+		output = fmt.Sprintf(", and the output has %s", valueText(o.Output))
+	}
+	return fmt.Sprintf("%s gives the record %s: %s, which never reaches the output: a later line of a parent group matched again after one of that group's child groups, so TTP merged that line's record into the dict holding this value (merge_with_last), which keeps the last value, and replaced it at %s (lost %s, replaced by %s%s); capture the later line under another name or in a group of its own, start a new record on it, or fix the sample if these values shouldn't differ",
+		src, o.Field, valueText(o.Lost), o.Path, valueText(o.Lost), valueText(o.By), output)
+}
+
+// capturedText is the text of line that m captured as variable name, or
+// "" when m has no span for it.
+func capturedText(line string, m *compiled.MatchMapping, name string) string {
+	r := m.Variables[name]
+	if r == nil || r.StartCol < 0 || r.EndCol > len(line) || r.StartCol > r.EndCol {
+		return ""
+	}
+	return line[r.StartCol:r.EndCol]
+}
+
+// valueText is v as Python's json.dumps writes it, which tells a string
+// from a number ("5" and 5) and a whole float from an int (5.0 and 5), or
+// as Go prints it when it has no JSON form.
+func valueText(v interface{}) string {
+	s, err := pyjson.Dumps(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return s
 }
 
 // literalMatch reports whether match m of line holds its template line's

@@ -38,6 +38,12 @@ func TestExportBundleRecord(t *testing.T) {
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Fatalf("an unconfirmed export wrote %s: %v", out, err)
 	}
+	// #677: --raise to incompatible of the revision the classifier calls
+	// incompatible already confirms it (a dry run, so nothing is written).
+	r = runIn(t, root, "", "export", "bundle", "--out", out, "--dry-run", "--raise", flag[1]+"=incompatible", "example-os")
+	if r.code != 0 || !strings.Contains(r.stdout, "2.0.0: an incompatible change, confirmed") || strings.Contains(r.stdout, "raised by a person") {
+		t.Fatalf("raised to incompatible, incompatible already: %+v", r)
+	}
 	// The module alone confirms nothing.
 	r = runIn(t, root, "", "export", "bundle", "--out", out, "--record", "--confirm-incompatible", "example-os-show-arp", "example-os")
 	if r.code == 0 {

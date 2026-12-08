@@ -33,6 +33,9 @@ import (
 // under another list, whose every entry holds an instance of it (a
 // subinterface 0 of each interface, say).
 func (w *walker) recordsSpread(entry *yang.Entry) bool {
+	if w.oneInstance {
+		return false
+	}
 	if w.dynamic {
 		return true
 	}
@@ -257,22 +260,63 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 			es := s
 			if records {
 				es.item = indices[i]
+				es.noLine = w.litTuple(indices[i], c.paths)
+			}
+			this, that := strconv.Itoa(indices[i]), strconv.Itoa(first)
+			if k := w.keyed; k == nil && (!records || w.oneInstance) {
+				// An entry of a list in the data: at the repeating entry's
+				// line for the constraint's first leaf, or none, never the
+				// line of the record holding the list (#733 review L3).
+				leaf := c.paths[0]
+				es.ent, es.entField = entries[i], leaf[len(leaf)-1]
+				for _, step := range leaf[:len(leaf)-1] {
+					es.entPath = append(es.entPath, PathStep{Key: step, Index: -1})
+				}
+			}
+			if k := w.keyed; k != nil && !records {
+				// A dynamic map's entries (#713): at the repeating
+				// entry's line for the constraint's first leaf, or none,
+				// each entry named by its key.
+				leaf := c.paths[0]
+				es.ent, es.entField = k.origs[indices[i]], leaf[len(leaf)-1]
+				for _, step := range leaf[:len(leaf)-1] {
+					es.entPath = append(es.entPath, PathStep{Key: step, Index: -1})
+				}
+				es.noLine = es.ent == nil
+				es.secondary = w.keyedCopy
+				this, that = "'"+k.labels[indices[i]]+"'", "'"+k.labels[first]+"'"
+			}
+			var label string
+			if k := w.keyed; k != nil && !records {
+				label = k.labels[indices[i]]
 			}
 			if !records && w.v.StrictListKeys {
-				w.fail(es, listName, fmt.Sprintf("List '%s' entry %d repeats the %s of entry %d: %s", listName, indices[i], c.what, first, desc)+es.inItem())
+				e := w.newError(es, listName, fmt.Sprintf("List '%s' entry %s repeats the %s of entry %s: %s", listName, this, c.what, that, desc)+es.inItem())
+				e.leaves, e.list, e.rep = c.paths, entry, data
+				if label != "" {
+					e.entries = []string{label}
+				}
+				w.res.Valid = false
+				w.res.Errors = append(w.res.Errors, e)
 				continue
 			}
 			if count == nil {
 				count = w.dupCounter(es, listName, c.what, records)
+				count.warning.leaves, count.warning.list, count.warning.rep = c.paths, entry, data
 			}
 			if count.dups == 0 {
-				if records {
+				if records && w.oneInstance {
+					count.first = fmt.Sprintf("entry %d repeats entry %d, %s", indices[i], first, desc)
+				} else if records {
 					count.first = fmt.Sprintf("item %d repeats item %d, %s", indices[i], first, desc)
 				} else {
-					count.first = fmt.Sprintf("entry %d repeats entry %d, %s", indices[i], first, desc) + es.inItem()
+					count.first = fmt.Sprintf("entry %s repeats entry %s, %s", this, that, desc) + es.inItem()
 				}
 			}
 			count.dups++
+			if label != "" {
+				count.warning.entries = append(count.warning.entries, label)
+			}
 		}
 		if count != nil {
 			count.total += len(entries)
@@ -315,6 +359,11 @@ func (w *walker) finishDupWarnings() {
 	for _, id := range w.dupOrder {
 		c := w.dups[id]
 		listName := id[0][strings.LastIndex(id[0], "/")+1:]
+		if id[2] == "records" && w.oneInstance {
+			c.warning.Message = fmt.Sprintf("%d of %d entries of list '%s' in the output repeat the %s of an earlier entry (first: %s); YANG requires them to differ",
+				c.dups, c.total, listName, id[1], c.first)
+			continue
+		}
 		if id[2] == "records" {
 			c.warning.Message = fmt.Sprintf("%d of %d records repeat the %s of an earlier record (first: %s); if the records are entries of one list instance, YANG requires them to differ",
 				c.dups, c.total, id[1], c.first)

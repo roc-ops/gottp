@@ -48,10 +48,62 @@ type Runtime struct {
 	yangValidator     *yang.Validator
 	validationResults map[string]*yang.ValidationResult // group name -> validation result
 	yangValidated     map[*compiler.CompiledGroup]bool  // groups with a validation result in this parse
-	keyFields         map[string][]string               // group name -> key field names (from keys= attribute)
-	recordedVars      map[string]interface{}            // global recorded variables (from record() function)
-	cerberus          *cerberusCache                    // the Cerberus schemas this parse checked
-	lookupOrders      *lookupOrderCache                 // the lookups' written key orders, for rlookup and gpvlookup
+	// yangCanon maps a map YANG validated (a copy, a merged dict's view)
+	// to the map in the results it stands for (canonOf).
+	yangCanon mapTable[map[string]interface{}]
+	// yangRestored holds, per copy of a record YANG validates, the path
+	// values put back into it, and yangDynKeys the maps a dynamic path
+	// segment made (yang_pathvars.go).
+	yangRestored mapTable[[]string]
+	// yangHeld holds, per record YANG validates, the path values not put
+	// back because it holds a field of that name (isHeldPathValue).
+	yangHeld     mapTable[map[string]interface{}]
+	yangDynKeys  mapTable[*dynKeyMap]
+	yangDynEntry mapTable[*dynEntry]
+	// yangPathKeys maps a bound group to its path variables that are the
+	// key of a list above its node (yang.Validator.PathVarPlan).
+	yangPathKeys map[*compiler.CompiledGroup]yang.PathKeys
+	// yangPathLits maps a bound group to its literal path segments at a
+	// single-key list's key, with their keys in the output (#740).
+	yangPathLits map[*compiler.CompiledGroup][]yang.PathLit
+	// yangOwnKeys maps a bound group to its path's dynamic segments at
+	// the keys of the list it binds (ownKeySegs), once computed.
+	yangOwnKeys map[*compiler.CompiledGroup][]ownKeySeg
+	// yangPutBack holds, per copy of an output entry a check after the
+	// save validates, the key leaves put back into it from its path
+	// (putBackKeys).
+	yangPutBack mapTable[[]string]
+	// yangOwnLit caches, per bound group, whether its path ends in a
+	// literal key of the list it binds (ownLitLast).
+	yangOwnLit map[*compiler.CompiledGroup]bool
+	// yangInputs is, with per_input results, the number of inputs parsed
+	// (a count names its input when there are several).
+	yangInputs int
+	// yangOwnDyn holds the maps a bound group's last dynamic segment made,
+	// checked as the bound list's entries once every group has saved
+	// (checkOwnDyn), and yangOwnJobs each bound group's first results key.
+	yangOwnDyn []ownDyn
+	// yangOwnDynAt indexes yangOwnDyn by group and map, so noting one is
+	// constant time (#749).
+	yangOwnDynAt map[ownDynKey]bool
+	yangOwnJobs  map[*compiler.CompiledGroup]ownJob
+	// yangSavedIn holds, per bound group, the results roots it saved
+	// records in (noteSavedIn).
+	yangSavedIn map[*compiler.CompiledGroup]map[uintptr]bool
+	// yangNull holds the dicts with a "_" key a null segment of a group's
+	// path made, and nullChecks the checks of such keys pending
+	// (yang_nullkey.go).
+	yangNull mapTable[*nullKeyOwner]
+	// yangW records the saves into the results and the checks of the
+	// records, for the check after the save (yang_aftersave.go).
+	yangW         *yangWrites
+	yangWOff      bool // no group is bound: yangW records nothing
+	nullChecks    []*nullCheck
+	nullCheckSeen map[nullCheckKey]struct{}
+	keyFields     map[string][]string    // group name -> key field names (from keys= attribute)
+	recordedVars  map[string]interface{} // global recorded variables (from record() function)
+	cerberus      *cerberusCache         // the Cerberus schemas this parse checked
+	lookupOrders  *lookupOrderCache      // the lookups' written key orders, for rlookup and gpvlookup
 	// saveDatumVars saves the <vars name> tags of the datum being parsed
 	// in a results map; datumMatched calls it on the first match saved in
 	// each results map of the datum while datumVarsPending is set.
@@ -161,6 +213,10 @@ type Runtime struct {
 	// unknown.
 	sharedCycle bool
 	resultRoots func() []interface{}
+	// afterRoots are the parse's results maps (one per input, per_input),
+	// in input order, which checkAfterSave walks to the governed places
+	// (yang_governed.go).
+	afterRoots func() []afterRoot
 	// sharedCopies are the parse's copies of lookup table values and
 	// template variables' values, shared by every record that holds one
 	// (match.SharedCopies, shareCopy); nil on a Runtime not made by
@@ -1053,6 +1109,13 @@ type yangJob struct {
 	// incomplete reports the records that hold only some of their data
 	// (yang.Validator.ValidateRecords); nil when all are complete.
 	incomplete func(item int) bool
+	// secondary reports the fields whose findings may be dropped as
+	// copies of another check's (yang.RecordOptions.Secondary); nil for
+	// none.
+	secondary func(item int, field string) bool
+	// nesting is how deep the group is in its template
+	// (yang.RecordOptions.Nesting).
+	nesting int
 }
 
 // validateYANG runs the YANG validations of one top group's result. With
@@ -1062,11 +1125,39 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		return
 	}
 	for _, j := range jobs {
+		if _, ok := r.yangOwnJobs[j.group]; !ok {
+			if r.yangOwnJobs == nil {
+				r.yangOwnJobs = map[*compiler.CompiledGroup]ownJob{}
+			}
+			r.yangOwnJobs[j.group] = ownJob{key: j.key, nesting: j.nesting}
+		}
 		// A top group's list entries are counted per place in the
 		// results (yang_counts.go), not here.
 		counted := j.key == j.group.Name && r.yangCounted[j.group]
-		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted}))
+		// A group whose path ends in a literal key of the list it binds:
+		// the map holding its entries is counted once every group has
+		// saved (checkOwnDyn), not its records here (#745).
+		counted = counted || slices.ContainsFunc(r.yangPathLits[j.group], func(l yang.PathLit) bool { return l.Own })
+		// A shaped group's container instances are checked in the
+		// results, after merges (yang_counts.go), not by counting the
+		// records; so are a child's of a bound group, in that group's
+		// records. Any other group's records are counted.
+		ls := r.yangListsOf()
+		_, shaped := ls.shaped[j.group]
+		shaped = shaped || ls.underBound[j.group]
+		o := yang.RecordOptions{
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathLits: r.yangPathLits[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}
+		r.checkOptions(&o, j.group)
+		res := r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, o)
+		if r.yangInput != "" && r.yangInputs > 1 {
+			// A count has no line: it names the input (#750 round 2).
+			for _, e := range res.Errors {
+				if e.IsCount() {
+					e.Message = countInput(e.Message, r.yangInput)
+				}
+			}
+		}
+		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], res)
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
 		}
@@ -1262,12 +1353,21 @@ type flatSaver struct {
 	notes       bool
 	placeholder bool
 	pathVals    pathValues
-	// yangRecs are the records YANG validates, as they were parsed: each
-	// saved record, a copy of one a "**" path merges (which the merge
-	// changes), and the record an itemized value came from. yangSM holds
+	// pathVars is the path variables YANG validates with the records (see
+	// takenPathValues).
+	pathVars []string
+	// litKeys is the key leaf each literal segment of the path fills
+	// (noteDynKeys, #740).
+	litKeys map[int]string
+	// yangRecs are the records YANG validates: each saved record as it
+	// was parsed, the map a "**" path merged records into as saved, once
+	// (merged), and the record an itemized value came from. yangSM holds
 	// their smRecords when source maps are on.
 	yangRecs []map[string]interface{}
 	yangSM   []*smRecord
+	// merged holds the maps a "**" path merged records into, which YANG
+	// validates in their place (#704).
+	merged yangMerges
 }
 
 // noteYANG adds rec, whose smRecord is smr, to the records YANG validates.
@@ -1287,6 +1387,10 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 		fs.static, _ = r.formPath(fs.segs, nil, vars)
 	}
 	fs.yang = r.yangValidator != nil && group.Attributes["yang"] != ""
+	if fs.yang {
+		fs.pathVars = r.pathVarsChecked(group, fs.segs, group.Attributes["yang"])
+		fs.litKeys = r.litKeysOf(r.yangPathLits[group])
+	}
 	fs.counts = r.countsPlaces(group, fs.segs)
 	fs.notes = r.notesPlaces()
 	return fs
@@ -1298,10 +1402,14 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 // fails where TTP raises saving it (saveCurElementsAt).
 func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error) {
 	parts := fs.static
+	var dynVals map[string]interface{}
 	if parts == nil {
 		var taken map[string]interface{}
 		if fs.yang {
-			taken = takenPathValues(fs.segs, m)
+			taken = takenPathValues(fs.segs, m, fs.pathVars)
+		}
+		if fs.r.yangValidator != nil {
+			dynVals = fs.r.pathVarValues(fs.segs, m, fs.vars)
 		}
 		var ok bool
 		if parts, ok = fs.r.formPath(fs.segs, m, fs.vars); !ok {
@@ -1313,17 +1421,48 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 		fs.pathVals.note(m, taken)
 	}
 	yrec := m
-	if fs.yang && parts[len(parts)-1].formatter == "**" {
-		// The merge updates m with the values already at the path.
+	merges := fs.yang && parts[len(parts)-1].formatter == "**"
+	if merges {
+		// The merge updates m with the values already at the path; when
+		// the map it merges into can't be found, YANG validates the
+		// record as it was parsed.
 		yrec = copyRecord(m)
-		fs.pathVals.note(yrec, fs.pathVals.of(m))
 	}
-	saved, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
-	if err == nil && fs.yang {
+	var snap mergeSnapshot
+	if merges {
+		snap = fs.merged.before(fs.group, lastMapAt(fs.results, parts))
+	}
+	pre := fs.r.nullKeysBefore(fs.results, parts, m)
+	saved, err := saveAt(fs.results, parts, m, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder, fs.r.writes(), fs.group)
+	noteYANG := err == nil && fs.yang
+	if noteYANG && merges && saved {
+		// YANG validates the map the record merged into, as saved, once
+		// (yangMerges, #704).
+		if into := lastMapAt(fs.results, parts); into != nil {
+			yrec, noteYANG = fs.merged.add(fs.group, into, snap, yrec, smr)
+		}
+	}
+	if noteYANG {
+		if merges {
+			fs.pathVals.note(yrec, fs.pathVals.of(m))
+		}
 		fs.noteYANG(yrec, smr)
 	}
+	if saved {
+		fs.r.noteNullKeys(fs.group, fs.group.Name, fs.group.Attributes["yang"], fs.results, parts, smr, pre)
+		fs.r.noteAfterPlace(fs.group, fs.group.Name, fs.group.Attributes["yang"], 0, fs.results, fs.segs, parts)
+		if fs.yang {
+			fs.r.noteNullInto(fs.group, fs.results, parts, m, yrec)
+		}
+		var bound []boundPath
+		if fs.yang {
+			bound = []boundPath{{g: fs.group, n: len(fs.segs), key: fs.group.Name}}
+			fs.r.noteSavedIn(fs.group, fs.results)
+		}
+		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, bound, fs.litKeys)
+	}
 	if saved && fs.notes {
-		fs.r.noteYANGPlace(fs.group, fs.results, parts, fs.counts, fs.placeholder)
+		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)
 	}
 	return err == nil, err
 }
@@ -1356,7 +1495,7 @@ func (fs *flatSaver) saveNonDict(value interface{}, smr *smRecord) (bool, error)
 			return false, nil
 		}
 	}
-	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
+	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder, fs.r.writes(), fs.group)
 	return err == nil, err
 }
 
@@ -1372,7 +1511,10 @@ func (fs *flatSaver) saveItem(value interface{}, smr *smRecord) (bool, error) {
 		return false, nil
 	}
 	parts[len(parts)-1].formatter = "*"
-	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder)
+	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder, fs.r.writes(), fs.group)
+	if err == nil {
+		fs.r.noteItem(fs.group, fs.results, parts, value)
+	}
 	return err == nil, err
 }
 
@@ -1552,8 +1694,9 @@ func (r *Runtime) finishFlat(group *compiler.CompiledGroup, pl *groupPipeline, f
 
 	var jobs []yangJob
 	if fs.yang && len(fs.yangRecs) > 0 {
+		fs.merged.finish(r)
 		jobs = append(jobs, yangJob{key: group.Name, path: group.Attributes["yang"], name: group.Name, group: group,
-			data: fs.pathVals.restoreAll(fs.yangRecs), loc: yangLocator(fs.yangSM)})
+			data: oneMerged(r, fs.merged, group, r.restoreAll(fs.pathVals, fs.yangRecs), fs.yangRecs), loc: yangLocator(fs.yangSM), secondary: fs.merged.secondary(r, group, fs.yangRecs)})
 	}
 
 	if pl.itemizes {

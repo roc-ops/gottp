@@ -3,6 +3,26 @@
  * Loads and initializes the Go WebAssembly module
  */
 
+// MODULE_STEPS are the engine steps that check parsers and so take the
+// module folder a person loaded, for the parsers bound to a standard YANG
+// model (#633).
+const MODULE_STEPS = new Set(['engineApprove', 'engineApproveTemplate', 'engineExportBundle']);
+
+// MODULE_FILE_RE is a standard module's file name: <module>@<revision>.yang.
+const MODULE_FILE_RE = /^[A-Za-z_][A-Za-z0-9_.-]*@[0-9]{4}-[0-9]{2}-[0-9]{2}\.yang$/;
+
+function sameBytes(a, b) {
+    if (a.length !== b.length) {
+        return false;
+    }
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 class GottpWasmBridge {
     /**
      * buildStamp is the editor's build stamp: the v parameter of a script
@@ -32,6 +52,49 @@ class GottpWasmBridge {
         this.gottp = null;
         this.initialized = false;
         this.initPromise = null;
+        // A module folder a person loaded for the parsers bound to a
+        // standard YANG model ("<module>@<revision>.yang" → Uint8Array):
+        // held in memory only, passed to every check, never saved.
+        this.modules = null;
+    }
+
+    /**
+     * setModules holds a module folder in memory for the checks of parsers
+     * bound to a standard YANG model (#633); null or {} forgets it. It is
+     * never written anywhere: the engine reads it after the library's own
+     * yang/ folder, and only a copy with the pinned sha256 is used.
+     */
+    setModules(files) {
+        this.modules = files && Object.keys(files).length ? files : null;
+    }
+
+    /**
+     * moduleFolder turns the files of a folder a person picked
+     * ([{path, name, bytes}]) into a module folder: its
+     * <module>@<revision>.yang files by name. Two files of one name with
+     * different content (in subfolders) are an error naming both paths,
+     * never last-wins. {files, error}.
+     */
+    static moduleFolder(entries) {
+        const files = {};
+        const from = {};
+        for (const e of entries || []) {
+            if (!MODULE_FILE_RE.test(e.name)) {
+                continue;
+            }
+            const prev = files[e.name];
+            if (prev && !sameBytes(prev, e.bytes)) {
+                return { files: null, error: `${from[e.name]} and ${e.path} are both ${e.name}, with different content: a module folder holds one copy of each module revision. Remove one, or load a folder that holds only the copy to check against` };
+            }
+            files[e.name] = e.bytes;
+            from[e.name] = from[e.name] || e.path;
+        }
+        return { files, error: '' };
+    }
+
+    /** moduleNames lists the loaded module folder's files, sorted. */
+    moduleNames() {
+        return this.modules ? Object.keys(this.modules).sort() : [];
     }
 
     /**
@@ -583,7 +646,7 @@ class GottpWasmBridge {
         if (!this.initialized) {
             await this.init();
         }
-        return this.stepOut(this.gottp.engineWriteback(files, changes, JSON.stringify(reads), JSON.stringify(options)));
+        return this.stepOut(this.gottp.engineWriteback(files, changes, JSON.stringify(reads), JSON.stringify(options), this.modules || undefined));
     }
 
     /** engineLoad: the library's identity, digest and parser tree. */
@@ -593,18 +656,18 @@ class GottpWasmBridge {
 
     /** engineTest: the test runner over the library (library.Test). */
     engineTest(files, options = {}) {
-        return this.engineCall('engineTest', files, JSON.stringify(options));
+        return this.engineCall('engineTest', files, JSON.stringify(options), this.modules || undefined);
     }
 
     /** engineCheck: every test case of one parser ((*parser.Parser).Check). */
     engineCheck(files, parserDir) {
-        return this.engineCall('engineCheck', files, parserDir);
+        return this.engineCall('engineCheck', files, parserDir, this.modules || undefined);
     }
 
     /** engineParse: gate 1 and gate 2 on one sample text ((*parser.Parser).Parse). */
     engineParse(files, parserDir, sampleName, sampleText, expectEmpty = false) {
         const text = sampleText instanceof Uint8Array ? sampleText : new TextEncoder().encode(sampleText);
-        return this.engineCall('engineParse', files, parserDir, sampleName, text, !!expectEmpty);
+        return this.engineCall('engineParse', files, parserDir, sampleName, text, !!expectEmpty, this.modules || undefined);
     }
 
     /**
@@ -618,7 +681,7 @@ class GottpWasmBridge {
         for (const [name, text] of Object.entries(inputs || {})) {
             enc[name] = text instanceof Uint8Array ? text : new TextEncoder().encode(text);
         }
-        return this.engineCall('engineParseInputs', files, parserDir, sampleName, enc, JSON.stringify(expectEmptyInputs || []));
+        return this.engineCall('engineParseInputs', files, parserDir, sampleName, enc, JSON.stringify(expectEmptyInputs || []), this.modules || undefined);
     }
 
     /**
@@ -662,7 +725,10 @@ class GottpWasmBridge {
         if (!this.initialized) {
             await this.init();
         }
-        const out = this.gottp[name](files, JSON.stringify(options));
+        // The steps that check bound parsers get the loaded module folder.
+        const out = MODULE_STEPS.has(name)
+            ? this.gottp[name](files, JSON.stringify(options), this.modules || undefined)
+            : this.gottp[name](files, JSON.stringify(options));
         return this.stepOut(out);
     }
 

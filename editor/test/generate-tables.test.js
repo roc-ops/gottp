@@ -34,7 +34,8 @@ const dataLines = tpl => body(tpl).split('\n').filter(l => /\{\{/.test(l));
 /** groupNames is the data groups' names, in order. */
 const groupNames = tpl => [...body(tpl).matchAll(/^<group name="([^"*]+)\*?">$/gm)].map(m => m[1]);
 /** literals is the literal words of a data line (text outside its variables). */
-const literals = line => line.replace(/\{\{[^}]*\}\}/g, ' ').split(/\s+/).filter(Boolean);
+// (A variable ends at the first " }}": its re() may hold "{1}".)
+const literals = line => line.replace(/\{\{.*?\}\}/g, ' ').split(/\s+/).filter(Boolean);
 
 async function check(bridge, samples, tpl) {
     return gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
@@ -68,14 +69,20 @@ const IF_STATUS = [
 ].join('\n');
 const IF_COLUMNS = ['port', 'name', 'status', 'vlan', 'duplex', 'speed', 'type'];
 
-test('a one-line header slices its rows at the header cells: one group, one line, no colN (#513)', () => {
+test('a one-line header slices its rows at the header cells: one group, one line per Type word count, no colN (#513)', () => {
     const tpl = gc.heuristicTemplate(IF_STATUS);
     assert.deepEqual(groupNames(tpl), ['ports'], tpl);
+    // Name and Type both touch a neighbour ("Half Duplex 2950-S
+    // notconnect", "auto 10/100BaseTX"): Name takes any word count, Type
+    // has a line per word count (one or two), so a line reads a row one
+    // way only (#513).
     const lines = dataLines(tpl);
-    assert.equal(lines.length, 1, tpl);
-    assert.deepEqual(vars(lines[0]), IF_COLUMNS, tpl);
-    // No data value is written as a literal, and no name is a value or colN.
-    assert.deepEqual(literals(lines[0]), [], tpl);
+    assert.equal(lines.length, 2, tpl);
+    lines.forEach(l => {
+        assert.deepEqual(vars(l), IF_COLUMNS, tpl);
+        // No data value is written as a literal, and no name is a value or colN.
+        assert.deepEqual(literals(l), [], tpl);
+    });
     assert.doesNotMatch(tpl, /\{\{ col\d|rows_\d|ORPHRASE/, tpl);
 });
 

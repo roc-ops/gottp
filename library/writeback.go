@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing/fstest"
+	"time"
 
 	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/parser"
@@ -50,7 +51,8 @@ import (
 // version of the command written with the same tags, or the confirmation;
 // a new acceptance whose value is in a template, revision or command file
 // another version uses needs every such version written with the same
-// acceptance, or the confirmation.
+// acceptance, or the confirmation, and so does removing or changing an
+// acceptance other versions use (scope parser, or of a shared file).
 //
 // Files outside the parser folders are returned as they are, except the
 // root guard.yaml, whose scopes are mapped back. A published schema
@@ -75,6 +77,7 @@ func Writeback(fsys fs.FS, files []parser.File, opts ...WritebackOptions) ([]par
 		o.NewNumber = o.NewNumber || x.NewNumber
 		o.checkWriters = o.checkWriters || x.checkWriters
 		o.noClaims = o.noClaims || x.noClaims
+		o.YANGDirs = append(o.YANGDirs, x.YANGDirs...)
 	}
 	a := assemble(fsys)
 	if len(a.problems) > 0 && !o.InMemory {
@@ -157,10 +160,15 @@ type WritebackOptions struct {
 	// version the write doesn't write alike: the writing versions get
 	// their own number (NewNumber's second pass).
 	noClaims bool
+	// YANGDir is TestOptions.YANGDir: a module folder a person supplies,
+	// which the shared-change rule's checks of parsers bound to a
+	// standard YANG model read after the library's yang/ folder. Never
+	// written.
+	YANGDirs []fs.FS
 }
 
 func newWriteback(a *assembly, o WritebackOptions) *writeback {
-	return &writeback{a: a, opts: o, docs: map[string]*doc{}, alloc: map[string]map[int]bool{}, written: map[string][]byte{}, entries: map[string]TemplateEntry{}, tags: map[string]map[string]string{}, guardVals: map[string]map[string]bool{}, claims: map[string]*claim{}}
+	return &writeback{a: a, opts: o, docs: map[string]*doc{}, alloc: map[string]map[int]bool{}, written: map[string][]byte{}, entries: map[string]TemplateEntry{}, tags: map[string]map[string]string{}, guardVals: map[string]map[string]bool{}, claims: map[string]*claim{}, cmdGuards: map[string]*cmdGuard{}, directGuards: map[string]bool{}}
 }
 
 // claim is a shared template or draft revision this write changes in
@@ -186,6 +194,12 @@ type writeback struct {
 	// guardVals are the "<kind>\x00<value>" pairs each written parser's
 	// guard.yaml accepts, by view parser folder.
 	guardVals map[string]map[string]bool
+	// cmdGuards are the command guard.yaml files the write changes, by
+	// command folder: every written version's acceptances are merged.
+	cmdGuards map[string]*cmdGuard
+	// directGuards are the command folders whose guard.yaml the write
+	// carries as it is, not through a version's view.
+	directGuards map[string]bool
 	// docs are the YAML files the writes change, by library path.
 	docs map[string]*doc
 	// alloc are the template ("<command dir>/t") and revision ("<command
@@ -226,6 +240,11 @@ func (w *writeback) run(files []parser.File) ([]parser.File, error) {
 			groups[dir] = append(groups[dir], f)
 			continue
 		}
+		if parts := strings.Split(f.Path, "/"); len(parts) == 4 && parts[1] == CommandsDir && parts[3] == GuardFile {
+			// A command's guard.yaml written as it is: a version's
+			// guard.yaml in the same write is refused (finishGuards).
+			w.directGuards[path.Dir(f.Path)] = true
+		}
 		if f.Path == GuardFile && f.Data != nil {
 			data, err := w.rootGuard(f.Data)
 			if err != nil {
@@ -259,6 +278,9 @@ func (w *writeback) run(files []parser.File) ([]parser.File, error) {
 		if err := w.emit(in); err != nil {
 			return nil, err
 		}
+	}
+	if err := w.finishGuards(); err != nil {
+		return nil, err
 	}
 	if err := w.wideRefusal(); err != nil {
 		return nil, err
@@ -334,10 +356,16 @@ type intent struct {
 	// curT, curEntry and curS are the template, its templates.yaml entry
 	// and the revision the parser has now; desT, desProv and desS what
 	// the write wants.
-	curT, desT  []byte
-	curEntry    TemplateEntry
-	desProv     parser.Provenance
-	curS, desS  []byte
+	curT, desT []byte
+	curEntry   TemplateEntry
+	desProv    parser.Provenance
+	curS, desS []byte
+	// curB and desB are the binding to a standard YANG model the parser
+	// has now and the one the write wants (its manifest's binding); nil
+	// for none. binding is the number desB gets: a binding number never
+	// changes once written, so a different binding is another number.
+	curB, desB  []parser.StandardModule
+	binding     int
 	template    int
 	schema      int
 	writeT      bool
@@ -347,6 +375,8 @@ type intent struct {
 	listDoc     *doc
 	listPath    string
 	hadTemplate bool
+	// bindErr is why bindings.yaml can't be read.
+	bindErr error
 }
 
 func (w *writeback) intent(vdir string, files []parser.File) (*intent, error) {
@@ -400,6 +430,15 @@ func (w *writeback) intent(vdir string, files []parser.File) (*intent, error) {
 	}
 	if in.p.schema != 0 {
 		in.curS, _ = fs.ReadFile(w.a.fsys, fmt.Sprintf("%s/%s/%d.yang", in.cdir, SchemaDir, in.p.schema))
+	}
+	if in.p.binding != 0 {
+		if c := w.a.commands[in.plat+"/"+in.stem]; c != nil {
+			in.curB = c.bindingsOf()[in.p.binding].Modules
+		}
+	}
+	in.desB = in.curB
+	if in.m != nil {
+		in.desB = in.m.Binding
 	}
 	in.desT, in.desProv, in.desS = in.curT, in.curEntry.Provenance, in.curS
 	if tmpl != nil {
@@ -477,6 +516,9 @@ func (w *writeback) resolve(intents []*intent) {
 		byDir[in.vdir] = in
 	}
 	for _, in := range intents {
+		w.resolveBinding(in)
+	}
+	for _, in := range intents {
 		n := in.p.schema
 		switch {
 		case in.desS == nil:
@@ -533,6 +575,48 @@ func (w *writeback) resolve(intents []*intent) {
 		}
 		w.entries[fmt.Sprintf("%s/%d", in.cdir, in.template)] = entry
 	}
+}
+
+// resolveBinding decides the number of the binding a written parser
+// points at. A binding number never changes once written: the parser
+// keeps its number while its binding is the same, takes the number of an
+// identical binding the command has (or this write has numbered), and
+// otherwise the command's next number, a new entry in bindings.yaml. No
+// entry is ever changed or removed, so no other software version moves.
+func (w *writeback) resolveBinding(in *intent) {
+	switch {
+	case len(in.desB) == 0:
+		in.binding = 0
+		return
+	case in.p.binding != 0 && parser.SameBinding(in.desB, in.curB):
+		in.binding = in.p.binding
+		return
+	}
+	path := in.cdir + "/" + BindingsFile
+	d, err := w.load(path, func(b []byte) (any, error) { return ParseBindingsConfig(b) })
+	if err != nil {
+		in.bindErr = err
+		return
+	}
+	if d == nil {
+		d = &doc{value: &BindingsConfig{}}
+		w.docs[path] = d
+	}
+	bc := d.value.(*BindingsConfig)
+	next := 1
+	for _, n := range sortedNumbers(bc.Bindings) {
+		if parser.SameBinding(bc.Bindings[n].Modules, in.desB) {
+			in.binding = n
+			return
+		}
+		next = max(next, n+1)
+	}
+	if bc.Bindings == nil {
+		bc.Bindings = map[int]Binding{}
+	}
+	bc.Bindings[next] = Binding{Modules: parser.SortedBinding(in.desB)}
+	d.changed = true
+	in.binding = next
 }
 
 // identical returns the number of a template (kind "t") or revision
@@ -681,8 +765,14 @@ func (w *writeback) checkEntries(intents []*intent) error {
 // emit writes one parser's files and updates its command's and version's
 // YAML files.
 func (w *writeback) emit(in *intent) error {
+	if len(in.desB) > 0 && in.desS != nil {
+		return fmt.Errorf("%s: the parser has a %s and a binding to a standard YANG model: a software version uses the command's own schema or a binding, never both", in.vdir, parser.SchemaFile)
+	}
+	if in.bindErr != nil {
+		return in.bindErr
+	}
 	old := in.p
-	p := &assembledParser{platform: in.plat, version: in.folder, stem: in.stem, template: in.template, schema: in.schema}
+	p := &assembledParser{platform: in.plat, version: in.folder, stem: in.stem, template: in.template, schema: in.schema, binding: in.binding}
 	if in.writeS {
 		w.put(fmt.Sprintf("%s/%s/%d.yang", in.cdir, SchemaDir, in.schema), in.desS)
 		if err := w.recordBasedOn(in); err != nil {
@@ -773,18 +863,18 @@ func (w *writeback) emit(in *intent) error {
 	if vl.Commands == nil {
 		vl.Commands = map[string]VersionCommand{}
 	}
-	if want := (VersionCommand{Template: in.template, Schema: in.schema}); vl.Commands[in.stem] != want {
+	if want := (VersionCommand{Template: in.template, Schema: in.schema, Binding: in.binding}); vl.Commands[in.stem] != want {
 		vl.Commands[in.stem] = want
 		in.listDoc.changed = true
 	}
 
-	// Last, with the files it may name written: the guard.yaml.
+	// Last, with the files it may name written: the guard.yaml, merged
+	// with the other written versions' when every version is emitted
+	// (finishGuards).
 	if hasGuard {
-		data, err := w.commandGuard(in, old, p, guardData)
-		if err != nil {
+		if err := w.commandGuard(in, old, p, guardData); err != nil {
 			return err
 		}
-		w.put(in.cdir+"/"+GuardFile, data)
 	}
 	return nil
 }
@@ -919,7 +1009,8 @@ func (w *writeback) rootGuard(data []byte) ([]byte, error) {
 }
 
 // commandGuard maps a parser's guard.yaml as written to the view back to
-// its command's guard.yaml: the acceptances of the command's other
+// its command's guard.yaml, recording it for finishGuards, which merges
+// the command's written versions: the acceptances of the command's other
 // software versions are kept, and the parser's own are replaced. An
 // acceptance the command's guard.yaml has already keeps its scope (one of
 // scope parser there covers every software version). A new one of scope
@@ -929,34 +1020,74 @@ func (w *writeback) rootGuard(data []byte) ([]byte, error) {
 // when no other software version uses that file, or every one that does
 // accepts the value in this write too, or the write is confirmed
 // command-wide. A new acceptance of a shared file is held to the same
-// rule.
-func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byte) ([]byte, error) {
+// rule. One of manifest.yaml stands for the existing command.yaml or
+// templates.yaml acceptances of its kind and value, and keeps their
+// files (#703); only a new value goes to command.yaml.
+func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byte) error {
 	cdir := p.commandDir()
 	gf, err := guard.ParseFile(data)
 	if err != nil {
-		return nil, fmt.Errorf("%s/%s: %w", cdir, GuardFile, err)
+		return fmt.Errorf("%s/%s: %w", cdir, GuardFile, err)
 	}
-	out := &guard.GuardFile{FormatVersion: guard.FormatVersion}
-	seen := map[[3]string]bool{}
-	add := func(acc guard.Acceptance) {
-		k := [3]string{acc.Scope, acc.Kind, acc.Value}
-		if !seen[k] {
-			seen[k] = true
-			out.Accepted = append(out.Accepted, acc)
+	cg := w.cmdGuards[cdir]
+	if cg == nil {
+		cg = &cmdGuard{had: map[[3]string]guard.Acceptance{}}
+		cur, err := fs.ReadFile(w.a.fsys, cdir+"/"+GuardFile)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("%s/%s: %w", cdir, GuardFile, err)
+		default:
+			// One that reads but doesn't parse (an entry twice, an
+			// unknown kind, another format_version) is refused: written
+			// over, every acceptance in it would be lost.
+			prev, err := guard.ParseFile(cur)
+			if err != nil {
+				return fmt.Errorf("%s/%s doesn't parse, so a write can't keep its acceptances; fix it first: %w", cdir, GuardFile, err)
+			}
+			for _, acc := range prev.Accepted {
+				k := acceptanceKey(acc)
+				cg.had[k] = acc
+				cg.orig = append(cg.orig, acc)
+			}
+		}
+		w.cmdGuards[cdir] = cg
+	}
+	gw := &guardWrite{in: in, reach: map[[3]string]bool{}, recs: map[[3]string]guard.Acceptance{}}
+	for _, acc := range cg.orig {
+		if w.a.parsers[in.vdir] == nil {
+			break // a new software version: its view never held any
+		}
+		if acc.Scope == guard.ScopeLibrary || acc.Scope == guard.ScopeParser {
+			gw.reach[acceptanceKey(acc)] = true // the parser's view holds these
+			continue
+		}
+		// In the version's view before the write and after it: one that
+		// moves off a file (to a new template number, say) doesn't
+		// remove its acceptance, which another version may still use.
+		_, before := old.viewRel(acc.Scope)
+		_, after := p.viewRel(acc.Scope)
+		if before && after {
+			gw.reach[acceptanceKey(acc)] = true
 		}
 	}
-	had := map[[3]string]bool{}
-	if cur, err := fs.ReadFile(w.a.fsys, cdir+"/"+GuardFile); err == nil {
-		if prev, err := guard.ParseFile(cur); err == nil {
-			for _, acc := range prev.Accepted {
-				had[[3]string{acc.Scope, acc.Kind, acc.Value}] = true
-				if acc.Scope == guard.ScopeLibrary || acc.Scope == guard.ScopeParser {
-					continue // the parser's view holds these: its file has them
-				}
-				if _, mine := old.viewRel(acc.Scope); !mine {
-					add(acc)
-				}
-			}
+	had := func(acc guard.Acceptance) bool {
+		_, ok := cg.had[acceptanceKey(acc)]
+		return ok
+	}
+	// Two entries landing on one acceptance (a parser-scope one
+	// expanded onto a file, and that file's own, say) are one when they
+	// say the same; else the write is refused rather than one dropped.
+	var clash error
+	add := func(acc guard.Acceptance) {
+		k := acceptanceKey(acc)
+		prev, seen := gw.recs[k]
+		switch {
+		case !seen:
+			gw.recs[k] = acc
+			gw.order = append(gw.order, k)
+		case !sameDecision(prev, acc) && clash == nil:
+			clash = fmt.Errorf("%s/%s: two of its entries write the acceptance of %s %q %s differently (reason %q, accepted_by %q; reason %q, accepted_by %q): write them alike", in.vdir, parser.GuardFile, acc.Kind, acc.Value, scopeText(acc.Scope), prev.Reason, prev.AcceptedBy, acc.Reason, acc.AcceptedBy)
 		}
 	}
 	for _, acc := range gf.Accepted {
@@ -965,13 +1096,13 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 			add(acc) // misplaced: the guard reports it
 			continue
 		case guard.ScopeParser:
-			if had[[3]string{acc.Scope, acc.Kind, acc.Value}] {
+			if had(acc) {
 				add(acc)
 				continue
 			}
 			files, err := w.parserFiles(in, p)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			for _, rel := range files {
 				if !w.versionOwn(rel) && !strings.Contains(strings.ToLower(string(w.content(cdir+"/"+rel))), strings.ToLower(acc.Value)) {
@@ -987,15 +1118,251 @@ func (w *writeback) commandGuard(in *intent, old, p *assembledParser, data []byt
 			}
 			continue
 		}
+		if acc.Scope == parser.ManifestFile {
+			// The view shows command.yaml's and templates.yaml's
+			// acceptances as manifest.yaml (#703): an existing one
+			// keeps its own file, and only a new one goes to
+			// command.yaml.
+			if ms := manifestAcceptances(cg.orig, acc); len(ms) > 0 {
+				shown := ms[0]
+				shown.Scope = acc.Scope
+				for _, m := range ms {
+					a := acc
+					if sameDecision(acc, shown) {
+						a = m // as the view showed it: each kept as it was
+					}
+					a.Scope = m.Scope
+					add(a)
+				}
+				continue
+			}
+		}
 		acc.Scope = p.realRel(acc.Scope)
-		if !had[[3]string{acc.Scope, acc.Kind, acc.Value}] {
+		if !had(acc) {
 			if cw := w.mayAccept(in, p, acc.Scope, acc); cw != nil {
 				w.wide = append(w.wide, cw)
 			}
 		}
 		add(acc)
 	}
-	return encodeGuardFile(out)
+	if clash != nil {
+		return clash
+	}
+	cg.writes = append(cg.writes, gw)
+	return nil
+}
+
+// manifestAcceptances returns the acceptances of the library's command
+// guard.yaml (orig, in its order) that a view acceptance of manifest.yaml
+// stands for: those of command.yaml and templates.yaml with its kind and
+// value. The first is the one the view shows (commandGuardView keeps the
+// first of each).
+func manifestAcceptances(orig []guard.Acceptance, acc guard.Acceptance) []guard.Acceptance {
+	var out []guard.Acceptance
+	for _, o := range orig {
+		if (o.Scope == CommandFile || o.Scope == TemplatesFile) && o.Kind == acc.Kind && o.Value == acc.Value {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// cmdGuard is a command's guard.yaml in a write: as the library has it
+// (orig, and had by acceptanceKey), and what each software version
+// written makes of it.
+type cmdGuard struct {
+	orig   []guard.Acceptance
+	had    map[[3]string]guard.Acceptance
+	writes []*guardWrite
+}
+
+// guardWrite is one software version's guard.yaml as written: the
+// acceptances it writes (recs, in order), with scopes mapped to the
+// command folder, and the ones of the library's command guard.yaml its
+// view holds before and after the write (reach), which it keeps, changes
+// or removes.
+type guardWrite struct {
+	in    *intent
+	reach map[[3]string]bool
+	recs  map[[3]string]guard.Acceptance
+	order [][3]string
+}
+
+func acceptanceKey(acc guard.Acceptance) [3]string {
+	return [3]string{acc.Scope, acc.Kind, acc.Value}
+}
+
+// sameDecision reports whether two acceptances say the same: accepted_at
+// aside, as a timestamp is not a decision.
+func sameDecision(a, b guard.Acceptance) bool {
+	a.AcceptedAt, b.AcceptedAt = "", ""
+	return a == b
+}
+
+// earlier reports whether timestamp a is before b; one that doesn't
+// parse is after every one that does.
+func earlier(a, b string) bool {
+	ta, ea := time.Parse(time.RFC3339Nano, a)
+	tb, eb := time.Parse(time.RFC3339Nano, b)
+	switch {
+	case ea != nil || eb != nil:
+		return ea == nil && eb != nil
+	default:
+		return ta.Before(tb)
+	}
+}
+
+// guardDecision is what one version makes of an acceptance: keeps it as
+// it was, writes it as acc, or removes it.
+type guardDecision struct {
+	vdir          string
+	acc           guard.Acceptance
+	kept, removed bool
+}
+
+func (d guardDecision) describe() string {
+	switch {
+	case d.kept:
+		return d.vdir + " keeps it as it was"
+	case d.removed:
+		return d.vdir + " removes it"
+	}
+	return fmt.Sprintf("%s has reason %q, accepted_by %q", d.vdir, d.acc.Reason, d.acc.AcceptedBy)
+}
+
+func (d guardDecision) agrees(e guardDecision) bool {
+	return d.kept == e.kept && d.removed == e.removed && (d.kept || d.removed || sameDecision(d.acc, e.acc))
+}
+
+// finishGuards writes each command guard.yaml the write changes, merging
+// what every written software version makes of it (#673): every
+// version's acceptances are kept, and one version's change never changes
+// another's. An acceptance in more than one version's view (scope
+// parser, or of a file they share) is changed or removed only when every
+// written version that holds it changes or removes it alike (else the
+// write is refused, naming two that differ); and, as an added one is, it
+// reaches the versions that use it and aren't written (a
+// *CommandWideError, unless confirmed). Two versions adding the same
+// acceptance differently are refused. accepted_at alone is no
+// difference: the library's is kept, or the earliest written.
+func (w *writeback) finishGuards() error {
+	for _, cdir := range sortedNames(w.cmdGuards) {
+		cg := w.cmdGuards[cdir]
+		if w.directGuards[cdir] {
+			return fmt.Errorf("%s/%s: the write carries it as it is and through %s's %s too; write one or the other", cdir, GuardFile, cg.writes[0].in.vdir, parser.GuardFile)
+		}
+		conflict := func(k [3]string, a, b guardDecision) error {
+			return fmt.Errorf("%s/%s: %s and %s write the acceptance of %s %q %s differently (%s; %s): write them alike", cdir, GuardFile, a.vdir, b.vdir, k[1], k[2], scopeText(k[0]), a.describe(), b.describe())
+		}
+		// merged is the agreed acceptance of decisions that write it,
+		// with the earliest accepted_at.
+		merged := func(ds []guardDecision) guard.Acceptance {
+			acc := ds[0].acc
+			for _, d := range ds[1:] {
+				if earlier(d.acc.AcceptedAt, acc.AcceptedAt) {
+					acc.AcceptedAt = d.acc.AcceptedAt
+				}
+			}
+			return acc
+		}
+		var out []guard.Acceptance
+		for _, o := range cg.orig {
+			k := acceptanceKey(o)
+			var all, changes []guardDecision
+			for _, gw := range cg.writes {
+				r, wrote := gw.recs[k]
+				d := guardDecision{vdir: gw.in.vdir, acc: r}
+				switch {
+				case wrote && sameDecision(r, o):
+					d.kept = true
+				case gw.reach[k]:
+					d.removed = !wrote
+				case !wrote:
+					continue // not in its view
+				}
+				all = append(all, d)
+				if !d.kept {
+					changes = append(changes, d)
+				}
+			}
+			if len(changes) == 0 {
+				out = append(out, o)
+				continue
+			}
+			for _, d := range all {
+				if !d.agrees(changes[0]) {
+					return conflict(k, changes[0], d)
+				}
+			}
+			// The versions that use it and aren't written with it.
+			var missing []string
+			for _, dir := range w.sharers(w.writeOf(cg, changes[0].vdir).in, o.Scope) {
+				if w.writeOf(cg, dir) == nil {
+					missing = append(missing, dir)
+				}
+			}
+			if len(missing) > 0 {
+				what := "removing"
+				if !changes[0].removed {
+					what = "changing"
+				}
+				to := ""
+				if !changes[0].removed {
+					to = fmt.Sprintf(" (to reason %q, accepted_by %q)", changes[0].acc.Reason, changes[0].acc.AcceptedBy)
+				}
+				w.wide = append(w.wide, &CommandWideError{Command: cdir, Versions: missing, msg: fmt.Sprintf("%s/%s: %s the acceptance of %s %q %s%s for %s would change it for %s too, which use it: write it alike in each of them, or confirm that it applies command-wide", cdir, GuardFile, what, k[1], k[2], scopeText(k[0]), to, changes[0].vdir, strings.Join(missing, ", "))})
+			}
+			if !changes[0].removed {
+				out = append(out, merged(changes))
+			}
+		}
+		// The new ones, in the order first written.
+		var added [][3]string
+		news := map[[3]string][]guardDecision{}
+		for _, gw := range cg.writes {
+			for _, k := range gw.order {
+				if _, ok := cg.had[k]; ok {
+					continue
+				}
+				d := guardDecision{vdir: gw.in.vdir, acc: gw.recs[k]}
+				if prev := news[k]; len(prev) > 0 && !prev[0].agrees(d) {
+					return conflict(k, prev[0], d)
+				}
+				if news[k] == nil {
+					added = append(added, k)
+				}
+				news[k] = append(news[k], d)
+			}
+		}
+		for _, k := range added {
+			out = append(out, merged(news[k]))
+		}
+		data, err := encodeGuardFile(&guard.GuardFile{FormatVersion: guard.FormatVersion, Accepted: out})
+		if err != nil {
+			return err
+		}
+		w.put(cdir+"/"+GuardFile, data)
+	}
+	return nil
+}
+
+// scopeText words an acceptance's scope for a message.
+func scopeText(scope string) string {
+	if scope == guard.ScopeParser || scope == guard.ScopeLibrary {
+		return "with scope " + scope
+	}
+	return "on " + scope
+}
+
+// writeOf returns the guard write of view parser folder dir in cg, or
+// nil.
+func (w *writeback) writeOf(cg *cmdGuard, dir string) *guardWrite {
+	for _, gw := range cg.writes {
+		if gw.in.vdir == dir {
+			return gw
+		}
+	}
+	return nil
 }
 
 // versionOwn reports whether a command-folder-relative path is one
@@ -1298,7 +1665,7 @@ func encodeYAML(v any) ([]byte, error) {
 // after the files they name.
 func isLayoutDoc(p string) bool {
 	switch path.Base(p) {
-	case CommandFile, TemplatesFile, RevisionsFile, parser.ManifestFile:
+	case CommandFile, TemplatesFile, RevisionsFile, BindingsFile, parser.ManifestFile:
 		return true
 	}
 	parts := strings.Split(p, "/")
@@ -1315,8 +1682,8 @@ func IsLayoutDoc(p string) bool { return isLayoutDoc(p) }
 // change to a file the view copies names that file, and a manifest change
 // becomes a change of each layout file the write updates (command.yaml,
 // templates.yaml, the version list).
-func realChanges(snap fs.FS, lib *Library, files []parser.File, changes []parser.Change) ([]parser.File, []parser.Change, error) {
-	real, err := Writeback(snap, files)
+func realChanges(snap fs.FS, lib *Library, files []parser.File, changes []parser.Change, opts ...WritebackOptions) ([]parser.File, []parser.Change, error) {
+	real, err := Writeback(snap, files, opts...)
 	if err != nil {
 		return nil, nil, err
 	}

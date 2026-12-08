@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/roc-ops/gottp/guard"
 	"github.com/roc-ops/gottp/library"
 	"github.com/roc-ops/gottp/parser"
 )
@@ -20,7 +21,8 @@ import (
 // schemaCommands are the subcommands of gottp schema.
 var schemaCommands = []command{
 	{"schema infer", "[--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--new-number] [--dry-run] <parser>\n  gottp schema infer --json --platform <platform> --command-stem <stem> --out <file.yang> [--namespace-base <base>] [--library <dir>] [--replace] [--revision <YYYY-MM-DD>] [--dry-run] <sample.json>...", "infer schema.yang from the template and every sample's output, and write the template's yang= binding; with --json, infer a command's schema from samples of its native JSON output and write it to --out", runSchemaInfer},
-	{"schema rename-modules", "[--library <dir>] [--dry-run] [<platform>...]", "give every command's schema the version-free module name <platform>-<command_stem> (ADR 0004): rename draft revisions in place, move published ones' versions to a new draft, rewrite the templates' yang= bindings (resetting their approval), and merge templates and revisions that are then the same; writes only if every software version's test results and guard findings stay the same", runSchemaRenameModules},
+	{"schema bind", "[--library <dir>] --yang-dir <dir> [--store] [--dry-run] <parser> <module>[@<revision>]...", "bind a parser to a standard YANG model in place of its own schema: work out every module the named ones import or include from --yang-dir, pin each by revision and sha256 in the command's bindings.yaml (an identical binding keeps its number, any other is the next number), and point the parser's software version at it; --store also copies the modules into the library's yang/ folder (for freely licensed modules)", runSchemaBind},
+	{"schema rename-modules", "[--library <dir>] [--yang-dir <dir>]... [--dry-run] [<platform>...]", "give every command's schema the version-free module name <platform>-<command_stem> (ADR 0004): rename draft revisions in place, move published ones' versions to a new draft, rewrite the templates' yang= bindings (resetting their approval), and merge templates and revisions that are then the same; writes only if every software version's test results and guard findings stay the same", runSchemaRenameModules},
 }
 
 func runSchema(ctx context.Context, e *env, args []string) error {
@@ -113,6 +115,13 @@ func runSchemaInfer(_ context.Context, e *env, args []string) error {
 	}
 	if p == nil {
 		return broken("no parser %s in library %s", id, root)
+	}
+	if p.Bound() {
+		where := "its manifest's binding"
+		if n, file := lib.BindingOf(id.ParserDir()); n != 0 {
+			where = fmt.Sprintf("binding %d in %s", n, file)
+		}
+		return broken("refusing to infer a schema for %s: it is bound to a standard YANG model (%s, %s), and a parser has its own inferred schema or a binding, never both", id, parser.BindingList(p.Manifest.Binding), where)
 	}
 	if p.Schema != nil && !*replace {
 		return broken("refusing to overwrite %s: the parser has a schema; pass --replace to replace it", filepath.Join(root, filepath.FromSlash(lib.RealPath(id.ParserDir()+"/"+parser.SchemaFile))))
@@ -353,7 +362,12 @@ func runSchemaRenameModules(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
 	dryRun := fl.Bool("dry-run", false, "rename and compare in memory, list every file it would write or remove and every merge, and write nothing")
+	yangFlag := yangDirFlag(fl)
 	pos, err := e.parse(fl, args, -1)
+	if err != nil {
+		return err
+	}
+	yangDir, err := e.yangDir(yangFlag)
 	if err != nil {
 		return err
 	}
@@ -366,7 +380,7 @@ func runSchemaRenameModules(_ context.Context, e *env, args []string) error {
 		return err
 	}
 	defer unlock()
-	opts := &library.RenameOptions{}
+	opts := &library.RenameOptions{YANGDirs: yangDir}
 	for _, p := range pos {
 		opts.Platforms = append(opts.Platforms, strings.TrimSuffix(p, "/"))
 	}
@@ -504,4 +518,114 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func runSchemaBind(_ context.Context, e *env, args []string) error {
+	fl := e.flags()
+	libFlag := libraryFlag(fl)
+	yangFlag := yangDirFlag(fl)
+	store := fl.Bool("store", false, "also copy the pinned modules into the library's yang/ folder, for modules whose licence lets the library hold them (a module there already must have the same bytes)")
+	dryRun := fl.Bool("dry-run", false, "print the binding and the files that would be written, and write nothing")
+	pos, err := e.parse(fl, args, -1)
+	if err != nil {
+		return err
+	}
+	if len(pos) < 2 {
+		return broken("want a parser and at least one module (usage: gottp %s %s)", e.cmd.name, e.cmd.args)
+	}
+	switch len(*yangFlag) {
+	case 0:
+		return broken("--yang-dir is required: the folder of modules the binding is worked out from")
+	case 1:
+	default:
+		return broken("schema bind works the binding out from one --yang-dir; it is given %d times", len(*yangFlag))
+	}
+	dirs, err := e.yangDir(yangFlag)
+	if err != nil {
+		return err
+	}
+	dir := dirs[0]
+	id, err := library.ParseID(strings.TrimPrefix(strings.TrimRight(pos[0], "/"), "./"))
+	if err != nil {
+		return broken("%v", err)
+	}
+	if id.Sample != "" {
+		return broken("%s names a sample; give the parser, %s", id, id.ParserDir())
+	}
+	root, err := e.findLibrary(*libFlag)
+	if err != nil {
+		return err
+	}
+	unlock, err := e.lockFor(root, *dryRun)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	res, err := library.Bind(os.DirFS(root), id, library.BindOptions{Modules: pos[1:], Dir: dir, Store: *store})
+	var le *parser.LoadError
+	switch {
+	case errors.As(err, &le):
+		return loadError(root, err)
+	case err != nil:
+		return broken("%s: %v", id, err)
+	}
+	if err := replaceFiles(root, res.Files, *dryRun); err != nil {
+		return err
+	}
+	// The modules --store puts in yang/ are library files like any other:
+	// the sample guard reports what it finds in them.
+	var stored []library.File
+	for _, f := range res.Files {
+		if strings.HasPrefix(f.Path, library.YANGDir+"/") {
+			stored = append(stored, f)
+		}
+	}
+	var g *guard.Result
+	if len(stored) > 0 {
+		if g, err = guardWritten(root, stored, *dryRun); err != nil {
+			return err
+		}
+	}
+	if e.format == "json" {
+		type fileOut struct {
+			Content string `json:"content"`
+			Path    string `json:"path"`
+		}
+		out := struct {
+			*library.BindResult
+			DryRun bool          `json:"dry_run"`
+			Files  []fileOut     `json:"files"`
+			Guard  *guard.Result `json:"guard,omitempty"`
+		}{BindResult: res, DryRun: *dryRun, Files: []fileOut{}, Guard: g}
+		for _, f := range res.Files {
+			c := string(f.Data)
+			if strings.HasPrefix(f.Path, library.YANGDir+"/") {
+				c = "" // a standard module's text isn't echoed
+			}
+			out.Files = append(out.Files, fileOut{Content: c, Path: f.Path})
+		}
+		return e.json(out)
+	}
+	verb := "wrote"
+	if *dryRun {
+		verb = "would write"
+	}
+	for _, f := range res.Files {
+		e.printf("%s %s\n", verb, filepath.Join(root, filepath.FromSlash(f.Path)))
+	}
+	what := "binding"
+	if res.New {
+		what = "new binding"
+	}
+	e.printf("%s now uses %s %d:\n", res.Parser, what, res.Binding)
+	for _, m := range res.Modules {
+		e.printf("  %s sha256 %s\n", m, m.SHA256)
+	}
+	if !*store {
+		e.printf("check it with: gottp test --yang-dir %s %s\n", e.abs((*yangFlag)[0]), res.Parser)
+	}
+	if g != nil {
+		e.printWrittenGuard(g)
+	}
+	return nil
 }

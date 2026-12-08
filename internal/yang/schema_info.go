@@ -40,6 +40,8 @@ type entryInfo struct {
 type requirement struct {
 	path, field, msg string
 	readOnly         bool
+	// count is set on a list's or leaf-list's min-elements.
+	count bool
 }
 
 // info returns entry's entryInfo, computing it on first use.
@@ -112,17 +114,17 @@ func (v *Validator) absentRequirements(container *yang.Entry, prefix string) []r
 		switch {
 		case child.IsChoice():
 			if p.mandatory {
-				reqs = append(reqs, requirement{prefix, name, missingChoiceMessage(child), child.ReadOnly()})
+				reqs = append(reqs, requirement{prefix, name, missingChoiceMessage(child), child.ReadOnly(), false})
 			}
 		case child.IsCase():
 		case v.nonPresence(child):
 			reqs = append(reqs, v.absentRequirements(child, prefix+"/"+name)...)
 		case child.ListAttr != nil:
 			if p.min > 0 {
-				reqs = append(reqs, requirement{prefix, name, countMessage(name, 0, "fewer", "min-elements", p.min), child.ReadOnly()})
+				reqs = append(reqs, requirement{prefix, name, countMessage(name, 0, "fewer", "min-elements", p.min), child.ReadOnly(), true})
 			}
 		case p.mandatory:
-			reqs = append(reqs, requirement{prefix, name, "", child.ReadOnly()})
+			reqs = append(reqs, requirement{prefix, name, "", child.ReadOnly(), false})
 		}
 	}
 	return reqs

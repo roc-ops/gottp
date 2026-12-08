@@ -700,10 +700,26 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	r.groupOutputs, globalOutputs = resolveGroupOutputs(r.compiled)
 	r.outputVars = vars
 	r.datumNames = make([]string, len(datums))
+	r.yangInputs = 0
+	if perInput {
+		r.yangInputs = len(datums)
+	}
 	for i, d := range datums {
 		r.datumNames[i] = d.name
 	}
 	var groupItems map[string][]interface{}
+	r.afterRoots = func() []afterRoot {
+		var roots []afterRoot
+		if !perInput {
+			return append(roots, afterRoot{m: results})
+		}
+		for _, d := range datums {
+			if m, ok := resultsPerInput[d.key]; ok {
+				roots = append(roots, afterRoot{m: m, input: d.name})
+			}
+		}
+		return roots
+	}
 	r.resultRoots = func() []interface{} {
 		var roots []interface{}
 		if perInput {
@@ -798,6 +814,8 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	r.earlierResult = nil
 	// Every record is saved: count the entries of the yang= groups' lists.
 	r.checkYANGCounts(nil)
+	r.checkAfterSave(nil)
+	r.checkNullKeys()
 	if obs != nil {
 		obs.build(sourceMap, getResultsMap)
 		r.smObs = nil
@@ -1087,6 +1105,8 @@ func (r *Runtime) parseDatumGroupsWithOutputs(groups []*compiler.CompiledGroup, 
 		}
 		// The group's results are saved; its outputs replace them.
 		r.checkYANGCounts(own[i])
+		r.checkAfterSave(own[i])
+		r.checkNullKeys()
 		// TTP adds an item for a group whose patterns matched, even when
 		// its records were all filtered out.
 		if !matched[i] && len(own[i]) == 0 {

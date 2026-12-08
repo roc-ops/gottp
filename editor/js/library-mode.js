@@ -95,6 +95,19 @@
         return null;
     }
 
+    // MODULE_FILE_RE is a standard module's file name: <module>@<revision>.yang.
+    const MODULE_FILE_RE = /^[A-Za-z_][A-Za-z0-9_.-]*@[0-9]{4}-[0-9]{2}-[0-9]{2}\.yang$/;
+
+    /** isLibraryModule reports whether p is a file of the library's yang/ folder. */
+    function isLibraryModule(p) {
+        return p.startsWith('yang/') && MODULE_FILE_RE.test(p.slice(5));
+    }
+
+    /** isBound reports whether a parser entry is bound to a standard YANG model (#633). */
+    function isBound(entry) {
+        return !!(entry && entry.binding && entry.binding.length);
+    }
+
     function el(tag, attrs = {}, ...children) {
         const e = document.createElement(tag);
         for (const [k, v] of Object.entries(attrs)) {
@@ -601,9 +614,12 @@
                 return;
             }
             const s = this.app.state;
+            // Each input's samples too (#585), as a workspace keeps them.
+            const saved = typeof this.app.savedInputs === 'function' ? this.app.savedInputs() : { inputs: s.inputs };
             this.scratch = {
                 template: s.template,
-                inputs: { ...s.inputs },
+                inputs: { ...saved.inputs },
+                inputSamples: saved.inputSamples,
                 yangModules: { ...s.yangModules },
             };
         }
@@ -617,13 +633,13 @@
             this.applying = true;
             try {
                 templateEditor.setValue(sc.template);
-                // The scratch pad's input tabs come back, text and tab.
-                this.app.inputTabs.showScratch(sc.inputs);
+                // The scratch pad's input tabs come back, text, samples and tab.
+                this.app.inputTabs.showScratch(sc.inputs, sc.inputSamples);
             } finally {
                 this.applying = false;
             }
             this.app.state.template = sc.template;
-            this.app.state.inputs = sc.inputs;
+            this.app.state.inputs = this.app.inputTabs.values();
             this.app.state.yangModules = sc.yangModules;
             this.app.state.compiledTemplate = null;
             this.app.state.templateCacheKey = null;
@@ -921,7 +937,7 @@
         showEmptyParser() {
             this.current = null;
             this.ui.parserTitle.textContent = 'No parser';
-            this.app.inputTabs.showSamples([], null, () => {});
+            this.app.inputTabs.showSamples([], null, () => {}, '');
             this.ui.verdict.replaceChildren(el('div', { class: 'lib-muted', text: 'This library has no parsers yet.' }));
             this.ui.approved.textContent = '';
             this.ui.diff.replaceChildren();
@@ -1206,7 +1222,9 @@
             const check = this.checks.get(path);
             const marks = entry.samples.map(s => ({ name: s.name, mark: markOf(check && check.samples.find(x => x.sample === s.name)) }));
             if (!multi) {
-                this.app.inputTabs.showSamples(marks, keep ? keep.name : (entry.samples[0] ? entry.samples[0].name : null), name => this.selectSample(name));
+                // A single-command parser is one input, its command; its
+                // samples (samples/<sv>/) are that input's samples (#585).
+                this.app.inputTabs.showSamples(marks, keep ? keep.name : (entry.samples[0] ? entry.samples[0].name : null), name => this.selectSample(name), entry.parser.command || entry.parser.path);
             }
 
             this.applying = true;
@@ -1383,7 +1401,9 @@
             const prefix = entry.parser.path + '/';
             const out = {};
             for (const [p, b] of this.files) {
-                if (p.startsWith(prefix)) {
+                // The library's standard YANG modules too: a parser bound
+                // to a standard model (#633) reads its pinned modules there.
+                if (p.startsWith(prefix) || isLibraryModule(p)) {
                     out[p] = b;
                 }
             }
@@ -1403,7 +1423,7 @@
             const box = this.ui.verdict;
             this.ui.diff.replaceChildren();
             const multi = isMultiInput(entry);
-            const hasSchema = !!entry.schema || this.boundSchema(entry) !== null;
+            const hasSchema = !!entry.schema || isBound(entry) || this.boundSchema(entry) !== null;
             if (this.sample === null) {
                 this.guardSeq++;
                 this.setGuardMarks([], null);
@@ -1493,7 +1513,7 @@
          * unbound since Infer schema).
          */
         schemaNote(entry) {
-            return entry.schema || this.draftSchema(entry.parser.path) || !bindsYang(this.templateText(entry)) ? null : {
+            return entry.schema || isBound(entry) || this.draftSchema(entry.parser.path) || !bindsYang(this.templateText(entry)) ? null : {
                 short: 'no schema.yang',
                 text: 'The template binds yang= paths, but the parser has no schema.yang and no schema is bound, so its verdict runs no gate 2. Infer schema in the Generate panel binds one (Save parser writes it with the template), or remove the yang= bindings.',
             };
@@ -2138,6 +2158,9 @@
                     el('span', { text: `and schema revision ${r.number}${r.published ? ` (published ${r.published}: a change is the next number)` : ' (draft)'}` }),
                     el('span', { class: o.length ? 'lib-shared' : '', text: o.length ? `, shared with ${o.join(', ')}` : '' })));
             }
+            if (isBound(entry)) {
+                box.append(this.renderBinding(entry));
+            }
             const s = this.sample !== null && this.sample !== undefined ? Tree.sampleInfo(this.tree, me, this.sample) : null;
             if (s) {
                 box.append(el('div', { class: 'lib-sample-meta' },
@@ -2149,6 +2172,76 @@
                         onclick: () => this.editHardware(s),
                     })));
             }
+        }
+
+        /**
+         * renderBinding shows the open parser's binding to a standard YANG
+         * model (#633): the modules it pins, and the module folder loaded
+         * into memory for its checks, with Load module folder… and Forget.
+         * The editor shows a binding; it never makes or changes one (gottp
+         * schema bind does).
+         */
+        renderBinding(entry) {
+            const names = entry.binding.map(m => `${m.name}@${m.revision}`);
+            const loaded = wasmBridge.moduleNames();
+            const box = el('div', { class: 'lib-uses lib-binding', title: entry.binding.map(m => `${m.name}@${m.revision} sha256 ${m.sha256}`).join('\n') },
+                el('span', { text: `Bound to a standard YANG model: ${names.join(', ')}. Gate 2 reads the pinned modules from the library's yang/ folder, then from a module folder loaded here` }),
+                el('span', { class: 'lib-muted', text: loaded.length ? ` (${loaded.length} module file${loaded.length === 1 ? '' : 's'} loaded, in memory only: never saved) ` : ' (none loaded) ' }),
+                el('button', {
+                    class: 'lib-mini-button',
+                    text: 'Load module folder…',
+                    title: 'Load a folder of <module>@<revision>.yang files into memory for the checks: only a copy with the pinned sha256 is used, and nothing of it is saved to the library or exported',
+                    onclick: () => this.loadModuleFolder(),
+                }));
+            if (loaded.length) {
+                box.append(el('button', {
+                    class: 'lib-mini-button',
+                    text: 'Forget',
+                    title: 'Forget the loaded module folder',
+                    onclick: () => this.setModules(null),
+                }));
+            }
+            return box;
+        }
+
+        /**
+         * loadModuleFolder reads a folder the person picks into memory: its
+         * <module>@<revision>.yang files, for the checks of parsers bound
+         * to a standard model. Nothing of it is written anywhere.
+         */
+        loadModuleFolder() {
+            const input = el('input', { type: 'file', multiple: true });
+            input.webkitdirectory = true;
+            input.addEventListener('change', async () => {
+                const entries = [];
+                for (const f of Array.from(input.files || [])) {
+                    if (MODULE_FILE_RE.test(f.name)) {
+                        entries.push({ path: f.webkitRelativePath || f.name, name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+                    }
+                }
+                const folder = wasmBridge.constructor.moduleFolder(entries);
+                if (folder.error) {
+                    this.notify(`Nothing was loaded: ${folder.error}`, 'error');
+                    return;
+                }
+                const out = folder.files;
+                if (!Object.keys(out).length) {
+                    this.notify('The folder holds no <module>@<revision>.yang file: nothing was loaded', 'warning');
+                    return;
+                }
+                this.setModules(out);
+            });
+            input.click();
+        }
+
+        /** setModules holds (or, with null, forgets) a module folder for the checks, then checks again. */
+        async setModules(files) {
+            wasmBridge.setModules(files);
+            const n = wasmBridge.moduleNames().length;
+            this.notify(n ? `Loaded ${n} module file${n === 1 ? '' : 's'} into memory for the checks; nothing is saved` : 'Forgot the loaded module folder', 'info');
+            await this.refresh();
+            this.renderParserInfo();
+            this.runVerdict();
         }
 
         /** editHardware sets the open sample's hardware (information only), through the engine. */
@@ -2984,7 +3077,7 @@
             if (!this.isOpen() || this.busy) {
                 return;
             }
-            const sc = this.scratch || { template: this.app.state.template, inputs: this.app.state.inputs };
+            const sc = this.scratch || Object.assign({ template: this.app.state.template }, typeof this.app.savedInputs === 'function' ? this.app.savedInputs() : { inputs: this.app.state.inputs });
             const proposal = root.LibrarySteps.scratchProposal(sc);
             if (!proposal.template.trim()) {
                 this.notify('The scratch pad has no template to save: write one there first (close the library to go back to it).', 'warning');
@@ -3030,11 +3123,75 @@
                 const sample = r.result.sample ? ` with sample${set ? ' set' : ''} ${r.result.sample} (unapproved)` : '; add samples with + on the sample tabs';
                 this.notify(`Created parser ${r.result.parser}${sample}.${this.guardNote(r.result.guard)}`, r.result.guard && r.result.guard.findings.length ? 'warning' : 'success');
                 await this.afterWrite(r.files, r.result.parser);
+                const more = opts.start && opts.start.kind === 'single' && Array.isArray(opts.start.more) ? opts.start.more : [];
+                if (more.length) {
+                    const form = view.read();
+                    if (r.result.sample) {
+                        await this.addMoreSamples(r.result.parser, form.sample, r.result.sample, more, !!form.sameVersion);
+                    } else {
+                        this.notify(`The input's other samples (${more.map(m => m.name).join(', ')}) weren't added: the parser has no first sample. Add them with + on the sample tabs.`, 'warning');
+                    }
+                }
             } catch (err) {
                 await this.stepFailed('Creating the parser', err);
             } finally {
                 this.busy = false;
             }
+        }
+
+        /**
+         * addMoreSamples adds a scratch input's other samples (#585) to a
+         * parser New parser just made, one by one through Add sample
+         * (LibrarySteps.addSample, as gottp sample add: the engine's name
+         * rule and clash check, the sample guard's findings, one change
+         * set each, refused when the parser changed since it was read),
+         * each unapproved. Their provenance is only what the person stated
+         * (LibrarySteps.extraSampleForm, #585 review B1): with "same
+         * software version" ticked (sameVersion), the first sample's
+         * version as the person's assertion, and never its evidence or
+         * hardware; unticked, none is added, and the person is told to add
+         * them with Add sample. One that fails is said, and the rest are
+         * still tried.
+         */
+        async addMoreSamples(parser, first, firstName, more, sameVersion) {
+            const Steps = root.LibrarySteps;
+            if (!sameVersion) {
+                this.notify(`The input's other sample${more.length === 1 ? '' : 's'} (${more.map(m => m.name).join(', ')}) ${more.length === 1 ? 'wasn\'t' : 'weren\'t'} added: you didn't say ${more.length === 1 ? 'it is' : 'they are'} from the same software version as ${firstName}. Add ${more.length === 1 ? 'it' : 'each'} with + on the sample tabs, saying how its version is known.`, 'warning');
+                return { added: [], failed: [] };
+            }
+            const added = [];
+            const failed = [];
+            const findings = [];
+            for (const m of more) {
+                const entry = this.loaded && this.loaded.parsers ? this.loaded.parsers.find(p => p.parser.path === parser) : null;
+                const existing = entry ? entry.samples.map(x => x.name) : [firstName].concat(added);
+                const req = Steps.addSampleRequest(parser, Steps.extraSampleForm(first, m, true), existing);
+                if (req.error) {
+                    failed.push(`${m.name}: ${req.error}`);
+                    continue;
+                }
+                try {
+                    const r = await Steps.addSample(await this.stepContext(), req.options);
+                    if (r.status !== 'added') {
+                        failed.push(`${m.name}: ${r.error || r.status}`);
+                        continue;
+                    }
+                    added.push(r.result.sample);
+                    if (r.result.guard && r.result.guard.findings) {
+                        findings.push(...r.result.guard.findings);
+                    }
+                    await this.afterWrite(r.files, r.result.parser || parser);
+                } catch (err) {
+                    failed.push(`${m.name}: ${err.message || err}`);
+                }
+            }
+            if (added.length) {
+                this.notify(`Added the input's other sample${added.length === 1 ? '' : 's'} ${added.join(', ')} to ${parser}, unapproved, ${first && first.version && first.version !== 'unknown' ? `software version ${first.version} asserted by you` : 'software version unknown'}.${this.guardNote(findings.length ? { findings } : null)}`, findings.length ? 'warning' : 'success');
+            }
+            if (failed.length) {
+                this.notify(`Not added: ${failed.join('; ')}. Add ${failed.length === 1 ? 'it' : 'them'} with + on the sample tabs.`, 'error');
+            }
+            return { added, failed };
         }
 
         /**
