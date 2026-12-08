@@ -462,3 +462,51 @@ b {{ b | to_int }}
 	noUnchecked(res)
 	wantGroupFindingAt(t, res, "system.limits.lim.{{ id }}", "v", "Field 'v' value is out of range", 3)
 }
+
+// #750 round 2, item 2: a group named "_" bound to system merges into the
+// output itself: its lists are counted there, after every group has
+// saved, never as the records held them. Item 4: system._ reports each
+// count once.
+func TestGate2CountNullPath(t *testing.T) {
+	child := `<group name="_" yang="` + lcSys + `">
+host {{ name }}
+<group name="mport*">
+  port {{ id | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: child, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n"}})
+	wantCount(t, res, "Field 'mport' has 1 entry, fewer than min-elements 2")
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "0 entries") {
+			t.Fatalf("want no false 0-entries count, got:\n%s", describe(res.Failures))
+		}
+	}
+	res = gate2(t, fixture{template: child, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n  port 2\n"}})
+	wantGate2Pass(t, res)
+	top := `<group name="_" yang="` + lcSys + `">
+host {{ name }}
+</group>
+<group name="mport*" yang="` + lcSys + `/mport">
+port {{ id | to_int }}
+</group>
+`
+	res = gate2(t, fixture{template: top, schema: lcSchema, samples: map[string]string{"a": "host r1\nport 1\nport 2\n"}})
+	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: top, schema: lcSchema, samples: map[string]string{"a": "host r1\n"}})
+	wantCount(t, res, "Field 'mport' has 0 entries, fewer than min-elements 2")
+	sys := `<group name="system._" yang="` + lcSys + `">
+host {{ name }}
+</group>
+`
+	res = gate2(t, fixture{template: sys, schema: lcSchema, samples: map[string]string{"a": "host r1\n"}})
+	n := 0
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "Field 'mport' has 0 entries") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("want the count once, got:\n%s", describe(res.Failures))
+	}
+}

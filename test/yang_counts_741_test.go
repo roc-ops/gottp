@@ -171,3 +171,68 @@ la {{ id }}
 		t.Errorf("%dx the rows took %.1fx the time", largeRows/smallRows, ratio)
 	}
 }
+
+// #750 round 2, item 3: with per_input, a count, which has no line, names
+// the input whose output it is about.
+func TestYANGCountNamesInput(t *testing.T) {
+	got := lc741Counts(t, lc741Groups, gottp.Inputs{"In1": "host r1\nport 1\nport 2\n", "In2": "host r2\n"})
+	if len(got) != 1 || !strings.Contains(got[0], "Field 'mport' has 0 entries, fewer than min-elements 2 in the output of input 'In2'") {
+		t.Errorf("want the count of In2, naming it, got %q", got)
+	}
+	// per_template: one output, no input named.
+	got = lc741Counts(t, `<template results="per_template">
+`+lc741Groups+`
+</template>`, gottp.Inputs{"In1": "host r1\n", "In2": "port 1\n"})
+	if len(got) != 1 || strings.Contains(got[0], "of input") || !strings.Contains(got[0], "has 1 entry") {
+		t.Errorf("want one count naming no input, got %q", got)
+	}
+}
+
+// r2Module has limits/lim keyed by a uint8 and wide/lim keyed by a string.
+const r2Module = `module m {
+  namespace "urn:t:m";
+  prefix m;
+  container system {
+    container limits { leaf b { type int16; } list lim { key id; leaf id { type uint8; } leaf v { type int16; } } }
+    container wide { list lim { key id; leaf id { type string; } leaf v { type string; } } }
+  }
+}`
+
+// #750 round 2, item 1: an unbound literal key is the bound list's entry
+// only where the keys above it are the bound group's own: a path through
+// another node is not judged as the bound node (no false error on valid
+// output; base's can't-be-checked warning stays).
+func TestYANGUnboundLiteralKeyOtherNode(t *testing.T) {
+	mods := map[string]string{"m": r2Module}
+	for _, tc := range []struct{ name, tpl, in string }{
+		{"4d", `<group name="system.{{ k }}.lim.{{ id }}" yang="m:system/limits/lim">
+k {{ k }} id {{ id | to_int }} v {{ v | to_int }}
+</group>
+<group name="system.wide.lim.abc">
+w {{ v }}
+</group>`, "k limits id 1 v 5\nw hello\n"},
+		{"4p", `<group name="system.{{ k }}.lim.{{ id }}" yang="m:system/wide/lim">
+k {{ k }} id {{ id }} v {{ v }}
+</group>
+<group name="system.limits.lim.7">
+w {{ v | to_int }}
+</group>`, "k wide id a v x\nw 5\n"},
+		{"4p2", `<group name="system.{{ k }}.lim.{{ id }}" yang="m:system/wide/lim">
+k {{ k }} id {{ id }} v {{ v }}
+</group>
+<group name="system.limits" yang="m:system/limits">
+b {{ b | to_int }}
+</group>
+<group name="system.limits.lim.7">
+w {{ v | to_int }}
+</group>`, "k wide id a v x\nb 3\nw 5\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, g := range govFindingsIn(t, tc.tpl, gottp.Inputs{"Default_Input": tc.in}, mods) {
+				if strings.HasPrefix(g, "E ") {
+					t.Errorf("want no error on valid output, got %q", g)
+				}
+			}
+		})
+	}
+}
