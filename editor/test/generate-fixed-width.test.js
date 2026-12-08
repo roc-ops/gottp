@@ -515,7 +515,7 @@ test('tabs between the columns are read at their tab stops (#513)', withEngine(a
     assert.equal(noShift(r, truth, 'port', tpl)[0].length, 4, tpl);
 }));
 
-test('two fixed-width tables in one sample: neither reads the other\'s rows with its names (#513)', { todo: 'follow-up: the second table is read with the first table\'s names (pre-existing)' }, withEngine(async (t, bridge) => {
+test('two fixed-width tables in one sample: neither reads the other\'s rows with its names (#513, #694)', withEngine(async (t, bridge) => {
     const samples = [sample('a', [
         'Port      Name               Status       Vlan',
         'Gi0/1     uplink-a           connected    10',
