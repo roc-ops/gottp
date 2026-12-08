@@ -796,3 +796,38 @@ if {{ name }} v {{ v | to_int }}
 	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "if 3 v 5\n"}})
 	wantGroupFindingAt(t, res, g, "name", "Gi.*", 1)
 }
+
+// Round 5, item 1: with a string-captured key (no to_int), the record a
+// bound child validates is a copy with the key read as its leaf's type;
+// it still stands for the record in the output, so the parent's copy of
+// the child's finding is dropped and the value reported once.
+func TestGate2DynamicPathVarStringKeyOnce(t *testing.T) {
+	tmpl := `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="port.{{ id }}" yang="` + pvSys + `/port">
+  port {{ id }} rx {{ rx | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 99999\n  port 4 rx 6\n"}})
+	wantOnlyFindingAt(t, res, "port.{{ id }}", "rx", "out of range", 2)
+}
+
+// Round 5, items 2 and 3: a bound child's own dynamic map is checked under
+// the group's name (not its results key), and its findings stand for the
+// parent's record, so the parent's copy is dropped: one finding, at the
+// repeating entry's line.
+func TestGate2DynamicPathVarOwnMapUnderParent(t *testing.T) {
+	tmpl := `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="port.{{ id }}" yang="` + pvSys + `/port">
+  port {{ id }} rx {{ rx | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 03 rx 5\n  port 3 rx 6\n"}})
+	wantOnlyFindingAt(t, res, "port.{{ id }}", "port", "repeats the key", 3)
+	uniq := strings.ReplaceAll(tmpl, "port.{{ id }}\" yang=\""+pvSys+"/port", "uport.{{ id }}\" yang=\""+pvSys+"/uport")
+	res = gate2(t, fixture{template: uniq, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 4 rx 5\n"}})
+	wantOnlyFindingAt(t, res, "uport.{{ id }}", "uport", "repeats the unique", 3)
+}
