@@ -758,6 +758,15 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 					return false
 				}
 				e.Message += r.govNote(w, p, e, items)
+				if h := e.Holder(); e.Line == 0 && h != nil && r.isPathVar(h, e.Field) {
+					// A key the path put back: at the line that captured
+					// it, when that line's text is the key.
+					if k, ok := h[e.Field].(string); ok {
+						if pos, ok := r.keyPos(r.canonOf(h), k); ok {
+							e.Input, e.Line, e.Column = pos.Input, pos.Line, pos.Column
+						}
+					}
+				}
 			}
 			return true
 		}
