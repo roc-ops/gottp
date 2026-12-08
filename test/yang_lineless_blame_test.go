@@ -86,6 +86,20 @@ port {{ id }} {{ name }} {{ mtu | to_int }}
 port {{ id }} {{ name }} {{ mtu | to_int }}
 </group>
 `, "system.port.p1**"},
+		// The holding group nested deeper in its template, inside an
+		// unbound group (#735 review): template nesting comes after who
+		// wrote the value.
+		{"holder wrapped in an unbound group", `<group name="system.port.p1**" yang="pm:system/port">
+<group name="stats">
+ rx {{ rx | to_int }}
+</group>
+</group>
+<group name="wrap">
+<group name="/system.port.{{id}}**" yang="pm:system/port">
+port {{ id }} {{ name }} {{ mtu | to_int }}
+</group>
+</group>
+`, "system.port.p1**"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			on := blameFindings(t, tc.tpl, blameIn, true)
