@@ -1,8 +1,12 @@
 package test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/roc-ops/gottp"
 )
 
 // #749 review: a sibling is judged with its dict as the context its
@@ -56,6 +60,12 @@ func TestYANGGovernedDynamicContainerSiblingContext(t *testing.T) {
 		{"a literal keyed sibling: valid", sysOf("<group name=\"intf.e0\">\nif mtu {{ mtu | to_int }}\n</group>\n"), head + "if mtu 1500\n", nil},
 		{"a literal keyed sibling: a bad value", sysOf("<group name=\"intf.e0\">\nif mtu {{ mtu | to_int }}\n</group>\n"), head + "if mtu 99999\n",
 			[]string{"E {{ k }}[0] mtu Field 'mtu' value is out of range"}},
+		{"a literal keyed sibling holding another key", sysOf("<group name=\"intf.e0\">\nif name {{ name }} mtu {{ mtu | to_int }}\n</group>\n"), head + "if name e1 mtu 99999\n",
+			[]string{"E {{ k }}[0] mtu Field 'mtu' value is out of range", "List key 'name' is 'e1', but the path segment 'e0' keys this entry"}},
+		{"a keyed sibling, its variable another name, holding another key", sysOf("<group name=\"intf.{{ nm }}\">\nif {{ nm }} name {{ name }} mtu {{ mtu | to_int }}\n</group>\n"), head + "if e0 name e1 mtu 99999\n",
+			[]string{"E {{ k }}[0] mtu Field 'mtu' value is out of range", "List key 'name' is 'e1', but the path segment 'e0' keys this entry"}},
+		{"a keyed sibling, its variable another name, holding its key: valid", sysOf("<group name=\"intf.{{ nm }}\">\nif {{ nm }} name {{ name }} mtu {{ mtu | to_int }}\n</group>\n"), head + "if e0 name e0 mtu 1500\n", nil},
+		{"a literal keyed sibling holding its key: valid", sysOf("<group name=\"intf.e0\">\nif name {{ name }} mtu {{ mtu | to_int }}\n</group>\n"), head + "if name e0 mtu 1500\n", nil},
 		{"a nested keyed sibling: valid", "<group name=\"sys\">\nhostname {{ name }}\n<group name=\"intf.{{ name }}\">\ninterface {{ name }}\n<group name=\"{{ kind }}\" yang=\"wq:sys/intf/stats\">\n counters {{ kind }} {{ in | to_int }}\n</group>\n<group name=\"sub.{{ x }}\">\n sub {{ x }} v {{ v | to_int }}\n</group>\n</group>\n</group>", "hostname r1\ninterface e0\n counters stats 4\n sub 3 v 7\n", nil},
 		{"a nested keyed sibling: a bad value", "<group name=\"sys\">\nhostname {{ name }}\n<group name=\"intf.{{ name }}\">\ninterface {{ name }}\n<group name=\"{{ kind }}\" yang=\"wq:sys/intf/stats\">\n counters {{ kind }} {{ in | to_int }}\n</group>\n<group name=\"sub.{{ x }}\">\n sub {{ x }} v {{ v | to_int }}\n</group>\n</group>\n</group>", "hostname r1\ninterface e0\n counters stats 4\n sub 3 v 99999\n",
 			[]string{"E {{ kind }}[0] v Field 'v' value is out of range"}},
@@ -78,5 +88,64 @@ func TestYANGGovernedDynamicContainerSiblingContext(t *testing.T) {
 				t.Errorf("findings:\n  %s\nwant one each of:\n  %s", strings.Join(got, "\n  "), strings.Join(tc.want, "\n  "))
 			}
 		})
+	}
+}
+
+// #749 review 2: judging a dict's sibling keys stays linear in their
+// number: one dict with N keys beside the dynamic group's.
+func TestYANGGovernedDynamicContainerManySiblings(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing-sensitive; skipped in -short mode")
+	}
+	ct, err := gottp.CompileTemplate("<group name=\"sys\">\nhostname {{ name }}\n<group name=\"{{ k }}\" yang=\"wq:sys/lim\">\nblk {{ k }} {{ b | to_int }}\n</group>\n<group name=\"{{ x }}\">\nother {{ x }} {{ v }}\n</group>\n</group>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		smallRows   = 4000
+		largeRows   = smallRows * 8
+		maxSlowdown = 18.0
+		maxLarge    = 20 * time.Second
+	)
+	opts := &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"wq": wqMod, "wa": waMod}}}
+	measure := func(rows, runs int) time.Duration {
+		var sb strings.Builder
+		sb.WriteString("hostname r1\nblk lim 5\n")
+		for i := 0; i < rows; i++ {
+			fmt.Fprintf(&sb, "other x%d v\n", i)
+		}
+		in := gottp.Inputs{"Default_Input": sb.String()}
+		best := time.Duration(1<<62 - 1)
+		for i := 0; i < runs; i++ {
+			start := time.Now()
+			res, err := ct.ParseWithValidation(in, nil, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(start); d < best {
+				best = d
+			}
+			if i == 0 && rows == smallRows {
+				n := 0
+				for _, vr := range res.ValidationResults {
+					n += len(vr.Warnings)
+				}
+				if n != rows {
+					t.Fatalf("want %d findings (each key not defined), got %d", rows, n)
+				}
+			}
+		}
+		return best
+	}
+	ratio, small, large := bestScalingRatio(t, maxSlowdown, func() (time.Duration, time.Duration) {
+		l := measure(largeRows, 2)
+		return measure(smallRows, 3), l
+	})
+	t.Logf("%d keys: %v; %d keys: %v; ratio %.1fx (linear would be %dx)", smallRows, small, largeRows, large, ratio, largeRows/smallRows)
+	if ratio > maxSlowdown {
+		t.Errorf("sibling keys scaling regressed: %dx more keys cost %.1fx more time (limit %.0fx)", largeRows/smallRows, ratio, maxSlowdown)
+	}
+	if large > maxLarge {
+		t.Errorf("%d keys took %v, more than %v", largeRows, large, maxLarge)
 	}
 }

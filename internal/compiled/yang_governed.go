@@ -371,6 +371,7 @@ type govPlace struct {
 	sib       *govGroup
 	sibParent *yang.Ancestor
 	sibKeys   []string
+	sibSet    map[string]bool // sibKeys, for a constant-time look-up
 	inOrder   bool
 }
 
@@ -472,7 +473,11 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 							sibs[mapID(at.m)] = sb
 							order = append(order, sb)
 						}
-						if !slices.Contains(sb.sibKeys, k) {
+						if !sb.sibSet[k] {
+							if sb.sibSet == nil {
+								sb.sibSet = map[string]bool{}
+							}
+							sb.sibSet[k] = true
 							sb.sibKeys = append(sb.sibKeys, k)
 						}
 						continue
@@ -1083,6 +1088,9 @@ func (r *Runtime) govNote(w *yangWrites, p *afterPlace, e *yang.ValidationError,
 		}
 	}
 	at := fmt.Sprintf("; at '%s' in the output%s", where, ofInput(p.input))
+	if p.probe != nil && e.IsCount() && strings.Contains(e.Message, "in the output"+ofInput(p.input)) {
+		at = fmt.Sprintf("; at '%s'", where) // the count names its input
+	}
 	holder := e.Holder()
 	if holder == nil {
 		return at + w.savedEntries(items)
@@ -1479,11 +1487,7 @@ func (r *Runtime) notDefined(w *yangWrites, gg *govGroup, gp *govPlace, v interf
 	if by != nil && by.group != nil {
 		msg += ", saved by " + govGroupName(by.group)
 	}
-	parent := gp.parent
-	if parent == nil {
-		parent = gp.sibParent
-	}
-	acc.add(r.govKey(w, gg), &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{{GroupName: gg.cg.Name, Path: parent.Path, Field: gp.key, Message: msg}}})
+	acc.add(r.govKey(w, gg), &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{{GroupName: gg.cg.Name, Path: gp.parent.Path, Field: gp.key, Message: msg}}})
 }
 
 // judgeSiblings judges gp's sibling keys (sibKeys), the keys of a dict a
@@ -1664,18 +1668,27 @@ func (s *sibWalk) children(path, kind string, m map[string]interface{}, where st
 // keyed by its one key leaf: one a dynamic segment made (noted, under
 // whatever name), or, no group having stored m itself, one whose values
 // are all dicts and whose keys aren't all the list's children (a literal
-// segment's). Its path values are the noted ones, or its keys.
+// segment's). Its path values are the noted ones, or its keys as literal
+// keys (yang.LitKey).
 func (s *sibWalk) keyedMap(m map[string]interface{}, path string) (string, map[string]interface{}, bool) {
 	keys := s.r.yangValidator.ListKeys(path)
 	if len(keys) != 1 || len(m) == 0 {
 		return "", nil, false
 	}
 	if d := s.r.yangDynKeys.at(m); d != nil {
-		vals := d.vals
+		if d.name == keys[0] {
+			return keys[0], d.vals, true // read as noted
+		}
+		// Noted under another name (an unbound path's variable): the
+		// segment is the key, as a literal one is, so an entry holding
+		// its key leaf with another value is still the list's entry,
+		// the disagreement reported (#740).
+		vals := make(map[string]interface{}, len(m))
 		for k := range m {
-			if _, ok := vals[k]; !ok {
+			if _, ok := d.vals[k]; !ok {
 				return "", nil, false
 			}
+			vals[k] = yang.LitKey(k)
 		}
 		return keys[0], vals, true
 	}
@@ -1691,7 +1704,10 @@ func (s *sibWalk) keyedMap(m map[string]interface{}, path string) (string, map[s
 		if ck, _, _ := s.r.yangValidator.ChildOf(path, k); ck == "" {
 			child = false
 		}
-		vals[k] = k
+		// A literal segment's key: an entry holding its key leaf with
+		// another value is still the list's entry, the disagreement
+		// reported (#740).
+		vals[k] = yang.LitKey(k)
 	}
 	if child {
 		return "", nil, false
