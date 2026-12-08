@@ -148,6 +148,9 @@ type RecordOptions struct {
 	// PathKeys maps the group's path variables to the key leaf of the
 	// list above the node their segment is the key of (PathVarPlan).
 	PathKeys PathKeys
+	// PathLits is the group's literal path segments at a single-key
+	// list's key (PathPlan, #740), each with its key in the output.
+	PathLits []PathLit
 	// DynamicKeys, when set, reports for a map in the data that a group's
 	// dynamic path segment made, the key leaf the segment fills (the
 	// variable, unless a bound group's path places it at a key leaf of
@@ -197,7 +200,7 @@ type RecordOptions struct {
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, dynKeys: o.DynamicKeys, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -356,6 +359,12 @@ type walker struct {
 	locIn     func(holder map[string]interface{}, path []PathStep, field string) (Position, bool)
 	keyChecks map[int][]keyCheck
 	renamed   map[int]map[string]string
+	// pathLits is RecordOptions.PathLits. Per record, lineless holds the
+	// key leaves set from a literal segment (no line holds them), and
+	// litDiffers the key leaves that disagree with one (pathlits.go).
+	pathLits   []PathLit
+	lineless   map[int]map[string]bool
+	litDiffers map[int][]litDiff
 	// visit, writtenBy, foreign and oneInstance are RecordOptions.Visit,
 	// WrittenBy, Foreign and OneInstance.
 	visit       func(node, seen map[string]interface{}, schema uintptr)
@@ -577,6 +586,14 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 		}
 		return e
 	}
+	if top := s.top; w.lineless != nil && (top != "" || field != "") {
+		if top == "" {
+			top = field
+		}
+		if w.lineless[s.item][top] {
+			return e // a key a literal path segment set (#740)
+		}
+	}
 	if w.writtenBy != nil && field != "" && holder != nil {
 		if pos, ok, set := w.writtenBy(holder, field); set {
 			if ok {
@@ -655,12 +672,12 @@ func (w *walker) validate(data interface{}, yangPath string) {
 	var item map[string]interface{}
 	switch d := data.(type) {
 	case map[string]interface{}:
-		d = w.pathVarRecord(-1, d, schemaEntry)
+		d = w.litRecord(-1, w.pathVarRecord(-1, d, schemaEntry), schemaEntry)
 		item = w.localNames(d, schemaEntry, scope{path: yangPath, index: -1, item: -1})
 	case []map[string]interface{}:
 		var local []map[string]interface{}
 		for i, orig := range d {
-			rec := w.pathVarRecord(i, orig, schemaEntry)
+			rec := w.litRecord(i, w.pathVarRecord(i, orig, schemaEntry), schemaEntry)
 			if m := w.localNames(rec, schemaEntry, scope{path: yangPath, index: i, item: i}); !sameMap(m, orig) {
 				if local == nil {
 					local = append([]map[string]interface{}(nil), d...)
@@ -686,6 +703,10 @@ func (w *walker) validate(data interface{}, yangPath string) {
 		for i, item := range d {
 			w.validateItem(item, schemaEntry, scope{path: yangPath, index: i, item: i})
 			w.checkKeys(i, scope{path: yangPath, index: i, item: i})
+			w.checkLits(i, scope{path: yangPath, index: i, item: i})
+		}
+		if len(d) > 0 {
+			w.checkLitKeys(scope{path: yangPath, index: -1, item: -1})
 		}
 		if !w.recordsSpread(schemaEntry) {
 			w.checkRecordCount(schemaEntry, yangPath, len(d))
@@ -722,6 +743,8 @@ func (w *walker) validate(data interface{}, yangPath string) {
 	}
 	w.validateItem(item, schemaEntry, scope{path: yangPath, index: -1, item: -1})
 	w.checkKeys(-1, scope{path: yangPath, index: -1, item: -1})
+	w.checkLits(-1, scope{path: yangPath, index: -1, item: -1})
+	w.checkLitKeys(scope{path: yangPath, index: -1, item: -1})
 	if !w.recordsSpread(schemaEntry) {
 		w.checkRecordCount(schemaEntry, yangPath, 1)
 	}
