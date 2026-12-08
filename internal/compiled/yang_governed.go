@@ -64,6 +64,14 @@ import (
 // at a dynamic key that names a leaf of the parent container is that
 // leaf's value, and checked as it.
 //
+// A dynamic last segment of a group bound to a container (not a list's
+// key) takes every key of the dicts above it, but only the keys the
+// group saved are its places. The others are the dict's own keys, judged
+// by the schema under the node the dict is: the node the segment before
+// the dynamic one stands for, '_' segments left out, a container or a
+// list's entry (judgeSibling, #749). A place a bound path also reaches
+// is that path's.
+//
 // A kept finding says where it is in the output and names the group that
 // saved the value (or the node) there when that is known; it is at a line
 // only when the line captured the value (the line rule of checkPlace),
@@ -352,6 +360,13 @@ type govPlace struct {
 	// last) and the dict at each but the last (govAt).
 	keys  []string
 	dicts []map[string]interface{}
+	// sib is, for a key of a dict a dynamic segment bound to a container
+	// takes that its group didn't save (a sibling of its instances), that
+	// group, and sibParent the node the dict is an instance (or a list's
+	// entry) of: the key is judged by the schema under it (#749). A place
+	// a bound path also reaches (groups) is judged as that.
+	sib       *govGroup
+	sibParent *yang.Ancestor
 }
 
 // governedPlaces walks root (of input) along every bound group's path and
@@ -380,8 +395,11 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 	// A list at a place a bound group saved to is that group's (its
 	// shape is checked by checkYANGShape, or the group binds a list).
 	noted := map[afterPlaceKey]bool{}
+	notedBy := map[afterPlaceKey][]*compiler.CompiledGroup{}
 	for _, p := range w.places {
-		noted[afterPlaceKey{container: mapID(p.container), key: p.key}] = true
+		pk := afterPlaceKey{container: mapID(p.container), key: p.key}
+		noted[pk] = true
+		notedBy[pk] = append(notedBy[pk], p.group)
 	}
 	shaped := map[afterPlaceKey]bool{}
 	byKey := map[afterPlaceKey]*govPlace{}
@@ -406,12 +424,14 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 			}
 			keys := []string{seg}
 			dynamic := dynPathVarRe.MatchString(seg)
-			if dynamic && last && gg.kind != "list" {
-				// A dynamic key bound to a container (not a list's key):
-				// its siblings aren't this group's places. Left as before
-				// #734 (the group's own saves are noted places); a known
-				// gap, #749.
-				break
+			// A dynamic key bound to a container (not a list's key) can
+			// be any key of the dict above it: only the keys the group
+			// saved are its places; the others are that dict's own keys,
+			// judged by the schema under the node the dict is (#749).
+			sibling := dynamic && last && gg.kind != "list"
+			var parent *yang.Ancestor
+			if sibling {
+				parent = dictNode(gg, i)
 			}
 			for _, at := range cur {
 				if dynamic {
@@ -428,6 +448,24 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 					}
 					at := at
 					at.dyn = at.dyn || dynamic
+					if sibling && !w.savedAt(gg, notedBy[afterPlaceKey{container: mapID(at.m), key: k}], at.m[k]) {
+						if parent == nil || (k == "_" && w.skeleton[mapID(at.m)]["_"]) {
+							// No node known for the dict (as before #749),
+							// or the '_' key the walk merged.
+							continue
+						}
+						pk := afterPlaceKey{container: mapID(at.m), key: k}
+						gp := byKey[pk]
+						if gp == nil {
+							gp = &govPlace{container: at.m, key: k, where: joinWhere(at.where, k), root: root, input: input, keys: append(slices.Clip(at.keys), k), dicts: at.dicts}
+							byKey[pk] = gp
+							order = append(order, gp)
+						}
+						if gp.sib == nil {
+							gp.sib, gp.sibParent = gg, parent
+						}
+						continue
+					}
 					if last && at.dyn {
 						// The other groups' static paths at the place a
 						// dynamic key led to (a path that ends above the
@@ -449,11 +487,13 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 						gp := byKey[pk]
 						if gp == nil {
 							gp = &govPlace{container: at.m, key: k, where: joinWhere(at.where, k), root: root, input: input, keys: append(slices.Clip(at.keys), k), dicts: at.dicts}
-							if dynamic && i > 0 && gg.aligned[i-1] != nil && gg.aligned[i-1].Container {
-								gp.parent = gg.aligned[i-1]
-							}
 							byKey[pk] = gp
 							order = append(order, gp)
+						}
+						if len(gp.groups) == 0 && dynamic && i > 0 && gg.aligned[i-1] != nil && gg.aligned[i-1].Container {
+							// The first group whose place it is (a sibling's
+							// place may have been made before).
+							gp.parent = gg.aligned[i-1]
 						}
 						if !slices.ContainsFunc(gp.groups, func(x *govGroup) bool { return x.yang == gg.yang }) {
 							gp.groups = append(gp.groups, gg)
@@ -507,6 +547,45 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 		}
 	}
 	return order
+}
+
+// dictNode is the schema node the dicts a dynamic last segment of gg's
+// path (gg bound to a container) takes its keys of are: the node the
+// segment before it stands for, '_' segments (which merge) left out; a
+// list's when that segment is the list's (its name or an entry's key
+// segment: the dicts are its entries). nil when not known.
+func dictNode(gg *govGroup, i int) *yang.Ancestor {
+	for j := i - 1; j >= 0; j-- {
+		if gg.segs[j] == "_" {
+			continue
+		}
+		return gg.aligned[j]
+	}
+	return nil
+}
+
+// savedAt reports whether gg saved v, the value at a key whose noted
+// places are noted's groups': a noted place of its there, or a record it
+// stored there.
+func (w *yangWrites) savedAt(gg *govGroup, noted []*compiler.CompiledGroup, v interface{}) bool {
+	if slices.Contains(noted, gg.cg) {
+		return true
+	}
+	by := func(d interface{}) bool {
+		x, ok := d.(map[string]interface{})
+		if !ok {
+			return false
+		}
+		wr := w.stored.at(x)
+		return wr != nil && wr.group == gg.cg
+	}
+	switch v := v.(type) {
+	case map[string]interface{}:
+		return by(v)
+	case []interface{}:
+		return slices.ContainsFunc(v, by)
+	}
+	return false
 }
 
 // dynamicClaim judges a key a dynamic segment of gg's path took, at path:
@@ -608,6 +687,9 @@ func (r *Runtime) judgePlace(w *yangWrites, gp *govPlace, acc *govResults) []*af
 	val, ok := gp.container[gp.key]
 	if !ok {
 		return nil
+	}
+	if len(gp.groups) == 0 {
+		return r.judgeSibling(w, gp, val, acc)
 	}
 	// The candidates: the bound groups' nodes, the nodes the bound paths
 	// through it name there (0: one not aligned, not known), the
@@ -1365,5 +1447,101 @@ func (r *Runtime) notDefined(w *yangWrites, gg *govGroup, gp *govPlace, v interf
 	if by != nil && by.group != nil {
 		msg += ", saved by " + govGroupName(by.group)
 	}
-	acc.add(r.govKey(w, gg), &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{{GroupName: gg.cg.Name, Path: gp.parent.Path, Field: gp.key, Message: msg}}})
+	parent := gp.parent
+	if parent == nil {
+		parent = gp.sibParent
+	}
+	acc.add(r.govKey(w, gg), &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{{GroupName: gg.cg.Name, Path: parent.Path, Field: gp.key, Message: msg}}})
+}
+
+// judgeSibling judges gp, a key of a dict a dynamic segment bound to a
+// container took that its group didn't save (#749), by the schema under
+// the node the dict is (gp.sibParent): a leaf's (or a leaf-list's) values
+// as it, a key the node doesn't define as not defined, and a container
+// or a list as the node's check judges its child: a check of the node
+// on that key alone, the node's other fields left out (its findings
+// about the dict itself kept only for that key). A value a check is
+// proven to have run on as the node, where it is, is skipped.
+func (r *Runtime) judgeSibling(w *yangWrites, gp *govPlace, val interface{}, acc *govResults) []*afterPlace {
+	gg, parent := gp.sib, gp.sibParent
+	if w.afterSawAs(gp.container, parent.ID) {
+		return nil // the node's check after the save saw it as it is
+	}
+	kind, _, path := r.yangValidator.ChildOf(parent.Path, gp.key)
+	switch kind {
+	case "leaf", "leaf-list":
+		if w.fieldCheckedAs(gp.container, gp.key, map[uintptr]bool{parent.ID: true}) {
+			return nil
+		}
+		if x, ok := val.([]interface{}); ok && kind == "leaf-list" {
+			writers := w.itemWriters(gp.container, gp.key, x)
+			for i, item := range x {
+				if !w.boundItem(writers[i]) {
+					r.checkAsLeaf(w, gg, gp, parent.Path, path, fmt.Sprintf("%s[%d]", gp.where, i), item, writers[i], acc)
+				}
+			}
+			return nil
+		}
+		r.checkAsLeaf(w, gg, gp, parent.Path, path, gp.where, val, w.last(gp.container, gp.key), acc)
+		return nil
+	case "":
+		if w.fieldCheckedAs(gp.container, gp.key, map[uintptr]bool{parent.ID: true}) {
+			return nil
+		}
+		by := w.last(gp.container, gp.key)
+		if d, ok := val.(map[string]interface{}); ok {
+			if s := w.stored.at(d); s != nil {
+				by = s
+			}
+		}
+		r.notDefined(w, gg, gp, val, by, acc)
+		return nil
+	}
+	// A container or a list: the node's check of that key alone. The
+	// probe stands for the dict (its findings' lines and notes are the
+	// dict's), and what that check sees of the probe is not the dict
+	// seen as the node.
+	probe := map[string]interface{}{gp.key: val}
+	r.noteCanon([]map[string]interface{}{probe}, []map[string]interface{}{gp.container})
+	out := []*afterPlace{{container: gp.container, key: gp.key, root: mapID(gp.root), group: gg.cg, resKey: r.govKey(w, gg), path: parent.Path, nesting: gg.nesting, where: gp.where, gov: true, input: gp.input, entries: []map[string]interface{}{probe}, single: true, probe: probe}}
+	// The dicts under the skeleton's '_' keys of its dicts merge into
+	// their level: each is the child node, as judgePlace takes them.
+	var merged []map[string]interface{}
+	var dicts []map[string]interface{}
+	switch x := val.(type) {
+	case map[string]interface{}:
+		dicts = append(dicts, x)
+	case []interface{}:
+		for _, item := range x {
+			if m, ok := item.(map[string]interface{}); ok {
+				dicts = append(dicts, m)
+			}
+		}
+	}
+	for i := 0; i < len(dicts); i++ {
+		if !w.skeleton[mapID(dicts[i])]["_"] {
+			continue
+		}
+		var under []map[string]interface{}
+		switch x := dicts[i]["_"].(type) {
+		case map[string]interface{}:
+			under = append(under, x)
+		case []interface{}:
+			for _, item := range x {
+				if m, ok := item.(map[string]interface{}); ok {
+					under = append(under, m)
+				}
+			}
+		}
+		for _, m := range under {
+			dicts = append(dicts, m)
+			if !w.afterSawAs(m, r.yangValidator.SchemaNodeID(path)) {
+				merged = append(merged, m)
+			}
+		}
+	}
+	if len(merged) > 0 {
+		out = append(out, &afterPlace{container: gp.container, key: gp.key, root: mapID(gp.root), group: gg.cg, resKey: r.govKey(w, gg), path: path, nesting: gg.nesting, where: gp.where, gov: true, input: gp.input, entries: merged})
+	}
+	return out
 }

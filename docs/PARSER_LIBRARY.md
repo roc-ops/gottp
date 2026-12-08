@@ -807,7 +807,14 @@ A segment stands for a schema node when it, and every segment after it up to the
 - A literal path segment's own findings (#740) already have no line, and their messages say the segment keys the entry; they get no note, even where another group's record holds the segment as its key (#744).
 - Only source maps tell which line captured a value. With them off, no finding has a line, and the messages have no note.
 
-**Known gap: a dynamic key bound to a container** ([#749](https://github.com/roc-ops/gottp/issues/749)). When a bound group's path ends in a dynamic segment and its `yang=` names a container (not a list that segment keys, such as `{{ kind }}` bound to `…/stats`, or `system.{{ name }}` bound to `…/limits`), the governed pass doesn't treat the dynamic key's sibling keys as that group's places: they get no governed check and no warning from it, as before #734. The group's own saves are still checked where they went. Dynamic keys of keyed lists (`lim.{{ id }}`) are governed as described above.
+**A dynamic key bound to a container** ([#749](https://github.com/roc-ops/gottp/issues/749)). When a bound group's path ends in a dynamic segment and its `yang=` names a container (not a list that segment keys, such as `{{ kind }}` bound to `…/stats`, or `system.{{ name }}` bound to `…/limits`), the dynamic key can be any key of the dict above it. Only the keys that group saved are instances of its container, checked as described above. Every other key of that dict is judged by the schema under the node the dict is: the node the segment before the dynamic one stands for (`_` segments, which merge, left out), a container or a list's entry (`intf.{{ name }}`, `intf*`).
+- A leaf's value is checked as that leaf, and a leaf-list's items as its items (an item a bound group's itemize wrote is its check's).
+- A container or a list is checked as the node's check would check that key: the node's own check on that key alone, its other fields left out. A keyed map of list entries reads as the node's check reads it. The dicts under a `_` key of a container are checked as it.
+- A key the node doesn't define is reported as not defined.
+- Nothing is reported twice for a value another check after the save already saw as the same node, and nothing is checked when the node's own check after the save saw the dict.
+- When no node is known for the dict (no static segment before the dynamic one names a schema node), its keys stay unchecked, as before #734.
+
+A finding is filed under the dynamic group, says where it is in the output and which group saved the value, and has a line only under the line rule above. Dynamic keys of keyed lists (`lim.{{ id }}`) are governed as described above.
 
 **How findings read.** A kept finding says where it is in the output and names the group that saved the value (`(unbound)` for a group without `yang=`). It has a line only under the line rule above. It is filed under the bound group whose path the place is on. A template with no bound group behaves as before, and the walk is linear in the output.
 

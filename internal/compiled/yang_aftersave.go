@@ -111,6 +111,11 @@ type afterPlace struct {
 	// group's own key segments took there, put back into the entries
 	// they key (putBackKeys, #744).
 	own []ownKeyAt
+	// probe is, for a governed place's key judged as its parent node
+	// judges it (judgeSibling), the one-key dict checked as that node in
+	// place of the dict: its findings about the probe itself are kept
+	// only for that key, and the check is not the dict seen as the node.
+	probe map[string]interface{}
 }
 
 type afterPlaceKey struct {
@@ -1444,6 +1449,9 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		o := yang.RecordOptions{
 			Counted: true, Shaped: true, OneInstance: true,
 			Visit: func(node, _ map[string]interface{}, schema uintptr) {
+				if p.probe != nil && mapID(node) == mapID(p.probe) {
+					return
+				}
 				pending = append(pending, sawAs{r.canonOf(node), schema})
 			},
 			CountSeen: func(holder map[string]interface{}, schema uintptr, key string) {
@@ -1472,6 +1480,11 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		keepIt := func(e *yang.ValidationError) bool {
 			if p.self != nil && !e.IsCount() {
 				return false // the records' own check's (self)
+			}
+			if p.probe != nil {
+				if h := e.Holder(); h == nil || (mapID(h) == mapID(p.probe) && e.Field != p.key) {
+					return false // about the node's other fields, not in the probe
+				}
 			}
 			if h := e.Holder(); !e.IsCount() && h != nil && slices.Contains(r.yangPutBack.at(h), e.Field) {
 				// A key put back from the group's own path: its records'
