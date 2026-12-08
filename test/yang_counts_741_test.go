@@ -306,7 +306,6 @@ host {{ name }}
 // dict items of the '_' list only (nullHeldRecords); a record in the
 // nested list keeps its records' check count, which is true.
 func TestYANGCountNullNestedListRecords(t *testing.T) {
-	mods := map[string]string{"t-lc": lc741Module}
 	tpl := `<group name="_._._" yang="t-lc:system">
 host {{ name }}
 <group name="mport*">
@@ -314,7 +313,6 @@ host {{ name }}
 </group>
 </group>`
 	got := govFindingsIn(t, tpl, gottp.Inputs{"Default_Input": "host r1\n port 1\nhost r2\n port 2\n port 3\n"}, map[string]string{"t-lc": lc741Module})
-	_ = mods
 	n := 0
 	for _, g := range got {
 		if strings.Contains(g, "0 entries") {
@@ -326,5 +324,51 @@ host {{ name }}
 	}
 	if n != 1 {
 		t.Errorf("want r1's true 1-entry count once, got %q", got)
+	}
+}
+
+// #750 round 5: two nesting groups ("_._", "_._._") bound to one node
+// share the '_' key: each gets its shape warning, and each its own
+// records' count, never another's, in either order.
+func TestYANGCountNullTwoNestingGroups(t *testing.T) {
+	g := func(n string) string {
+		return `<group name="` + n + `" yang="t-lc:system">
+host {{ name }}
+<group name="mport*">
+ port {{ id | to_int }}
+</group>
+</group>`
+	}
+	mods := map[string]string{"t-lc": lc741Module}
+	for _, order := range [][2]string{{"_._", "_._._"}, {"_._._", "_._"}} {
+		t.Run(order[0]+" first", func(t *testing.T) {
+			tpl := g(order[0]) + "\n" + g(order[1])
+			for _, tc := range []struct {
+				in    string
+				count string
+			}{{"host r1\n port 1\n", "Field 'mport' has 1 entry, fewer than min-elements 2"}, {"host r1\n port 1\n port 2\n", ""}} {
+				got := govFindingsIn(t, tpl, gottp.Inputs{"Default_Input": tc.in}, mods)
+				for _, name := range order {
+					shape, counts := 0, 0
+					for _, f := range got {
+						if strings.Contains(f, "The records of group '"+name+"' are not at the top of the output") {
+							shape++
+						}
+						if strings.HasPrefix(f, "E "+name+" mport ") {
+							counts++
+							if tc.count == "" || !strings.Contains(f, tc.count) {
+								t.Errorf("%q: want no count for %s but %q, got %q", tc.in, name, tc.count, got)
+							}
+						}
+					}
+					if shape != 1 {
+						t.Errorf("%q: want one shape warning for %s, got %q", tc.in, name, got)
+					}
+					if tc.count != "" && counts != 1 {
+						t.Errorf("%q: want one count for %s (its own record), got %q", tc.in, name, got)
+					}
+				}
+			}
+		})
 	}
 }
