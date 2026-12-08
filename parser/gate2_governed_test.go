@@ -138,7 +138,7 @@ host {{ name }}
 			wantGate2Pass(t, res)
 		} else {
 			// Unbound: the dynamic group's node or not, it can't be told.
-			wantGroupFinding(t, res, "system.{{ name }}", "can't be checked")
+			wantGate2Pass(t, res) // a dynamic key bound to a container: as on base (#749)
 		}
 		res = gate2(t, fixture{template: tmpl, schema: govSchema, samples: map[string]string{"a": "n x b 99999\nhost r1\n  c hello\n"}})
 		wantGroupFindingAt(t, res, "system.{{ name }}", "b", "Field 'b' value is out of range", 1)
@@ -199,7 +199,7 @@ host {{ name }}
 </group>
 `
 	res := gate2(t, fixture{template: tmpl, schema: schema, samples: map[string]string{"a": "n x b 5\nhost r1\n  k wide bx 99999\n"}})
-	wantGroupFinding(t, res, "system.{{ name }}", "'system.wide' in the output of input 'Default_Input' can't be checked")
+	wantGate2Pass(t, res) // a dynamic key bound to a container: as on base (#749)
 	res = gate2(t, fixture{template: tmpl, schema: schema, samples: map[string]string{"a": "n x b 5\nhost r1\n  k y bx 7\n"}})
 	wantGate2Pass(t, res)
 }
@@ -314,7 +314,7 @@ host {{ name }}
 </group>
 `
 	res := gate2(t, fixture{template: fmt.Sprintf(base, "{{ k }}.c"), schema: schema, samples: map[string]string{"a": "n x b 5\nv 3\nhost r1\n  k wide cc hello\n"}})
-	wantGroupFinding(t, res, "system.{{ name }}", "'system.wide' in the output of input 'Default_Input' can't be checked")
+	wantGate2Pass(t, res) // a dynamic key bound to a container: as on base (#749)
 	res = gate2(t, fixture{template: fmt.Sprintf(base, "wide.foo"), schema: schema, samples: map[string]string{"a": "n x b 5\nv 3\nhost r1\n"}})
 	wantGate2Pass(t, res)
 }

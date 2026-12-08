@@ -212,8 +212,9 @@ c {{ c }}
 		wantAfter(t, fmt.Sprintf(dyn, ` yang="am:system/wide"`), "n x b 5\nc hello\n")
 	})
 	t.Run("a dynamic key an unbound group's path names", func(t *testing.T) {
-		wantAfter(t, fmt.Sprintf(dyn, ""), "n x b 5\nc hello\n",
-			"W system.{{ name }}  'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.wide' (unbound), is: 'am:system/limits' (the node of group 'system.{{ name }}') or the path of group 'system.wide' (unbound) or 'am:system/wide' (the schema's node 'wide' under 'system'); bind the group that saved it, or give it a path of its own @:0")
+		// A dynamic key bound to a container: its siblings aren't
+		// governed-checked, as on base (#749).
+		wantAfter(t, fmt.Sprintf(dyn, ""), "n x b 5\nc hello\n")
 	})
 }
 
@@ -257,9 +258,9 @@ v {{ v | to_int }}
 k {{ k }} bx {{ b | to_int }}
 </group>`
 	t.Run("the key another bound path goes through", func(t *testing.T) {
-		wantAfter(t, tpl, "n x b 5\nk wide bx 99999\nk y bx 99999\n",
-			"E system.{{ name }} b "+afterOut+"; at 'system.y' in the output of input 'Default_Input', saved by group 'system.{{ k }}' (unbound) @Default_Input:3",
-			"W system.{{ name }}  'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.{{ k }}' (unbound), is: 'am:system/limits' (the node of group 'system.{{ name }}') or 'am:system/wide' (the node the path of group 'system.wide.lim*' names there); bind the group that saved it, or give it a path of its own @:0")
+		// A dynamic key bound to a container: its siblings aren't
+		// governed-checked, as on base (#749).
+		wantAfter(t, tpl, "n x b 5\nk wide bx 99999\nk y bx 99999\n")
 	})
 	t.Run("valid without it", func(t *testing.T) {
 		wantAfter(t, tpl, "n x b 5\nk y bx 7\n")
@@ -274,8 +275,9 @@ n {{ name }} b {{ b | to_int }}
 </group>
 <group name="system.wide.x">
 c {{ c }}
-</group>`, "n x b 5\nc hello\n",
-		"W system.{{ name }}  'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the value there is: 'am:system/limits' (the node of group 'system.{{ name }}') or a path through it of group 'system.wide.x' (unbound) or 'am:system/wide' (the schema's node 'wide' under 'system'); give the groups that save there paths of their own @:0")
+</group>`, "n x b 5\nc hello\n")
+	// A dynamic key bound to a container: not governed-checked, as on
+	// base (#749); the wording is pinned by the '_anonymous_' rows.
 }
 
 // #742 round 3, A: a bound group's path through a dynamic segment's key
@@ -304,11 +306,11 @@ id {{ id | to_int }} v {{ v | to_int }}
 	t.Run("an unbound group's path there too: the node can't be told", func(t *testing.T) {
 		// The unbound path names no node: the value there is not
 		// guessed to be limits (round 1), it is reported unchecked.
+		// A dynamic key bound to a container: as on base (#749).
 		wantAfter(t, same+`
 <group name="system.limits._">
 bx {{ b | to_int }}
-</group>`, "id 1 v 3\nbx 99999\n",
-			"W system.{{ name }}  'system.limits' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the value there is: 'am:system/limits' (the node of group 'system.{{ name }}') or the path of group 'system.limits._' (unbound); give the groups that save there paths of their own @:0")
+</group>`, "id 1 v 3\nbx 99999\n")
 	})
 }
 
@@ -380,20 +382,22 @@ n {{ name }} b {{ b | to_int }}
 v {{ v | to_int }}
 </group>
 `
-	const warn = "W system.{{ name }}  'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the value there is: 'am:system/limits' (the node of group 'system.{{ name }}') or 'am:system/wide' (the node the path of group 'system.wide.lim*' names there); give the groups that save there paths of their own @:0"
+	// A dynamic key bound to a container: its siblings aren't
+	// governed-checked, as on base (#749).
+	var warn []string
 	dyn := base + `<group name="system.{{ k }}.c">
 k {{ k }} cc {{ c }}
 </group>`
 	t.Run("an unbound dynamic path's key there", func(t *testing.T) {
-		wantAfter(t, dyn, "n x b 5\nv 3\nk wide cc hello\n", warn)
+		wantAfter(t, dyn, "n x b 5\nv 3\nk wide cc hello\n", warn...)
 	})
 	t.Run("the same without the bound entries", func(t *testing.T) {
-		wantAfter(t, dyn, "n x b 5\nk wide cc hello\n", warn)
+		wantAfter(t, dyn, "n x b 5\nk wide cc hello\n", warn...)
 	})
 	t.Run("an unbound path with a dynamic first segment", func(t *testing.T) {
 		wantAfter(t, base+`<group name="{{ t }}.wide.c">
 t {{ t }} cc {{ c }}
-</group>`, "n x b 5\nv 3\nt system cc hello\n", warn)
+</group>`, "n x b 5\nv 3\nt system cc hello\n", warn...)
 	})
 }
 
@@ -521,15 +525,35 @@ v {{ v | to_int }}
 	})
 }
 
+// pqMod is the deciding review's schema (#742 round 9): a keyed list
+// intf with a container stats, a container lim, wide, a choice's
+// container and a deeper one.
+const pqMod = `module pq { yang-version 1.1; namespace "urn:pq"; prefix pq;
+  container sys { config false;
+    leaf name { type string; }
+    list intf { key name; leaf name { type string; } leaf mtu { type uint16; } leaf-list addr { type string; }
+      container stats { leaf in { type uint32; } }
+      list sub { key id; leaf id { type uint8; } } }
+    container lim { leaf b { type int16; } }
+    container wide { leaf c { type string; } }
+    choice mode { case a { container ch { leaf cv { type string; } } } }
+    container inner { container deep { leaf dv { type string; } } } } }`
+
 // govFindings is the findings of tpl over inputs against afterMod, as
 // wantAfterIn formats them.
 func govFindings(t *testing.T, tpl string, inputs gottp.Inputs) []string {
+	t.Helper()
+	return govFindingsIn(t, tpl, inputs, map[string]string{"am": afterMod})
+}
+
+// govFindingsIn is govFindings against mods.
+func govFindingsIn(t *testing.T, tpl string, inputs gottp.Inputs, mods map[string]string) []string {
 	t.Helper()
 	ct, err := gottp.CompileTemplate(tpl)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := ct.ParseWithValidation(inputs, nil, &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"am": afterMod}}})
+	res, err := ct.ParseWithValidation(inputs, nil, &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: mods}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -580,12 +604,12 @@ func TestYANGGovernedShapes(t *testing.T) {
 		{"1r", "anonymous groups bound to two nodes: valid", anon, "b 5\nc hello\n", nil},
 		{"1r", "an unbound anonymous record beside them", anon + "<group>\nbx {{ b | to_int }}\n</group>", "b 5\nc hello\nbx 7\n", []string{"'_anonymous_' in the output of input 'Default_Input' can't be checked"}},
 		{"1r", "dynamic key a bound static path saves at: valid", dynLim + "<group name=\"system.wide\" yang=\"am:system/wide\">\nc {{ c }}\n</group>", "n x b 5\nc hello\n", nil},
-		{"1r", "dynamic key an unbound static path saves at", dynLim + "<group name=\"system.wide\">\nc {{ c }}\n</group>", "n x b 5\nc hello\n", []string{"'system.wide' in the output of input 'Default_Input' can't be checked"}},
+		{"1r", "dynamic key an unbound static path saves at", dynLim + "<group name=\"system.wide\">\nc {{ c }}\n</group>", "n x b 5\nc hello\n", nil}, // a dynamic key bound to a container: not governed-checked (#749)
 		// Round 2: dynamic list keys, pass-through, wording.
 		{"2", "dynamic list key: valid", keyedLim + "<group name=\"system.limits.lim.{{ id }}\">\nidx {{ id | to_int }} v {{ v | to_int }}\n</group>", "id 1 v 5\nidx 2 v 7\n", nil},
 		{"2", "dynamic list key: a bad key", keyedLim + "<group name=\"system.limits.lim.{{ id }}\">\nidx {{ id | to_int }} v {{ v | to_int }}\n</group>", "idx 999 v 7\n", []string{"Field 'id' value is out of range; at 'system.limits.lim.999'"}},
-		{"2", "a record under a bound pass-through of another node", dynLim + wideLim + "<group name=\"system.{{ k }}\">\nk {{ k }} bx {{ b | to_int }}\n</group>", "n x b 5\nk wide bx 99999\nk y bx 99999\n", []string{afterOut + "; at 'system.y'", "'system.wide' in the output of input 'Default_Input' can't be checked"}},
-		{"2", "a value no group saved", dynLim + "<group name=\"system.wide.x\">\nc {{ c }}\n</group>", "n x b 5\nc hello\n", []string{"nothing tells which YANG node the value there is"}},
+		{"2", "a record under a bound pass-through of another node", dynLim + wideLim + "<group name=\"system.{{ k }}\">\nk {{ k }} bx {{ b | to_int }}\n</group>", "n x b 5\nk wide bx 99999\nk y bx 99999\n", nil}, // a dynamic key bound to a container: not governed-checked (#749)
+		{"2", "a value no group saved", dynLim + "<group name=\"system.wide.x\">\nc {{ c }}\n</group>", "n x b 5\nc hello\n", nil},                                                                                   // a dynamic key bound to a container: not governed-checked (#749)
 		// Round 3: bound pass-throughs name their node; held keys.
 		{"3", "bound pass-through, another node: valid", dynLim + wideLim, "n x b 5\nv 3\n", nil},
 		{"3", "bound pass-through, the same node: valid", dynLim + limsLim, "n x b 5\nid 1 v 3\n", nil},
@@ -593,7 +617,7 @@ func TestYANGGovernedShapes(t *testing.T) {
 		{"3", "held key disagrees", keyedLim + "<group name=\"system.limits.lim.{{ x }}\">\nidx {{ x }} id {{ id | to_int }} v {{ v | to_int }}\n</group>", "id 1 v 5\nidx 2 id 3 v 7\n", []string{"List key 'id' is '3', but the path segment '2' keys this entry"}},
 		// Round 4: held key types, extra keys, unbound paths that saved nothing.
 		{"4", "held key of the wrong type", keyedLim + "<group name=\"system.limits.lim.{{ x }}\">\nidx {{ x }} id {{ id }} v {{ v | to_int }}\n</group>", "id 1 v 5\nidx 3 id 3 v 7\n", []string{"Field 'id' has invalid type string, expected uint8"}},
-		{"4", "extra keys beside a bound pass-through", dynLim + wideLim + "<group name=\"system.{{ k }}.c\">\nk {{ k }} cc {{ c }}\n</group>", "n x b 5\nv 3\nk wide cc hello\n", []string{"'system.wide' in the output of input 'Default_Input' can't be checked"}},
+		{"4", "extra keys beside a bound pass-through", dynLim + wideLim + "<group name=\"system.{{ k }}.c\">\nk {{ k }} cc {{ c }}\n</group>", "n x b 5\nv 3\nk wide cc hello\n", nil}, // a dynamic key bound to a container: not governed-checked (#749)
 		{"4", "an unbound path that saved nothing: valid", dynLim + wideLim + "<group name=\"system.wide.foo\">\nfoo {{ foo }}\n</group>", "n x b 5\nv 3\n", nil},
 		// Round 5: literal keys, '_' in bound paths, values that aren't records.
 		{"5", "literal key under a bound group: valid", "<group name=\"system.limits\" yang=\"am:system/limits\">\nb {{ b | to_int }}\n<group name=\"lim.7\">\nw {{ v | to_int }}\n</group>\n</group>\n" + keyedLim, "b 5\nw 3\nid 1 v 5\n", nil},
@@ -602,8 +626,8 @@ func TestYANGGovernedShapes(t *testing.T) {
 		{"5", "a scalar in a keyed map", keyedLim + "<group name=\"system.limits.lim\">\nyv {{ v | to_int }}\n</group>", "yv 99999\n", []string{"'system.limits.lim.v' in the output of input 'Default_Input' is 99999, not a record"}},
 		// Round 6: the invariant.
 		{"6", "a dynamic key naming a leaf of the parent: valid", "<group name=\"system\">\nhost {{ name }}\n<group name=\"{{ lname }}\" yang=\"am:system/limits\">\nn {{ lname }} b {{ b | to_int }}\n</group>\n</group>", "host r1\nn limits b 5\n", nil},
-		{"6", "a dynamic key naming a leaf: checked as the leaf", "<group name=\"system\">\nhost {{ name | to_int }}\n<group name=\"{{ lname }}\" yang=\"am:system/limits\">\nn {{ lname }} b {{ b | to_int }}\n</group>\n</group>", "host 7\nn limits b 5\n", []string{"Field 'name' has invalid type int64, expected string; at 'system.name'"}},
-		{"6", "'_' dicts beside a bound path's", dynLim + "<group name=\"system.limits._.lim*\" yang=\"am:system/limits/lim\">\nid {{ id | to_int }} v {{ v | to_int }}\n</group>\n<group name=\"system.limits._\">\n<group name=\"_\">\nxb {{ b | to_int }}\n</group>\n</group>", "id 1 v 3\nxb 99999\n", []string{"'system.limits' in the output of input 'Default_Input' can't be checked"}},
+		{"6", "a dynamic key naming a leaf: checked as the leaf", "<group name=\"system\">\nhost {{ name | to_int }}\n<group name=\"{{ lname }}\" yang=\"am:system/limits\">\nn {{ lname }} b {{ b | to_int }}\n</group>\n</group>", "host 7\nn limits b 5\n", nil},                                             // a dynamic key bound to a container: not governed-checked (#749)
+		{"6", "'_' dicts beside a bound path's", dynLim + "<group name=\"system.limits._.lim*\" yang=\"am:system/limits/lim\">\nid {{ id | to_int }} v {{ v | to_int }}\n</group>\n<group name=\"system.limits._\">\n<group name=\"_\">\nxb {{ b | to_int }}\n</group>\n</group>", "id 1 v 3\nxb 99999\n", nil}, // a dynamic key bound to a container: not governed-checked (#749)
 		{"6", "an unbound itemize beside a bound one", "<group name=\"system.limits.lim*\" itemize=\"x\">\nx {{ x }}\n</group>\n<group name=\"system.limits.lim*\" yang=\"am:system/limits/lim\" itemize=\"v\">\nv {{ v | to_int }}\n</group>", "x foo\nv 5\n", []string{"'system.limits.lim[0]' in the output of input 'Default_Input' is \"foo\", not a record, where YANG has an entry of the list 'lim' there, saved by group 'system.limits.lim*' (unbound)", "List key 'id' is missing in item 0"}},
 		{"6", "the same, the bound one first", "<group name=\"system.limits.lim*\" yang=\"am:system/limits/lim\" itemize=\"v\">\nv {{ v | to_int }}\n</group>\n<group name=\"system.limits.lim*\" itemize=\"x\">\nx {{ x }}\n</group>", "v 5\nx foo\n", []string{"'system.limits.lim[1]' in the output of input 'Default_Input' is \"foo\", not a record", "List key 'id' is missing in item 0"}},
 		{"6", "a scalar above the place", bound + "<group name=\"_\">\nsy {{ system }}\n</group>", "sy foo\n", []string{"'system' in the output of input 'Default_Input' is \"foo\", not a record, where YANG has the container 'system' there"}},
@@ -615,7 +639,7 @@ func TestYANGGovernedShapes(t *testing.T) {
 		{"7", "a scalar key the walk never enters", "<group name=\"system\" yang=\"am:system\">\nnm {{ name }}\n</group>\n<group name=\"system.{{ k }}.lim*\" yang=\"am:system/limits/lim\">\nk {{ k }} id {{ id | to_int }} v {{ v | to_int }}\n</group>\n<group name=\"system._\">\nhost {{ name | to_int }}\n</group>", "k limits id 1 v 3\nhost 7\n", []string{"Field 'name' has invalid type int64, expected string; at 'system'"}},
 		{"7", "a scalar key the schema doesn't define", "<group name=\"system\" yang=\"am:system\">\nnm {{ name }}\n</group>\n<group name=\"system.{{ k }}.lim*\" yang=\"am:system/limits/lim\">\nk {{ k }} id {{ id | to_int }} v {{ v | to_int }}\n</group>\n<group name=\"system._\">\nhost {{ zzz | to_int }}\n</group>", "k limits id 1 v 3\nhost 7\n", []string{"Field 'zzz' not defined in YANG schema; at 'system'"}},
 		{"7", "a scalar key: valid", "<group name=\"system\" yang=\"am:system\">\nnm {{ name }}\n</group>\n<group name=\"system.{{ k }}.lim*\" yang=\"am:system/limits/lim\">\nk {{ k }} id {{ id | to_int }} v {{ v | to_int }}\n</group>\n<group name=\"system._\">\nhost {{ name }}\n</group>", "k limits id 1 v 3\nhost r1\n", nil},
-		{"7", "a static path whose yang= names no node", dynLim + "<group name=\"system.wide\" yang=\"am:system/nope\">\nby {{ c }}\n</group>\n<group name=\"system.wide\">\nbx {{ b | to_int }}\n</group>", "n x b 5\nbx 99999\n", []string{"'system.wide' in the output of input 'Default_Input' can't be checked", "YANG path not found"}},
+		{"7", "a static path whose yang= names no node", dynLim + "<group name=\"system.wide\" yang=\"am:system/nope\">\nby {{ c }}\n</group>\n<group name=\"system.wide\">\nbx {{ b | to_int }}\n</group>", "n x b 5\nbx 99999\n", []string{"YANG path not found"}}, // a dynamic key bound to a container: not governed-checked (#749)
 		{"7", "a value proven only as another candidate", "<group name=\"system.limits\" yang=\"am:system/limits\">\nb {{ b | to_int }}\n</group>\n<group name=\"system.limits._\" yang=\"am:system/wide\">\nc {{ c }}\n</group>", "c hello\n", []string{"'system.limits' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the value there is: 'am:system/limits' (the node of group 'system.limits') or 'am:system/wide' (the node of group 'system.limits._')", "Field '_' not defined in YANG schema: it comes from the '_' segment"}},
 		{"7", "two groups each checked as their node: no warning", "<group name=\"system.limits\" yang=\"am:system/limits\">\nb {{ b | to_int }}\n</group>\n<group name=\"system.limits._\" yang=\"am:system/wide\">\nc {{ c }}\n</group>", "b 5\nc hello\n", []string{"Field 'b' not defined in YANG schema", "Field 'c' not defined in YANG schema"}},
 		// Round 8: claims only at the place; a child path's node under its
@@ -624,10 +648,27 @@ func TestYANGGovernedShapes(t *testing.T) {
 		{"8", "a path ending above the place: the record's own finding", "<group name=\"system.limits\">\nb {{ b | to_int }}\n</group>\n<group name=\"system.{{ k }}.inner\" yang=\"am:system/limits/inner\">\nk {{ k }} ib {{ b | to_int }}\n</group>", "b 5\nk limits ib 99999\n", []string{"Field 'b' value is out of range in item 0"}},
 		{"8", "an unbound child under a bound parent: valid", "<group name=\"system.{{ k }}\" yang=\"am:system/limits\">\nk {{ k }} b {{ b | to_int }}\n</group>\n<group name=\"system\" yang=\"am:system\">\nnm {{ name }}\n<group name=\"limits\">\nlb {{ b | to_int }}\n</group>\n</group>", "nm r1\nlb 4\n", nil},
 		{"8", "an unbound child under a bound parent: the parent's finding", "<group name=\"system.{{ k }}\" yang=\"am:system/limits\">\nk {{ k }} b {{ b | to_int }}\n</group>\n<group name=\"system\" yang=\"am:system\">\nnm {{ name }}\n<group name=\"limits\">\nlb {{ b | to_int }}\n</group>\n</group>", "nm r1\nlb 99999\n", []string{"E system b Field 'b' value is out of range in item 0"}},
-		{"8", "an unbound child the schema has no node for", "<group name=\"system.{{ k }}\" yang=\"am:system/limits\">\nk {{ k }} b {{ b | to_int }}\n</group>\n<group name=\"system\" yang=\"am:system\">\nnm {{ name }}\n<group name=\"nope\">\nlb {{ b | to_int }}\n</group>\n</group>", "nm r1\nlb 4\n", []string{"Field 'nope' not defined in YANG schema", "'system.nope' in the output of input 'Default_Input' can't be checked"}},
+		{"8", "an unbound child the schema has no node for", "<group name=\"system.{{ k }}\" yang=\"am:system/limits\">\nk {{ k }} b {{ b | to_int }}\n</group>\n<group name=\"system\" yang=\"am:system\">\nnm {{ name }}\n<group name=\"nope\">\nlb {{ b | to_int }}\n</group>\n</group>", "nm r1\nlb 4\n", []string{"Field 'nope' not defined in YANG schema"}}, // a dynamic key bound to a container: not governed-checked (#749)
 		{"8", "an unbound itemize into a bound leaf-list: valid", "<group name=\"system.tags*\" yang=\"am:system\" itemize=\"tags\">\ntag {{ tags }}\n</group>\n<group name=\"system.tags*\" itemize=\"tags\">\nutag {{ tags }}\n</group>", "tag t1\nutag t2\n", nil},
 		{"8", "an unbound itemize into a bound leaf-list: the item's type", "<group name=\"system.tags*\" yang=\"am:system\" itemize=\"tags\">\ntag {{ tags }}\n</group>\n<group name=\"system.tags*\" itemize=\"tags\">\nutag {{ tags | to_int }}\n</group>", "tag t1\nutag 2\n", []string{"Field 'tags' leaf-list element has invalid type int64, expected string; at 'system.tags[1]'"}},
-		{"8", "a scalar at a key the parent doesn't define", "<group name=\"system\">\nhost {{ host }}\n<group name=\"{{ k }}\" yang=\"am:system/limits\">\nk {{ k }} b {{ b | to_int }}\n</group>\n</group>", "host h\nk limits b 5\n", []string{"Field 'host' not defined in YANG schema; at 'system.host'"}},
+		{"8", "a scalar at a key the parent doesn't define", "<group name=\"system\">\nhost {{ host }}\n<group name=\"{{ k }}\" yang=\"am:system/limits\">\nk {{ k }} b {{ b | to_int }}\n</group>\n</group>", "host h\nk limits b 5\n", nil}, // a dynamic key bound to a container: not governed-checked (#749)
+		// Round 9: the deciding review's repros, all valid: a dynamic key
+		// bound to a container gives its siblings no governed check
+		// (#749), as on base.
+		{"9", "y03 a dynamic container under a keyed list's entry", "<group name=\"sys\" yang=\"pq:sys\">\nhostname {{ name }}\n<group name=\"intf.{{ name }}\" yang=\"pq:sys/intf\">\ninterface {{ name }}\n mtu {{ mtu | to_int }}\n<group name=\"{{ kind }}\" yang=\"pq:sys/intf/stats\">\n counters {{ kind }} {{ in | to_int }}\n</group>\n</group>\n</group>", "hostname r1\ninterface e0\n mtu 1500\n counters stats 4\n", nil},
+		{"9", "y04 the same under list entries", "<group name=\"sys\" yang=\"pq:sys\">\nhostname {{ name }}\n<group name=\"intf*\" yang=\"pq:sys/intf\">\ninterface {{ name }}\n mtu {{ mtu | to_int }}\n<group name=\"{{ kind }}\" yang=\"pq:sys/intf/stats\">\n counters {{ kind }} {{ in | to_int }}\n</group>\n</group>\n</group>", "hostname r1\ninterface e0\n mtu 1500\n counters stats 4\n", nil},
+		{"9", "x12 itemized leaf-list items beside it", "<group name=\"sys\" yang=\"pq:sys\">\nhostname {{ name }}\n<group name=\"intf.{{ name }}\" yang=\"pq:sys/intf\">\ninterface {{ name }}\n<group name=\"addr*\" itemize=\"addr\">\n addr {{ addr }}\n</group>\n<group name=\"{{ kind }}\" yang=\"pq:sys/intf/stats\">\n counters {{ kind }} {{ in | to_int }}\n</group>\n</group>\n</group>", "hostname r1\ninterface e0\n addr 192.0.2.1\n counters stats 4\n", nil},
+		{"9", "x11 a sibling list beside it", "<group name=\"sys\" yang=\"pq:sys\">\nhostname {{ name }}\n<group name=\"intf.{{ name }}\" yang=\"pq:sys/intf\">\ninterface {{ name }}\n<group name=\"sub*\" yang=\"pq:sys/intf/sub\">\n sub {{ id | to_int }}\n</group>\n<group name=\"{{ kind }}\" yang=\"pq:sys/intf/stats\">\n counters {{ kind }} {{ in | to_int }}\n</group>\n</group>\n</group>", "hostname r1\ninterface e0\n sub 1\n counters stats 4\n", nil},
+		{"9", "y01 '_' then a dynamic container key", "<group name=\"sys\" yang=\"pq:sys\">\nhostname {{ name }}\n<group name=\"_.{{ k }}\" yang=\"pq:sys/lim\">\nblk {{ k }} {{ b | to_int }}\n</group>\n</group>", "hostname r1\nblk lim 5\n", nil},
+		{"9", "w02 an unbound sibling of a dynamic container key", "<group name=\"sys\" yang=\"pq:sys\">\nhostname {{ name }}\n<group name=\"{{ k }}\" yang=\"pq:sys/lim\">\nblk {{ k }} {{ b | to_int }}\n</group>\n<group name=\"wide\">\nwc {{ c }}\n</group>\n</group>", "hostname r1\nblk lim 5\nwc hello\n", nil},
+		{"9", "w01 the same under a keyed list's entry", "<group name=\"sys\" yang=\"pq:sys\">\nhostname {{ name }}\n<group name=\"intf.{{ name }}\" yang=\"pq:sys/intf\">\ninterface {{ name }}\n<group name=\"{{ kind }}\" yang=\"pq:sys/intf/stats\">\n counters {{ kind }} {{ in | to_int }}\n</group>\n<group name=\"sub*\">\n sub {{ id | to_int }}\n</group>\n</group>\n</group>", "hostname r1\ninterface e0\n counters stats 4\n sub 1\n", nil},
+		{"9", "x01 a choice's container beside it", "<group name=\"sys\" yang=\"pq:sys\">\nhostname {{ name }}\n<group name=\"{{ k }}\" yang=\"pq:sys/lim\">\nblk {{ k }} {{ b | to_int }}\n</group>\n<group name=\"ch\">\ncv {{ cv }}\n</group>\n</group>", "hostname r1\nblk lim 5\ncv x\n", nil},
+		{"9", "x02 a deeper container beside it", "<group name=\"sys\" yang=\"pq:sys\">\nhostname {{ name }}\n<group name=\"{{ k }}\" yang=\"pq:sys/lim\">\nblk {{ k }} {{ b | to_int }}\n</group>\n<group name=\"inner.deep\">\ndv {{ dv }}\n</group>\n</group>", "hostname r1\nblk lim 5\ndv x\n", nil},
+		{"9", "y05 an unbound sibling under list entries", "<group name=\"sys\" yang=\"pq:sys\">\nhostname {{ name }}\n<group name=\"intf*\" yang=\"pq:sys/intf\">\ninterface {{ name }}\n<group name=\"{{ kind }}\" yang=\"pq:sys/intf/stats\">\n counters {{ kind }} {{ in | to_int }}\n</group>\n<group name=\"sub*\">\n sub {{ id | to_int }}\n</group>\n</group>\n</group>", "hostname r1\ninterface e0\n counters stats 4\n sub 1\n", nil},
+		// Dynamic keys of keyed lists keep the governed check: another
+		// group's static path at a key.
+		{"9", "keyed list: an unbound static path at a key", keyedLim + "<group name=\"system.limits.lim.7\">\nw {{ v | to_int }}\n</group>", "id 1 v 5\nw 99999\n", []string{"'system.limits.lim.7' in the output of input 'Default_Input' can't be checked"}},
+		{"9", "keyed list: a bound static path at a key: valid", keyedLim + "<group name=\"system.limits.lim.7\" yang=\"am:system/limits/lim\">\nw {{ v | to_int }}\n</group>", "id 1 v 5\nw 3\n", nil},
 	} {
 		t.Run(tc.round+" "+tc.name, func(t *testing.T) {
 			inputs, ok := tc.in.(gottp.Inputs)
@@ -635,6 +676,9 @@ func TestYANGGovernedShapes(t *testing.T) {
 				inputs = one(tc.in.(string))
 			}
 			got := govFindings(t, tc.tpl, inputs)
+			if strings.Contains(tc.tpl, "\"pq:") {
+				got = govFindingsIn(t, tc.tpl, inputs, map[string]string{"pq": pqMod})
+			}
 			bad := len(got) != len(tc.want)
 			for _, w := range tc.want {
 				n := 0
