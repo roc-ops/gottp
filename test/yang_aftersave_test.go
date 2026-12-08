@@ -568,3 +568,91 @@ b {{ b | macro("big") | to_int }}
 </group>`, "b 99999\n", "E system.limits b "+afterOut+" in item 0 @Default_Input:1")
 	})
 }
+
+// #733 round 4: one rule for lines. A finding is at a line only when the
+// text the line captured, read as the checked value's type (as to_int
+// would), is the value checked; else it has no line. A value no line
+// captured (let, set, a field only a macro added) keeps its record's line
+// (#706).
+func TestYANGLineHoldsTheValue(t *testing.T) {
+	macros := `<macro>
+def big(v):
+    return "99999"
+
+def same(v):
+    return v
+
+def addb(v):
+    return v, {"b": 99999}
+</macro>
+`
+	t.Run("A a ** group's variable macro", func(t *testing.T) {
+		wantAfter(t, macros+`<group name="system.limits**" yang="am:system/limits">
+b {{ b | macro("big") | to_int }}
+</group>`, "b 5\n", "E system.limits** b "+afterOut+" @:0")
+	})
+	t.Run("B a variable captured twice", func(t *testing.T) {
+		wantAfter(t, macros+`<group name="system.limits" yang="am:system/limits">
+b {{ b | macro("big") | to_int }}
+c {{ b | to_int }}
+</group>`, "b 5\nc 7\n", "E system.limits b "+afterOut+" in item 0 @:0")
+	})
+	t.Run("C a macro sets another field", func(t *testing.T) {
+		wantAfter(t, macros+`<group name="system.limits" yang="am:system/limits">
+m {{ b | to_int }} {{ mtu | macro("addb") | to_int }}
+</group>`, "m 5 7\n", "E system.limits b "+afterOut+" in item 0 @:0")
+	})
+	t.Run("replace changes the value", func(t *testing.T) {
+		wantAfter(t, `<group name="system.limits" yang="am:system/limits">
+b {{ b | replace("1", "9") | to_int }}
+</group>`, "b 11111\n", "E system.limits b "+afterOut+" in item 0 @:0")
+	})
+	t.Run("an identity macro keeps the line", func(t *testing.T) {
+		wantAfter(t, macros+`<group name="system.limits" yang="am:system/limits">
+b {{ b | macro("same") | to_int }}
+</group>`, "b 99999\n", "E system.limits b "+afterOut+" in item 0 @Default_Input:1")
+	})
+	t.Run("a leading zero reads as the value", func(t *testing.T) {
+		wantAfter(t, `<group name="system.limits" yang="am:system/limits">
+b {{ b | to_int }}
+</group>`, "b 099999\n", "E system.limits b "+afterOut+" in item 0 @Default_Input:1")
+	})
+}
+
+// #733 round 4: a bound parent's check of a bound child's value is at the
+// child's line that captured it, not the parent record's.
+func TestYANGParentCheckOfChildValueLine(t *testing.T) {
+	const pm = `module pm {
+  yang-version 1.1;
+  namespace "urn:pm";
+  prefix pm;
+  container top {
+    config false;
+    container limits {
+      leaf s { type string; }
+      container inner { leaf s { type int8; } }
+    }
+  }
+}
+`
+	ct, err := gottp.CompileTemplate(`<group name="top.limits" yang="pm:top/limits">
+y {{ s }}
+<group name="inner" yang="pm:top/limits">
+x {{ s }}
+</group>
+</group>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := ct.ParseWithValidation(one("y def\nx abc\n"), nil, &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"pm": pm}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, vr := range res.ValidationResults {
+		for _, e := range vr.Errors {
+			if k == "top.limits" && e.Field == "s" && strings.Contains(e.Message, "int8") && e.Line != 2 {
+				t.Errorf("parent's finding about the child's s at line %d, want 2", e.Line)
+			}
+		}
+	}
+}
