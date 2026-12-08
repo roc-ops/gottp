@@ -28,7 +28,8 @@ import (
 //
 // A map a dynamic segment made (results "port" → {"3": {...}, "4": ...})
 // sits where a bound parent's record holds the list node port. It is that
-// list's entries keyed by the variable (RecordOptions.DynamicKeys): each
+// list's entries keyed by the variable, or by the key leaf the bound
+// group's path places the segment at (RecordOptions.DynamicKeys): each
 // entry is validated as a list entry with its key leaf set to the map key,
 // read as the key leaf's type, so a bad key or value is still reported.
 // An entry that holds the key leaf with another value is no entry of it:
@@ -79,10 +80,23 @@ func (v *Validator) PathVarChecked(yangPath, name string) bool {
 
 // PathKey is the key leaf a path variable's segment is the key of
 // (PathVarPlan): of a list above the bound node, or (Own) of the bound
-// list itself.
+// list itself. Seg is the index of the key's segment in the group's
+// path.
 type PathKey struct {
 	Leaf *yang.Entry
 	Own  bool
+	Seg  int
+}
+
+// KeyAt is the name of the key leaf (without a module prefix) that the
+// path segment seg, the variable name alone, fills, or "" (#732).
+func (pk PathKeys) KeyAt(name string, seg int) string {
+	for _, k := range pk[name] {
+		if k.Seg == seg {
+			return k.Leaf.Name
+		}
+	}
+	return ""
 }
 
 // PathKeys maps a group's path variables to the keys their segments fill,
@@ -143,7 +157,7 @@ func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
 						if out == nil {
 							out = PathKeys{}
 						}
-						out[name] = append(out[name], PathKey{Leaf: leaf, Own: e == entry})
+						out[name] = append(out[name], PathKey{Leaf: leaf, Own: e == entry, Seg: i})
 					}
 				}
 			}
@@ -248,6 +262,7 @@ func (w *walker) pathVarRecord(item int, rec map[string]interface{}, entry *yang
 	for _, name := range names {
 		val := rec[name]
 		if !w.pathVar(rec, name) {
+			w.heldOwnKey(item, rec, name, edit, &out)
 			continue
 		}
 		switch val.(type) {
@@ -316,6 +331,48 @@ func (w *walker) pathVarRecord(item int, rec map[string]interface{}, entry *yang
 	return out
 }
 
+// heldOwnKey sets the bound list's key leaf of the record rec (item
+// item) from the path value of the variable name, when the record holds
+// name as a field of the output rather than as that value put back
+// (RecordOptions.HeldPathValue), the path places name at the bound
+// list's own key under another name, and the record holds no such key
+// leaf: the record is the entry at that key in the output. name stays,
+// a field of the output (#732).
+func (w *walker) heldOwnKey(item int, rec map[string]interface{}, name string, edit func(), out *map[string]interface{}) {
+	if w.heldPath == nil {
+		return
+	}
+	var ownKey *yang.Entry
+	for _, pk := range w.pathKeys[name] {
+		if pk.Own {
+			ownKey = pk.Leaf
+		}
+	}
+	if ownKey == nil || ownKey.Name == name {
+		return
+	}
+	if _, has := rec[ownKey.Name]; has {
+		return
+	}
+	val, ok := w.heldPath(rec, name)
+	if !ok {
+		return
+	}
+	switch val.(type) {
+	case map[string]interface{}, []interface{}, nil:
+		return
+	}
+	edit()
+	(*out)[ownKey.Name] = w.v.leafKeyValue(call.Str(val), ownKey)
+	if w.renamed == nil {
+		w.renamed = map[int]map[string]string{}
+	}
+	if w.renamed[item] == nil {
+		w.renamed[item] = map[string]string{}
+	}
+	w.renamed[item][ownKey.Name] = name
+}
+
 // checkKeys checks the path values of the record of item item (s its
 // scope) that the path places at the key of a list above the node
 // (pathVarRecord) against that key leaf, as the key's own field, located
@@ -345,7 +402,13 @@ func (w *walker) checkKeys(item int, s scope) {
 // record, under a bound parent), which the findings are about, as a
 // parent's check of the map's entries finds them: the parent's copy is
 // then dropped (DedupeResults), and this check's kept.
-func (v *Validator) ValidateDynamicEntries(holder, container map[string]interface{}, yangPath, groupName string, o RecordOptions) *ValidationResult {
+//
+// outKey is the map's key in container, which names the list in the
+// findings, as the output does. The entries are counted against the list's min-elements and
+// max-elements (#732), at no line: no one line holds a count. Too many is
+// an error; too few is one unless split says why the map may not hold
+// every entry of the list instance, which the warning then says.
+func (v *Validator) ValidateDynamicEntries(holder, container map[string]interface{}, yangPath, groupName, outKey, split string, o RecordOptions) *ValidationResult {
 	w := v.newWalker(yangPath, groupName, o)
 	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
 	if err != nil || entry == nil || !entry.IsList() {
@@ -377,11 +440,27 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 		es := s
 		es.ent, es.entWhole = firstMap(val), true
 		es.noLine = es.ent == nil
-		w.fail(es, entry.Name, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", entry.Name, ks.labels[i], jsonKind(val)))
+		w.fail(es, outKey, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", outKey, ks.labels[i], jsonKind(val)))
 	}
 	w.keyed = ks
-	w.checkUnique(s, entry.Name, entry, entries, indices, false)
+	w.checkUnique(s, outKey, entry, entries, indices, false)
 	w.keyed = nil
+	if p := v.props(entry); !p.skip && entry.ListAttr != nil {
+		cs := s
+		cs.noLine = true
+		n := len(ks.values)
+		if uint64(n) > p.max {
+			w.fail(cs, outKey, countMessage(outKey, n, "more", "max-elements", p.max))
+		}
+		if uint64(n) < p.min {
+			msg := countMessage(outKey, n, "fewer", "min-elements", p.min)
+			if split == "" {
+				w.fail(cs, outKey, msg)
+			} else {
+				w.warn(cs, outKey, msg+"; "+split+", so the list may have more entries elsewhere", false)
+			}
+		}
+	}
 	w.finishDupWarnings()
 	w.res.Warnings = dedupeOnce(w.res.Warnings)
 	return w.res
