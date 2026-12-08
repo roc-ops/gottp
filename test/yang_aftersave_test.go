@@ -2,6 +2,7 @@ package test
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -496,5 +497,74 @@ mtu {{ mtu | to_int }}
 bx {{ x }}
 </group>`, "mtu 5\n  ib 1\nbx 1\n", "E system.limits b "+afterOut+" in item 0 @:0",
 			"W system.limits x Field 'x' not defined in YANG schema @Default_Input:3")
+	})
+}
+
+// #733 round 3, finding 1: a write counts as checked only when its
+// group's own check saw it as the node the check after the save does: two
+// groups bound to the same path at different places in the output don't
+// vouch for each other.
+func TestYANGSamePathOtherPlace(t *testing.T) {
+	const pm = `module pm {
+  yang-version 1.1;
+  namespace "urn:pm";
+  prefix pm;
+  container top {
+    config false;
+    container limits {
+      leaf s { type string; }
+      container inner { leaf s { type int8; } }
+    }
+  }
+}
+`
+	ct, err := gottp.CompileTemplate(`<group name="top.limits" yang="pm:top/limits">
+y {{ s }}
+</group>
+<group name="top.limits.inner" yang="pm:top/limits">
+x {{ s }}
+</group>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := ct.ParseWithValidation(one("y def\nx abc\n"), nil, &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"pm": pm}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for k, vr := range res.ValidationResults {
+		for _, e := range vr.Errors {
+			got = append(got, fmt.Sprintf("E %s %s %s @%s:%d", k, e.Field, e.Message, e.Input, e.Line))
+		}
+		for _, e := range vr.Warnings {
+			got = append(got, fmt.Sprintf("W %s %s %s @%s:%d", k, e.Field, e.Message, e.Input, e.Line))
+		}
+	}
+	sort.Strings(got)
+	// {"top": {"limits": {"s": "def", "inner": {"s": "abc"}}}}: inner's s,
+	// an int8, holds "abc".
+	want := "E top.limits s Field 's' has invalid type string, expected int8 @Default_Input:2"
+	if !slices.Contains(got, want) {
+		t.Errorf("findings:\n  %s\nwant among them:\n  %s", strings.Join(got, "\n  "), want)
+	}
+}
+
+// #733 round 3: a value a variable's macro changed is located at no line,
+// never at the line that holds the value it captured.
+func TestYANGVariableMacroValueNoLine(t *testing.T) {
+	macro := `<macro>
+def big(v):
+    return "99999"
+</macro>
+`
+	t.Run("changed", func(t *testing.T) {
+		wantAfter(t, macro+`<group name="system.limits" yang="am:system/limits">
+b {{ b | macro("big") | to_int }}
+</group>`, "b 5\n", "E system.limits b "+afterOut+" in item 0 @:0")
+	})
+	t.Run("unchanged", func(t *testing.T) {
+		wantAfter(t, macro+`<group name="system.limits" yang="am:system/limits">
+b {{ b | macro("big") | to_int }}
+</group>`, "b 99999\n", "E system.limits b "+afterOut+" in item 0 @Default_Input:1")
 	})
 }
