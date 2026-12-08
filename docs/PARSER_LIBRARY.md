@@ -755,16 +755,18 @@ A bound group's own dynamic map at the list it binds (`port.{{ id }}` or `port.{
 
 **Gate 2 checks every place in the output the bound schema governs, whichever group saved there** ([#734](https://github.com/roc-ops/gottp/issues/734)). Once every record is saved, gate 2 (and `ParseWithValidation`) also walks the output along each bound group's path: its parents' paths, then its own, as TTP saves it, with trailing `_` segments dropped. The walk enters every key a dynamic segment may have made, every dict entry of a list on the way, and, at a `_` segment, both the value it merges into and the `_` key it may have left. Each place it reaches is governed by the node the group's `yang=` names. That covers a place only unbound groups saved to, the place of a path with a `_` in the middle, `_anonymous_`, and an input (`per_input`) where no bound group saved. The keys the bound paths take are the output's skeleton: each belongs to a bound path, and what is at its end is that path's place.
 
-**The invariant.** A value at a governed place is skipped only when a bound group's check is proven to have run on that value where it is, after it was last written. That means one of these:
-- a check after the save saw the dict that holds it;
-- a check of the records saw that dict with that field after the field's last write;
+**The invariant.** A value at a governed place is skipped only when a check is proven to have run on it where it is, after it was last written, as the place's candidate node. That means one of these:
+- a check after the save saw the dict that holds it as that node;
+- a check of the records saw that dict as that node, with that field, after the field's last write;
 - a bound group's `itemize` appended it.
 
-A skeleton key isn't a value of the place, because a bound path owns it. The dicts under a `_` key merge into their level and are judged as it. Every other value is checked as the place's node when there is one candidate. When there are several candidates, it gets one warning, with no line, saying the place can't be checked and naming them (`'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.wide' (unbound), is: …`). Candidates come from:
+A proof by a check that judged the value as another node counts for nothing. Where a place's candidates differ, a value is proven only when it was checked as each of them, and a candidate that names no node proves nothing. A record a bound group stored is its group's node when it is an entry of a list there, or when its node is the place's only candidate.
+
+A skeleton key isn't a value of the place, because a bound path owns it. Only keys the walk goes on into (a dict or list), and places themselves, count as skeleton: a scalar a dynamic segment reaches is a value. The dicts under a `_` key merge into their level and are judged as it. Every other value is checked as the place's node when there is one candidate. When there are several candidates, it gets one warning, with no line, saying the place can't be checked and naming them (`'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.wide' (unbound), is: …`). Candidates come from:
 - groups bound to different nodes that reach the place;
 - a bound path through it that names another node there;
 - the schema's child of that name under the parent container;
-- an unbound group's static path that names it, which names no node.
+- an unbound group's static path that names it, or a path whose `yang=` names no node: neither names a node. An unbound `_` child that merges into its bound parent's place, or a child whose path passes through it, takes that parent's node.
 
 A dict a bound group stored as its record has that group's node. A literal key that #740 reads as a list key under a bound group has that list's entry node. Nothing is skipped because a place, or the last writer of a key, is covered: the decision is made per value.
 
