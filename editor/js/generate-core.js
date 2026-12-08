@@ -384,30 +384,37 @@
 
     /**
      * undoDigitLabels takes back the label reading of dot-leader lines
-     * whose label's last word has a digit and changes between lines of one
-     * shape (review of #764): "Neighbor 192.0.2.1 ........ Up" and
-     * "Neighbor 192.0.2.2 ........ Down" are rows, the address a value, as
-     * base read them. A digit word inside the label ("State of 802.11b
-     * Network....") or a leader glued to the word ("Power Supply 1.....",
-     * where base read "1....." as the value) keeps the label reading.
+     * (their leader after a space) whose label holds an address, or whose
+     * digits-alone words or last word with a digit change between lines of
+     * one shape (reviews of #764): "Neighbor 192.0.2.1 ........ Up", "Port
+     * 1 Status ........ up" beside "Port 2 Status …", "Rx Power 1 .... -2.1"
+     * beside "Rx Power 2 …" are rows, those words values, as base read
+     * them. A word of letters and digits inside the label ("State of
+     * 802.11b Network....") or a leader glued to the word ("Power Supply
+     * 1.....", where base read "1....." as the value) keeps the label.
      */
     function undoDigitLabels(all) {
-        const lastWord = L => L.kv.label.split(/\s+/).pop();
-        const shape = L => `${L.indent}|${L.kv.label.split(/\s+/).slice(0, -1).join(' ')}`;
+        const words = L => L.kv.label.split(/\s+/);
+        // A value word: digits alone, or an address.
+        const valueWord = w => /^\d+$/.test(w) || ['ip', 'prefix'].includes(tokType(w));
+        const shape = L => `${L.indent}|${words(L).map((w, k, ws) => (valueWord(w) || (k === ws.length - 1 && /\d/.test(w)) ? '#' : w)).join(' ')}`;
         const groups = new Map();
+        const undo = new Set();
         all.flat().forEach(L => {
-            if (!L.kv || !L.kv.digitLabel || !/\d/.test(lastWord(L))) return;
+            if (!L.kv || !L.kv.digitLabel) return;
+            // (An address in the label is a value, line or no line beside it.)
+            if (words(L).some(w => ['ip', 'prefix'].includes(tokType(w)))) undo.add(L);
             if (!groups.has(shape(L))) groups.set(shape(L), []);
             groups.get(shape(L)).push(L);
         });
         groups.forEach(ls => {
-            if (new Set(ls.map(lastWord)).size < 2) return;
-            ls.forEach(L => {
-                L.kv = null;
-                L.kind = L.hasDigit ? 'data' : 'text';
-                L.eq = eqOf(L.tokens);
-                if (L.eq) L.kind = 'data';
-            });
+            if (new Set(ls.map(L => L.kv.label)).size >= 2) ls.forEach(L => undo.add(L));
+        });
+        undo.forEach(L => {
+            L.kv = null;
+            L.kind = L.hasDigit ? 'data' : 'text';
+            L.eq = eqOf(L.tokens);
+            if (L.eq) L.kind = 'data';
         });
     }
 
@@ -1269,7 +1276,7 @@
      * markGoesOn marks the section starts whose section goes on past a
      * blank line (#687, review of #764), on evidence a footer, a banner
      * or the next block can't give: every line of that start (its indent
-     * and first word, digits aside), two or more over the samples, has
+     * and first word, digits aside), two or more in one sample, has
      * deeper lines under it, then one blank line run, then a deeper data
      * line (or a "|" table's line) led by the same word in each, whose run
      * ends at the next line of that start or the sample's end. A line led
@@ -1302,12 +1309,16 @@
                     }
                 }
                 if (!seen.has(startKey(L))) seen.set(startKey(L), []);
-                seen.get(startKey(L)).push({ L, cont });
+                seen.get(startKey(L)).push({ L, cont, lines });
             }
         });
         seen.forEach(list => {
             const c = list[0].cont;
-            if (list.length < 2 || !c || c === 'x' || !list.every(x => x.cont === c)) return;
+            // (Two or more in one sample: one section in each of two
+            // samples can't tell its lines from a footer, review 2 of #764.)
+            const perSample = new Map();
+            list.forEach(x => perSample.set(x.lines, (perSample.get(x.lines) || 0) + 1));
+            if (![...perSample.values()].some(n => n >= 2) || !c || c === 'x' || !list.every(x => x.cont === c)) return;
             list.forEach(x => (x.L.goesOn = true));
         });
     }
@@ -3133,7 +3144,9 @@
     function aclLead(toks) {
         if (toks.length < 2 || !/^(?:permit|deny)$/.test(toks[0].text)) return false;
         const w = toks[1].text;
-        return ACL_VALUE.test(w) || /^host$/i.test(w) || /^\d+$/.test(w) || ['ip', 'prefix'].includes(tokType(w));
+        const next = toks[2] ? toks[2].text : '';
+        const addrWord = x => ACL_VALUE.test(x) || /^host$/i.test(x) || ['ip', 'prefix'].includes(tokType(x));
+        return addrWord(w) || (/^\d+$/.test(w) && (!next || addrWord(next)));
     }
 
     function aclRule(parts) {
@@ -3153,17 +3166,21 @@
         const nx = parts[a + 1];
         const numBefore = a > 0 && parts[a - 1].lit === undefined && parts[a - 1].type === 'int';
         const addr = q => q && (q.lit !== undefined ? ACL_VALUE.test(q.lit) || /^host$/i.test(q.lit) : ['ip', 'prefix'].includes(q.type));
+        // A number after the action is a sequence number when it ends the
+        // line ("route-map EDGE permit 10") or a protocol, address, "any"
+        // or "host" follows it; else a counter ("Permit 4000 Deny 12",
+        // "permit 4000 hits", review 2 of #764).
+        const seqAfter = nx && nx.lit === undefined && nx.type === 'int' && !nx.prefix && !nx.suffix && (a + 2 === parts.length || addr(parts[a + 2]));
         // (A protocol captured, its values differing: "deny {{ … }} any any".)
-        const shaped = numBefore || (nx && (nx.lit !== undefined ? addr(nx) : ['ip', 'prefix', 'int'].includes(nx.type) || addr(parts[a + 2]) || (nx.type === 'phrase' && /^(?:permit|deny)$/.test(parts[a].lit))));
+        const shaped = numBefore || seqAfter || (nx && (nx.lit !== undefined ? addr(nx) : ['ip', 'prefix'].includes(nx.type) || (nx.type !== 'int' && addr(parts[a + 2])) || (nx.type === 'phrase' && /^(?:permit|deny)$/.test(parts[a].lit))));
         if (!shaped) return null;
         const words = [a];
         parts.forEach((p, k) => p.lit !== undefined && ((k > a && ACL_VALUE.test(p.lit)) || (k < a && /^(?:extended|standard)$/.test(p.lit))) && words.push(k));
         const whole = k => parts[k] && parts[k].lit === undefined && parts[k].type === 'int' && !parts[k].prefix && !parts[k].suffix;
         const noWords = k => parts.slice(0, k).every(p => p.lit === undefined || !/[A-Za-z]/.test(p.lit));
         // The number before the action ("10 permit …"), or right after it
-        // when nothing with a letter comes before ("permit 10 …") or it
-        // ends the line ("route-map EDGE permit 10").
-        const seq = a > 0 && whole(a - 1) && noWords(a - 1) ? a - 1 : whole(a + 1) && (noWords(a) || a + 2 === parts.length) ? a + 1 : -1;
+        // as seqAfter reads it ("permit 10 any", "route-map EDGE permit 10").
+        const seq = a > 0 && whole(a - 1) && noWords(a - 1) ? a - 1 : seqAfter ? a + 1 : -1;
         return { words, seq, at: a, lead: new Set([snake(parts[a].lit), 'seq']) };
     }
 

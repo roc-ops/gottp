@@ -100,17 +100,17 @@ test('an ACL rule\'s action and protocol name none of its values (#601 item 8)',
     assert.equal(l10.rec.wildcard_bits, '0.0.0.255', JSON.stringify(l10));
 }));
 
-test('a rule\'s number after its action is its sequence number (#601 item 8)', () => {
-    const a = `  permit 10 node1
-  permit 20 node2
-  deny 30 node3
+test('a rule\'s number after its action, before "any" or "host", is its sequence number (#601 item 8)', () => {
+    const a = `  permit 10 any log
+  deny 20 host 192.0.2.1
 `;
-    const b = `  permit 5 nodeA
-  deny 15 nodeB
+    const b = `  permit 5 any log
+  deny 15 host 198.51.100.7
 `;
     const tpl = gc.heuristicTemplate(list([a, b]));
     assert.deepEqual(vars(tpl).filter(n => ACTION_NAME.test(n)), [], tpl);
-    assert.match(tpl, /permit \{\{ sequence(?:_\d+)? \| DIGIT/, tpl);
+    assert.match(tpl, /permit \{\{ sequence(?:_\d+)? \| DIGIT[^\n]*any log/, tpl);
+    assert.match(tpl, /deny \{\{ sequence(?:_\d+)? \| DIGIT[^\n]*host \{\{ host \| IP \}\}/, tpl);
 });
 
 test('a prefix-list rule after "seq": its prefix is named for its kind, not from seq or its action (#601 item 8)', withEngine(async (t, bridge) => {
@@ -611,4 +611,73 @@ test('a captured protocol after the action: still an ACL rule (#601 item 8)', ()
 `;
     const tpl = gc.heuristicTemplate(list([a, b]));
     assert.deepEqual(vars(tpl).filter(n => /^(?:permit|deny)/.test(n)), [], tpl);
+});
+
+// ------------------------------------------- review 2 of #764: guards
+
+// Look-alike (review 2, 1): one section in each sample, a footer after a
+// blank line: two samples are no evidence the section goes on (it would
+// take the footer into the last section of a sample with two).
+test('a footer after a lone section in each sample doesn\'t join it (guard, #687)', withEngine(async (t, bridge) => {
+    const a = `Module 1
+  Status: ok
+  Temp: 41
+
+  Total 3 alarms
+`;
+    const b = `Module 4
+  Status: failed
+  Temp: 58
+
+  Total 1 alarms
+`;
+    const tpl = gc.heuristicTemplate(list([a, b]));
+    const mod = tpl.slice(tpl.indexOf('<group name="module'), tpl.indexOf('</group>', tpl.indexOf('<group name="module')));
+    assert.ok(mod && !/Total/.test(mod), tpl);
+    const c = `Module 1
+  Status: ok
+  Temp: 41
+Module 2
+  Status: failed
+  Temp: 55
+
+  Total 2 alarms
+`;
+    const r = await gc.checkCandidate(bridge, { samples: list([c]) }, tpl, { generator: 'heuristic' });
+    const m2 = records(r.samples[0].output).find(x => x.rec.module === 2);
+    assert.ok(!m2 || !Object.keys(m2.rec).some(k => /total/.test(k)), JSON.stringify(r.samples[0].output));
+}));
+
+// Look-alike (review 2, 2): a number after an action word that is a
+// counter, not a rule's sequence number, keeps base's name.
+test('counter lines after an action word are no rules: "Permit 4000 Deny 12" (guard, #601 item 8)', () => {
+    for (const [a, b] of [[`Permit 4000 Deny 12\n`, `Permit 300 Deny 0\n`], [`permit 4000 hits, deny 12 hits\n`, `permit 300 hits, deny 0 hits\n`]]) {
+        const tpl = gc.heuristicTemplate(list([a, b]));
+        assert.ok(!vars(tpl).some(n => /^sequence|^rule/.test(n)), tpl);
+        assert.ok(vars(tpl).some(n => /permit/.test(n)), tpl);
+    }
+});
+
+// Look-alike (review 2, 3): dot-leader rows whose varying digit word is in
+// the middle of the label, or whose digit word is an address: base read
+// them as rows, right, and passed.
+const MID_ROWS = [
+    ['Port 1 Status ........ up', 'Port 2 Status ........ down', 'Port 3 Status ........ up'],
+    ['Fan Tray 1 Status .... ok', 'Fan Tray 2 Status .... failed', 'Fan Tray 3 Status .... ok'],
+];
+for (const rows of MID_ROWS) {
+    test(`dot-leader rows with a varying number inside the label are rows, as before: "${rows[0]}" (guard, #601 item 8)`, withEngine(async (t, bridge) => {
+        const { tpl, r, outs } = await run(bridge, [rows.join('\n') + '\n']);
+        passed(tpl, r);
+        const vals = values(outs[0]);
+        for (const row of rows) assert.ok(vals.includes(row.split(/\s+/).pop()), `${row}\n${tpl}\n${JSON.stringify(outs[0])}`);
+        assert.ok(!vars(tpl).some(n => /_1_status/.test(n)), tpl);
+    }));
+}
+
+test('a lone dot-leader line whose label holds an address is no label (guard, #601 item 8)', () => {
+    for (const s of [['Neighbor 192.0.2.1 ........ Up\n'], ['Neighbor 192.0.2.1 ........ Up\n', 'Neighbor 192.0.2.1 ........ Up\n']]) {
+        const tpl = gc.heuristicTemplate(list(s));
+        assert.ok(!/neighbor_192/.test(tpl), tpl);
+    }
 });
