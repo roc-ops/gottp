@@ -215,3 +215,64 @@ c {{ c }}
 			"W system.{{ name }}  'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.wide' (unbound), is: 'am:system/limits' (the node of group 'system.{{ name }}') or the path of group 'system.wide' (unbound); bind the group that saved it, or give it a path of its own @:0")
 	})
 }
+
+// #742 re-review F1: a governed place at a dynamic list-key segment is an
+// entry keyed by the key the path holds, as the bound group's own checks
+// read its records: the key is checked as the key leaf (its type too),
+// not reported missing.
+func TestYANGGovernedDynamicListKey(t *testing.T) {
+	tpl := `<group name="system.limits.lim.{{ id }}" yang="am:system/limits/lim">
+id {{ id | to_int }} v {{ v | to_int }}
+</group>
+<group name="system.limits.lim.{{ id }}">
+idx {{ id | to_int }} v {{ v | to_int }}
+</group>`
+	const at = "; at 'system.limits.lim.%s' in the output of input 'Default_Input', saved by group 'system.limits.lim.{{ id }}' (unbound)"
+	t.Run("valid, beside a bound entry", func(t *testing.T) {
+		wantAfter(t, tpl, "id 1 v 5\nidx 2 v 7\n")
+	})
+	t.Run("valid, the unbound group's alone", func(t *testing.T) {
+		wantAfter(t, tpl, "idx 2 v 7\n")
+	})
+	t.Run("a bad value", func(t *testing.T) {
+		wantAfter(t, tpl, "idx 2 v 99999\n", "E system.limits.lim.{{ id }} v Field 'v' value is out of range"+fmt.Sprintf(at, "2")+" @Default_Input:1")
+	})
+	t.Run("a bad key", func(t *testing.T) {
+		wantAfter(t, tpl, "idx 999 v 7\n", "E system.limits.lim.{{ id }} id Field 'id' value is out of range"+fmt.Sprintf(at, "999")+" @:0")
+	})
+}
+
+// #742 re-review F2: a dynamic segment's key that a path of a group bound
+// to another node only goes through is not that group's place: its
+// checks cover what is below, not the value there.
+func TestYANGGovernedDynamicPassThrough(t *testing.T) {
+	tpl := `<group name="system.{{ name }}" yang="am:system/limits">
+n {{ name }} b {{ b | to_int }}
+</group>
+<group name="system.wide.lim*" yang="am:system/wide/lim">
+v {{ v | to_int }}
+</group>
+<group name="system.{{ k }}">
+k {{ k }} bx {{ b | to_int }}
+</group>`
+	t.Run("the key another bound path goes through", func(t *testing.T) {
+		wantAfter(t, tpl, "n x b 5\nk wide bx 99999\nk y bx 99999\n",
+			"E system.{{ name }} b "+afterOut+"; at 'system.y' in the output of input 'Default_Input', saved by group 'system.{{ k }}' (unbound) @Default_Input:3",
+			"W system.{{ name }}  'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.{{ k }}' (unbound), is: 'am:system/limits' (the node of group 'system.{{ name }}') or a path through it of group 'system.wide.lim*'; bind the group that saved it, or give it a path of its own @:0")
+	})
+	t.Run("valid without it", func(t *testing.T) {
+		wantAfter(t, tpl, "n x b 5\nk y bx 7\n")
+	})
+}
+
+// #742 re-review F3: a dict no group saved (a deeper path made it on its
+// way) is "the value there", not a record.
+func TestYANGGovernedUnsavedValueWording(t *testing.T) {
+	wantAfter(t, `<group name="system.{{ name }}" yang="am:system/limits">
+n {{ name }} b {{ b | to_int }}
+</group>
+<group name="system.wide.x">
+c {{ c }}
+</group>`, "n x b 5\nc hello\n",
+		"W system.{{ name }}  'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the value there is: 'am:system/limits' (the node of group 'system.{{ name }}') or a path through it of group 'system.wide.x' (unbound); give the groups that save there paths of their own @:0")
+}
