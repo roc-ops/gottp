@@ -465,6 +465,79 @@ func (t *Table) Update(dst, src map[string]interface{}) {
 	}
 }
 
+// UpdateMissing records Python's src.update(dst) then dst.update(src), a
+// "**" path's merge (TTP's save_curelements), for dst, before dst holds
+// src's keys: src's keys dst lacks go last, in src's order, and dst's
+// order is no longer known (Knows) when that of src after the first update
+// isn't. It does what the two Updates do to dst, and nothing to src, which
+// the merge leaves behind, but walks only src's keys, not dst's: a merge
+// into a map that grows with each record stays linear (#725).
+//
+// One difference: the first update makes src's order guessed when dst's
+// isn't known, and the second then marks dst's guessed. UpdateMissing
+// doesn't read dst's keys to find that out; dst's order isn't known then
+// either way, unless keys dst holds that were never recorded go away.
+func (t *Table) UpdateMissing(dst, src map[string]interface{}) {
+	if t == nil || dst == nil || len(src) == 0 {
+		return
+	}
+	e, known := t.get(src)
+	_, inParent := t.ownOrParent(id(src))
+	keys := Sorted(src)
+	if known {
+		keys = ordered(e.keys, src)
+	}
+	// shared counts src's keys dst holds; dst has keys src lacks (which the
+	// first update adds to src) when it holds more.
+	var missing []string
+	shared := 0
+	for _, k := range keys {
+		if _, ok := dst[k]; ok {
+			shared++
+		} else {
+			missing = append(missing, k)
+		}
+	}
+	dstExtra := len(dst) > shared
+	// Is src's order, after src.update(dst), not known?
+	var guessed bool
+	switch {
+	case !known:
+		// Without dst's keys src is left unrecorded, sorted; with them it
+		// is recorded sorted, a guess for two keys or more.
+		guessed = len(src) > 1
+	case inParent && dstExtra:
+		// The first update records src from its parent's order.
+		guessed = e.guessed || guessedOrder(e.keys, src)
+	default:
+		unrecorded := 0
+		seen := make(map[string]bool, len(e.keys))
+		for _, k := range e.keys {
+			if _, ok := src[k]; ok && !seen[k] {
+				seen[k] = true
+				unrecorded--
+			}
+		}
+		unrecorded += len(src)
+		after := len(src)
+		if dstExtra {
+			after = 2 // at least: src's one key and one of dst's
+		}
+		guessed = e.guessed || (unrecorded > 0 && after >= 2)
+	}
+	t.AddKeys(dst, missing)
+	if !guessed {
+		return
+	}
+	i := id(dst)
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	if de, ok := t.s.maps[i]; ok && !de.guessed {
+		de.guessed = true
+		t.put(i, de)
+	}
+}
+
 // AddKeys records keys added to m in order, before m holds them (Add for
 // each); keys must not repeat.
 func (t *Table) AddKeys(m map[string]interface{}, keys []string) {

@@ -29,6 +29,12 @@ type yangMerge struct {
 	// locates the view's fields (its owners), and last the latest one;
 	// both nil when source maps are off.
 	first, last *smRecord
+	// pending are keys into may have gained since claimInto last ran
+	// (hint), counted the keys of into it has seen, and done how many of
+	// them into holds.
+	pending []string
+	counted map[string]struct{}
+	done    int
 }
 
 // mergeSnapshot is what yangMerges.before saw of the map at a record's
@@ -48,7 +54,7 @@ func (ms yangMerges) before(g *compiler.CompiledGroup, prev map[string]interface
 		return mergeSnapshot{}
 	}
 	if e, ok := ms[g].get(prev); ok {
-		e.claim(e.into, e.last)
+		e.claimInto(e.last)
 		return mergeSnapshot{prev: prev}
 	}
 	vals := make(map[string]interface{}, len(prev))
@@ -69,7 +75,7 @@ func (ms *yangMerges) add(g *compiler.CompiledGroup, into map[string]interface{}
 	t := (*ms)[g]
 	if e, seen := t.get(into); seen {
 		e.claim(own, smr)
-		e.claim(into, smr)
+		e.claimInto(smr, own)
 		e.last = smr
 		return nil, false
 	}
@@ -78,7 +84,7 @@ func (ms *yangMerges) add(g *compiler.CompiledGroup, into map[string]interface{}
 		e.pre = snap.vals
 	}
 	e.claim(own, smr)
-	e.claim(into, smr)
+	e.claimInto(smr, own)
 	t.set(into, e)
 	(*ms)[g] = t
 	return e.view, true
@@ -104,6 +110,109 @@ func (e *yangMerge) claim(m map[string]interface{}, smr *smRecord) {
 	}
 }
 
+// claimInto is claim(e.into, smr), reading only the keys into may have
+// gained since it last ran (#725): a map a static "**" path merges every
+// record into gains a key or two with each (the record's own fields, its
+// child groups'), and walking all of it for each record is quadratic. It
+// reads the keys of the records owns (the record merged, whose fields the
+// merge adds) and the keys hint noted; it walks into's whole key set only
+// when into then holds keys it hasn't seen (a save hint didn't see, such as
+// another group's). The parse removes no key from a map in the results
+// while it saves records, so a key count that adds up means none is
+// missed.
+func (e *yangMerge) claimInto(smr *smRecord, owns ...map[string]interface{}) {
+	if e.first == nil || smr == nil {
+		return
+	}
+	if e.counted == nil {
+		e.counted = make(map[string]struct{}, len(e.into))
+	}
+	for _, own := range owns {
+		for k := range own {
+			e.count(k, smr)
+		}
+	}
+	for _, k := range e.pending {
+		e.count(k, smr)
+	}
+	e.pending = e.pending[:0]
+	if len(e.into) == e.done {
+		return
+	}
+	e.done = 0
+	for k := range e.into {
+		e.counted[k] = struct{}{}
+		e.done++
+		e.own(k, smr)
+	}
+}
+
+// count notes that into holds k, if it does, which claimInto locates at
+// smr when it hasn't seen it before.
+func (e *yangMerge) count(k string, smr *smRecord) {
+	if _, ok := e.counted[k]; ok {
+		return
+	}
+	if _, ok := e.into[k]; !ok {
+		return
+	}
+	e.counted[k] = struct{}{}
+	e.done++
+	e.own(k, smr)
+}
+
+// own locates k at smr, unless it is in pre or has a record already.
+func (e *yangMerge) own(k string, smr *smRecord) {
+	if _, ok := e.pre[k]; ok {
+		return
+	}
+	if _, ok := e.first.owners[k]; ok {
+		return
+	}
+	if e.first.owners == nil {
+		e.first.owners = map[string]*smRecord{}
+	}
+	e.first.owners[k] = smr
+}
+
+// hint notes, for claimInto, the keys a save of data at parts below root
+// may have added to a map g's records merged into: the key the path takes
+// out of each map on it (dictByPath adds it when missing), and data's keys
+// in the map at its end (a merge adds them). It costs a lookup per map on
+// the path, and nothing when no record merged anywhere or source maps are
+// off.
+func (ms yangMerges) hint(root map[string]interface{}, parts []pathPart, data interface{}) {
+	if len(ms) == 0 {
+		return
+	}
+	note := func(m map[string]interface{}, keys ...string) {
+		for _, t := range ms {
+			if e, ok := t.get(m); ok && e.first != nil {
+				e.pending = append(e.pending, keys...)
+			}
+		}
+	}
+	var cur interface{} = root
+	for _, key := range walkKeys(parts) {
+		m, ok := lastMap(cur)
+		if !ok {
+			return
+		}
+		note(m, key)
+		if cur, ok = m[key]; !ok {
+			return
+		}
+	}
+	m, ok := lastMap(cur)
+	dm, isMap := data.(map[string]interface{})
+	if !ok || !isMap {
+		return
+	}
+	for k := range dm {
+		note(m, k)
+	}
+}
+
 // finish fills each view with its map as saved, whole (#710): what the
 // map held before is checked too, so a value another group put there
 // unchecked, or checked against another schema node, or changed after its
@@ -116,7 +225,7 @@ func (ms yangMerges) finish(r *Runtime) {
 	for _, t := range ms {
 		for _, ent := range t {
 			e := ent.v
-			e.claim(e.into, e.last)
+			e.claimInto(e.last)
 			for k, v := range e.into {
 				e.view[k] = v
 			}
