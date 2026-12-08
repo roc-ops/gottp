@@ -219,10 +219,10 @@
       "required": ["rule", "message"],
       "properties": {
         "rule": {
-          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, merge-dropped, merge-overwritten, allowlist. Gate 2: schema-module, schema-binding, standard-module, standard-module-missing, standard-module-revision, standard-module-digest, standard-module-unpinned, yang-error, yang-warning, empty-output, expect-empty. Either gate (gate 2 when it runs): non-finite-number. Gate 1, multi-input routing: input-routing. Gate 2, multi-input parsers: input-group-name, input-output-shape. Check: no-samples, schema-missing, output-mismatch, approved-output, binding-changed.",
+          "description": "Gate 1: compile, parse, unmatched-line, ignore-outside-void, ignore-pattern, catch-all, uncaptured-digits, outside-group, double-match, dropped-match, merge-dropped, merge-overwritten, merge-with-last, allowlist. Gate 2: schema-module, schema-binding, standard-module, standard-module-missing, standard-module-revision, standard-module-digest, standard-module-unpinned, yang-error, yang-warning, empty-output, expect-empty. Either gate (gate 2 when it runs): non-finite-number. Gate 1, multi-input routing: input-routing. Gate 2, multi-input parsers: input-group-name, input-output-shape. Check: no-samples, schema-missing, output-mismatch, approved-output, binding-changed.",
           "enum": [
             "compile", "parse", "unmatched-line", "ignore-outside-void", "ignore-pattern", "catch-all",
-            "uncaptured-digits", "outside-group", "double-match", "dropped-match", "merge-dropped", "merge-overwritten", "allowlist", "input-routing",
+            "uncaptured-digits", "outside-group", "double-match", "dropped-match", "merge-dropped", "merge-overwritten", "merge-with-last", "allowlist", "input-routing",
             "schema-module", "schema-binding", "yang-error", "yang-warning", "empty-output", "expect-empty", "input-group-name", "input-output-shape",
             "standard-module", "standard-module-missing", "standard-module-revision", "standard-module-digest", "standard-module-unpinned",
             "non-finite-number",

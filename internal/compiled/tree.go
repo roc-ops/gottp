@@ -711,6 +711,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 			before = snapshotShape(target)
 			if t.obs.detail {
 				notes = new(mergeNotes)
+				t.obs.withLastOverwrites(notes, smr, target, m)
 				notes.mergedWithLast(target, m)
 				smr.noteVals(m)
 			}
@@ -722,8 +723,9 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		if notes != nil {
 			// The record's values replace the target's (#718 review B1),
 			// so a "_" merge that replaces one of them later is tied to
-			// this record's lines.
-			t.obs.noteWrites(smr, notes.writes)
+			// this record's lines; the values it replaced are tied to
+			// their writers' lines (#719).
+			t.obs.noteMerge(smr, notes)
 		}
 		if smr != nil {
 			// A macro on the record returns copies of the child records
