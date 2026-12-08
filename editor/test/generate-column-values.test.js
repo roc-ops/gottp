@@ -508,10 +508,35 @@ test('a unit in a header cell never renames: Mins against Secs, Age(min) against
         ])];
         const tpl = gc.heuristicTemplate(samples);
         const r = await run(bridge, samples, tpl);
+        // (Read with less said is no wrong value: "age" for an "Age (min)"
+        // row, review 2 item 3; "age_min" for an "Age" row is.)
+        const less = nb === 'age' ? [{ address: '192.0.2.1', age: 4, interface: 'Vlan1' }, { address: '192.0.2.2', age: 12, interface: 'Vlan2' }] : [];
         noSilentWrong(r, [[
-            { address: '192.0.2.1', [na]: 4, interface: 'Vlan1' }, { address: '192.0.2.2', [na]: 12, interface: 'Vlan2' },
+            { address: '192.0.2.1', [na]: 4, interface: 'Vlan1' }, { address: '192.0.2.2', [na]: 12, interface: 'Vlan2' }, ...less,
         ], [
             { address: '198.51.100.1', [nb]: 30, interface: 'Vlan3' }, { address: '198.51.100.2', [nb]: 45, interface: 'Vlan4' },
         ]], 'address', tpl);
     }
+}));
+
+test('a second header with an extra empty column still reads its rows: a name of more words is no misreading (#753 review 2, poe print)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        ' # NAME                                                                                 POE-OUT   POE-PRIORITY POWER-CYCLE-PING-ENABLED POWER-CYCLE-INTERVAL',
+        ' 0 port2                                                                                auto-on             10 no                       none',
+        ' 1 port3                                                                                auto-on             12 no                       none',
+        ' 2 port4                                                                                auto-on             10 no                       none',
+        ' 3 port5                                                                                auto-on             11 no                       none',
+    ]), sample('b', [
+        ' # NAME                                                                           POE-OUT   POE-VOLTAGE POE-PRIORITY POWER-CYCLE-PING-ENABLED POWER-CYCLE-INTERVAL',
+        ' 0 port2                                                                          auto-on                         10 no                       none',
+        ' 1 port3                                                                          auto-on                         12 no                       none',
+        ' 2 port4                                                                          auto-on                         10 no                       none',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await run(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, true, `${JSON.stringify(r.gate1.failures).slice(0, 400)}\n${tpl}`);
+    r.samples.forEach(s => records(s.output, 'name').forEach(rec => {
+        const v = rec.poe_priority === undefined ? rec.poe_voltage_poe_priority : rec.poe_priority;
+        assert.ok([10, 11, 12].includes(v), JSON.stringify(rec));
+    }));
 }));

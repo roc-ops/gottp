@@ -6592,7 +6592,9 @@
         if (budget) budget.limit = Infinity;
         try {
             made.forEach(g => g.split.rows.forEach(L => {
-                const own = g.lines.find(tl => readingOf(tl, L.raw));
+                // (Its own reading: by its lines, or a line left out for
+                // another that reads its lines alike, anchorLines.)
+                const own = g.lines.concat(g.split.gone || []).find(tl => readingOf(tl, L.raw));
                 made.forEach(h => {
                     if (!splitSiblings(g, h)) return;
                     if (h.lines.some(tl => readingOf(tl, L.raw) && !(own && sameReading(own, tl, L.raw)))) ctx.doubts.push({ L, g: h });
@@ -6615,11 +6617,19 @@
         return out;
     }
 
-    /** sameReading: lines a and b read raw alike, every value under the same name. */
+    /**
+     * sameReading: line b reads raw as line a does, or less: each value b
+     * reads, a reads too, under a name of the same words or more ("age"
+     * for a's "age_min", "poe_priority" for "poe_voltage_poe_priority"
+     * is less said, not wrong; "age_min" for "age", or "speed" for
+     * "duplex", is wrong).
+     */
     function sameReading(a, b, raw) {
         const x = readingOf(a, raw);
         const y = readingOf(b, raw);
-        return !!x && !!y && x.size === y.size && [...x].every(([n, v]) => y.get(n) === v);
+        if (!x || !y) return false;
+        const words = n => n.split('_').filter(w => w && !/^\d+$/.test(w));
+        return [...y].every(([n, v]) => [...x].some(([m, u]) => u === v && words(n).every(w => words(m).includes(w))));
     }
 
     /**
@@ -6638,9 +6648,11 @@
         });
         walk(groups);
         const empty = g => g.lines.length === 0 && g.children.length === 0;
+        // (Only around groups a split added, live or emptied: the names
+        // of others are as base gives them.)
         const baseOf = n => n.replace(/_\d+$/, '');
         const suffix = (n, base) => (n === base ? 1 : n.startsWith(base + '_') && /^\d+$/.test(n.slice(base.length + 1)) ? Number(n.slice(base.length + 1)) : 0);
-        const split = order.filter(g => g.split && (g.split.added || empty(g)));
+        const split = order.filter(g => g.split && g.split.added);
         new Set(split.map(g => baseOf(g.name))).forEach(base => {
             const mine = order.filter(g => suffix(g.name, base) > 0).sort((a, b) => suffix(a.name, base) - suffix(b.name, base));
             const extra = g => !!g.split && !!g.split.added;
@@ -9001,6 +9013,7 @@
                 const also = mine.length > 0 && readsAlso(e);
                 if (!opens(e) && (mine.length === 0 || also)) {
                     e.g.lines = e.g.lines.filter(tl => tl !== e.tl);
+                    if (e.g.split) (e.g.split.gone = e.g.split.gone || []).push(e.tl);
                     // The line that reads its lines now owns them, in the
                     // more general form of the two (#592 review).
                     if (also) {
@@ -9085,6 +9098,7 @@
                         ctx.spareLimit = budget ? budget.steps + (budget.limit - budget.steps) / 2 : Infinity;
                     }
                     drop.g.lines = drop.g.lines.filter(tl => tl !== drop.tl);
+                    if (drop.g.split) (drop.g.split.gone = drop.g.split.gone || []).push(drop.tl);
                     changed = true;
                 }
             }
