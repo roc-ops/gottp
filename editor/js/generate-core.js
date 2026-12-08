@@ -6519,8 +6519,9 @@
 
     /**
      * renamesInPlace: header b's columns may take header a's names by
-     * place (#513, #693, #753 review): b holds a's words, or it is a's
-     * cells at the same places (the same widths) with one renamed at most,
+     * place (#513, #693, #753 review): b holds a's words, or, in another
+     * sample, it is a's cells at the same places (the same widths) with
+     * one renamed at most,
      * a column renamed in another software version ("RingNo" and
      * "BridgeNo"). Never when a cell of one is the other's in another
      * place, also shortened ("Dplx Spd" and "Speed Duplex"); when a
@@ -6534,6 +6535,9 @@
         if (!a || !b) return true;
         const text = h => h.tokens.map(x => x.text).join(' ');
         if (text(a) === text(b)) return true;
+        // (Two tables in one sample are two tables: "Port Input Drops"
+        // then "Port Output Drops", #753 review 3.)
+        if (a.sample === b.sample) return false;
         if (!ca || !cb || ca.names.length !== cb.names.length) return false;
         const ac = headerCells(a);
         const bc = headerCells(b);
@@ -6597,7 +6601,7 @@
                 const own = g.lines.concat(g.split.gone || []).find(tl => readingOf(tl, L.raw));
                 made.forEach(h => {
                     if (!splitSiblings(g, h)) return;
-                    if (h.lines.some(tl => readingOf(tl, L.raw) && !(own && sameReading(own, tl, L.raw)))) ctx.doubts.push({ L, g: h });
+                    if (h.lines.some(tl => readingOf(tl, L.raw) && !(own && sameReading(own, tl, L.raw, sameSample(g, h))))) ctx.doubts.push({ L, g: h });
                 });
             }));
         } finally {
@@ -6605,14 +6609,19 @@
         }
     }
 
-    /** readingOf is what line tl reads from sample line raw: {name: value} of its non-empty captures, spaces collapsed, or null. */
+    /**
+     * readingOf is what line tl reads from sample line raw: {name: value}
+     * of its captures that hold a value, spaces collapsed, or null. A cell
+     * of dashes only is no value ("-" under "RingNo" or "BridgeNo", IOS
+     * "show vlan", #753 review 3).
+     */
     function readingOf(tl, raw) {
         const caps = simKeep(tl, raw);
         if (!caps) return null;
         const out = new Map();
         tl.parts.filter(isVar).forEach((p, i) => {
             const v = String(caps[i] === undefined ? '' : caps[i]).trim().replace(/\s+/g, ' ');
-            if (v !== '' && p.name) out.set(p.name, v);
+            if (v !== '' && !/^-+$/.test(v) && p.name) out.set(p.name, v);
         });
         return out;
     }
@@ -6622,14 +6631,23 @@
      * reads, a reads too, under a name of the same words or more ("age"
      * for a's "age_min", "poe_priority" for "poe_voltage_poe_priority"
      * is less said, not wrong; "age_min" for "age", or "speed" for
-     * "duplex", is wrong).
+     * "duplex", is wrong). strict: names must be the same (two tables in
+     * one sample: "port" for "Remote Port" is another column, #753
+     * review 3).
      */
-    function sameReading(a, b, raw) {
+    function sameReading(a, b, raw, strict = false) {
         const x = readingOf(a, raw);
         const y = readingOf(b, raw);
         if (!x || !y) return false;
         const words = n => n.split('_').filter(w => w && !/^\d+$/.test(w));
-        return [...y].every(([n, v]) => [...x].some(([m, u]) => u === v && words(n).every(w => words(m).includes(w))));
+        return [...y].every(([n, v]) => [...x].some(([m, u]) => u === v && (strict ? n === m : words(n).every(w => words(m).includes(w)))));
+    }
+
+    /** sameSample: groups g and h (a split's) were made from rows of one sample, both: two tables of one output. */
+    function sameSample(g, h) {
+        if (!g.split || !h.split) return false;
+        const of = new Set([...g.split.rows].map(M => M.sample));
+        return [...h.split.rows].some(M => of.has(M.sample));
     }
 
     /**
@@ -6660,6 +6678,26 @@
             const ordered = live.filter(g => !extra(g)).concat(live.filter(extra));
             ordered.forEach((g, i) => {
                 g.name = i === 0 ? base : `${base}_${i + 1}`;
+            });
+        });
+        // A family (tagSplit's) whose group of a name was left with no line
+        // gives that name to the next of its live groups, and so on: its
+        // names, in order, go to its live groups ("Age (min)" left empty
+        // beside "Age": the survivor is "address", not "address_2", #753
+        // review 3). Other groups keep theirs.
+        const fams = new Map();
+        order.filter(g => g.split).forEach(g => {
+            if (!fams.has(g.split.fam)) fams.set(g.split.fam, []);
+            fams.get(g.split.fam).push(g);
+        });
+        fams.forEach(gs => {
+            if (!gs.some(empty)) return;
+            new Set(gs.map(g => baseOf(g.name))).forEach(base => {
+                const mine = gs.filter(g => suffix(g.name, base) > 0).sort((a, b) => suffix(a.name, base) - suffix(b.name, base));
+                const names = mine.map(g => g.name);
+                mine.filter(g => !empty(g)).forEach((g, i) => {
+                    g.name = names[i];
+                });
             });
         });
     }
@@ -8943,7 +8981,7 @@
             // (A line of another table of the level's split, splitSiblings,
             // stands in for e only where it reads e's lines alike: every
             // value under e's name, #753 review.)
-            const misreads = (x, e, L) => splitSiblings(x.g, e.g) && !sameReading(e.tl, x.tl, L.raw);
+            const misreads = (x, e, L) => splitSiblings(x.g, e.g) && !sameReading(e.tl, x.tl, L.raw, sameSample(x.g, e.g));
             const readsAlso = e => data.filter(x => x.g !== e.g && !reads.get(e).some(L => misreads(x, e, L)) && !gone.has(x) && reads.has(x) && parentOf.get(x.g) === parentOf.get(e.g) && !x.tl.parts.some(p => p.join) &&
                 (stolen.get(x) || []).every(L => ownerOf.get(L) === e.g) && ownCount(x) >= ownCount(e) &&
                 reads.get(e).every(L => keeps(x, L)) &&

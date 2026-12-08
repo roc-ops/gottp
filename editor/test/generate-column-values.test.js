@@ -540,3 +540,44 @@ test('a second header with an extra empty column still reads its rows: a name of
         assert.ok([10, 11, 12].includes(v), JSON.stringify(rec));
     }));
 }));
+
+// ------------------------------------------------- review 3 of #753
+
+for (const [label, ha, hb, rowsA, rowsB, truthA, truthB] of [
+    ['Input Drops then Output Drops', 'Port      Input     Drops', 'Port      Output    Drops',
+        ['Gi0/1     1200      12', 'Gi0/2     4000      40'], ['Gi0/1     700       7', 'Gi0/2     300       3'],
+        [{ port: 'Gi0/1', input: 1200, drops: 12 }, { port: 'Gi0/2', input: 4000, drops: 40 }],
+        [{ port: 'Gi0/1', output: 700, drops: 7 }, { port: 'Gi0/2', output: 300, drops: 3 }]],
+    ['InOctets InPkts then OutOctets InPkts', 'Port      InOctets   InPkts', 'Port      OutOctets  InPkts',
+        ['Gi0/1     1200       12', 'Gi0/2     4000       40'], ['Gi0/1     700        7', 'Gi0/2     300        3'],
+        [{ port: 'Gi0/1', inoctets: 1200, inpkts: 12 }, { port: 'Gi0/2', inoctets: 4000, inpkts: 40 }],
+        [{ port: 'Gi0/1', outoctets: 700, inpkts: 7 }, { port: 'Gi0/2', outoctets: 300, inpkts: 3 }]],
+    ['Device Remote Port then Device Port', 'Device    Remote Port', 'Device    Port',
+        ['edge-a    Gi0/1', 'edge-b    Gi0/2'], ['edge-c    Gi1/1', 'edge-d    Gi1/2'],
+        [{ device: 'edge-a', remote_port: 'Gi0/1' }, { device: 'edge-b', remote_port: 'Gi0/2' }],
+        [{ device: 'edge-c', port: 'Gi1/1' }, { device: 'edge-d', port: 'Gi1/2' }]],
+]) {
+    test(`two tables in one sample are never renamed by place: ${label} (#753 review 3)`, withEngine(async (t, bridge) => {
+        const samples = [sample('a', [ha, ...rowsA, '', hb, ...rowsB])];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await run(bridge, samples, tpl);
+        const key = Object.keys(truthA[0])[0];
+        noSilentWrong(r, [truthA.concat(truthB)], key, tpl);
+    }));
+}
+
+test('a table family whose first group is left with no line gives its name to the one left (#753 review 3)', () => {
+    // ("Age" reads the "Age (min)" rows with less said, anchorLines: the
+    // "Age (min)" group goes.)
+    const tpl = gc.heuristicTemplate([sample('a', [
+        'Address         Age (min)  Interface',
+        '192.0.2.1       4          Vlan1',
+        '192.0.2.2       12         Vlan2',
+    ]), sample('b', [
+        'Address         Age        Interface',
+        '198.51.100.1    30         Vlan3',
+        '198.51.100.2    45         Vlan4',
+    ])]);
+    const names = [...tpl.matchAll(/<group name="([^"*]+)\*?">/g)].map(m => m[1]);
+    assert.ok(names.includes('address'), tpl);
+});
