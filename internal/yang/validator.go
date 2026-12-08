@@ -123,8 +123,9 @@ type RecordOptions struct {
 	// Secondary, when set, reports the fields of record item (by name; ""
 	// for the record itself; item 0 for a single record) whose findings
 	// repeat what another validation of the parse may report about the
-	// same value: DedupeResults may drop such a finding as a copy, never
-	// another (#710).
+	// same value: DedupeResults drops such a finding as a copy whenever a
+	// finding that is not secondary repeats it (#710); one that is not
+	// secondary only for the nearest bound group's repeat of it (#714).
 	Secondary func(item int, field string) bool
 	// NullKey, when set, is the message for a field '_' the schema doesn't
 	// define in the data node holder: a key a '_' segment of a group's
@@ -151,12 +152,17 @@ type RecordOptions struct {
 	// The field is at path below holder (empty for holder's own field;
 	// "" locates the record holder is, its first line).
 	LocateIn func(holder map[string]interface{}, path []PathStep, field string) (pos Position, ok bool)
+	// Nesting is how deep in its template the bound group whose records
+	// these are is (0 for a top group). Of the same findings of two
+	// checks that started at the same schema node depth, DedupeResults
+	// keeps the deeper group's: the nearest bound group's (#714).
+	Nesting int
 }
 
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, pathVar: o.PathVar, pathKeys: o.PathKeys, dynKeys: o.DynamicKeys, locIn: o.LocateIn, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, pathKeys: o.PathKeys, dynKeys: o.DynamicKeys, locIn: o.LocateIn, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -300,6 +306,7 @@ type walker struct {
 	// DedupeResults, and secondary RecordOptions.Secondary.
 	depth     int
 	secondary func(item int, field string) bool
+	nesting   int                                        // RecordOptions.Nesting
 	nullKey   func(holder map[string]interface{}) string // RecordOptions.NullKey
 	// pathVar, pathKeys, dynKeys and locIn are RecordOptions.PathVar,
 	// PathKeys, DynamicKeys and LocateIn. Per record (item; -1 for a
@@ -315,7 +322,10 @@ type walker struct {
 	renamed   map[int]map[string]string
 	// keyed is set while checkUnique checks a dynamic map's entries: their
 	// findings are located at the repeating entry and name it by its key.
-	keyed *keyedSet
+	// keyedCopies maps each entry copy keyedEntries made (by identity) to
+	// the entry in the data it stands for.
+	keyed       *keyedSet
+	keyedCopies map[uintptr]map[string]interface{}
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -445,10 +455,40 @@ func (s scope) child(name string, index int) scope {
 	return c
 }
 
+// isScalar reports whether v is a leaf's value: no list, dict or pointer.
+func isScalar(v interface{}) bool {
+	switch v.(type) {
+	case nil, string, bool, int, int64, uint64, float64, json.Number:
+		return true
+	case map[string]interface{}, []interface{}:
+		return false
+	}
+	switch reflect.ValueOf(v).Kind() {
+	case reflect.Map, reflect.Slice, reflect.Array, reflect.Struct, reflect.Ptr, reflect.Interface, reflect.Func, reflect.Chan:
+		return false
+	}
+	return true
+}
+
 // newError makes an error or warning about field of s's node, positioned
 // with the locator.
 func (w *walker) newError(s scope, field, msg string) *ValidationError {
-	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg, node: s.schema, holder: s.holder, depth: w.depth}
+	holder := s.holder
+	if orig := w.keyedCopies[reflect.ValueOf(holder).Pointer()]; orig != nil && holder != nil {
+		// A dynamic map's entry with its key filled in stands for the
+		// entry in the output (keyedEntries), for DedupeResults.
+		holder = orig
+	}
+	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg, node: s.schema, holder: holder, depth: w.depth, nesting: w.nesting}
+	if s.holder != nil && field != "" {
+		// The value as this check saw it: DedupeResults drops a finding
+		// another check repeats only about the same value (#714). Only a
+		// scalar is printed (#727 review F4); a finding about a list, a
+		// dict or the node itself is never dropped that way.
+		if val, ok := s.holder[field]; ok && isScalar(val) {
+			e.value, e.scalar = fmt.Sprintf("%#v", val), true
+		}
+	}
 	if w.secondary != nil {
 		top := s.top
 		if top == "" {

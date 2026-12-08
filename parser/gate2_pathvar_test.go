@@ -422,10 +422,26 @@ func wantFindingMsg(t *testing.T, res *parser.Gate2Result, msg string) {
 	t.Fatalf("want a finding mentioning %q, got:\n%s", msg, describe(res.Failures))
 }
 
+// wantOnlyFindingAt wants exactly one finding about field mentioning msg,
+// from group, at sample line line (0 for none).
+func wantOnlyFindingAt(t *testing.T, res *parser.Gate2Result, group, field, msg string, line int) {
+	t.Helper()
+	var got []parser.Failure
+	for _, f := range res.Failures {
+		if v := f.Validation; v != nil && v.Field == field && strings.Contains(f.Message, msg) {
+			got = append(got, f)
+		}
+	}
+	if len(got) != 1 || got[0].Validation.Group != group || got[0].Validation.Line != line {
+		t.Fatalf("want one finding about %q mentioning %q, from group %q at line %d, got:\n%s", field, msg, group, line, describe(res.Failures))
+	}
+}
+
 // The parent's finding about an entry of a child's dynamic map is at the
 // line the bad key or value came from, the child record's, never the
 // parent record's line (which doesn't hold it); with no such line, it
-// has none.
+// has none. A bound child reports the same value itself, at that line:
+// the parent's copy is then dropped (#714), and the child's kept.
 func TestGate2DynamicPathVarParentFindingLine(t *testing.T) {
 	for _, tc := range []struct {
 		name, template string
@@ -446,17 +462,23 @@ host {{ name }}
 `},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			group := "system"
+			if tc.name == "bound child" {
+				group = "port.{{ id }}"
+			}
 			res := gate2(t, fixture{template: tc.template, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 300 rx 6\n"}})
-			wantGroupFindingAt(t, res, "system", "id", "out of range", 3)
+			wantOnlyFindingAt(t, res, group, "id", "out of range", 3)
 			res = gate2(t, fixture{template: tc.template, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 99999\n  port 4 rx 6\n"}})
-			wantGroupFindingAt(t, res, "system", "rx", "out of range", 2)
+			wantOnlyFindingAt(t, res, group, "rx", "out of range", 2)
 		})
 	}
 }
 
 // Under a "**" child, the entry is the merge's dict, no record's own: the
 // parent's finding about its key is at the line the record that made the
-// entry captured it, and one about another value has no line.
+// entry captured it, and one about another value has no line. The bound
+// child reports both itself, at the lines the values came from: the
+// parent's copies are dropped (#714).
 func TestGate2DynamicPathVarParentFindingLineMerged(t *testing.T) {
 	tmpl := `<group name="system" yang="` + pvSys + `">
 host {{ name }}
@@ -466,9 +488,16 @@ host {{ name }}
 </group>
 `
 	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 300 rx 6\n"}})
-	wantGroupFindingAt(t, res, "system", "id", "out of range", 3)
+	wantOnlyFindingAt(t, res, "port.{{ id }}**", "id", "out of range", 3)
 	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 4 rx 99999\n"}})
-	wantGroupFindingAt(t, res, "system", "rx", "out of range", 0)
+	wantOnlyFindingAt(t, res, "port.{{ id }}**", "rx", "out of range", 3)
+	// An unbound "**" child: only the parent checks, with no line for a
+	// value in the merge's dict, and the key's line.
+	un := strings.Replace(tmpl, ` yang="`+pvSys+`/port"`, "", 1)
+	res = gate2(t, fixture{template: un, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 300 rx 6\n"}})
+	wantOnlyFindingAt(t, res, "system", "id", "out of range", 3)
+	res = gate2(t, fixture{template: un, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 3 rx 5\n  port 4 rx 99999\n"}})
+	wantOnlyFindingAt(t, res, "system", "rx", "out of range", 0)
 }
 
 // Round 2, item 1: the map key itself is always checked against the key

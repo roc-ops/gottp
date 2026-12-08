@@ -440,6 +440,10 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 			c[f] = x
 		}
 		c[name] = w.v.leafKeyValue(k, leaf)
+		if w.keyedCopies == nil {
+			w.keyedCopies = map[uintptr]map[string]interface{}{}
+		}
+		w.keyedCopies[reflect.ValueOf(c).Pointer()] = e
 		ks.values = append(ks.values, c)
 	}
 	return ks, true
