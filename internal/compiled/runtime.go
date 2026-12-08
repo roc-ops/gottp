@@ -1480,6 +1480,9 @@ func (fs *flatSaver) saveItem(value interface{}, smr *smRecord) (bool, error) {
 	}
 	parts[len(parts)-1].formatter = "*"
 	_, err := saveAt(fs.results, parts, value, smr, fs.obs, fs.r.intKeys, fs.r.keyOrder, fs.r.writes(), fs.group)
+	if err == nil {
+		fs.r.noteItem(fs.group, fs.results, parts, value)
+	}
 	return err == nil, err
 }
 

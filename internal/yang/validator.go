@@ -1884,3 +1884,19 @@ func (v *Validator) NodeKind(yangPath string) string {
 	}
 	return ""
 }
+
+// ChildOf is the data node named name directly under the node parentPath
+// names (choices and cases looked through): its kind (NodeKind), identity
+// and path; "" when there is none.
+func (v *Validator) ChildOf(parentPath, name string) (kind string, id uintptr, path string) {
+	entry, err := v.moduleSet.FindSchemaByPath(parentPath)
+	if err != nil || entry == nil {
+		return "", 0, ""
+	}
+	child, ok := lookupChild(entry, name)
+	if !ok || child == nil {
+		return "", 0, ""
+	}
+	path = parentPath + "/" + name
+	return v.NodeKind(path), entryID(child), path
+}

@@ -56,6 +56,9 @@ type yangWrite struct {
 	// withLast is set for a merge_with_last record's merge into the
 	// group's last record.
 	withLast bool
+	// item is set on the write of a list item itemize appended
+	// (yangWrites.itemWriter).
+	item bool
 }
 
 // yangSeen is a check that saw a data node: its order (seq), the check's
@@ -126,6 +129,13 @@ type yangWrites struct {
 	resKeys   map[*compiler.CompiledGroup]string
 	afterSaw  mapTable[[]uintptr]
 	claims    map[string][]govClaim
+	// skeleton holds, by dict in the results, the keys a bound group's
+	// path takes there (yang_governed.go), and items the scalar items
+	// itemize appended to a list, by its place, in order, with their
+	// group.
+	skeleton map[uintptr]map[string]bool
+	items    map[afterPlaceKey][]itemWrite
+	byGroup  map[*compiler.CompiledGroup]*govGroup
 }
 
 // writes returns the parse's yangWrites, nil when YANG doesn't validate.
@@ -635,7 +645,7 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 	// The governed places no bound group saved to, in root, or in every
 	// results map (yang_governed.go), found before the noted places are
 	// checked and forgotten.
-	var gov []*afterPlace
+	var gov []*govPlace
 	if root != nil {
 		gov = r.governedPlaces(w, root, r.yangInput)
 	} else if r.afterRoots != nil {
@@ -675,9 +685,13 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 	w.places = keep
 	// The governed places' findings are merged once per key: one merge
 	// per place would cost the findings so far each time.
+	// Each governed place is judged once the noted places' checks have
+	// run: what they saw is known (yang_governed.go).
 	acc := &govResults{}
-	for _, p := range gov {
-		r.checkPlace(w, p, nullHeld, acc)
+	for _, gp := range gov {
+		for _, p := range r.judgePlace(w, gp, acc) {
+			r.checkPlace(w, p, nullHeld, acc)
+		}
 	}
 	acc.merge(r)
 	if root == nil && len(keep) == 0 {
@@ -690,6 +704,7 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 // included) and who wrote what.
 func (w *yangWrites) drop() {
 	w.seen, w.fields, w.stored, w.placeSeen, w.afterSaw = nil, nil, nil, nil, nil
+	w.skeleton, w.items = nil, nil
 }
 
 // checkPlace checks the value at p as it is in the output, adding the
@@ -754,7 +769,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 				return false
 			}
 			if p.gov {
-				if r.afterSeen(w, e, items) {
+				if r.afterSeen(w, e, items) || r.govCovered(w, e) {
 					return false
 				}
 				e.Message += r.govNote(w, p, e, items)
