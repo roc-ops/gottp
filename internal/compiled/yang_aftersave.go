@@ -473,6 +473,11 @@ func (r *Runtime) checkOptions(o *yang.RecordOptions, g *compiler.CompiledGroup)
 	o.Visit = func(node, m map[string]interface{}, schema uintptr) {
 		w.saw(r.canonOf(node), m, job, schema)
 	}
+	o.Foreign = func(holder map[string]interface{}, field string) bool {
+		node := r.canonOf(holder)
+		wr := w.last(node, field)
+		return wr != nil && w.outside(wr, g)
+	}
 	o.WrittenBy = func(holder map[string]interface{}, field string) (yang.Position, bool, bool) {
 		node := r.canonOf(holder)
 		wr := w.last(node, field)

@@ -42,8 +42,13 @@ type ValidationError struct {
 	value   string
 	scalar  bool
 	// secondary is set on a finding DedupeResults may drop as a copy
-	// (RecordOptions.Secondary).
+	// (RecordOptions.Secondary), and foreign when a group outside the
+	// checking group's subtree wrote the value (RecordOptions.Foreign):
+	// of secondary copies from checks at the same schema depth,
+	// DedupeResults keeps one that is not foreign, before template
+	// nesting (#728).
 	secondary bool
+	foreign   bool
 	// leaves are, for a finding about entries of a list that repeat a key
 	// or unique value, the paths of the constraint's leaves from an entry.
 	leaves [][]string
