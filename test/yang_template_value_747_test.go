@@ -432,3 +432,113 @@ t {{ x | to_int }} {{ y | to_int }}
 </group>`, one("t 300 7\n"), km747(), "E system.limits.two.{{ x }}.{{ y }}** a Field 'a' value is out of range @Default_Input:1")
 	})
 }
+
+// #747 final review: a "**" key node one record keys with a set() value
+// and another with a capture of the same value. The value came from the
+// input: no note, and a line only where a capture holds it (k 999 first:
+// the finding is at it); a finding located at a line that didn't capture
+// the key has none (a missing line, never a wrong one).
+func TestYANGTemplateValueMergedKeyMixed(t *testing.T) {
+	const out = "Field 'id' value is out of range"
+	oneGroup := `<group name="system.limits.lim.{{ id }}**" yang="km:system/limits/lim">
+v {{ v | to_int | _start_ }}
+k {{ id | to_int | _start_ }}
+ {{ id | set(999) }}
+</group>`
+	t.Run("(1) a key-only record captures it", func(t *testing.T) {
+		want747(t, oneGroup, one("v 5\nk 999\n"), km747(), "E system.limits.lim.{{ id }}** id "+out+" @:0")
+	})
+	t.Run("(1) reversed", func(t *testing.T) {
+		want747(t, oneGroup, one("k 999\nv 5\n"), km747(), "E system.limits.lim.{{ id }}** id "+out+" @Default_Input:1")
+	})
+	t.Run("(1) per_input", func(t *testing.T) {
+		want747(t, oneGroup, gottp.Inputs{"In1": "v 5\nk 999\n", "In2": "k 999\nv 5\n"}, km747(),
+			"E system.limits.lim.{{ id }}** id "+out+" @:0",
+			"E system.limits.lim.{{ id }}** id "+out+" @In2:1")
+	})
+	twoGroups := `<group name="system.limits.lim.{{ y }}**" yang="km:system/limits/lim">
+v {{ v | to_int }}
+ {{ y | set(999) }}
+</group>
+<group name="system.limits.lim.{{ z }}**" yang="km:system/limits/lim">
+k {{ z | to_int }}
+</group>`
+	t.Run("(2) another group captures it", func(t *testing.T) {
+		got := tv747Findings(t, twoGroups, one("v 5\nk 999\n"), km747(), true)
+		if off := tv747Findings(t, twoGroups, one("v 5\nk 999\n"), km747(), false); len(off) != len(got) {
+			t.Errorf("%d findings with source maps on, %d off", len(got), len(off))
+		}
+		for _, f := range got {
+			if strings.Contains(f, tv747Note) || strings.Contains(f, "@Default_Input:1") {
+				t.Errorf("a captured key with the note, or at the line that didn't capture it: %s", f)
+			}
+		}
+		if len(got) == 0 {
+			t.Error("the bad key went unreported")
+		}
+	})
+	t.Run("(2) reversed", func(t *testing.T) {
+		got := tv747Findings(t, twoGroups, one("k 999\nv 5\n"), km747(), true)
+		if off := tv747Findings(t, twoGroups, one("k 999\nv 5\n"), km747(), false); len(off) != len(got) {
+			t.Errorf("%d findings with source maps on, %d off", len(got), len(off))
+		}
+		for _, f := range got {
+			if strings.Contains(f, tv747Note) || strings.Contains(f, "@Default_Input:2") {
+				t.Errorf("a captured key with the note, or at the line that didn't capture it: %s", f)
+			}
+		}
+		if len(got) == 0 {
+			t.Error("the bad key went unreported")
+		}
+	})
+	t.Run("(3) a line that didn't capture the key", func(t *testing.T) {
+		want747(t, `<group name="system.limits.lim.{{ id }}**" yang="km:system/limits/lim">
+v {{ v | to_int | _start_ }}
+k {{ id | to_int | _start_ }} {{ w | to_int }}
+ {{ id | set(999) }}
+</group>`, one("v 5\nk 999 7\n"), km747(), "E system.limits.lim.{{ id }}** id "+out+" @:0",
+			"W system.limits.lim.{{ id }}** w Field 'w' not defined in YANG schema @Default_Input:2")
+	})
+	setGroup := `<group name="system.limits.lim.{{ id }}**" yang="km:system/limits/lim">
+v {{ v | to_int }}
+ {{ id | set(999) }}
+</group>
+`
+	capGroup := `<group name="/system.limits.lim.{{ id }}**" yang="km:system/limits/lim">
+k {{ id | to_int }}
+</group>
+`
+	for _, tc := range []struct {
+		name, tpl string
+		inputs    gottp.Inputs
+	}{
+		{"(3) two groups", setGroup + capGroup, one("v 5\nk 999\n")},
+		{"(3) two groups reversed", capGroup + setGroup, one("v 5\nk 999\n")},
+		{"(3) two groups, the capture first", setGroup + capGroup, one("k 999\nv 5\n")},
+		{"(3) two groups per_input", setGroup + capGroup, gottp.Inputs{"In1": "v 5\nk 999\n", "In2": "k 999\nv 5\n"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if on, off := tv747Findings(t, tc.tpl, tc.inputs, km747(), true), tv747Findings(t, tc.tpl, tc.inputs, km747(), false); len(on) != len(off) {
+				t.Errorf("%d findings with source maps on, %d off:\n  %s\n  %s", len(on), len(off), strings.Join(on, "\n  "), strings.Join(off, "\n  "))
+			}
+			for _, sm := range []bool{true, false} {
+				got := tv747Findings(t, tc.tpl, tc.inputs, km747(), sm)
+				if len(got) == 0 {
+					t.Fatalf("source maps %v: the bad key went unreported", sm)
+				}
+				for _, f := range got {
+					if strings.Contains(f, tv747Note) {
+						t.Errorf("source maps %v: a captured key with the note: %s", sm, f)
+					}
+					// v 5 never captured the key.
+					if in := tc.inputs; (strings.HasPrefix(in["Default_Input"], "v 5") || strings.HasPrefix(in["In1"], "v 5")) && strings.HasSuffix(f, ":1") && !strings.Contains(f, "@In2:1") {
+						t.Errorf("source maps %v: at the line that didn't capture the key: %s", sm, f)
+					}
+					if strings.Contains(f, "@Default_Input:2") && strings.HasPrefix(tc.inputs["Default_Input"], "k 999") {
+						t.Errorf("source maps %v: at the line that didn't capture the key: %s", sm, f)
+					}
+				}
+			}
+		})
+	}
+}

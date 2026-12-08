@@ -595,6 +595,14 @@ func (r *Runtime) relocate(w *yangWrites) {
 					e.Input, e.Line, e.Column = "", 0, 0
 					yang.MarkTemplateValue(e)
 					continue
+				case tvKeyCaptured:
+					// A "**" key a line captured: no note; its line only
+					// when it is at such a capture, never at a record's
+					// line that didn't capture the key.
+					if !tv.keyCaptureAt(e, v) {
+						e.Input, e.Line, e.Column = "", 0, 0
+					}
+					continue
 				case tvMoved:
 					// A group macro copied or renamed a captured value:
 					// no line, as for other macro-changed values (#733),
@@ -660,6 +668,9 @@ const (
 	// the record captured as another (a group macro copied or renamed
 	// it, #25's equal-value rule).
 	tvMoved
+	// tvKeyCaptured: a "**" path key some line captured: no note, and a
+	// line only at such a capture (keyCaptureAt).
+	tvKeyCaptured
 )
 
 // templateValues decides which findings are about values the template
@@ -670,6 +681,91 @@ type templateValues struct {
 	r     *Runtime
 	w     *yangWrites
 	infos map[*smRecord]*tvRecord
+	// keys indexes every capture of a path variable (a {{ var }} of
+	// its group's path) by its text (keyText), built on first use.
+	keys     map[string][]tvKeyCapture
+	keysDone bool
+}
+
+// tvKeyCapture is a match's capture of its group's path variable name.
+type tvKeyCapture struct {
+	m    *smMatch
+	name string
+}
+
+// keyText is the text t of a key, the number it reads as in a common
+// form when it reads as one, so "03", "3" and "3.0" meet.
+func keyText(t string) string {
+	t = strings.TrimSpace(t)
+	if f, ok := pyFloat(t); ok {
+		return strconv.FormatFloat(f, 'g', -1, 64)
+	}
+	return t
+}
+
+// keyCaptures are the captures of a path variable that hold v as a key.
+func (tv *templateValues) keyCaptures(v interface{}) []tvKeyCapture {
+	if !tv.keysDone {
+		tv.keysDone = true
+		vars := map[*compiler.CompiledGroup][]string{}
+		for _, m := range tv.r.smObs.matches {
+			if m.group == nil {
+				continue
+			}
+			names, ok := vars[m.group]
+			if !ok {
+				for _, sub := range dynPathVarRe.FindAllStringSubmatch(m.group.Name, -1) {
+					names = append(names, sub[1])
+				}
+				vars[m.group] = names
+			}
+			for _, name := range names {
+				raw, has := m.raw[name]
+				if _, captured := m.vars[name]; !has || !captured {
+					continue
+				}
+				if pv := patternVar(m, name); pv != nil && (pv.HasSet || letsValue(pv)) {
+					continue
+				}
+				if tv.keys == nil {
+					tv.keys = map[string][]tvKeyCapture{}
+				}
+				k := keyText(raw)
+				tv.keys[k] = append(tv.keys[k], tvKeyCapture{m: m, name: name})
+			}
+		}
+	}
+	var out []tvKeyCapture
+	for _, c := range tv.keys[keyText(fmt.Sprint(v))] {
+		if c.m.holds(c.name, v, true) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// mergedKey judges a "**" path key holding v: the node it keys may hold
+// records of several groups and records (one that sets the key, another
+// that captures it, a record that holds the key only), which the node's
+// writes don't all name. A value some line of the parse captured as a
+// path variable came from the input (tvKeyCaptured); one none did is the
+// template's.
+func (tv *templateValues) mergedKey(v interface{}) tvKind {
+	if len(tv.keyCaptures(v)) > 0 {
+		return tvKeyCaptured
+	}
+	return tvTemplate
+}
+
+// keyCaptureAt reports whether e is at a capture of a path variable that
+// holds v as a key: the only line a "**" key finding may have.
+func (tv *templateValues) keyCaptureAt(e *yang.ValidationError, v interface{}) bool {
+	for _, c := range tv.keyCaptures(v) {
+		if vr := c.m.vars[c.name]; c.m.input == e.Input && c.m.line+1 == e.Line && vr != nil && vr.StartCol+1 == e.Column {
+			return true
+		}
+	}
+	return false
 }
 
 // tvRecord is what a record's matches captured: the variables (a set()
@@ -724,6 +820,11 @@ func (tv *templateValues) value(holder map[string]interface{}, field string, v i
 	r := tv.r
 	node := r.canonOf(holder)
 	if name, ok := tv.pathVar(holder, node, field); ok {
+		if tv.w.stored.at(node) == nil {
+			// A "**" key: records of any group, key-only ones
+			// included, may have keyed the node (mergedKey).
+			return tv.mergedKey(v)
+		}
 		return tv.pathKey(node, name, v)
 	}
 	if r.isPathVar(holder, field) {
