@@ -1479,12 +1479,16 @@
      */
     function firstRow(H, lines, j, isRow, rowWords) {
         const n = H.tokens.length;
+        // (Cells: every word of the line and of the row is a cell of its
+        // own, two or more spaces from the next, so the places are columns,
+        // not the words of two sentences.)
+        if (chunksOf(H).length !== n) return false;
         const value = (t, k) => k > 0 && isAnchor(t.text);
         const elsewhere = (t, k) => [...(rowWords.get(`${H.indent}|${n}|${k}|${t.text}`) || [])].some(b => b !== headerBody(H));
         if (H.tokens.some((t, k) => value(t, k) && elsewhere(t, k))) return true;
         for (let k = j; isRow(lines[k]); k++) {
             const R = lines[k];
-            if (headerBody(R) === headerBody(H) || R.tokens.length !== n) continue;
+            if (headerBody(R) === headerBody(H) || R.tokens.length !== n || chunksOf(R).length !== n) continue;
             if (H.tokens.some((t, m) => value(t, m) && R.tokens[m].text === t.text)) return true;
         }
         return false;
@@ -4958,16 +4962,16 @@
         // ("Line speed unknown" and "Line speed 1000000 kbps", #518): data,
         // not a header. (Neither line is over a dashed separator: a header
         // in another sample may have a digit, "PMIPv6 Mobility".)
-        // The words of the rows under each digit-free line that heads lined-
-        // up rows, by indent, word count and place (firstRow: a word of a
-        // row of another sample).
+        // The words of the rows under each digit-free line of one-word cells
+        // that heads lined-up rows of its word count, by indent, word count
+        // and place (firstRow: a word of a row of another sample).
         const rowWords = new Map(); // indent|count|place|word → the bodies of the rows holding it
         all.forEach(lines => lines.forEach((H, i) => {
-            if (H.kind !== 'text' || H.legend || H.kv || H.tokens.length < 2) return;
+            if (H.kind !== 'text' || H.legend || H.kv || H.tokens.length < 2 || chunksOf(H).length !== H.tokens.length) return;
             for (let k = i + 1; k < lines.length; k++) {
                 const R = lines[k];
                 if ((R.kind !== 'text' && R.kind !== 'data') || R.legend || R.kv || R.tokens.length < 2 || R.indent !== H.indent || !aligned(H, R)) break;
-                if (headerBody(R) === headerBody(H)) continue;
+                if (headerBody(R) === headerBody(H) || R.tokens.length !== H.tokens.length || chunksOf(R).length !== R.tokens.length) continue;
                 R.tokens.forEach((t, n) => {
                     const k = `${R.indent}|${R.tokens.length}|${n}|${t.text}`;
                     if (!rowWords.has(k)) rowWords.set(k, new Set());
@@ -5515,7 +5519,8 @@
      * gets a key of its own, and their rows are never read under one
      * line's names. A header of that key seen in no such occurrence joins
      * the one it shares the most words with, in place (a renamed column);
-     * with no one best, it is a table of its own.
+     * with no one best, it is a table of its own. Lines holding "|" or
+     * ":" (framed label lines read as headers) are left as before.
      */
     function headerSplits(instances) {
         const base = it => 'h|' + (it.headers || [it.header]).map(h => `${h.indent}|${h.tokens[0].text}|${h.tokens.length}`).join('/');
@@ -5536,7 +5541,9 @@
         const split = new Map(); // base key → Map(words → key)
         seen.forEach((occ, k) => {
             const apart = [...new Set(occ.filter(ws => ws.size >= 2).flatMap(ws => [...ws]))];
-            if (apart.length === 0) return;
+            // (Column names only: a line with "|" or ":" is a framed label
+            // line or a label, not a header of columns.)
+            if (apart.length === 0 || occ.some(ws => [...ws].some(w => /[|:]/.test(w)))) return;
             const to = new Map(apart.map((w, n) => [w, `${k}|#${n}`]));
             const same = (a, b) => {
                 const x = a.split(/\s+/);
