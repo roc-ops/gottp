@@ -260,6 +260,7 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 			es := s
 			if records {
 				es.item = indices[i]
+				es.noLine = w.litTuple(indices[i], c.paths)
 			}
 			this, that := strconv.Itoa(indices[i]), strconv.Itoa(first)
 			if k := w.keyed; k == nil && (!records || w.oneInstance) {

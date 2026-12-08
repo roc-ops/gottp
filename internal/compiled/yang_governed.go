@@ -746,48 +746,23 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 			continue
 		}
 		out[i] = e
-		keyErrs := r.probeLeaf(gg, field, gp.key, true)
-		for _, ke := range keyErrs {
-			ke.ve.Message += r.recordNote(w, gp, e, input)
-			if pos, ok := r.keyPos(e, gp.key); ok {
-				ke.ve.Input, ke.ve.Line, ke.ve.Column = pos.Input, pos.Line, pos.Column
+		// The key on its own, as the leaf (the value the entry holds is
+		// checked with it, as it holds it).
+		kr := r.yangValidator.PathKeyFindings(gg.yang, gg.cg.Name, field, gp.key)
+		for li, list := range [][]*yang.ValidationError{kr.Errors, kr.Warnings} {
+			for _, ke := range list {
+				ve := &yang.ValidationError{GroupName: gg.cg.Name, Path: gg.yang, Field: ke.Field, Message: ke.Message + r.recordNote(w, gp, e, input)}
+				if pos, ok := r.keyPos(e, gp.key); ok {
+					ve.Input, ve.Line, ve.Column = pos.Input, pos.Line, pos.Column
+				}
+				r.addGovFinding(r.govKey(w, gg), ve, li == 0)
 			}
-			r.addGovFinding(r.govKey(w, gg), ke.ve, ke.err)
 		}
-		if len(keyErrs) > 0 || len(r.probeLeaf(gg, field, held, false)) > 0 {
-			continue // a value that isn't the leaf's: reported as such
-		}
-		if same, ok := r.yangValidator.SamePathKey(gg.yang, field, gp.key, held); ok && !same {
-			r.keyDisagrees(w, gg, gp, e, field, held, input)
+		if msg, differ := r.yangValidator.PathKeyDiff(gg.yang, field, gp.key, held); differ {
+			r.keyDisagrees(w, gg, gp, e, field, held, msg, input)
 		}
 	}
 	r.noteCanon(copies, of)
-	return out
-}
-
-// probed is a finding of probeLeaf, and whether it is an error.
-type probed struct {
-	ve  *yang.ValidationError
-	err bool
-}
-
-// probeLeaf checks v as the field (a key leaf) of gg's node alone: as a
-// path key put back (judged as the key it is in the output) when key is
-// set. It returns the findings about the field.
-func (r *Runtime) probeLeaf(gg *govGroup, field string, v interface{}, key bool) []probed {
-	probe := map[string]interface{}{field: v}
-	if key {
-		r.yangRestored.set(probe, []string{field})
-	}
-	res := r.yangValidator.ValidateRecordsWith(probe, gg.yang, gg.cg.Name, yang.RecordOptions{Counted: true, Shaped: true, OneInstance: true, PathVar: r.isPathVar})
-	var out []probed
-	for i, list := range [][]*yang.ValidationError{res.Errors, res.Warnings} {
-		for _, e := range list {
-			if e.Field == field && e.Holder() != nil && mapID(e.Holder()) == mapID(probe) {
-				out = append(out, probed{&yang.ValidationError{GroupName: e.GroupName, Path: e.Path, Field: e.Field, Message: e.Message}, i == 0})
-			}
-		}
-	}
 	return out
 }
 
@@ -811,11 +786,11 @@ func (r *Runtime) keyPos(e map[string]interface{}, key string) (yang.Position, b
 	return capturedAt(de.rec, de.varName, key)
 }
 
-// keyDisagrees reports that entry e at gp holds its list key leaf field
-// as held, another value than the path segment's key: at the line that
-// captured held, or at none.
-func (r *Runtime) keyDisagrees(w *yangWrites, gg *govGroup, gp *govPlace, e map[string]interface{}, field string, held interface{}, input string) {
-	msg := fmt.Sprintf("List key '%s' is '%v', but the path segment '%s' keys this entry in the output; at '%s' in the output%s", field, held, gp.key, gp.where, ofInput(input))
+// keyDisagrees reports msg (yang.Validator.PathKeyDiff): entry e at gp
+// holds its list key leaf field as held, another value than the path
+// segment's key; at the line that captured held, or at none.
+func (r *Runtime) keyDisagrees(w *yangWrites, gg *govGroup, gp *govPlace, e map[string]interface{}, field string, held interface{}, msg, input string) {
+	msg += fmt.Sprintf("; at '%s' in the output%s", gp.where, ofInput(input))
 	wr := w.last(e, field)
 	if wr == nil {
 		wr = w.stored.at(e)

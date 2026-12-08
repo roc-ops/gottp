@@ -72,7 +72,10 @@ type treeGroup struct {
 	// pathVars is the path variables YANG validates with the records (see
 	// takenPathValues), set when YANG validates.
 	pathVars []string
-	void     bool
+	// litKeys is the key leaf each literal segment of path fills, by the
+	// bound groups' paths (litKeysOfTree, noteDynKeys, #740).
+	litKeys map[int]string
+	void    bool
 }
 
 // buildTree builds the tree of top; groups[i] is the group with asm id i.
@@ -356,6 +359,10 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 			if g.yang != "" {
 				g.pathVars = r.pathVarsChecked(g.cg, g.path, g.yang)
 			}
+		}
+		for _, g := range groups {
+			g.litKeys = r.litKeysOfTree(g)
+			r.dropCoveredLits(g)
 		}
 	}
 	t := &treeRun{
@@ -786,7 +793,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	if tg.yang != "" {
 		t.r.noteSavedIn(tg.cg, t.results)
 	}
-	t.r.noteDynKeys(t.results, tg.path, parts, dynVals, smr, t.boundPaths(tg))
+	t.r.noteDynKeys(t.results, tg.path, parts, dynVals, smr, t.boundPaths(tg), tg.litKeys)
 	t.mergedYANG.hint(t.results, parts, m, tg)
 	noteYANG := true
 	if merges {

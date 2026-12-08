@@ -729,7 +729,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			Visit: func(node, _ map[string]interface{}, schema uintptr) {
 				pending = append(pending, sawAs{r.canonOf(node), schema})
 			},
-			NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[p.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: p.nesting,
+			NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[p.group], PathLits: r.yangPathLits[p.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: p.nesting,
 			Loc: func(item int, field string) (yang.Position, bool) {
 				if field != "" || item < 0 || item >= len(items) {
 					return yang.Position{}, true // no line

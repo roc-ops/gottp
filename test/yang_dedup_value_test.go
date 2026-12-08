@@ -63,9 +63,9 @@ func wantDedup(t *testing.T, mods map[string]string, tpl, input string, on ...st
 // #737: the {{id}}** group checks p1's mtu as 99999999998 (line 1); the
 // lineless p1** group's '_' child then sets it to 99999999999 (line 2),
 // which the output holds. Each check reports the value it saw: the
-// output's value is named at its line.
+// output's value is named at its line. (p1 is the entry's key: #740
+// dropped the false "List key 'id' is missing" this test used to expect.)
 func TestYANGDedupChangedValueNamed(t *testing.T) {
-	const keyMissing = "W system.port.p1** id List key 'id' is missing; YANG requires it in instance data @:0"
 	wantDedup(t, map[string]string{"pm": blameMod}, `<group name="system.port.{{id}}**" yang="pm:system/port">
 port {{ id }} {{ name }} {{ mtu | to_int }}
 </group>
@@ -76,8 +76,7 @@ port {{ id }} {{ name }} {{ mtu | to_int }}
 </group>
 `, "port p1 n1 99999999998\n mtu 99999999999\nport p2 n2 6\n",
 		"E system.port.{{id}}** mtu Field 'mtu' value is out of range in item 0 @Default_Input:1",
-		"E system.port.p1** mtu Field 'mtu' value is out of range @Default_Input:2",
-		keyMissing)
+		"E system.port.p1** mtu Field 'mtu' value is out of range @Default_Input:2")
 }
 
 // #736: the group that reports a value is the same with source maps on

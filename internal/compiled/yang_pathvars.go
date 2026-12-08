@@ -45,13 +45,17 @@ type dynEntry struct {
 // yang.Validator.PathVarChecked), and those the path places at a list's
 // key (yang.Validator.PathVarPlan, noted in yangPathKeys).
 func (r *Runtime) pathVarsChecked(group *compiler.CompiledGroup, segs []string, yangPath string) []string {
-	pk := r.yangValidator.PathVarPlan(yangPath, segs)
+	pk, lits := r.yangValidator.PathPlan(yangPath, segs)
 	if pk != nil {
 		if r.yangPathKeys == nil {
 			r.yangPathKeys = make(map[*compiler.CompiledGroup]yang.PathKeys)
 		}
 		r.yangPathKeys[group] = pk
 	}
+	if r.yangPathLits == nil {
+		r.yangPathLits = make(map[*compiler.CompiledGroup][]yang.PathLit)
+	}
+	r.yangPathLits[group] = r.normalizeLits(segs, lits)
 	var out []string
 	for _, seg := range segs {
 		if !strings.Contains(seg, "{{") {
@@ -115,11 +119,33 @@ func (r *Runtime) pathVarValues(segs []string, m, vars map[string]interface{}) m
 // that leaf even when an unbound group below saved the record (#732). A
 // map the last segment of such a group's path made at the list it binds
 // is checked as that list's entries (yangOwnDyn, checkOwnDyn).
-func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}, smr *smRecord, bound []boundPath) {
-	if len(vals) == 0 || len(segs) != len(parts) {
+//
+// lits is the key leaf each literal segment of segs fills (litKeysOf,
+// litKeysOfTree): the map such a segment made a key in is noted under
+// that leaf too, the segment's key its value, so a bound parent reads it
+// as the list's entries as it does a dynamic one's (#740). Its entry is
+// not noted for locating: a literal segment is template text, which no
+// line captured.
+func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}, smr *smRecord, bound []boundPath, lits map[int]string) {
+	if (len(vals) == 0 && len(lits) == 0) || len(segs) != len(parts) {
 		return
 	}
 	for i := 1; i < len(segs); i++ {
+		if key, ok := lits[i]; ok {
+			holder := r.noteLitKey(root, parts, i, key)
+			// A bound group's own map at the list it binds, made by its
+			// last segment, is checked as the list's entries, as for a
+			// dynamic segment: their count and repeated keys (#740
+			// review).
+			if b := ownerOf(bound, i); holder != nil && b != nil && i == b.n-1 {
+				container := root
+				if i > 1 {
+					container = lastMapAt(root, parts[:i-1])
+				}
+				r.noteOwnDyn(*b, root, holder, container, parts[i-1].key)
+			}
+			continue
+		}
 		sub := wholeVarSegRe.FindStringSubmatch(segs[i])
 		if sub == nil || sub[2] == "*" {
 			continue
@@ -174,6 +200,159 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 			}
 		}
 	}
+}
+
+// noteLitKey notes the map in root that the literal segment i of a path
+// (formed as parts) made a key in, as keyed by the key leaf key, the
+// segment's key its value (yang.LitKey), and returns it (nil when the
+// output holds no such key there; noteDynKeys).
+func (r *Runtime) noteLitKey(root map[string]interface{}, parts []pathPart, i int, key string) map[string]interface{} {
+	holder := lastMapAt(root, parts[:i])
+	if holder == nil {
+		return nil
+	}
+	if _, ok := holder[parts[i].key]; !ok {
+		return nil
+	}
+	d := r.yangDynKeys.at(holder)
+	if d == nil {
+		d = &dynKeyMap{name: key, vals: map[string]interface{}{}}
+		r.yangDynKeys.set(holder, d)
+	} else if d.name != key {
+		d.name = ""
+	}
+	if _, seen := d.vals[parts[i].key]; !seen {
+		d.vals[parts[i].key] = yang.LitKey(parts[i].key)
+	}
+	return holder
+}
+
+// ownerOf is the deepest of bound (deepest first) whose path covers the
+// segment i, or nil.
+func ownerOf(bound []boundPath, i int) *boundPath {
+	for b := range bound {
+		if bound[b].n > i {
+			return &bound[b]
+		}
+	}
+	return nil
+}
+
+// normalizeLits is lits, the literal key segments of the path segs, with
+// each value the key formPath makes of it (an int key normalized).
+func (r *Runtime) normalizeLits(segs []string, lits []yang.PathLit) []yang.PathLit {
+	if r.intKeys == nil {
+		return lits
+	}
+	out := make([]yang.PathLit, len(lits))
+	for i, l := range lits {
+		if l.Seg == 0 || strings.TrimRight(segs[l.Seg-1], "*") != "_" {
+			l.Value = r.intKeys.normalize(l.Value)
+		}
+		out[i] = l
+	}
+	return out
+}
+
+// litKeysOf is the key leaf name of each of lits by its segment, or nil.
+func (r *Runtime) litKeysOf(lits []yang.PathLit) map[int]string {
+	if len(lits) == 0 {
+		return nil
+	}
+	out := make(map[int]string, len(lits))
+	for _, l := range lits {
+		out[l.Seg] = l.Leaf.Name
+	}
+	return out
+}
+
+// litKeysOfTree is the key leaf each literal segment of tg's path fills,
+// by segment: as the deepest bound group covering the segment places it
+// (tg itself, or a group above it whose path tg's begins with), or, for
+// a segment below every bound group's path, matched down from the
+// deepest one's node (yang.Validator.PathLitsBelow), so the map an
+// unbound child's literal segment made under a bound group is read as
+// that list's entries too. Nil when no bound group covers the path.
+func (r *Runtime) litKeysOfTree(tg *treeGroup) map[int]string {
+	var bound []*treeGroup
+	for x := tg; x != nil; x = x.parent {
+		if x.yang != "" {
+			bound = append(bound, x)
+		}
+		if x.abs {
+			break
+		}
+	}
+	if len(bound) == 0 {
+		return nil
+	}
+	var out map[int]string
+	add := func(seg int, key string) {
+		if _, ok := out[seg]; ok {
+			return
+		}
+		if out == nil {
+			out = map[int]string{}
+		}
+		out[seg] = key
+	}
+	if deepest := bound[0]; len(deepest.path) < len(tg.path) {
+		for _, l := range r.yangValidator.PathLitsBelow(deepest.yang, tg.path, len(deepest.path)) {
+			add(l.Seg, l.Leaf.Name)
+		}
+	}
+	for _, b := range bound {
+		for _, l := range r.yangPathLits[b.cg] {
+			// The deepest bound group covering the segment places it.
+			if _, ok := out[l.Seg]; !ok && l.Seg < len(b.path) {
+				covered := false
+				for _, d := range bound {
+					if d == b {
+						break
+					}
+					if l.Seg < len(d.path) {
+						covered = true
+						break
+					}
+				}
+				if !covered {
+					add(l.Seg, l.Leaf.Name)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// dropCoveredLits drops from the bound group tg's literal key segments
+// above its node those a bound group above it places too (whose path
+// tg's begins with): that group checks the segment's key, as its own or
+// as a key above its node, so the value is reported once, by it, as a
+// dynamic segment's is (#740).
+func (r *Runtime) dropCoveredLits(tg *treeGroup) {
+	lits := r.yangPathLits[tg.cg]
+	if tg.yang == "" || len(lits) == 0 {
+		return
+	}
+	var keep []yang.PathLit
+	for _, l := range lits {
+		covered := false
+		for x := tg; !l.Own && !covered && !x.abs && x.parent != nil; x = x.parent {
+			p := x.parent
+			if p.yang == "" {
+				continue
+			}
+			for _, pl := range r.yangPathLits[p.cg] {
+				if pl.Seg == l.Seg {
+					covered = true
+				}
+			}
+		}
+		if !covered {
+			keep = append(keep, l)
+		}
+	}
+	r.yangPathLits[tg.cg] = keep
 }
 
 // dynKeys is RecordOptions.DynamicKeys: the variable and values of a map

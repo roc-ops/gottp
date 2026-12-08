@@ -474,6 +474,11 @@ type keyedSet struct {
 	values []interface{}
 	origs  []map[string]interface{}
 	labels []string
+	// diffs holds, by index, the key leaf value of an entry a literal
+	// segment keys that disagrees with it, and badLits the entries whose
+	// literal key isn't of the key leaf's type (litEntry, #740).
+	diffs   map[int]string
+	badLits map[int]bool
 }
 
 // keyedEntries reports whether m, the value of the list node entry, is a
@@ -506,7 +511,12 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 		}
 		if e, ok := m[k].(map[string]interface{}); ok {
 			if own, has := e[name]; has && call.Str(own) != k {
-				return nil, false // the entry says another key
+				if _, lit := vals[k].(LitKey); !lit {
+					return nil, false // the entry says another key
+				}
+				// A literal segment's entry is the list's entry
+				// whatever it holds: a disagreement is reported
+				// (#740).
 			}
 		}
 		mk = append(mk, k)
@@ -521,8 +531,11 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 			ks.values = append(ks.values, m[k])
 			continue
 		}
-		if _, has := e[name]; has {
+		if own, has := e[name]; has {
 			// The entry holds its key leaf: its own value is checked.
+			if _, lit := vals[k].(LitKey); lit {
+				w.litEntry(ks, len(ks.values), own, k, leaf)
+			}
 			ks.values = append(ks.values, e)
 			continue
 		}
