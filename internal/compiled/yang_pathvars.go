@@ -545,12 +545,21 @@ func (r *Runtime) ownKeyCount(g *compiler.CompiledGroup) int {
 // path made keys in (noteDynKeys), under key in container, in the results
 // root, once.
 func (r *Runtime) noteOwnDyn(b boundPath, root, holder, container map[string]interface{}, key, where string) {
-	for _, o := range r.yangOwnDyn {
-		if o.group == b.g && mapID(o.holder) == mapID(holder) {
-			return
-		}
+	k := ownDynKey{group: b.g, holder: mapID(holder)}
+	if r.yangOwnDynAt[k] {
+		return
 	}
+	if r.yangOwnDynAt == nil {
+		r.yangOwnDynAt = map[ownDynKey]bool{}
+	}
+	r.yangOwnDynAt[k] = true
 	r.yangOwnDyn = append(r.yangOwnDyn, ownDyn{group: b.g, root: mapID(root), holder: holder, container: container, key: key, where: where, resKey: b.key, nesting: b.nesting})
+}
+
+// ownDynKey is a noted map of yangOwnDyn: its group and the map.
+type ownDynKey struct {
+	group  *compiler.CompiledGroup
+	holder uintptr
 }
 
 // partsWhere is the keys of parts, joined with ".".
@@ -601,6 +610,13 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 		now = append(now, o)
 	}
 	r.yangOwnDyn = keep
+	r.yangOwnDynAt = nil
+	for _, o := range keep {
+		if r.yangOwnDynAt == nil {
+			r.yangOwnDynAt = map[ownDynKey]bool{}
+		}
+		r.yangOwnDynAt[ownDynKey{group: o.group, holder: mapID(o.holder)}] = true
+	}
 	// A map that several groups' literal last segments made
 	// (system.mport.1, system.mport.2) is one list instance, checked once
 	// (#745): its count is the first group's, and a finding about some of

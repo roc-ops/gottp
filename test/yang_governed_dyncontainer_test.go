@@ -82,12 +82,20 @@ func TestYANGGovernedDynamicContainerSiblings(t *testing.T) {
 }
 
 // #749: judging the siblings stays linear: N list entries, each with a
-// leaf, a sibling list's entry and the dynamic group's instance.
+// leaf, a sibling list's entry and the dynamic group's instance. The
+// parse of this shape costs more than linear time on its own (before
+// #749 too), so what is measured is the time the binding of the dynamic
+// group adds: the same input, with and without its yang=.
 func TestYANGGovernedDynamicContainerScalesLinearly(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing-sensitive; skipped in -short mode")
 	}
-	ct, err := gottp.CompileTemplate("<group name=\"sys\">\nhostname {{ name }}\n<group name=\"intf*\">\ninterface {{ name }}\n mtu {{ mtu | to_int }}\n<group name=\"sub*\">\n sub {{ id | to_int }}\n</group>\n<group name=\"{{ kind }}\" yang=\"pq:sys/intf/stats\">\n counters {{ kind }} {{ in | to_int }}\n</group>\n</group>\n</group>")
+	const tpl = "<group name=\"sys\">\nhostname {{ name }}\n<group name=\"intf.{{ name }}\">\ninterface {{ name }}\n mtu {{ mtu | to_int }}\n<group name=\"sub*\">\n sub {{ id | to_int }}\n</group>\n<group name=\"{{ kind }}\"%s>\n counters {{ kind }} {{ in | to_int }}\n</group>\n</group>\n</group>"
+	bound, err := gottp.CompileTemplate(fmt.Sprintf(tpl, " yang=\"pq:sys/intf/stats\""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unbound, err := gottp.CompileTemplate(fmt.Sprintf(tpl, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +106,23 @@ func TestYANGGovernedDynamicContainerScalesLinearly(t *testing.T) {
 		maxLarge    = 20 * time.Second
 	)
 	opts := &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"pq": pqMod}}}
+	best := func(ct *gottp.CompiledTemplate, in gottp.Inputs, runs int, check func(*gottp.ParseResult)) time.Duration {
+		b := time.Duration(1<<62 - 1)
+		for i := 0; i < runs; i++ {
+			start := time.Now()
+			res, err := ct.ParseWithValidation(in, nil, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(start); d < b {
+				b = d
+			}
+			if i == 0 && check != nil {
+				check(res)
+			}
+		}
+		return b
+	}
 	measure := func(rows, runs int) time.Duration {
 		var sb strings.Builder
 		sb.WriteString("hostname r1\n")
@@ -105,37 +130,30 @@ func TestYANGGovernedDynamicContainerScalesLinearly(t *testing.T) {
 			fmt.Fprintf(&sb, "interface e%d\n mtu 99999\n sub 1\n counters stats 4\n", i)
 		}
 		in := gottp.Inputs{"Default_Input": sb.String()}
-		best := time.Duration(1<<62 - 1)
-		for i := 0; i < runs; i++ {
-			start := time.Now()
-			res, err := ct.ParseWithValidation(in, nil, opts)
-			if err != nil {
-				t.Fatal(err)
+		with := best(bound, in, runs, func(res *gottp.ParseResult) {
+			n := 0
+			for _, vr := range res.ValidationResults {
+				n += len(vr.Errors)
 			}
-			if d := time.Since(start); d < best {
-				best = d
+			if n != rows {
+				t.Fatalf("want %d findings (each mtu), got %d", rows, n)
 			}
-			if i == 0 && rows == smallRows {
-				n := 0
-				for _, vr := range res.ValidationResults {
-					n += len(vr.Errors)
-				}
-				if n != rows {
-					t.Fatalf("want %d findings (each mtu), got %d", rows, n)
-				}
-			}
+		})
+		without := best(unbound, in, runs, nil)
+		if with <= without {
+			return time.Microsecond
 		}
-		return best
+		return with - without
 	}
 	ratio, small, large := bestScalingRatio(t, maxSlowdown, func() (time.Duration, time.Duration) {
 		l := measure(largeRows, 2)
 		return measure(smallRows, 3), l
 	})
-	t.Logf("%d rows: %v; %d rows: %v; ratio %.1fx (linear would be %dx)", smallRows, small, largeRows, large, ratio, largeRows/smallRows)
+	t.Logf("%d rows: %v added; %d rows: %v added; ratio %.1fx (linear would be %dx)", smallRows, small, largeRows, large, ratio, largeRows/smallRows)
 	if ratio > maxSlowdown {
 		t.Errorf("sibling judging scaling regressed: %dx more entries cost %.1fx more time (limit %.0fx)", largeRows/smallRows, ratio, maxSlowdown)
 	}
 	if large > maxLarge {
-		t.Errorf("%d entries took %v, more than %v", largeRows, large, maxLarge)
+		t.Errorf("%d entries took %v more, more than %v", largeRows, large, maxLarge)
 	}
 }
