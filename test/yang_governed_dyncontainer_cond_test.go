@@ -24,7 +24,9 @@ const wqMod = `module wq { yang-version 1.1; namespace "urn:wq"; prefix wq;
     container dp { leaf e { must "../../name = 'r1'"; type string; } }
     list intf { key name; leaf name { type string; } leaf mtu { type uint16; }
       container stats { leaf in { type uint32; } }
-      list sub { key id; leaf id { type uint8; } leaf v { type int16; } } } } }`
+      list sub { key id; leaf id { type uint8; } leaf v { type int16; } } }
+    list mk { key "a c"; leaf a { type uint8; } leaf c { type string; } leaf x { type int16; } }
+    list kn { key id; leaf id { type string; } leaf v { type int16; } } } }`
 
 const waMod = `module wa { yang-version 1.1; namespace "urn:wa"; prefix wa;
   import wq { prefix wq; }
@@ -66,6 +68,20 @@ func TestYANGGovernedDynamicContainerSiblingContext(t *testing.T) {
 			[]string{"E {{ k }}[0] mtu Field 'mtu' value is out of range", "List key 'name' is 'e1', but the path segment 'e0' keys this entry"}},
 		{"a keyed sibling, its variable another name, holding its key: valid", sysOf("<group name=\"intf.{{ nm }}\">\nif {{ nm }} name {{ name }} mtu {{ mtu | to_int }}\n</group>\n"), head + "if e0 name e0 mtu 1500\n", nil},
 		{"a literal keyed sibling holding its key: valid", sysOf("<group name=\"intf.e0\">\nif name {{ name }} mtu {{ mtu | to_int }}\n</group>\n"), head + "if name e0 mtu 1500\n", nil},
+		// Review 3: a multi-key list's map is not read by the node's
+		// check of a dict (one key only), so it is left unchecked, as
+		// before #749: no false finding, and a wrong value there is a
+		// known miss. A literal key named like a child of the list is
+		// the entry's key: the path puts a key segment there.
+		{"a multi-key sibling, literal keys: valid", sysOf("<group name=\"mk.1.x\">\nm {{ x | to_int }}\n</group>\n"), head + "m 5\n", nil},
+		{"a multi-key sibling, literal keys: a bad value", sysOf("<group name=\"mk.1.x\">\nm {{ x | to_int }}\n</group>\n"), head + "m 99999\n", nil}, // not checked (a known miss)
+		{"a multi-key sibling, variable keys: valid", sysOf("<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p }} {{ q }} {{ x | to_int }}\n</group>\n"), head + "m 1 z 5\n", nil},
+		{"a multi-key sibling, variable keys: a bad key", sysOf("<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p }} {{ q }} {{ x | to_int }}\n</group>\n"), head + "m 999 z 5\n", nil},     // not checked (a known miss)
+		{"a multi-key sibling, variable keys: a bad value", sysOf("<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p }} {{ q }} {{ x | to_int }}\n</group>\n"), head + "m 1 z 99999\n", nil}, // not checked (a known miss)
+		{"a literal key named like a leaf: valid", sysOf("<group name=\"kn.v\">\nk {{ v | to_int }}\n</group>\n"), head + "k 5\n", nil},
+		{"a literal key named like the key leaf: valid", sysOf("<group name=\"kn.id\">\nk {{ v | to_int }}\n</group>\n"), head + "k 5\n", nil},
+		{"a literal key named like a leaf: a bad value", sysOf("<group name=\"kn.v\">\nk {{ v | to_int }}\n</group>\n"), head + "k 99999\n",
+			[]string{"E {{ k }}[0] v Field 'v' value is out of range"}},
 		{"a nested keyed sibling: valid", "<group name=\"sys\">\nhostname {{ name }}\n<group name=\"intf.{{ name }}\">\ninterface {{ name }}\n<group name=\"{{ kind }}\" yang=\"wq:sys/intf/stats\">\n counters {{ kind }} {{ in | to_int }}\n</group>\n<group name=\"sub.{{ x }}\">\n sub {{ x }} v {{ v | to_int }}\n</group>\n</group>\n</group>", "hostname r1\ninterface e0\n counters stats 4\n sub 3 v 7\n", nil},
 		{"a nested keyed sibling: a bad value", "<group name=\"sys\">\nhostname {{ name }}\n<group name=\"intf.{{ name }}\">\ninterface {{ name }}\n<group name=\"{{ kind }}\" yang=\"wq:sys/intf/stats\">\n counters {{ kind }} {{ in | to_int }}\n</group>\n<group name=\"sub.{{ x }}\">\n sub {{ x }} v {{ v | to_int }}\n</group>\n</group>\n</group>", "hostname r1\ninterface e0\n counters stats 4\n sub 3 v 99999\n",
 			[]string{"E {{ kind }}[0] v Field 'v' value is out of range"}},

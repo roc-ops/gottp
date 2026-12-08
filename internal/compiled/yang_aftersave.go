@@ -159,10 +159,13 @@ type yangWrites struct {
 	// save saw it as.
 	bound     []*govGroup
 	boundDone bool
-	walked    map[uintptr]bool
-	resKeys   map[*compiler.CompiledGroup]string
-	afterSaw  mapTable[[]uintptr]
-	claims    map[string][]govClaim
+	// paths are every group's path, as the keys it makes (notePath), for
+	// reading the maps at a list a sibling key holds (#749).
+	paths    [][]string
+	walked   map[uintptr]bool
+	resKeys  map[*compiler.CompiledGroup]string
+	afterSaw mapTable[[]uintptr]
+	claims   map[string][]govClaim
 	// skeleton holds, by dict in the results, the keys a bound group's
 	// path takes there (yang_governed.go), and items the scalar items
 	// itemize appended to a list, by its place, in order, with their
