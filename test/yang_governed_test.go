@@ -25,7 +25,7 @@ bx {{ b | to_int }}
 </group>`
 	t.Run("the bound group saved nothing", func(t *testing.T) {
 		wantAfter(t, unbound, "bx 99999\n",
-			"E system.limits b "+afterOut+"; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits' @Default_Input:1")
+			"E system.limits b "+afterOut+"; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits' (unbound) @Default_Input:1")
 	})
 	t.Run("valid", func(t *testing.T) {
 		wantAfter(t, unbound, "bx 7\n")
@@ -39,7 +39,7 @@ bx {{ b | to_int }}
 	t.Run("an unbound parent turns the place's parent into a list", func(t *testing.T) {
 		// {"system": [{"limits": {"b": 5}}, {"limits": {"b": 99999}, "name": "r1"}]}
 		wantAfter(t, parent, "b 5\nname r1\nbx 99999\n",
-			"E system.limits b "+afterOut+"; at 'system[1].limits' in the output of input 'Default_Input', saved by group 'limits' @Default_Input:3",
+			"E system.limits b "+afterOut+"; at 'system[1].limits' in the output of input 'Default_Input', saved by group 'limits' (unbound) @Default_Input:3",
 			"W system.limits  "+govShape+" @:0")
 	})
 	t.Run("the same shape with valid values: only the shape", func(t *testing.T) {
@@ -55,7 +55,7 @@ bx {{ b | to_int }}
 	})
 }
 
-const govShape = "'system' in the output of input 'Default_Input' is a list of 2 entries, where the YANG node 'system' is a container; the bound node 'limits' is checked in each entry; saved there by group 'system'"
+const govShape = "'system' in the output of input 'Default_Input' is a list of 2 entries, where the YANG node 'system' is a container; the bound node 'limits' is checked in each entry; saved there by group 'system' (unbound)"
 
 // Case 2: a '_' in the middle of a path. The bound group's own place
 // isn't noted (#721), so a value an unbound group wrote there later was
@@ -70,7 +70,7 @@ bx {{ b | to_int }}
 	t.Run("an unbound group changes a value", func(t *testing.T) {
 		// {"system": {"_": {"limits": {}}, "limits": {"b": 99999}}}
 		wantAfter(t, mid, "b 5\nbx 99999\n",
-			"E system._.limits b "+afterOut+"; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits._' @Default_Input:2")
+			"E system._.limits b "+afterOut+"; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits._' (unbound) @Default_Input:2")
 	})
 	t.Run("valid", func(t *testing.T) {
 		wantAfter(t, mid, "b 5\nbx 7\n")
@@ -90,7 +90,7 @@ bx {{ b | to_int }}
 </group>`
 	t.Run("another anonymous group's record", func(t *testing.T) {
 		wantAfter(t, tpl, "b 5\nbx 99999\n",
-			"E  b "+afterOut+"; at '_anonymous_' in the output of input 'Default_Input', saved by an unnamed group @Default_Input:2")
+			"E  b "+afterOut+"; at '_anonymous_' in the output of input 'Default_Input', saved by an unnamed group (unbound) @Default_Input:2")
 	})
 	t.Run("valid", func(t *testing.T) {
 		wantAfter(t, tpl, "b 5\nbx 7\n")
@@ -104,7 +104,7 @@ bx {{ b | to_int }}
 </group>`
 	t.Run("the second input", func(t *testing.T) {
 		wantAfterIn(t, tpl, gottp.Inputs{"In1": "b 5\n", "In2": "bx 99999\n"},
-			"E system.limits b "+afterOut+"; at 'system.limits' in the output of input 'In2', saved by group 'system.limits' @In2:1")
+			"E system.limits b "+afterOut+"; at 'system.limits' in the output of input 'In2', saved by group 'system.limits' (unbound) @In2:1")
 	})
 	t.Run("valid", func(t *testing.T) {
 		wantAfterIn(t, tpl, gottp.Inputs{"In1": "b 5\n", "In2": "bx 7\n"})
@@ -177,4 +177,41 @@ bx {{ b | to_int }}
 	if large > maxLarge {
 		t.Errorf("%d records took %v, more than %v", largeRows, large, maxLarge)
 	}
+}
+
+// #742 review: a record a group bound to another node saved is that
+// group's, at a governed place; an unbound record where the node can't
+// be told gets one warning.
+func TestYANGGovernedOtherNodes(t *testing.T) {
+	anon := `<group yang="am:system/limits">
+b {{ b | to_int }}
+</group>
+<group yang="am:system/wide">
+c {{ c }}
+</group>`
+	t.Run("anonymous groups bound to two nodes: valid", func(t *testing.T) {
+		wantAfter(t, anon, "b 5\nc hello\n")
+	})
+	t.Run("anonymous groups bound to two nodes: each its own", func(t *testing.T) {
+		wantAfter(t, anon, "b 99999\nc hello\n", "E  b "+afterOut+" in item 0 @Default_Input:1")
+	})
+	t.Run("an unbound anonymous record beside them", func(t *testing.T) {
+		wantAfter(t, anon+`<group>
+bx {{ b | to_int }}
+</group>`, "b 5\nc hello\nbx 7\n",
+			"W   '_anonymous_' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by an unnamed group (unbound), is: 'am:system/limits' (the node of an unnamed group) or 'am:system/wide' (the node of an unnamed group); bind the group that saved it, or give it a path of its own @:0")
+	})
+	dyn := `<group name="system.{{ name }}" yang="am:system/limits">
+n {{ name }} b {{ b | to_int }}
+</group>
+<group name="system.wide"%s>
+c {{ c }}
+</group>`
+	t.Run("a dynamic key another bound group's path names: valid", func(t *testing.T) {
+		wantAfter(t, fmt.Sprintf(dyn, ` yang="am:system/wide"`), "n x b 5\nc hello\n")
+	})
+	t.Run("a dynamic key an unbound group's path names", func(t *testing.T) {
+		wantAfter(t, fmt.Sprintf(dyn, ""), "n x b 5\nc hello\n",
+			"W system.{{ name }}  'system.wide' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.wide' (unbound), is: 'am:system/limits' (the node of group 'system.{{ name }}') or the path of group 'system.wide' (unbound); bind the group that saved it, or give it a path of its own @:0")
+	})
 }
