@@ -737,7 +737,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 				wn = &mergeNotes{keysOnly: true}
 				wn.mergedWithLast(target, m)
 			}
-			yw.noteSave(tg.cg, smr, wn, nil, saveMerged)
+			yw.noteSave(tg.cg, smr, wn, nil, saveMerged, true)
 		}
 		if err := mergeRecursively(target, m, t.r.intKeys, t.r.keyOrder); err != nil {
 			return err
@@ -1234,7 +1234,7 @@ func saveAt(root map[string]interface{}, parts []pathPart, data interface{}, smr
 	if err != nil {
 		return false, err
 	}
-	yw.noteSave(group, smr, notes, data, saved)
+	yw.noteSave(group, smr, notes, data, saved, false)
 	if notes != nil && !notes.keysOnly {
 		if dm, ok := data.(map[string]interface{}); ok && saved == saveStored {
 			// The record is the dict now: it wrote every field of it.

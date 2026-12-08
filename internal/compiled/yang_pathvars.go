@@ -230,7 +230,7 @@ func (r *Runtime) locateIn(holder map[string]interface{}, path []yang.PathStep, 
 			// line that wrote it, or none, never the record's (#733
 			// review A1, L3).
 			if wr := w.fields.at(node)[field]; wr != nil {
-				return wr.position(field)
+				return wr.position(field, node[field])
 			}
 		}
 		return rec.position(field)

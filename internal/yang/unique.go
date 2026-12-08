@@ -287,14 +287,14 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 			}
 			if !records && w.v.StrictListKeys {
 				e := w.newError(es, listName, fmt.Sprintf("List '%s' entry %s repeats the %s of entry %s: %s", listName, this, c.what, that, desc)+es.inItem())
-				e.leaves = c.paths
+				e.leaves, e.list = c.paths, entry
 				w.res.Valid = false
 				w.res.Errors = append(w.res.Errors, e)
 				continue
 			}
 			if count == nil {
 				count = w.dupCounter(es, listName, c.what, records)
-				count.warning.leaves = c.paths
+				count.warning.leaves, count.warning.list = c.paths, entry
 			}
 			if count.dups == 0 {
 				if records && w.oneInstance {

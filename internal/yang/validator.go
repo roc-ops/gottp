@@ -160,8 +160,9 @@ type RecordOptions struct {
 	// Visit, when set, is called with each data node (JSON object) whose
 	// fields the validation checks: node is the node of the data it stands
 	// for (a copy validated in its place maps to it), and seen is the map
-	// as checked, whose keys are the fields it saw (#717).
-	Visit func(node, seen map[string]interface{})
+	// as checked, whose keys are the fields it saw (#717), and schema the
+	// identity of the schema node it was checked as (SchemaNodeID).
+	Visit func(node, seen map[string]interface{}, schema uintptr)
 	// WrittenBy, when set, locates a finding about field of the data node
 	// holder at the line that wrote the value there, in place of the
 	// record's (Loc): set reports that it does, and ok that the line is
@@ -338,7 +339,7 @@ type walker struct {
 	renamed   map[int]map[string]string
 	// visit, writtenBy and oneInstance are RecordOptions.Visit, WrittenBy
 	// and OneInstance.
-	visit       func(node, seen map[string]interface{})
+	visit       func(node, seen map[string]interface{}, schema uintptr)
 	writtenBy   func(holder map[string]interface{}, field string) (Position, bool, bool)
 	oneInstance bool
 	// keyed is set while checkUnique checks a dynamic map's entries: their
@@ -721,7 +722,7 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 		if orig := w.standsFor(data); orig != nil {
 			node = orig
 		}
-		w.visit(node, data)
+		w.visit(node, data, entryID(schemaEntry))
 	}
 	info := w.v.info(schemaEntry)
 	if s.top == "" && s.item < 0 && w.instance != nil && w.incomplete == nil && schemaEntry.Parent == nil {
@@ -1754,4 +1755,23 @@ func (v *Validator) ContainerOf(yangPath string) (name string, underList, ok boo
 		}
 	}
 	return entry.Name, false, true
+}
+
+// entryID is the identity of a schema node.
+func entryID(e *yang.Entry) uintptr {
+	if e == nil {
+		return 0
+	}
+	return reflect.ValueOf(e).Pointer()
+}
+
+// SchemaNodeID is the identity of the schema node yangPath names (0 when
+// it names none): the same node a finding's NodeID and a RecordOptions.Visit
+// give for data checked as that node.
+func (v *Validator) SchemaNodeID(yangPath string) uintptr {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil {
+		return 0
+	}
+	return entryID(entry)
 }

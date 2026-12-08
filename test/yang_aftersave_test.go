@@ -367,7 +367,10 @@ b {{ b | to_int }}
 </group>
 <group name="system.limits._" yang="am:system">
 nm {{ name }}
-</group>`, "b 5\nnm r1\n", "W system.limits name Field 'name' not defined in YANG schema @Default_Input:2")
+</group>`, "b 5\nnm r1\n", "W system.limits name Field 'name' not defined in YANG schema @Default_Input:2",
+		// The group bound to system merges into limits, which holds b:
+		// judged by its own binding, b is no field of system (round 2).
+		"W system.limits._ b Field 'b' not defined in YANG schema @Default_Input:1")
 }
 
 // #733 review L1-L3: a bound group's own check names a value its child
@@ -447,6 +450,8 @@ bx {{ b | to_int }}
 c {{ c }}
 </group>`, "b 5\nbx 99999\nc z\n",
 			"E system.limits b "+afterOut+" @Default_Input:2",
+			// c, which the group bound to wide wrote, isn't limits' (A2).
+			"W system.limits c Field 'c' not defined in YANG schema @Default_Input:3",
 			"W system.limits** b Field 'b' not defined in YANG schema @Default_Input:2")
 	})
 	t.Run("g3 a changed key", func(t *testing.T) {
@@ -480,7 +485,7 @@ def m(d):
 	t.Run("the group's own macro changes a captured value", func(t *testing.T) {
 		wantAfter(t, macro+`<group name="system.limits" yang="am:system/limits" macro="m">
 b {{ b | to_int }}
-</group>`, "b 5\n", "E system.limits b "+afterOut+" @:0")
+</group>`, "b 5\n", "E system.limits b "+afterOut+" in item 0 @:0")
 	})
 	t.Run("L-a a merge_with_last tail line after the macro", func(t *testing.T) {
 		wantAfter(t, macro+`<group name="system.limits" yang="am:system/limits" macro="m">
@@ -490,6 +495,6 @@ mtu {{ mtu | to_int }}
 </group>
 bx {{ x }}
 </group>`, "mtu 5\n  ib 1\nbx 1\n", "E system.limits b "+afterOut+" in item 0 @:0",
-			"W system.limits x Field 'x' not defined in YANG schema in item 0 @Default_Input:3")
+			"W system.limits x Field 'x' not defined in YANG schema @Default_Input:3")
 	})
 }

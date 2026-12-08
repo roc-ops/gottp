@@ -51,6 +51,9 @@ type yangWrite struct {
 	group   *compiler.CompiledGroup
 	rec     *smRecord
 	checked bool
+	// withLast is set for a merge_with_last record's merge into the
+	// group's last record.
+	withLast bool
 }
 
 // yangSeen is a check that saw a data node: its order (seq), the check's
@@ -59,6 +62,10 @@ type yangWrite struct {
 type yangSeen struct {
 	seq, job int
 	m        map[string]interface{}
+	// schema is the schema node the check saw the data node as: only a
+	// check that saw it as the node the check after the save does counts,
+	// not one of a group bound elsewhere (#733 round 2, M1).
+	schema uintptr
 }
 
 // afterPlace is a place in the results where a bound group saved records
@@ -138,13 +145,13 @@ func (r *Runtime) anyBound() bool {
 // noteSave records what a save of group's record (smr its smRecord) did
 // to the dicts in the results: notes (keys only), and data itself when it
 // was stored as itself.
-func (w *yangWrites) noteSave(group *compiler.CompiledGroup, smr *smRecord, notes *mergeNotes, data interface{}, saved saveResult) {
+func (w *yangWrites) noteSave(group *compiler.CompiledGroup, smr *smRecord, notes *mergeNotes, data interface{}, saved saveResult, withLast bool) {
 	if w == nil {
 		return
 	}
 	w.seq++
 	bound := group != nil && group.Attributes["yang"] != ""
-	wr := &yangWrite{seq: w.seq, group: group, rec: smr, checked: bound}
+	wr := &yangWrite{seq: w.seq, group: group, rec: smr, checked: bound, withLast: withLast}
 	if dm, ok := data.(map[string]interface{}); ok && saved == saveStored {
 		w.stored.set(dm, wr)
 		w.fields.del(dm)
@@ -201,46 +208,72 @@ func (w *yangWrites) beginCheck() int {
 	return w.job
 }
 
-// saw notes that check job saw node (in the results), as m.
-func (w *yangWrites) saw(node, m map[string]interface{}, job int) {
+// saw notes that check job saw node (in the results), as m, as the
+// schema node schema.
+func (w *yangWrites) saw(node, m map[string]interface{}, job int, schema uintptr) {
 	list := w.seen.at(node)
 	if n := len(list); n > 0 && list[n-1].job == job && mapID(list[n-1].m) == mapID(m) {
 		return
 	}
-	w.seen.set(node, append(list, yangSeen{seq: w.seq, job: job, m: m}))
+	w.seen.set(node, append(list, yangSeen{seq: w.seq, job: job, m: m, schema: schema}))
 }
 
-// seenField reports whether a check of the records saw the value field
-// of node, at the place bound to path, holds now: the bound group that
-// wrote it checked it at path (a group bound elsewhere checked it against
-// another node, #733 review A2), or a check saw node after the write.
-func (w *yangWrites) seenField(node map[string]interface{}, field, path string) bool {
-	wr := w.last(node, field)
-	if wr != nil && wr.checked && wr.group.Attributes["yang"] == path {
-		return true
-	}
+// seenAt reports whether a check saw node as the schema node schema.
+func (w *yangWrites) seenAt(node map[string]interface{}, schema uintptr) bool {
 	for _, s := range w.seen.at(node) {
-		if _, ok := s.m[field]; ok && (wr == nil || wr.seq < s.seq) {
+		if s.schema == schema {
 			return true
 		}
 	}
 	return false
 }
 
-// position is where wr wrote field: the last of its record's matches that
-// captured it, or no line (ok false).
-func (wr *yangWrite) position(field string) (yang.Position, bool) {
-	if wr == nil || wr.rec == nil {
+// seenField reports whether a check of the records saw the value field
+// of node, the schema node schema at the place bound to path, holds now:
+// the bound group that wrote it checked it at path (a group bound
+// elsewhere checked it against another node, #733 review A2), or a check
+// saw node as schema after the write.
+func (w *yangWrites) seenField(node map[string]interface{}, field, path string, schema uintptr) bool {
+	wr := w.last(node, field)
+	if wr != nil && wr.checked && wr.group.Attributes["yang"] == path {
+		return true
+	}
+	for _, s := range w.seen.at(node) {
+		if _, ok := s.m[field]; ok && s.schema == schema && (wr == nil || wr.seq < s.seq) {
+			return true
+		}
+	}
+	return false
+}
+
+// position is where wr wrote field, whose value is now cur: the last of
+// its record's matches that captured it, or no line (ok false).
+func (wr *yangWrite) position(field string, cur interface{}) (yang.Position, bool) {
+	if wr == nil {
+		return yang.Position{}, false
+	}
+	return capturedAt(wr.rec, field, cur)
+}
+
+// capturedAt is the last of rec's matches that captured field, or no line
+// (ok false): none did, or the group's functions or macro may change its
+// values and the match's value isn't cur, the value checked (a macro's
+// value: no line, never a line that holds another value, #733 round 2).
+func capturedAt(rec *smRecord, field string, cur interface{}) (yang.Position, bool) {
+	if rec == nil {
 		return yang.Position{}, false
 	}
 	var m *smMatch
 	var col int
-	for _, cand := range wr.rec.matches {
+	for _, cand := range rec.matches {
 		if vr, has := cand.vars[field]; has {
 			m, col = cand, vr.StartCol
 		}
 	}
 	if m == nil {
+		return yang.Position{}, false
+	}
+	if v, ok := m.values[field]; ok && groupMayChange(rec.group) && !sameMergeValue(v, cur) {
 		return yang.Position{}, false
 	}
 	return yang.Position{Input: m.input, Line: m.line + 1, Column: col + 1}, true
@@ -279,8 +312,8 @@ func (r *Runtime) checkOptions(o *yang.RecordOptions, g *compiler.CompiledGroup)
 		return
 	}
 	job := w.beginCheck()
-	o.Visit = func(node, m map[string]interface{}) {
-		w.saw(r.canonOf(node), m, job)
+	o.Visit = func(node, m map[string]interface{}, schema uintptr) {
+		w.saw(r.canonOf(node), m, job, schema)
 	}
 	o.WrittenBy = func(holder map[string]interface{}, field string) (yang.Position, bool, bool) {
 		node := r.canonOf(holder)
@@ -289,33 +322,42 @@ func (r *Runtime) checkOptions(o *yang.RecordOptions, g *compiler.CompiledGroup)
 		case wr == nil:
 			return yang.Position{}, false, false
 		case w.outside(wr, g):
-			pos, ok := wr.position(field)
+			pos, ok := wr.position(field, node[field])
 			return pos, ok, true
-		case wr == w.stored.at(node) || !isScalarValue(node[field]):
-			// The record's own value, or a child group's dict or list,
-			// which the record holds.
+		case !isScalarValue(node[field]):
+			// A child group's dict or list, which the record holds.
 			return yang.Position{}, false, false
-		case wr.group == g:
-			// Another record of the group merged it (a merge_with_last
-			// line, #733 review L2; a "**" merge): its line, as a "**"
-			// view's later record locates it.
-			if wr.rec == nil {
-				return yang.Position{}, false, true
+		case wr == w.stored.at(node):
+			// The record's own value: at its line, unless the group's
+			// macro or functions changed what the line captured (#733
+			// round 2), which has no line.
+			if wr.rec != nil && groupMayChange(wr.rec.group) && capturedBy(wr.rec, field) {
+				if _, ok := capturedAt(wr.rec, field, node[field]); !ok {
+					return yang.Position{}, false, true
+				}
 			}
-			pos, ok := wr.rec.position(field)
-			if !ok {
-				// A value no match captured (let, set, a macro): the
-				// record's first line, as the record locator gives it.
-				pos, ok = wr.rec.position("")
-			}
-			return pos, ok, true
+			return yang.Position{}, false, false
+		case wr.group == g && !wr.withLast:
+			// Another record of a "**" merge: the view's owners locate it.
+			return yang.Position{}, false, false
 		default:
-			// A child group merged it into the record (a '_' child, #733
-			// review L1): its line, or none.
-			pos, ok := wr.position(field)
+			// A merge_with_last line of the group (#733 review L2) or a
+			// child group (a '_' child, L1) merged it into the record: at
+			// the line that captured it, or none (a macro's value).
+			pos, ok := wr.position(field, node[field])
 			return pos, ok, true
 		}
 	}
+}
+
+// capturedBy reports whether a match of rec captured field.
+func capturedBy(rec *smRecord, field string) bool {
+	for _, m := range rec.matches {
+		if _, has := m.vars[field]; has {
+			return true
+		}
+	}
+	return false
 }
 
 // isScalarValue reports whether v is a leaf's value, not a dict or list.
@@ -422,6 +464,11 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 		w.places[i] = nil
 	}
 	w.places = keep
+	if root == nil && len(keep) == 0 {
+		// Every place is checked: what the checks saw (copies included)
+		// and who wrote what are no longer needed.
+		w.seen, w.fields, w.stored, w.placeSeen = nil, nil, nil, nil
+	}
 }
 
 // checkPlace checks the value at p as it is in the output, adding the
@@ -443,6 +490,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		return
 	}
 	_, _, container := r.yangValidator.ContainerOf(p.path)
+	place := r.yangValidator.SchemaNodeID(p.path)
 	res := &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{}}
 	run := func(data interface{}, items []map[string]interface{}) {
 		o := yang.RecordOptions{
@@ -459,19 +507,20 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 				return yang.Position{}, true
 			},
 			WrittenBy: func(holder map[string]interface{}, field string) (yang.Position, bool, bool) {
-				pos, ok := w.last(r.canonOf(holder), field).position(field)
+				node := r.canonOf(holder)
+				pos, ok := w.last(node, field).position(field, node[field])
 				return pos, ok, true
 			},
 		}
 		got := r.yangValidator.ValidateRecordsWith(data, p.path, p.group.Name, o)
 		for _, e := range got.Errors {
-			if r.newAfterSave(w, e, p.path, items, nullHeld) {
+			if r.newAfterSave(w, e, p.path, place, items, nullHeld) {
 				res.Valid = false
 				res.Errors = append(res.Errors, e)
 			}
 		}
 		for _, e := range got.Warnings {
-			if r.newAfterSave(w, e, p.path, items, nullHeld) {
+			if r.newAfterSave(w, e, p.path, place, items, nullHeld) {
 				res.Warnings = append(res.Warnings, e)
 			}
 		}
@@ -498,9 +547,9 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 }
 
 // newAfterSave reports whether e, a finding of the check after the save
-// at a place bound to path whose entries are items, is about something
-// no check of the records saw (see above).
-func (r *Runtime) newAfterSave(w *yangWrites, e *yang.ValidationError, path string, items []map[string]interface{}, nullHeld map[uintptr]bool) bool {
+// at a place bound to path (the schema node place) whose entries are
+// items, is about something no check of the records saw (see above).
+func (r *Runtime) newAfterSave(w *yangWrites, e *yang.ValidationError, path string, place uintptr, items []map[string]interface{}, nullHeld map[uintptr]bool) bool {
 	holder := e.Holder()
 	if holder == nil {
 		// About the place's entries (their repeated keys): one entry
@@ -509,22 +558,23 @@ func (r *Runtime) newAfterSave(w *yangWrites, e *yang.ValidationError, path stri
 		if len(items) < 2 {
 			return false
 		}
-		return !sawCurrent(w, items, e.UniqueLeaves())
+		return !sawCurrent(w, items, e.UniqueLeaves(), place)
 	}
 	node := r.canonOf(holder)
 	if e.Field == "_" && nullHeld[mapID(node)] {
 		return false // the '_' key check reports it (yang_nullkey.go)
 	}
+	schema := e.NodeID()
 	if e.Field == "" {
-		return len(w.seen.at(node)) == 0
+		return !w.seenAt(node, schema)
 	}
 	v, ok := node[e.Field]
 	if !ok {
 		// A leaf the node lacks (a missing key): about the node.
-		return len(w.seen.at(node)) == 0
+		return !w.seenAt(node, schema)
 	}
-	if l, ok := v.([]interface{}); ok {
-		// A list's entries (their keys, count): seen when one check saw
+	if l, ok := v.([]interface{}); ok && e.UniqueLeaves() != nil {
+		// A list's entries that repeat a key: seen when one check saw
 		// them all, with their keys as they are.
 		var entries []map[string]interface{}
 		for _, item := range l {
@@ -533,23 +583,24 @@ func (r *Runtime) newAfterSave(w *yangWrites, e *yang.ValidationError, path stri
 			}
 		}
 		if len(entries) > 0 {
-			return !sawCurrent(w, entries, e.UniqueLeaves())
+			return !sawCurrent(w, entries, e.UniqueLeaves(), e.ListNodeID())
 		}
 	}
-	return !w.seenField(node, e.Field, path)
+	return !w.seenField(node, e.Field, path, schema)
 }
 
 // sawCurrent reports whether one check of the records saw every entry,
+// as the list's schema node list,
 // and, of each, the value each leaf of leaves (paths from an entry: a
 // list's key and unique leaves) holds now (#733 review A1): a value
 // written after that check (a '_' group changing a key) wasn't compared
 // with the other entries'.
-func sawCurrent(w *yangWrites, entries []map[string]interface{}, leaves [][]string) bool {
+func sawCurrent(w *yangWrites, entries []map[string]interface{}, leaves [][]string, list uintptr) bool {
 	var jobs map[int]bool
 	for _, e := range entries {
 		these := map[int]bool{}
 		for _, s := range w.seen.at(e) {
-			if jobs == nil || jobs[s.job] {
+			if s.schema == list && (jobs == nil || jobs[s.job]) {
 				these[s.job] = true
 			}
 		}
