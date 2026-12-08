@@ -137,8 +137,9 @@ host {{ name }}
 		if wide != "" {
 			wantGate2Pass(t, res)
 		} else {
-			// Unbound: the dynamic group's node or not, it can't be told.
-			wantGate2Pass(t, res) // a dynamic key bound to a container: as on base (#749)
+			// Unbound: 'wide' is judged as the schema's 'wide' under
+			// 'system' (#749), which this output fits.
+			wantGate2Pass(t, res)
 		}
 		res = gate2(t, fixture{template: tmpl, schema: govSchema, samples: map[string]string{"a": "n x b 99999\nhost r1\n  c hello\n"}})
 		wantGroupFindingAt(t, res, "system.{{ name }}", "b", "Field 'b' value is out of range", 1)
@@ -199,8 +200,13 @@ host {{ name }}
 </group>
 `
 	res := gate2(t, fixture{template: tmpl, schema: schema, samples: map[string]string{"a": "n x b 5\nhost r1\n  k wide bx 99999\n"}})
-	wantGate2Pass(t, res) // a dynamic key bound to a container: as on base (#749)
+	// 'wide', a key the dynamic group didn't save, is judged by the
+	// schema under 'system' (#749): this 'wide' has no 'b'.
+	wantGroupFindingAt(t, res, "system.{{ name }}", "b", "Field 'b' not defined in YANG schema; at 'system.wide'", 3)
 	res = gate2(t, fixture{template: tmpl, schema: schema, samples: map[string]string{"a": "n x b 5\nhost r1\n  k y bx 7\n"}})
+	// 'y', which 'system' doesn't define (#749).
+	wantGroupFindingAt(t, res, "system.{{ name }}", "y", "Field 'y' not defined in YANG schema; at 'system.y'", 0)
+	res = gate2(t, fixture{template: tmpl, schema: schema, samples: map[string]string{"a": "n x b 5\nhost r1\n  k limits bx 7\n"}})
 	wantGate2Pass(t, res)
 }
 
@@ -314,7 +320,9 @@ host {{ name }}
 </group>
 `
 	res := gate2(t, fixture{template: fmt.Sprintf(base, "{{ k }}.c"), schema: schema, samples: map[string]string{"a": "n x b 5\nv 3\nhost r1\n  k wide cc hello\n"}})
-	wantGate2Pass(t, res) // a dynamic key bound to a container: as on base (#749)
+	// 'wide', a key the dynamic group didn't save, is judged by the
+	// schema under 'system' (#749): this 'wide' has no 'c'.
+	wantGroupFindingAt(t, res, "system.{{ name }}", "c", "Field 'c' not defined in YANG schema; at 'system.wide'", 0)
 	res = gate2(t, fixture{template: fmt.Sprintf(base, "wide.foo"), schema: schema, samples: map[string]string{"a": "n x b 5\nv 3\nhost r1\n"}})
 	wantGate2Pass(t, res)
 }
@@ -452,4 +460,40 @@ nm {{ name }}
 </group>
 `
 	wantGate2Pass(t, gate2(t, fixture{template: child, schema: afterSchema, samples: map[string]string{"a": "nm r1\n  lb 4\n"}}))
+}
+
+// #749: the keys beside a dynamic key bound to a container are judged by
+// the schema under their parent in gate 2: valid output passes, a wrong
+// leaf beside it is reported at its line.
+func TestGate2GovernedDynamicContainerSiblings(t *testing.T) {
+	schema := `module example-os-1-2-3-a-show-interfaces-brief {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:example-os:1-2-3-a:show-interfaces-brief";
+  prefix sib;
+  revision 2026-12-01;
+  container system {
+    config false;
+    leaf name { type string; }
+    list intf { key name; leaf name { type string; } leaf mtu { type uint16; }
+      container stats { leaf in { type uint32; } } }
+  }
+}
+`
+	// The entries are saved out of the bound 'top' (an absolute path),
+	// so no bound check after the save sees them.
+	tmpl := `<group name="top" yang="` + afterSys + `">
+hostname {{ name }}
+<group name="/system.intf.{{ name }}">
+interface {{ name }}
+ mtu {{ mtu | to_int }}
+<group name="{{ kind }}" yang="` + afterSys + `/intf/stats">
+ counters {{ kind }} {{ in | to_int }}
+</group>
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: schema, samples: map[string]string{"a": "hostname r1\ninterface e0\n mtu 1500\n counters stats 4\n"}})
+	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: tmpl, schema: schema, samples: map[string]string{"a": "hostname r1\ninterface e0\n mtu 99999\n counters stats 4\n"}})
+	wantGroupFindingAt(t, res, "{{ kind }}", "mtu", "Field 'mtu' value is out of range; at 'system.intf.e0.mtu'", 3)
 }

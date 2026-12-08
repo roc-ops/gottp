@@ -82,8 +82,11 @@ type Runtime struct {
 	// yangOwnDyn holds the maps a bound group's last dynamic segment made,
 	// checked as the bound list's entries once every group has saved
 	// (checkOwnDyn), and yangOwnJobs each bound group's first results key.
-	yangOwnDyn  []ownDyn
-	yangOwnJobs map[*compiler.CompiledGroup]ownJob
+	yangOwnDyn []ownDyn
+	// yangOwnDynAt indexes yangOwnDyn by group and map, so noting one is
+	// constant time (#749).
+	yangOwnDynAt map[ownDynKey]bool
+	yangOwnJobs  map[*compiler.CompiledGroup]ownJob
 	// yangSavedIn holds, per bound group, the results roots it saved
 	// records in (noteSavedIn).
 	yangSavedIn map[*compiler.CompiledGroup]map[uintptr]bool

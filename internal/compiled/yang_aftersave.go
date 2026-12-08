@@ -111,6 +111,11 @@ type afterPlace struct {
 	// group's own key segments took there, put back into the entries
 	// they key (putBackKeys, #744).
 	own []ownKeyAt
+	// probe is, for a check of a dict's sibling keys (judgeSiblings),
+	// what is kept of it: the findings about those keys and what is
+	// under them, each where it is; the check is not the dict, nor
+	// anything outside those keys, seen as its node.
+	probe *sibProbe
 }
 
 type afterPlaceKey struct {
@@ -154,10 +159,13 @@ type yangWrites struct {
 	// save saw it as.
 	bound     []*govGroup
 	boundDone bool
-	walked    map[uintptr]bool
-	resKeys   map[*compiler.CompiledGroup]string
-	afterSaw  mapTable[[]uintptr]
-	claims    map[string][]govClaim
+	// paths are every group's path, as the keys it makes (notePath), for
+	// reading the maps at a list a sibling key holds (#749).
+	paths    [][]string
+	walked   map[uintptr]bool
+	resKeys  map[*compiler.CompiledGroup]string
+	afterSaw mapTable[[]uintptr]
+	claims   map[string][]govClaim
 	// skeleton holds, by dict in the results, the keys a bound group's
 	// path takes there (yang_governed.go), and items the scalar items
 	// itemize appended to a list, by its place, in order, with their
@@ -1444,6 +1452,11 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		o := yang.RecordOptions{
 			Counted: true, Shaped: true, OneInstance: true,
 			Visit: func(node, _ map[string]interface{}, schema uintptr) {
+				if p.probe != nil {
+					if _, ok := p.probe.where[mapID(r.canonOf(node))]; !ok {
+						return
+					}
+				}
 				pending = append(pending, sawAs{r.canonOf(node), schema})
 			},
 			CountSeen: func(holder map[string]interface{}, schema uintptr, key string) {
@@ -1472,6 +1485,11 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		keepIt := func(e *yang.ValidationError) bool {
 			if p.self != nil && !e.IsCount() {
 				return false // the records' own check's (self)
+			}
+			if p.probe != nil {
+				if _, ok := p.probe.keeps(r, e); !ok {
+					return false // about the dict's other keys, or the dict
+				}
 			}
 			if h := e.Holder(); !e.IsCount() && h != nil && slices.Contains(r.yangPutBack.at(h), e.Field) {
 				// A key put back from the group's own path: its records'
@@ -1510,6 +1528,11 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 				}
 			}
 			return true
+		}
+		if p.probe != nil {
+			// The node's check of the dict, not the group's records: its
+			// path's plan is not the dict's.
+			o.PathKeys, o.PathLits, o.DynamicKeys = nil, nil, p.probe.dynKeys(r)
 		}
 		got := r.yangValidator.ValidateRecordsWith(data, p.path, p.group.Name, o)
 		for _, e := range got.Errors {
