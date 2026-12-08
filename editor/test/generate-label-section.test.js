@@ -343,9 +343,10 @@ Chassis totals
     assert.ok(!recs.some(x => x.rec.slot !== undefined && x.rec.slots !== undefined), JSON.stringify(outs[0]));
 }));
 
-// Look-alike: two levels, blank lines between the inner sections: a blank
-// line ends an inner section (the next one is at its indent) but not the
-// outer one (the next line is deeper than the outer start).
+// Two levels, blank lines between the inner sections in every outer one:
+// a blank line ends an inner section (the next one is at its indent) but
+// not the outer one (the next line is deeper than the outer start, and so
+// in every outer section).
 test('two levels: a blank line ends the inner section only (#687)', withEngine(async (t, bridge) => {
     const s = `Module 1
   Port 1
@@ -359,6 +360,10 @@ Module 2
   Port 1
     Speed: 40G
     State: up
+
+  Port 2
+    Speed: 100G
+    State: up
 `;
     const { tpl, r, outs } = await run(bridge, [s]);
     passed(tpl, r);
@@ -366,7 +371,7 @@ Module 2
     const mods = Object.values(top).find(Array.isArray);
     assert.ok(mods && mods.length === 2, JSON.stringify(outs[0]));
     assert.deepEqual(values(mods[0]).filter(v => /G$/.test(v)), ['10G', '25G'], JSON.stringify(outs[0]));
-    assert.deepEqual(values(mods[1]).filter(v => /G$/.test(v)), ['40G'], JSON.stringify(outs[0]));
+    assert.deepEqual(values(mods[1]).filter(v => /G$/.test(v)), ['40G', '100G'], JSON.stringify(outs[0]));
 }));
 
 // Look-alike: the next section's start after a blank line, set deeper than
@@ -418,3 +423,192 @@ test('a label line with lines under it in one section and none in another is one
     const port2 = records(outs[0]).find(x => x.rec.system_name === 'edge-b');
     assert.ok(port2, JSON.stringify(outs[0]));
 }));
+
+// ------------------------------------------------- review of #764: guards
+
+// Look-alike (review A): a decoration-framed header after a blank line,
+// set one space in ("********** UNIT-1 **********" over "Category:"
+// blocks), is the next block's header, never a line of the section before.
+test('a decoration-framed header after a blank line never joins the section before (guard, #687)', withEngine(async (t, bridge) => {
+    const s = `********** UNIT-0 **********
+Category: err-0
+                     Drop count A          1
+                     Drop count B         22
+
+ ********** UNIT-1 **********
+Category: err-1
+                     Drop count A          5
+                     Drop count B          7
+
+ ********** UNIT-2 **********
+Category: err-2
+                     Drop count A          0
+                     Drop count B          3
+`;
+    const { tpl, outs } = await run(bridge, [s]);
+    for (const x of records(outs[0])) {
+        const err = Object.values(x.rec).map(String).find(v => /^err-\d$/.test(v));
+        const unit = Object.values(x.rec).map(String).find(v => /^UNIT-\d$/.test(v));
+        if (err && unit) assert.equal(unit.slice(-1), err.slice(-1), `${tpl}\n${JSON.stringify(outs[0])}`);
+    }
+}));
+
+// Look-alike (review B): footer lines after the last section, indented,
+// past a blank line, are no lines of the last section.
+const FOOTERS = [
+    ['Total slots: 2', 'Failed slots: 1'],
+    ['Legend: * = primary', 'Total: 2'],
+    ['Note: values in C', 'Generated: by poller'],
+];
+for (const [a, b] of FOOTERS) {
+    test(`footer lines past a blank line don't join the last section: "${a}" (guard, #687)`, withEngine(async (t, bridge) => {
+        const s = `Slot 1
+  Status: ok
+  Temp: 41
+Slot 2
+  Status: failed
+  Temp: 55
+
+  ${a}
+  ${b}
+`;
+        const { tpl, outs } = await run(bridge, [s]);
+        const slot2 = records(outs[0]).find(x => x.rec.slot === 2);
+        assert.ok(slot2, `${tpl}\n${JSON.stringify(outs[0])}`);
+        assert.deepEqual(Object.keys(slot2.rec).sort(), ['slot', 'status', 'temp'], `${tpl}\n${JSON.stringify(outs[0])}`);
+    }));
+}
+
+test('an indented summary block past a blank line doesn\'t join the last section (guard, #687)', withEngine(async (t, bridge) => {
+    const s = `Slot 1
+  Status: ok
+  Temp: 41
+Slot 2
+  Status: failed
+  Temp: 55
+
+  Summary
+    Status: degraded
+    Temp: 48
+`;
+    const { tpl, outs } = await run(bridge, [s]);
+    const slot2 = records(outs[0]).find(x => x.rec.slot === 2);
+    assert.ok(slot2, `${tpl}\n${JSON.stringify(outs[0])}`);
+    assert.deepEqual(Object.keys(slot2.rec).sort(), ['slot', 'status', 'temp'], `${tpl}\n${JSON.stringify(outs[0])}`);
+}));
+
+// Look-alike (review C): a section's label lines, a blank line, then a
+// headed table of one row: base read the rows as a table, right; they stay
+// a table, not literal text.
+test('a headed one-row table after a blank line in each section is still read as a table (guard, #687)', withEngine(async (t, bridge) => {
+    const s = `Legend: Mac Address: * = Duplicate Static
+
+Port:  1/11
+ Operation Mode   :                ENABLED,
+ Violation        :               RESTRICT,
+
+ MAC Address        VLAN   TYPE
+-------------------+------+------------
+ 00:00:5e:00:53:0a    10   STATIC
+
+Port:  1/12
+ Operation Mode   :                ENABLED,
+ Violation        :               RESTRICT,
+
+ MAC Address        VLAN   TYPE
+-------------------+------+------------
+ 00:00:5e:00:53:0b    20   STATIC
+`;
+    const { tpl, outs } = await run(bridge, [s]);
+    assert.ok(!/00:00:5e:00:53:0a/.test(tpl), tpl);
+    const vals = values(outs[0]);
+    for (const v of ['00:00:5e:00:53:0a', '00:00:5e:00:53:0b', 'STATIC']) assert.ok(vals.includes(v), `${v}\n${tpl}\n${JSON.stringify(outs[0])}`);
+    assert.ok(!vars(tpl).includes('static'), tpl);
+}));
+
+// Look-alike (review D): dot-leader rows whose last label word is a value
+// that changes from line to line ("Neighbor 192.0.2.1 ........ Up"): base
+// read them as rows, right, and passed; they stay rows.
+const DOT_ROWS = [
+    ['Neighbor 192.0.2.1 ........ Up', 'Neighbor 192.0.2.2 ........ Down', 'Neighbor 192.0.2.3 ........ Up'],
+    ['Port Gi0/1.100 .... forwarding', 'Port Gi0/1.200 .... blocking', 'Port Gi0/2.300 .... forwarding'],
+    ['Software v1.2.3 .... installed', 'Software v1.2.4 .... staged', 'Software v2.0.1 .... installed'],
+    ['Rx Power 1 .... -2.1', 'Rx Power 2 .... -3.4', 'Rx Power 3 .... -1.7'],
+];
+for (const rows of DOT_ROWS) {
+    test(`dot-leader rows whose last label word varies are rows, as before: "${rows[0]}" (guard, #601 item 8)`, withEngine(async (t, bridge) => {
+        const s = rows.join('\n') + '\n';
+        const { tpl, r, outs } = await run(bridge, [s]);
+        passed(tpl, r);
+        const vals = values(outs[0]);
+        for (const row of rows) {
+            const last = row.split(/\s+/).pop();
+            const key = row.split(/\s+/)[row.split(/\s+/).length - 3];
+            assert.ok(vals.includes(key), `${key}\n${tpl}\n${JSON.stringify(outs[0])}`);
+            assert.ok(vals.includes(last) || vals.includes(Number(last).toString()), `${last}\n${tpl}\n${JSON.stringify(outs[0])}`);
+        }
+    }));
+}
+
+// Look-alike (review E): lower-case "permit"/"deny" leading label lines
+// are labels: each keeps its own name.
+test('"permit packets:" label lines keep their names, not "rule" (guard, #601 item 8)', () => {
+    const a = `Filter stats
+  permit packets: 4000
+  permit bytes: 512000
+  deny packets: 12
+  deny bytes: 9100
+`;
+    const b = `Filter stats
+  permit packets: 300 total
+  permit bytes: 40000 total
+  deny packets: 0 total
+  deny bytes: 0 total
+`;
+    const tpl = gc.heuristicTemplate(list([a, b]));
+    assert.ok(!vars(tpl).some(n => /^rule/.test(n)), tpl);
+    for (const n of ['permit_packets', 'permit_bytes', 'deny_packets', 'deny_bytes']) assert.ok(vars(tpl).includes(n), `${n}\n${tpl}`);
+});
+
+// Look-alike (review F): "Evaluate", "Reflect", "Dynamic" leading a
+// sentence are no ACL action: the line keeps its name.
+test('a capitalised action-like word leading a sentence is no ACL rule (guard, #601 item 8)', () => {
+    const a = `Evaluate interval 5 seconds
+Reflect timeout 300 seconds
+Dynamic limit 1000 entries
+`;
+    const b = `Evaluate interval 10 seconds
+Reflect timeout 60 seconds
+Dynamic limit 200 entries
+`;
+    const tpl = gc.heuristicTemplate(list([a, b]));
+    const names = vars(tpl);
+    assert.ok(names.some(n => /evaluate/.test(n)) && names.some(n => /reflect/.test(n)) && names.some(n => /dynamic/.test(n)), `${names}\n${tpl}`);
+});
+
+// Look-alike: one section with a blank line in it, no other section of its
+// start to show the layout: base's reading stays (the blank line ends it:
+// a footer and a section's own lines look alike here).
+test('a lone section past a blank line keeps base\'s reading (guard, #687)', () => {
+    const s = `Slot 1
+  Status: ok
+
+  Temp: 41
+`;
+    const tpl = gc.heuristicTemplate(list([s]));
+    const slot = tpl.slice(tpl.indexOf('<group name="slot'), tpl.indexOf('</group>', tpl.indexOf('<group name="slot')));
+    assert.ok(slot && !/Temp/.test(slot), tpl);
+});
+
+test('a captured protocol after the action: still an ACL rule (#601 item 8)', () => {
+    const a = `ip access-list extended EDGE
+ deny tcp any any
+ permit udp host 192.0.2.1 any
+`;
+    const b = `ip access-list extended CORE
+ deny udp any any
+ permit tcp host 192.0.2.9 any
+`;
+    const tpl = gc.heuristicTemplate(list([a, b]));
+    assert.deepEqual(vars(tpl).filter(n => /^(?:permit|deny)/.test(n)), [], tpl);
+});

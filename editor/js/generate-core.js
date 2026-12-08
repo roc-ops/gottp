@@ -167,10 +167,11 @@
     //    (#601 item 8, #687): an ACL rule's action, protocol, "any" and
     //    "seq" name none of its values, and the whole number by its action
     //    is its sequence (aclRule); a dot-leader label may hold words with a
-    //    digit after its first ("State of 802.11b Network....", DOT_KV_DIGIT);
-    //    a blank line ends a section only when the next line is at the
-    //    section's indent or less, or starts like the section
-    //    (sectionGoesOn), and inside a section a dot-leader label line with
+    //    digit after its first ("State of 802.11b Network....", DOT_KV_DIGIT;
+    //    not a last word that varies, undoDigitLabels);
+    //    a section goes on past one blank line only where every section
+    //    of its start does, into lines led by the same word, up to the next
+    //    one (markGoesOn); and inside a section a dot-leader label line with
     //    no lines under it joins the sub-section its label starts
     //    elsewhere.
     const GENERATOR_VERSION = 'generate-core/30';
@@ -381,6 +382,35 @@
     const DOT_KV_DIGIT = /^(\s*)([A-Za-z][A-Za-z()/_,&'-]*(?: [A-Za-z0-9()/_,&'.-]*[A-Za-z0-9)'])*?)( ?\.{4,}:?)(?:\s+(\S.*))?\s*$/;
     const digitLabelOK = label => !/\.\./.test(label);
 
+    /**
+     * undoDigitLabels takes back the label reading of dot-leader lines
+     * whose label's last word has a digit and changes between lines of one
+     * shape (review of #764): "Neighbor 192.0.2.1 ........ Up" and
+     * "Neighbor 192.0.2.2 ........ Down" are rows, the address a value, as
+     * base read them. A digit word inside the label ("State of 802.11b
+     * Network....") or a leader glued to the word ("Power Supply 1.....",
+     * where base read "1....." as the value) keeps the label reading.
+     */
+    function undoDigitLabels(all) {
+        const lastWord = L => L.kv.label.split(/\s+/).pop();
+        const shape = L => `${L.indent}|${L.kv.label.split(/\s+/).slice(0, -1).join(' ')}`;
+        const groups = new Map();
+        all.flat().forEach(L => {
+            if (!L.kv || !L.kv.digitLabel || !/\d/.test(lastWord(L))) return;
+            if (!groups.has(shape(L))) groups.set(shape(L), []);
+            groups.get(shape(L)).push(L);
+        });
+        groups.forEach(ls => {
+            if (new Set(ls.map(lastWord)).size < 2) return;
+            ls.forEach(L => {
+                L.kv = null;
+                L.kind = L.hasDigit ? 'data' : 'text';
+                L.eq = eqOf(L.tokens);
+                if (L.eq) L.kind = 'data';
+            });
+        });
+    }
+
     // A short leader (one to three dots after a space) after a label of two
     // words or more, the value after it ("System Capabilities - Supported
     // .. Bridge, Router": the leader fills up to the column of the values,
@@ -389,11 +419,20 @@
 
     function kvOf(body) {
         let d = body.match(DOT_KV) || body.match(SHORT_DOT_KV);
+        let digit = false;
         if (!d) {
             const g = body.match(DOT_KV_DIGIT);
-            if (g && digitLabelOK(g[2])) d = g;
+            if (g && digitLabelOK(g[2])) {
+                d = g;
+                digit = true;
+            }
         }
-        if (d && d[2].split(/\s+/).length <= 8 && !UNSAFE.test(d[2])) return { label: d[2].trim(), sep: d[3].trim().length >= 4 ? '...' : d[3].trim().replace(/:$/, ''), dots: true, empty: !d[4] };
+        if (d && d[2].split(/\s+/).length <= 8 && !UNSAFE.test(d[2])) {
+            const kv = { label: d[2].trim(), sep: d[3].trim().length >= 4 ? '...' : d[3].trim().replace(/:$/, ''), dots: true, empty: !d[4] };
+            // (A label with a digit, its leader after a space: undoDigitLabels.)
+            if (digit && /^ /.test(d[3])) kv.digitLabel = true;
+            return kv;
+        }
         const m = body.match(KV);
         if (!m) return null;
         const label = m[2].trim();
@@ -1123,11 +1162,13 @@
             if (depth < 3 && n && !outdented && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 && !(colonAligned(L, n) && runs[i] >= 3) && !paddedLabels(lines, i) && !rightAligned(L, n) &&
                 (L.kind === 'data' || (L.tokens.length >= 2 && !/\d/.test(n.tokens[0].text)))) {
                 let j = i + 1;
-                for (;;) {
-                    while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
-                    const k = blankRunEnd(lines, j);
-                    if (k === j || !sectionGoesOn(lines, i, k)) break;
+                while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
+                // One blank line run at most, where markGoesOn found it
+                // in every section of this start (#687).
+                const k = blankRunEnd(lines, j);
+                if (k > j && L.goesOn && sectionGoesOn(lines, i, k)) {
                     j = k;
+                    while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
                 }
                 items.push({ kind: 'section', start: L, body: structure(lines.slice(i + 1, j), depth + 1) });
                 i = j;
@@ -1212,12 +1253,65 @@
     }
 
     /**
-     * sectionGoesOn reports whether the section started by lines[i] goes on
-     * past blank lines to lines[k] (#687): a blank line ends a section only
-     * when the next line is at the section's own indent or less, or starts
-     * a section like it (its first word, or the start's shape: "Slot 2"
-     * after "Slot 1"'s lines).
+     * sectionGoesOn reports whether the section started by lines[i], whose
+     * start markGoesOn marked, goes on past blank lines to lines[k] (#687):
+     * not when the next line is at the section's own indent or less, or
+     * starts with the start's first word ("Slot 2" after "Slot 1"'s lines).
      */
+    // A line led by decoration only ("**********", "=====", "-- "): a
+    // block's banner, never a line of the section before it.
+    const DECOR = /^[*=#~_+-]{2,}$/;
+
+    /** startKey is a section start's key across samples: its indent and first word, digits as "#". */
+    const startKey = L => `${L.indent}|${(L.tokens[0] ? L.tokens[0].text : '').replace(/\d+/g, '#')}`;
+
+    /**
+     * markGoesOn marks the section starts whose section goes on past a
+     * blank line (#687, review of #764), on evidence a footer, a banner
+     * or the next block can't give: every line of that start (its indent
+     * and first word, digits aside), two or more over the samples, has
+     * deeper lines under it, then one blank line run, then a deeper data
+     * line (or a "|" table's line) led by the same word in each, whose run
+     * ends at the next line of that start or the sample's end. A line led
+     * by decoration ("**********") never goes on. Sets L.goesOn.
+     */
+    function markGoesOn(all) {
+        const seen = new Map(); // start key → [{L, cont}]
+        all.forEach(lines => {
+            for (let i = 0; i + 1 < lines.length; i++) {
+                const L = lines[i];
+                const n = lines[i + 1];
+                if (L.kind === 'blank' || L.kind === 'sep' || !L.tokens.length || n.kind === 'blank' || n.indent.length <= L.indent.length) continue;
+                let j = i + 1;
+                while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
+                const k = blankRunEnd(lines, j);
+                const N = lines[k];
+                let cont = null;
+                if (k > j && N && N.indent.length > L.indent.length && N.tokens.length) {
+                    // (A "|" table's line, or its frame over one.)
+                    let f = k;
+                    while (f < lines.length && lines[f].kind === 'sep' && !lines[f].pipeVoid) f++;
+                    const pipe = !!(lines[f] && (lines[f].pipeItem || lines[f].pipeVoid));
+                    const word = N.tokens[0].text;
+                    cont = 'x';
+                    if ((pipe || (N.kind === 'data' && !DECOR.test(word))) && word !== L.tokens[0].text) {
+                        let m = k;
+                        while (m < lines.length && lines[m].kind !== 'blank' && lines[m].indent.length > L.indent.length) m++;
+                        const after = lines[blankRunEnd(lines, m)];
+                        if (!after || startKey(after) === startKey(L)) cont = `${N.indent}|${pipe ? 'pipe' : word.replace(/\d+/g, '#')}`;
+                    }
+                }
+                if (!seen.has(startKey(L))) seen.set(startKey(L), []);
+                seen.get(startKey(L)).push({ L, cont });
+            }
+        });
+        seen.forEach(list => {
+            const c = list[0].cont;
+            if (list.length < 2 || !c || c === 'x' || !list.every(x => x.cont === c)) return;
+            list.forEach(x => (x.L.goesOn = true));
+        });
+    }
+
     function sectionGoesOn(lines, i, k) {
         const L = lines[i];
         const N = k < lines.length ? lines[k] : null;
@@ -3035,6 +3129,13 @@
     // permit 10", "seq 5 deny 192.0.2.0/24").
     const ACL_LEAD = /^(?:access-list|route-map|seq|extended|standard)$/;
 
+    /** aclLead reports whether tokens read as an ACL rule led by its action: "permit"/"deny", then a protocol, "any" or "host", an address or a number. */
+    function aclLead(toks) {
+        if (toks.length < 2 || !/^(?:permit|deny)$/.test(toks[0].text)) return false;
+        const w = toks[1].text;
+        return ACL_VALUE.test(w) || /^host$/i.test(w) || /^\d+$/.test(w) || ['ip', 'prefix'].includes(tokType(w));
+    }
+
     function aclRule(parts) {
         let a = parts.findIndex(p => p.lit !== undefined && /[A-Za-z]/.test(p.lit));
         if (a < 0) return null;
@@ -3045,6 +3146,16 @@
             if (b < 0 || !parts.slice(0, b).some(p => p.lit !== undefined && ACL_LEAD.test(p.lit)) || parts.slice(0, b).some(p => p.lit !== undefined && /[:=]/.test(p.lit))) return null;
             a = b;
         }
+        // A real rule's shape: the action, then a protocol (literal, or
+        // captured before "any", "host" or an address), an address, "any"
+        // or "host", or a sequence number by it ("Evaluate interval
+        // 5 seconds" is a sentence, review of #764).
+        const nx = parts[a + 1];
+        const numBefore = a > 0 && parts[a - 1].lit === undefined && parts[a - 1].type === 'int';
+        const addr = q => q && (q.lit !== undefined ? ACL_VALUE.test(q.lit) || /^host$/i.test(q.lit) : ['ip', 'prefix'].includes(q.type));
+        // (A protocol captured, its values differing: "deny {{ … }} any any".)
+        const shaped = numBefore || (nx && (nx.lit !== undefined ? addr(nx) : ['ip', 'prefix', 'int'].includes(nx.type) || addr(parts[a + 2]) || (nx.type === 'phrase' && /^(?:permit|deny)$/.test(parts[a].lit))));
+        if (!shaped) return null;
         const words = [a];
         parts.forEach((p, k) => p.lit !== undefined && ((k > a && ACL_VALUE.test(p.lit)) || (k < a && /^(?:extended|standard)$/.test(p.lit))) && words.push(k));
         const whole = k => parts[k] && parts[k].lit === undefined && parts[k].type === 'int' && !parts[k].prefix && !parts[k].suffix;
@@ -3383,7 +3494,7 @@
             // (review of #518).
             // (An ACL rule led by its action, "permit tcp any …" beside
             // "permit udp …": the words after it are the rule, #601 item 8.)
-            const capName = /^(?:permit|deny)$/.test(toksOf(first)[0].text) ? 'rule' : lead > leadLen ? snake(toksOf(first).slice(0, lead).map(t => t.text).filter(w => !STOPWORDS.has(w.toLowerCase())).join(' ')) || leadName : leadName;
+            const capName = !cluster.kv && aclLead(toksOf(first)) ? 'rule' : lead > leadLen ? snake(toksOf(first).slice(0, lead).map(t => t.text).filter(w => !STOPWORDS.has(w.toLowerCase())).join(' ')) || leadName : leadName;
             // A varying number of words before the same tail holding a
             // "label:" ('"Allow <rule name>; index: 1" {', #601): the words
             // are one value up to the tail (a "," or ";" glued to the end
@@ -3999,6 +4110,7 @@
     function buildHeuristic(samples) {
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [] };
         const all = samples.map(s => splitLines(s.text).map((raw, i) => lineInfo(raw, s.name, i)));
+        undoDigitLabels(all);
         all.forEach(lines => lines.forEach(L => sampleLines.set(L, lines)));
         // Tables drawn with "|" borders (#600.4) are read first; the rest
         // of each sample sees a blank line in their place.
@@ -4033,7 +4145,9 @@
         // A code column (#605): its rows are one group, read before the
         // rest of each sample, which never sees them.
         const coded = codeTable(ctx, rest);
-        const perSample = rest.map(lines => structure(coded ? lines.filter(L => !coded.taken.has(L)) : lines, 0));
+        const toRead = rest.map(lines => (coded ? lines.filter(L => !coded.taken.has(L)) : lines));
+        markGoesOn(toRead);
+        const perSample = toRead.map(lines => structure(lines, 0));
         const top = buildLevel(ctx, perSample.map(items => [items]), 1);
         if (coded) [{ group: coded.group, first: coded.first }].concat(coded.extra).forEach(x => placeGroup(top, x.group, x.first, all));
         return { ctx, groups: top, all };
