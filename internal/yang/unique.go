@@ -262,6 +262,16 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 				es.item = indices[i]
 			}
 			this, that := strconv.Itoa(indices[i]), strconv.Itoa(first)
+			if k := w.keyed; k == nil && (!records || w.oneInstance) {
+				// An entry of a list in the data: at the repeating entry's
+				// line for the constraint's first leaf, or none, never the
+				// line of the record holding the list (#733 review L3).
+				leaf := c.paths[0]
+				es.ent, es.entField = entries[i], leaf[len(leaf)-1]
+				for _, step := range leaf[:len(leaf)-1] {
+					es.entPath = append(es.entPath, PathStep{Key: step, Index: -1})
+				}
+			}
 			if k := w.keyed; k != nil && !records {
 				// A dynamic map's entries (#713): at the repeating
 				// entry's line for the constraint's first leaf, or none,
@@ -276,14 +286,20 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 				this, that = "'"+k.labels[indices[i]]+"'", "'"+k.labels[first]+"'"
 			}
 			if !records && w.v.StrictListKeys {
-				w.fail(es, listName, fmt.Sprintf("List '%s' entry %s repeats the %s of entry %s: %s", listName, this, c.what, that, desc)+es.inItem())
+				e := w.newError(es, listName, fmt.Sprintf("List '%s' entry %s repeats the %s of entry %s: %s", listName, this, c.what, that, desc)+es.inItem())
+				e.leaves = c.paths
+				w.res.Valid = false
+				w.res.Errors = append(w.res.Errors, e)
 				continue
 			}
 			if count == nil {
 				count = w.dupCounter(es, listName, c.what, records)
+				count.warning.leaves = c.paths
 			}
 			if count.dups == 0 {
-				if records {
+				if records && w.oneInstance {
+					count.first = fmt.Sprintf("entry %d repeats entry %d, %s", indices[i], first, desc)
+				} else if records {
 					count.first = fmt.Sprintf("item %d repeats item %d, %s", indices[i], first, desc)
 				} else {
 					count.first = fmt.Sprintf("entry %s repeats entry %s, %s", this, that, desc) + es.inItem()

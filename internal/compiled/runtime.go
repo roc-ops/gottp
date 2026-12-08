@@ -70,6 +70,7 @@ type Runtime struct {
 	// yangW records the saves into the results and the checks of the
 	// records, for the check after the save (yang_aftersave.go).
 	yangW         *yangWrites
+	yangWOff      bool // no group is bound: yangW records nothing
 	nullChecks    []*nullCheck
 	nullCheckSeen map[nullCheckKey]struct{}
 	keyFields     map[string][]string    // group name -> key field names (from keys= attribute)

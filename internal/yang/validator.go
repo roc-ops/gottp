@@ -536,14 +536,6 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 	if s.noLine {
 		return e
 	}
-	if w.writtenBy != nil && field != "" && holder != nil {
-		if pos, ok, set := w.writtenBy(holder, field); set {
-			if ok {
-				e.Input, e.Line, e.Column = pos.Input, pos.Line, pos.Column
-			}
-			return e
-		}
-	}
 	if s.ent != nil {
 		// Under an entry of a dynamic map: at the line its value came
 		// from, or none, never the record's (#713).
@@ -560,6 +552,14 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 			}
 		}
 		return e
+	}
+	if w.writtenBy != nil && field != "" && holder != nil {
+		if pos, ok, set := w.writtenBy(holder, field); set {
+			if ok {
+				e.Input, e.Line, e.Column = pos.Input, pos.Line, pos.Column
+			}
+			return e
+		}
 	}
 	if w.loc == nil {
 		return e

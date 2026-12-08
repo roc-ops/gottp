@@ -44,6 +44,9 @@ type ValidationError struct {
 	// secondary is set on a finding DedupeResults may drop as a copy
 	// (RecordOptions.Secondary).
 	secondary bool
+	// leaves are, for a finding about entries of a list that repeat a key
+	// or unique value, the paths of the constraint's leaves from an entry.
+	leaves [][]string
 }
 
 // Error implements the error interface
@@ -80,3 +83,8 @@ func (r *ValidationResult) HasWarnings() bool {
 // finding about no one data node (a count, a level error, repeated keys
 // across records).
 func (e *ValidationError) Holder() map[string]interface{} { return e.holder }
+
+// UniqueLeaves are, for a finding about entries of a list that repeat its
+// key or a unique statement's values, the paths of those leaves from an
+// entry (each a list of field names); nil for any other finding.
+func (e *ValidationError) UniqueLeaves() [][]string { return e.leaves }

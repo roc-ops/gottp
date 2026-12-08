@@ -157,8 +157,9 @@ hostname {{ name | _start_ }}
 }
 
 // A nested "**" group under a "**" group: a value the second parent
-// record's child put there is located at that parent record (as before
-// #704), and a value the merge dropped isn't reported.
+// record's child put there is located at the child's line that set it
+// (#733 review; before, at that parent record), and a value the merge
+// dropped isn't reported.
 func TestYANGMergeNestedUnderMerge(t *testing.T) {
 	nested := `<group name="system**" yang="mm:system">
 hostname {{ name | _start_ }}
@@ -166,8 +167,8 @@ hostname {{ name | _start_ }}
   load {{ pct | to_int | _start_ }}
 </group>
 </group>`
-	wantMergeErrors(t, nested, one("hostname r1\nhostname r2\n  load 600\n"), "system** pct Field 'pct' value is out of range @Default_Input:2")
-	wantMergeErrors(t, nested, one("hostname r1\n  load 500\n  load 5\nhostname r2\n  load 6\n"), "system** pct Field 'pct' value is out of range @Default_Input:1")
+	wantMergeErrors(t, nested, one("hostname r1\nhostname r2\n  load 600\n"), "system** pct Field 'pct' value is out of range @Default_Input:3")
+	wantMergeErrors(t, nested, one("hostname r1\n  load 500\n  load 5\nhostname r2\n  load 6\n"), "system** pct Field 'pct' value is out of range @Default_Input:2")
 	wantMergeErrors(t, nested, one("hostname r1\n  load 5\n  load 500\nhostname r2\n  load 600\n"))
 }
 
