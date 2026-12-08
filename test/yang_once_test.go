@@ -276,3 +276,29 @@ mtu {{ mtu | to_int }}
 </group>`), one("mtu 5\n  b 99999\n  bb 30000\n"), "E inner**[0] "+bOut+" @Default_Input:2")
 	})
 }
+
+// #727 round 3, M1: a key another group put in a "**" map after this
+// group's first merge isn't this group's: its view's copy has no line and
+// never wins over the copy of the group that set it.
+func TestYANGMergeViewOtherGroupsKey(t *testing.T) {
+	t.Run("r4 two ** siblings, the first by an outside path", func(t *testing.T) {
+		wantOnce(t, `<group name="system.limits" yang="dm:system/limits">
+mtu {{ mtu | to_int }}
+<group name="/system.limits.inner**" yang="dm:system/limits/inner">
+  a {{ a | to_int }}
+</group>
+<group name="inner**" yang="dm:system/limits/inner">
+  bb {{ b | to_int }}
+</group>
+</group>`, one("mtu 5\n  a 1\n  bb 99999\n"), "X")
+	})
+	t.Run("r1 a ** child's view, the parent's later record", func(t *testing.T) {
+		wantOnce(t, `<group name="system.limits**" yang="dm:system/limits">
+s {{ s | _start_ }}
+mtu {{ mtu | to_int }}
+<group name="/system.limits**" yang="dm:system/limits">
+  x {{ x }}
+</group>
+</group>`, one("s 1\n  x 1\ns 2\nmtu 99999\n"), "X")
+	})
+}

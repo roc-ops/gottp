@@ -105,3 +105,30 @@ func TestDedupeResultsCompositeValueKept(t *testing.T) {
 		t.Errorf("before %q, after %q: want none dropped", before, got)
 	}
 }
+
+// #727 round 3, M1 safety net: two checks at the same schema depth whose
+// copies point at different lines are both kept; the nearer by template
+// depth replaces only a copy at the same line.
+func TestDedupeResultsSameDepthOtherLine(t *testing.T) {
+	v := dedupeValidator(t)
+	line := func(n int) Locator {
+		return func(int, string) (Position, bool) { return Position{Input: "In", Line: n, Column: 1}, true }
+	}
+	for _, tc := range []struct {
+		name   string
+		l1, l2 int
+		want   int
+	}{{"other line", 2, 3, 2}, {"same line", 2, 2, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			limits := map[string]interface{}{"b": int64(99999)}
+			results := map[string]*ValidationResult{
+				"a": v.ValidateRecordsWith(limits, "dd:system/limits", "a", RecordOptions{Loc: line(tc.l1), Nesting: 1}),
+				"b": v.ValidateRecordsWith(limits, "dd:system/limits", "b", RecordOptions{Loc: line(tc.l2), Nesting: 2}),
+			}
+			DedupeResults(results, nil)
+			if got := dedupeKeys(results); len(got) != tc.want {
+				t.Errorf("got %q, want %d", got, tc.want)
+			}
+		})
+	}
+}
