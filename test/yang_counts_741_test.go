@@ -249,3 +249,82 @@ host {{ name }}
 		t.Errorf("want %q, got %q", want, got)
 	}
 }
+
+// #750 round 4: "_" (merging into the results) and "_._" (nesting under
+// a '_' key) bound to the same node are two places: each is judged as its
+// records are in the output, in either order, per input.
+func TestYANGCountNullMergeAndNest(t *testing.T) {
+	mods := map[string]string{"t-lc": lc741Module}
+	merge := `<group name="_" yang="t-lc:system">
+host {{ name }}
+</group>`
+	nest := `<group name="_._" yang="t-lc:system">
+host {{ name }}
+<group name="mport*">
+ port {{ id | to_int }}
+</group>
+</group>`
+	has := func(got []string, prefix, msg string) bool {
+		for _, g := range got {
+			if strings.HasPrefix(g, prefix) && strings.Contains(g, msg) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, tc := range []struct{ name, tpl string }{
+		{"merge first", merge + "\n" + nest},
+		{"nest first", nest + "\n" + merge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := govFindingsIn(t, tc.tpl, gottp.Inputs{"Default_Input": "host r1\n port 1\n port 2\n"}, mods)
+			// {"_": {"mport": [2 entries], "name": "r1"}, "name": "r1"}
+			if has(got, "E _._ ", "entries") || has(got, "E _._ ", "entry") {
+				t.Errorf("want no count for _._ (2 entries under '_'), got %q", got)
+			}
+			if !has(got, "W _._ ", "The records of group '_._' are not at the top of the output") {
+				t.Errorf("want _._'s shape warning, got %q", got)
+			}
+			// The after-save count of the results, which names no item.
+			if !has(got, "E _ ", "Field 'mport' has 0 entries, fewer than min-elements 2 @") {
+				t.Errorf("want _'s true count of the results (no mport), after the save, got %q", got)
+			}
+			got = govFindingsIn(t, tc.tpl, gottp.Inputs{"In1": "host r1\n port 1\n port 2\n", "In2": "host r2\n port 3\n"}, mods)
+			if has(got, "E _._ ", "0 entries") {
+				t.Errorf("want no false 0-entries count for _._, got %q", got)
+			}
+			if !has(got, "E _._ ", "Field 'mport' has 1 entry, fewer than min-elements 2") || !has(got, "E _._ ", "'In2'") {
+				t.Errorf("want _._'s true 1-entry count of In2, got %q", got)
+			}
+		})
+	}
+}
+
+// #750 round 4, item 2: "_._._" with several records at the top nests
+// the earlier ones in a list inside the '_' list
+// ({"_":[[{"_":{}},{r1}],{r2}]}). The check after the save counts the
+// dict items of the '_' list only (nullHeldRecords); a record in the
+// nested list keeps its records' check count, which is true.
+func TestYANGCountNullNestedListRecords(t *testing.T) {
+	mods := map[string]string{"t-lc": lc741Module}
+	tpl := `<group name="_._._" yang="t-lc:system">
+host {{ name }}
+<group name="mport*">
+ port {{ id | to_int }}
+</group>
+</group>`
+	got := govFindingsIn(t, tpl, gottp.Inputs{"Default_Input": "host r1\n port 1\nhost r2\n port 2\n port 3\n"}, map[string]string{"t-lc": lc741Module})
+	_ = mods
+	n := 0
+	for _, g := range got {
+		if strings.Contains(g, "0 entries") {
+			t.Errorf("want no false 0-entries count, got %q", got)
+		}
+		if strings.Contains(g, "Field 'mport' has 1 entry, fewer than min-elements 2") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("want r1's true 1-entry count once, got %q", got)
+	}
+}
