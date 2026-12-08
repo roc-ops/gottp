@@ -171,10 +171,12 @@ func (e *yangMerge) unlocate() {
 // another group's). The parse removes no key from a map in the results
 // while it saves records, so a key count that adds up means none is
 // missed.
+//
+// It counts the keys with source maps off too (smr nil): which keys are
+// this group's, and so whether a check's copy of a finding about one is
+// secondary (foreign), must not depend on source maps (#736). Only the
+// locating is skipped.
 func (e *yangMerge) claimInto(smr *smRecord, owns ...map[string]interface{}) {
-	if e.first == nil || smr == nil {
-		return
-	}
 	if e.counted == nil {
 		e.counted = make(map[string]struct{}, len(e.into))
 	}
@@ -212,8 +214,12 @@ func (e *yangMerge) count(k string, smr *smRecord) {
 	e.own(k, smr)
 }
 
-// own locates k at smr, unless it is in pre or has a record already.
+// own locates k at smr, unless it is in pre or has a record already, or
+// source maps are off.
 func (e *yangMerge) own(k string, smr *smRecord) {
+	if e.first == nil || smr == nil {
+		return
+	}
 	if _, ok := e.pre[k]; ok {
 		return
 	}
@@ -230,8 +236,8 @@ func (e *yangMerge) own(k string, smr *smRecord) {
 // may have added to a map g's records merged into: the key the path takes
 // out of each map on it (dictByPath adds it when missing), and data's keys
 // in the map at its end (a merge adds them). It costs a lookup per map on
-// the path, and nothing when no record merged anywhere or source maps are
-// off.
+// the path, and nothing when no record merged anywhere. It runs with
+// source maps on and off alike (#736).
 //
 // saver is the group that saved. A key it adds to a map another group g
 // merged into, when saver is neither g nor below it, is not g's (#727
@@ -249,11 +255,7 @@ func (ms yangMerges) hint(root map[string]interface{}, parts []pathPart, data in
 				continue
 			}
 			if saver.under(g) {
-				if e.first != nil {
-					e.pending = append(e.pending, keys...)
-				} else {
-					e.mine(keys)
-				}
+				e.pending = append(e.pending, keys...)
 				continue
 			}
 			for _, k := range keys {
@@ -292,20 +294,17 @@ func (e *yangMerge) foreign(k string) {
 	if _, ok := e.pre[k]; ok {
 		return
 	}
-	if e.first != nil && e.last != nil {
-		// The keys g's own saves noted are g's: locate them now, as
-		// claimInto would, so k is told from them.
-		if e.counted == nil {
-			e.counted = make(map[string]struct{}, len(e.into))
-		}
-		for _, p := range e.pending {
-			e.count(p, e.last)
-		}
-		e.pending = e.pending[:0]
-		if _, ok := e.first.owners[k]; ok {
-			return
-		}
+	// The keys g's own saves noted are g's: count them now, as claimInto
+	// would, so k is told from them. Whether k is g's is by what g's
+	// records and child groups saved (counted), with source maps on and
+	// off alike, never by what a source map located (#736).
+	if e.counted == nil {
+		e.counted = make(map[string]struct{}, len(e.into))
 	}
+	for _, p := range e.pending {
+		e.count(p, e.last)
+	}
+	e.pending = e.pending[:0]
 	if _, ok := e.counted[k]; ok {
 		return
 	}
@@ -313,19 +312,6 @@ func (e *yangMerge) foreign(k string) {
 		e.pre = map[string]interface{}{}
 	}
 	e.pre[k] = preValue(v)
-}
-
-// mine notes, with source maps off (no claimInto), keys a save by e's
-// group or a group below it noted, which foreign then leaves to it.
-func (e *yangMerge) mine(keys []string) {
-	if e.counted == nil {
-		e.counted = make(map[string]struct{}, len(e.into))
-	}
-	for _, k := range keys {
-		if _, ok := e.into[k]; ok {
-			e.counted[k] = struct{}{}
-		}
-	}
 }
 
 // under reports whether tg is g's group or below it; a nil tg is not.
