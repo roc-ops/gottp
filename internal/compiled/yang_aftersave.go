@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -259,10 +260,10 @@ func (wr *yangWrite) position(field string, cur interface{}) (yang.Position, boo
 	return capturedAt(wr.rec, field, cur)
 }
 
-// capturedAt is the last of rec's matches that captured field, or no line
-// (ok false): none did, or the group's functions or macro may change its
-// values and the match's value isn't cur, the value checked (a macro's
-// value: no line, never a line that holds another value, #733 round 2).
+// capturedAt is the last of rec's matches that captured field as the
+// value cur (holdsValue), or no line (ok false): none captured field, or
+// none captured it as cur (a macro or a function changed it: no line,
+// never a line that holds another value, #733 rounds 2-4).
 func capturedAt(rec *smRecord, field string, cur interface{}) (yang.Position, bool) {
 	if rec == nil {
 		return yang.Position{}, false
@@ -270,21 +271,127 @@ func capturedAt(rec *smRecord, field string, cur interface{}) (yang.Position, bo
 	var m *smMatch
 	var col int
 	for _, cand := range rec.matches {
-		if vr, has := cand.vars[field]; has {
+		if vr, has := cand.vars[field]; has && cand.holds(field, cur) {
 			m, col = cand, vr.StartCol
 		}
 	}
 	if m == nil {
 		return yang.Position{}, false
 	}
-	if v, ok := m.values[field]; ok && groupMayChange(rec.group) && !sameMergeValue(v, cur) {
-		return yang.Position{}, false
-	}
-	if raw, ok := m.raw[field]; ok && fmt.Sprint(cur) != raw {
-		// The variable's macro changed what the line holds.
-		return yang.Position{}, false
-	}
 	return yang.Position{Input: m.input, Line: m.line + 1, Column: col + 1}, true
+}
+
+// holds reports whether the text m's line captured for field, read as
+// cur's type, is cur; true when the text isn't known.
+func (m *smMatch) holds(field string, cur interface{}) bool {
+	raw, ok := m.raw[field]
+	if !ok {
+		return true
+	}
+	return textIs(raw, cur)
+}
+
+// textIs reports whether raw, a line's captured text, read as v's type (as
+// to_int or to_float read it), is v.
+func textIs(raw string, v interface{}) bool {
+	t := strings.TrimSpace(raw)
+	switch x := v.(type) {
+	case string:
+		if raw == x || t == strings.TrimSpace(x) {
+			return true
+		}
+		// A number made a string (a path key, "3.0" from 3 | to_float).
+		a, err1 := strconv.ParseFloat(t, 64)
+		b, err2 := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		return err1 == nil && err2 == nil && a == b
+	case int:
+		n, err := strconv.ParseInt(t, 10, 64)
+		return err == nil && n == int64(x)
+	case int64:
+		n, err := strconv.ParseInt(t, 10, 64)
+		return err == nil && n == x
+	case uint64:
+		n, err := strconv.ParseUint(t, 10, 64)
+		return err == nil && n == x
+	case float64:
+		f, err := strconv.ParseFloat(t, 64)
+		return err == nil && f == x
+	case json.Number:
+		if t == x.String() {
+			return true
+		}
+		a, err1 := strconv.ParseFloat(t, 64)
+		b, err2 := x.Float64()
+		return err1 == nil && err2 == nil && a == b
+	case bool:
+		b, err := strconv.ParseBool(t)
+		return err == nil && b == x
+	case nil:
+		return false
+	}
+	return fmt.Sprint(v) == t
+}
+
+// relocate applies the line rule to every finding of the parse (#733
+// round 4): a finding about a field's scalar value is at a line only when
+// the text that line captured is the value. One at a capture of the field
+// that holds another value, or at a line that captured nothing of it
+// (a parent record's line for its child's value), is moved to the capture
+// of the record that wrote the value when that holds it, or has no line.
+// A value no line captured (let, set, a field a macro added) keeps its
+// record's line (#706).
+func (r *Runtime) relocate(w *yangWrites) {
+	if r.smObs == nil {
+		return
+	}
+	type at struct {
+		input string
+		line  int
+	}
+	var byLine map[at][]*smMatch
+	for _, res := range r.validationResults {
+		if res == nil {
+			continue
+		}
+		for _, list := range [][]*yang.ValidationError{res.Errors, res.Warnings} {
+			for _, e := range list {
+				v, scalar := e.CheckedValue()
+				holder := e.Holder()
+				if e.Line == 0 || e.Field == "" || !scalar || holder == nil {
+					continue
+				}
+				if byLine == nil {
+					byLine = map[at][]*smMatch{}
+					for _, m := range r.smObs.matches {
+						k := at{m.input, m.line + 1}
+						byLine[k] = append(byLine[k], m)
+					}
+				}
+				// At a capture of the field that holds the value: kept.
+				capture, holds := false, false
+				for _, m := range byLine[at{e.Input, e.Line}] {
+					if vr, ok := m.vars[e.Field]; ok && vr.StartCol+1 == e.Column {
+						capture, holds = true, m.holds(e.Field, v)
+					}
+				}
+				if holds {
+					continue
+				}
+				wr := w.last(r.canonOf(holder), e.Field)
+				if wr == nil || wr.rec == nil || !capturedBy(wr.rec, e.Field) {
+					if capture {
+						e.Input, e.Line, e.Column = "", 0, 0
+					}
+					continue // no line captured it: its record's line (#706)
+				}
+				if pos, ok := capturedAt(wr.rec, e.Field, v); ok {
+					e.Input, e.Line, e.Column = pos.Input, pos.Line, pos.Column
+				} else {
+					e.Input, e.Line, e.Column = "", 0, 0
+				}
+			}
+		}
+	}
 }
 
 // outside reports whether wr's group is neither g nor a group below it.
@@ -455,6 +562,7 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 		if root == nil {
 			// The parse's last call (a group's outputs checked its places
 			// already): drop what the checks saw and the write log.
+			r.relocate(w)
 			w.drop()
 		}
 		return
@@ -481,6 +589,7 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 	}
 	w.places = keep
 	if root == nil && len(keep) == 0 {
+		r.relocate(w)
 		w.drop()
 	}
 }

@@ -49,6 +49,8 @@ type ValidationError struct {
 	leaves [][]string
 	// list is, with leaves, the list's schema node (its entries').
 	list *yang.Entry
+	// val is the scalar value the check saw (with scalar).
+	val interface{}
 }
 
 // Error implements the error interface
@@ -98,3 +100,7 @@ func (e *ValidationError) NodeID() uintptr { return entryID(e.node) }
 // ListNodeID is, for a finding with UniqueLeaves, the identity of the
 // list's schema node, which its entries are checked as; 0 otherwise.
 func (e *ValidationError) ListNodeID() uintptr { return entryID(e.list) }
+
+// CheckedValue is the field's value as the check that found it saw it,
+// when it is a scalar (a leaf's value); ok is false otherwise.
+func (e *ValidationError) CheckedValue() (v interface{}, ok bool) { return e.val, e.scalar }

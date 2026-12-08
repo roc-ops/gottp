@@ -517,7 +517,7 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 		// scalar is printed (#727 review F4); a finding about a list, a
 		// dict or the node itself is never dropped that way.
 		if val, ok := s.holder[field]; ok && isScalar(val) {
-			e.value, e.scalar = fmt.Sprintf("%#v", val), true
+			e.value, e.scalar, e.val = fmt.Sprintf("%#v", val), true, val
 		}
 	}
 	if w.secondary != nil {

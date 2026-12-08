@@ -146,7 +146,9 @@ mtu {{ mtu | to_int }}
 </group>
 </group>`, one("mtu 5\n  b 99999\n"),
 			"E inner[0] "+bOut+" @Default_Input:2",
-			"E system.limits "+bOut+" in item 0 @Default_Input:1")
+			// The parent's copy is at the line that captured the value
+			// (#733 round 4), not the parent record's.
+			"E system.limits "+bOut+" in item 0 @Default_Input:2")
 	})
 	t.Run("child bound to another node, bad for it only", func(t *testing.T) {
 		wantOnce(t, `<group name="system.limits" yang="dm:system/limits">

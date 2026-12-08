@@ -153,7 +153,7 @@ hostname {{ name | _start_ }}
 </group>
 </template>`, gottp.Inputs{"In1": "hostname r1\n  limit 5\n", "In2": "hostname r1\n  limit 99999\n"},
 		"system** limits Field 'limits' is a container, which holds one instance, but its value is a list of 2 entries @In2:1",
-		"system** mtu Field 'mtu' value is out of range in item 1 @In2:1")
+		"system** mtu Field 'mtu' value is out of range in item 1 @In2:2")
 }
 
 // A nested "**" group under a "**" group: a value the second parent
