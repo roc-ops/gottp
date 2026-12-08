@@ -574,12 +574,7 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 			lits[mapID(o.holder)] = append(lits[mapID(o.holder)], o)
 		}
 	}
-	inputs := map[uintptr]string{}
-	if r.afterRoots != nil {
-		for _, ar := range r.afterRoots() {
-			inputs[mapID(ar.m)] = ar.input
-		}
-	}
+	inputs := r.inputNames()
 	for _, o := range now {
 		if _, ok := r.yangOwnJobs[o.group]; !ok {
 			continue
@@ -592,7 +587,19 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 			continue // checked with the first literal group's map
 		}
 		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: o.nesting})
-		r.mergedNotes(res, o, inputs[o.root])
+		r.mergedNotes(res, o, r.placeInput(o.root))
+		// A count has no line: it names the input (#750 round 2).
+		for _, list := range [][]*yang.ValidationError{res.Errors, res.Warnings} {
+			for _, e := range list {
+				if e.IsCount() {
+					if i := strings.Index(e.Message, "; group '"); i >= 0 {
+						e.Message = e.Message[:i] + countInput(inputs[o.root]) + e.Message[i:]
+					} else {
+						e.Message += countInput(inputs[o.root])
+					}
+				}
+			}
+		}
 		if len(shared) < 2 || shared[0].group != o.group {
 			if len(res.Errors)+len(res.Warnings) > 0 {
 				r.validationResults[o.resKey] = yang.MergeResults(r.validationResults[o.resKey], res)
@@ -659,6 +666,20 @@ func (r *Runtime) fileShared(res *yang.ValidationResult, shared []ownDyn) {
 	for _, key := range order {
 		r.validationResults[key] = yang.MergeResults(r.validationResults[key], out[key])
 	}
+}
+
+// placeInput is the input whose results map root is, with per_input
+// results, as the governed pass names it in "in the output of input".
+func (r *Runtime) placeInput(root uintptr) string {
+	if r.afterRoots == nil {
+		return ""
+	}
+	for _, ar := range r.afterRoots() {
+		if mapID(ar.m) == root {
+			return ar.input
+		}
+	}
+	return ""
 }
 
 // mergedNotes adds to each finding of res about a record merged into a

@@ -94,6 +94,11 @@ type afterPlace struct {
 	// value itself when single), not every entry the value holds.
 	entries []map[string]interface{}
 	single  bool
+	// self is set on the place of a path of '_' segments only ("_",
+	// "_._"), whose records merge into the results map itself: its value
+	// is the results map, and only its entry counts are kept there (#750
+	// round 2), the rest being its records' own check's.
+	self map[string]interface{}
 }
 
 type afterPlaceKey struct {
@@ -141,6 +146,80 @@ type yangWrites struct {
 	// limits, by the node that holds them.
 	counts map[*yang.ValidationError]afterCount
 	within map[countAt]bool
+	// nullInto maps a record of a path ending in '_' segments to the dict
+	// it merged into (noteNullInto): its counts are that dict's.
+	nullInto map[uintptr]map[string]interface{}
+	// inputs names, with per_input results, the input of each results map
+	// (rootInput).
+	inputs map[uintptr]string
+}
+
+// rootInput is the input whose results map root is, with per_input
+// results of several inputs; "" otherwise (inputNames).
+func (r *Runtime) rootInput(w *yangWrites, root uintptr) string {
+	if w.inputs == nil {
+		w.inputs = r.inputNames()
+	}
+	return w.inputs[root]
+}
+
+// inputNames names the input of each results map, with per_input results
+// of more than one input, where a count, which has no line, must say
+// which output it is about; empty with one output (one input, or
+// per_template results), where it can only be that one.
+func (r *Runtime) inputNames() map[uintptr]string {
+	out := map[uintptr]string{}
+	if r.afterRoots == nil {
+		return out
+	}
+	roots := r.afterRoots()
+	if len(roots) < 2 {
+		return out
+	}
+	for _, ar := range roots {
+		out[mapID(ar.m)] = ar.input
+	}
+	return out
+}
+
+// countInput is the suffix of an entry count's message naming input, the
+// input whose output it counted ("" for none: per_template results): a
+// count has no line, which would name it (#750 round 2).
+func countInput(input string) string {
+	if input == "" {
+		return ""
+	}
+	return fmt.Sprintf(" in the output of input '%s'", input)
+}
+
+// noteNullInto notes, for the records recs saved at parts below root by a
+// path ending in '_' segments, the dict they merged into: the value before
+// the first '_', or the results map itself.
+func (r *Runtime) noteNullInto(root map[string]interface{}, parts []pathPart, recs ...map[string]interface{}) {
+	w := r.writes()
+	if w == nil || !hasNullSegment(parts) || !trailingNulls(parts) {
+		return
+	}
+	t, ok := nullTargetOf(root, parts)
+	if !ok {
+		return
+	}
+	into := root
+	if t.container != nil {
+		m, ok := t.container[t.key].(map[string]interface{})
+		if !ok {
+			return
+		}
+		into = m
+	}
+	if w.nullInto == nil {
+		w.nullInto = map[uintptr]map[string]interface{}{}
+	}
+	for _, rec := range recs {
+		if rec != nil && mapID(rec) != mapID(into) {
+			w.nullInto[mapID(rec)] = into
+		}
+	}
 }
 
 // countAt is a list counted in a data node: the node, its schema node's
@@ -604,7 +683,20 @@ func (r *Runtime) noteAfterPlace(group *compiler.CompiledGroup, resKey, yangPath
 		// ("system._", "system._._"); else the '_' is above the node,
 		// where gate 2 checks nothing (yang_nullkey.go).
 		t, ok := nullTargetOf(root, parts)
-		if !ok || t.container == nil || !trailingNulls(parts) {
+		if !ok || !trailingNulls(parts) {
+			return
+		}
+		if t.container == nil {
+			// The results map itself: its counts (above).
+			pk := afterPlaceKey{container: mapID(root), path: yangPath}
+			if w.placeSeen[pk] {
+				return
+			}
+			if w.placeSeen == nil {
+				w.placeSeen = map[afterPlaceKey]bool{}
+			}
+			w.placeSeen[pk] = true
+			w.places = append(w.places, &afterPlace{root: mapID(root), group: group, resKey: resKey, path: yangPath, nesting: nesting, null: true, self: root})
 			return
 		}
 		container, key, where, null = t.container, t.key, t.path, true
@@ -698,7 +790,11 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 			keep = append(keep, p)
 			continue
 		}
-		delete(w.placeSeen, afterPlaceKey{container: mapID(p.container), key: p.key, path: p.path})
+		pk := afterPlaceKey{container: mapID(p.container), key: p.key, path: p.path}
+		if p.self != nil {
+			pk.container = mapID(p.self)
+		}
+		delete(w.placeSeen, pk)
 		r.checkPlace(w, p, nullHeld, nil)
 	}
 	for i := len(keep); i < len(w.places); i++ {
@@ -755,7 +851,11 @@ func (r *Runtime) pruneCounts(w *yangWrites) {
 		if h == nil || node == 0 || key == "" {
 			return countAt{}, false
 		}
-		return countAt{mapID(r.canonOf(h)), node, key}, true
+		h = r.canonOf(h)
+		if into := w.nullInto[mapID(h)]; into != nil {
+			h = into // a record a '_' path merged into it
+		}
+		return countAt{mapID(h), node, key}, true
 	}
 	type countMsg struct {
 		at  countAt
@@ -804,7 +904,7 @@ func (r *Runtime) pruneCounts(w *yangWrites) {
 			res.Valid = true
 		}
 	}
-	w.counts, w.within = nil, nil
+	w.counts, w.within, w.nullInto = nil, nil, nil
 }
 
 // drop forgets, once every place is checked, what the checks saw (copies
@@ -820,9 +920,12 @@ func (w *yangWrites) drop() {
 func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]bool, acc *govResults) {
 	var entries []map[string]interface{}
 	single := false
-	if p.gov {
+	switch {
+	case p.gov:
 		entries, single = p.entries, p.single
-	} else {
+	case p.self != nil:
+		entries, single = []map[string]interface{}{p.self}, true
+	default:
 		switch v := p.container[p.key].(type) {
 		case map[string]interface{}:
 			entries, single = []map[string]interface{}{v}, true
@@ -875,10 +978,15 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		// one of those (or an earlier governed place's) saw there is not
 		// reported again (yang_governed.go).
 		keepIt := func(e *yang.ValidationError) bool {
+			if p.self != nil && !e.IsCount() {
+				return false // the records' own check's (self)
+			}
 			if e.IsCount() && !p.gov {
 				// An entry count is judged here, on the output once
 				// every group has saved, not by the check of the records
-				// (#741): pruneCounts drops that check's copy.
+				// (#741): pruneCounts drops that check's copy. It has no
+				// line: it names the input whose output it is about.
+				e.Message += countInput(r.rootInput(w, p.root))
 				w.noteCount(e, p)
 				return true
 			}
@@ -890,6 +998,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 					return false
 				}
 				if e.IsCount() {
+					e.Message += countInput(p.input)
 					w.noteCount(e, p)
 				}
 				e.Message += r.govNote(w, p, e, items)
@@ -933,7 +1042,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	for _, s := range pending {
 		w.afterSawAt(s.node, s.schema)
 	}
-	if p.null {
+	if p.null && p.self == nil {
 		r.nullShape(p, res)
 	}
 	if len(res.Errors) == 0 && len(res.Warnings) == 0 {

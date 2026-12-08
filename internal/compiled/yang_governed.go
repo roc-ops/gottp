@@ -536,15 +536,18 @@ func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, 
 }
 
 // ownKeyPlace reports whether path, a place gg's walk reached, is the key
-// gg's last segment, a variable, makes in the map of the list gg binds,
-// and its last key is a literal key segment (yang.LitKeySeg).
+// gg's last segment, a variable, makes in the map of the list gg binds:
+// its keys above are gg's own segments, literally, and its last key is a
+// literal key segment (yang.LitKeySeg).
 func ownKeyPlace(gg *govGroup, path string) bool {
 	n := len(gg.segs)
 	if gg.kind != "list" || gg.lastVar == "" || n < 2 || gg.segs[n-2] != gg.name {
 		return false
 	}
 	keys := strings.Split(path, ".")
-	if len(keys) != n {
+	if len(keys) != n || !slices.Equal(keys[:n-1], gg.segs[:n-1]) {
+		// A key above it another segment took (a dynamic one's to
+		// another node, #750 round 2): not gg's list.
 		return false
 	}
 	_, ok := yang.LitKeySeg(keys[n-1])

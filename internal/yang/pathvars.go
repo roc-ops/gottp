@@ -453,13 +453,16 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 		n := len(ks.values)
 		if uint64(n) > p.max {
 			w.fail(cs, outKey, countMessage(outKey, n, "more", "max-elements", p.max))
+			w.res.Errors[len(w.res.Errors)-1].count = true
 		}
 		if uint64(n) < p.min {
 			msg := countMessage(outKey, n, "fewer", "min-elements", p.min)
 			if split == "" {
 				w.fail(cs, outKey, msg)
+				w.res.Errors[len(w.res.Errors)-1].count = true
 			} else {
 				w.warn(cs, outKey, msg+"; "+split+", so the list may have more entries elsewhere", false)
+				w.res.Warnings[len(w.res.Warnings)-1].count = true
 			}
 		}
 	}

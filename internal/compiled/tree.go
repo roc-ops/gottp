@@ -812,6 +812,9 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		key := t.yangKey(tg)
 		t.r.noteNullKeys(tg.cg, key, tg.yang, t.results, parts, smr, pre)
 		t.r.noteAfterPlace(tg.cg, key, tg.yang, tg.nesting(), t.results, parts)
+		if tg.yang != "" {
+			t.r.noteNullInto(t.results, parts, m, yrec)
+		}
 		if t.r.notesPlaces() {
 			counts := tg == t.top && t.r.countsPlaces(tg.cg, tg.path)
 			t.r.noteYANGPlace(tg.cg, key, t.results, parts, counts, tg == t.top && t.topDefault)
