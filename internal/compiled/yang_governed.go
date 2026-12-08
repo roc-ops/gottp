@@ -559,8 +559,23 @@ func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, 
 // gg's own segments, literally, each key at a variable's segment is a
 // literal key segment (yang.LitKeySeg), and each at a literal one is that
 // literal.
+//
+// A group whose path places no key of the list (a single segment at a
+// list with several keys, which fills none, #743) keeps #748's rule:
+// its last segment, a variable, after the list's name.
 func ownKeyPlace(gg *govGroup, path string) bool {
 	n, k := len(gg.segs), len(gg.ownKeys)
+	if k == 0 {
+		if gg.kind != "list" || gg.lastVar == "" || n < 2 || gg.segs[n-2] != gg.name {
+			return false
+		}
+		keys := strings.Split(path, ".")
+		if len(keys) != n || !slices.Equal(keys[:n-1], gg.segs[:n-1]) {
+			return false
+		}
+		_, ok := yang.LitKeySeg(keys[n-1])
+		return ok
+	}
 	if gg.kind != "list" || k == 0 || n < k+1 || gg.segs[n-k-1] != gg.name || !slices.Contains(gg.ownKeys, true) {
 		return false
 	}
