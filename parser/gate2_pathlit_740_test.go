@@ -32,6 +32,7 @@ const litSchema = `module example-os-1-2-3-a-show-interfaces-brief {
       leaf mtu { type int16; }
       container stats { leaf rx { type int16; } }
     }
+    list mport { key id; max-elements 1; leaf id { type uint8; } leaf mtu { type int16; } }
     list mk { key "a b"; leaf a { type string; } leaf b { type string; } leaf mtu { type int16; } }
   }
 }
@@ -108,17 +109,30 @@ again {{ mtu | to_int }}
 
 // Two records saved at one literal key: the output holds a list of
 // records there, not one entry. The repeated key is reported, as for a
-// dynamic segment, at no line (no line captured the literal).
+// dynamic segment, at no line (no line captured the literal), and the
+// own-map check reports the entry that is a list, at its first record's
+// line, as for a dynamic segment.
 func TestGate2LiteralKeyRepeated(t *testing.T) {
 	tmpl := `<group name="system.nport.9" yang="` + pvSys + `/nport">
 again {{ mtu | to_int }}
 </group>
 `
 	res := gate2(t, fixture{template: tmpl, schema: litSchema, samples: map[string]string{"a": "again 6\nagain 7\n"}})
-	wantOnlyFailure(t, res, "system.nport.9", "", "repeat the key (id)", 0)
+	if len(res.Failures) != 2 {
+		t.Fatalf("want two findings, got:\n%s", describe(res.Failures))
+	}
 	for _, f := range res.Failures {
-		if f.Validation.Line != 0 {
-			t.Fatalf("want no line, got:\n%s", describe(res.Failures))
+		switch {
+		case strings.Contains(f.Message, "repeat the key (id)"):
+			if f.Validation.Line != 0 {
+				t.Fatalf("want the repeated key at no line, got:\n%s", describe(res.Failures))
+			}
+		case strings.Contains(f.Message, "Field 'nport' entry '9' has an array"):
+			if f.Validation.Line != 1 {
+				t.Fatalf("want the array at line 1, got:\n%s", describe(res.Failures))
+			}
+		default:
+			t.Fatalf("unexpected finding:\n%s", describe(res.Failures))
 		}
 	}
 }
@@ -260,4 +274,120 @@ again {{ mtu | to_int }}
 `
 	res = gate2(t, fixture{template: tmpl, schema: litSchema, samples: map[string]string{"a": "again 6\n"}})
 	wantFindingMsg(t, res, "List key 'id' is missing")
+}
+
+// Review 1: a bound group's own map made by a literal last segment is
+// checked as the list's entries, as a dynamic one's is (#732): two
+// literal groups whose keys are one uint8 ("03" and "3") repeat the key,
+// and two entries exceed max-elements 1, alone or with a dynamic group
+// writing the same map. Neither has a line (no line captured a literal).
+func TestGate2LiteralKeyOwnMap(t *testing.T) {
+	tmpl := `<group name="system.nport.03" yang="` + pvSys + `/nport">
+again {{ mtu | to_int }}
+</group>
+<group name="system.nport.3" yang="` + pvSys + `/nport">
+other {{ mtu | to_int }}
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: litSchema, samples: map[string]string{"a": "again 6\nother 7\n"}})
+	wantFindingMsg(t, res, "repeats the key")
+	wantNoLines(t, res)
+
+	for _, tc := range []struct{ name, first, line string }{
+		{"two literals", `<group name="system.mport.1" yang="` + pvSys + `/mport">
+again {{ mtu | to_int }}
+</group>`, "again 6\n"},
+		{"literal and dynamic", `<group name="system.mport.{{ id }}" yang="` + pvSys + `/mport">
+port {{ id | to_int }} {{ mtu | to_int }}
+</group>`, "port 1 6\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpl := tc.first + `
+<group name="system.mport.2" yang="` + pvSys + `/mport">
+other {{ mtu | to_int }}
+</group>
+`
+			res := gate2(t, fixture{template: tmpl, schema: litSchema, samples: map[string]string{"a": tc.line + "other 7\n"}})
+			wantFindingMsg(t, res, "Field 'mport' has 2 entries, more than max-elements 1")
+			for _, f := range res.Failures {
+				if f.Validation != nil && f.Validation.Field == "mport" && f.Validation.Line != 0 {
+					t.Fatalf("want the count at no line, got:\n%s", describe(res.Failures))
+				}
+			}
+			res = gate2(t, fixture{template: tmpl, schema: litSchema, samples: map[string]string{"a": tc.line}})
+			wantGate2Pass(t, res)
+		})
+	}
+}
+
+// wantNoLines wants every finding of res at no line.
+func wantNoLines(t *testing.T, res *parser.Gate2Result) {
+	t.Helper()
+	for _, f := range res.Failures {
+		if f.Validation != nil && f.Validation.Line != 0 {
+			t.Fatalf("want no line, got:\n%s", describe(res.Failures))
+		}
+	}
+}
+
+// Review 2: the key leaf and the segment are compared as values of the
+// key leaf's type: "03" keys the entry whose id is 3. Where one side
+// isn't of the type, its type finding is the report, not a mismatch.
+func TestGate2LiteralKeyFieldComparedTyped(t *testing.T) {
+	tmpl := `<group name="system.nport.KEY" yang="` + pvSys + `/nport">
+again {{ id | to_int }} {{ mtu | to_int }}
+</group>
+`
+	for _, tc := range []struct{ key, line string }{{"03", "again 3 6\n"}, {"9", "again 09 6\n"}} {
+		res := gate2(t, fixture{template: replaceKey(tmpl, tc.key), schema: litSchema, samples: map[string]string{"a": tc.line}})
+		wantGate2Pass(t, res)
+	}
+	res := gate2(t, fixture{template: replaceKey(tmpl, "03"), schema: litSchema, samples: map[string]string{"a": "again 4 6\n"}})
+	wantOnlyFailure(t, res, "system.nport.03", "id", "List key 'id' is '4', but the path segment '03' keys this entry in the output", 1)
+	// The segment isn't a uint8: its own finding, at no line.
+	res = gate2(t, fixture{template: replaceKey(tmpl, "x9"), schema: litSchema, samples: map[string]string{"a": "again 3 6\n"}})
+	wantOnlyLineless(t, res, "system.nport.x9", "id")
+	// The field isn't a uint8: its own finding, at its line.
+	str := `<group name="system.nport.9" yang="` + pvSys + `/nport">
+again {{ id }} {{ mtu | to_int }}
+</group>
+`
+	res = gate2(t, fixture{template: str, schema: litSchema, samples: map[string]string{"a": "again abc 6\n"}})
+	noMismatch(t, res)
+	wantGroupFindingAt(t, res, "system.nport.9", "id", "Field 'id' has invalid type", 1)
+}
+
+// noMismatch fails on a key-disagreement finding.
+func noMismatch(t *testing.T, res *parser.Gate2Result) {
+	t.Helper()
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "keys this entry in the output") {
+			t.Fatalf("want no mismatch finding, got:\n%s", describe(res.Failures))
+		}
+	}
+}
+
+// Review 4: under a bound parent, a literal child (bound or not) whose
+// record holds the key leaf with another value gives the same
+// disagreement finding, once, at the line that captured it: no false
+// "Field '9' not defined" or missing key.
+func TestGate2LiteralKeyFieldDiffersUnderParent(t *testing.T) {
+	for _, tc := range []struct{ name, bind, group string }{
+		{"unbound child", "", "system"},
+		{"bound child", ` yang="` + pvSys + `/nport"`, "nport.9"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpl := `<group name="system" yang="` + pvSys + `">
+host {{ name }}
+<group name="nport.9"` + tc.bind + `>
+  again {{ id | to_int }} {{ mtu | to_int }}
+</group>
+</group>
+`
+			res := gate2(t, fixture{template: tmpl, schema: litSchema, samples: map[string]string{"a": "host r1\n  again 9 6\n"}})
+			wantGate2Pass(t, res)
+			res = gate2(t, fixture{template: tmpl, schema: litSchema, samples: map[string]string{"a": "host r1\n  again 8 6\n"}})
+			wantOnlyFailure(t, res, tc.group, "id", "List key 'id' is '8', but the path segment '9' keys this entry in the output", 2)
+		})
+	}
 }
