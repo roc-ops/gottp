@@ -735,6 +735,9 @@ func (r *Runtime) judgePlace(w *yangWrites, gp *govPlace, acc *govResults) []*af
 	if !ok {
 		return nil
 	}
+	for _, gg := range gp.groups {
+		r.aboveKeys(w, gg, gp)
+	}
 	// The candidates: the bound groups' nodes, the nodes the bound paths
 	// through it name there (0: one not aligned, not known), the
 	// schema's child of the key's name under the parent container (for a
@@ -1211,6 +1214,87 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 	})
 }
 
+// aboveKeys compares, at the place gp of gg, each key segment of gg's
+// path at a list above its node (yang.Validator.PathPlan, not Own) with
+// the key leaf the entry it keys in the output holds, as values of the
+// leaf's type (PathKeyDiff): a disagreement is reported at the line that
+// captured the held value, or at none (#767). An entry a group bound to
+// that list stored is that group's check's (its records hold the key).
+// Each entry's key leaf is compared once.
+func (r *Runtime) aboveKeys(w *yangWrites, gg *govGroup, gp *govPlace) {
+	if w.aboveSegs == nil {
+		w.aboveSegs = map[*govGroup][]yang.AboveKey{}
+	}
+	segs, ok := w.aboveSegs[gg]
+	if !ok {
+		segs = r.yangValidator.AboveKeySegs(gg.yang, gg.raw)
+		w.aboveSegs[gg] = segs
+	}
+	if len(segs) == 0 {
+		return
+	}
+	// idx[i] is the index in gp.keys of the key gg.segs[i] took ('_'
+	// segments take a '_' key only where the walk entered one).
+	idx := make([]int, len(gg.segs))
+	j := 0
+	for i, seg := range gg.segs {
+		idx[i] = -1
+		if seg == "_" {
+			if j < len(gp.keys) && gp.keys[j] == "_" {
+				j++
+			}
+			continue
+		}
+		if j >= len(gp.keys) {
+			return
+		}
+		idx[i] = j
+		j++
+	}
+	if j != len(gp.keys) {
+		return
+	}
+	for _, a := range segs {
+		if a.Seg >= len(idx) || idx[a.Seg] < 0 || idx[a.Seg] >= len(gp.dicts) {
+			continue
+		}
+		e := gp.dicts[idx[a.Seg]]
+		held, has := e[a.Leaf]
+		if !has {
+			continue
+		}
+		listPath := a.List
+		if wr := w.stored.at(e); wr != nil && wr.group != nil {
+			if og := w.byGroup[wr.group]; og != nil && og.yang == listPath {
+				continue // its records' check compares them
+			}
+		}
+		if w.aboveSeen == nil {
+			w.aboveSeen = map[afterPlaceKey]bool{}
+		}
+		ak := afterPlaceKey{container: mapID(e), key: a.Leaf}
+		if w.aboveSeen[ak] {
+			continue
+		}
+		w.aboveSeen[ak] = true
+		key := gp.keys[idx[a.Seg]]
+		msg, differ := r.yangValidator.PathKeyDiff(listPath, a.Leaf, key, held)
+		if !differ {
+			continue
+		}
+		msg += fmt.Sprintf("; at '%s' in the output%s", strings.Join(gp.keys[:idx[a.Seg]+1], "."), ofInput(gp.input))
+		wr := w.last(e, a.Leaf)
+		if wr != nil && wr.group != nil {
+			msg += ", saved by " + govGroupName(wr.group)
+		}
+		ve := &yang.ValidationError{GroupName: gg.cg.Name, Path: gg.yang, Field: a.Leaf, Message: msg}
+		if pos, ok := wr.position(a.Leaf, held); ok {
+			ve.Input, ve.Line, ve.Column = pos.Input, pos.Line, pos.Column
+		}
+		r.addGovFinding(r.govKey(w, gg), ve, true)
+	}
+}
+
 // recordNote is a finding's place at gp and the group that saved the
 // record e there.
 func (r *Runtime) recordNote(w *yangWrites, gp *govPlace, e map[string]interface{}, input string) string {
@@ -1268,7 +1352,7 @@ func (r *Runtime) litEntryNode(tg *treeGroup) (uintptr, string) {
 	if deepest == nil || len(deepest.path) >= len(tg.path) {
 		return 0, ""
 	}
-	for _, l := range r.yangValidator.PathLitsBelow(deepest.yang, tg.path, len(deepest.path)) {
+	for _, l := range r.yangValidator.PathLitsBelow(deepest.yang, tg.path, len(deepest.path), endsInChain(tg, deepest)) {
 		if l.Seg == len(tg.path)-1 && l.Leaf != nil && l.Leaf.Parent != nil {
 			var names []string
 			for e := l.Leaf.Parent; e != nil && e.Parent != nil; e = e.Parent {
@@ -1631,11 +1715,11 @@ func (p *sibProbe) keeps(r *Runtime, e *yang.ValidationError) (string, bool) {
 // sibWalk notes where each dict under a sibling key is (every dict,
 // whatever the schema says of it), and, where the schema is known, the
 // maps at a list that hold its entries keyed by its key leaves, one level
-// per key (#756's reading): a group's path puts key segments there,
-// literal or variable, whatever their text. A map at a list that no
-// group stored as a record and no path keys is left unchecked, as before
-// #749 (skip): nothing tells how to read it. So is a multi-key list's map:
-// the node's check reads a nested map by one key only.
+// per key (#756's reading, the validator's keyedMap): a group's path
+// puts key segments there, literal or variable, whatever their text, for
+// a list with one key or several (#768). A map at a list that no group
+// stored as a record and no path keys is left unchecked, as before #749
+// (skip): nothing tells how to read it.
 type sibWalk struct {
 	r     *Runtime
 	w     *yangWrites
@@ -1678,8 +1762,9 @@ func (s *sibWalk) walk(path, kind string, v interface{}, where string, out []str
 	}
 }
 
-// noteNamed reports whether m, a map at the one-key list path, was noted
-// under that key leaf (a bound path's map), which the validator reads as
+// noteNamed reports whether m, a map at the list path, needs its levels
+// noted as keyed by the list's keys: not when the list has one key and m
+// was noted under it (a bound path's map), which the validator reads as
 // it is.
 func (s *sibWalk) noteNamed(m map[string]interface{}, path string) bool {
 	keys := s.r.yangValidator.ListKeys(path)
@@ -1747,14 +1832,8 @@ func (s *sibWalk) keyLevels(m map[string]interface{}, path string, out []string)
 	if len(keys) == 0 || s.w.stored.at(m) != nil {
 		return 0
 	}
-	if len(keys) > 1 {
-		// A multi-key list's map: the check of a dict reads a nested map
-		// by one key only (keyedEntries); #756's reading is the bound
-		// group's own map's. Not checked, as before #749.
-		return -1
-	}
 	if d := s.r.yangDynKeys.at(m); d != nil && d.name == keys[0] {
-		return 1
+		return len(keys)
 	}
 	for _, p := range s.w.paths {
 		if len(p) < len(out)+len(keys) {

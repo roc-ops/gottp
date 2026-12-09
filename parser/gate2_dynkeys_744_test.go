@@ -123,12 +123,14 @@ func TestGate2DynKeyStarStarFindings(t *testing.T) {
 	wantGate2Pass(t, dkGate2(t, held, "id 1 v 5\nhost r1\n  idx 03 id 3 v 7\n"))
 
 	// A renamed variable whose record holds the key leaf with another
-	// value: as for the plain {{ id }} case, the variable is reported as
-	// a field the node doesn't define.
+	// value: the variable's value is the entry's key, and the key leaf
+	// disagrees with it, at the line that captured the key leaf (#758;
+	// before, the variable was reported as a field the node doesn't
+	// define).
 	for _, seg := range []string{"", "**"} {
 		group := "system.limits.lim.{{ x }}" + seg
 		res := dkGate2(t, dkGroup(group, "lim", "id {{ x }} is {{ id | to_int }} v {{ v | to_int }}"), "id 1 is 4 v 5\n")
-		wantOnlyFindings(t, res, group, "x", map[string]int{"Field 'x' not defined": 1})
+		wantOnlyFindings(t, res, group, "id", map[string]int{"List key 'id' is '4', but the path segment '1' keys this entry in the output": 1})
 	}
 }
 
@@ -175,7 +177,7 @@ func TestGate2DynKeyTwoKeysFindings(t *testing.T) {
 	wantOnlyFindings(t, dkGate2(t, held, "t 1 x v 5\nhost r1\n  idx 2 z a 3 v 7\n"), dkTwo, "a", map[string]int{"List key 'a' is '3', but the path segment '2' keys this entry in the output": 3})
 	wantGate2Pass(t, dkGate2(t, held, "t 1 x v 5\nhost r1\n  idx 02 z a 2 v 7\n"))
 	capd := "system.limits.two.{{ x }}.{{ c }}"
-	wantOnlyFindings(t, dkGate2(t, dkGroup(capd, "two", "t {{ x }} {{ c }} a {{ a | to_int }} v {{ v | to_int }}"), "t 1 x a 2 v 5\n"), capd, "x", map[string]int{"Field 'x' not defined": 1})
+	wantOnlyFindings(t, dkGate2(t, dkGroup(capd, "two", "t {{ x }} {{ c }} a {{ a | to_int }} v {{ v | to_int }}"), "t 1 x a 2 v 5\n"), capd, "a", map[string]int{"List key 'a' is '2', but the path segment '1' keys this entry in the output": 1})
 
 	// A literal key that isn't of its leaf's type: at no line.
 	wantOnlyFindings(t, dkGate2(t, dkGroup("system.limits.two.500.{{ c }}", "two", "t {{ c }} v {{ v | to_int }}"), "t x v 5\n"), "system.limits.two.500.{{ c }}", "a", map[string]int{"Field 'a' value is out of range": 0})

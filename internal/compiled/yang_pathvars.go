@@ -131,7 +131,7 @@ func (r *Runtime) pathVarValues(segs []string, m, vars map[string]interface{}) m
 // as the list's entries as it does a dynamic one's (#740). Its entry is
 // not noted for locating: a literal segment is template text, which no
 // line captured.
-func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}, smr *smRecord, bound []boundPath, lits map[int]string) {
+func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}, smr *smRecord, bound []boundPath, lits, below map[int]string) {
 	if (len(vals) == 0 && len(lits) == 0) || len(segs) != len(parts) {
 		return
 	}
@@ -178,17 +178,24 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 				key = k
 			}
 		}
+		// Below every bound group's path, the segment is the key leaf
+		// the schema under the deepest one places it at, whatever the
+		// variable's name (dynKeysBelow, #757, #766).
+		byPath := owner != nil
+		if k, ok := below[i]; ok && owner == nil {
+			key, byPath = k, true
+		}
 		d := r.yangDynKeys.at(holder)
 		switch {
 		case d == nil:
-			d = &dynKeyMap{name: key, vals: map[string]interface{}{}, bound: owner != nil}
+			d = &dynKeyMap{name: key, vals: map[string]interface{}{}, bound: byPath}
 			r.yangDynKeys.set(holder, d)
 		case d.name == key:
-			d.bound = d.bound || owner != nil
-		case owner == nil && d.bound:
+			d.bound = d.bound || byPath
+		case !byPath && d.bound:
 			// An unbound group's key in a bound group's map: an entry of
 			// the same list, keyed by the bound path's key leaf (#748).
-		case owner != nil && !d.bound && d.name != "":
+		case byPath && !d.bound && d.name != "":
 			// A bound path names the map an unbound one made first.
 			d.name, d.bound = key, true
 		default:
@@ -272,6 +279,52 @@ func (r *Runtime) litKeysOf(lits []yang.PathLit) map[int]string {
 	return out
 }
 
+// endsInChain reports, for the segment i of tg's path, whether a group
+// between tg and its bound ancestor deepest has a path ending at i: its
+// record is saved there (yang.Validator.KeySegsBelow).
+func endsInChain(tg, deepest *treeGroup) func(i int) bool {
+	return func(i int) bool {
+		for x := tg.parent; x != nil && x != deepest; x = x.parent {
+			if len(x.path) == i+1 {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// dynKeysBelow is the key leaf each dynamic segment of tg's path fills
+// below the deepest bound group above or at tg, matched down from its
+// node (yang.Validator.KeySegsBelow), by segment: whatever the
+// variable's name, the segments after a list's name are its keys, one
+// per key (#757, #766). Nil when there is none.
+func (r *Runtime) dynKeysBelow(tg *treeGroup) map[int]string {
+	var deepest *treeGroup
+	for x := tg; x != nil; x = x.parent {
+		if x.yang != "" {
+			deepest = x
+			break
+		}
+		if x.abs {
+			break
+		}
+	}
+	if deepest == nil || len(deepest.path) >= len(tg.path) {
+		return nil
+	}
+	var out map[int]string
+	for _, k := range r.yangValidator.KeySegsBelow(deepest.yang, tg.path, len(deepest.path), endsInChain(tg, deepest)) {
+		if k.Lit {
+			continue
+		}
+		if out == nil {
+			out = map[int]string{}
+		}
+		out[k.Seg] = k.Leaf.Name
+	}
+	return out
+}
+
 // litKeysOfTree is the key leaf each literal segment of tg's path fills,
 // by segment: as the deepest bound group covering the segment places it
 // (tg itself, or a group above it whose path tg's begins with), or, for
@@ -303,7 +356,7 @@ func (r *Runtime) litKeysOfTree(tg *treeGroup) map[int]string {
 		out[seg] = key
 	}
 	if deepest := bound[0]; len(deepest.path) < len(tg.path) {
-		for _, l := range r.yangValidator.PathLitsBelow(deepest.yang, tg.path, len(deepest.path)) {
+		for _, l := range r.yangValidator.PathLitsBelow(deepest.yang, tg.path, len(deepest.path), endsInChain(tg, deepest)) {
 			add(l.Seg, l.Leaf.Name)
 		}
 	}

@@ -501,8 +501,9 @@ host {{ name }}
 }
 
 // Round 2, item 1: the map key itself is always checked against the key
-// leaf. An entry that holds the key leaf with another value isn't taken
-// for the list's entry: the finding about the map stays.
+// leaf. An entry that holds the key leaf with another value is still the
+// list's entry: the key and the disagreement are reported (#759; before,
+// the map was read as fields, "Field '300' not defined").
 func TestGate2DynamicPathVarMapKeyAlwaysChecked(t *testing.T) {
 	tmpl := `<group name="system" yang="` + pvSys + `">
 host {{ name }}
@@ -514,9 +515,12 @@ host {{ name }}
 </group>
 </group>
 `
-	// port: {"300": {id: 7, rx: 5}}: the key 300 and the id 7 disagree.
+	// port: {"300": {id: 7, rx: 5}}: the key 300 and the id 7 disagree,
+	// and 300 is out of range for the key.
 	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 300 rx 5\n  idx 7\n"}})
-	wantGroupFinding(t, res, "system", "Field '300' not defined")
+	wantGroupFinding(t, res, "system", "List key 'id' is '7', but the path segment '300' keys this entry in the output")
+	wantGroupFinding(t, res, "system", "Field 'id' value is out of range")
+	noNotDefined(t, res, "300")
 	// port: {"300": {id: 300, rx: 5}}: they agree, and 300 is out of
 	// range for the key.
 	res = gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 300 rx 5\n  idx 300\n"}})
@@ -702,13 +706,15 @@ port {{ pid | to_int }} rx {{ rx | to_int }}
 	wantGate2Pass(t, res)
 	res = gate2(t, fixture{template: own, schema: pvSchema, samples: map[string]string{"a": "port 300 rx 5\n"}})
 	wantGroupFindingAt(t, res, "port.{{ pid }}", "id", "Field 'id' value is out of range", 1)
-	// The key contradicts the entry's own id: not taken for its key.
+	// The key contradicts the entry's own id: the disagreement, at the
+	// line that captured id (#758; before, "Field 'pid' not defined").
 	both := `<group name="port.{{ pid }}" yang="` + pvSys + `/port">
 port {{ pid | to_int }} id {{ id | to_int }}
 </group>
 `
 	res = gate2(t, fixture{template: both, schema: pvSchema, samples: map[string]string{"a": "port 3 id 7\n"}})
-	wantGroupFinding(t, res, "port.{{ pid }}", "Field 'pid' not defined")
+	wantGroupFindingAt(t, res, "port.{{ pid }}", "id", "List key 'id' is '7', but the path segment '3' keys this entry in the output", 1)
+	noNotDefined(t, res, "pid")
 	res = gate2(t, fixture{template: both, schema: pvSchema, samples: map[string]string{"a": "port 3 id 3\n"}})
 	wantGate2Pass(t, res)
 }

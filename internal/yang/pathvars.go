@@ -33,8 +33,11 @@ import (
 // group's path places the segment at (RecordOptions.DynamicKeys): each
 // entry is validated as a list entry with its key leaf set to the map key,
 // read as the key leaf's type, so a bad key or value is still reported.
-// An entry that holds the key leaf with another value is no entry of it:
-// the map is then judged as before.
+// An entry that holds the key leaf is compared with its key as values of
+// the leaf's type (sameKey): "02" holding 2 is the entry keyed 2, and one
+// holding another value is still the list's entry, the disagreement
+// reported (#758, #759). Every check reads such a map one way (keyedMap):
+// one level per key, in the order of the key statement.
 
 // keyNames is the names of entry's keys, without a module prefix.
 func keyNames(entry *yang.Entry) []string {
@@ -376,10 +379,18 @@ func (w *walker) pathVarRecord(item int, rec map[string]interface{}, entry *yang
 				continue
 			}
 			if own, has := rec[key]; has {
-				if call.Str(own) == str {
-					edit()
-					delete(out, name) // the record holds its key already
-				}
+				// The record holds its key leaf: the variable's value
+				// is the entry's key in the output, not a field. The
+				// two are compared as values of the key leaf's type
+				// (sameKey), whatever the variable is called (#758):
+				// a disagreement is reported at the line that
+				// captured the key leaf (checkLits), and a key that
+				// fails its leaf where the variable was captured
+				// (checkKeys). A held value that fails the leaf is
+				// reported by its own check.
+				edit()
+				delete(out, name)
+				w.heldKeyDiffers(item, rec, entry, ownKey, name, own, str, kv)
 				continue
 			}
 			edit()
@@ -408,6 +419,33 @@ func (w *walker) pathVarRecord(item int, rec map[string]interface{}, entry *yang
 	}
 	w.noteCopy(out, rec)
 	return out
+}
+
+// heldKeyDiffers notes, for the record rec (item item) of the list
+// entry that holds its key leaf ownKey as own while the path variable
+// name keys it as str (kv read as the leaf's type), a key that fails the
+// leaf (keyChecks, at the variable's line), and else a held value that
+// disagrees with it, both valid values of the leaf (litDiffers, at the
+// key leaf's line).
+func (w *walker) heldKeyDiffers(item int, rec map[string]interface{}, entry, ownKey *yang.Entry, name string, own interface{}, str string, kv interface{}) {
+	switch own.(type) {
+	case map[string]interface{}, []interface{}, nil:
+		return // reported as the field it is
+	}
+	if !w.v.keyValid(str, ownKey) {
+		if w.keyChecks == nil {
+			w.keyChecks = map[int][]keyCheck{}
+		}
+		w.keyChecks[item] = append(w.keyChecks[item], keyCheck{name: name, leaf: ownKey, value: kv})
+		return
+	}
+	held := call.Str(own)
+	if same, ok := w.v.sameKey(held, str, ownKey); ok && !same {
+		if w.litDiffers == nil {
+			w.litDiffers = map[int][]litDiff{}
+		}
+		w.litDiffers[item] = append(w.litDiffers[item], litDiff{key: ownKey.Name, value: held, lit: str, rec: rec, entry: entry})
+	}
 }
 
 // heldOwnKey sets the bound list's key leaf of the record rec (item
@@ -493,11 +531,9 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 	if err != nil || entry == nil || !entry.IsList() {
 		return w.res
 	}
-	ks, ok := w.keyedEntries(holder, entry)
+	ks, ok := w.keyedMap(holder, entry)
 	if !ok {
-		if ks, ok = w.keyedMulti(holder, entry); !ok {
-			return w.res
-		}
+		return w.res
 	}
 	parent := yangPath
 	if i := strings.LastIndex(yangPath, "/"); i >= 0 {
@@ -599,20 +635,42 @@ type keyedSet struct {
 	values []interface{}
 	origs  []map[string]interface{}
 	labels []string
-	// diffs holds, by index, the key leaf value of an entry a literal
-	// segment keys that disagrees with it, and badLits the entries whose
-	// literal key isn't of the key leaf's type (litEntry, #740).
-	diffs   map[int]string
-	badLits map[int]bool
+	// diffs holds, by index, the key leaves of an entry that disagree
+	// with the segment keying it, and badKeys the keys of an entry that
+	// fail their key leaf while the entry holds that leaf (litEntry,
+	// #740, #759).
+	diffs   map[int][]keyDiff
+	badKeys map[int][]keyDiff
+}
+
+// keyDiff is a key leaf (leaf) of an entry, the value it holds (held),
+// and the segment's key that keys the entry there in the output (seg).
+type keyDiff struct {
+	leaf, held, seg string
+}
+
+// keyedMap reports whether m, the value of the list node entry, is a map
+// the groups' path segments made at the list (RecordOptions.DynamicKeys),
+// one level per key in the order of entry's key statement, and if so
+// returns its entries (keyedEntries, keyedMulti). It is how every check
+// reads a keyed list's map: a bound group's own map, a bound parent's
+// record, the check of a dict's siblings.
+func (w *walker) keyedMap(m map[string]interface{}, entry *yang.Entry) (*keyedSet, bool) {
+	if ks, ok := w.keyedEntries(m, entry); ok {
+		return ks, true
+	}
+	return w.keyedMulti(m, entry)
 }
 
 // keyedEntries reports whether m, the value of the list node entry, is a
-// map a dynamic path segment made (RecordOptions.DynamicKeys) whose
-// variable is entry's one key, and if so returns its entries, each with
-// its key leaf set to the map key read as the leaf's type, or, when it
-// holds the key leaf, as it is (its own value is checked). An entry that
-// holds the key leaf with a value whose string isn't its map key makes m
-// no such map. Any value that is not a map is returned as is.
+// map a path segment made (RecordOptions.DynamicKeys) noted under
+// entry's one key, and if so returns its entries, each with its key leaf
+// set to the map key read as the leaf's type, or, when it holds the key
+// leaf, as it is (its own value is checked). An entry holding the key
+// leaf is compared with its key as values of the leaf's type (sameKey,
+// #759): one that disagrees, or whose key fails the leaf, is still the
+// list's entry, and that is reported (litEntry, checkLitEntry). Any value
+// that is not a map is returned as is.
 func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*keyedSet, bool) {
 	if w.dynKeys == nil || !entry.IsList() {
 		return nil, false
@@ -634,16 +692,6 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 		if _, ok := vals[k]; !ok {
 			return nil, false // a key no dynamic segment made
 		}
-		if e, ok := m[k].(map[string]interface{}); ok {
-			if own, has := e[name]; has && call.Str(own) != k {
-				if _, lit := vals[k].(LitKey); !lit {
-					return nil, false // the entry says another key
-				}
-				// A literal segment's entry is the list's entry
-				// whatever it holds: a disagreement is reported
-				// (#740).
-			}
-		}
 		mk = append(mk, k)
 	}
 	sort.Strings(mk)
@@ -657,10 +705,10 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 			continue
 		}
 		if own, has := e[name]; has {
-			// The entry holds its key leaf: its own value is checked.
-			if _, lit := vals[k].(LitKey); lit {
-				w.litEntry(ks, len(ks.values), own, k, leaf)
-			}
+			// The entry holds its key leaf: its own value is checked,
+			// and compared with the key.
+			_, lit := vals[k].(LitKey)
+			w.litEntry(ks, len(ks.values), own, k, leaf, lit)
 			ks.values = append(ks.values, e)
 			continue
 		}
@@ -685,8 +733,9 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 // types, or, when it holds one, as it is; each is labeled by its keys,
 // joined with "." as the output's path is. A value above the last level
 // that is not a map is returned as is, an entry where the next level's
-// map should be. A key no segment made at a level, or an entry holding a
-// key leaf whose string isn't its key there, makes m no such map.
+// map should be. A key no segment made at a level makes m no such map. A
+// key leaf an entry holds is compared with its key at that level as
+// keyedEntries does.
 func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyedSet, bool) {
 	keys := keyNames(entry)
 	if w.dynKeys == nil || len(keys) < 2 {
@@ -701,8 +750,8 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 		leaves[j] = leaf
 	}
 	ks := &keyedSet{}
-	var walk func(m map[string]interface{}, depth int, path []string) bool
-	walk = func(m map[string]interface{}, depth int, path []string) bool {
+	var walk func(m map[string]interface{}, depth int, path []string, lits []bool) bool
+	walk = func(m map[string]interface{}, depth int, path []string, lits []bool) bool {
 		name, vals, ok := w.dynKeys(m)
 		if !ok || name != keys[depth] {
 			return false
@@ -717,10 +766,12 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 		sort.Strings(mk)
 		for _, k := range mk {
 			at := append(slices.Clip(path), k)
+			_, lit := vals[k].(LitKey)
+			lits := append(slices.Clip(lits), lit)
 			v := m[k]
 			e, isMap := v.(map[string]interface{})
 			if isMap && depth < len(keys)-1 {
-				if !walk(e, depth+1, at) {
+				if !walk(e, depth+1, at, lits) {
 					return false
 				}
 				continue
@@ -734,9 +785,7 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 			var c map[string]interface{}
 			for j, leaf := range leaves {
 				if own, has := e[leaf.Name]; has {
-					if call.Str(own) != at[j] {
-						return false // the entry says another key
-					}
+					w.litEntry(ks, len(ks.values), own, at[j], leaf, lits[j])
 					continue
 				}
 				if c == nil {
@@ -756,7 +805,7 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 		}
 		return true
 	}
-	if !walk(m, 0, nil) {
+	if !walk(m, 0, nil, nil) {
 		return nil, false
 	}
 	return ks, true

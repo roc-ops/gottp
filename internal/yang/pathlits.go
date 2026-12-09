@@ -114,12 +114,6 @@ func (v *Validator) pathPlan(yangPath string, segs []string) (PathKeys, []PathLi
 	return keys, lits
 }
 
-// litAt is the literal key segment seg (index i) of the list e, when e
-// has one key and seg is literal, or nil.
-func litAt(e *yang.Entry, seg string, i int) *PathLit {
-	return litKeyAt(e, seg, i, 0, 1)
-}
-
 // litKeyAt is the literal segment seg (index i of the path) at the j-th
 // of n key segments of the list e, when n is the number of e's keys (one
 // segment per key, in the order of its key statement, #744) and seg is
@@ -140,18 +134,49 @@ func litKeyAt(e *yang.Entry, seg string, i, j, n int) *PathLit {
 	return &PathLit{Leaf: leaf, Seg: i, Value: val}
 }
 
-// PathLitsBelow is the literal segments of segs from index from on that
-// place a single-key list's key below yangPath's node, matched down from
-// it: a container is its name's segment, and a list its name's segment
-// followed by its key's. It stops where the path leaves the schema, with
-// the segments matched so far: the path of an unbound group under a
-// bound one, whose records the bound group's check judges (#740).
-func (v *Validator) PathLitsBelow(yangPath string, segs []string, from int) []PathLit {
+// PathLitsBelow is the literal segments of KeySegsBelow (segs from index
+// from on, matched down from yangPath's node), as PathLits: the path of
+// an unbound group under a bound one, whose records the bound group's
+// check judges (#740).
+func (v *Validator) PathLitsBelow(yangPath string, segs []string, from int, ends func(i int) bool) []PathLit {
+	var out []PathLit
+	for _, k := range v.KeySegsBelow(yangPath, segs, from, ends) {
+		if k.Lit {
+			out = append(out, PathLit{Leaf: k.Leaf, Seg: k.Seg, Value: k.Value})
+		}
+	}
+	return out
+}
+
+// KeySeg is a segment of a path that keys a list's entry (KeySegsBelow):
+// its index (Seg) and the key leaf it fills (Leaf); Lit when it is
+// literal, Value then its key.
+type KeySeg struct {
+	Leaf  *yang.Entry
+	Seg   int
+	Lit   bool
+	Value string
+}
+
+// KeySegsBelow is the segments of segs from index from on that key a
+// list's entry below yangPath's node, matched down from it: a container
+// is its name's segment, and a list its name's segment followed by one
+// segment per key, in the order of its key statement (one, for a list
+// with one key; #744), each filling its key leaf whatever its text: a
+// literal key, or a variable of any name (#757, #766). It stops where
+// the path leaves the schema, with the segments matched so far: at a
+// '_' segment, a "*" formatter (a list at the key, not an entry), a list
+// without keys, or fewer key segments than keys. ends(i) (nil for none)
+// reports that a group's path ends at the list name's segment i, saving
+// its record there, an entry of the list: a literal segment after it
+// that names a node of the list is that node in the record, not a key
+// (#767).
+func (v *Validator) KeySegsBelow(yangPath string, segs []string, from int, ends func(i int) bool) []KeySeg {
 	e, err := v.moduleSet.FindSchemaByPath(yangPath)
 	if err != nil || e == nil {
 		return nil
 	}
-	var out []PathLit
+	var out []KeySeg
 	for i := from; i < len(segs); {
 		child, ok := lookupChild(e, strings.TrimRight(segs[i], "*"))
 		if !ok {
@@ -164,15 +189,36 @@ func (v *Validator) PathLitsBelow(yangPath string, segs []string, from int) []Pa
 			e, i = child, i+1
 			continue
 		}
-		if i+1 >= len(segs) {
+		keys := keyNames(child)
+		if len(keys) == 0 || i+len(keys) >= len(segs) {
 			break
 		}
-		lit := litAt(child, segs[i+1], i+1)
-		if lit == nil {
-			break
+		if ends != nil && ends(i) {
+			if _, lit := LitKeySeg(segs[i+1]); lit {
+				if _, named := lookupChild(child, strings.TrimRight(segs[i+1], "*")); named {
+					e, i = child, i+1
+					continue
+				}
+			}
 		}
-		out = append(out, *lit)
-		e, i = child, i+2
+		var level []KeySeg
+		for j, key := range keys {
+			seg := segs[i+1+j]
+			leaf, ok := lookupChild(child, key)
+			if !ok {
+				return out
+			}
+			if val, lit := LitKeySeg(seg); lit {
+				level = append(level, KeySeg{Leaf: leaf, Seg: i + 1 + j, Lit: true, Value: val})
+				continue
+			}
+			if !strings.Contains(seg, "{{") || strings.TrimRight(seg, "*") == "_" || strings.HasSuffix(seg, "}}*") {
+				return out
+			}
+			level = append(level, KeySeg{Leaf: leaf, Seg: i + 1 + j})
+		}
+		out = append(out, level...)
+		e, i = child, i+1+len(keys)
 	}
 	return out
 }
@@ -327,53 +373,52 @@ func litDiffMessage(key, value, lit string) string {
 	return fmt.Sprintf("List key '%s' is '%s', but the path segment '%s' keys this entry in the output", key, value, lit)
 }
 
-// litEntry notes, for the entry i of ks that a literal segment keys as k
-// and that holds the key leaf as own, a value that disagrees with k (both
-// of the key leaf's type), and that k fails the key leaf (its type or
-// restrictions): the output holds k as the key, so it is named whatever
-// the entry holds (when own fails, its own check says so).
-func (w *walker) litEntry(ks *keyedSet, i int, own interface{}, k string, leaf *yang.Entry) {
+// litEntry notes, for the entry i of ks that a segment keys as k and
+// that holds the key leaf leaf as own, a value that disagrees with k
+// (both of the key leaf's type, compared as its values: sameKey), and
+// that k fails the key leaf (its type or restrictions): the output holds
+// k as the key, so it is named whatever the entry holds (when own fails,
+// its own check says so). A key a dynamic segment made that is the very
+// string the entry holds is the held value's: its own check reports it.
+func (w *walker) litEntry(ks *keyedSet, i int, own interface{}, k string, leaf *yang.Entry, lit bool) {
 	switch own.(type) {
 	case map[string]interface{}, []interface{}, nil:
 		return
 	}
-	if !w.v.keyValid(k, leaf) {
-		if ks.badLits == nil {
-			ks.badLits = map[int]bool{}
+	d := keyDiff{leaf: leaf.Name, held: call.Str(own), seg: k}
+	if (lit || d.held != k) && !w.v.keyValid(k, leaf) {
+		if ks.badKeys == nil {
+			ks.badKeys = map[int][]keyDiff{}
 		}
-		ks.badLits[i] = true
+		ks.badKeys[i] = append(ks.badKeys[i], d)
 	}
-	if same, ok := w.v.sameKey(call.Str(own), k, leaf); ok && !same {
+	if same, ok := w.v.sameKey(d.held, k, leaf); ok && !same {
 		if ks.diffs == nil {
-			ks.diffs = map[int]string{}
+			ks.diffs = map[int][]keyDiff{}
 		}
-		ks.diffs[i] = call.Str(own)
+		ks.diffs[i] = append(ks.diffs[i], d)
 	}
 }
 
 // checkLitEntry reports what litEntry noted about the entry i of ks, the
 // value of the list node entry (s the entry's scope, located in it): a
-// key leaf that disagrees with the literal segment keying the entry, at
-// the line that captured it, and a literal key not of the key leaf's
-// type, at no line. Both are secondary: a bound group whose record the
-// entry is reports them too.
+// key leaf that disagrees with the segment keying the entry, at the line
+// that captured the key leaf, and a key that fails its key leaf, at no
+// line. Both are secondary: a bound group whose record the entry is
+// reports them too.
 func (w *walker) checkLitEntry(ks *keyedSet, i int, entry *yang.Entry, s scope) {
-	keys := keyNames(entry)
-	if len(keys) != 1 {
-		return
-	}
 	s.secondary = true
-	if v, ok := ks.diffs[i]; ok {
+	for _, d := range ks.diffs[i] {
 		ds := s
 		ds.schema, ds.holder = entry, ks.origs[i]
-		w.fail(ds, keys[0], litDiffMessage(keys[0], v, ks.labels[i]))
+		w.fail(ds, d.leaf, litDiffMessage(d.leaf, d.held, d.seg))
 	}
-	if ks.badLits[i] {
-		if leaf, ok := lookupChild(entry, keys[0]); ok {
+	for _, d := range ks.badKeys[i] {
+		if leaf, ok := lookupChild(entry, d.leaf); ok {
 			ls := s
 			ls.noLine, ls.ent = true, nil
 			ne, nw := len(w.res.Errors), len(w.res.Warnings)
-			w.checkKeyValue(ls, leaf, ks.labels[i])
+			w.checkKeyValue(ls, leaf, d.seg)
 			// Once, however many checks see the entry (MergeResults).
 			for _, e := range w.res.Errors[ne:] {
 				e.once = true

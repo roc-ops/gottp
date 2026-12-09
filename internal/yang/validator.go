@@ -990,7 +990,7 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			n := entryCount(value)
 			cs := s
 			if m, ok := value.(map[string]interface{}); ok {
-				if keyed, ok := w.keyedEntries(m, child); ok {
+				if keyed, ok := w.keyedMap(m, child); ok {
 					// A count over a dynamic map's entries: no line
 					// holds it (#713). A bound group whose path made
 					// the map counts them too (ValidateDynamicEntries,
@@ -1157,7 +1157,7 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 		if childEntry.Dir != nil {
 			var ks *keyedSet
 			if nestedMap, ok := value.(map[string]interface{}); ok {
-				if keyed, ok := w.keyedEntries(nestedMap, childEntry); ok {
+				if keyed, ok := w.keyedMap(nestedMap, childEntry); ok {
 					// A map a dynamic path segment made: the list's
 					// entries, keyed by its variable (#713).
 					value, ks = keyed.values, keyed
@@ -1954,6 +1954,46 @@ func (v *Validator) NodeKind(yangPath string) string {
 		return "leaf"
 	}
 	return ""
+}
+
+// AboveKey is a key segment of a group's path at a list above its bound
+// node (AboveKeySegs): its index, the key leaf's name, and the list's
+// path.
+type AboveKey struct {
+	Seg  int
+	Leaf string
+	List string
+}
+
+// AboveKeySegs is the segments of segs, the path of a group bound to
+// yangPath, that PathPlan places at the key of a list above the bound
+// node, dynamic or literal, in no particular order.
+func (v *Validator) AboveKeySegs(yangPath string, segs []string) []AboveKey {
+	pk, lits := v.PathPlan(yangPath, segs)
+	mod, _, _ := strings.Cut(yangPath, ":")
+	pathOf := func(e *yang.Entry) string {
+		var names []string
+		for x := e; x != nil && x.Parent != nil; x = x.Parent {
+			if !x.IsChoice() && !x.IsCase() {
+				names = append([]string{x.Name}, names...)
+			}
+		}
+		return mod + ":" + strings.Join(names, "/")
+	}
+	var out []AboveKey
+	for _, list := range pk {
+		for _, k := range list {
+			if !k.Own && k.Leaf != nil {
+				out = append(out, AboveKey{Seg: k.Seg, Leaf: k.Leaf.Name, List: pathOf(k.Leaf.Parent)})
+			}
+		}
+	}
+	for _, l := range lits {
+		if !l.Own && l.Leaf != nil {
+			out = append(out, AboveKey{Seg: l.Seg, Leaf: l.Leaf.Name, List: pathOf(l.Leaf.Parent)})
+		}
+	}
+	return out
 }
 
 // ListKeys is the key leaves of the list yangPath names, in the order of
