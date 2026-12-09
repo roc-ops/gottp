@@ -94,6 +94,12 @@ func (r *Runtime) pathVarsChecked(group *compiler.CompiledGroup, segs []string, 
 			r.yangStarKey = map[*compiler.CompiledGroup]string{}
 		}
 		r.yangStarKey[group] = leaf
+		if lit, ok := r.yangValidator.OwnStarLit(yangPath, segs); ok {
+			if r.yangStarLit == nil {
+				r.yangStarLit = map[*compiler.CompiledGroup]yang.PathLit{}
+			}
+			r.yangStarLit[group] = r.normalizeLits(segs, []yang.PathLit{lit})[0]
+		}
 	}
 	var out []string
 	for _, seg := range segs {
@@ -322,6 +328,20 @@ func (r *Runtime) normalizeLits(segs []string, lits []yang.PathLit) []yang.PathL
 		out[i] = l
 	}
 	return out
+}
+
+// recordLits is the literal segments of group's path its records are
+// checked with (RecordOptions.PathLits): yangPathLits, and its last
+// segment when it is the literal key of the list it binds followed by one
+// '*' (yangStarLit, "ent.e1*"): each record saved there is the entry that
+// key keys in the output, so it lacks no key leaf (#785).
+func (r *Runtime) recordLits(group *compiler.CompiledGroup) []yang.PathLit {
+	lits := r.yangPathLits[group]
+	star, ok := r.yangStarLit[group]
+	if !ok {
+		return lits
+	}
+	return append(slices.Clip(lits), star)
 }
 
 // withStarKey is lits, the key leaf of each literal key segment of

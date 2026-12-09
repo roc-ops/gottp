@@ -128,6 +128,10 @@ type afterPlace struct {
 	// them is the entry's.
 	entry      bool
 	entryUnder map[uintptr]bool
+	// unkeyed is, for an entry its path keyed with fewer segments than
+	// the list has keys (#785), the key leaves it gave none for: their
+	// absence is that finding's, not reported again.
+	unkeyed []string
 }
 
 type afterPlaceKey struct {
@@ -1867,6 +1871,9 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 				if _, ok := p.probe.keeps(r, e); !ok {
 					return false // about the dict's other keys, or the dict
 				}
+			}
+			if len(p.unkeyed) > 0 && slices.Contains(p.unkeyed, e.Field) && strings.HasPrefix(e.Message, "List key '"+e.Field+"' is missing") {
+				return false // the incomplete key path's (#785)
 			}
 			if h := e.Holder(); p.entryUnder != nil && h != nil && p.entryUnder[mapID(r.canonOf(h))] {
 				return false // a bound path's, below the entry (#773)

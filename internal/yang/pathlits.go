@@ -41,6 +41,11 @@ type PathLit struct {
 	Own   bool
 	Seg   int
 	Value string
+	// Star is set for the key segment followed by one '*' that keys
+	// the list of records saved there (OwnStarLit, #785): it supplies a
+	// record's missing key leaf; one the record holds is compared with
+	// it by the check of the map (mergedKeys), not here.
+	Star bool
 }
 
 // LitKeySeg reports whether seg is a literal segment that can key a list
@@ -109,9 +114,8 @@ func (v *Validator) pathPlan(yangPath string, segs []string) (PathKeys, []PathLi
 			return keys, nil
 		}
 	}
-	if i >= 0 {
-		return keys, nil
-	}
+	// Segments left above the module's top node are a non-schema prefix
+	// (#785, exactVarPlan).
 	return keys, lits
 }
 
@@ -264,6 +268,9 @@ func (w *walker) litRecord(item int, rec map[string]interface{}, entry *yang.Ent
 		}
 		key := lit.Leaf.Name
 		if own, has := rec[key]; has {
+			if lit.Star {
+				continue
+			}
 			switch own.(type) {
 			case map[string]interface{}, []interface{}, nil:
 				continue // reported as the field it is
