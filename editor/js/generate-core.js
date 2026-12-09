@@ -174,7 +174,18 @@
     //    one (markGoesOn); and inside a section a dot-leader label line with
     //    no lines under it joins the sub-section its label starts
     //    elsewhere.
-    const GENERATOR_VERSION = 'generate-core/30';
+    // 31: values that passed gate 1 under another column's name or with
+    //    fields named from values (#763, #770 items 1, 3, 4): a header
+    //    cell renamed by place only to a near-synonym (nearSynonyms:
+    //    a shared word or an abbreviation, no word that says a side apart),
+    //    and "less said" never drops such a word ("port" for "Remote
+    //    Port"); an unframed "|" header row heads its rows; a dot-leader
+    //    label may start with a word of letters, digits and letters
+    //    ("I2C Bus ...."); a protocol name the same on every line is text
+    //    (FAMILY_WORD, "IPv6 access list"); a list's name after its
+    //    keyword is a value (NAMED_LIST, "ip prefix-list EDGE:"), and a
+    //    ":" glued to every value of a capture is text after it.
+    const GENERATOR_VERSION = 'generate-core/31';
 
     // ------------------------------------------------------------ samples
 
@@ -360,6 +371,14 @@
         return out;
     }
 
+    // A label that ends in a name after a list's keyword ("ip prefix-list
+    // EDGE:", "route-map CORE-IN:", "IPv4 access list EDGE:", #770 item 4)
+    // is no label: the name is a value, and a field named from it
+    // (ip_prefix_list_edge) is named from data. The keyword as a device
+    // prints it (lower case), and no word of a label after it ("Access
+    // list count:", "access-list entries:").
+    const NAMED_LIST = /(?:^|\s)(?:prefix-list|access-list|access list|route-map|class-map|policy-map|community-list|as-path-list|object-group)\s+(?!(?:counts?|entries|names?|numbers?|totals?|summary|statistics|stats|types?|ids?|status|state|info|information|hits?|matches|logging|log)$)\S+$/;
+
     // label : value, label = value: the label has no digit, and a space
     // follows the separator (so "cpu=12%" and "image:flash:/a-1.bin" are
     // values, not labels).
@@ -378,15 +397,20 @@
     // literal text, so gate 1 reports it (uncaptured-digits): the line
     // fails rather than passes on a wrong value. A first word with a digit
     // ("Gi1/0/1 Status....", a value leading the line) keeps the line as
-    // it was.
-    const DOT_KV_DIGIT = /^(\s*)([A-Za-z][A-Za-z()/_,&'-]*(?: [A-Za-z0-9()/_,&'.-]*[A-Za-z0-9)'])*?)( ?\.{4,}:?)(?:\s+(\S.*))?\s*$/;
+    // it was, but for one of letters, digits and letters, the digits
+    // inside ("I2C Bus Initialization ....", #770 item 3: read as a row,
+    // "I2C" was a value named bus_initialization and its result
+    // literal); undoDigitLabels takes it back when it varies.
+    const DOT_KV_DIGIT = /^(\s*)((?:[A-Za-z][A-Za-z()/_,&'-]*|[A-Za-z]+\d+[A-Za-z]+)(?: [A-Za-z0-9()/_,&'.-]*[A-Za-z0-9)'])*?)( ?\.{4,}:?)(?:\s+(\S.*))?\s*$/;
     const digitLabelOK = label => !/\.\./.test(label);
 
     /**
      * undoDigitLabels takes back the label reading of dot-leader lines
      * (their leader after a space) whose label holds an address, or whose
      * digits-alone words or last word with a digit change between lines of
-     * one shape (reviews of #764): "Neighbor 192.0.2.1 ........ Up", "Port
+     * one shape (reviews of #764), or whose first word with a digit does
+     * ("I2C Bus ...." beside "I3C Bus ....", #770 item 3): "Neighbor
+     * 192.0.2.1 ........ Up", "Port
      * 1 Status ........ up" beside "Port 2 Status …", "Rx Power 1 .... -2.1"
      * beside "Rx Power 2 …" are rows, those words values, as base read
      * them. A word of letters and digits inside the label ("State of
@@ -397,7 +421,7 @@
         const words = L => L.kv.label.split(/\s+/);
         // A value word: digits alone, or an address.
         const valueWord = w => /^\d+$/.test(w) || ['ip', 'prefix'].includes(tokType(w));
-        const shape = L => `${L.indent}|${words(L).map((w, k, ws) => (valueWord(w) || (k === ws.length - 1 && /\d/.test(w)) ? '#' : w)).join(' ')}`;
+        const shape = L => `${L.indent}|${words(L).map((w, k, ws) => (valueWord(w) || ((k === 0 || k === ws.length - 1) && /\d/.test(w)) ? '#' : w)).join(' ')}`;
         const groups = new Map();
         const undo = new Set();
         all.flat().forEach(L => {
@@ -443,7 +467,7 @@
         const m = body.match(KV);
         if (!m) return null;
         const label = m[2].trim();
-        if (label.split(/\s+/).length > 6) return null;
+        if (label.split(/\s+/).length > 6 || NAMED_LIST.test(label)) return null;
         return { label, sep: m[3] };
     }
 
@@ -495,7 +519,7 @@
             const glued = !/^ ?:[ \t]|^ ?:$/.test(raw.slice(m.index + m[1].length, m.index + m[0].length + 1));
             if (glued && (!/ {2}$/.test(raw.slice(0, m.index)) || /^[0-9a-f]+$/i.test(m[1]) || /^[^\s]*:/.test(raw.slice(m.index + m[0].length)))) continue;
             const words = m[1].split(' ');
-            if (/\d/.test(m[1]) || !words.some(isAnchor)) return null;
+            if (/\d/.test(m[1]) || !words.some(isAnchor) || NAMED_LIST.test(m[1])) return null;
             found.push({ start: m.index, label: m[1], spaceColon: m[2] !== '', end: m.index + m[0].length });
         }
         if (found.length === 0 || found[0].start !== indent || UNSAFE.test(raw) || /\t/.test(raw)) return null;
@@ -562,7 +586,7 @@
         const label = m[2];
         // A label word must anchor the line under gate 1's catch-all rule
         // (or be captured: a word with a digit).
-        if (!/^[A-Za-z0-9(]/.test(label) || label.split(' ').length > 8 || UNSAFE.test(label) || !label.split(' ').some(w => isAnchor(w) || /\d/.test(w))) return null;
+        if (!/^[A-Za-z0-9(]/.test(label) || label.split(' ').length > 8 || UNSAFE.test(label) || NAMED_LIST.test(label) || !label.split(' ').some(w => isAnchor(w) || /\d/.test(w))) return null;
         const rest = m[4] || '';
         const q = {
             label, pad: m[3].replace(/\t/g, '  ').length, col: m[1].length + m[2].length + m[3].length,
@@ -3056,6 +3080,11 @@
     // The most words a statement value's name takes from its segment.
     const SEGMENT_WORDS = 3;
 
+    // A protocol or standard named with a digit (#770 item 4): "IPv6",
+    // "OSPFv3", "802.1Q", "L2". Text, not a value, when the same in every
+    // line, leading a list's line ("IPv6 access list EDGE").
+    const FAMILY_WORD = /^(?:IPv[46]|(?:OSPF|RIP|SNMP|IGMP|MLD|VRRP|NTP|SSH|TLS|PIM|LDP|BFD)v\d|802\.\d+[A-Za-z]*|L[2-4])$/;
+
     // Words that are values, never names (#518): states, modes, "none".
     const VALUE_WORDS = new Set(['up', 'down', 'full', 'half', 'auto', 'connected', 'notconnect', 'disabled', 'enabled', 'disable', 'enable', 'none', 'true', 'false', 'yes',
         'on', 'off', 'active', 'inactive', 'unknown', 'never', 'ok', 'administratively', 'unsupported', 'supported', 'unset']);
@@ -3321,12 +3350,20 @@
      * place): a date-time or duration (#514) is one value of its pattern;
      * a bracket or separator glued to every word is literal text around
      * the capture ("({{ x }}", "{{ encapsulation }},"); else the words'
-     * type.
+     * type. colon: the words are a list's name (NAMED_LIST).
      */
-    function capturePart(toks) {
+    function capturePart(toks, colon = false) {
         const ws = toks.map(t => {
             if (t.span) return { pre: t.span.pre, suf: t.span.suf, core: t.text.slice(t.span.pre.length, t.text.length - t.span.suf.length), span: t.span };
             return affixOf(t.text);
+        });
+        // With colon, a list's name (NAMED_LIST): a ":" glued to every
+        // word ends it, no part of the value ("ip prefix-list EDGE: 2
+        // entries": the name is EDGE, #770 item 4). Elsewhere a ":" stays
+        // the value's ("Boot Device: disk0:").
+        if (colon && ws.every(w => !w.span && !w.suf && /^[^:\s]*[A-Za-z][^:\s]*:$/.test(w.core))) ws.forEach(w => {
+            w.core = w.core.slice(0, -1);
+            w.suf = ':';
         });
         const samePre = ws.every(w => w.pre === ws[0].pre);
         const sameSuf = ws.every(w => w.suf === ws[0].suf);
@@ -3511,7 +3548,11 @@
             // (review of #518).
             // (An ACL rule led by its action, "permit tcp any …" beside
             // "permit udp …": the words after it are the rule, #601 item 8.)
-            const capName = !cluster.kv && aclLead(toksOf(first)) ? 'rule' : lead > leadLen ? snake(toksOf(first).slice(0, lead).map(t => t.text).filter(w => !STOPWORDS.has(w.toLowerCase())).join(' ')) || leadName : leadName;
+            // So is "seq 5 deny 192.0.2.0/24" beside "seq 10 permit …" (a
+            // prefix-list's rules under its name's line, #770 item 4): the
+            // rule, not a value named seq.
+            const seqRule = l => toksOf(l)[0].text === 'seq' && toksOf(l).length > 2 && /^\d+$/.test(toksOf(l)[1].text) && aclLead(toksOf(l).slice(2));
+            const capName = !cluster.kv && (aclLead(toksOf(first)) || (lead === 1 && cluster.lines.every(seqRule))) ? 'rule' : lead > leadLen ? snake(toksOf(first).slice(0, lead).map(t => t.text).filter(w => !STOPWORDS.has(w.toLowerCase())).join(' ')) || leadName : leadName;
             // A varying number of words before the same tail holding a
             // "label:" ('"Allow <rule name>; index: 1" {', #601): the words
             // are one value up to the tail (a "," or ";" glued to the end
@@ -3722,10 +3763,25 @@
                     }
                     continue;
                 }
-                if (p < leadLen || (constant && !/\d/.test(vals[0]) && !UNSAFE.test(vals[0]) && !toks[0].span && everywhere(vals[0]))) {
+                // (So is a protocol's name with a digit, "IPv6", the same in
+                // two lines or more: "IPv6 access list EDGE" is no value
+                // named "access", #770 item 4. Gate 1 takes a fixed word
+                // with a letter matched on two lines as literal text.)
+                // (Only beside a value of the line: "IPv6" alone on its
+                // line, a package's name, stays a value.)
+                // Only as the line's first word before words of a list's
+                // kind ("IPv6 access list", "IPv4 prefix-list"): elsewhere
+                // "IPv4 Unicast" or "ipv4" may be the value a field holds.
+                const varies = q => ls.some(l => toksOf(l)[q].text !== toksOf(ls[0])[q].text);
+                const listed = q => NAMED_LIST.test(toksOf(ls[0]).slice(0, q + 1).map(t => t.text).join(' ') + ' x');
+                const family = p === 0 && constant && ls.length >= 2 && FAMILY_WORD.test(vals[0]) && n > 2 && !varies(1) && (listed(1) || listed(2)) && toksOf(ls[0]).some((t, q) => q > 0 && varies(q));
+                if (p < leadLen || (constant && (!/\d/.test(vals[0]) || family) && !UNSAFE.test(vals[0]) && !toks[0].span && everywhere(vals[0]))) {
                     parts.push({ lit: vals[0] });
                 } else {
-                    parts.push(capturePart(toks));
+                    // (A list's name, its words before it literal: "ip
+                    // prefix-list {{ name }}:".)
+                    const named = p > 0 && parts.every(q => q.lit !== undefined) && NAMED_LIST.test(parts.map(q => q.lit).concat('x').join(' '));
+                    parts.push(capturePart(toks, named));
                 }
             }
             if (!parts.some(p => p.lit === undefined)) {
@@ -3782,6 +3838,12 @@
             // An ACL rule's words name none of its values (#601 item 8).
             const acl = aclRule(parts);
             if (acl) acl.words.forEach(k => (parts[k] = Object.assign({}, parts[k], { noName: true })));
+            // Nor does a list's name, the word after its keyword ("ip
+            // prefix-list EDGE: 2 entries": entries, never
+            // ip_prefix_list_edge_entries, #770 item 4).
+            parts.forEach((q, k) => {
+                if (k > 0 && q.lit !== undefined && parts.slice(0, k).every(x => x.lit !== undefined) && NAMED_LIST.test(parts.slice(0, k + 1).map(x => x.lit).join(' ').replace(/:$/, ''))) parts[k] = Object.assign({}, q, { noName: true });
+            });
             const named = counterNames(parts, { seq: ls.every(l => l.seqNo) });
             let firstVar = true;
             let varNo = 0;
@@ -4292,7 +4354,9 @@
                 });
                 const cellsOf = s => s.rows.flatMap(L => L.pipeRow.cells.filter(c => c.value !== ''));
                 const digits = s => cellsOf(s).filter(c => /\d/.test(c.value)).length * 2 > cellsOf(s).length;
-                const framed = (a, b) => block.indexOf(b.rows[0]) > block.indexOf(a.rows[a.rows.length - 1]) + 1;
+                // (A header row with no frame under it heads the rows
+                // right under it as a framed one would: unframedHeads.)
+                const framed = (a, b) => b.under === a || block.indexOf(b.rows[0]) > block.indexOf(a.rows[a.rows.length - 1]) + 1;
                 // A table break before segment s (after table t's rows):
                 // two frame lines in a row, or a frame whose columns are
                 // not t's.
@@ -4355,6 +4419,32 @@
                         return under.some(v => kind(v) === kind(c.value));
                     }));
                 };
+                // An unframed header (#770 item 1): the first row of a
+                // segment at the block's start or after a frame line, over
+                // the rest with no frame between ("| Port | Speed |" right
+                // over "| Gi0/1 | 1000 |"), heads them when every cell is
+                // a word of letters (no digit, none empty, "##" is no
+                // word; three or more of them) of another shape than every cell under it ("Port"
+                // over "Gi0/1", "Status" over "up"; not "Mgmt | up" over
+                // "eth0 | down", nor "alice" over "bob"), and it has a
+                // header's evidence (heads) over them. Else it stays a
+                // row, as base reads it.
+                for (let k = segs.length - 1; k >= 0; k--) {
+                    const s = segs[k];
+                    // (Three columns at least, a digit in the rows: a
+                    // two-column block may be labels and values, "| Key
+                    // Status | Generated |" over "| Key Fingerprint [MD5]
+                    // | 1a:1d:… |".)
+                    if (s.rows.length < 2 || s.n < 3 || (k > 0 && !framed(segs[k - 1], s))) continue;
+                    if (!s.rows.slice(1).some(L => L.pipeRow.cells.some(c => /\d/.test(c.value)))) continue;
+                    const top = s.rows[0].pipeRow.cells;
+                    if (!top.every(c => /^[A-Za-z][A-Za-z .()/_-]*$/.test(c.value) && /[A-Za-z]{2}/.test(c.value))) continue;
+                    if (s.rows.slice(1).some(L => L.pipeRow.cells.some((c, q) => c.value !== '' && shape(c.value) === shape(top[q].value)))) continue;
+                    const head = { n: s.n, rows: [s.rows[0]] };
+                    const rest = { n: s.n, rows: s.rows.slice(1), under: head };
+                    segs.splice(k, 1, head, rest);
+                    if (!heads(head, k)) segs.splice(k, 2, s);
+                }
                 const found = [];
                 const role = new Map(); // row → 'header' | 'stray'
                 // Labels: two or more letters each, none twice, half or
@@ -6795,6 +6885,96 @@
     }
 
     /**
+     * SIDE_WORD: words that say which side, way or end of a thing a column
+     * holds (#763): "Rx" and "Tx", "Local" and "Remote". Two cells that
+     * differ in such a word are two columns, whatever else they share. A
+     * word maps to its family; words of one family say the same.
+     */
+    const SIDE_WORD = new Map(Object.entries({
+        in: 'in', input: 'in', inbound: 'in', ingress: 'in', rx: 'in', rcv: 'in', rcvd: 'in', recv: 'in', receive: 'in', received: 'in',
+        out: 'out', output: 'out', outbound: 'out', egress: 'out', tx: 'out', xmit: 'out', xmt: 'out', transmit: 'out', transmitted: 'out', send: 'out', sent: 'out',
+        src: 'src', source: 'src', from: 'src',
+        dst: 'dst', dest: 'dst', destination: 'dst', to: 'dst',
+        local: 'local', loc: 'local', near: 'local', self: 'local', own: 'local',
+        remote: 'remote', rem: 'remote', rmt: 'remote', far: 'remote', peer: 'remote', neighbor: 'remote', neighbour: 'remote', nbr: 'remote',
+        up: 'up', down: 'down',
+        min: 'min', minimum: 'min', max: 'max', maximum: 'max', avg: 'avg', average: 'avg', mean: 'avg',
+        low: 'low', lo: 'low', lower: 'low', high: 'high', hi: 'high', upper: 'high',
+        first: 'first', start: 'first', begin: 'first', last: 'last', end: 'last',
+        old: 'old', prev: 'old', previous: 'old', new: 'new', next: 'new', cur: 'cur', current: 'cur',
+        admin: 'admin', administrative: 'admin', oper: 'oper', operational: 'oper',
+        inner: 'inner', inside: 'inner', outer: 'outer', outside: 'outer',
+        primary: 'primary', pri: 'primary', main: 'primary', secondary: 'secondary', sec: 'secondary', backup: 'secondary', standby: 'secondary',
+        ipv4: 'ipv4', ipv6: 'ipv6', v4: 'ipv4', v6: 'ipv6',
+        uni: 'uni', unicast: 'uni', multi: 'multi', multicast: 'multi', mcast: 'multi', broad: 'broad', broadcast: 'broad', bcast: 'broad',
+        good: 'good', bad: 'bad', ok: 'good', err: 'bad', error: 'bad', errors: 'bad',
+        total: 'total', free: 'free', used: 'used', avail: 'free', available: 'free',
+        user: 'user', system: 'system', sys: 'system',
+    }));
+
+    /**
+     * cellWords: a header cell's words, lowercase: split at spaces,
+     * punctuation and a lowercase letter before a capital ("RingNo",
+     * "RxPkts"); "#", "No", "Num", "Nbr" and "Number" are one word.
+     */
+    function cellWords(cell) {
+        return cell.replace(/#/g, ' no ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/)
+            .filter(Boolean).map(w => (/^(?:no|num|number)$/.test(w) ? 'no' : w));
+    }
+
+    /**
+     * abbreviates: s is l shortened (#763): l's first letters (three at
+     * least: "Addr", "Stat"), or l's letters in order from its first to its
+     * last ("Dplx", "Pkts", "Rcvd"); or the two share a stem of four
+     * letters at least and three quarters of s ("State" and "Status").
+     * "Prt" is no "Priority", "In" no "Index", "Channel" no "Change".
+     */
+    function abbreviates(s, l) {
+        let p = 0;
+        while (p < s.length && s[p] === l[p]) p++;
+        if (p >= 4 && p >= 0.75 * Math.min(s.length, l.length)) return true;
+        if (s.length < 2 || s.length >= l.length || s[0] !== l[0]) return false;
+        if (s.length >= 3 && l.startsWith(s)) return true;
+        if (s[s.length - 1] !== l[l.length - 1]) return false;
+        let i = 0;
+        for (const c of l) if (c === s[i]) i++;
+        return i === s.length;
+    }
+
+    /**
+     * nearSynonyms: two header cells may name one column renamed in another
+     * software version (#763, owner's rule): they share a word ("Main IP"
+     * and "Primary IP", "RingNo" and "BridgeNo"), or one abbreviates the
+     * other ("Proto" and "Protocol", "State" and "Status"). Never when a word only one of them
+     * has says a side ("Rx", "Remote", "In"): "RxPkts" and "TxPkts",
+     * "Local Addr" and "Remote Addr", "Remote Port" and "Port" are two
+     * columns.
+     */
+    function nearSynonyms(a, b) {
+        const wa = cellWords(a);
+        const wb = cellWords(b);
+        const same = (x, y) => x === y || (SIDE_WORD.has(x) ? SIDE_WORD.get(x) === SIDE_WORD.get(y) :
+            !SIDE_WORD.has(y) && (abbreviates(x, y) || abbreviates(y, x)));
+        const left = [...wb];
+        const lone = [];
+        let shared = 0;
+        wa.forEach(x => {
+            const k = left.findIndex(y => same(x, y));
+            if (k < 0) lone.push(x);
+            else {
+                left.splice(k, 1);
+                shared++;
+            }
+        });
+        lone.push(...left);
+        if (lone.some(w => SIDE_WORD.has(w))) return false;
+        if (shared) return true;
+        const ja = wa.join('');
+        const jb = wb.join('');
+        return ja.length <= jb.length ? abbreviates(ja, jb) : abbreviates(jb, ja);
+    }
+
+    /**
      * renamesInPlace: header b's columns may take header a's names by
      * place (#513, #693, #753 review): b holds a's words, or, in another
      * sample, it is a's cells at the same places (the same widths) with
@@ -6825,6 +7005,9 @@
         if (at2.some(([x, w], k) => !sameCell(x, w) && ac.some((y, j) => j !== k && sameCell(y.text, w)))) return false;
         const other = at2.filter(([x, w]) => x !== w);
         if (other.length > 1 || other.some(([x, w]) => unitIn(x) || unitIn(w))) return false;
+        // (A renamed cell is a near-synonym of the one it renames, #763:
+        // "Main IP" and "Primary IP"; "Proto" and "Media" are two columns.)
+        if (other.some(([x, w]) => !nearSynonyms(x, w))) return false;
         const kinds = (c, n) => {
             const out = new Set();
             c.rows.forEach(r => {
@@ -6908,7 +7091,8 @@
      * reads, a reads too, under a name of the same words or more ("age"
      * for a's "age_min", "poe_priority" for "poe_voltage_poe_priority"
      * is less said, not wrong; "age_min" for "age", or "speed" for
-     * "duplex", is wrong). strict: names must be the same (two tables in
+     * "duplex", is wrong, and so is "port" for "remote_port": a word
+     * that says a side, #763). strict: names must be the same (two tables in
      * one sample: "port" for "Remote Port" is another column, #753
      * review 3).
      */
@@ -6917,7 +7101,11 @@
         const y = readingOf(b, raw);
         if (!x || !y) return false;
         const words = n => n.split('_').filter(w => w && !/^\d+$/.test(w));
-        return [...y].every(([n, v]) => [...x].some(([m, u]) => u === v && (strict ? n === m : words(n).every(w => words(m).includes(w)))));
+        // (Less said drops no word that says a side: "port" for "Remote
+        // Port" is another column, also across samples, #763.)
+        const less = (n, m) => words(n).every(w => words(m).includes(w)) &&
+            !words(m).some(w => !words(n).includes(w) && SIDE_WORD.has(w) && !UNIT_WORD.test(w));
+        return [...y].every(([n, v]) => [...x].some(([m, u]) => u === v && (strict ? n === m : less(n, m))));
     }
 
     /** sameSample: groups g and h (a split's) were made from rows of one sample, both: two tables of one output. */
@@ -10967,7 +11155,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { plural, simMatch, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
+        _internal: { nearSynonyms, plural, simMatch, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
