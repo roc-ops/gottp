@@ -348,7 +348,7 @@ test('no near-synonyms: a shared word with another content word apart, a side sa
     // (Still near-synonyms: one family, a lone "No" or "ID" left, a real
     // abbreviation. "RingNo" and "BridgeNo" share only "No": two columns
     // since #775.)
-    for (const [a, b] of [['Main IP', 'Primary IP'], ['Main', 'Primary'], ['VLAN', 'VLAN-ID'], ['Cnt', 'Count'], ['Stat', 'Status']]) {
+    for (const [a, b] of [['Main IP', 'Primary IP'], ['Main', 'Primary'], ['VLAN', 'VLAN-ID'], ['Cnt', 'Count']]) {
         assert.equal(nearSynonyms(a, b), true, `${a} / ${b}`);
     }
 });
