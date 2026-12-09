@@ -3,7 +3,8 @@
 This directory holds GoTTP's documentation:
 
 - [USER_GUIDE.md](USER_GUIDE.md): the user guide (Markdown)
-- [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md): upgrading from v0.2.0 to v0.3.0 and from earlier releases, and migrating from Python TTP
+- [PARSER_LIBRARY.md](PARSER_LIBRARY.md): parser libraries, gates 1 and 2, the `gottp` command, MCP, the sample guard and the editor
+- [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md): upgrading from v0.3.0 to v0.4.0 and from earlier releases, and migrating from Python TTP
 - `source/`: the reference documentation (Sphinx, reStructuredText)
 - [VIEWING_DOCS.md](VIEWING_DOCS.md): ways to read the documentation
 

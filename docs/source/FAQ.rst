@@ -27,7 +27,41 @@ once more per template.
 
 **Q: Is there a command-line tool?**
 
-A: No. GoTTP is a Go library.
+A: Not a port of TTP's ``ttp`` command. The ``gottp`` command (new in v0.4.0)
+keeps and checks a parser library: samples, approved outputs, schemas, the
+sample guard and an MCP server. Install it with
+``go install github.com/roc-ops/gottp/cmd/gottp@v0.4.0``, or download a
+release binary, and see
+`Parser libraries <https://github.com/roc-ops/gottp/blob/main/docs/PARSER_LIBRARY.md>`__.
+
+Upgrading to v0.4.0
+-------------------
+
+The `migration guide
+<https://github.com/roc-ops/gottp/blob/main/docs/MIGRATION_GUIDE.md#upgrading-from-v030-to-v040>`__
+has a checklist of the changes most likely to affect you.
+
+**Q: A variable named** ``default`` **now gives** ``"None"`` **, or one named** ``chain`` **no longer compiles.**
+
+A: A match variable named after a TTP function runs that function, as in
+Python TTP 0.10.1 (`#779 <https://github.com/roc-ops/gottp/issues/779>`_): ``{{ default }}`` fills ``"None"`` where its
+line didn't match, and ``{{ chain }}`` fails the compile. The compile warns
+for each such variable. Rename it to keep a plain value.
+
+**Q: A template that compiled now fails with "captured twice" or "attribute ... twice".**
+
+A: A line that captures one variable twice (`#781 <https://github.com/roc-ops/gottp/issues/781>`_) and a tag with the same
+attribute written twice (`#782 <https://github.com/roc-ops/gottp/issues/782>`_) fail in Python TTP, and now in gottp.
+
+**Q: An empty input gives** ``[]`` **, not** ``[{}]`` **.**
+
+A: A 0-byte input is no input, as in TTP (`#470 <https://github.com/roc-ops/gottp/issues/470>`_).
+
+**Q: A** ``yang=`` **group that was valid now has errors or warnings.**
+
+A: Validation now checks the output as saved, ``must`` statements and
+leafrefs, and reports a ``when`` or ``must`` it can't decide as a warning
+(`#652 <https://github.com/roc-ops/gottp/issues/652>`_, `#635 <https://github.com/roc-ops/gottp/issues/635>`_, `#734 <https://github.com/roc-ops/gottp/issues/734>`_). See :doc:`YANG Validation`.
 
 Upgrading to v0.3.0
 -------------------
