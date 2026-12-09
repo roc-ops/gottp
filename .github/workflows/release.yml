@@ -1,0 +1,178 @@
+name: Release
+
+# A release tag (vX.Y.Z) builds the gottp command for each platform and
+# creates the GitHub release, with the tag's CHANGELOG section as its notes.
+# The command module's tag (cmd/gottp/vX.Y.Z) doesn't run this: GitHub
+# matches `v*` against the whole tag name.
+#
+# Anything else is a dry run, which builds and uploads the archives as a
+# workflow artifact and creates no release: run by hand (workflow_dispatch),
+# or a pull request that changes how a release is built.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/release-sum.sh
+      - go.work
+      - cmd/gottp/go.mod
+      - cmd/gottp/go.sum
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version the dry-run build reports (vX.Y.Z or vX.Y.Z-suffix; empty: the gottp version cmd/gottp/go.mod requires)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: build and release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # release-sum.sh clones the repository to check go install.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cmd/gottp/go.mod
+          cache-dependency-path: cmd/gottp/go.sum
+
+      - name: Find the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            v="$GITHUB_REF_NAME"
+            if [[ ! "$v" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::$v is not a release tag (vX.Y.Z)"
+              exit 1
+            fi
+          else
+            v="$INPUT_VERSION"
+            if [[ -z "$v" ]]; then
+              # The release cmd/gottp ships with.
+              v="$(awk '$1 == "github.com/roc-ops/gottp" { print $2 }' cmd/gottp/go.mod)"
+            fi
+            if [[ ! "$v" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::$v is not a version (vX.Y.Z or vX.Y.Z-suffix)"
+              exit 1
+            fi
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      # Built in cmd/gottp with go.work: the command is built with this
+      # checkout's engine, the commit tagged. -trimpath and CGO_ENABLED=0
+      # make the binaries independent of the runner.
+      - name: Build
+        working-directory: cmd/gottp
+        env:
+          CGO_ENABLED: "0"
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dist="$RUNNER_TEMP/dist"
+          mkdir -p "$dist"
+          for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            goos="${target%/*}" goarch="${target#*/}"
+            name="gottp_${VERSION}_${goos}_${goarch}"
+            exe=gottp
+            if [[ "$goos" == windows ]]; then exe=gottp.exe; fi
+            pkg="$RUNNER_TEMP/pkg/$name"
+            mkdir -p "$pkg"
+            GOOS="$goos" GOARCH="$goarch" go build -trimpath \
+              -ldflags "-s -w -X github.com/roc-ops/gottp/cmd/gottp/internal/cli.Version=$VERSION" \
+              -o "$pkg/$exe" .
+            cp ../../LICENSE ../../README.md "$pkg/"
+            if [[ "$goos" == windows ]]; then
+              (cd "$RUNNER_TEMP/pkg" && zip -q -r "$dist/$name.zip" "$name")
+            else
+              tar -C "$RUNNER_TEMP/pkg" -czf "$dist/$name.tar.gz" "$name"
+            fi
+          done
+          cd "$dist"
+          sha256sum gottp_* > SHA256SUMS
+          ls -l
+          cat SHA256SUMS
+
+      # The linux/amd64 binary runs here: it must report the version.
+      - name: Check the version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          out="$("$RUNNER_TEMP/pkg/gottp_${VERSION}_linux_amd64/gottp" version)"
+          echo "$out"
+          if [[ "$out" != "gottp $VERSION "* ]]; then
+            echo "::error::gottp version reports '$out', not $VERSION"
+            exit 1
+          fi
+          echo "\`gottp version\` (linux/amd64): \`$out\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # The release notes are the tag's section of CHANGELOG.md: from its
+      # "## [vX.Y.Z]" heading to the next "## [" heading.
+      - name: Release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          notes="$RUNNER_TEMP/dist/RELEASE_NOTES.md"
+          awk -v h="## [$VERSION]" '
+            index($0, h) == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > "$notes"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              echo "::error file=CHANGELOG.md::no '## [$VERSION]' section"
+              exit 1
+            fi
+            echo "::warning file=CHANGELOG.md::no '## [$VERSION]' section (a dry run's version needn't have one)"
+          fi
+          wc -l "$notes"
+
+      # `go install github.com/roc-ops/gottp/cmd/gottp@vX.Y.Z` needs
+      # cmd/gottp/go.sum to hold the hash of the root module at this tag.
+      # The script tags a clone and runs that go install. A dry run checks it
+      # too when its version is a release version (vX.Y.Z), so a dry run with
+      # the coming version checks the commit before it's tagged.
+      - name: Check go install (cmd/gottp/go.sum)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != push && ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Dry run with $VERSION: not a release version, skipped."
+            exit 0
+          fi
+          .github/scripts/release-sum.sh "$VERSION"
+
+      - name: Upload the dry run's archives
+        if: github.event_name != 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gottp_${{ steps.version.outputs.version }}
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Create the release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "gottp $GITHUB_REF_NAME" \
+            --notes-file RELEASE_NOTES.md \
+            gottp_* SHA256SUMS

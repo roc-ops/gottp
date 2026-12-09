@@ -9,6 +9,10 @@
 # bytes on any machine and checkout path. Change it to move to a new Go.
 export GOTOOLCHAIN := go1.25.3
 
+# editor/wasm is a module of its own, with a replace for the engine in this
+# checkout; the root go.work (the root and cmd/gottp) isn't for it.
+export GOWORK := off
+
 # Go installation path (the pinned toolchain's)
 GO := go
 GOROOT := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go env GOROOT)

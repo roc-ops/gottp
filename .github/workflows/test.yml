@@ -13,6 +13,12 @@ concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 
+# The root jobs test the root module alone, on its own Go version: go.work
+# (the root and cmd/gottp, Go 1.25) is for the cmd/gottp job, which runs in
+# cmd/gottp and so builds against this checkout's engine.
+env:
+  GOWORK: "off"
+
 jobs:
   test:
     name: go test (Python TTP comparison)
@@ -88,6 +94,10 @@ jobs:
   cmd-gottp:
     name: cmd/gottp (Go 1.25)
     runs-on: ubuntu-latest
+    # go.work, not a published gottp: cmd/gottp/go.mod requires the release
+    # it ships with.
+    env:
+      GOWORK: ""
     defaults:
       run:
         working-directory: cmd/gottp
@@ -98,6 +108,15 @@ jobs:
         with:
           go-version-file: cmd/gottp/go.mod
           cache-dependency-path: cmd/gottp/go.sum
+
+      - name: Uses this checkout's engine
+        run: |
+          dir="$(go list -m -f '{{.Dir}}' github.com/roc-ops/gottp)"
+          echo "github.com/roc-ops/gottp: $dir"
+          if [[ "$dir" != "$GITHUB_WORKSPACE" ]]; then
+            echo "::error::cmd/gottp builds against $dir, not this checkout"
+            exit 1
+          fi
 
       - name: go vet
         run: go vet ./...

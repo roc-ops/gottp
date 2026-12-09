@@ -60,7 +60,9 @@ cache="$(go env GOMODCACHE)/cache/download"
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig"
 export GIT_ALLOW_PROTOCOL=file
 export GOPRIVATE="$mod" # direct (git) and no checksum database for $mod only
-export GOPROXY="file://$cache,https://proxy.golang.org,direct"
+proxy="$(go env GOPROXY)"
+if [[ -d "$cache" ]]; then proxy="file://$cache,$proxy"; fi
+export GOPROXY="$proxy"
 export GOMODCACHE="$tmp/modcache"
 export GOBIN="$tmp/bin"
 export GOFLAGS=-modcacherw
@@ -68,7 +70,7 @@ export GOWORK=off
 export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
 unset GONOSUMDB GONOPROXY GOINSECURE
 
-info="$(cd "$tmp" && go mod download -json "$mod@$version")"
+info="$(cd "$tmp" && go mod download -json "$mod@$version")" || { echo "$info" >&2; exit 1; }
 sum="$(sed -n 's/^[[:space:]]*"Sum": "\(.*\)",*$/\1/p' <<<"$info")"
 gomodsum="$(sed -n 's/^[[:space:]]*"GoModSum": "\(.*\)",*$/\1/p' <<<"$info")"
 [[ -n "$sum" && -n "$gomodsum" ]] || { echo "go mod download gave no hashes:" >&2; echo "$info" >&2; exit 1; }
