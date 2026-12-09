@@ -2614,6 +2614,9 @@ type xmlReader struct {
 	// bare holds the offsets in src of the &lt; that escapeTemplateText
 	// wrote for a '<' the template has as a character (see TagText).
 	bare map[int]bool
+	// prefixes maps a namespace URI an xmlns:p attribute declared to p,
+	// so an error names an attribute as the template writes it.
+	prefixes map[string]string
 }
 
 func newXMLReader(src string, lineShift int) *xmlReader {
@@ -2673,11 +2676,23 @@ func (r *xmlReader) parseXMLElement(start xml.StartElement) xmlElement {
 	// Extract attributes. An attribute written twice isn't well-formed
 	// XML: Python TTP fails to load the template ("duplicate attribute",
 	// #782), where the decoder keeps both and gottp kept the last.
+	for _, attr := range start.Attr {
+		if attr.Name.Space == "xmlns" {
+			if r.prefixes == nil {
+				r.prefixes = map[string]string{}
+			}
+			r.prefixes[attr.Value] = attr.Name.Local
+		}
+	}
 	for i, attr := range start.Attr {
 		if r.err == nil && slices.ContainsFunc(start.Attr[:i], func(a xml.Attr) bool { return a.Name == attr.Name }) {
 			name := attr.Name.Local
-			if attr.Name.Space != "" {
-				name = attr.Name.Space + ":" + name
+			if space := attr.Name.Space; space != "" {
+				// The decoder gives a declared prefix's URI.
+				if p, ok := r.prefixes[space]; ok {
+					space = p
+				}
+				name = space + ":" + name
 			}
 			r.err = fmt.Errorf("<%s> at line %d has the attribute %s= twice (Python TTP fails to load this template: \"duplicate attribute\"); write it once", start.Name.Local, startLine, name)
 		}

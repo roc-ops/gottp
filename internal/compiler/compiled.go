@@ -942,17 +942,24 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 			// dropped, as TTP's extract_chain drops it (#357).
 			for _, varMatch := range re.FindAllStringSubmatch(line, -1) {
 				parts := strings.Split(varMatch[1], "|")
-				for _, part := range call.Split(strings.Join(parts[1:], "|")) {
+				fns := call.Split(strings.Join(parts[1:], "|"))
+				varName := strings.TrimSpace(parts[0])
+				if call.Name(varName) == "chain" {
+					// {{ chain("v") }} runs chain("v") (#779).
+					fns = append([]string{varName}, fns...)
+					varName = "chain"
+				}
+				for _, part := range fns {
 					if cl, err := call.Parse(part); err == nil && cl.Name == "chain" && len(cl.Strs) > 0 {
 						if _, ok := templateVars[cl.Strs[0]]; !ok {
-							c.warnings = append(c.warnings, fmt.Sprintf("group %q, match variable %q: %s names no variable the template is built with, so it is dropped, as in Python TTP: give the variable in <vars>, or with the Python-style API as ParserOptions.Vars or AddVars before AddTemplate (TTP's vars= and add_vars before add_template); a variable passed only when parsing comes too late", group.Name, strings.TrimSpace(parts[0]), cl.Text))
+							c.warnings = append(c.warnings, fmt.Sprintf("group %q, match variable %q: %s names no variable the template is built with, so it is dropped, as in Python TTP: give the variable in <vars>, or with the Python-style API as ParserOptions.Vars or AddVars before AddTemplate (TTP's vars= and add_vars before add_template); a variable passed only when parsing comes too late", group.Name, varName, cl.Text))
 						}
 					}
 				}
 				// A chain() expands the chain()s it brings in, at any
 				// depth (#588); TTP fails to load a cycle of them.
 				if cycle := pattern.ChainCycle(varMatch[1], templateVars); cycle != nil {
-					return nil, fmt.Errorf("group %q, match variable %q: chain() brings in variable %q again (%s), so the chain never ends: Python TTP fails to load the template with RecursionError", group.Name, strings.TrimSpace(parts[0]), cycle[len(cycle)-1], strings.Join(cycle, " -> "))
+					return nil, fmt.Errorf("group %q, match variable %q: chain() brings in variable %q again (%s), so the chain never ends: Python TTP fails to load the template with RecursionError", group.Name, varName, cycle[len(cycle)-1], strings.Join(cycle, " -> "))
 				}
 			}
 
@@ -1080,8 +1087,9 @@ func chainWithoutVariable(group string, uses []*pattern.MatchVariable) error {
 //   - the line's regex is cut at the first _start_ or _end_ variable and at
 //     the first set() variable (regex_deleteVar), so the variables from
 //     there on have none;
-//   - on a line without text a set() variable is a group default, which
-//     the line's other uses of the name join (#588);
+//   - TTP makes no regex for a line without text that has a set()
+//     variable anywhere on it (get_regexes; its set() is a group default,
+//     #588), so nothing on such a line counts;
 //   - TTP names the group after the variable's name with each run of
 //     non-word characters made "_" (and "_" before a leading digit), so
 //     "a-b" and "a_b" clash.
@@ -1089,17 +1097,21 @@ func chainWithoutVariable(group string, uses []*pattern.MatchVariable) error {
 // A standalone {{ _exact_ }} or {{ _exact_space_ }} is an indicator in
 // gottp (#160), so it doesn't count.
 func repeatedVariable(group, line string, uses []*pattern.MatchVariable) error {
+	hasSet := func(v *pattern.MatchVariable) bool {
+		return v != nil && slices.ContainsFunc(v.Functions, func(f string) bool { return pattern.FunctionName(f) == "set" })
+	}
 	text := strings.TrimSpace(variableSyntax.ReplaceAllString(line, ""))
+	if text == "" && slices.ContainsFunc(uses, hasSet) {
+		// TTP's get_regexes makes no regex for a line without text that
+		// has an unconditional set() anywhere on it (ttp.py:1829).
+		return nil
+	}
 	seen := make(map[string]string, len(uses))
 	for _, v := range uses {
 		if v == nil {
 			continue
 		}
-		hasSet := slices.ContainsFunc(v.Functions, func(f string) bool { return pattern.FunctionName(f) == "set" })
-		if text == "" && hasSet {
-			return nil
-		}
-		if v.Name == pattern.IndicatorStart || v.Name == pattern.IndicatorEnd || hasSet {
+		if v.Name == pattern.IndicatorStart || v.Name == pattern.IndicatorEnd || hasSet(v) {
 			return nil
 		}
 		if v.Name == pattern.VarIgnore || pattern.IsExactIndicator(v.Name) {

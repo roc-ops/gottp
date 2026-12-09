@@ -22,6 +22,8 @@ func TestDuplicateAttribute(t *testing.T) {
 		{"macro", "<macro name=\"x\" name=\"y\">\ndef f(data):\n    return data\n</macro>", "<macro> at line 1 has the attribute name= twice"},
 		{"lookup", "<lookup name=\"a\" name=\"b\" load=\"csv\">\nk,v\n1,2\n</lookup>", "<lookup> at line 1 has the attribute name= twice"},
 		{"doc", "<doc name=\"a\" name=\"b\">\nhi\n</doc>", "<doc> at line 1 has the attribute name= twice"},
+		{"namespaced", "<group name=\"i\" xmlns:p=\"urn:example:u\" p:a=\"1\" p:a=\"2\">\n" + body + "</group>", "<group> at line 1 has the attribute p:a= twice"},
+		{"undeclared prefix", "<group name=\"i\" q:a=\"1\" q:a=\"2\">\n" + body + "</group>", "<group> at line 1 has the attribute q:a= twice"},
 		{"extend", "<extend template=\"a\" template=\"b\"/>", "<extend> at line 1 has the attribute template= twice"},
 	}
 	for _, tt := range tests {

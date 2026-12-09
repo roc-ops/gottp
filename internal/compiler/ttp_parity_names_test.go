@@ -25,8 +25,10 @@ func TestNameFunctionWarning(t *testing.T) {
 	}{
 		{"default", `match variable "default": a match variable named default runs default() in Python TTP`},
 		{"default | upper", `the variable gets the group default "None"`},
-		{`default("z")`, `runs default("z") in Python TTP, which looks the name up in its function table, and gottp does the same: it is read as {{ default | default("z") }}`},
-		{"set", "set() without a value"},
+		{`default("z")`, `runs default("z") in Python TTP, which looks the name up in its function table, and in gottp: the variable gets the group default default("z") gives; unlike a written default(), it doesn't change the variable's regex`},
+		{`equal("z")`, `runs equal("z") in Python TTP, which looks the name up in its function table, and in gottp: it runs equal("z") before the functions written after it`},
+		{`chain("cv")`, `it brings in the functions of the template variable it names, as a written chain("cv") does`},
+		{"set", "where gottp keeps matching the whole line"},
 		{"re", `the variable's regex is the text "re"`},
 		{"contains", "rejects every value"},
 		{"joinmatches", "joins the variable's matches"},
@@ -36,7 +38,7 @@ func TestNameFunctionWarning(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.variable, func(t *testing.T) {
-			ct := compileText(t, "<group name=\"g\">\nvrf {{ name }} rd {{ "+tt.variable+" }}\n</group>")
+			ct := compileText(t, "<vars>\ncv = \"upper\"\n</vars>\n<group name=\"g\">\nvrf {{ name }} rd {{ "+tt.variable+" }}\n</group>")
 			var got []string
 			for _, w := range ct.Warnings {
 				if strings.Contains(w, "looks the name up in its function table") {
@@ -95,6 +97,7 @@ func TestRepeatedVariable(t *testing.T) {
 		{`route {{ p }} via {{ hop }} or {{ hop | set("a") }}`, ""},
 		{`route {{ p }} via {{ hop | set("a") }} or {{ hop }}`, ""},
 		{`{{ x | set("a") }} {{ x }}`, ""},
+		{`{{ a }} {{ a }} {{ b | set("x") }}`, ""},
 		{"route {{ p }} via {{ hop }} {{ _exact_ }} {{ _exact_ }}", ""},
 		{"route {{ p }} via {{ hop }}", ""},
 	}

@@ -162,3 +162,49 @@ func TestDuplicateAttribute(t *testing.T) {
 		})
 	}
 }
+
+// TestChainNamedVariable compares {{ chain("v") }}, a variable named chain
+// written as a call (#779): TTP runs chain("v"), which brings in the
+// functions of template variable v, as {{ x | chain("v") }} does.
+func TestChainNamedVariable(t *testing.T) {
+	requirePythonTTP(t)
+	const data = "vrf red\n rd abc\nvrf blue\n rd 123\nvrf green\n rd xyz\n"
+	tmpl := func(cv, line string) string {
+		return "<vars>\ncv = \"" + cv + "\"\n</vars>\n<group name=\"g*\">\nvrf {{ name }}\n" + line + "\n</group>"
+	}
+	const rd = " rd {{ chain(\"cv\") }}"
+	tests := []struct {
+		name, template, data string
+	}{
+		{"chain_call_upper", tmpl("upper", rd), data},
+		{"chain_call_re", tmpl("re('DIGIT')", rd), data},
+		{"chain_call_pattern", tmpl("DIGIT", rd), data},
+		{"chain_call_contains", tmpl("contains('b')", rd), data},
+		{"chain_call_default", tmpl("default('zz')", rd), "vrf red\n rd abc\nvrf blue\n"},
+		{"chain_call_then_function", tmpl("upper", " rd {{ chain(\"cv\") | append(\"!\") }}"), data},
+		{"chain_call_missing_variable", tmpl("upper", " rd {{ chain(\"nope\") }}"), data},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			RunComparison(t, tt.name, tt.template, tt.data, nil, nil)
+		})
+	}
+	t.Run("chain_call_cycle", func(t *testing.T) {
+		runBothFail(t, "<vars>\ncv = \"chain('cw')\"\ncw = \"chain('cv')\"\n</vars>\n<group name=\"g*\">\nvrf {{ name }}\n"+rd+"\n</group>", data, "RecursionError")
+	})
+}
+
+// TestRepeatedVariableSetOnlyLine compares a line without text that
+// captures a variable twice and has an unconditional set() anywhere on it
+// (#781): TTP's get_regexes makes no regex for such a line, so nothing
+// fails.
+func TestRepeatedVariableSetOnlyLine(t *testing.T) {
+	for _, line := range []string{
+		"{{ a }} {{ a }} {{ b | set(\"x\") }}",
+		"{{ b | set(\"x\") }} {{ a }} {{ a }}",
+	} {
+		t.Run(line, func(t *testing.T) {
+			RunComparison(t, "repeated_set_only_line", "<group name=\"g*\">\n"+line+"\n x {{ q }}\n</group>", "r 1 2 3\n x 9\n", nil, nil)
+		})
+	}
+}

@@ -102,6 +102,12 @@ type MatchVariable struct {
 	// regex extensions of a written default() (#64) don't apply to it.
 	NameFunction bool
 
+	// NameCall is the variable's name as the template writes it when the
+	// name runs its function (see NameFunction): "default",
+	// `default("x")`, `chain("v")`. A chain() naming a variable is
+	// expanded in its place, so NameFunction is false for it.
+	NameCall string
+
 	// DefaultFallback is true when Pattern is the .*? the engine gives a
 	// default() variable with no pattern of its own (not a user re(".*?")).
 	DefaultFallback bool
@@ -896,9 +902,16 @@ func (e *Engine) parseVariableWithVars(variableStr string, vars map[string]inter
 		// function table (#779): {{ default }} runs default() with no
 		// arguments, {{ re("DIGIT") }} re("DIGIT"), before the functions
 		// written after it.
+		// {{ chain("v") }} brings in v's functions, as a written
+		// chain("v") does.
 		variable.Name = name
-		variable.Functions = append(variable.Functions, varName)
-		variable.NameFunction = true
+		variable.NameCall = varName
+		if cn, ok := chainName(varName); ok {
+			variable.Functions = append(variable.Functions, e.expandChain(cn, vars, nil)...)
+		} else {
+			variable.Functions = append(variable.Functions, varName)
+			variable.NameFunction = true
+		}
 	} else {
 		variable.Name = varName
 	}
@@ -979,7 +992,12 @@ func ChainCycle(inner string, vars map[string]interface{}) []string {
 		}
 		return nil
 	}
-	for _, f := range call.Split(strings.Join(parts[1:], "|")) {
+	fns := call.Split(strings.Join(parts[1:], "|"))
+	if head := strings.TrimSpace(parts[0]); call.Name(head) == "chain" {
+		// {{ chain("v") }}: the variable's name runs chain("v") (#779).
+		fns = append([]string{head}, fns...)
+	}
+	for _, f := range fns {
 		if name, ok := chainName(f); ok {
 			if c := walk(name, nil); c != nil {
 				return c
