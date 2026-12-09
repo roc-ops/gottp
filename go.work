@@ -1,0 +1,17 @@
+// Local builds, tests and CI use the working tree for both modules: the
+// gottp command (cmd/gottp, Go 1.25) builds against the engine in this
+// checkout, not a published gottp. `go install ...@version` and builds with
+// GOWORK=off ignore this file. editor/wasm is a module of its own (with a
+// replace) and builds with GOWORK=off.
+go 1.25.0
+
+use (
+	.
+	./cmd/gottp
+)
+
+// cmd/gottp/go.mod requires the gottp release it ships with, which isn't
+// tagged yet while it's developed, and the go command still reads that
+// version's go.mod. This points it at the working tree. When a release
+// changes the version cmd/gottp requires, change it here too.
+replace github.com/roc-ops/gottp v0.4.0 => ./
