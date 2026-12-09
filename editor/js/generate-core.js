@@ -193,10 +193,14 @@
     //    row group after a frame line led by a row of capitalised words
     //    is rows, not a header, when one of its cells is a value of its
     //    column in another row.
+    // 33: a variable named after a TTP function or indicator gets a
+    //    "_value" suffix ("default_value", "chain_value", #780).
     // 34: header cells that only share a stem ("State" and "Stats",
-    //    "Policy" and "Police") or are two forms of one word ("Prefix"
-    //    and "Prefixes", "Connect" and "Connected") are no near-synonyms
-    //    (#786); "State" and "Status" still are (STEM_RENAME).
+    //    "Policy" and "Police"), are two forms of one word ("Prefix" and
+    //    "Prefixes", "Drop" and "Dropped"), or one is a cut-short word on
+    //    no list ("Stat" and "Static", "Int" and "Internal") are no
+    //    near-synonyms (#786); a known short form still is (SHORT_FORM:
+    //    "Proto", "Addr", "Intf", "State" for "Status").
     const GENERATOR_VERSION = 'generate-core/34';
 
     // ------------------------------------------------------------ samples
@@ -6952,51 +6956,58 @@
             .filter(Boolean).map(w => (/^(?:no|num|number)$/.test(w) ? 'no' : w));
     }
 
-    // Header words that are words of their own, never a longer word cut
-    // short ("Mac" is no "Machine", "Port" no "Portal", #774 review).
-    const WHOLE_WORD = new Set(['mac', 'mode', 'port', 'type', 'name', 'time', 'date', 'line', 'link', 'area', 'list', 'host', 'user', 'card', 'slot',
-        'rate', 'load', 'cost', 'path', 'mask', 'role', 'info', 'hop', 'age', 'key', 'tag', 'set', 'vlan', 'auth', 'class', 'group', 'level', 'flag', 'peer',
-        'state', 'pass', 'test', 'temp', 'power', 'part', 'serial', 'speed', 'tunnel', 'route', 'trunk', 'local', 'interval', 'inter']);
+    // Known short forms of header words that are not their consonants
+    // (#786): a cut-short word or a rename that shares only a stem. A
+    // cut-short word on no list is no abbreviation: "Stat" may be
+    // "Status" or "Static", "Int" "Interface" or "Internal", "Mem"
+    // "Members" or "Memory", "Prefix" no "Prefixlen". The list holds
+    // short forms that head columns in the corpus for a word that heads
+    // them too, with one reading only.
+    const SHORT_FORM = new Map(Object.entries({
+        addr: 'address', proto: 'protocol', prot: 'protocol', stat: 'status', state: 'status',
+        int: 'interface', intf: 'interface', iface: 'interface', desc: 'description', descr: 'description',
+        prio: 'priority', ver: 'version', encap: 'encapsulation',
+    }));
 
-    // Words a column is renamed to that share only a stem with its old
-    // name (#786): both ways round.
-    const STEM_RENAME = new Map([['state', 'status'], ['status', 'state']]);
-
-    // Endings that make another form of a word, not a shorter word longer
-    // (#786): a plural ("es"), a past ("ed"), "ing", "er" and their
-    // plurals. (A plural "s" is one letter, no cut-short word already.)
+    // Endings that make another form of a word (#786): a plural ("es"), a
+    // past ("ed"), "ing", "er" and their plurals, after the word's last
+    // letter doubled or not ("Dropped", "Running"). (A plural "s" is one
+    // letter, no abbreviation already.)
     const INFLECTION = /^(?:es|ed|ing|ings|er|ers)$/;
+
+    /** inflected: l is s with an ending of another form of the word ("Prefixes", "Dropped"). */
+    function inflected(s, l) {
+        if (!l.startsWith(s)) return false;
+        const rest = l.slice(s.length);
+        return INFLECTION.test(rest) || (rest[0] === s[s.length - 1] && INFLECTION.test(rest.slice(1)));
+    }
 
     /** consonants: a word's consonants in order, a doubled one once, "ck" as "k" ("packets" → pkts). */
     const consonants = w => w.replace(/ck/g, 'k').replace(/(.)\1+/g, '$1').replace(/[aeiouy]/g, '');
 
     /**
-     * abbreviates: s is l shortened (#763, #774 review): l's first letters
-     * (three at least, two or more letters short of l, s no word of its
-     * own: "Addr", "Proto", "Stat"; not "Mode" for "Model", "Mac" for
-     * "Machine"); or l's consonants, all of them, in order, from the same
-     * first letter, three letters at least and two or more short of l
-     * ("Dplx", "Pkts",
-     * "Rcvd", "Cnt" for "Count"; not "Cnt" for "Content", "Prt" for
-     * "Priority", "Prts" for "Parts", #775); or a known rename of it
-     * (STEM_RENAME: "State" and "Status"). Two words that only share a
-     * stem are two words ("State" and "Stats", "Policy" and "Police",
-     * "Channel" and "Change", #786), and so are two forms of one word, l
-     * s with an ending (INFLECTION: "Prefix" and "Prefixes", "Connect"
-     * and "Connected", "Count" and "Counter"): a count of prefixes is no
-     * prefix, so nothing tells such a rename from another column.
+     * abbreviates: s is l shortened (#763, #774 review, #786): a known
+     * short form of l (SHORT_FORM: "Addr", "Proto", "Stat", "Intf", and
+     * "State" for "Status"); or l's consonants, all of them, in order,
+     * from the same first letter, three letters at least and two or more
+     * short of l ("Dplx", "Pkts", "Rcvd", "Cnt" for "Count"; not "Cnt"
+     * for "Content", "Prt" for "Priority", "Prts" for "Parts", #775).
+     * Never another form of the word (inflected: "Prefix" and "Prefixes",
+     * "Connect" and "Connected", "Drop" and "Dropped"): a count of
+     * prefixes is no prefix, and nothing tells such a rename from another
+     * column. Any other cut-short word, or a word that only shares a stem
+     * ("State" and "Stats", "Policy" and "Police", "Stat" and "Static"),
+     * is another word.
      */
     function abbreviates(s, l) {
-        let p = 0;
-        while (p < s.length && p < l.length && s[p] === l[p]) p++;
-        if (p < s.length && p < l.length && STEM_RENAME.get(s) === l) return true;
-        if (s.length < 2 || s.length >= l.length || s[0] !== l[0]) return false;
-        if (p === s.length) return s.length >= 3 && l.length - s.length >= 2 && !WHOLE_WORD.has(s) && !INFLECTION.test(l.slice(p));
+        if (inflected(s, l)) return false;
+        if (SHORT_FORM.get(s) === l) return true;
+        if (s.length < 3 || l.length - s.length < 2 || s[0] !== l[0] || l.startsWith(s)) return false;
         // (Two letters short at least: "Prts" may be "Parts" or "Ports",
         // #775.)
         // (Three letters at least: "Rt" may be "Root", "Rate" or "Route",
         // #783 review.)
-        return s.length >= 3 && l.length - s.length >= 2 && consonants(s) === consonants(l);
+        return consonants(s) === consonants(l);
     }
 
     /**

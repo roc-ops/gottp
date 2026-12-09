@@ -1,9 +1,11 @@
 // Tests for the Generate heuristic (#786): a header cell renamed by place
-// across samples only to a real abbreviation or a known rename of it. Two
+// across samples only to a known short form of it ("Proto", "Addr",
+// "Intf", "State" for "Status") or its consonants ("Dplx", "Pkts"). Two
 // words that only share a stem ("State" and "Stats", "Policy" and
-// "Police"), or two forms of one word ("Prefix" and "Prefixes", "Connect"
-// and "Connected") are two columns: gate 1 fails rather than pass with one
-// column's values under the other's name.
+// "Police"), two forms of one word ("Prefix" and "Prefixes", "Drop" and
+// "Dropped") and a cut-short word on no list ("Stat" and "Static", "Int"
+// and "Internal", "Prefix" and "Prefixlen") are two columns: gate 1 fails
+// rather than pass with one column's values under the other's name.
 // Run from the repo root:
 //   node --test editor/test/*.test.js
 // Every sample is invented: documentation IPs and made-up names.
@@ -74,23 +76,38 @@ const SPLIT = [
     ['Prefix  ', 'Prefixes', ['24', '30'], ['120', '8']],
     ['Connect  ', 'Connected', ['yes', 'no'], ['no', 'yes']],
     ['Rt  ', 'Root', ['100', '200'], ['1', '2']],
+    // (Review of #790: a last letter doubled before the ending, a
+    // cut-short word on no list, a word with another word after it.)
+    ['Drop   ', 'Dropped', ['900', '12'], ['3', '40']],
+    ['Rx Drop   ', 'Rx Dropped', ['900', '12'], ['3', '40']],
+    ['Permit   ', 'Permitted', ['yes', 'no'], ['no', 'yes']],
+    ['Run    ', 'Running', ['yes', 'no'], ['no', 'yes']],
+    ['Stat  ', 'Static', ['yes', 'no'], ['no', 'yes']],
+    ['Mem    ', 'Members', ['4', '8'], ['12', '2']],
+    ['Int     ', 'Internal', ['yes', 'no'], ['no', 'yes']],
+    ['Prefix   ', 'Prefixlen', ['24', '30'], ['120', '8']],
+    ['Hold    ', 'Holddown', ['180', '90'], ['30', '15']],
 ];
 
-test('no near-synonyms: a shared stem, two forms of one word, a two-letter consonant form (#786)', () => {
+test('no near-synonyms: a shared stem, two forms of one word, a cut-short word on no list, a two-letter consonant form (#786)', () => {
     for (const [a, b] of [
         ...SPLIT.map(x => [x[0].trim(), x[1].trim()]),
         ['Count', 'Counter'], ['Pass', 'Passed'], ['Match', 'Matches'], ['Route', 'Routing'], ['Neighbor State', 'Neighbor Stats'],
         ['Rt', 'Rate'], ['Rt', 'Route'],
+        ['Stop', 'Stopped'], ['Plan', 'Planned'], ['Ship', 'Shipping'], ['Conn', 'Connected'], ['Stat', 'Statistics'], ['Act', 'Active'],
+        ['Over', 'Overrun'], ['Pref', 'Prefix'], ['Mod', 'Module'], ['Temp', 'Temperature'],
     ]) {
         assert.equal(nearSynonyms(a, b), false, `${a} / ${b}`);
         assert.equal(nearSynonyms(b, a), false, `${b} / ${a}`);
     }
 });
 
-test('still near-synonyms: a cut-short word, a consonant form, a known rename, a lone "ID", one family (#786 guard)', () => {
+test('still near-synonyms: a known short form, a consonant form, a known rename, a lone "ID", one family (#786 guard)', () => {
     for (const [a, b] of [
         ['Proto', 'Protocol'], ['Dplx', 'Duplex'], ['Cnt', 'Count'], ['State', 'Status'], ['Pkts', 'Packets'], ['Rcvd', 'Received'],
         ['VLAN', 'VLAN-ID'], ['Main IP', 'Primary IP'], ['Addr', 'Address'], ['Stat', 'Status'], ['Port State', 'Port Status'],
+        ['Intf', 'Interface'], ['Int', 'Interface'], ['Descr', 'Description'], ['Prio', 'Priority'], ['Ver', 'Version'], ['Prot', 'Protocol'],
+        ['Encap', 'Encapsulation'], ['Pwr', 'Power'], ['Msg', 'Message'], ['Avg', 'Average'], ['Dest', 'Destination'],
     ]) {
         assert.equal(nearSynonyms(a, b), true, `${a} / ${b}`);
         assert.equal(nearSynonyms(b, a), true, `${b} / ${a}`);
@@ -98,7 +115,7 @@ test('still near-synonyms: a cut-short word, a consonant form, a known rename, a
 });
 
 for (const [ca, cb, va, vb] of SPLIT) {
-    test(`a one-cell rename at the same widths by a shared stem or another form of the word never passes with wrong values: ${ca.trim()} against ${cb.trim()} (#786)`, withEngine(async (t, bridge) => {
+    test(`a one-cell rename at the same widths by a shared stem, another form of the word or a cut-short word on no list never passes with wrong values: ${ca.trim()} against ${cb.trim()} (#786)`, withEngine(async (t, bridge) => {
         const { tpl, r } = await run(bridge, twoSamples(ca, cb, va, vb));
         if (!r.gate1.passed) return;
         // (Gate 1 may pass only with each sample's values under its own
