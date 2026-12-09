@@ -540,10 +540,30 @@ test('a second header with an extra empty column never reads its rows with a wro
     const tpl = gc.heuristicTemplate(samples);
     const r = await run(bridge, samples, tpl);
     if (!r.gate1.passed) return;
-    r.samples.forEach(s => records(s.output, 'name').forEach(rec => {
-        const v = rec.poe_priority === undefined ? rec.poe_voltage_poe_priority : rec.poe_priority;
-        assert.ok([10, 11, 12].includes(v), JSON.stringify(rec));
-    }));
+    // (Each record is its own row's, matched by name, whatever group it
+    // is under: every field there, the priority under either name, the
+    // "#" under the one name left.)
+    const truth = [
+        [['port2', 0, 10], ['port3', 1, 12], ['port4', 2, 10], ['port5', 3, 11]],
+        [['port2', 0, 10], ['port3', 1, 12], ['port4', 2, 10]],
+    ];
+    r.samples.forEach((s, i) => {
+        const seen = new Set();
+        records(s.output, 'name').forEach(rec => {
+            const row = truth[i].find(([n]) => n === rec.name);
+            assert.ok(row, `sample ${i}: a record of no row: ${JSON.stringify(rec)}\n${tpl}`);
+            const [, index, prio] = row;
+            const pk = 'poe_priority' in rec ? 'poe_priority' : 'poe_voltage_poe_priority';
+            const rest = Object.keys(rec).filter(k => !['name', 'poe_out', pk, 'power_cycle_ping_enabled', 'power_cycle_interval'].includes(k));
+            assert.equal(rest.length, 1, `sample ${i}: ${JSON.stringify(rec)}\n${tpl}`);
+            assert.deepEqual(
+                [rec.poe_out, rec[pk], rec.power_cycle_ping_enabled, rec.power_cycle_interval, rec[rest[0]]].map(String),
+                ['auto-on', prio, 'no', 'none', index].map(String),
+                `sample ${i}: ${JSON.stringify(rec)}\n${tpl}`);
+            seen.add(rec.name);
+        });
+        assert.equal(seen.size, truth[i].length, `sample ${i}: rows missing\n${tpl}`);
+    });
 }));
 
 // ------------------------------------------------- review 3 of #753
