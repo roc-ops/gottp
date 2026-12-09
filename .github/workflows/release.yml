@@ -33,11 +33,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: build and release
+  # Builds, checks and uploads; read-only, so a pull request's dry run gets
+  # no write token.
+  build:
+    name: build and check
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,7 +52,8 @@ jobs:
         with:
           go-version: "1.25"
           check-latest: true
-          cache-dependency-path: cmd/gottp/go.sum
+          # No module or build cache: a release is built from scratch.
+          cache: false
 
       - name: Find the version
         id: version
@@ -127,6 +130,8 @@ jobs:
       - name: Release notes
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          # The tag, or on a dry run the commit.
+          REF: ${{ github.event_name == 'push' && github.ref_name || github.event.pull_request.head.sha || github.sha }}
         run: |
           notes="$RUNNER_TEMP/dist/RELEASE_NOTES.md"
           awk -v h="## [$VERSION]" '
@@ -134,6 +139,11 @@ jobs:
             on && /^## \[/ { exit }
             on { print }
           ' CHANGELOG.md > "$notes"
+          # Relative links (docs/PARSER_LIBRARY.md) don't resolve on the
+          # release page: point them at the files at this commit.
+          base="https://github.com/$GITHUB_REPOSITORY/blob/$REF"
+          sed -E "s|\]\((\./)?([^)#:][^):]*)\)|](${base}/\2)|g" "$notes" > "$notes.tmp"
+          mv "$notes.tmp" "$notes"
           if ! grep -q '[^[:space:]]' "$notes"; then
             if [[ "$GITHUB_EVENT_NAME" == push ]]; then
               echo "::error file=CHANGELOG.md::no '## [$VERSION]' section"
@@ -158,8 +168,7 @@ jobs:
           fi
           .github/scripts/release-sum.sh "$VERSION"
 
-      - name: Upload the dry run's archives
-        if: github.event_name != 'push'
+      - name: Upload the archives
         uses: actions/upload-artifact@v4
         with:
           name: gottp_${{ steps.version.outputs.version }}
@@ -167,15 +176,47 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+  # Creates the GitHub release, on a release tag only: the one job with a
+  # write token.
+  release:
+    name: release
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gottp_${{ needs.build.outputs.version }}
+          path: dist
+
+      # The title is "vX.Y.Z — <subject>", as earlier releases were titled,
+      # the subject being the first line of the annotated tag's message
+      # (git tag -a vX.Y.Z -m "vX.Y.Z: <subject>"); just "vX.Y.Z" for a
+      # lightweight tag.
       - name: Create the release
-        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd "$RUNNER_TEMP/dist"
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq 'select(.object.type == "tag") | .object.sha')"
+          subject=""
+          if [[ -n "$sha" ]]; then
+            subject="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.message' | head -n 1)"
+            # "vX.Y.Z: <subject>", as v0.3.0's tag message was, gives the same title.
+            subject="${subject#"$GITHUB_REF_NAME: "}"
+            subject="${subject#"$GITHUB_REF_NAME — "}"
+          fi
+          title="$GITHUB_REF_NAME"
+          if [[ -n "$subject" ]]; then title="$GITHUB_REF_NAME — $subject"; fi
+          echo "title: $title"
+          cd dist
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
-            --title "gottp $GITHUB_REF_NAME" \
+            --title "$title" \
             --notes-file RELEASE_NOTES.md \
             gottp_* SHA256SUMS

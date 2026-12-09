@@ -59,6 +59,7 @@ gottp parser new --platform "Cisco IOS" --version 17.9 \
 # add real output as a sample
 gottp sample add cisco-ios/17-9/show-ip-interface-brief ../sample1.txt --version 17.9 --asserted
 
+gottp schema infer cisco-ios/17-9/show-ip-interface-brief   # writes the schema gate 2 checks every value against
 gottp approve cisco-ios/17-9/show-ip-interface-brief   # shows the output, asks you first
 gottp test                                             # run on every change, or in CI
 ```

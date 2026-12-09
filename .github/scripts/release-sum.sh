@@ -13,9 +13,10 @@
 # (default HEAD) there as VERSION and cmd/gottp/VERSION, and has the go
 # command fetch the root module from that clone exactly as it fetches from
 # GitHub (git, GOPROXY=direct for this module only). It then:
-#   - compares the hashes with cmd/gottp/go.sum at COMMIT (with --fix, runs
-#     go mod tidy in the working tree's cmd/gottp instead, against the
-#     tagged clone: commit the result and run the script again on it);
+#   - compares the hashes with cmd/gottp/go.sum at COMMIT (with --fix, which
+#     needs COMMIT to be HEAD, runs go mod tidy in the working tree's
+#     cmd/gottp instead, against the tagged clone: commit the result and run
+#     the script again on the new commit);
 #   - runs `go install github.com/roc-ops/gottp/cmd/gottp@VERSION` and checks
 #     that `gottp version` reports VERSION.
 # Nothing is pushed, and your module cache isn't touched (a temporary one is
@@ -40,6 +41,10 @@ commit="${args[1]:-HEAD}"
 mod=github.com/roc-ops/gottp
 top="$(git rev-parse --show-toplevel)"
 rev="$(git -C "$top" rev-parse --verify "$commit^{commit}")"
+if [[ $fix -eq 1 && "$rev" != "$(git -C "$top" rev-parse HEAD)" ]]; then
+	echo "--fix writes cmd/gottp/go.sum in the working tree, which is at $(git -C "$top" rev-parse --short HEAD), not ${rev:0:12}: check out $commit first" >&2
+	exit 2
+fi
 
 tmp="$(mktemp -d)"
 cleanup() { chmod -R u+w "$tmp" 2>/dev/null || true; rm -rf "$tmp"; }

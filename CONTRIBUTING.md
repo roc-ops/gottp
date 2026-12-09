@@ -83,7 +83,8 @@ Use the version of the release the checkout is at: the stamp tells everyone whic
 `editor/wasm` is its own module too. Its WebAssembly bridge to the engine (`editor/wasm/bridge`) has no `syscall/js`, so its tests run on the host; the editor's library stores and safe-DOM helpers have Node tests (Node 22, no npm packages):
 
 ```bash
-cd editor/wasm && go test -race ./bridge/... && GOOS=js GOARCH=wasm go vet ./...
+# editor/wasm isn't in the root go.work: GOWORK=off
+(cd editor/wasm && GOWORK=off go test -race ./bridge/... && GOWORK=off GOOS=js GOARCH=wasm go vet ./...)
 node --test editor/test/*.test.js   # from the repo root
 ```
 
@@ -105,14 +106,13 @@ make -C editor wasm GOTTP_VERSION=v0.5.0
 
 ### Releasing
 
-A release is two tags on the same commit: `vX.Y.Z` (the root module) and `cmd/gottp/vX.Y.Z` (the command's module). Before tagging:
+A release is two tags on the same commit of `main`: `vX.Y.Z` (the root module) and `cmd/gottp/vX.Y.Z` (the command's module).
 
-1. In `cmd/gottp/go.mod`, require `github.com/roc-ops/gottp vX.Y.Z`, and change the version in the root `go.work`'s `replace` to match.
-2. Turn `## [Unreleased]` into `## [vX.Y.Z] - <date>` in `CHANGELOG.md`: the release notes are that section.
-3. On the commit to tag, run `.github/scripts/release-sum.sh vX.Y.Z`. `cmd/gottp/go.sum` must hold the hash of the root module as tagged; the root module's zip leaves out `cmd/gottp`, so the hash can be computed first. The script tags a local clone, checks the hash, and runs `go install github.com/roc-ops/gottp/cmd/gottp@vX.Y.Z` against it. If the hash is missing or stale, `--fix` updates `cmd/gottp/go.sum`: commit that (it doesn't change the root module's hash) and run the script again on the new commit.
-4. Push both tags. The root tag runs `.github/workflows/release.yml` (binaries for Linux, macOS and Windows on amd64 and arm64, `SHA256SUMS`, the GitHub release) and the Pages deploy; `cmd/gottp/vX.Y.Z` runs neither.
+1. In a pull request: in `cmd/gottp/go.mod`, require `github.com/roc-ops/gottp vX.Y.Z`, and change the version in the root `go.work`'s `replace` to match; turn `## [Unreleased]` into `## [vX.Y.Z] - <date>` in `CHANGELOG.md` (the release notes are that section).
+2. `cmd/gottp/go.sum` must hold the hash of the root module as tagged. The root module's zip leaves out `cmd/gottp`, so the hash can be computed before tagging, but it covers every other file: any commit to the root module changes it. On the commit to tag, run `.github/scripts/release-sum.sh vX.Y.Z`: it tags a local clone, checks the hash and runs `go install github.com/roc-ops/gottp/cmd/gottp@vX.Y.Z` against it. If the hash is stale, `--fix` (on a branch checked out at that commit) updates `cmd/gottp/go.sum`; merge that change through a pull request (it doesn't change the root module's hash) and run the script again on the merge commit.
+3. Tag the commit the script passed, with annotated tags, and push both at once: `git push --atomic origin cmd/gottp/vX.Y.Z vX.Y.Z`. The root tag runs `.github/workflows/release.yml` (binaries for Linux, macOS and Windows on amd64 and arm64, `SHA256SUMS`, the GitHub release, titled from the tag message's first line) and the Pages deploy; `cmd/gottp/vX.Y.Z` runs neither.
 
-The release workflow runs as a dry run (archives as a workflow artifact, no release) by hand or on a pull request that changes it, `go.work` or `cmd/gottp/go.mod`/`go.sum`.
+The release workflow runs as a dry run (archives as a workflow artifact, no release, read-only) by hand or on a pull request that changes it, the script, `go.work` or `cmd/gottp/go.mod`/`go.sum`.
 
 ### Comparison Tests
 

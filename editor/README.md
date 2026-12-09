@@ -513,10 +513,10 @@ node --test editor/test/*.test.js
 Without `editor/gottp.wasm` the tests that run the real engine are skipped and say how to build it; with `CI` set, they fail instead.
 
 The WebAssembly bridge's engine calls (`wasm/bridge`) are plain Go and test on
-the host:
+the host (`editor/wasm` is a module of its own, outside the root `go.work`):
 
 ```bash
-cd editor/wasm && go test ./bridge/
+cd editor/wasm && GOWORK=off go test ./bridge/
 ```
 
 ### Parser libraries
