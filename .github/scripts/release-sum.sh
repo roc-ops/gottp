@@ -83,7 +83,11 @@ have="$(git -C "$top" show "$rev:cmd/gottp/go.sum" | grep -E "^$mod $version(/go
 if [[ "$have" != "$want" ]]; then
 	if [[ $fix -eq 1 ]]; then
 		# go mod tidy, in this environment, fetches the root module from the
-		# clone and writes go.sum as the go command does.
+		# clone and writes go.sum as the go command does. It refuses a stale
+		# hash, so the old lines go first.
+		f="$top/cmd/gottp/go.sum"
+		grep -vE "^$mod $version(/go.mod)? " "$f" >"$f.new" || true
+		mv "$f.new" "$f"
 		(cd "$top/cmd/gottp" && go mod tidy)
 		echo "Updated cmd/gottp/go.sum (git diff shows it): commit it, then run this script again on that commit."
 		exit 1
