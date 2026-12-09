@@ -313,3 +313,93 @@ test('a label with a list word but no name after it stays a label: "Access list 
     assert.equal(r.gate1.passed, true, tpl);
     assert.deepEqual(r.samples.map(s => scalars(s.output).find(x => x.field === 'access_list_count')?.value), ['4', '7'], tpl);
 }));
+
+// ---------------------------------------------- review 1 of #774 (#763)
+
+test('no near-synonyms: a shared word with another content word apart, a side said another way, a word that only starts like another (#774 review)', () => {
+    for (const [a, b] of [
+        ['RxPkts', 'RxBytes'], ['PfxRcd', 'PfxSnt'], ['Native Vlan', 'Voice Vlan'], ['Hello Timer', 'Dead Timer'],
+        ['Accepted Prefixes', 'Rejected Prefixes'], ['CRC Errors', 'Frame Errors'], ['Partner Port', 'Port'], ['Upstream Port', 'Port'],
+        ['State', 'Statistics'], ['Mode', 'Model'], ['Mac', 'Machine'], ['Cnt', 'Content'],
+    ]) {
+        assert.equal(nearSynonyms(a, b), false, `${a} / ${b}`);
+        assert.equal(nearSynonyms(b, a), false, `${b} / ${a}`);
+    }
+    // (Still near-synonyms: one family, a shared "No" or "ID", a real
+    // abbreviation.)
+    for (const [a, b] of [['Main IP', 'Primary IP'], ['Main', 'Primary'], ['RingNo', 'BridgeNo'], ['VLAN', 'VLAN-ID'], ['Cnt', 'Count'], ['Stat', 'Status']]) {
+        assert.equal(nearSynonyms(a, b), true, `${a} / ${b}`);
+    }
+});
+
+for (const [ca, cb, va, vb] of [
+    ['RxPkts ', 'RxBytes', ['1200', '3400'], ['98000', '76000']],
+    ['PfxRcd ', 'PfxSnt ', ['12', '40'], ['7', '9']],
+    ['Native Vlan', 'Voice Vlan ', ['10', '20'], ['110', '120']],
+    ['Hello Timer', 'Dead Timer ', ['10', '5'], ['40', '20']],
+    ['Accepted Prefixes', 'Rejected Prefixes', ['12', '40'], ['3', '1']],
+    ['CRC Errors', 'Frame Errors', ['4', '0'], ['9', '2']],
+    ['Partner Port ', 'Port         ', ['Gi0/9', 'Gi0/8'], ['Gi0/3', 'Gi0/4']],
+    ['Upstream Port', 'Port         ', ['Gi0/9', 'Gi0/8'], ['Gi0/3', 'Gi0/4']],
+    ['State     ', 'Statistics', ['1', '2'], ['30', '40']],
+    ['Mode ', 'Model', ['1', '2'], ['30', '40']],
+    ['Cnt    ', 'Content', ['1', '2'], ['30', '40']],
+]) {
+    test(`a one-cell rename at the same widths to no near-synonym splits, end to end: ${ca.trim()} against ${cb.trim()} (#774 review)`, withEngine(async (t, bridge) => {
+        const w = Math.max(ca.length, cb.length) + 2;
+        const na = ca.trim().toLowerCase().replace(/\W+/g, '_');
+        const nb = cb.trim().toLowerCase().replace(/\W+/g, '_');
+        const row = (p, v) => `${p.padEnd(10)}${'up'.padEnd(8)}${v.padEnd(w)}`.trimEnd();
+        const samples = [
+            sample('a', [`${'Name'.padEnd(10)}${'Link'.padEnd(8)}${ca.padEnd(w)}`.trimEnd(), row('edge-a', va[0]), row('edge-b', va[1])]),
+            sample('b', [`${'Name'.padEnd(10)}${'Link'.padEnd(8)}${cb.padEnd(w)}`.trimEnd(), row('edge-c', vb[0]), row('edge-d', vb[1])]),
+        ];
+        const { tpl, r } = await run(bridge, samples);
+        const num = v => (/^\d+$/.test(v) ? Number(v) : v);
+        noSilentWrong(r, [
+            va.map((v, i) => ({ name: `edge-${'ab'[i]}`, link: 'up', [na]: num(v) })),
+            vb.map((v, i) => ({ name: `edge-${'cd'[i]}`, link: 'up', [nb]: num(v) })),
+        ], 'name', tpl);
+    }));
+}
+
+test('Main IP and Primary IP are one family at the same widths: one column, every address under main_ip (#774 review guard)', withEngine(async (t, bridge) => {
+    const samples = [
+        sample('a', ['Name      Main IP       Link', 'edge-a    192.0.2.1     up', 'edge-b    192.0.2.2     down']),
+        sample('b', ['Name      Primary IP    Link', 'edge-c    198.51.100.1  up', 'edge-d    198.51.100.2  down']),
+    ];
+    const { tpl, r } = await run(bridge, samples);
+    assert.equal(r.gate1.passed, true, tpl);
+    assert.deepEqual(r.samples.flatMap(s => records(s.output, 'name').map(x => x.main_ip)), ['192.0.2.1', '192.0.2.2', '198.51.100.1', '198.51.100.2'], tpl);
+}));
+
+test('a first "|" row of lower-case words over rows is a row, never a header that drops it (#774 review)', withEngine(async (t, bridge) => {
+    for (const lines of [
+        ['| default    | via | blackhole |', '| 192.0.2.0  | 24  | Gi0/1     |', '| 198.51.100.0 | 25 | Gi0/2   |'],
+        ['| mgmt  | enabled | auto |', '| eth0  | 1000    | full |', '| eth1  | 100     | half |'],
+        ['| alice | admin | never |', '| bob   | ops   | 2026-01-05 |', '| carol | dev   | 2026-02-11 |'],
+    ]) {
+        const { tpl, r } = await run(bridge, [sample('a', lines)]);
+        const first = lines[0].split('|')[1].trim();
+        const names = [...tpl.matchAll(/\{\{ (\w+)/g)].map(m => m[1]);
+        assert.ok(!names.includes(first), tpl);
+        if (r.gate1.passed) assert.ok(scalars(r.samples[0].output).some(x => x.value === first), `${tpl}\n${JSON.stringify(r.samples[0].output)}`);
+    }
+}));
+
+test('two unframed "|" tables split by a frame line: each header heads its own rows (#774 review)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        '| Port   | Speed | Status |',
+        '| Gi0/1  | 1000  | up     |',
+        '| Gi0/2  | 100   | down   |',
+        '+--------+-------+--------+',
+        '| Vlan   | Name  | Ports  |',
+        '| 10     | users | Gi0/1  |',
+        '| 20     | voice | Gi0/2  |',
+    ])];
+    const { tpl, r } = await run(bridge, samples);
+    const out = r.samples[0].output;
+    // (No vlan row read as a port: port "10", speed "users".)
+    for (const rec of records(out, 'port')) assert.ok(/^Gi/.test(rec.port), `${tpl}\n${JSON.stringify(out)}`);
+    if (r.gate1.passed) assert.deepEqual(records(out, 'vlan').map(x => String(x.vlan)), ['10', '20'], `${tpl}\n${JSON.stringify(out)}`);
+}));

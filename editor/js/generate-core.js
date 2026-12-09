@@ -177,7 +177,8 @@
     // 31: values that passed gate 1 under another column's name or with
     //    fields named from values (#763, #770 items 1, 3, 4): a header
     //    cell renamed by place only to a near-synonym (nearSynonyms:
-    //    a shared word or an abbreviation, no word that says a side apart),
+    //    a shared word and no other content word, or an abbreviation; no
+    //    word that says a side apart),
     //    and "less said" never drops such a word ("port" for "Remote
     //    Port"); an unframed "|" header row heads its rows; a dot-leader
     //    label may start with a word of letters, digits and letters
@@ -4361,6 +4362,10 @@
                 // two frame lines in a row, or a frame whose columns are
                 // not t's.
                 const broken = (t, s) => {
+                    // (An unframed header after a frame line starts a
+                    // table of its own: "| Vlan | Name | Ports |" after
+                    // "| Port | Speed | Status |" rows, #774 review.)
+                    if (s.unframed) return true;
                     const prev = t.rows.length ? t.rows[t.rows.length - 1] : t.header[t.header.length - 1];
                     const between = block.slice(block.indexOf(prev) + 1, block.indexOf(s.rows[0]));
                     const cols = L => [...L.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
@@ -4434,13 +4439,15 @@
                     // (Three columns at least, a digit in the rows: a
                     // two-column block may be labels and values, "| Key
                     // Status | Generated |" over "| Key Fingerprint [MD5]
-                    // | 1a:1d:… |".)
+                    // | 1a:1d:… |". A capital starting each cell: "|
+                    // default | via | blackhole |" or "| mgmt | enabled |
+                    // auto |" over rows is a row, #774 review.)
                     if (s.rows.length < 2 || s.n < 3 || (k > 0 && !framed(segs[k - 1], s))) continue;
                     if (!s.rows.slice(1).some(L => L.pipeRow.cells.some(c => /\d/.test(c.value)))) continue;
                     const top = s.rows[0].pipeRow.cells;
-                    if (!top.every(c => /^[A-Za-z][A-Za-z .()/_-]*$/.test(c.value) && /[A-Za-z]{2}/.test(c.value))) continue;
+                    if (!top.every(c => /^[A-Z][A-Za-z .()/_-]*$/.test(c.value) && /[A-Za-z]{2}/.test(c.value))) continue;
                     if (s.rows.slice(1).some(L => L.pipeRow.cells.some((c, q) => c.value !== '' && shape(c.value) === shape(top[q].value)))) continue;
-                    const head = { n: s.n, rows: [s.rows[0]] };
+                    const head = { n: s.n, rows: [s.rows[0]], unframed: true };
                     const rest = { n: s.n, rows: s.rows.slice(1), under: head };
                     segs.splice(k, 1, head, rest);
                     if (!heads(head, k)) segs.splice(k, 2, s);
@@ -6891,12 +6898,12 @@
      * word maps to its family; words of one family say the same.
      */
     const SIDE_WORD = new Map(Object.entries({
-        in: 'in', input: 'in', inbound: 'in', ingress: 'in', rx: 'in', rcv: 'in', rcvd: 'in', recv: 'in', receive: 'in', received: 'in',
-        out: 'out', output: 'out', outbound: 'out', egress: 'out', tx: 'out', xmit: 'out', xmt: 'out', transmit: 'out', transmitted: 'out', send: 'out', sent: 'out',
+        in: 'in', input: 'in', inbound: 'in', ingress: 'in', rx: 'in', rcv: 'in', rcvd: 'in', rcd: 'in', recv: 'in', receive: 'in', received: 'in',
+        out: 'out', output: 'out', outbound: 'out', egress: 'out', tx: 'out', xmit: 'out', xmt: 'out', transmit: 'out', transmitted: 'out', send: 'out', sent: 'out', snt: 'out',
         src: 'src', source: 'src', from: 'src',
         dst: 'dst', dest: 'dst', destination: 'dst', to: 'dst',
         local: 'local', loc: 'local', near: 'local', self: 'local', own: 'local',
-        remote: 'remote', rem: 'remote', rmt: 'remote', far: 'remote', peer: 'remote', neighbor: 'remote', neighbour: 'remote', nbr: 'remote',
+        remote: 'remote', rem: 'remote', rmt: 'remote', far: 'remote', peer: 'remote', neighbor: 'remote', neighbour: 'remote', nbr: 'remote', partner: 'remote', upstream: 'remote',
         up: 'up', down: 'down',
         min: 'min', minimum: 'min', max: 'max', maximum: 'max', avg: 'avg', average: 'avg', mean: 'avg',
         low: 'low', lo: 'low', lower: 'low', high: 'high', hi: 'high', upper: 'high',
@@ -6915,40 +6922,56 @@
     /**
      * cellWords: a header cell's words, lowercase: split at spaces,
      * punctuation and a lowercase letter before a capital ("RingNo",
-     * "RxPkts"); "#", "No", "Num", "Nbr" and "Number" are one word.
+     * "RxPkts"); "#", "No", "Num" and "Number" are one word ("Nbr" is
+     * a neighbor, SIDE_WORD).
      */
     function cellWords(cell) {
         return cell.replace(/#/g, ' no ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/)
             .filter(Boolean).map(w => (/^(?:no|num|number)$/.test(w) ? 'no' : w));
     }
 
+    // Header words that are words of their own, never a longer word cut
+    // short ("Mac" is no "Machine", "Port" no "Portal", #774 review).
+    const WHOLE_WORD = new Set(['mac', 'mode', 'port', 'type', 'name', 'time', 'date', 'line', 'link', 'area', 'list', 'host', 'user', 'card', 'slot',
+        'rate', 'load', 'cost', 'path', 'mask', 'role', 'info', 'hop', 'age', 'key', 'tag', 'set', 'vlan', 'auth', 'class', 'group', 'level', 'flag', 'peer',
+        'state', 'pass', 'test', 'temp', 'power', 'part', 'serial', 'speed', 'tunnel', 'route', 'trunk', 'local', 'interval', 'inter']);
+
+    /** consonants: a word's consonants in order, a doubled one once, "ck" as "k" ("packets" → pkts). */
+    const consonants = w => w.replace(/ck/g, 'k').replace(/(.)\1+/g, '$1').replace(/[aeiouy]/g, '');
+
     /**
-     * abbreviates: s is l shortened (#763): l's first letters (three at
-     * least: "Addr", "Stat"), or l's letters in order from its first to its
-     * last ("Dplx", "Pkts", "Rcvd"); or the two share a stem of four
-     * letters at least and three quarters of s ("State" and "Status").
-     * "Prt" is no "Priority", "In" no "Index", "Channel" no "Change".
+     * abbreviates: s is l shortened (#763, #774 review): l's first letters
+     * (three at least, two or more letters short of l, s no word of its
+     * own: "Addr", "Proto", "Stat"; not "Mode" for "Model", "Mac" for
+     * "Machine"); or l's consonants, all of them, in order, from the same
+     * first letter ("Dplx", "Pkts", "Rcvd", "Cnt" for "Count"; not "Cnt"
+     * for "Content", "Prt" for "Priority"); or the two part after a stem
+     * of four letters at least, three quarters of the shorter, their
+     * lengths two letters apart at most ("State" and "Status"; not
+     * "Statistics", "Channel" and "Change").
      */
     function abbreviates(s, l) {
         let p = 0;
-        while (p < s.length && s[p] === l[p]) p++;
-        if (p >= 4 && p >= 0.75 * Math.min(s.length, l.length)) return true;
+        while (p < s.length && p < l.length && s[p] === l[p]) p++;
+        if (p < s.length && p < l.length && p >= 4 && p >= 0.75 * Math.min(s.length, l.length) && Math.abs(s.length - l.length) <= 2) return true;
         if (s.length < 2 || s.length >= l.length || s[0] !== l[0]) return false;
-        if (s.length >= 3 && l.startsWith(s)) return true;
-        if (s[s.length - 1] !== l[l.length - 1]) return false;
-        let i = 0;
-        for (const c of l) if (c === s[i]) i++;
-        return i === s.length;
+        if (p === s.length) return s.length >= 3 && l.length - s.length >= 2 && !WHOLE_WORD.has(s);
+        return consonants(s) === consonants(l);
     }
 
     /**
      * nearSynonyms: two header cells may name one column renamed in another
      * software version (#763, owner's rule): they share a word ("Main IP"
-     * and "Primary IP", "RingNo" and "BridgeNo"), or one abbreviates the
-     * other ("Proto" and "Protocol", "State" and "Status"). Never when a word only one of them
-     * has says a side ("Rx", "Remote", "In"): "RxPkts" and "TxPkts",
-     * "Local Addr" and "Remote Addr", "Remote Port" and "Port" are two
-     * columns.
+     * and "Primary IP": "Main" and "Primary" are one family, SIDE_WORD;
+     * "RingNo" and "BridgeNo"), or one abbreviates the other ("Proto" and
+     * "Protocol", "State" and "Status"). A shared word is enough only when
+     * no other word is left in either cell, or the word left is "No" or
+     * "ID", or both cells hold one of those ("RingNo", "BridgeNo"): "Native
+     * Vlan" and "Voice Vlan", "RxPkts" and "RxBytes", "CRC Errors" and
+     * "Frame Errors" are two columns (#774 review). Never when a word only
+     * one of them has says a side ("Rx", "Remote", "In", "Partner"):
+     * "RxPkts" and "TxPkts", "Local Addr" and "Remote Addr", "Remote Port"
+     * and "Port" are two columns.
      */
     function nearSynonyms(a, b) {
         const wa = cellWords(a);
@@ -6968,7 +6991,8 @@
         });
         lone.push(...left);
         if (lone.some(w => SIDE_WORD.has(w))) return false;
-        if (shared) return true;
+        const generic = w => w === 'no' || w === 'id';
+        if (shared) return !lone.some(w => !generic(w)) || wa.some(w => generic(w) && wb.includes(w));
         const ja = wa.join('');
         const jb = wb.join('');
         return ja.length <= jb.length ? abbreviates(ja, jb) : abbreviates(jb, ja);
