@@ -71,12 +71,26 @@ type ValidationError struct {
 	entries []string
 	merged  bool
 	// rep is, with leaves, the entry (or record) that first repeats the
-	// constraint's values (RepeatedEntry).
-	rep map[string]interface{}
+	// constraint's values (RepeatedEntry), and repAt, for an entry of a
+	// list in the data, that entry as the data holds it (RepeatedAt).
+	rep   map[string]interface{}
+	repAt map[string]interface{}
 	// template is set on a finding about a value the template made, not
 	// one captured from the input (MarkTemplateValue).
 	template bool
+	// valueCheck is set on a finding that judges a leaf's scalar value
+	// itself (its type, range, length, pattern or fraction digits), and
+	// index is the item its message names (-1 for none): Rejudge judges
+	// another value as its check would (IsValueCheck).
+	valueCheck bool
+	index      int
 }
+
+// IsValueCheck reports whether the finding judges a leaf's scalar value
+// itself, as CheckedValue gives it: its type, range, length, pattern or
+// fraction digits, which the value alone decides (not a when condition,
+// a must, a leafref's instances or the field's presence).
+func (e *ValidationError) IsValueCheck() bool { return e.valueCheck }
 
 // TemplateValueNote ends the message of a finding about a value no input
 // line captured: the template set it (set(), let, a default, a macro), so
@@ -98,6 +112,12 @@ func MarkTemplateValue(e *ValidationError) {
 // a key or unique value (UniqueLeaves), the first entry that repeats
 // them, or nil.
 func (e *ValidationError) RepeatedEntry() map[string]interface{} { return e.rep }
+
+// RepeatedAt is, for a finding with RepeatedEntry about the entries of a
+// list in the data (not a group's records), the first repeating entry as
+// the data holds it: RepeatedEntry may be a copy with its key filled in
+// from a dynamic map's key. Nil otherwise.
+func (e *ValidationError) RepeatedAt() map[string]interface{} { return e.repAt }
 
 // TemplateValue reports whether e is about a value the template made
 // (MarkTemplateValue).

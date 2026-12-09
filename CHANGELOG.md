@@ -75,6 +75,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ### Fixed
 
+- **Gate 2 places a repeated key at the line that captured it, judges only the values the output holds, and gives a wrong-typed value its type finding only** ([#761](https://github.com/roc-ops/gottp/issues/761), [#762](https://github.com/roc-ops/gottp/issues/762)).
+  - A repeated key or `unique` warning is at the one line that captured the repeating entry's whole tuple, or at none; before, it was at the repeating record's first line, which often captured none of it (`v 2` in place of `id 3`).
+  - A record check's finding about a value a later save replaced is dropped when the output holds a valid value; an invalid held value is reported once, by the check that judged it, at the line that captured it (before, the old value's finding stayed, and a bad value replaced by another bad one was reported twice).
+  - A value of the wrong type (`set(True)` or a captured `abc` on an `int16` leaf) gets its type finding only, not also `value is out of range` (or a length or pattern finding).
 - **Gate 2 reports one entry count per list per output, with one severity, and never a wrong one** ([#751](https://github.com/roc-ops/gottp/issues/751), [#752](https://github.com/roc-ops/gottp/issues/752), [#755](https://github.com/roc-ops/gottp/issues/755)).
   - The check of the node that holds a list owns its count. The per-results count of a top group's list (#343) and a group's own record-count warning defer to it where it counted that list, so one count is never both an error and a "not an error" warning.
   - Groups whose paths end in the list's key followed by one `*` (`system.mport.1*`, `system.mport.{{ id }}*`) no longer give a false `has 1 entry` count: the map is read as the list's entries, each entry's array shape is reported, and no count is made where an entry isn't an object.

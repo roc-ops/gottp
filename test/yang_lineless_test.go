@@ -307,8 +307,8 @@ const crossMod = `module xm {
 // child bound elsewhere covers nothing there.
 func TestYANGLinelessChildBoundElsewhere(t *testing.T) {
 	xm := map[string]string{"xm": crossMod}
-	// A string where an int is expected: the validator's usual pair.
-	const wantB, wantBRange = "E system.limits b Field 'b' has invalid type string, expected int16", "E system.limits b Field 'b' value is out of range"
+	// A string where an int is expected: its type finding only (#762).
+	const wantB = "E system.limits b Field 'b' has invalid type string, expected int16"
 	t.Run("PB5 child bound to another node", func(t *testing.T) {
 		wantFindings(t, `<group name="system.limits" yang="xm:system/limits">
 req {{ req }}
@@ -317,7 +317,7 @@ req {{ req }}
 <group name="inner" yang="xm:system/other/inner">
   b {{ b }}
 </group>
-</group>`, xm, one("req r\n  b zzz\n"), wantB, wantBRange)
+</group>`, xm, one("req r\n  b zzz\n"), wantB)
 	})
 	t.Run("PB3 child bound to another node, beside a _ child", func(t *testing.T) {
 		wantFindings(t, `<group name="system.limits" yang="xm:system/limits">
@@ -327,7 +327,7 @@ req {{ req }}
 <group name="inner" yang="xm:system/other/inner">
   b {{ b }}
 </group>
-</group>`, xm, one("  req r\n  b zzz\n"), wantB, wantBRange, "W system.limits _ "+nullKeyMsg("_"))
+</group>`, xm, one("  req r\n  b zzz\n"), wantB, "W system.limits _ "+nullKeyMsg("_"))
 	})
 	t.Run("a child bound to the node it saves at covers it", func(t *testing.T) {
 		wantFindings(t, `<group name="system.limits" yang="xm:system/limits">
@@ -414,18 +414,13 @@ func TestYANGLinelessUnprefixedCoversNothing(t *testing.T) {
 	}
 	wantFindings(t, fmt.Sprintf(tpl, "m1:", "m2:"), mods, one("  b zzz\n  mtu zzz\n"),
 		"E inner[0] b Field 'b' has invalid type string, expected int16",
-		"E inner[0] b Field 'b' value is out of range",
 		"E system.limits b Field 'b' has invalid type string, expected int16",
-		"E system.limits b Field 'b' value is out of range",
-		"E system.limits mtu Field 'mtu' has invalid type string, expected int16",
-		"E system.limits mtu Field 'mtu' value is out of range")
+		"E system.limits mtu Field 'mtu' has invalid type string, expected int16")
 	// Control: both at m1, the same node; the lineless check's copy of b
 	// is dropped for the child's.
 	wantFindings(t, fmt.Sprintf(tpl, "m1:", "m1:"), mods, one("  b zzz\n  mtu zzz\n"),
 		"E inner[0] b Field 'b' has invalid type string, expected int16",
-		"E inner[0] b Field 'b' value is out of range",
-		"E system.limits mtu Field 'mtu' has invalid type string, expected int16",
-		"E system.limits mtu Field 'mtu' value is out of range")
+		"E system.limits mtu Field 'mtu' has invalid type string, expected int16")
 }
 
 // Prefixed paths naming the same node in other forms (an augment's
@@ -454,7 +449,6 @@ func TestYANGLinelessPriorValueSchemaNode(t *testing.T) {
 	mods := map[string]string{"cm": cm}
 	for _, star := range []string{"", "**"} {
 		typeErr := "E system.limits" + star + " b Field 'b' has invalid type string, expected int16"
-		rangeErr := "E system.limits" + star + " b Field 'b' value is out of range"
 		t.Run("Q6 prior group bound elsewhere"+star, func(t *testing.T) {
 			wantFindings(t, `<group name="system.limits" yang="cm:system/other/inner">
 b {{ b }}
@@ -463,7 +457,7 @@ b {{ b }}
 <group name="_">
   mtu {{ mtu | to_int }}
 </group>
-</group>`, mods, one("b zzz\n  mtu 7\n"), typeErr, rangeErr,
+</group>`, mods, one("b zzz\n  mtu 7\n"), typeErr,
 				// The first group, bound to other/inner, is judged by its
 				// binding: mtu, which the other group wrote into its map,
 				// is no field there (#733 round 2).
@@ -477,7 +471,7 @@ b {{ b }}
 <group name="_">
   mtu {{ mtu | to_int }}
 </group>
-</group>`, mods, one("b zzz\n  mtu 7\n"), typeErr, rangeErr)
+</group>`, mods, one("b zzz\n  mtu 7\n"), typeErr)
 		})
 		t.Run("prior group bound to the same node"+star, func(t *testing.T) {
 			wantFindings(t, `<group name="system.limits" yang="cm:system/limits">
@@ -488,8 +482,7 @@ b {{ b }}
   mtu {{ mtu | to_int }}
 </group>
 </group>`, mods, one("b zzz\n  mtu 7\n"),
-				"E system.limits b Field 'b' has invalid type string in item 0, expected int16",
-				"E system.limits b Field 'b' value is out of range in item 0")
+				"E system.limits b Field 'b' has invalid type string in item 0, expected int16")
 		})
 	}
 }
@@ -506,27 +499,26 @@ func TestYANGMergePriorValueSchemaNode(t *testing.T) {
 	const merge = `<group name="system.limits**" yang="cm:system/limits">
 mtu {{ mtu | to_int }}
 </group>`
-	const typeErr, rangeErr = "E system.limits** b Field 'b' has invalid type string, expected int16", "E system.limits** b Field 'b' value is out of range"
+	const typeErr = "E system.limits** b Field 'b' has invalid type string, expected int16"
 	t.Run("prior group bound elsewhere", func(t *testing.T) {
 		wantFindings(t, `<group name="system.limits" yang="cm:system/other/inner">
 b {{ b }}
 </group>
-`+merge, mods, one("b zzz\nmtu 7\n"), typeErr, rangeErr,
+`+merge, mods, one("b zzz\nmtu 7\n"), typeErr,
 			"W system.limits mtu Field 'mtu' not defined in YANG schema")
 	})
 	t.Run("prior unbound group", func(t *testing.T) {
 		wantFindings(t, `<group name="system.limits">
 b {{ b }}
 </group>
-`+merge, mods, one("b zzz\nmtu 7\n"), typeErr, rangeErr)
+`+merge, mods, one("b zzz\nmtu 7\n"), typeErr)
 	})
 	t.Run("prior group bound to the same node", func(t *testing.T) {
 		wantFindings(t, `<group name="system.limits" yang="cm:system/limits">
 b {{ b }}
 </group>
 `+merge, mods, one("b zzz\nmtu 7\n"),
-			"E system.limits b Field 'b' has invalid type string in item 0, expected int16",
-			"E system.limits b Field 'b' value is out of range in item 0")
+			"E system.limits b Field 'b' has invalid type string in item 0, expected int16")
 	})
 }
 
@@ -671,7 +663,6 @@ bx {{ b }}
 by {{ b }}
 </group>
 </group>`, pm, one("bx zzz\n"),
-			"E system.limits"+bad+"; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits' (unbound)",
-			"E system.limits b Field 'b' value is out of range; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits' (unbound)")
+			"E system.limits"+bad+"; at 'system.limits' in the output of input 'Default_Input', saved by group 'system.limits' (unbound)")
 	})
 }

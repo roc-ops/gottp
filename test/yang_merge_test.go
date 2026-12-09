@@ -105,8 +105,7 @@ hostname {{ name | _start_ }}
 mtuz {{ mtu | to_int }}
 mtu {{ mtu | to_int | _start_ }}
 </group>`, one("hostname r1\nmtu 5\n"),
-			"system** mtu Field 'mtu' has invalid type string, expected int16"+tv747Note+" @:0",
-			"system** mtu Field 'mtu' value is out of range"+tv747Note+" @:0")
+			"system** mtu Field 'mtu' has invalid type string, expected int16"+tv747Note+" @:0")
 	})
 	// A value a later record put there is located at that record.
 	wantMergeErrors(t, mergeSys, one("hostname r1\nmtu 5\nmtu 7\nother 999\n"), "system** other Field 'other' value is out of range @Default_Input:4")
