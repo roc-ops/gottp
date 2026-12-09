@@ -193,7 +193,7 @@
     //    row group after a frame line led by a row of capitalised words
     //    is rows, not a header, when one of its cells is a value of its
     //    column in another row.
-    const GENERATOR_VERSION = 'generate-core/32';
+    const GENERATOR_VERSION = 'generate-core/33';
 
     // ------------------------------------------------------------ samples
 
@@ -9968,6 +9968,42 @@
         return read;
     }
 
+    // TTP_FUNCTION_NAMES are the names Python TTP reads as a function or an
+    // indicator when a match variable has them (#780): TTP 0.10.1's
+    // _variable_class.extract_functions (ttp.py:2121) runs the function a
+    // variable's name denotes, so "{{ default }}" is "{{ default |
+    // default() }}" and "{{ chain }}" fails to load.
+    const TTP_FUNCTION_NAMES = new Set(['chain', 'set', 'default', 'joinmatches', 're', 'contains_re', 'startswith_re', 'endswith_re',
+        'notstartswith_re', 'notendswith_re', 'exclude_re', 'exclude', 'contains', 'equal', 'notequal', 'sformat', 'columns',
+        'ignore', '_start_', '_end_', '_line_', '_exact_', '_exact_space_', '_headers_']);
+
+    /**
+     * renameFunctionNames gives each match variable named in
+     * TTP_FUNCTION_NAMES the name with a "_value" suffix (its "_" ends
+     * dropped: "_start_" → "start_value"), or that with a "_<k>" suffix
+     * when its group has the name already (#780). Every variable of one
+     * name in a group gets the same new name.
+     */
+    function renameFunctionNames(groups) {
+        const walk = g => {
+            const vars = g.lines.flatMap(tl => tl.parts.filter(isVar));
+            const used = new Set([...(g.names || []), ...vars.flatMap(p => [p.name, p.keyName].filter(Boolean))]);
+            // One new name per old name: a variable on several of the
+            // group's lines (its line variants) keeps one name.
+            const renamed = new Map();
+            const fix = n => {
+                if (!renamed.has(n)) renamed.set(n, freeName(used, `${n.replace(/^_+|_+$/g, '')}_value`));
+                return renamed.get(n);
+            };
+            vars.forEach(p => {
+                if (TTP_FUNCTION_NAMES.has(p.name)) p.name = fix(p.name);
+                if (p.keyName && TTP_FUNCTION_NAMES.has(p.keyName)) p.keyName = fix(p.keyName);
+            });
+            g.children.forEach(walk);
+        };
+        groups.forEach(walk);
+    }
+
     /**
      * renameChildren gives a child group a name none of its parent's own
      * variables has (#530). TTP puts a child's records under its name in
@@ -10445,6 +10481,7 @@
         walk(groups);
         rememberDoubts(list, ctx.doubts.filter(d => kept.has(d.g)).map(d => d.L));
         releaseSplitNames(groups);
+        renameFunctionNames(groups);
         renameChildren(ctx, groups);
         const out = [];
         renderLookups(built.tables || [], out);
