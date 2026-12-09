@@ -173,3 +173,31 @@ test('two unframed "|" tables split by a frame line still read each header over 
     for (const rec of records(out, 'port')) assert.ok(/^Gi/.test(rec.port), `${tpl}\n${JSON.stringify(out)}`);
     if (r.gate1.passed) assert.deepEqual(records(out, 'vlan').map(x => String(x.vlan)), ['10', '20'], `${tpl}\n${JSON.stringify(out)}`);
 }));
+
+// (#783 review: a second table's unframed header after a frame line, under
+// a framed first table of its cell count, is no row of the first: none of
+// its cells is a value of its column there. Gate 1 may fail; it never
+// passes with "Name" read as a port, or a vlan row's "10" as a speed.)
+const G = '+--------+-------+--------+';
+const SECOND = ['| Name   | Vlan  | Mode   |', '| eth1   | 10    | access |', '| eth2   | 20    | trunk  |', G];
+const FIRST = ['| Port   | Speed | Status |', G, '| Gi0/1  | 1000  | up     |', '| Gi0/2  | 100   | down   |', G];
+test('a second table\'s header after a frame under a framed first table never passes as the first table\'s row (#775, #783 review)', withEngine(async (t, bridge) => {
+    for (const samples of [
+        [sample('a', [G, ...FIRST, ...SECOND])],
+        [sample('a', [...FIRST, ...SECOND])],
+        [sample('a', [G, ...FIRST, ...SECOND]), sample('b', [G, '| Port   | Speed | Status |', G, '| Gi0/5  | 10    | up     |', G, '| Name   | Vlan  | Mode   |', '| eth5   | 30    | access |', G])],
+    ]) {
+        const { tpl, r } = await run(bridge, samples);
+        if (!r.gate1.passed) continue;
+        r.samples.forEach(s => {
+            for (const rec of records(s.output, 'port')) assert.ok(/^Gi/.test(rec.port), `${tpl}\n${JSON.stringify(s.output)}`);
+        });
+    }
+}));
+
+test('no near-synonyms: a two-letter consonant skeleton names no word ("Rt" may be Root, Rate or Route, #783 review)', () => {
+    for (const [a, b] of [['Rt', 'Root'], ['Rt', 'Rate'], ['Rt', 'Route']]) {
+        assert.equal(nearSynonyms(a, b), false, `${a} / ${b}`);
+        assert.equal(nearSynonyms(b, a), false, `${b} / ${a}`);
+    }
+});

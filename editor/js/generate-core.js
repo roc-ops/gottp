@@ -189,8 +189,10 @@
     // 32: header cells that share only "No" or "ID" ("Seq No" and "Ack
     //    No", "RingNo" and "BridgeNo") are no near-synonyms, nor a
     //    consonant abbreviation one letter short ("Prts" and "Parts"),
-    //    #775; under a framed "|" header, a row group after a frame line
-    //    led by a row of capitalised words is rows, not a header.
+    //    #775, nor a two-letter one ("Rt"); under a framed "|" header, a
+    //    row group after a frame line led by a row of capitalised words
+    //    is rows, not a header, when one of its cells is a value of its
+    //    column in another row.
     const GENERATOR_VERSION = 'generate-core/32';
 
     // ------------------------------------------------------------ samples
@@ -4450,9 +4452,15 @@
                     if (s.rows.length < 2 || s.n < 3 || (k > 0 && !framed(segs[k - 1], s))) continue;
                     // (Under a framed header of its cell count, a row group
                     // after a frame line is the table's rows, its first row
-                    // too: "| Mgmt | Auto | Down |" under a framed "| Port
-                    // | Speed | Status |", #775.)
-                    if (segs.slice(0, k).some((h, m) => h.n === s.n && !h.unframed && heads(h, m))) continue;
+                    // too, when a cell of that row is a value of its
+                    // column in another row (any case): "| Mgmt | Auto |
+                    // Down |" under a framed "| Port | Speed | Status |"
+                    // over "down" rows, #775. "| Name | Vlan | Mode |",
+                    // whose words are no values there, is another table's
+                    // header, #783 review.)
+                    const seen = q => new Set(rows.filter(L => n(L) === s.n && L !== s.rows[0]).map(L => L.pipeRow.cells[q].value.toLowerCase()).filter(Boolean));
+                    if (segs.slice(0, k).some((h, m) => h.n === s.n && !h.unframed && heads(h, m)) &&
+                        s.rows[0].pipeRow.cells.some((c, q) => seen(q).has(c.value.toLowerCase()))) continue;
                     if (!s.rows.slice(1).some(L => L.pipeRow.cells.some(c => /\d/.test(c.value)))) continue;
                     const top = s.rows[0].pipeRow.cells;
                     if (!top.every(c => /^[A-Z][A-Za-z .()/_-]*$/.test(c.value) && /[A-Za-z]{2}/.test(c.value))) continue;
@@ -6954,7 +6962,8 @@
      * (three at least, two or more letters short of l, s no word of its
      * own: "Addr", "Proto", "Stat"; not "Mode" for "Model", "Mac" for
      * "Machine"); or l's consonants, all of them, in order, from the same
-     * first letter, two or more letters short of l ("Dplx", "Pkts",
+     * first letter, three letters at least and two or more short of l
+     * ("Dplx", "Pkts",
      * "Rcvd", "Cnt" for "Count"; not "Cnt" for "Content", "Prt" for
      * "Priority", "Prts" for "Parts", #775); or the two part after a stem
      * of four letters at least, three quarters of the shorter, their
@@ -6969,7 +6978,9 @@
         if (p === s.length) return s.length >= 3 && l.length - s.length >= 2 && !WHOLE_WORD.has(s);
         // (Two letters short at least: "Prts" may be "Parts" or "Ports",
         // #775.)
-        return l.length - s.length >= 2 && consonants(s) === consonants(l);
+        // (Three letters at least: "Rt" may be "Root", "Rate" or "Route",
+        // #783 review.)
+        return s.length >= 3 && l.length - s.length >= 2 && consonants(s) === consonants(l);
     }
 
     /**
