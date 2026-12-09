@@ -37,6 +37,7 @@ const klMod = `module kl { yang-version 1.1; namespace "urn:kl"; prefix kl;
     list idr { key k; leaf k { type identityref { base kind; } } leaf v { type int16; } }
     list three { key "p q r"; leaf p { type uint8; } leaf q { type uint8; } leaf r { type string; } leaf v { type int16; } }
     list free { key name; leaf name { type string; } leaf mtu { type int16; } }
+    list un { key k; leaf k { type union { type decimal64 { fraction-digits 2; } type string { pattern '[a-z]+'; } } } leaf v { type int16; } }
   }
   identity kind; identity foo { base kind; } identity bar { base kind; }
   container top { config false; leaf name { type string; }
@@ -351,6 +352,7 @@ func TestYANGKeyedListReview(t *testing.T) {
 	f1 := "<group name=\"system.limits.lim.{{ id }}\" yang=\"kl:system/limits/lim\">\nid {{ id | to_int }}\n</group>\n<group name=\"h\">\nhost {{ name }}\n<group name=\"/system.limits.lim.{{ x }}\">\n  idx {{ x }} id {{ id | to_int }}\n</group>\n</group>"
 	dec := "<group name=\"sys.dec.{{ x }}\" yang=\"kl:sys/dec\">\nd {{ x }} k {{ k }}\n</group>"
 	idr := "<group name=\"sys.idr.{{ x }}\" yang=\"kl:sys/idr\">\nd {{ x }} k {{ k }}\n</group>"
+	un := "<group name=\"sys.un.{{ x }}\" yang=\"kl:sys/un\">\nd {{ x }} k {{ k }}\n</group>"
 	free := sysOf("<group name=\"free\">\nfree\n<group name=\"mtu\">\n mtu {{ mtu | to_int }}\n</group>\n</group>\n")
 	three := sysOf("<group name=\"three.{{ p }}.{{ q }}.{{ r }}\">\nt {{ p | to_int }} {{ q | to_int }} {{ r }}\n</group>\n")
 	sib := "<group name=\"sys\">\nhostname {{ name }}\n<group name=\"{{ k }}\" yang=\"kl:sys/lim\">\nblk {{ k }} {{ b | to_int }}\n</group>\n<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p | to_int }} z {{ q }} v {{ v | to_int }}\n</group>\n</group>"
@@ -366,6 +368,14 @@ func TestYANGKeyedListReview(t *testing.T) {
 		{"F2: identityref foo holding kl:foo: valid", idr, "d foo k kl:foo\n", nil},
 		{"F2: identityref foo holding kl:bar", idr, "d foo k kl:bar\n",
 			[]string{"List key 'k' is 'kl:bar', but the path segment 'foo' keys this entry in the output @Default_Input:1"}},
+		{"union: decimal64 1.5 holding 1.50: valid", un, "d 1.5 k 1.50\n", nil},
+		{"union: decimal64 1.5 holding 1.25", un, "d 1.5 k 1.25\n",
+			[]string{"List key 'k' is '1.25', but the path segment '1.5' keys this entry in the output @Default_Input:1"}},
+		{"union: decimal64 1.5 holding a string", un, "d 1.5 k abc\n",
+			[]string{"List key 'k' is 'abc', but the path segment '1.5' keys this entry in the output @Default_Input:1"}},
+		{"union: string abc holding abd", un, "d abc k abd\n",
+			[]string{"List key 'k' is 'abd', but the path segment 'abc' keys this entry in the output @Default_Input:1"}},
+		{"union: string abc holding abc: valid", un, "d abc k abc\n", nil},
 		{"F3: a literal segment naming a leaf of the list is a key: valid", free, "hostname r1\nfree\n mtu 5\n", nil},
 		{"F3: a literal segment naming a leaf: a bad value", free, "hostname r1\nfree\n mtu 99999\n",
 			[]string{"E sys mtu Field 'mtu' value is out of range in item 0 @Default_Input:3"}},

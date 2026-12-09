@@ -365,25 +365,44 @@ func (v *Validator) keyOfType(s string, leaf *yang.Entry) bool {
 // the key leaf's type (read with keyValue: "03" and "3" are the uint8 3),
 // and ok when both read as that type.
 // A decimal64 is compared as the exact decimal it writes ("1.5" and
-// "1.50" are one value), and an identityref as the identity it names, its
-// module resolved ("foo" and "kl:foo" in module kl are one identity).
+// "1.50" are one value), an identityref as the identity it names, its
+// module resolved ("foo" and "kl:foo" in module kl are one identity), and
+// a union's values as the same key when one of its member types accepts
+// both and compares them equal; otherwise they are compared as text.
 func (v *Validator) sameKey(a, b string, leaf *yang.Entry) (same, ok bool) {
 	if !v.keyOfType(a, leaf) || !v.keyOfType(b, leaf) {
 		return a == b, false
 	}
-	if typ, typEntry := v.effectiveType(leaf); typ != nil {
-		switch typ.Kind {
-		case yang.Ydecimal64:
-			x, okx := new(big.Rat).SetString(a)
-			y, oky := new(big.Rat).SetString(b)
-			if okx && oky {
-				return x.Cmp(y) == 0, true
-			}
-		case yang.Yidentityref:
-			return identityKey(a, typEntry) == identityKey(b, typEntry), true
-		}
+	typ, typEntry := v.effectiveType(leaf)
+	if typ == nil {
+		return a == b, true
 	}
-	return sameScalar(v.leafKeyValue(a, leaf), v.leafKeyValue(b, leaf)), true
+	return v.sameOfType(a, b, typ, typEntry), true
+}
+
+// sameOfType reports whether the key strings a and b, both values of
+// yangType, are one value of it (sameKey).
+func (v *Validator) sameOfType(a, b string, yangType *yang.YangType, entry *yang.Entry) bool {
+	if a == b {
+		return true
+	}
+	switch yangType.Kind {
+	case yang.Ydecimal64:
+		x, okx := new(big.Rat).SetString(a)
+		y, oky := new(big.Rat).SetString(b)
+		return okx && oky && x.Cmp(y) == 0
+	case yang.Yidentityref:
+		return identityKey(a, entry) == identityKey(b, entry)
+	case yang.Yunion:
+		for _, m := range yangType.Type {
+			va, vb := v.keyValue(a, m, entry), v.keyValue(b, m, entry)
+			if v.validateValueType(va, m, entry, false) && v.validateValueType(vb, m, entry, false) && v.sameOfType(a, b, m, entry) {
+				return true
+			}
+		}
+		return false
+	}
+	return sameScalar(v.keyValue(a, yangType, entry), v.keyValue(b, yangType, entry))
 }
 
 // identityKey is the identityref value s as "module:name", an
