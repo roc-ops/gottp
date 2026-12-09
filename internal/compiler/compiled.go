@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/roc-ops/gottp/internal/call"
 	macroengine "github.com/roc-ops/gottp/internal/macro"
@@ -939,17 +942,24 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 			// dropped, as TTP's extract_chain drops it (#357).
 			for _, varMatch := range re.FindAllStringSubmatch(line, -1) {
 				parts := strings.Split(varMatch[1], "|")
-				for _, part := range call.Split(strings.Join(parts[1:], "|")) {
+				fns := call.Split(strings.Join(parts[1:], "|"))
+				varName := strings.TrimSpace(parts[0])
+				if call.Name(varName) == "chain" {
+					// {{ chain("v") }} runs chain("v") (#779).
+					fns = append([]string{varName}, fns...)
+					varName = "chain"
+				}
+				for _, part := range fns {
 					if cl, err := call.Parse(part); err == nil && cl.Name == "chain" && len(cl.Strs) > 0 {
 						if _, ok := templateVars[cl.Strs[0]]; !ok {
-							c.warnings = append(c.warnings, fmt.Sprintf("group %q, match variable %q: %s names no variable the template is built with, so it is dropped, as in Python TTP: give the variable in <vars>, or with the Python-style API as ParserOptions.Vars or AddVars before AddTemplate (TTP's vars= and add_vars before add_template); a variable passed only when parsing comes too late", group.Name, strings.TrimSpace(parts[0]), cl.Text))
+							c.warnings = append(c.warnings, fmt.Sprintf("group %q, match variable %q: %s names no variable the template is built with, so it is dropped, as in Python TTP: give the variable in <vars>, or with the Python-style API as ParserOptions.Vars or AddVars before AddTemplate (TTP's vars= and add_vars before add_template); a variable passed only when parsing comes too late", group.Name, varName, cl.Text))
 						}
 					}
 				}
 				// A chain() expands the chain()s it brings in, at any
 				// depth (#588); TTP fails to load a cycle of them.
 				if cycle := pattern.ChainCycle(varMatch[1], templateVars); cycle != nil {
-					return nil, fmt.Errorf("group %q, match variable %q: chain() brings in variable %q again (%s), so the chain never ends: Python TTP fails to load the template with RecursionError", group.Name, strings.TrimSpace(parts[0]), cycle[len(cycle)-1], strings.Join(cycle, " -> "))
+					return nil, fmt.Errorf("group %q, match variable %q: chain() brings in variable %q again (%s), so the chain never ends: Python TTP fails to load the template with RecursionError", group.Name, varName, cycle[len(cycle)-1], strings.Join(cycle, " -> "))
 				}
 			}
 
@@ -957,6 +967,14 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 			pattern, uses, err := c.compilePatternWithVars(line, exactSpace, exact, templateVars)
 			if err != nil {
 				return nil, err
+			}
+			if err := chainWithoutVariable(group.Name, uses); err != nil {
+				return nil, err
+			}
+			if !pattern.Headers {
+				if err := repeatedVariable(group.Name, line, uses); err != nil {
+					return nil, err
+				}
 			}
 			if err := groupDefaults(group.Name, pattern, uses, lastDefault, setOnlyNames); err != nil {
 				return nil, err
@@ -1035,6 +1053,96 @@ func (c *Compiler) compilePatternWithVars(line string, exactSpace, exact bool, v
 	}
 	cp.PopulateFlagsWithUses(variables)
 	return cp, variables, nil
+}
+
+// chainWithoutVariable fails the compile on a chain() without a
+// positional argument, written ({{ x | chain }}) or implied by a variable
+// named chain ({{ chain }}, #779): TTP's extract_chain reads its first
+// argument when it loads the template, and fails with IndexError.
+func chainWithoutVariable(group string, uses []*pattern.MatchVariable) error {
+	for _, v := range uses {
+		for _, f := range v.Functions {
+			if pattern.FunctionName(f) != "chain" {
+				continue
+			}
+			if cl, err := call.Parse(f); err != nil || len(cl.Args) > 0 {
+				continue
+			}
+			named := ""
+			if v.Name == "chain" {
+				named = "; a match variable named chain runs chain() in Python TTP, so rename it"
+			}
+			return fmt.Errorf("group %q, match variable %q: %s: IndexError: list index out of range (Python TTP fails to load the template with this exception: chain() takes the name of a template variable%s)", group, v.Name, strings.TrimSpace(f), named)
+		}
+	}
+	return nil
+}
+
+// repeatedVariable fails the compile on a template line that captures the
+// same variable twice (#781): Python TTP gives each capture a named group
+// of the variable's name, and Python's re fails the parse with
+// "redefinition of group name". uses are the line's variables in template
+// order, a name used twice once per use. As in TTP:
+//   - ignore captures with no named group;
+//   - the line's regex is cut at the first _start_ or _end_ variable and at
+//     the first set() variable (regex_deleteVar), so the variables from
+//     there on have none;
+//   - TTP makes no regex for a line without text that has a set()
+//     variable anywhere on it (get_regexes; its set() is a group default,
+//     #588), so nothing on such a line counts;
+//   - TTP names the group after the variable's name with each run of
+//     non-word characters made "_" (and "_" before a leading digit), so
+//     "a-b" and "a_b" clash.
+//
+// A standalone {{ _exact_ }} or {{ _exact_space_ }} is an indicator in
+// gottp (#160), so it doesn't count.
+func repeatedVariable(group, line string, uses []*pattern.MatchVariable) error {
+	hasSet := func(v *pattern.MatchVariable) bool {
+		return v != nil && slices.ContainsFunc(v.Functions, func(f string) bool { return pattern.FunctionName(f) == "set" })
+	}
+	text := strings.TrimSpace(variableSyntax.ReplaceAllString(line, ""))
+	if text == "" && slices.ContainsFunc(uses, hasSet) {
+		// TTP's get_regexes makes no regex for a line without text that
+		// has an unconditional set() anywhere on it (ttp.py:1829).
+		return nil
+	}
+	seen := make(map[string]string, len(uses))
+	for _, v := range uses {
+		if v == nil {
+			continue
+		}
+		if v.Name == pattern.IndicatorStart || v.Name == pattern.IndicatorEnd || hasSet(v) {
+			return nil
+		}
+		if v.Name == pattern.VarIgnore || pattern.IsExactIndicator(v.Name) {
+			continue
+		}
+		key := ttpGroupName(v.Name)
+		if first, ok := seen[key]; ok {
+			what := fmt.Sprintf("variable %q", v.Name)
+			if first != v.Name {
+				what = fmt.Sprintf("variables %q and %q (both %q in Python TTP's regex)", first, v.Name, key)
+			}
+			return fmt.Errorf("group %q, line %q: %s captured twice on one line: Python TTP fails the parse with re.error: redefinition of group name '%s'; capture it once, or give the second capture another name", group, strings.TrimSpace(line), what, key)
+		}
+		seen[key] = v.Name
+	}
+	return nil
+}
+
+// ttpNameChars are the runs of characters Python's \W (Unicode) matches,
+// and a leading digit.
+var ttpNameChars = regexp.MustCompile(`[^\p{L}\p{N}_]+|^\p{Nd}`)
+
+// ttpGroupName is the name Python TTP gives a variable's named group:
+// re.sub(r"\W+|^(?=\d)", "_", name).
+func ttpGroupName(name string) string {
+	return ttpNameChars.ReplaceAllStringFunc(name, func(m string) string {
+		if r, _ := utf8.DecodeRuneInString(m); unicode.IsDigit(r) {
+			return "_" + m
+		}
+		return "_"
+	})
 }
 
 // groupDefaults records the group defaults of a compiled line in last, as

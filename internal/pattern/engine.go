@@ -95,6 +95,19 @@ type MatchVariable struct {
 	HasJoinMatches bool // a function is joinmatches()
 	HasIgnore      bool // a function is ignore: {{ v | ignore }}
 
+	// NameFunction is true when Functions[0] is the function the
+	// variable's name runs, as in Python TTP ({{ default }} runs
+	// default(), see NameFunction). Such a default() gives the group
+	// default only: TTP's regex for {{ default }} is a WORD, so the
+	// regex extensions of a written default() (#64) don't apply to it.
+	NameFunction bool
+
+	// NameCall is the variable's name as the template writes it when the
+	// name runs its function (see NameFunction): "default",
+	// `default("x")`, `chain("v")`. A chain() naming a variable is
+	// expanded in its place, so NameFunction is false for it.
+	NameCall string
+
 	// DefaultFallback is true when Pattern is the .*? the engine gives a
 	// default() variable with no pattern of its own (not a user re(".*?")).
 	DefaultFallback bool
@@ -152,6 +165,25 @@ func (v *MatchVariable) Calls() *VariableCalls {
 	}
 	return v.calls.Load()
 }
+
+// nameFunctions are the functions of Python TTP's extract_functions table
+// (ttp.py, _variable_class.extract_functions) that gottp doesn't read as an
+// indicator name: ignore, _start_, _end_, _line_, _exact_, _exact_space_
+// and _headers_ are read as such, and columns does nothing there. TTP looks
+// a match variable's name up in that table too, so a variable named after
+// one of these runs it, with the arguments its name is written with
+// ({{ default("x") }}) or none (#779).
+var nameFunctions = map[string]bool{
+	"chain": true, "set": true, "default": true, "joinmatches": true, "re": true,
+	"contains_re": true, "startswith_re": true, "endswith_re": true,
+	"notstartswith_re": true, "notendswith_re": true, "exclude_re": true,
+	"exclude": true, "contains": true, "equal": true, "notequal": true, "sformat": true,
+}
+
+// NameFunction reports whether a match variable named name runs the
+// function of that name, as in Python TTP (#779): {{ default }} is
+// {{ default | default }}.
+func NameFunction(name string) bool { return nameFunctions[name] }
 
 // ignorePatternPrefix marks the entry of Functions that holds the regex of
 // ignore("regex").
@@ -560,6 +592,19 @@ func IsSetVariable(inner string, vars map[string]*MatchVariable) bool {
 	return v != nil && v.HasSet && !hasFunctionNamed(v, VarIgnore)
 }
 
+// regexDefault reports whether v has a default() that shapes its line's
+// regex (#64, #166, #218, #381): one written as a function, not the one a
+// variable named default runs (NameFunction), which TTP's regex doesn't
+// see.
+func regexDefault(v *MatchVariable) bool {
+	for i, f := range v.Functions {
+		if FunctionName(f) == "default" && (i > 0 || !v.NameFunction) {
+			return true
+		}
+	}
+	return false
+}
+
 func hasFunctionNamed(v *MatchVariable, name string) bool {
 	for _, f := range v.Functions {
 		if FunctionName(f) == name {
@@ -693,9 +738,9 @@ func (e *Engine) ExtractVariablesWithVars(line string, vars map[string]interface
 	// | ORPHRASE }} {{ a | DIGIT | default("") }} {{ b | default("") }}"
 	// splits "D foo bar 1 2 3" as TTP does, desc "foo bar 1", and so does
 	// "... {{ a | DIGIT }} {{ b | default("") }}" (#381).
-	if n := len(variables); n > 2 && hasFunctionNamed(variables[n-1], "default") {
+	if n := len(variables); n > 2 && regexDefault(variables[n-1]) {
 		start := n - 1
-		for start > 0 && (hasFunctionNamed(variables[start-1], "default") ||
+		for start > 0 && (regexDefault(variables[start-1]) ||
 			variables[start-1].Pattern != "" && !canMatchSpace(variables[start-1].Pattern)) {
 			start--
 		}
@@ -712,7 +757,7 @@ func (e *Engine) ExtractVariablesWithVars(line string, vars map[string]interface
 	// gottp matched is lost (#395). A line whose two regexes are the same
 	// keeps its one regex (fallbackRegex).
 	for _, v := range variables {
-		if v.Pattern != "" && !v.DefaultFallback && v.Pattern != PatternDefaultWord && hasFunctionNamed(v, "default") {
+		if v.Pattern != "" && !v.DefaultFallback && v.Pattern != PatternDefaultWord && regexDefault(v) {
 			v.wordFirst = true
 			break
 		}
@@ -852,6 +897,21 @@ func (e *Engine) parseVariableWithVars(variableStr string, vars map[string]inter
 		if arg, ok := firstArg(varName); ok && arg != "" {
 			variable.Functions = append(variable.Functions, ignorePatternPrefix+arg)
 		}
+	} else if name := call.Name(varName); NameFunction(name) {
+		// TTP's extract_functions looks the variable's name up in its
+		// function table (#779): {{ default }} runs default() with no
+		// arguments, {{ re("DIGIT") }} re("DIGIT"), before the functions
+		// written after it.
+		// {{ chain("v") }} brings in v's functions, as a written
+		// chain("v") does.
+		variable.Name = name
+		variable.NameCall = varName
+		if cn, ok := chainName(varName); ok {
+			variable.Functions = append(variable.Functions, e.expandChain(cn, vars, nil)...)
+		} else {
+			variable.Functions = append(variable.Functions, varName)
+			variable.NameFunction = true
+		}
 	} else {
 		variable.Name = varName
 	}
@@ -932,7 +992,12 @@ func ChainCycle(inner string, vars map[string]interface{}) []string {
 		}
 		return nil
 	}
-	for _, f := range call.Split(strings.Join(parts[1:], "|")) {
+	fns := call.Split(strings.Join(parts[1:], "|"))
+	if head := strings.TrimSpace(parts[0]); call.Name(head) == "chain" {
+		// {{ chain("v") }}: the variable's name runs chain("v") (#779).
+		fns = append([]string{head}, fns...)
+	}
+	for _, f := range fns {
 		if name, ok := chainName(f); ok {
 			if c := walk(name, nil); c != nil {
 				return c
@@ -1088,15 +1153,13 @@ func (e *Engine) getPatternForVariable(variable *MatchVariable, vars map[string]
 	// Check if variable has a default function - if so, allow empty matches
 	// This allows default() to work when the value is empty or whitespace-only
 	// Use .*? (any characters, non-greedy) to allow empty matches including whitespace
-	for _, funcStr := range variable.Functions {
-		if FunctionName(funcStr) == "default" {
-			// Use .*? (any characters, non-greedy) to allow empty matches
-			// This matches Python TTP behavior where default() can handle empty values
-			// Note: We use .*? instead of \S* because trailing spaces are trimmed from lines,
-			// so we need to match the end of the line (which may be empty after trimming)
-			variable.DefaultFallback = true
-			return `.*?`
-		}
+	if regexDefault(variable) {
+		// Use .*? (any characters, non-greedy) to allow empty matches
+		// This matches Python TTP behavior where default() can handle empty values
+		// Note: We use .*? instead of \S* because trailing spaces are trimmed from lines,
+		// so we need to match the end of the line (which may be empty after trimming)
+		variable.DefaultFallback = true
+		return `.*?`
 	}
 
 	// Check if variable has set() function - if so, allow empty matches
@@ -1137,7 +1200,7 @@ func (e *Engine) fallbackRegex(line string, variables []*MatchVariable, exactSpa
 	ttpVars := make([]*MatchVariable, len(variables))
 	for i, v := range variables {
 		ttpVars[i] = v
-		if !hasFunctionNamed(v, "default") {
+		if !regexDefault(v) {
 			continue
 		}
 		// A default() variable in TTP's regex: a WORD when it has no
@@ -1342,16 +1405,8 @@ func (e *Engine) generateRegex(line string, variables []*MatchVariable, exactSpa
 			// {{ _exact_ }} or {{ _exact_space_ }}, which matches nothing, so
 			// " mtu {{ x }} {{ _exact_ }}" matches " mtu 1500" (#160).
 			if i < len(variables) {
-				hasDefault := false
-				hasSet := false
-				for _, funcStr := range variables[i].Functions {
-					switch FunctionName(funcStr) {
-					case "default":
-						hasDefault = true
-					case "set":
-						hasSet = true
-					}
-				}
+				hasDefault := regexDefault(variables[i])
+				hasSet := hasFunctionNamed(variables[i], "set")
 				name := variables[i].Name
 				if name == IndicatorStart || name == IndicatorEnd || name == IndicatorExact || name == IndicatorExactSpace || hasDefault || hasSet {
 					// Make trailing space optional for _start_, _end_, and variables with default() or set()

@@ -392,8 +392,10 @@ func (g *gate1) varsStatic() {
 	g.eachLine(func(l *tmplLine) {
 		for _, v := range l.vars {
 			cs := append([]*call.Call{v.nameCall}, v.calls...)
-			for _, c := range cs {
-				if c == nil {
+			for i, c := range cs {
+				// A name that runs its function has its call among its
+				// calls too (pattern.NameFunction).
+				if c == nil || (i > 0 && c == v.nameCall) {
 					continue
 				}
 				for i, s := range c.Strs {
