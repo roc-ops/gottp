@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2669,8 +2670,17 @@ func (r *xmlReader) parseXMLElement(start xml.StartElement) xmlElement {
 		Children: []xmlElement{},
 	}
 
-	// Extract attributes
-	for _, attr := range start.Attr {
+	// Extract attributes. An attribute written twice isn't well-formed
+	// XML: Python TTP fails to load the template ("duplicate attribute",
+	// #782), where the decoder keeps both and gottp kept the last.
+	for i, attr := range start.Attr {
+		if r.err == nil && slices.ContainsFunc(start.Attr[:i], func(a xml.Attr) bool { return a.Name == attr.Name }) {
+			name := attr.Name.Local
+			if attr.Name.Space != "" {
+				name = attr.Name.Space + ":" + name
+			}
+			r.err = fmt.Errorf("<%s> at line %d has the attribute %s= twice (Python TTP fails to load this template: \"duplicate attribute\"); write it once", start.Name.Local, startLine, name)
+		}
 		if _, dup := elem.Attrs[attr.Name.Local]; !dup {
 			elem.AttrOrder = append(elem.AttrOrder, attr.Name.Local)
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/roc-ops/gottp/internal/compiled"
 	"github.com/roc-ops/gottp/internal/compiler"
 	ttpparser "github.com/roc-ops/gottp/internal/parser"
+	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/smhook"
 )
@@ -495,7 +496,9 @@ func (g *gate1) allowlistStatic() {
 		for _, v := range l.vars {
 			fns := []string{}
 			args := []*callArgs{}
-			if v.nameCall != nil || indicatorNames[v.name] || v.isIgnore() {
+			// A name that runs its function (pattern.NameFunction) has it
+			// among its calls.
+			if (v.nameCall != nil && !pattern.NameFunction(v.name)) || indicatorNames[v.name] || v.isIgnore() {
 				fns = append(fns, v.name)
 				args = append(args, &callArgs{v.nameCall})
 			}

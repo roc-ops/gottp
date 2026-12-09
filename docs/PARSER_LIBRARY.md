@@ -557,7 +557,7 @@ Gate 1 compiles the template with `CompileOptions.Sandbox`, parses each sample w
 
 | Rule | Fails when |
 |---|---|
-| `compile` | The template doesn't compile with `Sandbox`, or compiles with a warning (other than the warning about text outside a group, which `outside-group` reports). |
+| `compile` | The template doesn't compile with `Sandbox`, or compiles with a warning (other than the warning about text outside a group, which `outside-group` reports). A match variable named like a TTP function (`{{ default }}`, `{{ re }}`, ...) warns, since TTP runs the function ([#779](https://github.com/roc-ops/gottp/issues/779)); a `{{ chain }}`, a line that captures a variable twice ([#781](https://github.com/roc-ops/gottp/issues/781)) and a tag with an attribute written twice ([#782](https://github.com/roc-ops/gottp/issues/782)) don't compile. |
 | `parse` | Parsing a sample fails. |
 | `unmatched-line` | A sample line that isn't blank or whitespace-only is matched by no template line and ignored by no `void` group. |
 | `ignore-outside-void` | An `ignore` variable sits outside a `void` group. Only `void` groups ignore lines: a line is ignored when only `void` group lines matched it. Whether a match is a `void` group's is decided by the group that actually matched, never by its name, so a `void` and a data group with one name, or unnamed groups, are told apart. A group is `void` only by its own `void` attribute: a data group inside a `void` group is a data group, whose data TTP outputs. |
