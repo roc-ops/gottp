@@ -193,7 +193,11 @@
     //    row group after a frame line led by a row of capitalised words
     //    is rows, not a header, when one of its cells is a value of its
     //    column in another row.
-    const GENERATOR_VERSION = 'generate-core/33';
+    // 34: header cells that only share a stem ("State" and "Stats",
+    //    "Policy" and "Police") or are two forms of one word ("Prefix"
+    //    and "Prefixes", "Connect" and "Connected") are no near-synonyms
+    //    (#786); "State" and "Status" still are (STEM_RENAME).
+    const GENERATOR_VERSION = 'generate-core/34';
 
     // ------------------------------------------------------------ samples
 
@@ -6954,6 +6958,15 @@
         'rate', 'load', 'cost', 'path', 'mask', 'role', 'info', 'hop', 'age', 'key', 'tag', 'set', 'vlan', 'auth', 'class', 'group', 'level', 'flag', 'peer',
         'state', 'pass', 'test', 'temp', 'power', 'part', 'serial', 'speed', 'tunnel', 'route', 'trunk', 'local', 'interval', 'inter']);
 
+    // Words a column is renamed to that share only a stem with its old
+    // name (#786): both ways round.
+    const STEM_RENAME = new Map([['state', 'status'], ['status', 'state']]);
+
+    // Endings that make another form of a word, not a shorter word longer
+    // (#786): a plural ("es"), a past ("ed"), "ing", "er" and their
+    // plurals. (A plural "s" is one letter, no cut-short word already.)
+    const INFLECTION = /^(?:es|ed|ing|ings|er|ers)$/;
+
     /** consonants: a word's consonants in order, a doubled one once, "ck" as "k" ("packets" → pkts). */
     const consonants = w => w.replace(/ck/g, 'k').replace(/(.)\1+/g, '$1').replace(/[aeiouy]/g, '');
 
@@ -6965,17 +6978,20 @@
      * first letter, three letters at least and two or more short of l
      * ("Dplx", "Pkts",
      * "Rcvd", "Cnt" for "Count"; not "Cnt" for "Content", "Prt" for
-     * "Priority", "Prts" for "Parts", #775); or the two part after a stem
-     * of four letters at least, three quarters of the shorter, their
-     * lengths two letters apart at most ("State" and "Status"; not
-     * "Statistics", "Channel" and "Change").
+     * "Priority", "Prts" for "Parts", #775); or a known rename of it
+     * (STEM_RENAME: "State" and "Status"). Two words that only share a
+     * stem are two words ("State" and "Stats", "Policy" and "Police",
+     * "Channel" and "Change", #786), and so are two forms of one word, l
+     * s with an ending (INFLECTION: "Prefix" and "Prefixes", "Connect"
+     * and "Connected", "Count" and "Counter"): a count of prefixes is no
+     * prefix, so nothing tells such a rename from another column.
      */
     function abbreviates(s, l) {
         let p = 0;
         while (p < s.length && p < l.length && s[p] === l[p]) p++;
-        if (p < s.length && p < l.length && p >= 4 && p >= 0.75 * Math.min(s.length, l.length) && Math.abs(s.length - l.length) <= 2) return true;
+        if (p < s.length && p < l.length && STEM_RENAME.get(s) === l) return true;
         if (s.length < 2 || s.length >= l.length || s[0] !== l[0]) return false;
-        if (p === s.length) return s.length >= 3 && l.length - s.length >= 2 && !WHOLE_WORD.has(s);
+        if (p === s.length) return s.length >= 3 && l.length - s.length >= 2 && !WHOLE_WORD.has(s) && !INFLECTION.test(l.slice(p));
         // (Two letters short at least: "Prts" may be "Parts" or "Ports",
         // #775.)
         // (Three letters at least: "Rt" may be "Root", "Rate" or "Route",
