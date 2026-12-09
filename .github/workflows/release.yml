@@ -44,9 +44,12 @@ jobs:
           # release-sum.sh clones the repository to check go install.
           fetch-depth: 0
 
+      # The latest Go 1.25 patch release (cmd/gottp's go.mod says 1.25.0):
+      # the binaries get its fixes.
       - uses: actions/setup-go@v5
         with:
-          go-version-file: cmd/gottp/go.mod
+          go-version: "1.25"
+          check-latest: true
           cache-dependency-path: cmd/gottp/go.sum
 
       - name: Find the version
