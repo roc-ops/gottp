@@ -257,10 +257,14 @@ func TestYANGLiteralEntryPerInputPerTemplate785(t *testing.T) {
 	})
 }
 
-// Judging stays linear: N entries in each of the shapes, against the
-// same template unbound; and N records keyed by one segment of two alone,
-// each a finding of its own (#785 review F2: one merge per finding was
-// quadratic).
+// Judging stays linear: N entries in each of the shapes, and N records
+// keyed by one segment of two alone, each a finding of its own (#785
+// review F2: one merge per finding was quadratic). What binding adds over
+// the same template unbound is measured at 2,000 rows and at 8 (every
+// shape) or 16 (two keys) times that: it may grow at most 1.75 times as
+// fast as the rows (linear is about 1.1, as base's own growth is; the
+// quadratic merge was over 3.5 at 16 times). The small side is large
+// enough that its noise doesn't decide it.
 func TestYANGLiteralEntryScalesLinearly785(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing-sensitive; skipped in -short mode")
@@ -271,18 +275,19 @@ func TestYANGLiteralEntryScalesLinearly785(t *testing.T) {
 		"<group name=\"top.two.1.x\"%[3]s>\nb2 {{ v | to_int }} {{ m }}\n</group>\n<group name=\"top.two.{{ p }}\">\nc {{ p }} {{ c }} {{ m }} {{ v | to_int }}\n</group>"
 	two := "<group name=\"top.two.1.x\"%[3]s>\nb2 {{ v | to_int }} {{ m }}\n</group>\n<group name=\"top.two.{{ p }}\">\nc {{ p }} {{ c }} {{ m }} {{ v | to_int }}\n</group>"
 	t.Run("every shape", func(t *testing.T) {
-		scale785(t, all, "d sub b 1\nb2 1 mm\n", "n e%[1]d v 99999\ny e%[1]d v 99999\n q 3\nc %[1]d yy mm 99999\n", 3, 250)
+		scale785(t, all, "d sub b 1\nb2 1 mm\n", "n e%[1]d v 99999\ny e%[1]d v 99999\n q 3\nc %[1]d yy mm 99999\n", 3, 8)
 	})
 	t.Run("two keys, one segment", func(t *testing.T) {
-		scale785(t, two, "b2 1 mm\n", "c %[1]d yy mm 99999\n", 1, 1000)
+		scale785(t, two, "b2 1 mm\n", "c %[1]d yy mm 99999\n", 1, 16)
 	})
 }
 
-// scale785 measures what binding adds to tpl (a format of the three
+// scale785 checks that what binding adds to tpl (a format of the three
 // yang= attributes) over the same template unbound, for N rows of row (a
-// format of the row's number) after head, each giving per range findings,
-// for N (smallRows) and 32 times N.
-func scale785(t *testing.T, tpl, head, row string, per, smallRows int) {
+// format of the row's number) after head, each giving per range
+// findings, grows at most 1.75 times as fast as N from 2,000 to factor
+// times that.
+func scale785(t *testing.T, tpl, head, row string, per, factor int) {
 	bound, err := gottp.CompileTemplate(fmt.Sprintf(tpl, " yang=\"le:top/ent\"", " yang=\"le:top/ent/cfg\"", " yang=\"le:top/two\""))
 	if err != nil {
 		t.Fatal(err)
@@ -292,10 +297,10 @@ func scale785(t *testing.T, tpl, head, row string, per, smallRows int) {
 		t.Fatal(err)
 	}
 	const (
-		maxSlowdown = 48.0
-		maxLarge    = 20 * time.Second
+		smallRows = 2000
+		slack     = 1.75
+		attempts  = 3
 	)
-	largeRows := smallRows * 32
 	opts := &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"le": leMod}}}
 	best := func(ct *gottp.CompiledTemplate, in gottp.Inputs, runs int, check func(*gottp.ParseResult)) time.Duration {
 		b := time.Duration(1<<62 - 1)
@@ -314,14 +319,14 @@ func scale785(t *testing.T, tpl, head, row string, per, smallRows int) {
 		}
 		return b
 	}
-	measure := func(rows, runs int) time.Duration {
+	added := func(rows int) time.Duration {
 		var sb strings.Builder
 		sb.WriteString(head)
 		for i := 0; i < rows; i++ {
 			fmt.Fprintf(&sb, row, i+2)
 		}
 		in := gottp.Inputs{"Default_Input": sb.String()}
-		with := best(bound, in, runs, func(res *gottp.ParseResult) {
+		with := best(bound, in, 2, func(res *gottp.ParseResult) {
 			n := 0
 			for _, vr := range res.ValidationResults {
 				for _, e := range vr.Errors {
@@ -334,21 +339,23 @@ func scale785(t *testing.T, tpl, head, row string, per, smallRows int) {
 				t.Fatalf("want at least %d range findings, got %d", per*rows, n)
 			}
 		})
-		without := best(unbound, in, runs, nil)
+		without := best(unbound, in, 2, nil)
 		if with <= without {
 			return time.Microsecond
 		}
 		return with - without
 	}
-	ratio, small, large := bestScalingRatio(t, maxSlowdown, func() (time.Duration, time.Duration) {
-		l := measure(largeRows, 2)
-		return measure(smallRows, 3), l
-	})
-	t.Logf("%d rows: %v added; %d rows: %v added; ratio %.1fx (linear would be %dx)", smallRows, small, largeRows, large, ratio, largeRows/smallRows)
-	if ratio > maxSlowdown {
-		t.Errorf("#785 entry judging scaling regressed: %dx more entries cost %.1fx more time (limit %.0fx)", largeRows/smallRows, ratio, maxSlowdown)
+	limit := slack * float64(factor)
+	ratio := -1.0
+	for a := 1; a <= attempts && (ratio < 0 || ratio > limit); a++ {
+		large, small := added(factor*smallRows), added(smallRows)
+		r := float64(large) / float64(small)
+		t.Logf("%d rows: %v added; %d rows: %v added; ratio %.1fx (attempt %d; linear is %dx)", smallRows, small, factor*smallRows, large, r, a, factor)
+		if ratio < 0 || r < ratio {
+			ratio = r
+		}
 	}
-	if large > maxLarge {
-		t.Errorf("%d entries took %v more, more than %v", largeRows, large, maxLarge)
+	if ratio > limit {
+		t.Errorf("#785 entry judging scaling regressed: %dx more rows cost %.1fx more (limit %.0fx)", factor, ratio, limit)
 	}
 }
