@@ -198,7 +198,7 @@
     // 34: header cells that only share a stem ("State" and "Stats",
     //    "Policy" and "Police"), are two forms of one word ("Prefix" and
     //    "Prefixes", "Drop" and "Dropped"), or one is a cut-short word on
-    //    no list ("Stat" and "Static", "Int" and "Internal") are no
+    //    no list ("Stat" and "Status", "Int" and "Interface") are no
     //    near-synonyms (#786); a known short form still is (SHORT_FORM:
     //    "Proto", "Addr", "Intf", "State" for "Status").
     const GENERATOR_VERSION = 'generate-core/34';
@@ -6959,13 +6959,13 @@
     // Known short forms of header words that are not their consonants
     // (#786): a cut-short word or a rename that shares only a stem. A
     // cut-short word on no list is no abbreviation: "Stat" may be
-    // "Status" or "Static", "Int" "Interface" or "Internal", "Mem"
-    // "Members" or "Memory", "Prefix" no "Prefixlen". The list holds
-    // short forms that head columns in the corpus for a word that heads
-    // them too, with one reading only.
+    // "Status" or "Static", "Int" "Interface", "Interval" or
+    // "Internal", "Mem" "Members" or "Memory", "Prefix" no
+    // "Prefixlen". The list holds short forms that head columns in the
+    // corpus for a word that heads them too, with one reading only.
     const SHORT_FORM = new Map(Object.entries({
-        addr: 'address', proto: 'protocol', prot: 'protocol', stat: 'status', state: 'status',
-        int: 'interface', intf: 'interface', iface: 'interface', desc: 'description', descr: 'description',
+        addr: 'address', proto: 'protocol', prot: 'protocol', state: 'status',
+        intf: 'interface', iface: 'interface', desc: 'description', descr: 'description',
         prio: 'priority', ver: 'version', encap: 'encapsulation',
     }));
 
@@ -6987,7 +6987,7 @@
 
     /**
      * abbreviates: s is l shortened (#763, #774 review, #786): a known
-     * short form of l (SHORT_FORM: "Addr", "Proto", "Stat", "Intf", and
+     * short form of l (SHORT_FORM: "Addr", "Proto", "Intf", and
      * "State" for "Status"); or l's consonants, all of them, in order,
      * from the same first letter, three letters at least and two or more
      * short of l ("Dplx", "Pkts", "Rcvd", "Cnt" for "Count"; not "Cnt"
@@ -6996,8 +6996,8 @@
      * "Connect" and "Connected", "Drop" and "Dropped"): a count of
      * prefixes is no prefix, and nothing tells such a rename from another
      * column. Any other cut-short word, or a word that only shares a stem
-     * ("State" and "Stats", "Policy" and "Police", "Stat" and "Static"),
-     * is another word.
+     * ("State" and "Stats", "Policy" and "Police", "Stat" and "Status",
+     * "Int" and "Interface"), is another word.
      */
     function abbreviates(s, l) {
         if (inflected(s, l)) return false;

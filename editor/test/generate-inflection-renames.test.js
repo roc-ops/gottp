@@ -87,6 +87,10 @@ const SPLIT = [
     ['Int     ', 'Internal', ['yes', 'no'], ['no', 'yes']],
     ['Prefix   ', 'Prefixlen', ['24', '30'], ['120', '8']],
     ['Hold    ', 'Holddown', ['180', '90'], ['30', '15']],
+    // (Final review of #790: a short form of two readings is no short
+    // form: "Stat" may be "Static", "Int" "Interval" or "Internal".)
+    ['Stat  ', 'Status', ['yes', 'no'], ['up', 'down']],
+    ['Int      ', 'Interface', ['10', '30'], ['3', '7']],
 ];
 
 test('no near-synonyms: a shared stem, two forms of one word, a cut-short word on no list, a two-letter consonant form (#786)', () => {
@@ -95,7 +99,7 @@ test('no near-synonyms: a shared stem, two forms of one word, a cut-short word o
         ['Count', 'Counter'], ['Pass', 'Passed'], ['Match', 'Matches'], ['Route', 'Routing'], ['Neighbor State', 'Neighbor Stats'],
         ['Rt', 'Rate'], ['Rt', 'Route'],
         ['Stop', 'Stopped'], ['Plan', 'Planned'], ['Ship', 'Shipping'], ['Conn', 'Connected'], ['Stat', 'Statistics'], ['Act', 'Active'],
-        ['Over', 'Overrun'], ['Pref', 'Prefix'], ['Mod', 'Module'], ['Temp', 'Temperature'],
+        ['Over', 'Overrun'], ['Int', 'Interval'], ['Pref', 'Prefix'], ['Mod', 'Module'], ['Temp', 'Temperature'],
     ]) {
         assert.equal(nearSynonyms(a, b), false, `${a} / ${b}`);
         assert.equal(nearSynonyms(b, a), false, `${b} / ${a}`);
@@ -105,8 +109,8 @@ test('no near-synonyms: a shared stem, two forms of one word, a cut-short word o
 test('still near-synonyms: a known short form, a consonant form, a known rename, a lone "ID", one family (#786 guard)', () => {
     for (const [a, b] of [
         ['Proto', 'Protocol'], ['Dplx', 'Duplex'], ['Cnt', 'Count'], ['State', 'Status'], ['Pkts', 'Packets'], ['Rcvd', 'Received'],
-        ['VLAN', 'VLAN-ID'], ['Main IP', 'Primary IP'], ['Addr', 'Address'], ['Stat', 'Status'], ['Port State', 'Port Status'],
-        ['Intf', 'Interface'], ['Int', 'Interface'], ['Descr', 'Description'], ['Prio', 'Priority'], ['Ver', 'Version'], ['Prot', 'Protocol'],
+        ['VLAN', 'VLAN-ID'], ['Main IP', 'Primary IP'], ['Addr', 'Address'], ['Port State', 'Port Status'],
+        ['Intf', 'Interface'], ['Iface', 'Interface'], ['Descr', 'Description'], ['Prio', 'Priority'], ['Ver', 'Version'], ['Prot', 'Protocol'],
         ['Encap', 'Encapsulation'], ['Pwr', 'Power'], ['Msg', 'Message'], ['Avg', 'Average'], ['Dest', 'Destination'],
     ]) {
         assert.equal(nearSynonyms(a, b), true, `${a} / ${b}`);
