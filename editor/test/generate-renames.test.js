@@ -82,7 +82,7 @@ const { nearSynonyms } = gc._internal;
 
 test('near-synonyms: cells that share a word or abbreviate one another, with no side word apart (#763)', () => {
     for (const [a, b] of [
-        ['Main IP', 'Primary IP'], ['RingNo', 'BridgeNo'], ['Proto', 'Protocol'], ['Dplx', 'Duplex'], ['Pkts', 'Packets'],
+        ['Main IP', 'Primary IP'], ['Proto', 'Protocol'], ['Dplx', 'Duplex'], ['Pkts', 'Packets'],
         ['State', 'Status'], ['Addr', 'Address'], ['Vlan', 'VLAN-ID'], ['Port #', 'Port No'], ['Num', 'Number'], ['Rcvd', 'Received'],
         ['Rx Pkts', 'Input Packets'],
     ]) {
@@ -147,8 +147,8 @@ test('a one-cell rename at the same widths between near-synonyms is one column: 
     assert.deepEqual(all.map(x => x.main_ip), ['192.0.2.1', '192.0.2.2', '198.51.100.1', '198.51.100.2'], tpl);
 }));
 
-test('a one-cell rename at the same widths between near-synonyms is one column: RingNo and BridgeNo, State and Status (#763 guard)', withEngine(async (t, bridge) => {
-    for (const [x, y, name] of [['RingNo  ', 'BridgeNo'], ['State   ', 'Status  ', 'state']]) {
+test('a one-cell rename at the same widths between near-synonyms is one column: State and Status (#763 guard)', withEngine(async (t, bridge) => {
+    for (const [x, y, name] of [['State   ', 'Status  ', 'state']]) {
         const samples = [sample('a', [
             `Vlan  Type  ${x}  Mtu`,
             'v10   enet  7         1500',
@@ -165,6 +165,26 @@ test('a one-cell rename at the same widths between near-synonyms is one column: 
         const n = name || x.trim().toLowerCase();
         assert.deepEqual(all.map(v => String(v[n])), ['7', '8', '9', '6'], tpl);
     }
+}));
+
+// (RingNo and BridgeNo share only "No": two columns since #775, as in IOS
+// "show vlan", where both stand in one header. Gate 1 may fail; it never
+// passes with a bridge number read as ringno.)
+test('RingNo and BridgeNo at the same widths never pass with one read as the other (#775, was a #763 guard)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Vlan  Type  RingNo    Mtu',
+        'v10   enet  7         1500',
+        'v20   enet  8         1500',
+    ]), sample('b', [
+        'Vlan  Type  BridgeNo  Mtu',
+        'v30   fddi  9         1500',
+        'v40   fddi  6         1500',
+    ])];
+    const { tpl, r } = await run(bridge, samples);
+    noSilentWrong(r, [
+        [{ vlan: 'v10', type: 'enet', ringno: 7, mtu: 1500 }, { vlan: 'v20', type: 'enet', ringno: 8, mtu: 1500 }],
+        [{ vlan: 'v30', type: 'fddi', bridgeno: 9, mtu: 1500 }, { vlan: 'v40', type: 'fddi', bridgeno: 6, mtu: 1500 }],
+    ], 'vlan', tpl);
 }));
 
 // ---------------------------------------------- #770 item 1: "|" header
@@ -320,14 +340,15 @@ test('no near-synonyms: a shared word with another content word apart, a side sa
     for (const [a, b] of [
         ['RxPkts', 'RxBytes'], ['PfxRcd', 'PfxSnt'], ['Native Vlan', 'Voice Vlan'], ['Hello Timer', 'Dead Timer'],
         ['Accepted Prefixes', 'Rejected Prefixes'], ['CRC Errors', 'Frame Errors'], ['Partner Port', 'Port'], ['Upstream Port', 'Port'],
-        ['State', 'Statistics'], ['Mode', 'Model'], ['Mac', 'Machine'], ['Cnt', 'Content'],
+        ['State', 'Statistics'], ['Mode', 'Model'], ['Mac', 'Machine'], ['Cnt', 'Content'], ['RingNo', 'BridgeNo'],
     ]) {
         assert.equal(nearSynonyms(a, b), false, `${a} / ${b}`);
         assert.equal(nearSynonyms(b, a), false, `${b} / ${a}`);
     }
-    // (Still near-synonyms: one family, a shared "No" or "ID", a real
-    // abbreviation.)
-    for (const [a, b] of [['Main IP', 'Primary IP'], ['Main', 'Primary'], ['RingNo', 'BridgeNo'], ['VLAN', 'VLAN-ID'], ['Cnt', 'Count'], ['Stat', 'Status']]) {
+    // (Still near-synonyms: one family, a lone "No" or "ID" left, a real
+    // abbreviation. "RingNo" and "BridgeNo" share only "No": two columns
+    // since #775.)
+    for (const [a, b] of [['Main IP', 'Primary IP'], ['Main', 'Primary'], ['VLAN', 'VLAN-ID'], ['Cnt', 'Count'], ['Stat', 'Status']]) {
         assert.equal(nearSynonyms(a, b), true, `${a} / ${b}`);
     }
 });

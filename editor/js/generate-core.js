@@ -186,7 +186,12 @@
     //    (FAMILY_WORD, "IPv6 access list"); a list's name after its
     //    keyword is a value (NAMED_LIST, "ip prefix-list EDGE:"), and a
     //    ":" glued to every value of a capture is text after it.
-    const GENERATOR_VERSION = 'generate-core/31';
+    // 32: header cells that share only "No" or "ID" ("Seq No" and "Ack
+    //    No", "RingNo" and "BridgeNo") are no near-synonyms, nor a
+    //    consonant abbreviation one letter short ("Prts" and "Parts"),
+    //    #775; under a framed "|" header, a row group after a frame line
+    //    led by a row of capitalised words is rows, not a header.
+    const GENERATOR_VERSION = 'generate-core/32';
 
     // ------------------------------------------------------------ samples
 
@@ -4443,6 +4448,11 @@
                     // default | via | blackhole |" or "| mgmt | enabled |
                     // auto |" over rows is a row, #774 review.)
                     if (s.rows.length < 2 || s.n < 3 || (k > 0 && !framed(segs[k - 1], s))) continue;
+                    // (Under a framed header of its cell count, a row group
+                    // after a frame line is the table's rows, its first row
+                    // too: "| Mgmt | Auto | Down |" under a framed "| Port
+                    // | Speed | Status |", #775.)
+                    if (segs.slice(0, k).some((h, m) => h.n === s.n && !h.unframed && heads(h, m))) continue;
                     if (!s.rows.slice(1).some(L => L.pipeRow.cells.some(c => /\d/.test(c.value)))) continue;
                     const top = s.rows[0].pipeRow.cells;
                     if (!top.every(c => /^[A-Z][A-Za-z .()/_-]*$/.test(c.value) && /[A-Za-z]{2}/.test(c.value))) continue;
@@ -6944,8 +6954,9 @@
      * (three at least, two or more letters short of l, s no word of its
      * own: "Addr", "Proto", "Stat"; not "Mode" for "Model", "Mac" for
      * "Machine"); or l's consonants, all of them, in order, from the same
-     * first letter ("Dplx", "Pkts", "Rcvd", "Cnt" for "Count"; not "Cnt"
-     * for "Content", "Prt" for "Priority"); or the two part after a stem
+     * first letter, two or more letters short of l ("Dplx", "Pkts",
+     * "Rcvd", "Cnt" for "Count"; not "Cnt" for "Content", "Prt" for
+     * "Priority", "Prts" for "Parts", #775); or the two part after a stem
      * of four letters at least, three quarters of the shorter, their
      * lengths two letters apart at most ("State" and "Status"; not
      * "Statistics", "Channel" and "Change").
@@ -6956,19 +6967,23 @@
         if (p < s.length && p < l.length && p >= 4 && p >= 0.75 * Math.min(s.length, l.length) && Math.abs(s.length - l.length) <= 2) return true;
         if (s.length < 2 || s.length >= l.length || s[0] !== l[0]) return false;
         if (p === s.length) return s.length >= 3 && l.length - s.length >= 2 && !WHOLE_WORD.has(s);
-        return consonants(s) === consonants(l);
+        // (Two letters short at least: "Prts" may be "Parts" or "Ports",
+        // #775.)
+        return l.length - s.length >= 2 && consonants(s) === consonants(l);
     }
 
     /**
      * nearSynonyms: two header cells may name one column renamed in another
      * software version (#763, owner's rule): they share a word ("Main IP"
      * and "Primary IP": "Main" and "Primary" are one family, SIDE_WORD;
-     * "RingNo" and "BridgeNo"), or one abbreviates the other ("Proto" and
+     * "Port #" and "Port No"), or one abbreviates the other ("Proto" and
      * "Protocol", "State" and "Status"). A shared word is enough only when
-     * no other word is left in either cell, or the word left is "No" or
-     * "ID", or both cells hold one of those ("RingNo", "BridgeNo"): "Native
-     * Vlan" and "Voice Vlan", "RxPkts" and "RxBytes", "CRC Errors" and
-     * "Frame Errors" are two columns (#774 review). Never when a word only
+     * no other word is left in either cell, or the words left are "No"
+     * or "ID" ("VLAN" and "VLAN-ID"); a shared "No" or "ID" with another
+     * word left is not (#775): "Native Vlan" and "Voice Vlan", "RxPkts"
+     * and "RxBytes", "CRC Errors" and "Frame Errors" (#774 review), "Seq
+     * No" and "Ack No", "RingNo" and "BridgeNo" (#775) are two columns.
+     * Never when a word only
      * one of them has says a side ("Rx", "Remote", "In", "Partner"):
      * "RxPkts" and "TxPkts", "Local Addr" and "Remote Addr", "Remote Port"
      * and "Port" are two columns.
@@ -6991,8 +7006,11 @@
         });
         lone.push(...left);
         if (lone.some(w => SIDE_WORD.has(w))) return false;
+        // (A shared "No" or "ID" says nothing of what is numbered: with
+        // another word left, "Seq No" and "Ack No", "Area ID" and "Router
+        // ID", "VlanNo" and "PortNo" are two columns, #775.)
         const generic = w => w === 'no' || w === 'id';
-        if (shared) return !lone.some(w => !generic(w)) || wa.some(w => generic(w) && wb.includes(w));
+        if (shared) return !lone.some(w => !generic(w));
         const ja = wa.join('');
         const jb = wb.join('');
         return ja.length <= jb.length ? abbreviates(ja, jb) : abbreviates(jb, ja);
@@ -7003,8 +7021,8 @@
      * place (#513, #693, #753 review): b holds a's words, or, in another
      * sample, it is a's cells at the same places (the same widths) with
      * one renamed at most,
-     * a column renamed in another software version ("RingNo" and
-     * "BridgeNo"). Never when a cell of one is the other's in another
+     * a column renamed in another software version ("Main IP" and
+     * "Primary IP"). Never when a cell of one is the other's in another
      * place, also shortened ("Dplx Spd" and "Speed Duplex"); when a
      * renamed cell names a unit ("Age (min)" and "Age (sec)", "Age" and
      * "Age (min)", "Age Mins" and "Age Secs"): it measures something else;
