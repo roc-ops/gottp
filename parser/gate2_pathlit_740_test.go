@@ -260,7 +260,8 @@ again {{ id }} {{ mtu | to_int }}
 
 // Shapes left as they were: a list with two keys, which one segment
 // doesn't key (both keys are missing from the entry), and a "*" segment,
-// which makes a list at the key, not an entry.
+// which makes a list at the key, not an entry. Each record in that list
+// is keyed by the segment all the same: no key leaf is missing (#785).
 func TestGate2LiteralKeyUnchangedShapes(t *testing.T) {
 	tmpl := `<group name="system.mk.x" yang="` + pvSys + `/mk">
 again {{ mtu | to_int }}
@@ -275,7 +276,11 @@ again {{ mtu | to_int }}
 </group>
 `
 	res = gate2(t, fixture{template: tmpl, schema: litSchema, samples: map[string]string{"a": "again 6\n"}})
-	wantFindingMsg(t, res, "List key 'id' is missing")
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "List key 'id' is missing") {
+			t.Errorf("the segment p1 keys each record (#785): %s", f.Message)
+		}
+	}
 	// #752: the map p1* made at port is port's entries, and entry p1 is
 	// a list of records, not one entry.
 	wantFindingMsg(t, res, "Field 'port' entry 'p1' has an array, expected an object")

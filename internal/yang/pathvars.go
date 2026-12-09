@@ -139,7 +139,9 @@ func wholeVar(seg string) string {
 // key segments is mapped to each of their keys. A list with several keys
 // is its name's segment followed by one segment per key, in the order of
 // its key statement, each mapped to its key leaf (#744); a single key
-// segment there fills none of them. When the path doesn't
+// segment there fills none of them. Segments above the module's top
+// node are a prefix the schema doesn't name (x.top.ent.{{ name }}.cfg),
+// and the path below them is matched (#785). When the path doesn't
 // match the schema exactly, it returns nil: no variable is mapped (#713).
 func (v *Validator) PathVarPlan(yangPath string, segs []string) PathKeys {
 	if keys, ok := v.exactVarPlan(yangPath, segs); ok {
@@ -222,6 +224,33 @@ func (v *Validator) OwnStarKey(yangPath string, segs []string) (string, bool) {
 	return k[0], true
 }
 
+// OwnStarLit is, for segs whose last segment is a literal key of the
+// list yangPath names followed by one '*' (OwnStarKey: "ent.e1*"), that
+// segment as a literal at the list's own key: each record the group saves
+// in the list at that key is keyed by it in the output, as one at
+// "ent.e1" is (#785). ok is false for any other path, a dynamic last
+// segment's included.
+func (v *Validator) OwnStarLit(yangPath string, segs []string) (PathLit, bool) {
+	key, ok := v.OwnStarKey(yangPath, segs)
+	if !ok {
+		return PathLit{}, false
+	}
+	n := len(segs)
+	val := strings.TrimSuffix(segs[n-1], "*")
+	if strings.Contains(val, "{{") {
+		return PathLit{}, false
+	}
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil {
+		return PathLit{}, false
+	}
+	leaf, ok := lookupChild(entry, key)
+	if !ok || leaf == nil {
+		return PathLit{}, false
+	}
+	return PathLit{Leaf: leaf, Own: true, Seg: n - 1, Value: val, Star: true}, true
+}
+
 // exactVarPlan is PathVarPlan where the path matches the schema exactly
 // (ok), else not ok.
 func (v *Validator) exactVarPlan(yangPath string, segs []string) (PathKeys, bool) {
@@ -263,9 +292,8 @@ func (v *Validator) exactVarPlan(yangPath string, segs []string) (PathKeys, bool
 			return nil, false
 		}
 	}
-	if i >= 0 {
-		return nil, false
-	}
+	// Segments left above the module's top node are a non-schema prefix
+	// (x.top.ent.e0.cfg): the path below them matches the schema (#785).
 	return out, true
 }
 

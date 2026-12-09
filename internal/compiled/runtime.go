@@ -70,6 +70,9 @@ type Runtime struct {
 	// the list it binds followed by one '*' (system.mport.1*) to the key
 	// leaf's name (yang.Validator.OwnStarKey, #752).
 	yangStarKey map[*compiler.CompiledGroup]string
+	// yangStarLit is, for such a group whose key segment is a literal
+	// (system.mport.1*), that segment as its own key (recordLits, #785).
+	yangStarLit map[*compiler.CompiledGroup]yang.PathLit
 	// yangOwnSaved holds, per own map (noteOwnMap), the entries its group
 	// saved, by label.
 	yangOwnSaved map[ownDynKey]map[string]bool
@@ -1157,7 +1160,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		o := yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathLits: r.yangPathLits[j.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathLits: r.recordLits(j.group), DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: j.nesting}
 		r.checkOptions(&o, j.group)
 		res := r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, o)
 		if r.yangInput != "" && r.yangInputs > 1 {
