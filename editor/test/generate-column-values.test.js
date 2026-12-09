@@ -519,7 +519,12 @@ test('a unit in a header cell never renames: Mins against Secs, Age(min) against
     }
 }));
 
-test('a second header with an extra empty column still reads its rows: a name of more words is no misreading (#753 review 2, poe print)', withEngine(async (t, bridge) => {
+// (Since #792, a name of more words is less said only when the words
+// added are a unit or the names are near-synonyms: "poe_priority" is no
+// lesser reading of "poe_voltage_poe_priority", whose cell adds
+// "POE-VOLTAGE", so gate 1 fails here; it may never pass with a value
+// other than a priority. An owner call on the #792 PR.)
+test('a second header with an extra empty column never reads its rows with a wrong value (#753 review 2, #792, poe print)', withEngine(async (t, bridge) => {
     const samples = [sample('a', [
         ' # NAME                                                                                 POE-OUT   POE-PRIORITY POWER-CYCLE-PING-ENABLED POWER-CYCLE-INTERVAL',
         ' 0 port2                                                                                auto-on             10 no                       none',
@@ -534,11 +539,31 @@ test('a second header with an extra empty column still reads its rows: a name of
     ])];
     const tpl = gc.heuristicTemplate(samples);
     const r = await run(bridge, samples, tpl);
-    assert.equal(r.gate1.passed, true, `${JSON.stringify(r.gate1.failures).slice(0, 400)}\n${tpl}`);
-    r.samples.forEach(s => records(s.output, 'name').forEach(rec => {
-        const v = rec.poe_priority === undefined ? rec.poe_voltage_poe_priority : rec.poe_priority;
-        assert.ok([10, 11, 12].includes(v), JSON.stringify(rec));
-    }));
+    if (!r.gate1.passed) return;
+    // (Each record is its own row's, matched by name, whatever group it
+    // is under: every field there, the priority under either name, the
+    // "#" under the one name left.)
+    const truth = [
+        [['port2', 0, 10], ['port3', 1, 12], ['port4', 2, 10], ['port5', 3, 11]],
+        [['port2', 0, 10], ['port3', 1, 12], ['port4', 2, 10]],
+    ];
+    r.samples.forEach((s, i) => {
+        const seen = new Set();
+        records(s.output, 'name').forEach(rec => {
+            const row = truth[i].find(([n]) => n === rec.name);
+            assert.ok(row, `sample ${i}: a record of no row: ${JSON.stringify(rec)}\n${tpl}`);
+            const [, index, prio] = row;
+            const pk = 'poe_priority' in rec ? 'poe_priority' : 'poe_voltage_poe_priority';
+            const rest = Object.keys(rec).filter(k => !['name', 'poe_out', pk, 'power_cycle_ping_enabled', 'power_cycle_interval'].includes(k));
+            assert.equal(rest.length, 1, `sample ${i}: ${JSON.stringify(rec)}\n${tpl}`);
+            assert.deepEqual(
+                [rec.poe_out, rec[pk], rec.power_cycle_ping_enabled, rec.power_cycle_interval, rec[rest[0]]].map(String),
+                ['auto-on', prio, 'no', 'none', index].map(String),
+                `sample ${i}: ${JSON.stringify(rec)}\n${tpl}`);
+            seen.add(rec.name);
+        });
+        assert.equal(seen.size, truth[i].length, `sample ${i}: rows missing\n${tpl}`);
+    });
 }));
 
 // ------------------------------------------------- review 3 of #753
