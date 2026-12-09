@@ -68,16 +68,19 @@ func TestYANGGovernedDynamicContainerSiblingContext(t *testing.T) {
 			[]string{"E {{ k }}[0] mtu Field 'mtu' value is out of range", "List key 'name' is 'e1', but the path segment 'e0' keys this entry"}},
 		{"a keyed sibling, its variable another name, holding its key: valid", sysOf("<group name=\"intf.{{ nm }}\">\nif {{ nm }} name {{ name }} mtu {{ mtu | to_int }}\n</group>\n"), head + "if e0 name e0 mtu 1500\n", nil},
 		{"a literal keyed sibling holding its key: valid", sysOf("<group name=\"intf.e0\">\nif name {{ name }} mtu {{ mtu | to_int }}\n</group>\n"), head + "if name e0 mtu 1500\n", nil},
-		// Review 3: a multi-key list's map is not read by the node's
-		// check of a dict (one key only), so it is left unchecked, as
-		// before #749: no false finding, and a wrong value there is a
-		// known miss. A literal key named like a child of the list is
-		// the entry's key: the path puts a key segment there.
+		// Review 3, then #768: a multi-key list's map is read one level
+		// per key, as the bound group's own map is: no false finding, and
+		// a wrong key or value there is reported. A literal key named like
+		// a child of the list is the entry's key: the path puts a key
+		// segment there.
 		{"a multi-key sibling, literal keys: valid", sysOf("<group name=\"mk.1.x\">\nm {{ x | to_int }}\n</group>\n"), head + "m 5\n", nil},
-		{"a multi-key sibling, literal keys: a bad value", sysOf("<group name=\"mk.1.x\">\nm {{ x | to_int }}\n</group>\n"), head + "m 99999\n", nil}, // not checked (a known miss)
+		{"a multi-key sibling, literal keys: a bad value", sysOf("<group name=\"mk.1.x\">\nm {{ x | to_int }}\n</group>\n"), head + "m 99999\n",
+			[]string{"E {{ k }}[0] x Field 'x' value is out of range in item 0; at 'sys.mk.1.x' in the output of input 'Default_Input', saved by group 'mk.1.x' (unbound) @Default_Input:4"}},
 		{"a multi-key sibling, variable keys: valid", sysOf("<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p }} {{ q }} {{ x | to_int }}\n</group>\n"), head + "m 1 z 5\n", nil},
-		{"a multi-key sibling, variable keys: a bad key", sysOf("<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p }} {{ q }} {{ x | to_int }}\n</group>\n"), head + "m 999 z 5\n", nil},     // not checked (a known miss)
-		{"a multi-key sibling, variable keys: a bad value", sysOf("<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p }} {{ q }} {{ x | to_int }}\n</group>\n"), head + "m 1 z 99999\n", nil}, // not checked (a known miss)
+		{"a multi-key sibling, variable keys: a bad key", sysOf("<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p }} {{ q }} {{ x | to_int }}\n</group>\n"), head + "m 999 z 5\n",
+			[]string{"E {{ k }}[0] a Field 'a' value is out of range in item 0; at 'sys.mk.999.z' in the output of input 'Default_Input', saved by group 'mk.{{ p }}.{{ q }}' (unbound) @Default_Input:4"}},
+		{"a multi-key sibling, variable keys: a bad value", sysOf("<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p }} {{ q }} {{ x | to_int }}\n</group>\n"), head + "m 1 z 99999\n",
+			[]string{"E {{ k }}[0] x Field 'x' value is out of range in item 0; at 'sys.mk.1.z' in the output of input 'Default_Input', saved by group 'mk.{{ p }}.{{ q }}' (unbound) @Default_Input:4"}},
 		{"a literal key named like a leaf: valid", sysOf("<group name=\"kn.v\">\nk {{ v | to_int }}\n</group>\n"), head + "k 5\n", nil},
 		{"a literal key named like the key leaf: valid", sysOf("<group name=\"kn.id\">\nk {{ v | to_int }}\n</group>\n"), head + "k 5\n", nil},
 		{"a literal key named like a leaf: a bad value", sysOf("<group name=\"kn.v\">\nk {{ v | to_int }}\n</group>\n"), head + "k 99999\n",

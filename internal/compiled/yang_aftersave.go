@@ -144,6 +144,12 @@ type yangWrites struct {
 	// every field fields doesn't name.
 	fields mapTable[map[string]*yangWrite]
 	stored mapTable[*yangWrite]
+	// aboveSeen holds the entries (and key leaves) whose key leaf
+	// aboveKeys compared with a key segment above a bound node.
+	aboveSeen map[afterPlaceKey]bool
+	// aboveSegs holds, per bound group, its path's key segments at lists
+	// above its node (aboveKeys).
+	aboveSegs map[*govGroup][]yang.AboveKey
 	// seen holds, by data node in the results, the checks that saw it, and
 	// job numbers the checks.
 	seen mapTable[[]yangSeen]
@@ -907,6 +913,11 @@ func (tv *templateValues) pathVar(holder, node map[string]interface{}, field str
 	}
 	if slices.Contains(restored, field) {
 		return field, true
+	}
+	if _, held := holder[field]; held {
+		// The record captured the key leaf itself: its value is no path
+		// value, whatever segment keys the entry (#758).
+		return "", false
 	}
 	for _, wr := range tv.writes(node) {
 		if wr.group == nil {

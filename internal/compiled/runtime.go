@@ -1459,7 +1459,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 			bound = []boundPath{{g: fs.group, n: len(fs.segs), key: fs.group.Name}}
 			fs.r.noteSavedIn(fs.group, fs.results)
 		}
-		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, bound, fs.litKeys)
+		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, bound, fs.litKeys, nil)
 	}
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)

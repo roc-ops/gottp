@@ -246,7 +246,11 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 	for _, c := range w.v.info(entry).unique {
 		seen := make(map[string]int, len(entries))
 		var count *dupCount
+		isKey := strings.HasPrefix(c.what, "key ")
 		for i, data := range entries {
+			if isKey && w.keyed != nil && !records {
+				data = w.keyTuple(w.keyed, indices[i], data, entry)
+			}
 			key, ok := tuple(c, data)
 			if !ok {
 				continue
