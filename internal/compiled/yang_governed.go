@@ -86,7 +86,8 @@ import (
 // of a multi-key list's map above its last, a record (partialRecord) is
 // an entry its path keyed with fewer segments than the list has keys:
 // that is reported (partialKeyPath), and the record judged as the entry
-// with the keys it was given; its dicts are not entries (#785).
+// with the keys it was given; a dict in it named as a node of the list
+// is its field, any other the next key's entry (#785).
 //
 // A kept finding says where it is in the output and names the group that
 // saved the value (or the node) there when that is known; it is at a line
@@ -434,6 +435,12 @@ type govPlace struct {
 	// partial is, for such a place where the path gave fewer keys than
 	// the list has (a record at a key level, #785), how many it gave.
 	partial int
+	// partialRec is that record (the first, for a list of them), whose
+	// incomplete key path judgePlace reports (partialKeyPath); nextKeys
+	// are the keys of its dicts that are the next key's entries, judged
+	// as such, not as its fields.
+	partialRec map[string]interface{}
+	nextKeys   map[string]bool
 }
 
 // governedPlaces walks root (of input) along every bound group's path and
@@ -701,10 +708,28 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 	}
 	for _, em := range entryMaps {
 		as := em.el.as
-		var walk func(at govAt, depth int, lit []bool)
-		walk = func(at govAt, depth int, lit []bool) {
+		// schemaChild caches whether a name is a data node under the
+		// list (a field of its entry, not a next key).
+		childOf := map[string]bool{}
+		schemaChild := func(name string) bool {
+			c, ok := childOf[name]
+			if !ok {
+				kind, _, _ := r.yangValidator.ChildOf(as.yang, name)
+				c = kind != ""
+				childOf[name] = c
+			}
+			return c
+		}
+		// walk walks a level of the map at depth; only, when set, is the
+		// keys of at.m that are the level's (the next-key children of a
+		// record saved at the level above, #785).
+		var walk func(at govAt, depth int, lit []bool, only map[string]bool)
+		walk = func(at govAt, depth int, lit []bool, only map[string]bool) {
 			keys := make([]string, 0, len(at.m))
 			for k := range at.m {
+				if only != nil && !only[k] {
+					continue
+				}
 				if k == "_" && w.skeleton[mapID(at.m)]["_"] {
 					continue // the '_' a path merged: no entry
 				}
@@ -727,15 +752,50 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 					rec := w.partialRecord(v)
 					if rec == nil {
 						if x, ok := v.(map[string]interface{}); ok {
-							walk(govAt{m: x, where: joinWhere(at.where, k), path: joinWhere(at.path, k), keys: append(slices.Clip(at.keys), k), dicts: append(slices.Clip(at.dicts), x)}, depth+1, lk)
+							walk(govAt{m: x, where: joinWhere(at.where, k), path: joinWhere(at.path, k), keys: append(slices.Clip(at.keys), k), dicts: append(slices.Clip(at.dicts), x)}, depth+1, lk, nil)
 						}
 						continue
 					}
 					// A record where the next key's map should be: a path
 					// keyed the entry with fewer segments than the list
 					// has keys (#785). That is reported, and the record is
-					// checked as the entry with the keys its path gave;
-					// its dicts are not read as entries.
+					// checked as the entry with the keys its path gave. A
+					// dict in it named as a node of the list is its field;
+					// any other is the next key's entry, as the map reads
+					// it (#772), and is walked as one.
+					var holders []map[string]interface{}
+					switch x := v.(type) {
+					case map[string]interface{}:
+						holders = []map[string]interface{}{x}
+					case []interface{}:
+						for _, item := range x {
+							holders = append(holders, item.(map[string]interface{}))
+						}
+					}
+					var next map[string]bool
+					for hi, h := range holders {
+						var only map[string]bool
+						for f, c := range h {
+							if _, ok := c.(map[string]interface{}); !ok || schemaChild(f) {
+								continue
+							}
+							if only == nil {
+								only = map[string]bool{}
+							}
+							only[f] = true
+							if next == nil {
+								next = map[string]bool{}
+							}
+							next[f] = true
+						}
+						if only != nil {
+							where := joinWhere(at.where, k)
+							if _, isList := v.([]interface{}); isList {
+								where = fmt.Sprintf("%s[%d]", where, hi)
+							}
+							walk(govAt{m: h, where: where, path: joinWhere(at.path, k), keys: append(slices.Clip(at.keys), k), dicts: append(slices.Clip(at.dicts), h)}, depth+1, lk, only)
+						}
+					}
 					pk := afterPlaceKey{container: mapID(at.m), key: k}
 					if noted[pk] {
 						continue
@@ -748,9 +808,7 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 					} else {
 						entrySeen[sk] = true
 					}
-					gp := &govPlace{container: at.m, key: k, where: joinWhere(at.where, k), root: root, input: input, keys: append(slices.Clip(at.keys), k), dicts: at.dicts, groups: []*govGroup{as}, inOrder: true, entryLit: lk, partial: depth + 1}
-					r.partialKeyPath(w, as, gp, rec)
-					order = append(order, gp)
+					order = append(order, &govPlace{container: at.m, key: k, where: joinWhere(at.where, k), root: root, input: input, keys: append(slices.Clip(at.keys), k), dicts: at.dicts, groups: []*govGroup{as}, inOrder: true, entryLit: lk, partial: depth + 1, partialRec: rec, nextKeys: next})
 					continue
 				}
 				switch v.(type) {
@@ -773,9 +831,39 @@ func (r *Runtime) governedPlaces(w *yangWrites, root map[string]interface{}, inp
 				order = append(order, &govPlace{container: at.m, key: k, where: joinWhere(at.where, k), root: root, input: input, keys: append(slices.Clip(at.keys), k), dicts: at.dicts, groups: []*govGroup{as}, inOrder: true, entryLit: lk})
 			}
 		}
-		walk(em.at, 0, nil)
+		walk(em.at, 0, nil, nil)
 	}
 	return order
+}
+
+// withoutKeys is entries, each without the keys of drop it holds, in a
+// copy noted as standing for it (noteCanon).
+func (r *Runtime) withoutKeys(entries []map[string]interface{}, drop map[string]bool) []map[string]interface{} {
+	out := make([]map[string]interface{}, len(entries))
+	var copies, of []map[string]interface{}
+	for i, e := range entries {
+		out[i] = e
+		has := false
+		for k := range drop {
+			if _, ok := e[k]; ok {
+				has = true
+				break
+			}
+		}
+		if !has {
+			continue
+		}
+		c := make(map[string]interface{}, len(e))
+		for k, v := range e {
+			if !drop[k] {
+				c[k] = v
+			}
+		}
+		out[i] = c
+		copies, of = append(copies, c), append(of, e)
+	}
+	r.noteCanon(copies, of)
+	return out
 }
 
 // holdsScalar reports whether the dict m holds a scalar: a record, not a
@@ -823,7 +911,7 @@ func (w *yangWrites) partialRecord(v interface{}) map[string]interface{} {
 // list as judges, keyed by fewer path segments than the list has keys
 // (gp.partial): the path that saved it gives an incomplete key path
 // (#785). It is about the path, not a captured value: no line.
-func (r *Runtime) partialKeyPath(w *yangWrites, as *govGroup, gp *govPlace, rec map[string]interface{}) {
+func (r *Runtime) partialKeyPath(w *yangWrites, as *govGroup, gp *govPlace, rec map[string]interface{}, acc *govResults) {
 	msg := fmt.Sprintf("Field '%s' entry '%s' is keyed by %d of the list's %d keys (%s): a path keys an entry of '%s' with one segment per key, in the order of its key statement",
 		as.name, gp.key, gp.partial, len(as.entryKeys), strings.Join(as.entryKeys, " "), as.name)
 	note := r.recordNote(w, gp, rec, gp.input)
@@ -846,7 +934,9 @@ func (r *Runtime) partialKeyPath(w *yangWrites, as *govGroup, gp *govPlace, rec 
 		}
 	}
 	ve := &yang.ValidationError{GroupName: as.cg.Name, Path: as.yang, Field: as.name, Message: msg + note}
-	r.addGovFinding(r.govKey(w, as), ve, true)
+	// Gathered with the places' findings (one merge per key): a merge
+	// per record would cost the findings so far each time.
+	acc.add(r.govKey(w, as), &yang.ValidationResult{Valid: false, Errors: []*yang.ValidationError{ve}, Warnings: []*yang.ValidationError{}})
 }
 
 // entryLists is gg's govEntryLists: the lists above its node whose entry
@@ -1050,6 +1140,9 @@ func (r *Runtime) judgePlace(w *yangWrites, gp *govPlace, acc *govResults) []*af
 	for _, gg := range gp.groups {
 		r.aboveKeys(w, gg, gp)
 	}
+	if gp.partialRec != nil {
+		r.partialKeyPath(w, gp.groups[0], gp, gp.partialRec, acc)
+	}
 	// The candidates: the bound groups' nodes, the nodes the bound paths
 	// through it name there (0: one not aligned, not known), the
 	// schema's child of the key's name under the parent container (for a
@@ -1223,6 +1316,10 @@ func (r *Runtime) judgePlace(w *yangWrites, gp *govPlace, acc *govResults) []*af
 		var under map[uintptr]bool
 		if gg.entryKeys != nil {
 			under = w.skeletonUnder(es)
+		}
+		if len(gp.nextKeys) > 0 {
+			// The next key's entries in the record: judged as entries.
+			es = r.withoutKeys(es, gp.nextKeys)
 		}
 		es = r.restoreKey(w, gg, gp, es, gp.input)
 		var unkeyed []string
@@ -1744,7 +1841,7 @@ func (r *Runtime) aboveKeys(w *yangWrites, gg *govGroup, gp *govPlace) {
 // record e there.
 func (r *Runtime) recordNote(w *yangWrites, gp *govPlace, e map[string]interface{}, input string) string {
 	note := fmt.Sprintf("; at '%s' in the output%s", gp.where, ofInput(input))
-	if wr := w.stored.at(e); wr != nil && wr.group != nil {
+	if wr := w.stored.at(r.canonOf(e)); wr != nil && wr.group != nil {
 		note += ", saved by " + govGroupName(wr.group)
 	}
 	return note

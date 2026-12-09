@@ -168,6 +168,19 @@ func TestYANGLiteralEntryOneSegmentTwoKeys785(t *testing.T) {
 			[]string{partial785("2", "top.two.2*"), "E top.two.1.x v Field 'v' value is out of range in item 0; at 'top.two.2'" + leAt + ", saved by group 'top.two.2*' (unbound) @Default_Input:2"}},
 		{"'**'", leTwo("top.two.2**", "c {{ c }} {{ m }} {{ v | to_int }}"), "b 5 mm\nc yy mm 99999\n",
 			[]string{partial785("2", "top.two.2**"), "E top.two.1.x v Field 'v' value is out of range; at 'top.two.2'" + leAt + ", saved by group 'top.two.2**' (unbound) @Default_Input:2"}},
+		// A dict in the record that is no node of the list is the next
+		// key's entry (#772's reading), judged as one: its child group's
+		// path gives the second key (#785 review F1).
+		{"a child group giving the second key: a bad value", leTwo("top.two.2", "c {{ m }}\n<group name=\"yy\">\n q {{ v | to_int }} {{ m }}\n</group>"), "b 5 mm\nc mm\n q 99999 mm\n",
+			[]string{partial785("2", "top.two.2"), "E top.two.1.x v Field 'v' value is out of range; at 'top.two.2.yy'" + leAt + ", saved by group 'yy' (unbound) @Default_Input:3"}},
+		{"a child group giving the second key: valid", leTwo("top.two.2", "c {{ m }}\n<group name=\"yy\">\n q {{ v | to_int }} {{ m }}\n</group>"), "b 5 mm\nc mm\n q 5 mm\n",
+			[]string{partial785("2", "top.two.2")}},
+		{"a child group giving the second key: a bad key", leTwo("top.two.2", "c {{ m }}\n<group name=\"9y\">\n q {{ v | to_int }} {{ m }}\n</group>"), "b 5 mm\nc mm\n q 5 mm\n",
+			[]string{partial785("2", "top.two.2"), "E top.two.1.x c Field 'c' value \"9y\" does not match pattern '[a-z].*'; at 'top.two.2.9y'" + leAt + ", saved by group '9y' (unbound) @:0"}},
+		{"a group of its own giving both keys: a bad value", leTwo("top.two.2", "c {{ c }} {{ m }}") + "\n<group name=\"top.two.2.yy\">\ne {{ v | to_int }} {{ m }}\n</group>", "b 5 mm\nc yy mm\ne 99999 mm\n",
+			[]string{partial785("2", "top.two.2"), "E top.two.1.x v Field 'v' value is out of range; at 'top.two.2.yy'" + leAt + ", saved by group 'top.two.2.yy' (unbound) @Default_Input:3"}},
+		{"a group of its own giving both keys: valid", leTwo("top.two.2", "c {{ c }} {{ m }}") + "\n<group name=\"top.two.2.yy\">\ne {{ v | to_int }} {{ m }}\n</group>", "b 5 mm\nc yy mm\ne 5 mm\n",
+			[]string{partial785("2", "top.two.2")}},
 		// Controls: a segment per key, valid; and a parent with no value
 		// of its own, whose child's segment is the second key.
 		{"a segment per key: valid", leTwoCfg("top.two.2.y", "c {{ m }} {{ v | to_int }}"), "b 5 mm\nc yy 5\n q 3\n", nil},
@@ -245,15 +258,31 @@ func TestYANGLiteralEntryPerInputPerTemplate785(t *testing.T) {
 }
 
 // Judging stays linear: N entries in each of the shapes, against the
-// same template unbound.
+// same template unbound; and N records keyed by one segment of two alone,
+// each a finding of its own (#785 review F2: one merge per finding was
+// quadratic).
 func TestYANGLiteralEntryScalesLinearly785(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing-sensitive; skipped in -short mode")
 	}
-	const tpl = "<group name=\"top.{{ d }}.ent.e1\"%s>\nd {{ d }} b {{ v | to_int }}\n</group>\n" +
+	all := "<group name=\"top.{{ d }}.ent.e1\"%[1]s>\nd {{ d }} b {{ v | to_int }}\n</group>\n" +
 		"<group name=\"top.sub.ent.{{ x }}\">\nn {{ x }} v {{ v | to_int }}\n</group>\n" +
-		"<group name=\"x.top.ent.{{ y }}\">\ny {{ y }} v {{ v | to_int }}\n<group name=\"cfg\"%s>\n q {{ q | to_int }}\n</group>\n</group>\n" +
-		"<group name=\"top.two.1.x\"%s>\nb2 {{ v | to_int }} {{ m }}\n</group>\n<group name=\"top.two.{{ p }}\">\nc {{ p }} {{ c }} {{ m }} {{ v | to_int }}\n</group>"
+		"<group name=\"x.top.ent.{{ y }}\">\ny {{ y }} v {{ v | to_int }}\n<group name=\"cfg\"%[2]s>\n q {{ q | to_int }}\n</group>\n</group>\n" +
+		"<group name=\"top.two.1.x\"%[3]s>\nb2 {{ v | to_int }} {{ m }}\n</group>\n<group name=\"top.two.{{ p }}\">\nc {{ p }} {{ c }} {{ m }} {{ v | to_int }}\n</group>"
+	two := "<group name=\"top.two.1.x\"%[3]s>\nb2 {{ v | to_int }} {{ m }}\n</group>\n<group name=\"top.two.{{ p }}\">\nc {{ p }} {{ c }} {{ m }} {{ v | to_int }}\n</group>"
+	t.Run("every shape", func(t *testing.T) {
+		scale785(t, all, "d sub b 1\nb2 1 mm\n", "n e%[1]d v 99999\ny e%[1]d v 99999\n q 3\nc %[1]d yy mm 99999\n", 3, 250)
+	})
+	t.Run("two keys, one segment", func(t *testing.T) {
+		scale785(t, two, "b2 1 mm\n", "c %[1]d yy mm 99999\n", 1, 1000)
+	})
+}
+
+// scale785 measures what binding adds to tpl (a format of the three
+// yang= attributes) over the same template unbound, for N rows of row (a
+// format of the row's number) after head, each giving per range findings,
+// for N (smallRows) and 32 times N.
+func scale785(t *testing.T, tpl, head, row string, per, smallRows int) {
 	bound, err := gottp.CompileTemplate(fmt.Sprintf(tpl, " yang=\"le:top/ent\"", " yang=\"le:top/ent/cfg\"", " yang=\"le:top/two\""))
 	if err != nil {
 		t.Fatal(err)
@@ -263,11 +292,10 @@ func TestYANGLiteralEntryScalesLinearly785(t *testing.T) {
 		t.Fatal(err)
 	}
 	const (
-		smallRows   = 300
-		largeRows   = smallRows * 8
-		maxSlowdown = 18.0
+		maxSlowdown = 48.0
 		maxLarge    = 20 * time.Second
 	)
+	largeRows := smallRows * 32
 	opts := &gottp.ParseOptions{EnableSourceMap: true, YANGModules: &gottp.YANGModules{Modules: map[string]string{"le": leMod}}}
 	best := func(ct *gottp.CompiledTemplate, in gottp.Inputs, runs int, check func(*gottp.ParseResult)) time.Duration {
 		b := time.Duration(1<<62 - 1)
@@ -288,9 +316,9 @@ func TestYANGLiteralEntryScalesLinearly785(t *testing.T) {
 	}
 	measure := func(rows, runs int) time.Duration {
 		var sb strings.Builder
-		sb.WriteString("d sub b 1\nb2 1 mm\n")
+		sb.WriteString(head)
 		for i := 0; i < rows; i++ {
-			fmt.Fprintf(&sb, "n e%d v 99999\ny e%d v 99999\n q 3\nc %d yy mm 99999\n", i+2, i+2, i+2)
+			fmt.Fprintf(&sb, row, i+2)
 		}
 		in := gottp.Inputs{"Default_Input": sb.String()}
 		with := best(bound, in, runs, func(res *gottp.ParseResult) {
@@ -302,8 +330,8 @@ func TestYANGLiteralEntryScalesLinearly785(t *testing.T) {
 					}
 				}
 			}
-			if n < 3*rows {
-				t.Fatalf("want at least %d range findings (each v), got %d", 3*rows, n)
+			if n < per*rows {
+				t.Fatalf("want at least %d range findings, got %d", per*rows, n)
 			}
 		})
 		without := best(unbound, in, runs, nil)
