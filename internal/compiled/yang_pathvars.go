@@ -43,6 +43,31 @@ type dynKeyMap struct {
 type dynEntry struct {
 	name, varName string
 	rec           *smRecord
+	// alias holds the key leaves of the levels above, for a list with
+	// several keys whose consecutive segments made the levels (#757): each
+	// key leaf (or variable, where no leaf is known) with the variable and
+	// the record that captured it, so a finding about it is at that line.
+	alias map[string]dynKeyVar
+}
+
+// dynKeyVar is a variable that keyed a level of a map, and the record
+// that captured it.
+type dynKeyVar struct {
+	varName string
+	rec     *smRecord
+}
+
+// keyVar is the variable and record that captured field, a key of the
+// entry d notes, under another name, or ok false.
+func (d *dynEntry) keyVar(field string) (dynKeyVar, bool) {
+	if field == d.name && d.varName != field {
+		return dynKeyVar{d.varName, d.rec}, true
+	}
+	a, ok := d.alias[field]
+	if ok && a.varName == field {
+		return dynKeyVar{}, false
+	}
+	return a, ok
 }
 
 // pathVarsChecked is the variables of the path segs that YANG validates
@@ -135,7 +160,10 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 	if (len(vals) == 0 && len(lits) == 0) || len(segs) != len(parts) {
 		return
 	}
+	prevDyn := false // the segment before was a noted dynamic key
 	for i := 1; i < len(segs); i++ {
+		wasDyn := prevDyn
+		prevDyn = false
 		if key, ok := lits[i]; ok {
 			holder := r.noteLitKey(root, parts, i, key)
 			// A bound group's own map at the list it binds, made by its
@@ -207,9 +235,23 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 		if owner != nil && i == owner.n-1 {
 			r.noteOwnMap(*owner, root, holder, parts, i)
 		}
+		prevDyn = true
 		if smr != nil {
 			if entry := lastMapAt(root, parts[:i+1]); entry != nil && r.yangDynEntry.at(entry) == nil {
-				r.yangDynEntry.set(entry, &dynEntry{name: key, varName: sub[1], rec: smr})
+				de := &dynEntry{name: key, varName: sub[1], rec: smr}
+				if wasDyn {
+					// The level above, made by the segment before: its
+					// keys are this entry's too (a list with several
+					// keys).
+					if up := r.yangDynEntry.at(holder); up != nil {
+						de.alias = make(map[string]dynKeyVar, len(up.alias)+1)
+						for k, a := range up.alias {
+							de.alias[k] = a
+						}
+						de.alias[up.name] = dynKeyVar{up.varName, up.rec}
+					}
+				}
+				r.yangDynEntry.set(entry, de)
 			}
 		}
 	}
@@ -512,17 +554,38 @@ func (r *Runtime) locateIn(holder map[string]interface{}, path []yang.PathStep, 
 		}
 	}
 	if rec == nil {
-		if d := r.yangDynEntry.at(holder); d != nil && len(path) == 0 && field == d.name {
-			return d.rec.position(d.varName)
+		d := r.yangDynEntry.at(holder)
+		if _, held := holder[field]; held && d != nil && field == d.name && len(path) == 0 {
+			// The key leaf a "**" merge wrote into the entry, which no
+			// record owns: at the line that wrote it when that line
+			// holds the value, never where the entry's key was captured
+			// (#772 review).
+			if w := r.yangW; w != nil {
+				if wr := w.fields.at(holder)[field]; wr != nil {
+					return wr.position(field, holder[field])
+				}
+			}
+			return yang.Position{}, false
+		}
+		if d != nil && len(path) == 0 {
+			if field == d.name {
+				return d.rec.position(d.varName)
+			}
+			if a, ok := d.alias[field]; ok {
+				return a.rec.position(a.varName)
+			}
 		}
 		return yang.Position{}, false
 	}
 	if depth == len(path) {
-		if d := r.yangDynEntry.at(node); d != nil && field == d.name && d.varName != field {
-			if _, held := node[field]; !held {
-				// The entry's key leaf, which the record captured under
-				// another name (#732).
-				return rec.position(d.varName)
+		if d := r.yangDynEntry.at(node); d != nil {
+			if kv, ok := d.keyVar(field); ok {
+				if _, held := node[field]; !held {
+					// The entry's key leaf, which a record captured
+					// under another name (#732), at a level above for a
+					// list with several keys (#757).
+					return kv.rec.position(kv.varName)
+				}
 			}
 		}
 		if w := r.yangW; w != nil && field != "" {

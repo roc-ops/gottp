@@ -33,7 +33,12 @@ const klMod = `module kl { yang-version 1.1; namespace "urn:kl"; prefix kl;
       container stats { leaf in { type uint16; } } }
     container lim { leaf b { type int16; } }
     list mk { key "a c"; leaf a { type uint8; } leaf c { type string; } leaf v { type int16; } }
+    list dec { key k; leaf k { type decimal64 { fraction-digits 2; } } leaf v { type int16; } }
+    list idr { key k; leaf k { type identityref { base kind; } } leaf v { type int16; } }
+    list three { key "p q r"; leaf p { type uint8; } leaf q { type uint8; } leaf r { type string; } leaf v { type int16; } }
+    list free { key name; leaf name { type string; } leaf mtu { type int16; } }
   }
+  identity kind; identity foo { base kind; } identity bar { base kind; }
   container top { config false; leaf name { type string; }
     list ent { key name; leaf name { type string; } leaf v { type int16; }
       container cfg { leaf q { type int16; } } } }
@@ -220,7 +225,7 @@ func TestYANGKeyedListMultiKeySibling(t *testing.T) {
 	lits := sib("<group name=\"mk.1.x\">\nm {{ v | to_int }}\n</group>\n")
 	runKL(t, []klCase{
 		{"the issue: a bad key", vars, "hostname r1\nblk lim 5\nm 999 z 5 v 1\n",
-			[]string{"E {{ k }}[0] a Field 'a' value is out of range in item 0; at 'sys.mk.999.5' in the output of input 'Default_Input', saved by group 'mk.{{ p }}.{{ q }}' (unbound) @:0"}},
+			[]string{"E {{ k }}[0] a Field 'a' value is out of range in item 0; at 'sys.mk.999.5' in the output of input 'Default_Input', saved by group 'mk.{{ p }}.{{ q }}' (unbound) @Default_Input:3"}},
 		{"a bad value", vars, "hostname r1\nblk lim 5\nm 9 z 5 v 99999\n",
 			[]string{"E {{ k }}[0] v Field 'v' value is out of range in item 0; at 'sys.mk.9.5' in the output of input 'Default_Input', saved by group 'mk.{{ p }}.{{ q }}' (unbound) @Default_Input:3"}},
 		{"a key leaf held too, disagreeing", held, "hostname r1\nblk lim 5\nm 1 z 5 a 2\n",
@@ -336,4 +341,46 @@ func TestYANGKeyedListScalesLinearly(t *testing.T) {
 	if large > maxLarge {
 		t.Errorf("%d entries took %v more, more than %v", largeRows, large, maxLarge)
 	}
+}
+
+// PR #772 review: F1, entries that disagree with their key repeat by
+// their key; F2, decimal64 and identityref keys compared as values; F3,
+// a literal segment naming a leaf of the list is a key; lines for keys a
+// multi-key path's variables captured.
+func TestYANGKeyedListReview(t *testing.T) {
+	f1 := "<group name=\"system.limits.lim.{{ id }}\" yang=\"kl:system/limits/lim\">\nid {{ id | to_int }}\n</group>\n<group name=\"h\">\nhost {{ name }}\n<group name=\"/system.limits.lim.{{ x }}\">\n  idx {{ x }} id {{ id | to_int }}\n</group>\n</group>"
+	dec := "<group name=\"sys.dec.{{ x }}\" yang=\"kl:sys/dec\">\nd {{ x }} k {{ k }}\n</group>"
+	idr := "<group name=\"sys.idr.{{ x }}\" yang=\"kl:sys/idr\">\nd {{ x }} k {{ k }}\n</group>"
+	free := sysOf("<group name=\"free\">\nfree\n<group name=\"mtu\">\n mtu {{ mtu | to_int }}\n</group>\n</group>\n")
+	three := sysOf("<group name=\"three.{{ p }}.{{ q }}.{{ r }}\">\nt {{ p | to_int }} {{ q | to_int }} {{ r }}\n</group>\n")
+	sib := "<group name=\"sys\">\nhostname {{ name }}\n<group name=\"{{ k }}\" yang=\"kl:sys/lim\">\nblk {{ k }} {{ b | to_int }}\n</group>\n<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p | to_int }} z {{ q }} v {{ v | to_int }}\n</group>\n</group>"
+	nit := "<group name=\"system.limits.lim.{{ x }}\" yang=\"kl:system/limits/lim\">\nt {{ x }} id {{ id }}\n</group>"
+	runKL(t, []klCase{
+		{"F1: a disagreeing entry repeats by its key, not its value", f1, "id 5\nhost 1\n  idx 02 id 5\n",
+			[]string{"List key 'id' is '5', but the path segment '02' keys this entry in the output"}},
+		{"F1: a disagreeing entry whose key repeats is a repeat", f1, "id 2\nhost 1\n  idx 02 id 5\n",
+			[]string{"List key 'id' is '5', but the path segment '02' keys this entry in the output", "entry '2' repeats entry '02'"}},
+		{"F2: decimal64 1.5 holding 1.50: valid", dec, "d 1.5 k 1.50\n", nil},
+		{"F2: decimal64 1.5 holding 1.25", dec, "d 1.5 k 1.25\n",
+			[]string{"List key 'k' is '1.25', but the path segment '1.5' keys this entry in the output @Default_Input:1"}},
+		{"F2: identityref foo holding kl:foo: valid", idr, "d foo k kl:foo\n", nil},
+		{"F2: identityref foo holding kl:bar", idr, "d foo k kl:bar\n",
+			[]string{"List key 'k' is 'kl:bar', but the path segment 'foo' keys this entry in the output @Default_Input:1"}},
+		{"F3: a literal segment naming a leaf of the list is a key: valid", free, "hostname r1\nfree\n mtu 5\n", nil},
+		{"F3: a literal segment naming a leaf: a bad value", free, "hostname r1\nfree\n mtu 99999\n",
+			[]string{"E sys mtu Field 'mtu' value is out of range in item 0 @Default_Input:3"}},
+		{"a three-key path under a bound parent: valid", three, "hostname r1\nt 1 3 x\n", nil},
+		{"a bad middle key of a three-key path, at its line", three, "hostname r1\nt 1 300 x\n",
+			[]string{"E sys q Field 'q' value is out of range in item 0 @Default_Input:2"}},
+		{"a bad first key of a three-key path, at its line", three, "hostname r1\nt 300 3 x\n",
+			[]string{"E sys p Field 'p' value is out of range in item 0 @Default_Input:2"}},
+		{"a bad middle key of a three-key sibling, at its line", strings.Replace(sib, "<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p | to_int }} z {{ q }} v {{ v | to_int }}", "<group name=\"three.{{ p }}.{{ q }}.{{ r }}\">\nt {{ p | to_int }} {{ q | to_int }} {{ r }}", 1), "hostname r1\nblk lim 5\nt 1 300 x\n",
+			[]string{"E {{ k }}[0] q Field 'q' value is out of range in item 0; at 'sys.three.1.300.x' in the output of input 'Default_Input', saved by group 'three.{{ p }}.{{ q }}.{{ r }}' (unbound) @Default_Input:3"}},
+		{"a bad first key of a multi-key sibling, at its line", sib, "hostname r1\nblk lim 5\nm 999 z 5 v 1\n",
+			[]string{"E {{ k }}[0] a Field 'a' value is out of range in item 0; at 'sys.mk.999.5' in the output of input 'Default_Input', saved by group 'mk.{{ p }}.{{ q }}' (unbound) @Default_Input:3"}},
+		{"a disagreeing key leaf a '**' merge wrote, at its line", "<group name=\"system.limits\" yang=\"kl:system/limits\">\nb {{ b | to_int }}\n<group name=\"lim.{{ id }}**\">\n  port {{ id | to_int }} v {{ v | to_int }}\n</group>\n<group name=\"lim.3**\">\n  idx {{ id | to_int }}\n</group>\n</group>", "b 1\n  port 3 v 5\n  idx 7\n",
+			[]string{"E system.limits id List key 'id' is '7', but the path segment '3' keys this entry in the output @Default_Input:3"}},
+		{"nit: a bad key and a bad held key leaf, one finding at the line", nit, "t 300 id 400\n",
+			[]string{"E system.limits.lim.{{ x }} id Field 'id' has invalid type string in item 0, expected uint8 @Default_Input:1", "E system.limits.lim.{{ x }} id Field 'id' value is out of range in item 0 @Default_Input:1"}},
+	})
 }

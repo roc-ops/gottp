@@ -502,10 +502,35 @@ func (w *walker) checkKeys(item int, s scope) {
 		ks.schema, ks.holder = kc.leaf.Parent, data
 		depth := len(w.anc)
 		w.anc = append(w.anc, data)
+		ne, nw := len(w.res.Errors), len(w.res.Warnings)
 		w.validateFieldTypes(data, []string{kc.leaf.Name}, kc.leaf.Parent, ks)
 		w.validateConstraints(data, []string{kc.leaf.Name}, kc.leaf.Parent, ks)
 		w.anc = w.anc[:depth]
+		// A finding the record's own check made already, word for word
+		// at the same line (a held key leaf that fails the leaf as the
+		// key does), is not repeated.
+		w.res.Errors = append(w.res.Errors[:ne], dropRepeats(w.res.Errors[:ne], w.res.Errors[ne:])...)
+		w.res.Warnings = append(w.res.Warnings[:nw], dropRepeats(w.res.Warnings[:nw], w.res.Warnings[nw:])...)
 	}
+}
+
+// dropRepeats is added without the findings that one of had already
+// has, same field, message and line.
+func dropRepeats(had, added []*ValidationError) []*ValidationError {
+	var out []*ValidationError
+	for _, a := range added {
+		dup := false
+		for _, h := range had {
+			if h.Field == a.Field && h.Message == a.Message && h.Input == a.Input && h.Line == a.Line {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // ValidateDynamicEntries checks a map a dynamic path segment of a group
@@ -641,6 +666,26 @@ type keyedSet struct {
 	// #740, #759).
 	diffs   map[int][]keyDiff
 	badKeys map[int][]keyDiff
+}
+
+// keyTuple is entry i of ks (data) as the list's key constraint judges
+// it: an entry whose key leaf disagrees with its key is keyed in the
+// output by the key, so it repeats another by its key, not by the value
+// it holds (#772 review F1).
+func (w *walker) keyTuple(ks *keyedSet, i int, data map[string]interface{}, entry *yang.Entry) map[string]interface{} {
+	if ks == nil || len(ks.diffs[i]) == 0 {
+		return data
+	}
+	out := make(map[string]interface{}, len(data))
+	for k, x := range data {
+		out[k] = x
+	}
+	for _, d := range ks.diffs[i] {
+		if leaf, ok := lookupChild(entry, d.leaf); ok {
+			out[d.leaf] = w.v.leafKeyValue(d.seg, leaf)
+		}
+	}
+	return out
 }
 
 // keyDiff is a key leaf (leaf) of an entry, the value it holds (held),

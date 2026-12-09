@@ -518,7 +518,7 @@ host {{ name }}
 	// port: {"300": {id: 7, rx: 5}}: the key 300 and the id 7 disagree,
 	// and 300 is out of range for the key.
 	res := gate2(t, fixture{template: tmpl, schema: pvSchema, samples: map[string]string{"a": "host r1\n  port 300 rx 5\n  idx 7\n"}})
-	wantGroupFinding(t, res, "system", "List key 'id' is '7', but the path segment '300' keys this entry in the output")
+	wantGroupFindingAt(t, res, "system", "id", "List key 'id' is '7', but the path segment '300' keys this entry in the output", 3)
 	wantGroupFinding(t, res, "system", "Field 'id' value is out of range")
 	noNotDefined(t, res, "300")
 	// port: {"300": {id: 300, rx: 5}}: they agree, and 300 is out of

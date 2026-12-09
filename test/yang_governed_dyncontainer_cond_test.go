@@ -78,7 +78,7 @@ func TestYANGGovernedDynamicContainerSiblingContext(t *testing.T) {
 			[]string{"E {{ k }}[0] x Field 'x' value is out of range in item 0; at 'sys.mk.1.x' in the output of input 'Default_Input', saved by group 'mk.1.x' (unbound) @Default_Input:4"}},
 		{"a multi-key sibling, variable keys: valid", sysOf("<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p }} {{ q }} {{ x | to_int }}\n</group>\n"), head + "m 1 z 5\n", nil},
 		{"a multi-key sibling, variable keys: a bad key", sysOf("<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p }} {{ q }} {{ x | to_int }}\n</group>\n"), head + "m 999 z 5\n",
-			[]string{"E {{ k }}[0] a Field 'a' value is out of range in item 0; at 'sys.mk.999.z' in the output of input 'Default_Input', saved by group 'mk.{{ p }}.{{ q }}' (unbound) @:0"}},
+			[]string{"E {{ k }}[0] a Field 'a' value is out of range in item 0; at 'sys.mk.999.z' in the output of input 'Default_Input', saved by group 'mk.{{ p }}.{{ q }}' (unbound) @Default_Input:4"}},
 		{"a multi-key sibling, variable keys: a bad value", sysOf("<group name=\"mk.{{ p }}.{{ q }}\">\nm {{ p }} {{ q }} {{ x | to_int }}\n</group>\n"), head + "m 1 z 99999\n",
 			[]string{"E {{ k }}[0] x Field 'x' value is out of range in item 0; at 'sys.mk.1.z' in the output of input 'Default_Input', saved by group 'mk.{{ p }}.{{ q }}' (unbound) @Default_Input:4"}},
 		{"a literal key named like a leaf: valid", sysOf("<group name=\"kn.v\">\nk {{ v | to_int }}\n</group>\n"), head + "k 5\n", nil},

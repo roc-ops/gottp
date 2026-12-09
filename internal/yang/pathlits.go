@@ -2,6 +2,7 @@ package yang
 
 import (
 	"fmt"
+	"math/big"
 	"strings"
 
 	"github.com/openconfig/goyang/pkg/yang"
@@ -169,8 +170,9 @@ type KeySeg struct {
 // without keys, or fewer key segments than keys. ends(i) (nil for none)
 // reports that a group's path ends at the list name's segment i, saving
 // its record there, an entry of the list: a literal segment after it
-// that names a node of the list is that node in the record, not a key
-// (#767).
+// that names a container or a list of the list is that node in the
+// record, not a key (#767); one named like a leaf is a key, as the record
+// saved there can't be the leaf.
 func (v *Validator) KeySegsBelow(yangPath string, segs []string, from int, ends func(i int) bool) []KeySeg {
 	e, err := v.moduleSet.FindSchemaByPath(yangPath)
 	if err != nil || e == nil {
@@ -195,7 +197,9 @@ func (v *Validator) KeySegsBelow(yangPath string, segs []string, from int, ends 
 		}
 		if ends != nil && ends(i) {
 			if _, lit := LitKeySeg(segs[i+1]); lit {
-				if _, named := lookupChild(child, strings.TrimRight(segs[i+1], "*")); named {
+				// Only a container or a list can hold the record saved
+				// there; a segment named like a leaf is a key, as before.
+				if node, named := lookupChild(child, strings.TrimRight(segs[i+1], "*")); named && (node.IsContainer() || node.IsList()) {
 					e, i = child, i+1
 					continue
 				}
@@ -360,11 +364,41 @@ func (v *Validator) keyOfType(s string, leaf *yang.Entry) bool {
 // sameKey reports whether the key strings a and b are the same value of
 // the key leaf's type (read with keyValue: "03" and "3" are the uint8 3),
 // and ok when both read as that type.
+// A decimal64 is compared as the exact decimal it writes ("1.5" and
+// "1.50" are one value), and an identityref as the identity it names, its
+// module resolved ("foo" and "kl:foo" in module kl are one identity).
 func (v *Validator) sameKey(a, b string, leaf *yang.Entry) (same, ok bool) {
 	if !v.keyOfType(a, leaf) || !v.keyOfType(b, leaf) {
 		return a == b, false
 	}
+	if typ, typEntry := v.effectiveType(leaf); typ != nil {
+		switch typ.Kind {
+		case yang.Ydecimal64:
+			x, okx := new(big.Rat).SetString(a)
+			y, oky := new(big.Rat).SetString(b)
+			if okx && oky {
+				return x.Cmp(y) == 0, true
+			}
+		case yang.Yidentityref:
+			return identityKey(a, typEntry) == identityKey(b, typEntry), true
+		}
+	}
 	return sameScalar(v.leafKeyValue(a, leaf), v.leafKeyValue(b, leaf)), true
+}
+
+// identityKey is the identityref value s as "module:name", an
+// unqualified name taking the module of the leaf entry (as
+// identityrefAccepts reads it).
+func identityKey(s string, entry *yang.Entry) string {
+	if strings.Contains(s, ":") {
+		return s
+	}
+	if entry != nil {
+		if m, err := entry.InstantiatingModule(); err == nil {
+			return m + ":" + s
+		}
+	}
+	return s
 }
 
 // litDiffMessage is the finding about a key leaf key holding value at an

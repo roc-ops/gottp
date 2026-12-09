@@ -1753,7 +1753,7 @@ func (s *sibWalk) walk(path, kind string, v interface{}, where string, out []str
 				s.skip[afterPlaceKey{container: mapID(parent), key: field}] = true
 				return
 			case n > 0:
-				s.keyedLevel(x, path, where, out, s.r.yangValidator.ListKeys(path), 0, s.noteNamed(x, path))
+				s.keyedLevel(x, path, where, out, s.r.yangValidator.ListKeys(path), 0, s.noteNamed(x, path), nil)
 				return
 			}
 		}
@@ -1775,7 +1775,12 @@ func (s *sibWalk) noteNamed(m map[string]interface{}, path string) bool {
 // keyedLevel notes m, the map of the depth-th key leaf of the list path's
 // keys, as keyed by it (override: not as noted), and walks its values:
 // the next level's maps, or, at the last, the entries.
-func (s *sibWalk) keyedLevel(m map[string]interface{}, path, where string, out, keys []string, depth int, override bool) {
+//
+// vars are the variables that made the levels above, by key leaf: an
+// entry made under variables named otherwise than the key leaves gets
+// them as aliases, so a finding about a key is at the line that captured
+// it (#772 review).
+func (s *sibWalk) keyedLevel(m map[string]interface{}, path, where string, out, keys []string, depth int, override bool, vars map[string]dynKeyVar) {
 	s.where[mapID(m)] = where
 	if override {
 		vals := make(map[string]interface{}, len(m))
@@ -1786,13 +1791,34 @@ func (s *sibWalk) keyedLevel(m map[string]interface{}, path, where string, out, 
 	}
 	for k, e := range m {
 		at, o := joinWhere(where, k), append(slices.Clip(out), k)
+		x, isMap := e.(map[string]interface{})
+		lv := vars
+		if isMap && len(keys) > 1 {
+			if de := s.r.yangDynEntry.at(x); de != nil && de.varName != keys[depth] {
+				lv = make(map[string]dynKeyVar, len(vars)+1)
+				for n, a := range vars {
+					lv[n] = a
+				}
+				lv[keys[depth]] = dynKeyVar{de.varName, de.rec}
+			}
+		}
 		if depth < len(keys)-1 {
-			if next, ok := e.(map[string]interface{}); ok {
-				if _, seen := s.where[mapID(next)]; !seen {
-					s.keyedLevel(next, path, at, o, keys, depth+1, override)
+			if isMap {
+				if _, seen := s.where[mapID(x)]; !seen {
+					s.keyedLevel(x, path, at, o, keys, depth+1, override, lv)
 				}
 			}
 			continue
+		}
+		if de := s.r.yangDynEntry.at(x); isMap && de != nil && len(lv) > 0 {
+			if de.alias == nil {
+				de.alias = map[string]dynKeyVar{}
+			}
+			for n, a := range lv {
+				if _, has := de.alias[n]; !has && n != de.name {
+					de.alias[n] = a
+				}
+			}
 		}
 		s.entry(path, e, at, o)
 	}
