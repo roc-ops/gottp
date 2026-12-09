@@ -995,9 +995,16 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 						// An entry that is not an object (a list of
 						// records saved at its key): its shape is
 						// reported, and the entries can't be counted
-						// (#752). Judged here all the same, so no other
-						// check's count of the map stays.
-						w.countSeen(s, "/"+name)
+						// (#752), unless the objects alone are more
+						// than max-elements, which is then certain.
+						// Judged here all the same, so no other check's
+						// count of the map stays.
+						if n := keyed.objects(); uint64(n) > p.max {
+							cs.noLine, cs.secondary = true, true
+							w.failCount(cs, s, "/"+name, name, atLeastMessage(name, n, p.max)+s.inItem())
+						} else {
+							w.countSeen(s, "/"+name)
+						}
 						continue
 					}
 					// A count over a dynamic map's entries: no line
@@ -1213,6 +1220,7 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 						es.noLine = es.ent == nil
 						es.secondary = true
 						w.fail(es, name, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", name, ks.labels[i], jsonKind(item))+s.inItem())
+						w.res.Errors[len(w.res.Errors)-1].entries = []string{ks.labels[i]}
 					} else {
 						w.fail(s, name, fmt.Sprintf("Field '%s' entry [%d] has %s, expected an object", name, i, jsonKind(item))+s.inItem())
 					}

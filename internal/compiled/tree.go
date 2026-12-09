@@ -798,14 +798,14 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		if err == nil && tg.yang != "" && t.r.yangStarKey[tg.cg] != "" {
 			// An empty record at a key followed by '*' leaves an empty
 			// list there: the map is still the list's entries (#752).
-			t.r.noteDynKeys(t.results, tg.path, parts, dynVals, smr, t.boundPaths(tg), tg.litKeys, tg.dynKeys)
+			t.r.noteDynKeys(tg.cg, t.results, tg.path, parts, dynVals, smr, t.boundPaths(tg), tg.litKeys, tg.dynKeys)
 		}
 		return err
 	}
 	if tg.yang != "" {
 		t.r.noteSavedIn(tg.cg, t.results)
 	}
-	t.r.noteDynKeys(t.results, tg.path, parts, dynVals, smr, t.boundPaths(tg), tg.litKeys, tg.dynKeys)
+	t.r.noteDynKeys(tg.cg, t.results, tg.path, parts, dynVals, smr, t.boundPaths(tg), tg.litKeys, tg.dynKeys)
 	t.mergedYANG.hint(t.results, parts, m, tg)
 	noteYANG := true
 	if merges {

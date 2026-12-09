@@ -227,6 +227,30 @@ func (v *Validator) KeySegsBelow(yangPath string, segs []string, from int, ends 
 	return out
 }
 
+// StarKeyBelow is OwnStarKey for a segment below yangPath's node, matched
+// down from it as KeySegsBelow matches: the last of segs is the key of a
+// list with one key followed by one '*' (mport.1* under a group bound to
+// system): the map it makes keys in is that list's entries, each a list
+// of records (#752, #776 review). It returns the key leaf's name.
+func (v *Validator) StarKeyBelow(yangPath string, segs []string, from int, ends func(i int) bool) (string, bool) {
+	n := len(segs)
+	if n < 2 || n-1 < from {
+		return "", false
+	}
+	last := segs[n-1]
+	key := strings.TrimSuffix(last, "*")
+	if key == last || strings.HasSuffix(key, "*") || key == "" || key == "_" {
+		return "", false
+	}
+	trimmed := append(append([]string(nil), segs[:n-1]...), key)
+	for _, k := range v.KeySegsBelow(yangPath, trimmed, from, ends) {
+		if k.Seg == n-1 && k.Leaf != nil && len(keyNames(k.Leaf.Parent)) == 1 {
+			return k.Leaf.Name, true
+		}
+	}
+	return "", false
+}
+
 // litRecord returns rec, the record of item item of the bound list
 // entry, with its key leaf set from the literal segment that keys it in
 // the output (RecordOptions.PathLits, Own) when it lacks one: read as the

@@ -568,12 +568,20 @@ func dropRepeats(had, added []*ValidationError) []*ValidationError {
 // (saved at its key by a path ending in '*') may hold several entries, or
 // none (#752).
 func (ks *keyedSet) countable() bool {
+	return ks.objects() == len(ks.values)
+}
+
+// objects is the number of entries of ks that are objects: at least that
+// many entries, whatever the others hold, so more of them than
+// max-elements is certain (#776 review).
+func (ks *keyedSet) objects() int {
+	n := 0
 	for _, v := range ks.values {
-		if _, ok := v.(map[string]interface{}); !ok {
-			return false
+		if _, ok := v.(map[string]interface{}); ok {
+			n++
 		}
 	}
-	return true
+	return n
 }
 
 // ValidateDynamicEntries checks a map a dynamic path segment of a group
@@ -632,15 +640,22 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 	w.keyed = ks
 	w.checkUnique(s, outKey, entry, entries, indices, false)
 	w.keyed = nil
-	if p := v.props(entry); !p.skip && entry.ListAttr != nil && ks.countable() {
+	if p := v.props(entry); !p.skip && entry.ListAttr != nil && (ks.countable() || uint64(ks.objects()) > p.max) {
 		// An entry that is not an object is reported above, and the
-		// entries can't be counted then: a wrong count is worse than
-		// none (#752).
+		// entries can't be counted then (a wrong count is worse than
+		// none, #752), unless the objects alone are too many.
 		cs := s
 		cs.noLine = true
 		n := len(ks.values)
+		if !ks.countable() {
+			n = ks.objects()
+		}
 		if uint64(n) > p.max {
-			w.fail(cs, outKey, countMessage(outKey, n, "more", "max-elements", p.max))
+			msg := countMessage(outKey, n, "more", "max-elements", p.max)
+			if !ks.countable() {
+				msg = atLeastMessage(outKey, n, p.max)
+			}
+			w.fail(cs, outKey, msg)
 			w.res.Errors[len(w.res.Errors)-1].count = true
 		}
 		if uint64(n) < p.min {

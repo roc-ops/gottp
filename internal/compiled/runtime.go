@@ -70,6 +70,9 @@ type Runtime struct {
 	// the list it binds followed by one '*' (system.mport.1*) to the key
 	// leaf's name (yang.Validator.OwnStarKey, #752).
 	yangStarKey map[*compiler.CompiledGroup]string
+	// yangOwnSaved holds, per own map (noteOwnMap), the entries its group
+	// saved, by label.
+	yangOwnSaved map[ownDynKey]map[string]bool
 	// yangOwnKeys maps a bound group to its path's dynamic segments at
 	// the keys of the list it binds (ownKeySegs), once computed.
 	yangOwnKeys map[*compiler.CompiledGroup][]ownKeySeg
@@ -1468,11 +1471,11 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 			bound = []boundPath{{g: fs.group, n: len(fs.segs), key: fs.group.Name}}
 			fs.r.noteSavedIn(fs.group, fs.results)
 		}
-		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, bound, fs.litKeys, nil)
+		fs.r.noteDynKeys(fs.group, fs.results, fs.segs, parts, dynVals, smr, bound, fs.litKeys, nil)
 	} else if err == nil && fs.yang && fs.r.yangStarKey[fs.group] != "" {
 		// An empty record at a key followed by '*' leaves an empty list
 		// there: the map is still the list's entries (#752).
-		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, []boundPath{{g: fs.group, n: len(fs.segs), key: fs.group.Name}}, fs.litKeys, nil)
+		fs.r.noteDynKeys(fs.group, fs.results, fs.segs, parts, dynVals, smr, []boundPath{{g: fs.group, n: len(fs.segs), key: fs.group.Name}}, fs.litKeys, nil)
 	}
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)

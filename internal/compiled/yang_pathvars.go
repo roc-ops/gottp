@@ -35,6 +35,9 @@ type dynKeyMap struct {
 	// saving into the same map, whose variable may be named otherwise,
 	// makes entries of the same list and keeps the name (#748).
 	bound bool
+	// savers holds, by key, the first group whose literal segment made
+	// it (noteLitKey): a finding about that entry names it (#776 review).
+	savers map[string]*compiler.CompiledGroup
 }
 
 // dynEntry is the key leaf (name) and the variable (varName) whose value
@@ -162,7 +165,7 @@ func (r *Runtime) pathVarValues(segs []string, m, vars map[string]interface{}) m
 // as the list's entries as it does a dynamic one's (#740). Its entry is
 // not noted for locating: a literal segment is template text, which no
 // line captured.
-func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}, smr *smRecord, bound []boundPath, lits, below map[int]string) {
+func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}, smr *smRecord, bound []boundPath, lits, below map[int]string) {
 	if (len(vals) == 0 && len(lits) == 0) || len(segs) != len(parts) {
 		return
 	}
@@ -171,7 +174,7 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 		wasDyn := prevDyn
 		prevDyn = false
 		if key, ok := lits[i]; ok {
-			holder := r.noteLitKey(root, parts, i, key)
+			holder := r.noteLitKey(group, root, parts, i, key)
 			// A bound group's own map at the list it binds, made by its
 			// last segment, is checked as the list's entries, as for a
 			// dynamic segment: their count and repeated keys (#740
@@ -267,7 +270,7 @@ func (r *Runtime) noteDynKeys(root map[string]interface{}, segs []string, parts 
 // (formed as parts) made a key in, as keyed by the key leaf key, the
 // segment's key its value (yang.LitKey), and returns it (nil when the
 // output holds no such key there; noteDynKeys).
-func (r *Runtime) noteLitKey(root map[string]interface{}, parts []pathPart, i int, key string) map[string]interface{} {
+func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]interface{}, parts []pathPart, i int, key string) map[string]interface{} {
 	holder := lastMapAt(root, parts[:i])
 	if holder == nil {
 		return nil
@@ -284,6 +287,12 @@ func (r *Runtime) noteLitKey(root map[string]interface{}, parts []pathPart, i in
 	}
 	if _, seen := d.vals[parts[i].key]; !seen {
 		d.vals[parts[i].key] = yang.LitKey(parts[i].key)
+	}
+	if d.savers == nil {
+		d.savers = map[string]*compiler.CompiledGroup{}
+	}
+	if _, seen := d.savers[parts[i].key]; !seen {
+		d.savers[parts[i].key] = group
 	}
 	return holder
 }
@@ -424,6 +433,14 @@ func (r *Runtime) litKeysOfTree(tg *treeGroup) map[int]string {
 	if deepest := bound[0]; len(deepest.path) < len(tg.path) {
 		for _, l := range r.yangValidator.PathLitsBelow(deepest.yang, tg.path, len(deepest.path), endsInChain(tg, deepest)) {
 			add(l.Seg, l.Leaf.Name)
+		}
+		if tg.yang == "" {
+			// An unbound child's key followed by one '*' (mport.1* under
+			// a bound system): the map it makes keys in is the list's
+			// entries, each a list of records (#776 review).
+			if leaf, ok := r.yangValidator.StarKeyBelow(deepest.yang, tg.path, len(deepest.path), endsInChain(tg, deepest)); ok {
+				add(len(tg.path)-1, leaf)
+			}
 		}
 	}
 	for _, b := range bound {
@@ -642,6 +659,7 @@ type boundPath struct {
 // PathPlan: ownKeyCount), the map the first of them made a key in, whose
 // values hold the next ones' maps (#744).
 func (r *Runtime) noteOwnMap(b boundPath, root, holder map[string]interface{}, parts []pathPart, i int) {
+	last := i
 	if k := r.ownKeyCount(b.g); k > 1 {
 		if i-k+1 < 1 {
 			return
@@ -659,6 +677,44 @@ func (r *Runtime) noteOwnMap(b boundPath, root, holder map[string]interface{}, p
 		return
 	}
 	r.noteOwnDyn(b, root, holder, container, parts[i-1].key, partsWhere(parts[:i]))
+	// The entry the save keyed (its keys joined with ".", as the own-map
+	// check labels it): a finding about an entry is filed only under a
+	// group that saved it (checkOwnDyn, #776 review).
+	k := ownDynKey{group: b.g, holder: mapID(holder)}
+	if r.yangOwnSaved == nil {
+		r.yangOwnSaved = map[ownDynKey]map[string]bool{}
+	}
+	if r.yangOwnSaved[k] == nil {
+		r.yangOwnSaved[k] = map[string]bool{}
+	}
+	r.yangOwnSaved[k][partsWhere(parts[i:last+1])] = true
+}
+
+// othersSaved reports whether every entry e is about (EntryKeys) was
+// saved by another group of now whose own map is holder, and none by
+// group: the finding is then that group's, not this one's.
+func (r *Runtime) othersSaved(e *yang.ValidationError, group *compiler.CompiledGroup, holder map[string]interface{}, now []ownDyn) bool {
+	keys := e.EntryKeys()
+	if len(keys) == 0 {
+		return false
+	}
+	mine := r.yangOwnSaved[ownDynKey{group: group, holder: mapID(holder)}]
+	for _, k := range keys {
+		if mine[k] {
+			return false
+		}
+		other := false
+		for _, o := range now {
+			if o.group != group && mapID(o.holder) == mapID(holder) && r.yangOwnSaved[ownDynKey{group: o.group, holder: mapID(holder)}][k] {
+				other = true
+				break
+			}
+		}
+		if !other {
+			return false
+		}
+	}
+	return true
 }
 
 // ownKeyCount is the number of segments of g's path that the path places
@@ -781,6 +837,14 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 			continue // checked with the first literal group's map
 		}
 		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: o.nesting})
+		if len(shared) < 2 {
+			// A finding about entries only other groups saved is theirs:
+			// their own check of the map reports it (#776 review).
+			notMine := func(e *yang.ValidationError) bool { return r.othersSaved(e, o.group, o.holder, now) }
+			res.Errors = slices.DeleteFunc(res.Errors, notMine)
+			res.Warnings = slices.DeleteFunc(res.Warnings, notMine)
+			res.Valid = len(res.Errors) == 0
+		}
 		r.mergedNotes(res, o, r.placeInput(o.root))
 		// A count has no line: it names the input (#750 round 2).
 		for _, list := range [][]*yang.ValidationError{res.Errors, res.Warnings} {

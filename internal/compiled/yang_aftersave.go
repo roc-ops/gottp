@@ -1592,7 +1592,75 @@ func (r *Runtime) pruneCounts(w *yangWrites) {
 			}
 		}
 	}
+	r.nameEntrySavers()
+	r.dedupeNullShapes()
 	w.counts, w.within, w.nullInto, w.heldBy, w.placeCounts, w.recCounts, w.withinHolders = nil, nil, nil, nil, nil, nil, nil
+}
+
+// nameEntrySavers adds, to a finding about an entry of a map a literal
+// key segment made (EntryKeys) that an unbound group saved (a child's
+// mport.1* under a bound system), the group that saved it: the finding is about that group's records (#776
+// review).
+func (r *Runtime) nameEntrySavers() {
+	done := map[*yang.ValidationError]bool{}
+	for _, res := range r.validationResults {
+		if res == nil {
+			continue
+		}
+		for _, list := range [][]*yang.ValidationError{res.Errors, res.Warnings} {
+			for _, e := range list {
+				keys, h := e.EntryKeys(), e.Holder()
+				if len(keys) != 1 || h == nil || e.Field == "" || done[e] {
+					continue
+				}
+				done[e] = true
+				m, ok := r.canonOf(h)[e.Field].(map[string]interface{})
+				if !ok {
+					continue
+				}
+				d := r.yangDynKeys.at(m)
+				if d == nil {
+					continue
+				}
+				// A bound saver's own check of the map reports the entry
+				// itself; this copy is then dropped as its duplicate.
+				if g := d.savers[keys[0]]; g != nil && g.Attributes["yang"] == "" {
+					if note := "; saved by " + govGroupName(g); !strings.HasSuffix(e.Message, note) {
+						e.Message += note
+					}
+				}
+			}
+		}
+	}
+}
+
+// dedupeNullShapes drops, under each results key, a repeat of a warning
+// about where a path's '_' segments put the records ("The records of
+// group … are not at …", "Field '_' not defined …"): two groups with one
+// path ("system._._" twice) share the key, and each place said it (#776
+// review).
+func (r *Runtime) dedupeNullShapes() {
+	type seen struct {
+		field, msg, input string
+		line, col         int
+	}
+	for _, res := range r.validationResults {
+		if res == nil || len(res.Warnings) < 2 {
+			continue
+		}
+		had := map[seen]bool{}
+		res.Warnings = slices.DeleteFunc(res.Warnings, func(e *yang.ValidationError) bool {
+			if !strings.HasPrefix(e.Message, "The records of group '") && !(e.Field == "_" && strings.HasPrefix(e.Message, "Field '_' not defined")) {
+				return false
+			}
+			k := seen{e.Field, e.Message, e.Input, e.Line, e.Column}
+			if had[k] {
+				return true
+			}
+			had[k] = true
+			return false
+		})
+	}
 }
 
 // drop forgets, once every place is checked, what the checks saw (copies
