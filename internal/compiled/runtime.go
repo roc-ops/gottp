@@ -1402,6 +1402,12 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 	if fs.yang {
 		fs.pathVars = r.pathVarsChecked(group, fs.segs, group.Attributes["yang"])
 		fs.litKeys = r.withStarKey(group, fs.segs, r.litKeysOf(r.yangPathLits[group]))
+	} else if r.yangValidator != nil {
+		// An unbound key followed by one '*' beside a bound group's key
+		// of the same list (#776 review).
+		if leaf, ok := r.unboundStarKey(fs.segs); ok {
+			fs.litKeys = map[int]string{len(fs.segs) - 1: leaf}
+		}
 	}
 	fs.counts = r.countsPlaces(group, fs.segs)
 	fs.notes = r.notesPlaces()

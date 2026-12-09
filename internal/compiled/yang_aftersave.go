@@ -278,7 +278,18 @@ func (r *Runtime) noteNullInto(group *compiler.CompiledGroup, root map[string]in
 		// target (#750 round 3, #755).
 		last := lastNullHeld(into["_"])
 		if last == nil {
-			return
+			// A record that holds nothing yet (a start line that captured
+			// nothing): it merged into the dict under '_', which its
+			// children fill later (#776 review).
+			switch x := into["_"].(type) {
+			case map[string]interface{}:
+				last = x
+			case []interface{}:
+				last, _ = lastDict(x)
+			}
+			if last == nil {
+				return
+			}
 		}
 		into = last
 		if w.heldBy == nil {

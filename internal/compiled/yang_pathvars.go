@@ -342,6 +342,44 @@ func (r *Runtime) withStarKey(group *compiler.CompiledGroup, segs []string, lits
 	return out
 }
 
+// unboundStarKey is, for an unbound group no bound group covers whose
+// path segs ends in a key followed by one '*' (system.mport.9*), the key
+// leaf of the list a bound top group's path keys at that segment: a group
+// bound to that list whose path is segs' above its last segment and ends
+// in the list's name and a key segment (system.mport.{{ id }}). The map
+// the segment makes a key in is then that list's entries (#776 review).
+func (r *Runtime) unboundStarKey(segs []string) (string, bool) {
+	n := len(segs)
+	if r.yangValidator == nil || r.compiled == nil || n < 2 {
+		return "", false
+	}
+	for _, g := range r.compiled.Groups {
+		p := g.Attributes["yang"]
+		if p == "" || g.IsNested {
+			continue
+		}
+		gs := topPathSegments(g)
+		if len(gs) != n {
+			continue
+		}
+		same := true
+		for i := 0; i < n-1; i++ {
+			if strings.TrimRight(gs[i], "*") != strings.TrimRight(segs[i], "*") {
+				same = false
+				break
+			}
+		}
+		if !same {
+			continue
+		}
+		probe := append(append([]string(nil), gs[:n-1]...), segs[n-1])
+		if leaf, ok := r.yangValidator.OwnStarKey(p, probe); ok {
+			return leaf, true
+		}
+	}
+	return "", false
+}
+
 // litKeysOf is the key leaf name of each of lits by its segment, or nil.
 func (r *Runtime) litKeysOf(lits []yang.PathLit) map[int]string {
 	if len(lits) == 0 {
@@ -691,23 +729,37 @@ func (r *Runtime) noteOwnMap(b boundPath, root, holder map[string]interface{}, p
 }
 
 // othersSaved reports whether every entry e is about (EntryKeys) was
-// saved by another group of now whose own map is holder, and none by
-// group: the finding is then that group's, not this one's.
-func (r *Runtime) othersSaved(e *yang.ValidationError, group *compiler.CompiledGroup, holder map[string]interface{}, now []ownDyn) bool {
+// saved by a group not in mine, and none by a group in mine, the groups
+// whose own check of the map holder made e: another group of now whose
+// own map is holder, or an unbound group whose literal segment made the
+// key (dynKeyMap.savers). The finding is then that group's: its own
+// check reports it, or, for an unbound group, the check of the bound node
+// above it, which names it (nameEntrySavers, #776 review).
+func (r *Runtime) othersSaved(e *yang.ValidationError, mine []*compiler.CompiledGroup, holder map[string]interface{}, now []ownDyn) bool {
 	keys := e.EntryKeys()
 	if len(keys) == 0 {
 		return false
 	}
-	mine := r.yangOwnSaved[ownDynKey{group: group, holder: mapID(holder)}]
+	savedBy := func(g *compiler.CompiledGroup, k string) bool {
+		return r.yangOwnSaved[ownDynKey{group: g, holder: mapID(holder)}][k]
+	}
+	d := r.yangDynKeys.at(holder)
 	for _, k := range keys {
-		if mine[k] {
-			return false
+		for _, g := range mine {
+			if savedBy(g, k) {
+				return false
+			}
 		}
 		other := false
 		for _, o := range now {
-			if o.group != group && mapID(o.holder) == mapID(holder) && r.yangOwnSaved[ownDynKey{group: o.group, holder: mapID(holder)}][k] {
+			if !slices.Contains(mine, o.group) && mapID(o.holder) == mapID(holder) && savedBy(o.group, k) {
 				other = true
 				break
+			}
+		}
+		if !other && d != nil {
+			if g := d.savers[k]; g != nil && !slices.Contains(mine, g) {
+				other = true
 			}
 		}
 		if !other {
@@ -837,14 +889,20 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 			continue // checked with the first literal group's map
 		}
 		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: o.nesting})
-		if len(shared) < 2 {
-			// A finding about entries only other groups saved is theirs:
-			// their own check of the map reports it (#776 review).
-			notMine := func(e *yang.ValidationError) bool { return r.othersSaved(e, o.group, o.holder, now) }
-			res.Errors = slices.DeleteFunc(res.Errors, notMine)
-			res.Warnings = slices.DeleteFunc(res.Warnings, notMine)
-			res.Valid = len(res.Errors) == 0
+		// A finding about entries only other groups saved is theirs, not
+		// this check's groups' (o's, or every literal group sharing the
+		// map): their own check reports it (#776 review).
+		mine := []*compiler.CompiledGroup{o.group}
+		if len(shared) >= 2 && shared[0].group == o.group {
+			mine = mine[:0]
+			for _, x := range shared {
+				mine = append(mine, x.group)
+			}
 		}
+		notMine := func(e *yang.ValidationError) bool { return r.othersSaved(e, mine, o.holder, now) }
+		res.Errors = slices.DeleteFunc(res.Errors, notMine)
+		res.Warnings = slices.DeleteFunc(res.Warnings, notMine)
+		res.Valid = len(res.Errors) == 0
 		r.mergedNotes(res, o, r.placeInput(o.root))
 		// A count has no line: it names the input (#750 round 2).
 		for _, list := range [][]*yang.ValidationError{res.Errors, res.Warnings} {

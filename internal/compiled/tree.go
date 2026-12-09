@@ -367,6 +367,13 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 			g.litKeys = r.litKeysOfTree(g)
 			if g.yang != "" {
 				g.litKeys = r.withStarKey(g.cg, g.path, g.litKeys)
+			} else if g.litKeys == nil {
+				// No bound group covers it: an unbound key followed by
+				// one '*' beside a bound group's key of the same list
+				// (#776 review).
+				if leaf, ok := r.unboundStarKey(g.path); ok {
+					g.litKeys = map[int]string{len(g.path) - 1: leaf}
+				}
 			}
 			g.dynKeys = r.dynKeysBelow(g)
 			r.dropCoveredLits(g)
