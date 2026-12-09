@@ -121,6 +121,13 @@ type afterPlace struct {
 	// under them, each where it is; the check is not the dict, nor
 	// anything outside those keys, seen as its node.
 	probe *sibProbe
+	// entry is set for a check of a list's entry a bound path keys,
+	// judged as that list (#773): the group's path plans are of its own
+	// node, not the list's. entryUnder holds the dicts under its
+	// skeleton keys (a bound path's, judged at its place): no finding in
+	// them is the entry's.
+	entry      bool
+	entryUnder map[uintptr]bool
 }
 
 type afterPlaceKey struct {
@@ -1861,6 +1868,9 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 					return false // about the dict's other keys, or the dict
 				}
 			}
+			if h := e.Holder(); p.entryUnder != nil && h != nil && p.entryUnder[mapID(r.canonOf(h))] {
+				return false // a bound path's, below the entry (#773)
+			}
 			if h := e.Holder(); !e.IsCount() && h != nil && slices.Contains(r.yangPutBack.at(h), e.Field) {
 				// A key put back from the group's own path: its records'
 				// check judged that path value (pathVarRecord).
@@ -1903,6 +1913,9 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			// The node's check of the dict, not the group's records: its
 			// path's plan is not the dict's.
 			o.PathKeys, o.PathLits, o.DynamicKeys = nil, nil, p.probe.dynKeys(r)
+		}
+		if p.entry {
+			o.PathKeys, o.PathLits = nil, nil
 		}
 		got := r.yangValidator.ValidateRecordsWith(data, p.path, p.group.Name, o)
 		for _, e := range got.Errors {
