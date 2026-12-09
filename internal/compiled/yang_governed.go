@@ -826,6 +826,7 @@ func (r *Runtime) judgePlace(w *yangWrites, gp *govPlace, acc *govResults) []*af
 		// No check of the place's node proves a scalar: it is judged.
 		scalars = append(scalars, scalar{gp.where, x, w.last(gp.container, gp.key)})
 	}
+	under := len(dicts) // the dicts from here on are under a '_' key
 	for i := 0; i < len(dicts); i++ {
 		if w.skeleton[mapID(dicts[i])]["_"] {
 			switch x := dicts[i]["_"].(type) {
@@ -840,6 +841,18 @@ func (r *Runtime) judgePlace(w *yangWrites, gp *govPlace, acc *govResults) []*af
 			}
 		}
 	}
+	// A dict under a '_' key that holds nothing but '_' keys is what the
+	// '_' segments of a path left there ({"_":{}}), no record: it is no
+	// instance of the node, whose lists it would count as empty (#776
+	// review).
+	dicts = slices.Concat(dicts[:under], slices.DeleteFunc(slices.Clone(dicts[under:]), func(m map[string]interface{}) bool {
+		for k := range m {
+			if k != "_" {
+				return false
+			}
+		}
+		return true
+	}))
 
 	// Each dict: one a check after the save saw is covered whole; one a
 	// bound group stored as its record has that group's node; the rest

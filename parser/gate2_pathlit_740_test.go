@@ -276,6 +276,9 @@ again {{ mtu | to_int }}
 `
 	res = gate2(t, fixture{template: tmpl, schema: litSchema, samples: map[string]string{"a": "again 6\n"}})
 	wantFindingMsg(t, res, "List key 'id' is missing")
+	// #752: the map p1* made at port is port's entries, and entry p1 is
+	// a list of records, not one entry.
+	wantFindingMsg(t, res, "Field 'port' entry 'p1' has an array, expected an object")
 }
 
 // Review 1: a bound group's own map made by a literal last segment is

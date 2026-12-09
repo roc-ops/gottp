@@ -408,7 +408,10 @@ func (w *walker) checkRecordCount(entry *yang.Entry, yangPath string, n int) {
 	case uint64(n) < p.min:
 		w.warn(s, "", fmt.Sprintf("The group has %d %s for list '%s', fewer than its min-elements %d; unless other groups or inputs add entries to the same list instance, YANG requires at least %d",
 			n, records, entry.Name, p.min, p.min), false)
+	default:
+		return
 	}
+	w.res.Warnings[len(w.res.Warnings)-1].recCount = true
 }
 
 // EntryLimits are the min-elements and max-elements of the list a yang=

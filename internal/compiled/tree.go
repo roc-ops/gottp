@@ -365,6 +365,16 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 		}
 		for _, g := range groups {
 			g.litKeys = r.litKeysOfTree(g)
+			if g.yang != "" {
+				g.litKeys = r.withStarKey(g.cg, g.path, g.litKeys)
+			} else if g.litKeys == nil {
+				// No bound group covers it: an unbound key followed by
+				// one '*' beside a bound group's key of the same list
+				// (#776 review).
+				if leaf, ok := r.unboundStarKey(g.path); ok {
+					g.litKeys = map[int]string{len(g.path) - 1: leaf}
+				}
+			}
 			g.dynKeys = r.dynKeysBelow(g)
 			r.dropCoveredLits(g)
 		}
@@ -792,12 +802,17 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	}
 	pre := t.r.nullKeysBefore(t.results, parts, m)
 	if saved, err := saveAt(t.results, parts, m, smr, t.obs, t.r.intKeys, t.r.keyOrder, t.r.writes(), tg.cg); !saved || err != nil {
+		if err == nil && tg.yang != "" && t.r.yangStarKey[tg.cg] != "" {
+			// An empty record at a key followed by '*' leaves an empty
+			// list there: the map is still the list's entries (#752).
+			t.r.noteDynKeys(tg.cg, t.results, tg.path, parts, dynVals, smr, t.boundPaths(tg), tg.litKeys, tg.dynKeys)
+		}
 		return err
 	}
 	if tg.yang != "" {
 		t.r.noteSavedIn(tg.cg, t.results)
 	}
-	t.r.noteDynKeys(t.results, tg.path, parts, dynVals, smr, t.boundPaths(tg), tg.litKeys, tg.dynKeys)
+	t.r.noteDynKeys(tg.cg, t.results, tg.path, parts, dynVals, smr, t.boundPaths(tg), tg.litKeys, tg.dynKeys)
 	t.mergedYANG.hint(t.results, parts, m, tg)
 	noteYANG := true
 	if merges {

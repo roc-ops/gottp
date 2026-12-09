@@ -148,6 +148,13 @@ func countMessage(name string, n int, cmp, stmt string, limit uint64) string {
 	return fmt.Sprintf("Field '%s' has %d %s, %s than %s %d", name, n, entries, cmp, stmt, limit)
 }
 
+// atLeastMessage is countMessage for more than max-elements where only a
+// lower bound is known: n entries are objects, and others aren't, so they
+// can't be counted (#776 review).
+func atLeastMessage(name string, n int, limit uint64) string {
+	return fmt.Sprintf("Field '%s' has at least %d entries, more than max-elements %d", name, n, limit)
+}
+
 // nonPresence reports whether entry is a container without a presence
 // statement (RFC 7950 7.5.1), after the refines that apply to it.
 func (v *Validator) nonPresence(entry *yang.Entry) bool {
