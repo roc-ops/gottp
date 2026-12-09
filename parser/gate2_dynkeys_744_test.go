@@ -310,9 +310,10 @@ func TestGate2DynKeyOneSegmentUnboundLiteral(t *testing.T) {
 	wantOnlyFindings(t, dkGate2(t, bad, "t 1 x v 5\nhost r1\n  w q 7\n"), group, "a", map[string]int{"Field 'a' value is out of range; at 'system.limits.two.500' in the output": 0})
 	res := dkGate2(t, bound+dkTop("system.limits.two.5", "w {{ v }}"), "t 1 x v 5\nhost r1\n  w zz\n")
 	wantGroupFindingAt(t, res, group, "v", "Field 'v' has invalid type string, expected int16; at 'system.limits.two.5' in the output", 3)
-	wantGroupFindingAt(t, res, group, "v", "Field 'v' value is out of range; at 'system.limits.two.5' in the output", 3)
+	// A string is of another type: its type finding only, no range
+	// finding (#762).
 	wantGroupFindingAt(t, res, group, "c", "List key 'c' is missing", 0)
-	if len(res.Failures) != 3 {
-		t.Fatalf("want three findings, got:\n%s", describe(res.Failures))
+	if len(res.Failures) != 2 {
+		t.Fatalf("want two findings, got:\n%s", describe(res.Failures))
 	}
 }

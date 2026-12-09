@@ -144,12 +144,9 @@ func TestGate2LinelessGroupBadValueFails(t *testing.T) {
 			res := gate2(t, fixture{template: tc.template, schema: linelessSchema, samples: map[string]string{"a": tc.sample}})
 			wantYANGError(t, res, tc.path, tc.field, tc.msg)
 			// Each value is reported once: by the nearest bound group. A
-			// string where an int is expected gives the validator's usual
-			// pair, type and range.
+			// string where an int is expected gives its type finding
+			// only (#762).
 			want := 1
-			if strings.Contains(tc.msg, "expected int16") {
-				want = 2
-			}
 			if errs := wantGate2Fail(t, res, parser.RuleYANGError); len(errs) != want {
 				t.Errorf("want %d yang-errors, got:\n%s", want, describe(res.Failures))
 			}

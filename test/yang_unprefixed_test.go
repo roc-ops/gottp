@@ -28,7 +28,6 @@ c {{ c }}
 </group>`
 	want := strings.Join([]string{
 		"E other c Field 'c' has invalid type string in item 0, expected int16",
-		"E other c Field 'c' value is out of range in item 0",
 		"E system.limits  YANG path not found: path 'system/limits' resolves in more than one module (m1, m2): add a module prefix, such as 'm1:system/limits'",
 		"E unmatched  YANG path not found: path 'system/limits' resolves in more than one module (m1, m2): add a module prefix, such as 'm1:system/limits'",
 	}, "\n")
@@ -42,8 +41,7 @@ c {{ c }}
 	wantFindings(t, `<group name="system.limits" yang="m1:system/limits">
 b {{ b }}
 </group>`, mods, one("b zzz\n"),
-		"E system.limits b Field 'b' has invalid type string in item 0, expected int16",
-		"E system.limits b Field 'b' value is out of range in item 0")
+		"E system.limits b Field 'b' has invalid type string in item 0, expected int16")
 	wantFindings(t, `<group name="system.limits" yang="m2:system/limits">
 b {{ b }}
 </group>`, mods, one("b zzz\n"))

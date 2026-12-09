@@ -666,6 +666,15 @@ func (r *Runtime) relocate(w *yangWrites) {
 						// template's: no line holds them (#747).
 						e.Input, e.Line, e.Column = "", 0, 0
 						yang.MarkTemplateValue(e)
+						continue
+					}
+					// At the line that captured the whole repeated
+					// tuple, or at none: the repeating record's first
+					// line may have captured none of it (#761).
+					if pos, ok := tv.tupleAt(rep, e.RepeatedAt(), e.UniqueLeaves()); ok {
+						e.Input, e.Line, e.Column = pos.Input, pos.Line, pos.Column
+					} else {
+						e.Input, e.Line, e.Column = "", 0, 0
 					}
 					continue
 				}
@@ -1093,6 +1102,60 @@ func (tv *templateValues) tuple(rep map[string]interface{}, paths [][]string) bo
 	return true
 }
 
+// tupleAt is the one line that captured, in the repeating entry or
+// record rep (at, for an entry of a list in the data, as the data holds
+// it), the value of every leaf of a key or unique constraint (paths, each
+// from the entry): each leaf's capture, all on one line, at the leftmost
+// of them. A leaf's capture is that of the record that last wrote it,
+// holding the value the output has; for a leaf no known save wrote into
+// at (a dynamic map's key), where its locator puts it. ok is false when
+// the values came from several lines, or one has no capture (a set(), a
+// macro's value): no one line's text is the tuple (#761, the one line
+// rule of #733).
+func (tv *templateValues) tupleAt(rep, at map[string]interface{}, paths [][]string) (yang.Position, bool) {
+	var pos yang.Position
+	from := rep
+	if at != nil {
+		from = at
+	}
+	for i, p := range paths {
+		if len(p) == 0 {
+			return yang.Position{}, false
+		}
+		node := tv.r.canonOf(from)
+		var steps []yang.PathStep
+		for _, step := range p[:len(p)-1] {
+			child, ok := node[step].(map[string]interface{})
+			if !ok {
+				return yang.Position{}, false
+			}
+			node = tv.r.canonOf(child)
+			steps = append(steps, yang.PathStep{Key: step, Index: -1})
+		}
+		field := p[len(p)-1]
+		var at1 yang.Position
+		var ok bool
+		if v, held := node[field]; held && isScalarValue(v) && tv.w.last(node, field) != nil {
+			at1, ok = tv.w.last(node, field).position(field, v)
+		} else if at != nil {
+			at1, ok = tv.r.locateIn(at, steps, field)
+			ok = ok && at1.Line > 0
+		}
+		if !ok {
+			return yang.Position{}, false
+		}
+		switch {
+		case i == 0:
+			pos = at1
+		case at1.Input != pos.Input || at1.Line != pos.Line:
+			return yang.Position{}, false
+		case at1.Column < pos.Column:
+			pos.Column = at1.Column
+		}
+	}
+	return pos, len(paths) > 0
+}
+
 // patternVar is the variable name of m's line, or nil.
 func patternVar(m *smMatch, name string) *pattern.MatchVariable {
 	if m.group == nil || m.patternIdx < 0 || m.patternIdx >= len(m.group.Patterns) {
@@ -1372,6 +1435,7 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 			// The parse's last call (a group's outputs checked its places
 			// already): drop what the checks saw and the write log.
 			r.pruneCounts(w)
+			r.rejudgeReplaced(w)
 			r.relocate(w)
 			w.drop()
 		}
@@ -1418,6 +1482,7 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 	acc.merge(r)
 	if root == nil && len(keep) == 0 {
 		r.pruneCounts(w)
+		r.rejudgeReplaced(w)
 		r.relocate(w)
 		w.drop()
 	}

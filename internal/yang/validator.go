@@ -553,7 +553,7 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 		// its key filled in) stands for it, for DedupeResults.
 		holder = orig
 	}
-	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg, node: s.schema, holder: holder, depth: w.depth, nesting: w.nesting}
+	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg, node: s.schema, holder: holder, depth: w.depth, nesting: w.nesting, index: s.index}
 	if s.holder != nil && field != "" {
 		// The value as this check saw it: DedupeResults drops a finding
 		// another check repeats only about the same value (#714). Only a
@@ -1156,12 +1156,8 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 					}
 				}
 			} else if !v.validateValueType(value, typ, typEntry, w.strict) {
-				got, expected := describeMismatch(value, typ)
-				msg := fmt.Sprintf("Field '%s' has %s, expected %s", name, got, expected)
-				if s.index >= 0 {
-					msg = fmt.Sprintf("Field '%s' has %s in item %d, expected %s", name, got, s.index, expected)
-				}
-				w.fail(s, name, msg)
+				w.fail(s, name, typeMessage(name, value, typ, s.index))
+				w.res.Errors[len(w.res.Errors)-1].valueCheck = true
 			} else {
 				w.checkLeafref(data, name, -1, value, childEntry, s)
 			}
@@ -1239,6 +1235,16 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 			}
 		}
 	}
+}
+
+// typeMessage is the message of the finding that value, field name's
+// value in item index (-1 for none), is not of the type typ.
+func typeMessage(name string, value interface{}, typ *yang.YangType, index int) string {
+	got, expected := describeMismatch(value, typ)
+	if index >= 0 {
+		return fmt.Sprintf("Field '%s' has %s in item %d, expected %s", name, got, index, expected)
+	}
+	return fmt.Sprintf("Field '%s' has %s, expected %s", name, got, expected)
 }
 
 // validateValueType checks if a value matches the expected YANG type. fd
@@ -1409,7 +1415,24 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 			continue
 		}
 		// A leafref's restrictions are its target's.
-		typ, _ := v.effectiveType(childEntry)
+		typ, typEntry := v.effectiveType(childEntry)
+		// ofType reports whether val is of the leaf's type: a value of
+		// another type has its type finding only (validateFieldTypes),
+		// never also a range, length, pattern or fraction-digits finding
+		// that judges it as if it were of the type (#762). Asked only of a
+		// value a restriction fails.
+		ofType := func(val interface{}) bool {
+			return v.validateValueType(val, typ, typEntry, w.strict)
+		}
+		// fail reports msg about the scalar value (element < 0) or a
+		// leaf-list element: one about the scalar judges the value
+		// (ValidationError.IsValueCheck).
+		fail := func(msg string, element int) {
+			w.fail(s, name, msg)
+			if element < 0 {
+				w.res.Errors[len(w.res.Errors)-1].valueCheck = true
+			}
+		}
 
 		// RFC 7950 9.3.4: a decimal64 value has at most fraction-digits
 		// digits after the point. Checked only in RFC 7951 data: the
@@ -1417,14 +1440,14 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 		// counting on a parse's output not being held to it.
 		if w.strict && typ.Kind == yang.Ydecimal64 {
 			checkFD := func(val interface{}, element int) {
-				if fractionDigitsOK(val, typ.FractionDigits) {
+				if fractionDigitsOK(val, typ.FractionDigits) || !ofType(val) {
 					return
 				}
 				what := fmt.Sprintf("Field '%s'", name)
 				if element >= 0 {
 					what = fmt.Sprintf("Field '%s' leaf-list element [%d]", name, element)
 				}
-				w.fail(s, name, fmt.Sprintf("%s value %s has more fraction digits than its type's fraction-digits %d", what, quoteValue(val), typ.FractionDigits)+s.inItem())
+				fail(fmt.Sprintf("%s value %s has more fraction digits than its type's fraction-digits %d", what, quoteValue(val), typ.FractionDigits)+s.inItem(), element)
 			}
 			if slice, ok := value.([]interface{}); ok {
 				for i, elem := range slice {
@@ -1440,7 +1463,7 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 			if slice, ok := value.([]interface{}); ok {
 				// Validate range for each leaf-list element
 				for i, elem := range slice {
-					if !v.validateRange(elem, typ.Range) {
+					if !v.validateRange(elem, typ.Range) && ofType(elem) {
 						msg := fmt.Sprintf("Field '%s' leaf-list element [%d] value is out of range", name, i)
 						if index >= 0 {
 							msg = fmt.Sprintf("Field '%s' leaf-list element [%d] value is out of range in item %d", name, i, index)
@@ -1448,12 +1471,12 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 						w.fail(s, name, msg)
 					}
 				}
-			} else if !v.validateRange(value, typ.Range) {
+			} else if !v.validateRange(value, typ.Range) && ofType(value) {
 				msg := fmt.Sprintf("Field '%s' value is out of range", name)
 				if index >= 0 {
 					msg = fmt.Sprintf("Field '%s' value is out of range in item %d", name, index)
 				}
-				w.fail(s, name, msg)
+				fail(msg, -1)
 			}
 		}
 
@@ -1462,7 +1485,7 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 			if slice, ok := value.([]interface{}); ok {
 				for i, elem := range slice {
 					if strElem, ok := elem.(string); ok {
-						if !v.validateLength(strElem, typ.Length) {
+						if !v.validateLength(strElem, typ.Length) && ofType(strElem) {
 							msg := fmt.Sprintf("Field '%s' leaf-list element [%d] length is out of range", name, i)
 							if index >= 0 {
 								msg = fmt.Sprintf("Field '%s' leaf-list element [%d] length is out of range in item %d", name, i, index)
@@ -1472,12 +1495,12 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 					}
 				}
 			} else if strValue, ok := value.(string); ok {
-				if !v.validateLength(strValue, typ.Length) {
+				if !v.validateLength(strValue, typ.Length) && ofType(strValue) {
 					msg := fmt.Sprintf("Field '%s' length is out of range", name)
 					if index >= 0 {
 						msg = fmt.Sprintf("Field '%s' length is out of range in item %d", name, index)
 					}
-					w.fail(s, name, msg)
+					fail(msg, -1)
 				}
 			}
 		}
@@ -1487,7 +1510,7 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 		if len(typ.Pattern) > 0 && typ.Kind == yang.Ystring {
 			check := func(str string, element int) {
 				failed, ok := v.checkPatterns(str, typ)
-				if ok {
+				if ok || !ofType(str) {
 					return
 				}
 				what := fmt.Sprintf("Field '%s'", name)
@@ -1502,7 +1525,7 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 				if index >= 0 {
 					msg += fmt.Sprintf(" in item %d", index)
 				}
-				w.fail(s, name, msg)
+				fail(msg, element)
 			}
 			if slice, ok := value.([]interface{}); ok {
 				for i, elem := range slice {

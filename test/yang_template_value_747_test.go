@@ -103,14 +103,12 @@ b {{ b | to_int | let("mtu", 99999) }}
 b {{ b | to_int }}
 mtu {{ mtu }}
 </group>`, "b 5\n", []string{
-			"E system.limits mtu Field 'mtu' has invalid type string in item 0, expected int16" + tv747Note + " @:0",
-			"E system.limits mtu " + mtuOut + " in item 0" + tv747Note + " @:0"}},
+			"E system.limits mtu Field 'mtu' has invalid type string in item 0, expected int16" + tv747Note + " @:0"}},
 		{"default()", lim + `mtu {{ mtu | default(99999) }}
 </group>`, "b 5\n", []string{"E system.limits mtu " + mtuOut + " in item 0" + tv747Note + " @:0"}},
 		{"type", lim + ` {{ mtu | set("abc") }}
 </group>`, "b 5\n", []string{
-			"E system.limits mtu Field 'mtu' has invalid type string in item 0, expected int16" + tv747Note + " @:0",
-			"E system.limits mtu " + mtuOut + " in item 0" + tv747Note + " @:0"}},
+			"E system.limits mtu Field 'mtu' has invalid type string in item 0, expected int16" + tv747Note + " @:0"}},
 		{"pattern", lim + ` {{ s | set("A1") }}
 </group>`, "b 5\n", []string{"E system.limits s Field 's' value \"A1\" does not match pattern '[a-z]+' in item 0" + tv747Note + " @:0"}},
 		{"a field not in the schema", lim + ` {{ zz | set(1) }}
@@ -351,7 +349,6 @@ t {{ x | to_int }} {{ y }}
 		want := []string{
 			"E system.limits.two.{{ x }}.{{ y }} a Field 'a' value is out of range in item 0 @Default_Input:1",
 			"E system.limits.two.{{ x }}.{{ y }} c Field 'c' has invalid type string in item 0, expected uint8 @Default_Input:1",
-			"E system.limits.two.{{ x }}.{{ y }} c Field 'c' value is out of range in item 0 @Default_Input:1",
 		}
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Errorf("findings:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))

@@ -633,7 +633,8 @@ func TestGate2YANGErrorNamesInput(t *testing.T) {
 		}
 		got = append(got, at{g.Input, g.Lines[0]})
 	}
-	if want := []at{{"interfaces", 2}, {"version", 2}, {"version", 2}}; !reflect.DeepEqual(got, want) {
+	// dev's string gets its type finding only, no range finding (#762).
+	if want := []at{{"interfaces", 2}, {"version", 2}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("failures at %v, want %v:\n%s", got, want, describe(res.Failures))
 	}
 }
