@@ -553,7 +553,7 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 		// its key filled in) stands for it, for DedupeResults.
 		holder = orig
 	}
-	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg, node: s.schema, holder: holder, depth: w.depth, nesting: w.nesting}
+	e := &ValidationError{GroupName: w.group, Path: s.path, Field: field, Message: msg, node: s.schema, holder: holder, depth: w.depth, nesting: w.nesting, index: s.index}
 	if s.holder != nil && field != "" {
 		// The value as this check saw it: DedupeResults drops a finding
 		// another check repeats only about the same value (#714). Only a
@@ -990,7 +990,23 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			n := entryCount(value)
 			cs := s
 			if m, ok := value.(map[string]interface{}); ok {
-				if keyed, ok := w.keyedEntries(m, child); ok {
+				if keyed, ok := w.keyedMap(m, child); ok {
+					if !keyed.countable() {
+						// An entry that is not an object (a list of
+						// records saved at its key): its shape is
+						// reported, and the entries can't be counted
+						// (#752), unless the objects alone are more
+						// than max-elements, which is then certain.
+						// Judged here all the same, so no other check's
+						// count of the map stays.
+						if n := keyed.objects(); uint64(n) > p.max {
+							cs.noLine, cs.secondary = true, true
+							w.failCount(cs, s, "/"+name, name, atLeastMessage(name, n, p.max)+s.inItem())
+						} else {
+							w.countSeen(s, "/"+name)
+						}
+						continue
+					}
 					// A count over a dynamic map's entries: no line
 					// holds it (#713). A bound group whose path made
 					// the map counts them too (ValidateDynamicEntries,
@@ -1140,12 +1156,8 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 					}
 				}
 			} else if !v.validateValueType(value, typ, typEntry, w.strict) {
-				got, expected := describeMismatch(value, typ)
-				msg := fmt.Sprintf("Field '%s' has %s, expected %s", name, got, expected)
-				if s.index >= 0 {
-					msg = fmt.Sprintf("Field '%s' has %s in item %d, expected %s", name, got, s.index, expected)
-				}
-				w.fail(s, name, msg)
+				w.fail(s, name, typeMessage(name, value, typ, s.index))
+				w.res.Errors[len(w.res.Errors)-1].valueCheck = true
 			} else {
 				w.checkLeafref(data, name, -1, value, childEntry, s)
 			}
@@ -1157,7 +1169,7 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 		if childEntry.Dir != nil {
 			var ks *keyedSet
 			if nestedMap, ok := value.(map[string]interface{}); ok {
-				if keyed, ok := w.keyedEntries(nestedMap, childEntry); ok {
+				if keyed, ok := w.keyedMap(nestedMap, childEntry); ok {
 					// A map a dynamic path segment made: the list's
 					// entries, keyed by its variable (#713).
 					value, ks = keyed.values, keyed
@@ -1204,6 +1216,7 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 						es.noLine = es.ent == nil
 						es.secondary = true
 						w.fail(es, name, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", name, ks.labels[i], jsonKind(item))+s.inItem())
+						w.res.Errors[len(w.res.Errors)-1].entries = []string{ks.labels[i]}
 					} else {
 						w.fail(s, name, fmt.Sprintf("Field '%s' entry [%d] has %s, expected an object", name, i, jsonKind(item))+s.inItem())
 					}
@@ -1222,6 +1235,16 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 			}
 		}
 	}
+}
+
+// typeMessage is the message of the finding that value, field name's
+// value in item index (-1 for none), is not of the type typ.
+func typeMessage(name string, value interface{}, typ *yang.YangType, index int) string {
+	got, expected := describeMismatch(value, typ)
+	if index >= 0 {
+		return fmt.Sprintf("Field '%s' has %s in item %d, expected %s", name, got, index, expected)
+	}
+	return fmt.Sprintf("Field '%s' has %s, expected %s", name, got, expected)
 }
 
 // validateValueType checks if a value matches the expected YANG type. fd
@@ -1392,7 +1415,24 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 			continue
 		}
 		// A leafref's restrictions are its target's.
-		typ, _ := v.effectiveType(childEntry)
+		typ, typEntry := v.effectiveType(childEntry)
+		// ofType reports whether val is of the leaf's type: a value of
+		// another type has its type finding only (validateFieldTypes),
+		// never also a range, length, pattern or fraction-digits finding
+		// that judges it as if it were of the type (#762). Asked only of a
+		// value a restriction fails.
+		ofType := func(val interface{}) bool {
+			return v.validateValueType(val, typ, typEntry, w.strict)
+		}
+		// fail reports msg about the scalar value (element < 0) or a
+		// leaf-list element: one about the scalar judges the value
+		// (ValidationError.IsValueCheck).
+		fail := func(msg string, element int) {
+			w.fail(s, name, msg)
+			if element < 0 {
+				w.res.Errors[len(w.res.Errors)-1].valueCheck = true
+			}
+		}
 
 		// RFC 7950 9.3.4: a decimal64 value has at most fraction-digits
 		// digits after the point. Checked only in RFC 7951 data: the
@@ -1400,14 +1440,14 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 		// counting on a parse's output not being held to it.
 		if w.strict && typ.Kind == yang.Ydecimal64 {
 			checkFD := func(val interface{}, element int) {
-				if fractionDigitsOK(val, typ.FractionDigits) {
+				if fractionDigitsOK(val, typ.FractionDigits) || !ofType(val) {
 					return
 				}
 				what := fmt.Sprintf("Field '%s'", name)
 				if element >= 0 {
 					what = fmt.Sprintf("Field '%s' leaf-list element [%d]", name, element)
 				}
-				w.fail(s, name, fmt.Sprintf("%s value %s has more fraction digits than its type's fraction-digits %d", what, quoteValue(val), typ.FractionDigits)+s.inItem())
+				fail(fmt.Sprintf("%s value %s has more fraction digits than its type's fraction-digits %d", what, quoteValue(val), typ.FractionDigits)+s.inItem(), element)
 			}
 			if slice, ok := value.([]interface{}); ok {
 				for i, elem := range slice {
@@ -1423,7 +1463,7 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 			if slice, ok := value.([]interface{}); ok {
 				// Validate range for each leaf-list element
 				for i, elem := range slice {
-					if !v.validateRange(elem, typ.Range) {
+					if !v.validateRange(elem, typ.Range) && ofType(elem) {
 						msg := fmt.Sprintf("Field '%s' leaf-list element [%d] value is out of range", name, i)
 						if index >= 0 {
 							msg = fmt.Sprintf("Field '%s' leaf-list element [%d] value is out of range in item %d", name, i, index)
@@ -1431,12 +1471,12 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 						w.fail(s, name, msg)
 					}
 				}
-			} else if !v.validateRange(value, typ.Range) {
+			} else if !v.validateRange(value, typ.Range) && ofType(value) {
 				msg := fmt.Sprintf("Field '%s' value is out of range", name)
 				if index >= 0 {
 					msg = fmt.Sprintf("Field '%s' value is out of range in item %d", name, index)
 				}
-				w.fail(s, name, msg)
+				fail(msg, -1)
 			}
 		}
 
@@ -1445,7 +1485,7 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 			if slice, ok := value.([]interface{}); ok {
 				for i, elem := range slice {
 					if strElem, ok := elem.(string); ok {
-						if !v.validateLength(strElem, typ.Length) {
+						if !v.validateLength(strElem, typ.Length) && ofType(strElem) {
 							msg := fmt.Sprintf("Field '%s' leaf-list element [%d] length is out of range", name, i)
 							if index >= 0 {
 								msg = fmt.Sprintf("Field '%s' leaf-list element [%d] length is out of range in item %d", name, i, index)
@@ -1455,12 +1495,12 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 					}
 				}
 			} else if strValue, ok := value.(string); ok {
-				if !v.validateLength(strValue, typ.Length) {
+				if !v.validateLength(strValue, typ.Length) && ofType(strValue) {
 					msg := fmt.Sprintf("Field '%s' length is out of range", name)
 					if index >= 0 {
 						msg = fmt.Sprintf("Field '%s' length is out of range in item %d", name, index)
 					}
-					w.fail(s, name, msg)
+					fail(msg, -1)
 				}
 			}
 		}
@@ -1470,7 +1510,7 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 		if len(typ.Pattern) > 0 && typ.Kind == yang.Ystring {
 			check := func(str string, element int) {
 				failed, ok := v.checkPatterns(str, typ)
-				if ok {
+				if ok || !ofType(str) {
 					return
 				}
 				what := fmt.Sprintf("Field '%s'", name)
@@ -1485,7 +1525,7 @@ func (w *walker) validateConstraints(data map[string]interface{}, names []string
 				if index >= 0 {
 					msg += fmt.Sprintf(" in item %d", index)
 				}
-				w.fail(s, name, msg)
+				fail(msg, element)
 			}
 			if slice, ok := value.([]interface{}); ok {
 				for i, elem := range slice {
@@ -1954,6 +1994,46 @@ func (v *Validator) NodeKind(yangPath string) string {
 		return "leaf"
 	}
 	return ""
+}
+
+// AboveKey is a key segment of a group's path at a list above its bound
+// node (AboveKeySegs): its index, the key leaf's name, and the list's
+// path.
+type AboveKey struct {
+	Seg  int
+	Leaf string
+	List string
+}
+
+// AboveKeySegs is the segments of segs, the path of a group bound to
+// yangPath, that PathPlan places at the key of a list above the bound
+// node, dynamic or literal, in no particular order.
+func (v *Validator) AboveKeySegs(yangPath string, segs []string) []AboveKey {
+	pk, lits := v.PathPlan(yangPath, segs)
+	mod, _, _ := strings.Cut(yangPath, ":")
+	pathOf := func(e *yang.Entry) string {
+		var names []string
+		for x := e; x != nil && x.Parent != nil; x = x.Parent {
+			if !x.IsChoice() && !x.IsCase() {
+				names = append([]string{x.Name}, names...)
+			}
+		}
+		return mod + ":" + strings.Join(names, "/")
+	}
+	var out []AboveKey
+	for _, list := range pk {
+		for _, k := range list {
+			if !k.Own && k.Leaf != nil {
+				out = append(out, AboveKey{Seg: k.Seg, Leaf: k.Leaf.Name, List: pathOf(k.Leaf.Parent)})
+			}
+		}
+	}
+	for _, l := range lits {
+		if !l.Own && l.Leaf != nil {
+			out = append(out, AboveKey{Seg: l.Seg, Leaf: l.Leaf.Name, List: pathOf(l.Leaf.Parent)})
+		}
+	}
+	return out
 }
 
 // ListKeys is the key leaves of the list yangPath names, in the order of

@@ -60,6 +60,7 @@ type ValidationError struct {
 	// countNode are the data node whose check counted it and its schema
 	// node (CountedIn).
 	count       bool
+	recCount    bool
 	countHolder map[string]interface{}
 	countNode   *yang.Entry
 	countKey    string
@@ -70,12 +71,26 @@ type ValidationError struct {
 	entries []string
 	merged  bool
 	// rep is, with leaves, the entry (or record) that first repeats the
-	// constraint's values (RepeatedEntry).
-	rep map[string]interface{}
+	// constraint's values (RepeatedEntry), and repAt, for an entry of a
+	// list in the data, that entry as the data holds it (RepeatedAt).
+	rep   map[string]interface{}
+	repAt map[string]interface{}
 	// template is set on a finding about a value the template made, not
 	// one captured from the input (MarkTemplateValue).
 	template bool
+	// valueCheck is set on a finding that judges a leaf's scalar value
+	// itself (its type, range, length, pattern or fraction digits), and
+	// index is the item its message names (-1 for none): Rejudge judges
+	// another value as its check would (IsValueCheck).
+	valueCheck bool
+	index      int
 }
+
+// IsValueCheck reports whether the finding judges a leaf's scalar value
+// itself, as CheckedValue gives it: its type, range, length, pattern or
+// fraction digits, which the value alone decides (not a when condition,
+// a must, a leafref's instances or the field's presence).
+func (e *ValidationError) IsValueCheck() bool { return e.valueCheck }
 
 // TemplateValueNote ends the message of a finding about a value no input
 // line captured: the template set it (set(), let, a default, a macro), so
@@ -97,6 +112,12 @@ func MarkTemplateValue(e *ValidationError) {
 // a key or unique value (UniqueLeaves), the first entry that repeats
 // them, or nil.
 func (e *ValidationError) RepeatedEntry() map[string]interface{} { return e.rep }
+
+// RepeatedAt is, for a finding with RepeatedEntry about the entries of a
+// list in the data (not a group's records), the first repeating entry as
+// the data holds it: RepeatedEntry may be a copy with its key filled in
+// from a dynamic map's key. Nil otherwise.
+func (e *ValidationError) RepeatedAt() map[string]interface{} { return e.repAt }
 
 // TemplateValue reports whether e is about a value the template made
 // (MarkTemplateValue).
@@ -144,6 +165,14 @@ func (e *ValidationError) Holder() map[string]interface{} { return e.holder }
 // of the records' copy where the check after the save counted the same
 // node. A count has no line: no one line's captured text is the count.
 func (e *ValidationError) IsCount() bool { return e.count }
+
+// IsRecordCount reports whether the finding is the warning that a group's
+// records, counted as entries of the list its path names, are more than
+// its max-elements or fewer than its min-elements: the records may not be
+// one list instance's entries, so it is never an error. The runtime drops
+// it where the check of the node that holds the list counted the list
+// the records are in (#751).
+func (e *ValidationError) IsRecordCount() bool { return e.recCount }
 
 // CountedIn is, for a count (IsCount), the data node whose check counted
 // it (the node holding the list, or, for a list under an absent container,

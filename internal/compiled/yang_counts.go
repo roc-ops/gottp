@@ -45,12 +45,24 @@ import (
 // null segment ("_"), which merges a record into another element, or the
 // place is "_anonymous_", which holds every anonymous group's records.
 //
+// The check of the node that holds the list owns its count (#751): where
+// it counted the list at a place (the check after the save of a bound
+// group whose node holds it, or a check of the records that check kept),
+// the count here, which only says how many entries a place holds, defers
+// to it (pruneCounts), so one list gets one count with one severity. It
+// stays where no node's check counts the list: no group binds the node
+// that holds it (a top "system.mport*" with no group bound to system),
+// or the place's key isn't the list's name.
+//
 // Not counted here: a group whose path ends in a dynamic segment
 // ("interfaces.{{ name }}"), whose records each have a place of their own,
 // so that the list instance is the dict around them (its entries are
 // counted as the list's, ValidateDynamicEntries, #732), or in a literal key
 // of the list it binds ("system.port.p1", whose map is counted the same
-// way, with every other group's entries there, #745); a list under another
+// way, with every other group's entries there, #745), or in its key
+// followed by one '*' ("system.port.p1*", whose map's entries are lists
+// of records: their shape is reported, never a count, #752); a list
+// under another
 // list, whose instances a group's results don't tell apart; a child
 // group's records (its parent record's list, which the parent's yang=
 // check counts); and itemized groups, whose records aren't saved.
@@ -287,6 +299,11 @@ func (r *Runtime) ownLitLast(group *compiler.CompiledGroup, segs []string) bool 
 		return v
 	}
 	own := false
+	if p := group.Attributes["yang"]; p != "" && r.yangValidator != nil {
+		// A key followed by one '*' (system.mport.1*): the map at the
+		// list holds its records, a list at the key (#752).
+		_, own = r.yangValidator.OwnStarKey(p, segs)
+	}
 	if p := group.Attributes["yang"]; p != "" && r.yangValidator != nil && len(segs) > 0 {
 		_, lits := r.yangValidator.PathPlan(p, segs)
 		for _, l := range lits {
@@ -544,6 +561,12 @@ func (r *Runtime) checkYANGList(p *yangPlace, l *yangList) {
 		reported[s.group.Name] = true
 		res := &yang.ValidationResult{Valid: !errs, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{}}
 		e := &yang.ValidationError{GroupName: s.group.Name, Path: s.group.Attributes["yang"], Message: msg}
+		if w := r.writes(); w != nil {
+			// The check of the node that holds the list, where it counts
+			// the same list there, owns the count (#751): pruneCounts
+			// drops this one then.
+			w.placeCounts = append(w.placeCounts, placeCount{e: e, container: p.container, key: p.key, list: lim.List})
+		}
 		if errs {
 			res.Errors = append(res.Errors, e)
 		} else {

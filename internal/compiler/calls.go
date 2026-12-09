@@ -529,6 +529,9 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 		return nil
 	}
 	scope := fmt.Sprintf("%s, match variable %q", groupScope, v.Name)
+	if v.NameCall != "" {
+		c.warnings = append(c.warnings, nameFunctionWarning(scope, v.Name, v.NameCall))
+	}
 	var funcs []string
 	for _, f := range v.Functions {
 		if !strings.HasPrefix(f, "pattern:") {
@@ -1509,4 +1512,42 @@ func unquotedSformat(cl *call.Call) string {
 		return ""
 	}
 	return fmt.Sprintf("%s: not portable to Python TTP: the format string must be quoted (sformat(%q, ...)); Python TTP evaluates %s as a Python expression and fails, while gottp formats with its text", cl.Text, f, f)
+}
+
+// nameFunctionWarning is the compile warning of a match variable named
+// like a function of TTP's extract_functions table (#779): TTP looks the
+// name up there and runs the function, written as fn (the variable's name
+// as the template writes it, with any arguments). gottp runs it too; where
+// gottp's result still differs from TTP's, the warning says how.
+func nameFunctionWarning(scope, name, fn string) string {
+	effect := ""
+	switch {
+	case name == "chain":
+		effect = fmt.Sprintf("it brings in the functions of the template variable it names, as a written %s does", fn)
+	case fn != name && name == "default":
+		effect = fmt.Sprintf("the variable gets the group default %s gives; unlike a written default(), it doesn't change the variable's regex, which stays a word, as in TTP", fn)
+	case fn != name:
+		effect = fmt.Sprintf("it runs %s before the functions written after it", fn)
+	case name == "default":
+		effect = `the variable gets the group default "None", so a record whose line doesn't match has default: "None"; unlike a written default(), it doesn't change the variable's regex, which stays a word, as in TTP`
+	case name == "set":
+		effect = "set() without a value captures nothing, and on a line with no other variable it fails, without text when the template loads (IndexError) and with text when the line matches (TypeError); after a capturing variable TTP's regex ends at the variable, so the line matches only data that ends there, where gottp keeps matching the whole line (its extension for a set() TTP's binding rejects)"
+	case name == "re":
+		effect = `re() without a regex: the variable's regex is the text "re" (or the template variable re), so it matches only that`
+	case name == "contains":
+		effect = "contains() without a pattern rejects every value, so the line never matches"
+	case name == "joinmatches":
+		effect = "joinmatches() joins the variable's matches into one value"
+	default:
+		effect = name + "() without an argument fails the parse (TypeError) when the line matches"
+	}
+	return fmt.Sprintf("%s: a match variable named %s runs %s in Python TTP, which looks the name up in its function table, and in gottp: %s; rename the variable to capture a plain value", scope, name, callText(fn), effect)
+}
+
+// callText writes fn as a call: "default" as "default()".
+func callText(fn string) string {
+	if strings.Contains(fn, "(") {
+		return fn
+	}
+	return fn + "()"
 }

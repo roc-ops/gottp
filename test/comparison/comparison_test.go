@@ -127,6 +127,15 @@ func runPythonTTP(template, data string, vars map[string]interface{}, lookups ma
 	output, err := cmd.Output()
 	if err != nil {
 		if exitError, ok := err.(*exec.ExitError); ok {
+			// python_runner.py prints the exception TTP raised, as
+			// {"_error": true, ...}, before it exits 1.
+			var failed struct {
+				Type    string `json:"_error_type"`
+				Message string `json:"_error_message"`
+			}
+			if json.Unmarshal(output, &failed) == nil && failed.Type != "" {
+				return nil, fmt.Errorf("python ttp error: %s: %s", failed.Type, failed.Message)
+			}
 			return nil, fmt.Errorf("python ttp failed: %s\nstderr: %s", err, string(exitError.Stderr))
 		}
 		return nil, fmt.Errorf("failed to execute python ttp: %w", err)

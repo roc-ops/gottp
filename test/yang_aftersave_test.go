@@ -120,19 +120,22 @@ x {{ x }}
 m {{ mtu | to_int }}
 </group>`, "b 99999\nm 5\n", "E system.limits b "+afterOut+" in item 0 @Default_Input:1")
 	})
-	t.Run("a bad value changed to another bad value: both", func(t *testing.T) {
+	t.Run("a bad value changed to another bad value: the held one", func(t *testing.T) {
 		// The check saw 99999 at line 1; the output holds 88888, set at
-		// line 2. Not the same value: both are kept.
+		// line 2. Only the value the output holds is judged (#762): the
+		// after-save check reports it at line 2; the record's finding,
+		// re-judged on 88888, is its copy.
 		wantAfter(t, bound+`<group name="system.limits._">
 bx {{ b | to_int }}
 </group>`, "b 99999\nbx 88888\n",
-			"E system.limits b "+afterOut+" in item 0 @Default_Input:1",
 			"E system.limits b "+afterOut+" @Default_Input:2")
 	})
-	t.Run("changed to a good value: the record's finding stays", func(t *testing.T) {
+	t.Run("changed to a good value: no finding", func(t *testing.T) {
+		// The output holds a valid 5: the record check's finding about
+		// 99999, which the output doesn't hold, is dropped (#762).
 		wantAfter(t, bound+`<group name="system.limits._">
 bx {{ b | to_int }}
-</group>`, "b 99999\nbx 5\n", "E system.limits b "+afterOut+" in item 0 @Default_Input:1")
+</group>`, "b 99999\nbx 5\n")
 	})
 	t.Run("a bound group changes it: its own check", func(t *testing.T) {
 		wantAfter(t, bound+`<group name="system.limits._" yang="am:system/limits">

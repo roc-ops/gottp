@@ -19,8 +19,13 @@ port {{ id }} {{ name }} {{ mtu | to_int }}
 </group>
 `
 	res := gate2(t, fixture{template: tmpl, schema: blameSchema, samples: map[string]string{"a": "port p1 n1 99999999998\n mtu 99999999999\nport p2 n2 6\n"}})
-	wantGroupFindingAt(t, res, "system.port.{{id}}**", "mtu", "Field 'mtu' value is out of range", 1)
+	// Only the value the output holds is judged (#762): the {{id}}**
+	// check's finding about 99999999998 (line 1), which p1** then
+	// replaced, is re-judged on 99999999999, and is p1**'s copy.
 	wantGroupFindingAt(t, res, "system.port.p1**", "mtu", "Field 'mtu' value is out of range", 2)
+	if len(res.Failures) != 1 {
+		t.Errorf("want one finding, got:\n%s", describe(res.Failures))
+	}
 }
 
 func TestGate2DedupChangedValueInWrap(t *testing.T) {

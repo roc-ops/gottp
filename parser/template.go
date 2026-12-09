@@ -64,7 +64,9 @@ type tmplVar struct {
 	// and nameCall is the call.
 	name     string
 	nameCall *call.Call
-	// calls are the functions after the name, in order.
+	// calls are the functions after the name, in order, after the
+	// function the name runs when it is one of TTP's extract_functions
+	// table (pattern.NameFunction): {{ default }} has calls default.
 	calls []*call.Call
 	// text is the variable's text inside the braces.
 	text string
@@ -208,6 +210,15 @@ func lexVars(line string) []*tmplVar {
 			} else if n := call.Name(parts[0]); n != "" {
 				v.nameCall, v.name = &call.Call{Name: n, Text: parts[0]}, n
 			}
+		}
+		// A variable named like a function of TTP's extract_functions
+		// table runs it, before the functions written after it (#779).
+		if pattern.NameFunction(v.name) {
+			c := v.nameCall
+			if c == nil {
+				c = &call.Call{Name: v.name, Text: v.name}
+			}
+			v.calls = append(v.calls, c)
 		}
 		for _, part := range parts[1:] {
 			c, err := call.Parse(part)

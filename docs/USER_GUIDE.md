@@ -192,6 +192,10 @@ A variable with no pattern matches one word (`\S+`). Use a pattern name or `re()
 
 `IP` matches an IPv4 address and `IPV6` an IPv6 address. `MAC`, `PREFIX`, `DIGIT`, `PHRASE` and `ORPHRASE` are the other common ones (`_line_` is an indicator, not a pattern); see `docs/source/Match Variables/Patterns.rst`.
 
+**Names that are functions.** As in Python TTP 0.10.1, a variable named after one of the functions in TTP's `extract_functions` table runs that function before the functions written after it, with no arguments for a bare name: `chain`, `set`, `default`, `joinmatches`, `re`, `contains`, `contains_re`, `startswith_re`, `endswith_re`, `notstartswith_re`, `notendswith_re`, `exclude`, `exclude_re`, `equal`, `notequal` and `sformat` (`ignore`, `_start_`, `_end_`, `_line_`, `_exact_`, `_exact_space_` and `_headers_` are the indicators; `columns` does nothing as a name). So `{{ default }}` adds `default: "None"` to a record whose line doesn't match, `{{ re }}` matches only the text `re` (or the regex of a template variable named `re`), `{{ contains }}` drops its line, `{{ set }}` captures nothing (after a capturing variable gottp keeps matching the line, see KNOWN_DIFFERENCES), `{{ joinmatches }}` joins its matches, `{{ chain }}` and a `{{ set }}` alone on a line fail the compile (TTP: `IndexError`), a `{{ set }}` on a line of text only fails the parse when it matches (`TypeError`), and `{{ equal }}`, `{{ sformat }}` and the other functions that need an argument fail the parse when their line matches (TTP: `TypeError`). Written as a call, the name runs the call with its arguments: `{{ default("x") }}` runs `default("x")`, `{{ equal("up") }}` runs `equal("up")`, and `{{ chain("v") }}` brings in the functions of template variable `v`, as a written `chain("v")` does. A name's `default()`, bare or called, changes no regex: the variable is still a word, as in TTP, so `{{ default("x") }}` and `{{ default | default("x") }}` (whose written `default()` gets gottp's regex extension, see KNOWN_DIFFERENCES) can match differently. The compile warns for each such variable; rename it to capture a plain value.
+
+**A variable captured twice on one line** (`route {{ prefix }} via {{ hop }} or {{ hop }}`) fails the compile, as Python's `re` fails TTP's parse with "redefinition of group name". `ignore`, and the variables from the line's first `{{ _start_ }}`, `{{ _end_ }}` or `set()` variable on (where TTP's regex ends), don't count; TTP names the group after the variable with each run of non-word characters made `_`, so `{{ a-b }}` and `{{ a_b }}` clash too.
+
 ### Group Attributes
 
 Groups take attributes:
@@ -339,7 +343,7 @@ See `docs/source/Extend Tag/`.
 
 ## Warnings and Template Checks
 
-`CompileTemplate` returns an error for a template it can't use: malformed XML, a broken function call (an unterminated string, unbalanced brackets, an empty argument), or a regex RE2 can't compile.
+`CompileTemplate` returns an error for a template it can't use: malformed XML (a tag with the same attribute written twice is malformed, as in TTP's "duplicate attribute"), a broken function call (an unterminated string, unbalanced brackets, an empty argument), or a regex RE2 can't compile.
 
 Other problems are compile warnings. The template compiles, and `GetWarnings()` lists them:
 

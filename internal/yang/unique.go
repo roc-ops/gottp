@@ -246,7 +246,11 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 	for _, c := range w.v.info(entry).unique {
 		seen := make(map[string]int, len(entries))
 		var count *dupCount
+		isKey := strings.HasPrefix(c.what, "key ")
 		for i, data := range entries {
+			if isKey && w.keyed != nil && !records {
+				data = w.keyTuple(w.keyed, indices[i], data, entry)
+			}
 			key, ok := tuple(c, data)
 			if !ok {
 				continue
@@ -292,7 +296,7 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 			}
 			if !records && w.v.StrictListKeys {
 				e := w.newError(es, listName, fmt.Sprintf("List '%s' entry %s repeats the %s of entry %s: %s", listName, this, c.what, that, desc)+es.inItem())
-				e.leaves, e.list, e.rep = c.paths, entry, data
+				e.leaves, e.list, e.rep, e.repAt = c.paths, entry, data, es.ent
 				if label != "" {
 					e.entries = []string{label}
 				}
@@ -302,7 +306,7 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 			}
 			if count == nil {
 				count = w.dupCounter(es, listName, c.what, records)
-				count.warning.leaves, count.warning.list, count.warning.rep = c.paths, entry, data
+				count.warning.leaves, count.warning.list, count.warning.rep, count.warning.repAt = c.paths, entry, data, es.ent
 			}
 			if count.dups == 0 {
 				if records && w.oneInstance {
@@ -404,7 +408,10 @@ func (w *walker) checkRecordCount(entry *yang.Entry, yangPath string, n int) {
 	case uint64(n) < p.min:
 		w.warn(s, "", fmt.Sprintf("The group has %d %s for list '%s', fewer than its min-elements %d; unless other groups or inputs add entries to the same list instance, YANG requires at least %d",
 			n, records, entry.Name, p.min, p.min), false)
+	default:
+		return
 	}
+	w.res.Warnings[len(w.res.Warnings)-1].recCount = true
 }
 
 // EntryLimits are the min-elements and max-elements of the list a yang=
