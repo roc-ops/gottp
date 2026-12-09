@@ -60,6 +60,7 @@ type ValidationError struct {
 	// countNode are the data node whose check counted it and its schema
 	// node (CountedIn).
 	count       bool
+	recCount    bool
 	countHolder map[string]interface{}
 	countNode   *yang.Entry
 	countKey    string
@@ -144,6 +145,14 @@ func (e *ValidationError) Holder() map[string]interface{} { return e.holder }
 // of the records' copy where the check after the save counted the same
 // node. A count has no line: no one line's captured text is the count.
 func (e *ValidationError) IsCount() bool { return e.count }
+
+// IsRecordCount reports whether the finding is the warning that a group's
+// records, counted as entries of the list its path names, are more than
+// its max-elements or fewer than its min-elements: the records may not be
+// one list instance's entries, so it is never an error. The runtime drops
+// it where the check of the node that holds the list counted the list
+// the records are in (#751).
+func (e *ValidationError) IsRecordCount() bool { return e.recCount }
 
 // CountedIn is, for a count (IsCount), the data node whose check counted
 // it (the node holding the list, or, for a list under an absent container,

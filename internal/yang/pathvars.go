@@ -192,6 +192,36 @@ func (v *Validator) ownTail(yangPath string, segs []string) (PathKeys, []PathLit
 	return keys, lits
 }
 
+// OwnStarKey reports whether the last of segs, the path of a group bound
+// to yangPath, a list with one key, is the list's key segment followed by
+// one '*' ("system.mport.1*", "system.mport.{{ id }}*"), after the list's
+// name: the group saves a list of records at the key, so the map there is
+// the list's entries keyed by that segment, each of which is a list, not
+// one entry (#752). It returns the key leaf's name.
+func (v *Validator) OwnStarKey(yangPath string, segs []string) (string, bool) {
+	n := len(segs)
+	if n < 2 {
+		return "", false
+	}
+	last := segs[n-1]
+	key := strings.TrimSuffix(last, "*")
+	if key == last || strings.HasSuffix(key, "*") || key == "" || key == "_" {
+		return "", false
+	}
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil || !entry.IsList() {
+		return "", false
+	}
+	k := keyNames(entry)
+	if len(k) != 1 || strings.TrimRight(segs[n-2], "*") != entry.Name {
+		return "", false
+	}
+	if strings.Contains(key, "{{") && wholeVar(key) == "" {
+		return "", false
+	}
+	return k[0], true
+}
+
 // exactVarPlan is PathVarPlan where the path matches the schema exactly
 // (ok), else not ok.
 func (v *Validator) exactVarPlan(yangPath string, segs []string) (PathKeys, bool) {
@@ -533,6 +563,19 @@ func dropRepeats(had, added []*ValidationError) []*ValidationError {
 	return out
 }
 
+// countable reports whether every entry of ks is an object, so that the
+// map's keys count the list's entries: an entry that is a list of records
+// (saved at its key by a path ending in '*') may hold several entries, or
+// none (#752).
+func (ks *keyedSet) countable() bool {
+	for _, v := range ks.values {
+		if _, ok := v.(map[string]interface{}); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidateDynamicEntries checks a map a dynamic path segment of a group
 // bound to the list yangPath made, as the list's entries keyed by the
 // variable (keyedEntries): their keys and unique constraints, and that
@@ -589,7 +632,10 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 	w.keyed = ks
 	w.checkUnique(s, outKey, entry, entries, indices, false)
 	w.keyed = nil
-	if p := v.props(entry); !p.skip && entry.ListAttr != nil {
+	if p := v.props(entry); !p.skip && entry.ListAttr != nil && ks.countable() {
+		// An entry that is not an object is reported above, and the
+		// entries can't be counted then: a wrong count is worse than
+		// none (#752).
 		cs := s
 		cs.noLine = true
 		n := len(ks.values)

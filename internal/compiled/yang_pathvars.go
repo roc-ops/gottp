@@ -86,6 +86,12 @@ func (r *Runtime) pathVarsChecked(group *compiler.CompiledGroup, segs []string, 
 		r.yangPathLits = make(map[*compiler.CompiledGroup][]yang.PathLit)
 	}
 	r.yangPathLits[group] = r.normalizeLits(segs, lits)
+	if leaf, ok := r.yangValidator.OwnStarKey(yangPath, segs); ok {
+		if r.yangStarKey == nil {
+			r.yangStarKey = map[*compiler.CompiledGroup]string{}
+		}
+		r.yangStarKey[group] = leaf
+	}
 	var out []string
 	for _, seg := range segs {
 		if !strings.Contains(seg, "{{") {
@@ -306,6 +312,24 @@ func (r *Runtime) normalizeLits(segs []string, lits []yang.PathLit) []yang.PathL
 		}
 		out[i] = l
 	}
+	return out
+}
+
+// withStarKey is lits, the key leaf of each literal key segment of
+// group's path segs, with its last segment's when it is the key of the
+// list the group binds followed by one '*' (yangStarKey): the map that
+// segment makes keys in is that list's entries, each a list of records,
+// read and counted as such (noteDynKeys, #752).
+func (r *Runtime) withStarKey(group *compiler.CompiledGroup, segs []string, lits map[int]string) map[int]string {
+	leaf, ok := r.yangStarKey[group]
+	if !ok || len(segs) == 0 {
+		return lits
+	}
+	out := make(map[int]string, len(lits)+1)
+	for k, v := range lits {
+		out[k] = v
+	}
+	out[len(segs)-1] = leaf
 	return out
 }
 
@@ -786,6 +810,15 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 // the own-map check labels the entry (#744), when every key segment is
 // literal; else "": a dynamic segment keys entries of its own.
 func (r *Runtime) ownLitValue(group *compiler.CompiledGroup) string {
+	if _, ok := r.yangStarKey[group]; ok {
+		// A literal key followed by one '*' (#752); a dynamic one keys
+		// entries of its own.
+		segs := topPathSegments(group)
+		if key := strings.TrimSuffix(segs[len(segs)-1], "*"); !strings.Contains(key, "{{") {
+			return key
+		}
+		return ""
+	}
 	var vals []string
 	for _, l := range r.yangPathLits[group] {
 		if l.Own {

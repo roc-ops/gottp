@@ -991,6 +991,15 @@ func (w *walker) validateRequired(data map[string]interface{}, entry *yang.Entry
 			cs := s
 			if m, ok := value.(map[string]interface{}); ok {
 				if keyed, ok := w.keyedMap(m, child); ok {
+					if !keyed.countable() {
+						// An entry that is not an object (a list of
+						// records saved at its key): its shape is
+						// reported, and the entries can't be counted
+						// (#752). Judged here all the same, so no other
+						// check's count of the map stays.
+						w.countSeen(s, "/"+name)
+						continue
+					}
 					// A count over a dynamic map's entries: no line
 					// holds it (#713). A bound group whose path made
 					// the map counts them too (ValidateDynamicEntries,

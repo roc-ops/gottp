@@ -66,6 +66,10 @@ type Runtime struct {
 	// yangPathLits maps a bound group to its literal path segments at a
 	// single-key list's key, with their keys in the output (#740).
 	yangPathLits map[*compiler.CompiledGroup][]yang.PathLit
+	// yangStarKey maps a bound group whose path ends in the key segment of
+	// the list it binds followed by one '*' (system.mport.1*) to the key
+	// leaf's name (yang.Validator.OwnStarKey, #752).
+	yangStarKey map[*compiler.CompiledGroup]string
 	// yangOwnKeys maps a bound group to its path's dynamic segments at
 	// the keys of the list it binds (ownKeySegs), once computed.
 	yangOwnKeys map[*compiler.CompiledGroup][]ownKeySeg
@@ -1138,6 +1142,10 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		// the map holding its entries is counted once every group has
 		// saved (checkOwnDyn), not its records here (#745).
 		counted = counted || slices.ContainsFunc(r.yangPathLits[j.group], func(l yang.PathLit) bool { return l.Own })
+		// So is one whose path ends in its list's key followed by one '*'
+		// (system.mport.1*, #752).
+		_, star := r.yangStarKey[j.group]
+		counted = counted || star
 		// A shaped group's container instances are checked in the
 		// results, after merges (yang_counts.go), not by counting the
 		// records; so are a child's of a bound group, in that group's
@@ -1157,6 +1165,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 				}
 			}
 		}
+		r.noteRecordCounts(res, j.data)
 		r.validationResults[j.key] = yang.MergeResults(r.validationResults[j.key], res)
 		if r.yangValidated != nil {
 			r.yangValidated[j.group] = true
@@ -1389,7 +1398,7 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 	fs.yang = r.yangValidator != nil && group.Attributes["yang"] != ""
 	if fs.yang {
 		fs.pathVars = r.pathVarsChecked(group, fs.segs, group.Attributes["yang"])
-		fs.litKeys = r.litKeysOf(r.yangPathLits[group])
+		fs.litKeys = r.withStarKey(group, fs.segs, r.litKeysOf(r.yangPathLits[group]))
 	}
 	fs.counts = r.countsPlaces(group, fs.segs)
 	fs.notes = r.notesPlaces()
@@ -1460,6 +1469,10 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 			fs.r.noteSavedIn(fs.group, fs.results)
 		}
 		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, bound, fs.litKeys, nil)
+	} else if err == nil && fs.yang && fs.r.yangStarKey[fs.group] != "" {
+		// An empty record at a key followed by '*' leaves an empty list
+		// there: the map is still the list's entries (#752).
+		fs.r.noteDynKeys(fs.results, fs.segs, parts, dynVals, smr, []boundPath{{g: fs.group, n: len(fs.segs), key: fs.group.Name}}, fs.litKeys, nil)
 	}
 	if saved && fs.notes {
 		fs.r.noteYANGPlace(fs.group, fs.group.Name, fs.results, parts, fs.counts, fs.placeholder)
