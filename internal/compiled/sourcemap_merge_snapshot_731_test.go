@@ -118,9 +118,11 @@ func TestSnapshotMergeMatchesFull731(t *testing.T) {
 					return res, dumpSourceMap(sm)
 				}
 				gotRes, got := run()
-				withLastSnapshot = func(target, _ map[string]interface{}) *smShape { return snapshotShape(target) }
-				wantRes, want := run()
-				withLastSnapshot = snapshotMerge
+				wantRes, want := func() (interface{}, string) {
+					withLastSnapshot = func(target, _ map[string]interface{}) *smShape { return snapshotShape(target) }
+					defer func() { withLastSnapshot = snapshotMerge }()
+					return run()
+				}()
 				if !reflect.DeepEqual(gotRes, wantRes) {
 					t.Errorf("detail %v: results differ:\n got %v\nwant %v", detail, gotRes, wantRes)
 				}
