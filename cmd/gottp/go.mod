@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.0
-	github.com/roc-ops/gottp v0.0.0
+	github.com/roc-ops/gottp v0.4.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -27,6 +27,3 @@ require (
 	golang.org/x/text v0.30.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )
-
-// The command builds against the engine in this repository.
-replace github.com/roc-ops/gottp => ../..

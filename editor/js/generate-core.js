@@ -193,7 +193,22 @@
     //    row group after a frame line led by a row of capitalised words
     //    is rows, not a header, when one of its cells is a value of its
     //    column in another row.
-    const GENERATOR_VERSION = 'generate-core/33';
+    // 33: a variable named after a TTP function or indicator gets a
+    //    "_value" suffix ("default_value", "chain_value", #780).
+    // 34: header cells that only share a stem ("State" and "Stats",
+    //    "Policy" and "Police"), are two forms of one word ("Prefix" and
+    //    "Prefixes", "Drop" and "Dropped"), or one is a cut-short word on
+    //    no list ("Stat" and "Status", "Int" and "Interface") are no
+    //    near-synonyms (#786); a known short form still is (SHORT_FORM:
+    //    "Proto", "Addr", "Intf", "State" for "Status").
+    // 35: a header cell that adds a word to another ("Prefix" and "Prefix
+    //    Len", "Mask" and "Mask-Len") is another column: a line of one
+    //    never reads the other's rows with less said, only a unit or a
+    //    near-synonym added is (#792); a consonant short form is one only
+    //    on a known list (CONSONANT_FORM: "Dplx", "Pkts", "Cnt"; not
+    //    "Mdl" for "Module", "Rts" for "Rates"), and "Pri", "Rem", "Cur"
+    //    and "Next" are in no side-word family (#793).
+    const GENERATOR_VERSION = 'generate-core/35';
 
     // ------------------------------------------------------------ samples
 
@@ -6913,7 +6928,11 @@
      * SIDE_WORD: words that say which side, way or end of a thing a column
      * holds (#763): "Rx" and "Tx", "Local" and "Remote". Two cells that
      * differ in such a word are two columns, whatever else they share. A
-     * word maps to its family; words of one family say the same.
+     * word maps to its family; words of one family say the same. A word
+     * with another reading is in no family (#793): "Pri" may be priority
+     * ("pri=100/110" in "show standby brief"), "Rem" remaining, "Cur"
+     * a reading now, where "Current" may be a bias current in mA, and
+     * "Next" a next hop, no "New".
      */
     const SIDE_WORD = new Map(Object.entries({
         in: 'in', input: 'in', inbound: 'in', ingress: 'in', rx: 'in', rcv: 'in', rcvd: 'in', rcd: 'in', recv: 'in', receive: 'in', received: 'in',
@@ -6921,15 +6940,15 @@
         src: 'src', source: 'src', from: 'src',
         dst: 'dst', dest: 'dst', destination: 'dst', to: 'dst',
         local: 'local', loc: 'local', near: 'local', self: 'local', own: 'local',
-        remote: 'remote', rem: 'remote', rmt: 'remote', far: 'remote', peer: 'remote', neighbor: 'remote', neighbour: 'remote', nbr: 'remote', partner: 'remote', upstream: 'remote',
+        remote: 'remote', rmt: 'remote', far: 'remote', peer: 'remote', neighbor: 'remote', neighbour: 'remote', nbr: 'remote', partner: 'remote', upstream: 'remote',
         up: 'up', down: 'down',
         min: 'min', minimum: 'min', max: 'max', maximum: 'max', avg: 'avg', average: 'avg', mean: 'avg',
         low: 'low', lo: 'low', lower: 'low', high: 'high', hi: 'high', upper: 'high',
         first: 'first', start: 'first', begin: 'first', last: 'last', end: 'last',
-        old: 'old', prev: 'old', previous: 'old', new: 'new', next: 'new', cur: 'cur', current: 'cur',
+        old: 'old', prev: 'old', previous: 'old', new: 'new', current: 'cur',
         admin: 'admin', administrative: 'admin', oper: 'oper', operational: 'oper',
         inner: 'inner', inside: 'inner', outer: 'outer', outside: 'outer',
-        primary: 'primary', pri: 'primary', main: 'primary', secondary: 'secondary', sec: 'secondary', backup: 'secondary', standby: 'secondary',
+        primary: 'primary', main: 'primary', secondary: 'secondary', sec: 'secondary', backup: 'secondary', standby: 'secondary',
         ipv4: 'ipv4', ipv6: 'ipv6', v4: 'ipv4', v6: 'ipv6',
         uni: 'uni', unicast: 'uni', multi: 'multi', multicast: 'multi', mcast: 'multi', broad: 'broad', broadcast: 'broad', bcast: 'broad',
         good: 'good', bad: 'bad', ok: 'good', err: 'bad', error: 'bad', errors: 'bad',
@@ -6948,39 +6967,64 @@
             .filter(Boolean).map(w => (/^(?:no|num|number)$/.test(w) ? 'no' : w));
     }
 
-    // Header words that are words of their own, never a longer word cut
-    // short ("Mac" is no "Machine", "Port" no "Portal", #774 review).
-    const WHOLE_WORD = new Set(['mac', 'mode', 'port', 'type', 'name', 'time', 'date', 'line', 'link', 'area', 'list', 'host', 'user', 'card', 'slot',
-        'rate', 'load', 'cost', 'path', 'mask', 'role', 'info', 'hop', 'age', 'key', 'tag', 'set', 'vlan', 'auth', 'class', 'group', 'level', 'flag', 'peer',
-        'state', 'pass', 'test', 'temp', 'power', 'part', 'serial', 'speed', 'tunnel', 'route', 'trunk', 'local', 'interval', 'inter']);
+    // Known short forms of header words that are not their consonants
+    // (#786): a cut-short word or a rename that shares only a stem. A
+    // cut-short word on no list is no abbreviation: "Stat" may be
+    // "Status" or "Static", "Int" "Interface", "Interval" or
+    // "Internal", "Mem" "Members" or "Memory", "Prefix" no
+    // "Prefixlen". The list holds short forms that head columns in the
+    // corpus for a word that heads them too, with one reading only.
+    const SHORT_FORM = new Map(Object.entries({
+        addr: 'address', proto: 'protocol', prot: 'protocol', state: 'status',
+        intf: 'interface', iface: 'interface', desc: 'description', descr: 'description',
+        prio: 'priority', ver: 'version', encap: 'encapsulation',
+    }));
 
-    /** consonants: a word's consonants in order, a doubled one once, "ck" as "k" ("packets" → pkts). */
-    const consonants = w => w.replace(/ck/g, 'k').replace(/(.)\1+/g, '$1').replace(/[aeiouy]/g, '');
+    // Endings that make another form of a word (#786): a plural ("es"), a
+    // past ("ed"), "ing", "er" and their plurals, after the word's last
+    // letter doubled or not ("Dropped", "Running"). (A plural "s" is one
+    // letter, no abbreviation already.)
+    const INFLECTION = /^(?:es|ed|ing|ings|er|ers)$/;
+
+    /** inflected: l is s with an ending of another form of the word ("Prefixes", "Dropped"). */
+    function inflected(s, l) {
+        if (!l.startsWith(s)) return false;
+        const rest = l.slice(s.length);
+        return INFLECTION.test(rest) || (rest[0] === s[s.length - 1] && INFLECTION.test(rest.slice(1)));
+    }
+
+    // Known consonant short forms of header words (#793): a word's
+    // consonants match another's often ("Port" and "Parity", "Vrf" and
+    // "Verify", "Mdl" model or module, "Rts" routes or rates, "Dly"
+    // delay or daily), so only a short form on this list is one. The list
+    // holds short forms that head columns in the corpus for a word that
+    // heads them too, with one reading only ("Tmr", the owner's, heads
+    // none yet). A plural of both is one too ("Msgs", "Grps").
+    const CONSONANT_FORM = new Map(Object.entries({
+        dplx: 'duplex', pkt: 'packet', pkts: 'packets', cnt: 'count', pwr: 'power', msg: 'message', tmr: 'timer',
+        grp: 'group', tbl: 'table', fltr: 'filter', bndl: 'bundle', srvc: 'service', intrfce: 'interface',
+        versn: 'version', hldtme: 'holdtime', hlo: 'hello', pkg: 'package', shrd: 'shared', actv: 'active', lrn: 'learn',
+    }));
 
     /**
-     * abbreviates: s is l shortened (#763, #774 review): l's first letters
-     * (three at least, two or more letters short of l, s no word of its
-     * own: "Addr", "Proto", "Stat"; not "Mode" for "Model", "Mac" for
-     * "Machine"); or l's consonants, all of them, in order, from the same
-     * first letter, three letters at least and two or more short of l
-     * ("Dplx", "Pkts",
-     * "Rcvd", "Cnt" for "Count"; not "Cnt" for "Content", "Prt" for
-     * "Priority", "Prts" for "Parts", #775); or the two part after a stem
-     * of four letters at least, three quarters of the shorter, their
-     * lengths two letters apart at most ("State" and "Status"; not
-     * "Statistics", "Channel" and "Change").
+     * abbreviates: s is l shortened (#763, #774 review, #786): a known
+     * short form of l (SHORT_FORM: "Addr", "Proto", "Intf", and
+     * "State" for "Status"), or a known consonant short form of it
+     * (CONSONANT_FORM, #793: "Dplx", "Pkts", "Cnt" for "Count"; not
+     * "Cnt" for "Content", "Prts" for "Parts", #775, "Rt" for "Root",
+     * "Mdl" for "Module", "Rts" for "Rates", "Port" for "Parity").
+     * Never another form of the word (inflected: "Prefix" and "Prefixes",
+     * "Connect" and "Connected", "Drop" and "Dropped"): a count of
+     * prefixes is no prefix, and nothing tells such a rename from another
+     * column. Any other cut-short word, or a word that only shares a stem
+     * ("State" and "Stats", "Policy" and "Police", "Stat" and "Status",
+     * "Int" and "Interface"), is another word.
      */
     function abbreviates(s, l) {
-        let p = 0;
-        while (p < s.length && p < l.length && s[p] === l[p]) p++;
-        if (p < s.length && p < l.length && p >= 4 && p >= 0.75 * Math.min(s.length, l.length) && Math.abs(s.length - l.length) <= 2) return true;
-        if (s.length < 2 || s.length >= l.length || s[0] !== l[0]) return false;
-        if (p === s.length) return s.length >= 3 && l.length - s.length >= 2 && !WHOLE_WORD.has(s);
-        // (Two letters short at least: "Prts" may be "Parts" or "Ports",
-        // #775.)
-        // (Three letters at least: "Rt" may be "Root", "Rate" or "Route",
-        // #783 review.)
-        return s.length >= 3 && l.length - s.length >= 2 && consonants(s) === consonants(l);
+        if (inflected(s, l)) return false;
+        if (SHORT_FORM.get(s) === l || CONSONANT_FORM.get(s) === l) return true;
+        // (A plural of both: "Msgs" and "Messages".)
+        return s.length > 1 && s.endsWith('s') && l.endsWith('s') && CONSONANT_FORM.get(s.slice(0, -1)) === l.slice(0, -1);
     }
 
     /**
@@ -7141,23 +7185,31 @@
 
     /**
      * sameReading: line b reads raw as line a does, or less: each value b
-     * reads, a reads too, under a name of the same words or more ("age"
-     * for a's "age_min", "poe_priority" for "poe_voltage_poe_priority"
-     * is less said, not wrong; "age_min" for "age", or "speed" for
-     * "duplex", is wrong, and so is "port" for "remote_port": a word
-     * that says a side, #763). strict: names must be the same (two tables in
-     * one sample: "port" for "Remote Port" is another column, #753
-     * review 3).
+     * reads, a reads too, under a name of the same words or more that
+     * adds only a unit ("age" for a's "age_min" is less said, not wrong)
+     * or is a near-synonym of it ("vlan" for "vlan_id"). "age_min" for
+     * "age", or "speed" for "duplex", is wrong, and so is "port" for
+     * "remote_port" (a word that says a side, #763) and "prefix" for
+     * "prefix_len": a word added is another column (#792), so a line of
+     * "Prefix" never stands in for one of "Prefix Len", "Mask" for
+     * "Mask-Len", nor "poe_priority" for "poe_voltage_poe_priority".
+     * strict: names must be the same (two tables in one sample: "port"
+     * for "Remote Port" is another column, #753 review 3).
      */
     function sameReading(a, b, raw, strict = false) {
         const x = readingOf(a, raw);
         const y = readingOf(b, raw);
         if (!x || !y) return false;
         const words = n => n.split('_').filter(w => w && !/^\d+$/.test(w));
-        // (Less said drops no word that says a side: "port" for "Remote
-        // Port" is another column, also across samples, #763.)
-        const less = (n, m) => words(n).every(w => words(m).includes(w)) &&
-            !words(m).some(w => !words(n).includes(w) && SIDE_WORD.has(w) && !UNIT_WORD.test(w));
+        // (Less said drops no word but a unit, or one nearSynonyms lets
+        // go: never a word that says a side, "port" for "Remote Port",
+        // #763, nor another word, "prefix" for "Prefix Len", #792.)
+        const less = (n, m) => {
+            const wn = words(n);
+            const wm = words(m);
+            if (!wn.every(w => wm.includes(w))) return false;
+            return wm.every(w => wn.includes(w) || UNIT_WORD.test(w)) || nearSynonyms(wn.join(' '), wm.join(' '));
+        };
         return [...y].every(([n, v]) => [...x].some(([m, u]) => u === v && (strict ? n === m : less(n, m))));
     }
 

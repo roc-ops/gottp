@@ -1,148 +1,159 @@
-<img src="editor/favicon.svg" alt="GoTTP icon" width="72" height="72" align="right">
+<img src="editor/favicon.svg" alt="gottp icon" width="72" height="72" align="right">
 
-# Go TTP - Template Text Parser for Go
+# gottp
 
-A Go implementation of the Template Text Parser (TTP) library, providing semi-structured text parsing using templates with enhanced features.
+**Turn network CLI output into structured, checked data, with an LLM doing the tedious part.**
 
-## Features
+You have `show` commands from routers and switches. You want JSON you can trust: the same fields every time, typed values, and a loud failure when a new software version changes the output. gottp gets you there:
 
-- **TTP templates**: reads Python TTP 0.10.1 templates and syntax. Most templates give the same results; the known differences are in [KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md).
-- **Stateless compiled templates**: compile once, parse many times, with no state to reset.
-- **Thread-safe**: compiled templates are immutable and safe for concurrent use.
-- **Macros**: Starlark (the default) and JavaScript. A TTP `<macro>` with no `language` attribute runs as Starlark, with Python built-ins and most Python-only syntax added (`is`, `**`, set literals, chained comparisons, `del`, a loop's `else`, the walrus operator). Each macro call and each parse can be limited (`MacroLimits`, `ParseOptions.Context`). gottp doesn't run `language="python"` macros, and has no `python` build tag ([#104](https://github.com/roc-ops/gottp/issues/104)).
-- **Two APIs**: a Go API (`CompileTemplate`, `Parse`) and a Python-style API (`NewParser`, `AddInput`, `Result`).
-- **Go functions**: register Go match, group, input, output and macro functions (`CompileTemplateWithOptions`, `ParseOptions.Functions`).
-- **YANG validation**: check group results against YANG modules with `ParseWithValidation` (see the [User Guide](docs/USER_GUIDE.md#yang-validation)), or whole results with TTP's output function `validate_yangson`, ported from yangson.
-- **TTP's key order**: the results keep the order Python TTP's dicts have their keys in, so outputs that print or walk a dict (jinja2, csv, tabulate, `str()`, macros) give TTP's text; the Go API reads it with `KeyOrder`.
-- **Source maps**: optionally record which input lines and characters matched which template lines, for editors and debugging.
-- **Streaming**: `ParseStream` emits records one at a time for large inputs.
+- It parses CLI text with **[TTP](https://github.com/dmulyalin/ttp) templates**, the readable template language network engineers already use, in a fast Go engine.
+- It keeps your parsers in a **parser library**: one folder per platform and command, with the real samples, the approved output for each, and a YANG schema for the result.
+- It **checks every parser** against its samples: every line is read (gate 1), every value fits the schema (gate 2), and the output matches what a person approved.
+- It lets an **LLM write and fix parsers through MCP**, while saving, approving and anything that could leak device data stay with you.
 
-## Status
+> **Try it now in your browser:** **[roc-ops.github.io/gottp](https://roc-ops.github.io/gottp/index.html)**. Paste some `show` output, press ✨ Generate, and get a template. There's nothing to install, and the heuristic runs entirely in your browser.
 
-The compliance measure is [test/ttpsuite](test/ttpsuite/README.md): TTP 0.10.1's own test suite and the gottp issue repros, replayed through gottp. Its README has the current counts.
+## How it fits together
 
-Supported:
+```
+  show output ──► sample ──► template (you, the Generate heuristic, or an LLM)
+                                 │
+                                 ▼
+                     gate 1: every line read?   gate 2: values fit the schema?
+                                 │
+                                 ▼
+                     you approve the output ──► gottp test keeps it honest
+```
 
-- Template parsing, match variables, indicators (`_start_`, `_end_`, `_line_`, `_headers_`, ...), groups, nested groups, dynamic paths, `pathchar`
-- `<vars>`, `<lookup>`, `<input>`, `<output>`, `<macro>`, `<extend>` (also inside groups), `<doc>`, child `<template>` tags (one result per child), TTP's short tag names (`<g>`, `<i>`, `<o>`, `<v>`, ...) and tag names in any case
-- Data loaders: `<input>` bodies are text, or `python`, `yaml` or `json` parameters; an `<input>`'s `url`, a group's `input=` path and `NewParser().AddInput` read files and directories; `<vars>` and `<lookup>` load `python`, `yaml`, `json`, `ini` and `csv`, from the tag or an `include=` file. There is no database or HTTP loader ([KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md#database-and-url-loaders)).
-- Output formatters: raw, json, yaml, csv, table, pprint, tabulate, jinja2 (a subset of Jinja2; templates outside it fail to compile) and excel (opt-in: `import _ "github.com/roc-ops/gottp/excel"`). `n2g` draws yEd diagrams as N2G does; its draw.io module, `algo` layouts and SVG nodes aren't ported and fail the parse ([#277](https://github.com/roc-ops/gottp/issues/277)).
-- Returners: self, terminal, file, syslog. **As in TTP, `file` and `syslog` write files and send UDP messages whenever a template that uses them is parsed, from the Go library too**, so check templates from elsewhere before you parse with them. In the browser editor (js/wasm) they do nothing. Compiling a template reads files too: `<extend template=...>` and `include=` on `<vars>` and `<lookup>` read any file the process can, and its text can show in warnings, results and errors. For template text from an untrusted source, compile with `CompileOptions{Sandbox: true}` (or `NewParserWithOptions(&ParserOptions{Sandbox: true})`), which fails the compile of a template that would read or write files, use the network, print or run Python ([#283](https://github.com/roc-ops/gottp/issues/283)).
-- Match, group, input and output functions, including output `deepdiff`, `validate` and `validate_yangson` (YANG validation, ported from yangson) and Cerberus validation, except group `str_to_unicode`, which is skipped ([KNOWN_DIFFERENCES.md](test/comparison/KNOWN_DIFFERENCES.md#group-str_to_unicode)). It warns at compile time, in `functions=`, `chain=` and as a group attribute ([#251](https://github.com/roc-ops/gottp/issues/251)).
-- Function arguments that are Python expressions (`set(1+2)`, `f"{x}"`), evaluated as TTP evaluates them; an expression gottp doesn't evaluate (a lambda, a comprehension) fails the compile ([#272](https://github.com/roc-ops/gottp/issues/272))
-- Compile warnings for constructs gottp skips or reads differently (`GetWarnings()`)
+There are four ways in, all using the same engine:
 
-Regexes are read as Python regexes and run on Go's RE2 engine, so backreferences and lookaround are compile errors.
+| | Use it when |
+|---|---|
+| **`gottp mcp`** | You want Claude, Copilot, Cursor or another MCP client to build and fix parsers in your library. |
+| **The `gottp` command** | You work in a terminal or CI: add samples, run tests, approve output, export schemas. |
+| **The browser editor** | You want to see it: write or generate a template, watch which lines match, open and save a library. |
+| **The Go library** | You're writing a Go program that parses CLI output. |
 
-Not applicable in Go: TTP's multiprocessing (use goroutines) and its lazy function loader.
+## Install
 
-## Quick Start
+With Go 1.25 or later:
+
+```bash
+go install github.com/roc-ops/gottp/cmd/gottp@v0.4.0
+```
+
+Or, with no Go, download the archive for your system (Linux, macOS or Windows, amd64 or arm64) from the [v0.4.0 release](https://github.com/roc-ops/gottp/releases/tag/v0.4.0), check it against `SHA256SUMS`, and put `gottp` on your `PATH`. The binaries aren't signed: on macOS, if a downloaded `gottp` won't open, run `xattr -d com.apple.quarantine gottp`. `gottp version` prints the version you have.
+
+<!-- The Go library alone needs only `go get github.com/roc-ops/gottp`. -->
+
+## Start a library
+
+```bash
+gottp init my-parsers && cd my-parsers
+
+# a parser for one command (write brief.ttp yourself, or generate it in the editor;
+# keep it, and your samples, outside the library folder)
+gottp parser new --platform "Cisco IOS" --version 17.9 \
+  --command "show ip interface brief" --template ../brief.ttp
+
+# add real output as a sample
+gottp sample add cisco-ios/17-9/show-ip-interface-brief ../sample1.txt --version 17.9 --asserted
+
+gottp schema infer cisco-ios/17-9/show-ip-interface-brief   # writes the schema gate 2 checks every value against
+gottp approve cisco-ios/17-9/show-ip-interface-brief   # shows the output, asks you first
+gottp test                                             # run on every change, or in CI
+```
+
+Folder names are cleaned (`Cisco IOS` → `cisco-ios`, `17.9` → `17-9`), and a parser is named `<platform>/<version>/<command>`.
+
+`gottp guard` scans the library for IP addresses, MACs, host names and secrets before you commit, and `gottp anonymize` replaces them with consistent fakes.
+
+## Let an LLM work on it (MCP)
+
+Add gottp to your MCP client's config:
+
+```json
+{
+  "mcpServers": {
+    "gottp": { "command": "gottp", "args": ["mcp", "--library", "/path/to/my-parsers"] }
+  }
+}
+```
+
+The model can then list your parsers, read them, parse new output, check a draft template against every sample, infer a schema, shrink a failing sample down to the lines that matter, and run the tests. A typical request:
+
+> *"`show interfaces` on our 17.12 boxes stopped parsing. Find out why and fix the template."*
+
+**You stay in charge:**
+
+- The model can't save unless you start the server with `--allow-write`, and a save is refused unless it passes gate 1 and gate 2 on every sample.
+- Approving output is yours alone. No tool approves, accepts a guard finding or exports.
+- Every reply goes through the sample guard, so real addresses and host names don't reach the model. With `--anonymize`, the model sees only an anonymized copy.
+- A template a model or the heuristic wrote isn't shown to the model with its samples until a person approves it.
+
+The editor can offer the same kind of tools to an AI agent running in your browser (WebMCP, off by default).
+
+## The browser editor
+
+**[roc-ops.github.io/gottp](https://roc-ops.github.io/gottp/index.html)** runs the real engine in your browser (WebAssembly):
+
+- **Generate** a template from your samples, using a built-in heuristic, a model in the browser, or your own model server (Ollama, LM Studio, llama.cpp, vLLM).
+- See which template line matched which input line, and every problem in one list.
+- **Open a library folder** (Chromium browsers) or a zip, then edit, test, approve and save parsers.
+
+## The Go library
 
 ```go
-package main
-
-import (
-    "fmt"
-    "github.com/roc-ops/gottp"
-)
-
-func main() {
-    template := `
+compiled, err := gottp.CompileTemplate(`
 <group name="interfaces">
 interface {{ interface }}
  ip address {{ ip }}/{{ mask }}
  description {{ description }}
-</group>
-`
-
-    data := `
-interface Loopback0
- ip address 192.168.0.113/24
- description Router-id-loopback
-!
-interface Vlan778
- ip address 2002::fd37/124
- description CPE_Acces_Vlan
-!
-`
-
-    // Compile template once
-    compiled, err := gottp.CompileTemplate(template)
-    if err != nil {
-        panic(err)
-    }
-
-    // Use many times with different inputs - no reset needed
-    result, err := compiled.Parse(gottp.Inputs{
-        "Default_Input": data,
-    }, nil, nil)
-    if err != nil {
-        panic(err)
-    }
-
-    fmt.Printf("%+v\n", result)
+</group>`)
+if err != nil {
+    panic(err)
 }
+
+result, err := compiled.Parse(gottp.Inputs{"Default_Input": `
+interface Loopback0
+ ip address 192.0.2.1/32
+ description router-id
+!
+interface Vlan10
+ ip address 198.51.100.1/24
+ description users
+`}, nil, nil)
 ```
 
-Output:
-
-```
-[map[interfaces:[map[description:Router-id-loopback interface:Loopback0 ip:192.168.0.113 mask:24] map[description:CPE_Acces_Vlan interface:Vlan778 ip:2002::fd37 mask:124]]]]
-```
-
-`Parse` returns a list with one item per input. Check `compiled.GetWarnings()` after compiling: unknown functions and constructs gottp reads differently are reported there, not as errors.
-
-## Streaming mode (ParseStream)
-
-For templates with high-cardinality output (thousands of records) and a clear repeating record boundary, `ParseStream` emits records one at a time via callback, bounding peak heap usage:
-
-```go
-err := compiled.ParseStream(inputs, nil, nil,
-    func(record map[string]interface{}, srcRange [2]int, groupPath string) error {
-        return handle(record)
-    })
+```json
+[{"interfaces": [
+  {"interface": "Loopback0", "ip": "192.0.2.1", "mask": "32", "description": "router-id"},
+  {"interface": "Vlan10", "ip": "198.51.100.1", "mask": "24", "description": "users"}
+]}]
 ```
 
-Returns `*TemplateNotStreamableError` (matching `errors.Is(err, gottp.ErrTemplateNotStreamable)`) on templates that don't meet the streamability criteria, and when `ParseOptions.YANGModules` is set and a group has `yang=` (streaming doesn't validate). Use `gottp.WhyNotStreamable(compiled)` (it returns `(bool, []string)`: whether the template can stream, and the reasons if not) to audit a template before calling.
+Install with `go get github.com/roc-ops/gottp`. A compiled template is immutable, so you can share it between goroutines. `ParseStream` returns records one at a time for very large inputs: on a 24 MB capture, peak memory dropped from 752 MB to 24 MB. See the [User Guide](docs/USER_GUIDE.md).
 
-Streamability requires: top-level group, no nested children, no `joinmatches`, a record boundary (`_start_` indicator or fully line-anchored patterns) with every pattern line-anchored, and per-record group functions only in `functions=`/`chain=` (no `itemize` / `expand`). The streaming path applies only `functions=`/`chain=` and `macro=`, so a group is also not streamable when it uses a group function as an attribute (`contains=`, `record=`, `expand=`, ...), `default=`, `void`, `method="table"`, `set()` defaults on a line without text, a dynamic path (`{{ var }}` in `name=`), or `default()` on its start line. A group attribute that names a custom group function (from `CompileOptions` or `ParseOptions`) makes `ParseStream` return `*TemplateNotStreamableError` too. A template either streams the records `Parse` would return, or fails up front. The one exception is merging: under a path ending in `**` (or the null path `_`) `Parse` merges the records saved at one key, as TTP does, while `ParseStream` emits each record. In a group with an `_end_` line, `ParseStream` first runs only the `_start_` and `_end_` patterns' regexes over the input to find where TTP's `run_re` cuts the group (TTP drops the `_line_` records more than one line past the last `_end_`), then streams with the cut known, so memory stays bounded and records arrive as they're matched. The first pass stops at each pattern's last match, scanning backward from the end of the input. When an `_end_` line never matches, it reads the whole input (about 7% more time on a typical template).
+## Compatibility with Python TTP
 
-Measured on a 24 MB / 256K-record CMTS capture: peak heap drops from 752 MB (`Parse`) to 24 MB (`ParseStream`) — a 31× reduction.
+gottp reads TTP 0.10.1 templates, and most give the same results as Python TTP. The differences:
 
-See `docs/superpowers/specs/2026-04-27-streaming-parsegroup-design.md` for full design and rationale.
+- Macros run as Starlark (Python-like) or JavaScript, not Python.
+- Regexes run on Go's engine, so backreferences and lookaround don't compile.
+- There's no database or HTTP loader.
 
-## Installation
+The full list is in [Known differences](test/comparison/KNOWN_DIFFERENCES.md), and TTP's own test suite runs against gottp ([results](test/ttpsuite/README.md)).
 
-```bash
-go get github.com/roc-ops/gottp
-```
+> **Templates can do things.** As in TTP, a template can read files, write files and send syslog messages. For a template you didn't write, compile with `CompileOptions{Sandbox: true}`.
 
 ## Documentation
 
-- [User Guide](docs/USER_GUIDE.md): usage, warnings, custom functions, source maps, YANG validation
-- [Migration Guide](docs/MIGRATION_GUIDE.md): upgrading from v0.2.0 to v0.3.0 and from earlier releases, and migrating from Python TTP
-- [Reference documentation](docs/source/) (Sphinx; build it with `cd docs && make html`): template syntax, functions, macros ([Macro Tag](docs/source/Macro%20Tag/))
-- [Known differences from Python TTP](test/comparison/KNOWN_DIFFERENCES.md)
-- [TTP test suite results](test/ttpsuite/README.md)
-- [CHANGELOG](CHANGELOG.md)
-- [API documentation](https://pkg.go.dev/github.com/roc-ops/gottp)
-
-## Online Editor
-
-Try GoTTP in your browser! The editor is live at:
-
-**🌐 [https://roc-ops.github.io/gottp/index.html](https://roc-ops.github.io/gottp/index.html)**
-
-The online editor features:
-- Real-time template processing
-- Monaco Editor with syntax highlighting and auto-completion
-- Multiple output formats (JSON, YAML, Table, CSV)
-- Global variables and lookup tables
-- Source map visualization for debugging
-- Export/import configurations
-- Built-in examples
+- [Parser libraries](docs/PARSER_LIBRARY.md): the library format, gates, the `gottp` command, MCP, the guard and the editor
+- [User Guide](docs/USER_GUIDE.md): the Go API, custom functions, source maps, YANG validation, streaming
+- [Migration Guide](docs/MIGRATION_GUIDE.md): upgrading gottp, and moving from Python TTP
+- [Template reference](docs/source/): TTP's syntax and functions
+- [CHANGELOG](CHANGELOG.md) · [API docs](https://pkg.go.dev/github.com/roc-ops/gottp)
 
 ## License
 
-MIT License - see LICENSE file for details.
-
+MIT. See [LICENSE](LICENSE).

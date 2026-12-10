@@ -14,8 +14,8 @@
 # Dependency directories
 vendor/
 
-# Go workspace file
-go.work
+# go.work is committed: local builds and CI use it so that cmd/gottp builds
+# against this checkout.
 
 # IDE
 .idea/

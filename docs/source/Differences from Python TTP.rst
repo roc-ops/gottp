@@ -410,9 +410,12 @@ Other open differences
 ----------------------
 
 The ``n2g`` formatter's draw.io module and layouts
-(`#277 <https://github.com/roc-ops/gottp/issues/277>`_), a standalone
+(`#277 <https://github.com/roc-ops/gottp/issues/277>`_), the MaxMind GeoIP2
+lookup behind ``geoip_lookup``
+(`#698 <https://github.com/roc-ops/gottp/issues/698>`_) and the other
+differences still open are tracked as issues. A standalone
 ``{{ _exact_space_ }}`` (`#160 <https://github.com/roc-ops/gottp/issues/160>`_)
-and the other differences still open are tracked as issues.
+is a deliberate gottp extension.
 See `the list <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#other-open-differences>`__ and the
 `Later milestone <https://github.com/roc-ops/gottp/milestone/5>`_.
 
@@ -422,6 +425,32 @@ The comparison test suite also normalises
 `error messages <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#error-messages>`__, and notes that
 `list order <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#list-ordering>`__ and
 `to_unicode <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#unicode>`__ match.
+
+Changed in v0.4.0 to match TTP
+------------------------------
+
+v0.4.0 behaves as TTP does here, which can change the results of existing
+templates. The
+`migration guide <https://github.com/roc-ops/gottp/blob/main/docs/MIGRATION_GUIDE.md#upgrading-from-v030-to-v040>`__
+has the details:
+
+* A match variable named after a TTP function (``default``, ``chain``,
+  ``set``, ``re``, ``contains``, ``equal`` and the others in TTP's
+  ``extract_functions``) runs that function, and the compile warns
+  (`#779 <https://github.com/roc-ops/gottp/issues/779>`_).
+* A line that captures one variable twice fails the compile (`#781 <https://github.com/roc-ops/gottp/issues/781>`_), and
+  so does a tag with the same attribute written twice (`#782 <https://github.com/roc-ops/gottp/issues/782>`_).
+* A 0-byte input parses to ``[]`` (`#470 <https://github.com/roc-ops/gottp/issues/470>`_).
+* A nested ``chain()`` brings in the inner chain's functions, and a line
+  that captures a name and later sets it with ``set()`` never matches
+  (`#588 <https://github.com/roc-ops/gottp/issues/588>`_); a line with no text and a ``set()`` variable gives group
+  defaults in every case TTP's does (`#580 <https://github.com/roc-ops/gottp/issues/580>`_).
+* A text-body tag ends at its first real end tag, not one inside a comment
+  or CDATA section (`#582 <https://github.com/roc-ops/gottp/issues/582>`_).
+* ``lookup``, ``rlookup`` and ``gpvlookup`` with ``add_field`` naming the
+  variable itself give the looked-up value (`#561 <https://github.com/roc-ops/gottp/issues/561>`_).
+* ``geoip_lookup`` fails the parse, with a compile warning, rather than
+  return placeholder fields (`#427 <https://github.com/roc-ops/gottp/issues/427>`_).
 
 Changed in v0.3.0 to match TTP
 ------------------------------

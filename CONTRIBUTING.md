@@ -50,8 +50,10 @@ This document covers setting up a development environment, running the tests, an
 ### All Tests
 
 ```bash
-GOTTP_PYTHON=/path/to/.venv-ttp/bin/python go test ./...
+GOTTP_PYTHON=/path/to/.venv-ttp/bin/python GOWORK=off go test ./...
 ```
+
+`GOWORK=off` tests the root module alone, on its own Go version, as CI's root jobs do. Without it, the root `go.work` (the root and `cmd/gottp`) makes `./...` cover the `gottp` command too, which needs Go 1.25.
 
 Without Python TTP 0.10.1, `test/comparison` **fails**; it doesn't skip. To skip it on purpose, set `GOTTP_SKIP_PYTHON_TTP=1`. The differential tests in `internal/pyre`, `internal/pymethod` and others compare with Python 3.12 and skip when `GOTTP_PYTHON` isn't set.
 
@@ -59,13 +61,13 @@ CI also runs `go vet ./...`, `go test -race`, staticcheck and `GOOS=js GOARCH=wa
 
 ### The gottp command
 
-`cmd/gottp` is its own module on Go 1.25, so `go test ./...` at the root doesn't reach it. Test it from its folder (with an older Go, `GOTOOLCHAIN=auto` downloads 1.25):
+`cmd/gottp` is its own module on Go 1.25. Test it from its folder (with an older Go, `GOTOOLCHAIN=auto` downloads 1.25):
 
 ```bash
 cd cmd/gottp && go test -race ./...
 ```
 
-While its `go.mod` points at the engine through `replace github.com/roc-ops/gottp => ../..`, `go install github.com/roc-ops/gottp/cmd/gottp@<version>` cannot work: `go install` refuses modules with `replace` directives. To make the command installable at a release, drop the `replace`, require the released root module version, and tag the nested module as well (`cmd/gottp/vX.Y.Z` beside `vX.Y.Z`).
+Its `go.mod` requires the gottp release it ships with (`github.com/roc-ops/gottp vX.Y.Z`, with no `replace`, so that `go install github.com/roc-ops/gottp/cmd/gottp@vX.Y.Z` works). The root `go.work` uses the root and `cmd/gottp` and replaces that version with the working tree, so local builds, tests and CI build the command against the engine in the checkout; with `GOWORK=off` it would need the published release. `editor/wasm` isn't in the workspace: it keeps its `replace`, and the editor's Makefile sets `GOWORK=off`.
 
 A gottp built from a checkout is a development build: `gottp version` says `(devel)`, and `gottp approve` and `gottp stamp` refuse to write a stamp (`--dry-run` still works), since `(devel)` names no engine. To approve or stamp with a build from source, set the version the CLI reads, `github.com/roc-ops/gottp/cmd/gottp/internal/cli.Version`, with `-ldflags`, from the repository root:
 
@@ -81,7 +83,8 @@ Use the version of the release the checkout is at: the stamp tells everyone whic
 `editor/wasm` is its own module too. Its WebAssembly bridge to the engine (`editor/wasm/bridge`) has no `syscall/js`, so its tests run on the host; the editor's library stores and safe-DOM helpers have Node tests (Node 22, no npm packages):
 
 ```bash
-cd editor/wasm && go test -race ./bridge/... && GOOS=js GOARCH=wasm go vet ./...
+# editor/wasm isn't in the root go.work: GOWORK=off
+(cd editor/wasm && GOWORK=off go test -race ./bridge/... && GOWORK=off GOOS=js GOARCH=wasm go vet ./...)
 node --test editor/test/*.test.js   # from the repo root
 ```
 
@@ -100,6 +103,16 @@ A `gottp.wasm` built without `GOTTP_VERSION` is a development build: like a deve
 ```bash
 make -C editor wasm GOTTP_VERSION=v0.5.0
 ```
+
+### Releasing
+
+A release is two tags on the same commit of `main`: `vX.Y.Z` (the root module) and `cmd/gottp/vX.Y.Z` (the command's module).
+
+1. In a pull request: in `cmd/gottp/go.mod`, require `github.com/roc-ops/gottp vX.Y.Z`, and change the version in the root `go.work`'s `replace` to match; turn `## [Unreleased]` into `## [vX.Y.Z] - <date>` in `CHANGELOG.md` (the release notes are that section).
+2. `cmd/gottp/go.sum` must hold the hash of the root module as tagged. The root module's zip leaves out `cmd/gottp`, so the hash can be computed before tagging, but it covers every other file: any commit to the root module changes it. On the commit to tag, run `.github/scripts/release-sum.sh vX.Y.Z`: it tags a local clone, checks the hash and runs `go install github.com/roc-ops/gottp/cmd/gottp@vX.Y.Z` against it. If the hash is stale, `--fix` (on a branch checked out at that commit) updates `cmd/gottp/go.sum`; merge that change through a pull request (it doesn't change the root module's hash) and run the script again on the merge commit.
+3. Tag the commit the script passed, with annotated tags, and push both at once: `git push --atomic origin cmd/gottp/vX.Y.Z vX.Y.Z`. The root tag runs `.github/workflows/release.yml` (binaries for Linux, macOS and Windows on amd64 and arm64, `SHA256SUMS`, the GitHub release, titled from the tag message's first line) and the Pages deploy; `cmd/gottp/vX.Y.Z` runs neither.
+
+The release workflow runs as a dry run (archives as a workflow artifact, no release, read-only) by hand or on a pull request that changes it, the script, `go.work` or `cmd/gottp/go.mod`/`go.sum`.
 
 ### Comparison Tests
 

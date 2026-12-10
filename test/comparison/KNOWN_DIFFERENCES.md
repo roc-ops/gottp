@@ -637,4 +637,4 @@ Inside a group, both load only the extended template's `<group>` and `<extend>` 
 
 ## Other open differences
 
-Differences still open are tracked as issues in the [Later milestone](https://github.com/roc-ops/gottp/milestone/5): the `n2g` formatter's draw.io module, layouts and SVG nodes (#277, above) and a standalone `{{ _exact_space_ }}`'s trailing whitespace (#160, above). The repros each one affects are listed in `test/ttpsuite/known_failures.json`.
+Differences still open are tracked as issues in the [Later milestone](https://github.com/roc-ops/gottp/milestone/5): the `n2g` formatter's draw.io module, layouts and SVG nodes (#277, above) and the MaxMind GeoIP2 lookup behind `geoip_lookup` (#698, above). A standalone `{{ _exact_ }}` or `{{ _exact_space_ }}` (#160, above) is a deliberate gottp extension, not an open difference. The repros each difference affects are listed in `test/ttpsuite/known_failures.json`.

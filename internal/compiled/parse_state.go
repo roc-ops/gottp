@@ -58,7 +58,7 @@ func (r *Runtime) beginParse() *Runtime {
 	run.yangCanon = mapTable[map[string]interface{}]{}
 	run.yangHeld, run.yangOwnJobs, run.yangSavedIn = nil, nil, nil
 	run.yangRestored, run.yangDynKeys, run.yangDynEntry, run.yangPathKeys, run.yangOwnDyn, run.yangOwnKeys = nil, nil, nil, nil, nil, nil
-	run.yangOwnDynAt, run.yangOwnSaved, run.yangStarKey = nil, nil, nil
+	run.yangOwnDynAt, run.yangOwnSaved, run.yangStarKey, run.yangStarLit = nil, nil, nil, nil
 	run.yangPutBack = mapTable[[]string]{}
 	run.yangNull, run.nullChecks, run.nullCheckSeen = nil, nil, nil
 	run.yangW, run.yangWOff = nil, false
