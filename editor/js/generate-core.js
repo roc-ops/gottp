@@ -215,7 +215,12 @@
     //    other than the header's (NOT_PORT), so an unseen "Portal" or
     //    "Public Key" is read; exclude() stays on other captures, and for
     //    a value of more than four words or 40 characters.
-    const GENERATOR_VERSION = 'generate-core/39';
+    // 40: a "|" table's first row of numbers ("| 1 | 2 |", "| Slot | 1 |
+    //    2 |"), under a top frame (or over a markdown rule) and over one
+    //    rule jointed at its "|", is its header (n_1, n_2), kept off the
+    //    rows by a whole-word exclude; left unmatched when the same rule
+    //    runs between the rows below, or no column can keep it off (#810).
+    const GENERATOR_VERSION = 'generate-core/40';
 
     // ------------------------------------------------------------ samples
 
@@ -4507,6 +4512,7 @@
                 let j = i;
                 while (j < lines.length && (lines[j].pipeRow || isFrame(lines[j])) && lines[j].indent === lines[i].indent) j++;
                 const block = lines.slice(i, j);
+                const over = lines[i - 1];
                 i = j;
                 const rows = block.filter(L => L.pipeRow);
                 if (rows.length < 2) continue;
@@ -4645,8 +4651,6 @@
                     segs.splice(k, 1, head, rest);
                     if (!heads(head, k)) segs.splice(k, 2, s);
                 }
-                const found = [];
-                const role = new Map(); // row → 'header' | 'stray'
                 // Labels: two or more letters each, none twice, half or
                 // more with no digit, and (with no Parameter / Value
                 // header) half or more of several words ("Inner TPID
@@ -4663,7 +4667,50 @@
                 };
                 const data2 = rows.filter(L => !GENERIC(L));
                 const generic2 = rows.some(GENERIC);
-                if (rows.every(L => n(L) === 2) && !(heads(segs[0], 0) && !GENERIC(segs[0].rows[0])) && labels(data2.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')), generic2) && (generic2 || !oneKind(data2))) {
+                const labelBlock = rows.every(L => n(L) === 2) && !(heads(segs[0], 0) && !GENERIC(segs[0].rows[0])) && labels(data2.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')), generic2) && (generic2 || !oneKind(data2));
+                // A numbered header (#810): a row of numbers ("| 1 | 2 |
+                // 3 |", slots) or of words and numbers ("| Slot | 1 | 2
+                // |"), which heads above can't take for a header by its
+                // text, heads by where it stands: the block's first row,
+                // under a top frame (or over a markdown "|---|---|" rule),
+                // over one rule jointed at its own "|", and over rows of
+                // its cell count. Structure decides, never a cell's text
+                // (#809): when a rule like the one under it also runs
+                // between the rows below it ("| 1 | 2 |" ruled off as
+                // every row is), it may as well be the first row, and the
+                // block is left unmatched (loud). Else (no such place) it
+                // is read as before.
+                const numbered = (() => {
+                    const s = segs[0];
+                    // (A label table stays one: "|Shelf id | 7|".)
+                    if (labelBlock || !s || s.rows.length !== 1 || block[0] !== s.rows[0]) return null;
+                    const top = s.rows[0];
+                    const full = top.pipeRow.cells.filter(c => c.value !== '');
+                    if (!full.some(c => BARE.test(c.value)) || !full.every(c => BARE.test(c.value) || /^[A-Za-z][A-Za-z .()/_#-]*$/.test(c.value))) return null;
+                    if (heads(s, 0)) return null;
+                    const rule = block[1];
+                    const joints = L => [...L.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
+                    if (!rule || !isFrame(rule) || joints(rule) !== top.pipeRow.layout) return null;
+                    const framedTop = !!over && isFrame(over) && over.indent === top.indent;
+                    const markdown = /^\|[\s:|-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-');
+                    if (!framedTop && !markdown) return null;
+                    if (!segs[1] || segs[1].n !== s.n || block[2] !== segs[1].rows[0]) return null;
+                    let m = 1;
+                    while (segs[m + 1] && segs[m + 1].n === s.n) m++;
+                    const last = segs[m].rows[segs[m].rows.length - 1];
+                    const between = block.slice(2, block.indexOf(last)).filter(L => !L.pipeRow);
+                    return between.some(L => L.raw.trim() === rule.raw.trim()) ? 'loud' : 'head';
+                })();
+                if (numbered === 'loud') {
+                    block.forEach(L => {
+                        taken.add(L);
+                        if (!L.pipeRow) voids.set(L, 'sep');
+                    });
+                    continue;
+                }
+                const found = [];
+                const role = new Map(); // row → 'header' | 'stray'
+                if (labelBlock) {
                     // (A label with no value is a void line.)
                     rows.filter(L => GENERIC(L) || L.pipeRow.cells[1].value === '').forEach(L => role.set(L, 'header'));
                     found.push({ label: true, header: null, rows: data2.filter(L => L.pipeRow.cells[1].value !== '') });
@@ -4671,6 +4718,12 @@
                     let table = null;
                     let unsure = false;
                     segs.forEach((s, k) => {
+                        if (k === 0 && numbered) {
+                            s.rows.forEach(L => role.set(L, 'header'));
+                            table = { n: s.n, header: s.rows.slice(), rows: [], numbered: true };
+                            found.push(table);
+                            return;
+                        }
                         // Under a table of its cell count, a segment starts
                         // a new table only after a table break and with a
                         // header's evidence; one that would head with no
@@ -4813,6 +4866,15 @@
                 back.add(b.block);
             }
         }));
+        // (So are a numbered header's, #810, when no column's capture can
+        // keep its header row off the table's lines: numberedGuard.)
+        // Its header row is left unmatched too, never void: TTP reads a
+        // digit in a line's text as any number, so a void "| 1 | 2 |"
+        // would ignore every row of numbers.
+        insts.filter(t => t.numbered && numberedGuard(t.header[0], insts.filter(x => x.key === t.key).flatMap(x => x.rows)) < 0).forEach(t => {
+            back.add(t.block);
+            voids.delete(t.header[0]);
+        });
         // (Their rows are left unmatched; frames and headers stay void.)
         back.forEach(block => block.forEach(L => first.delete(L)));
         if (taken.size === 0) {
@@ -4867,6 +4929,26 @@
             shapes.push(col.every(x => /^-?\d+(?:\.\d+)?$/.test(x)) ? '-?\\d+(?:\\.\\d+)?' : col.every(x => /^[A-Za-z]+$/.test(x)) ? '[A-Za-z]+' : col.every(x => /\d/.test(x)) ? '[^\\s\\x7c]*\\d[^\\s\\x7c]*' : PIPE_WORD);
         }
         return Object.assign(p, { type: 're', re: shapes.join(' +') });
+    }
+
+    /**
+     * numberedGuard is the column of a numbered header (#810) whose
+     * capture keeps that header row off the table's lines: one whose
+     * header cell is one word and whose capture (pipeCapture, of rows) is
+     * one word of a character class (wordShape), so it can read every
+     * word but that header cell (a whole-word exclude, #688). A word cell
+     * ("Slot") first, as placeExcludes would take, then a number. -1 when
+     * there is none: a template line sees no frames, so the header row
+     * would be read as a row.
+     */
+    function numberedGuard(header, rows) {
+        const cells = header.pipeRow.cells;
+        const ok = q => /^\S+$/.test(cells[q].value) && !!wordShape(pipeCapture('x', rows.map(L => (L.pipeRow.cells[q] ? L.pipeRow.cells[q].value : '')).filter(Boolean)));
+        const qs = cells.map((c, q) => q);
+        const word = qs.find(q => !/^-?\d+(?:\.\d+)?$/.test(cells[q].value) && ok(q));
+        if (word !== undefined) return word;
+        const num = qs.find(q => /^-?\d+(?:\.\d+)?$/.test(cells[q].value) && ok(q));
+        return num === undefined ? -1 : num;
     }
 
     /**
@@ -4955,8 +5037,13 @@
                     });
                     if (m >= 0 && cellOf(L, m)) words.push(cellOf(L, m));
                 });
-                if (words.length && words.every(w => /^[\d ]+$/.test(w))) raw.add(k);
-                words = words.filter(w => /[A-Za-z]/.test(w));
+                // (A numbered header's numbers name their columns, #810:
+                // "| 1 | 2 |" over rows is "n_1", "n_2".)
+                if (t.instances[0].numbered) words = words.filter(w => /[A-Za-z0-9]/.test(w));
+                else {
+                    if (words.length && words.every(w => /^[\d ]+$/.test(w))) raw.add(k);
+                    words = words.filter(w => /[A-Za-z]/.test(w));
+                }
             }
             bases.push(cellName(words) || `col${k + 1}`);
             spells.push(spellOf(words));
@@ -4964,6 +5051,12 @@
         const names = columnNames(bases, spells);
         const g = newGroup(groupName(ctx, plural(names[0])), true);
         const parts = names.map((name, k) => (raw.has(k) ? { name: uniqueNameOnce(g, name), type: 're', re: '[^\\x7c]*' } : pipeCapture(uniqueNameOnce(g, name), rows.map(L => cellOf(L, k)).filter(Boolean))));
+        // (A numbered header's row is kept off the table's lines by a
+        // column that reads every word but its number, #810.)
+        if (t.instances[0].numbered) {
+            const q = numberedGuard(bottom, rows);
+            if (q >= 0) addExclude(parts[q], cellOf(bottom, q));
+        }
         rows.forEach(L => {
             const cs = L.pipeRow.cells;
             const shape = L.indent + '|' + cs.map((c, k) => (raw.has(k) ? 'r' : c.value === '' ? 'e' : `${c.lglue ? 1 : 0}${c.rglue ? 1 : 0}`)).join(',');
