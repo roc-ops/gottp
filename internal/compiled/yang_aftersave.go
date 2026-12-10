@@ -1749,38 +1749,45 @@ func (r *Runtime) nameEntrySavers() {
 // about where a path's '_' segments put the records ("The records of
 // group … are not at …", "Field '_' not defined …"): two groups with one
 // path ("system._._" twice) share the key, and each place said it (#776
-// review). The '_' keys one group's path leaves ("Field '_' not defined
-// …: it comes from the '_' segment of the path of group …") are one
-// fault, its path, wherever they are: "system._._._" leaves one in the
+// review). Where the '_' keys a group's path leaves ("Field '_' not
+// defined …: it comes from the '_' segment of the path of group …") are
+// told at no line as well as at a line ("system._._._" leaves one in the
 // record and one in the dict below it, which the '_' key check located
-// at the record's line and the check after the save at none. They are
-// told once, at no line: no line captured a '_' value (#777).
+// at the record's line, a line that captured no '_' value, and the check
+// after the save at none), they are one fault, its path, told once, at
+// no line (#777). Elsewhere each copy stays as it was: one per input's
+// output, each at its line.
 func (r *Runtime) dedupeNullShapes() {
 	type seen struct {
 		field, msg, input string
 		line, col         int
 	}
+	pathKey := func(e *yang.ValidationError) bool {
+		return e.Field == "_" && strings.HasPrefix(e.Message, nullPathKeyPrefix)
+	}
 	for _, res := range r.validationResults {
 		if res == nil || len(res.Warnings) < 2 {
 			continue
 		}
-		had := map[seen]*yang.ValidationError{}
+		lineless := map[string]bool{}
+		for _, e := range res.Warnings {
+			if pathKey(e) && e.Line == 0 {
+				lineless[e.Message] = true
+			}
+		}
+		had := map[seen]bool{}
 		res.Warnings = slices.DeleteFunc(res.Warnings, func(e *yang.ValidationError) bool {
-			pathKey := e.Field == "_" && strings.HasPrefix(e.Message, nullPathKeyPrefix)
-			if !pathKey && !strings.HasPrefix(e.Message, "The records of group '") && !(e.Field == "_" && strings.HasPrefix(e.Message, "Field '_' not defined")) {
+			if !strings.HasPrefix(e.Message, "The records of group '") && !(e.Field == "_" && strings.HasPrefix(e.Message, "Field '_' not defined")) {
 				return false
 			}
-			k := seen{e.Field, e.Message, e.Input, e.Line, e.Column}
-			if pathKey {
-				k = seen{field: e.Field, msg: e.Message}
-			}
-			if first := had[k]; first != nil {
-				if pathKey && first.Line != 0 && e.Line == 0 {
-					first.Input, first.Line, first.Column = "", 0, 0
-				}
+			if pathKey(e) && e.Line != 0 && lineless[e.Message] {
 				return true
 			}
-			had[k] = e
+			k := seen{e.Field, e.Message, e.Input, e.Line, e.Column}
+			if had[k] {
+				return true
+			}
+			had[k] = true
 			return false
 		})
 	}

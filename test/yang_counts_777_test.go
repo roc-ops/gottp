@@ -259,3 +259,15 @@ func TestYANGNullKeysOnce777(t *testing.T) {
 		t.Errorf("want the '_' findings, got %q", got)
 	}
 }
+
+// Item 4 is folded only where a lineless copy of the same '_' fault
+// exists: "system._" with per_input results tells its '_' key once per
+// input, each at its line, as before (PR #805 review).
+func TestYANGNullKeysPerInputKept777(t *testing.T) {
+	tpl := "<group name=\"system._\" yang=\"c7:system\">\nhost {{ name }}\n<group name=\"mport*\">\n port {{ id | to_int }}\n</group>\n</group>"
+	const w = "W system._ _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'system._', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema"
+	in := gottp.Inputs{"a": "host r1\n port 1\n port 2\n", "b": "host r1\n port 1\n port 2\n"}
+	run777(t, []klCase{
+		{"per_input: one copy per input", tpl, in, []string{w + " @a:1", w + " @b:1"}},
+	})
+}
