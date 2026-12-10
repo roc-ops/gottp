@@ -180,6 +180,10 @@ func (r *Runtime) noteNullKeys(group *compiler.CompiledGroup, key, yangPath stri
 	}
 }
 
+// nullPathKeyPrefix begins nullKeyMessage's message, before the group's
+// name (dedupeNullShapes).
+const nullPathKeyPrefix = "Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group "
+
 // nullKeyMessage is the message for a field '_' the schema doesn't define
 // in holder (a map a check validated) when a null segment made it, else
 // "" (yang.RecordOptions.NullKey).
@@ -191,7 +195,7 @@ func (r *Runtime) nullKeyMessage(holder map[string]interface{}) string {
 	if id, ok := nullValueID(holder["_"]); !ok || id != o.id {
 		return "" // a later save put the record's own "_" there
 	}
-	return fmt.Sprintf("Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group '%s', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema", o.group)
+	return fmt.Sprintf(nullPathKeyPrefix+"'%s', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema", o.group)
 }
 
 // checkNullKeys runs the pending nullChecks whose dict still holds the

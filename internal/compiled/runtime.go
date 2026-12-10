@@ -73,6 +73,15 @@ type Runtime struct {
 	// yangStarLit is, for such a group whose key segment is a literal
 	// (system.mport.1*), that segment as its own key (recordLits, #785).
 	yangStarLit map[*compiler.CompiledGroup]yang.PathLit
+	// yangBoundFull is every bound group with its full path, and
+	// yangGroupTmpl the template of each group (boundFullPaths), worked
+	// out once.
+	yangBoundFull *[]boundFull
+	yangAllFull   []boundFull
+	yangGroupTmpl map[*compiler.CompiledGroup]int
+	// yangOwnHeld is the own-map checks' findings left to another
+	// group's check (restoreOwnDyn).
+	yangOwnHeld []heldFinding
 	// yangOwnSaved holds, per own map (noteOwnMap), the entries its group
 	// saved, by label.
 	yangOwnSaved map[ownDynKey]map[string]bool
@@ -1406,11 +1415,9 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 		fs.pathVars = r.pathVarsChecked(group, fs.segs, group.Attributes["yang"])
 		fs.litKeys = r.withStarKey(group, fs.segs, r.litKeysOf(r.yangPathLits[group]))
 	} else if r.yangValidator != nil {
-		// An unbound key followed by one '*' beside a bound group's key
-		// of the same list (#776 review).
-		if leaf, ok := r.unboundStarKey(fs.segs); ok {
-			fs.litKeys = map[int]string{len(fs.segs) - 1: leaf}
-		}
+		// An unbound group's literal keys of a list a bound group keys
+		// (#776 review, #777).
+		fs.litKeys = r.unboundLitKeys(group, fs.segs)
 	}
 	fs.counts = r.countsPlaces(group, fs.segs)
 	fs.notes = r.notesPlaces()

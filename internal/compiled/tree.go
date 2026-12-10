@@ -172,6 +172,20 @@ func buildTree(top *compiler.CompiledGroup) (*treeGroup, []*treeGroup) {
 	return root, groups
 }
 
+// boundInChain reports whether tg or a group above it whose path tg's
+// begins with is bound (litKeysOfTree's bound groups).
+func boundInChain(tg *treeGroup) bool {
+	for x := tg; x != nil; x = x.parent {
+		if x.yang != "" {
+			return true
+		}
+		if x.abs {
+			break
+		}
+	}
+	return false
+}
+
 // topPathSegments is a top group's path as TTP's extract_name splits it: the
 // name without its leading "/"s, split on its template's pathchar; an
 // anonymous group (and "/") saves at "_anonymous_*".
@@ -367,13 +381,10 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 			g.litKeys = r.litKeysOfTree(g)
 			if g.yang != "" {
 				g.litKeys = r.withStarKey(g.cg, g.path, g.litKeys)
-			} else if g.litKeys == nil {
-				// No bound group covers it: an unbound key followed by
-				// one '*' beside a bound group's key of the same list
-				// (#776 review).
-				if leaf, ok := r.unboundStarKey(g.path); ok {
-					g.litKeys = map[int]string{len(g.path) - 1: leaf}
-				}
+			} else if !boundInChain(g) {
+				// No bound group covers it: its literal keys of a list a
+				// bound group keys (#776 review, #777).
+				g.litKeys = r.unboundLitKeys(g.cg, g.path)
 			}
 			g.dynKeys = r.dynKeysBelow(g)
 			r.dropCoveredLits(g)
