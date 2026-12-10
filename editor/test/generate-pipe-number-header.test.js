@@ -343,3 +343,34 @@ test('under "| Slot | 1 | 2 |", a row with "1" in a number column is read (#810)
         { slot: 'psu', n_1: 'up', n_2: '2' },
     ], ['Slot']);
 }));
+
+// ------------------------------------------------ rows the void header line would read (#819 review)
+
+// TTP reads a digit in a line's text as any number, so the void header
+// line "| 1 | 2 |" reads every row of numbers in that layout. Such a row in
+// any sample makes the block loud: never ignored while gate 1 passes.
+const SWALLOWED = {
+    'a row of numbers with the header number in the guarded cell': ['+------+------+', '| 1    | 2    |', '+------+------+', '| up   | dn   |', '| 1    | 5    |', '+------+------+'],
+    'a data row equal to the header': ['+------+------+------+', '| 1    | 2    | 3    |', '+------+------+------+', '| up   | up   | down |', '| 1    | 2    | 3    |', '+------+------+------+'],
+    'a row of other numbers': ['+------+------+', '| 1    | 2    |', '+------+------+', '| up   | dn   |', '| 4    | 5    |', '+------+------+'],
+};
+for (const [name, lines] of Object.entries(SWALLOWED)) {
+    test(`a numbered header over ${name} is loud, no row ignored (#810, #819 review)`, withEngine(async (t, bridge) => {
+        await expectLoud(bridge, [sample('s', lines)], []);
+    }));
+}
+
+test('a numbered header over rows of numbers in another sample is loud (#810, #819 review)', withEngine(async (t, bridge) => {
+    const samples = [
+        sample('a', ['+------+------+', '| 1    | 2    |', '+------+------+', '| up   | dn   |', '+------+------+']),
+        sample('b', ['+------+------+', '| 1    | 2    |', '+------+------+', '| dn   | up   |', '| 1    | 7    |', '+------+------+']),
+    ];
+    await expectLoud(bridge, samples, []);
+}));
+
+test('a header with a negative number reads as before: no numbered header (#810, #819 review)', withEngine(async (t, bridge) => {
+    // "-1" and "1" would both be n_1: negatives stay out of the rule.
+    const samples = [sample('temps', ['+------+------+------+', '| -1   | 0    | 1    |', '+------+------+------+', '| lo   | ok   | hi   |', '| ok   | ok   | hi   |', '+------+------+------+'])];
+    const tpl = gc.heuristicTemplate(samples);
+    assert.doesNotMatch(tpl, /\bn_1\b|\bn_1_2\b|\bn_0\b|NOT_/, tpl);
+}));

@@ -4686,7 +4686,10 @@
                     if (labelBlock || !s || s.rows.length !== 1 || block[0] !== s.rows[0]) return null;
                     const top = s.rows[0];
                     const full = top.pipeRow.cells.filter(c => c.value !== '');
-                    if (!full.some(c => BARE.test(c.value)) || !full.every(c => BARE.test(c.value) || /^[A-Za-z][A-Za-z .()/_#-]*$/.test(c.value))) return null;
+                    // (Unsigned numbers only: "-1" and "1" would both be
+                    // n_1, #819 review.)
+                    const num = v => /^\d+(?:\.\d+)?$/.test(v);
+                    if (!full.some(c => num(c.value)) || !full.every(c => num(c.value) || /^[A-Za-z][A-Za-z .()/_#-]*$/.test(c.value))) return null;
                     if (heads(s, 0)) return null;
                     const rule = block[1];
                     const joints = L => [...L.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
@@ -4871,7 +4874,12 @@
         // Its header row is left unmatched too, never void: TTP reads a
         // digit in a line's text as any number, so a void "| 1 | 2 |"
         // would ignore every row of numbers.
-        insts.filter(t => t.numbered && numberedGuard(t.header[0], insts.filter(x => x.key === t.key).flatMap(x => x.rows)) < 0).forEach(t => {
+        // So is one whose void header line would read a row of any sample
+        // ("| 1 | 5 |" or "| 1 | 2 |" under "| 1 | 2 |"): that row would
+        // be ignored while gate 1 passes (#819 review).
+        const numHeads = new Set(insts.filter(t => t.numbered).map(t => t.header[0]));
+        const rowsAll = all.flatMap(lines => lines.filter(L => L.pipeRow && !numHeads.has(L)));
+        insts.filter(t => t.numbered && (numberedGuard(t.header[0], insts.filter(x => x.key === t.key).flatMap(x => x.rows)) < 0 || rowsAll.some(L => voidReads(t.header[0], L)))).forEach(t => {
             back.add(t.block);
             voids.delete(t.header[0]);
         });
@@ -4929,6 +4937,23 @@
             shapes.push(col.every(x => /^-?\d+(?:\.\d+)?$/.test(x)) ? '-?\\d+(?:\\.\\d+)?' : col.every(x => /^[A-Za-z]+$/.test(x)) ? '[A-Za-z]+' : col.every(x => /\d/.test(x)) ? '[^\\s\\x7c]*\\d[^\\s\\x7c]*' : PIPE_WORD);
         }
         return Object.assign(p, { type: 're', re: shapes.join(' +') });
+    }
+
+    /**
+     * voidReads: the void line of header row H (its text, a digit read as
+     * any number, as TTP reads it) would read row L, cell by cell.
+     */
+    function voidReads(H, L) {
+        const hs = H.pipeRow.cells;
+        const ls = L.pipeRow.cells;
+        if (hs.length !== ls.length) return false;
+        return hs.every((c, q) => {
+            const h = c.value;
+            const v = ls[q].value;
+            if (h === '' || v === '') return h === v;
+            const re = h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\d+/g, '\\d+').replace(/ +/g, ' +');
+            return new RegExp(`^${re}$`).test(v);
+        });
     }
 
     /**
