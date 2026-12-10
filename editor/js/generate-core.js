@@ -215,7 +215,7 @@
     //    other than the header's (NOT_PORT), so an unseen "Portal" or
     //    "Public Key" is read; exclude() stays on other captures, and for
     //    a value of more than four words or 40 characters.
-    const GENERATOR_VERSION = 'generate-core/37';
+    const GENERATOR_VERSION = 'generate-core/38';
 
     // ------------------------------------------------------------ samples
 
@@ -7421,9 +7421,21 @@
         // the two headers hold the same words, or the same cells in the same
         // order with one renamed at most (renamesInPlace; #513: never by count
         // alone).
+        // Under the same header line, its words where the first sample's
+        // are, a column named from other header words than the first
+        // sample's column in its place is another column (#801): "RX-PKTS
+        // TX-PKTS STATE" one space apart, over RX values in one sample
+        // ("rx_pkts") and TX values in the other ("rx_pkts_tx_pkts"), is no
+        // rename, and its rows keep their names. (A column under no header
+        // word, "col3", still takes the first's; so does a header that
+        // moved, whose words a column's values may meet otherwise, #594.)
+        const sameLine = (a, b) => a && b && a.raw.trimEnd() === b.raw.trimEnd();
+        const fallback = n => /^col\d+(?:_\d+)?$/.test(n);
         cols.slice(1).forEach((c, i) => {
             if (c.names.length !== cols[0].names.length) return;
             if (header && !renamesInPlace(headOf(t.instances[0]), headOf(t.instances[i + 1]), cols[0], c)) return;
+            if (header && sameLine(headOf(t.instances[0]), headOf(t.instances[i + 1])) &&
+                c.names.some((n, k) => n !== cols[0].names[k] && !fallback(n) && !fallback(cols[0].names[k]))) return;
             const to = new Map(c.names.map((n, k) => [n, cols[0].names[k]]));
             c.names = cols[0].names;
             if (c.wide) c.wide = new Set([...c.wide].map(n => to.get(n)));
@@ -7670,6 +7682,8 @@
                 });
             });
         }
+        const headAt = new Map(cols.map((c, i) => [c, headOf(t.instances[i])]));
+        const lookalike = header && !(budget && budget.out) ? lookalikeRows(final, r => headAt.get(r.col) || null) : [];
         const apart = orderLines(final, all, misread);
         // A row in doubt that a line reads otherwise than by position, in
         // any column ("spare", "20" for "spare 20" over an empty Vlan), or
@@ -7708,6 +7722,13 @@
                 if (simMatch(tl, raw) !== null && !own.some(x => renderLine(x) === renderLine(tl))) own.push(tl);
             });
         }
+        // A row another line reads with a value under a column the row has
+        // nothing under (lookalikeRows, #801) is in doubt: gate 1 fails if
+        // any line reads it, so its value never passes under the other
+        // column's name. (The later passes still shape the lines as
+        // before: a row no line reads fails gate 1 too.)
+        const doubtIn = grp => ctx.doubts && lookalike.forEach(r => ctx.doubts.push({ L: r.line, g: grp }));
+        doubtIn(g);
         const lineOut = tl => ({ indent: tl.indent, parts: tl.parts, src: tl.src });
         final.filter(tl => !apart.has(tl)).forEach(tl => g.lines.push(lineOut(tl)));
         // (When every line is set apart, they are the group's own lines.)
@@ -7721,6 +7742,7 @@
         // shifting in silence; so are the lines of rows in doubt (above).
         const g2 = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
         g2.names = new Set(g.names);
+        doubtIn(g2);
         if (apart.size !== final.length) final.filter(tl => apart.has(tl)).forEach(tl => g2.lines.push(lineOut(tl)));
         own.forEach(tl => g2.lines.push(Object.assign(lineOut(tl), { doubt: true })));
         if (g2.lines.length > 1) g2.lines.forEach(markStart);
@@ -7870,6 +7892,110 @@
             if (bad.has(win) && o && !bad.has(o)) apart.add(o);
         });
         return apart;
+    }
+
+    /**
+     * lookalikeRows is the rows of a header table's lines that another of
+     * its lines reads right but for a value under a column the row has
+     * nothing under (#801): two sparse columns, "RX-PKTS" filled in some
+     * rows and "TX-PKTS" in others, give two lines of one shape,
+     * "{{ name }} {{ rx_pkts }} {{ state }}" and "{{ name }} {{ tx_pkts }}
+     * {{ state }}", that read each other's rows, or one the other's when
+     * kinds keep it from the other way ("-" in one, numbers in the
+     * other). A template line can't see where a column starts (TTP reads
+     * any run of spaces between its parts as one), so which line wins a
+     * row is only their order, right in the samples by chance and wrong
+     * for an unseen row. Such rows are left in doubt, so gate 1 fails
+     * rather than pass with a value under the other column's name. Value
+     * kinds don't decide it either way: a placeholder ("-", "n/a", "0")
+     * takes any column's kind. Only lines with no optional part are
+     * judged: a line with one is ordered against the narrower lines
+     * (orderLines). headFor(r) is row r's header line. Returns the rows.
+     */
+    function lookalikeRows(lines, headFor) {
+        const solid = lines.filter(tl => tl.parts.every(p => !p.opt));
+        if (solid.length < 2) return [];
+        const out = new Set();
+        // part(m, n): column name m is n, or a part of the joined name n
+        // ("mac" of "mac_name": a vague name, never a wrong one, #796).
+        const part = (m, n) => m !== '' && (m === n || `_${n}_`.includes(`_${m}_`));
+        solid.forEach(a => {
+            const names = a.parts.map((p, k) => (p.lit === undefined ? a.cols[k] : null)).filter(n => n !== null);
+            const glued = a.parts.some(p => p.glue);
+            solid.forEach(b => {
+                if (a === b) return;
+                b.rows.forEach(r => {
+                    if (out.has(r)) return;
+                    const caps = simMatch(a, r.line.raw.trimEnd());
+                    if (caps === null) return;
+                    const held = n => r.cells[n] && r.cells[n].length;
+                    // (Every value it reads under a column the row has is
+                    // the row's: a line that reads a row a column off, "Po1
+                    // bundle connected" with no Name read as a status, is
+                    // ordered, orderLines, #594.)
+                    if (!names.every((n, k) => caps[k] === '' || !held(n) || r.cells[n].join(' ') === caps[k])) return;
+                    const lacking = names.map((n, k) => k).filter(k => caps[k] !== '' && !held(names[k]));
+                    if (lacking.length === 0) return;
+                    if (!glued && !r.mark && lacking.every(k => fineReading(a, r, names, caps, k, headFor(r), part))) return;
+                    out.add(r);
+                });
+            });
+        });
+        return [...out];
+    }
+
+    /**
+     * fineReading: line a reads row r's value caps[k] under names[k], a
+     * column r has nothing under, and that is no other column's value
+     * (lookalikeRows, #801). It is, unless
+     * - the header words over the value (head, r's own header line) name
+     *   that column or a part of its joined name ("MAC" under "mac_name");
+     * - or r holds the value in a joined cell ("up_down_state_pfxrcd":
+     *   "27w5d 3") that a's names, in order, read all of, one part each
+     *   ("up_down", "state_pfxrcd").
+     */
+    function fineReading(a, r, names, caps, k, head, part) {
+        const toks = tokensOf(expandTabs(r.line.raw));
+        // The word span of each capture, and of each of r's cells.
+        const capSpan = [];
+        let at = 0;
+        let j = 0;
+        a.parts.forEach(p => {
+            if (p.lit !== undefined) {
+                at += p.lit.split(/[ \t]+/).filter(Boolean).length;
+                return;
+            }
+            const v = caps[j++];
+            const n = v === '' ? 0 : v.split(/ +/).length;
+            capSpan.push([at, at + n]);
+            at += n;
+        });
+        const cellSpan = new Map();
+        let c = 0;
+        r.col.names.forEach(n => {
+            if (!r.cells[n]) return;
+            cellSpan.set(n, [c, c + r.cells[n].length]);
+            c += r.cells[n].length;
+        });
+        const [s0, s1] = capSpan[k];
+        if (s1 > toks.length) return false;
+        if (head) {
+            const words = tokensOf(expandTabs(head.raw));
+            const span = { start: toks[s0].start, end: toks[s1 - 1].end };
+            const over = words.filter(w => overlap(w, span) > 0).map(w => w.text);
+            if (part(snake(over.join(' ')), names[k])) return true;
+        }
+        const x = [...cellSpan].find(([, [c0, c1]]) => c0 <= s0 && s1 <= c1);
+        if (!x) return false;
+        const [cell, [c0, c1]] = x;
+        const inside = capSpan.map((s, i) => i).filter(i => capSpan[i][0] >= c0 && capSpan[i][1] <= c1 && capSpan[i][1] > capSpan[i][0]);
+        let end = c0;
+        const tiles = inside.every(i => {
+            const ok = capSpan[i][0] === end && !(r.cells[names[i]] && r.cells[names[i]].length);
+            end = capSpan[i][1];
+            return ok;
+        });
+        return inside.length > 1 && tiles && end === c1 && inside.map(i => names[i]).join('_') === cell;
     }
 
     /**
