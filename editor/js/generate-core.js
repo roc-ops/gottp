@@ -208,7 +208,14 @@
     //    on a known list (CONSONANT_FORM: "Dplx", "Pkts", "Cnt"; not
     //    "Mdl" for "Module", "Rts" for "Rates"), and "Pri", "Rem", "Cur"
     //    and "Next" are in no side-word family (#793).
-    const GENERATOR_VERSION = 'generate-core/36';
+    // 37: a header exclude on a capture of one word of a character class
+    //    (or a word holding a letter or a digit), or a table cell of such
+    //    words, drops the whole header value only
+    //    (#688): the capture reads a <vars> regex of its pattern's values
+    //    other than the header's (NOT_PORT), so an unseen "Portal" or
+    //    "Public Key" is read; exclude() stays on other captures, and for
+    //    a value of more than four words or 40 characters.
+    const GENERATOR_VERSION = 'generate-core/37';
 
     // ------------------------------------------------------------ samples
 
@@ -2772,6 +2779,9 @@
             // A rest-of-line value that may be empty has its optional
             // pattern already (OPT_TEXT_RE).
             if (p.opt && p.rest) cap = reArg(p.re);
+            // A capture with whole-word excludes reads its <vars> regex of
+            // its pattern's words but those (#688, notWordVars).
+            else if (p.notVar) cap = ` | re("${p.notVar}")`;
             // An optional MAC is SIM's MAC regex, which has "|", made
             // optional: a <vars> regex read as re("OPT_MAC") (#561).
             else if (p.opt && p.type === 'mac' && tl.vars) cap = ` | re("${OPT_MAC}")`;
@@ -2786,7 +2796,7 @@
             const pre = !p.prefix ? '' : p.keyName ? `{{ ${p.keyName}${reArg(reLiteral(p.prefix.slice(0, -1)))} }}=` : xmlText(p.prefix);
             let s = `${pre}{{ ${p.name}${cap}`;
             // One exclude() per word (#590): a capture may drop several headers.
-            (p.exclude || []).forEach(w => (s += ` | exclude("${w}")`));
+            if (p.notVar === undefined) (p.exclude || []).forEach(w => (s += ` | exclude("${w}")`));
             if (p.lookup) s += ` | lookup("${p.lookup.table}", add_field="${p.lookup.field}")`;
             if (p.join) s += ' | joinmatches | to_list';
             if (p.start) s += ' | _start_';
@@ -2954,6 +2964,8 @@
             if (p.compound) return compoundCaps(p, t.text) !== null;
             const v = value(p, t);
             if (v !== null && p.type === 'word' && p.noDigit && /\d/.test(v)) return false;
+            // (A header word of a whole-word exclude is no word of its pattern, #688.)
+            if (v !== null && p.exclude && wholeMode(p) && p.exclude.includes(v)) return false;
             return v !== null && (p.type === 're' ? shapeRegex(p.re) : SIM_TOKEN[p.type]).test(v);
         };
         // One word per part: matched in a loop, not by recursion (a line of
@@ -3040,10 +3052,14 @@
                 if (p.letters) for (let k = ti; k < end; k++) if (!/[A-Za-z]/.test(toks[k].text)) end = k;
                 // (A key=value row's flags, #519, end before a word with "=".)
                 if (p.noEq) for (let k = ti; k < end; k++) if (toks[k].text.includes('=')) end = k;
+                // (A cell's header of a whole-word exclude is no cell of it, #688.)
+                const whole = p.exclude && wholeMode(p);
                 for (let e = Math.min(end, ti + hi); v && e >= ti + lo; e--) {
                     spend(1);
+                    const text = [v].concat(toks.slice(ti + 1, e).map(t => t.text)).join(' ');
+                    if (whole && p.exclude.includes(text)) continue;
                     if (go(pi + 1, e)) {
-                        caps.push([v].concat(toks.slice(ti + 1, e).map(t => t.text)).join(' '));
+                        caps.push(text);
                         return true;
                     }
                 }
@@ -8540,7 +8556,7 @@
                 let own = null;
                 const ownLines = () => (own = own || (tl.src || []).filter(L => !voids.has(voidKey(L))).map(L => ({ L, caps: simMatch(tl, L.raw) })).filter(o => o.caps));
                 const readElsewhere = L => entries.some(e => e.tl !== tl && simKeep(e.tl, L.raw));
-                const drops = (i, w) => ownLines().some(o => (o.caps[i] || '').includes(w) && !readElsewhere(o.L));
+                const drops = (i, h) => ownLines().some(o => (h.sub ? (o.caps[i] || '').includes(h.w) : o.caps[i] === h.w) && !readElsewhere(o.L));
                 ctx.voidLines.forEach(L => {
                     const caps = simMatch(tl, L.raw);
                     if (!caps) return;
@@ -8565,11 +8581,12 @@
                             // Not on a capture with text glued to it ("[{{ name }}]",
                             // #516): the word would be its brackets' inside, as
                             // the capture of "[onboard]" was not before.
-                            if (!(v && !!p.exclude === chain && (p.exclude || []).length < MAX_CHAIN && !p.prefix && !p.suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v) && !drops(i, v.split(' ')[0]))) return false;
-                            return !valueLike(tl, p, v.split(' ')[0], chain ? isValue : () => false);
+                            if (!(v && !!p.exclude === chain && (p.exclude || []).length < MAX_CHAIN && !p.prefix && !p.suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v))) return false;
+                            const h = headerWord(p, v);
+                            return h && !drops(i, h) && !valueLike(tl, p, h.w, chain ? isValue : () => false);
                         });
                         if (i >= 0) {
-                            addExclude(vars[i], m[i + 1].split(' ')[0]);
+                            addHeaderWord(vars[i], headerWord(vars[i], m[i + 1]));
                             break;
                         }
                     }
@@ -9063,7 +9080,283 @@
 
     /** excludes: capture p has an exclude() that drops a match where it reads v. */
     function excludes(p, v) {
-        return !!p.exclude && v !== undefined && v !== null && p.exclude.some(w => v.includes(w));
+        return !!p.exclude && v !== undefined && v !== null && p.exclude.some(w => holds(p, v, w));
+    }
+
+    /**
+     * holds: header word w drops capture p's value v. A capture of one
+     * word of a character class (wordShape) drops the whole word only
+     * (#688): its pattern is the words other than w. Any other capture
+     * keeps TTP's exclude(), which drops every value holding w.
+     */
+    function holds(p, v, w) {
+        return wholeMode(p) ? v === w : v.includes(w);
+    }
+
+    /**
+     * wholeMode: capture p's excludes drop whole values (#688): its
+     * pattern has a wordShape, and no exclude of it is TTP's exclude()
+     * (subExclude: a header value too long to write as a whole word,
+     * headerWord).
+     */
+    function wholeMode(p) {
+        return !p.subExclude && !!wordShape(p);
+    }
+
+    // ------------------------------------------- whole-word excludes (#688)
+
+    // TTP's exclude("Port") drops every value holding "Port" ("Portal",
+    // "Port-channel1"), so a row with such a value, unseen in the samples,
+    // is lost without a word. Lookahead (?!Port) is not gottp's (RE2), and
+    // exclude_re() and notequal() are outside the allowlist; so a capture
+    // of one word of a character class (WORD, "[^\s:]+", "[A-Z][a-z]+",
+    // "[A-Za-z][A-Za-z_-]*") reads a <vars> regex of the words of its
+    // pattern other than its header words (NOT_PORT), written with "|"
+    // (notWordsRegex). Its header line then matches no data line at all.
+    const CLASS_RE = String.raw`\\S|\[\^?(?:\\.|[^\]\\])+\]`;
+    const WORD_SHAPE = new RegExp(`^(${CLASS_RE})(?:(${CLASS_RE})([+*])|\\+)$`);
+    const wordClasses = new Map();
+
+    /**
+     * charClass is a regex character class (\S, [...] or [^...]) as
+     * {src, neg, body, test}, or null when it holds a space or tab, or is
+     * a listed class with a character past ASCII (written less some
+     * characters only as ASCII ranges).
+     */
+    function charClass(src) {
+        if (wordClasses.has(src)) return wordClasses.get(src);
+        let c = null;
+        const neg = src === '\\S' || src.startsWith('[^');
+        const body = src === '\\S' ? '\\s' : src.slice(neg ? 2 : 1, -1);
+        let test = null;
+        try {
+            test = new RegExp(`^[${neg ? '^' : ''}${body}]$`);
+        } catch (e) {
+            test = null;
+        }
+        if (test && !test.test(' ') && !test.test('\t')) {
+            let ascii = true;
+            for (let i = 0x80; !neg && ascii && i <= 0xffff; i++) if (test.test(String.fromCharCode(i))) ascii = false;
+            if (ascii) c = { src, neg, body, test };
+        }
+        wordClasses.set(src, c);
+        return c;
+    }
+
+    /** classLess is class c less the characters chars, as a class, or null when nothing is left. */
+    function classLess(c, chars) {
+        const esc = ch => (/[\\\]\[^-]/.test(ch) ? '\\' + ch : ch);
+        const less = [...new Set(chars)].filter(ch => c.test.test(ch));
+        if (!less.length) return c.src;
+        if (c === SPACE_CLASS) return null;
+        if (c.neg) return `[^${c.body}${less.map(esc).join('')}]`;
+        const keep = [];
+        for (let i = 0x21; i < 0x7f; i++) if (c.test.test(String.fromCharCode(i)) && !less.includes(String.fromCharCode(i))) keep.push(i);
+        if (!keep.length) return null;
+        let out = '';
+        for (let k = 0; k < keep.length;) {
+            let j = k;
+            while (j + 1 < keep.length && keep[j + 1] === keep[j] + 1) j++;
+            const a = esc(String.fromCharCode(keep[k]));
+            const b = esc(String.fromCharCode(keep[j]));
+            out += j - k >= 2 ? `${a}-${b}` : j > k ? a + b : a;
+            k = j + 1;
+        }
+        return `[${out}]`;
+    }
+
+    // The space between a cell's words, as a class (wordShape).
+    const SPACE_CLASS = { src: ' ', neg: false, body: ' ', test: /^ $/ };
+
+    /**
+     * wordShape is capture p's pattern as a small automaton, {start,
+     * states, opt}: each state's steps ({cls, to}, on characters of a
+     * class, disjoint), whether a value may end there (end), and tail, the
+     * regex of the rest of a value from there. Two kinds: one word of
+     * character classes (WORD, "[^\s:]+": a character of A, then of B,
+     * min characters at least), and a table cell of such words one space
+     * apart ("\S+(?: \S+)*", #513). Null for any other capture: typed,
+     * lazy (ORPHRASE), of a bounded number of words, glued, or with text
+     * around it.
+     */
+    function wordShape(p) {
+        if (!p || p.lit !== undefined || p.prefix || p.suffix || p.glue || p.rest || p.span || p.keyName) return null;
+        const key = [p.type, p.re, !!p.opt, !!p.noDigit, !!p.noEq, !!p.letters, p.words ? p.words.join(',') : ''].join('\u0000');
+        if (!wordShapes.has(key)) wordShapes.set(key, wordShapeOf(p));
+        return wordShapes.get(key);
+    }
+    const wordShapes = new Map();
+
+    /** wordShapeOf is wordShape, uncached. */
+    function wordShapeOf(p) {
+        if (p.type === 'cell') {
+            if (p.opt || p.letters || (p.words && !(p.words[0] === 1 && p.words[1] === Infinity))) return null;
+            const C = charClass(p.noDigit ? '[^\\s\\d]' : p.noEq ? '[^\\s=]' : '\\S');
+            return {
+                start: 's',
+                opt: false,
+                states: {
+                    s: { steps: [{ cls: C, to: 'w' }], end: false },
+                    w: { steps: [{ cls: C, to: 'w' }, { cls: SPACE_CLASS, to: 'sp' }], end: true, tail: `${C.src}*(?: ${C.src}+)*` },
+                    sp: { steps: [{ cls: C, to: 'w' }], end: false, tail: `${C.src}+(?: ${C.src}+)*` },
+                },
+            };
+        }
+        if (p.words) return null;
+        // A word holding a character of a listed class X ("\S*[A-Za-z]\S*",
+        // a digit-bearing word): none read yet (n), or one read (x).
+        const held = p.type === 'digit' && !p.opt ? ['', '\\d'] : p.type === 're' && typeof p.re === 'string' && !p.opt && /^\\S\*(\[[^\^\]][^\]]*\])\\S\*$/.exec(p.re);
+        if (held) {
+            const X = charClass(held[1] === '\\d' ? '[\\d]' : held[1]);
+            const N = X && charClass(`[^\\s${X.body}]`);
+            if (!X || !N || X.neg) return null;
+            const S = charClass('\\S');
+            return {
+                start: 'n',
+                opt: false,
+                states: {
+                    n: { steps: [{ cls: X, to: 'x' }, { cls: N, to: 'n' }], end: false, tail: `${N.src}*${X.src}${S.src}*` },
+                    x: { steps: [{ cls: S, to: 'x' }], end: true, tail: `${S.src}*` },
+                },
+            };
+        }
+        let re;
+        if (p.type === 'word') {
+            // (An optional word is written (?:\S+)?, digits or not: renderLine.)
+            if (p.opt && p.noDigit) return null;
+            re = p.noDigit ? '[^\\s\\d]+' : '\\S+';
+        } else if (p.type === 're' && typeof p.re === 'string') re = p.re;
+        else return null;
+        const m = WORD_SHAPE.exec(re);
+        if (!m) return null;
+        const A = charClass(m[1]);
+        const B = charClass(m[2] || m[1]);
+        if (!A || !B) return null;
+        const min = m[2] && m[3] === '+' ? 2 : 1;
+        // State d: d characters read (min at most).
+        const states = {};
+        for (let d = 0; d <= min; d++) {
+            const k = min - d;
+            states[d] = { steps: [{ cls: d === 0 ? A : B, to: Math.min(d + 1, min) }], end: d >= min, tail: k <= 0 ? `${B.src}*` : k === 1 ? `${B.src}+` : `${B.src}{${k},}` };
+        }
+        return { start: 0, states, opt: !!p.opt };
+    }
+
+    /** shapeReads: shape's pattern reads the whole of w. */
+    function shapeReads(shape, w) {
+        let q = shape.start;
+        for (const ch of w) {
+            const step = shape.states[q].steps.find(x => x.cls.test.test(ch));
+            if (!step) return false;
+            q = step.to;
+        }
+        return shape.states[q].end;
+    }
+
+    /**
+     * notWordsRegex is the regex of the values of shape other than words:
+     * from a tree of the words' characters, at each step a character none
+     * of them has next (then any rest of a value), or the next character
+     * of one of them; a value may end where none of words ends. Null when
+     * no value is left.
+     */
+    function notWordsRegex(shape, words) {
+        const root = { kids: new Map(), end: false };
+        words.forEach(w => {
+            let n = root;
+            for (const ch of w) {
+                if (!n.kids.has(ch)) n.kids.set(ch, { kids: new Map(), end: false });
+                n = n.kids.get(ch);
+            }
+            n.end = true;
+        });
+        const lit = ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const group = alts => (alts.length === 1 ? alts[0] : `(?:${alts.join('|')})`);
+        // A character of a class, then the rest of a value from state to.
+        const then = (cls, to) => {
+            const tail = shape.states[to].tail;
+            return tail.startsWith(`${cls}*`) ? `${cls}+${tail.slice(cls.length + 1)}` : cls + tail;
+        };
+        // The rest of a value at node n, in state q.
+        const rec = (n, q) => {
+            const st = shape.states[q];
+            const kids = [...n.kids.keys()].sort();
+            const alts = [];
+            st.steps.forEach(({ cls, to }) => {
+                const other = classLess(cls, kids);
+                if (other) alts.push(then(other, to));
+            });
+            kids.forEach(ch => {
+                const step = st.steps.find(x => x.cls.test.test(ch));
+                if (!step) return;
+                const r = rec(n.kids.get(ch), step.to);
+                if (r.alts.length) alts.push(lit(ch) + (r.nullable ? `(?:${r.alts.join('|')})?` : group(r.alts)));
+                else if (r.nullable) alts.push(lit(ch));
+            });
+            return { alts, nullable: st.end && !n.end };
+        };
+        const r = rec(root, shape.start);
+        if (!r.alts.length) return null;
+        const body = `(?:${r.alts.join('|')})`;
+        return shape.opt ? `(?:${body})?` : body;
+    }
+
+    /**
+     * notWordVars names the <vars> regex each capture with whole-word
+     * excludes reads (p.notVar, NOT_<WORD>; one name per regex), and
+     * returns them, name → regex.
+     */
+    function notWordVars(groups) {
+        const names = new Map();
+        const used = new Set([OPT_MAC]);
+        const out = new Map();
+        dataEntries(groups).forEach(({ tl }) => tl.parts.forEach(p => {
+            delete p.notVar;
+            if (!isVar(p) || !p.exclude || !p.exclude.length || p.subExclude) return;
+            const shape = wordShape(p);
+            if (!shape) return;
+            // A word its pattern never reads is no exclude ("type" on
+            // [A-Z][a-z]+): with none left, the capture is written as it is.
+            const words = p.exclude.filter(w => shapeReads(shape, w));
+            if (!words.length) {
+                p.notVar = '';
+                return;
+            }
+            const re = notWordsRegex(shape, words);
+            if (!re) return;
+            if (!names.has(re)) {
+                const name = freeName(used, 'NOT_' + words.map(w => w.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')).join('_OR_'));
+                names.set(re, name);
+                out.set(name, re);
+            }
+            p.notVar = names.get(re);
+        }));
+        return out;
+    }
+
+    /**
+     * headerWord is the exclude that keeps capture p off a header line
+     * where it reads v, {w, sub}: in whole mode v itself (#688: "Key
+     * Name", never "Key", for a cell), else v's first word as TTP's
+     * exclude() (sub), which drops every value holding it. A value of
+     * more than MAX_WHOLE_WORDS words or MAX_WHOLE_LENGTH characters (a
+     * sentence, not a header cell) is a sub exclude, which a capture with
+     * a whole one already can't take (null): its whole ones would become
+     * sub ones.
+     */
+    function headerWord(p, v) {
+        if (!wholeMode(p)) return { w: v.split(' ')[0], sub: true };
+        if (v.split(' ').length <= MAX_WHOLE_WORDS && v.length <= MAX_WHOLE_LENGTH) return { w: v, sub: false };
+        return p.exclude && p.exclude.length ? null : { w: v.split(' ')[0], sub: true };
+    }
+
+    const MAX_WHOLE_WORDS = 4;
+    const MAX_WHOLE_LENGTH = 40;
+
+    /** addHeaderWord adds headerWord's exclude h to capture p (sub: as TTP's exclude()). */
+    function addHeaderWord(p, h) {
+        if (h.sub && wordShape(p)) p.subExclude = true;
+        addExclude(p, h.w);
     }
 
     /** addExclude adds exclude("<w>") to capture p, after any it has (#590). */
@@ -9260,7 +9553,10 @@
                 const keep = p.exclude.filter(w => ignored.some(L => L.raw.includes(w)));
                 if (keep.length < p.exclude.length) {
                     if (keep.length) p.exclude = keep;
-                    else delete p.exclude;
+                    else {
+                        delete p.exclude;
+                        delete p.subExclude;
+                    }
                     changed = true;
                 }
             });
@@ -9412,17 +9708,18 @@
     function excludeVoid(tl, own, lines, isValue) {
         const vars = tl.parts.filter(isVar);
         const saved = vars.map(p => p.exclude && p.exclude.slice());
+        const savedSub = vars.map(p => p.subExclude);
         const ok = lines.every(L => {
             const caps = simKeep(tl, L.raw);
             if (!caps) return true;
             for (let i = 0; i < vars.length; i++) {
                 const v = caps[i];
                 if (!v || vars[i].prefix || vars[i].suffix || !/^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v)) continue;
-                const w = v.split(' ')[0];
+                const h = headerWord(vars[i], v);
                 // Not a word that is a value (#592 review): one a data line
                 // reads anywhere, or the value of a label (valueLike).
-                if (own.some(c => (c[i] || '').includes(w)) || valueLike(tl, vars[i], w, isValue)) continue;
-                addExclude(vars[i], w);
+                if (!h || own.some(c => (h.sub ? (c[i] || '').includes(h.w) : c[i] === h.w)) || valueLike(tl, vars[i], h.w, isValue)) continue;
+                addHeaderWord(vars[i], h);
                 return true;
             }
             return false;
@@ -9434,6 +9731,8 @@
         vars.forEach((p, i) => {
             if (saved[i]) p.exclude = saved[i];
             else delete p.exclude;
+            if (savedSub[i]) p.subExclude = true;
+            else delete p.subExclude;
         });
         return false;
     }
@@ -10608,7 +10907,14 @@
         renameChildren(ctx, groups);
         const out = [];
         renderLookups(built.tables || [], out);
-        if (optMacVars(groups)) out.push('<vars>', `${OPT_MAC} = ${JSON.stringify(`(?:${SIM.mac})?`)}`, '</vars>');
+        const notVars = notWordVars(groups);
+        const optMac = optMacVars(groups);
+        if (optMac || notVars.size) {
+            out.push('<vars>');
+            if (optMac) out.push(`${OPT_MAC} = ${JSON.stringify(`(?:${SIM.mac})?`)}`);
+            notVars.forEach((re, name) => out.push(`${name} = ${JSON.stringify(re)}`));
+            out.push('</vars>');
+        }
         if (ctx.voids.size > 0) {
             out.push('<group void="">', ...ctx.voids.keys(), '</group>');
         }
@@ -10744,10 +11050,16 @@
             if (kids.length) parts.push(`groups ${nameList(kids)}`);
             notes.push(parts.join('; '));
         });
-        const excluded = [...new Set(vars.filter(({ p }) => p.exclude).map(({ p }) => p.name))];
+        const excluded = [...new Set(vars.filter(({ p }) => p.exclude && p.notVar === undefined).map(({ p }) => p.name))];
         if (excluded.length) {
             notes.push(`- ${nameList(excluded)}: exclude() drops the record a header line the void group ignores would also make`);
         }
+        // (#688: a whole-word exclude is a <vars> regex, NOT_<WORD>.)
+        const notVars = new Map();
+        vars.filter(({ p }) => p.notVar).forEach(({ p }) => notVars.set(p.notVar, [...new Set([...(notVars.get(p.notVar) || []), p.name])]));
+        notVars.forEach((names, name) => {
+            notes.push(`- <vars> ${name}: any word of its pattern but a header word the void group ignores, so a header line makes no record and a value holding that word is still read; ${nameList(names)} read${names.length === 1 ? 's' : ''} it`);
+        });
         if (noSim) {
             notes.push('- built without checking its lines against the samples (the time limit ran out): no exclude() and no lookup; check its output');
         }
@@ -11368,7 +11680,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { nearSynonyms, plural, simMatch, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
+        _internal: { nearSynonyms, plural, simMatch, wordShape, notWordsRegex, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
