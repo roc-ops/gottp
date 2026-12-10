@@ -617,14 +617,18 @@ test('same-width tables that read each other\'s rows leave them unmatched, not r
         '  +------+-------+',
         '  | Fan  | Speed |',
         '  +------+-------+',
-        '  | f1   | 4000  |',
-        '  | f2   | 4100  |',
+        // (Of the Lane table's kinds, a slot path and a number with a
+        // unit: no typing tells the two apart, #689. With "4000" and
+        // "4100" they are told apart: generate-pipe-tables.test.js.)
+        '  | f1   | 4G    |',
+        '  | f2   | 5G    |',
         '  +------+-------+',
     ])];
     const tpl = gc.heuristicTemplate(samples);
     const r = await check(bridge, samples, tpl);
     const out = JSON.stringify(r.samples[0].output);
     assert.ok(!/"lane":"(?:front|rear|f1|f2)"/.test(out), out + '\n' + tpl);
+    assert.ok(!/"fan":"7\/[12]"/.test(out), out + '\n' + tpl);
     assert.equal(r.gate1.passed, false, out);
 }));
 
