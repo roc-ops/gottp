@@ -42,9 +42,11 @@ type PathLit struct {
 	Seg   int
 	Value string
 	// Star is set for the key segment followed by one '*' that keys
-	// the list of records saved there (OwnStarLit, #785): it supplies a
-	// record's missing key leaf; one the record holds is compared with
-	// it by the check of the map (mergedKeys), not here.
+	// the list of records saved there (OwnStarLit, #785), of a list with
+	// one key: it supplies a record's missing key leaf; one the record
+	// holds is compared with it by the check of the map (mergedKeys), not
+	// here. For a list with several keys it is not set: the records'
+	// check compares it (#794).
 	Star bool
 }
 
