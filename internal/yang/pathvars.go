@@ -221,17 +221,32 @@ func (v *Validator) OwnStarKey(yangPath string, segs []string) (string, bool) {
 	if nk == 0 || n < nk+1 || strings.TrimRight(segs[n-1-nk], "*") != entry.Name {
 		return "", false
 	}
-	if strings.Contains(key, "{{") && wholeVar(key) == "" {
+	if strings.Contains(key, "{{") && !OneVarSeg(key) {
 		return "", false
 	}
 	// The keys before the last, for a list with several (two.1.x*,
-	// #794): a segment each, literal or one variable, with no formatter.
+	// #794): a segment each, literal or one variable, its formatters
+	// included (two.{{ a | upper }}.x*, #803: the key is the formatted
+	// value, never compared with a key leaf).
 	for _, s := range segs[n-nk : n-1] {
-		if s == "" || s == "_" || strings.Contains(s, "*") || (strings.Contains(s, "{{") && wholeVar(s) == "") {
+		if s == "" || s == "_" || strings.Contains(s, "*") || (strings.Contains(s, "{{") && !OneVarSeg(s)) {
 			return "", false
 		}
 	}
 	return k[nk-1], true
+}
+
+// OneVarSeg reports whether seg is one variable, with or without
+// formatters ("{{ a }}", "{{ a | upper }}"), and nothing else: one key in
+// the output, whatever its value (#803).
+func OneVarSeg(seg string) bool {
+	s := strings.TrimSpace(seg)
+	if !strings.HasPrefix(s, "{{") || !strings.HasSuffix(s, "}}") || strings.Count(s, "{{") != 1 || strings.Count(s, "}}") != 1 {
+		return false
+	}
+	name, _, _ := strings.Cut(strings.TrimSpace(s[2:len(s)-2]), "|")
+	name = strings.TrimSpace(name)
+	return name != "" && !strings.ContainsAny(name, " \t")
 }
 
 // OwnStarLit is, for segs whose last segment is a literal key of the
@@ -670,7 +685,7 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 			es.noLine = es.ent == nil
 			w.fail(es, outKey, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", outKey, a.label, jsonKind(a.val)))
 			w.res.Errors[len(w.res.Errors)-1].entries = []string{a.label}
-			w.mergedKeys(s, entry, a.val, a.label)
+			w.mergedKeys(s, entry, holder, a.val, a.label)
 		}
 		return w.res
 	}
@@ -687,7 +702,7 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 		es.noLine = es.ent == nil
 		w.fail(es, outKey, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", outKey, ks.labels[i], jsonKind(val)))
 		w.res.Errors[len(w.res.Errors)-1].entries = []string{ks.labels[i]}
-		w.mergedKeys(s, entry, val, ks.labels[i])
+		w.mergedKeys(s, entry, holder, val, ks.labels[i])
 	}
 	w.keyed = ks
 	w.checkUnique(s, outKey, entry, entries, indices, false)
@@ -732,11 +747,16 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 // both read as the leaf's type (sameKey): the output keys them all by k.
 // Each is at the line that captured the key leaf, or none. A value not of
 // the leaf's type is reported by its record's own check.
-func (w *walker) mergedKeys(s scope, entry *yang.Entry, val interface{}, k string) {
+func (w *walker) mergedKeys(s scope, entry *yang.Entry, holder map[string]interface{}, val interface{}, k string) {
 	l, ok := val.([]interface{})
 	keys := keyNames(entry)
 	if !ok || len(keys) != 1 {
 		return
+	}
+	if _, vals, ok := w.dynKeys(holder); ok {
+		if _, opaque := vals[k].(OpaqueKey); opaque {
+			return // no value of the key leaf (#803)
+		}
 	}
 	leaf, ok := lookupChild(entry, keys[0])
 	if !ok {

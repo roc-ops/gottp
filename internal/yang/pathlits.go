@@ -406,6 +406,14 @@ func (w *walker) litTuple(item int, paths [][]string) bool {
 // the disagreement is reported (keyedEntries).
 type LitKey string
 
+// OpaqueKey is a key a path segment that is a variable with a formatter
+// made ("ent.{{ name | upper }}*"): TTP writes the segment as it is, so
+// the key is no value of the key leaf the template meant. A map keyed by
+// it is the list's entries all the same, but the key is neither checked
+// as the leaf's value nor compared with the key leaf an entry holds
+// (#803).
+type OpaqueKey string
+
 // keyOfType reports whether the key string s reads as a value of the key
 // leaf's type (keyValue), its restrictions aside.
 func (v *Validator) keyOfType(s string, leaf *yang.Entry) bool {

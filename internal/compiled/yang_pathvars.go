@@ -187,6 +187,12 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 			// list (#748), not another map (#794).
 			star := b != nil && i == b.n-1 && r.yangStarKey[b.g] != ""
 			holder := r.noteLitKey(group, root, parts, i, key, star)
+			if seg := strings.TrimRight(segs[i], "*"); holder != nil && yang.OneVarSeg(seg) && !wholeVarSegRe.MatchString(seg) {
+				// A variable with a formatter, written as it is (#803).
+				if d := r.yangDynKeys.at(holder); d != nil {
+					d.vals[parts[i].key] = yang.OpaqueKey(parts[i].key)
+				}
+			}
 			// A bound group's own map at the list it binds, made by its
 			// last segment, is checked as the list's entries, as for a
 			// dynamic segment: their count and repeated keys (#740
@@ -197,7 +203,7 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 			continue
 		}
 		sub := wholeVarSegRe.FindStringSubmatch(segs[i])
-		if sub == nil || sub[2] == "*" {
+		if sub == nil {
 			continue
 		}
 		v, ok := vals[sub[1]]
@@ -206,6 +212,30 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 		}
 		holder := lastMapAt(root, parts[:i])
 		if holder == nil {
+			continue
+		}
+		if sub[2] == "*" {
+			// A key followed by one '*' makes a list at it, no map's
+			// key; but an unbound group's last one in a map a bound path
+			// names is an entry of that list all the same, as its key
+			// without the '*' is (#748), each a list of records (#803).
+			d := r.yangDynKeys.at(holder)
+			if i != len(segs)-1 || (d != nil && (!d.bound || d.name == "")) || ownerOf(bound, i) != nil {
+				continue
+			}
+			if _, ok := holder[parts[i].key]; !ok {
+				continue
+			}
+			if d == nil {
+				// Saved before a bound path named the map: that path
+				// names it when it saves (as for the key without '*').
+				d = &dynKeyMap{name: sub[1], vals: map[string]interface{}{}}
+				r.yangDynKeys.set(holder, d)
+			}
+			if _, seen := d.vals[parts[i].key]; !seen {
+				d.vals[parts[i].key] = v
+			}
+			r.noteSaver(d, parts[i].key, group)
 			continue
 		}
 		if _, ok := holder[parts[i].key]; !ok {
@@ -252,6 +282,11 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 		}
 		if _, seen := d.vals[parts[i].key]; !seen {
 			d.vals[parts[i].key] = v
+		}
+		if !byPath {
+			// An unbound group's key beside a bound path's (#748): its
+			// saver, named in a finding about its entry (#803).
+			r.noteSaver(d, parts[i].key, group)
 		}
 		if owner != nil && i == owner.n-1 {
 			r.noteOwnMap(*owner, root, holder, parts, i)
@@ -308,13 +343,19 @@ func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]inte
 	if _, seen := d.vals[parts[i].key]; !seen {
 		d.vals[parts[i].key] = yang.LitKey(parts[i].key)
 	}
+	r.noteSaver(d, parts[i].key, group)
+	return holder
+}
+
+// noteSaver notes group as the first to save at key in the map d notes
+// (entrySaver).
+func (r *Runtime) noteSaver(d *dynKeyMap, key string, group *compiler.CompiledGroup) {
 	if d.savers == nil {
 		d.savers = map[string]*compiler.CompiledGroup{}
 	}
-	if _, seen := d.savers[parts[i].key]; !seen {
-		d.savers[parts[i].key] = group
+	if _, seen := d.savers[key]; !seen {
+		d.savers[key] = group
 	}
-	return holder
 }
 
 // entrySaver is the group whose literal segment made the entry key keys
@@ -399,6 +440,17 @@ func (r *Runtime) withStarKey(group *compiler.CompiledGroup, segs []string, lits
 		out[k] = v
 	}
 	out[len(segs)-1] = leaf
+	// A key segment before the last that is a variable with a formatter
+	// ("two.{{ a | upper }}.x*"): TTP writes it as it is, a key of the
+	// map all the same (#803).
+	if keys := r.yangValidator.ListKeys(group.Attributes["yang"]); len(keys) > 1 && len(segs) >= len(keys) {
+		for j, k := range keys[:len(keys)-1] {
+			i := len(segs) - len(keys) + j
+			if s := segs[i]; yang.OneVarSeg(s) && !wholeVarSegRe.MatchString(s) {
+				out[i] = k
+			}
+		}
+	}
 	return out
 }
 
@@ -408,7 +460,8 @@ func (r *Runtime) withStarKey(group *compiler.CompiledGroup, segs []string, lits
 // places it, or nil (#776 review, #777):
 //
 //   - beside a group bound to a list whose path is segs' above the list's
-//     key segments and ends in the list's name and one segment per key
+//     key segments (a literal key of a list above its node may be another
+//     entry's, #803) and ends in the list's name and one segment per key
 //     (system.mport.{{ id }}, nested or not): segs' key segments, each
 //     literal, the last with at most one '*' (system.mport.9*,
 //     pair.two.1.x*), key that list's entries in the same map;
@@ -483,9 +536,18 @@ func (r *Runtime) unboundLitKeys(cg *compiler.CompiledGroup, segs []string) map[
 		if nk == 0 || n < nk+1 || strings.TrimRight(bs[n-1-nk], "*") != yangNodeName(b.yang) {
 			continue
 		}
+		// A literal key of a list above b's node may be another entry's
+		// key: the map is that list's in the sibling entry (#803).
+		var above map[int]bool
+		for _, a := range r.yangValidator.AboveKeySegs(b.yang, bs) {
+			if above == nil {
+				above = map[int]bool{}
+			}
+			above[a.Seg] = litKeySegs(bs[a.Seg : a.Seg+1])
+		}
 		same := true
 		for i := 0; i < n-nk; i++ {
-			if strings.TrimRight(bs[i], "*") != strings.TrimRight(segs[i], "*") {
+			if strings.TrimRight(bs[i], "*") != strings.TrimRight(segs[i], "*") && (!above[i] || segs[i] != strings.TrimRight(segs[i], "*") || !litKeySegs(segs[i:i+1])) {
 				same = false
 				break
 			}
@@ -938,6 +1000,11 @@ func (r *Runtime) noteOwnMap(b boundPath, root, holder map[string]interface{}, p
 	if _, ok := r.yangStarLit[b.g]; ok {
 		nk++ // the literal key before the '*' (two.1.x*, #794)
 	}
+	if _, ok := r.yangStarKey[b.g]; ok {
+		// Its key segments, one per key (OwnStarKey), a variable with a
+		// formatter among them ("two.{{ a | upper }}.x*", #803).
+		nk = max(nk, len(r.yangValidator.ListKeys(b.g.Attributes["yang"])))
+	}
 	if nk > 1 {
 		if i-nk+1 < 1 {
 			return
@@ -1120,7 +1187,24 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 		if _, ok := r.yangOwnJobs[o.group]; !ok {
 			continue
 		}
-		if m, ok := o.container[o.key].(map[string]interface{}); !ok || mapID(m) != mapID(o.holder) {
+		inList := false
+		switch x := o.container[o.key].(type) {
+		case map[string]interface{}:
+			if mapID(x) != mapID(o.holder) {
+				continue
+			}
+		case []interface{}:
+			// A record merged beside the map made a list of it (#803):
+			// the map is checked all the same, but not counted (the
+			// list's other items aren't in it).
+			if !slices.ContainsFunc(x, func(it interface{}) bool {
+				m, ok := it.(map[string]interface{})
+				return ok && mapID(m) == mapID(o.holder)
+			}) {
+				continue
+			}
+			inList = true
+		default:
 			continue
 		}
 		shared := lits[mapID(o.holder)]
@@ -1149,6 +1233,10 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 				r.yangOwnHeld = append(r.yangOwnHeld, heldFinding{e: e, resKey: o.resKey, isErr: isErr})
 				return true
 			}
+		}
+		if inList {
+			res.Errors = slices.DeleteFunc(res.Errors, (*yang.ValidationError).IsCount)
+			res.Warnings = slices.DeleteFunc(res.Warnings, (*yang.ValidationError).IsCount)
 		}
 		res.Errors = slices.DeleteFunc(res.Errors, notMine(true))
 		res.Warnings = slices.DeleteFunc(res.Warnings, notMine(false))
