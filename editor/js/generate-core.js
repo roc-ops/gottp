@@ -208,7 +208,7 @@
     //    on a known list (CONSONANT_FORM: "Dplx", "Pkts", "Cnt"; not
     //    "Mdl" for "Module", "Rts" for "Rates"), and "Pri", "Rem", "Cur"
     //    and "Next" are in no side-word family (#793).
-    const GENERATOR_VERSION = 'generate-core/35';
+    const GENERATOR_VERSION = 'generate-core/36';
 
     // ------------------------------------------------------------ samples
 
@@ -2058,7 +2058,59 @@
         return out;
     }
 
-    function tableColumns(header, rows, rule) {
+    /**
+     * namesOver is the words of header cell h that name a column (#796):
+     * all of them, but in a cell of joined names one space apart
+     * ("POE-VOLTAGE POE-PRIORITY POWER-CYCLE-INTERVAL"), a name in drop
+     * (emptyNames: no data under it in any instance of its header) is a
+     * header column of its own with no data, which gives no variable (no
+     * "poe_voltage_poe_priority"). A cell of plain words is one name,
+     * data under all of it or not: "Native Vlan" over right-aligned
+     * numbers is never "vlan".
+     */
+    const JOINED_NAME = /^[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+$/;
+    function namesOver(h, line, drop) {
+        if (!drop || !drop.size || h.words.length < 2 || !h.words.every(w => JOINED_NAME.test(w.text))) return h.words;
+        const all = tokensOf(line.raw);
+        const kept = h.words.filter(w => !drop.has(all.findIndex(x => x.start === w.start)));
+        return kept.length ? kept : h.words;
+    }
+
+    /**
+     * emptyNames: for each instance of a table, the joined names of its
+     * one-line header (by word index) that namesOver may leave out: no row
+     * has data under it in this instance nor in any other with the same
+     * header words (#796 review). Instances that disagree ("RX-PKTS
+     * TX-PKTS" over RX values in one sample, TX values in another) leave
+     * the names joined: one instance's choice would read the other's
+     * values under the wrong name. Returns a Map instance -> Set.
+     */
+    function emptyNames(instances) {
+        const out = new Map();
+        const byText = new Map();
+        instances.forEach(it => {
+            const H = Array.isArray(it.headers) ? (it.headers.length === 1 ? it.headers[0] : null) : it.header;
+            if (!H || [H, ...it.rows].some(L => /\t/.test(L.raw))) return;
+            const words = tokensOf(H.raw);
+            const empty = new Set();
+            headerCells(H).forEach(h => {
+                if (h.words.length < 2 || !h.words.every(w => JOINED_NAME.test(w.text))) return;
+                h.words.forEach(w => {
+                    if (!it.rows.some(r => r.tokens.some(t => overlap(w, t) > 0))) empty.add(words.findIndex(x => x.start === w.start));
+                });
+            });
+            const k = words.map(x => x.text).join(' ');
+            if (!byText.has(k)) byText.set(k, []);
+            byText.get(k).push([it, empty]);
+        });
+        byText.forEach(list => {
+            const shared = new Set([...list[0][1]].filter(i => list.every(([, e]) => e.has(i))));
+            list.forEach(([it]) => out.set(it, shared));
+        });
+        return out;
+    }
+
+    function tableColumns(header, rows, rule, drop) {
         // A tab inside a row ("interface1\t connected") lines its next
         // word up with the column as a terminal shows it: the columns are
         // read at 8-column tab stops (#513). The cells keep their lines.
@@ -2071,7 +2123,7 @@
                 back.set(v, L);
                 return v;
             };
-            const res = tableColumns(Array.isArray(header) ? header.map(view) : header && view(header), rows.map(view), rule && view(rule));
+            const res = tableColumns(Array.isArray(header) ? header.map(view) : header && view(header), rows.map(view), rule && view(rule), drop);
             res.rows.forEach(x => {
                 x.line = back.get(x.line);
             });
@@ -2146,8 +2198,9 @@
             cells.forEach(h => {
                 const over = cols.filter(c => overlap(h, c) > 0);
                 const c = over.length <= 1 ? over[0] || nearest(h, cols).c : null;
-                if (c) c.words.push(...h.words.map(w => w.text));
-                else h.words.forEach(w => (cols.find(col => overlap(w, col) > 0) || nearest(w, over).c).words.push(w.text));
+                const names = namesOver(h, headers[0], drop);
+                if (c) c.words.push(...names.map(w => w.text));
+                else names.forEach(w => (cols.find(col => overlap(w, col) > 0) || nearest(w, over).c).words.push(w.text));
             });
         }
         const used = new Set();
@@ -6187,7 +6240,7 @@
             const rows = new Set(t.instances.flatMap(it => it.rows));
             const first = t.instances[0];
             const head = Array.isArray(first.headers) ? first.headers[first.headers.length - 1] : first.header;
-            const cols = tableColumns(first.headers || first.header, first.rows, first.rule);
+            const cols = tableColumns(first.headers || first.header, first.rows, first.rule, emptyNames(t.instances).get(first));
             // (A group tableGroup split keeps its own rows, header and columns.)
             [].concat(made).forEach(g => {
                 if (g.split) g.split.fam = fam;
@@ -6932,20 +6985,24 @@
      * with another reading is in no family (#793): "Pri" may be priority
      * ("pri=100/110" in "show standby brief"), "Rem" remaining, "Cur"
      * a reading now, where "Current" may be a bias current in mA, and
-     * "Next" a next hop, no "New".
+     * "Next" a next hop, no "New". Nor "Upstream" (in cable output a
+     * channel, no remote end) or "Loc" (a location), #796; and words of
+     * one side but another sense are families of their own (#796): "Prev"
+     * and "Old", "End" and "Last", "Start" and "First", "Hi" and
+     * "Upper", "Lo" and "Lower", "To" and "Dst", "From" and "Src".
      */
     const SIDE_WORD = new Map(Object.entries({
         in: 'in', input: 'in', inbound: 'in', ingress: 'in', rx: 'in', rcv: 'in', rcvd: 'in', rcd: 'in', recv: 'in', receive: 'in', received: 'in',
         out: 'out', output: 'out', outbound: 'out', egress: 'out', tx: 'out', xmit: 'out', xmt: 'out', transmit: 'out', transmitted: 'out', send: 'out', sent: 'out', snt: 'out',
-        src: 'src', source: 'src', from: 'src',
-        dst: 'dst', dest: 'dst', destination: 'dst', to: 'dst',
-        local: 'local', loc: 'local', near: 'local', self: 'local', own: 'local',
-        remote: 'remote', rmt: 'remote', far: 'remote', peer: 'remote', neighbor: 'remote', neighbour: 'remote', nbr: 'remote', partner: 'remote', upstream: 'remote',
+        src: 'src', source: 'src', from: 'from',
+        dst: 'dst', dest: 'dst', destination: 'dst', to: 'to',
+        local: 'local', near: 'local', self: 'local', own: 'local',
+        remote: 'remote', rmt: 'remote', far: 'remote', peer: 'remote', neighbor: 'remote', neighbour: 'remote', nbr: 'remote', partner: 'remote',
         up: 'up', down: 'down',
         min: 'min', minimum: 'min', max: 'max', maximum: 'max', avg: 'avg', average: 'avg', mean: 'avg',
-        low: 'low', lo: 'low', lower: 'low', high: 'high', hi: 'high', upper: 'high',
-        first: 'first', start: 'first', begin: 'first', last: 'last', end: 'last',
-        old: 'old', prev: 'old', previous: 'old', new: 'new', current: 'cur',
+        low: 'low', lo: 'low', lower: 'lower', high: 'high', hi: 'high', upper: 'upper',
+        first: 'first', start: 'start', begin: 'start', last: 'last', end: 'end',
+        old: 'old', prev: 'prev', previous: 'prev', new: 'new', current: 'cur',
         admin: 'admin', administrative: 'admin', oper: 'oper', operational: 'oper',
         inner: 'inner', inside: 'inner', outer: 'outer', outside: 'outer',
         primary: 'primary', main: 'primary', secondary: 'secondary', sec: 'secondary', backup: 'secondary', standby: 'secondary',
@@ -6977,7 +7034,7 @@
     const SHORT_FORM = new Map(Object.entries({
         addr: 'address', proto: 'protocol', prot: 'protocol', state: 'status',
         intf: 'interface', iface: 'interface', desc: 'description', descr: 'description',
-        prio: 'priority', ver: 'version', encap: 'encapsulation',
+        prio: 'priority', ver: 'version', encap: 'encapsulation', len: 'length',
     }));
 
     // Endings that make another form of a word (#786): a plural ("es"), a
@@ -7033,8 +7090,9 @@
      * and "Primary IP": "Main" and "Primary" are one family, SIDE_WORD;
      * "Port #" and "Port No"), or one abbreviates the other ("Proto" and
      * "Protocol", "State" and "Status"). A shared word is enough only when
-     * no other word is left in either cell, or the words left are "No"
-     * or "ID" ("VLAN" and "VLAN-ID"); a shared "No" or "ID" with another
+     * no other word is left in either cell (not a lone "ID" or "No",
+     * #796: "Port" and "Port ID", "VLAN" and "VLAN-ID", "Seq" and "Seq
+     * No", "Port Id" and "Port Num" are two columns); a shared "No" or "ID" with another
      * word left is not (#775): "Native Vlan" and "Voice Vlan", "RxPkts"
      * and "RxBytes", "CRC Errors" and "Frame Errors" (#774 review), "Seq
      * No" and "Ack No", "RingNo" and "BridgeNo" (#775) are two columns.
@@ -7046,8 +7104,8 @@
     function nearSynonyms(a, b) {
         const wa = cellWords(a);
         const wb = cellWords(b);
-        const same = (x, y) => x === y || (SIDE_WORD.has(x) ? SIDE_WORD.get(x) === SIDE_WORD.get(y) :
-            !SIDE_WORD.has(y) && (abbreviates(x, y) || abbreviates(y, x)));
+        const same = (x, y) => x === y ||
+            (SIDE_WORD.has(x) ? SIDE_WORD.get(x) === SIDE_WORD.get(y) : !SIDE_WORD.has(y) && (abbreviates(x, y) || abbreviates(y, x)));
         const left = [...wb];
         const lone = [];
         let shared = 0;
@@ -7063,9 +7121,10 @@
         if (lone.some(w => SIDE_WORD.has(w))) return false;
         // (A shared "No" or "ID" says nothing of what is numbered: with
         // another word left, "Seq No" and "Ack No", "Area ID" and "Router
-        // ID", "VlanNo" and "PortNo" are two columns, #775.)
-        const generic = w => w === 'no' || w === 'id';
-        if (shared) return !lone.some(w => !generic(w));
+        // ID", "VlanNo" and "PortNo" are two columns, #775. A lone "ID" or
+        // "No" is another column too, #796: "Port" and "Port ID", "Seq"
+        // and "Seq No", and an "ID" is no "No": "Port Id" and "Port Num".)
+        if (shared) return lone.length === 0;
         const ja = wa.join('');
         const jb = wb.join('');
         return ja.length <= jb.length ? abbreviates(ja, jb) : abbreviates(jb, ja);
@@ -7183,11 +7242,18 @@
         return out;
     }
 
+    // Units that count, or rate, what a direction word's column may count
+    // otherwise (#796): "Rx" may be packets, so "Rx Bytes", "Rx bps" and
+    // "Tx pps" are other columns.
+    const COUNT_UNIT = /^(?:[kmgt]?(?:bits?|bytes?|bps)|kb|mb|gb|tb|[kmg]?pps|[a-z]+\/[a-z]+)$/i;
+    const DIRECTION = new Set(['in', 'out']);
+
     /**
      * sameReading: line b reads raw as line a does, or less: each value b
      * reads, a reads too, under a name of the same words or more that
      * adds only a unit ("age" for a's "age_min" is less said, not wrong)
-     * or is a near-synonym of it ("vlan" for "vlan_id"). "age_min" for
+     * or is a near-synonym of it ("proto" for "protocol"; not "rx" for
+     * "rx_bytes", nor "port" for "port_id", #796). "age_min" for
      * "age", or "speed" for "duplex", is wrong, and so is "port" for
      * "remote_port" (a word that says a side, #763) and "prefix" for
      * "prefix_len": a word added is another column (#792), so a line of
@@ -7203,12 +7269,16 @@
         const words = n => n.split('_').filter(w => w && !/^\d+$/.test(w));
         // (Less said drops no word but a unit, or one nearSynonyms lets
         // go: never a word that says a side, "port" for "Remote Port",
-        // #763, nor another word, "prefix" for "Prefix Len", #792.)
+        // #763, nor another word, "prefix" for "Prefix Len", #792. A
+        // count or rate unit after a direction word is no unit, #796: "Rx"
+        // may count packets, so "rx" for "Rx Bytes" or "Rx bps" is another
+        // column; "mtu" for "Mtu (bytes)" is still less said.)
+        const unit = (w, ws) => UNIT_WORD.test(w) && !(COUNT_UNIT.test(w) && ws.some(x => DIRECTION.has(SIDE_WORD.get(x))));
         const less = (n, m) => {
             const wn = words(n);
             const wm = words(m);
             if (!wn.every(w => wm.includes(w))) return false;
-            return wm.every(w => wn.includes(w) || UNIT_WORD.test(w)) || nearSynonyms(wn.join(' '), wm.join(' '));
+            return wm.every(w => wn.includes(w) || unit(w, wm)) || nearSynonyms(wn.join(' '), wm.join(' '));
         };
         return [...y].every(([n, v]) => [...x].some(([m, u]) => u === v && (strict ? n === m : less(n, m))));
     }
@@ -7275,7 +7345,8 @@
     function tableGroup(ctx, t) {
         const header = t.instances[0].header;
         const chunked = !header && chunkColumns(t.instances);
-        const cols = chunked || t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule));
+        const drops = emptyNames(t.instances);
+        const cols = chunked || t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule, drops.get(it)));
         const headOf = it => (Array.isArray(it.headers) ? it.headers[it.headers.length - 1] : it.header);
         // Instances whose columns keep names of their own (a header of
         // other words, not renamed to the first's below) are tables of
