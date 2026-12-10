@@ -4,7 +4,7 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
-## [v0.4.0] - 2026-12-09
+## [v0.4.0] - 2026-12-10
 
 v0.4 turns gottp from a template engine into a way to keep parsers you can trust. A **parser library** holds one folder per platform and command, with the real `show` output it was built from (samples), the output a person approved for each, and a YANG schema for the result. Every parser is checked against its samples: **gate 1** says every line of the sample was read and every value reached the output, **gate 2** says every value fits the schema, and the output must match what a person approved. The new **`gottp` command** runs those checks in a terminal or CI, adds samples, approves output, scans for data that could identify a network (the sample guard) and anonymizes it, and exports schema bundles. **`gottp mcp`** lets an LLM (Claude, Copilot, Cursor or another MCP client) read, write and fix parsers, while saving, approving and anything that could leak device data stay with a person. A parser can be checked against its own inferred schema or **bound to a standard YANG model** (OpenConfig, IETF or a vendor's native modules). In the browser editor, the new **Library** panel opens, tests, approves and saves a library, and **Generate** writes a template from your samples with a built-in heuristic, a model in the browser or a model server on your own computer. On the engine side, more templates give Python TTP 0.10.1's results; see Breaking changes.
 

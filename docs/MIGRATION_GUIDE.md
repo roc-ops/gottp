@@ -10,7 +10,7 @@ This guide covers five things:
 
 ## Upgrading from v0.3.0 to v0.4.0
 
-v0.4.0 adds parser libraries, the `gottp` command, MCP and the `parser`, `library`, `guard` and `yang` packages; none of that changes code written for v0.3.0. What can change is the results of existing templates: a match variable named after a TTP function now runs that function, a few more templates fail to compile where Python TTP fails to load them, a 0-byte input gives `[]`, and `yang=` validation now finds problems it used to miss. The root package's Go API only gains a field (`MatchMapping.TemplateLine`). Re-run your templates against known inputs and read `CompiledTemplate.GetWarnings()` before you upgrade; [CHANGELOG.md](../CHANGELOG.md#v040---2026-12-09) lists every change.
+v0.4.0 adds parser libraries, the `gottp` command, MCP and the `parser`, `library`, `guard` and `yang` packages; none of that changes code written for v0.3.0. What can change is the results of existing templates: a match variable named after a TTP function now runs that function, a few more templates fail to compile where Python TTP fails to load them, a 0-byte input gives `[]`, and `yang=` validation now finds problems it used to miss. The root package's Go API only gains a field (`MatchMapping.TemplateLine`). Re-run your templates against known inputs and read `CompiledTemplate.GetWarnings()` before you upgrade; [CHANGELOG.md](../CHANGELOG.md#v040---2026-12-10) lists every change.
 
 ### Checklist
 
