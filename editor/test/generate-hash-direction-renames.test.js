@@ -59,8 +59,9 @@ function twoSamples(ca, cb, va, vb) {
     ];
 }
 
-// (A header's field name: a "#" beside other words is "nr", #804.)
-const fieldOf = c => c.replace(/#+/g, ' nr ').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+// (A header's field name: each "#" beside other words is "nr", and a
+// word "nr" takes one more, #804.)
+const fieldOf = c => c.replace(/[A-Za-z0-9]+/g, w => (/^(?:nr)+\d*$/i.test(w) ? 'nr' + w : w)).replace(/#/g, ' nr ').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 const num = v => (/^\d+$/.test(v) ? Number(v) : v);
 
 // (Each pair's values are numbers in both, so only the names can keep
@@ -124,16 +125,17 @@ for (const [ca, cb, va, vb] of [
 }
 
 /**
- * table: a sample of a space-aligned table, or a "|" table, with a
- * "Name" column first; rows are [name, ...values], one per header cell.
+ * table: a sample of a space-aligned table (gap spaces between columns
+ * at least), or a framed "|" table, with a "Name" column first; rows are
+ * [name, ...values], one per header cell.
  */
-function table(id, cells, rows, pipe) {
+function table(id, cells, rows, pipe, gap = 3) {
     const all = [['Name', ...cells], ...rows];
-    const w = all[0].map((_, k) => Math.max(...all.map(r => r[k].length)) + 3);
+    const w = all[0].map((_, k) => Math.max(...all.map(r => r[k].length)) + gap);
     if (!pipe) return { cells, rows, s: sample(id, all.map(r => r.map((x, k) => x.padEnd(w[k])).join('').trimEnd())) };
     // (A framed "|" table: a rule under the header makes it one.)
-    const rule = `+${w.map(n => '-'.repeat(n - 1)).join('+')}+`;
-    const line = r => `| ${r.map((x, k) => x.padEnd(w[k] - 3)).join(' | ')} |`;
+    const rule = `+${w.map(n => '-'.repeat(n - gap + 2)).join('+')}+`;
+    const line = r => `| ${r.map((x, k) => x.padEnd(w[k] - gap)).join(' | ')} |`;
     return { cells, rows, s: sample(id, [rule, line(all[0]), rule, ...rows.map(line), rule]) };
 }
 
@@ -214,7 +216,7 @@ test('a leading "#" names a number too, not a negation: # Ent reads as nr_ent, #
     assert.deepEqual(records(r.samples[0].output, 'name').map(x => [x.name, x.nr_ent, x.nr_owned, x.vlan]), [['edge-a', 1, 12, 10], ['edge-b', 2, 40, 20]], tpl);
 }));
 
-test('a "#" over no data names nothing: "Port # Vlan" over "12     10" keeps vlan, as on base (#804 review)', withEngine(async (t, bridge) => {
+test('a "#" over no data after a word is that word\'s: "Port # Vlan" over "12     10" is port_nr and vlan (#804 review)', withEngine(async (t, bridge) => {
     const samples = [sample('a', [
         'Name   Port # Vlan',
         'edge-a 12     10',
@@ -223,12 +225,89 @@ test('a "#" over no data names nothing: "Port # Vlan" over "12     10" keeps vla
     const { tpl, r } = await run(bridge, samples);
     assert.doesNotMatch(tpl, /nr_vlan|num_vlan|no_vlan/, tpl);
     if (r.gate1.passed) {
-        assert.deepEqual(records(r.samples[0].output, 'name').map(x => [x.name, x.port, x.vlan]), [['edge-a', 12, 10], ['edge-b', 40, 20]], tpl);
+        assert.deepEqual(records(r.samples[0].output, 'name').map(x => [x.name, x.port_nr, x.vlan]), [['edge-a', 12, 10], ['edge-b', 40, 20]], tpl);
     }
 }));
 
-test('Port ## and Port#No keep one number word (#804 review nit)', () => {
+test('Port ## is two number words, another column than Port #; Port#No keeps its No (#804 review nit)', () => {
     const n = h => gc.heuristicTemplate([sample('a', [`Name      ${h.padEnd(10)}Vlan`, 'edge-a    12        10', 'edge-b    40        20'])]);
-    assert.match(n('Port ##'), /\{\{ port_nr \|/);
+    assert.match(n('Port ##'), /\{\{ port_nr_nr \|/);
     assert.match(n('Port#No'), /\{\{ port_nr_no \|/);
 });
+
+/**
+ * oneSpellingPerName: gate 1 fails, or across all samples each field
+ * holds the values of one header spelling only (values are unique, so a
+ * value names its cell): no two different columns under one name.
+ */
+async function oneSpellingPerName(bridge, tables) {
+    const samples = tables.map(x => x.s);
+    const { tpl, r } = await run(bridge, samples);
+    if (!r.gate1.passed) return { loud: true };
+    const spellOf = new Map();
+    tables.forEach(x => x.rows.forEach(row => x.cells.forEach((c, k) => spellOf.set(String(num(row[k + 1])), c.toLowerCase()))));
+    const byName = new Map();
+    r.samples.forEach(sm => leaves(sm.output).forEach(([k, v]) => {
+        const sp = spellOf.get(String(v));
+        if (sp === undefined) return;
+        if (!byName.has(k)) byName.set(k, new Set());
+        byName.get(k).add(sp);
+    }));
+    byName.forEach((sps, k) => assert.equal(sps.size, 1, `${k} holds ${[...sps].join(' and ')}\n${tpl}\n${JSON.stringify(r.samples.map(x => x.output))}`));
+    return { loud: false };
+}
+
+/** build: tables of the given header cells, one row each, unique values. */
+function build(heads, pipe, gap) {
+    let v = 100;
+    return heads.map((cells, i) => table(`s${i}`, cells, [[`edge-${i}`, ...cells.map(() => String(v++))]], pipe, gap));
+}
+
+// review round 3: with one space between columns (and two, three), a
+// "#" after a word is that word's; "#" names never share a name with
+// "Nr" words, nor with a "#" spelt otherwise in one header.
+const ROUND3 = [
+    [['Port #', 'Vlan'], ['Port', 'Vlan']],
+    [['Seq #', 'Vlan'], ['Seq', 'Vlan']],
+    [['Slot #', 'Vlan'], ['Slot', 'Vlan']],
+    [['Port #', 'Port Nr', 'Vlan'], ['Port Nr', 'Vlan'], ['Port #', 'Vlan']],
+    [['# Ent', 'Nr Ent', 'Vlan'], ['Nr Ent', 'Vlan'], ['# Ent', 'Vlan']],
+    [['Port ##', 'Port #', 'Vlan'], ['Port #', 'Vlan'], ['Port ##', 'Vlan']],
+    [['Port#', 'Port #', 'Vlan'], ['Port #', 'Vlan'], ['Port#', 'Vlan']],
+    [['Port #', 'Vlan'], ['Port Nr #', 'Vlan']],
+    [['Port #', 'Vlan'], ['Port Nr', 'Vlan']],
+    [['Port #', 'Port No', 'Vlan'], ['Port No', 'Vlan'], ['Port #', 'Vlan']],
+];
+for (const heads of ROUND3) {
+    for (const order of ['as given', 'reversed']) {
+        for (const [pipe, gap] of [[false, 1], [false, 2], [false, 3], [true, 1], [true, 3]]) {
+            const hs = order === 'reversed' ? [...heads].reverse() : heads;
+            test(`no two columns under one name: ${hs.map(h => `[${h.join(' | ')}]`).join(' + ')}, ${pipe ? '| table' : `${gap}-space gaps`} (#804 review 3)`, withEngine(async (t, bridge) => {
+                await oneSpellingPerName(bridge, build(hs, pipe, gap));
+            }));
+        }
+    }
+}
+
+test('the reviewer\'s one-space repro is loud or right: Port # / Port (#804 review 3)', withEngine(async (t, bridge) => {
+    for (const [x, y] of [['Port #', 'Port'], ['Seq #', 'Seq'], ['Slot #', 'Slot']]) {
+        for (const pair of [[x, y], [y, x]]) {
+            const s = pair.map((h, i) => sample(`s${i}`, [`Name   ${h} Vlan`, `edge-${i}${''.padEnd(1)}${String(100 + i * 10).padEnd(h.length + 1)}${200 + i * 10}`]));
+            const { tpl, r } = await run(bridge, s);
+            if (!r.gate1.passed) continue;
+            r.samples.forEach((sm, i) => {
+                const f = fieldOf(pair[i]);
+                assert.deepEqual(records(sm.output, 'name').map(o => o[f]), [100 + i * 10], `${pair}\n${tpl}`);
+            });
+        }
+    }
+}));
+
+test('a bare "#" after a word is that word\'s, whatever is under it: Vlan stays vlan (#804 review 3)', withEngine(async (t, bridge) => {
+    for (const rows of [['edge-a 100    200', 'edge-b 101    201'], ['edge-a 100  200', 'edge-b 101  201']]) {
+        const { tpl, r } = await run(bridge, [sample('a', ['Name   Port # Vlan', ...rows])]);
+        assert.doesNotMatch(tpl, /nr_vlan|no_vlan|num_vlan/, tpl);
+        assert.match(tpl, /\{\{ port_nr /, tpl);
+        if (r.gate1.passed) assert.deepEqual(records(r.samples[0].output, 'name').map(x => [x.port_nr, x.vlan]), [[100, 200], [101, 201]], tpl);
+    }
+}));
