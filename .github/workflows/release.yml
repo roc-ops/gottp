@@ -211,7 +211,10 @@ jobs:
             subject="${subject#"$GITHUB_REF_NAME — "}"
           fi
           title="$GITHUB_REF_NAME"
-          if [[ -n "$subject" ]]; then title="$GITHUB_REF_NAME — $subject"; fi
+          # A message of just the tag name ("v0.4.0") is no subject.
+          if [[ -n "$subject" && "$subject" != "$GITHUB_REF_NAME" ]]; then
+            title="$GITHUB_REF_NAME — $subject"
+          fi
           echo "title: $title"
           cd dist
           gh release create "$GITHUB_REF_NAME" \
