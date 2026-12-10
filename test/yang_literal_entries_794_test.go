@@ -257,8 +257,9 @@ func TestYANGLiteralEntryMergedBesideLevel794(t *testing.T) {
 		{"no other finding", two("top.two.2", "c {{ v | to_int }} {{ m }}"), "b 5 mm\nc 5 mm\n", []string{arr, p("top.two.2")}},
 		{"a bad key leaf", two("top.two.2", "c {{ c }} {{ m }}"), "b 5 mm\nc 1y mm\n",
 			[]string{arr, p("top.two.2"), g + "c Field 'c' value \"1y\" does not match pattern '[a-z].*'" + at("top.two.2[1]", "top.two.2") + " @Default_Input:2"}},
+		// At the record's own item, as its other findings are (#803).
 		{"a key leaf disagreeing", two("top.two.2", "c {{ a | to_int }} {{ m }}"), "b 5 mm\nc 3 mm\n",
-			[]string{arr, p("top.two.2"), g + "a List key 'a' is '3', but the path segment '2' keys this entry in the output" + at("top.two.2", "top.two.2") + " @Default_Input:2"}},
+			[]string{arr, p("top.two.2"), g + "a List key 'a' is '3', but the path segment '2' keys this entry in the output" + at("top.two.2[1]", "top.two.2") + " @Default_Input:2"}},
 		{"a missing mandatory leaf", two("top.two.2", "c {{ v | to_int }}"), "b 5 mm\nc 5\n",
 			[]string{arr, p("top.two.2"), g + "m Required field 'm' is missing" + at("top.two.2[1]", "top.two.2") + " @:0"}},
 		{"'*'", two("top.two.2*", "c {{ v | to_int }} {{ m }}"), "b 5 mm\nc 99999 mm\n",
