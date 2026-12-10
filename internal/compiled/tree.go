@@ -743,7 +743,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 		var before *smShape
 		var notes *mergeNotes
 		if smr != nil {
-			before = snapshotShape(target)
+			before = withLastSnapshot(target, m)
 			if t.obs.detail {
 				notes = new(mergeNotes)
 				t.obs.withLastOverwrites(notes, smr, target, m)

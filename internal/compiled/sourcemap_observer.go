@@ -701,6 +701,56 @@ func snapshotShape(v interface{}) *smShape {
 	return s
 }
 
+// withLastSnapshot is the shape saveRecord takes of a merge_with_last target
+// before the merge. A test swaps in the full snapshotShape(target), which
+// snapshotMerge must agree with (TestSnapshotMergeMatchesFull731).
+var withLastSnapshot = snapshotMerge
+
+// snapshotMerge is snapshotShape(target) for a merge of data into target
+// (mergeRecursively), leaving out what the merge can't replace (#731).
+// A value of target that data doesn't set, or sets to the very dict or
+// list target already holds (a merge_with_last record carries its
+// target's children over as they are), is still the same value after the
+// merge, and rebindCopies would only walk it to find nothing to rebind; a
+// record whose child list grows with each merge would cost a walk of the
+// whole list per merge. A dict data merges into (a non-empty dict in both)
+// is followed the same way, as mergeRecursively follows it; target and
+// such a dict stay the same maps, so their own copies (val) are never
+// read and aren't made.
+func snapshotMerge(target, data map[string]interface{}) *smShape {
+	s := &smShape{dict: target, kids: make(map[string]*smShape)}
+	for k, dv := range data {
+		tv, ok := target[k]
+		if !ok || sameContainer(tv, dv) {
+			continue
+		}
+		if dm, ok := dv.(map[string]interface{}); ok {
+			if em, ok := tv.(map[string]interface{}); ok && len(em) > 0 {
+				s.kids[k] = snapshotMerge(em, dm)
+				continue
+			}
+		}
+		if ks := snapshotShape(tv); ks != nil {
+			s.kids[k] = ks
+		}
+	}
+	return s
+}
+
+// sameContainer reports whether a and b are one dict, or one list of the
+// same length over the same elements: storing b where a is changes nothing.
+func sameContainer(a, b interface{}) bool {
+	switch x := a.(type) {
+	case map[string]interface{}:
+		y, ok := b.(map[string]interface{})
+		return ok && x != nil && y != nil && mapID(x) == mapID(y)
+	case []interface{}:
+		y, ok := b.([]interface{})
+		return ok && len(x) == len(y) && len(x) > 0 && &x[0] == &y[0]
+	}
+	return false
+}
+
 // snapshotValue returns v's shape and a deep copy of v. A child's copy is
 // shared with its parent's, so the whole value is copied once.
 func snapshotValue(v interface{}) (*smShape, interface{}) {

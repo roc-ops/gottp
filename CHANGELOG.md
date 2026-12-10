@@ -12,6 +12,7 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
   - `X` and `X ID` or `X No`: `Port` and `Port ID`, `Local Port` and `Local Port Id`, `VLAN` and `VLAN-ID`, `Seq` and `Seq No`; and `X ID` and `X No` (`Port Id` and `Port Num`).
 - **Generate: `Len` renames to `Length`** (`Prefix Len` and `Prefix Length` are one column) ([#796](https://github.com/roc-ops/gottp/issues/796)).
 - **Generate: a joined header name with no data under it is no longer glued to the next name** ([#796](https://github.com/roc-ops/gottp/issues/796)). In a header like `POE-OUT   POE-VOLTAGE POE-PRIORITY`, a `POE-VOLTAGE` column empty in every instance of that header gives no variable and the next column keeps its name `poe_priority`, so MikroTik `interface ethernet poe print` passes gate 1 again. A cell of plain words (`Native Vlan`) is still one name.
+- **A source map no longer makes a record whose child list grows with each repeated parent line quadratic** ([#731](https://github.com/roc-ops/gottp/issues/731)). With `EnableSourceMap` (or gate 1), a parent line that matches again after its child group (TTP's merge_with_last: `interface e1`, then ` description …` / ` ip address …` repeated) copied and walked the whole parent record, children included, on every repeat: 2,000 pairs took about 1.2 s and 8,000 about 16 s. Now only the values the merge can replace are copied, and 8,000 pairs take about 70 ms. Results and source maps are unchanged.
 
 ## [v0.4.0] - 2026-12-10
 
