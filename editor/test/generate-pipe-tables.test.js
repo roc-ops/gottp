@@ -89,6 +89,28 @@ test('a header-looking row after a jointless frame, with a jointed rule under it
     assert.doesNotMatch(JSON.stringify(r.samples[0].output), /"mgmt"|"fiber"/, tpl);
 }));
 
+test('a second table drawn with jointless rules is no run of rows of the first (#686 look-alike, #809 review)', withEngine(async (t, bridge) => {
+    // The jointless run ends on no jointed frame at the table's columns:
+    // "| Name | Type |" is no port, and lo0/lo1 are no ports.
+    const samples = [sample('loops', [
+        '+------+--------+',
+        '| Port | Media  |',
+        '+------+--------+',
+        '| 1/1  | copper |',
+        '+---------------+',
+        '| Name | Type   |',
+        '+---------------+',
+        '| lo0  | virt   |',
+        '| lo1  | virt   |',
+        '+---------------+',
+    ])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    const out = JSON.stringify(r.samples[0].output);
+    assert.doesNotMatch(out, /"port":"(?:Name|lo0|lo1)"/, out + '\n' + tpl);
+    assert.equal(r.gate1.passed, false, out + '\n' + tpl);
+}));
+
 test('a jointless frame in a table whose own header rule has no joints is still a break (#686 look-alike)', withEngine(async (t, bridge) => {
     // No column layout to tell a row separator from a table border: the
     // "Fan | Speed" row stays a header, never a port.
@@ -155,25 +177,73 @@ const TRAY = [
     '  +------+-------+',
 ];
 
-test('same-width tables told apart by their columns\' kinds each read their own rows (#689)', withEngine(async (t, bridge) => {
-    const samples = [sample('tray', TRAY)];
+const ENV = [
+    '+--------+------+',
+    '| Sensor | Temp |',
+    '+--------+------+',
+    '| inlet  | 31   |',
+    '| outlet | 38   |',
+    '+--------+------+',
+    '+------+--------+',
+    '| Fan  | Status |',
+    '+------+--------+',
+    '| fan1 | ok     |',
+    '| fan2 | failed |',
+    '+------+--------+',
+];
+
+test('same-width tables told apart by a column of disjoint kinds each read their own rows (#689)', withEngine(async (t, bridge) => {
+    // Temp holds numbers, Status words: each line rejects the other's rows.
+    const samples = [sample('env', ENV)];
     const tpl = gc.heuristicTemplate(samples);
     const r = await check(bridge, samples, tpl);
     assert.equal(r.gate1.passed, true, failures(r) + '\n' + tpl);
     const out = r.samples[0].output;
-    assert.deepEqual(listAt(out, 'lanes'), [{ lane: '7/1', rate: '25G' }, { lane: '7/2', rate: '10G' }], tpl);
-    assert.deepEqual(listAt(out, 'probes'), [{ probe: 'front', read: 31 }, { probe: 'rear', read: 38 }], tpl);
-    assert.deepEqual(listAt(out, 'fans'), [{ fan: 'f1', speed: 4000 }, { fan: 'f2', speed: 4100 }], tpl);
+    assert.deepEqual(listAt(out, 'sensors'), [{ sensor: 'inlet', temp: 31 }, { sensor: 'outlet', temp: 38 }], tpl);
+    assert.deepEqual(listAt(out, 'fans'), [{ fan: 'fan1', status: 'ok' }, { fan: 'fan2', status: 'failed' }], tpl);
+    // An unseen sensor named with a digit is still a sensor, never a fan.
+    const later = sample('later', ENV.slice(0, 5).concat(['| cpu0   | 55   |'], ENV.slice(5)));
+    const r2 = await check(bridge, [later], tpl);
+    const out2 = JSON.stringify(r2.samples[0].output);
+    assert.doesNotMatch(out2, /"fan":"cpu0"/, out2 + '\n' + tpl);
+    assert.ok(out2.includes('"sensor":"cpu0"') || r2.samples[0].unmatchedLines.includes(6), out2);
+}));
+
+test('same-width tables told apart only by a digit in a name stay unmatched, so a later row never lands in the other table (#689, #809 review)', withEngine(async (t, bridge) => {
+    const cases = [
+        // Sensor names vs fan names with a digit, both over numbers.
+        {
+            lines: ['+--------+------+', '| Sensor | Temp |', '+--------+------+', '| inlet  | 31   |', '| outlet | 38   |', '+--------+------+',
+                '+------+-------+', '| Fan  | Speed |', '+------+-------+', '| fan1 | 4000  |', '| fan2 | 4100  |', '+------+-------+'],
+            unseen: [[4, '| cpu0   | 55   |', /"fan":"cpu0"/], [10, '| rear | 4100  |', /"sensor":"rear"/]],
+        },
+        // The tray: Probe and Fan differ only by a digit in the name.
+        {
+            lines: TRAY,
+            unseen: [[12, '  | inlet2 | 33   |', /"fan":"inlet2"/], [18, '  | psu  | 4100  |', /"probe":"psu"/]],
+        },
+    ];
+    for (const { lines, unseen } of cases) {
+        const samples = [sample('same', lines)];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await check(bridge, samples, tpl);
+        assert.equal(r.gate1.passed, false, JSON.stringify(r.samples[0].output) + '\n' + tpl);
+        for (const [at, row, wrong] of unseen) {
+            const later = sample('later', lines.slice(0, at).concat([row], lines.slice(at)));
+            const r2 = await check(bridge, [later], tpl);
+            assert.doesNotMatch(JSON.stringify(r2.samples[0].output), wrong, JSON.stringify(r2.samples[0].output) + '\n' + tpl);
+        }
+    }
 }));
 
 test('an unseen row of another kind under typed columns is an unmatched line, never dropped (#689)', withEngine(async (t, bridge) => {
-    const tpl = gc.heuristicTemplate([sample('tray', TRAY)]);
-    // "auto" is no rate and "7/3" no probe: no table's line reads the row.
-    const unseen = sample('unseen', TRAY.slice(0, 6).concat(['  | 7/3  | auto |'], TRAY.slice(6)));
+    const tpl = gc.heuristicTemplate([sample('env', ENV)]);
+    // "n/a" is no temperature and "12" no status: no table's line reads it.
+    const unseen = sample('unseen', ENV.slice(0, 5).concat(['| rear   | n/a  |'], ENV.slice(5)));
     const r = await check(bridge, [unseen], tpl);
     assert.equal(r.gate1.passed, false, tpl);
-    assert.ok(r.samples[0].unmatchedLines.includes(7), JSON.stringify(r.samples[0].unmatchedLines) + '\n' + tpl);
-    assert.doesNotMatch(JSON.stringify(r.samples[0].output), /"auto"|"7\/3"/, tpl);
+    assert.ok(r.samples[0].unmatchedLines.includes(6), JSON.stringify(r.samples[0].unmatchedLines) + '\n' + tpl);
+    assert.doesNotMatch(JSON.stringify(r.samples[0].output), /"n\/a"|"rear"/, tpl);
 }));
 
 test('same-width tables whose columns share a value kind stay unmatched (#689 look-alike)', withEngine(async (t, bridge) => {
