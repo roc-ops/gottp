@@ -9,7 +9,8 @@ The documentation includes several Markdown files that can be viewed directly:
 ### Main Documentation Files:
 - **`README.md`** (root) - Project overview and quick start
 - **`docs/USER_GUIDE.md`** - Complete user guide
-- **`docs/MIGRATION_GUIDE.md`** - Upgrading from v0.2.0 to v0.3.0 and from earlier releases, and migrating from Python TTP
+- **`docs/PARSER_LIBRARY.md`** - Parser libraries, the `gottp` command and MCP
+- **`docs/MIGRATION_GUIDE.md`** - Upgrading from v0.3.0 to v0.4.0 and from earlier releases, and migrating from Python TTP
 - **`test/comparison/KNOWN_DIFFERENCES.md`** - Known differences from Python TTP
 - **`CHANGELOG.md`** - Changes in each release
 

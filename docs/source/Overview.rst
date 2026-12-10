@@ -64,8 +64,10 @@ GoTTP reads TTP templates and aims to give the same results as Python TTP
 * Regexes run on Go's RE2 engine, so backreferences and lookaround are compile
   errors.
 
-There is no command-line tool and no multiprocessing mode; use goroutines
-instead. All of TTP's returners and most of its output formatters work,
+There is no ``ttp`` command-line tool and no multiprocessing mode; use
+goroutines instead. (The ``gottp`` command, new in v0.4.0, is for parser
+libraries, not a port of TTP's CLI: see
+`Parser libraries <https://github.com/roc-ops/gottp/blob/main/docs/PARSER_LIBRARY.md>`__.) All of TTP's returners and most of its output formatters work,
 ``jinja2`` for a subset of Jinja2 and ``n2g`` for yEd diagrams (its draw.io
 module and layouts aren't ported,
 `#277 <https://github.com/roc-ops/gottp/issues/277>`_). An

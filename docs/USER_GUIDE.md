@@ -29,6 +29,7 @@ GoTTP is a Go implementation of the Template Text Parser (TTP) library. It parse
 - **Thread-safe**: a compiled template is immutable and safe to use from several goroutines.
 - **TTP templates**: GoTTP reads Python TTP 0.10.1 templates. Most give the same results. The known differences are listed in [KNOWN_DIFFERENCES.md](../test/comparison/KNOWN_DIFFERENCES.md).
 - **Macros**: Starlark (the default) and JavaScript. gottp doesn't run `language="python"` macros ([#104](https://github.com/roc-ops/gottp/issues/104)).
+- **Parser libraries**: to keep parsers with the samples they were built from, approved outputs and YANG schemas, and check them with gate 1 and gate 2, use the `gottp` command and the `parser`, `library` and `guard` packages; see [PARSER_LIBRARY.md](PARSER_LIBRARY.md). This guide covers the template engine.
 
 ## Installation
 
