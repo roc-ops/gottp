@@ -34,13 +34,19 @@ const leMod = `module le { yang-version 1.1; namespace "urn:le"; prefix le;
 
 func runLE(t *testing.T, cases []klCase) {
 	t.Helper()
+	runLEMods(t, cases, map[string]string{"le": leMod})
+}
+
+// runLEMods is runLE with the YANG modules mods.
+func runLEMods(t *testing.T, cases []klCase, mods map[string]string) {
+	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			in, ok := tc.in.(gottp.Inputs)
 			if !ok {
 				in = one(tc.in.(string))
 			}
-			got := govFindingsIn(t, tc.tpl, in, map[string]string{"le": leMod})
+			got := govFindingsIn(t, tc.tpl, in, mods)
 			bad := len(got) != len(tc.want)
 			for _, w := range tc.want {
 				n := 0
@@ -82,6 +88,10 @@ func leBesideDesc(path, body string) string {
 const leStarBeside = "<group name=\"top.ent.e1*\" yang=\"le:top/ent\">\nb {{ v | to_int }} {{ name }}\n</group>\n<group name=\"top.ent.e0\">\nn {{ v | to_int }}\n</group>"
 
 const leAt = " in the output of input 'Default_Input'"
+
+// starArr is #752's finding about the list of records "top.ent.e1*"
+// saves at e1.
+const starArr = "E top.ent.e1* ent Field 'ent' entry 'e1' has an array, expected an object @Default_Input:1"
 
 // #773 (1): the values of an entry above the only bound node.
 func TestYANGLiteralEntryAboveBoundNode773(t *testing.T) {
@@ -154,12 +164,12 @@ func TestYANGLiteralEntryBesideBoundEntry773(t *testing.T) {
 		{"'*' on the unbound entry: valid", leBeside("top.ent.e1", "top.ent.e0*", "n {{ v | to_int }}"), "b 5\nn 5\n", nil},
 		{"'**' on the unbound entry", leBeside("top.ent.e1", "top.ent.e0**", "n {{ v | to_int }}"), "b 5\nn 99999\n",
 			[]string{"E top.ent.e1 v Field 'v' value is out of range; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.e0**' (unbound) @Default_Input:2"}},
-		// A literal key with one '*' (#752): the map is the list's entries.
-		// (The bound records hold their key leaf: without it, its own
-		// check warns that it is missing, as on base.)
+		// A literal key with one '*' (#752): the map is the list's entries,
+		// and the list at e1 is reported beside the unbound entry too
+		// (#794).
 		{"'*' on the bound entry", leStarBeside, "b 5 e1\nn 99999\n",
-			[]string{"E top.ent.e1* v Field 'v' value is out of range; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.e0' (unbound) @Default_Input:2"}},
-		{"'*' on the bound entry: valid", leStarBeside, "b 5 e1\nn 5\n", nil},
+			[]string{starArr, "E top.ent.e1* v Field 'v' value is out of range; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.e0' (unbound) @Default_Input:2"}},
+		{"'*' on the bound entry: valid", leStarBeside, "b 5 e1\nn 5\n", []string{starArr}},
 		{"'**' on the bound entry", leBeside("top.ent.e1**", "top.ent.e0", "n {{ v | to_int }}"), "b 5\nn 99999\n",
 			[]string{"E top.ent.e1** v Field 'v' value is out of range; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.e0' (unbound) @Default_Input:2"}},
 

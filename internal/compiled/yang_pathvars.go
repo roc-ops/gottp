@@ -180,12 +180,18 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 		wasDyn := prevDyn
 		prevDyn = false
 		if key, ok := lits[i]; ok {
-			holder := r.noteLitKey(group, root, parts, i, key)
+			b := ownerOf(bound, i)
+			// A bound group's own key followed by one '*' ("ent.e1*",
+			// "ent.{{ name }}*") names the map as a bound path does: an
+			// unbound group's dynamic key there is an entry of the same
+			// list (#748), not another map (#794).
+			star := b != nil && i == b.n-1 && r.yangStarKey[b.g] != ""
+			holder := r.noteLitKey(group, root, parts, i, key, star)
 			// A bound group's own map at the list it binds, made by its
 			// last segment, is checked as the list's entries, as for a
 			// dynamic segment: their count and repeated keys (#740
 			// review).
-			if b := ownerOf(bound, i); holder != nil && b != nil && i == b.n-1 {
+			if holder != nil && b != nil && i == b.n-1 {
 				r.noteOwnMap(*b, root, holder, parts, i)
 			}
 			continue
@@ -275,8 +281,10 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 // noteLitKey notes the map in root that the literal segment i of a path
 // (formed as parts) made a key in, as keyed by the key leaf key, the
 // segment's key its value (yang.LitKey), and returns it (nil when the
-// output holds no such key there; noteDynKeys).
-func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]interface{}, parts []pathPart, i int, key string) map[string]interface{} {
+// output holds no such key there; noteDynKeys). bound is set for a key
+// that names the map as a bound path's dynamic key does (noteDynKeys's
+// byPath).
+func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]interface{}, parts []pathPart, i int, key string, bound bool) map[string]interface{} {
 	holder := lastMapAt(root, parts[:i])
 	if holder == nil {
 		return nil
@@ -285,10 +293,16 @@ func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]inte
 		return nil
 	}
 	d := r.yangDynKeys.at(holder)
-	if d == nil {
-		d = &dynKeyMap{name: key, vals: map[string]interface{}{}}
+	switch {
+	case d == nil:
+		d = &dynKeyMap{name: key, vals: map[string]interface{}{}, bound: bound}
 		r.yangDynKeys.set(holder, d)
-	} else if d.name != key {
+	case d.name == key:
+		d.bound = d.bound || bound
+	case bound && !d.bound && d.name != "":
+		// The bound path names the map an unbound one made first.
+		d.name, d.bound = key, true
+	default:
 		d.name = ""
 	}
 	if _, seen := d.vals[parts[i].key]; !seen {
@@ -718,11 +732,15 @@ type boundPath struct {
 // values hold the next ones' maps (#744).
 func (r *Runtime) noteOwnMap(b boundPath, root, holder map[string]interface{}, parts []pathPart, i int) {
 	last := i
-	if k := r.ownKeyCount(b.g); k > 1 {
-		if i-k+1 < 1 {
+	nk := r.ownKeyCount(b.g)
+	if _, ok := r.yangStarLit[b.g]; ok {
+		nk++ // the literal key before the '*' (two.1.x*, #794)
+	}
+	if nk > 1 {
+		if i-nk+1 < 1 {
 			return
 		}
-		i -= k - 1
+		i -= nk - 1
 		if holder = lastMapAt(root, parts[:i]); holder == nil {
 			return
 		}
@@ -955,11 +973,22 @@ func (r *Runtime) ownLitValue(group *compiler.CompiledGroup) string {
 	if _, ok := r.yangStarKey[group]; ok {
 		// A literal key followed by one '*' (#752); a dynamic one keys
 		// entries of its own.
-		segs := topPathSegments(group)
-		if key := strings.TrimSuffix(segs[len(segs)-1], "*"); !strings.Contains(key, "{{") {
-			return key
+		// For a list with several keys, every key segment must be
+		// literal (two.1.x*, #794).
+		lit, ok := r.yangStarLit[group]
+		if !ok {
+			return ""
 		}
-		return ""
+		var vals []string
+		for _, l := range r.yangPathLits[group] {
+			if l.Own {
+				vals = append(vals, l.Value)
+			}
+		}
+		if len(vals) != r.ownKeyCount(group) {
+			return ""
+		}
+		return strings.Join(append(vals, lit.Value), ".")
 	}
 	var vals []string
 	for _, l := range r.yangPathLits[group] {
