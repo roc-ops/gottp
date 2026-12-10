@@ -1,8 +1,8 @@
 // Tests for "|" table edge cases in the Generate heuristic (#686, #689):
 // a frame with no inner joints between rows of one table is no table
-// break, and same-width tables whose lines would read each other's rows
-// are told apart by the kinds of their columns where every table's line
-// rejects every other table's rows.
+// break, while a row there shaped as a header still starts a table; and
+// same-width tables whose lines would read each other's rows stay
+// unmatched (value kinds can't tell them apart safely, #689).
 // Run from the repo root:
 //   node --test editor/test/*.test.js
 // Every sample is invented.
@@ -108,6 +108,36 @@ test('a second table drawn with jointless rules is no run of rows of the first (
     const r = await check(bridge, samples, tpl);
     const out = JSON.stringify(r.samples[0].output);
     assert.doesNotMatch(out, /"port":"(?:Name|lo0|lo1)"/, out + '\n' + tpl);
+    assert.equal(r.gate1.passed, false, out + '\n' + tpl);
+}));
+
+// A second table drawn with jointless rules whose header is shaped as the
+// first table's (each cell led by a capital), right after a jointless
+// frame: never read as a row of the first table (#809 review, N1).
+const N1 = {
+    two: ['+------+--------+', '| Port | Media  |', '+------+--------+', '| 1/1  | copper |', '+---------------+', '| Name | Type   |', '+---------------+', '| lo0  | virt   |', '| lo1  | virt   |', '+------+--------+'],
+    twoFirst: ['+------+--------+', '| Port | Media  |', '+------+--------+', '| 1/1  | copper |', '| 1/2  | fiber  |', '+---------------+', '| Name | Type   |', '+---------------+', '| lo0  | virt   |', '| lo1  | virt   |', '+------+--------+'],
+    prose: ['+------+--------+', '| Port | Media  |', '+------+--------+', '| 1/1  | copper |', '+---------------+', '| Name | Type   |', '+---------------+', '| lo0  | virt   |', '| lo1  | virt   |', '+------+--------+', 'Total entries: 3'],
+    single: ['+------+--------+', '| Port | Media  |', '+------+--------+', '| 1/1  | copper |', '+---------------+', '| Name | Type   |', '+---------------+', '| lo0  | virt   |', '+------+--------+'],
+};
+for (const [name, lines] of Object.entries(N1)) {
+    test(`a header-shaped row between jointless rules is no row of the table above (#686 look-alike, #809 review N1: ${name})`, withEngine(async (t, bridge) => {
+        const samples = [sample(name, lines)];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await check(bridge, samples, tpl);
+        const out = JSON.stringify(r.samples[0].output);
+        assert.doesNotMatch(out, /"port":"(?:Name|lo0|lo1)"|"media":"Type"/, out + '\n' + tpl);
+        assert.ok(r.gate1.passed === false || /"name":"lo0"/.test(out), out + '\n' + tpl);
+    }));
+}
+
+test('a row whose cells are each led by a capital between jointless rules keeps the break: left unmatched (#686 narrowed, #809 review)', withEngine(async (t, bridge) => {
+    // "| Mgmt | Fiber |" is shaped as "| Name | Type |": unmatched, not read.
+    const samples = [sample('caps', ['+------+--------+', '| Port | Media  |', '+------+--------+', '| 1/1  | copper |', '+---------------+', '| Mgmt | Fiber  |', '+---------------+', '| 1/2  | copper |', '+------+--------+'])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    const out = JSON.stringify(r.samples[0].output);
+    assert.doesNotMatch(out, /"mgmt"|"fiber"|"port":"Mgmt"/, out + '\n' + tpl);
     assert.equal(r.gate1.passed, false, out + '\n' + tpl);
 }));
 

@@ -217,8 +217,10 @@
     //    a value of more than four words or 40 characters.
     // 38: a frame with no inner joints as wide as a "|" table, between
     //    two of its rows, is no table break when the table's header rule
-    //    has joints, the next rows are over no jointed rule, and the run
-    //    ends on a frame at the table's own columns (rowRule, #686).
+    //    has joints, the next rows are over no jointed rule, the run ends
+    //    on a frame at the table's own columns, and (the table's header
+    //    cells each led by a capital) each next row has a cell that is
+    //    not (rowRule, #686): "| Name | Type |" there may head a table.
     const GENERATOR_VERSION = 'generate-core/38';
 
     // ------------------------------------------------------------ samples
@@ -4488,6 +4490,14 @@
                     if (between.length !== 1 || !jointless(between[0])) return false;
                     const rule = block[block.indexOf(t.header[t.header.length - 1]) + 1];
                     if (!rule || !isFrame(rule) || cols(rule).split(',').length <= 2) return false;
+                    // (A row after the frame shaped as a header, every
+                    // filled cell led by a capital as the table's own
+                    // header cells are, may head a second table drawn with
+                    // jointless rules: "| Name | Type |" over "| lo0 |
+                    // virt |". It is no row then, #809 review: a break is
+                    // left unmatched, a header read as a row is wrong.)
+                    const capital = L => L.pipeRow.cells.filter(c => c.value !== '').every(c => /^[A-Z]/.test(c.value));
+                    if (!capital(t.header[t.header.length - 1]) || s.rows.some(capital)) return false;
                     // (The run of jointless frames and rows from here ends
                     // on a jointed frame at the columns of the table's own
                     // rule: a second table drawn with jointless rules,
