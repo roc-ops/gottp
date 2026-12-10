@@ -317,6 +317,32 @@ func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]inte
 	return holder
 }
 
+// entrySaver is the group whose literal segment made the entry key keys
+// in m, a map of a list's entries (dynKeyMap.savers), or nil. For a list
+// with several keys, key is the entry's keys joined with "." ("1.x", as
+// the own-map check labels it): the group whose segment made the last
+// level's key (#777).
+func (r *Runtime) entrySaver(m map[string]interface{}, key string) *compiler.CompiledGroup {
+	d := r.yangDynKeys.at(m)
+	if d == nil {
+		return nil
+	}
+	if g := d.savers[key]; g != nil || !strings.Contains(key, ".") {
+		return g
+	}
+	parts := strings.Split(key, ".")
+	for _, p := range parts[:len(parts)-1] {
+		next, ok := m[p].(map[string]interface{})
+		if !ok {
+			return nil
+		}
+		if m, d = next, r.yangDynKeys.at(next); d == nil {
+			return nil
+		}
+	}
+	return d.savers[parts[len(parts)-1]]
+}
+
 // ownerOf is the deepest of bound (deepest first) whose path covers the
 // segment i, or nil.
 func ownerOf(bound []boundPath, i int) *boundPath {
@@ -376,42 +402,204 @@ func (r *Runtime) withStarKey(group *compiler.CompiledGroup, segs []string, lits
 	return out
 }
 
-// unboundStarKey is, for an unbound group no bound group covers whose
-// path segs ends in a key followed by one '*' (system.mport.9*), the key
-// leaf of the list a bound top group's path keys at that segment: a group
-// bound to that list whose path is segs' above its last segment and ends
-// in the list's name and a key segment (system.mport.{{ id }}). The map
-// the segment makes a key in is then that list's entries (#776 review).
-func (r *Runtime) unboundStarKey(segs []string) (string, bool) {
+// unboundLitKeys is, for the path segs of the unbound group cg that no
+// bound group covers in its tree, the key leaf each of its literal key
+// segments fills, by segment, as a bound group of the same template
+// places it, or nil (#776 review, #777):
+//
+//   - beside a group bound to a list whose path is segs' above the list's
+//     key segments and ends in the list's name and one segment per key
+//     (system.mport.{{ id }}, nested or not): segs' key segments, each
+//     literal, the last with at most one '*' (system.mport.9*,
+//     pair.two.1.x*), key that list's entries in the same map;
+//   - below a group whose static path segs begins with (a bound system):
+//     its key segments matched down from that group's node, as an
+//     unbound child's are (litKeysOfTree).
+//
+// The map such a segment makes a key in is then the list's entries,
+// read and counted as such (noteDynKeys). Where two bound groups place a
+// segment at different keys, which is meant can't be known, and nothing
+// is placed.
+func (r *Runtime) unboundLitKeys(cg *compiler.CompiledGroup, segs []string) map[int]string {
 	n := len(segs)
 	if r.yangValidator == nil || r.compiled == nil || n < 2 {
-		return "", false
+		return nil
 	}
-	for _, g := range r.compiled.Groups {
-		p := g.Attributes["yang"]
-		if p == "" || g.IsNested {
+	tmpl := r.groupTemplates()[cg]
+	// A group of the template whose path ends at segment i saves its
+	// record there, an entry of the list named there (endsInChain).
+	ends := func(i int) bool {
+		for _, p := range r.yangAllFull {
+			if p.template != tmpl || len(p.path) != i+1 {
+				continue
+			}
+			same := true
+			for j, s := range p.path {
+				if strings.TrimRight(s, "*") != strings.TrimRight(segs[j], "*") {
+					same = false
+					break
+				}
+			}
+			if same {
+				return true
+			}
+		}
+		return false
+	}
+	var out map[int]string
+	conflict := false
+	add := func(seg int, leaf string) {
+		if prev, ok := out[seg]; ok {
+			conflict = conflict || prev != leaf
+			return
+		}
+		if out == nil {
+			out = map[int]string{}
+		}
+		out[seg] = leaf
+	}
+	for _, b := range r.boundFullPaths() {
+		if b.template != tmpl {
 			continue
 		}
-		gs := topPathSegments(g)
-		if len(gs) != n {
+		bs := b.path
+		if len(bs) < n && staticPrefix(bs, segs) {
+			for _, l := range r.yangValidator.PathLitsBelow(b.yang, segs, len(bs), ends) {
+				add(l.Seg, l.Leaf.Name)
+			}
+			if leaf, ok := r.yangValidator.StarKeyBelow(b.yang, segs, len(bs), ends); ok {
+				for _, l := range r.yangValidator.StarLitsBelow(b.yang, segs, len(bs), ends) {
+					add(l.Seg, l.Leaf.Name)
+				}
+				add(n-1, leaf)
+			}
+			continue
+		}
+		if len(bs) != n {
+			continue
+		}
+		keys := r.yangValidator.ListKeys(b.yang)
+		nk := len(keys)
+		if nk == 0 || n < nk+1 || strings.TrimRight(bs[n-1-nk], "*") != yangNodeName(b.yang) {
 			continue
 		}
 		same := true
-		for i := 0; i < n-1; i++ {
-			if strings.TrimRight(gs[i], "*") != strings.TrimRight(segs[i], "*") {
+		for i := 0; i < n-nk; i++ {
+			if strings.TrimRight(bs[i], "*") != strings.TrimRight(segs[i], "*") {
 				same = false
 				break
 			}
 		}
-		if !same {
+		if !same || !litKeySegs(segs[n-nk:]) {
 			continue
 		}
-		probe := append(append([]string(nil), gs[:n-1]...), segs[n-1])
-		if leaf, ok := r.yangValidator.OwnStarKey(p, probe); ok {
-			return leaf, true
+		for j, k := range keys {
+			add(n-nk+j, k)
 		}
 	}
-	return "", false
+	if conflict {
+		return nil
+	}
+	return out
+}
+
+// litKeySegs reports whether segs, the key segments of a path, are each
+// a literal key, the last followed by at most one '*' and the others by
+// none.
+func litKeySegs(segs []string) bool {
+	for i, s := range segs {
+		key := strings.TrimSuffix(s, "*")
+		if i < len(segs)-1 && key != s {
+			return false
+		}
+		if key == "" || key == "_" || strings.ContainsAny(key, "*") || strings.Contains(key, "{{") {
+			return false
+		}
+	}
+	return true
+}
+
+// staticPrefix reports whether segs begins with the segments of bs, each
+// a plain key (no variable, formatter or '_'): the place of bs's record
+// is then segs' above (unboundLitKeys).
+func staticPrefix(bs, segs []string) bool {
+	if len(bs) == 0 || len(bs) > len(segs) {
+		return false
+	}
+	for i, s := range bs {
+		if s != segs[i] || s == "" || s == "_" || strings.ContainsAny(s, "*") || strings.Contains(s, "{{") {
+			return false
+		}
+	}
+	return true
+}
+
+// yangNodeName is the last node name of yangPath, without a prefix.
+func yangNodeName(yangPath string) string {
+	name := yangPath[strings.LastIndexAny(yangPath, "/")+1:]
+	return name[strings.LastIndex(name, ":")+1:]
+}
+
+// boundFull is a bound group of the template, with its path from the top
+// as its tree builds it (buildTree), its yang= path and the template it
+// was written in.
+type boundFull struct {
+	g        *compiler.CompiledGroup
+	path     []string
+	yang     string
+	template int
+}
+
+// boundFullPaths is every bound group of the template, top or nested,
+// with its full path (unboundLitKeys), worked out once, with every group
+// in yangAllFull. A group under an "_anonymous_" path is left out.
+func (r *Runtime) boundFullPaths() []boundFull {
+	if r.yangBoundFull != nil {
+		return *r.yangBoundFull
+	}
+	var out, all []boundFull
+	tmpls := map[*compiler.CompiledGroup]int{}
+	var walk func(cg *compiler.CompiledGroup, parent []string, top bool, tmpl int)
+	walk = func(cg *compiler.CompiledGroup, parent []string, top bool, tmpl int) {
+		tmpls[cg] = tmpl
+		_, named := cg.Attributes["name"]
+		var path []string
+		switch {
+		case top:
+			path = topPathSegments(cg)
+		case cg.Name == "" && !named:
+			path = parent
+		case strings.HasPrefix(cg.Name, "/"):
+			path = cg.SplitPath(strings.TrimLeft(cg.Name, "/"))
+		default:
+			path = append(append([]string(nil), parent...), cg.SplitPath(cg.Name)...)
+		}
+		if !containsSegment(path, "_anonymous_") && !containsSegment(path, "_anonymous_*") {
+			all = append(all, boundFull{g: cg, path: path, yang: cg.Attributes["yang"], template: tmpl})
+			if all[len(all)-1].yang != "" {
+				out = append(out, all[len(all)-1])
+			}
+		}
+		for _, c := range cg.Groups {
+			walk(c, path, false, tmpl)
+		}
+	}
+	for _, g := range r.compiled.Groups {
+		if !g.IsNested {
+			walk(g, nil, true, g.Template)
+		}
+	}
+	r.yangBoundFull = &out
+	r.yangAllFull = all
+	r.yangGroupTmpl = tmpls
+	return out
+}
+
+// groupTemplates is the template each group was written in (its top
+// group's Template).
+func (r *Runtime) groupTemplates() map[*compiler.CompiledGroup]int {
+	r.boundFullPaths()
+	return r.yangGroupTmpl
 }
 
 // litKeysOf is the key leaf name of each of lits by its segment, or nil.
@@ -459,8 +647,17 @@ func (r *Runtime) dynKeysBelow(tg *treeGroup) map[int]string {
 	if deepest == nil || len(deepest.path) >= len(tg.path) {
 		return nil
 	}
+	path := tg.path
+	if tg.yang == "" {
+		// A key followed by one '*' (two.{{ a }}.x*): the segments above
+		// it key the levels of a list with several keys (#777).
+		if _, ok := r.yangValidator.StarKeyBelow(deepest.yang, path, len(deepest.path), endsInChain(tg, deepest)); ok {
+			n := len(path)
+			path = append(append([]string(nil), path[:n-1]...), strings.TrimSuffix(path[n-1], "*"))
+		}
+	}
 	var out map[int]string
-	for _, k := range r.yangValidator.KeySegsBelow(deepest.yang, tg.path, len(deepest.path), endsInChain(tg, deepest)) {
+	for _, k := range r.yangValidator.KeySegsBelow(deepest.yang, path, len(deepest.path), endsInChain(tg, deepest)) {
 		if k.Lit {
 			continue
 		}
@@ -509,8 +706,13 @@ func (r *Runtime) litKeysOfTree(tg *treeGroup) map[int]string {
 		if tg.yang == "" {
 			// An unbound child's key followed by one '*' (mport.1* under
 			// a bound system): the map it makes keys in is the list's
-			// entries, each a list of records (#776 review).
+			// entries, each a list of records (#776 review); for a list
+			// with several keys, the literal segments before it key the
+			// levels above (two.1.x*, #777).
 			if leaf, ok := r.yangValidator.StarKeyBelow(deepest.yang, tg.path, len(deepest.path), endsInChain(tg, deepest)); ok {
+				for _, l := range r.yangValidator.StarLitsBelow(deepest.yang, tg.path, len(deepest.path), endsInChain(tg, deepest)) {
+					add(l.Seg, l.Leaf.Name)
+				}
 				add(len(tg.path)-1, leaf)
 			}
 		}
@@ -781,7 +983,6 @@ func (r *Runtime) othersSaved(e *yang.ValidationError, mine []*compiler.Compiled
 	savedBy := func(g *compiler.CompiledGroup, k string) bool {
 		return r.yangOwnSaved[ownDynKey{group: g, holder: mapID(holder)}][k]
 	}
-	d := r.yangDynKeys.at(holder)
 	for _, k := range keys {
 		for _, g := range mine {
 			if savedBy(g, k) {
@@ -795,8 +996,8 @@ func (r *Runtime) othersSaved(e *yang.ValidationError, mine []*compiler.Compiled
 				break
 			}
 		}
-		if !other && d != nil {
-			if g := d.savers[k]; g != nil && !slices.Contains(mine, g) {
+		if !other {
+			if g := r.entrySaver(holder, k); g != nil && !slices.Contains(mine, g) {
 				other = true
 			}
 		}
@@ -937,9 +1138,20 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 				mine = append(mine, x.group)
 			}
 		}
-		notMine := func(e *yang.ValidationError) bool { return r.othersSaved(e, mine, o.holder, now) }
-		res.Errors = slices.DeleteFunc(res.Errors, notMine)
-		res.Warnings = slices.DeleteFunc(res.Warnings, notMine)
+		// When nothing else reports it (an unbound saver with no bound
+		// node above that reads the map), it comes back here
+		// (restoreOwnDyn, #777).
+		notMine := func(isErr bool) func(e *yang.ValidationError) bool {
+			return func(e *yang.ValidationError) bool {
+				if !r.othersSaved(e, mine, o.holder, now) {
+					return false
+				}
+				r.yangOwnHeld = append(r.yangOwnHeld, heldFinding{e: e, resKey: o.resKey, isErr: isErr})
+				return true
+			}
+		}
+		res.Errors = slices.DeleteFunc(res.Errors, notMine(true))
+		res.Warnings = slices.DeleteFunc(res.Warnings, notMine(false))
 		res.Valid = len(res.Errors) == 0
 		r.mergedNotes(res, o, r.placeInput(o.root))
 		// A count has no line: it names the input (#750 round 2).
@@ -962,6 +1174,87 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 		}
 		r.fileShared(res, shared)
 	}
+}
+
+// heldFinding is a finding of a bound group's own-map check left to
+// another group's check (othersSaved), with the results key it would go
+// under.
+type heldFinding struct {
+	e      *yang.ValidationError
+	resKey string
+	isErr  bool
+}
+
+// restoreOwnDyn adds back each finding the own-map checks left to
+// another group's check (yangOwnHeld) that no finding in the results
+// tells: the same entries (EntryKeys) of the same list's map, with the
+// same message up to its notes. An unbound saver's entry is reported by
+// the check of a bound node above that reads the map (nameEntrySavers);
+// where none does (no group bound above, or one that doesn't reach the
+// map), the own-map check's finding is the only one: a miss is worse
+// than a duplicate (#777).
+func (r *Runtime) restoreOwnDyn() {
+	held := r.yangOwnHeld
+	r.yangOwnHeld = nil
+	if len(held) == 0 {
+		return
+	}
+	type told struct {
+		field, entries, msg string
+		m                   uintptr
+	}
+	key := func(e *yang.ValidationError) (told, bool) {
+		keys := e.EntryKeys()
+		h := e.Holder()
+		if len(keys) == 0 || h == nil || e.Field == "" {
+			return told{}, false
+		}
+		m, ok := r.canonOf(h)[e.Field].(map[string]interface{})
+		if !ok {
+			return told{}, false
+		}
+		return told{e.Field, strings.Join(keys, "\x00"), findingCore(e.Message), mapID(m)}, true
+	}
+	have := map[told]bool{}
+	for _, res := range r.validationResults {
+		if res == nil {
+			continue
+		}
+		for _, list := range [][]*yang.ValidationError{res.Errors, res.Warnings} {
+			for _, e := range list {
+				if k, ok := key(e); ok {
+					have[k] = true
+				}
+			}
+		}
+	}
+	for _, h := range held {
+		k, ok := key(h.e)
+		if !ok || have[k] {
+			continue
+		}
+		have[k] = true
+		res := &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{}}
+		if h.isErr {
+			res.Valid = false
+			res.Errors = append(res.Errors, h.e)
+		} else {
+			res.Warnings = append(res.Warnings, h.e)
+		}
+		r.validationResults[h.resKey] = yang.MergeResults(r.validationResults[h.resKey], res)
+	}
+}
+
+// findingCore is msg, a finding's message, without its notes: what
+// follows its first ';', and an item it names (" in item 0").
+func findingCore(msg string) string {
+	if i := strings.Index(msg, ";"); i >= 0 {
+		msg = msg[:i]
+	}
+	if i := strings.LastIndex(msg, " in item "); i >= 0 {
+		msg = msg[:i]
+	}
+	return msg
 }
 
 // ownLitValue is the key the literal last segment of group's path gives

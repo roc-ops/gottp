@@ -235,9 +235,11 @@ func (v *Validator) KeySegsBelow(yangPath string, segs []string, from int, ends 
 
 // StarKeyBelow is OwnStarKey for a segment below yangPath's node, matched
 // down from it as KeySegsBelow matches: the last of segs is the key of a
-// list with one key followed by one '*' (mport.1* under a group bound to
-// system): the map it makes keys in is that list's entries, each a list
-// of records (#752, #776 review). It returns the key leaf's name.
+// list followed by one '*' (mport.1* under a group bound to system): the
+// map it makes keys in is that list's entries, each a list of records
+// (#752, #776 review). For a list with several keys it is the last key,
+// the segments before it giving the others (two.1.x*, #777). It returns
+// the key leaf's name.
 func (v *Validator) StarKeyBelow(yangPath string, segs []string, from int, ends func(i int) bool) (string, bool) {
 	n := len(segs)
 	if n < 2 || n-1 < from {
@@ -250,11 +252,31 @@ func (v *Validator) StarKeyBelow(yangPath string, segs []string, from int, ends 
 	}
 	trimmed := append(append([]string(nil), segs[:n-1]...), key)
 	for _, k := range v.KeySegsBelow(yangPath, trimmed, from, ends) {
-		if k.Seg == n-1 && k.Leaf != nil && len(keyNames(k.Leaf.Parent)) == 1 {
+		if k.Seg != n-1 || k.Leaf == nil {
+			continue
+		}
+		// The last key of its list: for a list with several keys
+		// (two.1.x*, #777), the segments before it give the others
+		// (StarLitsBelow).
+		if keys := keyNames(k.Leaf.Parent); len(keys) > 0 && keys[len(keys)-1] == k.Leaf.Name {
 			return k.Leaf.Name, true
 		}
 	}
 	return "", false
+}
+
+// StarLitsBelow is PathLitsBelow for segs whose last segment is a key
+// followed by one '*' (StarKeyBelow): the literal segments matched with
+// that '*' left out, so a list with several keys gets the keys before
+// the last (two.1.x*: 1 at a, x at c; #777). Nil when StarKeyBelow is
+// not ok.
+func (v *Validator) StarLitsBelow(yangPath string, segs []string, from int, ends func(i int) bool) []PathLit {
+	if _, ok := v.StarKeyBelow(yangPath, segs, from, ends); !ok {
+		return nil
+	}
+	n := len(segs)
+	trimmed := append(append([]string(nil), segs[:n-1]...), strings.TrimSuffix(segs[n-1], "*"))
+	return v.PathLitsBelow(yangPath, trimmed, from, ends)
 }
 
 // litRecord returns rec, the record of item item of the bound list

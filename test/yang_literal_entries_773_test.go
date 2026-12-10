@@ -159,9 +159,14 @@ func TestYANGLiteralEntryBesideBoundEntry773(t *testing.T) {
 		{"a variable segment: a bad key", leBeside("top.ent.e1", "top.ent.{{ x }}", "n {{ x }} {{ v | to_int }}"), "b 5\nn x0 5\n",
 			[]string{"E top.ent.e1 name Field 'name' value \"x0\" does not match pattern 'e[0-9]+'; at 'top.ent.x0'" + leAt + ", saved by group 'top.ent.{{ x }}' (unbound) @Default_Input:2"}},
 		{"a variable segment: valid", leBeside("top.ent.e1", "top.ent.{{ x }}", "n {{ x }} {{ v | to_int }}"), "b 5\nn e0 5\n", nil},
+		// The unbound entry's key with one '*' makes a list at e0, which
+		// the map's check reports (#752), as beside a bound dynamic key
+		// (#777).
 		{"'*' on the unbound entry", leBeside("top.ent.e1", "top.ent.e0*", "n {{ v | to_int }}"), "b 5\nn 99999\n",
-			[]string{"E top.ent.e1 v Field 'v' value is out of range in item 0; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.e0*' (unbound) @Default_Input:2"}},
-		{"'*' on the unbound entry: valid", leBeside("top.ent.e1", "top.ent.e0*", "n {{ v | to_int }}"), "b 5\nn 5\n", nil},
+			[]string{"E top.ent.e1 v Field 'v' value is out of range in item 0; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.e0*' (unbound) @Default_Input:2",
+				"E top.ent.e1 ent Field 'ent' entry 'e0' has an array, expected an object; saved by group 'top.ent.e0*' (unbound) @Default_Input:2"}},
+		{"'*' on the unbound entry: no other finding", leBeside("top.ent.e1", "top.ent.e0*", "n {{ v | to_int }}"), "b 5\nn 5\n",
+			[]string{"E top.ent.e1 ent Field 'ent' entry 'e0' has an array, expected an object; saved by group 'top.ent.e0*' (unbound) @Default_Input:2"}},
 		{"'**' on the unbound entry", leBeside("top.ent.e1", "top.ent.e0**", "n {{ v | to_int }}"), "b 5\nn 99999\n",
 			[]string{"E top.ent.e1 v Field 'v' value is out of range; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.e0**' (unbound) @Default_Input:2"}},
 		// A literal key with one '*' (#752): the map is the list's entries,
