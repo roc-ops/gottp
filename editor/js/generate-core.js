@@ -215,17 +215,10 @@
     //    other than the header's (NOT_PORT), so an unseen "Portal" or
     //    "Public Key" is read; exclude() stays on other captures, and for
     //    a value of more than four words or 40 characters.
-    // 38: "|" table edge cases (#686, #689): a frame with no inner joints
-    //    as wide as the table, between two of its rows, is no table break
-    //    when the table's header rule has joints, the next rows are over
-    //    no jointed rule, and the run ends on a frame at the table's own
-    //    columns (rowRule); rows each with a bare number right over another
-    //    table's header are rows; same-width tables are told apart only by
-    //    a column whose kinds are disjoint by type (pipeKind: a number, a
-    //    word with no digit, a number with a unit, an address, a MAC, a
-    //    time; never a digit in a name), that column typed by kind
-    //    (pipeCapture's strict); tables whose lines read each other's rows
-    //    with no such column stay unmatched.
+    // 38: a frame with no inner joints as wide as a "|" table, between
+    //    two of its rows, is no table break when the table's header rule
+    //    has joints, the next rows are over no jointed rule, and the run
+    //    ends on a frame at the table's own columns (rowRule, #686).
     const GENERATOR_VERSION = 'generate-core/38';
 
     // ------------------------------------------------------------ samples
@@ -4371,12 +4364,6 @@
     // argument as the end of a function, so it is written \x7c).
     const PIPE_WORD = '[^\\s\\x7c]+';
     const PIPE_CELL = `${PIPE_WORD}(?: +${PIPE_WORD})*`;
-    // Strict kinds (#689): a word with no digit, a number with a unit
-    // ("25G", "100Mbps", "40%"), a time.
-    const PIPE_NODIGIT = '[^\\s\\x7c\\d]+';
-    const PIPE_UNIT = '-?\\d+(?:\\.\\d+)?[A-Za-z%/]+';
-    const PIPE_UNIT_RE = new RegExp(`^${PIPE_UNIT}$`);
-    const PIPE_CLOCK = CLOCK.source.replace(/^\^|\$$/g, '');
 
     /**
      * pipeTables finds the tables drawn with "|" borders (#513, #600.4):
@@ -4641,12 +4628,7 @@
                             // table, as wide as it, is a row separator, not
                             // a break, #686: "+---------------+" between
                             // "| 1/1 | copper |" and "| Mgmt | fiber |".)
-                            // (So is a segment of rows each with a bare
-                            // number right over the next table's header,
-                            // #689: "| front | 31 |" over "| Fan | Speed |"
-                            // over "| f1 | 4000 |" is no header.)
-                            const overHeader = segs[k + 1] && heads(segs[k + 1], k + 1) && s.rows.every(L => L.pipeRow.cells.some(c => BARE.test(c.value)));
-                            if (unsure !== s && (rowRule(table, s) || overHeader)) {
+                            if (unsure !== s && rowRule(table, s)) {
                                 table.rows.push(...s.rows);
                                 return;
                             }
@@ -4774,64 +4756,17 @@
         });
         // Tables of one indent and cell count whose captures read each
         // other's rows can't be told apart by a template line (it sees no
-        // column widths). They are told apart only by a column whose
-        // kinds are disjoint by type in each pair of them (#689, #809
-        // review: a number and a word, a number with a unit and a number,
-        // an address, a MAC, a time; a digit in a name is no kind, as
-        // "inlet" and "fan1" may both be names). Those columns are typed
-        // by kind (pipeCapture's strict), the others keep their captures,
-        // and where every such table's line then rejects every other
-        // table's rows, in all samples, each reads its own. Else their
-        // rows are left unmatched.
+        // column widths): their rows are left unmatched.
         const insts = [...first.values()].filter(t => !t.label);
-        const strictCols = new Map(); // key → Set of columns typed by kind
-        const reads = (key, L) => pipeReads(insts.filter(t => t.key === key).flatMap(t => t.rows), L, strictCols.get(key));
-        const clashes = () => {
-            const out = [];
-            insts.forEach(a => insts.forEach(b => {
-                if (a.key === b.key || a.n !== b.n || a.rows[0].indent !== b.rows[0].indent) return;
-                if (b.rows.some(L => reads(a.key, L))) out.push([a, b]);
-            }));
-            return out;
-        };
-        const kindOf = (key, q) => pipeKind(insts.filter(t => t.key === key).flatMap(t => t.rows).map(R => (R.pipeRow.cells[q] ? R.pipeRow.cells[q].value : '')).filter(Boolean));
-        // (Such a column is typed for any two tables of one indent and
-        // cell count, also ones whose captures already read none of each
-        // other's rows by a digit in a name: so an unseen "| cpu0 | 55 |"
-        // under "Sensor | Temp" is no fan's "| fan1 | ok |" row.)
+        const reads = (key, L) => pipeReads(insts.filter(t => t.key === key).flatMap(t => t.rows), L);
         const back = new Set();
-        const clash0 = new Set(clashes().map(([a, b]) => `${a.key}\u0000${b.key}`));
-        let typed = false;
         insts.forEach(a => insts.forEach(b => {
             if (a.key === b.key || a.n !== b.n || a.rows[0].indent !== b.rows[0].indent) return;
-            const qs = [];
-            for (let q = 0; q < a.n; q++) {
-                const x = kindOf(a.key, q);
-                const y = kindOf(b.key, q);
-                if (x && y && x !== y) qs.push(q);
-            }
-            if (!qs.length) {
-                if (clash0.has(`${a.key}\u0000${b.key}`)) {
-                    back.add(a.block);
-                    back.add(b.block);
-                }
-                return;
-            }
-            typed = true;
-            [a.key, b.key].forEach(k => {
-                if (!strictCols.has(k)) strictCols.set(k, new Set());
-                qs.forEach(q => strictCols.get(k).add(q));
-            });
-        }));
-        if (typed) {
-            clashes().forEach(([a, b]) => {
+            if (b.rows.some(L => reads(a.key, L))) {
                 back.add(a.block);
                 back.add(b.block);
-            });
-            insts.forEach(t => {
-                if (strictCols.has(t.key)) t.strictCols = strictCols.get(t.key);
-            });
-        }
+            }
+        }));
         // (Their rows are left unmatched; frames and headers stay void.)
         back.forEach(block => block.forEach(L => first.delete(L)));
         if (taken.size === 0) {
@@ -4842,34 +4777,15 @@
     }
 
     /**
-     * pipeKind is the kind of a "|" table column's values when they are
-     * all one kind by type (#689): num, unit ("25G"), ip, prefix, mac,
-     * time, or word (no digit in any); else null (a name with a digit,
-     * "fan1", or mixed kinds).
-     */
-    function pipeKind(vals) {
-        if (!vals.length) return null;
-        const all = re => vals.every(v => re.test(v));
-        if (all(/^-?\d+(?:\.\d+)?$/)) return 'num';
-        if (all(PIPE_UNIT_RE)) return 'unit';
-        if (all(IPV4)) return 'ip';
-        if (all(PREFIX4)) return 'prefix';
-        if (all(MAC)) return 'mac';
-        if (all(CLOCK)) return 'time';
-        if (!vals.some(v => /\d/.test(v))) return 'word';
-        return null;
-    }
-
-    /**
      * pipeReads: the captures pipeGroup makes from a table's rows (each
      * column's pipeCapture) would read row L, cell by cell (an empty cell
      * read by any). A template line sees no column widths, so such a row
      * can't be kept off the table's lines.
      */
-    function pipeReads(rows, L, strictCols) {
+    function pipeReads(rows, L) {
         return L.pipeRow.cells.every((c, q) => {
             if (c.value === '') return true;
-            const p = pipeCapture('x', rows.map(R => (R.pipeRow.cells[q] ? R.pipeRow.cells[q].value : '')).filter(Boolean), !!strictCols && strictCols.has(q));
+            const p = pipeCapture('x', rows.map(R => (R.pipeRow.cells[q] ? R.pipeRow.cells[q].value : '')).filter(Boolean));
             return new RegExp(`^(?:${p.type === 're' ? p.re : SIM[p.type]})$`).test(c.value);
         });
     }
@@ -4881,21 +4797,14 @@
      * the rows agree on it ("-40 C" and "65  C": -?\d+ +[A-Za-z]+, so the
      * capture is typed, not gate 1's catch-all); else a word, or words
      * with spaces, holding no "|".
-     *
-     * With strict (same-width tables told apart by kind, #689), a column
-     * with no digit reads words with none, and a column of numbers with
-     * a unit ("25G") or of times reads only those.
      */
-    function pipeCapture(name, vals, strict) {
+    function pipeCapture(name, vals) {
         const p = { name };
         const words = vals.map(v => v.split(/ +/));
-        const W = strict && !vals.some(v => /\d/.test(v)) ? PIPE_NODIGIT : PIPE_WORD;
         if (words.every(w => w.length === 1)) {
             const type = colType(vals.map(tokType));
             if (['int', 'sint', 'float', 'ip', 'prefix', 'mac'].includes(type)) return Object.assign(p, { type });
-            if (strict && type === 'digit' && vals.every(v => PIPE_UNIT_RE.test(v))) return Object.assign(p, { type: 're', re: PIPE_UNIT });
-            if (strict && type === 'digit' && vals.every(v => CLOCK.test(v))) return Object.assign(p, { type: 're', re: PIPE_CLOCK });
-            return Object.assign(p, { type: 're', re: type === 'digit' ? '[^\\s\\x7c]*\\d[^\\s\\x7c]*' : W });
+            return Object.assign(p, { type: 're', re: type === 'digit' ? '[^\\s\\x7c]*\\d[^\\s\\x7c]*' : PIPE_WORD });
         }
         const w = words.length ? words[0].length : 0;
         // (Words of several counts: as many as the rows hold, so a column
@@ -4904,12 +4813,12 @@
         if (!w || words.some(x => x.length !== w)) {
             const lo = Math.min(...words.map(x => x.length));
             const hi = Math.max(...words.map(x => x.length));
-            return Object.assign(p, { type: 're', re: `${W}(?: +${W}){${lo - 1},${hi - 1}}` });
+            return Object.assign(p, { type: 're', re: `${PIPE_WORD}(?: +${PIPE_WORD}){${lo - 1},${hi - 1}}` });
         }
         const shapes = [];
         for (let k = 0; k < w; k++) {
             const col = words.map(x => x[k]);
-            shapes.push(col.every(x => /^-?\d+(?:\.\d+)?$/.test(x)) ? '-?\\d+(?:\\.\\d+)?' : col.every(x => /^[A-Za-z]+$/.test(x)) ? '[A-Za-z]+' : col.every(x => /\d/.test(x)) ? '[^\\s\\x7c]*\\d[^\\s\\x7c]*' : strict && !col.some(x => /\d/.test(x)) ? PIPE_NODIGIT : PIPE_WORD);
+            shapes.push(col.every(x => /^-?\d+(?:\.\d+)?$/.test(x)) ? '-?\\d+(?:\\.\\d+)?' : col.every(x => /^[A-Za-z]+$/.test(x)) ? '[A-Za-z]+' : col.every(x => /\d/.test(x)) ? '[^\\s\\x7c]*\\d[^\\s\\x7c]*' : PIPE_WORD);
         }
         return Object.assign(p, { type: 're', re: shapes.join(' +') });
     }
@@ -5006,10 +4915,7 @@
             names.push(freeName(used, snake(words.join(' ')) || `col${k + 1}`));
         }
         const g = newGroup(groupName(ctx, plural(names[0])), true);
-        // (A column typed by kind when same-width tables are told apart
-        // by it, #689.)
-        const strictCol = k => t.instances.some(it => it.strictCols && it.strictCols.has(k));
-        const parts = names.map((name, k) => (raw.has(k) ? { name: uniqueNameOnce(g, name), type: 're', re: '[^\\x7c]*' } : pipeCapture(uniqueNameOnce(g, name), rows.map(L => cellOf(L, k)).filter(Boolean), strictCol(k))));
+        const parts = names.map((name, k) => (raw.has(k) ? { name: uniqueNameOnce(g, name), type: 're', re: '[^\\x7c]*' } : pipeCapture(uniqueNameOnce(g, name), rows.map(L => cellOf(L, k)).filter(Boolean))));
         rows.forEach(L => {
             const cs = L.pipeRow.cells;
             const shape = L.indent + '|' + cs.map((c, k) => (raw.has(k) ? 'r' : c.value === '' ? 'e' : `${c.lglue ? 1 : 0}${c.rglue ? 1 : 0}`)).join(',');
