@@ -59,8 +59,8 @@ function twoSamples(ca, cb, va, vb) {
     ];
 }
 
-// (A header's field name: "#" is "No", #804.)
-const fieldOf = c => c.replace(/#/g, ' no ').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+// (A header's field name: "#" is "No", and a leading "#" is "Num", #804.)
+const fieldOf = c => c.replace(/^\s*#/, ' num ').replace(/#/g, ' no ').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 const num = v => (/^\d+$/.test(v) ? Number(v) : v);
 
 // (Each pair's values are numbers in both, so only the names can keep
@@ -74,6 +74,10 @@ const SPLIT = [
     ['Port#', 'Port', ['12', '40'], ['7', '9']],
     ['Slot #', 'Slot', ['1', '2'], ['3', '4']],
     ['Port #', 'Port ID', ['12', '40'], ['7', '9']],
+    // A leading "#" ("number of") is another column too.
+    ['# Ent', 'Ent', ['1', '2'], ['3', '4']],
+    ['Ent', '# Ent', ['1', '2'], ['3', '4']],
+    ['#Owned', 'Owned', ['12', '40'], ['7', '9']],
     // 2: a count or rate unit after "Up" or "Down" is another column.
     ['Up', 'Up Kbps', ['120', '400'], ['7000', '9000']],
     ['Up Kbps', 'Up', ['120', '400'], ['7000', '9000']],
@@ -99,6 +103,7 @@ for (const [ca, cb, va, vb] of SPLIT) {
 for (const [ca, cb, va, vb] of [
     ['Port #', 'Port No', ['12', '40'], ['7', '9']],
     ['Seq #', 'Seq Num', ['12', '40'], ['7', '9']],
+    ['# Ent', 'Num Ent', ['1', '2'], ['3', '4']],
     ['Up Kbps', 'Up (kbps)', ['120', '400'], ['7000', '9000']],
     ['Proto', 'Protocol', ['6', '17'], ['1', '6']],
     ['Cnt', 'Count', ['120', '400'], ['7000', '9000']],
@@ -123,4 +128,15 @@ test('a header of "#" words keeps the number in its field name: Port # reads as 
     const { tpl, r } = await run(bridge, samples);
     assert.equal(r.gate1.passed, true, tpl);
     assert.deepEqual(records(r.samples[0].output, 'name').map(x => [x.name, x.port_no, x.vlan]), [['edge-a', 12, 10], ['edge-b', 40, 20]], tpl);
+}));
+
+test('a leading "#" names a number with "num", not a negation: # Ent reads as num_ent, #Owned as num_owned (#804)', withEngine(async (t, bridge) => {
+    const samples = [sample('a', [
+        'Name      # Ent   #Owned   Vlan',
+        'edge-a    1       12       10',
+        'edge-b    2       40       20',
+    ])];
+    const { tpl, r } = await run(bridge, samples);
+    assert.equal(r.gate1.passed, true, tpl);
+    assert.deepEqual(records(r.samples[0].output, 'name').map(x => [x.name, x.num_ent, x.num_owned, x.vlan]), [['edge-a', 1, 12, 10], ['edge-b', 2, 40, 20]], tpl);
 }));

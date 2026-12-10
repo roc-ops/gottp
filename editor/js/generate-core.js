@@ -369,13 +369,16 @@
 
     /**
      * cellName is a table column's name from its header words: snake's,
-     * but a "#" with other words beside it is "No" (#804), as cellWords
-     * reads it, so "Port #" is "port_no", as "Port No" is, and never
-     * "port", another column's name. A lone "#" names nothing.
+     * but a "#" with other words beside it names a number (#804), as
+     * cellWords reads it, so "Port #" is "port_no", as "Port No" is, and
+     * never "port", another column's name. A leading "#" (before the
+     * cell's first word: "# Ent", "#Owned") is "num": "no_ent" would
+     * read as a negation. A lone "#" names nothing.
      */
     function cellName(words) {
         const t = words.join(' ');
-        return /[A-Za-z0-9]/.test(t) ? snake(t.replace(/#/g, ' no ')) : snake(t);
+        if (!/[A-Za-z0-9]/.test(t)) return snake(t);
+        return snake(t.replace(/^\s*#/, ' num ').replace(/#/g, ' no '));
     }
 
     function plural(n) {
