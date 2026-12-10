@@ -8,10 +8,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 - **Generate: fewer header renames that could pass gate 1 with another column's values (`generate-core/36`)** ([#796](https://github.com/roc-ops/gottp/issues/796)). Two samples whose headers differ in one cell at the same widths now keep these as two columns, so gate 1 fails instead of passing with one column's values under the other's name:
   - side words with a second reading, or with a different sense: `Upstream` (a channel in cable output) and `Loc` (a location) are no longer side words, and `Prev`/`Old`, `End`/`Last`, `Start`/`First`, `Hi`/`Upper`, `Lo`/`Lower`, `To`/`Dst` and `From`/`Src` are no longer one family;
-  - a count unit after a direction word: `Rx` and `Rx Bytes`, `In` and `In Bytes` (`Rx` may count packets);
-  - `X` and `X ID`: `Port` and `Port ID`, `Local Port` and `Local Port Id`, `VLAN` and `VLAN-ID`. `X No` and `X ID` (`Vlan ID`, `VLAN No`) still rename.
+  - a count or rate unit after a direction word: `Rx` and `Rx Bytes`, `In` and `In Bytes`, `Rx` and `Rx bps`, `Tx` and `Tx pps` (`Rx` may count packets); a unit after another word still joins (`Mtu` and `Mtu (bytes)`);
+  - `X` and `X ID` or `X No`: `Port` and `Port ID`, `Local Port` and `Local Port Id`, `VLAN` and `VLAN-ID`, `Seq` and `Seq No`; and `X ID` and `X No` (`Port Id` and `Port Num`).
 - **Generate: `Len` renames to `Length`** (`Prefix Len` and `Prefix Length` are one column) ([#796](https://github.com/roc-ops/gottp/issues/796)).
-- **Generate: a joined header name with no data under it is no longer glued to the next name** ([#796](https://github.com/roc-ops/gottp/issues/796)). In a header like `POE-OUT   POE-VOLTAGE POE-PRIORITY`, the empty `POE-VOLTAGE` column gives no variable and the next column keeps its name `poe_priority`, so MikroTik `interface ethernet poe print` passes gate 1 again. A cell of plain words (`Native Vlan`) is still one name.
+- **Generate: a joined header name with no data under it is no longer glued to the next name** ([#796](https://github.com/roc-ops/gottp/issues/796)). In a header like `POE-OUT   POE-VOLTAGE POE-PRIORITY`, a `POE-VOLTAGE` column empty in every instance of that header gives no variable and the next column keeps its name `poe_priority`, so MikroTik `interface ethernet poe print` passes gate 1 again. A cell of plain words (`Native Vlan`) is still one name.
 
 ## [v0.4.0] - 2026-12-10
 

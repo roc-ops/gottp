@@ -93,14 +93,14 @@ test('two samples whose headers hold the same words in other places: each column
 }));
 
 test('a header of other words over a column renamed by place still takes its own name: only the same words in other places map by word (#693)', withEngine(async (t, bridge) => {
-    // B renames "Vlan" "VLAN No" in the same place: still one column.
-    // ("VLAN-ID" is another column since #796.)
+    // B renames "Cnt" "Count" in the same place: still one column.
+    // ("Vlan" and "VLAN-ID" or "VLAN No" are two columns since #796.)
     const samples = [sample('a', [
-        'Port      Speed   Duplex  Vlan',
+        'Port      Speed   Duplex  Cnt',
         'Gi0/1     1000    full    10',
         'Gi0/2     100     half    20',
     ]), sample('b', [
-        'Port      Speed   Duplex  VLAN No',
+        'Port      Speed   Duplex  Count',
         'Gi0/4     1000    full    40',
         'Gi0/5     100     half    50',
     ])];
@@ -109,7 +109,7 @@ test('a header of other words over a column renamed by place still takes its own
     assert.equal(r.gate1.passed, true, tpl);
     const all = r.samples.flatMap(s => records(s.output, 'port'));
     assert.equal(all.length, 4, tpl);
-    all.forEach(rec => assert.ok('vlan' in rec, JSON.stringify(rec)));
+    all.forEach(rec => assert.ok('cnt' in rec, JSON.stringify(rec)));
 }));
 
 test('two fixed-width tables in one sample under headers of the same first word and width: no row is read with the other table\'s names (#694)', withEngine(async (t, bridge) => {
