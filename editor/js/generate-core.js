@@ -215,7 +215,7 @@
     //    other than the header's (NOT_PORT), so an unseen "Portal" or
     //    "Public Key" is read; exclude() stays on other captures, and for
     //    a value of more than four words or 40 characters.
-    const GENERATOR_VERSION = 'generate-core/38';
+    const GENERATOR_VERSION = 'generate-core/39';
 
     // ------------------------------------------------------------ samples
 
@@ -365,6 +365,17 @@
         if (/^\d/.test(n)) n = 'n_' + n;
         if (RESERVED.has(n)) n += '_value';
         return n;
+    }
+
+    /**
+     * cellName is a table column's name from its header words: snake's,
+     * but a "#" with other words beside it is "No" (#804), as cellWords
+     * reads it, so "Port #" is "port_no", as "Port No" is, and never
+     * "port", another column's name. A lone "#" names nothing.
+     */
+    function cellName(words) {
+        const t = words.join(' ');
+        return /[A-Za-z0-9]/.test(t) ? snake(t.replace(/#/g, ' no ')) : snake(t);
     }
 
     function plural(n) {
@@ -2212,7 +2223,7 @@
         }
         const used = new Set();
         cols.forEach((c, i) => {
-            let name = (c.words && snake(c.words.join(' '))) || `col${i + 1}`;
+            let name = (c.words && cellName(c.words)) || `col${i + 1}`;
             const base = name;
             for (let k = 2; used.has(name); k++) name = `${base}_${k}`;
             used.add(name);
@@ -2719,7 +2730,7 @@
         }
         const used = new Set();
         cols.forEach((c, i) => {
-            let name = snake(c.words.join(' ')) || `col${i + 1}`;
+            let name = cellName(c.words) || `col${i + 1}`;
             const base = name;
             for (let k = 2; used.has(name); k++) name = `${base}_${k}`;
             used.add(name);
@@ -4873,7 +4884,7 @@
                 if (words.length && words.every(w => /^[\d ]+$/.test(w))) raw.add(k);
                 words = words.filter(w => /[A-Za-z]/.test(w));
             }
-            names.push(freeName(used, snake(words.join(' ')) || `col${k + 1}`));
+            names.push(freeName(used, cellName(words) || `col${k + 1}`));
         }
         const g = newGroup(groupName(ctx, plural(names[0])), true);
         const parts = names.map((name, k) => (raw.has(k) ? { name: uniqueNameOnce(g, name), type: 're', re: '[^\\x7c]*' } : pipeCapture(uniqueNameOnce(g, name), rows.map(L => cellOf(L, k)).filter(Boolean))));
@@ -7267,8 +7278,11 @@
     // Units that count, or rate, what a direction word's column may count
     // otherwise (#796): "Rx" may be packets, so "Rx Bytes", "Rx bps" and
     // "Tx pps" are other columns.
-    const COUNT_UNIT = /^(?:[kmgt]?(?:bits?|bytes?|bps)|kb|mb|gb|tb|[kmg]?pps|[a-z]+\/[a-z]+)$/i;
-    const DIRECTION = new Set(['in', 'out']);
+    // (Words come from "_"-split names, so no unit here holds a "/".)
+    const COUNT_UNIT = /^(?:[kmgt]?(?:bits?|bytes?|bps)|kb|mb|gb|tb|[kmg]?pps)$/i;
+    // ("Up" and "Down" too, #804: "Up" may be a rate in packets, so "Up
+    // Kbps" and "Down (kbps)" are other columns.)
+    const DIRECTION = new Set(['in', 'out', 'up', 'down']);
 
     /**
      * sameReading: line b reads raw as line a does, or less: each value b
@@ -8006,7 +8020,7 @@
             const words = tokensOf(expandTabs(head.raw));
             const span = { start: toks[s0].start, end: toks[s1 - 1].end };
             const over = words.filter(w => overlap(w, span) > 0).map(w => w.text);
-            if (part(snake(over.join(' ')), names[k])) return true;
+            if (part(cellName(over), names[k])) return true;
         }
         const x = [...cellSpan].find(([, [c0, c1]]) => c0 <= s0 && s1 <= c1);
         if (!x) return false;
