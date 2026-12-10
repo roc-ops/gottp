@@ -369,17 +369,23 @@
 
     /**
      * cellName is a table column's name from its header words: snake's,
-     * but a "#" with other words beside it names a number (#804), as
-     * cellWords reads it, so "Port #" is "port_no", as "Port No" is, and
-     * never "port", another column's name. A leading "#" (before the
-     * cell's first word: "# Ent", "#Owned") is "num": "no_ent" would
-     * read as a negation. A lone "#" names nothing.
+     * but a "#" with other words beside it says a number (#804), so it
+     * stays in the name, as "nr": "Port #" is "port_nr", "# Ent" is
+     * "nr_ent", never "port" or "ent", another column's name. Not "no"
+     * or "num": a header may hold "Port #" and "Port No" (or "# Ent" and
+     * "Num Ent") side by side, and the two would then share a name, the
+     * second taking "_2", so a column's name would hang on its
+     * neighbours (#804 review). No corpus header has a word "Nr". A lone
+     * "#" names nothing.
      */
     function cellName(words) {
         const t = words.join(' ');
         if (!/[A-Za-z0-9]/.test(t)) return snake(t);
-        return snake(t.replace(/^\s*#/, ' num ').replace(/#/g, ' no '));
+        return snake(t.replace(/#+/g, ' nr '));
     }
+
+    /** bareMark: a header word that is "#" only, which names no column of its own. */
+    const bareMark = w => /^#+$/.test(w);
 
     function plural(n) {
         // A name ending in "s" stays as it is (as before: "mac_address");
@@ -2007,12 +2013,14 @@
         headers.forEach((h, line) => headerCells(h).forEach(cell => {
             const over = cols.filter(c => overlap(cell, c) > 0);
             if (over.length === 1) take(over[0], cell.words.map(w => w.text).join(' '), line);
-            else if (over.length === 0) orphans.push({ span: cell, text: cell.words.map(w => w.text).join(' '), line });
+            else if (over.length === 0) {
+                if (!bareMark(cell.text)) orphans.push({ span: cell, text: cell.words.map(w => w.text).join(' '), line });
+            }
             else {
                 cell.words.forEach(w => {
                     const o = over.filter(c => overlap(w, c) > 0);
                     if (o.length) take(o.reduce((a, b) => (overlap(w, b) > overlap(w, a) ? b : a)), w.text, line);
-                    else orphans.push({ span: w, text: w.text, line });
+                    else if (!bareMark(w.text)) orphans.push({ span: w, text: w.text, line });
                 });
             }
         }));
@@ -2221,7 +2229,14 @@
                 const c = over.length <= 1 ? over[0] || nearest(h, cols).c : null;
                 const names = namesOver(h, headers[0], drop);
                 if (c) c.words.push(...names.map(w => w.text));
-                else names.forEach(w => (cols.find(col => overlap(w, col) > 0) || nearest(w, over).c).words.push(w.text));
+                else names.forEach(w => {
+                    const on = cols.find(col => overlap(w, col) > 0);
+                    // (A bare "#" over no data says nothing of the column
+                    // it lands on: "Port # Vlan" over "12     10" keeps
+                    // "vlan", #804 review.)
+                    if (!on && bareMark(w.text)) return;
+                    (on || nearest(w, over).c).words.push(w.text);
+                });
             });
         }
         const used = new Set();
