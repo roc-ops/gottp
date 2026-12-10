@@ -13,9 +13,8 @@ import (
 // #719: with source map detail (gate 1), each merge_with_last record (a
 // parent line after a child group) notes the values it replaced and the
 // fields it wrote. That work must stay linear in the records. (One record
-// with a child list that grows with every merge_with_last record is not
-// measured: the source map's snapshotShape/rebindCopies walk the whole
-// target per merge, quadratic before #719 too.) See
+// with a child list that grows with every merge_with_last record is
+// TestSourceMapMergeWithLastScalesLinearly731.) See
 // TestParseGroupScalesLinearly for the method.
 func TestMergeWithLastScalesLinearly(t *testing.T) {
 	if testing.Short() {
