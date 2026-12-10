@@ -192,6 +192,8 @@ func TestYANGLiteralEntryOneSegmentTwoKeys785(t *testing.T) {
 // #785 (4): a key followed by one '*' keys every record saved there.
 func TestYANGLiteralEntryStarKey785(t *testing.T) {
 	const arr = "E top.ent.e1* ent Field 'ent' entry 'e1' has an array, expected an object @Default_Input:1"
+	// #794: made with an unbound sibling too.
+	const dynArr = "E top.ent.{{ name }}* ent Field 'ent' entry 'e1' has an array, expected an object @Default_Input:1"
 	star := "<group name=\"top.ent.e1*\" yang=\"le:top/ent\">\nb {{ v | to_int }}\n</group>"
 	dynStar := func(path, body string) string {
 		return "<group name=\"top.ent.{{ name }}*\" yang=\"le:top/ent\">\nb {{ name }} {{ v | to_int }}\n</group>\n<group name=\"" + path + "\">\n" + body + "\n</group>"
@@ -209,17 +211,17 @@ func TestYANGLiteralEntryStarKey785(t *testing.T) {
 		{"two records", star, "b 5\nb 6\n",
 			[]string{arr, "W top.ent.e1*  1 of 2 records repeat the key (name) of an earlier record (first: item 1 repeats item 0, name=\"e1\")"}},
 
-		{"the issue: an unbound sibling", dynStar("top.ent.e0", "n {{ v | to_int }}"), "b e1 5\nn 5\n", nil},
+		{"the issue: an unbound sibling", dynStar("top.ent.e0", "n {{ v | to_int }}"), "b e1 5\nn 5\n", []string{dynArr}},
 		{"an unbound sibling: a bad value", dynStar("top.ent.e0", "n {{ v | to_int }}"), "b e1 5\nn 99999\n",
-			[]string{"E top.ent.{{ name }}* v Field 'v' value is out of range; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.e0' (unbound) @Default_Input:2"}},
+			[]string{dynArr, "E top.ent.{{ name }}* v Field 'v' value is out of range; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.e0' (unbound) @Default_Input:2"}},
 		{"an unbound sibling: a bad key", dynStar("top.ent.x0", "n {{ v | to_int }}"), "b e1 5\nn 5\n",
-			[]string{"E top.ent.{{ name }}* name Field 'name' value \"x0\" does not match pattern 'e[0-9]+'; at 'top.ent.x0'" + leAt + ", saved by group 'top.ent.x0' (unbound) @:0"}},
+			[]string{dynArr, "E top.ent.{{ name }}* name Field 'name' value \"x0\" does not match pattern 'e[0-9]+'; at 'top.ent.x0'" + leAt + ", saved by group 'top.ent.x0' (unbound) @:0"}},
 		{"an unbound sibling: a key leaf disagreeing", dynStar("top.ent.e0", "n {{ name }}"), "b e1 5\nn e2\n",
-			[]string{"E top.ent.{{ name }}* name List key 'name' is 'e2', but the path segment 'e0' keys this entry in the output; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.e0' (unbound) @Default_Input:2"}},
-		{"a variable sibling: valid", dynStar("top.ent.{{ x }}", "n {{ x }} {{ v | to_int }}"), "b e1 5\nn e0 5\n", nil},
+			[]string{dynArr, "E top.ent.{{ name }}* name List key 'name' is 'e2', but the path segment 'e0' keys this entry in the output; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.e0' (unbound) @Default_Input:2"}},
+		{"a variable sibling: valid", dynStar("top.ent.{{ x }}", "n {{ x }} {{ v | to_int }}"), "b e1 5\nn e0 5\n", []string{dynArr}},
 		{"a variable sibling: a bad value", dynStar("top.ent.{{ x }}", "n {{ x }} {{ v | to_int }}"), "b e1 5\nn e0 99999\n",
-			[]string{"E top.ent.{{ name }}* v Field 'v' value is out of range; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.{{ x }}' (unbound) @Default_Input:2"}},
-		{"'**' sibling: valid", dynStar("top.ent.e0**", "n {{ v | to_int }}"), "b e1 5\nn 5\n", nil},
+			[]string{dynArr, "E top.ent.{{ name }}* v Field 'v' value is out of range; at 'top.ent.e0'" + leAt + ", saved by group 'top.ent.{{ x }}' (unbound) @Default_Input:2"}},
+		{"'**' sibling: valid", dynStar("top.ent.e0**", "n {{ v | to_int }}"), "b e1 5\nn 5\n", []string{dynArr}},
 		{"alone, as before", "<group name=\"top.ent.{{ name }}*\" yang=\"le:top/ent\">\nb {{ name }} {{ v | to_int }}\n</group>", "b e1 5\n",
 			[]string{"E top.ent.{{ name }}* ent Field 'ent' entry 'e1' has an array, expected an object @Default_Input:1"}},
 	})
@@ -243,7 +245,9 @@ func TestYANGLiteralEntryPerInputPerTemplate785(t *testing.T) {
 		{"per_input, two keys: a bad value", two, gottp.Inputs{"i1": "b 5 mm\n", "i2": "b 5 mm\nc yy mm 99999\n q 3\n"},
 			[]string{"E top.two.1.x two Field 'two' entry '2' is keyed by 1 of the list's 2 keys (a c): a path keys an entry of 'two' with one segment per key, in the order of its key statement; at 'top.two.2' in the output of input 'i2', saved by group 'top.two.2' (unbound) @:0",
 				"E top.two.1.x v Field 'v' value is out of range; at 'top.two.2' in the output of input 'i2', saved by group 'top.two.2' (unbound) @i2:2"}},
-		{"per_input, star sibling: valid", sib, gottp.Inputs{"i1": "b e1 5\nn 5\n", "i2": "b e2 5\nn 6\n"}, nil},
+		// #752's array at each bound entry (#794).
+		{"per_input, star sibling: valid", sib, gottp.Inputs{"i1": "b e1 5\nn 5\n", "i2": "b e2 5\nn 6\n"},
+			[]string{"entry 'e1' has an array, expected an object @i1:1", "entry 'e2' has an array, expected an object @i2:1"}},
 		{"per_template, prefix: a bad value", perTpl(x), gottp.Inputs{"i1": "n e0 v 99999\n q 3\n"},
 			[]string{"E cfg[0] v Field 'v' value is out of range; at 'x.top.ent.e0' in the output, saved by group 'x.top.ent.e0' (unbound) @i1:1"}},
 		{"per_template, prefix: valid", perTpl(x), gottp.Inputs{"i1": "n e0 v 5\n q 3\n"}, nil},
@@ -253,7 +257,8 @@ func TestYANGLiteralEntryPerInputPerTemplate785(t *testing.T) {
 		{"per_template, two keys: a bad value", perTpl(two), gottp.Inputs{"i1": "b 5 mm\n", "i2": "c yy mm 99999\n q 3\n"},
 			[]string{"E top.two.1.x two Field 'two' entry '2' is keyed by 1 of the list's 2 keys (a c): a path keys an entry of 'two' with one segment per key, in the order of its key statement; at 'top.two.2' in the output, saved by group 'top.two.2' (unbound) @:0",
 				"E top.two.1.x v Field 'v' value is out of range; at 'top.two.2' in the output, saved by group 'top.two.2' (unbound) @i2:1"}},
-		{"per_template, star sibling: valid", perTpl(sib), gottp.Inputs{"i1": "b e1 5\n", "i2": "n 5\n"}, nil},
+		{"per_template, star sibling: valid", perTpl(sib), gottp.Inputs{"i1": "b e1 5\n", "i2": "n 5\n"},
+			[]string{"entry 'e1' has an array, expected an object @i1:1"}},
 	})
 }
 

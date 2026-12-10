@@ -70,12 +70,12 @@ n {{ v | to_int }}
 				"Field 'v' value is out of range; at 'system.sys.mk.2'" + at + ", saved by group '/system.sys.mk.2' (unbound)@3"}},
 		{"'*' key: no key leaf missing", star, "b 5\n",
 			[]string{"Field 'ent' entry 'e1' has an array, expected an object@1"}},
-		// No false missing key on e0. (#752's shape finding for e1 is not
-		// made once another group's entry is in the map, as before: a
-		// leftover of #785.)
-		{"'*' key, an unbound sibling", starSib, "b e1 5\nhostname r1\nn 5\n", nil},
+		// No false missing key on e0; #752's shape finding for e1 is
+		// made with another group's entry in the map too (#794).
+		{"'*' key, an unbound sibling", starSib, "b e1 5\nhostname r1\nn 5\n",
+			[]string{"Field 'ent' entry 'e1' has an array, expected an object@1"}},
 		{"'*' key, an unbound sibling: a bad value", starSib, "b e1 5\nhostname r1\nn 99999\n",
-			[]string{"Field 'v' value is out of range; at 'system.sys.ent.e0'" + at + ", saved by group '/system.sys.ent.e0' (unbound)@3"}},
+			[]string{"Field 'ent' entry 'e1' has an array, expected an object@1", "Field 'v' value is out of range; at 'system.sys.ent.e0'" + at + ", saved by group '/system.sys.ent.e0' (unbound)@3"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := leGate2(t, tc.tmpl, tc.sample)

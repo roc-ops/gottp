@@ -195,11 +195,13 @@ func (v *Validator) ownTail(yangPath string, segs []string) (PathKeys, []PathLit
 }
 
 // OwnStarKey reports whether the last of segs, the path of a group bound
-// to yangPath, a list with one key, is the list's key segment followed by
-// one '*' ("system.mport.1*", "system.mport.{{ id }}*"), after the list's
-// name: the group saves a list of records at the key, so the map there is
-// the list's entries keyed by that segment, each of which is a list, not
-// one entry (#752). It returns the key leaf's name.
+// to yangPath, a list, is the list's key segment followed by one '*'
+// ("system.mport.1*", "system.mport.{{ id }}*"), after the list's name
+// (and, for a list with several keys, a segment for each key before the
+// last, none with a formatter: "two.1.x*", #794): the group saves a list
+// of records at the key, so the map there is the list's entries keyed by
+// those segments, each of which is a list, not one entry (#752). It
+// returns the last key leaf's name.
 func (v *Validator) OwnStarKey(yangPath string, segs []string) (string, bool) {
 	n := len(segs)
 	if n < 2 {
@@ -215,13 +217,21 @@ func (v *Validator) OwnStarKey(yangPath string, segs []string) (string, bool) {
 		return "", false
 	}
 	k := keyNames(entry)
-	if len(k) != 1 || strings.TrimRight(segs[n-2], "*") != entry.Name {
+	nk := len(k)
+	if nk == 0 || n < nk+1 || strings.TrimRight(segs[n-1-nk], "*") != entry.Name {
 		return "", false
 	}
 	if strings.Contains(key, "{{") && wholeVar(key) == "" {
 		return "", false
 	}
-	return k[0], true
+	// The keys before the last, for a list with several (two.1.x*,
+	// #794): a segment each, literal or one variable, with no formatter.
+	for _, s := range segs[n-nk : n-1] {
+		if s == "" || s == "_" || strings.Contains(s, "*") || (strings.Contains(s, "{{") && wholeVar(s) == "") {
+			return "", false
+		}
+	}
+	return k[nk-1], true
 }
 
 // OwnStarLit is, for segs whose last segment is a literal key of the
@@ -248,7 +258,9 @@ func (v *Validator) OwnStarLit(yangPath string, segs []string) (PathLit, bool) {
 	if !ok || leaf == nil {
 		return PathLit{}, false
 	}
-	return PathLit{Leaf: leaf, Own: true, Seg: n - 1, Value: val, Star: true}, true
+	// For a list with several keys, the check of the map (mergedKeys)
+	// compares no key leaf: the records' check compares it (#794).
+	return PathLit{Leaf: leaf, Own: true, Seg: n - 1, Value: val, Star: len(keyNames(entry)) == 1}, true
 }
 
 // exactVarPlan is PathVarPlan where the path matches the schema exactly
@@ -635,10 +647,6 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 	if err != nil || entry == nil || !entry.IsList() {
 		return w.res
 	}
-	ks, ok := w.keyedMap(holder, entry)
-	if !ok {
-		return w.res
-	}
 	parent := yangPath
 	if i := strings.LastIndex(yangPath, "/"); i >= 0 {
 		parent = yangPath[:i]
@@ -649,6 +657,22 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 			s.schema = p
 			break
 		}
+	}
+	ks, ok := w.keyedMap(holder, entry)
+	if !ok {
+		// A key no path segment noted (an unbound group's entry beside
+		// the bound one): the map can't be read as the list's entries
+		// whole, so nothing is counted, but an entry a segment did key
+		// that holds a list of records is still one (#752, #794).
+		for _, a := range w.notedArrays(holder, entry) {
+			es := s
+			es.ent, es.entWhole = firstMap(a.val), true
+			es.noLine = es.ent == nil
+			w.fail(es, outKey, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", outKey, a.label, jsonKind(a.val)))
+			w.res.Errors[len(w.res.Errors)-1].entries = []string{a.label}
+			w.mergedKeys(s, entry, a.val, a.label)
+		}
+		return w.res
 	}
 	var entries []map[string]interface{}
 	var indices []int
@@ -943,6 +967,56 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 		return nil, false
 	}
 	return ks, true
+}
+
+// notedArray is a list of records at the keys of a list's map
+// (notedArrays): its keys joined with ".", and the list.
+type notedArray struct {
+	label string
+	val   []interface{}
+}
+
+// notedArrays is, for m, the value of the list node entry that is not
+// wholly a map path segments made (keyedMap fails: a key no segment
+// noted), the lists of records at keys path segments did note, one level
+// per key in the order of the key statement (RecordOptions.DynamicKeys),
+// in key order: each such entry is a list, not one entry (#752), whatever
+// the map's other keys are (#794).
+func (w *walker) notedArrays(m map[string]interface{}, entry *yang.Entry) []notedArray {
+	keys := keyNames(entry)
+	if w.dynKeys == nil || len(keys) == 0 {
+		return nil
+	}
+	var out []notedArray
+	var walk func(m map[string]interface{}, depth int, path []string)
+	walk = func(m map[string]interface{}, depth int, path []string) {
+		name, vals, ok := w.dynKeys(m)
+		if !ok || name != keys[depth] {
+			return
+		}
+		mk := make([]string, 0, len(vals))
+		for k := range vals {
+			if _, ok := m[k]; ok {
+				mk = append(mk, k)
+			}
+		}
+		sort.Strings(mk)
+		for _, k := range mk {
+			at := append(slices.Clip(path), k)
+			switch x := m[k].(type) {
+			case map[string]interface{}:
+				if depth < len(keys)-1 {
+					walk(x, depth+1, at)
+				}
+			case []interface{}:
+				if depth == len(keys)-1 {
+					out = append(out, notedArray{strings.Join(at, "."), x})
+				}
+			}
+		}
+	}
+	walk(m, 0, nil)
+	return out
 }
 
 // sameScalar reports whether a and b are the same value: equal numbers of
