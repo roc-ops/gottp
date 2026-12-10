@@ -1,8 +1,17 @@
-// Tests for "|" table edge cases in the Generate heuristic (#686, #689):
-// a frame with no inner joints between rows of one table is no table
-// break, while a row there shaped as a header still starts a table; and
-// same-width tables whose lines would read each other's rows stay
-// unmatched (value kinds can't tell them apart safely, #689).
+// Regression pins for "|" table edge cases in the Generate heuristic
+// (#686, #689): every test here holds on the generator as it is, and pins
+// the loud behaviour (gate 1 fails, rows unmatched) where the evidence is
+// ambiguous. Two recoveries were tried in #809 and dropped:
+// - #686, a frame with no inner joints between rows: the row after it may
+//   be a row ("| Mgmt | fiber |") or the header of a second table drawn
+//   with jointless rules ("| Name | Type |"), line for line the same
+//   layout, and no shape of its text tells them apart;
+// - #689, same-width tables whose lines read each other's rows: typing
+//   their columns by value kind reads an unseen placeholder ("-", "n/a",
+//   "0") or bare number into the other table.
+// Telling them apart needs each table's rows tied to its own header
+// (#813). Until then a wrong value must never come out where base is
+// loud.
 // Run from the repo root:
 //   node --test editor/test/*.test.js
 // Every sample is invented.
@@ -26,28 +35,14 @@ function withEngine(fn) {
 
 const sample = (name, lines) => ({ name, text: lines.join('\n') + '\n' });
 const check = (bridge, samples, tpl) => gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
-const failures = r => JSON.stringify(r.gate1.failures.slice(0, 6), null, 1);
-
-/** listAt is the first list (or record) under key at any depth of a sample's output. */
-function listAt(out, key) {
-    let found = null;
-    const walk = x => {
-        if (found) return;
-        if (Array.isArray(x)) x.forEach(walk);
-        else if (x && typeof x === 'object') {
-            Object.entries(x).forEach(([k, v]) => {
-                if (!found && k === key) found = Array.isArray(v) ? v : [v];
-                else walk(v);
-            });
-        }
-    };
-    walk(out);
-    return found;
-}
 
 // ------------------------------------------------ #686 jointless frames
 
-test('a frame with no joints between rows of one table is no table break: the row after it is a row (#686)', withEngine(async (t, bridge) => {
+test('a frame with no joints between rows of one table stays a table break: the block is loud, not guessed (#686)', withEngine(async (t, bridge) => {
+    // (#686: "| Mgmt | fiber |" after the jointless frame may be a row or
+    // the header of a second table, N1 below; the layout is the same, so
+    // the block is left unmatched. A fix needs rows tied to their header,
+    // #813.)
     const samples = [sample('media', [
         '+------+--------+',
         '| Port | Media  |',
@@ -61,12 +56,9 @@ test('a frame with no joints between rows of one table is no table break: the ro
     ])];
     const tpl = gc.heuristicTemplate(samples);
     const r = await check(bridge, samples, tpl);
-    assert.equal(r.gate1.passed, true, failures(r) + '\n' + tpl);
-    assert.deepEqual(listAt(r.samples[0].output, 'ports'), [
-        { port: '1/1', media: 'copper' },
-        { port: 'Mgmt', media: 'fiber' },
-        { port: '1/2', media: 'copper' },
-    ], tpl);
+    const out = JSON.stringify(r.samples[0].output);
+    assert.equal(r.gate1.passed, false, out + '\n' + tpl);
+    assert.doesNotMatch(out, /"port":"(?:Mgmt|1\/2)"|"mgmt"|"fiber"/, out + '\n' + tpl);
 }));
 
 test('a header-looking row after a jointless frame, with a jointed rule under it, still starts a table (#686 look-alike)', withEngine(async (t, bridge) => {
@@ -121,7 +113,7 @@ const N1 = {
     single: ['+------+--------+', '| Port | Media  |', '+------+--------+', '| 1/1  | copper |', '+---------------+', '| Name | Type   |', '+---------------+', '| lo0  | virt   |', '+------+--------+'],
 };
 for (const [name, lines] of Object.entries(N1)) {
-    test(`a header-shaped row between jointless rules is no row of the table above (#686 look-alike, #809 review N1: ${name})`, withEngine(async (t, bridge) => {
+    test(`a header-shaped row between jointless rules is no row of the table above (#686, #809 review N1: ${name})`, withEngine(async (t, bridge) => {
         const samples = [sample(name, lines)];
         const tpl = gc.heuristicTemplate(samples);
         const r = await check(bridge, samples, tpl);
@@ -131,7 +123,32 @@ for (const [name, lines] of Object.entries(N1)) {
     }));
 }
 
-test('a row whose cells are each led by a capital between jointless rules keeps the break: left unmatched (#686 narrowed, #809 review)', withEngine(async (t, bridge) => {
+// Header shapes no text cue tells from a row (#809 review round 4): each
+// between jointless rules over a row of the second table is no row of the
+// first, and the block is loud.
+const HEADER_SHAPES = [
+    ['name', 'type'], ['Name', 'type'], ['ID', '%'], ['ID', 'pct'], ['name', ''], ['ifName', 'Type'], ['iface', 'Type'], ['Name', 'Type', 'mtu'],
+];
+for (const h of HEADER_SHAPES) {
+    test(`a header-shaped row between jointless rules is never read as a row: | ${h.join(' | ')} | (#686, #809 review)`, withEngine(async (t, bridge) => {
+        const three = h.length === 3;
+        const w = three ? [6, 8, 6] : [8, 8];
+        const row = cs => '|' + cs.map((c, q) => ' ' + c.padEnd(w[q] - 1)).join('|') + '|';
+        const joint = '+' + w.map(n => '-'.repeat(n)).join('+') + '+';
+        const flat = '+' + '-'.repeat(w.reduce((a, b) => a + b, 0) + w.length - 1) + '+';
+        const lines = [joint, row(three ? ['Port', 'Media', 'Mtu'] : ['Port', 'Media']), joint, row(three ? ['1/1', 'copper', '9000'] : ['1/1', 'copper']),
+            flat, row(h), flat, row(three ? ['lo0', 'virt', '1500'] : ['lo0', 'virt']), joint];
+        const samples = [sample('shape', lines)];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await check(bridge, samples, tpl);
+        const out = JSON.stringify(r.samples[0].output);
+        const lit = v => v.replace(/[.*+?^${}()|[\]\\/%]/g, '\\$&');
+        assert.doesNotMatch(out, new RegExp(`"port":"${lit(h[0])}"|"port":"lo0"`), out + '\n' + tpl);
+        assert.equal(r.gate1.passed, false, out + '\n' + tpl);
+    }));
+}
+
+test('a row whose cells are each led by a capital between jointless rules keeps the break: left unmatched (#686, #809 review)', withEngine(async (t, bridge) => {
     // "| Mgmt | Fiber |" is shaped as "| Name | Type |": unmatched, not read.
     const samples = [sample('caps', ['+------+--------+', '| Port | Media  |', '+------+--------+', '| 1/1  | copper |', '+---------------+', '| Mgmt | Fiber  |', '+---------------+', '| 1/2  | copper |', '+------+--------+'])];
     const tpl = gc.heuristicTemplate(samples);

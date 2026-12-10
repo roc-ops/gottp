@@ -215,13 +215,7 @@
     //    other than the header's (NOT_PORT), so an unseen "Portal" or
     //    "Public Key" is read; exclude() stays on other captures, and for
     //    a value of more than four words or 40 characters.
-    // 38: a frame with no inner joints as wide as a "|" table, between
-    //    two of its rows, is no table break when the table's header rule
-    //    has joints, the next rows are over no jointed rule, the run ends
-    //    on a frame at the table's own columns, and (the table's header
-    //    cells each led by a capital) each next row has a cell that is
-    //    not (rowRule, #686): "| Name | Type |" there may head a table.
-    const GENERATOR_VERSION = 'generate-core/38';
+    const GENERATOR_VERSION = 'generate-core/37';
 
     // ------------------------------------------------------------ samples
 
@@ -4455,8 +4449,6 @@
                 // (A header row with no frame under it heads the rows
                 // right under it as a framed one would: unframedHeads.)
                 const framed = (a, b) => b.under === a || block.indexOf(b.rows[0]) > block.indexOf(a.rows[a.rows.length - 1]) + 1;
-                // The "|" and "+" positions of a line.
-                const cols = L => [...L.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
                 // A table break before segment s (after table t's rows):
                 // two frame lines in a row, or a frame whose columns are
                 // not t's.
@@ -4467,48 +4459,9 @@
                     if (s.unframed) return true;
                     const prev = t.rows.length ? t.rows[t.rows.length - 1] : t.header[t.header.length - 1];
                     const between = block.slice(block.indexOf(prev) + 1, block.indexOf(s.rows[0]));
+                    const cols = L => [...L.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
                     const own = cols(t.header[t.header.length - 1]);
                     return between.length >= 2 || between.some(L => cols(L) !== own);
-                };
-                // A row separator with no joints (#686): one frame line
-                // with no "+" or "|" but its two ends, at the ends of the
-                // table's header row ("+---------------+"), between a row
-                // of table t and segment s, when the rule under t's header
-                // has joints (so a border is told from a separator), the
-                // line under s is no rule with joints over more rows (a
-                // header-looking row over one starts a table of its own),
-                // and the run of rows and jointless frames ends on a frame
-                // at the columns of t's rule.
-                const rowRule = (t, s) => {
-                    if (!t.rows.length) return false;
-                    const ends = L => {
-                        const c = cols(L).split(',');
-                        return `${c[0]},${c[c.length - 1]}`;
-                    };
-                    const jointless = L => !!L && isFrame(L) && cols(L).split(',').length === 2 && ends(L) === ends(t.header[t.header.length - 1]);
-                    const between = block.slice(block.indexOf(t.rows[t.rows.length - 1]) + 1, block.indexOf(s.rows[0]));
-                    if (between.length !== 1 || !jointless(between[0])) return false;
-                    const rule = block[block.indexOf(t.header[t.header.length - 1]) + 1];
-                    if (!rule || !isFrame(rule) || cols(rule).split(',').length <= 2) return false;
-                    // (A row after the frame shaped as a header, every
-                    // filled cell led by a capital as the table's own
-                    // header cells are, may head a second table drawn with
-                    // jointless rules: "| Name | Type |" over "| lo0 |
-                    // virt |". It is no row then, #809 review: a break is
-                    // left unmatched, a header read as a row is wrong.)
-                    const capital = L => L.pipeRow.cells.filter(c => c.value !== '').every(c => /^[A-Z]/.test(c.value));
-                    if (!capital(t.header[t.header.length - 1]) || s.rows.some(capital)) return false;
-                    // (The run of jointless frames and rows from here ends
-                    // on a jointed frame at the columns of the table's own
-                    // rule: a second table drawn with jointless rules,
-                    // "| Name | Type |" between them, is no run of rows,
-                    // #809 review. A jointed frame right under s with rows
-                    // after it is a header's rule: a break.)
-                    const own = cols(rule);
-                    let i = block.indexOf(s.rows[s.rows.length - 1]) + 1;
-                    if (block[i] && !jointless(block[i]) && block[i + 1] && block[i + 1].pipeRow) return false;
-                    while (i < block.length && (block[i].pipeRow || jointless(block[i]))) i++;
-                    return i < block.length && cols(block[i]) === own;
                 };
                 // A header needs strong evidence (#683 review): the first
                 // column's header cell is a word (two or more letters, no
@@ -4634,14 +4587,6 @@
                         // that row): both are left unmatched. Else it is
                         // more rows ("| Flash | 512MiB |" between frames).
                         if (table && table.header && s.n === table.n) {
-                            // (A frame with no joints between rows of the
-                            // table, as wide as it, is a row separator, not
-                            // a break, #686: "+---------------+" between
-                            // "| 1/1 | copper |" and "| Mgmt | fiber |".)
-                            if (unsure !== s && rowRule(table, s)) {
-                                table.rows.push(...s.rows);
-                                return;
-                            }
                             if (heads(s, k) && broken(table, s)) {
                                 s.rows.forEach(L => role.set(L, 'header'));
                                 table = { n: s.n, header: s.rows.slice(), rows: [] };
