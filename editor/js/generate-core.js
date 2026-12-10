@@ -215,7 +215,7 @@
     //    other than the header's (NOT_PORT), so an unseen "Portal" or
     //    "Public Key" is read; exclude() stays on other captures, and for
     //    a value of more than four words or 40 characters.
-    const GENERATOR_VERSION = 'generate-core/38';
+    const GENERATOR_VERSION = 'generate-core/39';
 
     // ------------------------------------------------------------ samples
 
@@ -366,6 +366,79 @@
         if (RESERVED.has(n)) n += '_value';
         return n;
     }
+
+    /**
+     * cellName is a table column's name from its header words: snake's,
+     * but a "#" with other words beside it says a number (#804), so it
+     * stays in the name, as the word "nr": "Port #" is "port_nr", "# Ent"
+     * is "nr_ent", never "port" or "ent", another column's name; each "#"
+     * is one ("Port ##" is "port_nr_nr", another column than "Port #"). A
+     * header word that is "nr" (or "nrnr", "nr2"...) takes one more "nr"
+     * ("Port Nr" is "port_nrnr"), so a name word "nr" comes from a "#"
+     * only: no "Port No", "Num Ent" or "Port Nr" beside it, in its header
+     * or another sample's, shares its name (#804 review). A lone "#"
+     * names nothing.
+     */
+    function cellName(words) {
+        const t = words.join(' ');
+        if (!/[A-Za-z0-9]/.test(t)) return snake(t);
+        const own = t.replace(/[A-Za-z0-9]+/g, w => (/^(?:nr)+\d*$/i.test(w) ? 'nr' + w : w));
+        return snake(own.replace(/#/g, ' nr '));
+    }
+
+    /**
+     * columnNames gives a table's columns their names from base names
+     * (cellName's, or "colN"), a "_<k>" after a name taken. Columns whose
+     * "#" names clash in one header ("Port#" and "Port #") are told apart
+     * by spelling, in every header of the run: each spelling of that name
+     * takes its own "_nr<k>" ("port_nr_nr1" for "Port#", "port_nr_nr2"
+     * for "Port #"), which no header word gives (cellName). So no other
+     * sample's "Port #" or "Port#" lines up with the wrong one (#804
+     * review). spells: each column's header words, as written.
+     */
+    const fromMark = n => /(?:^|_)nr(?:_|$)/.test(n);
+    // (Per heuristicTemplate run: clash, name -> Map(spelling -> k); plain,
+    // names given with no "_nr<k>"; together, pairs of names, one from a
+    // "#", of columns side by side in one header; renamed, such pairs
+    // renamesInPlace let one sample's column take from another's.
+    // heuristicTemplate builds again when a name in plain clashed later,
+    // or a pair renamed turned out to be two columns.)
+    let markNames = null;
+    function columnNames(bases, spells) {
+        const count = new Map();
+        bases.forEach(b => count.set(b, (count.get(b) || 0) + 1));
+        const local = new Map();
+        const used = new Set();
+        const kOf = (b, sp) => {
+            const m = markNames ? markNames.clash : local;
+            if (!m.has(b)) m.set(b, new Map());
+            const ks = m.get(b);
+            if (!ks.has(sp)) ks.set(sp, ks.size + 1);
+            return ks.get(sp);
+        };
+        if (markNames) {
+            bases.forEach((b, i) => {
+                if (count.get(b) > 1 && fromMark(b)) kOf(b, spells[i]);
+            });
+        }
+        const names = bases.map((b, i) => {
+            let base = b;
+            if (fromMark(b)) {
+                if ((markNames && markNames.clash.has(b)) || count.get(b) > 1) base = `${b}_nr${kOf(b, spells[i])}`;
+                else if (markNames) markNames.plain.add(b);
+            }
+            let name = base;
+            for (let k = 2; used.has(name); k++) name = `${base}_${k}`;
+            used.add(name);
+            return name;
+        });
+        if (markNames) names.forEach(x => names.forEach(y => x !== y && (fromMark(x) || fromMark(y)) && markNames.together.add(`${x}\u0000${y}`)));
+        return names;
+    }
+    const spellOf = words => (words || []).join(' ').toLowerCase();
+
+    /** bareMark: a header word that is "#" only, which names no column of its own. */
+    const bareMark = w => /^#+$/.test(w);
 
     function plural(n) {
         // A name ending in "s" stays as it is (as before: "mac_address");
@@ -1993,12 +2066,19 @@
         headers.forEach((h, line) => headerCells(h).forEach(cell => {
             const over = cols.filter(c => overlap(cell, c) > 0);
             if (over.length === 1) take(over[0], cell.words.map(w => w.text).join(' '), line);
-            else if (over.length === 0) orphans.push({ span: cell, text: cell.words.map(w => w.text).join(' '), line });
+            else if (over.length === 0) {
+                if (!bareMark(cell.text)) orphans.push({ span: cell, text: cell.words.map(w => w.text).join(' '), line });
+            }
             else {
+                let prev = null;
                 cell.words.forEach(w => {
+                    // (A bare "#" after a word is that word's: "Port # Vlan"
+                    // is "port_nr" and "vlan", whatever is under the "#",
+                    // #804 review.)
+                    if (bareMark(w.text) && prev) return take(prev, w.text, line);
                     const o = over.filter(c => overlap(w, c) > 0);
-                    if (o.length) take(o.reduce((a, b) => (overlap(w, b) > overlap(w, a) ? b : a)), w.text, line);
-                    else orphans.push({ span: w, text: w.text, line });
+                    if (o.length) take((prev = o.reduce((a, b) => (overlap(w, b) > overlap(w, a) ? b : a))), w.text, line);
+                    else if (!bareMark(w.text)) orphans.push({ span: w, text: w.text, line });
                 });
             }
         }));
@@ -2207,16 +2287,25 @@
                 const c = over.length <= 1 ? over[0] || nearest(h, cols).c : null;
                 const names = namesOver(h, headers[0], drop);
                 if (c) c.words.push(...names.map(w => w.text));
-                else names.forEach(w => (cols.find(col => overlap(w, col) > 0) || nearest(w, over).c).words.push(w.text));
+                else {
+                    let prev = null;
+                    names.forEach(w => {
+                        // (A bare "#" after a word is that word's: "Port #
+                        // Vlan" is "port_nr" and "vlan", whatever is under
+                        // the "#"; one before any word, over no data, names
+                        // nothing, #804 review.)
+                        if (bareMark(w.text) && prev) return prev.words.push(w.text);
+                        const on = cols.find(col => overlap(w, col) > 0);
+                        if (!on && bareMark(w.text)) return;
+                        prev = on || nearest(w, over).c;
+                        prev.words.push(w.text);
+                    });
+                }
             });
         }
-        const used = new Set();
+        const names = columnNames(cols.map((c, i) => (c.words && cellName(c.words)) || `col${i + 1}`), cols.map(c => spellOf(c.words)));
         cols.forEach((c, i) => {
-            let name = (c.words && snake(c.words.join(' '))) || `col${i + 1}`;
-            const base = name;
-            for (let k = 2; used.has(name); k++) name = `${base}_${k}`;
-            used.add(name);
-            c.name = name;
+            c.name = names[i];
         });
         // Rows of one word per column take them in order: a short value's
         // next word can start under a longer value of another row.
@@ -2717,13 +2806,9 @@
             cols = headerSpans(H, rows, rule, split);
             sliced = rows.map(r => sliceRow(r, cols));
         }
-        const used = new Set();
+        const names = columnNames(cols.map((c, i) => cellName(c.words) || `col${i + 1}`), cols.map(c => spellOf(c.words)));
         cols.forEach((c, i) => {
-            let name = snake(c.words.join(' ')) || `col${i + 1}`;
-            const base = name;
-            for (let k = 2; used.has(name); k++) name = `${base}_${k}`;
-            used.add(name);
-            c.name = name;
+            c.name = names[i];
         });
         const wide = new Set();
         const doubt = doubtOf(sliced, cols);
@@ -4855,9 +4940,9 @@
             return [ps[k], ps[k + 1]];
         };
         const bottom = head ? head.filter(L => L.pipeRow.cells.length === n).pop() : null;
-        const names = [];
+        const bases = [];
+        const spells = [];
         const raw = new Set();
-        const used = new Set();
         for (let k = 0; k < n; k++) {
             let words = [];
             if (bottom) {
@@ -4873,8 +4958,10 @@
                 if (words.length && words.every(w => /^[\d ]+$/.test(w))) raw.add(k);
                 words = words.filter(w => /[A-Za-z]/.test(w));
             }
-            names.push(freeName(used, snake(words.join(' ')) || `col${k + 1}`));
+            bases.push(cellName(words) || `col${k + 1}`);
+            spells.push(spellOf(words));
         }
+        const names = columnNames(bases, spells);
         const g = newGroup(groupName(ctx, plural(names[0])), true);
         const parts = names.map((name, k) => (raw.has(k) ? { name: uniqueNameOnce(g, name), type: 're', re: '[^\\x7c]*' } : pipeCapture(uniqueNameOnce(g, name), rows.map(L => cellOf(L, k)).filter(Boolean))));
         rows.forEach(L => {
@@ -7186,6 +7273,14 @@
         // (A renamed cell is a near-synonym of the one it renames, #763:
         // "Main IP" and "Primary IP"; "Proto" and "Media" are two columns.)
         if (other.some(([x, w]) => !nearSynonyms(x, w))) return false;
+        // (Never a "#" column for one beside it in another header: with
+        // "Port # | Port No" in one sample, "Port #" and "Port No" are two
+        // columns in every sample, #804 review 3.)
+        if (markNames) {
+            const pairs = ca.names.map((n, k) => `${n}\u0000${cb.names[k]}`).filter((key, k) => ca.names[k] !== cb.names[k] && (fromMark(ca.names[k]) || fromMark(cb.names[k])));
+            if (pairs.some(key => markNames.together.has(key))) return false;
+            pairs.forEach(key => markNames.renamed.add(key));
+        }
         const kinds = (c, n) => {
             const out = new Set();
             c.rows.forEach(r => {
@@ -7267,8 +7362,11 @@
     // Units that count, or rate, what a direction word's column may count
     // otherwise (#796): "Rx" may be packets, so "Rx Bytes", "Rx bps" and
     // "Tx pps" are other columns.
-    const COUNT_UNIT = /^(?:[kmgt]?(?:bits?|bytes?|bps)|kb|mb|gb|tb|[kmg]?pps|[a-z]+\/[a-z]+)$/i;
-    const DIRECTION = new Set(['in', 'out']);
+    // (Words come from "_"-split names, so no unit here holds a "/".)
+    const COUNT_UNIT = /^(?:[kmgt]?(?:bits?|bytes?|bps)|kb|mb|gb|tb|[kmg]?pps)$/i;
+    // ("Up" and "Down" too, #804: "Up" may be a rate in packets, so "Up
+    // Kbps" and "Down (kbps)" are other columns.)
+    const DIRECTION = new Set(['in', 'out', 'up', 'down']);
 
     /**
      * sameReading: line b reads raw as line a does, or less: each value b
@@ -7299,8 +7397,14 @@
         const less = (n, m) => {
             const wn = words(n);
             const wm = words(m);
-            if (!wn.every(w => wm.includes(w))) return false;
-            return wm.every(w => wn.includes(w) || unit(w, wm)) || nearSynonyms(wn.join(' '), wm.join(' '));
+            // (Words counted: "port_nr" for "port_nr_nr" drops an "nr",
+            // "Port #" for "Port ##", another column, #804 review.)
+            const left = [...wm];
+            if (!wn.every(w => {
+                const k = left.indexOf(w);
+                return k >= 0 && left.splice(k, 1);
+            })) return false;
+            return left.every(w => unit(w, wm)) || nearSynonyms(wn.join(' '), wm.join(' '));
         };
         return [...y].every(([n, v]) => [...x].some(([m, u]) => u === v && (strict ? n === m : less(n, m))));
     }
@@ -8006,7 +8110,7 @@
             const words = tokensOf(expandTabs(head.raw));
             const span = { start: toks[s0].start, end: toks[s1 - 1].end };
             const over = words.filter(w => overlap(w, span) > 0).map(w => w.text);
-            if (part(snake(over.join(' ')), names[k])) return true;
+            if (part(cellName(over), names[k])) return true;
         }
         const x = [...cellSpan].find(([, [c0, c1]]) => c0 <= s0 && s1 <= c1);
         if (!x) return false;
@@ -11019,6 +11123,27 @@
     }
 
     function heuristicTemplate(samples, opts = {}) {
+        // (Again when "#" names clashed in a header after a header of
+        // another sample had taken that name plainly, or a "#" column was
+        // renamed to one it sits beside elsewhere, columnNames.)
+        markNames = { clash: new Map(), plain: new Set(), together: new Set(), renamed: new Set() };
+        try {
+            let out = heuristicOnce(samples, opts);
+            // (Each build only adds to clash and together: a few builds at
+            // most.)
+            for (let pass = 0; pass < 3; pass++) {
+                if (![...markNames.plain].some(n => markNames.clash.has(n)) && ![...markNames.renamed].some(k => markNames.together.has(k))) break;
+                markNames.plain = new Set();
+                markNames.renamed = new Set();
+                out = heuristicOnce(samples, opts);
+            }
+            return out;
+        } finally {
+            markNames = null;
+        }
+    }
+
+    function heuristicOnce(samples, opts) {
         const list = normalizeSamples(samples);
         let built;
         budget = { steps: 0, limit: opts.simBudget === undefined ? SIM_BUDGET : opts.simBudget, cache: new Map(), out: false };
