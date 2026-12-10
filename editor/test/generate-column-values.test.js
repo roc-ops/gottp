@@ -93,13 +93,14 @@ test('two samples whose headers hold the same words in other places: each column
 }));
 
 test('a header of other words over a column renamed by place still takes its own name: only the same words in other places map by word (#693)', withEngine(async (t, bridge) => {
-    // B renames "Vlan" "VLAN-ID" in the same place: still one column.
+    // B renames "Vlan" "VLAN No" in the same place: still one column.
+    // ("VLAN-ID" is another column since #796.)
     const samples = [sample('a', [
         'Port      Speed   Duplex  Vlan',
         'Gi0/1     1000    full    10',
         'Gi0/2     100     half    20',
     ]), sample('b', [
-        'Port      Speed   Duplex  VLAN-ID',
+        'Port      Speed   Duplex  VLAN No',
         'Gi0/4     1000    full    40',
         'Gi0/5     100     half    50',
     ])];
@@ -521,10 +522,10 @@ test('a unit in a header cell never renames: Mins against Secs, Age(min) against
 
 // (Since #792, a name of more words is less said only when the words
 // added are a unit or the names are near-synonyms: "poe_priority" is no
-// lesser reading of "poe_voltage_poe_priority", whose cell adds
-// "POE-VOLTAGE", so gate 1 fails here; it may never pass with a value
-// other than a priority. An owner call on the #792 PR.)
-test('a second header with an extra empty column never reads its rows with a wrong value (#753 review 2, #792, poe print)', withEngine(async (t, bridge) => {
+// lesser reading of "poe_voltage_poe_priority". Since #796 the joined
+// name "POE-VOLTAGE", with no data under it, is a header column of its
+// own, so the column keeps "POE-PRIORITY" and gate 1 passes again.)
+test('a second header with an extra empty column never reads its rows with a wrong value (#753 review 2, #792, #796, poe print)', withEngine(async (t, bridge) => {
     const samples = [sample('a', [
         ' # NAME                                                                                 POE-OUT   POE-PRIORITY POWER-CYCLE-PING-ENABLED POWER-CYCLE-INTERVAL',
         ' 0 port2                                                                                auto-on             10 no                       none',
@@ -539,7 +540,7 @@ test('a second header with an extra empty column never reads its rows with a wro
     ])];
     const tpl = gc.heuristicTemplate(samples);
     const r = await run(bridge, samples, tpl);
-    if (!r.gate1.passed) return;
+    assert.equal(r.gate1.passed, true, `${tpl}\n${JSON.stringify(r.gate1.failures).slice(0, 400)}`);
     // (Each record is its own row's, matched by name, whatever group it
     // is under: every field there, the priority under either name, the
     // "#" under the one name left.)

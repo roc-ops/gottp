@@ -208,7 +208,7 @@
     //    on a known list (CONSONANT_FORM: "Dplx", "Pkts", "Cnt"; not
     //    "Mdl" for "Module", "Rts" for "Rates"), and "Pri", "Rem", "Cur"
     //    and "Next" are in no side-word family (#793).
-    const GENERATOR_VERSION = 'generate-core/35';
+    const GENERATOR_VERSION = 'generate-core/36';
 
     // ------------------------------------------------------------ samples
 
@@ -2058,6 +2058,22 @@
         return out;
     }
 
+    /**
+     * namesOver is the words of header cell h that name a column (#796):
+     * all of them, but in a cell of joined names one space apart
+     * ("POE-VOLTAGE POE-PRIORITY POWER-CYCLE-INTERVAL"), a name no row
+     * has data under is a header column of its own with no data, which
+     * gives no variable (no "poe_voltage_poe_priority"). A cell of plain
+     * words is one name, data under all of it or not: "Native Vlan" over
+     * right-aligned numbers is never "vlan".
+     */
+    const JOINED_NAME = /^[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+$/;
+    function namesOver(h, cols) {
+        if (h.words.length < 2 || !h.words.every(w => JOINED_NAME.test(w.text))) return h.words;
+        const kept = h.words.filter(w => cols.some(c => overlap(w, c) > 0));
+        return kept.length ? kept : h.words;
+    }
+
     function tableColumns(header, rows, rule) {
         // A tab inside a row ("interface1\t connected") lines its next
         // word up with the column as a terminal shows it: the columns are
@@ -2146,8 +2162,9 @@
             cells.forEach(h => {
                 const over = cols.filter(c => overlap(h, c) > 0);
                 const c = over.length <= 1 ? over[0] || nearest(h, cols).c : null;
-                if (c) c.words.push(...h.words.map(w => w.text));
-                else h.words.forEach(w => (cols.find(col => overlap(w, col) > 0) || nearest(w, over).c).words.push(w.text));
+                const names = namesOver(h, cols);
+                if (c) c.words.push(...names.map(w => w.text));
+                else names.forEach(w => (cols.find(col => overlap(w, col) > 0) || nearest(w, over).c).words.push(w.text));
             });
         }
         const used = new Set();
@@ -6932,20 +6949,24 @@
      * with another reading is in no family (#793): "Pri" may be priority
      * ("pri=100/110" in "show standby brief"), "Rem" remaining, "Cur"
      * a reading now, where "Current" may be a bias current in mA, and
-     * "Next" a next hop, no "New".
+     * "Next" a next hop, no "New". Nor "Upstream" (in cable output a
+     * channel, no remote end) or "Loc" (a location), #796; and words of
+     * one side but another sense are families of their own (#796): "Prev"
+     * and "Old", "End" and "Last", "Start" and "First", "Hi" and
+     * "Upper", "Lo" and "Lower", "To" and "Dst", "From" and "Src".
      */
     const SIDE_WORD = new Map(Object.entries({
         in: 'in', input: 'in', inbound: 'in', ingress: 'in', rx: 'in', rcv: 'in', rcvd: 'in', rcd: 'in', recv: 'in', receive: 'in', received: 'in',
         out: 'out', output: 'out', outbound: 'out', egress: 'out', tx: 'out', xmit: 'out', xmt: 'out', transmit: 'out', transmitted: 'out', send: 'out', sent: 'out', snt: 'out',
-        src: 'src', source: 'src', from: 'src',
-        dst: 'dst', dest: 'dst', destination: 'dst', to: 'dst',
-        local: 'local', loc: 'local', near: 'local', self: 'local', own: 'local',
-        remote: 'remote', rmt: 'remote', far: 'remote', peer: 'remote', neighbor: 'remote', neighbour: 'remote', nbr: 'remote', partner: 'remote', upstream: 'remote',
+        src: 'src', source: 'src', from: 'from',
+        dst: 'dst', dest: 'dst', destination: 'dst', to: 'to',
+        local: 'local', near: 'local', self: 'local', own: 'local',
+        remote: 'remote', rmt: 'remote', far: 'remote', peer: 'remote', neighbor: 'remote', neighbour: 'remote', nbr: 'remote', partner: 'remote',
         up: 'up', down: 'down',
         min: 'min', minimum: 'min', max: 'max', maximum: 'max', avg: 'avg', average: 'avg', mean: 'avg',
-        low: 'low', lo: 'low', lower: 'low', high: 'high', hi: 'high', upper: 'high',
-        first: 'first', start: 'first', begin: 'first', last: 'last', end: 'last',
-        old: 'old', prev: 'old', previous: 'old', new: 'new', current: 'cur',
+        low: 'low', lo: 'low', lower: 'lower', high: 'high', hi: 'high', upper: 'upper',
+        first: 'first', start: 'start', begin: 'start', last: 'last', end: 'end',
+        old: 'old', prev: 'prev', previous: 'prev', new: 'new', current: 'cur',
         admin: 'admin', administrative: 'admin', oper: 'oper', operational: 'oper',
         inner: 'inner', inside: 'inner', outer: 'outer', outside: 'outer',
         primary: 'primary', main: 'primary', secondary: 'secondary', sec: 'secondary', backup: 'secondary', standby: 'secondary',
@@ -6977,7 +6998,7 @@
     const SHORT_FORM = new Map(Object.entries({
         addr: 'address', proto: 'protocol', prot: 'protocol', state: 'status',
         intf: 'interface', iface: 'interface', desc: 'description', descr: 'description',
-        prio: 'priority', ver: 'version', encap: 'encapsulation',
+        prio: 'priority', ver: 'version', encap: 'encapsulation', len: 'length',
     }));
 
     // Endings that make another form of a word (#786): a plural ("es"), a
@@ -7034,7 +7055,8 @@
      * "Port #" and "Port No"), or one abbreviates the other ("Proto" and
      * "Protocol", "State" and "Status"). A shared word is enough only when
      * no other word is left in either cell, or the words left are "No"
-     * or "ID" ("VLAN" and "VLAN-ID"); a shared "No" or "ID" with another
+     * ("Port" and "Port #"; not "ID", #796: "Port" and "Port ID" are two
+     * columns, and so are "VLAN" and "VLAN-ID"); a shared "No" or "ID" with another
      * word left is not (#775): "Native Vlan" and "Voice Vlan", "RxPkts"
      * and "RxBytes", "CRC Errors" and "Frame Errors" (#774 review), "Seq
      * No" and "Ack No", "RingNo" and "BridgeNo" (#775) are two columns.
@@ -7046,8 +7068,9 @@
     function nearSynonyms(a, b) {
         const wa = cellWords(a);
         const wb = cellWords(b);
-        const same = (x, y) => x === y || (SIDE_WORD.has(x) ? SIDE_WORD.get(x) === SIDE_WORD.get(y) :
-            !SIDE_WORD.has(y) && (abbreviates(x, y) || abbreviates(y, x)));
+        // (An "ID" and a "No" name one number: "Vlan ID" and "VLAN No".)
+        const same = (x, y) => x === y || (x === 'id' && y === 'no') || (x === 'no' && y === 'id') ||
+            (SIDE_WORD.has(x) ? SIDE_WORD.get(x) === SIDE_WORD.get(y) : !SIDE_WORD.has(y) && (abbreviates(x, y) || abbreviates(y, x)));
         const left = [...wb];
         const lone = [];
         let shared = 0;
@@ -7063,8 +7086,10 @@
         if (lone.some(w => SIDE_WORD.has(w))) return false;
         // (A shared "No" or "ID" says nothing of what is numbered: with
         // another word left, "Seq No" and "Ack No", "Area ID" and "Router
-        // ID", "VlanNo" and "PortNo" are two columns, #775.)
-        const generic = w => w === 'no' || w === 'id';
+        // ID", "VlanNo" and "PortNo" are two columns, #775. A lone "ID" is
+        // another column too, #796: "Port" and "Port ID", "Local Port"
+        // and "Local Port Id"; a lone "No" is not: "Port #" and "Port".)
+        const generic = w => w === 'no';
         if (shared) return !lone.some(w => !generic(w));
         const ja = wa.join('');
         const jb = wb.join('');
@@ -7183,11 +7208,17 @@
         return out;
     }
 
+    // Units that count what a direction word's column may count otherwise
+    // (#796): "Rx" may be packets, so "Rx Bytes" is another column.
+    const COUNT_UNIT = /^(?:[kmgt]?(?:bits?|bytes?)|kb|mb|gb|tb)$/i;
+    const DIRECTION = new Set(['in', 'out']);
+
     /**
      * sameReading: line b reads raw as line a does, or less: each value b
      * reads, a reads too, under a name of the same words or more that
      * adds only a unit ("age" for a's "age_min" is less said, not wrong)
-     * or is a near-synonym of it ("vlan" for "vlan_id"). "age_min" for
+     * or is a near-synonym of it ("proto" for "protocol"; not "rx" for
+     * "rx_bytes", nor "port" for "port_id", #796). "age_min" for
      * "age", or "speed" for "duplex", is wrong, and so is "port" for
      * "remote_port" (a word that says a side, #763) and "prefix" for
      * "prefix_len": a word added is another column (#792), so a line of
@@ -7203,12 +7234,15 @@
         const words = n => n.split('_').filter(w => w && !/^\d+$/.test(w));
         // (Less said drops no word but a unit, or one nearSynonyms lets
         // go: never a word that says a side, "port" for "Remote Port",
-        // #763, nor another word, "prefix" for "Prefix Len", #792.)
+        // #763, nor another word, "prefix" for "Prefix Len", #792. A
+        // count unit after a direction word is no unit, #796: "Rx" may
+        // count packets, so "rx" for "Rx Bytes" is another column.)
+        const unit = (w, ws) => UNIT_WORD.test(w) && !(COUNT_UNIT.test(w) && ws.some(x => DIRECTION.has(SIDE_WORD.get(x))));
         const less = (n, m) => {
             const wn = words(n);
             const wm = words(m);
             if (!wn.every(w => wm.includes(w))) return false;
-            return wm.every(w => wn.includes(w) || UNIT_WORD.test(w)) || nearSynonyms(wn.join(' '), wm.join(' '));
+            return wm.every(w => wn.includes(w) || unit(w, wm)) || nearSynonyms(wn.join(' '), wm.join(' '));
         };
         return [...y].every(([n, v]) => [...x].some(([m, u]) => u === v && (strict ? n === m : less(n, m))));
     }

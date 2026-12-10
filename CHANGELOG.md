@@ -4,6 +4,15 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- **Generate: fewer header renames that could pass gate 1 with another column's values (`generate-core/36`)** ([#796](https://github.com/roc-ops/gottp/issues/796)). Two samples whose headers differ in one cell at the same widths now keep these as two columns, so gate 1 fails instead of passing with one column's values under the other's name:
+  - side words with a second reading, or with a different sense: `Upstream` (a channel in cable output) and `Loc` (a location) are no longer side words, and `Prev`/`Old`, `End`/`Last`, `Start`/`First`, `Hi`/`Upper`, `Lo`/`Lower`, `To`/`Dst` and `From`/`Src` are no longer one family;
+  - a count unit after a direction word: `Rx` and `Rx Bytes`, `In` and `In Bytes` (`Rx` may count packets);
+  - `X` and `X ID`: `Port` and `Port ID`, `Local Port` and `Local Port Id`, `VLAN` and `VLAN-ID`. `X No` and `X ID` (`Vlan ID`, `VLAN No`) still rename.
+- **Generate: `Len` renames to `Length`** (`Prefix Len` and `Prefix Length` are one column) ([#796](https://github.com/roc-ops/gottp/issues/796)).
+- **Generate: a joined header name with no data under it is no longer glued to the next name** ([#796](https://github.com/roc-ops/gottp/issues/796)). In a header like `POE-OUT   POE-VOLTAGE POE-PRIORITY`, the empty `POE-VOLTAGE` column gives no variable and the next column keeps its name `poe_priority`, so MikroTik `interface ethernet poe print` passes gate 1 again. A cell of plain words (`Native Vlan`) is still one name.
+
 ## [v0.4.0] - 2026-12-10
 
 v0.4 turns gottp from a template engine into a way to keep parsers you can trust. A **parser library** holds one folder per platform and command, with the real `show` output it was built from (samples), the output a person approved for each, and a YANG schema for the result. Every parser is checked against its samples: **gate 1** says every line of the sample was read and every value reached the output, **gate 2** says every value fits the schema, and the output must match what a person approved. The new **`gottp` command** runs those checks in a terminal or CI, adds samples, approves output, scans for data that could identify a network (the sample guard) and anonymizes it, and exports schema bundles. **`gottp mcp`** lets an LLM (Claude, Copilot, Cursor or another MCP client) read, write and fix parsers, while saving, approving and anything that could leak device data stay with a person. A parser can be checked against its own inferred schema or **bound to a standard YANG model** (OpenConfig, IETF or a vendor's native modules). In the browser editor, the new **Library** panel opens, tests, approves and saves a library, and **Generate** writes a template from your samples with a built-in heuristic, a model in the browser or a model server on your own computer. On the engine side, more templates give Python TTP 0.10.1's results; see Breaking changes.

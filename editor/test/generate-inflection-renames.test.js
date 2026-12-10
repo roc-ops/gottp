@@ -106,10 +106,10 @@ test('no near-synonyms: a shared stem, two forms of one word, a cut-short word o
     }
 });
 
-test('still near-synonyms: a known short form, a consonant form, a known rename, a lone "ID", one family (#786 guard)', () => {
+test('still near-synonyms: a known short form, a consonant form, a known rename, a lone "No", one family (#786 guard)', () => {
     for (const [a, b] of [
         ['Proto', 'Protocol'], ['Dplx', 'Duplex'], ['Cnt', 'Count'], ['State', 'Status'], ['Pkts', 'Packets'], ['Rcvd', 'Received'],
-        ['VLAN', 'VLAN-ID'], ['Main IP', 'Primary IP'], ['Addr', 'Address'], ['Port State', 'Port Status'],
+        ['VLAN', 'VLAN No'], ['Main IP', 'Primary IP'], ['Addr', 'Address'], ['Port State', 'Port Status'],
         ['Intf', 'Interface'], ['Iface', 'Interface'], ['Descr', 'Description'], ['Prio', 'Priority'], ['Ver', 'Version'], ['Prot', 'Protocol'],
         ['Encap', 'Encapsulation'], ['Pwr', 'Power'], ['Msg', 'Message'], ['Avg', 'Average'], ['Dest', 'Destination'],
     ]) {
@@ -139,7 +139,7 @@ for (const [ca, cb, va, vb] of [
     ['State ', 'Status', ['open', 'shut'], ['shut', 'open']],
     ['Pkts   ', 'Packets', ['1200', '3400'], ['5600', '7800']],
     ['Rcvd    ', 'Received', ['1200', '3400'], ['5600', '7800']],
-    ['VLAN   ', 'VLAN-ID', ['10', '20'], ['30', '40']],
+    ['VLAN   ', 'VLAN No', ['10', '20'], ['30', '40']],
     ['Main IP   ', 'Primary IP', ['192.0.2.1', '192.0.2.2'], ['198.51.100.1', '198.51.100.2']],
 ]) {
     test(`a one-cell rename at the same widths to an abbreviation or known rename is still one column: ${ca.trim()} and ${cb.trim()} (#786 guard)`, withEngine(async (t, bridge) => {

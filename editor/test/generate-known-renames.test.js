@@ -107,7 +107,7 @@ test('still near-synonyms: a known consonant form and its plural, a known short 
     for (const [a, b] of [
         ['Dplx', 'Duplex'], ['Pkts', 'Packets'], ['Pkt', 'Packet'], ['Rcvd', 'Received'], ['Cnt', 'Count'], ['Pwr', 'Power'], ['Msg', 'Message'],
         ['Msgs', 'Messages'], ['Tmr', 'Timer'], ['Grp', 'Group'], ['Grps', 'Groups'], ['Tbl', 'Table'], ['Hlo', 'Hello'], ['Srvc', 'Service'],
-        ['Proto', 'Protocol'], ['State', 'Status'], ['Addr', 'Address'], ['VLAN', 'VLAN-ID'], ['Main IP', 'Primary IP'],
+        ['Proto', 'Protocol'], ['State', 'Status'], ['Addr', 'Address'], ['VLAN', 'VLAN No'], ['Main IP', 'Primary IP'],
         ['Intf', 'Interface'], ['Desc', 'Description'], ['Rx Pkts', 'Rx Packets'],
     ]) {
         assert.equal(nearSynonyms(a, b), true, `${a} / ${b}`);
@@ -137,7 +137,7 @@ for (const [ca, cb, va, vb] of [
     ['Pkts   ', 'Packets', ['1200', '3400'], ['5600', '7800']],
     ['Rcvd    ', 'Received', ['1200', '3400'], ['5600', '7800']],
     ['Addr    ', 'Address', ['192.0.2.1', '192.0.2.2'], ['198.51.100.1', '198.51.100.2']],
-    ['VLAN   ', 'VLAN-ID', ['10', '20'], ['30', '40']],
+    ['VLAN   ', 'VLAN No', ['10', '20'], ['30', '40']],
     ['Main IP   ', 'Primary IP', ['192.0.2.1', '192.0.2.2'], ['198.51.100.1', '198.51.100.2']],
     ['Intf      ', 'Interface', ['Gi0/1', 'Gi0/2'], ['Gi1/1', 'Gi1/2']],
     ['Desc        ', 'Description', ['uplink', 'core'], ['spare', 'edge']],

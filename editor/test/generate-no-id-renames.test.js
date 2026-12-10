@@ -95,9 +95,9 @@ test('no near-synonyms: cells sharing only "No" or "ID", or one letter short of 
     }
 });
 
-test('still near-synonyms: a lone "No" or "ID" apart, one family, a real abbreviation (#775 guard)', () => {
+test('still near-synonyms: a lone "No" apart, an "ID" for a "No", one family, a real abbreviation (#775, #796 guard)', () => {
     for (const [a, b] of [
-        ['Main IP', 'Primary IP'], ['VLAN', 'VLAN-ID'], ['Vlan', 'Vlan No'], ['Port #', 'Port No'], ['Vlan ID', 'VLAN No'],
+        ['Main IP', 'Primary IP'], ['VLAN', 'VLAN #'], ['Vlan', 'Vlan No'], ['Port #', 'Port No'], ['Vlan ID', 'VLAN No'],
         ['Proto', 'Protocol'], ['Dplx', 'Duplex'], ['State', 'Status'], ['Pkts', 'Packets'], ['Cnt', 'Count'], ['Rcvd', 'Received'],
     ]) {
         assert.equal(nearSynonyms(a, b), true, `${a} / ${b}`);
@@ -116,7 +116,7 @@ for (const [ca, cb, va, vb] of SPLIT) {
 }
 
 for (const [ca, cb, va, vb] of [
-    ['VLAN   ', 'VLAN-ID', ['10', '20'], ['30', '40']],
+    ['VLAN   ', 'VLAN No', ['10', '20'], ['30', '40']],
     ['Proto   ', 'Protocol', ['tcp', 'udp'], ['udp', 'tcp']],
     ['Dplx  ', 'Duplex', ['full', 'half'], ['half', 'full']],
     ['State ', 'Status', ['open', 'shut'], ['shut', 'open']],
