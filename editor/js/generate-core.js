@@ -2373,8 +2373,9 @@
      *
      * - A row with as many chunks as there are columns has one chunk per
      *   column, in order, when each chunk sits over its own column (the
-     *   one it overlaps most, or the nearest). Otherwise it is read as
-     *   below, and its reading is in doubt (cells.doubt, #513).
+     *   one it overlaps most, or the nearest) and no chunk has a word
+     *   over another column only (#801). Otherwise it is read as below,
+     *   and its reading is in doubt (cells.doubt, #513).
      * - Otherwise each word belongs to the column whose header it overlaps
      *   most; a word under no header word belongs with the chunk's words
      *   before it, or, before the chunk's first word under one, to the
@@ -2407,8 +2408,13 @@
             });
             return b >= 0 ? b : cols.indexOf(nearest(span, cols).c);
         };
+        // (A chunk with a word over another column only, a column holding
+        // its own chunk, is two values in that column, not one cell:
+        // "33       8 down" under "RX-PKTS TX-PKTS" read as one column,
+        // and "STATE", is no state "8 down", #801.)
+        const straddles = (ch, k) => ch.length > 1 && ch.some(t => overlap(t, cols[k]) === 0 && cols.some((c, j) => j !== k && overlap(t, c) > 0));
         if (chunks.length === n) {
-            if (chunks.every((c, k) => over(c) === k)) {
+            if (chunks.every((c, k) => over(c) === k && !straddles(c, k))) {
                 chunks.forEach((c, k) => {
                     cells[k] = [c];
                 });
@@ -7422,20 +7428,37 @@
         // order with one renamed at most (renamesInPlace; #513: never by count
         // alone).
         // Under the same header line, its words where the first sample's
-        // are, a column named from other header words than the first
-        // sample's column in its place is another column (#801): "RX-PKTS
-        // TX-PKTS STATE" one space apart, over RX values in one sample
-        // ("rx_pkts") and TX values in the other ("rx_pkts_tx_pkts"), is no
-        // rename, and its rows keep their names. (A column under no header
-        // word, "col3", still takes the first's; so does a header that
-        // moved, whose words a column's values may meet otherwise, #594.)
+        // are, a sample whose rows leave a header word empty that the
+        // first sample's rows fill, and whose columns are named from other
+        // header words than the first's in their places, has other columns
+        // (#801): "RX-PKTS TX-PKTS STATE" one space apart, over RX values
+        // in one sample ("rx_pkts") and TX values in the other
+        // ("rx_pkts_tx_pkts"), is no rename, and its rows keep their names.
+        // (A column under no header word, "col3", still takes the first's;
+        // so do rows of every column, whatever their alignment, and a
+        // header that moved, whose words a column's values may meet
+        // otherwise, #594.)
         const sameLine = (a, b) => a && b && a.raw.trimEnd() === b.raw.trimEnd();
         const fallback = n => /^col\d+(?:_\d+)?$/.test(n);
+        // filled(c, H): H's word indexes some row of c has a word over.
+        const filled = (c, H) => {
+            const out = new Set();
+            tokensOf(H.raw).forEach((w, k) => c.rows.some(r => r.line.tokens.some(x => overlap(w, x) > 0)) && out.add(k));
+            return out;
+        };
+        const otherColumns = (c, i) => {
+            const H = headOf(t.instances[0]);
+            if (!header || !sameLine(H, headOf(t.instances[i + 1]))) return false;
+            if (!c.names.some((n, k) => n !== cols[0].names[k] && !fallback(n) && !fallback(cols[0].names[k]))) return false;
+            const words = tokensOf(H.raw).length;
+            if (c.rows.every(r => r.line.tokens.length >= words)) return false;
+            const mine = filled(c, H);
+            return [...filled(cols[0], H)].some(k => !mine.has(k));
+        };
         cols.slice(1).forEach((c, i) => {
             if (c.names.length !== cols[0].names.length) return;
             if (header && !renamesInPlace(headOf(t.instances[0]), headOf(t.instances[i + 1]), cols[0], c)) return;
-            if (header && sameLine(headOf(t.instances[0]), headOf(t.instances[i + 1])) &&
-                c.names.some((n, k) => n !== cols[0].names[k] && !fallback(n) && !fallback(cols[0].names[k]))) return;
+            if (otherColumns(c, i)) return;
             const to = new Map(c.names.map((n, k) => [n, cols[0].names[k]]));
             c.names = cols[0].names;
             if (c.wide) c.wide = new Set([...c.wide].map(n => to.get(n)));

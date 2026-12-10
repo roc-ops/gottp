@@ -221,3 +221,68 @@ test('two sparse columns of different value kinds, read by one line with optiona
     assert.equal(r.gate1.passed, true, fail);
     assert.deepEqual(wrongValues(r, truth), [], fail);
 }));
+
+// Review of #814: the one-space fixes must leave dense tables alone, and
+// a value wider than its header must not move a neighbour into STATE.
+
+/** placed is a row of values at fixed columns ([text, start] pairs). */
+const placed = cells => cells.reduce((s, [v, at]) => s.padEnd(Math.max(at, s.length + (s.length ? 1 : 0))) + v, '');
+
+test('a dense one-space table reads as on base whatever its samples\' alignment (#814 review)', withEngine(async (t, bridge) => {
+    const H = header(ONE);
+    // The review's repro: left-aligned in one sample, right-aligned in the other.
+    const starts = {
+        l: v => [9, 17],
+        r: v => [16 - v.length, 24 - v.length],
+        // (Right-aligned one column past the header words.)
+        p: v => [17 - v.length, 25 - v.length],
+        c: v => [9 + Math.floor((7 - v.length) / 2), 17 + Math.floor((7 - v.length) / 2)],
+    };
+    for (const a0 of Object.keys(starts)) {
+        for (const a1 of Object.keys(starts)) {
+            for (const [v, n] of [['3', 1], ['3', 2], ['45', 1], ['45', 2], ['-', 1]]) {
+                const rows = (names, al) => names.slice(0, n).map(([nm, st]) => {
+                    const [rx, tx] = starts[al](v);
+                    return placed([[nm, 0], [v, rx], [v, tx], [st, 25]]);
+                });
+                const s0 = { sample: { name: 's0', text: [H, ...rows([['a0', 'up'], ['a1', 'down']], a0)].join('\n') + '\n' }, truth: [] };
+                const s1 = { sample: { name: 's1', text: [H, ...rows([['b0', 'up'], ['b1', 'down']], a1)].join('\n') + '\n' }, truth: [] };
+                if (a0 === 'l' && a1 === 'p' && v === '3' && n === 1) {
+                    // (The review's repro, as written.)
+                    assert.equal(s0.sample.text, 'NAME     RX-PKTS TX-PKTS STATE\na0       3       3       up\n');
+                    assert.equal(s1.sample.text, 'NAME     RX-PKTS TX-PKTS STATE\nb0              3       3 up\n');
+                }
+                ['a0', 'a1', 'b0', 'b1'].forEach(nm => [s0, s1][nm[0] === 'a' ? 0 : 1].truth.push({ name: nm, rx_pkts: v, tx_pkts: v, state: nm[1] === '0' ? 'up' : 'down' }));
+                const { tpl, r, truth, fail } = await run(bridge, [s0, s1]);
+                assert.equal(r.gate1.passed, true, fail);
+                assert.deepEqual(wrongValues(r, truth), [], fail);
+                // (One line of the first sample's names: a shifted sample
+                // takes them, as on base. A vague "rx_pkts_tx_pkts" or
+                // "col3" when the shifted sample comes first is base's too.)
+                assert.equal(tpl.split('\n').filter(l => l.startsWith('{{ name')).length, 1, `one data line, as on base\n${fail}`);
+            }
+        }
+    }
+}));
+
+test('a value wider than its header never moves the next row\'s TX value into STATE (#814 review)', withEngine(async (t, bridge) => {
+    const H = header(ONE);
+    // "1234567890" runs across RX-PKTS and TX-PKTS, so they read as one
+    // column; "33  8 down" then holds two values in it.
+    const wide = table('wide', ONE, [], 'l');
+    wide.sample.text = [H, placed([['b2', 0], ['1234567890', 9], ['up', 25]]), placed([['b3', 0], ['33', 14], ['8', 23], ['down', 25]])].join('\n') + '\n';
+    wide.truth = [{ name: 'b2', state: 'up' }, { name: 'b3', rx_pkts: '33', tx_pkts: '8', state: 'down' }];
+    const one = await run(bridge, [wide]);
+    if (one.r.gate1.passed) assert.deepEqual(wrongValues(one.r, one.truth), [], one.fail);
+    assert.equal(one.r.gate1.passed, false, one.fail);
+    // With rows of both columns, RX-only and TX-only, in two samples.
+    const a = table('a', ONE, [], 'l');
+    a.sample.text = [H, placed([['b0', 0], ['12', 14], ['5', 23], ['up', 25]]), placed([['b1', 0], ['40', 9], ['down', 25]])].join('\n') + '\n';
+    a.truth = [{ name: 'b0', rx_pkts: '12', tx_pkts: '5', state: 'up' }, { name: 'b1', rx_pkts: '40', state: 'down' }];
+    const b = table('b', ONE, [], 'l');
+    b.sample.text = [H, placed([['b2', 0], ['1234567890', 9], ['up', 25]]), placed([['b3', 0], ['33', 14], ['8', 23], ['down', 25]])].join('\n') + '\n';
+    b.truth = [{ name: 'b2', tx_pkts: '1234567890', state: 'up' }, { name: 'b3', rx_pkts: '33', tx_pkts: '8', state: 'down' }];
+    const two = await run(bridge, [a, b]);
+    if (two.r.gate1.passed) assert.deepEqual(wrongValues(two.r, two.truth), [], two.fail);
+    assert.equal(two.r.gate1.passed, false, two.fail);
+}));
