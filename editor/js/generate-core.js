@@ -229,7 +229,9 @@
     //    column off ("RX-PKTS  MTU  TX-PKTS": one line of RX and MTU, one
     //    of MTU and TX) leave those rows in doubt, and two sparse partner
     //    columns (each filled where the other is empty) get no optional
-    //    cell: a row's line has exactly the partners it fills (#815).
+    //    cell: a row's line has exactly the partners it fills, the split
+    //    lines are judged with kinds set aside, and a line holding some
+    //    of the partners between its ends but not all is in doubt (#815).
     const GENERATOR_VERSION = 'generate-core/42';
 
     // ------------------------------------------------------------ samples
@@ -7968,6 +7970,11 @@
         // (#513): a line can't see where a column starts, so a row of an
         // unseen sample with an empty cell reads a column off unless the
         // kinds stop it ("name=notconnect, status=1").
+        // (A line the sparse partners split, #815, stands for base's line
+        // of optional cells: it reads unseen rows as that line did.)
+        final.forEach(tl => {
+            if (final.some(o => o !== tl && splitPair(tl, o, partnered))) tl.split = true;
+        });
         if (columned && !(budget && budget.out)) narrowKinds(final, all, misread, fixed ? t.instances.map(it => it.header).filter(Boolean) : null);
         // Two cells next to each other can misread a row of their own line:
         // the first, greedy, takes the next one's words ("Slow periodic
@@ -7985,7 +7992,7 @@
             });
         }
         const headAt = new Map(cols.map((c, i) => [c, headOf(t.instances[i])]));
-        const lookalike = header && !(budget && budget.out) ? lookalikeRows(final, r => headAt.get(r.col) || null) : [];
+        const lookalike = header && !(budget && budget.out) ? lookalikeRows(final, r => headAt.get(r.col) || null, partnered) : [];
         const apart = orderLines(final, all, misread);
         // A row in doubt that a line reads otherwise than by position, in
         // any column ("spare", "20" for "spare 20" over an empty Vlan), or
@@ -8123,7 +8130,7 @@
         lines.forEach(tl => {
             // (A line of one-word cells, none optional, reads a row's
             // words by their place: it can't read one a column off.)
-            const loose = tl.parts.some(p => p.lit === undefined && (p.opt || multiWord(p.type)));
+            const loose = tl.split || tl.parts.some(p => p.lit === undefined && (p.opt || multiWord(p.type)));
             const own = rows.some(r => misread(tl, r) !== null);
             if (!(heads && loose) && !own) return;
             const was = tl.parts;
@@ -8197,6 +8204,17 @@
     }
 
     /**
+     * splitPair: lines a and b of a header table have one first and last
+     * column and differ only in partner columns (#815), which base read
+     * with one line of optional cells.
+     */
+    function splitPair(a, b, partnered) {
+        if (!partnered.size || a.cols[0] !== b.cols[0] || a.cols[a.cols.length - 1] !== b.cols[b.cols.length - 1]) return false;
+        const diff = a.cols.filter(n => !b.cols.includes(n)).concat(b.cols.filter(n => !a.cols.includes(n)));
+        return diff.length > 0 && diff.every(n => partnered.has(n));
+    }
+
+    /**
      * lookalikeRows is the rows of a header table's lines that another of
      * its lines reads right but for a value under a column the row has
      * nothing under (#801): two sparse columns, "RX-PKTS" filled in some
@@ -8212,12 +8230,40 @@
      * kinds don't decide it either way: a placeholder ("-", "n/a", "0")
      * takes any column's kind. Only lines with no optional part are
      * judged: a line with one is ordered against the narrower lines
-     * (orderLines). headFor(r) is row r's header line. Returns the rows.
+     * (orderLines). Lines that the sparse partners split (#815: one
+     * first and last column, other partners between) are judged
+     * whatever their optional parts, and with kinds set aside a column
+     * off too. headFor(r) is row r's header line; partnered, the
+     * table's partner columns. Returns the rows.
      */
-    function lookalikeRows(lines, headFor) {
+    function lookalikeRows(lines, headFor, partnered = new Set()) {
         const solid = lines.filter(tl => tl.parts.every(p => !p.opt));
-        if (solid.length < 2) return [];
+        // (Split lines are told apart by kinds only, and kinds can't be
+        // trusted, #809: "-" and "n/a" under RX-PKTS, "1500" under MTU,
+        // keep "{{ rx_pkts }} {{ mtu }}" off "e1a  1500  -" in the
+        // samples, not off an unseen "e3  7 1500" read as "{{ mtu }} {{
+        // tx_pkts }}", mtu=7 and tx_pkts=1500.)
+        const split = (a, b) => splitPair(a, b, partnered);
+        const judged = lines.filter(tl => solid.includes(tl) || lines.some(o => o !== tl && split(tl, o)));
+        if (judged.length < 2) return [];
         const out = new Set();
+        // A split line that holds some of its lines' partner columns but
+        // not all reads an unseen row that fills as many others ("e3  42
+        // down" under RX-PKTS, read by the line of TX-PKTS only as
+        // tx_pkts=42), and base's line of optional cells, which fills
+        // them left to right, reads a TX-only row as RX: neither is safe
+        // by position, so its rows are in doubt (#815 review). (Only
+        // partners between the lines' first and last column count: a
+        // row ending in another column is a line of its own on base too,
+        // where its end tells it apart, "Gateway" last.)
+        judged.forEach(tl => {
+            const kin = lines.filter(o => o === tl || split(tl, o));
+            if (kin.length < 2) return;
+            const mid = n => partnered.has(n) && n !== tl.cols[0] && n !== tl.cols[tl.cols.length - 1];
+            const all = new Set(kin.flatMap(o => o.cols.filter(mid)));
+            const mine = tl.cols.filter(mid).length;
+            if (mine > 0 && mine < all.size) tl.rows.forEach(r => out.add(r));
+        });
         // part(m, n): column name m is n, or a part of the joined name n
         // ("mac" of "mac_name": a vague name, never a wrong one, #796).
         const part = (m, n) => m !== '' && (m === n || `_${n}_`.includes(`_${m}_`));
@@ -8234,12 +8280,15 @@
         // since Status holds no number, and its rows keep their order.)
         const loose = tl => ({ indent: tl.indent, parts: tl.parts.map(p => (p.lit !== undefined || multiWord(p.type) || p.glue || p.prefix || p.suffix || p.compound ? p : { name: p.name, type: 'word' })) });
         const reads = new Map();
-        solid.forEach(a => {
+        judged.forEach(a => {
             const names = a.parts.map((p, k) => (p.lit === undefined ? a.cols[k] : null)).filter(n => n !== null);
             const glued = a.parts.some(p => p.glue);
             const la = loose(a);
-            solid.forEach(b => {
+            judged.forEach(b => {
                 if (a === b) return;
+                const both = solid.includes(a) && solid.includes(b);
+                const apart = split(a, b);
+                if (!both && !apart) return;
                 const inPlace = [];
                 const off = [];
                 b.rows.forEach(r => {
@@ -8253,14 +8302,22 @@
                         return names.every((n, k) => caps[k] === '' || !held(n) || r.cells[n].join(' ') === caps[k]) ? 'in' : 'off';
                     };
                     const got = judge(a);
-                    if (got === 'off') off.push(r);
-                    else if (got === 'in' || judge(la) === 'in') inPlace.push(r);
+                    let lgot = got === null || apart ? judge(la) : null;
+                    // (Kinds aside, a reading of a split line counts only
+                    // where each value it reads is whole cells of the row:
+                    // "*" and "i" of the code cell "* i" read as col1 and
+                    // network is no reading of that row, #513.)
+                    if (lgot && apart && !wholeCells(la, r)) lgot = null;
+                    // (Lines the partners split: any reading, kinds aside, in place or a column off.)
+                    if (apart && (got || lgot)) inPlace.push(r);
+                    else if (got === 'off') off.push(r);
+                    else if (got === 'in' || lgot === 'in') inPlace.push(r);
                 });
                 reads.set(a, (reads.get(a) || new Map()).set(b, { inPlace, off }));
             });
         });
-        const of = (a, b) => reads.get(a).get(b);
-        solid.forEach(a => solid.forEach(b => {
+        const of = (a, b) => (reads.get(a) && reads.get(a).get(b)) || { inPlace: [], off: [] };
+        judged.forEach(a => judged.forEach(b => {
             if (a === b) return;
             const { inPlace, off } = of(a, b);
             inPlace.forEach(r => out.add(r));
@@ -8275,6 +8332,30 @@
             if (off.length && (back.inPlace.length || back.off.length)) off.forEach(r => out.add(r));
         }));
         return [...out];
+    }
+
+    /**
+     * wholeCells: line tl reads row r with each of its captures (and
+     * literals) taking whole cells of r: no capture starts or ends inside
+     * one of r's cells (lookalikeRows, #815).
+     */
+    function wholeCells(tl, r) {
+        const caps = simMatch(tl, r.line.raw.trimEnd());
+        if (caps === null) return false;
+        const cuts = new Set([0]);
+        let c = 0;
+        r.col.names.forEach(n => {
+            if (!r.cells[n] || !r.cells[n].length) return;
+            c += r.cells[n].length;
+            cuts.add(c);
+        });
+        let at = 0;
+        let j = 0;
+        return tl.parts.every(p => {
+            const n = p.lit !== undefined ? p.lit.split(/[ \t]+/).filter(Boolean).length : caps[j] === '' ? (j++, 0) : caps[j++].split(/ +/).length;
+            at += n;
+            return n === 0 || cuts.has(at);
+        });
     }
 
     /**

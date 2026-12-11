@@ -470,3 +470,33 @@ test('a header word with nothing under it reads as on base (#815 guard)', withEn
         assert.deepEqual(wrongValues(r, truth), [], fail);
     }
 }));
+
+// Review of #815 (round 1): lines split by sparse partners are told apart
+// by value kinds only, so an unseen row of another partner shape must
+// never pass under the wrong name.
+
+/** unseenRead parses an unseen sample with tpl and returns the values put under another column (wrongValues). */
+async function unseenRead(bridge, tpl, text, truth) {
+    const r = await gc.checkCandidate(bridge, { samples: [{ name: 'unseen', text }] }, tpl, { generator: 'heuristic' });
+    return wrongValues(r, truth);
+}
+
+test('placeholders in non-adjacent partners: an unseen RX row is never read as mtu and tx_pkts (#815 review N1)', withEngine(async (t, bridge) => {
+    const H = header(MID2);
+    // (The review's input, as written.)
+    const a = { sample: { name: 'a', text: [H, 'e3431       - 1500            up', 'e3432     n/a 9000            down'].join('\n') + '\n' }, truth: [{ name: 'e3431', rx_pkts: '-', mtu: '1500', state: 'up' }, { name: 'e3432', rx_pkts: 'n/a', mtu: '9000', state: 'down' }] };
+    const b = { sample: { name: 'b', text: [H, 'e3433         1500         -  up', 'e3434         9000         -  down'].join('\n') + '\n' }, truth: [{ name: 'e3433', mtu: '1500', tx_pkts: '-', state: 'up' }, { name: 'e3434', mtu: '9000', tx_pkts: '-', state: 'down' }] };
+    const { tpl, r, truth, fail } = await run(bridge, [a, b]);
+    safe(r, truth, fail);
+    if (!r.gate1.passed) return;
+    assert.deepEqual(await unseenRead(bridge, tpl, `${H}\ne3437       7 1500            up\n`, [{ name: 'e3437', rx_pkts: '7', mtu: '1500', state: 'up' }]), [], fail);
+}));
+
+test('a partner shape no sample shows is never read under another partner\'s name (#815 review)', withEngine(async (t, bridge) => {
+    const H = header(MID2);
+    const s = { sample: { name: 's', text: [H, 'e0a       0 1234567         down', 'e0b                      -  down'].join('\n') + '\n' }, truth: [{ name: 'e0a', rx_pkts: '0', mtu: '1234567', state: 'down' }, { name: 'e0b', tx_pkts: '-', state: 'down' }] };
+    const { tpl, r, truth, fail } = await run(bridge, [s]);
+    safe(r, truth, fail);
+    if (!r.gate1.passed) return;
+    assert.deepEqual(await unseenRead(bridge, tpl, `${H}\ne3a      42                 down\n`, [{ name: 'e3a', rx_pkts: '42', state: 'down' }]), [], fail);
+}));
