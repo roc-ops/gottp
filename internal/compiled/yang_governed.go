@@ -1600,6 +1600,12 @@ func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, 
 			// segment keys the list gg binds: that list's entry, as
 			// #740 reads the literal (#748 review).
 			d.desc, d.node, d.bound = fmt.Sprintf("'%s' (the entry the last segment of the path of %s keys)", gg.yang, govGroupName(c.cg)), gg.node, true
+		case !bound && !c.full && c.node == 0 && opaqueOwn(gg, path):
+			// A path through gg's own formatted key, the text of its
+			// segment (top.ent.{{ name | upper }}.cfg beside a bound
+			// top.ent.{{ name | upper }}): the entry gg keys, as an
+			// unbound path ending there is (ownKeyPlace, #812).
+			d.desc, d.node, d.bound = fmt.Sprintf("'%s' (the entry the path of %s goes through)", gg.yang, govGroupName(c.cg)), gg.node, true
 		case c.litNode != 0:
 			// A literal key under a bound group (the entry #740 reads it
 			// as), or a '_' child merging into its bound parent's place:
@@ -1680,6 +1686,22 @@ func (gg *govGroup) samePrefix(keys []string, n int) bool {
 		}
 	}
 	return true
+}
+
+// opaqueOwn reports whether path, a place gg's walk reached, is gg's own
+// place keyed by its formatted segments' text (ownKeyPlace), at least one
+// of its own keys being one (#812).
+func opaqueOwn(gg *govGroup, path string) bool {
+	keys := strings.Split(path, ".")
+	if len(keys) != len(gg.segs) || !ownKeyPlace(gg, path) {
+		return false
+	}
+	for i, k := range keys {
+		if opaqueSeg(gg.segs[i]) && k == gg.segs[i] {
+			return true
+		}
+	}
+	return false
 }
 
 func ownKeyPlace(gg *govGroup, path string) bool {
@@ -2207,9 +2229,9 @@ var trailingItemRe = regexp.MustCompile(` in item [0-9]+$`)
 // '*' record). ok is false for the entry itself, for a place of several
 // entries, and for a dict not in it. The keys are worked out once per
 // place.
-func (r *Runtime) nestedWhere(p *afterPlace, holder map[string]interface{}) (string, bool, bool) {
+func (r *Runtime) nestedWhere(p *afterPlace, holder map[string]interface{}) (string, int, bool) {
 	if holder == nil || len(p.entries) != 1 {
-		return "", false, false
+		return "", -1, false
 	}
 	if p.nested == nil {
 		p.nested = map[uintptr]nestedAt{}
@@ -2234,15 +2256,15 @@ func (r *Runtime) nestedWhere(p *afterPlace, holder map[string]interface{}) (str
 				switch x := v.(type) {
 				case map[string]interface{}:
 					if _, seen := p.nested[mapID(x)]; !seen {
-						p.nested[mapID(x)] = nestedAt{at + "." + k, false, cvia}
+						p.nested[mapID(x)] = nestedAt{at + "." + k, false, cvia, -1}
 						walk(x, at+"."+k, cnode, centry, cvia)
 					}
 				case []interface{}:
-					for _, it := range x {
+					for idx, it := range x {
 						if d, ok := it.(map[string]interface{}); ok {
 							if _, seen := p.nested[mapID(d)]; !seen {
 								// A '*' list of records: each an entry.
-								p.nested[mapID(d)] = nestedAt{at + "." + k, true, cvia || centry}
+								p.nested[mapID(d)] = nestedAt{at + "." + k, true, cvia || centry, idx}
 								walk(d, at+"."+k, cnode, false, cvia || centry)
 							}
 						}
@@ -2254,9 +2276,9 @@ func (r *Runtime) nestedWhere(p *afterPlace, holder map[string]interface{}) (str
 	}
 	n, ok := p.nested[mapID(r.canonOf(holder))]
 	if !ok || !n.via || mapID(r.canonOf(holder)) == mapID(r.canonOf(p.entries[0])) {
-		return "", false, false
+		return "", -1, false
 	}
-	return n.at, n.list, true
+	return n.at, n.item, true
 }
 
 // nestedAt is a dict's place below a governed place's entry
@@ -2265,6 +2287,7 @@ type nestedAt struct {
 	at   string
 	list bool
 	via  bool // below an entry of a nested list's map
+	item int  // its index in the list, for a list's item (else -1)
 }
 
 // govNote is what a kept finding at a governed place p adds to its
@@ -2279,15 +2302,18 @@ func (r *Runtime) govNote(w *yangWrites, p *afterPlace, e *yang.ValidationError,
 		}
 	}
 	if p.probe == nil {
-		if sub, inList, ok := r.nestedWhere(p, e.Holder()); ok {
+		if sub, item, ok := r.nestedWhere(p, e.Holder()); ok {
 			// A finding about a dict below the entry (an entry of a
 			// nested list's map): at that dict's own place, as the walk
 			// of a bound path into it gives it (#811, #812). An index
 			// the record's check gave its entry in that map is the
 			// place's key now.
 			where += sub
-			if !inList {
+			if item < 0 {
 				e.Message = trailingItemRe.ReplaceAllString(e.Message, "")
+			} else {
+				// A record of a '*' list there: its own index in it.
+				e.Message = trailingItemRe.ReplaceAllString(e.Message, fmt.Sprintf(" in item %d", item))
 			}
 		}
 	}
@@ -2381,6 +2407,7 @@ func (g *govResults) merge(r *Runtime) {
 // (#713, #732; the wording of #740's literal keys).
 func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries []map[string]interface{}, input string) []map[string]interface{} {
 	var own []ownKeyAt
+	var ownSeg []int // the segment of gg's path each of own's keys is at
 	if gg.entryKeys != nil && gp.partial > 0 {
 		own = entryKeysAt(gg.entryKeys[:gp.partial], gp.keys, gp.dicts)
 	} else if gg.entryKeys != nil {
@@ -2410,13 +2437,38 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 			segs = gg.plainOwnKeySegs(r)
 		}
 		own = ownKeysAt(segs, len(gg.segs), gp.keys, gp.dicts)
+		if own != nil {
+			ownSeg = make([]int, len(segs))
+			for j, sg := range segs {
+				ownSeg[j] = sg.seg
+			}
+		}
+	}
+	if ownSeg == nil {
+		// An entry list's keys are the path's last segments.
+		ownSeg = make([]int, len(own))
+		for j := range own {
+			ownSeg[j] = len(gg.segs) - len(own) + j
+		}
 	}
 	// A key a segment with a formatter made, written as it is: never put
 	// back nor compared with the key leaf (#803); a sibling's key at that
-	// segment is a key all the same (#812).
+	// segment is a key all the same (#812). Which it is is told by the
+	// segment: a formatted one whose text the key is, not a key that
+	// merely reads like one (a value another group captured, #812).
 	var opaque []string
+	madeBy := map[string]bool{}
+	for j, k := range own {
+		if i := ownSeg[j]; i >= 0 && i < len(gg.segs) && opaqueSeg(gg.segs[i]) && k.key == gg.segs[i] {
+			madeBy[k.field] = true
+			continue
+		}
+		if opaqueSeg(k.key) && r.savedByFormatted(w, entries, k) {
+			madeBy[k.field] = true
+		}
+	}
 	own = slices.DeleteFunc(own, func(k ownKeyAt) bool {
-		if opaqueSeg(k.key) {
+		if madeBy[k.field] {
 			opaque = append(opaque, k.field)
 			return true
 		}
@@ -2500,6 +2552,47 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 		}
 	}
 	return out
+}
+
+// savedByFormatted reports whether the key k of the entries (its text a
+// formatted segment's, opaqueSeg) was made by a formatted segment of the
+// path of a group that saved there: an entry, or the dict at the key
+// (k.at), was stored, or last written, by a group whose path has that
+// segment (#812 review 2). A value another
+// group captured that merely reads like one is checked as the key.
+func (r *Runtime) savedByFormatted(w *yangWrites, entries []map[string]interface{}, k ownKeyAt) bool {
+	// The entries' savers made every key of their path; the dict at a
+	// key above them may hold no write of its own.
+	dicts := slices.Clip(entries)
+	if k.at != nil {
+		dicts = append(dicts, k.at)
+	}
+	r.boundFullPaths()
+	for _, d := range dicts {
+		d = r.canonOf(d)
+		var groups []*compiler.CompiledGroup
+		if wr := w.stored.at(d); wr != nil && wr.group != nil {
+			groups = append(groups, wr.group)
+		}
+		for f := range d {
+			if wr := w.last(d, f); wr != nil && wr.group != nil {
+				groups = append(groups, wr.group)
+			}
+		}
+		for _, g := range groups {
+			for _, p := range r.yangAllFull {
+				if p.g != g {
+					continue
+				}
+				for _, seg := range p.path {
+					if strings.TrimRight(seg, "*") == k.key {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // skeletonUnder is the dicts under the skeleton keys of entries (or of

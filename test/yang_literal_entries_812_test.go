@@ -480,3 +480,104 @@ func TestYANGLiteralEntryReview1_812(t *testing.T) {
 	)
 	runLE812(t, cases)
 }
+
+// #812 review round 2.
+//
+//  1. A path through the bound group's own formatted key, its text
+//     (top.ent.{{ name | upper }}.cfg beside a bound
+//     top.ent.{{ name | upper }}): that entry, its deeper values checked
+//     as its own, with no warning that the node isn't known.
+//  2. A key is opaque only when a formatted segment made it (the bound
+//     group's, or the saving group's), not when its text reads like one:
+//     a value another group captured is checked.
+//  3. A record of a nested '*' list is numbered by its own item.
+func TestYANGLiteralEntryReview2_812(t *testing.T) {
+	const fg = "top.ent.{{ name | upper }}"
+	cfg := grp812(fg+".cfg", "", "n {{ q | to_int }}")
+	var cases []klCase
+	for _, suf := range []string{"", "*", "**"} {
+		g := fg + suf
+		b := grp812(g, "le:top/ent", "b {{ name }} {{ v | to_int }}")
+		var arr, arrFirst []string
+		in := "in item 0 "
+		if suf == "*" {
+			arr = []string{"E " + g + " ent Field 'ent' entry '{{ name | upper }}' has an array, expected an object @Default_Input:1"}
+			arrFirst = []string{"E " + g + " ent Field 'ent' entry '{{ name | upper }}' has an array, expected an object @:0"}
+		}
+		if suf != "*" {
+			in = ""
+		}
+		// As on base: the record the unbound group saved first lacks
+		// name, the map's own check says so (leftover).
+		var miss []string
+		if suf != "**" {
+			miss = []string{"W " + g + " name List key 'name' is missing; YANG requires it in instance data @:0"}
+		}
+		w := func(base []string, fs ...string) []string { return append(append([]string(nil), base...), fs...) }
+		cases = append(cases,
+			klCase{"through the same text" + suf + ": valid", b + "\n" + cfg, "b e1 5\nn 5\n", w(arr)},
+			klCase{"through the same text" + suf + ": a bad value", b + "\n" + cfg, "b e1 5\nn 99999\n",
+				w(arr, "E "+g+" q Field 'q' value is out of range "+in+"@Default_Input:2")},
+			klCase{"through the same text" + suf + ", saved first: valid", cfg + "\n" + b, "n 5\nb e1 5\n", w(append(arrFirst, miss...))},
+			klCase{"through the same text" + suf + ", saved first: a bad value", cfg + "\n" + b, "n 99999\nb e1 5\n",
+				w(append(arrFirst, miss...), "E "+g+" q Field 'q' value is out of range"+map[bool]string{true: " in item 0", false: ""}[suf != "**"]+" @Default_Input:1")},
+		)
+	}
+	// Two keys, the last formatted (a warning on base too).
+	two := grp812("top.two.1.{{ c | upper }}", "le:top/two", "b {{ c }} {{ m }}") + "\n" + grp812("top.two.1.{{ c | upper }}.cfg", "", "n {{ q | to_int }}")
+	cases = append(cases,
+		klCase{"two keys, through the same text: valid", two, "b x mm\nn 5\n", nil},
+		klCase{"two keys, through the same text: a bad value", two, "b x mm\nn 99999\n",
+			[]string{"E top.two.1.{{ c | upper }} q Field 'q' value is out of range @Default_Input:2"}},
+	)
+	// Into a nested list under the same text (false findings on base).
+	lx := grp812(fg, "lx:top/ent", "b {{ name }} {{ v | to_int }}")
+	cases = append(cases,
+		klCase{"into sub under the same text: valid", lx + "\n" + grp812(fg+".sub.s0", "", "c {{ m }} {{ v | to_int }}"), "b e1 5\nc mm 5\n", nil},
+		klCase{"into sub under the same text: a bad value", lx + "\n" + grp812(fg+".sub.s0", "", "c {{ m }} {{ v | to_int }}"), "b e1 5\nc mm 99999\n",
+			[]string{"E " + fg + " v Field 'v' value is out of range in item 0 @Default_Input:2"}},
+		klCase{"into sub under the same text: a bad key", lx + "\n" + grp812(fg+".sub.x0", "", "c {{ m }}"), "b e1 5\nc mm\n",
+			[]string{"E " + fg + " id Field 'id' value \"x0\" does not match pattern 's[0-9]+' in item 0 @:0"}},
+		klCase{"into sub under the same text: a missing mandatory leaf", lx + "\n" + grp812(fg+".sub.s0", "", "c {{ v | to_int }}"), "b e1 5\nc 5\n",
+			[]string{"E " + fg + " m Required field 'sub/m' is missing in item 0 @:0"}},
+	)
+	// 2: a captured value that reads like a formatted segment is checked.
+	for _, s := range []struct{ g, body, in string }{
+		{"top.two.{{ a }}.{{ c }}", "b {{ a }} {{ c }} {{ m }}", "b 1 x mm\n"},
+		{"top.two.1.{{ c }}", "b {{ c }} {{ m }}", "b x mm\n"},
+	} {
+		b := grp812(s.g, "le:top/two", s.body) + "\n" + grp812("top.two.2.{{ q }}", "", "n {{ q | re(\".+\") }} {{ m }}")
+		const at = "; at 'top.two.2.{{ c | upper }}'" + leAt + ", saved by group 'top.two.2.{{ q }}' (unbound)"
+		cases = append(cases,
+			klCase{s.g + ": a captured key like a formatted segment", b, s.in + "n {{ c | upper }} mm\n",
+				[]string{"E " + s.g + " c Field 'c' value \"{{ c | upper }}\" does not match pattern '[a-z].*'" + at + " @Default_Input:2"}},
+			klCase{s.g + ": a captured key, valid", b, s.in + "n y mm\n", nil},
+		)
+	}
+	// ... while the saving group's own formatted segment is not.
+	sav := grp812("top.two.1.{{ c }}", "le:top/two", "b {{ c }} {{ m }}") + "\n" + grp812("top.two.2.{{ q | upper }}", "", "n {{ m }} {{ v | to_int }}")
+	cases = append(cases,
+		klCase{"the saver's formatted key: valid", sav, "b x mm\nn mm 5\n", nil},
+		klCase{"the saver's formatted key: a bad value", sav, "b x mm\nn mm 99999\n",
+			[]string{"E top.two.1.{{ c }} v Field 'v' value is out of range; at 'top.two.2.{{ q | upper }}'" + leAt + ", saved by group 'top.two.2.{{ q | upper }}' (unbound) @Default_Input:2"}},
+	)
+	// 3: each record of a nested '*' list by its own item.
+	for _, s := range []struct{ g, body, in string }{
+		{"top.ent.{{ name }}", "b {{ name }} {{ v | to_int }}", "b e1 5\n"},
+		{"top.ent.e1", "b {{ v | to_int }}", "b 5\n"},
+	} {
+		b := grp812(s.g, "lx:top/ent", s.body) + "\n" + grp812("top.ent.e2.sub.s0*", "", "c {{ m }} {{ v | to_int }}")
+		arr := "E " + s.g + " sub Field 'sub' entry 's0' has an array, expected an object; at 'top.ent.e2'" + leAt + "; saved by group 'top.ent.e2.sub.s0*' (unbound) @Default_Input:2"
+		rep := "W " + s.g + " sub List 'sub' has 1 entry that repeats the key (id)"
+		rep2 := "W " + s.g + " sub List 'sub' has 2 entries that repeat the key (id)"
+		item := func(i int, line string) string {
+			return "E " + s.g + " v Field 'v' value is out of range in item " + string(rune('0'+i)) + at812("top.ent.e2.sub.s0", "top.ent.e2.sub.s0*") + " @Default_Input:" + line
+		}
+		cases = append(cases,
+			klCase{s.g + ": the second record", b, s.in + "c mm 5\nc mm 99999\n", []string{arr, rep, item(1, "3")}},
+			klCase{s.g + ": the third record", b, s.in + "c mm 5\nc mm 5\nc mm 99999\n", []string{arr, rep2, item(2, "4")}},
+			klCase{s.g + ": the first record", b, s.in + "c mm 99999\nc mm 5\n", []string{arr, rep, item(0, "2")}},
+		)
+	}
+	runLE812(t, cases)
+}

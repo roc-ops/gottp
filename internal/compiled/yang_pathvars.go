@@ -621,7 +621,7 @@ func (r *Runtime) unboundLitKeys(cg *compiler.CompiledGroup, segs []string) map[
 // or of a list above it (above, bs's key segments there): each of its
 // segments is bs's, static, except that at a key segment (above, or the
 // list's own) it is a literal key (LitKeySeg, no '*'), and at one of
-// those it differs from bs's (#812).
+// those it differs from bs's, or is bs's own formatted segment (#812).
 func siblingEntryPrefix(bs, segs []string, name string, nk int, above []yang.AboveKey) bool {
 	nb := len(bs)
 	if nk == 0 || nb < nk+1 || len(segs) <= nb || strings.TrimRight(bs[nb-1-nk], "*") != name {
@@ -634,9 +634,15 @@ func siblingEntryPrefix(bs, segs []string, name string, nk int, above []yang.Abo
 	for i := nb - nk; i < nb; i++ {
 		key[i] = true
 	}
-	same := true
+	same, opaque := true, false
 	for i := 0; i < nb; i++ {
 		if key[i] {
+			if segs[i] == bs[i] && opaqueSeg(segs[i]) {
+				// bs's own formatted segment, its text: the same key
+				// (#812 review 2).
+				opaque = true
+				continue
+			}
 			if !keySegLike(segs[i]) {
 				return false
 			}
@@ -647,7 +653,7 @@ func siblingEntryPrefix(bs, segs []string, name string, nk int, above []yang.Abo
 			return false
 		}
 	}
-	return !same
+	return !same || opaque
 }
 
 // keySegLike reports whether seg keys a list's entry as one segment:
@@ -726,7 +732,7 @@ func (r *Runtime) unboundDynKeys(cg *compiler.CompiledGroup, segs []string) map[
 			// that are variables too.
 			lk := r.yangValidator.ListKeys(b.yang)
 			for j, k := range lk {
-				if i := len(b.path) - len(lk) + j; strings.Contains(path[i], "{{") {
+				if i := len(b.path) - len(lk) + j; wholeVarSegRe.MatchString(path[i]) {
 					keys = append(keys, placed{i, k})
 				}
 			}
