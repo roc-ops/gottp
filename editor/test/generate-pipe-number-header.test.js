@@ -11,6 +11,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const gc = require('../js/generate-core.js');
+const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const { engine } = require('./engine.js');
 
 /** withEngine runs fn with the real engine, or skips the test with the reason. */
@@ -373,4 +375,72 @@ test('a header with a negative number reads as before: no numbered header (#810,
     const samples = [sample('temps', ['+------+------+------+', '| -1   | 0    | 1    |', '+------+------+------+', '| lo   | ok   | hi   |', '| ok   | ok   | hi   |', '+------+------+------+'])];
     const tpl = gc.heuristicTemplate(samples);
     assert.doesNotMatch(tpl, /\bn_1\b|\bn_1_2\b|\bn_0\b|NOT_/, tpl);
+}));
+
+// ------------------------------------------------ unseen rows the void header line read (#820)
+
+// TTP reads a digit in a template line's text as any number, so a void
+// "| 1 | 2 |" header line read "| 1 | 5 |" on input the template wasn't
+// made from: the row was dropped while gate 1 passed. The header line is
+// now exact ({{ _start_ | _exact_ }}): it reads only its own text, and such
+// a row is left unmatched (loud). Every sample is invented.
+const SEEN_820 = {
+    pair: ['+------+------+', '| 1    | 2    |', '+------+------+', '| up   | dn   |', '| dn   | up   |', '+------+------+'],
+    triple: ['+------+------+------+', '| 1    | 2    | 3    |', '+------+------+------+', '| up   | up   | down |', '| down | up   | up   |', '+------+------+------+'],
+    slot: ['+------+------+------+', '| Slot | 1    | 2    |', '+------+------+------+', '| fan  | up   | down |', '| psu  | up   | up   |', '+------+------+------+'],
+};
+const UNSEEN_820 = {
+    '"| 1 | 5 |" under "| 1 | 2 |"': ['pair', ['+------+------+', '| 1    | 2    |', '+------+------+', '| up   | dn   |', '| 1    | 5    |', '+------+------+']],
+    'a lone row "| 1 | 5 | 6 |" under "| 1 | 2 | 3 |"': ['triple', ['+------+------+------+', '| 1    | 2    | 3    |', '+------+------+------+', '| 1    | 5    | 6    |', '+------+------+------+']],
+    '"| 1 | 3 | 2 |" under "| 1 | 2 | 3 |"': ['triple', ['+------+------+------+', '| 1    | 2    | 3    |', '+------+------+------+', '| up   | up   | down |', '| 1    | 3    | 2    |', '+------+------+------+']],
+    '"| Slot | 6 | 7 |" under "| Slot | 1 | 2 |"': ['slot', ['+------+------+------+', '| Slot | 1    | 2    |', '+------+------+------+', '| fan  | up   | down |', '| Slot | 6    | 7    |', '+------+------+------+']],
+    // (A row of other numbers: base failed it as a double match; with
+    // the header line exact, the number column, which reads no number,
+    // keeps it loud.)
+    '"| 4 | 5 |" under "| 1 | 2 |"': ['pair', ['+------+------+', '| 1    | 2    |', '+------+------+', '| up   | dn   |', '| 4    | 5    |', '+------+------+']],
+    'a header of other numbers, "| 4 | 5 |"': ['pair', ['+------+------+', '| 4    | 5    |', '+------+------+', '| up   | dn   |', '+------+------+']],
+};
+
+/** unseen820 is the template made from the seen table and the unseen sample. */
+const unseen820 = name => {
+    const [seen, lines] = UNSEEN_820[name];
+    return { tpl: gc.heuristicTemplate([sample('seen', SEEN_820[seen])]), text: lines.join('\n') + '\n' };
+};
+
+for (const name of Object.keys(UNSEEN_820)) {
+    test(`unseen input with ${name} is loud, never dropped while gate 1 passes (#820)`, withEngine(async (t, bridge) => {
+        const { tpl, text } = unseen820(name);
+        const r = await check(bridge, [{ name: 'unseen', text }], tpl);
+        assert.equal(r.gate1.passed, false, JSON.stringify(r.samples[0].output) + '\n' + tpl);
+    }));
+}
+
+test('the void line of a numbered header reads only its own text (#820)', withEngine(async (t, bridge) => {
+    for (const seen of Object.keys(SEEN_820)) {
+        const tpl = gc.heuristicTemplate([sample('seen', SEEN_820[seen])]);
+        const head = SEEN_820[seen][1].replace(/ +/g, ' ');
+        assert.ok(tpl.split('\n').includes(`${head} {{ _start_ | _exact_ }}`), tpl);
+        // The seen sample still passes with its rows read.
+        const r = await check(bridge, [sample('seen', SEEN_820[seen])], tpl);
+        assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
+    }
+}));
+
+test('Python TTP 0.10.1 reads the exact numbered header line as gottp does (#820)', withEngine(async (t, bridge) => {
+    const py = process.env.GOTTP_PYTHON;
+    if (!py || !fs.existsSync(py)) {
+        t.skip('GOTTP_PYTHON is not set to a Python with ttp');
+        return;
+    }
+    const script = 'import sys,json\nfrom ttp import ttp\nd=json.load(sys.stdin)\np=ttp(data=d["text"],template=d["tpl"])\np.parse()\nprint(json.dumps(p.result()[0]))';
+    const cases = [
+        ...Object.keys(UNSEEN_820).map(unseen820),
+        ...Object.values(SEEN_820).map(lines => ({ tpl: gc.heuristicTemplate([sample('seen', lines)]), text: lines.join('\n') + '\n' })),
+    ];
+    for (const { tpl, text } of cases) {
+        const r = await check(bridge, [{ name: 's', text }], tpl);
+        const want = r.samples[0].output;
+        const got = JSON.parse(execFileSync(py, ['-I', '-c', script], { input: JSON.stringify({ tpl, text }) }).toString());
+        assert.deepEqual(got, want, `${tpl}\n${text}`);
+    }
 }));
