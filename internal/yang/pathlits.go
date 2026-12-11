@@ -214,6 +214,12 @@ func (v *Validator) KeySegsBelow(yangPath string, segs []string, from int, ends 
 		var level []KeySeg
 		for j, key := range keys {
 			seg := segs[i+1+j]
+			if j == len(keys)-1 && i+1+j < len(segs)-1 && strings.HasSuffix(seg, "*") && !strings.HasSuffix(seg, "**") {
+				// The last key followed by one '*', with segments after
+				// it: each record saved at the key is the entry, and holds
+				// what they name (mport.1*.sub.{{ x }}, #808 review).
+				seg = strings.TrimSuffix(seg, "*")
+			}
 			leaf, ok := lookupChild(child, key)
 			if !ok {
 				return out

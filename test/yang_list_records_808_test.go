@@ -33,7 +33,9 @@ const c808Mod = `module c8 { yang-version 1.1; namespace "urn:c8"; prefix c8;
   container system { leaf name { type string; }
     list mport { key id; min-elements 2; max-elements 3;
       leaf id { type uint8 { range "0..200"; } } leaf v { type int16; }
-      leaf m { type string; mandatory true; } } }
+      leaf m { type string; mandatory true; }
+      list sub { key s; leaf s { type uint8 { range "0..200"; } }
+        leaf q { type string; mandatory true; } leaf r { type int16; } } } }
   container pair { leaf name { type string; }
     list two { key "a c"; min-elements 2; max-elements 3;
       leaf a { type uint8; } leaf c { type string { pattern '[a-z].*'; } }
@@ -192,6 +194,69 @@ func TestYANGListRecordsRound2_808(t *testing.T) {
 		{"N3: valid", upper, "host r1\n b 7 5 x\n", []string{upArr, "W system n Field 'n' not defined in YANG schema @Default_Input:2"}},
 		{"N3: a bad value", upper, "host r1\n b 7 99999 x\n", []string{upArr, "W system n Field 'n' not defined in YANG schema @Default_Input:2",
 			"E system v Field 'v' value is out of range in item 0 @Default_Input:2"}},
+	})
+}
+
+// Review round 3: a keyed list nested in the records saved at a '*' key
+// is read in each record as in an ordinary entry (its key segments are
+// placed below the '*' key), once: no false missing key, q or '3' not
+// defined, and its values are checked.
+func TestYANGListRecordsNestedList808(t *testing.T) {
+	g := func(star, b, sub, line string) string {
+		return sys808 + "<group name=\"mport." + star + "\">\n b " + b + "{{ v | to_int }} {{ m }}\n<group name=\"" + sub + "\">\n  s " + line + "\n</group>\n</group>\n</group>"
+	}
+	two := func(star string) string {
+		return sys808 + "<group name=\"mport." + star + "\">\n b {{ v | to_int }} {{ m }}\n<group name=\"sub.3\">\n  s {{ q }} {{ r | to_int }}\n</group>\n<group name=\"sub.4\">\n  t {{ q }} {{ r | to_int }}\n</group>\n</group>\n</group>"
+	}
+	const (
+		full = "{{ x }} {{ q }} {{ r | to_int }}"
+		noQ  = "{{ x }} {{ r | to_int }}"
+	)
+	arr := arr808("system", "mport", "1", "mport.1*", " in item 0", 2)
+	arrN := arr808("system", "mport", "1", "mport.{{ n }}*", " in item 0", 2)
+	badR := "E system r Field 'r' value is out of range in item 0 @Default_Input:3"
+	badS := "E system s Field 's' value is out of range in item 0 @Default_Input:3"
+	noQs := "E system q Required field 'mport/sub/q' is missing in item 0 @:0"
+	subArr := func(k, g string, ln int) string {
+		return arr808("system", "sub", k, g, " in item 0", ln)
+	}
+	up := "sub.{{ x | upper }}*"
+	upArr := subArr("{{ x | upper }}", up, 3)
+	upX := func(ln int) string {
+		return "W system x Field 'x' not defined in YANG schema @Default_Input:" + strconv.Itoa(ln)
+	}
+	run808(t, []klCase{
+		// sub.{{ x }}
+		{"variable: valid", g("1*", "", "sub.{{ x }}", full), "host r1\n b 5 x\n  s 3 a 1\n", []string{arr}},
+		{"variable: a bad value", g("1*", "", "sub.{{ x }}", full), "host r1\n b 5 x\n  s 3 a 99999\n", []string{arr, badR}},
+		{"variable: a bad key", g("1*", "", "sub.{{ x }}", full), "host r1\n b 5 x\n  s 250 a 1\n", []string{arr, badS}},
+		{"variable: a mandatory leaf missing", g("1*", "", "sub.{{ x }}", noQ), "host r1\n b 5 x\n  s 3 1\n", []string{arr, noQs}},
+		{"variable: two entries", g("1*", "", "sub.{{ x }}", full), "host r1\n b 5 x\n  s 3 a 1\n  s 4 b 2\n", []string{arr}},
+		// sub.{{ x }}*: the sub entries are lists of records too.
+		{"variable '*': valid", g("1*", "", "sub.{{ x }}*", full), "host r1\n b 5 x\n  s 3 a 1\n", []string{arr, subArr("3", "sub.{{ x }}*", 3)}},
+		{"variable '*': a bad value", g("1*", "", "sub.{{ x }}*", full), "host r1\n b 5 x\n  s 3 a 99999\n", []string{arr, subArr("3", "sub.{{ x }}*", 3), badR}},
+		{"variable '*': a bad key", g("1*", "", "sub.{{ x }}*", full), "host r1\n b 5 x\n  s 250 a 1\n", []string{arr, subArr("250", "sub.{{ x }}*", 3), badS}},
+		{"variable '*': a mandatory leaf missing", g("1*", "", "sub.{{ x }}*", noQ), "host r1\n b 5 x\n  s 3 1\n", []string{arr, subArr("3", "sub.{{ x }}*", 3), noQs}},
+		{"variable '*': two entries", g("1*", "", "sub.{{ x }}*", full), "host r1\n b 5 x\n  s 3 a 1\n  s 4 b 2\n", []string{arr, subArr("3", "sub.{{ x }}*", 3), subArr("4", "sub.{{ x }}*", 4)}},
+		// A literal sub.3.
+		{"literal: valid", g("1*", "", "sub.3", "{{ q }} {{ r | to_int }}"), "host r1\n b 5 x\n  s a 1\n", []string{arr}},
+		{"literal: a bad value", g("1*", "", "sub.3", "{{ q }} {{ r | to_int }}"), "host r1\n b 5 x\n  s a 99999\n", []string{arr, badR}},
+		{"literal: a bad key", g("1*", "", "sub.250", "{{ q }} {{ r | to_int }}"), "host r1\n b 5 x\n  s a 1\n", []string{arr, "E system s Field 's' value is out of range in item 0 @:0"}},
+		{"literal: a mandatory leaf missing", g("1*", "", "sub.3", "{{ r | to_int }}"), "host r1\n b 5 x\n  s 1\n", []string{arr, noQs}},
+		{"literal: two entries", two("1*"), "host r1\n b 5 x\n  s a 1\n  t b 2\n", []string{arr}},
+		// A formatted sub.{{ x | upper }}*: never checked as a key.
+		{"formatted: valid", g("1*", "", up, full), "host r1\n b 5 x\n  s 3 a 1\n", []string{arr, upArr, upX(3)}},
+		{"formatted: a bad value", g("1*", "", up, full), "host r1\n b 5 x\n  s 3 a 99999\n", []string{arr, upArr, upX(3), badR}},
+		{"formatted: a mandatory leaf missing", g("1*", "", up, noQ), "host r1\n b 5 x\n  s 3 1\n", []string{arr, upArr, upX(3), noQs}},
+		// Under mport.{{ n }}*.
+		{"variable parent: valid", g("{{ n }}*", "{{ n }} ", "sub.{{ x }}", full), "host r1\n b 1 5 x\n  s 3 a 1\n", []string{arrN}},
+		{"variable parent: a bad value", g("{{ n }}*", "{{ n }} ", "sub.{{ x }}", full), "host r1\n b 1 5 x\n  s 3 a 99999\n", []string{arrN, badR}},
+		{"variable parent: a bad key", g("{{ n }}*", "{{ n }} ", "sub.{{ x }}", full), "host r1\n b 1 5 x\n  s 250 a 1\n", []string{arrN, badS}},
+		{"variable parent: a mandatory leaf missing", g("{{ n }}*", "{{ n }} ", "sub.{{ x }}", noQ), "host r1\n b 1 5 x\n  s 3 1\n", []string{arrN, noQs}},
+		{"variable parent: two entries", g("{{ n }}*", "{{ n }} ", "sub.{{ x }}", full), "host r1\n b 1 5 x\n  s 3 a 1\n  s 4 b 2\n", []string{arrN}},
+		// Controls: without '*' on mport, as before.
+		{"no '*': valid", g("1", "", "sub.{{ x }}", full), "host r1\n b 5 x\n  s 3 a 1\n", []string{"E system mport Field 'mport' has 1 entry, fewer than min-elements 2 @:0"}},
+		{"no '*': a bad value", g("1", "", "sub.{{ x }}", full), "host r1\n b 5 x\n  s 3 a 99999\n", []string{"E system mport Field 'mport' has 1 entry, fewer than min-elements 2 @:0", badR}},
 	})
 }
 

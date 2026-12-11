@@ -434,6 +434,9 @@ type walker struct {
 	// the key leaves a formatted path segment keys it by: present in the
 	// output, with no value to check (#808 review, #811).
 	opaqueKeys map[uintptr][]string
+	// inRecords is set while the records at a '*' key are checked
+	// (checkRecordEntries): their findings are secondary.
+	inRecords bool
 }
 
 // lacking reports whether the nodes s's node lacks go unchecked: s is a
@@ -588,7 +591,7 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 		}
 		e.secondary = w.secondary(item, top)
 	}
-	if s.secondary {
+	if s.secondary || w.inRecords {
 		e.secondary = true
 	}
 	if e.secondary && w.foreign != nil && field != "" && holder != nil {
@@ -1269,9 +1272,12 @@ func (w *walker) checkRecordEntries(ks *keyedSet, i int, name string, entry *yan
 	// that judges them (a bound list group's place, #777) still does,
 	// as it did, naming where they are and who saved them; this copy is
 	// then a duplicate, never a miss.
-	visit := w.visit
-	w.visit = nil
-	defer func() { w.visit = visit }()
+	// Every finding in them, at any depth, is secondary: another
+	// check's copy of it (the check after the save walks them too) is
+	// kept, and one copy when there is none (#808 review round 3).
+	visit, inRecords := w.visit, w.inRecords
+	w.visit, w.inRecords = nil, true
+	defer func() { w.visit, w.inRecords = visit, inRecords }()
 	ne := len(w.res.Errors)
 	defer func() {
 		// A key put back in each record fails alike in each: one fact,
