@@ -463,8 +463,8 @@
     }
     const spellOf = words => (words || []).join(' ').toLowerCase();
 
-    /** unitWord: a header word that names a unit (unitIn's): "(kbps)", "Mbps", "[ms]". */
-    const unitWord = w => /^[([][^)\]]*[)\]]$/.test(w) || UNIT_WORD.test(w);
+    /** unitWord: a header word that names a unit (unitIn's): "(kbps)", "Mbps", "[ms]"; never an "x/y" word ("Admin/Oper", "Up/Down", #818 review). */
+    const unitWord = w => !w.includes('/') && (/^[([][^)\]]*[)\]]$/.test(w) || UNIT_WORD.test(w));
 
     /** bareMark: a header word that is "#" only, which names no column of its own. */
     const bareMark = w => /^#+$/.test(w);

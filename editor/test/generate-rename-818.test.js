@@ -300,3 +300,11 @@ test('the same header words, with "#" under one or grouped otherwise, are not ke
         });
     }
 }));
+
+// A word with "/" ("Admin/Oper", "Up/Down") is no unit: it stays the
+// column the rows put it over, as on base (#818 review).
+test('a one-space "x/y" header word is no unit: "Port Admin/Oper Vlan" keeps port (#818 review)', () => {
+    const tpl = gc.heuristicTemplate([sample('a', ['Name   Port Admin/Oper Vlan', 'edge-0 1                3', 'edge-1 2                4'])]);
+    assert.doesNotMatch(tpl, /port_admin_oper/, tpl);
+    assert.match(tpl, /\{\{ port \|/, tpl);
+});
