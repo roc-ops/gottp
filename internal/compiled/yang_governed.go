@@ -1447,7 +1447,7 @@ func (r *Runtime) siblingMap(w *yangWrites, gg *govGroup, at govAt, input string
 	if m, ok := container[key].(map[string]interface{}); !ok || mapID(m) != mapID(at.m) {
 		return
 	}
-	res := r.yangValidator.ValidateDynamicEntries(at.m, container, gg.yang, gg.cg.Name, key, "", yang.RecordOptions{DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: gg.nesting})
+	res := r.yangValidator.ValidateDynamicEntries(at.m, container, gg.yang, gg.cg.Name, key, "", yang.RecordOptions{DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: gg.nesting})
 	drop := func(e *yang.ValidationError) bool {
 		return !e.IsCount() && e.UniqueLeaves() == nil && len(e.EntryKeys()) == 0
 	}

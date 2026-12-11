@@ -103,6 +103,17 @@ func (pk PathKeys) KeyAt(name string, seg int) string {
 	return ""
 }
 
+// ListAt is the identity (SchemaNodeID) of the list whose key leaf the
+// path segment seg, the variable name alone, fills, or 0 (#808).
+func (pk PathKeys) ListAt(name string, seg int) uintptr {
+	for _, k := range pk[name] {
+		if k.Seg == seg && k.Leaf != nil {
+			return entryID(k.Leaf.Parent)
+		}
+	}
+	return 0
+}
+
 // PathKeys maps a group's path variables to the keys their segments fill,
 // one for each key segment the variable is (a variable in two key
 // segments fills both keys, and is checked against each).
@@ -799,6 +810,74 @@ type keyedSet struct {
 	// #740, #759).
 	diffs   map[int][]keyDiff
 	badKeys map[int][]keyDiff
+	// segs and lits are, by index, the segments keying the entry, one
+	// per key in the order of the key statement, and whether each is a
+	// literal one (LitKey): the keys a list of records saved there is put
+	// back with (recordEntries, #808).
+	segs [][]string
+	lits [][]bool
+}
+
+// recordEntries is, for entry i of ks that is a list of records saved at
+// its keys (a path ending in a key and '*', #752), those records read as
+// the list's entries, keyed by the same segments (#808): each with its key
+// leaves set from the keys, or, when it holds one, as it is, compared with
+// its key as keyedEntries does (litEntry). The output keys every record
+// by those keys, so each is checked as the entry would be: its leaves,
+// its key leaves against the segments, and, the records keyed alike,
+// their repeats. nil when entry i is no list or holds no record, or its
+// keys aren't all known (a level above the last that isn't a map).
+func (w *walker) recordEntries(ks *keyedSet, i int, entry *yang.Entry) *keyedSet {
+	l, ok := ks.values[i].([]interface{})
+	keys := keyNames(entry)
+	if !ok || i >= len(ks.segs) || len(ks.segs[i]) != len(keys) {
+		return nil
+	}
+	leaves := make([]*yang.Entry, len(keys))
+	for j, k := range keys {
+		leaf, ok := lookupChild(entry, k)
+		if !ok {
+			return nil
+		}
+		leaves[j] = leaf
+	}
+	rs := &keyedSet{}
+	for _, x := range l {
+		e, ok := x.(map[string]interface{})
+		if !ok {
+			continue // its own finding (the record's check) or none
+		}
+		n := len(rs.values)
+		rs.origs = append(rs.origs, e)
+		rs.labels = append(rs.labels, ks.labels[i])
+		rs.segs = append(rs.segs, ks.segs[i])
+		rs.lits = append(rs.lits, ks.lits[i])
+		var c map[string]interface{}
+		for j, leaf := range leaves {
+			seg := ks.segs[i][j]
+			if own, has := e[leaf.Name]; has {
+				w.litEntry(rs, n, own, seg, leaf, ks.lits[i][j])
+				continue
+			}
+			if c == nil {
+				c = make(map[string]interface{}, len(e)+len(leaves))
+				for f, x := range e {
+					c[f] = x
+				}
+			}
+			c[leaf.Name] = w.v.leafKeyValue(seg, leaf)
+		}
+		if c == nil {
+			rs.values = append(rs.values, e)
+			continue
+		}
+		w.noteCopy(c, e)
+		rs.values = append(rs.values, c)
+	}
+	if len(rs.values) == 0 {
+		return nil
+	}
+	return rs
 }
 
 // keyTuple is entry i of ks (data) as the list's key constraint judges
@@ -858,6 +937,11 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 		return nil, false
 	}
 	name, vals, ok := w.dynKeys(m)
+	if ok && name != keys[0] && w.otherList(m, entry) {
+		// Named by a bound path for another list (#808): this list's
+		// entries all the same, by its own key.
+		name = keys[0]
+	}
 	if !ok || name != keys[0] {
 		return nil, false
 	}
@@ -878,6 +962,9 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 		e, ok := m[k].(map[string]interface{})
 		ks.origs = append(ks.origs, e)
 		ks.labels = append(ks.labels, k)
+		_, lit := vals[k].(LitKey)
+		ks.segs = append(ks.segs, []string{k})
+		ks.lits = append(ks.lits, []bool{lit})
 		if !ok {
 			ks.values = append(ks.values, m[k])
 			continue
@@ -885,7 +972,6 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 		if own, has := e[name]; has {
 			// The entry holds its key leaf: its own value is checked,
 			// and compared with the key.
-			_, lit := vals[k].(LitKey)
 			w.litEntry(ks, len(ks.values), own, k, leaf, lit)
 			ks.values = append(ks.values, e)
 			continue
@@ -899,6 +985,17 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 		ks.values = append(ks.values, c)
 	}
 	return ks, true
+}
+
+// otherList reports whether m, a DynamicKeys map, was named by a bound
+// path for a list other than entry (RecordOptions.DynamicKeyList): the
+// template binds the path to two lists (#808).
+func (w *walker) otherList(m map[string]interface{}, entry *yang.Entry) bool {
+	if w.dynList == nil {
+		return false
+	}
+	id := w.dynList(m)
+	return id != 0 && id != entryID(entry)
 }
 
 // keyedMulti is keyedEntries for a list entry with several keys (#744):
@@ -956,6 +1053,8 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 			}
 			ks.origs = append(ks.origs, e)
 			ks.labels = append(ks.labels, strings.Join(at, "."))
+			ks.segs = append(ks.segs, at)
+			ks.lits = append(ks.lits, lits)
 			if !isMap || depth < len(keys)-1 {
 				ks.values = append(ks.values, v)
 				continue
