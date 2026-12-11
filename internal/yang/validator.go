@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -158,6 +159,13 @@ type RecordOptions struct {
 	// map. At a list node keyed by that leaf, the map is the list's
 	// entries (#713, pathvars.go).
 	DynamicKeys func(m map[string]interface{}) (name string, values map[string]interface{}, ok bool)
+	// DynamicKeyList, when set, is for a DynamicKeys map the identity
+	// (SchemaNodeID) of the list whose key the bound path that named the
+	// map placed its segment at, or 0. A map named so for another list
+	// than the one checked (a template that binds one path to two lists)
+	// is still the checked list's entries there, one per key, keyed by
+	// its own key leaf (#808).
+	DynamicKeyList func(m map[string]interface{}) uintptr
 	// LocateIn, when set, locates field of the data node holder (by
 	// identity), for the findings in an entry of a DynamicKeys map: the
 	// record that entry is. Without it, or when it finds no position,
@@ -208,7 +216,7 @@ type RecordOptions struct {
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -364,6 +372,7 @@ type walker struct {
 	heldPath  func(holder map[string]interface{}, field string) (interface{}, bool)
 	pathKeys  PathKeys
 	dynKeys   func(m map[string]interface{}) (string, map[string]interface{}, bool)
+	dynList   func(m map[string]interface{}) uintptr
 	locIn     func(holder map[string]interface{}, path []PathStep, field string) (Position, bool)
 	keyChecks map[int][]keyCheck
 	renamed   map[int]map[string]string
@@ -420,6 +429,14 @@ type walker struct {
 	freeCtx []*xctx
 	// doc is set when the record is a whole document (xdoc.go).
 	doc *xdoc
+
+	// opaqueKeys holds, by a record copy's identity (recordEntries),
+	// the key leaves a formatted path segment keys it by: present in the
+	// output, with no value to check (#808 review, #811).
+	opaqueKeys map[uintptr][]string
+	// inRecords is set while the records at a '*' key are checked
+	// (checkRecordEntries): their findings are secondary.
+	inRecords bool
 }
 
 // lacking reports whether the nodes s's node lacks go unchecked: s is a
@@ -574,7 +591,7 @@ func (w *walker) newError(s scope, field, msg string) *ValidationError {
 		}
 		e.secondary = w.secondary(item, top)
 	}
-	if s.secondary {
+	if s.secondary || w.inRecords {
 		e.secondary = true
 	}
 	if e.secondary && w.foreign != nil && field != "" && holder != nil {
@@ -855,6 +872,7 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 			break
 		}
 		_, ok := data[k]
+		ok = ok || slices.Contains(w.opaqueKeys[mapPtr(data)], k)
 		if !w.v.StrictListKeys {
 			w.countKey(s, k, !ok)
 		} else if !ok {
@@ -1217,6 +1235,7 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 						es.secondary = true
 						w.fail(es, name, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", name, ks.labels[i], jsonKind(item))+s.inItem())
 						w.res.Errors[len(w.res.Errors)-1].entries = []string{ks.labels[i]}
+						w.checkRecordEntries(ks, i, name, childEntry, s)
 					} else {
 						w.fail(s, name, fmt.Sprintf("Field '%s' entry [%d] has %s, expected an object", name, i, jsonKind(item))+s.inItem())
 					}
@@ -1235,6 +1254,73 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 			}
 		}
 	}
+}
+
+// checkRecordEntries checks the records entry i of ks holds, a list of
+// records saved at the entry's keys (recordEntries, #808), each as the
+// entry of the list node entry (field name of s's node) the output keys
+// by those keys: its leaves, its key leaves against the segments (each at
+// the line that captured it), a key that fails its key leaf (at no
+// line), and the records' repeats of one another's keys. Each record's
+// findings are located in it.
+func (w *walker) checkRecordEntries(ks *keyedSet, i int, name string, entry *yang.Entry, s scope) {
+	rs := w.recordEntries(ks, i, entry)
+	if rs == nil {
+		return
+	}
+	// The records aren't noted as seen (Visit): a check after the save
+	// that judges them (a bound list group's place, #777) still does,
+	// as it did, naming where they are and who saved them; this copy is
+	// then a duplicate, never a miss.
+	// Every finding in them, at any depth, is secondary: another
+	// check's copy of it (the check after the save walks them too) is
+	// kept, and one copy when there is none (#808 review round 3).
+	visit, inRecords := w.visit, w.inRecords
+	w.visit, w.inRecords = nil, true
+	defer func() { w.visit, w.inRecords = visit, inRecords }()
+	ne := len(w.res.Errors)
+	defer func() {
+		// A key put back in each record fails alike in each: one fact,
+		// told once. (A repeat's warning is counted, its message set at
+		// the end: never folded here.)
+		w.res.Errors = append(w.res.Errors[:ne], uniqueFindings(w.res.Errors[ne:], keyNames(entry))...)
+	}()
+	var entries []map[string]interface{}
+	var indices []int
+	for j, val := range rs.values {
+		m := val.(map[string]interface{})
+		cs := s.child(name, i)
+		cs.ent, cs.entPath = rs.origs[j], nil
+		cs.secondary = true
+		w.validateItem(m, entry, cs)
+		w.checkLitEntry(rs, j, entry, cs)
+		entries = append(entries, m)
+		indices = append(indices, j)
+	}
+	keyed, keyedCopy := w.keyed, w.keyedCopy
+	w.keyed, w.keyedCopy = rs, true
+	w.checkUnique(s, name, entry, entries, indices, false)
+	w.keyed, w.keyedCopy = keyed, keyedCopy
+}
+
+// uniqueFindings is list without the findings about one of the key
+// leaves keys that an earlier one of it repeats: same field, message,
+// input and line.
+func uniqueFindings(list []*ValidationError, keys []string) []*ValidationError {
+	type told struct {
+		field, msg, input string
+		line              int
+	}
+	seen := make(map[told]bool, len(list))
+	out := list[:0:0]
+	for _, e := range list {
+		k := told{e.Field, e.Message, e.Input, e.Line}
+		if !slices.Contains(keys, e.Field) || !seen[k] {
+			seen[k] = true
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // typeMessage is the message of the finding that value, field name's

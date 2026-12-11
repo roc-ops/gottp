@@ -72,8 +72,10 @@ func TestYANGCountTwoKeyStarChildren777(t *testing.T) {
 			arr777("pair", "two", "1.x", "two.1.x*", " in item 0", 2), arr777("pair", "two", "1.y", "two.1.y*", " in item 0", 3)}},
 		{"two keys: one entry", two, "host r1\n b 5\n", []string{arr777("pair", "two", "1.x", "two.1.x*", " in item 0", 2)}},
 		{"two keys: a variable first key", dyn, "host r1\n b 1 5\n", []string{arr777("pair", "two", "1.x", "two.{{ a }}.x*", " in item 0", 2)}},
+		// #808: the record is checked as the entry it is, its key 300
+		// (captured at line 2) out of a's range.
 		{"two keys: a bad variable first key", dyn, "host r1\n b 300 5\n", []string{
-			arr777("pair", "two", "300.x", "two.{{ a }}.x*", " in item 0", 2)}},
+			arr777("pair", "two", "300.x", "two.{{ a }}.x*", " in item 0", 2), "E pair a Field 'a' value is out of range in item 0 @Default_Input:2"}},
 		{"two keys: per_template", perTemplate777(two), gottp.Inputs{"a": "host r1\n b 5\n c 5\n", "b": "none\n"}, []string{
 			"E pair two Field 'two' entry '1.x' has an array, expected an object in item 0; saved by group 'two.1.x*' (unbound) @a:2",
 			"E pair two Field 'two' entry '1.y' has an array, expected an object in item 0; saved by group 'two.1.y*' (unbound) @a:3"}},
