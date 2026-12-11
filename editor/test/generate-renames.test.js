@@ -83,7 +83,7 @@ const { nearSynonyms } = gc._internal;
 test('near-synonyms: cells that share a word or abbreviate one another, with no side word apart (#763)', () => {
     for (const [a, b] of [
         ['Main IP', 'Primary IP'], ['Proto', 'Protocol'], ['Dplx', 'Duplex'], ['Pkts', 'Packets'],
-        ['State', 'Status'], ['Addr', 'Address'], ['Vlan', 'VLAN-ID'], ['Port #', 'Port No'], ['Num', 'Number'], ['Rcvd', 'Received'],
+        ['State', 'Status'], ['Addr', 'Address'], ['Port #', 'Port No'], ['Num', 'Number'], ['Rcvd', 'Received'],
         ['Rx Pkts', 'Input Packets'],
     ]) {
         assert.equal(nearSynonyms(a, b), true, `${a} / ${b}`);
@@ -340,15 +340,15 @@ test('no near-synonyms: a shared word with another content word apart, a side sa
     for (const [a, b] of [
         ['RxPkts', 'RxBytes'], ['PfxRcd', 'PfxSnt'], ['Native Vlan', 'Voice Vlan'], ['Hello Timer', 'Dead Timer'],
         ['Accepted Prefixes', 'Rejected Prefixes'], ['CRC Errors', 'Frame Errors'], ['Partner Port', 'Port'], ['Upstream Port', 'Port'],
-        ['State', 'Statistics'], ['Mode', 'Model'], ['Mac', 'Machine'], ['Cnt', 'Content'], ['RingNo', 'BridgeNo'],
+        ['State', 'Statistics'], ['Mode', 'Model'], ['Mac', 'Machine'], ['Cnt', 'Content'], ['RingNo', 'BridgeNo'], ['VLAN', 'VLAN-ID'],
     ]) {
         assert.equal(nearSynonyms(a, b), false, `${a} / ${b}`);
         assert.equal(nearSynonyms(b, a), false, `${b} / ${a}`);
     }
-    // (Still near-synonyms: one family, a lone "No" or "ID" left, a real
-    // abbreviation. "RingNo" and "BridgeNo" share only "No": two columns
-    // since #775.)
-    for (const [a, b] of [['Main IP', 'Primary IP'], ['Main', 'Primary'], ['VLAN', 'VLAN-ID'], ['Cnt', 'Count']]) {
+    // (Still near-synonyms: one family, a real abbreviation. "RingNo"
+    // and "BridgeNo" share only "No": two columns since #775; a lone "ID"
+    // or "No" is another column since #796.)
+    for (const [a, b] of [['Main IP', 'Primary IP'], ['Main', 'Primary'], ['Cnt', 'Count']]) {
         assert.equal(nearSynonyms(a, b), true, `${a} / ${b}`);
     }
 });

@@ -209,6 +209,11 @@ type yangWrites struct {
 	recCounts []recCount
 	// withinHolders are the nodes within holds, by identity.
 	withinHolders map[uintptr]map[string]interface{}
+	// nullRepeats holds the findings of repeated keys the check after
+	// the save of a dict under a '_' key made (#777), by the dict and the
+	// list's field: a records' check's finding about the same list,
+	// which saw some of its entries, defers to it (pruneCounts).
+	nullRepeats map[nullRepeat]*yang.ValidationError
 	// nullInto maps a record of a path ending in '_' segments to the dict
 	// it merged into (noteNullInto): its counts are that dict's. heldBy
 	// holds, for a dict under the '_' key at the top, the groups whose
@@ -1428,6 +1433,9 @@ func (r *Runtime) checkAfterSave(root map[string]interface{}) {
 	r.checkOwnDyn(root)
 	w := r.yangW
 	if w == nil {
+		if root == nil {
+			r.restoreOwnDyn()
+		}
 		return
 	}
 	// The governed places no bound group saved to, in root, or in every
@@ -1679,9 +1687,11 @@ func (r *Runtime) pruneCounts(w *yangWrites) {
 			}
 		}
 	}
+	r.dropNullRepeats(w)
+	r.restoreOwnDyn()
 	r.nameEntrySavers()
 	r.dedupeNullShapes()
-	w.counts, w.within, w.nullInto, w.heldBy, w.placeCounts, w.recCounts, w.withinHolders = nil, nil, nil, nil, nil, nil, nil
+	w.counts, w.within, w.nullInto, w.heldBy, w.placeCounts, w.recCounts, w.withinHolders, w.nullRepeats = nil, nil, nil, nil, nil, nil, nil, nil
 }
 
 // nameEntrySavers adds, to a finding about an entry of a map a literal
@@ -1690,6 +1700,22 @@ func (r *Runtime) pruneCounts(w *yangWrites) {
 // review).
 func (r *Runtime) nameEntrySavers() {
 	done := map[*yang.ValidationError]bool{}
+	// The entries bound groups' own maps saved, by map (noteOwnMap).
+	var byMap map[uintptr]map[string]bool
+	ownSaved := func(m map[string]interface{}, key string) bool {
+		if byMap == nil {
+			byMap = map[uintptr]map[string]bool{}
+			for k, saved := range r.yangOwnSaved {
+				if byMap[k.holder] == nil {
+					byMap[k.holder] = map[string]bool{}
+				}
+				for e := range saved {
+					byMap[k.holder][e] = true
+				}
+			}
+		}
+		return byMap[mapID(m)][key]
+	}
 	for _, res := range r.validationResults {
 		if res == nil {
 			continue
@@ -1705,13 +1731,11 @@ func (r *Runtime) nameEntrySavers() {
 				if !ok {
 					continue
 				}
-				d := r.yangDynKeys.at(m)
-				if d == nil {
-					continue
-				}
 				// A bound saver's own check of the map reports the entry
 				// itself; this copy is then dropped as its duplicate.
-				if g := d.savers[keys[0]]; g != nil && g.Attributes["yang"] == "" {
+				// An entry a bound group's own map saved too is not the
+				// unbound group's alone (#777).
+				if g := r.entrySaver(m, keys[0]); g != nil && g.Attributes["yang"] == "" && !ownSaved(m, keys[0]) {
 					if note := "; saved by " + govGroupName(g); !strings.HasSuffix(e.Message, note) {
 						e.Message += note
 					}
@@ -1725,20 +1749,39 @@ func (r *Runtime) nameEntrySavers() {
 // about where a path's '_' segments put the records ("The records of
 // group … are not at …", "Field '_' not defined …"): two groups with one
 // path ("system._._" twice) share the key, and each place said it (#776
-// review).
+// review). Where the '_' keys a group's path leaves ("Field '_' not
+// defined …: it comes from the '_' segment of the path of group …") are
+// told at no line as well as at a line ("system._._._" leaves one in the
+// record and one in the dict below it, which the '_' key check located
+// at the record's line, a line that captured no '_' value, and the check
+// after the save at none), they are one fault, its path, told once, at
+// no line (#777). Elsewhere each copy stays as it was: one per input's
+// output, each at its line.
 func (r *Runtime) dedupeNullShapes() {
 	type seen struct {
 		field, msg, input string
 		line, col         int
 	}
+	pathKey := func(e *yang.ValidationError) bool {
+		return e.Field == "_" && strings.HasPrefix(e.Message, nullPathKeyPrefix)
+	}
 	for _, res := range r.validationResults {
 		if res == nil || len(res.Warnings) < 2 {
 			continue
+		}
+		lineless := map[string]bool{}
+		for _, e := range res.Warnings {
+			if pathKey(e) && e.Line == 0 {
+				lineless[e.Message] = true
+			}
 		}
 		had := map[seen]bool{}
 		res.Warnings = slices.DeleteFunc(res.Warnings, func(e *yang.ValidationError) bool {
 			if !strings.HasPrefix(e.Message, "The records of group '") && !(e.Field == "_" && strings.HasPrefix(e.Message, "Field '_' not defined")) {
 				return false
+			}
+			if pathKey(e) && e.Line != 0 && lineless[e.Message] {
+				return true
 			}
 			k := seen{e.Field, e.Message, e.Input, e.Line, e.Column}
 			if had[k] {
@@ -1822,6 +1865,9 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	// are judged there, not the node as a whole (a count, a missing
 	// leaf), which the records under its '_' key are (#755).
 	var target map[string]interface{}
+	// cur is the dict under '_' being checked (p.self, p.nests): the
+	// records of the groups heldBy holds for it.
+	var cur map[string]interface{}
 	run := func(data interface{}, items []map[string]interface{}) {
 		o := yang.RecordOptions{
 			Counted: true, Shaped: true, OneInstance: true,
@@ -1865,7 +1911,13 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 					return false // about the node, whose records aren't in it
 				}
 			} else if (p.self != nil || p.nests) && !e.IsCount() {
-				return false // the records' own check's (self)
+				// The records' own check's (self), except a key repeated
+				// in a list of a dict the records merged into, where no
+				// one records' check saw every entry (newAfterSave): the
+				// records of two groups with one path (#777).
+				if cur == nil || e.UniqueLeaves() == nil {
+					return false
+				}
 			}
 			if p.probe != nil {
 				if _, ok := p.probe.keeps(r, e); !ok {
@@ -1894,6 +1946,15 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			}
 			if !r.newAfterSave(w, e, p.path, place, items, nullHeld) {
 				return false
+			}
+			if cur != nil && e.UniqueLeaves() != nil {
+				r.nameRepeater(e)
+				if h := e.Holder(); h != nil {
+					if w.nullRepeats == nil {
+						w.nullRepeats = map[nullRepeat]*yang.ValidationError{}
+					}
+					w.nullRepeats[nullRepeat{mapID(r.canonOf(h)), e.Field}] = e
+				}
 			}
 			if p.gov {
 				if r.afterSeen(w, e, items) || r.govCovered(w, e) {
@@ -1948,8 +2009,10 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	case len(entries) == 0:
 	case (p.self != nil && !p.merges) || p.nests:
 		for i, e := range entries {
+			cur = e
 			run(data[i], []map[string]interface{}{e})
 		}
+		cur = nil
 	case single:
 		run(data[0], entries)
 	case container:
@@ -2188,4 +2251,97 @@ func shapeOf(m map[string]interface{}) string {
 		s = s[:cut] + "…"
 	}
 	return s
+}
+
+// nullRepeat is a list (its field) of a dict under a '_' key.
+type nullRepeat struct {
+	dict  uintptr
+	field string
+}
+
+// dropNullRepeats drops each records' check's finding of repeated keys
+// in a list of a dict under a '_' key whose check after the save
+// reported its repeats (nullRepeats): that one counts every entry the
+// records merged there, the records' check only its record's, so both
+// would tell two counts of one list (#777).
+func (r *Runtime) dropNullRepeats(w *yangWrites) {
+	if len(w.nullRepeats) == 0 {
+		return
+	}
+	for _, res := range r.validationResults {
+		if res == nil {
+			continue
+		}
+		drop := func(e *yang.ValidationError) bool {
+			h := e.Holder()
+			if e.UniqueLeaves() == nil || h == nil {
+				return false
+			}
+			h = r.canonOf(h)
+			if into := w.nullInto[mapID(h)]; into != nil {
+				h = into
+			}
+			kept := w.nullRepeats[nullRepeat{mapID(h), e.Field}]
+			return kept != nil && kept != e
+		}
+		n := len(res.Errors)
+		res.Errors = slices.DeleteFunc(res.Errors, drop)
+		res.Warnings = slices.DeleteFunc(res.Warnings, drop)
+		if n > 0 && len(res.Errors) == 0 {
+			res.Valid = true
+		}
+	}
+}
+
+// nameRepeater adds to e, a finding of the check after the save of a
+// dict under a '_' key that records merged into, about a list's entries
+// that repeat a key or unique values (UniqueLeaves), the group that saved
+// the first repeating entry, the one its message names: no records'
+// check saw it with the entry it repeats (newAfterSave), as when two
+// groups with one path saved them (#777). relocate puts it at the line
+// that captured that entry's values. Without source maps, or when no
+// record saved the entry, e is left as it is.
+func (r *Runtime) nameRepeater(e *yang.ValidationError) {
+	if r.smObs == nil {
+		return
+	}
+	rep := e.RepeatedAt()
+	if rep == nil {
+		rep = e.RepeatedEntry()
+	}
+	if rep == nil {
+		return
+	}
+	rec := r.smObs.owners.at(r.canonOf(rep))
+	if rec == nil {
+		return
+	}
+	if note := "; saved by " + r.groupChainName(rec.group); !strings.HasSuffix(e.Message, note) {
+		e.Message += note
+	}
+}
+
+// groupChainName is govGroupName of g, followed, for a child group, by
+// the top group it is under ("group 'mport*' (unbound) of group
+// 'system._._'"): two top groups' children may share a name.
+func (r *Runtime) groupChainName(g *compiler.CompiledGroup) string {
+	name := govGroupName(g)
+	if r.compiled == nil || !g.IsNested {
+		return name
+	}
+	var under func(cg *compiler.CompiledGroup) bool
+	under = func(cg *compiler.CompiledGroup) bool {
+		for _, c := range cg.Groups {
+			if c == g || under(c) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, top := range r.compiled.Groups {
+		if !top.IsNested && under(top) {
+			return name + " of " + govGroupName(top)
+		}
+	}
+	return name
 }

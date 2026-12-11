@@ -208,7 +208,19 @@
     //    on a known list (CONSONANT_FORM: "Dplx", "Pkts", "Cnt"; not
     //    "Mdl" for "Module", "Rts" for "Rates"), and "Pri", "Rem", "Cur"
     //    and "Next" are in no side-word family (#793).
-    const GENERATOR_VERSION = 'generate-core/35';
+    // 37: a header exclude on a capture of one word of a character class
+    //    (or a word holding a letter or a digit), or a table cell of such
+    //    words, drops the whole header value only
+    //    (#688): the capture reads a <vars> regex of its pattern's values
+    //    other than the header's (NOT_PORT), so an unseen "Portal" or
+    //    "Public Key" is read; exclude() stays on other captures, and for
+    //    a value of more than four words or 40 characters.
+    // 40: a "|" table's first row of numbers ("| 1 | 2 |", "| Slot | 1 |
+    //    2 |"), under a top frame (or over a markdown rule) and over one
+    //    rule jointed at its "|", is its header (n_1, n_2), kept off the
+    //    rows by a whole-word exclude; left unmatched when the same rule
+    //    runs between the rows below, or no column can keep it off (#810).
+    const GENERATOR_VERSION = 'generate-core/40';
 
     // ------------------------------------------------------------ samples
 
@@ -359,6 +371,79 @@
         if (RESERVED.has(n)) n += '_value';
         return n;
     }
+
+    /**
+     * cellName is a table column's name from its header words: snake's,
+     * but a "#" with other words beside it says a number (#804), so it
+     * stays in the name, as the word "nr": "Port #" is "port_nr", "# Ent"
+     * is "nr_ent", never "port" or "ent", another column's name; each "#"
+     * is one ("Port ##" is "port_nr_nr", another column than "Port #"). A
+     * header word that is "nr" (or "nrnr", "nr2"...) takes one more "nr"
+     * ("Port Nr" is "port_nrnr"), so a name word "nr" comes from a "#"
+     * only: no "Port No", "Num Ent" or "Port Nr" beside it, in its header
+     * or another sample's, shares its name (#804 review). A lone "#"
+     * names nothing.
+     */
+    function cellName(words) {
+        const t = words.join(' ');
+        if (!/[A-Za-z0-9]/.test(t)) return snake(t);
+        const own = t.replace(/[A-Za-z0-9]+/g, w => (/^(?:nr)+\d*$/i.test(w) ? 'nr' + w : w));
+        return snake(own.replace(/#/g, ' nr '));
+    }
+
+    /**
+     * columnNames gives a table's columns their names from base names
+     * (cellName's, or "colN"), a "_<k>" after a name taken. Columns whose
+     * "#" names clash in one header ("Port#" and "Port #") are told apart
+     * by spelling, in every header of the run: each spelling of that name
+     * takes its own "_nr<k>" ("port_nr_nr1" for "Port#", "port_nr_nr2"
+     * for "Port #"), which no header word gives (cellName). So no other
+     * sample's "Port #" or "Port#" lines up with the wrong one (#804
+     * review). spells: each column's header words, as written.
+     */
+    const fromMark = n => /(?:^|_)nr(?:_|$)/.test(n);
+    // (Per heuristicTemplate run: clash, name -> Map(spelling -> k); plain,
+    // names given with no "_nr<k>"; together, pairs of names, one from a
+    // "#", of columns side by side in one header; renamed, such pairs
+    // renamesInPlace let one sample's column take from another's.
+    // heuristicTemplate builds again when a name in plain clashed later,
+    // or a pair renamed turned out to be two columns.)
+    let markNames = null;
+    function columnNames(bases, spells) {
+        const count = new Map();
+        bases.forEach(b => count.set(b, (count.get(b) || 0) + 1));
+        const local = new Map();
+        const used = new Set();
+        const kOf = (b, sp) => {
+            const m = markNames ? markNames.clash : local;
+            if (!m.has(b)) m.set(b, new Map());
+            const ks = m.get(b);
+            if (!ks.has(sp)) ks.set(sp, ks.size + 1);
+            return ks.get(sp);
+        };
+        if (markNames) {
+            bases.forEach((b, i) => {
+                if (count.get(b) > 1 && fromMark(b)) kOf(b, spells[i]);
+            });
+        }
+        const names = bases.map((b, i) => {
+            let base = b;
+            if (fromMark(b)) {
+                if ((markNames && markNames.clash.has(b)) || count.get(b) > 1) base = `${b}_nr${kOf(b, spells[i])}`;
+                else if (markNames) markNames.plain.add(b);
+            }
+            let name = base;
+            for (let k = 2; used.has(name); k++) name = `${base}_${k}`;
+            used.add(name);
+            return name;
+        });
+        if (markNames) names.forEach(x => names.forEach(y => x !== y && (fromMark(x) || fromMark(y)) && markNames.together.add(`${x}\u0000${y}`)));
+        return names;
+    }
+    const spellOf = words => (words || []).join(' ').toLowerCase();
+
+    /** bareMark: a header word that is "#" only, which names no column of its own. */
+    const bareMark = w => /^#+$/.test(w);
 
     function plural(n) {
         // A name ending in "s" stays as it is (as before: "mac_address");
@@ -1986,12 +2071,19 @@
         headers.forEach((h, line) => headerCells(h).forEach(cell => {
             const over = cols.filter(c => overlap(cell, c) > 0);
             if (over.length === 1) take(over[0], cell.words.map(w => w.text).join(' '), line);
-            else if (over.length === 0) orphans.push({ span: cell, text: cell.words.map(w => w.text).join(' '), line });
+            else if (over.length === 0) {
+                if (!bareMark(cell.text)) orphans.push({ span: cell, text: cell.words.map(w => w.text).join(' '), line });
+            }
             else {
+                let prev = null;
                 cell.words.forEach(w => {
+                    // (A bare "#" after a word is that word's: "Port # Vlan"
+                    // is "port_nr" and "vlan", whatever is under the "#",
+                    // #804 review.)
+                    if (bareMark(w.text) && prev) return take(prev, w.text, line);
                     const o = over.filter(c => overlap(w, c) > 0);
-                    if (o.length) take(o.reduce((a, b) => (overlap(w, b) > overlap(w, a) ? b : a)), w.text, line);
-                    else orphans.push({ span: w, text: w.text, line });
+                    if (o.length) take((prev = o.reduce((a, b) => (overlap(w, b) > overlap(w, a) ? b : a))), w.text, line);
+                    else if (!bareMark(w.text)) orphans.push({ span: w, text: w.text, line });
                 });
             }
         }));
@@ -2058,7 +2150,59 @@
         return out;
     }
 
-    function tableColumns(header, rows, rule) {
+    /**
+     * namesOver is the words of header cell h that name a column (#796):
+     * all of them, but in a cell of joined names one space apart
+     * ("POE-VOLTAGE POE-PRIORITY POWER-CYCLE-INTERVAL"), a name in drop
+     * (emptyNames: no data under it in any instance of its header) is a
+     * header column of its own with no data, which gives no variable (no
+     * "poe_voltage_poe_priority"). A cell of plain words is one name,
+     * data under all of it or not: "Native Vlan" over right-aligned
+     * numbers is never "vlan".
+     */
+    const JOINED_NAME = /^[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+$/;
+    function namesOver(h, line, drop) {
+        if (!drop || !drop.size || h.words.length < 2 || !h.words.every(w => JOINED_NAME.test(w.text))) return h.words;
+        const all = tokensOf(line.raw);
+        const kept = h.words.filter(w => !drop.has(all.findIndex(x => x.start === w.start)));
+        return kept.length ? kept : h.words;
+    }
+
+    /**
+     * emptyNames: for each instance of a table, the joined names of its
+     * one-line header (by word index) that namesOver may leave out: no row
+     * has data under it in this instance nor in any other with the same
+     * header words (#796 review). Instances that disagree ("RX-PKTS
+     * TX-PKTS" over RX values in one sample, TX values in another) leave
+     * the names joined: one instance's choice would read the other's
+     * values under the wrong name. Returns a Map instance -> Set.
+     */
+    function emptyNames(instances) {
+        const out = new Map();
+        const byText = new Map();
+        instances.forEach(it => {
+            const H = Array.isArray(it.headers) ? (it.headers.length === 1 ? it.headers[0] : null) : it.header;
+            if (!H || [H, ...it.rows].some(L => /\t/.test(L.raw))) return;
+            const words = tokensOf(H.raw);
+            const empty = new Set();
+            headerCells(H).forEach(h => {
+                if (h.words.length < 2 || !h.words.every(w => JOINED_NAME.test(w.text))) return;
+                h.words.forEach(w => {
+                    if (!it.rows.some(r => r.tokens.some(t => overlap(w, t) > 0))) empty.add(words.findIndex(x => x.start === w.start));
+                });
+            });
+            const k = words.map(x => x.text).join(' ');
+            if (!byText.has(k)) byText.set(k, []);
+            byText.get(k).push([it, empty]);
+        });
+        byText.forEach(list => {
+            const shared = new Set([...list[0][1]].filter(i => list.every(([, e]) => e.has(i))));
+            list.forEach(([it]) => out.set(it, shared));
+        });
+        return out;
+    }
+
+    function tableColumns(header, rows, rule, drop) {
         // A tab inside a row ("interface1\t connected") lines its next
         // word up with the column as a terminal shows it: the columns are
         // read at 8-column tab stops (#513). The cells keep their lines.
@@ -2071,7 +2215,7 @@
                 back.set(v, L);
                 return v;
             };
-            const res = tableColumns(Array.isArray(header) ? header.map(view) : header && view(header), rows.map(view), rule && view(rule));
+            const res = tableColumns(Array.isArray(header) ? header.map(view) : header && view(header), rows.map(view), rule && view(rule), drop);
             res.rows.forEach(x => {
                 x.line = back.get(x.line);
             });
@@ -2146,17 +2290,27 @@
             cells.forEach(h => {
                 const over = cols.filter(c => overlap(h, c) > 0);
                 const c = over.length <= 1 ? over[0] || nearest(h, cols).c : null;
-                if (c) c.words.push(...h.words.map(w => w.text));
-                else h.words.forEach(w => (cols.find(col => overlap(w, col) > 0) || nearest(w, over).c).words.push(w.text));
+                const names = namesOver(h, headers[0], drop);
+                if (c) c.words.push(...names.map(w => w.text));
+                else {
+                    let prev = null;
+                    names.forEach(w => {
+                        // (A bare "#" after a word is that word's: "Port #
+                        // Vlan" is "port_nr" and "vlan", whatever is under
+                        // the "#"; one before any word, over no data, names
+                        // nothing, #804 review.)
+                        if (bareMark(w.text) && prev) return prev.words.push(w.text);
+                        const on = cols.find(col => overlap(w, col) > 0);
+                        if (!on && bareMark(w.text)) return;
+                        prev = on || nearest(w, over).c;
+                        prev.words.push(w.text);
+                    });
+                }
             });
         }
-        const used = new Set();
+        const names = columnNames(cols.map((c, i) => (c.words && cellName(c.words)) || `col${i + 1}`), cols.map(c => spellOf(c.words)));
         cols.forEach((c, i) => {
-            let name = (c.words && snake(c.words.join(' '))) || `col${i + 1}`;
-            const base = name;
-            for (let k = 2; used.has(name); k++) name = `${base}_${k}`;
-            used.add(name);
-            c.name = name;
+            c.name = names[i];
         });
         // Rows of one word per column take them in order: a short value's
         // next word can start under a longer value of another row.
@@ -2313,8 +2467,9 @@
      *
      * - A row with as many chunks as there are columns has one chunk per
      *   column, in order, when each chunk sits over its own column (the
-     *   one it overlaps most, or the nearest). Otherwise it is read as
-     *   below, and its reading is in doubt (cells.doubt, #513).
+     *   one it overlaps most, or the nearest) and no chunk has a word
+     *   over another column only (#801). Otherwise it is read as below,
+     *   and its reading is in doubt (cells.doubt, #513).
      * - Otherwise each word belongs to the column whose header it overlaps
      *   most; a word under no header word belongs with the chunk's words
      *   before it, or, before the chunk's first word under one, to the
@@ -2347,8 +2502,13 @@
             });
             return b >= 0 ? b : cols.indexOf(nearest(span, cols).c);
         };
+        // (A chunk with a word over another column only, a column holding
+        // its own chunk, is two values in that column, not one cell:
+        // "33       8 down" under "RX-PKTS TX-PKTS" read as one column,
+        // and "STATE", is no state "8 down", #801.)
+        const straddles = (ch, k) => ch.length > 1 && ch.some(t => overlap(t, cols[k]) === 0 && cols.some((c, j) => j !== k && overlap(t, c) > 0));
         if (chunks.length === n) {
-            if (chunks.every((c, k) => over(c) === k)) {
+            if (chunks.every((c, k) => over(c) === k && !straddles(c, k))) {
                 chunks.forEach((c, k) => {
                     cells[k] = [c];
                 });
@@ -2651,13 +2811,9 @@
             cols = headerSpans(H, rows, rule, split);
             sliced = rows.map(r => sliceRow(r, cols));
         }
-        const used = new Set();
+        const names = columnNames(cols.map((c, i) => cellName(c.words) || `col${i + 1}`), cols.map(c => spellOf(c.words)));
         cols.forEach((c, i) => {
-            let name = snake(c.words.join(' ')) || `col${i + 1}`;
-            const base = name;
-            for (let k = 2; used.has(name); k++) name = `${base}_${k}`;
-            used.add(name);
-            c.name = name;
+            c.name = names[i];
         });
         const wide = new Set();
         const doubt = doubtOf(sliced, cols);
@@ -2719,6 +2875,9 @@
             // A rest-of-line value that may be empty has its optional
             // pattern already (OPT_TEXT_RE).
             if (p.opt && p.rest) cap = reArg(p.re);
+            // A capture with whole-word excludes reads its <vars> regex of
+            // its pattern's words but those (#688, notWordVars).
+            else if (p.notVar) cap = ` | re("${p.notVar}")`;
             // An optional MAC is SIM's MAC regex, which has "|", made
             // optional: a <vars> regex read as re("OPT_MAC") (#561).
             else if (p.opt && p.type === 'mac' && tl.vars) cap = ` | re("${OPT_MAC}")`;
@@ -2733,7 +2892,7 @@
             const pre = !p.prefix ? '' : p.keyName ? `{{ ${p.keyName}${reArg(reLiteral(p.prefix.slice(0, -1)))} }}=` : xmlText(p.prefix);
             let s = `${pre}{{ ${p.name}${cap}`;
             // One exclude() per word (#590): a capture may drop several headers.
-            (p.exclude || []).forEach(w => (s += ` | exclude("${w}")`));
+            if (p.notVar === undefined) (p.exclude || []).forEach(w => (s += ` | exclude("${w}")`));
             if (p.lookup) s += ` | lookup("${p.lookup.table}", add_field="${p.lookup.field}")`;
             if (p.join) s += ' | joinmatches | to_list';
             if (p.start) s += ' | _start_';
@@ -2901,6 +3060,8 @@
             if (p.compound) return compoundCaps(p, t.text) !== null;
             const v = value(p, t);
             if (v !== null && p.type === 'word' && p.noDigit && /\d/.test(v)) return false;
+            // (A header word of a whole-word exclude is no word of its pattern, #688.)
+            if (v !== null && p.exclude && wholeMode(p) && p.exclude.includes(v)) return false;
             return v !== null && (p.type === 're' ? shapeRegex(p.re) : SIM_TOKEN[p.type]).test(v);
         };
         // One word per part: matched in a loop, not by recursion (a line of
@@ -2987,10 +3148,14 @@
                 if (p.letters) for (let k = ti; k < end; k++) if (!/[A-Za-z]/.test(toks[k].text)) end = k;
                 // (A key=value row's flags, #519, end before a word with "=".)
                 if (p.noEq) for (let k = ti; k < end; k++) if (toks[k].text.includes('=')) end = k;
+                // (A cell's header of a whole-word exclude is no cell of it, #688.)
+                const whole = p.exclude && wholeMode(p);
                 for (let e = Math.min(end, ti + hi); v && e >= ti + lo; e--) {
                     spend(1);
+                    const text = [v].concat(toks.slice(ti + 1, e).map(t => t.text)).join(' ');
+                    if (whole && p.exclude.includes(text)) continue;
                     if (go(pi + 1, e)) {
-                        caps.push([v].concat(toks.slice(ti + 1, e).map(t => t.text)).join(' '));
+                        caps.push(text);
                         return true;
                     }
                 }
@@ -4347,6 +4512,7 @@
                 let j = i;
                 while (j < lines.length && (lines[j].pipeRow || isFrame(lines[j])) && lines[j].indent === lines[i].indent) j++;
                 const block = lines.slice(i, j);
+                const over = lines[i - 1];
                 i = j;
                 const rows = block.filter(L => L.pipeRow);
                 if (rows.length < 2) continue;
@@ -4485,8 +4651,6 @@
                     segs.splice(k, 1, head, rest);
                     if (!heads(head, k)) segs.splice(k, 2, s);
                 }
-                const found = [];
-                const role = new Map(); // row → 'header' | 'stray'
                 // Labels: two or more letters each, none twice, half or
                 // more with no digit, and (with no Parameter / Value
                 // header) half or more of several words ("Inner TPID
@@ -4503,7 +4667,53 @@
                 };
                 const data2 = rows.filter(L => !GENERIC(L));
                 const generic2 = rows.some(GENERIC);
-                if (rows.every(L => n(L) === 2) && !(heads(segs[0], 0) && !GENERIC(segs[0].rows[0])) && labels(data2.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')), generic2) && (generic2 || !oneKind(data2))) {
+                const labelBlock = rows.every(L => n(L) === 2) && !(heads(segs[0], 0) && !GENERIC(segs[0].rows[0])) && labels(data2.map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')), generic2) && (generic2 || !oneKind(data2));
+                // A numbered header (#810): a row of numbers ("| 1 | 2 |
+                // 3 |", slots) or of words and numbers ("| Slot | 1 | 2
+                // |"), which heads above can't take for a header by its
+                // text, heads by where it stands: the block's first row,
+                // under a top frame (or over a markdown "|---|---|" rule),
+                // over one rule jointed at its own "|", and over rows of
+                // its cell count. Structure decides, never a cell's text
+                // (#809): when a rule like the one under it also runs
+                // between the rows below it ("| 1 | 2 |" ruled off as
+                // every row is), it may as well be the first row, and the
+                // block is left unmatched (loud). Else (no such place) it
+                // is read as before.
+                const numbered = (() => {
+                    const s = segs[0];
+                    // (A label table stays one: "|Shelf id | 7|".)
+                    if (labelBlock || !s || s.rows.length !== 1 || block[0] !== s.rows[0]) return null;
+                    const top = s.rows[0];
+                    const full = top.pipeRow.cells.filter(c => c.value !== '');
+                    // (Unsigned numbers only: "-1" and "1" would both be
+                    // n_1, #819 review.)
+                    const num = v => /^\d+(?:\.\d+)?$/.test(v);
+                    if (!full.some(c => num(c.value)) || !full.every(c => num(c.value) || /^[A-Za-z][A-Za-z .()/_#-]*$/.test(c.value))) return null;
+                    if (heads(s, 0)) return null;
+                    const rule = block[1];
+                    const joints = L => [...L.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
+                    if (!rule || !isFrame(rule) || joints(rule) !== top.pipeRow.layout) return null;
+                    const framedTop = !!over && isFrame(over) && over.indent === top.indent;
+                    const markdown = /^\|[\s:|-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-');
+                    if (!framedTop && !markdown) return null;
+                    if (!segs[1] || segs[1].n !== s.n || block[2] !== segs[1].rows[0]) return null;
+                    let m = 1;
+                    while (segs[m + 1] && segs[m + 1].n === s.n) m++;
+                    const last = segs[m].rows[segs[m].rows.length - 1];
+                    const between = block.slice(2, block.indexOf(last)).filter(L => !L.pipeRow);
+                    return between.some(L => L.raw.trim() === rule.raw.trim()) ? 'loud' : 'head';
+                })();
+                if (numbered === 'loud') {
+                    block.forEach(L => {
+                        taken.add(L);
+                        if (!L.pipeRow) voids.set(L, 'sep');
+                    });
+                    continue;
+                }
+                const found = [];
+                const role = new Map(); // row → 'header' | 'stray'
+                if (labelBlock) {
                     // (A label with no value is a void line.)
                     rows.filter(L => GENERIC(L) || L.pipeRow.cells[1].value === '').forEach(L => role.set(L, 'header'));
                     found.push({ label: true, header: null, rows: data2.filter(L => L.pipeRow.cells[1].value !== '') });
@@ -4511,6 +4721,12 @@
                     let table = null;
                     let unsure = false;
                     segs.forEach((s, k) => {
+                        if (k === 0 && numbered) {
+                            s.rows.forEach(L => role.set(L, 'header'));
+                            table = { n: s.n, header: s.rows.slice(), rows: [], numbered: true };
+                            found.push(table);
+                            return;
+                        }
                         // Under a table of its cell count, a segment starts
                         // a new table only after a table break and with a
                         // header's evidence; one that would head with no
@@ -4653,6 +4869,20 @@
                 back.add(b.block);
             }
         }));
+        // (So are a numbered header's, #810, when no column's capture can
+        // keep its header row off the table's lines: numberedGuard.)
+        // Its header row is left unmatched too, never void: TTP reads a
+        // digit in a line's text as any number, so a void "| 1 | 2 |"
+        // would ignore every row of numbers.
+        // So is one whose void header line would read a row of any sample
+        // ("| 1 | 5 |" or "| 1 | 2 |" under "| 1 | 2 |"): that row would
+        // be ignored while gate 1 passes (#819 review).
+        const numHeads = new Set(insts.filter(t => t.numbered).map(t => t.header[0]));
+        const rowsAll = all.flatMap(lines => lines.filter(L => L.pipeRow && !numHeads.has(L)));
+        insts.filter(t => t.numbered && (numberedGuard(t.header[0], insts.filter(x => x.key === t.key).flatMap(x => x.rows)) < 0 || rowsAll.some(L => voidReads(t.header[0], L)))).forEach(t => {
+            back.add(t.block);
+            voids.delete(t.header[0]);
+        });
         // (Their rows are left unmatched; frames and headers stay void.)
         back.forEach(block => block.forEach(L => first.delete(L)));
         if (taken.size === 0) {
@@ -4707,6 +4937,43 @@
             shapes.push(col.every(x => /^-?\d+(?:\.\d+)?$/.test(x)) ? '-?\\d+(?:\\.\\d+)?' : col.every(x => /^[A-Za-z]+$/.test(x)) ? '[A-Za-z]+' : col.every(x => /\d/.test(x)) ? '[^\\s\\x7c]*\\d[^\\s\\x7c]*' : PIPE_WORD);
         }
         return Object.assign(p, { type: 're', re: shapes.join(' +') });
+    }
+
+    /**
+     * voidReads: the void line of header row H (its text, a digit read as
+     * any number, as TTP reads it) would read row L, cell by cell.
+     */
+    function voidReads(H, L) {
+        const hs = H.pipeRow.cells;
+        const ls = L.pipeRow.cells;
+        if (hs.length !== ls.length) return false;
+        return hs.every((c, q) => {
+            const h = c.value;
+            const v = ls[q].value;
+            if (h === '' || v === '') return h === v;
+            const re = h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\d+/g, '\\d+').replace(/ +/g, ' +');
+            return new RegExp(`^${re}$`).test(v);
+        });
+    }
+
+    /**
+     * numberedGuard is the column of a numbered header (#810) whose
+     * capture keeps that header row off the table's lines: one whose
+     * header cell is one word and whose capture (pipeCapture, of rows) is
+     * one word of a character class (wordShape), so it can read every
+     * word but that header cell (a whole-word exclude, #688). A word cell
+     * ("Slot") first, as placeExcludes would take, then a number. -1 when
+     * there is none: a template line sees no frames, so the header row
+     * would be read as a row.
+     */
+    function numberedGuard(header, rows) {
+        const cells = header.pipeRow.cells;
+        const ok = q => /^\S+$/.test(cells[q].value) && !!wordShape(pipeCapture('x', rows.map(L => (L.pipeRow.cells[q] ? L.pipeRow.cells[q].value : '')).filter(Boolean)));
+        const qs = cells.map((c, q) => q);
+        const word = qs.find(q => !/^-?\d+(?:\.\d+)?$/.test(cells[q].value) && ok(q));
+        if (word !== undefined) return word;
+        const num = qs.find(q => /^-?\d+(?:\.\d+)?$/.test(cells[q].value) && ok(q));
+        return num === undefined ? -1 : num;
     }
 
     /**
@@ -4780,9 +5047,9 @@
             return [ps[k], ps[k + 1]];
         };
         const bottom = head ? head.filter(L => L.pipeRow.cells.length === n).pop() : null;
-        const names = [];
+        const bases = [];
+        const spells = [];
         const raw = new Set();
-        const used = new Set();
         for (let k = 0; k < n; k++) {
             let words = [];
             if (bottom) {
@@ -4795,13 +5062,26 @@
                     });
                     if (m >= 0 && cellOf(L, m)) words.push(cellOf(L, m));
                 });
-                if (words.length && words.every(w => /^[\d ]+$/.test(w))) raw.add(k);
-                words = words.filter(w => /[A-Za-z]/.test(w));
+                // (A numbered header's numbers name their columns, #810:
+                // "| 1 | 2 |" over rows is "n_1", "n_2".)
+                if (t.instances[0].numbered) words = words.filter(w => /[A-Za-z0-9]/.test(w));
+                else {
+                    if (words.length && words.every(w => /^[\d ]+$/.test(w))) raw.add(k);
+                    words = words.filter(w => /[A-Za-z]/.test(w));
+                }
             }
-            names.push(freeName(used, snake(words.join(' ')) || `col${k + 1}`));
+            bases.push(cellName(words) || `col${k + 1}`);
+            spells.push(spellOf(words));
         }
+        const names = columnNames(bases, spells);
         const g = newGroup(groupName(ctx, plural(names[0])), true);
         const parts = names.map((name, k) => (raw.has(k) ? { name: uniqueNameOnce(g, name), type: 're', re: '[^\\x7c]*' } : pipeCapture(uniqueNameOnce(g, name), rows.map(L => cellOf(L, k)).filter(Boolean))));
+        // (A numbered header's row is kept off the table's lines by a
+        // column that reads every word but its number, #810.)
+        if (t.instances[0].numbered) {
+            const q = numberedGuard(bottom, rows);
+            if (q >= 0) addExclude(parts[q], cellOf(bottom, q));
+        }
         rows.forEach(L => {
             const cs = L.pipeRow.cells;
             const shape = L.indent + '|' + cs.map((c, k) => (raw.has(k) ? 'r' : c.value === '' ? 'e' : `${c.lglue ? 1 : 0}${c.rglue ? 1 : 0}`)).join(',');
@@ -6187,7 +6467,7 @@
             const rows = new Set(t.instances.flatMap(it => it.rows));
             const first = t.instances[0];
             const head = Array.isArray(first.headers) ? first.headers[first.headers.length - 1] : first.header;
-            const cols = tableColumns(first.headers || first.header, first.rows, first.rule);
+            const cols = tableColumns(first.headers || first.header, first.rows, first.rule, emptyNames(t.instances).get(first));
             // (A group tableGroup split keeps its own rows, header and columns.)
             [].concat(made).forEach(g => {
                 if (g.split) g.split.fam = fam;
@@ -6932,20 +7212,24 @@
      * with another reading is in no family (#793): "Pri" may be priority
      * ("pri=100/110" in "show standby brief"), "Rem" remaining, "Cur"
      * a reading now, where "Current" may be a bias current in mA, and
-     * "Next" a next hop, no "New".
+     * "Next" a next hop, no "New". Nor "Upstream" (in cable output a
+     * channel, no remote end) or "Loc" (a location), #796; and words of
+     * one side but another sense are families of their own (#796): "Prev"
+     * and "Old", "End" and "Last", "Start" and "First", "Hi" and
+     * "Upper", "Lo" and "Lower", "To" and "Dst", "From" and "Src".
      */
     const SIDE_WORD = new Map(Object.entries({
         in: 'in', input: 'in', inbound: 'in', ingress: 'in', rx: 'in', rcv: 'in', rcvd: 'in', rcd: 'in', recv: 'in', receive: 'in', received: 'in',
         out: 'out', output: 'out', outbound: 'out', egress: 'out', tx: 'out', xmit: 'out', xmt: 'out', transmit: 'out', transmitted: 'out', send: 'out', sent: 'out', snt: 'out',
-        src: 'src', source: 'src', from: 'src',
-        dst: 'dst', dest: 'dst', destination: 'dst', to: 'dst',
-        local: 'local', loc: 'local', near: 'local', self: 'local', own: 'local',
-        remote: 'remote', rmt: 'remote', far: 'remote', peer: 'remote', neighbor: 'remote', neighbour: 'remote', nbr: 'remote', partner: 'remote', upstream: 'remote',
+        src: 'src', source: 'src', from: 'from',
+        dst: 'dst', dest: 'dst', destination: 'dst', to: 'to',
+        local: 'local', near: 'local', self: 'local', own: 'local',
+        remote: 'remote', rmt: 'remote', far: 'remote', peer: 'remote', neighbor: 'remote', neighbour: 'remote', nbr: 'remote', partner: 'remote',
         up: 'up', down: 'down',
         min: 'min', minimum: 'min', max: 'max', maximum: 'max', avg: 'avg', average: 'avg', mean: 'avg',
-        low: 'low', lo: 'low', lower: 'low', high: 'high', hi: 'high', upper: 'high',
-        first: 'first', start: 'first', begin: 'first', last: 'last', end: 'last',
-        old: 'old', prev: 'old', previous: 'old', new: 'new', current: 'cur',
+        low: 'low', lo: 'low', lower: 'lower', high: 'high', hi: 'high', upper: 'upper',
+        first: 'first', start: 'start', begin: 'start', last: 'last', end: 'end',
+        old: 'old', prev: 'prev', previous: 'prev', new: 'new', current: 'cur',
         admin: 'admin', administrative: 'admin', oper: 'oper', operational: 'oper',
         inner: 'inner', inside: 'inner', outer: 'outer', outside: 'outer',
         primary: 'primary', main: 'primary', secondary: 'secondary', sec: 'secondary', backup: 'secondary', standby: 'secondary',
@@ -6977,7 +7261,7 @@
     const SHORT_FORM = new Map(Object.entries({
         addr: 'address', proto: 'protocol', prot: 'protocol', state: 'status',
         intf: 'interface', iface: 'interface', desc: 'description', descr: 'description',
-        prio: 'priority', ver: 'version', encap: 'encapsulation',
+        prio: 'priority', ver: 'version', encap: 'encapsulation', len: 'length',
     }));
 
     // Endings that make another form of a word (#786): a plural ("es"), a
@@ -7033,8 +7317,9 @@
      * and "Primary IP": "Main" and "Primary" are one family, SIDE_WORD;
      * "Port #" and "Port No"), or one abbreviates the other ("Proto" and
      * "Protocol", "State" and "Status"). A shared word is enough only when
-     * no other word is left in either cell, or the words left are "No"
-     * or "ID" ("VLAN" and "VLAN-ID"); a shared "No" or "ID" with another
+     * no other word is left in either cell (not a lone "ID" or "No",
+     * #796: "Port" and "Port ID", "VLAN" and "VLAN-ID", "Seq" and "Seq
+     * No", "Port Id" and "Port Num" are two columns); a shared "No" or "ID" with another
      * word left is not (#775): "Native Vlan" and "Voice Vlan", "RxPkts"
      * and "RxBytes", "CRC Errors" and "Frame Errors" (#774 review), "Seq
      * No" and "Ack No", "RingNo" and "BridgeNo" (#775) are two columns.
@@ -7046,8 +7331,8 @@
     function nearSynonyms(a, b) {
         const wa = cellWords(a);
         const wb = cellWords(b);
-        const same = (x, y) => x === y || (SIDE_WORD.has(x) ? SIDE_WORD.get(x) === SIDE_WORD.get(y) :
-            !SIDE_WORD.has(y) && (abbreviates(x, y) || abbreviates(y, x)));
+        const same = (x, y) => x === y ||
+            (SIDE_WORD.has(x) ? SIDE_WORD.get(x) === SIDE_WORD.get(y) : !SIDE_WORD.has(y) && (abbreviates(x, y) || abbreviates(y, x)));
         const left = [...wb];
         const lone = [];
         let shared = 0;
@@ -7063,9 +7348,10 @@
         if (lone.some(w => SIDE_WORD.has(w))) return false;
         // (A shared "No" or "ID" says nothing of what is numbered: with
         // another word left, "Seq No" and "Ack No", "Area ID" and "Router
-        // ID", "VlanNo" and "PortNo" are two columns, #775.)
-        const generic = w => w === 'no' || w === 'id';
-        if (shared) return !lone.some(w => !generic(w));
+        // ID", "VlanNo" and "PortNo" are two columns, #775. A lone "ID" or
+        // "No" is another column too, #796: "Port" and "Port ID", "Seq"
+        // and "Seq No", and an "ID" is no "No": "Port Id" and "Port Num".)
+        if (shared) return lone.length === 0;
         const ja = wa.join('');
         const jb = wb.join('');
         return ja.length <= jb.length ? abbreviates(ja, jb) : abbreviates(jb, ja);
@@ -7105,6 +7391,14 @@
         // (A renamed cell is a near-synonym of the one it renames, #763:
         // "Main IP" and "Primary IP"; "Proto" and "Media" are two columns.)
         if (other.some(([x, w]) => !nearSynonyms(x, w))) return false;
+        // (Never a "#" column for one beside it in another header: with
+        // "Port # | Port No" in one sample, "Port #" and "Port No" are two
+        // columns in every sample, #804 review 3.)
+        if (markNames) {
+            const pairs = ca.names.map((n, k) => `${n}\u0000${cb.names[k]}`).filter((key, k) => ca.names[k] !== cb.names[k] && (fromMark(ca.names[k]) || fromMark(cb.names[k])));
+            if (pairs.some(key => markNames.together.has(key))) return false;
+            pairs.forEach(key => markNames.renamed.add(key));
+        }
         const kinds = (c, n) => {
             const out = new Set();
             c.rows.forEach(r => {
@@ -7183,11 +7477,21 @@
         return out;
     }
 
+    // Units that count, or rate, what a direction word's column may count
+    // otherwise (#796): "Rx" may be packets, so "Rx Bytes", "Rx bps" and
+    // "Tx pps" are other columns.
+    // (Words come from "_"-split names, so no unit here holds a "/".)
+    const COUNT_UNIT = /^(?:[kmgt]?(?:bits?|bytes?|bps)|kb|mb|gb|tb|[kmg]?pps)$/i;
+    // ("Up" and "Down" too, #804: "Up" may be a rate in packets, so "Up
+    // Kbps" and "Down (kbps)" are other columns.)
+    const DIRECTION = new Set(['in', 'out', 'up', 'down']);
+
     /**
      * sameReading: line b reads raw as line a does, or less: each value b
      * reads, a reads too, under a name of the same words or more that
      * adds only a unit ("age" for a's "age_min" is less said, not wrong)
-     * or is a near-synonym of it ("vlan" for "vlan_id"). "age_min" for
+     * or is a near-synonym of it ("proto" for "protocol"; not "rx" for
+     * "rx_bytes", nor "port" for "port_id", #796). "age_min" for
      * "age", or "speed" for "duplex", is wrong, and so is "port" for
      * "remote_port" (a word that says a side, #763) and "prefix" for
      * "prefix_len": a word added is another column (#792), so a line of
@@ -7203,12 +7507,22 @@
         const words = n => n.split('_').filter(w => w && !/^\d+$/.test(w));
         // (Less said drops no word but a unit, or one nearSynonyms lets
         // go: never a word that says a side, "port" for "Remote Port",
-        // #763, nor another word, "prefix" for "Prefix Len", #792.)
+        // #763, nor another word, "prefix" for "Prefix Len", #792. A
+        // count or rate unit after a direction word is no unit, #796: "Rx"
+        // may count packets, so "rx" for "Rx Bytes" or "Rx bps" is another
+        // column; "mtu" for "Mtu (bytes)" is still less said.)
+        const unit = (w, ws) => UNIT_WORD.test(w) && !(COUNT_UNIT.test(w) && ws.some(x => DIRECTION.has(SIDE_WORD.get(x))));
         const less = (n, m) => {
             const wn = words(n);
             const wm = words(m);
-            if (!wn.every(w => wm.includes(w))) return false;
-            return wm.every(w => wn.includes(w) || UNIT_WORD.test(w)) || nearSynonyms(wn.join(' '), wm.join(' '));
+            // (Words counted: "port_nr" for "port_nr_nr" drops an "nr",
+            // "Port #" for "Port ##", another column, #804 review.)
+            const left = [...wm];
+            if (!wn.every(w => {
+                const k = left.indexOf(w);
+                return k >= 0 && left.splice(k, 1);
+            })) return false;
+            return left.every(w => unit(w, wm)) || nearSynonyms(wn.join(' '), wm.join(' '));
         };
         return [...y].every(([n, v]) => [...x].some(([m, u]) => u === v && (strict ? n === m : less(n, m))));
     }
@@ -7275,7 +7589,8 @@
     function tableGroup(ctx, t) {
         const header = t.instances[0].header;
         const chunked = !header && chunkColumns(t.instances);
-        const cols = chunked || t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule));
+        const drops = emptyNames(t.instances);
+        const cols = chunked || t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule, drops.get(it)));
         const headOf = it => (Array.isArray(it.headers) ? it.headers[it.headers.length - 1] : it.header);
         // Instances whose columns keep names of their own (a header of
         // other words, not renamed to the first's below) are tables of
@@ -7334,9 +7649,38 @@
         // the two headers hold the same words, or the same cells in the same
         // order with one renamed at most (renamesInPlace; #513: never by count
         // alone).
+        // Under the same header line, its words where the first sample's
+        // are, a sample whose rows leave a header word empty that the
+        // first sample's rows fill, and whose columns are named from other
+        // header words than the first's in their places, has other columns
+        // (#801): "RX-PKTS TX-PKTS STATE" one space apart, over RX values
+        // in one sample ("rx_pkts") and TX values in the other
+        // ("rx_pkts_tx_pkts"), is no rename, and its rows keep their names.
+        // (A column under no header word, "col3", still takes the first's;
+        // so do rows of every column, whatever their alignment, and a
+        // header that moved, whose words a column's values may meet
+        // otherwise, #594.)
+        const sameLine = (a, b) => a && b && a.raw.trimEnd() === b.raw.trimEnd();
+        const fallback = n => /^col\d+(?:_\d+)?$/.test(n);
+        // filled(c, H): H's word indexes some row of c has a word over.
+        const filled = (c, H) => {
+            const out = new Set();
+            tokensOf(H.raw).forEach((w, k) => c.rows.some(r => r.line.tokens.some(x => overlap(w, x) > 0)) && out.add(k));
+            return out;
+        };
+        const otherColumns = (c, i) => {
+            const H = headOf(t.instances[0]);
+            if (!header || !sameLine(H, headOf(t.instances[i + 1]))) return false;
+            if (!c.names.some((n, k) => n !== cols[0].names[k] && !fallback(n) && !fallback(cols[0].names[k]))) return false;
+            const words = tokensOf(H.raw).length;
+            if (c.rows.every(r => r.line.tokens.length >= words)) return false;
+            const mine = filled(c, H);
+            return [...filled(cols[0], H)].some(k => !mine.has(k));
+        };
         cols.slice(1).forEach((c, i) => {
             if (c.names.length !== cols[0].names.length) return;
             if (header && !renamesInPlace(headOf(t.instances[0]), headOf(t.instances[i + 1]), cols[0], c)) return;
+            if (otherColumns(c, i)) return;
             const to = new Map(c.names.map((n, k) => [n, cols[0].names[k]]));
             c.names = cols[0].names;
             if (c.wide) c.wide = new Set([...c.wide].map(n => to.get(n)));
@@ -7583,6 +7927,8 @@
                 });
             });
         }
+        const headAt = new Map(cols.map((c, i) => [c, headOf(t.instances[i])]));
+        const lookalike = header && !(budget && budget.out) ? lookalikeRows(final, r => headAt.get(r.col) || null) : [];
         const apart = orderLines(final, all, misread);
         // A row in doubt that a line reads otherwise than by position, in
         // any column ("spare", "20" for "spare 20" over an empty Vlan), or
@@ -7621,6 +7967,13 @@
                 if (simMatch(tl, raw) !== null && !own.some(x => renderLine(x) === renderLine(tl))) own.push(tl);
             });
         }
+        // A row another line reads with a value under a column the row has
+        // nothing under (lookalikeRows, #801) is in doubt: gate 1 fails if
+        // any line reads it, so its value never passes under the other
+        // column's name. (The later passes still shape the lines as
+        // before: a row no line reads fails gate 1 too.)
+        const doubtIn = grp => ctx.doubts && lookalike.forEach(r => ctx.doubts.push({ L: r.line, g: grp }));
+        doubtIn(g);
         const lineOut = tl => ({ indent: tl.indent, parts: tl.parts, src: tl.src });
         final.filter(tl => !apart.has(tl)).forEach(tl => g.lines.push(lineOut(tl)));
         // (When every line is set apart, they are the group's own lines.)
@@ -7634,6 +7987,7 @@
         // shifting in silence; so are the lines of rows in doubt (above).
         const g2 = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
         g2.names = new Set(g.names);
+        doubtIn(g2);
         if (apart.size !== final.length) final.filter(tl => apart.has(tl)).forEach(tl => g2.lines.push(lineOut(tl)));
         own.forEach(tl => g2.lines.push(Object.assign(lineOut(tl), { doubt: true })));
         if (g2.lines.length > 1) g2.lines.forEach(markStart);
@@ -7783,6 +8137,110 @@
             if (bad.has(win) && o && !bad.has(o)) apart.add(o);
         });
         return apart;
+    }
+
+    /**
+     * lookalikeRows is the rows of a header table's lines that another of
+     * its lines reads right but for a value under a column the row has
+     * nothing under (#801): two sparse columns, "RX-PKTS" filled in some
+     * rows and "TX-PKTS" in others, give two lines of one shape,
+     * "{{ name }} {{ rx_pkts }} {{ state }}" and "{{ name }} {{ tx_pkts }}
+     * {{ state }}", that read each other's rows, or one the other's when
+     * kinds keep it from the other way ("-" in one, numbers in the
+     * other). A template line can't see where a column starts (TTP reads
+     * any run of spaces between its parts as one), so which line wins a
+     * row is only their order, right in the samples by chance and wrong
+     * for an unseen row. Such rows are left in doubt, so gate 1 fails
+     * rather than pass with a value under the other column's name. Value
+     * kinds don't decide it either way: a placeholder ("-", "n/a", "0")
+     * takes any column's kind. Only lines with no optional part are
+     * judged: a line with one is ordered against the narrower lines
+     * (orderLines). headFor(r) is row r's header line. Returns the rows.
+     */
+    function lookalikeRows(lines, headFor) {
+        const solid = lines.filter(tl => tl.parts.every(p => !p.opt));
+        if (solid.length < 2) return [];
+        const out = new Set();
+        // part(m, n): column name m is n, or a part of the joined name n
+        // ("mac" of "mac_name": a vague name, never a wrong one, #796).
+        const part = (m, n) => m !== '' && (m === n || `_${n}_`.includes(`_${m}_`));
+        solid.forEach(a => {
+            const names = a.parts.map((p, k) => (p.lit === undefined ? a.cols[k] : null)).filter(n => n !== null);
+            const glued = a.parts.some(p => p.glue);
+            solid.forEach(b => {
+                if (a === b) return;
+                b.rows.forEach(r => {
+                    if (out.has(r)) return;
+                    const caps = simMatch(a, r.line.raw.trimEnd());
+                    if (caps === null) return;
+                    const held = n => r.cells[n] && r.cells[n].length;
+                    // (Every value it reads under a column the row has is
+                    // the row's: a line that reads a row a column off, "Po1
+                    // bundle connected" with no Name read as a status, is
+                    // ordered, orderLines, #594.)
+                    if (!names.every((n, k) => caps[k] === '' || !held(n) || r.cells[n].join(' ') === caps[k])) return;
+                    const lacking = names.map((n, k) => k).filter(k => caps[k] !== '' && !held(names[k]));
+                    if (lacking.length === 0) return;
+                    if (!glued && !r.mark && lacking.every(k => fineReading(a, r, names, caps, k, headFor(r), part))) return;
+                    out.add(r);
+                });
+            });
+        });
+        return [...out];
+    }
+
+    /**
+     * fineReading: line a reads row r's value caps[k] under names[k], a
+     * column r has nothing under, and that is no other column's value
+     * (lookalikeRows, #801). It is, unless
+     * - the header words over the value (head, r's own header line) name
+     *   that column or a part of its joined name ("MAC" under "mac_name");
+     * - or r holds the value in a joined cell ("up_down_state_pfxrcd":
+     *   "27w5d 3") that a's names, in order, read all of, one part each
+     *   ("up_down", "state_pfxrcd").
+     */
+    function fineReading(a, r, names, caps, k, head, part) {
+        const toks = tokensOf(expandTabs(r.line.raw));
+        // The word span of each capture, and of each of r's cells.
+        const capSpan = [];
+        let at = 0;
+        let j = 0;
+        a.parts.forEach(p => {
+            if (p.lit !== undefined) {
+                at += p.lit.split(/[ \t]+/).filter(Boolean).length;
+                return;
+            }
+            const v = caps[j++];
+            const n = v === '' ? 0 : v.split(/ +/).length;
+            capSpan.push([at, at + n]);
+            at += n;
+        });
+        const cellSpan = new Map();
+        let c = 0;
+        r.col.names.forEach(n => {
+            if (!r.cells[n]) return;
+            cellSpan.set(n, [c, c + r.cells[n].length]);
+            c += r.cells[n].length;
+        });
+        const [s0, s1] = capSpan[k];
+        if (s1 > toks.length) return false;
+        if (head) {
+            const words = tokensOf(expandTabs(head.raw));
+            const span = { start: toks[s0].start, end: toks[s1 - 1].end };
+            const over = words.filter(w => overlap(w, span) > 0).map(w => w.text);
+            if (part(cellName(over), names[k])) return true;
+        }
+        const x = [...cellSpan].find(([, [c0, c1]]) => c0 <= s0 && s1 <= c1);
+        if (!x) return false;
+        const [cell, [c0, c1]] = x;
+        const inside = capSpan.map((s, i) => i).filter(i => capSpan[i][0] >= c0 && capSpan[i][1] <= c1 && capSpan[i][1] > capSpan[i][0]);
+        let end = c0;
+        const tiles = inside.every(i => {
+            const ok = capSpan[i][0] === end && !(r.cells[names[i]] && r.cells[names[i]].length);
+            end = capSpan[i][1];
+            return ok;
+        });
+        return inside.length > 1 && tiles && end === c1 && inside.map(i => names[i]).join('_') === cell;
     }
 
     /**
@@ -8469,7 +8927,7 @@
                 let own = null;
                 const ownLines = () => (own = own || (tl.src || []).filter(L => !voids.has(voidKey(L))).map(L => ({ L, caps: simMatch(tl, L.raw) })).filter(o => o.caps));
                 const readElsewhere = L => entries.some(e => e.tl !== tl && simKeep(e.tl, L.raw));
-                const drops = (i, w) => ownLines().some(o => (o.caps[i] || '').includes(w) && !readElsewhere(o.L));
+                const drops = (i, h) => ownLines().some(o => (h.sub ? (o.caps[i] || '').includes(h.w) : o.caps[i] === h.w) && !readElsewhere(o.L));
                 ctx.voidLines.forEach(L => {
                     const caps = simMatch(tl, L.raw);
                     if (!caps) return;
@@ -8494,11 +8952,12 @@
                             // Not on a capture with text glued to it ("[{{ name }}]",
                             // #516): the word would be its brackets' inside, as
                             // the capture of "[onboard]" was not before.
-                            if (!(v && !!p.exclude === chain && (p.exclude || []).length < MAX_CHAIN && !p.prefix && !p.suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v) && !drops(i, v.split(' ')[0]))) return false;
-                            return !valueLike(tl, p, v.split(' ')[0], chain ? isValue : () => false);
+                            if (!(v && !!p.exclude === chain && (p.exclude || []).length < MAX_CHAIN && !p.prefix && !p.suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v))) return false;
+                            const h = headerWord(p, v);
+                            return h && !drops(i, h) && !valueLike(tl, p, h.w, chain ? isValue : () => false);
                         });
                         if (i >= 0) {
-                            addExclude(vars[i], m[i + 1].split(' ')[0]);
+                            addHeaderWord(vars[i], headerWord(vars[i], m[i + 1]));
                             break;
                         }
                     }
@@ -8992,7 +9451,283 @@
 
     /** excludes: capture p has an exclude() that drops a match where it reads v. */
     function excludes(p, v) {
-        return !!p.exclude && v !== undefined && v !== null && p.exclude.some(w => v.includes(w));
+        return !!p.exclude && v !== undefined && v !== null && p.exclude.some(w => holds(p, v, w));
+    }
+
+    /**
+     * holds: header word w drops capture p's value v. A capture of one
+     * word of a character class (wordShape) drops the whole word only
+     * (#688): its pattern is the words other than w. Any other capture
+     * keeps TTP's exclude(), which drops every value holding w.
+     */
+    function holds(p, v, w) {
+        return wholeMode(p) ? v === w : v.includes(w);
+    }
+
+    /**
+     * wholeMode: capture p's excludes drop whole values (#688): its
+     * pattern has a wordShape, and no exclude of it is TTP's exclude()
+     * (subExclude: a header value too long to write as a whole word,
+     * headerWord).
+     */
+    function wholeMode(p) {
+        return !p.subExclude && !!wordShape(p);
+    }
+
+    // ------------------------------------------- whole-word excludes (#688)
+
+    // TTP's exclude("Port") drops every value holding "Port" ("Portal",
+    // "Port-channel1"), so a row with such a value, unseen in the samples,
+    // is lost without a word. Lookahead (?!Port) is not gottp's (RE2), and
+    // exclude_re() and notequal() are outside the allowlist; so a capture
+    // of one word of a character class (WORD, "[^\s:]+", "[A-Z][a-z]+",
+    // "[A-Za-z][A-Za-z_-]*") reads a <vars> regex of the words of its
+    // pattern other than its header words (NOT_PORT), written with "|"
+    // (notWordsRegex). Its header line then matches no data line at all.
+    const CLASS_RE = String.raw`\\S|\[\^?(?:\\.|[^\]\\])+\]`;
+    const WORD_SHAPE = new RegExp(`^(${CLASS_RE})(?:(${CLASS_RE})([+*])|\\+)$`);
+    const wordClasses = new Map();
+
+    /**
+     * charClass is a regex character class (\S, [...] or [^...]) as
+     * {src, neg, body, test}, or null when it holds a space or tab, or is
+     * a listed class with a character past ASCII (written less some
+     * characters only as ASCII ranges).
+     */
+    function charClass(src) {
+        if (wordClasses.has(src)) return wordClasses.get(src);
+        let c = null;
+        const neg = src === '\\S' || src.startsWith('[^');
+        const body = src === '\\S' ? '\\s' : src.slice(neg ? 2 : 1, -1);
+        let test = null;
+        try {
+            test = new RegExp(`^[${neg ? '^' : ''}${body}]$`);
+        } catch (e) {
+            test = null;
+        }
+        if (test && !test.test(' ') && !test.test('\t')) {
+            let ascii = true;
+            for (let i = 0x80; !neg && ascii && i <= 0xffff; i++) if (test.test(String.fromCharCode(i))) ascii = false;
+            if (ascii) c = { src, neg, body, test };
+        }
+        wordClasses.set(src, c);
+        return c;
+    }
+
+    /** classLess is class c less the characters chars, as a class, or null when nothing is left. */
+    function classLess(c, chars) {
+        const esc = ch => (/[\\\]\[^-]/.test(ch) ? '\\' + ch : ch);
+        const less = [...new Set(chars)].filter(ch => c.test.test(ch));
+        if (!less.length) return c.src;
+        if (c === SPACE_CLASS) return null;
+        if (c.neg) return `[^${c.body}${less.map(esc).join('')}]`;
+        const keep = [];
+        for (let i = 0x21; i < 0x7f; i++) if (c.test.test(String.fromCharCode(i)) && !less.includes(String.fromCharCode(i))) keep.push(i);
+        if (!keep.length) return null;
+        let out = '';
+        for (let k = 0; k < keep.length;) {
+            let j = k;
+            while (j + 1 < keep.length && keep[j + 1] === keep[j] + 1) j++;
+            const a = esc(String.fromCharCode(keep[k]));
+            const b = esc(String.fromCharCode(keep[j]));
+            out += j - k >= 2 ? `${a}-${b}` : j > k ? a + b : a;
+            k = j + 1;
+        }
+        return `[${out}]`;
+    }
+
+    // The space between a cell's words, as a class (wordShape).
+    const SPACE_CLASS = { src: ' ', neg: false, body: ' ', test: /^ $/ };
+
+    /**
+     * wordShape is capture p's pattern as a small automaton, {start,
+     * states, opt}: each state's steps ({cls, to}, on characters of a
+     * class, disjoint), whether a value may end there (end), and tail, the
+     * regex of the rest of a value from there. Two kinds: one word of
+     * character classes (WORD, "[^\s:]+": a character of A, then of B,
+     * min characters at least), and a table cell of such words one space
+     * apart ("\S+(?: \S+)*", #513). Null for any other capture: typed,
+     * lazy (ORPHRASE), of a bounded number of words, glued, or with text
+     * around it.
+     */
+    function wordShape(p) {
+        if (!p || p.lit !== undefined || p.prefix || p.suffix || p.glue || p.rest || p.span || p.keyName) return null;
+        const key = [p.type, p.re, !!p.opt, !!p.noDigit, !!p.noEq, !!p.letters, p.words ? p.words.join(',') : ''].join('\u0000');
+        if (!wordShapes.has(key)) wordShapes.set(key, wordShapeOf(p));
+        return wordShapes.get(key);
+    }
+    const wordShapes = new Map();
+
+    /** wordShapeOf is wordShape, uncached. */
+    function wordShapeOf(p) {
+        if (p.type === 'cell') {
+            if (p.opt || p.letters || (p.words && !(p.words[0] === 1 && p.words[1] === Infinity))) return null;
+            const C = charClass(p.noDigit ? '[^\\s\\d]' : p.noEq ? '[^\\s=]' : '\\S');
+            return {
+                start: 's',
+                opt: false,
+                states: {
+                    s: { steps: [{ cls: C, to: 'w' }], end: false },
+                    w: { steps: [{ cls: C, to: 'w' }, { cls: SPACE_CLASS, to: 'sp' }], end: true, tail: `${C.src}*(?: ${C.src}+)*` },
+                    sp: { steps: [{ cls: C, to: 'w' }], end: false, tail: `${C.src}+(?: ${C.src}+)*` },
+                },
+            };
+        }
+        if (p.words) return null;
+        // A word holding a character of a listed class X ("\S*[A-Za-z]\S*",
+        // a digit-bearing word): none read yet (n), or one read (x).
+        const held = p.type === 'digit' && !p.opt ? ['', '\\d'] : p.type === 're' && typeof p.re === 'string' && !p.opt && /^\\S\*(\[[^\^\]][^\]]*\])\\S\*$/.exec(p.re);
+        if (held) {
+            const X = charClass(held[1] === '\\d' ? '[\\d]' : held[1]);
+            const N = X && charClass(`[^\\s${X.body}]`);
+            if (!X || !N || X.neg) return null;
+            const S = charClass('\\S');
+            return {
+                start: 'n',
+                opt: false,
+                states: {
+                    n: { steps: [{ cls: X, to: 'x' }, { cls: N, to: 'n' }], end: false, tail: `${N.src}*${X.src}${S.src}*` },
+                    x: { steps: [{ cls: S, to: 'x' }], end: true, tail: `${S.src}*` },
+                },
+            };
+        }
+        let re;
+        if (p.type === 'word') {
+            // (An optional word is written (?:\S+)?, digits or not: renderLine.)
+            if (p.opt && p.noDigit) return null;
+            re = p.noDigit ? '[^\\s\\d]+' : '\\S+';
+        } else if (p.type === 're' && typeof p.re === 'string') re = p.re;
+        else return null;
+        const m = WORD_SHAPE.exec(re);
+        if (!m) return null;
+        const A = charClass(m[1]);
+        const B = charClass(m[2] || m[1]);
+        if (!A || !B) return null;
+        const min = m[2] && m[3] === '+' ? 2 : 1;
+        // State d: d characters read (min at most).
+        const states = {};
+        for (let d = 0; d <= min; d++) {
+            const k = min - d;
+            states[d] = { steps: [{ cls: d === 0 ? A : B, to: Math.min(d + 1, min) }], end: d >= min, tail: k <= 0 ? `${B.src}*` : k === 1 ? `${B.src}+` : `${B.src}{${k},}` };
+        }
+        return { start: 0, states, opt: !!p.opt };
+    }
+
+    /** shapeReads: shape's pattern reads the whole of w. */
+    function shapeReads(shape, w) {
+        let q = shape.start;
+        for (const ch of w) {
+            const step = shape.states[q].steps.find(x => x.cls.test.test(ch));
+            if (!step) return false;
+            q = step.to;
+        }
+        return shape.states[q].end;
+    }
+
+    /**
+     * notWordsRegex is the regex of the values of shape other than words:
+     * from a tree of the words' characters, at each step a character none
+     * of them has next (then any rest of a value), or the next character
+     * of one of them; a value may end where none of words ends. Null when
+     * no value is left.
+     */
+    function notWordsRegex(shape, words) {
+        const root = { kids: new Map(), end: false };
+        words.forEach(w => {
+            let n = root;
+            for (const ch of w) {
+                if (!n.kids.has(ch)) n.kids.set(ch, { kids: new Map(), end: false });
+                n = n.kids.get(ch);
+            }
+            n.end = true;
+        });
+        const lit = ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const group = alts => (alts.length === 1 ? alts[0] : `(?:${alts.join('|')})`);
+        // A character of a class, then the rest of a value from state to.
+        const then = (cls, to) => {
+            const tail = shape.states[to].tail;
+            return tail.startsWith(`${cls}*`) ? `${cls}+${tail.slice(cls.length + 1)}` : cls + tail;
+        };
+        // The rest of a value at node n, in state q.
+        const rec = (n, q) => {
+            const st = shape.states[q];
+            const kids = [...n.kids.keys()].sort();
+            const alts = [];
+            st.steps.forEach(({ cls, to }) => {
+                const other = classLess(cls, kids);
+                if (other) alts.push(then(other, to));
+            });
+            kids.forEach(ch => {
+                const step = st.steps.find(x => x.cls.test.test(ch));
+                if (!step) return;
+                const r = rec(n.kids.get(ch), step.to);
+                if (r.alts.length) alts.push(lit(ch) + (r.nullable ? `(?:${r.alts.join('|')})?` : group(r.alts)));
+                else if (r.nullable) alts.push(lit(ch));
+            });
+            return { alts, nullable: st.end && !n.end };
+        };
+        const r = rec(root, shape.start);
+        if (!r.alts.length) return null;
+        const body = `(?:${r.alts.join('|')})`;
+        return shape.opt ? `(?:${body})?` : body;
+    }
+
+    /**
+     * notWordVars names the <vars> regex each capture with whole-word
+     * excludes reads (p.notVar, NOT_<WORD>; one name per regex), and
+     * returns them, name → regex.
+     */
+    function notWordVars(groups) {
+        const names = new Map();
+        const used = new Set([OPT_MAC]);
+        const out = new Map();
+        dataEntries(groups).forEach(({ tl }) => tl.parts.forEach(p => {
+            delete p.notVar;
+            if (!isVar(p) || !p.exclude || !p.exclude.length || p.subExclude) return;
+            const shape = wordShape(p);
+            if (!shape) return;
+            // A word its pattern never reads is no exclude ("type" on
+            // [A-Z][a-z]+): with none left, the capture is written as it is.
+            const words = p.exclude.filter(w => shapeReads(shape, w));
+            if (!words.length) {
+                p.notVar = '';
+                return;
+            }
+            const re = notWordsRegex(shape, words);
+            if (!re) return;
+            if (!names.has(re)) {
+                const name = freeName(used, 'NOT_' + words.map(w => w.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')).join('_OR_'));
+                names.set(re, name);
+                out.set(name, re);
+            }
+            p.notVar = names.get(re);
+        }));
+        return out;
+    }
+
+    /**
+     * headerWord is the exclude that keeps capture p off a header line
+     * where it reads v, {w, sub}: in whole mode v itself (#688: "Key
+     * Name", never "Key", for a cell), else v's first word as TTP's
+     * exclude() (sub), which drops every value holding it. A value of
+     * more than MAX_WHOLE_WORDS words or MAX_WHOLE_LENGTH characters (a
+     * sentence, not a header cell) is a sub exclude, which a capture with
+     * a whole one already can't take (null): its whole ones would become
+     * sub ones.
+     */
+    function headerWord(p, v) {
+        if (!wholeMode(p)) return { w: v.split(' ')[0], sub: true };
+        if (v.split(' ').length <= MAX_WHOLE_WORDS && v.length <= MAX_WHOLE_LENGTH) return { w: v, sub: false };
+        return p.exclude && p.exclude.length ? null : { w: v.split(' ')[0], sub: true };
+    }
+
+    const MAX_WHOLE_WORDS = 4;
+    const MAX_WHOLE_LENGTH = 40;
+
+    /** addHeaderWord adds headerWord's exclude h to capture p (sub: as TTP's exclude()). */
+    function addHeaderWord(p, h) {
+        if (h.sub && wordShape(p)) p.subExclude = true;
+        addExclude(p, h.w);
     }
 
     /** addExclude adds exclude("<w>") to capture p, after any it has (#590). */
@@ -9189,7 +9924,10 @@
                 const keep = p.exclude.filter(w => ignored.some(L => L.raw.includes(w)));
                 if (keep.length < p.exclude.length) {
                     if (keep.length) p.exclude = keep;
-                    else delete p.exclude;
+                    else {
+                        delete p.exclude;
+                        delete p.subExclude;
+                    }
                     changed = true;
                 }
             });
@@ -9341,17 +10079,18 @@
     function excludeVoid(tl, own, lines, isValue) {
         const vars = tl.parts.filter(isVar);
         const saved = vars.map(p => p.exclude && p.exclude.slice());
+        const savedSub = vars.map(p => p.subExclude);
         const ok = lines.every(L => {
             const caps = simKeep(tl, L.raw);
             if (!caps) return true;
             for (let i = 0; i < vars.length; i++) {
                 const v = caps[i];
                 if (!v || vars[i].prefix || vars[i].suffix || !/^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v)) continue;
-                const w = v.split(' ')[0];
+                const h = headerWord(vars[i], v);
                 // Not a word that is a value (#592 review): one a data line
                 // reads anywhere, or the value of a label (valueLike).
-                if (own.some(c => (c[i] || '').includes(w)) || valueLike(tl, vars[i], w, isValue)) continue;
-                addExclude(vars[i], w);
+                if (!h || own.some(c => (h.sub ? (c[i] || '').includes(h.w) : c[i] === h.w)) || valueLike(tl, vars[i], h.w, isValue)) continue;
+                addHeaderWord(vars[i], h);
                 return true;
             }
             return false;
@@ -9363,6 +10102,8 @@
         vars.forEach((p, i) => {
             if (saved[i]) p.exclude = saved[i];
             else delete p.exclude;
+            if (savedSub[i]) p.subExclude = true;
+            else delete p.subExclude;
         });
         return false;
     }
@@ -10500,6 +11241,27 @@
     }
 
     function heuristicTemplate(samples, opts = {}) {
+        // (Again when "#" names clashed in a header after a header of
+        // another sample had taken that name plainly, or a "#" column was
+        // renamed to one it sits beside elsewhere, columnNames.)
+        markNames = { clash: new Map(), plain: new Set(), together: new Set(), renamed: new Set() };
+        try {
+            let out = heuristicOnce(samples, opts);
+            // (Each build only adds to clash and together: a few builds at
+            // most.)
+            for (let pass = 0; pass < 3; pass++) {
+                if (![...markNames.plain].some(n => markNames.clash.has(n)) && ![...markNames.renamed].some(k => markNames.together.has(k))) break;
+                markNames.plain = new Set();
+                markNames.renamed = new Set();
+                out = heuristicOnce(samples, opts);
+            }
+            return out;
+        } finally {
+            markNames = null;
+        }
+    }
+
+    function heuristicOnce(samples, opts) {
         const list = normalizeSamples(samples);
         let built;
         budget = { steps: 0, limit: opts.simBudget === undefined ? SIM_BUDGET : opts.simBudget, cache: new Map(), out: false };
@@ -10537,7 +11299,14 @@
         renameChildren(ctx, groups);
         const out = [];
         renderLookups(built.tables || [], out);
-        if (optMacVars(groups)) out.push('<vars>', `${OPT_MAC} = ${JSON.stringify(`(?:${SIM.mac})?`)}`, '</vars>');
+        const notVars = notWordVars(groups);
+        const optMac = optMacVars(groups);
+        if (optMac || notVars.size) {
+            out.push('<vars>');
+            if (optMac) out.push(`${OPT_MAC} = ${JSON.stringify(`(?:${SIM.mac})?`)}`);
+            notVars.forEach((re, name) => out.push(`${name} = ${JSON.stringify(re)}`));
+            out.push('</vars>');
+        }
         if (ctx.voids.size > 0) {
             out.push('<group void="">', ...ctx.voids.keys(), '</group>');
         }
@@ -10673,10 +11442,16 @@
             if (kids.length) parts.push(`groups ${nameList(kids)}`);
             notes.push(parts.join('; '));
         });
-        const excluded = [...new Set(vars.filter(({ p }) => p.exclude).map(({ p }) => p.name))];
+        const excluded = [...new Set(vars.filter(({ p }) => p.exclude && p.notVar === undefined).map(({ p }) => p.name))];
         if (excluded.length) {
             notes.push(`- ${nameList(excluded)}: exclude() drops the record a header line the void group ignores would also make`);
         }
+        // (#688: a whole-word exclude is a <vars> regex, NOT_<WORD>.)
+        const notVars = new Map();
+        vars.filter(({ p }) => p.notVar).forEach(({ p }) => notVars.set(p.notVar, [...new Set([...(notVars.get(p.notVar) || []), p.name])]));
+        notVars.forEach((names, name) => {
+            notes.push(`- <vars> ${name}: any word of its pattern but a header word the void group ignores, so a header line makes no record and a value holding that word is still read; ${nameList(names)} read${names.length === 1 ? 's' : ''} it`);
+        });
         if (noSim) {
             notes.push('- built without checking its lines against the samples (the time limit ran out): no exclude() and no lookup; check its output');
         }
@@ -11297,7 +12072,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { nearSynonyms, plural, simMatch, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
+        _internal: { nearSynonyms, plural, simMatch, wordShape, notWordsRegex, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;

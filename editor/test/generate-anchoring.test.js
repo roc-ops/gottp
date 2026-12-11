@@ -65,8 +65,10 @@ test('a capture drops two ignored lines with chained exclude()s, and no line is 
     const { tpl, rules, why, outputs } = await run(bridge, [RESTART]);
     assert.ok(!rules.has('double-match'), why);
     assert.equal(rules.size, 0, why);
-    // One capture carries both words.
-    assert.match(tpl, /\{\{ \w+ \| [^}]*exclude\("[A-Za-z]+"\) \| exclude\("[A-Za-z]+"\)[^}]*\}\}/, tpl);
+    // One capture carries both words: as whole words, a <vars> regex of
+    // its words but those two (#688).
+    assert.match(tpl, /\{\{ \w+ \| re\("NOT_[A-Z]+_OR_[A-Z]+"\)[^}]*\}\}/, tpl);
+    assert.match(tpl, /<vars>\nNOT_[A-Z]+_OR_[A-Z]+ = "[^\n]+"\n<\/vars>/, tpl);
     // The sentence the line was made from is read once, and no ignored
     // line ("Suggested Fix:", "Debug Details:") becomes a record.
     const vals = leaves(outputs[0]);
