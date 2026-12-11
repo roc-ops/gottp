@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+## [v0.4.2] - 2026-12-11
+
+A fixes-only release. The Generate heuristic (now `generate-core/43`) gives fewer templates that pass gate 1 with a value under the wrong column's name, or that silently drop rows of unseen input; such templates now fail gate 1 instead. Gate 2 checks more literal list entries, records in a list at a key, and entries beside formatted key segments, and gives fewer false findings on valid output. No template or API changes.
+
 ### Fixed
 
 - **Generate: more header look-alikes no longer pass gate 1 with two columns under one name (`generate-core/43`)** ([#818](https://github.com/roc-ops/gottp/issues/818)). Leftovers of #804; each now gives two columns, so gate 1 fails instead of passing with one column's values under the other's name:
@@ -826,7 +830,8 @@ This release makes GoTTP's matching and results follow Python TTP 0.10.1 much mo
 - **Parent span bookkeeping.** Parent-to-match index lists are stored as `{lo, hi}` ranges, cutting allocations on the same input from 4.32M to 1.28M (−70%) and 426 MB to 164 MB (−62%).
 - **Dynamic path resolution.** The `{{ variable }}` regex is compiled once instead of on every call, and substitution no longer compiles a regex per placeholder. This affects every template with a named group.
 
-[Unreleased]: https://github.com/roc-ops/gottp/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/roc-ops/gottp/compare/v0.4.2...HEAD
+[v0.4.2]: https://github.com/roc-ops/gottp/compare/v0.4.1...v0.4.2
 [v0.4.1]: https://github.com/roc-ops/gottp/compare/v0.4.0...v0.4.1
 [v0.4.0]: https://github.com/roc-ops/gottp/compare/v0.3.0...v0.4.0
 [v0.3.0]: https://github.com/roc-ops/gottp/compare/v0.2.0...v0.3.0

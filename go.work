@@ -14,4 +14,4 @@ use (
 // tagged yet while it's developed, and the go command still reads that
 // version's go.mod. This points it at the working tree. When a release
 // changes the version cmd/gottp requires, change it here too.
-replace github.com/roc-ops/gottp v0.4.1 => ./
+replace github.com/roc-ops/gottp v0.4.2 => ./
