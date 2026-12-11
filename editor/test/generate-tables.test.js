@@ -133,7 +133,13 @@ test('header cells split only where the rows split them; empty cells are empty, 
     lines.forEach(l => assert.deepEqual(literals(l), [], tpl));
     assert.deepEqual([...new Set(lines.flatMap(vars))], ['interface', 'mac_address', 'vlan', 'desc', 'speed', 'type'], tpl);
     const r = await check(bridge, [MIXED], tpl);
-    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    // Vlan and Desc are sparse partners (#815 review): each is filled in a
+    // row where the other is empty, so lines of one partner read an unseen
+    // row of the other. "Gi1/0/5  0211.2233.4405   50     auto copper"
+    // (Vlan 50, no Desc) gave desc="50" on generate-core/41. Gate 1 fails
+    // on position doubts; the rows are still read by their own columns.
+    assert.equal(r.gate1.passed, false, tpl);
+    assert.ok(r.gate1.failures.every(f => f.rule === 'position-doubt'), `${tpl}\n${failures(r)}`);
     assert.equal(r.unmatched, 0, tpl);
     const recs = records(r);
     assert.equal(recs.length, 4, JSON.stringify(recs));
@@ -276,7 +282,15 @@ test('a status column with no header word is a column of its own (#513)', withEn
     for (const [sample, codes, want] of cases) {
         const tpl = gc.heuristicTemplate(sample);
         const r = await check(bridge, [sample], tpl);
-        assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+        if (sample === BGP_IOS) {
+            // Network and LocPrf are sparse partners (#815 review): an
+            // unseen sample opening with " *>i 203.0.113.0/26
+            // 192.0.2.194  0  100  50000 65005 i" gave col1="*>i
+            // 203.0.113.0/26" and no network on generate-core/41. Gate 1
+            // fails on position doubts; the rows are still read as below.
+            assert.equal(r.gate1.passed, false, tpl);
+            assert.ok(r.gate1.failures.every(f => f.rule === 'position-doubt'), `${tpl}\n${failures(r)}`);
+        } else assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
         const recs = records(r);
         assert.equal(recs.length, codes.length, JSON.stringify(recs, null, 1));
         assert.deepEqual(recs.map(x => x.network || '').filter(Boolean), want, tpl);
