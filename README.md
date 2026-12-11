@@ -39,10 +39,10 @@ There are four ways in, all using the same engine:
 With Go 1.25 or later:
 
 ```bash
-go install github.com/roc-ops/gottp/cmd/gottp@v0.4.0
+go install github.com/roc-ops/gottp/cmd/gottp@v0.4.1
 ```
 
-Or, with no Go, download the archive for your system (Linux, macOS or Windows, amd64 or arm64) from the [v0.4.0 release](https://github.com/roc-ops/gottp/releases/tag/v0.4.0), check it against `SHA256SUMS`, and put `gottp` on your `PATH`. The binaries aren't signed: on macOS, if a downloaded `gottp` won't open, run `xattr -d com.apple.quarantine gottp`. `gottp version` prints the version you have.
+Or, with no Go, download the archive for your system (Linux, macOS or Windows, amd64 or arm64) from the [v0.4.1 release](https://github.com/roc-ops/gottp/releases/tag/v0.4.1), check it against `SHA256SUMS`, and put `gottp` on your `PATH`. The binaries aren't signed: on macOS, if a downloaded `gottp` won't open, run `xattr -d com.apple.quarantine gottp`. `gottp version` prints the version you have.
 
 <!-- The Go library alone needs only `go get github.com/roc-ops/gottp`. -->
 
