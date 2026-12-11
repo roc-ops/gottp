@@ -160,6 +160,10 @@ type yangWrites struct {
 	// every field fields doesn't name.
 	fields mapTable[map[string]*yangWrite]
 	stored mapTable[*yangWrite]
+	// opaqueAt holds, per entry a governed place judges (its canonical
+	// dict), the key leaves a key that a formatted segment made keys it
+	// by (opaqueSeg, #812): not put back, never missing.
+	opaqueAt mapTable[[]string]
 	// aboveSeen holds the entries (and key leaves) whose key leaf
 	// aboveKeys compared with a key segment above a bound node.
 	aboveSeen map[afterPlaceKey]bool
@@ -1975,6 +1979,9 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			}
 			if len(p.unkeyed) > 0 && slices.Contains(p.unkeyed, e.Field) && strings.HasPrefix(e.Message, "List key '"+e.Field+"' is missing") {
 				return false // the incomplete key path's (#785)
+			}
+			if h := e.Holder(); h != nil && slices.Contains(w.opaqueAt.at(r.canonOf(h)), e.Field) && strings.HasPrefix(e.Message, "List key '"+e.Field+"' is missing") {
+				return false // keyed by a formatted segment's key (#812)
 			}
 			if h := e.Holder(); p.entryUnder != nil && h != nil && p.entryUnder[mapID(r.canonOf(h))] {
 				return false // a bound path's, below the entry (#773)
