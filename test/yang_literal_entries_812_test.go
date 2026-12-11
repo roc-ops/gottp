@@ -184,10 +184,14 @@ func TestYANGLiteralEntryFormattedSegment812(t *testing.T) {
 // #812 (3, 4): an unbound path through another entry of a list a bound
 // path keys, into a list below it.
 func TestYANGLiteralEntryThroughSibling812(t *testing.T) {
-	// The entry's place: the nested entry is in item 0 of the list its
+	// A nested entry's finding is at its own place (#811's wording).
 	// map reads as.
 	in0 := func(g, f, msg, u string, line string) string {
-		return "E " + g + " " + f + " " + msg + " in item 0" + at812("top.ent.e2", u) + " @" + line
+		item := ""
+		if strings.HasSuffix(u, "*") && !strings.HasSuffix(u, "**") {
+			item = " in item 0" // the record in the '*' list
+		}
+		return "E " + g + " " + f + " " + msg + item + at812(strings.TrimRight(u, "*"), u) + " @" + line
 	}
 	type shape struct{ name, g, bound, in string }
 	shapes := []shape{
@@ -221,7 +225,7 @@ func TestYANGLiteralEntryThroughSibling812(t *testing.T) {
 			klCase{s.name + ": a bad key of the entry", u("top.ent.x2.sub.s0", "c {{ m }}"), s.in + "c mm\n",
 				w("E " + s.g + " name Field 'name' value \"x2\" does not match pattern 'e[0-9]+'; at 'top.ent.x2'" + leAt + " (value set by the template, not captured by this record's lines) @:0")},
 			klCase{s.name + ": a key leaf disagreeing", u("top.ent.e2.sub.s0", "c {{ m }} {{ id }}"), s.in + "c mm s7\n",
-				w("E " + s.g + " id List key 'id' is 's7', but the path segment 's0' keys this entry in the output" + at812("top.ent.e2", "top.ent.e2.sub.s0") + " @Default_Input:2")},
+				w("E " + s.g + " id List key 'id' is 's7', but the path segment 's0' keys this entry in the output" + at812("top.ent.e2.sub.s0", "top.ent.e2.sub.s0") + " @Default_Input:2")},
 			klCase{s.name + ": a missing mandatory leaf", u("top.ent.e2.sub.s0", "c {{ v | to_int }}"), s.in + "c 5\n",
 				w(in0(s.g, "m", "Required field 'sub/m' is missing", "top.ent.e2.sub.s0", ":0"))},
 			klCase{s.name + ": '*'", u("top.ent.e2.sub.s0*", "c {{ m }} {{ v | to_int }}"), s.in + "c mm 99999\n",
@@ -245,8 +249,8 @@ func TestYANGLiteralEntryThroughSiblingShapes812(t *testing.T) {
 	s0 := grp812("top.ent.e2.sub.s0", "", "c {{ v | to_int }}")
 	fmtB := grp812("top.ent.{{ name | upper }}.sub.{{ id }}", "ln:top/ent/sub", "b {{ id }} {{ v | to_int }}")
 	const fg = "top.ent.{{ name | upper }}.sub.{{ id }}"
-	in0 := func(g, u, line string) string {
-		return "E " + g + " v Field 'v' value is out of range in item 0" + at812("top.ent.e2", u) + " @" + line
+	in0 := func(g, where, u, line string) string {
+		return "E " + g + " v Field 'v' value is out of range" + at812(where, u) + " @" + line
 	}
 	// Three levels: the bound path keys sub; the unbound one goes
 	// through another ent's sub entry into deep.
@@ -256,15 +260,15 @@ func TestYANGLiteralEntryThroughSiblingShapes812(t *testing.T) {
 		return grp812("top.ent.e2.sub.s2", "", "d {{ m }}") + "\n" + grp812("top.ent.e2.sub.s2.deep."+seg, "", body)
 	}
 	deepAt := func(g, f, msg, u, line string) string {
-		return "E " + g + " " + f + " " + msg + " in item 0; at 'top.ent.e2.sub.s2'" + leAt + ", saved by group '" + u + "' (unbound) @" + line
+		return "E " + g + " " + f + " " + msg + "; at '" + strings.TrimPrefix(u, "") + "'" + leAt + ", saved by group '" + u + "' (unbound) @" + line
 	}
 	two := gottp.Inputs{"i1": "b e1 5\nc 5\n", "i2": "b e1 5\nc 99999\n"}
 	runLE812(t, []klCase{
 		// The issue's schema.
 		{"a variable key: valid", dynB + "\n" + s0, "b e1 5\nc 5\n", nil},
-		{"a variable key: a bad value", dynB + "\n" + s0, "b e1 5\nc 99999\n", []string{in0(dyn, "top.ent.e2.sub.s0", "Default_Input:2")}},
+		{"a variable key: a bad value", dynB + "\n" + s0, "b e1 5\nc 99999\n", []string{in0(dyn, "top.ent.e2.sub.s0", "top.ent.e2.sub.s0", "Default_Input:2")}},
 		{"a literal key: valid", litB + "\n" + s0, "b 5\nc 5\n", nil},
-		{"a literal key: a bad value", litB + "\n" + s0, "b 5\nc 99999\n", []string{in0("top.ent.e1", "top.ent.e2.sub.s0", "Default_Input:2")}},
+		{"a literal key: a bad value", litB + "\n" + s0, "b 5\nc 99999\n", []string{in0("top.ent.e1", "top.ent.e2.sub.s0", "top.ent.e2.sub.s0", "Default_Input:2")}},
 		{"a formatted key above a bound sub: valid", fmtB + "\n" + s0, "b s1 5\nc 5\n", nil},
 		{"a formatted key above a bound sub: a bad value", fmtB + "\n" + s0, "b s1 5\nc 99999\n",
 			[]string{"E " + fg + " v Field 'v' value is out of range" + at812("top.ent.e2.sub.s0", "top.ent.e2.sub.s0") + " @Default_Input:2"}},
@@ -275,12 +279,12 @@ func TestYANGLiteralEntryThroughSiblingShapes812(t *testing.T) {
 		// Variables in the unbound path.
 		{"a variable entry key: valid", dynB + "\n" + grp812("top.ent.{{ x }}.sub.s0", "", "c {{ x }} {{ v | to_int }}"), "b e1 5\nc e2 5\n", nil},
 		{"a variable entry key: a bad value", dynB + "\n" + grp812("top.ent.{{ x }}.sub.s0", "", "c {{ x }} {{ v | to_int }}"), "b e1 5\nc e2 99999\n",
-			[]string{in0(dyn, "top.ent.{{ x }}.sub.s0", "Default_Input:2")}},
+			[]string{in0(dyn, "top.ent.e2.sub.s0", "top.ent.{{ x }}.sub.s0", "Default_Input:2")}},
 		{"a variable nested key: valid", dynB + "\n" + grp812("top.ent.e2.sub.{{ i }}", "", "c {{ i }} {{ v | to_int }}"), "b e1 5\nc s3 5\n", nil},
 		{"a variable nested key: a bad value", dynB + "\n" + grp812("top.ent.e2.sub.{{ i }}", "", "c {{ i }} {{ v | to_int }}"), "b e1 5\nc s3 99999\n",
-			[]string{in0(dyn, "top.ent.e2.sub.{{ i }}", "Default_Input:2")}},
+			[]string{in0(dyn, "top.ent.e2.sub.s3", "top.ent.e2.sub.{{ i }}", "Default_Input:2")}},
 		{"a variable nested key: a bad key", dynB + "\n" + grp812("top.ent.e2.sub.{{ i }}", "", "c {{ i }} {{ v | to_int }}"), "b e1 5\nc x3 5\n",
-			[]string{"E " + dyn + " id Field 'id' value \"x3\" does not match pattern 's[0-9]+' in item 0" + at812("top.ent.e2", "top.ent.e2.sub.{{ i }}") + " @Default_Input:2"}},
+			[]string{"E " + dyn + " id Field 'id' value \"x3\" does not match pattern 's[0-9]+'" + at812("top.ent.e2.sub.x3", "top.ent.e2.sub.{{ i }}") + " @Default_Input:2"}},
 		// The entry a nested unbound group saves under an unbound parent.
 		{"an unbound parent's bad value", dynB + "\n<group name=\"top.ent.e2\">\nx {{ v | to_int }}\n<group name=\"sub.s0\">\nc {{ v | to_int }}\n</group>\n</group>", "b e1 5\nx 99999\n",
 			[]string{"E " + dyn + " v Field 'v' value is out of range" + at812("top.ent.e2", "top.ent.e2") + " @Default_Input:2"}},
@@ -291,7 +295,7 @@ func TestYANGLiteralEntryThroughSiblingShapes812(t *testing.T) {
 		{"three levels: a bad key", deepLit + "\n" + k0("x0", "c {{ v | to_int }}"), "b s1 mm\nd mm\nc 5\n",
 			[]string{deepAt("top.ent.e1.sub.{{ id }}", "k", "Field 'k' value \"x0\" does not match pattern 'k[0-9]+'", "top.ent.e2.sub.s2.deep.x0", ":0")}},
 		{"three levels: a key leaf disagreeing", deepLit + "\n" + k0("k0", "c {{ k }}"), "b s1 mm\nd mm\nc k5\n",
-			[]string{"E top.ent.e1.sub.{{ id }} k List key 'k' is 'k5', but the path segment 'k0' keys this entry in the output; at 'top.ent.e2.sub.s2'" + leAt + ", saved by group 'top.ent.e2.sub.s2.deep.k0' (unbound) @Default_Input:3"}},
+			[]string{"E top.ent.e1.sub.{{ id }} k List key 'k' is 'k5', but the path segment 'k0' keys this entry in the output; at 'top.ent.e2.sub.s2.deep.k0'" + leAt + ", saved by group 'top.ent.e2.sub.s2.deep.k0' (unbound) @Default_Input:3"}},
 		{"three levels: the nested entry lacks its mandatory leaf", deepLit + "\n" + grp812("top.ent.e2.sub.s2.deep.k0", "", "c {{ v | to_int }}"), "b s1 mm\nc 5\n",
 			[]string{"E top.ent.e1.sub.{{ id }} m Required field 'm' is missing; at 'top.ent.e2.sub.s2'" + leAt + " @:0"}},
 		{"three levels, a variable key: valid", deepDyn + "\n" + k0("k0", "c {{ v | to_int }}"), "b e1 s1 mm\nd mm\nc 5\n", nil},
@@ -305,13 +309,13 @@ func TestYANGLiteralEntryThroughSiblingShapes812(t *testing.T) {
 				"W " + dyn + "  'top.ent.e3'" + leAt + " can't be checked"}},
 		// per_input and per_template.
 		{"per_input, a variable key", dynB + "\n" + s0, two,
-			[]string{"E " + dyn + " v Field 'v' value is out of range in item 0; at 'top.ent.e2' in the output of input 'i2', saved by group 'top.ent.e2.sub.s0' (unbound) @i2:2"}},
+			[]string{"E " + dyn + " v Field 'v' value is out of range; at 'top.ent.e2.sub.s0' in the output of input 'i2', saved by group 'top.ent.e2.sub.s0' (unbound) @i2:2"}},
 		{"per_input, a literal key", litB + "\n" + s0, gottp.Inputs{"i1": "b 5\nc 5\n", "i2": "b 5\nc 99999\n"},
-			[]string{"E top.ent.e1 v Field 'v' value is out of range in item 0; at 'top.ent.e2' in the output of input 'i2', saved by group 'top.ent.e2.sub.s0' (unbound) @i2:2"}},
+			[]string{"E top.ent.e1 v Field 'v' value is out of range; at 'top.ent.e2.sub.s0' in the output of input 'i2', saved by group 'top.ent.e2.sub.s0' (unbound) @i2:2"}},
 		{"per_template, a variable key", perTemplate777(dynB + "\n" + s0), gottp.Inputs{"i1": "b e1 5\n", "i2": "c 99999\n"},
-			[]string{"E " + dyn + " v Field 'v' value is out of range in item 0; at 'top.ent.e2' in the output, saved by group 'top.ent.e2.sub.s0' (unbound) @i2:1"}},
+			[]string{"E " + dyn + " v Field 'v' value is out of range; at 'top.ent.e2.sub.s0' in the output, saved by group 'top.ent.e2.sub.s0' (unbound) @i2:1"}},
 		{"per_template, a literal key", perTemplate777(litB + "\n" + s0), gottp.Inputs{"i1": "b 5\n", "i2": "c 99999\n"},
-			[]string{"E top.ent.e1 v Field 'v' value is out of range in item 0; at 'top.ent.e2' in the output, saved by group 'top.ent.e2.sub.s0' (unbound) @i2:1"}},
+			[]string{"E top.ent.e1 v Field 'v' value is out of range; at 'top.ent.e2.sub.s0' in the output, saved by group 'top.ent.e2.sub.s0' (unbound) @i2:1"}},
 	})
 }
 
@@ -365,6 +369,114 @@ func TestYANGLiteralEntryOverlap827(t *testing.T) {
 	runLEMods(t, []klCase{
 		{"valid but for m", b + "\n" + u, "b 5 mm\nd 3 4 qq 5\n", []string{m}},
 		{"a bad value", b + "\n" + u, "b 5 mm\nd 3 4 qq 99999\n",
-			[]string{m, "E " + g + " r Field 'r' value is out of range in item 0; at 'system.mport.3'" + leAt + ", saved by group 'system.mport.{{ n }}.sub.{{ x }}' (unbound) @Default_Input:2"}},
+			[]string{m, "E " + g + " r Field 'r' value is out of range; at 'system.mport.3.sub.4'" + leAt + ", saved by group 'system.mport.{{ n }}.sub.{{ x }}' (unbound) @Default_Input:2"}},
 	}, map[string]string{"c8": c808Mod})
+}
+
+// #812 review round 1.
+//
+// N1: a bound path on a list with several keys whose own key segments
+// hold a formatted one, beside an unbound sibling entry: every key is put
+// back into the sibling (no false List key … is missing), and its values
+// and keys are checked. The same fixes a '*' last variable key
+// (two.{{ a }}.{{ c }}*), which gave the false missing keys on base too.
+//
+// N2: a record at a nested list's map in another entry (top.ent.e2.sub
+// beside a bound top.ent.{{ name }}) is that list's one entry, as base
+// reads it beside a literal top.ent.e1 and as a bound entry's child
+// group "sub" is read: its values, key and mandatory leaves are checked.
+//
+// N3: an unbound path whose formatted segment is the bound one's text
+// saves at the same key: no warning that the node isn't known.
+//
+// N4: a finding in a nested list's entry is at that entry's place, and
+// a bound path into it keeps it (#811's wording).
+func TestYANGLiteralEntryReview1_812(t *testing.T) {
+	sib := func(g, path, f, msg, line string) string {
+		return "E " + g + " " + f + " " + msg + at812(path, path) + " @" + line
+	}
+	var cases []klCase
+	for _, bp := range []string{"top.two.{{ a }}.{{ c | upper }}", "top.two.{{ a | upper }}.{{ c }}", "top.two.{{ a }}.{{ c }}*"} {
+		b := grp812(bp, "le:top/two", "b {{ a | to_int }} {{ c }} {{ m }}")
+		var arr []string
+		if bp == "top.two.{{ a }}.{{ c }}*" {
+			arr = []string{"E " + bp + " two Field 'two' entry '1.x' has an array, expected an object @Default_Input:1"}
+		}
+		w := func(fs ...string) []string { return append(append([]string(nil), arr...), fs...) }
+		u := func(path, body string) string { return b + "\n" + grp812(path, "", body) }
+		cases = append(cases,
+			klCase{bp + ": 2.y valid", u("top.two.2.y", "n {{ m }} {{ v | to_int }}"), "b 1 x mm\nn mm 5\n", w()},
+			klCase{bp + ": 1.y valid", u("top.two.1.y", "n {{ m }} {{ v | to_int }}"), "b 1 x mm\nn mm 5\n", w()},
+			klCase{bp + ": a bad sibling leaf", u("top.two.2.y", "n {{ m }} {{ v | to_int }}"), "b 1 x mm\nn mm 99999\n",
+				w(sib(bp, "top.two.2.y", "v", "Field 'v' value is out of range", "Default_Input:2"))},
+			klCase{bp + ": a bad sibling key", u("top.two.2.9y", "n {{ m }}"), "b 1 x mm\nn mm\n",
+				w(sib(bp, "top.two.2.9y", "c", "Field 'c' value \"9y\" does not match pattern '[a-z].*'", ":0"))},
+			klCase{bp + ": a bad first sibling key", u("top.two.300.y", "n {{ m }}"), "b 1 x mm\nn mm\n",
+				w(sib(bp, "top.two.300.y", "a", "Field 'a' value is out of range", ":0"))},
+			klCase{bp + ": a sibling's key leaf disagreeing", u("top.two.1.y", "n {{ m }} {{ c }}"), "b 1 x mm\nn mm zz\n",
+				w(sib(bp, "top.two.1.y", "c", "List key 'c' is 'zz', but the path segment 'y' keys this entry in the output", "Default_Input:2"))},
+			klCase{bp + ": a sibling's missing mandatory leaf", u("top.two.2.y", "n {{ v | to_int }}"), "b 1 x mm\nn 5\n",
+				w(sib(bp, "top.two.2.y", "m", "Required field 'm' is missing", ":0"))},
+		)
+	}
+	for _, bp := range []string{"top.three.{{ a }}.{{ b | upper }}.{{ c }}", "top.three.{{ a }}.{{ b }}.{{ c | upper }}", "top.three.{{ a }}.{{ b | upper }}.{{ c }}*"} {
+		b := grp812(bp, "lt:top/three", "b {{ a | to_int }} {{ b }} {{ c }} {{ m }}")
+		var arr []string
+		if bp == "top.three.{{ a }}.{{ b | upper }}.{{ c }}*" {
+			arr = []string{"E " + bp + " three Field 'three' entry '1.{{ b | upper }}.y' has an array, expected an object @Default_Input:1"}
+		}
+		w := func(fs ...string) []string { return append(append([]string(nil), arr...), fs...) }
+		u := func(path, body string) string { return b + "\n" + grp812(path, "", body) }
+		cases = append(cases,
+			klCase{bp + ": 1.y.z valid", u("top.three.1.y.z", "n {{ m }} {{ v | to_int }}"), "b 1 x y mm\nn mm 5\n", w()},
+			klCase{bp + ": 2.q.r valid", u("top.three.2.q.r", "n {{ m }} {{ v | to_int }}"), "b 1 x y mm\nn mm 5\n", w()},
+			klCase{bp + ": a bad sibling leaf", u("top.three.2.q.r", "n {{ m }} {{ v | to_int }}"), "b 1 x y mm\nn mm 99999\n",
+				w(sib(bp, "top.three.2.q.r", "v", "Field 'v' value is out of range", "Default_Input:2"))},
+			klCase{bp + ": a bad sibling key", u("top.three.2.9q.r", "n {{ m }}"), "b 1 x y mm\nn mm\n",
+				w(sib(bp, "top.three.2.9q.r", "b", "Field 'b' value \"9q\" does not match pattern '[a-z].*'", ":0"))},
+		)
+	}
+	// N2.
+	for _, s := range []struct{ g, body, in string }{
+		{"top.ent.{{ name }}", "b {{ name }} {{ v | to_int }}", "b e1 5\n"},
+		{"top.ent.{{ name }}*", "b {{ name }} {{ v | to_int }}", "b e1 5\n"},
+		{"top.ent.{{ name }}**", "b {{ name }} {{ v | to_int }}", "b e1 5\n"},
+		{"top.ent.e1", "b {{ v | to_int }}", "b 5\n"},
+	} {
+		b := grp812(s.g, "lx:top/ent", s.body)
+		var arr []string
+		if s.g == "top.ent.{{ name }}*" {
+			arr = []string{"E " + s.g + " ent Field 'ent' entry 'e1' has an array, expected an object @Default_Input:1"}
+		}
+		w := func(fs ...string) []string { return append(append([]string(nil), arr...), fs...) }
+		rec := func(body string) string { return b + "\n" + grp812("top.ent.e2.sub", "", body) }
+		at := func(f, msg, line string) string {
+			return "E " + s.g + " " + f + " " + msg + at812("top.ent.e2", "top.ent.e2.sub") + " @" + line
+		}
+		cases = append(cases,
+			klCase{"N2 " + s.g + ": valid", rec("c {{ id }} {{ m }} {{ v | to_int }}"), s.in + "c s1 mm 5\n", w()},
+			klCase{"N2 " + s.g + ": a bad value", rec("c {{ id }} {{ m }} {{ v | to_int }}"), s.in + "c s1 mm 99999\n", w(at("v", "Field 'v' value is out of range", "Default_Input:2"))},
+			klCase{"N2 " + s.g + ": a bad key", rec("c {{ id }} {{ m }}"), s.in + "c x1 mm\n", w(at("id", "Field 'id' value \"x1\" does not match pattern 's[0-9]+'", "Default_Input:2"))},
+			klCase{"N2 " + s.g + ": a missing mandatory leaf", rec("c {{ id }}"), s.in + "c s1\n", w(at("m", "Required field 'sub/m' is missing", ":0"))},
+		)
+	}
+	// N3.
+	fb := grp812("top.ent.{{ name | upper }}", "le:top/ent", "b {{ name }} {{ v | to_int }}")
+	const fg = "top.ent.{{ name | upper }}"
+	nameMissing := "W " + fg + " name List key 'name' is missing; YANG requires it in instance data @:0" // as on base
+	cases = append(cases,
+		klCase{"N3 the same text: no warning", fb + "\n" + grp812(fg, "", "n {{ v | to_int }}"), "b e1 5\nn 5\n", []string{nameMissing}},
+		klCase{"N3 the same text: a bad value", fb + "\n" + grp812(fg, "", "n {{ v | to_int }}"), "b e1 5\nn 99999\n",
+			[]string{nameMissing, "E " + fg + " v Field 'v' value is out of range in item 1 @Default_Input:2"}},
+		klCase{"N3 another text: the warning stays", fb + "\n" + grp812("top.ent.{{ q | upper }}", "", "n {{ q }} {{ v | to_int }}"), "b e1 5\nn e2 5\n",
+			[]string{"W " + fg + "  'top.ent.{{ q | upper }}'" + leAt + " can't be checked: nothing tells which YANG node the 1 record there, saved by group 'top.ent.{{ q | upper }}' (unbound), is: 'le:top/ent' (the node of group 'top.ent.{{ name | upper }}') or the path of group 'top.ent.{{ q | upper }}' (unbound)"}},
+	)
+	// N4.
+	n4 := grp812("top.ent.{{ name }}", "ln:top/ent", "b {{ name }} {{ v | to_int }}") + "\n" + grp812("top.ent.e1.sub.{{ id }}", "ln:top/ent/sub", "d {{ id }} {{ v | to_int }}") + "\n" + grp812("top.ent.e2.sub.s0", "", "c {{ v | to_int }}")
+	cases = append(cases,
+		klCase{"N4 valid", n4, "b e1 5\nd s1 5\nc 5\n", nil},
+		klCase{"N4 a bad value: the bound path into it keeps it", n4, "b e1 5\nd s1 5\nc 99999\n",
+			[]string{"E top.ent.e1.sub.{{ id }} v Field 'v' value is out of range" + at812("top.ent.e2.sub.s0", "top.ent.e2.sub.s0") + " @Default_Input:3"}},
+	)
+	runLE812(t, cases)
 }

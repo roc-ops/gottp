@@ -132,6 +132,9 @@ type afterPlace struct {
 	// the list has keys (#785), the key leaves it gave none for: their
 	// absence is that finding's, not reported again.
 	unkeyed []string
+	// nested holds, by identity, the dicts below the one entry checked
+	// at a governed place, each with its keys below it (nestedWhere).
+	nested map[uintptr]nestedAt
 }
 
 type afterPlaceKey struct {
@@ -1925,6 +1928,9 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		o := yang.RecordOptions{
 			Counted: true, Shaped: true, OneInstance: true,
 			Visit: func(node, _ map[string]interface{}, schema uintptr) {
+				if p.entryUnder != nil && p.entryUnder[mapID(r.canonOf(node))] {
+					return // a bound path's place, judged there (#812)
+				}
 				if p.probe != nil {
 					if _, ok := p.probe.where[mapID(r.canonOf(node))]; !ok {
 						return

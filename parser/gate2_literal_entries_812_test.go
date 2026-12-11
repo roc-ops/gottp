@@ -57,10 +57,10 @@ b {{ v | to_int }}
 		{"a formatted key: valid", fmtd, "b e1 5\nhostname r1\nn 5\n", nil},
 		{"through a variable key: valid", dyn, "b e1 5\nhostname r1\nc 5\n", nil},
 		{"through a variable key: a bad value", dyn, "b e1 5\nhostname r1\nc 99999\n",
-			[]string{"Field 'v' value is out of range in item 0; at 'system.sys.ent.e2'" + at + ", saved by group '/system.sys.ent.e2.sub.s0' (unbound)@3"}},
+			[]string{"Field 'v' value is out of range; at 'system.sys.ent.e2.sub.s0'" + at + ", saved by group '/system.sys.ent.e2.sub.s0' (unbound)@3"}},
 		{"through a literal key: valid", lit, "b 5\nhostname r1\nc 5\n", nil},
 		{"through a literal key: a bad value", lit, "b 5\nhostname r1\nc 99999\n",
-			[]string{"Field 'v' value is out of range in item 0; at 'system.sys.ent.e2'" + at + ", saved by group '/system.sys.ent.e2.sub.s0' (unbound)@3"}},
+			[]string{"Field 'v' value is out of range; at 'system.sys.ent.e2.sub.s0'" + at + ", saved by group '/system.sys.ent.e2.sub.s0' (unbound)@3"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := l803Gate2(t, tc.tmpl, tc.sample)

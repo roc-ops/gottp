@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -1711,7 +1712,10 @@ func ownKeyPlace(gg *govGroup, path string) bool {
 			}
 			continue
 		}
-		if _, ok := yang.LitKeySeg(keys[i]); !ok {
+		if _, ok := yang.LitKeySeg(keys[i]); !ok && !(opaqueSeg(gg.segs[i]) && keys[i] == gg.segs[i]) {
+			// A formatted segment's own text is its key too: an
+			// unbound path with the same text saves at the same key
+			// (#812).
 			return false
 		}
 	}
@@ -1935,7 +1939,9 @@ func (r *Runtime) judgePlace(w *yangWrites, gp *govPlace, acc *govResults) []*af
 			continue
 		}
 		var under map[uintptr]bool
-		if gg.entryKeys != nil {
+		if gg.entryKeys != nil || gg.kind == "list" {
+			// A bound path's place below the entry is that path's, judged
+			// there (#773; for a list entry of the group's own, #812).
 			under = w.skeletonUnder(es)
 		}
 		if itemAt != nil {
@@ -2190,6 +2196,77 @@ func (w *yangWrites) savers(entries []map[string]interface{}) []string {
 	return names
 }
 
+// trailingItemRe is a record check's index of the item a finding is in, at
+// the end of its message.
+var trailingItemRe = regexp.MustCompile(` in item [0-9]+$`)
+
+// nestedWhere is, for holder, a dict below the one entry checked at the
+// governed place p, through a nested list's map (an entry of it, or a
+// dict in one, #812), its keys below
+// the entry (".sub.s0"), and whether it is an item of a list there (a
+// '*' record). ok is false for the entry itself, for a place of several
+// entries, and for a dict not in it. The keys are worked out once per
+// place.
+func (r *Runtime) nestedWhere(p *afterPlace, holder map[string]interface{}) (string, bool, bool) {
+	if holder == nil || len(p.entries) != 1 {
+		return "", false, false
+	}
+	if p.nested == nil {
+		p.nested = map[uintptr]nestedAt{}
+		// node is the schema path of m's node ("" once unknown); via
+		// whether the walk went through a list's map to get there.
+		var walk func(m map[string]interface{}, at, node string, entry, via bool)
+		walk = func(m map[string]interface{}, at, node string, entry, via bool) {
+			for k, v := range m {
+				cnode, centry, cvia := "", false, via
+				switch {
+				case node == "":
+				case entry:
+					// m is a list's map: k is an entry's key.
+					cnode, cvia = node, true
+				default:
+					if kind, _, path := r.yangValidator.ChildOf(node, k); kind == "container" {
+						cnode = path
+					} else if kind == "list" {
+						cnode, centry = path, true
+					}
+				}
+				switch x := v.(type) {
+				case map[string]interface{}:
+					if _, seen := p.nested[mapID(x)]; !seen {
+						p.nested[mapID(x)] = nestedAt{at + "." + k, false, cvia}
+						walk(x, at+"."+k, cnode, centry, cvia)
+					}
+				case []interface{}:
+					for _, it := range x {
+						if d, ok := it.(map[string]interface{}); ok {
+							if _, seen := p.nested[mapID(d)]; !seen {
+								// A '*' list of records: each an entry.
+								p.nested[mapID(d)] = nestedAt{at + "." + k, true, cvia || centry}
+								walk(d, at+"."+k, cnode, false, cvia || centry)
+							}
+						}
+					}
+				}
+			}
+		}
+		walk(r.canonOf(p.entries[0]), "", p.path, false, false)
+	}
+	n, ok := p.nested[mapID(r.canonOf(holder))]
+	if !ok || !n.via || mapID(r.canonOf(holder)) == mapID(r.canonOf(p.entries[0])) {
+		return "", false, false
+	}
+	return n.at, n.list, true
+}
+
+// nestedAt is a dict's place below a governed place's entry
+// (nestedWhere).
+type nestedAt struct {
+	at   string
+	list bool
+	via  bool // below an entry of a nested list's map
+}
+
 // govNote is what a kept finding at a governed place p adds to its
 // message: where it is, and who saved the value there when known.
 func (r *Runtime) govNote(w *yangWrites, p *afterPlace, e *yang.ValidationError, items []map[string]interface{}) string {
@@ -2199,6 +2276,19 @@ func (r *Runtime) govNote(w *yangWrites, p *afterPlace, e *yang.ValidationError,
 			where = w
 		} else if ok {
 			where = joinWhere(p.where, e.Field)
+		}
+	}
+	if p.probe == nil {
+		if sub, inList, ok := r.nestedWhere(p, e.Holder()); ok {
+			// A finding about a dict below the entry (an entry of a
+			// nested list's map): at that dict's own place, as the walk
+			// of a bound path into it gives it (#811, #812). An index
+			// the record's check gave its entry in that map is the
+			// place's key now.
+			where += sub
+			if !inList {
+				e.Message = trailingItemRe.ReplaceAllString(e.Message, "")
+			}
 		}
 	}
 	at := fmt.Sprintf("; at '%s' in the output%s", where, ofInput(p.input))
@@ -2297,6 +2387,16 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 		own = entryKeysAt(gg.entryKeys, gp.keys, gp.dicts)
 	} else {
 		segs := r.ownKeySegs(gg.cg, gg.raw, gg.yang)
+		if gg.opaque || (len(segs) > 0 && segs[len(segs)-1].seg != len(gg.segs)-1 && gg.starKey != "") {
+			// A formatted segment among its own keys, or a variable last
+			// key followed by one '*' after others (two.{{ a }}.{{ c }}*):
+			// every own key, the formatted ones read as their variable
+			// (their keys are left out below), the last as its star key
+			// (#812).
+			if p := gg.plainOwnKeySegs(r); len(p) > 0 {
+				segs = p
+			}
+		}
 		last := gg.raw[len(gg.raw)-1]
 		if len(segs) == 0 && gg.starKey != "" && (!strings.Contains(last, "{{") || wholeVarSegRe.MatchString(last)) {
 			// Its key followed by one '*' ("ent.{{ name }}*", #752):
