@@ -2459,11 +2459,10 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 	var opaque []string
 	madeBy := map[string]bool{}
 	for j, k := range own {
-		if i := ownSeg[j]; i >= 0 && i < len(gg.segs) && opaqueSeg(gg.segs[i]) && k.key == gg.segs[i] {
-			madeBy[k.field] = true
+		if !opaqueSeg(k.key) {
 			continue
 		}
-		if opaqueSeg(k.key) && r.savedByFormatted(w, entries, k) {
+		if r.madeByFormatted(w, gg, entries, k, ownSeg[j]) {
 			madeBy[k.field] = true
 		}
 	}
@@ -2554,42 +2553,49 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 	return out
 }
 
-// savedByFormatted reports whether the key k of the entries (its text a
-// formatted segment's, opaqueSeg) was made by a formatted segment of the
-// path of a group that saved there: an entry, or the dict at the key
-// (k.at), was stored, or last written, by a group whose path has that
-// segment (#812 review 2). A value another
-// group captured that merely reads like one is checked as the key.
-func (r *Runtime) savedByFormatted(w *yangWrites, entries []map[string]interface{}, k ownKeyAt) bool {
-	// The entries' savers made every key of their path; the dict at a
-	// key above them may hold no write of its own.
+// madeByFormatted reports whether the key k of the entries, at the
+// segment i of gg's path, was made by a formatted segment (#812 review
+// 3): the segment at i of the path of the group that saved the entries
+// (or the dict at the key) is formatted and k's text is that segment's.
+// A key a plain segment made holds a captured value, which is checked
+// whatever its text. When no group saved there, the path that made the
+// key is gg's own.
+func (r *Runtime) madeByFormatted(w *yangWrites, gg *govGroup, entries []map[string]interface{}, k ownKeyAt, i int) bool {
+	if i < 0 {
+		return false
+	}
 	dicts := slices.Clip(entries)
 	if k.at != nil {
 		dicts = append(dicts, k.at)
 	}
 	r.boundFullPaths()
+	savers := map[*compiler.CompiledGroup]bool{}
 	for _, d := range dicts {
 		d = r.canonOf(d)
-		var groups []*compiler.CompiledGroup
 		if wr := w.stored.at(d); wr != nil && wr.group != nil {
-			groups = append(groups, wr.group)
+			savers[wr.group] = true
 		}
 		for f := range d {
 			if wr := w.last(d, f); wr != nil && wr.group != nil {
-				groups = append(groups, wr.group)
+				savers[wr.group] = true
 			}
 		}
-		for _, g := range groups {
-			for _, p := range r.yangAllFull {
-				if p.g != g {
-					continue
-				}
-				for _, seg := range p.path {
-					if strings.TrimRight(seg, "*") == k.key {
-						return true
-					}
-				}
+	}
+	if len(savers) == 0 {
+		return i < len(gg.segs) && opaqueSeg(gg.segs[i]) && k.key == gg.segs[i]
+	}
+	for _, p := range r.yangAllFull {
+		if !savers[p.g] {
+			continue
+		}
+		var segs []string
+		for _, seg := range p.path {
+			if t := strings.TrimRight(seg, "*"); t != "_" {
+				segs = append(segs, t)
 			}
+		}
+		if i < len(segs) && opaqueSeg(segs[i]) && segs[i] == k.key {
+			return true
 		}
 	}
 	return false

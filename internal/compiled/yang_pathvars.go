@@ -556,7 +556,7 @@ func (r *Runtime) unboundLitKeys(cg *compiler.CompiledGroup, segs []string) map[
 			}
 			continue
 		}
-		if len(bs) < n && siblingEntryPrefix(bs, segs, yangNodeName(b.yang), len(r.yangValidator.ListKeys(b.yang)), r.yangValidator.AboveKeySegs(b.yang, bs)) {
+		if len(bs) < n && siblingEntryPrefix(bs, segs, yangNodeName(b.yang), len(r.yangValidator.ListKeys(b.yang)), r.yangValidator.AboveKeySegs(b.yang, plainVarSegs(bs))) {
 			// Through another entry of the list b binds, keyed literally
 			// (top.ent.e2.sub.s0 beside top.ent.e1 or top.ent.{{ name }}):
 			// what is below the entry is matched down from the list's
@@ -637,7 +637,7 @@ func siblingEntryPrefix(bs, segs []string, name string, nk int, above []yang.Abo
 	same, opaque := true, false
 	for i := 0; i < nb; i++ {
 		if key[i] {
-			if segs[i] == bs[i] && opaqueSeg(segs[i]) {
+			if segs[i] == strings.TrimRight(bs[i], "*") && opaqueSeg(segs[i]) {
 				// bs's own formatted segment, its text: the same key
 				// (#812 review 2).
 				opaque = true
@@ -726,7 +726,7 @@ func (r *Runtime) unboundDynKeys(cg *compiler.CompiledGroup, segs []string) map[
 		switch {
 		case len(b.path) < len(path) && staticPrefix(b.path, path):
 			below()
-		case len(b.path) < len(path) && siblingEntryPrefix(b.path, path, yangNodeName(b.yang), len(r.yangValidator.ListKeys(b.yang)), r.yangValidator.AboveKeySegs(b.yang, b.path)):
+		case len(b.path) < len(path) && siblingEntryPrefix(b.path, path, yangNodeName(b.yang), len(r.yangValidator.ListKeys(b.yang)), r.yangValidator.AboveKeySegs(b.yang, plainVarSegs(b.path))):
 			// Through another entry of the list b binds (#812), as
 			// unboundLitKeys reads it: the entry's own key segments
 			// that are variables too.

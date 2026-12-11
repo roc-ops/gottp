@@ -343,7 +343,9 @@ func TestYANGLiteralEntryScalesLinearly812(t *testing.T) {
 	}
 	t.Run("records at the map, every key a variable", func(t *testing.T) {
 		scale803(t, "<group name=\"top.two.{{ a }}.{{ c }}\"%[1]s>\nb {{ a }} {{ c }} {{ m }}\n</group>\n<group name=\"top.two\">\nn {{ m }} {{ v | to_int }}\n</group>",
-			[]string{" yang=\"le:top/two\""}, "b 1 x mm\n", "n m%[1]d 99999\n", "not a record", 2)
+			// Six records a row: one alone took 2-4 ms at 2,000 rows,
+			// within timing noise (#812 review 3).
+			[]string{" yang=\"le:top/two\""}, "b 1 x mm\n", strings.Repeat("n m%[1]d 99999\n", 6), "not a record", 12)
 	})
 	t.Run("entries beside a formatted key", func(t *testing.T) {
 		scale803(t, "<group name=\"top.ent.{{ name | upper }}\"%[1]s>\nb {{ name }} {{ v | to_int }}\n</group>\n<group name=\"top.ent.{{ x }}\">\nn {{ x }} {{ v | to_int }}\n</group>",
@@ -579,5 +581,67 @@ func TestYANGLiteralEntryReview2_812(t *testing.T) {
 			klCase{s.g + ": the first record", b, s.in + "c mm 99999\nc mm 5\n", []string{arr, rep, item(0, "2")}},
 		)
 	}
+	runLE812(t, cases)
+}
+
+// #812 review round 3.
+//
+//	N1, P3. A key is opaque only when the segment at its own index of the
+//	   path that made it is formatted, with that text: a value a plain
+//	   segment captured there is checked, whatever it reads like, and
+//	   wherever else a formatted segment stands.
+//	P1. A path through a bound top.ent.{{ name | upper }}* (or **) into
+//	   sub, or deep below it, is that entry's.
+//	P2. A path below a bound top.ent.{{ name | upper }}.sub.{{ id | upper }}
+//	   into deep is that sub entry's.
+func TestYANGLiteralEntryReview3_812(t *testing.T) {
+	var cases []klCase
+	// N1: the formatted segment made the first key; the second is a
+	// captured value.
+	b := grp812("top.two.{{ a }}.{{ c }}", "le:top/two", "b {{ a | to_int }} {{ c }} {{ m }}")
+	u := grp812("top.two.{{ p | upper }}.{{ q }}", "", "n {{ q | re(\".+\") }}\nm {{ m }}")
+	cbad := func(line string) string {
+		return "E top.two.{{ a }}.{{ c }} c Field 'c' value \"{{ p | upper }}\" does not match pattern '[a-z].*'" + at812("top.two.{{ p | upper }}.{{ p | upper }}", "top.two.{{ p | upper }}.{{ q }}") + " @Default_Input:" + line
+	}
+	cases = append(cases,
+		klCase{"N1: a captured second key", b + "\n" + u, "b 1 x mm\nn {{ p | upper }}\nm mm\n", []string{cbad("2")}},
+		klCase{"N1: a captured second key, saved first", u + "\n" + b, "n {{ p | upper }}\nm mm\nb 1 x mm\n", []string{cbad("1")}},
+		klCase{"N1: valid", b + "\n" + u, "b 1 x mm\nn y\nm mm\n", nil},
+	)
+	// P3: a captured key at the bound path's own formatted position.
+	p3 := grp812("top.two.1.{{ c | upper }}", "le:top/two", "b {{ c }} {{ m }}") + "\n" + grp812("top.two.2.{{ q }}", "", "n {{ q | re(\".+\") }} {{ m }}")
+	cases = append(cases,
+		klCase{"P3: a captured key like the bound formatted text", p3, "b x mm\nn {{ c | upper }} mm\n",
+			[]string{"E top.two.1.{{ c | upper }} c Field 'c' value \"{{ c | upper }}\" does not match pattern '[a-z].*'" + at812("top.two.2.{{ c | upper }}", "top.two.2.{{ q }}") + " @Default_Input:2"}},
+		klCase{"P3: valid", p3, "b x mm\nn y mm\n", nil},
+	)
+	// P1.
+	const fg = "top.ent.{{ name | upper }}"
+	for _, suf := range []string{"*", "**"} {
+		bb := grp812(fg+suf, "lx:top/ent", "b {{ name }} {{ v | to_int }}")
+		var arr []string
+		if suf == "*" {
+			arr = []string{"E " + fg + suf + " ent Field 'ent' entry '{{ name | upper }}' has an array, expected an object @Default_Input:1"}
+		}
+		w := func(fs ...string) []string { return append(append([]string(nil), arr...), fs...) }
+		sub := grp812(fg+".sub.s0", "", "c {{ m }} {{ v | to_int }}")
+		deep := grp812(fg+".sub.s0", "", "c {{ m }}") + "\n" + grp812(fg+".sub.s0.deep.k0", "", "d {{ v | to_int }}")
+		bad := func(line string) string {
+			return "E " + fg + suf + " v Field 'v' value is out of range in item 0 @Default_Input:" + line
+		}
+		cases = append(cases,
+			klCase{"P1" + suf + ": into sub, valid", bb + "\n" + sub, "b e1 5\nc mm 5\n", w()},
+			klCase{"P1" + suf + ": into sub, a bad value", bb + "\n" + sub, "b e1 5\nc mm 99999\n", w(bad("2"))},
+			klCase{"P1" + suf + ": into deep, valid", bb + "\n" + deep, "b e1 5\nc mm\nd 5\n", w()},
+			klCase{"P1" + suf + ": into deep, a bad value", bb + "\n" + deep, "b e1 5\nc mm\nd 99999\n", w(bad("3"))},
+		)
+	}
+	// P2.
+	const p2 = fg + ".sub.{{ id | upper }}"
+	pb := grp812(p2, "lx:top/ent/sub", "b {{ id }} {{ m }}") + "\n" + grp812(p2+".deep.k0", "", "d {{ v | to_int }}")
+	cases = append(cases,
+		klCase{"P2: valid", pb, "b s1 mm\nd 5\n", nil},
+		klCase{"P2: a bad value", pb, "b s1 mm\nd 99999\n", []string{"E " + p2 + " v Field 'v' value is out of range in item 0 @Default_Input:2"}},
+	)
 	runLE812(t, cases)
 }
