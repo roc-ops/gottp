@@ -2,6 +2,7 @@ package yang
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -318,7 +319,9 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 				}
 			}
 			count.dups++
-			if label != "" {
+			if label != "" && !slices.Contains(count.warning.entries, label) {
+				// Once per entry: the records at one key (#808) repeat
+				// it as often as they are.
 				count.warning.entries = append(count.warning.entries, label)
 			}
 		}

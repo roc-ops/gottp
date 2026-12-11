@@ -220,7 +220,19 @@
     //    rule jointed at its "|", is its header (n_1, n_2), kept off the
     //    rows by a whole-word exclude; left unmatched when the same rule
     //    runs between the rows below, or no column can keep it off (#810).
-    const GENERATOR_VERSION = 'generate-core/40';
+    // 41: a numbered header's void line is exact ({{ _start_ | _exact_
+    //    }}), reading only its own digits, and an all-number header's
+    //    rows are kept off by a column that reads no number: an unseen
+    //    row of numbers ("| 1 | 5 |") is left unmatched, never ignored
+    //    (#820).
+    // 42: two lines of a header table that read each other's rows a
+    //    column off ("RX-PKTS  MTU  TX-PKTS": one line of RX and MTU, one
+    //    of MTU and TX) leave those rows in doubt, and two sparse partner
+    //    columns (each filled where the other is empty) get no optional
+    //    cell: a row's line has exactly the partners it fills, the split
+    //    lines are judged with kinds set aside, and a line holding some
+    //    of the partners between its ends but not all is in doubt (#815).
+    const GENERATOR_VERSION = 'generate-core/43';
 
     // ------------------------------------------------------------ samples
 
@@ -382,13 +394,18 @@
      * ("Port Nr" is "port_nrnr"), so a name word "nr" comes from a "#"
      * only: no "Port No", "Num Ent" or "Port Nr" beside it, in its header
      * or another sample's, shares its name (#804 review). A lone "#"
-     * names nothing.
+     * names nothing; a cell of "#" only, two or more, is "nr_nr" (#818).
      */
     function cellName(words) {
         const t = words.join(' ');
+        // (A cell of two "#" or more, "# #" or "##", says them: "nr_nr",
+        // another column than a lone "#", which names nothing, #818.)
+        const marks = (t.match(/#/g) || []).length;
+        if (/^[#\s]+$/.test(t) && marks > 1) return Array(marks).fill('nr').join('_');
         if (!/[A-Za-z0-9]/.test(t)) return snake(t);
         const own = t.replace(/[A-Za-z0-9]+/g, w => (/^(?:nr)+\d*$/i.test(w) ? 'nr' + w : w));
-        return snake(own.replace(/#/g, ' nr '));
+        // ("#2" is "nr2", another column than "#", #818.)
+        return snake(own.replace(/#(\d+)/g, ' nr$1 ').replace(/#/g, ' nr '));
     }
 
     /**
@@ -396,10 +413,12 @@
      * (cellName's, or "colN"), a "_<k>" after a name taken. Columns whose
      * "#" names clash in one header ("Port#" and "Port #") are told apart
      * by spelling, in every header of the run: each spelling of that name
-     * takes its own "_nr<k>" ("port_nr_nr1" for "Port#", "port_nr_nr2"
-     * for "Port #"), which no header word gives (cellName). So no other
+     * takes its own "_nr<k>" ("port_nr_nr1" for "Port #", "port_nr_nr2"
+     * for "Port#"), which no header word gives (cellName). So no other
      * sample's "Port #" or "Port#" lines up with the wrong one (#804
-     * review). spells: each column's header words, as written.
+     * review). The spellings are numbered in sorted order, whatever the
+     * samples' order (#818). spells: each column's header words, as
+     * written.
      */
     const fromMark = n => /(?:^|_)nr(?:_|$)/.test(n);
     // (Per heuristicTemplate run: clash, name -> Map(spelling -> k); plain,
@@ -407,7 +426,8 @@
     // "#", of columns side by side in one header; renamed, such pairs
     // renamesInPlace let one sample's column take from another's.
     // heuristicTemplate builds again when a name in plain clashed later,
-    // or a pair renamed turned out to be two columns.)
+    // or a pair renamed turned out to be two columns; order, name ->
+    // its spellings sorted, from a build before: their numbers.)
     let markNames = null;
     function columnNames(bases, spells) {
         const count = new Map();
@@ -418,7 +438,8 @@
             const m = markNames ? markNames.clash : local;
             if (!m.has(b)) m.set(b, new Map());
             const ks = m.get(b);
-            if (!ks.has(sp)) ks.set(sp, ks.size + 1);
+            const fixed = (markNames && markNames.order.get(b)) || [];
+            if (!ks.has(sp)) ks.set(sp, fixed.includes(sp) ? fixed.indexOf(sp) + 1 : fixed.length + [...ks.keys()].filter(x => !fixed.includes(x)).length + 1);
             return ks.get(sp);
         };
         if (markNames) {
@@ -429,7 +450,7 @@
         const names = bases.map((b, i) => {
             let base = b;
             if (fromMark(b)) {
-                if ((markNames && markNames.clash.has(b)) || count.get(b) > 1) base = `${b}_nr${kOf(b, spells[i])}`;
+                if ((markNames && (markNames.clash.has(b) || markNames.order.has(b))) || count.get(b) > 1) base = `${b}_nr${kOf(b, spells[i])}`;
                 else if (markNames) markNames.plain.add(b);
             }
             let name = base;
@@ -441,6 +462,9 @@
         return names;
     }
     const spellOf = words => (words || []).join(' ').toLowerCase();
+
+    /** unitWord: a header word that names a unit (unitIn's): "(kbps)", "Mbps", "[ms]"; never an "x/y" word ("Admin/Oper", "Up/Down", #818 review). */
+    const unitWord = w => !w.includes('/') && (/^[([][^)\]]*[)\]]$/.test(w) || UNIT_WORD.test(w));
 
     /** bareMark: a header word that is "#" only, which names no column of its own. */
     const bareMark = w => /^#+$/.test(w);
@@ -1227,7 +1251,7 @@
                 i++;
                 continue;
             }
-            if (L.kind === 'sep') {
+            if (L.kind === 'sep' && !L.stack) {
                 items.push({ kind: 'sep', line: L });
                 i++;
                 continue;
@@ -1274,7 +1298,7 @@
                 const rows = stackRows(lines, i + st.span);
                 if (rows.length > 0) {
                     st.lines.forEach(h => items.push({ kind: h.kind === 'sep' ? 'sep' : 'void', line: h, why: 'header' }));
-                    items.push({ kind: 'table', header: st.headers[0], headers: st.headers, rows });
+                    items.push({ kind: 'table', header: st.headers.find(h => h.kind === 'text'), headers: st.headers, rows });
                     i += st.span + rows.length;
                     continue;
                 }
@@ -1946,7 +1970,7 @@
      * separator lines in order, or null.
      */
     function findStack(lines, i, bodies, vary) {
-        if (lines[i].kind !== 'text' || lines[i].legend || lines[i].emptyLabel) return null;
+        if ((lines[i].kind !== 'text' && !markLine(lines[i])) || lines[i].legend || lines[i].emptyLabel) return null;
         // A line in a run of its own shape after a data line or one that
         // varies ("user-group ReadWrite", then "auth-protocol sha" and
         // "priv-protocol aes") is no header (#518).
@@ -1954,20 +1978,26 @@
         if (P && (P.kind === 'data' || (bodies && P.kind === 'text' && varies(P, bodies))) && P.indent === lines[i].indent && P.tokens.length === lines[i].tokens.length && !P.kv && sameStarts(P, lines[i])) return null;
         let j = i;
         while (j < lines.length && j - i < MAX_STACK && ((lines[j].kind === 'text' && !lines[j].legend) || lines[j].kind === 'sep')) j++;
-        const headers = lines.slice(i, j).filter(l => l.kind === 'text');
-        const bottom = headers[headers.length - 1];
-        if (headers.length < 2 || bottom.tokens.length < 2) return null;
+        // (A line of lone "#" marks over or under the words is a header
+        // line too, #818: "Port" over "#" is "port_nr", never "port".)
+        const headers = lines.slice(i, j).filter(l => l.kind === 'text' || markLine(l));
+        const texts = headers.filter(l => l.kind === 'text');
+        const bottom = texts[texts.length - 1];
+        if (headers.length < 2 || !bottom || bottom.tokens.length < 2) return null;
         if (!lines[j] || !lines[j].hasDigit) return null;
         if (headers.some(h => /[:;]|\.\./.test(h.body) || h.tokens.some(t => /,$/.test(t.text)))) return null;
-        if (bodies && headers.slice(0, -1).some(h => varies(h, bodies))) return null;
-        if (vary && headers.some(vary)) return null;
+        if (bodies && texts.slice(0, -1).some(h => varies(h, bodies))) return null;
+        if (vary && texts.some(vary)) return null;
         const rows = stackRows(lines, j);
         if (rows.length === 0 || !aligned(bottom, rows[0])) return null;
         const { cols } = rowColumns(rows);
         const rowIndent = rows[0].indent.length;
-        if (!headers.slice(0, -1).every(h => stackLineFits(h, cols, rowIndent))) return null;
+        if (!headers.filter(h => h !== bottom).every(h => stackLineFits(h, cols, rowIndent))) return null;
         return { lines: lines.slice(i, j), headers, span: j - i };
     }
+
+    /** markLine: a separator line of lone "#" marks only ("         #"), a stacked header line's (#818). */
+    const markLine = L => L.kind === 'sep' && L.tokens.length > 0 && L.tokens.every(t => t.text === '#');
 
     // textKey is the key promoteText compares a text line's occurrences by.
     const textKey = L => `${L.indent}|${L.tokens[0].text}`;
@@ -2302,7 +2332,11 @@
                         if (bareMark(w.text) && prev) return prev.words.push(w.text);
                         const on = cols.find(col => overlap(w, col) > 0);
                         if (!on && bareMark(w.text)) return;
-                        prev = on || nearest(w, over).c;
+                        // (A unit over no data is the word's before it, as
+                        // "Age (min)" is one cell, #818: "Down Mbps Vlan"
+                        // over two values is "down_mbps" and "vlan", never
+                        // "down" and "mbps_vlan".)
+                        prev = on || (prev && unitWord(w.text) ? prev : nearest(w, over).c);
                         prev.words.push(w.text);
                     });
                 }
@@ -4883,6 +4917,13 @@
             back.add(t.block);
             voids.delete(t.header[0]);
         });
+        // A numbered header's void line reads only its own text (#820):
+        // TTP reads a digit in a line's text as any number, so "| 1 | 2 |"
+        // would read "| 1 | 5 |" on unseen input, a row dropped while gate
+        // 1 passes. {{ _start_ | _exact_ }} keeps its digits literal in
+        // gottp and Python TTP; such a row is then left unmatched (loud).
+        // (By text: a void line of the same text elsewhere is exact too.)
+        ctx.exactVoids = new Set(insts.filter(t => t.numbered && voids.get(t.header[0]) === 'header').map(t => t.header[0].indent + t.header[0].body));
         // (Their rows are left unmatched; frames and headers stay void.)
         back.forEach(block => block.forEach(L => first.delete(L)));
         if (taken.size === 0) {
@@ -4962,19 +5003,31 @@
      * header cell is one word and whose capture (pipeCapture, of rows) is
      * one word of a character class (wordShape), so it can read every
      * word but that header cell (a whole-word exclude, #688). A word cell
-     * ("Slot") first, as placeExcludes would take, then a number. -1 when
-     * there is none: a template line sees no frames, so the header row
-     * would be read as a row.
+     * ("Slot") first, as placeExcludes would take. With none (every cell
+     * a number), a number column whose capture is a plain word and whose
+     * values all hold a character other than a digit or "." ("up"): its
+     * capture reads no number at all (PIPE_NO_NUMBER, #820), so a row of
+     * numbers ("| 4 | 5 |" or "| 1 | 5 |" under "| 1 | 2 |"), header or
+     * data as far as a template line can tell, is left unmatched (loud),
+     * never read as data or ignored. -1 when there is none: a template
+     * line sees no frames, so the header row would be read as a row.
      */
     function numberedGuard(header, rows) {
         const cells = header.pipeRow.cells;
-        const ok = q => /^\S+$/.test(cells[q].value) && !!wordShape(pipeCapture('x', rows.map(L => (L.pipeRow.cells[q] ? L.pipeRow.cells[q].value : '')).filter(Boolean)));
+        const valsOf = q => rows.map(L => (L.pipeRow.cells[q] ? L.pipeRow.cells[q].value : '')).filter(Boolean);
+        const ok = q => /^\S+$/.test(cells[q].value) && !!wordShape(pipeCapture('x', valsOf(q)));
         const qs = cells.map((c, q) => q);
         const word = qs.find(q => !/^-?\d+(?:\.\d+)?$/.test(cells[q].value) && ok(q));
         if (word !== undefined) return word;
-        const num = qs.find(q => /^-?\d+(?:\.\d+)?$/.test(cells[q].value) && ok(q));
+        const noNumber = q => pipeCapture('x', valsOf(q)).re === PIPE_WORD && valsOf(q).every(v => PIPE_NO_NUMBER_RE.test(v));
+        const num = qs.find(q => /^-?\d+(?:\.\d+)?$/.test(cells[q].value) && noNumber(q));
         return num === undefined ? -1 : num;
     }
+
+    // A "|" cell's word that is no number: it holds a character other than
+    // a digit or "." (#820, numberedGuard).
+    const PIPE_NO_NUMBER = '[^\\s\\x7c]*[^\\s\\x7c\\d.][^\\s\\x7c]*';
+    const PIPE_NO_NUMBER_RE = new RegExp(`^(?:${PIPE_NO_NUMBER})$`);
 
     /**
      * pipeGroup is the group of one "|" table (pipeTables, #600.4), built
@@ -5080,7 +5133,10 @@
         // column that reads every word but its number, #810.)
         if (t.instances[0].numbered) {
             const q = numberedGuard(bottom, rows);
-            if (q >= 0) addExclude(parts[q], cellOf(bottom, q));
+            // (A number column reads no number, #820; a word column every
+            // word but its header word.)
+            if (q >= 0 && /^-?\d+(?:\.\d+)?$/.test(cellOf(bottom, q))) parts[q].re = PIPE_NO_NUMBER;
+            else if (q >= 0) addExclude(parts[q], cellOf(bottom, q));
         }
         rows.forEach(L => {
             const cs = L.pipeRow.cells;
@@ -5598,7 +5654,10 @@
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
                 const R = lines[j];
-                if (R && R.kind === 'data' && !R.kv && R.tokens.length >= L.tokens.length && !sentence(R) && alignedCount(L, R) === L.tokens.length) L.overRows = true;
+                // (A bare "#" after a word is that word's, over its value
+                // or not, #818: "Name Port # Vlan" heads its rows.)
+                const own = L.tokens.filter((t, k) => !(k > 0 && bareMark(t.text)));
+                if (R && R.kind === 'data' && !R.kv && R.tokens.length >= own.length && !sentence(R) && alignedCount({ tokens: own }, R) === own.length) L.overRows = true;
             }
         }));
         const inSample = new Set();
@@ -5739,6 +5798,25 @@
                 }
             }
         });
+        // A line with a digit, alike another sample's header and over rows
+        // aligned with it, is that header with a number in a name (#818):
+        // "Name Port #2 Vlan" beside another sample's "Name Port # Vlan"
+        // names its own columns, never rows read by the other's names.
+        // (Each word it holds otherwise than the header, in place, has a
+        // digit: the header's words, a number added to a name.)
+        const headerList = [...headers].filter(H => H.kind === 'text' && !H.notHeader);
+        const numbered = (H, L) => H.sample !== L.sample && H.indent === L.indent && H.tokens.length === L.tokens.length && H.tokens[0].text === L.tokens[0].text &&
+            alike(H.body.replace(/\s+/g, ' '), L.body.replace(/\s+/g, ' ')) && L.tokens.every((t, k) => t.text === H.tokens[k].text || /\d/.test(t.text));
+        all.forEach(lines => lines.forEach((L, i) => {
+            if (L.kind !== 'data' || !L.hasDigit || L.kv || L.eq || L.legend || L.tokens.length < 3) return;
+            if (!headerList.some(H => numbered(H, L))) return;
+            let j = i + 1;
+            while (j < lines.length && lines[j].kind === 'sep') j++;
+            const R = lines[j];
+            if (!R || R.kind !== 'data' || R.kv || R.tokens.length < 2 || !aligned(L, R)) return;
+            L.kind = 'text';
+            headers.add(L);
+        }));
         const dataKeys = new Set();
         const bodies = new Map();
         all.forEach(lines => lines.forEach(L => {
@@ -6103,7 +6181,8 @@
             // reads a template line starting "##" as a comment, #597.7.)
             const parts = L.tokens.map((t, k) => (UNSAFE.test(t.text) || (k === 0 && COMMENT_LEAD.test(t.text)) ? ignoreLiteral(t.text) : xmlText(t.text)));
             if (parts.some(p => p === null)) return;
-            text = `${L.indent}${parts.join(' ')} {{ _start_ }}`;
+            const exact = ctx.exactVoids && ctx.exactVoids.has(L.indent + L.body) ? ' | _exact_' : '';
+            text = `${L.indent}${parts.join(' ')} {{ _start_${exact} }}`;
         }
         if (!ctx.voids.has(text)) {
             ctx.voids.set(text, true);
@@ -6185,7 +6264,11 @@
      * ":" (framed label lines read as headers) are left as before.
      */
     function headerSplits(instances) {
-        const base = it => 'h|' + (it.headers || [it.header]).map(h => `${h.indent}|${h.tokens[0].text}|${h.tokens.length}`).join('/');
+        // (A line of "#" marks keys after the word lines: a table under
+        // "#" over "Port" is in the family of one under "Port", tagSplit's,
+        // #818.)
+        const lead = hs => hs.filter(h => !markLine(h)).concat(hs.filter(markLine));
+        const base = it => 'h|' + lead(it.headers || [it.header]).map(h => `${h.indent}|${h.tokens[0].text}|${h.tokens.length}`).join('/');
         const words = it => (it.headers || [it.header]).map(h => h.tokens.map(t => t.text).join(' ')).join('\n');
         const seen = new Map(); // base key → [Set of words, per occurrence]
         instances.forEach(list => list.forEach(items => {
@@ -6466,7 +6549,7 @@
             const fam = splitFams.get(fk);
             const rows = new Set(t.instances.flatMap(it => it.rows));
             const first = t.instances[0];
-            const head = Array.isArray(first.headers) ? first.headers[first.headers.length - 1] : first.header;
+            const head = Array.isArray(first.headers) ? first.headers.filter(h => !markLine(h)).pop() : first.header;
             const cols = tableColumns(first.headers || first.header, first.rows, first.rule, emptyNames(t.instances).get(first));
             // (A group tableGroup split keeps its own rows, header and columns.)
             [].concat(made).forEach(g => {
@@ -7247,8 +7330,12 @@
      * a neighbor, SIDE_WORD).
      */
     function cellWords(cell) {
-        return cell.replace(/#/g, ' no ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/)
+        // (A "No" before the other words counts them, one after them
+        // numbers one, #818: "# Port" and "Port #", "Num Ent" and "Ent
+        // No" are two columns; "# Ent" and "Num Ent" are one.)
+        const ws = cell.replace(/#/g, ' no ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/)
             .filter(Boolean).map(w => (/^(?:no|num|number)$/.test(w) ? 'no' : w));
+        return ws.length > 1 && ws[0] === 'no' && ws.some(w => w !== 'no') ? ['no^', ...ws.slice(1)] : ws;
     }
 
     // Known short forms of header words that are not their consonants
@@ -7371,10 +7458,29 @@
      * ("Status" over "up" and "Speed" over "1000"). ca and cb are the two
      * headers' columns (tableColumns), one name per column, in order.
      */
+    // wordsMoved: columns ca and cb, from headers of the same words, each
+    // column of both under header words, name their columns from other
+    // words (#818): one-space header words over no data that each
+    // instance's rows place otherwise ("Port Ch | Vlan" and "Port | Ch
+    // Vlan"). Neither naming is sure, so neither is the other's. (Where a
+    // column of one is under no header word, "col9", its rows ran
+    // together and the other's naming stands, as before: #594's "top",
+    // #814.)
+    function wordsMoved(ca, cb) {
+        const fallback = n => /^col\d+(?:_\d+)?$/.test(n);
+        if (!ca || !cb) return false;
+        // (A "#" one instance's columns have and the other's haven't comes
+        // from a header line of "#" marks only one has: never the same
+        // columns, #818.)
+        if (ca.names.some(fromMark) !== cb.names.some(fromMark) || (ca.names.length === cb.names.length && ca.names.some((n, k) => fromMark(n) !== fromMark(cb.names[k])))) return true;
+        if (ca.names.length !== cb.names.length) return false;
+        return !ca.names.some(fallback) && !cb.names.some(fallback) && ca.names.some((n, k) => n !== cb.names[k]);
+    }
+
     function renamesInPlace(a, b, ca, cb) {
         if (!a || !b) return true;
         const text = h => h.tokens.map(x => x.text).join(' ');
-        if (text(a) === text(b)) return true;
+        if (text(a) === text(b)) return !wordsMoved(ca, cb);
         // (Two tables in one sample are two tables: "Port Input Drops"
         // then "Port Output Drops", #753 review 3.)
         if (a.sample === b.sample) return false;
@@ -7429,6 +7535,22 @@
     }
 
     /**
+     * oneRenamed: header lines a and b have the same cells in the same
+     * order, one of them named otherwise, a name the other header has
+     * nowhere ("# Port" and "Port #", "Port #2" and "Port #", at any
+     * widths; not "Speed Duplex" and "Duplex Speed", the same columns
+     * moved, #693).
+     */
+    function oneRenamed(a, b) {
+        if (!a || !b) return false;
+        const ac = headerCells(a);
+        const bc = headerCells(b);
+        if (ac.length !== bc.length) return false;
+        const diff = ac.map((x, k) => k).filter(k => ac[k].text !== bc[k].text);
+        return diff.length === 1 && !bc.some(y => y.text === ac[diff[0]].text) && !ac.some(y => y.text === bc[diff[0]].text);
+    }
+
+    /**
      * splitDoubts puts in doubt every row of a group a table split made
      * that a line of another group of that split can read (#753 review):
      * the two read it under other names, so whichever reads it, gate 1
@@ -7452,7 +7574,26 @@
                 const own = g.lines.concat(g.split.gone || []).find(tl => readingOf(tl, L.raw));
                 made.forEach(h => {
                     if (!splitSiblings(g, h)) return;
-                    if (h.lines.some(tl => readingOf(tl, L.raw) && !(own && sameReading(own, tl, L.raw, sameSample(g, h))))) ctx.doubts.push({ L, g: h });
+                    // (Headers of other samples with their cells at the
+                    // same places, one renamed ("# Port" and "Port #",
+                    // oneRenamed): their rows look alike, and only kinds would keep a
+                    // line of one off the other's rows, so their lines are
+                    // judged with kinds set aside, #809, #818.)
+                    // (So are headers of the same words, grouped into
+                    // other columns, wordsMoved, or over a line of "#"
+                    // marks in one sample only.)
+                    const words = x => x && x.tokens.map(t => t.text).join(' ');
+                    const aside = !sameSample(g, h) && (oneRenamed(g.split.head, h.split.head) || (!!g.split.head && words(g.split.head) === words(h.split.head)));
+                    if (h.lines.some(tl => {
+                        const t = aside ? kindsAside(tl) : tl;
+                        return readingOf(t, L.raw) && !(own && sameReading(own, t, L.raw, sameSample(g, h)));
+                    })) {
+                        ctx.doubts.push({ L, g: h });
+                        // (Kinds aside, the row's own reading is a guess
+                        // too: an unseen row of either is read by whichever
+                        // line its kinds fit.)
+                        if (aside) ctx.doubts.push({ L, g });
+                    }
                 });
             }));
         } finally {
@@ -7504,7 +7645,13 @@
         const x = readingOf(a, raw);
         const y = readingOf(b, raw);
         if (!x || !y) return false;
-        const words = n => n.split('_').filter(w => w && !/^\d+$/.test(w));
+        // (An "nr" before the other words, a "#" before them, counts
+        // them; one after them numbers one, #818: "nr_ent" is no
+        // "ent_nr".)
+        const words = n => {
+            const ws = n.split('_').filter(w => w && !/^\d+$/.test(w));
+            return ws.length > 1 && ws[0] === 'nr' && ws.some(w => w !== 'nr') ? ['nr^', ...ws.slice(1)] : ws;
+        };
         // (Less said drops no word but a unit, or one nearSynonyms lets
         // go: never a word that says a side, "port" for "Remote Port",
         // #763, nor another word, "prefix" for "Prefix Len", #792. A
@@ -7522,7 +7669,11 @@
                 const k = left.indexOf(w);
                 return k >= 0 && left.splice(k, 1);
             })) return false;
-            return left.every(w => unit(w, wm)) || nearSynonyms(wn.join(' '), wm.join(' '));
+            const lead = ws => ws[0] === 'nr^';
+            const plain = ws => ws.map(w => (w === 'nr^' ? 'nr' : w)).join(' ');
+            // (A word said again is no unit of itself, #818: "bytes" for
+            // "Bytes Bytes" is another column.)
+            return left.every(w => unit(w, wm) && !wn.includes(w)) || (lead(wn) === lead(wm) && nearSynonyms(plain(wn), plain(wm)));
         };
         return [...y].every(([n, v]) => [...x].some(([m, u]) => u === v && (strict ? n === m : less(n, m))));
     }
@@ -7591,7 +7742,9 @@
         const chunked = !header && chunkColumns(t.instances);
         const drops = emptyNames(t.instances);
         const cols = chunked || t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule, drops.get(it)));
-        const headOf = it => (Array.isArray(it.headers) ? it.headers[it.headers.length - 1] : it.header);
+        // (A stack's last line of words: a line of "#" marks under it is
+        // no layout of cells, #818.)
+        const headOf = it => (Array.isArray(it.headers) ? it.headers.filter(h => !markLine(h)).pop() : it.header);
         // Instances whose columns keep names of their own (a header of
         // other words, not renamed to the first's below) are tables of
         // their own: in one group, a line made from one table's rows could
@@ -7601,7 +7754,7 @@
         // its rows give it.)
         if (header && t.instances.length > 1) {
             const text = it => [].concat(it.headers || it.header).map(h => h.tokens.map(x => x.text).join(' ')).join('\n');
-            const renamed = (c, i) => text(t.instances[i]) === text(t.instances[0]) || renamesInPlace(headOf(t.instances[0]), headOf(t.instances[i]), cols[0], c);
+            const renamed = (c, i) => (text(t.instances[i]) === text(t.instances[0]) && !wordsMoved(cols[0], c)) || renamesInPlace(headOf(t.instances[0]), headOf(t.instances[i]), cols[0], c);
             const byNames = new Map();
             cols.forEach((c, i) => {
                 const k = (renamed(c, i) ? cols[0] : c).names.join(',');
@@ -7792,13 +7945,44 @@
         const shapes = new Map();
         const all = [];
         const setOf = new Map(); // row → its set and its sample's column names
+        // Two sparse partners (#815): columns that each hold a value in a
+        // row where the other holds none ("RX-PKTS" filled and "TX-PKTS"
+        // empty in one row, the other way round in another). A line with
+        // an optional cell for one reads an unseen row of the other as the
+        // column it saw (TTP reads any run of spaces as one gap), and only
+        // value kinds keep it from the samples' rows. So a row's line has
+        // exactly the partners the row fills: such lines have no optional
+        // part, and the lines that read each other's rows are in doubt
+        // (lookalikeRows). A column that is never empty where another is
+        // filled ("TX-PKTS" sparse beside an "RX-PKTS" always filled) has
+        // no partner: its line keeps the optional cell.
+        // (A column at either end of the table is no partner, #815 review
+        // round 2: "NAME RX-PKTS MTU TX-PKTS" with TX-PKTS last would
+        // split into "{{ rx_pkts }} {{ mtu }}" and "{{ mtu }} {{ tx_pkts
+        // }}", lines that end on other columns, told apart only by kinds,
+        // that read an unseen "e7  123456789012  9000" as mtu and
+        // tx_pkts; base's lines, a row ending elsewhere on a line of its
+        // own, stand. Its optional cell is a leftover for #691.)
+        const partnered = new Set();
+        if (header) {
+            const pairs = new Set();
+            cols.forEach(c => c.rows.forEach(r => c.names.forEach(n => {
+                if (!r.cells[n] || n === c.names[0] || n === c.names[c.names.length - 1]) return;
+                c.names.forEach(m => m !== n && m !== c.names[0] && m !== c.names[c.names.length - 1] && !r.cells[m] && pairs.add(`${n}\u0000${m}`));
+            })));
+            pairs.forEach(p => {
+                const [n, m] = p.split('\u0000');
+                if (pairs.has(`${m}\u0000${n}`)) partnered.add(n);
+            });
+        }
+        const partnersOf = r => r.col.names.filter(n => partnered.has(n) && r.cells[n]).join(',');
         cols.forEach(c => c.rows.forEach(r => {
             setOf.set(r, `${c.set}|${c.names.join(',')}`);
             const at = c.names.map((n, k) => (r.cells[n] ? k : -1)).filter(k => k >= 0);
             if (at.length === 0) return;
             all.push(r);
             // (Samples whose columns differ keep their own lines.)
-            const key = `${r.line.indent}|${r.markRe || ''}|${c.set}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}|${pinKey(r, c.names.filter(n => r.cells[n]))}`;
+            const key = `${r.line.indent}|${r.markRe || ''}|${c.set}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}|${pinKey(r, c.names.filter(n => r.cells[n]))}|${partnersOf(r)}`;
             if (!shapes.has(key)) shapes.set(key, { indent: r.line.indent, names: c.names.slice(at[0], at[at.length - 1] + 1), rows: [] });
             shapes.get(key).rows.push(r);
         }));
@@ -7911,6 +8095,11 @@
         // (#513): a line can't see where a column starts, so a row of an
         // unseen sample with an empty cell reads a column off unless the
         // kinds stop it ("name=notconnect, status=1").
+        // (A line the sparse partners split, #815, stands for base's line
+        // of optional cells: it reads unseen rows as that line did.)
+        final.forEach(tl => {
+            if (final.some(o => o !== tl && splitPair(tl, o, partnered))) tl.split = true;
+        });
         if (columned && !(budget && budget.out)) narrowKinds(final, all, misread, fixed ? t.instances.map(it => it.header).filter(Boolean) : null);
         // Two cells next to each other can misread a row of their own line:
         // the first, greedy, takes the next one's words ("Slow periodic
@@ -7928,7 +8117,7 @@
             });
         }
         const headAt = new Map(cols.map((c, i) => [c, headOf(t.instances[i])]));
-        const lookalike = header && !(budget && budget.out) ? lookalikeRows(final, r => headAt.get(r.col) || null) : [];
+        const lookalike = header && !(budget && budget.out) ? lookalikeRows(final, r => headAt.get(r.col) || null, partnered) : [];
         const apart = orderLines(final, all, misread);
         // A row in doubt that a line reads otherwise than by position, in
         // any column ("spare", "20" for "spare 20" over an empty Vlan), or
@@ -8066,7 +8255,7 @@
         lines.forEach(tl => {
             // (A line of one-word cells, none optional, reads a row's
             // words by their place: it can't read one a column off.)
-            const loose = tl.parts.some(p => p.lit === undefined && (p.opt || multiWord(p.type)));
+            const loose = tl.split || tl.parts.some(p => p.lit === undefined && (p.opt || multiWord(p.type)));
             const own = rows.some(r => misread(tl, r) !== null);
             if (!(heads && loose) && !own) return;
             const was = tl.parts;
@@ -8140,6 +8329,20 @@
     }
 
     /**
+     * splitPair: lines a and b of a header table have one first and last
+     * column and differ only in partner columns (#815), which base read
+     * with one line of optional cells.
+     */
+    function splitPair(a, b, partnered) {
+        if (!partnered.size || a.cols[0] !== b.cols[0] || a.cols[a.cols.length - 1] !== b.cols[b.cols.length - 1]) return false;
+        const diff = a.cols.filter(n => !b.cols.includes(n)).concat(b.cols.filter(n => !a.cols.includes(n)));
+        return diff.length > 0 && diff.every(n => partnered.has(n));
+    }
+
+    /** kindsAside is line tl with each one-word capture reading any word: value kinds never decide which column a value is under (#809, #815, #818). */
+    const kindsAside = tl => ({ indent: tl.indent, parts: tl.parts.map(p => (p.lit !== undefined || multiWord(p.type) || p.glue || p.prefix || p.suffix || p.compound ? p : { name: p.name, type: 'word' })) });
+
+    /**
      * lookalikeRows is the rows of a header table's lines that another of
      * its lines reads right but for a value under a column the row has
      * nothing under (#801): two sparse columns, "RX-PKTS" filled in some
@@ -8155,38 +8358,132 @@
      * kinds don't decide it either way: a placeholder ("-", "n/a", "0")
      * takes any column's kind. Only lines with no optional part are
      * judged: a line with one is ordered against the narrower lines
-     * (orderLines). headFor(r) is row r's header line. Returns the rows.
+     * (orderLines). Lines that the sparse partners split (#815: one
+     * first and last column, other partners between) are judged
+     * whatever their optional parts, and with kinds set aside a column
+     * off too. headFor(r) is row r's header line; partnered, the
+     * table's partner columns. Returns the rows.
      */
-    function lookalikeRows(lines, headFor) {
+    function lookalikeRows(lines, headFor, partnered = new Set()) {
         const solid = lines.filter(tl => tl.parts.every(p => !p.opt));
-        if (solid.length < 2) return [];
+        // (Split lines are told apart by kinds only, and kinds can't be
+        // trusted, #809: "-" and "n/a" under RX-PKTS, "1500" under MTU,
+        // keep "{{ rx_pkts }} {{ mtu }}" off "e1a  1500  -" in the
+        // samples, not off an unseen "e3  7 1500" read as "{{ mtu }} {{
+        // tx_pkts }}", mtu=7 and tx_pkts=1500.)
+        const split = (a, b) => splitPair(a, b, partnered);
+        const judged = lines.filter(tl => solid.includes(tl) || lines.some(o => o !== tl && split(tl, o)));
+        if (judged.length < 2) return [];
         const out = new Set();
+        // A split line that holds some of its lines' partner columns but
+        // not all reads an unseen row that fills as many others ("e3  42
+        // down" under RX-PKTS, read by the line of TX-PKTS only as
+        // tx_pkts=42), and base's line of optional cells, which fills
+        // them left to right, reads a TX-only row as RX: neither is safe
+        // by position, so its rows are in doubt (#815 review). (Only
+        // partners between the lines' first and last column count: a
+        // row ending in another column is a line of its own on base too,
+        // where its end tells it apart, "Gateway" last.)
+        judged.forEach(tl => {
+            const kin = lines.filter(o => o === tl || split(tl, o));
+            if (kin.length < 2) return;
+            const mid = n => partnered.has(n) && n !== tl.cols[0] && n !== tl.cols[tl.cols.length - 1];
+            const all = new Set(kin.flatMap(o => o.cols.filter(mid)));
+            const mine = tl.cols.filter(mid).length;
+            if (mine > 0 && mine < all.size) tl.rows.forEach(r => out.add(r));
+        });
         // part(m, n): column name m is n, or a part of the joined name n
         // ("mac" of "mac_name": a vague name, never a wrong one, #796).
         const part = (m, n) => m !== '' && (m === n || `_${n}_`.includes(`_${m}_`));
-        solid.forEach(a => {
+        // Each line's readings of another line's rows with a value under a
+        // column the row has nothing under: by the pair (a, b), the rows
+        // of b that a reads in place (every other value the row's own)
+        // and those it reads a column off.
+        // (A reading in place is also tried with each one-word capture
+        // reading any word: value kinds never decide which column a value
+        // is under, #809, #815. "-" under TX-PKTS and numbers under
+        // RX-PKTS keep two lines from the samples' rows, not from an
+        // unseen "8" under TX-PKTS. A reading a column off stays as the
+        // kinds give it: #594's line with a Name reads no row without one,
+        // since Status holds no number, and its rows keep their order.)
+        const loose = kindsAside;
+        const reads = new Map();
+        judged.forEach(a => {
             const names = a.parts.map((p, k) => (p.lit === undefined ? a.cols[k] : null)).filter(n => n !== null);
             const glued = a.parts.some(p => p.glue);
-            solid.forEach(b => {
+            const la = loose(a);
+            judged.forEach(b => {
                 if (a === b) return;
+                const both = solid.includes(a) && solid.includes(b);
+                const apart = split(a, b);
+                if (!both && !apart) return;
+                const inPlace = [];
+                const off = [];
                 b.rows.forEach(r => {
-                    if (out.has(r)) return;
-                    const caps = simMatch(a, r.line.raw.trimEnd());
-                    if (caps === null) return;
                     const held = n => r.cells[n] && r.cells[n].length;
-                    // (Every value it reads under a column the row has is
-                    // the row's: a line that reads a row a column off, "Po1
-                    // bundle connected" with no Name read as a status, is
-                    // ordered, orderLines, #594.)
-                    if (!names.every((n, k) => caps[k] === '' || !held(n) || r.cells[n].join(' ') === caps[k])) return;
-                    const lacking = names.map((n, k) => k).filter(k => caps[k] !== '' && !held(names[k]));
-                    if (lacking.length === 0) return;
-                    if (!glued && !r.mark && lacking.every(k => fineReading(a, r, names, caps, k, headFor(r), part))) return;
-                    out.add(r);
+                    const judge = tl => {
+                        const caps = simMatch(tl, r.line.raw.trimEnd());
+                        if (caps === null) return null;
+                        const lacking = names.map((n, k) => k).filter(k => caps[k] !== '' && !held(names[k]));
+                        if (lacking.length === 0) return null;
+                        if (!glued && !r.mark && lacking.every(k => fineReading(a, r, names, caps, k, headFor(r), part))) return null;
+                        return names.every((n, k) => caps[k] === '' || !held(n) || r.cells[n].join(' ') === caps[k]) ? 'in' : 'off';
+                    };
+                    const got = judge(a);
+                    let lgot = got === null || apart ? judge(la) : null;
+                    // (Kinds aside, a reading of a split line counts only
+                    // where each value it reads is whole cells of the row:
+                    // "*" and "i" of the code cell "* i" read as col1 and
+                    // network is no reading of that row, #513.)
+                    if (lgot && apart && !wholeCells(la, r)) lgot = null;
+                    // (Lines the partners split: any reading, kinds aside, in place or a column off.)
+                    if (apart && (got || lgot)) inPlace.push(r);
+                    else if (got === 'off') off.push(r);
+                    else if (got === 'in' || lgot === 'in') inPlace.push(r);
                 });
+                reads.set(a, (reads.get(a) || new Map()).set(b, { inPlace, off }));
             });
         });
+        const of = (a, b) => (reads.get(a) && reads.get(a).get(b)) || { inPlace: [], off: [] };
+        judged.forEach(a => judged.forEach(b => {
+            if (a === b) return;
+            const { inPlace, off } = of(a, b);
+            inPlace.forEach(r => out.add(r));
+            // A line that reads a row a column off is ordered (orderLines,
+            // #594: "Po1 bundle connected" with no Name read as a status
+            // by the line with no Name), unless the row's line reads the
+            // first line's rows too: two sparse columns that aren't next
+            // to each other ("RX-PKTS  MTU  TX-PKTS", #815) give lines
+            // that read each other's rows a column off, so no order
+            // reads both samples right, and which wins a row is chance.
+            const back = of(b, a);
+            if (off.length && (back.inPlace.length || back.off.length)) off.forEach(r => out.add(r));
+        }));
         return [...out];
+    }
+
+    /**
+     * wholeCells: line tl reads row r with each of its captures (and
+     * literals) taking whole cells of r: no capture starts or ends inside
+     * one of r's cells (lookalikeRows, #815).
+     */
+    function wholeCells(tl, r) {
+        const caps = simMatch(tl, r.line.raw.trimEnd());
+        if (caps === null) return false;
+        const cuts = new Set([0]);
+        let c = 0;
+        r.col.names.forEach(n => {
+            if (!r.cells[n] || !r.cells[n].length) return;
+            c += r.cells[n].length;
+            cuts.add(c);
+        });
+        let at = 0;
+        let j = 0;
+        return tl.parts.every(p => {
+            const n = p.lit !== undefined ? p.lit.split(/[ \t]+/).filter(Boolean).length : caps[j] === '' ? (j++, 0) : caps[j++].split(/ +/).length;
+            at += n;
+            return n === 0 || cuts.has(at);
+        });
     }
 
     /**
@@ -9953,10 +10250,12 @@
             const text = ctx.voidTextOf && ctx.voidTextOf.get(L);
             if (!text || seen.has(text) || !ctx.voids.has(text)) return;
             seen.add(text);
-            const sep = !text.endsWith('{{ _start_ }}');
+            const sep = !/\{\{ _start_(?: \| _exact_)? \}\}$/.test(text);
+            // (An _exact_ line's digits are literal, #820.)
+            const exact = text.endsWith('{{ _start_ | _exact_ }}');
             const parts = L.tokens.map(t => {
                 if (sep) return { name: '_ignore', type: 're', re: sepRegex(t.text).replace(/\\\\/g, '\\') };
-                if (/\d/.test(t.text) && !UNSAFE.test(t.text)) return { name: '_ignore', type: 're', re: t.text.replace(/\d+|\D+/g, x => (/\d/.test(x) ? '\\d+' : esc(x))) };
+                if (/\d/.test(t.text) && !UNSAFE.test(t.text) && !exact) return { name: '_ignore', type: 're', re: t.text.replace(/\d+|\D+/g, x => (/\d/.test(x) ? '\\d+' : esc(x))) };
                 return { lit: t.text };
             });
             out.push({ tl: { indent: L.indent, parts, src: [] }, g: VOID_GROUP, text });
@@ -11244,8 +11543,8 @@
         // (Again when "#" names clashed in a header after a header of
         // another sample had taken that name plainly, or a "#" column was
         // renamed to one it sits beside elsewhere, columnNames.)
-        markNames = { clash: new Map(), plain: new Set(), together: new Set(), renamed: new Set() };
-        try {
+        const build = order => {
+            markNames = { clash: new Map(), plain: new Set(), together: new Set(), renamed: new Set(), order };
             let out = heuristicOnce(samples, opts);
             // (Each build only adds to clash and together: a few builds at
             // most.)
@@ -11255,6 +11554,15 @@
                 markNames.renamed = new Set();
                 out = heuristicOnce(samples, opts);
             }
+            return out;
+        };
+        try {
+            const out = build(new Map());
+            // (Clashing spellings numbered in the order the samples showed
+            // them: once more, numbered in sorted order, so the names don't
+            // hang on the samples' order, #818.)
+            const sorted = new Map([...markNames.clash].map(([b, ks]) => [b, [...ks.keys()].sort()]));
+            if ([...markNames.clash].some(([b, ks]) => sorted.get(b).some((sp, k) => ks.get(sp) !== k + 1))) return build(sorted);
             return out;
         } finally {
             markNames = null;

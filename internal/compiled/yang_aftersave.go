@@ -132,6 +132,9 @@ type afterPlace struct {
 	// the list has keys (#785), the key leaves it gave none for: their
 	// absence is that finding's, not reported again.
 	unkeyed []string
+	// nested holds, by identity, the dicts below the one entry checked
+	// at a governed place, each with its keys below it (nestedWhere).
+	nested map[uintptr]nestedAt
 }
 
 type afterPlaceKey struct {
@@ -160,6 +163,10 @@ type yangWrites struct {
 	// every field fields doesn't name.
 	fields mapTable[map[string]*yangWrite]
 	stored mapTable[*yangWrite]
+	// opaqueAt holds, per entry a governed place judges (its canonical
+	// dict), the key leaves a key that a formatted segment made keys it
+	// by (opaqueSeg, #812): not put back, never missing.
+	opaqueAt mapTable[[]string]
 	// aboveSeen holds the entries (and key leaves) whose key leaf
 	// aboveKeys compared with a key segment above a bound node.
 	aboveSeen map[afterPlaceKey]bool
@@ -1151,7 +1158,27 @@ func (tv *templateValues) tupleAt(rep, at map[string]interface{}, paths [][]stri
 		field := p[len(p)-1]
 		var at1 yang.Position
 		var ok bool
-		if v, held := node[field]; held && isScalarValue(v) && tv.w.last(node, field) != nil {
+		if at != nil && !sameRepeated(rep, at, p) {
+			// The entry holds another value than the one that repeats
+			// (a key leaf that disagrees with the segment keying the
+			// entry, #808 review): at the line that captured the
+			// segment's variable, when its text is the repeated value,
+			// else at none.
+			if len(p) != 1 {
+				return yang.Position{}, false
+			}
+			d := tv.r.yangDynEntry.at(node)
+			if d == nil {
+				return yang.Position{}, false
+			}
+			kv, has := d.keyVar(field)
+			if !has {
+				return yang.Position{}, false
+			}
+			if at1, ok = capturedAt(kv.rec, kv.varName, rep[field]); !ok {
+				return yang.Position{}, false
+			}
+		} else if v, held := node[field]; held && isScalarValue(v) && tv.w.last(node, field) != nil {
 			at1, ok = tv.w.last(node, field).position(field, v)
 		} else if at != nil {
 			at1, ok = tv.r.locateIn(at, steps, field)
@@ -1170,6 +1197,35 @@ func (tv *templateValues) tupleAt(rep, at map[string]interface{}, paths [][]stri
 		}
 	}
 	return pos, len(paths) > 0
+}
+
+// sameRepeated reports whether rep, a repeated tuple's entry (with a key
+// a segment made put back), and at, the entry as the data holds it, hold
+// the same value at path p, or at holds none there (the key put back).
+func sameRepeated(rep, at map[string]interface{}, p []string) bool {
+	if mapID(rep) == mapID(at) {
+		return true
+	}
+	var a, b interface{} = rep, at
+	for _, step := range p {
+		ma, ok := a.(map[string]interface{})
+		if !ok {
+			return true
+		}
+		mb, ok := b.(map[string]interface{})
+		if !ok {
+			return true
+		}
+		var hb bool
+		a = ma[step]
+		if b, hb = mb[step]; !hb {
+			return true
+		}
+	}
+	if !isScalarValue(a) || !isScalarValue(b) {
+		return true
+	}
+	return fmt.Sprint(a) == fmt.Sprint(b)
 }
 
 // patternVar is the variable name of m's line, or nil.
@@ -1872,6 +1928,9 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 		o := yang.RecordOptions{
 			Counted: true, Shaped: true, OneInstance: true,
 			Visit: func(node, _ map[string]interface{}, schema uintptr) {
+				if p.entryUnder != nil && p.entryUnder[mapID(r.canonOf(node))] {
+					return // a bound path's place, judged there (#812)
+				}
 				if p.probe != nil {
 					if _, ok := p.probe.where[mapID(r.canonOf(node))]; !ok {
 						return
@@ -1882,7 +1941,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			CountSeen: func(holder map[string]interface{}, schema uintptr, key string) {
 				w.countWithin(r.canonOf(holder), schema, key)
 			},
-			NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[p.group], PathLits: r.yangPathLits[p.group], DynamicKeys: r.dynKeys, LocateIn: r.locateIn, Nesting: p.nesting,
+			NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[p.group], PathLits: r.yangPathLits[p.group], DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: p.nesting,
 			Loc: func(item int, field string) (yang.Position, bool) {
 				if field != "" || item < 0 || item >= len(items) {
 					return yang.Position{}, true // no line
@@ -1926,6 +1985,9 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			}
 			if len(p.unkeyed) > 0 && slices.Contains(p.unkeyed, e.Field) && strings.HasPrefix(e.Message, "List key '"+e.Field+"' is missing") {
 				return false // the incomplete key path's (#785)
+			}
+			if h := e.Holder(); h != nil && slices.Contains(w.opaqueAt.at(r.canonOf(h)), e.Field) && strings.HasPrefix(e.Message, "List key '"+e.Field+"' is missing") {
+				return false // keyed by a formatted segment's key (#812)
 			}
 			if h := e.Holder(); p.entryUnder != nil && h != nil && p.entryUnder[mapID(r.canonOf(h))] {
 				return false // a bound path's, below the entry (#773)
