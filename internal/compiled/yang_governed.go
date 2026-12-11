@@ -2556,7 +2556,7 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 // madeByFormatted reports whether the key k of the entries, at the
 // segment i of gg's path, was made by a formatted segment (#812 review
 // 3): the segment at i of the path of the group that saved the entries
-// (or the dict at the key) is formatted and k's text is that segment's.
+// (or, when none did, the dict at the key) is formatted and k's text is that segment's.
 // A key a plain segment made holds a captured value, which is checked
 // whatever its text. When no group saved there, the path that made the
 // key is gg's own.
@@ -2564,25 +2564,48 @@ func (r *Runtime) madeByFormatted(w *yangWrites, gg *govGroup, entries []map[str
 	if i < 0 {
 		return false
 	}
-	dicts := slices.Clip(entries)
-	if k.at != nil {
-		dicts = append(dicts, k.at)
-	}
 	r.boundFullPaths()
+	// The entries' savers made every key of their path. The dict at a
+	// key above them is shared with sibling entries, whose savers made
+	// only their own keys: it is asked only when the entries name no
+	// saver (#812 review 4).
 	savers := map[*compiler.CompiledGroup]bool{}
-	for _, d := range dicts {
-		d = r.canonOf(d)
-		if wr := w.stored.at(d); wr != nil && wr.group != nil {
-			savers[wr.group] = true
-		}
-		for f := range d {
-			if wr := w.last(d, f); wr != nil && wr.group != nil {
+	saversOf := func(dicts []map[string]interface{}) {
+		for _, d := range dicts {
+			d = r.canonOf(d)
+			if wr := w.stored.at(d); wr != nil && wr.group != nil {
 				savers[wr.group] = true
+			}
+			for f := range d {
+				if wr := w.last(d, f); wr != nil && wr.group != nil {
+					savers[wr.group] = true
+				}
 			}
 		}
 	}
+	saversOf(entries)
+	if len(savers) == 0 && k.at != nil {
+		saversOf([]map[string]interface{}{k.at})
+	}
 	if len(savers) == 0 {
-		return i < len(gg.segs) && opaqueSeg(gg.segs[i]) && k.key == gg.segs[i]
+		if i < len(gg.segs) && opaqueSeg(gg.segs[i]) && k.key == gg.segs[i] {
+			return true
+		}
+		// No group saved at the key: a path through it made it (a
+		// deeper group's, top.ent.{{ q | upper }}.sub.…), the one whose
+		// formatted segment there is its text (#812 review 4).
+		for _, p := range r.yangAllFull {
+			var segs []string
+			for _, seg := range p.path {
+				if t := strings.TrimRight(seg, "*"); t != "_" {
+					segs = append(segs, t)
+				}
+			}
+			if i < len(segs)-1 && opaqueSeg(segs[i]) && segs[i] == k.key {
+				return true
+			}
+		}
+		return false
 	}
 	for _, p := range r.yangAllFull {
 		if !savers[p.g] {

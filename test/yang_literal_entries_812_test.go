@@ -343,9 +343,9 @@ func TestYANGLiteralEntryScalesLinearly812(t *testing.T) {
 	}
 	t.Run("records at the map, every key a variable", func(t *testing.T) {
 		scale803(t, "<group name=\"top.two.{{ a }}.{{ c }}\"%[1]s>\nb {{ a }} {{ c }} {{ m }}\n</group>\n<group name=\"top.two\">\nn {{ m }} {{ v | to_int }}\n</group>",
-			// Six records a row: one alone took 2-4 ms at 2,000 rows,
+			// Sixteen records a row: one alone took 2-4 ms at 2,000 rows,
 			// within timing noise (#812 review 3).
-			[]string{" yang=\"le:top/two\""}, "b 1 x mm\n", strings.Repeat("n m%[1]d 99999\n", 6), "not a record", 12)
+			[]string{" yang=\"le:top/two\""}, "b 1 x mm\n", strings.Repeat("n m%[1]d 99999\n", 16), "not a record", 32)
 	})
 	t.Run("entries beside a formatted key", func(t *testing.T) {
 		scale803(t, "<group name=\"top.ent.{{ name | upper }}\"%[1]s>\nb {{ name }} {{ v | to_int }}\n</group>\n<group name=\"top.ent.{{ x }}\">\nn {{ x }} {{ v | to_int }}\n</group>",
@@ -642,6 +642,57 @@ func TestYANGLiteralEntryReview3_812(t *testing.T) {
 	cases = append(cases,
 		klCase{"P2: valid", pb, "b s1 mm\nd 5\n", nil},
 		klCase{"P2: a bad value", pb, "b s1 mm\nd 99999\n", []string{"E " + p2 + " v Field 'v' value is out of range in item 0 @Default_Input:2"}},
+	)
+	runLE812(t, cases)
+}
+
+// #812 review round 4.
+//
+//	N1. A key is judged by the savers of the entries checked, which made
+//	    every key of their path, not by every group that saved under the
+//	    dict at that key (shared with sibling entries): a captured value
+//	    in a sibling formatted segment's position is checked in either
+//	    declaration order. The same holds where the bound path's own
+//	    segment is formatted (two and three keys; silent or a false
+//	    missing key on base).
+//	P-c. A different formatted text above a nested bound list, made by a
+//	    deeper path through it, is not checked as a key value; the
+//	    warning that its node isn't known stays.
+func TestYANGLiteralEntryReview4_812(t *testing.T) {
+	var cases []klCase
+	const g = "top.two.{{ a }}.{{ c }}"
+	b := grp812(g, "le:top/two", "b {{ a | to_int }} {{ c }} {{ m }}")
+	s1 := grp812("top.two.{{ p | upper }}.y", "", "w {{ m }}")
+	s2 := grp812("top.two.{{ q }}.z", "", "n {{ q | re(\".+\") }}\nm {{ m }}")
+	warn := "W " + g + "  'top.two.{{ p | upper }}.y'" + leAt + " can't be checked"
+	abad := "E " + g + " a Field 'a' has invalid type string, expected uint8" + at812("top.two.{{ p | upper }}.z", "top.two.{{ q }}.z") + " @:0"
+	const in = "b 1 x mm\nw mm\nn {{ p | upper }}\nm mm\n"
+	cases = append(cases,
+		klCase{"N1: S1 then S2", b + "\n" + s1 + "\n" + s2, in, []string{warn, abad}},
+		klCase{"N1: S2 then S1", b + "\n" + s2 + "\n" + s1, in, []string{warn, abad}},
+		klCase{"N1: S2 then S1, valid", b + "\n" + s2 + "\n" + s1, "b 1 x mm\nw mm\nn 2\nm mm\n", []string{warn}},
+	)
+	for _, s := range []struct{ name, g, yang, body, sib, sp, in, bin string }{
+		{"two keys", "top.two.{{ a | upper }}.{{ c }}", "le:top/two", "b {{ a | to_int }} {{ c }} {{ m }}", "top.two.{{ q }}.z", "top.two.{{ a | upper }}.z", "n {{ a | upper }}\nm mm\n", "b 1 x mm\n"},
+		{"three keys", "top.three.{{ a | upper }}.{{ b }}.{{ c }}", "lt:top/three", "b {{ a | to_int }} {{ b }} {{ c }} {{ m }}", "top.three.{{ q }}.y.z", "top.three.{{ a | upper }}.y.z", "n {{ a | upper }}\nm mm\n", "b 1 x y mm\n"},
+	} {
+		bb := grp812(s.g, s.yang, s.body)
+		sib := grp812(s.sib, "", "n {{ q | re(\".+\") }}\nm {{ m }}")
+		bad := func(line string) string {
+			return "E " + s.g + " a Field 'a' has invalid type string, expected uint8" + at812(s.sp, s.sib) + " @" + line
+		}
+		cases = append(cases,
+			klCase{s.name + ": the bound group first", bb + "\n" + sib, s.bin + s.in, []string{bad(":0")}},
+			klCase{s.name + ": the sibling first", sib + "\n" + bb, s.in + s.bin, []string{bad(":0")}},
+		)
+	}
+	// P-c.
+	const pg = "top.ent.{{ name | upper }}.sub.{{ id | upper }}"
+	pc := grp812(pg, "lx:top/ent/sub", "b {{ id }} {{ m }}") + "\n" + grp812("top.ent.{{ q | upper }}.sub.{{ id | upper }}.deep.k0", "", "d {{ v | to_int }}")
+	pw := "W " + pg + "  'top.ent.{{ q | upper }}.sub.{{ id | upper }}'" + leAt + " can't be checked"
+	cases = append(cases,
+		klCase{"P-c: another formatted text, valid", pc, "b s1 mm\nd 5\n", []string{pw}},
+		klCase{"P-c: another formatted text, a bad value", pc, "b s1 mm\nd 99999\n", []string{pw}},
 	)
 	runLE812(t, cases)
 }
