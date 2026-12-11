@@ -191,6 +191,12 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 			// list (#748), not another map (#794).
 			star := b != nil && i == b.n-1 && r.yangStarKey[b.g] != ""
 			holder := r.noteLitKey(group, root, parts, i, key, star)
+			if sub := wholeVarSegRe.FindStringSubmatch(segs[i]); sub != nil && sub[2] == "*" {
+				// A variable key followed by one '*' placed as a key
+				// leaf (StarKeyBelow): its records' key is where the
+				// variable was captured (#808 review).
+				r.noteStarRecordKey(root, parts, i, sub[1], key, smr)
+			}
 			if seg := strings.TrimRight(segs[i], "*"); holder != nil && yang.OneVarSeg(seg) && !wholeVarSegRe.MatchString(seg) {
 				// A variable with a formatter, written as it is (#803).
 				if d := r.yangDynKeys.at(holder); d != nil {
@@ -324,6 +330,19 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 				r.yangDynEntry.set(entry, de)
 			}
 		}
+	}
+}
+
+// noteStarRecordKey notes the record a variable key segment i followed
+// by one '*' (variable varName, placed at the key leaf name) just saved at
+// the end of the list it makes, so a check of the record as the entry it
+// is (#808) finds the key at the line that captured it.
+func (r *Runtime) noteStarRecordKey(root map[string]interface{}, parts []pathPart, i int, varName, name string, smr *smRecord) {
+	if smr == nil {
+		return
+	}
+	if rec := lastMapAt(root, parts[:i+1]); rec != nil && r.yangDynEntry.at(rec) == nil {
+		r.yangDynEntry.set(rec, &dynEntry{name: name, varName: varName, rec: smr})
 	}
 }
 

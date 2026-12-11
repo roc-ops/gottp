@@ -126,6 +126,44 @@ func TestYANGListRecordsAtKey808(t *testing.T) {
 	})
 }
 
+// Review N1: a repeat among records whose key leaf disagrees with the
+// segment is about the segment's key, which no line captured: it has no
+// line, never the line that captured the other value. Review nits: the
+// repeat names its saver however many records repeat, and a bad key a
+// variable captured is at that line.
+func TestYANGListRecordsRepeatPlace808(t *testing.T) {
+	held := sys808 + "<group name=\"mport.1*\">\n b {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>\n</group>"
+	one := sys808 + "<group name=\"mport.1*\">\n b {{ v | to_int }} {{ m }}\n</group>\n</group>"
+	twoHeld := pair808 + "<group name=\"two.1.x*\">\n b {{ a | to_int }} {{ c }} {{ v | to_int }}\n</group>\n</group>"
+	dynN := sys808 + "<group name=\"mport.{{ n }}*\">\n b {{ n | to_int }} {{ v | to_int }} {{ m }}\n</group>\n</group>"
+	arr1 := arr808("system", "mport", "1", "mport.1*", " in item 0", 2)
+	rep := func(n, first, saver, at string) string {
+		e := "entry that repeats"
+		if n != "1" {
+			e = "entries that repeat"
+		}
+		return "W system mport List 'mport' has " + n + " " + e + " the key (id) of an earlier entry of the same list (first: entry '1' repeats entry '1', " + first + " in item 0); YANG requires them to differ; saved by group '" + saver + "' (unbound) @" + at
+	}
+	run808(t, []klCase{
+		{"one disagrees: the repeat at no line", held, "host r1\n b 1 5 x\n b 2 5 y\n", []string{arr1,
+			"E system id List key 'id' is '2', but the path segment '1' keys this entry in the output @Default_Input:3",
+			rep("1", "id=1", "mport.1*", ":0")}},
+		{"both disagree: the repeat at no line", held, "host r1\n b 2 5 x\n b 2 5 y\n", []string{arr1,
+			"E system id List key 'id' is '2', but the path segment '1' keys this entry in the output @Default_Input:2",
+			"E system id List key 'id' is '2', but the path segment '1' keys this entry in the output @Default_Input:3",
+			rep("1", "id=1", "mport.1*", ":0")}},
+		{"both agree: the repeat at the line of its key", held, "host r1\n b 1 5 x\n b 1 5 y\n", []string{arr1,
+			rep("1", "id=1", "mport.1*", "Default_Input:3")}},
+		{"two keys, one disagrees: the repeat at no line", twoHeld, "host r1\n b 1 x 5\n b 2 y 5\n", []string{arr808("pair", "two", "1.x", "two.1.x*", " in item 0", 2),
+			"E pair a List key 'a' is '2', but the path segment '1' keys this entry in the output @Default_Input:3",
+			"E pair c List key 'c' is 'y', but the path segment 'x' keys this entry in the output @Default_Input:3",
+			"W pair two List 'two' has 1 entry that repeats the key (a c) of an earlier entry of the same list (first: entry '1.x' repeats entry '1.x', a=1, c=\"x\" in item 0); YANG requires them to differ; saved by group 'two.1.x*' (unbound) @:0"}},
+		{"three records: the saver named", one, "host r1\n b 5 x\n b 6 y\n b 7 z\n", []string{arr1, rep("2", "id=1", "mport.1*", ":0")}},
+		{"a variable key: a bad key at its line", dynN, "host r1\n b 250 5 x\n", []string{arr808("system", "mport", "250", "mport.{{ n }}*", " in item 0", 2),
+			"E system id Field 'id' value is out of range in item 0 @Default_Input:2"}},
+	})
+}
+
 // Item 2: a bad key on a '*' entry under a bound parent, nested, top, and
 // of a list with two keys, is reported at no line (no line captured it).
 func TestYANGBadKeyOfStarEntry808(t *testing.T) {

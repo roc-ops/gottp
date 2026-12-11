@@ -1149,6 +1149,12 @@ func (tv *templateValues) tupleAt(rep, at map[string]interface{}, paths [][]stri
 			steps = append(steps, yang.PathStep{Key: step, Index: -1})
 		}
 		field := p[len(p)-1]
+		if at != nil && !sameRepeated(rep, at, p) {
+			// The entry holds another value than the one that repeats
+			// (a key leaf that disagrees with its segment, which keyed
+			// the entry: #808 review): no line captured the repeat.
+			return yang.Position{}, false
+		}
 		var at1 yang.Position
 		var ok bool
 		if v, held := node[field]; held && isScalarValue(v) && tv.w.last(node, field) != nil {
@@ -1170,6 +1176,35 @@ func (tv *templateValues) tupleAt(rep, at map[string]interface{}, paths [][]stri
 		}
 	}
 	return pos, len(paths) > 0
+}
+
+// sameRepeated reports whether rep, a repeated tuple's entry (with a key
+// a segment made put back), and at, the entry as the data holds it, hold
+// the same value at path p, or at holds none there (the key put back).
+func sameRepeated(rep, at map[string]interface{}, p []string) bool {
+	if mapID(rep) == mapID(at) {
+		return true
+	}
+	var a, b interface{} = rep, at
+	for _, step := range p {
+		ma, ok := a.(map[string]interface{})
+		if !ok {
+			return true
+		}
+		mb, ok := b.(map[string]interface{})
+		if !ok {
+			return true
+		}
+		var hb bool
+		a = ma[step]
+		if b, hb = mb[step]; !hb {
+			return true
+		}
+	}
+	if !isScalarValue(a) || !isScalarValue(b) {
+		return true
+	}
+	return fmt.Sprint(a) == fmt.Sprint(b)
 }
 
 // patternVar is the variable name of m's line, or nil.
