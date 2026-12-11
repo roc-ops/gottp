@@ -500,3 +500,21 @@ test('a partner shape no sample shows is never read under another partner\'s nam
     if (!r.gate1.passed) return;
     assert.deepEqual(await unseenRead(bridge, tpl, `${H}\ne3a      42                 down\n`, [{ name: 'e3a', rx_pkts: '42', state: 'down' }]), [], fail);
 }));
+
+test('a partner in the last column, a filled column between: unseen rows read as on base (#815 review round 2, N3)', withEngine(async (t, bridge) => {
+    const H = 'NAME  RX-PKTS  MTU   TX-PKTS';
+    // (The review's inputs, as written.)
+    const one = { sample: { name: 's1', text: [H, 'e0          - 1500         7', 'e1          - 9000', 'e2            9000         7', 'e3        n/a 1500        42'].join('\n') + '\n' }, truth: [
+        { name: 'e0', rx_pkts: '-', mtu: '1500', tx_pkts: '7' }, { name: 'e1', rx_pkts: '-', mtu: '9000' }, { name: 'e2', mtu: '9000', tx_pkts: '7' }, { name: 'e3', rx_pkts: 'n/a', mtu: '1500', tx_pkts: '42' }] };
+    const r1 = await run(bridge, [one]);
+    safe(r1.r, r1.truth, r1.fail);
+    if (r1.r.gate1.passed) {
+        const truth = [{ name: 'e0', rx_pkts: '-', mtu: '1500', tx_pkts: '7' }, { name: 'e7', rx_pkts: '123456789012', mtu: '9000' }];
+        assert.deepEqual(await unseenRead(bridge, r1.tpl, `${H}\ne0          - 1500         7\ne7 123456789012 9000\n`, truth), [], r1.fail);
+    }
+    const two = { sample: { name: 's2', text: [H, 'e0          - 1500       n/a', 'e1          - 9000', 'e2            9000       n/a', 'e3          - 9000        42'].join('\n') + '\n' }, truth: [
+        { name: 'e0', rx_pkts: '-', mtu: '1500', tx_pkts: 'n/a' }, { name: 'e1', rx_pkts: '-', mtu: '9000' }, { name: 'e2', mtu: '9000', tx_pkts: 'n/a' }, { name: 'e3', rx_pkts: '-', mtu: '9000', tx_pkts: '42' }] };
+    const r2 = await run(bridge, [two]);
+    safe(r2.r, r2.truth, r2.fail);
+    if (r2.r.gate1.passed) assert.deepEqual(await unseenRead(bridge, r2.tpl, `${H}\ne8    7        9000\n`, [{ name: 'e8', rx_pkts: '7', mtu: '9000' }]), [], r2.fail);
+}));

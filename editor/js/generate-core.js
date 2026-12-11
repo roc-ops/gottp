@@ -7838,12 +7838,19 @@
         // (lookalikeRows). A column that is never empty where another is
         // filled ("TX-PKTS" sparse beside an "RX-PKTS" always filled) has
         // no partner: its line keeps the optional cell.
+        // (A column at either end of the table is no partner, #815 review
+        // round 2: "NAME RX-PKTS MTU TX-PKTS" with TX-PKTS last would
+        // split into "{{ rx_pkts }} {{ mtu }}" and "{{ mtu }} {{ tx_pkts
+        // }}", lines that end on other columns, told apart only by kinds,
+        // that read an unseen "e7  123456789012  9000" as mtu and
+        // tx_pkts; base's lines, a row ending elsewhere on a line of its
+        // own, stand. Its optional cell is a leftover for #691.)
         const partnered = new Set();
         if (header) {
             const pairs = new Set();
             cols.forEach(c => c.rows.forEach(r => c.names.forEach(n => {
-                if (!r.cells[n]) return;
-                c.names.forEach(m => m !== n && !r.cells[m] && pairs.add(`${n}\u0000${m}`));
+                if (!r.cells[n] || n === c.names[0] || n === c.names[c.names.length - 1]) return;
+                c.names.forEach(m => m !== n && m !== c.names[0] && m !== c.names[c.names.length - 1] && !r.cells[m] && pairs.add(`${n}\u0000${m}`));
             })));
             pairs.forEach(p => {
                 const [n, m] = p.split('\u0000');
