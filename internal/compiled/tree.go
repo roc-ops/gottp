@@ -387,6 +387,11 @@ func (r *Runtime) parseTree(top *compiler.CompiledGroup, inputData string, vars 
 				g.litKeys = r.unboundLitKeys(g.cg, g.path)
 			}
 			g.dynKeys = r.dynKeysBelow(g)
+			if g.yang == "" && !boundInChain(g) {
+				// No bound group covers it: its dynamic keys below a
+				// bound group's plain path (#808 review round 4).
+				g.dynKeys = r.unboundDynKeys(g.cg, g.path)
+			}
 			r.dropCoveredLits(g)
 		}
 	}

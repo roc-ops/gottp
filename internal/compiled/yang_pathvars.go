@@ -224,6 +224,15 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 		if holder == nil {
 			continue
 		}
+		_, placed := below[i]
+		if sub[2] == "*" && i < len(segs)-1 && placed && ownerOf(bound, i) == nil {
+			// A key followed by one '*' with segments after it, which
+			// the schema below a bound group places at a list's key leaf
+			// (KeySegsBelow): the map's key, read as the key without
+			// '*' is, each entry a list of records (#808 review round
+			// 4). Its records hold what the segments after it name.
+			sub[2] = ""
+		}
 		if sub[2] == "*" {
 			// A key followed by one '*' makes a list at it, no map's
 			// key; but an unbound group's last one in a map a bound path
@@ -517,26 +526,7 @@ func (r *Runtime) unboundLitKeys(cg *compiler.CompiledGroup, segs []string) map[
 		return nil
 	}
 	tmpl := r.groupTemplates()[cg]
-	// A group of the template whose path ends at segment i saves its
-	// record there, an entry of the list named there (endsInChain).
-	ends := func(i int) bool {
-		for _, p := range r.yangAllFull {
-			if p.template != tmpl || len(p.path) != i+1 {
-				continue
-			}
-			same := true
-			for j, s := range p.path {
-				if strings.TrimRight(s, "*") != strings.TrimRight(segs[j], "*") {
-					same = false
-					break
-				}
-			}
-			if same {
-				return true
-			}
-		}
-		return false
-	}
+	ends := r.endsInTemplate(tmpl, segs)
 	var out map[int]string
 	conflict := false
 	add := func(seg int, leaf string) {
@@ -595,6 +585,75 @@ func (r *Runtime) unboundLitKeys(cg *compiler.CompiledGroup, segs []string) map[
 		}
 		for j, k := range keys {
 			add(n-nk+j, k)
+		}
+	}
+	if conflict {
+		return nil
+	}
+	return out
+}
+
+// endsInTemplate reports, for segs, whether a group of the template tmpl (by index)
+// has a path that ends at segment i: it saves its record there, an entry
+// of the list named there (endsInChain).
+func (r *Runtime) endsInTemplate(tmpl int, segs []string) func(i int) bool {
+	return func(i int) bool {
+		for _, p := range r.yangAllFull {
+			if p.template != tmpl || len(p.path) != i+1 {
+				continue
+			}
+			same := true
+			for j, s := range p.path {
+				if strings.TrimRight(s, "*") != strings.TrimRight(segs[j], "*") {
+					same = false
+					break
+				}
+			}
+			if same {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// unboundDynKeys is, for an unbound group's path segs that no bound group
+// covers in its own tree (a top group, or a child of one), the key leaf
+// each dynamic segment fills, placed as unboundLitKeys places literal
+// ones below a bound group whose plain path lies above (a bound system
+// under which a top system.mport.1* holds sub.{{ x }}), matched down from
+// its node (yang.Validator.KeySegsBelow), a merging '_' left out (#808
+// review round 4). Where two bound groups would place a segment at
+// different keys, nothing is placed.
+func (r *Runtime) unboundDynKeys(cg *compiler.CompiledGroup, segs []string) map[int]string {
+	if r.yangValidator == nil || r.compiled == nil || len(segs) < 2 {
+		return nil
+	}
+	tmpl := r.groupTemplates()[cg]
+	path, _, _, back := mergedBelow(segs, 0, nil)
+	ends := r.endsInTemplate(tmpl, path)
+	var out map[int]string
+	conflict := false
+	for _, b := range r.boundFullPaths() {
+		if b.template != tmpl {
+			continue
+		}
+		if len(b.path) >= len(path) || !staticPrefix(b.path, path) {
+			continue
+		}
+		for _, k := range r.yangValidator.KeySegsBelow(b.yang, path, len(b.path), ends) {
+			if k.Lit {
+				continue
+			}
+			seg := back[k.Seg]
+			if prev, ok := out[seg]; ok {
+				conflict = conflict || prev != k.Leaf.Name
+				continue
+			}
+			if out == nil {
+				out = map[int]string{}
+			}
+			out[seg] = k.Leaf.Name
 		}
 	}
 	if conflict {
@@ -812,15 +871,18 @@ func (r *Runtime) dynKeysBelow(tg *treeGroup) map[int]string {
 			path = append(append([]string(nil), path[:n-1]...), strings.TrimSuffix(path[n-1], "*"))
 		}
 	}
+	// A merging '_' is left out, as litKeysOfTree does (#808 review
+	// round 4).
+	merged, from, ends, back := mergedBelow(path, len(deepest.path), endsInChain(tg, deepest))
 	var out map[int]string
-	for _, k := range r.yangValidator.KeySegsBelow(deepest.yang, path, len(deepest.path), endsInChain(tg, deepest)) {
+	for _, k := range r.yangValidator.KeySegsBelow(deepest.yang, merged, from, ends) {
 		if k.Lit {
 			continue
 		}
 		if out == nil {
 			out = map[int]string{}
 		}
-		out[k.Seg] = k.Leaf.Name
+		out[back[k.Seg]] = k.Leaf.Name
 	}
 	return out
 }

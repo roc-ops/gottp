@@ -260,6 +260,58 @@ func TestYANGListRecordsNestedList808(t *testing.T) {
 	})
 }
 
+// Review round 4: the nested keyed list of the records at a '*' key is
+// read as in an ordinary entry when the '*' group is a top group
+// (system.mport.1* beside a bound system), when a '_' merges above it
+// (_.sub.{{ x }} under mport.1*), and when one group's path holds both
+// (system.mport.1*.sub.{{ x }}, system.mport.{{ n }}*.sub.{{ x }}). A
+// '_' above it without '*' reads the same (control).
+func TestYANGListRecordsNestedListRound4_808(t *testing.T) {
+	top := func(star, b, line string) string {
+		return sys808 + "</group>\n<group name=\"system.mport." + star + "\">\nb " + b + "{{ v | to_int }} {{ m }}\n<group name=\"sub.{{ x }}\">\n s " + line + "\n</group>\n</group>"
+	}
+	nest := func(star, b, line string) string {
+		return sys808 + "<group name=\"mport." + star + "\">\n b " + b + "{{ v | to_int }} {{ m }}\n<group name=\"_.sub.{{ x }}\">\n  s " + line + "\n</group>\n</group>\n</group>"
+	}
+	single := func(path, line string) string {
+		return sys808 + "</group>\n<group name=\"" + path + "\">\ns " + line + "\n</group>"
+	}
+	const (
+		full = "{{ x }} {{ q }} {{ r | to_int }}"
+		noQ  = "{{ x }} {{ r | to_int }}"
+	)
+	run808(t, []klCase{
+		{"top 1*: valid", top("1*", "", full), "host r1\nb 5 x\n s 3 a 1\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.1*' (unbound) @Default_Input:2"}},
+		{"top 1*: a bad nested value", top("1*", "", full), "host r1\nb 5 x\n s 3 a 99999\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.1*' (unbound) @Default_Input:2", "E system r Field 'r' value is out of range in item 0 @Default_Input:3"}},
+		{"top 1*: a bad nested key", top("1*", "", full), "host r1\nb 5 x\n s 250 a 1\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.1*' (unbound) @Default_Input:2", "E system s Field 's' value is out of range in item 0 @Default_Input:3"}},
+		{"top 1*: a nested mandatory leaf missing", top("1*", "", noQ), "host r1\nb 5 x\n s 3 1\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.1*' (unbound) @Default_Input:2", "E system q Required field 'mport/sub/q' is missing in item 0 @:0"}},
+		{"top n*: valid", top("{{ n }}*", "{{ n }} ", full), "host r1\nb 1 5 x\n s 3 a 1\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.{{ n }}*' (unbound) @Default_Input:2"}},
+		{"top n*: a bad nested value", top("{{ n }}*", "{{ n }} ", full), "host r1\nb 1 5 x\n s 3 a 99999\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.{{ n }}*' (unbound) @Default_Input:2", "E system r Field 'r' value is out of range in item 0 @Default_Input:3"}},
+		{"top n*: a bad nested key", top("{{ n }}*", "{{ n }} ", full), "host r1\nb 1 5 x\n s 250 a 1\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.{{ n }}*' (unbound) @Default_Input:2", "E system s Field 's' value is out of range in item 0 @Default_Input:3"}},
+		{"top n*: a nested mandatory leaf missing", top("{{ n }}*", "{{ n }} ", noQ), "host r1\nb 1 5 x\n s 3 1\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.{{ n }}*' (unbound) @Default_Input:2", "E system q Required field 'mport/sub/q' is missing in item 0 @:0"}},
+		{"nest_ 1*: valid", nest("1*", "", full), "host r1\n b 5 x\n  s 3 a 1\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.1*' (unbound) @Default_Input:2"}},
+		{"nest_ 1*: a bad nested value", nest("1*", "", full), "host r1\n b 5 x\n  s 3 a 99999\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.1*' (unbound) @Default_Input:2", "E system r Field 'r' value is out of range in item 0 @Default_Input:3"}},
+		{"nest_ 1*: a bad nested key", nest("1*", "", full), "host r1\n b 5 x\n  s 250 a 1\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.1*' (unbound) @Default_Input:2", "E system s Field 's' value is out of range in item 0 @Default_Input:3"}},
+		{"nest_ 1*: a nested mandatory leaf missing", nest("1*", "", noQ), "host r1\n b 5 x\n  s 3 1\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.1*' (unbound) @Default_Input:2", "E system q Required field 'mport/sub/q' is missing in item 0 @:0"}},
+		{"nest_ n*: valid", nest("{{ n }}*", "{{ n }} ", full), "host r1\n b 1 5 x\n  s 3 a 1\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.{{ n }}*' (unbound) @Default_Input:2"}},
+		{"nest_ n*: a bad nested value", nest("{{ n }}*", "{{ n }} ", full), "host r1\n b 1 5 x\n  s 3 a 99999\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.{{ n }}*' (unbound) @Default_Input:2", "E system r Field 'r' value is out of range in item 0 @Default_Input:3"}},
+		{"nest_ n*: a bad nested key", nest("{{ n }}*", "{{ n }} ", full), "host r1\n b 1 5 x\n  s 250 a 1\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.{{ n }}*' (unbound) @Default_Input:2", "E system s Field 's' value is out of range in item 0 @Default_Input:3"}},
+		{"nest_ n*: a nested mandatory leaf missing", nest("{{ n }}*", "{{ n }} ", noQ), "host r1\n b 1 5 x\n  s 3 1\n", []string{"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.{{ n }}*' (unbound) @Default_Input:2", "E system q Required field 'mport/sub/q' is missing in item 0 @:0"}},
+		{"nest_ 1: valid", nest("1", "", full), "host r1\n b 5 x\n  s 3 a 1\n", []string{"E system mport Field 'mport' has 1 entry, fewer than min-elements 2 @:0"}},
+		{"nest_ 1: a bad nested value", nest("1", "", full), "host r1\n b 5 x\n  s 3 a 99999\n", []string{"E system mport Field 'mport' has 1 entry, fewer than min-elements 2 @:0", "E system r Field 'r' value is out of range in item 0 @Default_Input:3"}},
+		{"nest_ 1: a bad nested key", nest("1", "", full), "host r1\n b 5 x\n  s 250 a 1\n", []string{"E system mport Field 'mport' has 1 entry, fewer than min-elements 2 @:0", "E system s Field 's' value is out of range in item 0 @Default_Input:3"}},
+		{"nest_ 1: a nested mandatory leaf missing", nest("1", "", noQ), "host r1\n b 5 x\n  s 3 1\n", []string{"E system mport Field 'mport' has 1 entry, fewer than min-elements 2 @:0", "E system q Required field 'mport/sub/q' is missing in item 0 @:0"}},
+		{"P1: valid", single("system.mport.1*.sub.{{ x }}", full), "host r1\ns 3 a 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.1*.sub.{{ x }}' (unbound) @:0"}},
+		{"P1: a bad nested value", single("system.mport.1*.sub.{{ x }}", full), "host r1\ns 3 a 99999\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.1*.sub.{{ x }}' (unbound) @:0", "E system r Field 'r' value is out of range in item 0 @Default_Input:2"}},
+		{"P1: a bad nested key", single("system.mport.1*.sub.{{ x }}", full), "host r1\ns 250 a 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.1*.sub.{{ x }}' (unbound) @:0", "E system s Field 's' value is out of range in item 0 @Default_Input:2"}},
+		{"P1: a nested mandatory leaf missing", single("system.mport.1*.sub.{{ x }}", noQ), "host r1\ns 3 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.1*.sub.{{ x }}' (unbound) @:0", "E system q Required field 'mport/sub/q' is missing in item 0 @:0"}},
+		{"P2: valid", single("system.mport.{{ n }}*.sub.{{ x }}", "{{ n }} "+full), "host r1\ns 1 3 a 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object @:0"}},
+		{"P2: a bad nested value", single("system.mport.{{ n }}*.sub.{{ x }}", "{{ n }} "+full), "host r1\ns 1 3 a 99999\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object @:0", "E system r Field 'r' value is out of range in item 0 @Default_Input:2"}},
+		{"P2: a bad nested key", single("system.mport.{{ n }}*.sub.{{ x }}", "{{ n }} "+full), "host r1\ns 1 250 a 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object @:0", "E system s Field 's' value is out of range in item 0 @Default_Input:2"}},
+		{"P2: a nested mandatory leaf missing", single("system.mport.{{ n }}*.sub.{{ x }}", "{{ n }} "+noQ), "host r1\ns 1 3 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object @:0", "E system q Required field 'mport/sub/q' is missing in item 0 @:0"}},
+	})
+}
+
 // Item 2: a bad key on a '*' entry under a bound parent, nested, top, and
 // of a list with two keys, is reported at no line (no line captured it).
 func TestYANGBadKeyOfStarEntry808(t *testing.T) {

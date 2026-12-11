@@ -1383,6 +1383,9 @@ type flatSaver struct {
 	// litKeys is the key leaf each literal segment of the path fills
 	// (noteDynKeys, #740).
 	litKeys map[int]string
+	// dynKeys is, for an unbound group, the key leaf each dynamic segment
+	// of the path fills below a bound group's plain path (unboundDynKeys).
+	dynKeys map[int]string
 	// yangRecs are the records YANG validates: each saved record as it
 	// was parsed, the map a "**" path merged records into as saved, once
 	// (merged), and the record an itemized value came from. yangSM holds
@@ -1418,6 +1421,7 @@ func (r *Runtime) newFlatSaver(group *compiler.CompiledGroup, vars map[string]in
 		// An unbound group's literal keys of a list a bound group keys
 		// (#776 review, #777).
 		fs.litKeys = r.unboundLitKeys(group, fs.segs)
+		fs.dynKeys = r.unboundDynKeys(group, fs.segs)
 	}
 	fs.counts = r.countsPlaces(group, fs.segs)
 	fs.notes = r.notesPlaces()
@@ -1487,7 +1491,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 			bound = []boundPath{{g: fs.group, n: len(fs.segs), key: fs.group.Name}}
 			fs.r.noteSavedIn(fs.group, fs.results)
 		}
-		fs.r.noteDynKeys(fs.group, fs.results, fs.segs, parts, dynVals, smr, bound, fs.litKeys, nil)
+		fs.r.noteDynKeys(fs.group, fs.results, fs.segs, parts, dynVals, smr, bound, fs.litKeys, fs.dynKeys)
 	} else if err == nil && fs.yang && fs.r.yangStarKey[fs.group] != "" {
 		// An empty record at a key followed by '*' leaves an empty list
 		// there: the map is still the list's entries (#752).
