@@ -225,7 +225,12 @@
     //    rows are kept off by a column that reads no number: an unseen
     //    row of numbers ("| 1 | 5 |") is left unmatched, never ignored
     //    (#820).
-    const GENERATOR_VERSION = 'generate-core/41';
+    // 42: two lines of a header table that read each other's rows a
+    //    column off ("RX-PKTS  MTU  TX-PKTS": one line of RX and MTU, one
+    //    of MTU and TX) leave those rows in doubt, and two sparse partner
+    //    columns (each filled where the other is empty) get no optional
+    //    cell: a row's line has exactly the partners it fills (#815).
+    const GENERATOR_VERSION = 'generate-core/42';
 
     // ------------------------------------------------------------ samples
 
@@ -7820,13 +7825,37 @@
         const shapes = new Map();
         const all = [];
         const setOf = new Map(); // row → its set and its sample's column names
+        // Two sparse partners (#815): columns that each hold a value in a
+        // row where the other holds none ("RX-PKTS" filled and "TX-PKTS"
+        // empty in one row, the other way round in another). A line with
+        // an optional cell for one reads an unseen row of the other as the
+        // column it saw (TTP reads any run of spaces as one gap), and only
+        // value kinds keep it from the samples' rows. So a row's line has
+        // exactly the partners the row fills: such lines have no optional
+        // part, and the lines that read each other's rows are in doubt
+        // (lookalikeRows). A column that is never empty where another is
+        // filled ("TX-PKTS" sparse beside an "RX-PKTS" always filled) has
+        // no partner: its line keeps the optional cell.
+        const partnered = new Set();
+        if (header) {
+            const pairs = new Set();
+            cols.forEach(c => c.rows.forEach(r => c.names.forEach(n => {
+                if (!r.cells[n]) return;
+                c.names.forEach(m => m !== n && !r.cells[m] && pairs.add(`${n}\u0000${m}`));
+            })));
+            pairs.forEach(p => {
+                const [n, m] = p.split('\u0000');
+                if (pairs.has(`${m}\u0000${n}`)) partnered.add(n);
+            });
+        }
+        const partnersOf = r => r.col.names.filter(n => partnered.has(n) && r.cells[n]).join(',');
         cols.forEach(c => c.rows.forEach(r => {
             setOf.set(r, `${c.set}|${c.names.join(',')}`);
             const at = c.names.map((n, k) => (r.cells[n] ? k : -1)).filter(k => k >= 0);
             if (at.length === 0) return;
             all.push(r);
             // (Samples whose columns differ keep their own lines.)
-            const key = `${r.line.indent}|${r.markRe || ''}|${c.set}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}|${pinKey(r, c.names.filter(n => r.cells[n]))}`;
+            const key = `${r.line.indent}|${r.markRe || ''}|${c.set}|${c.names.join(',')}|${at[0]}|${at[at.length - 1]}|${pinKey(r, c.names.filter(n => r.cells[n]))}|${partnersOf(r)}`;
             if (!shapes.has(key)) shapes.set(key, { indent: r.line.indent, names: c.names.slice(at[0], at[at.length - 1] + 1), rows: [] });
             shapes.get(key).rows.push(r);
         }));
@@ -8192,28 +8221,59 @@
         // part(m, n): column name m is n, or a part of the joined name n
         // ("mac" of "mac_name": a vague name, never a wrong one, #796).
         const part = (m, n) => m !== '' && (m === n || `_${n}_`.includes(`_${m}_`));
+        // Each line's readings of another line's rows with a value under a
+        // column the row has nothing under: by the pair (a, b), the rows
+        // of b that a reads in place (every other value the row's own)
+        // and those it reads a column off.
+        // (A reading in place is also tried with each one-word capture
+        // reading any word: value kinds never decide which column a value
+        // is under, #809, #815. "-" under TX-PKTS and numbers under
+        // RX-PKTS keep two lines from the samples' rows, not from an
+        // unseen "8" under TX-PKTS. A reading a column off stays as the
+        // kinds give it: #594's line with a Name reads no row without one,
+        // since Status holds no number, and its rows keep their order.)
+        const loose = tl => ({ indent: tl.indent, parts: tl.parts.map(p => (p.lit !== undefined || multiWord(p.type) || p.glue || p.prefix || p.suffix || p.compound ? p : { name: p.name, type: 'word' })) });
+        const reads = new Map();
         solid.forEach(a => {
             const names = a.parts.map((p, k) => (p.lit === undefined ? a.cols[k] : null)).filter(n => n !== null);
             const glued = a.parts.some(p => p.glue);
+            const la = loose(a);
             solid.forEach(b => {
                 if (a === b) return;
+                const inPlace = [];
+                const off = [];
                 b.rows.forEach(r => {
-                    if (out.has(r)) return;
-                    const caps = simMatch(a, r.line.raw.trimEnd());
-                    if (caps === null) return;
                     const held = n => r.cells[n] && r.cells[n].length;
-                    // (Every value it reads under a column the row has is
-                    // the row's: a line that reads a row a column off, "Po1
-                    // bundle connected" with no Name read as a status, is
-                    // ordered, orderLines, #594.)
-                    if (!names.every((n, k) => caps[k] === '' || !held(n) || r.cells[n].join(' ') === caps[k])) return;
-                    const lacking = names.map((n, k) => k).filter(k => caps[k] !== '' && !held(names[k]));
-                    if (lacking.length === 0) return;
-                    if (!glued && !r.mark && lacking.every(k => fineReading(a, r, names, caps, k, headFor(r), part))) return;
-                    out.add(r);
+                    const judge = tl => {
+                        const caps = simMatch(tl, r.line.raw.trimEnd());
+                        if (caps === null) return null;
+                        const lacking = names.map((n, k) => k).filter(k => caps[k] !== '' && !held(names[k]));
+                        if (lacking.length === 0) return null;
+                        if (!glued && !r.mark && lacking.every(k => fineReading(a, r, names, caps, k, headFor(r), part))) return null;
+                        return names.every((n, k) => caps[k] === '' || !held(n) || r.cells[n].join(' ') === caps[k]) ? 'in' : 'off';
+                    };
+                    const got = judge(a);
+                    if (got === 'off') off.push(r);
+                    else if (got === 'in' || judge(la) === 'in') inPlace.push(r);
                 });
+                reads.set(a, (reads.get(a) || new Map()).set(b, { inPlace, off }));
             });
         });
+        const of = (a, b) => reads.get(a).get(b);
+        solid.forEach(a => solid.forEach(b => {
+            if (a === b) return;
+            const { inPlace, off } = of(a, b);
+            inPlace.forEach(r => out.add(r));
+            // A line that reads a row a column off is ordered (orderLines,
+            // #594: "Po1 bundle connected" with no Name read as a status
+            // by the line with no Name), unless the row's line reads the
+            // first line's rows too: two sparse columns that aren't next
+            // to each other ("RX-PKTS  MTU  TX-PKTS", #815) give lines
+            // that read each other's rows a column off, so no order
+            // reads both samples right, and which wins a row is chance.
+            const back = of(b, a);
+            if (off.length && (back.inPlace.length || back.off.length)) off.forEach(r => out.add(r));
+        }));
         return [...out];
     }
 

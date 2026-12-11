@@ -82,11 +82,11 @@ function records(out) {
     return found;
 }
 
-const COLS = ['rx_pkts', 'tx_pkts', 'drops', 'state'];
+const COLS = ['rx_pkts', 'tx_pkts', 'drops', 'mtu', 'state'];
 
 /**
  * wrongValues is each value of a parse put under one of the table's own
- * column names (rx_pkts, tx_pkts, drops, state) that the row doesn't hold
+ * column names (rx_pkts, tx_pkts, drops, mtu, state) that the row doesn't hold
  * there. (A joined name, "rx_pkts_tx_pkts", is vague, not wrong.)
  */
 function wrongValues(r, truth) {
@@ -214,12 +214,14 @@ test('one sparse column passes with each value under its own name (#801 guard)',
     assert.deepEqual(wrongValues(r, truth), [], fail);
 }));
 
-test('two sparse columns of different value kinds, read by one line with optional cells, still pass (#801 guard)', withEngine(async (t, bridge) => {
+test('two sparse columns of different value kinds fail gate 1: kinds never keep them apart (#815; a #801 guard before)', withEngine(async (t, bridge) => {
+    // On generate-core/41 one line with both cells optional read these
+    // rows right by their kinds alone, and an unseen "-" under RX-PKTS as
+    // tx_pkts (#814's leftover, a case of #815 item 2).
     const a = table('a', TWO, [['eth0', { 'RX-PKTS': '12' }, 'up'], ['eth1', { 'RX-PKTS': '40' }, 'down']]);
     const b = table('b', TWO, [['eth2', { 'TX-PKTS': 'auto' }, 'up'], ['eth3', { 'TX-PKTS': 'fixed' }, 'down']]);
-    const { r, truth, fail } = await run(bridge, [a, b]);
-    assert.equal(r.gate1.passed, true, fail);
-    assert.deepEqual(wrongValues(r, truth), [], fail);
+    const { r, fail } = await run(bridge, [a, b]);
+    loud(r, fail);
 }));
 
 // Review of #814: the one-space fixes must leave dense tables alone, and
@@ -285,4 +287,186 @@ test('a value wider than its header never moves the next row\'s TX value into ST
     const two = await run(bridge, [a, b]);
     if (two.r.gate1.passed) assert.deepEqual(wrongValues(two.r, two.truth), [], two.fail);
     assert.equal(two.r.gate1.passed, false, two.fail);
+}));
+
+// #815: sparse columns that aren't adjacent ("RX-PKTS  MTU  TX-PKTS"),
+// whose lines read each other's rows a column off, and optional cells
+// that read an unseen row of a sparse partner column as the column they
+// saw. Gate 1 must never pass with a value under another column's name.
+
+const MID2 = [['NAME', 0], ['RX-PKTS', 6], ['MTU', 15], ['TX-PKTS', 21], ['STATE', 30]];
+const MID1 = [['NAME', 0], ['RX-PKTS', 9], ['MTU', 17], ['TX-PKTS', 21], ['STATE', 29]];
+
+/**
+ * safe asserts gate 1 fails, or passes with every value under its own name
+ * (a joined name, "mtu_tx_pkts", is vague, not wrong).
+ */
+function safe(r, truth, fail) {
+    if (r.gate1.passed) assert.deepEqual(wrongValues(r, truth), [], fail);
+}
+
+test('non-adjacent sparse columns: RX-only and TX-only rows with MTU between fail gate 1 (#815 item 1)', withEngine(async (t, bridge) => {
+    // The issue's repro: s0 rows fill RX-PKTS and MTU, s1 rows MTU and TX-PKTS.
+    for (const cols of [MID2, MID1]) {
+        for (const align of ['l', 'r']) {
+            const a = table('rx', cols, [['e0a', { 'RX-PKTS': '12', MTU: '1500' }, 'up'], ['e0b', { 'RX-PKTS': '40', MTU: '9000' }, 'down']], align);
+            const b = table('tx', cols, [['e1a', { MTU: '1500', 'TX-PKTS': '7' }, 'up'], ['e1b', { MTU: '9000', 'TX-PKTS': '9' }, 'down']], align);
+            const { r, fail } = await run(bridge, [a, b]);
+            loud(r, fail);
+        }
+    }
+}));
+
+test('non-adjacent sparse columns in one mixed sample fail gate 1 (#815 item 1)', withEngine(async (t, bridge) => {
+    for (const cols of [MID2, MID1]) {
+        const mixed = table('mixed', cols, [
+            ['e0a', { 'RX-PKTS': '12', MTU: '1500' }, 'up'],
+            ['e1a', { MTU: '1500', 'TX-PKTS': '7' }, 'up'],
+            ['e0b', { 'RX-PKTS': '40', MTU: '9000' }, 'down'],
+            ['e1b', { MTU: '9000', 'TX-PKTS': '9' }, 'down'],
+        ]);
+        const { r, truth, fail } = await run(bridge, [mixed]);
+        // (One space apart, "MTU TX-PKTS" is one header cell: its rows
+        // read as one joined cell, "1500 7", a vague name.)
+        if (cols === MID2) loud(r, fail);
+        else safe(r, truth, fail);
+    }
+}));
+
+test('non-adjacent sparse columns beside rows with both filled: no value passes under the other column (#815 item 1)', withEngine(async (t, bridge) => {
+    for (const cols of [MID2, MID1]) {
+        const some = table('some', cols, [
+            ['e0a', { 'RX-PKTS': '12', MTU: '1500', 'TX-PKTS': '5' }, 'up'],
+            ['e0b', { 'RX-PKTS': '40', MTU: '9000' }, 'down'],
+            ['e1a', { MTU: '1500', 'TX-PKTS': '7' }, 'up'],
+            ['e1b', { 'RX-PKTS': '33', MTU: '9000', 'TX-PKTS': '8' }, 'down'],
+        ]);
+        const { r, truth, fail } = await run(bridge, [some]);
+        safe(r, truth, fail);
+    }
+}));
+
+test('all but one of three columns filled in each row: no value passes under another column (#815 item 1)', withEngine(async (t, bridge) => {
+    for (const cols of [MID2, MID1]) {
+        const abo = table('abo', cols, [
+            ['e0a', { MTU: '1500', 'TX-PKTS': '5' }, 'up'],
+            ['e0b', { 'RX-PKTS': '40', 'TX-PKTS': '6' }, 'down'],
+            ['e0c', { 'RX-PKTS': '33', MTU: '9000' }, 'up'],
+            ['e0d', { MTU: '1400', 'TX-PKTS': '8' }, 'down'],
+        ]);
+        const { r, truth, fail } = await run(bridge, [abo]);
+        safe(r, truth, fail);
+    }
+}));
+
+test('non-adjacent sparse columns, unseen widths and alignments: never a value under the other column\'s name (#815 item 1)', withEngine(async (t, bridge) => {
+    // (Values as wide as their header word at most: a wider one runs under
+    // MTU and pushes the MTU value under TX-PKTS, where it then is.)
+    const VALS = [['7', '9'], ['1234567', '987654'], ['-', '-'], ['0', '0'], ['-', '5']];
+    for (const cols of [MID2, MID1]) {
+        for (const align of ['l', 'r']) {
+            for (const va of VALS) {
+                for (const vb of VALS) {
+                    const a = table('rx', cols, [['e0a', { 'RX-PKTS': va[0], MTU: '1500' }, 'up'], ['e0b', { 'RX-PKTS': va[1], MTU: '9000' }, 'down']], align);
+                    const b = table('tx', cols, [['e1a', { MTU: '1500', 'TX-PKTS': vb[0] }, 'up'], ['e1b', { MTU: '9000', 'TX-PKTS': vb[1] }, 'down']], align);
+                    const { r, truth, fail } = await run(bridge, [a, b]);
+                    safe(r, truth, fail);
+                }
+            }
+        }
+    }
+}));
+
+/**
+ * unseenRows parses rows of a sample the template never saw, each row
+ * opening the sample and closing it (TTP keeps another line of two that
+ * match a sample's first row), and returns the values read under a
+ * column the row has nothing under.
+ */
+async function unseenWrong(bridge, tpl, cols, rows, align = 'l') {
+    const wrong = [];
+    for (const [nm, filled, st] of rows) {
+        const filler = table('f', cols, [['zz0', { 'RX-PKTS': '1', 'TX-PKTS': '2' }, 'up']], align);
+        const one = table('u', cols, [[nm, filled, st]], align);
+        const H = header(cols);
+        const line = one.sample.text.split('\n')[1];
+        const fill = filler.sample.text.split('\n')[1];
+        for (const text of [[H, line, fill], [H, fill, line]]) {
+            const samples = [{ name: 'unseen', text: text.join('\n') + '\n' }];
+            const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+            const truth = one.truth.concat([{ name: 'zz0', rx_pkts: '1', tx_pkts: '2', state: 'up' }]);
+            const w = wrongValues(r, truth);
+            if (w.length) wrong.push({ text: text.join('\n'), w });
+        }
+    }
+    return wrong;
+}
+
+test('an optional cell never reads an unseen row of its sparse partner as the column it saw (#815 item 2)', withEngine(async (t, bridge) => {
+    // Rows with both, RX-only and TX-only: RX-PKTS can be empty, so the
+    // samples prove TX-PKTS has a sparse partner.
+    const VALS = ['7', '42', '1234567890', '-'];
+    for (const cols of [TWO, ONE]) {
+        for (const v of VALS) {
+            const s = table('s', cols, [
+                ['eth0', { 'RX-PKTS': '12', 'TX-PKTS': '5' }, 'up'],
+                ['eth1', { 'RX-PKTS': '40' }, 'down'],
+                ['eth2', { 'RX-PKTS': '33', 'TX-PKTS': '8' }, 'up'],
+                ['eth3', { 'TX-PKTS': v }, 'down'],
+            ]);
+            const { tpl, r, truth, fail } = await run(bridge, [s]);
+            safe(r, truth, fail);
+            if (!r.gate1.passed) continue;
+            const wrong = await unseenWrong(bridge, tpl, cols, [['gx0', { 'TX-PKTS': '8' }, 'down'], ['gx1', { 'TX-PKTS': '-' }, 'up'], ['gx2', { 'TX-PKTS': v }, 'up']]);
+            assert.deepEqual(wrong, [], fail);
+        }
+    }
+}));
+
+test('an optional cell beside a sparse partner seen in another sample stays loud or right (#815 item 2)', withEngine(async (t, bridge) => {
+    const VALS = ['7', '1234567890', '-'];
+    for (const cols of [TWO, ONE]) {
+        for (const v of VALS) {
+            const a = table('a', cols, [['eth0', { 'RX-PKTS': '12', 'TX-PKTS': '5' }, 'up'], ['eth1', { 'RX-PKTS': v }, 'down']]);
+            const b = table('b', cols, [['eth2', { 'RX-PKTS': '33', 'TX-PKTS': '8' }, 'up'], ['eth3', { 'TX-PKTS': v }, 'down']]);
+            const { tpl, r, truth, fail } = await run(bridge, [a, b]);
+            safe(r, truth, fail);
+            if (!r.gate1.passed) continue;
+            const wrong = await unseenWrong(bridge, tpl, cols, [['gx0', { 'TX-PKTS': '8' }, 'down'], ['gx1', { 'TX-PKTS': '-' }, 'up']]);
+            assert.deepEqual(wrong, [], fail);
+        }
+    }
+}));
+
+// Look-alike guards for #815: tables these rules leave as they were.
+
+test('a dense table with a column between, every column filled, passes as on base (#815 guard)', withEngine(async (t, bridge) => {
+    for (const cols of [MID2, MID1]) {
+        const a = table('a', cols, [['e0a', { 'RX-PKTS': '12', MTU: '1500', 'TX-PKTS': '5' }, 'up'], ['e0b', { 'RX-PKTS': '40', MTU: '9000', 'TX-PKTS': '6' }, 'down']]);
+        const b = table('b', cols, [['e1a', { 'RX-PKTS': '1', MTU: '1500', 'TX-PKTS': '7' }, 'up'], ['e1b', { 'RX-PKTS': '2', MTU: '9000', 'TX-PKTS': '9' }, 'down']]);
+        const { r, truth, fail } = await run(bridge, [a, b]);
+        assert.equal(r.gate1.passed, true, fail);
+        assert.deepEqual(wrongValues(r, truth), [], fail);
+    }
+}));
+
+test('one sparse column with a column between passes as on base (#815 guard)', withEngine(async (t, bridge) => {
+    for (const cols of [MID2, MID1]) {
+        const a = table('a', cols, [['e0a', { 'RX-PKTS': '12', MTU: '1500', 'TX-PKTS': '5' }, 'up'], ['e0b', { 'RX-PKTS': '40', MTU: '9000' }, 'down']]);
+        const b = table('b', cols, [['e1a', { 'RX-PKTS': '1', MTU: '1500', 'TX-PKTS': '7' }, 'up'], ['e1b', { 'RX-PKTS': '2', MTU: '9000' }, 'down']]);
+        const { r, truth, fail } = await run(bridge, [a, b]);
+        assert.equal(r.gate1.passed, true, fail);
+        assert.deepEqual(wrongValues(r, truth), [], fail);
+    }
+}));
+
+test('a header word with nothing under it reads as on base (#815 guard)', withEngine(async (t, bridge) => {
+    // MTU is never filled: its word joins a neighbour's name, a vague name, never a wrong one.
+    for (const cols of [MID2, MID1]) {
+        const a = table('a', cols, [['e0a', { 'RX-PKTS': '12', 'TX-PKTS': '5' }, 'up'], ['e0b', { 'RX-PKTS': '40', 'TX-PKTS': '6' }, 'down']]);
+        const b = table('b', cols, [['e1a', { 'RX-PKTS': '1', 'TX-PKTS': '7' }, 'up'], ['e1b', { 'RX-PKTS': '2', 'TX-PKTS': '9' }, 'down']]);
+        const { r, truth, fail } = await run(bridge, [a, b]);
+        assert.equal(r.gate1.passed, true, fail);
+        assert.deepEqual(wrongValues(r, truth), [], fail);
+    }
 }));
