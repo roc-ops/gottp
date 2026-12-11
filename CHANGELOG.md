@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+## [v0.4.1] - 2026-12-10
+
+A fixes-only release. Source maps (and gate 1) no longer slow down quadratically on records whose child lists grow, gate 2 checks more literal list entries and counts, and the Generate heuristic (now `generate-core/40`) gives fewer templates that pass gate 1 with a value under the wrong name: those now fail gate 1 instead. No template or API changes.
+
 ### Fixed
 
 - **Generate: a `|` table whose header cells are numbers is read under them (`generate-core/40`)** ([#810](https://github.com/roc-ops/gottp/issues/810)). A framed table with a header of numbers (`| 1 | 2 | 3 |`, slots) read that header as a data row and passed gate 1 with `1`, `2`, `3` as values. Now a row at the top of a framed table (under a top frame, or over a markdown `|---|` rule), over one rule jointed at its own `|`, is the header even when its cells are numbers, also mixed (`| Slot | 1 | 2 |`), indented, or over a `+===+` rule: its columns are `n_1`, `n_2`, … (`slot` for a word), and the data line reads every word but the header number in one column, so the header row is never a row. When the same rule also runs between the rows below (every row ruled, or groups of rows), the first row may be data or header, and the block is left unmatched so gate 1 fails; so does a numeric header over rows of numbers, or when any sample has a row the header line would read (`| 1 | 5 |` under `| 1 | 2 |`: TTP reads a digit as any number). A header with a negative number (`| -1 | 0 | 1 |`) reads as before. Label tables (`|Shelf id | 7|`) are unchanged.
@@ -805,7 +809,8 @@ This release makes GoTTP's matching and results follow Python TTP 0.10.1 much mo
 - **Parent span bookkeeping.** Parent-to-match index lists are stored as `{lo, hi}` ranges, cutting allocations on the same input from 4.32M to 1.28M (−70%) and 426 MB to 164 MB (−62%).
 - **Dynamic path resolution.** The `{{ variable }}` regex is compiled once instead of on every call, and substitution no longer compiles a regex per placeholder. This affects every template with a named group.
 
-[Unreleased]: https://github.com/roc-ops/gottp/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/roc-ops/gottp/compare/v0.4.1...HEAD
+[v0.4.1]: https://github.com/roc-ops/gottp/compare/v0.4.0...v0.4.1
 [v0.4.0]: https://github.com/roc-ops/gottp/compare/v0.3.0...v0.4.0
 [v0.3.0]: https://github.com/roc-ops/gottp/compare/v0.2.0...v0.3.0
 [v0.2.0]: https://github.com/roc-ops/gottp/compare/v0.1.14...v0.2.0
