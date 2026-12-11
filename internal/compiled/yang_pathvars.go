@@ -556,6 +556,28 @@ func (r *Runtime) unboundLitKeys(cg *compiler.CompiledGroup, segs []string) map[
 			}
 			continue
 		}
+		if len(bs) < n && siblingEntryPrefix(bs, segs, yangNodeName(b.yang), len(r.yangValidator.ListKeys(b.yang)), r.yangValidator.AboveKeySegs(b.yang, plainVarSegs(bs))) {
+			// Through another entry of the list b binds, keyed literally
+			// (top.ent.e2.sub.s0 beside top.ent.e1 or top.ent.{{ name }}):
+			// what is below the entry is matched down from the list's
+			// node, as below b's own (#812).
+			keys := r.yangValidator.ListKeys(b.yang)
+			for j, k := range keys {
+				if i := len(bs) - len(keys) + j; !strings.Contains(segs[i], "{{") {
+					add(i, k)
+				}
+			}
+			for _, l := range r.yangValidator.PathLitsBelow(b.yang, segs, len(bs), ends) {
+				add(l.Seg, l.Leaf.Name)
+			}
+			if leaf, ok := r.yangValidator.StarKeyBelow(b.yang, segs, len(bs), ends); ok {
+				for _, l := range r.yangValidator.StarLitsBelow(b.yang, segs, len(bs), ends) {
+					add(l.Seg, l.Leaf.Name)
+				}
+				add(n-1, leaf)
+			}
+			continue
+		}
 		if len(bs) != n {
 			continue
 		}
@@ -591,6 +613,57 @@ func (r *Runtime) unboundLitKeys(cg *compiler.CompiledGroup, segs []string) map[
 		return nil
 	}
 	return out
+}
+
+// siblingEntryPrefix reports whether segs, longer than bs, the path of a
+// group bound to the list name (with nk keys) that ends in the list's
+// name and one segment per key, goes through another entry of that list
+// or of a list above it (above, bs's key segments there): each of its
+// segments is bs's, static, except that at a key segment (above, or the
+// list's own) it is a literal key (LitKeySeg, no '*'), and at one of
+// those it differs from bs's, or is bs's own formatted segment (#812).
+func siblingEntryPrefix(bs, segs []string, name string, nk int, above []yang.AboveKey) bool {
+	nb := len(bs)
+	if nk == 0 || nb < nk+1 || len(segs) <= nb || strings.TrimRight(bs[nb-1-nk], "*") != name {
+		return false
+	}
+	key := map[int]bool{}
+	for _, a := range above {
+		key[a.Seg] = true
+	}
+	for i := nb - nk; i < nb; i++ {
+		key[i] = true
+	}
+	same, opaque := true, false
+	for i := 0; i < nb; i++ {
+		if key[i] {
+			if segs[i] == strings.TrimRight(bs[i], "*") && opaqueSeg(segs[i]) {
+				// bs's own formatted segment, its text: the same key
+				// (#812 review 2).
+				opaque = true
+				continue
+			}
+			if !keySegLike(segs[i]) {
+				return false
+			}
+			same = same && segs[i] == bs[i]
+			continue
+		}
+		if s := bs[i]; s != segs[i] || s == "" || s == "_" || strings.ContainsAny(s, "*") || strings.Contains(s, "{{") {
+			return false
+		}
+	}
+	return !same || opaque
+}
+
+// keySegLike reports whether seg keys a list's entry as one segment:
+// a literal key with no '*' (LitKeySeg), or one variable alone.
+func keySegLike(seg string) bool {
+	if lit, ok := yang.LitKeySeg(seg); ok && lit == seg {
+		return true
+	}
+	sub := wholeVarSegRe.FindStringSubmatch(seg)
+	return sub != nil && sub[2] == ""
 }
 
 // endsInTemplate reports, for segs, whether a group of the template tmpl (by index)
@@ -638,22 +711,45 @@ func (r *Runtime) unboundDynKeys(cg *compiler.CompiledGroup, segs []string) map[
 		if b.template != tmpl {
 			continue
 		}
-		if len(b.path) >= len(path) || !staticPrefix(b.path, path) {
+		type placed struct {
+			seg  int
+			leaf string
+		}
+		var keys []placed
+		below := func() {
+			for _, k := range r.yangValidator.KeySegsBelow(b.yang, path, len(b.path), ends) {
+				if !k.Lit {
+					keys = append(keys, placed{k.Seg, k.Leaf.Name})
+				}
+			}
+		}
+		switch {
+		case len(b.path) < len(path) && staticPrefix(b.path, path):
+			below()
+		case len(b.path) < len(path) && siblingEntryPrefix(b.path, path, yangNodeName(b.yang), len(r.yangValidator.ListKeys(b.yang)), r.yangValidator.AboveKeySegs(b.yang, plainVarSegs(b.path))):
+			// Through another entry of the list b binds (#812), as
+			// unboundLitKeys reads it: the entry's own key segments
+			// that are variables too.
+			lk := r.yangValidator.ListKeys(b.yang)
+			for j, k := range lk {
+				if i := len(b.path) - len(lk) + j; wholeVarSegRe.MatchString(path[i]) {
+					keys = append(keys, placed{i, k})
+				}
+			}
+			below()
+		default:
 			continue
 		}
-		for _, k := range r.yangValidator.KeySegsBelow(b.yang, path, len(b.path), ends) {
-			if k.Lit {
-				continue
-			}
-			seg := back[k.Seg]
+		for _, k := range keys {
+			seg := back[k.seg]
 			if prev, ok := out[seg]; ok {
-				conflict = conflict || prev != k.Leaf.Name
+				conflict = conflict || prev != k.leaf
 				continue
 			}
 			if out == nil {
 				out = map[int]string{}
 			}
-			out[seg] = k.Leaf.Name
+			out[seg] = k.leaf
 		}
 	}
 	if conflict {
