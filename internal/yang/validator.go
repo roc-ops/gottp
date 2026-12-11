@@ -429,6 +429,11 @@ type walker struct {
 	freeCtx []*xctx
 	// doc is set when the record is a whole document (xdoc.go).
 	doc *xdoc
+
+	// opaqueKeys holds, by a record copy's identity (recordEntries),
+	// the key leaves a formatted path segment keys it by: present in the
+	// output, with no value to check (#808 review, #811).
+	opaqueKeys map[uintptr][]string
 }
 
 // lacking reports whether the nodes s's node lacks go unchecked: s is a
@@ -864,6 +869,7 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 			break
 		}
 		_, ok := data[k]
+		ok = ok || slices.Contains(w.opaqueKeys[mapPtr(data)], k)
 		if !w.v.StrictListKeys {
 			w.countKey(s, k, !ok)
 		} else if !ok {

@@ -816,6 +816,10 @@ type keyedSet struct {
 	// back with (recordEntries, #808).
 	segs [][]string
 	lits [][]bool
+	// opaque is, by index, whether each segment is a variable with a
+	// formatter, written as it is (OpaqueKey): never a key leaf's value
+	// (#811), so a record there isn't given it (#808 review).
+	opaque [][]bool
 }
 
 // recordEntries is, for entry i of ks that is a list of records saved at
@@ -830,7 +834,7 @@ type keyedSet struct {
 func (w *walker) recordEntries(ks *keyedSet, i int, entry *yang.Entry) *keyedSet {
 	l, ok := ks.values[i].([]interface{})
 	keys := keyNames(entry)
-	if !ok || i >= len(ks.segs) || len(ks.segs[i]) != len(keys) {
+	if !ok || i >= len(ks.segs) || len(ks.segs[i]) != len(keys) || i >= len(ks.opaque) {
 		return nil
 	}
 	leaves := make([]*yang.Entry, len(keys))
@@ -852,9 +856,26 @@ func (w *walker) recordEntries(ks *keyedSet, i int, entry *yang.Entry) *keyedSet
 		rs.labels = append(rs.labels, ks.labels[i])
 		rs.segs = append(rs.segs, ks.segs[i])
 		rs.lits = append(rs.lits, ks.lits[i])
+		rs.opaque = append(rs.opaque, ks.opaque[i])
 		var c map[string]interface{}
+		var opaque []string
 		for j, leaf := range leaves {
 			seg := ks.segs[i][j]
+			if ks.opaque[i][j] {
+				// A formatted segment (#811): the output keys the record,
+				// but by no key leaf's value; the leaf is there, never
+				// put back or checked (opaqueKeys).
+				if _, has := e[leaf.Name]; !has {
+					if c == nil {
+						c = make(map[string]interface{}, len(e)+len(leaves))
+						for f, x := range e {
+							c[f] = x
+						}
+					}
+					opaque = append(opaque, leaf.Name)
+				}
+				continue
+			}
 			if own, has := e[leaf.Name]; has {
 				w.litEntry(rs, n, own, seg, leaf, ks.lits[i][j])
 				continue
@@ -872,6 +893,12 @@ func (w *walker) recordEntries(ks *keyedSet, i int, entry *yang.Entry) *keyedSet
 			continue
 		}
 		w.noteCopy(c, e)
+		if len(opaque) > 0 {
+			if w.opaqueKeys == nil {
+				w.opaqueKeys = map[uintptr][]string{}
+			}
+			w.opaqueKeys[mapPtr(c)] = opaque
+		}
 		rs.values = append(rs.values, c)
 	}
 	if len(rs.values) == 0 {
@@ -963,8 +990,10 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 		ks.origs = append(ks.origs, e)
 		ks.labels = append(ks.labels, k)
 		_, lit := vals[k].(LitKey)
+		_, op := vals[k].(OpaqueKey)
 		ks.segs = append(ks.segs, []string{k})
 		ks.lits = append(ks.lits, []bool{lit})
+		ks.opaque = append(ks.opaque, []bool{op})
 		if !ok {
 			ks.values = append(ks.values, m[k])
 			continue
@@ -1025,8 +1054,8 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 		leaves[j] = leaf
 	}
 	ks := &keyedSet{}
-	var walk func(m map[string]interface{}, depth int, path []string, lits []bool) bool
-	walk = func(m map[string]interface{}, depth int, path []string, lits []bool) bool {
+	var walk func(m map[string]interface{}, depth int, path []string, lits, ops []bool) bool
+	walk = func(m map[string]interface{}, depth int, path []string, lits, ops []bool) bool {
 		name, vals, ok := w.dynKeys(m)
 		if !ok || name != keys[depth] {
 			return false
@@ -1043,10 +1072,12 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 			at := append(slices.Clip(path), k)
 			_, lit := vals[k].(LitKey)
 			lits := append(slices.Clip(lits), lit)
+			_, op := vals[k].(OpaqueKey)
+			ops := append(slices.Clip(ops), op)
 			v := m[k]
 			e, isMap := v.(map[string]interface{})
 			if isMap && depth < len(keys)-1 {
-				if !walk(e, depth+1, at, lits) {
+				if !walk(e, depth+1, at, lits, ops) {
 					return false
 				}
 				continue
@@ -1055,6 +1086,7 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 			ks.labels = append(ks.labels, strings.Join(at, "."))
 			ks.segs = append(ks.segs, at)
 			ks.lits = append(ks.lits, lits)
+			ks.opaque = append(ks.opaque, ops)
 			if !isMap || depth < len(keys)-1 {
 				ks.values = append(ks.values, v)
 				continue
@@ -1082,7 +1114,7 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 		}
 		return true
 	}
-	if !walk(m, 0, nil, nil) {
+	if !walk(m, 0, nil, nil, nil) {
 		return nil, false
 	}
 	return ks, true

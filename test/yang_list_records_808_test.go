@@ -164,6 +164,37 @@ func TestYANGListRecordsRepeatPlace808(t *testing.T) {
 	})
 }
 
+// Review round 2, N2: a repeat in a bound keyed map whose repeating
+// entry holds a key leaf that disagrees with its segment is at the line
+// that captured the segment's variable, when its text is the repeated
+// key (as on base), never at the line of the disagreeing leaf. N3: a
+// formatted '*' segment is no key leaf's value (#811): never put back or
+// checked.
+func TestYANGListRecordsRound2_808(t *testing.T) {
+	top := "<group name=\"system.mport.{{ n }}\" yang=\"c8:system/mport\">\nd {{ n }} {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>"
+	nested := sys808 + "<group name=\"mport.{{ n }}\" yang=\"c8:system/mport\">\n d {{ n }} {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>\n</group>"
+	own := "<group name=\"system.mport.{{ n }}\" yang=\"c8:system/mport\">\nd {{ n }}\ne {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>"
+	upper := sys808 + "<group name=\"mport.{{ n | upper }}*\">\n b {{ n }} {{ v | to_int }} {{ m }}\n</group>\n</group>"
+	rep := func(key, at string) string {
+		return "W " + key + " mport List 'mport' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry '3' repeats entry '03', id=3); YANG requires them to differ @" + at
+	}
+	upArr := arr808("system", "mport", "{{ n | upper }}", "mport.{{ n | upper }}*", " in item 0", 2)
+	run808(t, []klCase{
+		{"N2: top", top, "d 03 3 5 x\nd 3 9 5 y\n", []string{
+			"E system.mport.{{ n }} id List key 'id' is '9', but the path segment '3' keys this entry in the output @Default_Input:2",
+			rep("system.mport.{{ n }}", "Default_Input:2")}},
+		{"N2: nested", nested, "host r1\n d 03 3 5 x\n d 3 9 5 y\n", []string{
+			"E mport.{{ n }}[0] id List key 'id' is '9', but the path segment '3' keys this entry in the output @Default_Input:3",
+			rep("mport.{{ n }}[0]", "Default_Input:3")}},
+		{"N2: the key on its own line", own, "d 03\ne 3 5 x\nd 3\ne 9 5 y\n", []string{
+			"E system.mport.{{ n }} id List key 'id' is '9', but the path segment '3' keys this entry in the output @Default_Input:4",
+			rep("system.mport.{{ n }}", "Default_Input:3")}},
+		{"N3: valid", upper, "host r1\n b 7 5 x\n", []string{upArr, "W system n Field 'n' not defined in YANG schema @Default_Input:2"}},
+		{"N3: a bad value", upper, "host r1\n b 7 99999 x\n", []string{upArr, "W system n Field 'n' not defined in YANG schema @Default_Input:2",
+			"E system v Field 'v' value is out of range in item 0 @Default_Input:2"}},
+	})
+}
+
 // Item 2: a bad key on a '*' entry under a bound parent, nested, top, and
 // of a list with two keys, is reported at no line (no line captured it).
 func TestYANGBadKeyOfStarEntry808(t *testing.T) {

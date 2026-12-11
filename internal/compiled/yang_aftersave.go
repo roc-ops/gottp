@@ -1149,15 +1149,29 @@ func (tv *templateValues) tupleAt(rep, at map[string]interface{}, paths [][]stri
 			steps = append(steps, yang.PathStep{Key: step, Index: -1})
 		}
 		field := p[len(p)-1]
-		if at != nil && !sameRepeated(rep, at, p) {
-			// The entry holds another value than the one that repeats
-			// (a key leaf that disagrees with its segment, which keyed
-			// the entry: #808 review): no line captured the repeat.
-			return yang.Position{}, false
-		}
 		var at1 yang.Position
 		var ok bool
-		if v, held := node[field]; held && isScalarValue(v) && tv.w.last(node, field) != nil {
+		if at != nil && !sameRepeated(rep, at, p) {
+			// The entry holds another value than the one that repeats
+			// (a key leaf that disagrees with the segment keying the
+			// entry, #808 review): at the line that captured the
+			// segment's variable, when its text is the repeated value,
+			// else at none.
+			if len(p) != 1 {
+				return yang.Position{}, false
+			}
+			d := tv.r.yangDynEntry.at(node)
+			if d == nil {
+				return yang.Position{}, false
+			}
+			kv, has := d.keyVar(field)
+			if !has {
+				return yang.Position{}, false
+			}
+			if at1, ok = capturedAt(kv.rec, kv.varName, rep[field]); !ok {
+				return yang.Position{}, false
+			}
+		} else if v, held := node[field]; held && isScalarValue(v) && tv.w.last(node, field) != nil {
 			at1, ok = tv.w.last(node, field).position(field, v)
 		} else if at != nil {
 			at1, ok = tv.r.locateIn(at, steps, field)
