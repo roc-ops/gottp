@@ -46,6 +46,18 @@ _Avoid_: missed line, dropped row
 A line the template deliberately skips, such as a banner, a column header or a separator.
 _Avoid_: skipped line
 
+**Header line**:
+The line of a table's column headers that a row is read under: the nearest one above the row that names the row's checked columns.
+_Avoid_: title line, banner
+
+**Column check**:
+A check, in gottp only, that a captured value sits under the header cell its template names; a value under another column fails the match instead of being read under the wrong name.
+_Avoid_: position check (Generate's own position-doubt is a different thing), header check
+
+**Python TTP export**:
+A copy of a gottp template for Python TTP, with every gottp-only check removed and a warning for each.
+_Avoid_: TTP export (ambiguous with exporting results)
+
 **Catch-all capture**:
 A pattern that captures a whole line or arbitrary text without structure, which matches every line and so defeats the unmatched-line check.
 _Avoid_: wildcard line
