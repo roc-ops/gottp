@@ -696,3 +696,52 @@ func TestYANGLiteralEntryReview4_812(t *testing.T) {
 	)
 	runLE812(t, cases)
 }
+
+// #812 review round 5.
+//
+//	N5. A key no group saved at is judged only by the groups that saved
+//	    below it, which went through it: a group elsewhere in the
+//	    template whose path has the captured text formatted at the same
+//	    index (another tree, another module, no input) does not make the
+//	    captured value opaque.
+func TestYANGLiteralEntryReview5_812(t *testing.T) {
+	var cases []klCase
+	nameBad := func(line string) string {
+		return "name Field 'name' value \"{{ x | upper }}\" does not match pattern 'e[0-9]+'; at 'top.ent.{{ x | upper }}'" + leAt + " @" + line
+	}
+	b1 := grp812("top.ent.{{ name }}", "lx:top/ent", "b {{ name }} {{ v | to_int }}")
+	u1 := grp812("top.ent.{{ q }}.sub.s0", "", "n {{ q | re(\".+\") }}\nc {{ m }} {{ v | to_int }}")
+	b2 := grp812("top.ent.{{ name }}.sub.{{ id }}", "lx:top/ent/sub", "b {{ name }} {{ id }} {{ m }}")
+	u2 := grp812("top.ent.{{ q }}.sub.{{ id }}.deep.k0", "", "n {{ q | re(\".+\") }} {{ id }}\nd {{ v | to_int }}")
+	u4 := grp812("top.ent.e1.sub.{{ q }}.deep.k0", "", "n {{ q | re(\".+\") }}\nd {{ v | to_int }}")
+	for _, d := range []struct{ name, g, in string }{
+		{"no other group", "", ""},
+		{"another tree", grp812("other.foo.{{ x | upper }}.y", "", "z {{ zz }}"), "z zz\n"},
+		{"another tree, no input", grp812("other.foo.{{ x | upper }}.y", "", "z {{ zz }}"), ""},
+	} {
+		j := func(gs ...string) string {
+			var o []string
+			for _, g := range gs {
+				if g != "" {
+					o = append(o, g)
+				}
+			}
+			return strings.Join(o, "\n")
+		}
+		g1, g2 := "E top.ent.{{ name }} ", "E top.ent.{{ name }}.sub.{{ id }} "
+		cases = append(cases,
+			klCase{"N5 one level: " + d.name, j(b1, u1, d.g), "b e1 5\nn {{ x | upper }}\nc mm 5\n" + d.in, []string{g1 + nameBad("Default_Input:2")}},
+			klCase{"N5 one level, the deeper group first: " + d.name, j(u1, b1, d.g), "n {{ x | upper }}\nc mm 5\nb e1 5\n" + d.in, []string{g1 + nameBad("Default_Input:1")}},
+			klCase{"N5 one level, valid: " + d.name, j(b1, u1, d.g), "b e1 5\nn e2\nc mm 5\n" + d.in, nil},
+			klCase{"N5 above a nested list: " + d.name, j(b2, u2, d.g), "b e1 s1 mm\nn {{ x | upper }} s1\nd 5\n" + d.in,
+				[]string{g2 + "m Required field 'm' is missing; at 'top.ent.{{ x | upper }}.sub.s1'", g2 + nameBad("Default_Input:2")}},
+		)
+		if d.g != "" {
+			d4 := grp812("o.p.q.r.{{ x | upper }}.y", "", "z {{ zz }}")
+			cases = append(cases, klCase{"N5 at the nested key: " + d.name, j(b2, u4, d4), "b e1 s1 mm\nn {{ x | upper }}\nd 5\n" + d.in,
+				[]string{g2 + "id Field 'id' value \"{{ x | upper }}\" does not match pattern 's[0-9]+'; at 'top.ent.e1.sub.{{ x | upper }}'" + leAt + " @Default_Input:2",
+					g2 + "m Required field 'm' is missing; at 'top.ent.e1.sub.{{ x | upper }}'"}})
+		}
+	}
+	runLE812(t, cases)
+}

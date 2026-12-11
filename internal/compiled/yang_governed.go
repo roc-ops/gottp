@@ -2559,7 +2559,7 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 // (or, when none did, the dict at the key) is formatted and k's text is that segment's.
 // A key a plain segment made holds a captured value, which is checked
 // whatever its text. When no group saved there, the path that made the
-// key is gg's own.
+// key is gg's own, or that of a group that saved below the entries.
 func (r *Runtime) madeByFormatted(w *yangWrites, gg *govGroup, entries []map[string]interface{}, k ownKeyAt, i int) bool {
 	if i < 0 {
 		return false
@@ -2592,20 +2592,37 @@ func (r *Runtime) madeByFormatted(w *yangWrites, gg *govGroup, entries []map[str
 			return true
 		}
 		// No group saved at the key: a path through it made it (a
-		// deeper group's, top.ent.{{ q | upper }}.sub.…), the one whose
-		// formatted segment there is its text (#812 review 4).
-		for _, p := range r.yangAllFull {
-			var segs []string
-			for _, seg := range p.path {
-				if t := strings.TrimRight(seg, "*"); t != "_" {
-					segs = append(segs, t)
+		// deeper group's, top.ent.{{ q | upper }}.sub.…). Only the groups
+		// that saved below these entries went through the key; a group
+		// elsewhere in the template with the same formatted text at i
+		// did not make it (#812 review 5).
+		seen := map[uintptr]bool{}
+		var below func(v interface{})
+		below = func(v interface{}) {
+			switch x := v.(type) {
+			case map[string]interface{}:
+				if seen[mapID(x)] {
+					return
+				}
+				seen[mapID(x)] = true
+				saversOf([]map[string]interface{}{x})
+				for _, c := range x {
+					below(c)
+				}
+			case []interface{}:
+				for _, c := range x {
+					below(c)
 				}
 			}
-			if i < len(segs)-1 && opaqueSeg(segs[i]) && segs[i] == k.key {
-				return true
+		}
+		for _, e := range entries {
+			for _, c := range r.canonOf(e) {
+				below(c)
 			}
 		}
-		return false
+		if len(savers) == 0 {
+			return false
+		}
 	}
 	for _, p := range r.yangAllFull {
 		if !savers[p.g] {
