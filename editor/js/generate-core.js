@@ -220,7 +220,12 @@
     //    rule jointed at its "|", is its header (n_1, n_2), kept off the
     //    rows by a whole-word exclude; left unmatched when the same rule
     //    runs between the rows below, or no column can keep it off (#810).
-    const GENERATOR_VERSION = 'generate-core/40';
+    // 41: a numbered header's void line is exact ({{ _start_ | _exact_
+    //    }}), reading only its own digits, and an all-number header's
+    //    rows are kept off by a column that reads no number: an unseen
+    //    row of numbers ("| 1 | 5 |") is left unmatched, never ignored
+    //    (#820).
+    const GENERATOR_VERSION = 'generate-core/41';
 
     // ------------------------------------------------------------ samples
 
@@ -4883,6 +4888,13 @@
             back.add(t.block);
             voids.delete(t.header[0]);
         });
+        // A numbered header's void line reads only its own text (#820):
+        // TTP reads a digit in a line's text as any number, so "| 1 | 2 |"
+        // would read "| 1 | 5 |" on unseen input, a row dropped while gate
+        // 1 passes. {{ _start_ | _exact_ }} keeps its digits literal in
+        // gottp and Python TTP; such a row is then left unmatched (loud).
+        // (By text: a void line of the same text elsewhere is exact too.)
+        ctx.exactVoids = new Set(insts.filter(t => t.numbered && voids.get(t.header[0]) === 'header').map(t => t.header[0].indent + t.header[0].body));
         // (Their rows are left unmatched; frames and headers stay void.)
         back.forEach(block => block.forEach(L => first.delete(L)));
         if (taken.size === 0) {
@@ -4962,19 +4974,31 @@
      * header cell is one word and whose capture (pipeCapture, of rows) is
      * one word of a character class (wordShape), so it can read every
      * word but that header cell (a whole-word exclude, #688). A word cell
-     * ("Slot") first, as placeExcludes would take, then a number. -1 when
-     * there is none: a template line sees no frames, so the header row
-     * would be read as a row.
+     * ("Slot") first, as placeExcludes would take. With none (every cell
+     * a number), a number column whose capture is a plain word and whose
+     * values all hold a character other than a digit or "." ("up"): its
+     * capture reads no number at all (PIPE_NO_NUMBER, #820), so a row of
+     * numbers ("| 4 | 5 |" or "| 1 | 5 |" under "| 1 | 2 |"), header or
+     * data as far as a template line can tell, is left unmatched (loud),
+     * never read as data or ignored. -1 when there is none: a template
+     * line sees no frames, so the header row would be read as a row.
      */
     function numberedGuard(header, rows) {
         const cells = header.pipeRow.cells;
-        const ok = q => /^\S+$/.test(cells[q].value) && !!wordShape(pipeCapture('x', rows.map(L => (L.pipeRow.cells[q] ? L.pipeRow.cells[q].value : '')).filter(Boolean)));
+        const valsOf = q => rows.map(L => (L.pipeRow.cells[q] ? L.pipeRow.cells[q].value : '')).filter(Boolean);
+        const ok = q => /^\S+$/.test(cells[q].value) && !!wordShape(pipeCapture('x', valsOf(q)));
         const qs = cells.map((c, q) => q);
         const word = qs.find(q => !/^-?\d+(?:\.\d+)?$/.test(cells[q].value) && ok(q));
         if (word !== undefined) return word;
-        const num = qs.find(q => /^-?\d+(?:\.\d+)?$/.test(cells[q].value) && ok(q));
+        const noNumber = q => pipeCapture('x', valsOf(q)).re === PIPE_WORD && valsOf(q).every(v => PIPE_NO_NUMBER_RE.test(v));
+        const num = qs.find(q => /^-?\d+(?:\.\d+)?$/.test(cells[q].value) && noNumber(q));
         return num === undefined ? -1 : num;
     }
+
+    // A "|" cell's word that is no number: it holds a character other than
+    // a digit or "." (#820, numberedGuard).
+    const PIPE_NO_NUMBER = '[^\\s\\x7c]*[^\\s\\x7c\\d.][^\\s\\x7c]*';
+    const PIPE_NO_NUMBER_RE = new RegExp(`^(?:${PIPE_NO_NUMBER})$`);
 
     /**
      * pipeGroup is the group of one "|" table (pipeTables, #600.4), built
@@ -5080,7 +5104,10 @@
         // column that reads every word but its number, #810.)
         if (t.instances[0].numbered) {
             const q = numberedGuard(bottom, rows);
-            if (q >= 0) addExclude(parts[q], cellOf(bottom, q));
+            // (A number column reads no number, #820; a word column every
+            // word but its header word.)
+            if (q >= 0 && /^-?\d+(?:\.\d+)?$/.test(cellOf(bottom, q))) parts[q].re = PIPE_NO_NUMBER;
+            else if (q >= 0) addExclude(parts[q], cellOf(bottom, q));
         }
         rows.forEach(L => {
             const cs = L.pipeRow.cells;
@@ -6103,7 +6130,8 @@
             // reads a template line starting "##" as a comment, #597.7.)
             const parts = L.tokens.map((t, k) => (UNSAFE.test(t.text) || (k === 0 && COMMENT_LEAD.test(t.text)) ? ignoreLiteral(t.text) : xmlText(t.text)));
             if (parts.some(p => p === null)) return;
-            text = `${L.indent}${parts.join(' ')} {{ _start_ }}`;
+            const exact = ctx.exactVoids && ctx.exactVoids.has(L.indent + L.body) ? ' | _exact_' : '';
+            text = `${L.indent}${parts.join(' ')} {{ _start_${exact} }}`;
         }
         if (!ctx.voids.has(text)) {
             ctx.voids.set(text, true);
@@ -9953,10 +9981,12 @@
             const text = ctx.voidTextOf && ctx.voidTextOf.get(L);
             if (!text || seen.has(text) || !ctx.voids.has(text)) return;
             seen.add(text);
-            const sep = !text.endsWith('{{ _start_ }}');
+            const sep = !/\{\{ _start_(?: \| _exact_)? \}\}$/.test(text);
+            // (An _exact_ line's digits are literal, #820.)
+            const exact = text.endsWith('{{ _start_ | _exact_ }}');
             const parts = L.tokens.map(t => {
                 if (sep) return { name: '_ignore', type: 're', re: sepRegex(t.text).replace(/\\\\/g, '\\') };
-                if (/\d/.test(t.text) && !UNSAFE.test(t.text)) return { name: '_ignore', type: 're', re: t.text.replace(/\d+|\D+/g, x => (/\d/.test(x) ? '\\d+' : esc(x))) };
+                if (/\d/.test(t.text) && !UNSAFE.test(t.text) && !exact) return { name: '_ignore', type: 're', re: t.text.replace(/\d+|\D+/g, x => (/\d/.test(x) ? '\\d+' : esc(x))) };
                 return { lit: t.text };
             });
             out.push({ tl: { indent: L.indent, parts, src: [] }, g: VOID_GROUP, text });

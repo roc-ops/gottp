@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- **Generate: a numbered `|` header line no longer ignores rows of unseen input (`generate-core/41`)** ([#820](https://github.com/roc-ops/gottp/issues/820)). A template made from a table with a header of numbers (`| 1 | 2 |`, `| Slot | 1 | 2 |`) wrote that header as a void line in which TTP reads each digit as any number, so on input the template wasn't made from, a row such as `| 1 | 5 |`, `| 1 | 5 | 6 |` or `| Slot | 6 | 7 |` matched only that line: it was dropped while gate 1 passed (a table whose only row was `| 1 | 5 | 6 |` gave `{}`). The header line is now `| 1 | 2 | {{ _start_ | _exact_ }}`, which gottp and Python TTP read with literal digits, so it ignores only its own text, and such a row is left unmatched (gate 1 fails). Under a header of numbers only, the column that keeps the header row off now reads no number at all (it read every word but the header's), so any other row of numbers (`| 4 | 5 |`) stays unmatched as it was on `generate-core/40` (a double match), never read as data; a table with a number in each column under a header number is left unmatched. No corpus template changes.
+
 ## [v0.4.1] - 2026-12-10
 
 A fixes-only release. Source maps (and gate 1) no longer slow down quadratically on records whose child lists grow, gate 2 checks more literal list entries and counts, and the Generate heuristic (now `generate-core/40`) gives fewer templates that pass gate 1 with a value under the wrong name: those now fail gate 1 instead. No template or API changes.
