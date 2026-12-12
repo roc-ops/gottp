@@ -263,6 +263,18 @@ Some common match variable functions:
 - **`set(value)`**: set a variable without capturing it.
 - **`record(name)`**: save a value for later groups.
 - **`count`**, **`joinmatches`**, **`contains`**, **`exclude`**, **`equal`**, **`lookup`**, **`macro`**: see the reference.
+- **`column("HDR")`** (gottp extension, [#836](https://github.com/roc-ops/gottp/issues/836)): the value must sit under header cell `HDR` of the nearest header line above it, or the template line doesn't match, as when `contains` fails. Use it on tables whose rows leave cells empty, where word order alone would put a value under the wrong column's name:
+
+  ```
+  <group name="ports*">
+  {{ port | _start_ | column("Port") }} {{ vlan | column("VLAN") }} {{ state | column("State") }}
+  {{ port | _start_ | column("Port") }} {{ state | column("State") }}
+  </group>
+  ```
+
+  Positions count characters after expanding tabs to 8-column stops. A value passes when it overlaps its header's text and no other header's or word's text of the header line, not even by a character (a value wider than its header may fill the gaps beside it); one that runs under a neighbouring header's text fails, so its row is an unmatched line. A header line is the nearest line above (within the parent record, for a nested group) holding, as whole words, every header that some template line of the group names; when it lacks one this template line names, when there is none, or when a header is written twice, the line doesn't match. Known limits: a later table's header replaces the earlier one only when it holds every header name of at least one column line's set; a header with some but not all of a set (`Name` but not `Status`), or none of the group's checked names (no line's full header set), doesn't, so its header line and rows are read against the earlier one, as without `column`; a data row that holds, as whole words, every header name of any column line of the group, a sibling line's set included (a description word `Speed` when another line checks `column("Speed")`), becomes the header line for the whole group, so that row and the rows below it fail (unmatched lines) until the next real header line, unless their values happen to sit under its words; Generate ([#838](https://github.com/roc-ops/gottp/issues/838)) never pins a header whose name shows up as a whole word in a data row of its samples, and leaves that table's rows in doubt (gate 1 fails); and where several `_start_` lines match the first record's line the last one is taken (as in TTP), so a failing column check there drops the record. Python TTP has no `column`, so such a template runs as meant in gottp only. See the reference for the full rules.
+
+  The editor's ✨ Generate adds `column` itself (since `generate-core/44`, [#838](https://github.com/roc-ops/gottp/issues/838)) to tables whose rows leave cells empty, where word order can't tell the columns apart. It writes each pinned line as a list group of its own, all with the table's name, so the records come in group order (every row the first line reads, then the next line's), not in input order. It doesn't pin a table of `|` cells. The Python TTP export removes `column` and warns per variable, and once more when same-named groups are left: without `column` each of them reads the others' rows, so Python TTP returns those rows more than once, with values under another column's name.
 
 The full list, with GoTTP's differences, is in `docs/source/Match Variables/Functions.rst`. Group functions are in `docs/source/Groups/Functions.rst`.
 
@@ -740,6 +752,18 @@ The `examples/` directory has complete programs:
 - `macro/`: a match variable macro and a group macro
 - `serialize/`: saving and loading a compiled template
 - `python-api/`: the Python-style API
+
+## Exporting a template for Python TTP
+
+A template that uses gottp-only checks (`column("HDR")`, a group's `yang=` binding) doesn't run as meant in Python TTP: it logs `match variable function 'column' failed` and keeps the value unchecked, or stops on `yang=`. `gottp export ttp` writes the copy Python TTP runs, with each of those removed and every other byte kept:
+
+```
+gottp export ttp show_lldp.ttp > show_lldp_python.ttp
+gottp export ttp --out /tmp/arp.ttp example-os/show_arp/default
+gottp export ttp example-os/commands/show-arp/templates/1
+```
+
+`{{ x | column("A") | upper }}` becomes `{{ x | upper }}`. Each removal is a warning on stderr naming the template line, the variable or group and the header or binding, and the command still exits 0: the warnings say what Python TTP won't check. A template with nothing to remove is written unchanged, with no warning. Every `column()` call is removed, one a custom function replaces too, since the export can't see the compile or parse options (a variable *named* `column`, and comment text, are left alone). Without the check a header line can be read as a record, and a value under one column can be read under another's name, so type the first column of such a line or give each table its own group. The export runs nothing and reads no file: `<output>`, returners, `<input url>` and `validate_yangson` are kept as written, and an `<extend>` is kept with a warning, since a `column()` the extended template brings in is still there (export that template too; a template with an `<extend>` or a `<vars include>` and any `chain()` is refused, since the file may define or redefine the chained variable with a `column()`). A `column()` in a `<vars>` value, or in an item of a list value, is kept, with a warning: remove it by hand. The editor's **File → Export Python TTP template…** does the same and lists the warnings. Go code calls `parser.ExportTTP(template)`. Details: [docs/PARSER_LIBRARY.md](PARSER_LIBRARY.md#the-python-ttp-export).
 
 ## Migration from Python TTP
 

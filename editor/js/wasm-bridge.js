@@ -518,6 +518,23 @@ class GottpWasmBridge {
         }
     }
 
+    /**
+     * The template as Python TTP runs it (gottp export ttp): every
+     * gottp-only column() and yang= removed. Resolves to { template,
+     * warnings }, each warning { line, kind, name, values, message };
+     * rejects with the engine's error.
+     */
+    async exportTTP(templateText) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        const resultObj = this.jsValueToObject(this.gottp.exportTTP(templateText));
+        if (resultObj.error) {
+            throw new Error(resultObj.error);
+        }
+        return { template: resultObj.result, warnings: JSON.parse(resultObj.warnings) };
+    }
+
     async formatJSON(dataJSON) {
         if (!this.initialized) {
             await this.init();

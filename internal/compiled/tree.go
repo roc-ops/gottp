@@ -495,8 +495,35 @@ func (t *treeRun) rank(m *patternMatch) int {
 // endT) (DATATEXT offsets) and returns them.
 func (t *treeRun) matchIn(tg *treeGroup, pi, startT, endT int) []patternMatch {
 	n := len(t.matches)
-	t.matches = t.r.matchPattern(tg.cg, pi, tg.asm.id, t.in, startT-1, endT-1, t.vars, t.obs != nil, nil, t.matches)
+	var scope func(int) int
+	if tg.parent != nil && tg.cg.Patterns[pi].ColumnHeaders != nil {
+		scope = t.recordScope(tg.parent, startT-1)
+	}
+	t.matches = t.r.matchPattern(tg.cg, pi, tg.asm.id, t.in, startT-1, endT-1, t.vars, t.obs != nil, nil, scope, t.matches)
 	return t.matches[n:]
+}
+
+// recordScope is the column() scope of a child of parent (ADR 0007): the
+// lines of the parent record a value is in. That record starts at the
+// nearest start match of parent at or above the value, and the region
+// the child reads starts at lo (an input offset). A rejected start match
+// counts too: the scope is never wider than the record.
+func (t *treeRun) recordScope(parent *treeGroup, lo int) func(int) int {
+	var starts []int
+	for i := range t.matches {
+		m := &t.matches[i]
+		if m.group == parent.asm.id && slices.Contains(parent.start, m.patternIdx) {
+			starts = append(starts, m.spanStart)
+		}
+	}
+	sort.Ints(starts)
+	return func(off int) int {
+		i := sort.SearchInts(starts, off+1) - 1
+		if i >= 0 && starts[i] > lo {
+			return starts[i]
+		}
+		return max(lo, 0)
+	}
 }
 
 // runRe ports run_re for tg on the region [start, end) of DATATEXT.

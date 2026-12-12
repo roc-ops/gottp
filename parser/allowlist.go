@@ -73,6 +73,16 @@ type Allowlist struct {
 	//	ignored-header-text  a literal argument on a data-group variable,
 	//	                     whose text is in a line a void group of the
 	//	                     same template ignores in at least one sample
+	//	                     (exclude: no regex metacharacter; column,
+	//	                     version 5: a header text, matched as plain
+	//	                     text, so "Age (sec)" is fine, with no tab or
+	//	                     line break, no space at either end and no two
+	//	                     spaces in a row)
+	//
+	// column("HDR") (version 5, #836) is gottp only: the value must sit
+	// under header cell HDR of the nearest header line above it, or its
+	// template line doesn't match (ADR 0007). Python TTP has no column
+	// function, so a parser that uses it runs in gottp only.
 	Conditions map[string]string `json:"conditions"`
 }
 

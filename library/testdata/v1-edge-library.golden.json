@@ -73,7 +73,7 @@
           "command_stem": "show-arp"
         },
         "passed": true,
-        "allowlist_version": 4,
+        "allowlist_version": 5,
         "failures": [],
         "warnings": [],
         "samples": [

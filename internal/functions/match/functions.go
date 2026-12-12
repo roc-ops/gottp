@@ -60,12 +60,23 @@ func (r *Registry) registerBuiltins() {
 	r.Register("join", join)
 	r.Register("IP", ip)
 	r.Register("mac_eui", macEUI)
+	// column("HDR") is gottp's column check (ADR 0007), which the parse
+	// runtime runs: it needs the value's place in its line.
+	r.Register("column", column)
 
 	// Register additional functions
 	r.registerMoreFunctions()
 
 	// Register condition functions
 	r.RegisterConditionFunctions()
+}
+
+// column stands for gottp's column check in the registry, so the name is
+// a known match function. The parse runtime runs the check itself
+// (internal/compiled, ADR 0007) and never calls this; a caller that does
+// gets an error, never an unchecked value.
+func column(value interface{}, args []string, kwargs map[string]interface{}) (interface{}, error) {
+	return nil, fmt.Errorf("column() is checked by the parse runtime, which needs the value's place in its line")
 }
 
 // join is TTP's join(data, char) (ttp/match/string.py): a list is joined

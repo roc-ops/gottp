@@ -232,7 +232,7 @@
     //    cell: a row's line has exactly the partners it fills, the split
     //    lines are judged with kinds set aside, and a line holding some
     //    of the partners between its ends but not all is in doubt (#815).
-    const GENERATOR_VERSION = 'generate-core/43';
+    const GENERATOR_VERSION = 'generate-core/44';
 
     // ------------------------------------------------------------ samples
 
@@ -2357,7 +2357,7 @@
             });
             return { line: r, cells };
         });
-        return { names: cols.map(c => c.name), rows: cellRows };
+        return { names: cols.map(c => c.name), rows: cellRows, heads: headers.length === 1 ? cols.map(c => (c.words || []).join(' ')) : null };
     }
 
     /**
@@ -2883,7 +2883,9 @@
             const unsure = doubt.get(i);
             return { line: r, cells, doubt: doubt.has(i), unsure: unsure ? new Set([...unsure].map(k => cols[k].name)) : null };
         });
-        return { names: cols.map(c => c.name), rows: cellRows, wide };
+        // (heads: each column's header words, one space apart, for a
+        // column() check, #838.)
+        return { names: cols.map(c => c.name), rows: cellRows, wide, heads: cols.map(c => c.words.join(' ')) };
     }
 
     // ------------------------------------------------------ template model
@@ -2927,6 +2929,8 @@
             let s = `${pre}{{ ${p.name}${cap}`;
             // One exclude() per word (#590): a capture may drop several headers.
             if (p.notVar === undefined) (p.exclude || []).forEach(w => (s += ` | exclude("${w}")`));
+            // (gottp's column check, #838: pinColumns'.)
+            if (p.column) s += ` | column("${p.column}")`;
             if (p.lookup) s += ` | lookup("${p.lookup.table}", add_field="${p.lookup.field}")`;
             if (p.join) s += ' | joinmatches | to_list';
             if (p.start) s += ' | _start_';
@@ -4409,7 +4413,7 @@
      * collects the void lines (one void group at the top).
      */
     function buildHeuristic(samples) {
-        const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [] };
+        const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [], audits: [] };
         const all = samples.map(s => splitLines(s.text).map((raw, i) => lineInfo(raw, s.name, i)));
         undoDigitLabels(all);
         all.forEach(lines => lines.forEach(L => sampleLines.set(L, lines)));
@@ -7601,6 +7605,465 @@
         }
     }
 
+    // ------------------------------------------- column() pins (#838)
+
+    /** validHeader mirrors the engine's ValidColumnHeader, less what can't be written in column("…") plainly. */
+    const validHeader = h => !!h && h[0] !== ' ' && h[h.length - 1] !== ' ' && !/[\t\r\n"\\|<>&{}]/.test(h) && !h.includes('  ');
+
+    /**
+     * wholeWordAt is where header text h stands in line x as a whole word
+     * (set apart by a space or the line's ends), as the engine reads a
+     * header line (compiled/column.go): the indexes of x, a line with its
+     * tabs expanded.
+     */
+    function wholeWordAt(x, h) {
+        const out = [];
+        for (let i = x.indexOf(h); i >= 0; i = x.indexOf(h, i + 1)) {
+            const end = i + h.length;
+            if ((i === 0 || x[i - 1] === ' ') && (end === x.length || x[end] === ' ')) out.push(i);
+        }
+        return out;
+    }
+
+    /** runeCol is the display column of index i of an expanded line: characters before it. */
+    const runeCol = (x, i) => Array.from(x.slice(0, i)).length;
+
+    /**
+     * headerCellsOf mirrors the engine's readHeaderLine: line raw read as
+     * a header line of the header texts hs, {named: Map, others: [spans]},
+     * 'ambiguous', or null when it doesn't hold each as a whole word.
+     */
+    function headerCellsOf(raw, hs) {
+        const x = expandTabs(raw);
+        const named = new Map();
+        const covered = [];
+        for (const h of hs) {
+            const at = wholeWordAt(x, h);
+            if (at.length === 0) return null;
+            if (at.length > 1) return 'ambiguous';
+            const start = runeCol(x, at[0]);
+            named.set(h, { start, end: start + Array.from(h).length });
+            covered.push([at[0], at[0] + h.length]);
+        }
+        const others = [];
+        let col = 0;
+        let from = -1;
+        for (let i = 0; i < x.length;) {
+            const ch = String.fromCodePoint(x.codePointAt(i));
+            const inNamed = covered.some(([a, b]) => a <= i && i < b);
+            if (ch === ' ' || inNamed) {
+                if (from >= 0) others.push({ start: from, end: col });
+                from = -1;
+            } else if (from < 0) from = col;
+            col++;
+            i += ch.length;
+        }
+        if (from >= 0) others.push({ start: from, end: col });
+        return { named, others };
+    }
+
+    /**
+     * columnPass mirrors the engine's pass (ADR 0007, amended 2026-12-12):
+     * value span v sits under header h of cells when it overlaps h's cell
+     * and no other cell at all.
+     */
+    function columnPass(cells, h, v) {
+        if (overlap(v, cells.named.get(h)) < 1) return false;
+        for (const [n, c] of cells.named) if (n !== h && overlap(v, c) > 0) return false;
+        return cells.others.every(c => overlap(v, c) === 0);
+    }
+
+    /**
+     * headerAbove is the header line the engine finds for row i of lines
+     * (a sample's lines, each read by rawOf) for header texts hs: the
+     * cells of the nearest line above holding them all as whole words;
+     * null when row i holds them itself (it is a header), when no line
+     * above does, or when the nearest holds one twice. One forward pass
+     * per lines and header set, kept with lines: scanning up from each row
+     * made Generate quadratic in a table's rows (#838 review).
+     */
+    const headerIndex = new WeakMap();
+    function headerAbove(lines, i, hs, rawOf = x => x) {
+        let per = headerIndex.get(lines);
+        if (!per) headerIndex.set(lines, (per = new Map()));
+        const key = hs.join('\u0000');
+        let at = per.get(key);
+        if (!at) {
+            at = new Array(lines.length);
+            let cur = null;
+            for (let j = 0; j < lines.length; j++) {
+                const c = headerCellsOf(rawOf(lines[j]), hs);
+                at[j] = c ? null : cur;
+                if (c) cur = c;
+            }
+            per.set(key, at);
+        }
+        const c = at[i];
+        return !c || c === 'ambiguous' ? null : c;
+    }
+
+    /**
+     * captureSpans is where line tl's captures caps (simMatch's) stand in
+     * raw: per variable, {start, end} in display columns (tabs expanded),
+     * null for an empty capture, or null when a capture can't be placed.
+     */
+    function captureSpans(tl, raw, caps) {
+        const out = [];
+        let cur = 0;
+        let k = 0;
+        const space = c => c === undefined || c === ' ' || c === '\t';
+        for (const p of tl.parts) {
+            if (p.lit !== undefined) {
+                const i = raw.indexOf(p.lit, cur);
+                if (i < 0) return null;
+                cur = i + p.lit.length;
+                continue;
+            }
+            const c = String(caps[k++] === undefined ? '' : caps[k - 1]);
+            if (c === '') {
+                out.push(null);
+                continue;
+            }
+            let i = raw.indexOf(c, cur);
+            while (i >= 0 && !(space(raw[i - 1]) && space(raw[i + c.length]))) i = raw.indexOf(c, i + 1);
+            if (i < 0) return null;
+            const before = expandTabs(raw.slice(0, i));
+            const start = Array.from(before).length;
+            out.push({ start, end: Array.from(expandTabs(raw.slice(0, i + c.length))).length });
+            cur = i + c.length;
+        }
+        return out;
+    }
+
+    /**
+     * pinColumns gives the lines of a table whose rows the heuristic reads
+     * in doubt (positionDoubts) the engine's column("HDR") check (ADR 0007,
+     * #838): each variable of those lines must sit under its column's
+     * header, so a value never passes under another column's name, and a
+     * row a line can't read by position is left unmatched. Every variable
+     * of such a line is pinned, not only those of the columns in doubt: a
+     * value of a column not in doubt can still be read into a pinned
+     * column's neighbour once the pinned one moves, and gate 1 clears a
+     * row only when every value read from it was checked
+     * (positionFailures). Each pinned line is then a group of its own,
+     * named as its table's: in one group, TTP reads a table's first row
+     * by the last start line that matches it, and a column() that fails
+     * drops the row, with every row until one that line reads.
+     *
+     * A table is pinned only when it is checked to read right: every
+     * column has a header text the heuristic's void group ignores, once
+     * in each header line, and no data row of the samples holds a header
+     * text as a whole word (that row would be read as a header, ADR 0007's
+     * limit); and, simulated as the engine reads it, every row of the
+     * table is read by exactly one pinned line, by position, and no other
+     * sample line the table's lines read is lost. Otherwise the table is
+     * left as it was: its rows in doubt still fail position-doubt.
+     */
+    function pinColumns(ctx, groups, all) {
+        const doubtful = new Set(ctx.doubts.map(d => d.g));
+        const bySample = new Map(all.map(lines => [lines.length ? lines[0].sample : null, lines]));
+        const voided = new Set(ctx.voidLines.filter(L => ctx.voidTextOf && ctx.voids.has(ctx.voidTextOf.get(L))));
+        const families = new Map();
+        // A table in doubt, or one with a line of optional cells: such a
+        // line reads an unseen row with its value under another column
+        // as the column it saw (TTP reads any run of spaces as one gap,
+        // #815 item 2), so its values are checked by position too.
+        const optional = g => g.lines.some(tl => tl.parts.some(p => isVar(p) && p.opt));
+        // So does a line that skips a column between its first and last
+        // (a sparse column: "{{ name }} {{ tx_pkts }} {{ state }}" under
+        // NAME RX-PKTS TX-PKTS STATE reads an unseen RX-only row as tx_pkts).
+        const skips = g => g.pin && g.lines.some(tl => {
+            const order = [...g.pin.heads.keys()];
+            const at = [...new Set(tl.parts.filter(isVar).map(p => order.indexOf(g.pin.colOf.get(p.name))))];
+            if (at.some(k => k < 0)) return false;
+            return at.length > 1 && Math.max(...at) - Math.min(...at) + 1 > at.length;
+        });
+        // (Not every table: a table whose rows sit off their columns the
+        // same way is read in order by design, #513, and its values may lie
+        // under a neighbour's header with no doubt.)
+        groups.forEach(g => {
+            if (!g.pin || !(doubtful.has(g) || optional(g) || skips(g))) return;
+            if (!families.has(g.pin)) families.set(g.pin, []);
+        });
+        groups.forEach(g => g.pin && families.has(g.pin) && families.get(g.pin).push(g));
+        // (Within the simulation budget, #523: a table the budget runs out
+        // on is left as it was, unpinned, and its rows in doubt still fail
+        // position-doubt; so is every table after it.)
+        families.forEach((fam, pin) => {
+            let made = null;
+            try {
+                made = pinFamily(fam, pin, bySample, voided, all);
+                if (!made) auditFamily(ctx, fam, pin, bySample);
+            } catch (err) {
+                if (!(err instanceof BudgetExceeded)) throw err;
+                made = null;
+            }
+            if (!made) return;
+            // (Split into groups of one line after the names are
+            // settled, splitPinned.)
+            fam.forEach(g => {
+                g.lines = made.get(g);
+                g.pinned = true;
+            });
+        });
+    }
+
+    /**
+     * auditFamily marks, in a table pinColumns could not pin, the sample
+     * rows a line may read with a one-word value under another column's
+     * header (it fails the column rule the engine's column() applies, ADR
+     * 0007 as amended 2026-12-12, and overlaps another cell). Gate 1 checks the
+     * engine's own reading of each (auditFailures): a value it reads under
+     * another column's header is a guess, and the row fails gate 1 as a
+     * row in doubt (#815, #838). Each variable's part gets its header text
+     * (p.audit) for that check.
+     * (Positions and headers only; a value of several words may run under
+     * the next header and still be right, so only one-word values count.
+     * Lines of table cells only: a literal word ("in interface") is no
+     * column.)
+     */
+    function auditFamily(ctx, fam, pin, bySample) {
+        // (Where pinFamily left the table because a sample value touches a
+        // neighbour's header, the header texts it found, a derived one
+        // included, so that row is marked.)
+        const headOf = pin.touchedHeadOf || (p => {
+            const n = pin.colOf.get(p.name);
+            return n === undefined ? '' : pin.heads.get(n) || '';
+        });
+        fam.forEach(g => g.lines.forEach(tl => {
+            if (tl.pipe || tl.startIndicator || tl.parts.some(p => !isVar(p))) return;
+            const vars = tl.parts.filter(isVar);
+            const hs = [...new Set(vars.map(headOf))];
+            if (!vars.length || hs.some(h => !validHeader(h))) return;
+            vars.forEach(p => (p.audit = headOf(p)));
+            pin.rows.forEach(r => {
+                const L = r.line;
+                const caps = simKeep(tl, L.raw);
+                if (!caps) return;
+                const cells = headerAbove(bySample.get(L.sample) || [], L.index, hs, x => x.raw);
+                if (!cells) return;
+                const spans = captureSpans(tl, L.raw, caps);
+                if (!spans) return;
+                const off = vars.some((p, k) => {
+                    const v = String(caps[k] === undefined ? '' : caps[k]).trim();
+                    if (!spans[k] || v === '' || /\s/.test(v) || columnPass(cells, headOf(p), spans[k])) return false;
+                    // (Under no header at all, past its own ("S" right of
+                    // "Attrb"), a value is no other column's.)
+                    const other = [...cells.named].filter(([h]) => h !== headOf(p)).map(([, c]) => c).concat(cells.others);
+                    return other.some(c => overlap(spans[k], c) > 0);
+                });
+                if (off) ctx.audits.push({ L, g });
+            });
+        }));
+    }
+
+    /** splitPinned makes each line of a group pinColumns pinned a group of its own, of the same name, where the group stood. */
+    function splitPinned(groups) {
+        for (let i = 0; i < groups.length; i++) {
+            const g = groups[i];
+            if (!g.pinned || g.lines.length < 2) continue;
+            // (A line kept with the line it extends, pinFamily, in its group.)
+            const root = tl => (tl.pinWith && g.lines.includes(tl.pinWith) ? root(tl.pinWith) : tl);
+            const sets = new Map();
+            g.lines.forEach(tl => {
+                const r = root(tl);
+                if (!sets.has(r)) sets.set(r, []);
+                sets.get(r).push(tl);
+            });
+            if (sets.size < 2) continue;
+            const parts = [...sets.values()].map(lines => Object.assign(newGroup(g.name, g.list), { lines, names: g.names, pinned: true }));
+            groups.splice(i, 1, ...parts);
+            i += parts.length - 1;
+        }
+    }
+
+    function pinFamily(fam, pin, bySample, voided, all) {
+        if (fam.some(g => g.children.length)) return null;
+        // (No table of "|" cells, however its lines read them: as a pipe
+        // line, or the "|" marks as variables of their own ("{{ col1 }}
+        // {{ lane }} {{ col3 }}"). A header text can't hold a "|", and a
+        // cell's place there is its frame's, not its header word's.)
+        if (pin.headers.some(H => H && H.raw.includes('|')) || pin.rows.some(r => r.line.raw.includes('|'))) return null;
+        const lines = fam.flatMap(g => g.lines);
+        // Every variable of every line names a column with a header text.
+        const headOf0 = p => {
+            const n = pin.colOf.get(p.name);
+            return n === undefined ? '' : pin.heads.get(n) || '';
+        };
+        // (A column the heuristic found no header text for, its cells
+        // running under a neighbour's ("e0a1200" from NAME into RX-PKTS),
+        // takes the header word each of its sample values lies under most,
+        // the same in every row, as the engine would weigh it; the checks
+        // below still hold it to the column rule.)
+        const derived = new Map();
+        const taken = new Set([...pin.heads.values()].filter(validHeader));
+        const words = pin.headers.map(H => {
+            const x = expandTabs(H.raw);
+            const out = [];
+            for (const m of x.matchAll(/\S+/g)) {
+                const start = runeCol(x, m.index);
+                out.push({ w: m[0], start, end: start + Array.from(m[0]).length });
+            }
+            return out;
+        });
+        lines.forEach(tl => tl.parts.forEach(p => {
+            if (!isVar(p) || validHeader(headOf0(p)) || pin.colOf.get(p.name) === undefined || derived.has(p.name)) return;
+            let pick = null;
+            for (const r of pin.rows) {
+                for (const t of lines) {
+                    const caps = simKeep(t, r.line.raw);
+                    if (!caps) continue;
+                    const k = t.parts.filter(isVar).findIndex(q => q.name === p.name);
+                    if (k < 0) continue;
+                    const spans = captureSpans(t, r.line.raw, caps);
+                    if (!spans || !spans[k]) continue;
+                    const hi = pin.headers.indexOf(pin.headers.filter(H => H.sample === r.line.sample && H.index < r.line.index).pop());
+                    if (hi < 0) { pick = ''; continue; }
+                    const best = words[hi].map(w => [w.w, overlap(spans[k], w)]).sort((a, b) => b[1] - a[1]);
+                    const w = best.length && best[0][1] > 0 && !(best[1] && best[1][1] === best[0][1]) ? best[0][0] : '';
+                    pick = pick === null || pick === w ? w : '';
+                }
+            }
+            derived.set(p.name, pick && validHeader(pick) && !taken.has(pick) ? pick : '');
+        }));
+        const seenDerived = new Map();
+        derived.forEach((h, n) => h && seenDerived.set(h, (seenDerived.get(h) || 0) + 1));
+        const headOf = p => {
+            const h = headOf0(p);
+            if (validHeader(h)) return h;
+            const d = derived.get(p.name) || '';
+            return d && seenDerived.get(d) === 1 ? d : '';
+        };
+        const plain = p => !p.prefix && !p.suffix && !p.glue && !p.keyName && !p.join && !p.rest && !p.compound && !p.pipe;
+        // (One word each: a value of several words may be split elsewhere
+        // with each part still under a header of its own, "A Very Long |
+        // Description Here" under Name and Status, #816. Position proves
+        // the column of a word, not where a cell of words ends.)
+        // (A re() of one word: no space, "\\s" or "." outside a negated
+        // class such as "[^\\s\\d]".)
+        const spaced = re => / |\\s|(?:^|[^\\])\./.test(re.replace(/\\\\/g, '').replace(/\[\^[^\]]*\]/g, ''));
+        const oneWord = p => (multiWord(p.type) ? !!p.words && p.words[1] === 1 : p.type !== 're' || !spaced(p.re));
+        // (A variable with no header text of its own, a column of names
+        // merged across two headers ("rx_pkts_tx_pkts") or one whose cells
+        // run under no header, is left as it is; the line's others are
+        // pinned, and a line needs one.)
+        const pins = p => validHeader(headOf(p));
+        if (lines.some(tl => tl.pipe || tl.startIndicator || !tl.parts.some(p => isVar(p) && pins(p)) || !tl.parts.filter(isVar).every(p => plain(p) && (!pins(p) || oneWord(p))))) return null;
+        const used = new Set(lines.flatMap(tl => tl.parts.filter(p => isVar(p) && pins(p)).map(headOf)));
+        // Each header line is ignored by the void group, holds each header
+        // text once, as a whole word, and as written (allowlist v5's
+        // ignored-header-text).
+        if (pin.headers.some(H => !H || !voided.has(H) || [...used].some(h => !H.raw.includes(h) || wholeWordAt(expandTabs(H.raw), h).length !== 1))) return null;
+        // No row holds a header text as a whole word (ADR 0007's limit).
+        if (pin.rows.some(r => [...used].some(h => wholeWordAt(expandTabs(r.line.raw), h).length > 0))) return null;
+        // The pinned lines, the same text once.
+        const pinnedLine = tl => Object.assign({}, tl, { parts: tl.parts.map(p => (isVar(p) ? (pins(p) ? Object.assign({}, p, { column: headOf(p) }) : Object.assign({}, p)) : p)) });
+        const seen = new Set();
+        const made = new Map(fam.map(g => [g, []]));
+        const cand = [];
+        fam.forEach(g => g.lines.forEach(tl => {
+            const t = pinnedLine(tl);
+            const key = renderLine(t);
+            if (seen.has(key)) return;
+            seen.add(key);
+            made.get(g).push(t);
+            cand.push(t);
+        }));
+        // The header line of a row, as the engine finds it for a line's
+        // header texts (each pinned line its group's only set): the nearest
+        // line above holding them all. A row holding them is a header.
+        const headerFor = (L, hs) => headerAbove(bySample.get(L.sample) || [], L.index, hs, x => x.raw);
+        const reads = (tl, L) => {
+            const caps = simKeep(tl, L.raw);
+            if (!caps) return null;
+            const vars = tl.parts.filter(isVar);
+            const hs = [...new Set(vars.filter(p => p.column).map(p => p.column))];
+            const cells = headerFor(L, hs);
+            if (!cells) return null;
+            const spans = captureSpans(tl, L.raw, caps);
+            if (!spans) return undefined;
+            // (A sample's value touching a neighbour's header fails the
+            // engine's rule, so the table is left in doubt rather than
+            // pinned and failing its own samples: the audit, with the
+            // header texts found here, marks the row, auditFamily.)
+            if (!vars.every((p, k) => !p.column || spans[k] === null || columnPass(cells, p.column, spans[k]))) {
+                pin.touchedHeadOf = headOf;
+                return null;
+            }
+            const got = new Map();
+            vars.forEach((p, k) => {
+                const v = String(caps[k] === undefined ? '' : caps[k]).trim().replace(/\s+/g, ' ');
+                if (p.column) got.set(pin.colOf.get(p.name), v);
+            });
+            return got;
+        };
+        // A line that reads what another reads with an optional cell left
+        // empty ("name tx state" and "name rx? tx state"): the two read a
+        // row they both match alike, the same words as the same columns,
+        // so they stay one group (splitPinned) and the row is read once.
+        const varsOf = tl => tl.parts.filter(isVar);
+        const ownerOf = new Map();
+        made.forEach((ls, g) => ls.forEach(tl => ownerOf.set(tl, g)));
+        const extends_ = (a, b) => {
+            if (a === b || a.parts.length !== a.parts.filter(isVar).length || b.parts.length !== b.parts.filter(isVar).length) return false;
+            const va = varsOf(a), vb = varsOf(b);
+            if (va.length <= vb.length || ownerOf.get(a) !== ownerOf.get(b)) return false;
+            let i = 0;
+            for (const p of va) {
+                if (i < vb.length && vb[i].name === p.name) i++;
+                else if (!p.opt) return false;
+            }
+            return i === vb.length;
+        };
+        // (Lines kept as one group: those of one group joined by extends_.)
+        const up = new Map(cand.map(tl => [tl, tl]));
+        const find = tl => (up.get(tl) === tl ? tl : find(up.get(tl)));
+        const join = (a, b) => up.set(find(b), find(a));
+        cand.forEach(b => cand.forEach(a => extends_(a, b) && join(a, b)));
+        // The columns a line's unpinned variables may hold (none, or a
+        // merged name's).
+        const unpinnedCols = tl => new Set(tl.parts.filter(p => isVar(p) && !p.column).map(p => pin.colOf.get(p.name)).filter(n => n !== undefined));
+        // Every row of the table: read by one pinned line, as its cells
+        // (or alike by lines kept as one group).
+        const rowLines = new Set(pin.rows.map(r => r.line));
+        for (const r of pin.rows) {
+            const got = [];
+            for (const tl of cand) {
+                const x = reads(tl, r.line);
+                if (x === undefined) return null;
+                if (x) got.push({ tl, got: x });
+            }
+            // (Lines that read a row alike: only a line and one it extends,
+            // kept one group. Two others in one group could lose rows: TTP
+            // reads a group's first row by the last start line that matches
+            // it, and if its column() fails the row is dropped, with every
+            // row until one that line reads; in two groups both read it.)
+            const full = m => [...m].filter(([, v]) => v !== '');
+            const same = (a, b) => full(a).length === full(b).length && full(a).every(([n, v]) => b.get(n) === v);
+            if (!got.length || got.some(x => find(x.tl) !== find(got[0].tl) || !same(x.got, got[0].got))) return null;
+            // (The pinned columns of the line, as the row's cells; its
+            // other cells are read by the line's other variables, a merged
+            // name's or one with no header, and gate 1 checks those.)
+            const cellOf = n => (r.cells[n] || []).join(' ');
+            if ([...got[0].got].some(([n, v]) => cellOf(n) !== v)) return null;
+            const pinnedCols = new Set(got[0].got.keys());
+            if (Object.keys(r.cells).some(n => cellOf(n) !== '' && !pinnedCols.has(n) && validHeader(pin.heads.get(n) || '') && !unpinnedCols(got[0].tl).has(n))) return null;
+        }
+        cand.forEach(tl => {
+            if (find(tl) !== tl) tl.pinWith = find(tl);
+        });
+        // No other sample line that a line of the table read (a row of
+        // another table, unseen by these) may be read otherwise now: the
+        // table is left as it was.
+        for (const lines of all) {
+            for (const L of lines) {
+                if (rowLines.has(L) || voided.has(L) || pin.headers.includes(L) || L.kind === 'blank') continue;
+                if (lines.length > 0 && fam.some(g => g.lines.some(tl => simKeep(tl, L.raw)))) return null;
+            }
+        }
+        return made;
+    }
+
     /**
      * readingOf is what line tl reads from sample line raw: {name: value}
      * of its captures that hold a value, spaces collapsed, or null. A cell
@@ -7852,6 +8315,8 @@
         const columned = header && headerCells(header).length >= 2 && !sentences(header);
         const g = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
         if (ctx.doubts) mine.forEach(L => ctx.doubts.push({ L, g }));
+        // (Each variable's column, by its name, for pinColumns, #838.)
+        const colOf = new Map();
         // A headerless table united from runs of other shapes (#520) has
         // one set of columns per shape: each set's columns get their types,
         // literals and names from its own rows. A header's columns are one
@@ -8001,6 +8466,7 @@
                 }
                 if (w && w.pre) p.prefix = w.pre;
                 if (w && w.suf) p.suffix = w.suf;
+                colOf.set(p.name, n);
                 return p;
             });
             // (The mark of a marked row, markFlags, is captured glued
@@ -8150,6 +8616,7 @@
                     const multi = r.line.raw.includes(v.join(' ')) ? 'cell' : 'wide';
                     const p = { name: uniqueNameOnce(g, n), type: v.length > 1 ? multi : colType([tokType(v[0])]) };
                     if (v.length > 1) p.words = [v.length, v.length];
+                    colOf.set(p.name, n);
                     return p;
                 });
                 const tl = { indent: r.line.indent, parts, src: [r.line], rows: [r], cols: names };
@@ -8168,6 +8635,22 @@
         // (When every line is set apart, they are the group's own lines.)
         if (g.lines.length === 0) final.forEach(tl => g.lines.push(lineOut(tl)));
         if (g.lines.length > 1) g.lines.forEach(markStart);
+        // What pinColumns needs to check a value's column by its header
+        // (#838): each column's header text, the same in every instance's
+        // one-line header (else none), the header lines and every row.
+        if (header && !chunked && t.instances.every(it => !Array.isArray(it.headers) || it.headers.length === 1)) {
+            const heads = new Map();
+            cols.forEach(c => c.names.forEach((n, k) => {
+                const h = c.heads ? c.heads[k] : '';
+                heads.set(n, heads.has(n) && heads.get(n) !== h ? '' : h);
+            }));
+            g.pin = {
+                heads,
+                colOf,
+                headers: t.instances.map(it => (Array.isArray(it.headers) ? it.headers[0] : it.header)),
+                rows: cols.flatMap(c => c.rows).concat(doubted.map(d => d.r)),
+            };
+        }
         // (The other shapes' tables follow, each a group of its own.)
         const withRest = out => (rest.length ? [].concat(out, ...rest.map(sub => tableGroup(ctx, sub))) : out);
         if ((apart.size === 0 || apart.size === final.length) && own.length === 0) return withRest(g);
@@ -8176,6 +8659,7 @@
         // shifting in silence; so are the lines of rows in doubt (above).
         const g2 = newGroup(groupName(ctx, header ? plural(firstName) : 'rows'), true);
         g2.names = new Set(g.names);
+        g2.pin = g.pin;
         doubtIn(g2);
         if (apart.size !== final.length) final.filter(tl => apart.has(tl)).forEach(tl => g2.lines.push(lineOut(tl)));
         own.forEach(tl => g2.lines.push(Object.assign(lineOut(tl), { doubt: true })));
@@ -11532,6 +12016,35 @@
         while (DOUBTS.size > 8) DOUBTS.delete(DOUBTS.keys().next().value);
     }
 
+    /**
+     * rememberPins keeps, with a set of samples' rows in doubt, the
+     * variables pinColumns gave a column() check (#838): "name\u0000HDR"
+     * of each, by its final name.
+     */
+    function rememberPins(list, groups, audited) {
+        const pins = new Set();
+        const heads = new Map();
+        dataEntries(groups).forEach(({ tl }) => tl.parts.forEach(p => {
+            if (!isVar(p)) return;
+            if (p.column) pins.add(`${p.name}\u0000${p.column}`);
+            // (A name of two header texts is checked by neither.)
+            if (p.audit) heads.set(p.name, heads.has(p.name) && heads.get(p.name) !== p.audit ? '' : p.audit);
+        }));
+        const out = DOUBTS.get(doubtKey(list));
+        if (!out) return;
+        out.pins = pins;
+        const at = new Map(list.map((s, i) => [s.name, i]));
+        const seen = new Set();
+        out.audits = [];
+        (audited || []).forEach(L => {
+            const k = `${L.sample}|${L.index}`;
+            if (seen.has(k) || !at.has(L.sample)) return;
+            seen.add(k);
+            out.audits.push({ sample: at.get(L.sample), line: L.index + 1 });
+        });
+        out.auditHeads = heads;
+    }
+
     /** positionDoubts is the sample lines heuristicTemplate reads as rows in doubt, for these samples (#513). */
     function positionDoubts(samples) {
         const list = normalizeSamples(samples);
@@ -11580,6 +12093,7 @@
                 selfCheck(built.ctx, built.groups, built.all);
                 splitDoubts(built.ctx, built.groups);
                 built.tables = addLookups(built.ctx, built.groups, built.all);
+                pinColumns(built.ctx, built.groups, built.all);
             } catch (err) {
                 if (!(err instanceof BudgetExceeded)) throw err;
                 // Out of simulation steps: the same structure, built with
@@ -11602,9 +12116,12 @@
         });
         walk(groups);
         rememberDoubts(list, ctx.doubts.filter(d => kept.has(d.g)).map(d => d.L));
+        const audited = ctx.audits.filter(d => kept.has(d.g)).map(d => d.L);
         releaseSplitNames(groups);
         renameFunctionNames(groups);
         renameChildren(ctx, groups);
+        splitPinned(groups);
+        rememberPins(list, groups, audited);
         const out = [];
         renderLookups(built.tables || [], out);
         const notVars = notWordVars(groups);
@@ -11754,6 +12271,11 @@
         if (excluded.length) {
             notes.push(`- ${nameList(excluded)}: exclude() drops the record a header line the void group ignores would also make`);
         }
+        // (#838: column() pins, named by field only.)
+        const pinned = [...new Set(vars.filter(({ p }) => p.column).map(({ p }) => p.name))];
+        if (pinned.length) {
+            notes.push(`- ${nameList(pinned)}: column() reads ${pinned.length === 1 ? 'it' : 'each'} only under its own header cell, since word order can't tell those columns apart; a row no line reads that way is unmatched. gottp only: Python TTP's export drops column() and warns`);
+        }
         // (#688: a whole-word exclude is a <vars> regex, NOT_<WORD>.)
         const notVars = new Map();
         vars.filter(({ p }) => p.notVar).forEach(({ p }) => notVars.set(p.notVar, [...new Set([...(notVars.get(p.notVar) || []), p.name])]));
@@ -11874,7 +12396,27 @@
 
     /** countGroups counts a template's <group> tags, void ones included. */
     function countGroups(template) {
-        return (String(template).match(/<group[\s>]/g) || []).length;
+        // (Sibling groups of one opening tag, one right after the other, are
+        // one: Generate writes a pinned table one group per line, all of the
+        // table's name (splitPinned, #838), and the split is no more
+        // structure for rankCandidates' last tie-break.)
+        const text = String(template);
+        const stack = [];
+        const prev = [null];
+        let n = 0;
+        for (const m of text.matchAll(/<group(?=[\s>])[^>]*>|<\/group\s*>/g)) {
+            const d = stack.length;
+            if (m[0][1] === '/') {
+                const open = stack.pop();
+                if (open !== undefined) prev[stack.length] = { tag: open, end: m.index + m[0].length };
+                continue;
+            }
+            const p = prev[d];
+            if (!(p && p.tag === m[0] && /^\s*$/.test(text.slice(p.end, m.index)))) n++;
+            stack.push(m[0]);
+            prev[d + 1] = null;
+        }
+        return n;
     }
 
     /**
@@ -11903,17 +12445,81 @@
      * from the engine's source map (compileTemplate and parseTemplate);
      * an engine without them checks nothing.
      */
+    /**
+     * checkedRead: match m (a source map's) reads each of its variables
+     * with the column("HDR") check Generate gave that variable for these
+     * samples (pins, rememberPins'): on its template line, each variable
+     * it read holds column() of that header (#838). A model's template
+     * that pins otherwise is not taken on trust: its rows stay in doubt.
+     */
+    function checkedRead(m, tplLines, pins) {
+        if (!pins.size) return false;
+        const text = tplLines[(m.TemplateLine || 0) - 1];
+        if (!text) return false;
+        const exprs = new Map();
+        for (const x of text.matchAll(/\{\{\s*([^\s|}]+)(.*?)\}\}/g)) {
+            if (exprs.has(x[1])) return false;
+            exprs.set(x[1], x[2]);
+        }
+        return Object.keys(m.Variables || {}).every(n => {
+            const e = exprs.get(n);
+            const c = e && [...e.matchAll(/\|\s*column\("([^"]*)"\)/g)];
+            return !!c && c.length === 1 && pins.has(`${n}\u0000${c[0][1]}`);
+        });
+    }
+
+    /**
+     * offColumn: match m reads row raws[at] with a one-word value under
+     * another column's header than its own (auditFamily's p.audit), by the
+     * column rule of ADR 0007: the header is the nearest line above
+     * holding the match's header texts, and the value fails the rule
+     * (it touches another cell of it).
+     */
+    function offColumn(m, raws, at, heads) {
+        const vars = Object.entries(m.Variables || {});
+        if (!vars.length || vars.some(([n]) => !heads.get(n))) return false;
+        const hs = [...new Set(vars.map(([n]) => heads.get(n)))];
+        const raw = raws[at];
+        if (raw === undefined) return false;
+        const cells = headerAbove(raws, at, hs);
+        if (!cells) return false;
+        // (The source map's columns are byte offsets; a span is in display
+        // columns, tabs expanded to 8.)
+        const bytes = new TextEncoder().encode(raw);
+        const idx = b => new TextDecoder().decode(bytes.slice(0, b)).length;
+        const col = i => Array.from(expandTabs(raw.slice(0, i))).length;
+        return vars.some(([n, v]) => {
+            const a = idx(v.StartCol), b = idx(v.EndCol);
+            const text = raw.slice(a, b).trim();
+            if (text === '' || /\s/.test(text)) return false;
+            const span = { start: col(a), end: col(b) };
+            const h = heads.get(n);
+            if (columnPass(cells, h, span)) return false;
+            const other = [...cells.named].filter(([x]) => x !== h).map(([, c]) => c).concat(cells.others);
+            return other.some(c => overlap(span, c) > 0);
+        });
+    }
+
     async function positionFailures(engine, samples, template) {
         if (!engine || typeof engine.compileTemplate !== 'function' || typeof engine.parseTemplate !== 'function') return [];
         const out = [];
         try {
             const doubts = positionDoubts(samples);
-            if (doubts.length === 0) return [];
+            const audits = doubts.audits || [];
+            if (doubts.length === 0 && audits.length === 0) return [];
+            const pins = doubts.pins || new Set();
+            const tplLines = String(template).split('\n');
             const compiled = await engine.compileTemplate(template);
             const bySample = new Map();
+            const auditsOf = new Map();
             doubts.forEach(d => {
                 if (!bySample.has(d.sample)) bySample.set(d.sample, []);
                 bySample.get(d.sample).push(d.line);
+            });
+            audits.forEach(d => {
+                if (!bySample.has(d.sample)) bySample.set(d.sample, []);
+                if (!auditsOf.has(d.sample)) auditsOf.set(d.sample, new Set());
+                auditsOf.get(d.sample).add(d.line);
             });
             for (const [i, lines] of bySample) {
                 const s = samples[i];
@@ -11921,11 +12527,23 @@
                 const r = await engine.parseTemplate(compiled, JSON.stringify({ Default_Input: s.text }), null, null, null, true);
                 const inputs = (r && r.sourceMap && r.sourceMap.Inputs) || {};
                 const seen = new Map();
+                // (A row the engine reads with a value under another
+                // column's header, auditFamily's: in doubt as well.)
+                const raws = String(s.text).split('\n').map(x => x.replace(/\r$/, ''));
+                const off = auditsOf.get(i) || new Set();
+                Object.values(inputs).forEach(inp => (inp.Lines || []).forEach(L => {
+                    const n = L.LineNumber + 1;
+                    if (!off.has(n)) return;
+                    if ((L.Matches || []).some(m => offColumn(m, raws, L.LineNumber, doubts.auditHeads || new Map()))) lines.push(n);
+                }));
                 // (A match that captures nothing, a void group's, reads no
                 // value: the line is ignored, not guessed.)
                 Object.values(inputs).forEach(inp => (inp.Lines || []).forEach(L => {
                     const reads = (L.Matches || []).filter(m => Object.keys(m.Variables || {}).length > 0);
-                    if (reads.length) seen.set(L.LineNumber + 1, reads);
+                    // (A row every match reads with each value checked
+                    // under its column's header, as Generate pinned it,
+                    // is read by position: no guess, #838.)
+                    if (reads.length && !reads.every(m => checkedRead(m, tplLines, pins))) seen.set(L.LineNumber + 1, reads);
                 }));
                 const read = lines.filter(n => seen.has(n)).sort((a, b) => a - b);
                 if (read.length) {

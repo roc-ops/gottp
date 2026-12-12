@@ -47,6 +47,12 @@ func (e *Error) Is(target error) bool {
 type Policy struct {
 	// Enabled refuses every side effect.
 	Enabled bool
+	// Skip, when set, is called instead of each file read a template's
+	// text asks for as it is read (an <extend>, an include=), which is
+	// then skipped: the template is read as if the tag added nothing. Any
+	// other side effect is refused, as Enabled refuses it. For a caller
+	// that only analyses a template's own text (parser.ExportTTP).
+	Skip func(what string)
 	// what names the side effect in a refusal (see For).
 	what string
 }
@@ -61,7 +67,7 @@ func (p Policy) For(what string) Policy {
 // Check returns nil when p allows side effects, and the refusal (an
 // *Error) when it doesn't.
 func (p Policy) Check() error {
-	if !p.Enabled {
+	if !p.Enabled && p.Skip == nil {
 		return nil
 	}
 	what := p.what
@@ -69,6 +75,16 @@ func (p Policy) Check() error {
 		what = "the template causes a side effect"
 	}
 	return &Error{What: what}
+}
+
+// Skipping reports whether p skips the file read it names (Skip), after
+// telling Skip.
+func (p Policy) Skipping() bool {
+	if p.Skip == nil {
+		return false
+	}
+	p.Skip(p.what)
+	return true
 }
 
 // ReadFile is os.ReadFile.

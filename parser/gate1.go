@@ -524,7 +524,9 @@ func (g *gate1) allowlistStatic() {
 					switch {
 					case l.group.void:
 						g.breach(l, 0, "", "{{ %s }}: %s is allowed only on a data-group variable, not in a void group", v.text, fn)
-					case !args[i].oneQuotedString() || !literalText(args[i].c.Strs[0]):
+					case fn == pattern.ColumnFunction && !args[i].headerText(fn):
+						g.breach(l, 0, "", "{{ %s }}: %s needs one quoted header text argument: not empty, no tab or line break, no space at either end and no two spaces in a row", v.text, fn)
+					case !args[i].headerText(fn):
 						g.breach(l, 0, "", "{{ %s }}: %s needs one literal text argument, with no regex or wildcard", v.text, fn)
 					}
 				}
@@ -536,6 +538,21 @@ func (g *gate1) allowlistStatic() {
 // callArgs is one function call of a variable (nil c for a bare
 // indicator or {{ ignore }}).
 type callArgs struct{ c *call.Call }
+
+// headerText reports whether the call has the one argument the
+// ignored-header-text condition allows function fn: a quoted header text
+// for column() (pattern.ValidColumnHeader: matched as plain text, never as a
+// regex, so "Age (sec)" is fine), and a literal text with no regex
+// metacharacter for any other function.
+func (a *callArgs) headerText(fn string) bool {
+	if !a.oneQuotedString() {
+		return false
+	}
+	if fn == pattern.ColumnFunction {
+		return pattern.ValidColumnHeader(a.c.Strs[0])
+	}
+	return literalText(a.c.Strs[0])
+}
 
 // oneQuotedString reports whether the call has exactly one argument, a
 // quoted string.
@@ -916,9 +933,10 @@ func captured(matches []*compiled.MatchMapping, col int) bool {
 	return false
 }
 
-// excludeTexts lists the text of every exclude() the header exception
-// may allow (on a data-group variable, one literal text argument), in
-// template order; a breach of its form is reported elsewhere.
+// excludeTexts lists the text of every exclude() or column() the header
+// exception may allow (on a data-group variable, one literal text
+// argument), in template order; a breach of its form is reported
+// elsewhere.
 func (g *gate1) excludeTexts(fn func(l *tmplLine, v *tmplVar, name, text string)) {
 	g.eachLine(func(l *tmplLine) {
 		if l.group.void {
@@ -929,8 +947,7 @@ func (g *gate1) excludeTexts(fn func(l *tmplLine, v *tmplVar, name, text string)
 				if g.allow.Conditions[c.Name] != conditionIgnoredHeaderText {
 					continue
 				}
-				a := &callArgs{c}
-				if !a.oneQuotedString() || !literalText(c.Strs[0]) {
+				if !(&callArgs{c}).headerText(c.Name) {
 					continue // already a breach
 				}
 				fn(l, v, c.Name, c.Strs[0])
@@ -950,12 +967,16 @@ func (g *gate1) ignoredIn(sample, text string) bool {
 	return false
 }
 
-// excludeCondition checks the exclude exception: its text must be in a
-// line a void group ignores, in at least one sample.
+// excludeCondition checks the header exception of exclude() and column():
+// its text must be in a line a void group ignores, in at least one sample.
 func (g *gate1) excludeCondition() {
 	g.excludeTexts(func(l *tmplLine, v *tmplVar, name, text string) {
 		if !g.ignoredIn("", text) {
-			g.breach(l, 0, "", "{{ %s }}: %s(%q) is allowed only to drop a header a void group ignores, and no ignored line of any sample holds %q", v.text, name, text, text)
+			use := "drop"
+			if name == pattern.ColumnFunction {
+				use = "name"
+			}
+			g.breach(l, 0, "", "{{ %s }}: %s(%q) is allowed only to %s a header a void group ignores, and no ignored line of any sample holds %q", v.text, name, text, use, text)
 		}
 	})
 }
