@@ -31,7 +31,8 @@ import (
 // headers the template line names and of every other word of the line
 // (a run of characters other than spaces outside those spans). A value
 // passes when it overlaps its header's cell by at least one position and
-// no other cell by more. An empty capture passes.
+// no other cell at all, not even by as much (ADR 0007, amended
+// 2026-12-12). An empty capture passes.
 //
 // It fails when there is no header line in scope, when the header line
 // lacks the template line's set or is ambiguous for it, when the value's
@@ -68,17 +69,16 @@ func (h *headerCells) pass(hdr string, v colSpan) bool {
 	if !ok {
 		return false
 	}
-	own := v.overlap(cell)
-	if own < 1 {
+	if v.overlap(cell) < 1 {
 		return false
 	}
 	for name, c := range h.named {
-		if name != hdr && v.overlap(c) > own {
+		if name != hdr && v.overlap(c) > 0 {
 			return false
 		}
 	}
 	for _, c := range h.others {
-		if v.overlap(c) > own {
+		if v.overlap(c) > 0 {
 			return false
 		}
 	}

@@ -120,13 +120,32 @@ function loud(r, fail) {
     assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
 }
 
+/**
+ * right asserts gate 1 passes and every row reads right: each of the
+ * truth's rows is read, with each of its values under its own name and no
+ * value under another (#838: Generate's column() check on the columns it
+ * can't tell apart by word order).
+ */
+function right(r, truth, fail) {
+    assert.equal(r.gate1.passed, true, `gate 1 must pass: column() reads every row by position\n${fail}`);
+    assert.deepEqual(wrongValues(r, truth), [], fail);
+    const got = r.samples.flatMap(s => records(s.output));
+    truth.forEach(t => {
+        const o = got.find(x => x.name === t.name);
+        assert.ok(o, `row ${t.name} must be read\n${fail}`);
+        Object.entries(t).forEach(([k, v]) => assert.equal(String(o[k]), String(v), `${t.name}.${k}\n${fail}`));
+    });
+}
+
 const rxOnly = (cols, align = 'l', vals = ['12', '40']) => table('rx', cols, [['eth0', { 'RX-PKTS': vals[0] }, 'up'], ['eth1', { 'RX-PKTS': vals[1] }, 'down']], align);
 const txOnly = (cols, align = 'l', vals = ['7', '9']) => table('tx', cols, [['eth2', { 'TX-PKTS': vals[0] }, 'up'], ['eth3', { 'TX-PKTS': vals[1] }, 'down']], align);
 
-test('two spaces apart: RX-only rows in one sample, TX-only in the other, fail gate 1 (#801)', withEngine(async (t, bridge) => {
+test('two spaces apart: RX-only rows in one sample, TX-only in the other, read right with column() (#801, #838)', withEngine(async (t, bridge) => {
+    // (generate-core/43 failed gate 1 on position doubts here.)
     for (const align of ['l', 'r']) {
-        const { r, fail } = await run(bridge, [rxOnly(TWO, align), txOnly(TWO, align)]);
-        loud(r, fail);
+        const { tpl, r, truth, fail } = await run(bridge, [rxOnly(TWO, align), txOnly(TWO, align)]);
+        right(r, truth, fail);
+        assert.match(tpl, /column\("RX-PKTS"\)/, fail);
     }
 }));
 
@@ -142,18 +161,18 @@ test('one space before STATE: a TX value is never read as rx_pkts (#801 comment)
     if (right.r.gate1.passed) assert.deepEqual(wrongValues(right.r, right.truth), [], right.fail);
 }));
 
-test('one sample mixing RX-only and TX-only rows fails gate 1 (#801)', withEngine(async (t, bridge) => {
+test('one sample mixing RX-only and TX-only rows reads right with column() (#801, #838)', withEngine(async (t, bridge) => {
     const mixed = table('mixed', TWO, [
         ['eth0', { 'RX-PKTS': '12' }, 'up'],
         ['eth2', { 'TX-PKTS': '7' }, 'up'],
         ['eth1', { 'RX-PKTS': '40' }, 'down'],
         ['eth3', { 'TX-PKTS': '9' }, 'down'],
     ]);
-    const { r, fail } = await run(bridge, [mixed]);
-    loud(r, fail);
+    const { r, truth, fail } = await run(bridge, [mixed]);
+    right(r, truth, fail);
 }));
 
-test('three sparse columns, one filled per row, fail gate 1 (#801)', withEngine(async (t, bridge) => {
+test('three sparse columns, one filled per row, read right with column() (#801, #838)', withEngine(async (t, bridge) => {
     const three = table('three', THREE, [
         ['eth0', { 'RX-PKTS': '12' }, 'up'],
         ['eth1', { 'TX-PKTS': '7' }, 'down'],
@@ -162,8 +181,8 @@ test('three sparse columns, one filled per row, fail gate 1 (#801)', withEngine(
         ['eth4', { 'TX-PKTS': '9' }, 'down'],
         ['eth5', { DROPS: '5' }, 'up'],
     ]);
-    const { r, fail } = await run(bridge, [three]);
-    loud(r, fail);
+    const { r, truth, fail } = await run(bridge, [three]);
+    right(r, truth, fail);
 }));
 
 test('rows with both columns filled beside RX-only and TX-only rows: no TX value passes as rx_pkts (#801)', withEngine(async (t, bridge) => {
@@ -214,14 +233,17 @@ test('one sparse column passes with each value under its own name (#801 guard)',
     assert.deepEqual(wrongValues(r, truth), [], fail);
 }));
 
-test('two sparse columns of different value kinds fail gate 1: kinds never keep them apart (#815; a #801 guard before)', withEngine(async (t, bridge) => {
+test('two sparse columns of different value kinds read right by position, never by kinds (#815, #838; a #801 guard before)', withEngine(async (t, bridge) => {
     // On generate-core/41 one line with both cells optional read these
     // rows right by their kinds alone, and an unseen "-" under RX-PKTS as
-    // tx_pkts (#814's leftover, a case of #815 item 2).
+    // tx_pkts (#814's leftover, a case of #815 item 2); generate-core/43
+    // failed gate 1 on position doubts.
     const a = table('a', TWO, [['eth0', { 'RX-PKTS': '12' }, 'up'], ['eth1', { 'RX-PKTS': '40' }, 'down']]);
     const b = table('b', TWO, [['eth2', { 'TX-PKTS': 'auto' }, 'up'], ['eth3', { 'TX-PKTS': 'fixed' }, 'down']]);
-    const { r, fail } = await run(bridge, [a, b]);
-    loud(r, fail);
+    const { tpl, r, truth, fail } = await run(bridge, [a, b]);
+    right(r, truth, fail);
+    const H = header(TWO);
+    assert.deepEqual(await unseenRead(bridge, tpl, `${H}\n${row(TWO, ['eth7', '-', null, 'up'])}\n${row(TWO, ['eth8', null, 'auto', 'up'])}\n`, [{ name: 'eth7', rx_pkts: '-', state: 'up' }, { name: 'eth8', tx_pkts: 'auto', state: 'up' }]), [], fail);
 }));
 
 // Review of #814: the one-space fixes must leave dense tables alone, and
@@ -305,19 +327,23 @@ function safe(r, truth, fail) {
     if (r.gate1.passed) assert.deepEqual(wrongValues(r, truth), [], fail);
 }
 
-test('non-adjacent sparse columns: RX-only and TX-only rows with MTU between fail gate 1 (#815 item 1)', withEngine(async (t, bridge) => {
+test('non-adjacent sparse columns: RX-only and TX-only rows with MTU between read right with column() (#815 item 1, #838)', withEngine(async (t, bridge) => {
     // The issue's repro: s0 rows fill RX-PKTS and MTU, s1 rows MTU and TX-PKTS.
     for (const cols of [MID2, MID1]) {
         for (const align of ['l', 'r']) {
             const a = table('rx', cols, [['e0a', { 'RX-PKTS': '12', MTU: '1500' }, 'up'], ['e0b', { 'RX-PKTS': '40', MTU: '9000' }, 'down']], align);
             const b = table('tx', cols, [['e1a', { MTU: '1500', 'TX-PKTS': '7' }, 'up'], ['e1b', { MTU: '9000', 'TX-PKTS': '9' }, 'down']], align);
-            const { r, fail } = await run(bridge, [a, b]);
-            loud(r, fail);
+            const { r, truth, fail } = await run(bridge, [a, b]);
+            // MID1 sets MTU and TX-PKTS one space apart: the heuristic reads
+            // them as one column (mtu_tx_pkts), so there is no header to pin
+            // and the rows stay in doubt, failing gate 1 (#838).
+            if (cols === MID2) right(r, truth, fail);
+            else loud(r, fail);
         }
     }
 }));
 
-test('non-adjacent sparse columns in one mixed sample fail gate 1 (#815 item 1)', withEngine(async (t, bridge) => {
+test('non-adjacent sparse columns in one mixed sample read right with column() (#815 item 1, #838)', withEngine(async (t, bridge) => {
     for (const cols of [MID2, MID1]) {
         const mixed = table('mixed', cols, [
             ['e0a', { 'RX-PKTS': '12', MTU: '1500' }, 'up'],
@@ -328,7 +354,7 @@ test('non-adjacent sparse columns in one mixed sample fail gate 1 (#815 item 1)'
         const { r, truth, fail } = await run(bridge, [mixed]);
         // (One space apart, "MTU TX-PKTS" is one header cell: its rows
         // read as one joined cell, "1500 7", a vague name.)
-        if (cols === MID2) loud(r, fail);
+        if (cols === MID2) right(r, truth, fail);
         else safe(r, truth, fail);
     }
 }));

@@ -33,6 +33,13 @@ const (
 	// the export changes no <vars> value, and a chain() of the variable
 	// in another template (one that extends this one) brings it in.
 	TTPExportColumnInVars = "column-in-vars"
+	// TTPExportColumnGroups: sibling groups of one name, one at least
+	// with a column() the export removed (as Generate writes a table it
+	// pins, one group per line, #838). Without column() each of them
+	// reads the rows the others read, so Python TTP returns such a row
+	// more than once, with values under another column's name. One per
+	// template.
+	TTPExportColumnGroups = "column-groups"
 )
 
 // TTPExportWarning is one gottp-only feature a Python TTP export removed.
@@ -42,18 +49,21 @@ type TTPExportWarning struct {
 	// export can't tell which tag it is).
 	Line int `json:"line"`
 	// Kind is what was removed: TTPExportColumn, TTPExportColumnInvalid
-	// or TTPExportYANG; or what was kept: TTPExportExtend, an extended
+	// or TTPExportYANG; TTPExportColumnGroups, what a removed column()
+	// leaves same-named groups to do; or what was kept: TTPExportExtend, an extended
 	// template the export didn't read, or TTPExportColumnInVars, a
 	// column() in a <vars> value.
 	Kind string `json:"kind"`
 	// Name is the match variable's name as gottp reads it (column), the
-	// group's name attribute (yang; "" for a group without one), the
+	// group's name attribute (yang, and column-groups' first such group;
+	// "" for a group without one), the
 	// extended template's path (extend), or the template variable's name
 	// (column-in-vars).
 	Name string `json:"name"`
 	// Values are the header texts the variable's column() calls named, in
 	// template order (a call gottp reads no header from, such as column
-	// with no argument, as written), or the group's yang= value.
+	// with no argument, as written), the group's yang= value, or the
+	// names of the same-named groups (column-groups).
 	Values []string `json:"values"`
 	// Message says what Python TTP won't do.
 	Message string `json:"message"`
@@ -183,6 +193,9 @@ func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 		}
 		warnings = append(warnings, ws...)
 	}
+	if w, ok := columnGroups(cc, layout, lines); ok {
+		warnings = append(warnings, w)
+	}
 	sort.SliceStable(warnings, func(i, j int) bool { return warnings[i].Line < warnings[j].Line })
 
 	// The export must compile to the same template less what was
@@ -196,6 +209,78 @@ func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 		return nil, nil, err
 	}
 	return []byte(result), warnings, nil
+}
+
+// columnGroups returns the template's one TTPExportColumnGroups warning:
+// when two sibling groups (of one parent, or both top-level) have the
+// same name= and one of them has a line whose column() the export
+// removed (a template line in stripped). gottp told their lines apart by
+// column(); Python TTP reads a row with each line that matches it. The
+// warning is on the first such group's <group> tag line and names every
+// such group name, in template order.
+func columnGroups(cc *compiler.CompiledTemplate, layout *tmpllayout.Layout, stripped []int) (TTPExportWarning, bool) {
+	var names []string
+	first := 0
+	var walk func(gs []*compiler.CompiledGroup)
+	walk = func(gs []*compiler.CompiledGroup) {
+		byName := map[string][]*compiler.CompiledGroup{}
+		var order []string
+		for _, cg := range gs {
+			n := cg.Attributes["name"]
+			if n == "" {
+				continue
+			}
+			if _, ok := byName[n]; !ok {
+				order = append(order, n)
+			}
+			byName[n] = append(byName[n], cg)
+		}
+		for _, n := range order {
+			same := byName[n]
+			if len(same) < 2 || !slices.ContainsFunc(same, func(cg *compiler.CompiledGroup) bool { return strippedIn(cg, layout, stripped) }) {
+				continue
+			}
+			if !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+			if at := layout.Groups[same[0]]; at != nil && at.TagLine > 0 && (first == 0 || at.TagLine < first) {
+				first = at.TagLine
+			}
+		}
+		for _, cg := range gs {
+			walk(cg.Groups)
+		}
+	}
+	walk(cc.Groups)
+	if len(names) == 0 {
+		return TTPExportWarning{}, false
+	}
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = strconv.Quote(n)
+	}
+	return TTPExportWarning{
+		Line:    first,
+		Kind:    TTPExportColumnGroups,
+		Name:    names[0],
+		Values:  names,
+		Message: fmt.Sprintf("groups of the same name (%s) had their lines told apart by the removed column(): Python TTP reads a row with every line that matches it, so it will return such rows more than once, with values under another column's name", strings.Join(quoted, ", ")),
+	}, true
+}
+
+// strippedIn reports whether a line of group cg (not of its children) is
+// one whose column() the export removed.
+func strippedIn(cg *compiler.CompiledGroup, layout *tmpllayout.Layout, stripped []int) bool {
+	at := layout.Groups[cg]
+	if at == nil {
+		return false
+	}
+	for i, cp := range cg.Patterns {
+		if i < len(at.PatternLines) && usesColumn(cp) && slices.Contains(stripped, at.PatternLines[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // usesColumn reports whether a compiled line has a column() call.
