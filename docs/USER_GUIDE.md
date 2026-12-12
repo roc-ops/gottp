@@ -751,6 +751,18 @@ The `examples/` directory has complete programs:
 - `serialize/`: saving and loading a compiled template
 - `python-api/`: the Python-style API
 
+## Exporting a template for Python TTP
+
+A template that uses gottp-only checks (`column("HDR")`, a group's `yang=` binding) doesn't run as meant in Python TTP: it logs `match variable function 'column' failed` and keeps the value unchecked, or stops on `yang=`. `gottp export ttp` writes the copy Python TTP runs, with each of those removed and every other byte kept:
+
+```
+gottp export ttp show_lldp.ttp > show_lldp_python.ttp
+gottp export ttp --out /tmp/arp.ttp example-os/show_arp/default
+gottp export ttp example-os/commands/show-arp/templates/1
+```
+
+`{{ x | column("A") | upper }}` becomes `{{ x | upper }}`. Each removal is a warning on stderr naming the template line, the variable or group and the header or binding, and the command still exits 0: the warnings say what Python TTP won't check. A template with nothing to remove is written unchanged, with no warning. Every `column()` call is removed, one a custom function replaces too, since the export can't see the compile or parse options (a variable *named* `column`, and comment text, are left alone). Without the check a header line can be read as a record, and a value under one column can be read under another's name, so type the first column of such a line or give each table its own group. The export runs nothing and reads no file: `<output>`, returners, `<input url>` and `validate_yangson` are kept as written, and an `<extend>` is kept with a warning, since a `column()` the extended template brings in is still there (export that template too; a template with an `<extend>` or a `<vars include>` and any `chain()` is refused, since the file may define or redefine the chained variable with a `column()`). A `column()` in a `<vars>` value, or in an item of a list value, is kept, with a warning: remove it by hand. The editor's **File → Export Python TTP template…** does the same and lists the warnings. Go code calls `parser.ExportTTP(template)`. Details: [docs/PARSER_LIBRARY.md](PARSER_LIBRARY.md#the-python-ttp-export).
+
 ## Migration from Python TTP
 
 If you're migrating from Python TTP, or upgrading from an earlier GoTTP, see [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).

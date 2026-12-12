@@ -20,6 +20,9 @@ import (
 // enabled policy (the Sandbox option) refuses, before it reads anything.
 func readIncludeFiles(p sandbox.Policy, tag, path string) ([]string, error) {
 	p = p.For(fmt.Sprintf("<%s include=%q> reads files", tag, path))
+	if p.Skipping() {
+		return nil, nil
+	}
 	if err := p.Check(); err != nil {
 		return nil, err
 	}

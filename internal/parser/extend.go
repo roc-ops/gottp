@@ -229,6 +229,9 @@ func (x *extender) load(ext xmlElement, top bool, group string, depth int) (adde
 		return nil, "", false, fmt.Errorf("<extend template=%q>: extend tags nest more than %d deep; does a template extend itself?", path, maxExtendDepth)
 	}
 	p := x.policy.For(fmt.Sprintf("<extend template=%q> reads a file", path))
+	if p.Skipping() {
+		return nil, "", false, nil
+	}
 	if err := p.Check(); err != nil {
 		return nil, "", false, err
 	}

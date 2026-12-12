@@ -1075,6 +1075,34 @@ body.resizing .monaco-editor {
 .notification-message {
     color: var(--text-primary);
     font-size: 13px;
+    white-space: pre-line;
+}
+
+/* A persistent notification (duration 0) can hold a long list, such as
+   the Python TTP export's warnings: it scrolls, and stays until closed. */
+.notification.persistent {
+    max-width: min(640px, calc(100vw - 40px));
+}
+
+.notification.persistent .notification-message {
+    max-height: 50vh;
+    overflow-y: auto;
+    padding-right: 20px;
+}
+
+.notification-close {
+    float: right;
+    margin: -6px -8px 0 8px;
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.notification-close:hover {
+    color: var(--text-primary);
 }
 
 /* Scrollbar Styling */

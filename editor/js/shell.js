@@ -565,6 +565,7 @@
                 { id: 'file.loadExample', title: 'Load example…', run: () => app.showExampleModal() },
                 { id: 'file.import', title: 'Import…', run: () => app.importConfig() },
                 { id: 'file.export', title: 'Export…', run: () => app.exportConfig() },
+                { id: 'file.exportTTP', title: 'Export Python TTP template…', run: () => app.exportTTP() },
                 { id: 'file.clearAll', title: 'Clear all', run: () => app.clearAll() },
                 { id: 'run.process', title: 'Process', run: () => app.process() },
                 { id: 'run.toggleAuto', title: 'Toggle auto-process', run: () => $('auto-process').click() },
