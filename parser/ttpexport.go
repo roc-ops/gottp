@@ -29,6 +29,10 @@ const (
 	// TTPExportExtend: an <extend template=...> the export doesn't read,
 	// kept as written; nothing is removed from what it brings in.
 	TTPExportExtend = "extend"
+	// TTPExportColumnInVars is a column() call in a <vars> value, kept:
+	// the export changes no <vars> value, and a chain() of the variable
+	// in another template (one that extends this one) brings it in.
+	TTPExportColumnInVars = "column-in-vars"
 )
 
 // TTPExportWarning is one gottp-only feature a Python TTP export removed.
@@ -38,12 +42,14 @@ type TTPExportWarning struct {
 	// export can't tell which tag it is).
 	Line int `json:"line"`
 	// Kind is what was removed: TTPExportColumn, TTPExportColumnInvalid
-	// or TTPExportYANG; or TTPExportExtend, an extended template the
-	// export didn't read.
+	// or TTPExportYANG; or what was kept: TTPExportExtend, an extended
+	// template the export didn't read, or TTPExportColumnInVars, a
+	// column() in a <vars> value.
 	Kind string `json:"kind"`
 	// Name is the match variable's name as gottp reads it (column), the
-	// group's name attribute (yang; "" for a group without one), or the
-	// extended template's path (extend).
+	// group's name attribute (yang; "" for a group without one), the
+	// extended template's path (extend), or the template variable's name
+	// (column-in-vars).
 	Name string `json:"name"`
 	// Values are the header texts the variable's column() calls named, in
 	// template order (a call gottp reads no header from, such as column
@@ -110,6 +116,7 @@ func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	warnings = append(warnings, columnInVars(text, cc)...)
 
 	// The template lines whose column() calls go, and the groups whose
 	// yang= goes.
@@ -158,7 +165,7 @@ func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 	// column(): line by line, so no line moves; never in a comment.
 	slices.Sort(lines)
 	out := strings.Split(text, "\n")
-	blank := strings.Split(tmpllayout.BlankLiterals(text), "\n")
+	blank := strings.Split(blankComments(text), "\n")
 	for _, n := range lines {
 		stripped, ws := stripColumnLine(out[n-1], blank[n-1], n)
 		out[n-1] = stripped
@@ -211,9 +218,9 @@ func isColumnCall(f string) bool { return pattern.FunctionName(f) == pattern.Col
 // the inside of each variable split on every "|", as TTP splits it, the
 // first part the name, each other part a function. A removed function
 // takes the "|" before it, so ` x | column("A") | upper ` becomes
-// ` x | upper `. blank is the line with comments, CDATA sections and
-// processing instructions blanked out (tmpllayout.BlankLiterals): a
-// variable there is kept as written. It returns one warning per variable
+// ` x | upper `. blank is the line with comments and processing
+// instructions blanked out (blankComments): a variable there is kept as
+// written. A CDATA section's text is template text, so it is read. It returns one warning per variable
 // it changed.
 func stripColumnLine(line, blank string, n int) (string, []TTPExportWarning) {
 	var warnings []TTPExportWarning
@@ -449,8 +456,9 @@ var (
 
 // skippedFiles returns the warning of each <extend> compileForExport
 // skipped (the template kept as written), and fails when a <vars
-// include=...> was skipped and a chain() of the template names a variable
-// its own <vars> don't define: the include may define it with a column().
+// include=...> or an <extend> was skipped and a chain() of the template
+// names a variable its own <vars> don't define: the file may define it
+// with a column().
 func skippedFiles(text string, cc *compiler.CompiledTemplate, skipped []string) ([]TTPExportWarning, error) {
 	// The <extend> tags outside comments: each one's line and path.
 	type tag struct {
@@ -508,9 +516,13 @@ func skippedFiles(text string, cc *compiler.CompiledTemplate, skipped []string) 
 			Message: fmt.Sprintf("<extend template=%q> kept as written: the export doesn't read it, so a column() or yang= the extended template brings in is still there; export that template too (gottp export ttp %s)", path, path),
 		})
 	}
-	if varsInclude != "" {
+	if varsInclude != "" || len(extends) > 0 {
 		if name, line := unresolvedChain(cc); name != "" {
-			return nil, fmt.Errorf("the template line %q has chain(%q), a variable the template's own <vars> don't define, and the export doesn't read <vars include=%q>, which may define it with a column(): remove the chain() or the column() by hand", line, name, varsInclude)
+			unread := fmt.Sprintf("<vars include=%q>", varsInclude)
+			if varsInclude == "" {
+				unread = fmt.Sprintf("<extend template=%q>", extends[0])
+			}
+			return nil, fmt.Errorf("the template line %q has chain(%q), a variable the template's own <vars> don't define, and the export doesn't read %s, which may define it with a column(): remove the chain() or the column() by hand", line, name, unread)
 		}
 	}
 	return warnings, nil
@@ -553,4 +565,100 @@ func unresolvedChain(cc *compiler.CompiledTemplate) (name, line string) {
 	}
 	walk(cc.Groups)
 	return name, line
+}
+
+// blankComments returns text with each closed comment and processing
+// instruction blanked out, but its newlines, as tmpllayout.BlankLiterals
+// does, except that a CDATA section is skipped over, not blanked: its
+// text is template text (a pattern line in a group), and a "<!--" in it
+// is no comment.
+func blankComments(text string) string {
+	kinds := [...]struct {
+		open, close string
+		blank       bool
+	}{{"<!--", "-->", true}, {"<![CDATA[", "]]>", false}, {"<?", "?>", true}}
+	var unclosed [len(kinds)]bool
+	b := []byte(text)
+	for i := 0; i < len(text); i++ {
+		if text[i] != '<' {
+			continue
+		}
+		for k, kind := range kinds {
+			if unclosed[k] || !strings.HasPrefix(text[i:], kind.open) {
+				continue
+			}
+			end := strings.Index(text[i+len(kind.open):], kind.close)
+			if end < 0 {
+				unclosed[k] = true
+				break
+			}
+			end += i + len(kind.open) + len(kind.close)
+			if kind.blank {
+				for j := i; j < end; j++ {
+					if b[j] != '\n' {
+						b[j] = ' '
+					}
+				}
+			}
+			i = end - 1
+			break
+		}
+	}
+	return string(b)
+}
+
+// columnInVars returns a warning for each variable of the template's own
+// <vars> whose value holds a column() call: the export changes no <vars>
+// value, so a chain() of it, here (refused) or in a template that extends
+// this one, brings the check into Python TTP, which fails it.
+func columnInVars(text string, cc *compiler.CompiledTemplate) []TTPExportWarning {
+	var names []string
+	for name, v := range cc.Vars {
+		s, ok := v.(string)
+		if !ok {
+			continue
+		}
+		for _, part := range strings.Split(s, "|") {
+			if c, err := call.Parse(strings.TrimSpace(part)); err == nil && c.Name == "column" {
+				names = append(names, name)
+				break
+			}
+		}
+	}
+	slices.Sort(names)
+	var warnings []TTPExportWarning
+	for _, name := range names {
+		warnings = append(warnings, TTPExportWarning{
+			Line:    varsLine(text, name),
+			Kind:    TTPExportColumnInVars,
+			Name:    name,
+			Values:  []string{cc.Vars[name].(string)},
+			Message: fmt.Sprintf("template variable %s holds column(), kept: the export changes no <vars> value, so a chain(%q) of it, in this template or one that extends it, brings the check into Python TTP, which fails it; remove the column() from the value by hand", name, name),
+		})
+	}
+	return warnings
+}
+
+// varsElemRe finds a <vars> element's body.
+var varsElemRe = regexp.MustCompile(`(?is)<vars\b[^>]*>(.*?)</vars\s*>`)
+
+// varsLine returns the line of template variable name's definition in a
+// <vars> element of text (outside comments): the first line in one whose
+// text, from the line start or the tag's ">", is the name and "=" or
+// ":"; else the <vars> tag's line; 0 when there is none.
+func varsLine(text, name string) int {
+	blank := tmpllayout.BlankLiterals(text)
+	def := regexp.MustCompile(`(?m)(?:^|>)[ \t]*` + regexp.QuoteMeta(name) + `[ \t]*[=:]`)
+	first := 0
+	for _, loc := range varsElemRe.FindAllStringSubmatchIndex(blank, -1) {
+		if first == 0 {
+			first = strings.Count(blank[:loc[0]], "\n") + 1
+		}
+		// From the tag's ">", so a definition on the tag's line counts.
+		from := strings.LastIndexByte(blank[:loc[2]], '>')
+		if d := def.FindStringIndex(blank[from:loc[3]]); d != nil {
+			return strings.Count(blank[:from+d[0]], "\n") + 1
+		}
+	}
+	return first
 }

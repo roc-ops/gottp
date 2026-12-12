@@ -19,12 +19,15 @@ func exportTTP(t *testing.T, tmpl string) (string, []parser.TTPExportWarning) {
 		t.Fatalf("ExportTTP: %v\ntemplate:\n%s", err, tmpl)
 	}
 	// Idempotent: the export of an export is itself, with no warning
-	// but the <extend> notes, which come back.
+	// but the notes of what it keeps (<extend>, column() in <vars>),
+	// which come back.
 	again, ws2, err := parser.ExportTTP(out)
 	if err != nil {
 		t.Fatalf("ExportTTP of the export: %v\n%s", err, out)
 	}
-	ws2 = slices.DeleteFunc(ws2, func(w parser.TTPExportWarning) bool { return w.Kind == parser.TTPExportExtend })
+	ws2 = slices.DeleteFunc(ws2, func(w parser.TTPExportWarning) bool {
+		return w.Kind == parser.TTPExportExtend || w.Kind == parser.TTPExportColumnInVars
+	})
 	if string(again) != string(out) || len(ws2) != 0 {
 		t.Fatalf("ExportTTP isn't idempotent:\nfirst:\n%s\nsecond:\n%s\nwarnings %v", out, again, ws2)
 	}
@@ -360,5 +363,69 @@ func TestExportTTPExtend(t *testing.T) {
 	got, ws = exportTTP(t, only)
 	if got != only || len(ws) != 1 || ws[0].Kind != parser.TTPExportExtend {
 		t.Fatalf("got %q, warnings %v", got, ws)
+	}
+}
+
+// A chain() of a variable an <extend>ed template may define is refused:
+// the export doesn't read the extended template, whose <vars> may give the
+// variable a column() (review round 2, F1).
+func TestExportTTPExtendChainRefused(t *testing.T) {
+	const e1 = "<extend template=\"/nonexistent-dir/basevars.ttp\"/>\n<group name=\"t\">\n{{ a | chain(\"v\") }} {{ b }}\n</group>\n"
+	_, _, err := parser.ExportTTP([]byte(e1))
+	if err == nil || !strings.Contains(err.Error(), `chain("v")`) || !strings.Contains(err.Error(), `<extend template="/nonexistent-dir/basevars.ttp">`) {
+		t.Fatalf("err %v", err)
+	}
+	// Defined in the template's own <vars>: exported, as before.
+	const own = "<extend template=\"/nonexistent-dir/base.ttp\"/>\n<vars>v = \"upper\"</vars>\n<group name=\"t\">\n{{ a | chain(\"v\") }} {{ b | column(\"B\") }}\n</group>\n"
+	got, ws := exportTTP(t, own)
+	if got != strings.Replace(own, ` | column("B")`, "", 1) || len(ws) != 2 || ws[0].Kind != "extend" || ws[1].Kind != "column" {
+		t.Fatalf("got\n%s\nwarnings %v", got, ws)
+	}
+}
+
+// A column() in a <vars> value is kept, with a warning naming the
+// variable and its line, so exporting a template other templates extend
+// isn't silent (review round 2, F1).
+func TestExportTTPColumnInVars(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in   string
+		line int
+	}{
+		"on the tag's line": {"<vars>v = \"upper | column(\\\"A\\\")\"</vars>\n", 1},
+		"on its own line":   {"<group name=\"t\">\n{{ a }} {{ b }}\n</group>\n<vars>\nw = \"upper\"\nv = \"column('A') | upper\"\n</vars>\n", 6},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, ws := exportTTP(t, tc.in)
+			if got != tc.in {
+				t.Fatalf("changed:\n%s", got)
+			}
+			if len(ws) != 1 || ws[0].Kind != parser.TTPExportColumnInVars || ws[0].Name != "v" || ws[0].Line != tc.line {
+				t.Fatalf("warnings %+v", ws)
+			}
+		})
+	}
+	// A value naming column only as text isn't a call.
+	if _, ws := exportTTP(t, "<vars>v = \"re('column')\"</vars>\n"); len(ws) != 0 {
+		t.Fatalf("warnings %+v", ws)
+	}
+}
+
+// A CDATA section's text is template text: a column() there is removed
+// like any other (review round 2, F2).
+func TestExportTTPCDATA(t *testing.T) {
+	in := "<group name=\"t\">\n<![CDATA[{{ a | column(\"A\") }} {{ b }}]]>\n</group>\n"
+	want := "<group name=\"t\">\n<![CDATA[{{ a }} {{ b }}]]>\n</group>\n"
+	got, ws := exportTTP(t, in)
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	if len(ws) != 1 || ws[0].Kind != "column" || ws[0].Line != 2 || ws[0].Name != "a" {
+		t.Fatalf("warnings %+v", ws)
+	}
+	// A comment inside a CDATA section is text too; one outside is kept.
+	in = "<group name=\"t\">\n<![CDATA[{{ a | column(\"A\") }} <!-- {{ b }} -->]]> <!-- {{ c | column(\"C\") }} -->\n</group>\n"
+	got, ws = exportTTP(t, in)
+	if got != strings.Replace(in, `{{ a | column("A") }}`, "{{ a }}", 1) || len(ws) != 1 {
+		t.Fatalf("got\n%s\nwarnings %+v", got, ws)
 	}
 }
