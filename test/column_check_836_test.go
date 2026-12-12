@@ -299,3 +299,76 @@ func TestColumnVariableName836(t *testing.T) {
 	colCheck(t, "<group name=\"t\">\n{{ name }} {{ column }}\n</group>", "eth0 up\neth1     down\n",
 		`[{"t":[{"column":"up","name":"eth0"},{"column":"down","name":"eth1"}]}]`)
 }
+
+// A group's header line is the nearest line above holding the header set
+// of any of its column-using template lines; a row whose own set that line
+// lacks fails (ADR 0007 amendment, fix round 1 of #836).
+func TestColumnGroupHeaderLine836(t *testing.T) {
+	const tmpl = `<group name="g">
+{{ p }} {{ a | column("A") }}
+{{ p }} {{ b | column("B") }} {{ c }}
+</group>`
+	data := "P  A\n" +
+		"x  1\n" +
+		"P  B   C\n" +
+		"y  2   3\n" +
+		"z  4\n"
+	// Before the amendment z was read as a=4 under "P  A". Now "P  B   C"
+	// is the group's header line, it lacks A, and z is an unmatched line.
+	colCheck(t, tmpl, data, `[{"g":{"a":"1","b":"2","c":"3","p":"x"}}]`)
+
+	t.Run("in a nested group", func(t *testing.T) {
+		const nested = `<group name="slots">
+Slot {{ slot }} is present
+<group name="g">
+{{ p | _start_ }} {{ a | column("A") }}
+{{ p | _start_ }} {{ b | column("B") }} {{ c }}
+</group>
+</group>`
+		colCheck(t, nested, "Slot 1 is present\n"+data,
+			`[{"slots":{"g":[{"a":"1","p":"x"},{"b":"2","c":"3","p":"y"}],"slot":"1"}}]`)
+	})
+
+	t.Run("one header line naming every line's cells reads as before", func(t *testing.T) {
+		const starts = `<group name="g">
+{{ p | _start_ }} {{ a | column("A") }}
+{{ p | _start_ }} {{ b | column("B") }} {{ c }}
+</group>`
+		colCheck(t, starts, "P  A  B   C\nx  1\ny     2   3\n",
+			`[{"g":[{"a":"1","p":"x"},{"b":"2","c":"3","p":"y"}]}]`)
+	})
+}
+
+// Known limit (documented): a later table whose header holds none of the
+// group's checked names doesn't replace the earlier header; its rows are
+// read against the earlier one, as without column.
+func TestColumnLimitForeignTable836(t *testing.T) {
+	const tmpl = `<group name="ports">
+{{ p }} {{ n | column("Name") }} {{ s | column("Status") }}
+</group>`
+	data := "Port  Name    Status\n" +
+		"Gi1   core    up\n" +
+		"\n" +
+		"Port  Vlan    Duplex\n" +
+		"Gi2   10      full\n"
+	// The second header line and its row read as rows of the first table.
+	colCheck(t, tmpl, data, `[{"ports":[`+
+		`{"n":"core","p":"Gi1","s":"up"},`+
+		`{"n":"Vlan","p":"Port","s":"Duplex"},`+
+		`{"n":"10","p":"Gi2","s":"full"}]}]`)
+}
+
+// Known limit (documented): a data row holding a checked header name as a
+// whole word becomes a header line: that row fails, and rows below are
+// checked against it until the next real header.
+func TestColumnLimitRowAsHeader836(t *testing.T) {
+	const tmpl = `<group name="ports">
+{{ p }} {{ s | column("Status") }} {{ d | ORPHRASE }}
+</group>`
+	data := "Port   Status  Description\n" +
+		"Gi1    up      Status ok\n" +
+		"Gi3            down hill\n"
+	// Gi1's row is a header line, so it fails; Gi3 is checked against it
+	// (its Status cell happens to sit where the real one does).
+	colCheck(t, tmpl, data, `[{"ports":{"d":"hill","p":"Gi3","s":"down"}}]`)
+}

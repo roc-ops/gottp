@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/pattern"
 )
 
@@ -76,8 +77,9 @@ func TestColumnMatchPass836(t *testing.T) {
 	headers := []string{"NAME", "MTU"}
 	v := &pattern.MatchVariable{Name: "mtu", Columns: []string{"MTU"}}
 	line1 := in.offsets[1]
+	group := &compiler.CompiledGroup{Patterns: []*pattern.CompiledPattern{{ColumnHeaders: headers}}}
 	at := func(loc []int, base int) *columnMatch {
-		return lineColumnMatch(in, headers, loc, base, nil)
+		return lineColumnMatch(in, group, headers, loc, base, nil)
 	}
 	// eth0's mtu: bytes 6-10 of line 1.
 	if !at([]int{0, 10, 6, 10}, line1).pass(v, 1, false) {
@@ -102,7 +104,7 @@ func TestColumnMatchPass836(t *testing.T) {
 	if at([]int{0, 10, 6, 10}, line1).pass(bad, 1, false) {
 		t.Error("a column() with no valid header text passed")
 	}
-	scoped := lineColumnMatch(in, headers, []int{0, 10, 6, 10}, line1, func(int) int { return line1 })
+	scoped := lineColumnMatch(in, group, headers, []int{0, 10, 6, 10}, line1, func(int) int { return line1 })
 	if scoped.pass(v, 1, false) {
 		t.Error("a header outside the scope was used")
 	}

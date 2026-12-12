@@ -272,7 +272,7 @@ Some common match variable functions:
   </group>
   ```
 
-  Positions count characters after expanding tabs to 8-column stops. A header line is the nearest line above (within the parent record, for a nested group) holding every header the template line names as whole words; with none, or with a header written twice, the line doesn't match. Python TTP has no `column`, so such a template runs as meant in gottp only. See the reference for the full rules.
+  Positions count characters after expanding tabs to 8-column stops. A header line is the nearest line above (within the parent record, for a nested group) holding, as whole words, every header that some template line of the group names; when it lacks one this template line names, when there is none, or when a header is written twice, the line doesn't match. Known limits: a later table whose header names none of the group's checked headers doesn't replace the earlier header, so its rows (and its header line) are read against the earlier one, as without `column`; a data row holding a checked header name as a whole word (`Status ok` under a `Status` header) becomes a header line, so it fails and rows below are checked against it until the next real header; and where several `_start_` lines match the first record's line the last one is taken (as in TTP), so a failing column check there drops the record. Python TTP has no `column`, so such a template runs as meant in gottp only. See the reference for the full rules.
 
 The full list, with GoTTP's differences, is in `docs/source/Match Variables/Functions.rst`. Group functions are in `docs/source/Groups/Functions.rst`.
 

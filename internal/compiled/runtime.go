@@ -1566,6 +1566,8 @@ type inputLines struct {
 	// colIdx holds the header lines of each header set column() calls
 	// name, built on first use (columnIndex).
 	colIdx map[string]*columnIndex
+	// colGroups holds each group's header indexes (groupColumns).
+	colGroups map[*compiler.CompiledGroup]*groupColumns
 }
 
 func newInputLines(data string) *inputLines {
@@ -1626,7 +1628,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 						info = &smMatchInfo{idx: loc, base: in.offsets[lineIdx]}
 					}
 					if column {
-						cm = lineColumnMatch(in, compiledPattern.ColumnHeaders, loc, in.offsets[lineIdx], colScope)
+						cm = lineColumnMatch(in, group, compiledPattern.ColumnHeaders, loc, in.offsets[lineIdx], colScope)
 					}
 				}
 			} else {
@@ -1686,7 +1688,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 		}
 		var cm *columnMatch
 		if column {
-			cm = lineColumnMatch(in, compiledPattern.ColumnHeaders, indices, lo, colScope)
+			cm = lineColumnMatch(in, group, compiledPattern.ColumnHeaders, indices, lo, colScope)
 		}
 		result, order, raise := r.extractMatchTTP(matchGroups, compiledPattern, vars, cm)
 		if sc != nil {

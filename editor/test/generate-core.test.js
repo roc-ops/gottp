@@ -722,7 +722,7 @@ test('heuristicTemplate reads a code column through a lookup built from the lege
     assert.match(tpl, /\{\{ protocol \| re\("\[BCLOS\]\{1,4\}\(\?: \+\[BCLOS\]\{1,3\}\)\?"\) \| lookup\("legend", add_field="protocol_meaning"\) \| _start_ \}\}/);
     const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
     assert.equal(r.error, '');
-    assert.equal(r.allowlistVersion, 4);
+    assert.equal(r.allowlistVersion, await gc.latestAllowlistVersion(bridge));
     assert.ok(r.gate1.passed, JSON.stringify(r.gate1.failures));
     const rows = JSON.stringify(r.samples[0].output);
     assert.match(rows, /"protocol":"C"[^}]*"protocol_meaning":"connected"|"protocol_meaning":"connected"[^}]*"protocol":"C"/);

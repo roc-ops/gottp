@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/pattern"
 )
 
@@ -16,10 +17,14 @@ import (
 // The header line of a value is the nearest line above the value's line,
 // within the scope the value's group reads (the whole input for a
 // top-level group, the parent record's lines for a nested group), that
-// holds every header the template line's column() calls name
-// (CompiledPattern.ColumnHeaders) as whole words: case-sensitive, set
-// apart by the start or end of the line or a space. A header that occurs
-// more than once in that line makes it ambiguous.
+// holds every header of some column-using template line of the group
+// (CompiledPattern.ColumnHeaders, a header set) as whole words:
+// case-sensitive, set apart by the start or end of the line or a space.
+// When that line doesn't hold the value's own template line's set, the
+// value fails: a later table of the group replaces an earlier one's header
+// for every template line of the group, so a row of the later table is not
+// read against the earlier header. A header that occurs more than once in
+// the header line makes it ambiguous.
 //
 // Positions are characters (runes) after expanding tabs to 8-column
 // stops, in both lines. A header line's cells are the spans of the
@@ -29,9 +34,10 @@ import (
 // no other cell by more. An empty capture passes.
 //
 // It fails when there is no header line in scope, when the header line
-// is ambiguous, when the value's line is itself a header line of the
-// template line (a header is not a row), when the value spans lines and
-// when a column() call has no valid header text.
+// lacks the template line's set or is ambiguous for it, when the value's
+// line is itself a header line of any set of the group (a header is not a
+// row), when the value spans lines and when a column() call has no valid
+// header text.
 
 // colSpan is a span of display columns [start, end).
 type colSpan struct{ start, end int }
@@ -202,7 +208,7 @@ type columnIndex struct {
 // columnIndex returns in's header index for headers, building it on first
 // use.
 func (in *inputLines) columnIndex(headers []string) *columnIndex {
-	key := strings.Join(headers, "\x00")
+	key := headerKey(headers)
 	if idx := in.colIdx[key]; idx != nil {
 		return idx
 	}
@@ -257,19 +263,74 @@ func (cm *columnMatch) pass(v *pattern.MatchVariable, gi int, wholeMatch bool) b
 	return true
 }
 
-// lineColumnMatch is the columnMatch of a match on the input's lines, in
-// a scope whose first line is the one holding input offset scope(off) for
-// a value at off (nil scope: the whole input).
-func lineColumnMatch(in *inputLines, headers []string, loc []int, base int, scope func(off int) int) *columnMatch {
-	idx := in.columnIndex(headers)
+// groupColumns is one input's header lines for every header set of one
+// group's template lines.
+type groupColumns struct {
+	keys []string
+	idxs []*columnIndex
+}
+
+func headerKey(headers []string) string { return strings.Join(headers, "\x00") }
+
+// groupHeaderSets returns the distinct non-empty header sets of patterns,
+// in order. An empty set (a line whose column() calls are all bad) names
+// no header and makes no header line.
+func groupHeaderSets(patterns []*pattern.CompiledPattern) [][]string {
+	var sets [][]string
+	seen := map[string]bool{}
+	for _, p := range patterns {
+		if len(p.ColumnHeaders) == 0 {
+			continue
+		}
+		if k := headerKey(p.ColumnHeaders); !seen[k] {
+			seen[k] = true
+			sets = append(sets, p.ColumnHeaders)
+		}
+	}
+	return sets
+}
+
+// groupColumns returns in's header indexes for group's header sets,
+// building them on first use.
+func (in *inputLines) groupColumns(group *compiler.CompiledGroup) *groupColumns {
+	if gc := in.colGroups[group]; gc != nil {
+		return gc
+	}
+	gc := &groupColumns{}
+	for _, s := range groupHeaderSets(group.Patterns) {
+		gc.keys = append(gc.keys, headerKey(s))
+		gc.idxs = append(gc.idxs, in.columnIndex(s))
+	}
+	if in.colGroups == nil {
+		in.colGroups = map[*compiler.CompiledGroup]*groupColumns{}
+	}
+	in.colGroups[group] = gc
+	return gc
+}
+
+// lineColumnMatch is the columnMatch of a match of a template line with
+// header set headers in group, on the input's lines, in a scope whose
+// first line is the one holding input offset scope(off) for a value at off
+// (nil scope: the whole input).
+func lineColumnMatch(in *inputLines, group *compiler.CompiledGroup, headers []string, loc []int, base int, scope func(off int) int) *columnMatch {
+	gc := in.groupColumns(group)
+	own := in.columnIndex(headers)
 	return &columnMatch{loc: loc, base: base, locate: func(off int) (int, string, bool, *headerCells) {
 		li := sort.SearchInts(in.offsets[:len(in.lines)], off+1) - 1
 		if li < 0 {
 			li = 0
 		}
 		line := strings.TrimRight(in.lines[li], "\r")
-		_, isHeader := idx.cells[li]
-		h := int(idx.nearest[li])
+		_, isHeader := own.cells[li]
+		h := int(own.nearest[li])
+		// The group's header line: the nearest line above holding any of
+		// its sets.
+		for _, idx := range gc.idxs {
+			if _, ok := idx.cells[li]; ok {
+				isHeader = true
+			}
+			h = max(h, int(idx.nearest[li]))
+		}
 		if h < 0 {
 			return in.offsets[li], line, isHeader, nil
 		}
@@ -278,15 +339,18 @@ func lineColumnMatch(in *inputLines, headers []string, loc []int, base int, scop
 				return in.offsets[li], line, isHeader, nil
 			}
 		}
-		return in.offsets[li], line, isHeader, idx.cells[h]
+		// nil when the group's header line lacks this set.
+		return in.offsets[li], line, isHeader, own.cells[h]
 	}}
 }
 
-// columnTracker follows the header line of each header set as a stream
-// reads the input line by line (parseGroupStream): a top-level group's
-// scope is the whole input.
+// columnTracker follows the group's header line as a stream reads the
+// input line by line (parseGroupStream): a top-level group's scope is the
+// whole input.
 type columnTracker struct {
 	sets [][]string
+	// last holds the group's header line read for each set (nil for a
+	// set it lacks).
 	last []*headerCells
 	// here holds, for the current line, whether it is a header line of
 	// each set.
@@ -309,28 +373,41 @@ func newColumnTracker(patterns []*pattern.CompiledPattern) *columnTracker {
 }
 
 func (t *columnTracker) set(headers []string) int {
-	key := strings.Join(headers, "\x00")
+	key := headerKey(headers)
 	for i, s := range t.sets {
-		if strings.Join(s, "\x00") == key {
+		if headerKey(s) == key {
 			return i
 		}
 	}
 	return -1
 }
 
-// read reads the current line, before its matches.
+// read reads the current line, before its matches. An empty set (only bad
+// column() calls) makes no header line.
 func (t *columnTracker) read(line string) {
 	for i, s := range t.sets {
-		t.here[i] = readHeaderLine(line, s)
+		t.here[i] = nil
+		if len(s) > 0 {
+			t.here[i] = readHeaderLine(line, s)
+		}
 	}
 }
 
-// next moves past the current line, after its matches.
-func (t *columnTracker) next() {
-	for i, c := range t.here {
+// header reports whether the current line is a header line of any set.
+func (t *columnTracker) header() bool {
+	for _, c := range t.here {
 		if c != nil {
-			t.last[i] = c
+			return true
 		}
+	}
+	return false
+}
+
+// next moves past the current line, after its matches: a header line of
+// any set becomes the group's header line.
+func (t *columnTracker) next() {
+	if t.header() {
+		copy(t.last, t.here)
 	}
 }
 
@@ -339,6 +416,6 @@ func (t *columnTracker) next() {
 func (t *columnTracker) match(headers []string, line string, lineStart int, loc []int) *columnMatch {
 	i := t.set(headers)
 	return &columnMatch{loc: loc, base: lineStart, locate: func(int) (int, string, bool, *headerCells) {
-		return lineStart, line, t.here[i] != nil, t.last[i]
+		return lineStart, line, t.header(), t.last[i]
 	}}
 }

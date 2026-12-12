@@ -686,7 +686,7 @@ Version 5 ([#836](https://github.com/roc-ops/gottp/issues/836), [ADR 0007](adr/0
 - Its argument is one quoted header text: not empty, no tab or line break, no space at either end and no two spaces in a row. It is matched as plain text, never as a regex, so `column("Age (sec)")` is fine (unlike `exclude`, whose text may not hold a regex metacharacter).
 - The text is in a line a `void` group of the same template ignores, in at least one sample: the header line itself, which the template's void group reads.
 
-A row whose value isn't under its header, or that has no header line above it, doesn't match its template line, so it is an `unmatched-line` failure on the samples: a missing or renamed header fails loudly on every row instead of being read by word order. A template accepted under version 4 never uses `column` and keeps its verdict; under versions 1 to 4 `column` is a breach.
+The header line is the nearest line above holding every header some column line of the group names, so a later table's header replaces an earlier one's for all of them; a row whose own headers it lacks fails. A row whose value isn't under its header, or that has no header line above it, doesn't match its template line, so it is an `unmatched-line` failure on the samples: a missing or renamed header fails loudly on every row instead of being read by word order. A template accepted under version 4 never uses `column` and keeps its verdict; under versions 1 to 4 `column` is a breach.
 
 ```
 <group void="">
@@ -699,6 +699,12 @@ Port      VLAN  State {{ _start_ }}
 ```
 
 reads `eth1            down` as `{"port": "eth1", "state": "down"}`. A row `eth2      10` (a VLAN, no state), which the second line reads by word order as `"state": "10"` without `column`, fails its column check and is an unmatched line.
+
+Known limits of the check:
+
+- A later table whose header holds none of the group's checked names doesn't replace the earlier header: its header line and rows are read against the earlier one, the same as without `column`.
+- A data row that holds a checked header name as a whole word (`Gi1    up      Status ok` under `Port   Status  Description`, with `column("Status")`) is read as a header line: that row fails, an `unmatched-line` on samples and in coverage on live input, and rows below are checked against it until the next real header.
+- Where several `_start_` lines match the first record's line, gottp, as TTP, takes the last one, and a `column()` that fails there drops the record: put the start line whose check passes on the first record last.
 
 Version 1 is the allowlist as first decided, with no filters. Version 2 adds the header exception and drops `_line_`. Version 3 adds `input=` for [multi-input parsers](#multi-input-parsers) and is otherwise version 2: a single-command template gets the same verdict under either, and a template accepted under version 2 stays strict under it. `<input>` tags stay out. Version 4 adds the legend lookup, named regexes and `<doc>` (above); a template accepted under versions 1 to 3 keeps its verdict, since lookups, `<vars>` and `<doc>` stay breaches under them. Version 5 adds `column` (above); a template accepted under versions 1 to 4 keeps its verdict, since `column` stays a breach under them. A human-made parser that records no allowlist version is checked against the latest, now 5. A template whose data row also matches the header line gets a fake header record, which gate 1 fails (`double-match`). `exclude("Interface")` on the data row's first variable drops it:
 
