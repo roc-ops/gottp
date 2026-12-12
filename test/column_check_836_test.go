@@ -372,3 +372,21 @@ func TestColumnLimitRowAsHeader836(t *testing.T) {
 	// (its Status cell happens to sit where the real one does).
 	colCheck(t, tmpl, data, `[{"ports":{"d":"hill","p":"Gi3","s":"down"}}]`)
 }
+
+// Known limit (documented, accepted by the owner): a data row that holds
+// every header of any column line of the group, a sibling line's set
+// included, becomes the group's header line; that row and every row below
+// it fail (unmatched lines) until the next real header line.
+func TestColumnLimitSiblingSetInRow836(t *testing.T) {
+	const tmpl = `<group name="r*">
+{{ p | _start_ }} {{ st | column("Status") }} {{ d | ORPHRASE }}
+{{ p | _start_ }} {{ st }} {{ sp | column("Speed") }} {{ d | ORPHRASE }}
+</group>`
+	data := "Port   Status  Speed  Description\n" +
+		"Gi1    up      1000   uplink\n" +
+		"Gi2    up             Speed mismatch\n" +
+		"Gi3    down           spare\n"
+	// Only Gi1 is read: "Speed" in Gi2's description makes Gi2 a header
+	// line for the second line's set, so Gi2 and Gi3 fail.
+	colCheck(t, tmpl, data, `[{"r":[{"d":"uplink","p":"Gi1","sp":"1000","st":"up"}]}]`)
+}
