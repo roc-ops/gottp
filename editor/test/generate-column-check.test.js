@@ -322,3 +322,58 @@ test('a table left unpinned by the ADR limit builds in near-linear time (#838)',
     assert.doesNotMatch(gc.heuristicTemplate([{ name: 'a', text: adr(20) }]), /column\(/);
     scales(adr, 1000);
 });
+
+// ADR 0007 as amended 2026-12-12: a value passes column("HDR") only when it
+// touches no other header cell. The reviewer's reproducers of #847: wider
+// unseen values that ran under a neighbouring header's text passed the old
+// rule (as much or more under their own header) and were read as both rx
+// and tx, or as tx_pkts. Now both rows are unmatched (loud).
+for (const [hdr, rows, unseen, tx] of [
+    ['NAME  RX  TX  STATE', ['e0    5       up', 'e1        7   down', 'e3    4   8   up'], 'e2    123456  up', 'tx'],
+    ['NAME  RX  TX-PKTS  STATE', ['e0    5            up', 'e1        7        down', 'e3    4   8        up'], 'e2    12345678     up', 'tx_pkts'],
+]) {
+    test(`a wider unseen value touching a neighbouring header is unmatched, never read under a wrong name (${hdr})`, withEngine(async (t, bridge) => {
+        const samples = [{ name: 's', text: lines(hdr, ...rows) }];
+        const tpl = gc.heuristicTemplate(samples);
+        assert.match(tpl, /column\("RX"\)/, tpl);
+        const r = await check(bridge, samples, tpl);
+        assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
+        assert.deepEqual(records(r.samples[0].output, 'names'), [
+            { name: 'e0', rx: 5, state: 'up' },
+            { name: 'e1', [tx]: 7, state: 'down' },
+            { name: 'e3', rx: 4, [tx]: 8, state: 'up' },
+        ]);
+        const { data, unmatched } = await parse(bridge, tpl, lines(hdr, unseen));
+        assert.deepEqual(records(data, 'names'), [], JSON.stringify(data));
+        assert.deepEqual(unmatched, [2]);
+    }));
+}
+
+test('a table whose sample value touches a neighbouring header is not pinned: it stays in doubt (gate 1 fails)', withEngine(async (t, bridge) => {
+    // 1234567890 runs from under TX-PKTS into STATE's text: the engine's
+    // rule would fail it, so Generate doesn't pin rather than pin a line
+    // that fails its own sample.
+    const samples = [{ name: 's', text: lines(HDR, 'eth0  7                 up', 'eth1  9                 down', 'eth2           1234567890 up') }];
+    const tpl = gc.heuristicTemplate(samples);
+    assert.doesNotMatch(tpl, /column\(/, tpl);
+    const r = await check(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, false, tpl);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), JSON.stringify(r.gate1.failures));
+}));
+
+test('a name column whose sample values run under the next header is audited by the header Generate derives for it: gate 1 fails, no silent unseen row', withEngine(async (t, bridge) => {
+    // e0a1200 runs from under NAME into RX-PKTS's text. Under the strict
+    // rule Generate can't pin the table (its own samples would fail), and
+    // base's template reads the unseen TX-only row's "-" as rx_pkts with
+    // gate 1 passing. The audit now uses the header pinFamily derived for
+    // name (NAME), so those rows fail position-doubt.
+    const samples = [
+        { name: 's0', text: lines(HDR, 'e0a1200  1203           up', 'e0b1201     -           down') },
+        { name: 's1', text: lines(HDR, 'e1a1202  1205        -  up', 'e1b1203     -     1207  down') },
+    ];
+    const tpl = gc.heuristicTemplate(samples);
+    assert.doesNotMatch(tpl, /column\(/, tpl);
+    const r = await check(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, false, tpl);
+    assert.ok(r.gate1.failures.every(f => f.rule === 'position-doubt'), JSON.stringify(r.gate1.failures));
+}));

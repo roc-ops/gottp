@@ -52,9 +52,10 @@ func TestHeaderCellsPass836(t *testing.T) {
 		{"right-aligned", "MTU", colSpan{16, 18}, true},
 		{"under another named header", "NAME", colSpan{15, 18}, false},
 		{"under an unnamed header", "MTU", colSpan{6, 10}, false},
-		{"touching only its header's end", "MTU", colSpan{17, 22}, true},
+		{"running into the gap after its header", "MTU", colSpan{17, 21}, true},
+		{"touching a neighbour by one, less than its own", "MTU", colSpan{16, 22}, false},
 		{"covering a neighbour more", "MTU", colSpan{17, 24}, false},
-		{"a tie passes", "MTU", colSpan{16, 23}, true},
+		{"a tie fails", "MTU", colSpan{16, 23}, false},
 		{"between columns", "MTU", colSpan{19, 21}, false},
 		{"an unknown header", "STATE", colSpan{30, 32}, false},
 	} {

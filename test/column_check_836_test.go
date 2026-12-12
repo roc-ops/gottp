@@ -105,13 +105,15 @@ func TestColumnAligned836(t *testing.T) {
 			`[{"ifs":[{"name":"eth0","rx":"12","tx":"7"},{"name":"eth1","rx":"1234567","tx":"98765"}]}]`)
 	})
 	t.Run("over-wide values", func(t *testing.T) {
-		// A value wider than its header passes while its header is the
-		// cell it covers most.
+		// A value wider than its header passes while it touches no other
+		// header cell. One that runs under the next header's text
+		// (abcdef under DESCR) fails, so its row is unmatched (ADR 0007,
+		// amended 2026-12-12; before, it passed as covering ID most).
 		const tmpl = `<group name="ifs">
 {{ id | column("ID") }} {{ descr | column("DESCR") }} {{ mtu | column("MTU") }}
 </group>`
-		colCheck(t, tmpl, "ID   DESCR           MTU\nabcdef uplink-to-core  1500\n7    x               9216\n",
-			`[{"ifs":[{"descr":"uplink-to-core","id":"abcdef","mtu":"1500"},{"descr":"x","id":"7","mtu":"9216"}]}]`)
+		colCheck(t, tmpl, "ID   DESCR           MTU\nabcd   uplink-to-core  1500\n7    x               9216\nabcdef y               100\n",
+			`[{"ifs":[{"descr":"uplink-to-core","id":"abcd","mtu":"1500"},{"descr":"x","id":"7","mtu":"9216"}]}]`)
 	})
 	t.Run("header text with a space", func(t *testing.T) {
 		const tmpl = `<group name="arp">

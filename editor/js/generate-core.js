@@ -7662,13 +7662,15 @@
         return { named, others };
     }
 
-    /** columnPass mirrors the engine's pass: value span v sits under header h of cells. */
+    /**
+     * columnPass mirrors the engine's pass (ADR 0007, amended 2026-12-12):
+     * value span v sits under header h of cells when it overlaps h's cell
+     * and no other cell at all.
+     */
     function columnPass(cells, h, v) {
-        const cell = cells.named.get(h);
-        const own = overlap(v, cell);
-        if (own < 1) return false;
-        for (const [n, c] of cells.named) if (n !== h && overlap(v, c) > own) return false;
-        return cells.others.every(c => overlap(v, c) <= own);
+        if (overlap(v, cells.named.get(h)) < 1) return false;
+        for (const [n, c] of cells.named) if (n !== h && overlap(v, c) > 0) return false;
+        return cells.others.every(c => overlap(v, c) === 0);
     }
 
     /**
@@ -7809,8 +7811,8 @@
     /**
      * auditFamily marks, in a table pinColumns could not pin, the sample
      * rows a line may read with a one-word value under another column's
-     * header (it overlaps that header more than its own, by the column
-     * rule the engine's column() applies, ADR 0007). Gate 1 checks the
+     * header (it fails the column rule the engine's column() applies, ADR
+     * 0007 as amended 2026-12-12, and overlaps another cell). Gate 1 checks the
      * engine's own reading of each (auditFailures): a value it reads under
      * another column's header is a guess, and the row fails gate 1 as a
      * row in doubt (#815, #838). Each variable's part gets its header text
@@ -7821,10 +7823,13 @@
      * column.)
      */
     function auditFamily(ctx, fam, pin, bySample) {
-        const headOf = p => {
+        // (Where pinFamily left the table because a sample value touches a
+        // neighbour's header, the header texts it found, a derived one
+        // included, so that row is marked.)
+        const headOf = pin.touchedHeadOf || (p => {
             const n = pin.colOf.get(p.name);
             return n === undefined ? '' : pin.heads.get(n) || '';
-        };
+        });
         fam.forEach(g => g.lines.forEach(tl => {
             if (tl.pipe || tl.startIndicator || tl.parts.some(p => !isVar(p))) return;
             const vars = tl.parts.filter(isVar);
@@ -7977,11 +7982,14 @@
             if (!cells) return null;
             const spans = captureSpans(tl, L.raw, caps);
             if (!spans) return undefined;
-            // (A sample's value overlaps its own cell more than any other:
-            // one as much under a neighbour's header is a tie the engine's
-            // rule would take, a guess, so the table is left in doubt.)
-            const own = (k, h) => overlap(spans[k], cells.named.get(h));
-            if (!vars.every((p, k) => !p.column || spans[k] === null || (columnPass(cells, p.column, spans[k]) && [...cells.named].every(([h, c]) => h === p.column || overlap(spans[k], c) < own(k, p.column)) && cells.others.every(c => overlap(spans[k], c) < own(k, p.column))))) return null;
+            // (A sample's value touching a neighbour's header fails the
+            // engine's rule, so the table is left in doubt rather than
+            // pinned and failing its own samples: the audit, with the
+            // header texts found here, marks the row, auditFamily.)
+            if (!vars.every((p, k) => !p.column || spans[k] === null || columnPass(cells, p.column, spans[k]))) {
+                pin.touchedHeadOf = headOf;
+                return null;
+            }
             const got = new Map();
             vars.forEach((p, k) => {
                 const v = String(caps[k] === undefined ? '' : caps[k]).trim().replace(/\s+/g, ' ');
@@ -12464,8 +12472,8 @@
      * offColumn: match m reads row raws[at] with a one-word value under
      * another column's header than its own (auditFamily's p.audit), by the
      * column rule of ADR 0007: the header is the nearest line above
-     * holding the match's header texts, and the value overlaps another
-     * cell of it more than its own.
+     * holding the match's header texts, and the value fails the rule
+     * (it touches another cell of it).
      */
     function offColumn(m, raws, at, heads) {
         const vars = Object.entries(m.Variables || {});

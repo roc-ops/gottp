@@ -51,7 +51,7 @@ The line of a table's column headers that a row is read under: the nearest one a
 _Avoid_: title line, banner
 
 **Column check**:
-A check, in gottp only, that a captured value sits under the header cell its template names; a value under another column fails the match instead of being read under the wrong name.
+A check, in gottp only, that a captured value sits under the header cell its template names: it overlaps that cell and no other cell of the header line. A value under another column, or touching another column's header, fails the match instead of being read under the wrong name.
 _Avoid_: position check (Generate's own position-doubt is a different thing), header check
 
 **Python TTP export**:
