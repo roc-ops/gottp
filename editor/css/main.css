@@ -1075,6 +1075,7 @@ body.resizing .monaco-editor {
 .notification-message {
     color: var(--text-primary);
     font-size: 13px;
+    white-space: pre-line;
 }
 
 /* Scrollbar Styling */

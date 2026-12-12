@@ -751,6 +751,17 @@ The `examples/` directory has complete programs:
 - `serialize/`: saving and loading a compiled template
 - `python-api/`: the Python-style API
 
+## Exporting a template for Python TTP
+
+A template that uses gottp-only checks (`column("HDR")`, a group's `yang=` binding) doesn't run as meant in Python TTP: it logs `match variable function 'column' failed` and keeps the value unchecked, or stops on `yang=`. `gottp export ttp` writes the copy Python TTP runs, with each of those removed and every other byte kept:
+
+```
+gottp export ttp show_lldp.ttp > show_lldp_python.ttp
+gottp export ttp --out /tmp/arp.ttp example-os/show_arp/default
+```
+
+`{{ x | column("A") | upper }}` becomes `{{ x | upper }}`. Each removal is a warning on stderr naming the template line, the variable or group and the header or binding, and the command still exits 0: the warnings say what Python TTP won't check. A template with nothing to remove is written unchanged, with no warning. Every `column()` is the built-in check (a variable *named* `column` is left alone). A header line the check refused can be read as a record once it's gone, so type the first column of such a line. The editor's **File → Export Python TTP template…** does the same and lists the warnings. Go code calls `parser.ExportTTP(template)`. Details: [docs/PARSER_LIBRARY.md](PARSER_LIBRARY.md#the-python-ttp-export).
+
 ## Migration from Python TTP
 
 If you're migrating from Python TTP, or upgrading from an earlier GoTTP, see [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).

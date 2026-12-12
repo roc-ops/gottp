@@ -216,6 +216,7 @@ class GottpEditor {
         this.setupLookupHandlers();
         
         fileItem('export-btn', () => this.exportConfig());
+        fileItem('export-ttp-btn', () => this.exportTTP());
         fileItem('import-btn', () => this.importConfig());
         fileItem('save-workspace-btn', () => this.saveWorkspace());
         fileItem('load-workspace-btn', () => this.loadWorkspace());
@@ -1251,6 +1252,34 @@ class GottpEditor {
         this.showNotification('Configuration exported', 'success');
     }
     
+    /**
+     * exportTTP downloads the template as Python TTP runs it (gottp
+     * export ttp) and shows what the export removed: each column() check
+     * and yang= binding Python TTP won't run.
+     */
+    async exportTTP() {
+        let res;
+        try {
+            res = await wasmBridge.exportTTP(templateEditor.getValue());
+        } catch (error) {
+            this.showNotification(`Python TTP export failed: ${error.message}`, 'error', 10000);
+            return;
+        }
+        const blob = new Blob([res.template], { type: 'text/plain' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'template-python-ttp.ttp';
+        a.click();
+        URL.revokeObjectURL(url);
+        if (res.warnings.length === 0) {
+            this.showNotification('Python TTP template exported', 'success');
+            return;
+        }
+        const lines = res.warnings.map(w => `line ${w.line}: ${w.message}`);
+        this.showNotification(`Python TTP template exported; ${res.warnings.length} gottp-only ${res.warnings.length === 1 ? 'check' : 'checks'} removed:\n${lines.join('\n')}`, 'warning', 15000);
+    }
+
     importConfig() {
         const input = document.createElement('input');
         input.type = 'file';
@@ -1754,7 +1783,7 @@ class GottpEditor {
     }
     
     // Notifications
-    showNotification(message, type = 'info') {
+    showNotification(message, type = 'info', duration = 3000) {
         const container = document.getElementById('notifications');
         const notification = document.createElement('div');
         notification.className = `notification ${type}`;
@@ -1771,7 +1800,7 @@ class GottpEditor {
             setTimeout(() => {
                 notification.remove();
             }, 300);
-        }, 3000);
+        }, duration);
     }
     
     // YANG Modules
