@@ -204,7 +204,9 @@ func TestExportTTPStripsYANG(t *testing.T) {
 func TestExportTTPRefuses(t *testing.T) {
 	for name, tc := range map[string]struct{ in, want string }{
 		"chain of an included variable": {"<vars include=\"/nonexistent-dir/v.yaml\" load=\"yaml\"/>\n<group name=\"r\">\n{{ p | _start_ }} {{ x | chain(\"c\") }}\n</group>",
-			`chain("c"), a variable the template's own <vars> don't define, and the export doesn't read <vars include="/nonexistent-dir/v.yaml">`},
+			`chain("c"), and the export doesn't read <vars include="/nonexistent-dir/v.yaml">`},
+		"chain after an include, own <vars> too": {"<vars>c = \"upper\"</vars>\n<vars include=\"/nonexistent-dir/v.yaml\" load=\"yaml\"/>\n<group name=\"r\">\n{{ p | _start_ }} {{ x | chain(\"c\") }}\n</group>",
+			`chain("c"), and the export doesn't read <vars include="/nonexistent-dir/v.yaml">`},
 		"doesn't compile": {"<group name=\"r\">\n{{ x | column(\"A\") }}\n<group>", "gottp can't compile the template"},
 		"column from a chain": {"<vars>\nc = \"column('A') | upper\"\n</vars>\n<group name=\"r\">\n{{ p | _start_ }} {{ x | chain(\"c\") }}\n</group>",
 			"chain()"},
@@ -366,19 +368,33 @@ func TestExportTTPExtend(t *testing.T) {
 	}
 }
 
-// A chain() of a variable an <extend>ed template may define is refused:
-// the export doesn't read the extended template, whose <vars> may give the
-// variable a column() (review round 2, F1).
+// Any chain() of a template with an <extend> is refused: the export
+// doesn't read the extended template, whose <vars> may define the
+// variable with a column(), or redefine one the template's own <vars>
+// define (review round 2, F1; round 3, item 1).
 func TestExportTTPExtendChainRefused(t *testing.T) {
-	const e1 = "<extend template=\"/nonexistent-dir/basevars.ttp\"/>\n<group name=\"t\">\n{{ a | chain(\"v\") }} {{ b }}\n</group>\n"
-	_, _, err := parser.ExportTTP([]byte(e1))
-	if err == nil || !strings.Contains(err.Error(), `chain("v")`) || !strings.Contains(err.Error(), `<extend template="/nonexistent-dir/basevars.ttp">`) {
-		t.Fatalf("err %v", err)
+	for name, in := range map[string]string{
+		// Not defined in the template's own <vars>.
+		"e1": "<extend template=\"/nonexistent-dir/basevars.ttp\"/>\n<group name=\"t\">\n{{ a | chain(\"v\") }} {{ b }}\n</group>\n",
+		// Defined, then the <extend>: its definition is read later and wins.
+		"e2": "<vars>v = \"upper\"</vars>\n<extend template=\"/nonexistent-dir/basevars.ttp\"/>\n<group name=\"t\">\n{{ a | chain(\"v\") }} {{ b }}\n</group>\n",
+		// The <extend> first: refused all the same (the rule doesn't go by
+		// where a definition sits).
+		"e2b": "<extend template=\"/nonexistent-dir/basevars.ttp\"/>\n<vars>v = \"upper\"</vars>\n<group name=\"t\">\n{{ a | chain(\"v\") }} {{ b }}\n</group>\n",
+		// The chain() in a nested group, of an <extend> inside a group.
+		"nested": "<vars>v = \"upper\"</vars>\n<group name=\"t\">\n{{ a }}\n<group name=\"u\">\n{{ c | chain(\"v\") }} {{ d }}\n</group>\n<extend template=\"/nonexistent-dir/inner.ttp\"/>\n</group>\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := parser.ExportTTP([]byte(in))
+			if err == nil || !strings.Contains(err.Error(), `chain("v")`) || !strings.Contains(err.Error(), `<extend template="/nonexistent-dir/`) {
+				t.Fatalf("err %v", err)
+			}
+		})
 	}
-	// Defined in the template's own <vars>: exported, as before.
-	const own = "<extend template=\"/nonexistent-dir/base.ttp\"/>\n<vars>v = \"upper\"</vars>\n<group name=\"t\">\n{{ a | chain(\"v\") }} {{ b | column(\"B\") }}\n</group>\n"
-	got, ws := exportTTP(t, own)
-	if got != strings.Replace(own, ` | column("B")`, "", 1) || len(ws) != 2 || ws[0].Kind != "extend" || ws[1].Kind != "column" {
+	// No chain(): exported, with the <extend> warning.
+	const none = "<vars>v = \"upper\"</vars>\n<extend template=\"/nonexistent-dir/base.ttp\"/>\n<group name=\"t\">\n{{ a | upper }} {{ b | column(\"B\") }}\n</group>\n"
+	got, ws := exportTTP(t, none)
+	if got != strings.Replace(none, ` | column("B")`, "", 1) || len(ws) != 2 || ws[0].Kind != "extend" || ws[1].Kind != "column" {
 		t.Fatalf("got\n%s\nwarnings %v", got, ws)
 	}
 }
@@ -393,6 +409,12 @@ func TestExportTTPColumnInVars(t *testing.T) {
 	}{
 		"on the tag's line": {"<vars>v = \"upper | column(\\\"A\\\")\"</vars>\n", 1},
 		"on its own line":   {"<group name=\"t\">\n{{ a }} {{ b }}\n</group>\n<vars>\nw = \"upper\"\nv = \"column('A') | upper\"\n</vars>\n", 6},
+		// A list value, read as the engine reads it: each item split on "|".
+		"a list": {"<vars>\nw = [\"upper\"]\nv = [\"upper\", \"lower | column('A')\"]\n</vars>\n", 3},
+		// A CDATA body's lines count: the definition's own line.
+		"in CDATA": {"<vars>\n<![CDATA[\nw = \"upper\"\nv = \"upper | column('A')\"\n]]>\n</vars>\n", 4},
+		// A child template's <vars>.
+		"a child template's": {"<template>\n<vars>\nv = \"column('Z')\"\n</vars>\n<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n</template>\n", 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, ws := exportTTP(t, tc.in)
@@ -404,9 +426,18 @@ func TestExportTTPColumnInVars(t *testing.T) {
 			}
 		})
 	}
-	// A value naming column only as text isn't a call.
-	if _, ws := exportTTP(t, "<vars>v = \"re('column')\"</vars>\n"); len(ws) != 0 {
-		t.Fatalf("warnings %+v", ws)
+	// A value naming column only as text isn't a call, and neither is a
+	// column( the engine's "|" split cuts in two (gottp skips both halves
+	// as unknown functions, with a warning, as Python TTP does).
+	for _, in := range []string{
+		"<vars>v = \"re('column')\"</vars>\n",
+		"<vars>v = \"upper | re('column\\\\(x\\\\)')\"</vars>\n",
+		"<vars>v = \"upper|column(\\\"A|B\\\")\"</vars>\n",
+		"<vars>v = [1, 2]</vars>\n",
+	} {
+		if _, ws := exportTTP(t, in); len(ws) != 0 {
+			t.Fatalf("%s: warnings %+v", in, ws)
+		}
 	}
 }
 

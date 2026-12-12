@@ -456,9 +456,11 @@ var (
 
 // skippedFiles returns the warning of each <extend> compileForExport
 // skipped (the template kept as written), and fails when a <vars
-// include=...> or an <extend> was skipped and a chain() of the template
-// names a variable its own <vars> don't define: the file may define it
-// with a column().
+// include=...> or an <extend> was skipped and the template has any
+// chain(): the file may define the variable with a column(), or redefine
+// one the template's own <vars> define (a definition read later wins, and
+// where the file's come in relative to the template's own is the
+// engine's business, not the text's), so no chain() is safe.
 func skippedFiles(text string, cc *compiler.CompiledTemplate, skipped []string) ([]TTPExportWarning, error) {
 	// The <extend> tags outside comments: each one's line and path.
 	type tag struct {
@@ -517,31 +519,20 @@ func skippedFiles(text string, cc *compiler.CompiledTemplate, skipped []string) 
 		})
 	}
 	if varsInclude != "" || len(extends) > 0 {
-		if name, line := unresolvedChain(cc); name != "" {
-			unread := fmt.Sprintf("<vars include=%q>", varsInclude)
-			if varsInclude == "" {
-				unread = fmt.Sprintf("<extend template=%q>", extends[0])
+		if name, line := firstChain(cc); name != "" {
+			unread := fmt.Sprintf("<extend template=%q>", firstExtend(extends))
+			if len(extends) == 0 {
+				unread = fmt.Sprintf("<vars include=%q>", varsInclude)
 			}
-			return nil, fmt.Errorf("the template line %q has chain(%q), a variable the template's own <vars> don't define, and the export doesn't read %s, which may define it with a column(): remove the chain() or the column() by hand", line, name, unread)
+			return nil, fmt.Errorf("the template line %q has chain(%q), and the export doesn't read %s, which may define that variable, or redefine one the template's own <vars> define, with a column() (in gottp and Python TTP a definition read later wins): remove the chain() by hand", line, name, unread)
 		}
 	}
 	return warnings, nil
 }
 
-// unresolvedChain returns the first chain() of a template line of cc
-// whose variable none of cc's <vars> defines, and that line.
-func unresolvedChain(cc *compiler.CompiledTemplate) (name, line string) {
-	defined := func(v string) bool {
-		if _, ok := cc.Vars[v]; ok {
-			return true
-		}
-		for _, t := range cc.Templates {
-			if _, ok := t.Vars[v]; ok {
-				return true
-			}
-		}
-		return false
-	}
+// firstChain returns the first chain() of a template line of cc, in a
+// variable's functions or as its name ({{ chain("v") }}), and that line.
+func firstChain(cc *compiler.CompiledTemplate) (name, line string) {
 	var walk func(groups []*compiler.CompiledGroup) bool
 	walk = func(groups []*compiler.CompiledGroup) bool {
 		for _, cg := range groups {
@@ -549,10 +540,13 @@ func unresolvedChain(cc *compiler.CompiledTemplate) (name, line string) {
 				for _, m := range varRe.FindAllStringSubmatch(cp.Original, -1) {
 					for _, part := range strings.Split(m[1], "|") {
 						c, err := call.Parse(html.UnescapeString(strings.TrimSpace(part)))
-						if err != nil || c.Name != "chain" || len(c.Strs) == 0 || defined(c.Strs[0]) {
+						if err != nil || c.Name != "chain" {
 							continue
 						}
-						name, line = c.Strs[0], strings.TrimSpace(cp.Original)
+						name, line = strings.TrimSpace(part), strings.TrimSpace(cp.Original)
+						if len(c.Strs) > 0 {
+							name = c.Strs[0]
+						}
 						return true
 					}
 				}
@@ -565,6 +559,13 @@ func unresolvedChain(cc *compiler.CompiledTemplate) (name, line string) {
 	}
 	walk(cc.Groups)
 	return name, line
+}
+
+func firstExtend(s []string) string {
+	if len(s) == 0 {
+		return ""
+	}
+	return s[0]
 }
 
 // blankComments returns text with each closed comment and processing
@@ -612,42 +613,83 @@ func blankComments(text string) string {
 // value, so a chain() of it, here (refused) or in a template that extends
 // this one, brings the check into Python TTP, which fails it.
 func columnInVars(text string, cc *compiler.CompiledTemplate) []TTPExportWarning {
-	var names []string
-	for name, v := range cc.Vars {
-		s, ok := v.(string)
-		if !ok {
-			continue
+	type found struct {
+		name  string
+		value any
+	}
+	var all []found
+	seen := map[string]bool{}
+	scan := func(vars map[string]any) {
+		var names []string
+		for name := range vars {
+			names = append(names, name)
 		}
-		for _, part := range strings.Split(s, "|") {
-			if c, err := call.Parse(strings.TrimSpace(part)); err == nil && c.Name == "column" {
-				names = append(names, name)
-				break
+		slices.Sort(names)
+		for _, name := range names {
+			if seen[name] {
+				continue
+			}
+			for _, f := range chainValueFuncs(vars[name]) {
+				if c, err := call.Parse(strings.TrimSpace(f)); err == nil && c.Name == "column" {
+					seen[name] = true
+					all = append(all, found{name, vars[name]})
+					break
+				}
 			}
 		}
 	}
-	slices.Sort(names)
+	scan(cc.Vars)
+	for _, t := range cc.Templates {
+		scan(t.Vars)
+	}
 	var warnings []TTPExportWarning
-	for _, name := range names {
+	for _, f := range all {
 		warnings = append(warnings, TTPExportWarning{
-			Line:    varsLine(text, name),
+			Line:    varsLine(text, f.name),
 			Kind:    TTPExportColumnInVars,
-			Name:    name,
-			Values:  []string{cc.Vars[name].(string)},
-			Message: fmt.Sprintf("template variable %s holds column(), kept: the export changes no <vars> value, so a chain(%q) of it, in this template or one that extends it, brings the check into Python TTP, which fails it; remove the column() from the value by hand", name, name),
+			Name:    f.name,
+			Values:  chainValueFuncs(f.value),
+			Message: fmt.Sprintf("template variable %s holds column(), kept: the export changes no <vars> value, so a chain(%q) of it, in this template or one that extends it, brings the check into Python TTP, which fails it; remove the column() from the value by hand", f.name, f.name),
 		})
 	}
+	slices.SortStableFunc(warnings, func(a, b TTPExportWarning) int { return a.Line - b.Line })
 	return warnings
+}
+
+// chainValueFuncs returns the functions a chain() of a template variable
+// with value brings in, as the engine reads them
+// (pattern.Engine.extractFunctionsFromChainValue): a string split on "|"
+// with call.Split, or each string of a list so split; nothing for any
+// other value.
+func chainValueFuncs(value any) []string {
+	var funcs []string
+	switch v := value.(type) {
+	case string:
+		funcs = call.Split(v)
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				funcs = append(funcs, call.Split(s)...)
+			}
+		}
+	case []string:
+		for _, s := range v {
+			funcs = append(funcs, call.Split(s)...)
+		}
+	}
+	return funcs
 }
 
 // varsElemRe finds a <vars> element's body.
 var varsElemRe = regexp.MustCompile(`(?is)<vars\b[^>]*>(.*?)</vars\s*>`)
 
 // varsLine returns the line of template variable name's definition in a
-// <vars> element of text (outside comments): the first line in one whose
+// <vars> element of text (outside comments; a CDATA body is read): the
+// first line in one whose
 // text, from the line start or the tag's ">", is the name and "=" or
 // ":"; else the <vars> tag's line; 0 when there is none.
 func varsLine(text, name string) int {
-	blank := tmpllayout.BlankLiterals(text)
+	blank := blankComments(text)
 	def := regexp.MustCompile(`(?m)(?:^|>)[ \t]*` + regexp.QuoteMeta(name) + `[ \t]*[=:]`)
 	first := 0
 	for _, loc := range varsElemRe.FindAllStringSubmatchIndex(blank, -1) {
