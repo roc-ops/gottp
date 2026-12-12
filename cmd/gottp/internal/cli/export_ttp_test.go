@@ -50,13 +50,60 @@ func TestExportTTPOut(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 
-	// Never over the template it exports.
-	r = run(t, dir, "export", "ttp", "--out", "ports.ttp", "ports.ttp")
-	if r.code != 2 || !strings.Contains(r.stderr, "is the template being exported") {
-		t.Fatalf("--out over the template: %+v", r)
+	// Never over an existing file: the template it exports, another
+	// template, an earlier copy, or a file that is no template.
+	writeFlat(t, dir, map[string]string{"other.ttp": "<group name=\"o\">\n{{ o }}\n</group>\n", "notes.txt": "keep me\n"})
+	for _, name := range []string{"ports.ttp", "other.ttp", "ports-ttp.ttp", "notes.txt"} {
+		before := readFile(t, filepath.Join(dir, name))
+		r = run(t, dir, "export", "ttp", "--out", name, "ports.ttp")
+		if r.code != 2 || !strings.Contains(r.stderr, "never overwrites a file") || r.stdout != "" {
+			t.Fatalf("--out over %s: %+v", name, r)
+		}
+		if got := readFile(t, filepath.Join(dir, name)); got != before {
+			t.Fatalf("%s changed:\n%s", name, got)
+		}
 	}
-	if got := readFile(t, filepath.Join(dir, "ports.ttp")); got != ttpColumnTemplate {
-		t.Fatalf("the template file changed:\n%s", got)
+}
+
+// A template file's copy is never written inside a library either: the
+// library is found by walking up from --out's folder for library.yaml.
+func TestExportTTPOutInsideALibrary(t *testing.T) {
+	root := testLibrary(t)
+	dir := t.TempDir()
+	writeFlat(t, dir, map[string]string{"ports.ttp": ttpColumnTemplate})
+	before := treeSnapshot(t, root)
+	for _, out := range []string{
+		filepath.Join(root, "ports-ttp.ttp"),
+		filepath.Join(root, "example-os", "commands", "show-arp", "templates", "2.ttp"),
+		filepath.Join(root, "example-os", "new-folder", "ports-ttp.ttp"),
+	} {
+		r := run(t, dir, "export", "ttp", "--out", out, "ports.ttp")
+		if r.code != 2 || !strings.Contains(r.stderr, "is inside the library at "+root) || r.stdout != "" {
+			t.Fatalf("--out %s: %+v", out, r)
+		}
+	}
+	if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Fatalf("export ttp changed the library:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// approve's template address, <platform>/commands/<stem>/templates/<n>,
+// names a library template.
+func TestExportTTPLibraryTemplate(t *testing.T) {
+	root := testLibrary(t)
+	const ref = "example-os/commands/show-arp/templates/1"
+	want := readFile(t, filepath.Join(root, ref+".ttp"))
+	r := run(t, root, "export", "ttp", ref)
+	if r.code != 0 || r.stdout != want || r.stderr != "" {
+		t.Fatalf("%+v", r)
+	}
+	r = run(t, root, "export", "ttp", "./"+ref+"/")
+	if r.code != 0 || r.stdout != want {
+		t.Fatalf("%+v", r)
+	}
+	r = run(t, root, "export", "ttp", "example-os/commands/show-arp/templates/9")
+	if r.code != 2 || !strings.Contains(r.stderr, "no template example-os/commands/show-arp/templates/9 in library") {
+		t.Fatalf("%+v", r)
 	}
 }
 
@@ -136,12 +183,12 @@ func TestExportTTPErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		"no argument":     {nil, "name a template file or a library parser"},
+		"no argument":     {nil, "name a template file, a library template or a library parser"},
 		"two arguments":   {[]string{"a", "b"}, ""},
 		"unknown parser":  {[]string{"example-os/1-2-3-a/show-nothing"}, "no parser example-os/1-2-3-a/show-nothing"},
 		"not a parser":    {[]string{"nothing-here"}, "is not a template file, nor a parser"},
 		"a sample":        {[]string{tArp + "/samples/edge-1"}, "names a sample"},
-		"doesn't compile": {[]string{"../broken.ttp"}, "the template doesn't compile"},
+		"doesn't compile": {[]string{"../broken.ttp"}, "gottp can't compile the template"},
 		"unknown sub":     {[]string{"--x"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -158,7 +205,28 @@ func TestExportTTPErrors(t *testing.T) {
 
 func TestExportUsageListsTTP(t *testing.T) {
 	r := run(t, t.TempDir(), "export", "--help")
-	if r.code != 0 || !strings.Contains(r.stdout, "gottp export ttp [--library <dir>] [--out <file>] <template-file> | <parser>\n") {
+	if r.code != 0 || !strings.Contains(r.stdout, "gottp export ttp [--library <dir>] [--out <file>] <template-file> | <template> | <parser>\n") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// A template with side effects (a returner, an include, an extend) is
+// exported, and nothing is printed, read or written at export time.
+func TestExportTTPSideEffects(t *testing.T) {
+	dir := t.TempDir()
+	const tmpl = "<group name=\"t\">\n{{ a | column(\"A\") }} {{ b }}\n</group>\n<output returner=\"terminal\"/>\n"
+	writeFlat(t, dir, map[string]string{"s1.ttp": tmpl})
+	r := run(t, dir, "export", "ttp", "s1.ttp")
+	want := "<group name=\"t\">\n{{ a }} {{ b }}\n</group>\n<output returner=\"terminal\"/>\n"
+	if r.code != 0 || r.stdout != want || strings.Count(r.stderr, "warning: ") != 1 {
+		t.Fatalf("%+v", r)
+	}
+
+	const ext = "<extend template=\"base.ttp\"/>\n<group name=\"t\">\n{{ a }} {{ b | column(\"B\") }}\n</group>\n"
+	writeFlat(t, dir, map[string]string{"ext.ttp": ext})
+	r = run(t, dir, "export", "ttp", "ext.ttp")
+	if r.code != 0 || r.stdout != strings.Replace(ext, ` | column("B")`, "", 1) ||
+		!strings.Contains(r.stderr, "warning: ext.ttp: template line 1: <extend template=\"base.ttp\"> kept as written") {
 		t.Fatalf("%+v", r)
 	}
 }

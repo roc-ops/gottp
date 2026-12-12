@@ -34,7 +34,9 @@ type Template struct {
 	Outputs       []*Output
 	Lookups       []*Lookup
 	// goMacro is Options.GoMacro, for child templates' <extend> tags.
-	goMacro   func(name string) bool
+	goMacro func(name string) bool
+	// skipFiles is Options.SkipFiles.
+	skipFiles func(what string)
 	Macros    []*Macro
 	Templates []*Template // child templates
 
@@ -67,11 +69,16 @@ type Options struct {
 	// nil when it provides none. An <extend macro=...> naming one fails
 	// (#295).
 	GoMacro func(name string) bool
+	// SkipFiles, when set, is called instead of each file read the
+	// template's <extend> and include= tags ask for, which are skipped
+	// (sandbox.Policy.Skip): the template is read as if they added
+	// nothing.
+	SkipFiles func(what string)
 }
 
 // policy is the template's side-effect policy.
 func (t *Template) policy() sandbox.Policy {
-	return sandbox.Policy{Enabled: t.Sandbox}
+	return sandbox.Policy{Enabled: t.Sandbox, Skip: t.skipFiles}
 }
 
 // VarsWithName represents a vars tag with a name attribute
@@ -1100,7 +1107,7 @@ func ParseTemplateWithOptions(templateText string, opts Options) (*Template, err
 	if err != nil {
 		return nil, err
 	}
-	policy := sandbox.Policy{Enabled: opts.Sandbox}
+	policy := sandbox.Policy{Enabled: opts.Sandbox, Skip: opts.SkipFiles}
 	anonymous := len(root.Children) == 0 // before <extend> tags are expanded, as in TTP
 	// Python TTP replaces each <extend> tag with the extended template's
 	// tags before it reads the template (handle_extend).
@@ -1111,6 +1118,7 @@ func ParseTemplateWithOptions(templateText string, opts Options) (*Template, err
 
 	tmpl := &Template{
 		goMacro:       opts.GoMacro,
+		skipFiles:     opts.SkipFiles,
 		Name:          "_root_template_",
 		ResultsMethod: "per_input",
 		PathChar:      ".",
@@ -1442,7 +1450,7 @@ func (t *Template) parseElements(elements []xmlElement) error {
 
 		switch tagName {
 		case "template":
-			childTmpl, err := parseChildTemplate(elem, len(t.Templates), t.BasePath, t.Sandbox, t.goMacro)
+			childTmpl, err := parseChildTemplate(elem, len(t.Templates), t.BasePath, t.policy(), t.goMacro)
 			if err != nil {
 				return err
 			}
@@ -2515,10 +2523,11 @@ func PythonLineWarnings(tag string, loader *variable.Loader) []string {
 // its index ("0", "1", ...), as Python TTP's parse_template names it. It
 // has its parent's base_path unless it sets its own, as Python TTP passes
 // the parent's base_path to its child templates.
-func parseChildTemplate(elem xmlElement, index int, basePath string, sandboxed bool, goMacro func(string) bool) (*Template, error) {
+func parseChildTemplate(elem xmlElement, index int, basePath string, policy sandbox.Policy, goMacro func(string) bool) (*Template, error) {
+	sandboxed := policy.Enabled
 	// Python TTP builds a nested template as a template of its own, which
 	// expands its own <extend> tags with its own macros.
-	extendWarnings, err := expandExtends(&elem, sandbox.Policy{Enabled: sandboxed}, goMacro)
+	extendWarnings, err := expandExtends(&elem, policy, goMacro)
 	if err != nil {
 		return nil, err
 	}
@@ -2526,6 +2535,7 @@ func parseChildTemplate(elem xmlElement, index int, basePath string, sandboxed b
 	// directly build the Template struct from the already-parsed xmlElement.
 	childTmpl := &Template{
 		goMacro:       goMacro,
+		skipFiles:     policy.Skip,
 		Warnings:      extendWarnings,
 		Sandbox:       sandboxed,
 		Name:          strconv.Itoa(index),

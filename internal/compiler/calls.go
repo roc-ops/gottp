@@ -152,12 +152,14 @@ type callChecker struct {
 	// or {{ _exact_space_ }} that Python TTP reads as a variable (#160),
 	// warned about once per template.
 	exactLines []string
+	// noRun is Options.NoRun: the template is never parsed.
+	noRun bool
 }
 
 // checkCalls reads every function call of t's own groups, inputs and outputs
 // (child templates check their own) and returns the first error. It fills
 // t.unknownCalls and appends its warnings to t.Warnings.
-func checkCalls(t *CompiledTemplate, compileVars map[string]interface{}) error {
+func checkCalls(t *CompiledTemplate, compileVars map[string]interface{}, noRun bool) error {
 	// The groups see the variables the template is compiled with
 	// (Options.Vars), which its <vars> override, as compileGroup does.
 	vars := t.Vars
@@ -166,7 +168,7 @@ func checkCalls(t *CompiledTemplate, compileVars map[string]interface{}) error {
 		maps.Copy(vars, compileVars)
 		maps.Copy(vars, t.Vars)
 	}
-	c := &callChecker{vars: vars, varsOrder: t.VarsKeyOrder}
+	c := &callChecker{vars: vars, varsOrder: t.VarsKeyOrder, noRun: noRun}
 	for _, g := range t.Groups {
 		if err := c.group(g, ""); err != nil {
 			return err
@@ -231,7 +233,7 @@ func checkCalls(t *CompiledTemplate, compileVars map[string]interface{}) error {
 				}
 			}
 		}
-		if out.Format == "excel" && !output.ExcelEnabled() {
+		if out.Format == "excel" && !output.ExcelEnabled() && !c.noRun {
 			return fmt.Errorf("%s: %w", scope, output.ErrExcelNotEnabled)
 		}
 		if runtime.GOOS == "js" {

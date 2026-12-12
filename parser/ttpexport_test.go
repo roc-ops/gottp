@@ -1,10 +1,13 @@
 package parser_test
 
 import (
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/parser"
 )
 
@@ -15,11 +18,13 @@ func exportTTP(t *testing.T, tmpl string) (string, []parser.TTPExportWarning) {
 	if err != nil {
 		t.Fatalf("ExportTTP: %v\ntemplate:\n%s", err, tmpl)
 	}
-	// Idempotent: the export of an export is itself, with no warning.
+	// Idempotent: the export of an export is itself, with no warning
+	// but the <extend> notes, which come back.
 	again, ws2, err := parser.ExportTTP(out)
 	if err != nil {
 		t.Fatalf("ExportTTP of the export: %v\n%s", err, out)
 	}
+	ws2 = slices.DeleteFunc(ws2, func(w parser.TTPExportWarning) bool { return w.Kind == parser.TTPExportExtend })
 	if string(again) != string(out) || len(ws2) != 0 {
 		t.Fatalf("ExportTTP isn't idempotent:\nfirst:\n%s\nsecond:\n%s\nwarnings %v", out, again, ws2)
 	}
@@ -86,8 +91,8 @@ func TestExportTTPStripsColumn(t *testing.T) {
 			name: "column with no argument",
 			in:   "<group name=\"r\">\n{{ p | _start_ }} {{ x | column }}\n</group>",
 			want: "<group name=\"r\">\n{{ p | _start_ }} {{ x }}\n</group>",
-			warnings: []parser.TTPExportWarning{{Line: 2, Kind: "column", Name: "x", Values: []string{"column"},
-				Message: `variable x: removed column; Python TTP won't check that its value sits under that column's header`}},
+			warnings: []parser.TTPExportWarning{{Line: 2, Kind: "column-invalid", Name: "x", Values: []string{"column"},
+				Message: `variable x: removed column; gottp never matched this line: column() has no valid header argument; Python TTP will read it`}},
 		},
 		{
 			name: "template with no tags",
@@ -174,7 +179,7 @@ func TestExportTTPStripsYANG(t *testing.T) {
 	in := "<group name=\"ifs\" yang=\"m:/interfaces/interface\" method=\"table\">\n{{ p | _start_ }} {{ st | column(\"Status\") }}\n" +
 		"<group name=\"ip\"\n  yang='m:/interfaces/interface/ip'>\n  ip {{ ip }}\n</group>\n</group>\n<group name=\"other\">\n{{ x | _start_ }}\n</group>"
 	want := "<group name=\"ifs\" method=\"table\">\n{{ p | _start_ }} {{ st }}\n" +
-		"<group name=\"ip\">\n  ip {{ ip }}\n</group>\n</group>\n<group name=\"other\">\n{{ x | _start_ }}\n</group>"
+		"<group name=\"ip\"\n>\n  ip {{ ip }}\n</group>\n</group>\n<group name=\"other\">\n{{ x | _start_ }}\n</group>"
 	got, ws := exportTTP(t, in)
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
@@ -195,7 +200,9 @@ func TestExportTTPStripsYANG(t *testing.T) {
 
 func TestExportTTPRefuses(t *testing.T) {
 	for name, tc := range map[string]struct{ in, want string }{
-		"doesn't compile": {"<group name=\"r\">\n{{ x | column(\"A\") }}\n<group>", "doesn't compile"},
+		"chain of an included variable": {"<vars include=\"/nonexistent-dir/v.yaml\" load=\"yaml\"/>\n<group name=\"r\">\n{{ p | _start_ }} {{ x | chain(\"c\") }}\n</group>",
+			`chain("c"), a variable the template's own <vars> don't define, and the export doesn't read <vars include="/nonexistent-dir/v.yaml">`},
+		"doesn't compile": {"<group name=\"r\">\n{{ x | column(\"A\") }}\n<group>", "gottp can't compile the template"},
 		"column from a chain": {"<vars>\nc = \"column('A') | upper\"\n</vars>\n<group name=\"r\">\n{{ p | _start_ }} {{ x | chain(\"c\") }}\n</group>",
 			"chain()"},
 	} {
@@ -205,5 +212,153 @@ func TestExportTTPRefuses(t *testing.T) {
 				t.Fatalf("err %v, want one naming %q; out:\n%s", err, tc.want, out)
 			}
 		})
+	}
+}
+
+// A yang= never takes a line break with it: every later line, and so
+// every later warning's line number, stays where it was.
+func TestExportTTPYANGKeepsLines(t *testing.T) {
+	for name, tc := range map[string]struct{ in, want string }{
+		"alone on its line, CRLF": {
+			"<group name=\"t\"\r\n  yang=\"m:/p\">\r\n{{ a | _start_ }} {{ b | column(\"B\") }}\r\n</group>",
+			"<group name=\"t\"\r\n>\r\n{{ a | _start_ }} {{ b }}\r\n</group>",
+		},
+		"first attribute, name on the next line": {
+			"<group yang=\"m:/p\"\n name=\"t\">\n{{ a | _start_ }} {{ b | column(\"B\") }}\n</group>",
+			"<group\n name=\"t\">\n{{ a | _start_ }} {{ b }}\n</group>",
+		},
+		"with others on its line": {
+			"<group name=\"t\"\n  method=\"table\"   yang=\"m:/p\" >\n{{ a | _start_ }} {{ b | column(\"B\") }}\n</group>",
+			"<group name=\"t\"\n  method=\"table\" >\n{{ a | _start_ }} {{ b }}\n</group>",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, ws := exportTTP(t, tc.in)
+			if got != tc.want {
+				t.Fatalf("got\n%q\nwant\n%q", got, tc.want)
+			}
+			if strings.Count(got, "\n") != strings.Count(tc.in, "\n") {
+				t.Fatalf("line count changed")
+			}
+			if len(ws) != 2 || ws[1].Kind != "column" || ws[1].Line != 3 {
+				t.Fatalf("warnings %v: want the column() one on line 3", ws)
+			}
+		})
+	}
+}
+
+// A column() in a comment on a pattern line is comment text: kept, with
+// no warning.
+func TestExportTTPCommentOnPatternLine(t *testing.T) {
+	in := "<group name=\"r\">\n{{ a | _start_ | column(\"A\") }} {{ b }} <!-- was {{ c | column(\"C\") }} -->\n</group>"
+	want := "<group name=\"r\">\n{{ a | _start_ }} {{ b }} <!-- was {{ c | column(\"C\") }} -->\n</group>"
+	got, ws := exportTTP(t, in)
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	if len(ws) != 1 || ws[0].Name != "a" {
+		t.Fatalf("warnings %v: want one, for a", ws)
+	}
+}
+
+// The warning names a variable as gottp names it, not as its name part
+// is written.
+func TestExportTTPWarningNamesVariable(t *testing.T) {
+	in := "<group name=\"r\">\n{{ p | _start_ }} {{ ignore(\"\\\\S+\") | column(\"A\") }} {{ default(\"x\") | column(\"B\") }}\n</group>"
+	_, ws := exportTTP(t, in)
+	var names []string
+	for _, w := range ws {
+		names = append(names, w.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"ignore", "default"}) {
+		t.Fatalf("names %q", names)
+	}
+}
+
+// A column() gottp reads no header from fails its line on every input:
+// gottp never matched the line, and the export's warning says Python TTP
+// will read it.
+func TestExportTTPInvalidColumn(t *testing.T) {
+	const data = "Port   Name\n1      alpha\n"
+	for _, fn := range []string{`column(1)`, `column(name="Name")`, `column("Name", "Port")`, `column()`, `column`, `column(" Name")`} {
+		t.Run(fn, func(t *testing.T) {
+			in := "<group name=\"r*\">\n{{ port | DIGIT | _start_ }} {{ name | " + fn + " }}\n</group>"
+			ct, err := gottp.CompileTemplate(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := ct.Parse(gottp.Inputs{"Default_Input": data}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(fmtAny(res), "alpha") {
+				t.Fatalf("gottp matched the line: %v", res)
+			}
+			got, ws := exportTTP(t, in)
+			if strings.Contains(got, "column") {
+				t.Fatalf("kept: %s", got)
+			}
+			if len(ws) != 1 || ws[0].Kind != parser.TTPExportColumnInvalid || !strings.Contains(ws[0].Message, "gottp never matched this line: column() has no valid header argument; Python TTP will read it") {
+				t.Fatalf("warnings %v", ws)
+			}
+		})
+	}
+}
+
+func fmtAny(v any) string { return fmt.Sprint(v) }
+
+// Templates whose side effects run only when they are parsed (outputs,
+// inputs, functions) export without running them; an <extend> and an
+// include= are not read.
+func TestExportTTPSideEffectTemplates(t *testing.T) {
+	const grp = "<group name=\"t\">\n{{ a | _start_ | column(\"A\") }} {{ b }}\n</group>\n"
+	const exported = "<group name=\"t\">\n{{ a | _start_ }} {{ b }}\n</group>\n"
+	for name, tail := range map[string]string{
+		"returner terminal":      "<output returner=\"terminal\"/>\n",
+		"returner file":          "<output returner=\"file\" url=\"/nonexistent-dir/\" filename=\"x.txt\"/>\n",
+		"returner syslog":        "<output returner=\"syslog\" servers=\"192.0.2.1\"/>\n",
+		"validate_yangson":       "<output>\nvalidate_yangson=\"yang_mod_dir='/nonexistent-dir/', yang_mod_lib='/nonexistent-dir/lib.json'\"\n</output>\n",
+		"input url":              "<input name=\"in\" load=\"python\">\nurl = \"/nonexistent-dir/\"\n</input>\n",
+		"lookup include":         "<lookup name=\"l\" include=\"/nonexistent-dir/l.csv\" load=\"csv\"/>\n",
+		"vars include":           "<vars include=\"/nonexistent-dir/v.yaml\" load=\"yaml\"/>\n",
+		"output include":         "<output include=\"/nonexistent-dir/o.txt\"/>\n",
+		"print and dns function": "<group name=\"u\">\nhost {{ h | print | dns }}\n</group>\n",
+		"excel output":           "<output format=\"excel\" returner=\"file\" url=\"/nonexistent-dir/\" filename=\"x.xlsx\"/>\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, ws := exportTTP(t, grp+tail)
+			if got != exported+tail {
+				t.Fatalf("got\n%s\nwant\n%s", got, exported+tail)
+			}
+			if len(ws) != 1 || ws[0].Kind != "column" {
+				t.Fatalf("warnings %v", ws)
+			}
+		})
+	}
+}
+
+// An <extend> is kept as written, not read: the template's own lines are
+// exported, and each <extend> gets a warning naming it.
+func TestExportTTPExtend(t *testing.T) {
+	in := "<extend template=\"/nonexistent-dir/base.ttp\"/>\n" + "<group name=\"t\">\n{{ a | _start_ | column(\"A\") }} {{ b }}\n<extend template='/nonexistent-dir/inner.ttp'/>\n</group>\n"
+	want := "<extend template=\"/nonexistent-dir/base.ttp\"/>\n" + "<group name=\"t\">\n{{ a | _start_ }} {{ b }}\n<extend template='/nonexistent-dir/inner.ttp'/>\n</group>\n"
+	got, ws := exportTTP(t, in)
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	var lines []string
+	for _, w := range ws {
+		lines = append(lines, w.Kind+" "+w.Name+" "+strings.Fields(w.String())[2])
+	}
+	wantWs := []string{"extend /nonexistent-dir/base.ttp 1:", "column a 3:", "extend /nonexistent-dir/inner.ttp 4:"}
+	if !reflect.DeepEqual(lines, wantWs) {
+		t.Fatalf("warnings %q\nwant %q", lines, wantWs)
+	}
+	// With nothing else to remove the text is byte-identical; the note
+	// stays, since the extended template is not checked.
+	only := "<extend template=\"/nonexistent-dir/base.ttp\"/>\n"
+	got, ws = exportTTP(t, only)
+	if got != only || len(ws) != 1 || ws[0].Kind != parser.TTPExportExtend {
+		t.Fatalf("got %q, warnings %v", got, ws)
 	}
 }

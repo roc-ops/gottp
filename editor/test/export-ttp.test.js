@@ -55,3 +55,26 @@ test('a template with nothing to remove comes back byte-identical, with no warni
 test('a template that does not compile is an error, not an export', withEngine(async (t, bridge) => {
     await assert.rejects(bridge.exportTTP('<group name="x">\n{{ y | column("A") }}\n'), Error);
 }));
+
+test('a template with side effects is exported without running them; an <extend> is kept with a warning', withEngine(async (t, bridge) => {
+    const tmpl = [
+        '<extend template="base.ttp"/>',
+        '<group name="t">',
+        '{{ a | column("A") }} {{ b }}',
+        '</group>',
+        '<output returner="terminal"/>',
+        '',
+    ].join('\n');
+    const res = await bridge.exportTTP(tmpl);
+    assert.equal(res.template, tmpl.replace(' | column("A")', ''));
+    assert.deepEqual(res.warnings.map(w => [w.line, w.kind]), [
+        [1, 'extend'],
+        [3, 'column'],
+    ]);
+}));
+
+test('a column() with no valid header argument gets its own warning', withEngine(async (t, bridge) => {
+    const res = await bridge.exportTTP('<group name="t">\n{{ a | column(1) }} {{ b }}\n</group>\n');
+    assert.equal(res.template, '<group name="t">\n{{ a }} {{ b }}\n</group>\n');
+    assert.deepEqual(res.warnings.map(w => [w.line, w.kind, w.name]), [[2, 'column-invalid', 'a']]);
+}));

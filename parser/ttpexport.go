@@ -4,15 +4,15 @@ import (
 	"fmt"
 	"html"
 	"maps"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
-	"github.com/roc-ops/gottp"
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/pattern"
-	"github.com/roc-ops/gottp/internal/smhook"
 	"github.com/roc-ops/gottp/internal/tmpllayout"
 )
 
@@ -20,19 +20,30 @@ import (
 const (
 	// TTPExportColumn: a match variable's column() calls (ADR 0007).
 	TTPExportColumn = "column"
+	// TTPExportColumnInvalid: a match variable's column() calls, one of
+	// which gottp reads no header from (column(1), column(), column):
+	// gottp never matched the line, and Python TTP reads it.
+	TTPExportColumnInvalid = "column-invalid"
 	// TTPExportYANG: a group's yang= schema binding.
 	TTPExportYANG = "yang"
+	// TTPExportExtend: an <extend template=...> the export doesn't read,
+	// kept as written; nothing is removed from what it brings in.
+	TTPExportExtend = "extend"
 )
 
 // TTPExportWarning is one gottp-only feature a Python TTP export removed.
 type TTPExportWarning struct {
-	// Line is the 1-based template line: the variable's line, or the
-	// line of the group's <group> tag.
+	// Line is the 1-based template line: the variable's line, the line
+	// of the group's <group> tag, or the <extend> tag's line (0 when the
+	// export can't tell which tag it is).
 	Line int `json:"line"`
-	// Kind is what was removed: TTPExportColumn or TTPExportYANG.
+	// Kind is what was removed: TTPExportColumn, TTPExportColumnInvalid
+	// or TTPExportYANG; or TTPExportExtend, an extended template the
+	// export didn't read.
 	Kind string `json:"kind"`
-	// Name is the match variable's name (column), or the group's name
-	// attribute (yang; "" for a group without one).
+	// Name is the match variable's name as gottp reads it (column), the
+	// group's name attribute (yang; "" for a group without one), or the
+	// extended template's path (extend).
 	Name string `json:"name"`
 	// Values are the header texts the variable's column() calls named, in
 	// template order (a call gottp reads no header from, such as column
@@ -51,40 +62,54 @@ func (w TTPExportWarning) String() string {
 // template is kept, and a template with none comes back byte-identical,
 // with no warning. It removes:
 //
-//   - every column() call (gottp's built-in column check, ADR 0007; gottp
-//     runs no other match variable function by that name) from every match
-//     variable, with the "|" before it, and warns once per variable: Python
-//     TTP logs "match variable function 'column' failed" for every match
-//     and keeps the value unchecked;
-//   - the yang= attribute of every <group> tag, and warns once per group:
-//     Python TTP exits on a "module:path" binding (SystemExit, no results)
-//     and fails on any other yang= value.
+//   - every column() call from every match variable, with the "|" before
+//     it, and warns once per variable: Python TTP logs "match variable
+//     function 'column' failed" for every match and keeps the value
+//     unchecked. The export can't see the compile or parse options a
+//     template is run with, so it takes every column() for gottp's
+//     built-in check (ADR 0007), also one a custom function of that name
+//     would replace. A variable whose column() gottp reads no header
+//     from (column(1), column(name="A"), column("A", "B"), column())
+//     never matched in gottp; its warning (TTPExportColumnInvalid) says
+//     Python TTP will read the line;
+//   - the yang= attribute of every <group> tag, with the spaces before it
+//     on its line (never a line break, so no line moves), and warns once
+//     per group: Python TTP exits on a "module:path" binding (SystemExit,
+//     no results) and fails on any other yang= value.
+//
+// It reads no file, prints nothing and uses no network: an <extend>, and
+// the include= of a <vars>, <lookup> or <output>, are not read, and the
+// template's outputs, inputs and functions don't run. An <extend> is kept
+// as written, with a TTPExportExtend warning: what it brings in is not
+// looked at (export that template too).
 //
 // Where they are is read from gottp's own compile of the template: a
 // column() is removed only from a template line gottp compiles as a
 // group's line, and only where it is a function of one of its {{ ... }}
 // variables (split on "|" as TTP splits it; the variable's name is not a
 // function). So a variable named column ({{ column }}), a macro named
-// column (macro("column")), literal text and a regex holding "column(" are
-// kept as written.
+// column (macro("column")), literal text, a comment and a regex holding
+// "column(" are kept as written.
 //
 // It fails when the template doesn't compile, when a line with a column()
-// or a group with yang= can't be placed in the template text (a line an
-// <extend> brings in, say), when a column() comes from somewhere the
-// export can't rewrite (a chain() of a template variable), or when the
-// exported template doesn't compile to the same template less what was
-// removed.
+// or a group with yang= can't be placed in the template text, when a
+// column() comes from somewhere the export can't rewrite (a chain() of a
+// template variable), when a chain() names a variable the export can't
+// see (one a <vars include=...> may define), or when the exported
+// template doesn't compile to the same template less what was removed.
 func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 	text := string(template)
-	ct, err := gottp.CompileTemplateWithOptions(text, &gottp.CompileOptions{Sandbox: true})
+	cc, skipped, err := compileForExport(text)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the template doesn't compile: %v", err)
+		return nil, nil, fmt.Errorf("gottp can't compile the template, and the export finds what to remove in gottp's compiled template: %v", err)
 	}
-	cc := smhook.Compiled(ct)
-	if cc == nil {
-		return nil, nil, fmt.Errorf("gottp can't read the compiled template")
+	// The layout reads an <extend> as lines it can't see; the compile
+	// read none, so it is placed in the text without them.
+	layout := tmpllayout.Analyze(blankExtends(text), cc)
+	warnings, err := skippedFiles(text, cc, skipped)
+	if err != nil {
+		return nil, nil, err
 	}
-	layout := tmpllayout.Analyze(text, cc)
 
 	// The template lines whose column() calls go, and the groups whose
 	// yang= goes.
@@ -108,7 +133,7 @@ func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 				n = at.PatternLines[i]
 			}
 			if n < 1 || n > len(layout.Lines) {
-				return fmt.Errorf("the template line %q of group %s uses column(), and the export can't place it in the template text (a line an <extend> brings in, or one written more than once in the group): remove its column() by hand", strings.TrimSpace(cp.Original), groupLabel(cg))
+				return fmt.Errorf("the template line %q of group %s uses column(), and the export can't place it in the template text (a line written more than once in the group): remove its column() by hand", strings.TrimSpace(cp.Original), groupLabel(cg))
 			}
 			if !slices.Contains(lines, n) {
 				lines = append(lines, n)
@@ -127,15 +152,15 @@ func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 		}
 	}
 	if len(lines) == 0 && len(bound) == 0 {
-		return template, nil, nil
+		return template, warnings, nil
 	}
 
-	// column(): line by line, so no line moves.
+	// column(): line by line, so no line moves; never in a comment.
 	slices.Sort(lines)
-	out := slices.Clone(layout.Lines)
-	var warnings []TTPExportWarning
+	out := strings.Split(text, "\n")
+	blank := strings.Split(tmpllayout.BlankLiterals(text), "\n")
 	for _, n := range lines {
-		stripped, ws := stripColumnLine(out[n-1], n)
+		stripped, ws := stripColumnLine(out[n-1], blank[n-1], n)
 		out[n-1] = stripped
 		warnings = append(warnings, ws...)
 	}
@@ -150,19 +175,15 @@ func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 			return nil, nil, err
 		}
 		warnings = append(warnings, ws...)
-		sort.SliceStable(warnings, func(i, j int) bool { return warnings[i].Line < warnings[j].Line })
 	}
+	sort.SliceStable(warnings, func(i, j int) bool { return warnings[i].Line < warnings[j].Line })
 
 	// The export must compile to the same template less what was
 	// removed: no column() left (one a chain() brings in stays), no
 	// yang=, and every group, attribute, line and variable as before.
-	ct2, err := gottp.CompileTemplateWithOptions(result, &gottp.CompileOptions{Sandbox: true})
+	cc2, _, err := compileForExport(result)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the exported template doesn't compile: %v", err)
-	}
-	cc2 := smhook.Compiled(ct2)
-	if cc2 == nil {
-		return nil, nil, fmt.Errorf("gottp can't read the compiled template")
 	}
 	if err := sameLessGottpOnly(cc.Groups, cc2.Groups); err != nil {
 		return nil, nil, err
@@ -187,43 +208,87 @@ func isColumnCall(f string) bool { return pattern.FunctionName(f) == pattern.Col
 
 // stripColumnLine removes every column() function from the {{ ... }}
 // variables of template line line (number n), as the compiler reads them:
-// the inside of each variable split on every "|", the first part the
-// name, each other part a function. A removed function takes the "|"
-// before it, so ` x | column("A") | upper ` becomes ` x | upper `. It
-// returns one warning per variable it changed.
-func stripColumnLine(line string, n int) (string, []TTPExportWarning) {
+// the inside of each variable split on every "|", as TTP splits it, the
+// first part the name, each other part a function. A removed function
+// takes the "|" before it, so ` x | column("A") | upper ` becomes
+// ` x | upper `. blank is the line with comments, CDATA sections and
+// processing instructions blanked out (tmpllayout.BlankLiterals): a
+// variable there is kept as written. It returns one warning per variable
+// it changed.
+func stripColumnLine(line, blank string, n int) (string, []TTPExportWarning) {
 	var warnings []TTPExportWarning
-	out := varRe.ReplaceAllStringFunc(line, func(m string) string {
-		parts := strings.Split(m[2:len(m)-2], "|")
-		kept := []string{parts[0]}
-		var headers, calls []string
-		for _, part := range parts[1:] {
-			fn := html.UnescapeString(strings.TrimSpace(part))
-			if !isColumnCall(fn) {
-				kept = append(kept, part)
-				continue
-			}
-			h, ok := columnHeader(fn)
-			headers = append(headers, h)
-			if ok {
-				h = fmt.Sprintf("column(%q)", h)
-			}
-			calls = append(calls, h)
+	var b strings.Builder
+	last := 0
+	for _, loc := range varRe.FindAllStringIndex(line, -1) {
+		m := line[loc[0]:loc[1]]
+		if loc[1] > len(blank) || blank[loc[0]:loc[1]] != m {
+			continue // in a comment: text, not a variable
 		}
-		if headers == nil {
-			return m
+		stripped, w, ok := stripColumnVar(m, n)
+		if !ok {
+			continue
 		}
-		name := html.UnescapeString(strings.TrimSpace(parts[0]))
-		warnings = append(warnings, TTPExportWarning{
-			Line:    n,
-			Kind:    TTPExportColumn,
-			Name:    name,
-			Values:  headers,
-			Message: fmt.Sprintf("variable %s: removed %s; Python TTP won't check that its value sits under that column's header", name, strings.Join(calls, ", ")),
-		})
-		return "{{" + strings.Join(kept, "|") + "}}"
-	})
-	return out, warnings
+		b.WriteString(line[last:loc[0]])
+		b.WriteString(stripped)
+		last = loc[1]
+		warnings = append(warnings, w)
+	}
+	if warnings == nil {
+		return line, nil
+	}
+	b.WriteString(line[last:])
+	return b.String(), warnings
+}
+
+// stripColumnVar removes the column() functions of one {{ ... }} variable
+// m of template line n, and returns its warning; ok is false when it has
+// none.
+func stripColumnVar(m string, n int) (string, TTPExportWarning, bool) {
+	parts := strings.Split(m[2:len(m)-2], "|")
+	kept := []string{parts[0]}
+	var headers, calls []string
+	invalid := false
+	for _, part := range parts[1:] {
+		fn := html.UnescapeString(strings.TrimSpace(part))
+		if !isColumnCall(fn) {
+			kept = append(kept, part)
+			continue
+		}
+		h, ok := columnHeader(fn)
+		headers = append(headers, h)
+		if ok {
+			h = fmt.Sprintf("column(%q)", h)
+		} else {
+			invalid = true
+		}
+		calls = append(calls, h)
+	}
+	if headers == nil {
+		return m, TTPExportWarning{}, false
+	}
+	name := variableName(html.UnescapeString(strings.TrimSpace(parts[0])))
+	w := TTPExportWarning{
+		Line:    n,
+		Kind:    TTPExportColumn,
+		Name:    name,
+		Values:  headers,
+		Message: fmt.Sprintf("variable %s: removed %s; Python TTP won't check that its value sits under that column's header", name, strings.Join(calls, ", ")),
+	}
+	if invalid {
+		w.Kind = TTPExportColumnInvalid
+		w.Message = fmt.Sprintf("variable %s: removed %s; gottp never matched this line: column() has no valid header argument; Python TTP will read it", name, strings.Join(calls, ", "))
+	}
+	return "{{" + strings.Join(kept, "|") + "}}", w, true
+}
+
+// variableName is the name gottp gives a variable whose name part is
+// text: ignore for ignore("regex"), the function a name runs ({{
+// default("x") }} is default), or text.
+func variableName(text string) string {
+	if name := call.Name(text); name == pattern.VarIgnore || pattern.NameFunction(name) {
+		return name
+	}
+	return text
 }
 
 // columnHeader is the header text a column() call names, and true; or the
@@ -239,8 +304,8 @@ func columnHeader(fn string) (string, bool) {
 	return fn, false
 }
 
-// stripYANG removes the yang= attribute, with the whitespace before it,
-// from the <group> tag of each group of bound in text, whose lines are
+// stripYANG removes the yang= attribute, with the spaces before it on its
+// line, from the <group> tag of each group of bound in text, whose lines are
 // those of layout.
 func stripYANG(text string, bound []*compiler.CompiledGroup, layout *tmpllayout.Layout) (string, []TTPExportWarning, error) {
 	starts := []int{0}
@@ -272,7 +337,13 @@ func stripYANG(text string, bound []*compiler.CompiledGroup, layout *tmpllayout.
 		if tag.yang == nil || html.UnescapeString(tag.attr("name")) != cg.Attributes["name"] {
 			return "", nil, fmt.Errorf("template line %d: the <group> tag there is not the tag of group %s", n, groupLabel(cg))
 		}
-		edits = append(edits, edit{tag.yang.wsStart, tag.yang.end})
+		// The spaces before it on its line only: a line break before it
+		// stays, so no later line moves.
+		start := tag.yang.wsStart
+		if i := strings.LastIndexByte(text[start:tag.yang.end], '\n'); i >= 0 {
+			start += i + 1
+		}
+		edits = append(edits, edit{start, tag.yang.end})
 		v := cg.Attributes["yang"]
 		warnings = append(warnings, TTPExportWarning{
 			Line:    n,
@@ -326,4 +397,160 @@ func sameLessGottpOnly(a, b []*compiler.CompiledGroup) error {
 		}
 	}
 	return nil
+}
+
+// compileForExport compiles text as ExportTTP reads it: with no side
+// effect, so the file reads of its <extend> and include= tags are skipped
+// (returned, each as the reader names it, such as `<extend
+// template="base.ttp"> reads a file`), and a Starlark macro's top-level
+// print prints nothing. Its outputs, inputs and functions don't run in a
+// compile.
+func compileForExport(text string) (*compiler.CompiledTemplate, []string, error) {
+	var skipped []string
+	cc, err := compiler.CompileTextWithOptions(text, compiler.Options{
+		Quiet:     true,
+		SkipFiles: func(what string) { skipped = append(skipped, what) },
+		NoRun:     true,
+	})
+	return cc, skipped, err
+}
+
+// extendElemRe finds an <extend> element: a self-closing tag, or a tag
+// and its end tag.
+var extendElemRe = regexp.MustCompile(`(?is)<extend\b[^>]*?/>|<extend\b[^>]*>.*?</extend\s*>`)
+
+// blankExtends returns text with each <extend> element outside a comment
+// blanked out but its newlines, so every line stays where it is.
+func blankExtends(text string) string {
+	blank := tmpllayout.BlankLiterals(text)
+	locs := extendElemRe.FindAllStringIndex(blank, -1)
+	if locs == nil {
+		return text
+	}
+	b := []byte(text)
+	for _, loc := range locs {
+		for i := loc[0]; i < loc[1]; i++ {
+			if b[i] != '\n' && b[i] != '\r' {
+				b[i] = ' '
+			}
+		}
+	}
+	return string(b)
+}
+
+// skippedRe reads a skipped file read: the tag and the path it names.
+var skippedRe = regexp.MustCompile(`^<(\w+) (?:template|include)=("(?:[^"\\]|\\.)*")`)
+
+// extendTagRe finds an <extend> tag, and extendPathRe its template=.
+var (
+	extendTagRe  = regexp.MustCompile(`(?i)<extend[\s/>]`)
+	extendPathRe = regexp.MustCompile(`(?i)\stemplate\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+)
+
+// skippedFiles returns the warning of each <extend> compileForExport
+// skipped (the template kept as written), and fails when a <vars
+// include=...> was skipped and a chain() of the template names a variable
+// its own <vars> don't define: the include may define it with a column().
+func skippedFiles(text string, cc *compiler.CompiledTemplate, skipped []string) ([]TTPExportWarning, error) {
+	// The <extend> tags outside comments: each one's line and path.
+	type tag struct {
+		line int
+		path string
+		used bool
+	}
+	var tags []*tag
+	blank := tmpllayout.BlankLiterals(text)
+	for _, loc := range extendTagRe.FindAllStringIndex(blank, -1) {
+		t := &tag{line: strings.Count(blank[:loc[0]], "\n") + 1}
+		end := strings.IndexByte(blank[loc[0]:], '>')
+		if end < 0 {
+			end = len(blank) - loc[0]
+		}
+		if m := extendPathRe.FindStringSubmatch(blank[loc[0] : loc[0]+end]); m != nil {
+			t.path = html.UnescapeString(m[1] + m[2])
+		}
+		tags = append(tags, t)
+	}
+	var extends []string
+	varsInclude := ""
+	for _, what := range skipped {
+		m := skippedRe.FindStringSubmatch(what)
+		if m == nil {
+			return nil, fmt.Errorf("the export can't tell what %s is", what)
+		}
+		path, err := strconv.Unquote(m[2])
+		if err != nil {
+			path = m[2]
+		}
+		switch m[1] {
+		case "extend":
+			extends = append(extends, path)
+		case "vars":
+			if varsInclude == "" {
+				varsInclude = path
+			}
+		}
+	}
+	var warnings []TTPExportWarning
+	for _, path := range extends {
+		line := 0
+		for _, t := range tags {
+			if !t.used && t.path == path {
+				t.used, line = true, t.line
+				break
+			}
+		}
+		warnings = append(warnings, TTPExportWarning{
+			Line:    line,
+			Kind:    TTPExportExtend,
+			Name:    path,
+			Values:  []string{path},
+			Message: fmt.Sprintf("<extend template=%q> kept as written: the export doesn't read it, so a column() or yang= the extended template brings in is still there; export that template too (gottp export ttp %s)", path, path),
+		})
+	}
+	if varsInclude != "" {
+		if name, line := unresolvedChain(cc); name != "" {
+			return nil, fmt.Errorf("the template line %q has chain(%q), a variable the template's own <vars> don't define, and the export doesn't read <vars include=%q>, which may define it with a column(): remove the chain() or the column() by hand", line, name, varsInclude)
+		}
+	}
+	return warnings, nil
+}
+
+// unresolvedChain returns the first chain() of a template line of cc
+// whose variable none of cc's <vars> defines, and that line.
+func unresolvedChain(cc *compiler.CompiledTemplate) (name, line string) {
+	defined := func(v string) bool {
+		if _, ok := cc.Vars[v]; ok {
+			return true
+		}
+		for _, t := range cc.Templates {
+			if _, ok := t.Vars[v]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	var walk func(groups []*compiler.CompiledGroup) bool
+	walk = func(groups []*compiler.CompiledGroup) bool {
+		for _, cg := range groups {
+			for _, cp := range cg.Patterns {
+				for _, m := range varRe.FindAllStringSubmatch(cp.Original, -1) {
+					for _, part := range strings.Split(m[1], "|") {
+						c, err := call.Parse(html.UnescapeString(strings.TrimSpace(part)))
+						if err != nil || c.Name != "chain" || len(c.Strs) == 0 || defined(c.Strs[0]) {
+							continue
+						}
+						name, line = c.Strs[0], strings.TrimSpace(cp.Original)
+						return true
+					}
+				}
+			}
+			if walk(cg.Groups) {
+				return true
+			}
+		}
+		return false
+	}
+	walk(cc.Groups)
+	return name, line
 }

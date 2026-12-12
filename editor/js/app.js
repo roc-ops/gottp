@@ -1277,7 +1277,7 @@ class GottpEditor {
             return;
         }
         const lines = res.warnings.map(w => `line ${w.line}: ${w.message}`);
-        this.showNotification(`Python TTP template exported; ${res.warnings.length} gottp-only ${res.warnings.length === 1 ? 'check' : 'checks'} removed:\n${lines.join('\n')}`, 'warning', 15000);
+        this.showNotification(`Python TTP template exported, with ${res.warnings.length} ${res.warnings.length === 1 ? 'warning' : 'warnings'}:\n${lines.join('\n')}`, 'warning', 0);
     }
 
     importConfig() {
@@ -1791,16 +1791,32 @@ class GottpEditor {
         text.className = 'notification-message';
         text.textContent = message;
         notification.append(text);
-        
-        container.appendChild(notification);
-        
-        setTimeout(() => {
+
+        const dismiss = () => {
             notification.style.opacity = '0';
             notification.style.transition = 'opacity 0.3s';
             setTimeout(() => {
                 notification.remove();
             }, 300);
-        }, duration);
+        };
+        // duration 0 keeps the notification until its close button is
+        // clicked: for a long message, read at the reader's pace.
+        if (duration === 0) {
+            notification.classList.add('persistent');
+            const close = document.createElement('button');
+            close.type = 'button';
+            close.className = 'notification-close';
+            close.setAttribute('aria-label', 'Dismiss');
+            close.textContent = '\u00d7';
+            close.addEventListener('click', dismiss, { once: true });
+            notification.prepend(close);
+        }
+
+        container.appendChild(notification);
+
+        if (duration !== 0) {
+            setTimeout(dismiss, duration);
+        }
     }
     
     // YANG Modules

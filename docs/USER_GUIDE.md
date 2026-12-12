@@ -758,9 +758,10 @@ A template that uses gottp-only checks (`column("HDR")`, a group's `yang=` bindi
 ```
 gottp export ttp show_lldp.ttp > show_lldp_python.ttp
 gottp export ttp --out /tmp/arp.ttp example-os/show_arp/default
+gottp export ttp example-os/commands/show-arp/templates/1
 ```
 
-`{{ x | column("A") | upper }}` becomes `{{ x | upper }}`. Each removal is a warning on stderr naming the template line, the variable or group and the header or binding, and the command still exits 0: the warnings say what Python TTP won't check. A template with nothing to remove is written unchanged, with no warning. Every `column()` is the built-in check (a variable *named* `column` is left alone). A header line the check refused can be read as a record once it's gone, so type the first column of such a line. The editor's **File → Export Python TTP template…** does the same and lists the warnings. Go code calls `parser.ExportTTP(template)`. Details: [docs/PARSER_LIBRARY.md](PARSER_LIBRARY.md#the-python-ttp-export).
+`{{ x | column("A") | upper }}` becomes `{{ x | upper }}`. Each removal is a warning on stderr naming the template line, the variable or group and the header or binding, and the command still exits 0: the warnings say what Python TTP won't check. A template with nothing to remove is written unchanged, with no warning. Every `column()` call is removed, one a custom function replaces too, since the export can't see the compile or parse options (a variable *named* `column`, and comment text, are left alone). Without the check a header line can be read as a record, and a value under one column can be read under another's name, so type the first column of such a line or give each table its own group. The export runs nothing and reads no file: `<output>`, returners, `<input url>` and `validate_yangson` are kept as written, and an `<extend>` is kept with a warning, since a `column()` the extended template brings in is still there (export that template too). The editor's **File → Export Python TTP template…** does the same and lists the warnings. Go code calls `parser.ExportTTP(template)`. Details: [docs/PARSER_LIBRARY.md](PARSER_LIBRARY.md#the-python-ttp-export).
 
 ## Migration from Python TTP
 
