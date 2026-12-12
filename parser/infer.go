@@ -321,7 +321,7 @@ var regexFunctions = map[string]bool{
 // keepsValue lists the functions that never change a captured value's
 // text: with only these, a value captured with a pattern still matches it.
 var keepsValue = map[string]bool{
-	"exclude": true, "to_list": true,
+	"exclude": true, "to_list": true, "column": true,
 	"_start_": true, "_end_": true, "_exact_": true, "_exact_space_": true,
 }
 

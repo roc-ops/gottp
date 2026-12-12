@@ -1212,7 +1212,7 @@ func (r *Runtime) parseFlat(group *compiler.CompiledGroup, inputData string, var
 		if !prof.Matches(patternIdx) {
 			continue // a line without variables: Python TTP skips it
 		}
-		allMatches = r.matchPattern(group, patternIdx, 0, in, 0, len(inputData)+1, vars, obs != nil, sc, allMatches)
+		allMatches = r.matchPattern(group, patternIdx, 0, in, 0, len(inputData)+1, vars, obs != nil, sc, nil, allMatches)
 	}
 	// A type method's raise on a match TTP evaluates fails the parse, before
 	// any record is processed, as in TTP's run_re.
@@ -1563,6 +1563,9 @@ type inputLines struct {
 	// ascii is true when data is all ASCII: a regex then runs its ASCII
 	// form on every line without scanning it (pyre.Regexp.ForText).
 	ascii bool
+	// colIdx holds the header lines of each header set column() calls
+	// name, built on first use (columnIndex).
+	colIdx map[string]*columnIndex
 }
 
 func newInputLines(data string) *inputLines {
@@ -1591,8 +1594,14 @@ func newInputLines(data string) *inputLines {
 // With sc nil, a type method's raise fails the parse (r.raised): the region
 // is the one run_re runs the pattern on (tree.go). Otherwise sc sees every
 // match and raise and decides later (runReScope).
-func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupID int, in *inputLines, lo, hi int, vars map[string]interface{}, sm bool, sc *runReScope, dst []patternMatch) []patternMatch {
+//
+// colScope gives a column() check the scope of the group (columnMatch):
+// for a value at input offset off, the offset of the scope's first line;
+// nil for the whole input.
+func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupID int, in *inputLines, lo, hi int, vars map[string]interface{}, sm bool, sc *runReScope, colScope func(off int) int, dst []patternMatch) []patternMatch {
 	compiledPattern := group.Patterns[patternIdx]
+	// A line with column() reads its submatch offsets (ADR 0007).
+	column := compiledPattern.ColumnHeaders != nil
 	prof := group.Profile()
 	startsRecord := prof.StartsRecord(patternIdx)
 	if compiledPattern.HasAnchors {
@@ -1609,10 +1618,16 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 			}
 			var match []string
 			var info *smMatchInfo
-			if sm {
+			var cm *columnMatch
+			if sm || column {
 				if loc := compiledPattern.Matcher(line, in.ascii).FindStringSubmatchIndex(line); loc != nil {
 					match = submatchStrings(line, loc)
-					info = &smMatchInfo{idx: loc, base: in.offsets[lineIdx]}
+					if sm {
+						info = &smMatchInfo{idx: loc, base: in.offsets[lineIdx]}
+					}
+					if column {
+						cm = lineColumnMatch(in, compiledPattern.ColumnHeaders, loc, in.offsets[lineIdx], colScope)
+					}
 				}
 			} else {
 				match = compiledPattern.Matcher(line, in.ascii).FindStringSubmatch(line)
@@ -1624,7 +1639,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 			if sc != nil && !sc.evaluated(patternIdx, spanStart) {
 				continue
 			}
-			result, order, raise := r.extractMatchTTP(match, compiledPattern, vars)
+			result, order, raise := r.extractMatchTTP(match, compiledPattern, vars, cm)
 			if sc != nil {
 				sc.observe(patternIdx, spanStart, spanEnd, in.offsets[lineIdx]+len(in.lines[lineIdx]), raise)
 			} else if raise != nil {
@@ -1669,7 +1684,11 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 		if sc != nil && !sc.evaluated(patternIdx, lo+indices[0]) {
 			continue
 		}
-		result, order, raise := r.extractMatchTTP(matchGroups, compiledPattern, vars)
+		var cm *columnMatch
+		if column {
+			cm = lineColumnMatch(in, compiledPattern.ColumnHeaders, indices, lo, colScope)
+		}
+		result, order, raise := r.extractMatchTTP(matchGroups, compiledPattern, vars, cm)
 		if sc != nil {
 			sc.observe(patternIdx, lo+indices[0], lo+indices[1], lo+indices[1], raise)
 		} else if raise != nil {
@@ -1920,6 +1939,10 @@ func (r *Runtime) parseGroupStream(
 		keep = scanCut(group, inputData)
 	}
 
+	// The header line of each column() header set, followed as the
+	// lines are read (ADR 0007); nil when no line has column().
+	cols := newColumnTracker(group.Patterns)
+
 	pos := 0
 	for pos <= totalLen {
 		// Find next newline (or end of input).
@@ -1938,6 +1961,9 @@ func (r *Runtime) parseGroupStream(
 		// repeats these line rules for the _end_ cut; keep the two in step.
 		line := strings.TrimRight(rawLine, "\r")
 		blank := isBlank(line)
+		if cols != nil {
+			cols.read(line)
+		}
 
 		for patternIdx, compiledPattern := range group.Patterns {
 			if !prof.Matches(patternIdx) {
@@ -1950,12 +1976,21 @@ func (r *Runtime) parseGroupStream(
 				continue
 			}
 
-			match := compiledPattern.Matcher(line, allASCII).FindStringSubmatch(line)
+			var match []string
+			var cm *columnMatch
+			if compiledPattern.ColumnHeaders != nil {
+				if loc := compiledPattern.Matcher(line, allASCII).FindStringSubmatchIndex(line); loc != nil {
+					match = submatchStrings(line, loc)
+					cm = cols.match(compiledPattern.ColumnHeaders, line, lineStartOffset, loc)
+				}
+			} else {
+				match = compiledPattern.Matcher(line, allASCII).FindStringSubmatch(line)
+			}
 			if match == nil {
 				continue
 			}
 
-			result, order, raise := r.extractMatchTTP(match, compiledPattern, vars)
+			result, order, raise := r.extractMatchTTP(match, compiledPattern, vars, cm)
 			sc.observe(patternIdx, lineStartOffset, lineStartOffset+len(line), lineStartOffset+len(rawLine), raise)
 			if result == nil && !prof.StartsRecord(patternIdx) {
 				continue
@@ -1981,6 +2016,9 @@ func (r *Runtime) parseGroupStream(
 				return err
 			}
 			matchIdx++
+		}
+		if cols != nil {
+			cols.next()
 		}
 		sc.compact()
 	}
@@ -2066,7 +2104,7 @@ func (r *Runtime) templateVars(vars map[string]interface{}) map[string]interface
 // reaches it against the line's text, as TTP's set_func does with
 // data.rstrip() == match_line, so a function before set() that changes
 // the text, or a second set(), drops the match (#394).
-func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound []*match.Binding, vars map[string]interface{}, matchData map[string]interface{}, varName string, defaultFallback, setUncalled bool, setLine string, newFields *map[string]interface{}, newOrder *[]string) (interface{}, error) {
+func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound []*match.Binding, vars map[string]interface{}, matchData map[string]interface{}, varName string, defaultFallback, setUncalled bool, setLine string, colFail bool, newFields *map[string]interface{}, newOrder *[]string) (interface{}, error) {
 	result := value
 
 	// Pre-allocate kwargs map only if needed (for functions that require vars)
@@ -2097,6 +2135,15 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 	for i, c := range calls {
 		funcName := c.Name
 		builtin := false
+		if funcName == pattern.ColumnFunction && !r.matchFuncOverridden(funcName) {
+			// gottp's column check (ADR 0007): extractMatchTTP placed
+			// the value; a value not under its header fails the match,
+			// as a condition does.
+			if colFail {
+				return nil, fmt.Errorf("condition_failed")
+			}
+			continue
+		}
 		if i < len(bound) && bound[i] != nil && !r.matchFuncOverridden(funcName) {
 			if err := bound[i].Err; err != nil {
 				if funcName == "set" && setUncalled {
@@ -2660,7 +2707,10 @@ func matchArgTypeError(name string, args []interface{}, value interface{}) error
 // match function added a field: each variable's value, then the fields its
 // functions added (#376). It is nil when there is none, the order then
 // being the line's variables'.
-func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.CompiledPattern, vars map[string]interface{}) (result map[string]interface{}, order []string, raise error) {
+//
+// cm places the line's values for their column() checks (ADR 0007); nil
+// when the line has none.
+func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.CompiledPattern, vars map[string]interface{}, cm *columnMatch) (result map[string]interface{}, order []string, raise error) {
 	// Use the preserved variable order from the pattern
 	varNames := compiledPattern.VariableOrder
 	if len(varNames) == 0 {
@@ -2817,7 +2867,10 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 			// TTP's set_func gets the matched text, "\n" first (#394).
 			value = "\n" + match[0]
 		}
-		processedValue, err = r.processFunctions(value, calls, bound, vars, result, variable.Name, defaultFallback, compiledPattern.SetUncalled, compiledPattern.SetMatchLine, &newFields, &newOrder)
+		// column(): whether the value sits under its header (ADR 0007),
+		// a filter at the call's place in the chain.
+		colFail := (len(variable.Columns) > 0 || variable.ColumnBad) && !cm.pass(variable, varIndex, compiledPattern.WholeMatch)
+		processedValue, err = r.processFunctions(value, calls, bound, vars, result, variable.Name, defaultFallback, compiledPattern.SetUncalled, compiledPattern.SetMatchLine, colFail, &newFields, &newOrder)
 		// An ipaddress object a function left (to_ip, to_net, ...) is
 		// kept as its text (#324), in the fields a function added too.
 		processedValue = textify(processedValue)

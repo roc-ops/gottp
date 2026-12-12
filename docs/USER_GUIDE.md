@@ -263,6 +263,16 @@ Some common match variable functions:
 - **`set(value)`**: set a variable without capturing it.
 - **`record(name)`**: save a value for later groups.
 - **`count`**, **`joinmatches`**, **`contains`**, **`exclude`**, **`equal`**, **`lookup`**, **`macro`**: see the reference.
+- **`column("HDR")`** (gottp extension, [#836](https://github.com/roc-ops/gottp/issues/836)): the value must sit under header cell `HDR` of the nearest header line above it, or the template line doesn't match, as when `contains` fails. Use it on tables whose rows leave cells empty, where word order alone would put a value under the wrong column's name:
+
+  ```
+  <group name="ports*">
+  {{ port | _start_ | column("Port") }} {{ vlan | column("VLAN") }} {{ state | column("State") }}
+  {{ port | _start_ | column("Port") }} {{ state | column("State") }}
+  </group>
+  ```
+
+  Positions count characters after expanding tabs to 8-column stops. A header line is the nearest line above (within the parent record, for a nested group) holding every header the template line names as whole words; with none, or with a header written twice, the line doesn't match. Python TTP has no `column`, so such a template runs as meant in gottp only. See the reference for the full rules.
 
 The full list, with GoTTP's differences, is in `docs/source/Match Variables/Functions.rst`. Group functions are in `docs/source/Groups/Functions.rst`.
 
