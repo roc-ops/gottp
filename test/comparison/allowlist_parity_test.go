@@ -24,8 +24,8 @@ type allowlistParityCase struct {
 
 // allowlistParity holds a case for every feature of every template
 // allowlist version, keyed as allowlistFeatures names them. Every feature
-// but the yang group attribute (a gottp extension) must give Python TTP's
-// output.
+// but the yang group attribute and the column function (gottp extensions)
+// must give Python TTP's output.
 var allowlistParity = map[string]allowlistParityCase{
 	"tag:template": {
 		template: `<template>
@@ -345,8 +345,8 @@ func TestDocIgnoredAlike(t *testing.T) {
 
 // allowlistFeatures returns every feature of every template allowlist
 // version, keyed tag:<name>, attr:<name>[=<value>], depth:<max> and
-// fn:<name>, leaving out the yang group attribute (a gottp extension that
-// Python TTP doesn't have).
+// fn:<name>, leaving out the yang group attribute and the column function
+// (gottp extensions that Python TTP doesn't have, #836).
 func allowlistFeatures(t *testing.T) []string {
 	set := map[string]bool{}
 	for _, v := range parser.AllowlistVersions() {
@@ -373,6 +373,9 @@ func allowlistFeatures(t *testing.T) []string {
 		}
 		set["depth:"+strconv.Itoa(a.MaxGroupDepth)] = true
 		for _, fn := range a.Functions {
+			if fn == "column" {
+				continue
+			}
 			set["fn:"+fn] = true
 		}
 	}
@@ -403,7 +406,7 @@ func TestAllowlistParityCoversEveryFeature(t *testing.T) {
 	}
 }
 
-// Every allowed feature but yang gives Python TTP's output.
+// Every allowed feature but yang and column gives Python TTP's output.
 func TestAllowlistParity(t *testing.T) {
 	requirePythonTTP(t)
 	for _, f := range allowlistFeatures(t) {

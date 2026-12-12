@@ -263,6 +263,16 @@ Some common match variable functions:
 - **`set(value)`**: set a variable without capturing it.
 - **`record(name)`**: save a value for later groups.
 - **`count`**, **`joinmatches`**, **`contains`**, **`exclude`**, **`equal`**, **`lookup`**, **`macro`**: see the reference.
+- **`column("HDR")`** (gottp extension, [#836](https://github.com/roc-ops/gottp/issues/836)): the value must sit under header cell `HDR` of the nearest header line above it, or the template line doesn't match, as when `contains` fails. Use it on tables whose rows leave cells empty, where word order alone would put a value under the wrong column's name:
+
+  ```
+  <group name="ports*">
+  {{ port | _start_ | column("Port") }} {{ vlan | column("VLAN") }} {{ state | column("State") }}
+  {{ port | _start_ | column("Port") }} {{ state | column("State") }}
+  </group>
+  ```
+
+  Positions count characters after expanding tabs to 8-column stops. A header line is the nearest line above (within the parent record, for a nested group) holding, as whole words, every header that some template line of the group names; when it lacks one this template line names, when there is none, or when a header is written twice, the line doesn't match. Known limits: a later table's header replaces the earlier one only when it holds every header name of at least one column line's set; a header with some but not all of a set (`Name` but not `Status`), or none of the group's checked names (no line's full header set), doesn't, so its header line and rows are read against the earlier one, as without `column`; a data row that holds, as whole words, every header name of any column line of the group, a sibling line's set included (a description word `Speed` when another line checks `column("Speed")`), becomes the header line for the whole group, so that row and the rows below it fail (unmatched lines) until the next real header line, unless their values happen to sit under its words; generate ([#838](https://github.com/roc-ops/gottp/issues/838)) should avoid pinning a header whose name shows up in data cells; and where several `_start_` lines match the first record's line the last one is taken (as in TTP), so a failing column check there drops the record. Python TTP has no `column`, so such a template runs as meant in gottp only. See the reference for the full rules.
 
 The full list, with GoTTP's differences, is in `docs/source/Match Variables/Functions.rst`. Group functions are in `docs/source/Groups/Functions.rst`.
 

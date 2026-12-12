@@ -1,0 +1,39 @@
+{
+  "version": 5,
+  "description": "Version 4 plus the column check from roc-ops/gottp#836 (2026-12-11): column(\"HDR\") on a data-group variable, one quoted header text argument, whose text is in a line a void group of the same template ignores in at least one sample. The value must sit under header cell HDR of the nearest header line above it, or its template line doesn't match. gottp only: Python TTP has no column function. For a template without column() it allows exactly what version 4 allows.",
+  "tags": ["template", "group", "lookup", "vars", "doc"],
+  "tag_conditions": {
+    "lookup": "sample-legend",
+    "vars": "named-regexes",
+    "doc": "top-of-template"
+  },
+  "template_attributes": [],
+  "group_attributes": {
+    "name": [],
+    "void": [""],
+    "method": ["table"],
+    "yang": [],
+    "input": []
+  },
+  "group_attribute_conditions": {
+    "input": "input-routing"
+  },
+  "max_group_depth": 3,
+  "functions": [
+    "_start_", "_end_", "_exact_",
+    "DIGIT", "WORD", "PHRASE", "ORPHRASE", "ROW", "IP", "IPV6", "PREFIX", "PREFIXV6", "MAC", "re",
+    "ignore",
+    "joinmatches", "to_list",
+    "to_int", "to_float",
+    "exclude",
+    "lookup",
+    "column"
+  ],
+  "conditions": {
+    "re": "literal-argument",
+    "ignore": "void-group-only",
+    "exclude": "ignored-header-text",
+    "lookup": "add-field",
+    "column": "ignored-header-text"
+  }
+}

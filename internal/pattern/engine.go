@@ -117,6 +117,14 @@ type MatchVariable struct {
 	// GenerateRegexFromVariables). Only regex generation reads it.
 	wordFirst bool
 
+	// Columns are the header texts of the variable's column("HDR")
+	// calls (gottp extension, ADR 0007), in order; ColumnBad is set
+	// when one of them has no valid header text (one string argument,
+	// non-empty, without leading or trailing space, tab, newline or two
+	// spaces in a row), which fails every match of the line.
+	Columns   []string
+	ColumnBad bool
+
 	// calls is Functions read as calls (see Calls), built once.
 	calls atomic.Pointer[VariableCalls]
 }
@@ -369,6 +377,12 @@ type CompiledPattern struct {
 	// (set_func). gottp sets the variable whenever the line matches
 	// (#154); a set() call TTP's binding would reject is skipped (#352).
 	SetUncalled bool
+	// ColumnHeaders are the header texts every column("HDR") of the line
+	// names, each once, in template order (ADR 0007): the line's header
+	// line is the nearest line above holding all of them. nil when the
+	// line has no column() call, so the runtime reads no submatch
+	// offsets for it.
+	ColumnHeaders []string
 }
 
 // PopulateFlags computes the compile-time cached booleans from the pattern's
@@ -452,6 +466,23 @@ func (cp *CompiledPattern) PopulateFlagsWithUses(uses []*MatchVariable) {
 		cp.SetUncalled = hasSet && captures
 	}
 
+	cp.ColumnHeaders = nil
+	for _, v := range cp.Variables {
+		populateColumns(v)
+	}
+	for _, v := range uses {
+		populateColumns(v)
+		for _, h := range v.Columns {
+			if !slices.Contains(cp.ColumnHeaders, h) {
+				cp.ColumnHeaders = append(cp.ColumnHeaders, h)
+			}
+		}
+		if v.ColumnBad && cp.ColumnHeaders == nil {
+			// The line still checks its columns (and fails).
+			cp.ColumnHeaders = []string{}
+		}
+	}
+
 	vars := cp.orderedVariables()
 	cp.WholeMatch = false
 	// Only a variable after the cut can make the line keep its values (an
@@ -466,6 +497,39 @@ func (cp *CompiledPattern) PopulateFlagsWithUses(uses []*MatchVariable) {
 			}
 		}
 	}
+}
+
+// ColumnFunction is the gottp-only match variable function that pins a
+// value to a table column (ADR 0007).
+const ColumnFunction = "column"
+
+// populateColumns sets v.Columns and v.ColumnBad from its column() calls.
+func populateColumns(v *MatchVariable) {
+	v.Columns, v.ColumnBad = nil, false
+	for _, f := range v.Functions {
+		if FunctionName(f) != ColumnFunction {
+			continue
+		}
+		c, err := call.Parse(f)
+		if err != nil || len(c.Args) != 1 || len(c.Kwargs) != 0 || len(c.BareWords) != 0 {
+			v.ColumnBad = true
+			continue
+		}
+		h, ok := c.Args[0].(string)
+		if !ok || !ValidColumnHeader(h) {
+			v.ColumnBad = true
+			continue
+		}
+		v.Columns = append(v.Columns, h)
+	}
+}
+
+// ValidColumnHeader reports whether h can name a column header: not
+// empty, no leading or trailing space, no tab or newline and no two
+// spaces in a row (a header is one line's text, its words set apart by
+// single spaces).
+func ValidColumnHeader(h string) bool {
+	return h != "" && h[0] != ' ' && h[len(h)-1] != ' ' && !strings.ContainsAny(h, "\t\r\n") && !strings.Contains(h, "  ")
 }
 
 // setMatchLine returns the CompiledPattern.SetMatchLine of template line

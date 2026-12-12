@@ -133,7 +133,7 @@ func TestGate1V4LegendLookup(t *testing.T) {
 	t.Run("human-made: breaches are warnings", func(t *testing.T) {
 		res := gate1(t, humanMade, routeTemplate(`{"C": "connected", "B": "BGP"}`, routeRow), samples)
 		wantPass(t, res)
-		if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0].Message, `"B" -> "BGP"`) || res.AllowlistVersion != 4 {
+		if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0].Message, `"B" -> "BGP"`) || res.AllowlistVersion != parser.LatestAllowlistVersion() {
 			t.Errorf("version %d, warnings %s", res.AllowlistVersion, describe(res.Warnings))
 		}
 	})
