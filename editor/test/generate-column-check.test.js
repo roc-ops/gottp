@@ -222,3 +222,103 @@ test('a pinned template exports to Python TTP with a column warning per variable
     // back twice, once under the wrong name: what the warning tells.
     assert.deepEqual([...new Set(records(got, 'names').map(r => r.name))], ['eth0', 'eth1', 'eth2', 'eth3']);
 }));
+
+test('the export warns once that same-named split groups read each other\'s rows in Python TTP', withEngine(async (t, bridge) => {
+    const text = lines('NAME  RX  TX  STATE', 'e0    12      up', 'e1        7   down');
+    const tpl = gc.heuristicTemplate([{ name: 'a', text }]);
+    assert.equal((tpl.match(/<group name="names\*">/g) || []).length, 2, tpl);
+    const res = await bridge.exportTTP(tpl);
+    const groups = res.warnings.filter(w => w.kind === 'column-groups');
+    assert.equal(groups.length, 1, JSON.stringify(res.warnings));
+    assert.deepEqual(groups[0].values, ['names*']);
+    assert.match(groups[0].message, /Python TTP .* will return such rows more than once, with values under another column's name/);
+    // A pinned table of one group (no split) gets none.
+    const one = await bridge.exportTTP('<group name="r*">\n{{ a | _start_ | column("A") }}\n</group>\n');
+    assert.deepEqual(one.warnings.filter(w => w.kind === 'column-groups'), []);
+    const py = process.env.GOTTP_PYTHON;
+    if (!py || !fs.existsSync(py)) {
+        t.skip('GOTTP_PYTHON is not set to a Python with ttp');
+        return;
+    }
+    const script = 'import sys,json\nfrom ttp import ttp\nd=json.load(sys.stdin)\np=ttp(data=d["text"],template=d["tpl"])\np.parse()\nprint(json.dumps(p.result()[0]))';
+    const got = JSON.parse(execFileSync(py, ['-I', '-c', script], { input: JSON.stringify({ tpl: res.template, text }) }).toString());
+    // What the warning says: e0's row comes back twice, once as tx.
+    assert.ok(records(got, 'names').some(r => r.name === 'e0' && r.tx === 12), JSON.stringify(got));
+}));
+
+test('a table of | cells is never pinned, however its | marks are read', withEngine(async (t, bridge) => {
+    const frame = '+------+------------+------+';
+    const samples = [{ name: 'addrs', text: lines(frame, '| Lane | Address    | Link |', frame, '| 5/1  | 192.0.2.1  | Up   |', '|      | 192.0.2.2  |      |', '| 5/2  | 192.0.2.9  | Down |', frame) }];
+    const tpl = gc.heuristicTemplate(samples);
+    assert.doesNotMatch(tpl, /column\(/, tpl);
+    // An unseen row with a wider address is read, as before #838.
+    const { data, unmatched } = await parse(bridge, tpl, lines(frame, '| Lane | Address    | Link |', frame, '| 5/4  | 192.0.2.250    | Up |', frame));
+    assert.deepEqual(unmatched, [], JSON.stringify(data));
+    assert.ok(JSON.stringify(data).includes('"192.0.2.250"'), JSON.stringify(data));
+}));
+
+test('a table the simulation budget runs out on is not pinned: its rows fail position-doubt', withEngine(async (t, bridge) => {
+    const samples = [{ name: 'a', text: lines(HDR, 'eth0  12                up', 'eth1           9        down', 'eth2  13                up', 'eth3           11       down') }];
+    assert.match(gc.heuristicTemplate(samples), /column\(/);
+    // The largest budget that builds with simulation but leaves the
+    // table unpinned (pinning runs within the budget, #523).
+    let tpl = null;
+    for (let b = 50; b <= 5000 && !tpl; b += 5) {
+        const x = gc.heuristicTemplate(samples, { simBudget: b, explain: true });
+        if (!/built without checking/.test(x) && !/column\(/.test(x) && /\{\{ state \| re/.test(x)) tpl = x;
+    }
+    assert.ok(tpl, 'no budget leaves the table unpinned after simulation');
+    const r = await check(bridge, samples, tpl);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), JSON.stringify(r.gate1.failures) + '\n' + tpl);
+}));
+
+test('a pinned table split into groups counts as one group for ranking', () => {
+    const tpl = gc.heuristicTemplate([{ name: 'a', text: lines(HDR, 'eth0  12                up', 'eth1           9        down') }]);
+    assert.equal((tpl.match(/<group[\s>]/g) || []).length, 3, tpl);
+    assert.equal(gc.countGroups(tpl), 2);
+    // Sibling groups of one name not one right after the other still count.
+    assert.equal(gc.countGroups('<group name="a">\n</group>\n<group name="b">\n</group>\n<group name="a">\n</group>\n'), 3);
+});
+
+/**
+ * scales checks Generate on make(4n) takes not much more than four times
+ * make(n) (quadratic work takes sixteen), and not much more than a dense
+ * table of 4n rows (no pins) built in the same run: robust on a slow
+ * runner, timed best of two, tried up to three times.
+ */
+function scales(make, n) {
+    const time = text => {
+        let best = Infinity;
+        for (let i = 0; i < 2; i++) {
+            const t0 = process.hrtime.bigint();
+            gc.heuristicTemplate([{ name: 'a', text }]);
+            best = Math.min(best, Number(process.hrtime.bigint() - t0) / 1e6);
+        }
+        return best;
+    };
+    const dense = k => lines('NAME    RX-PKTS  TX-PKTS  STATE', ...Array.from({ length: k }, (_, i) => `e${i}`.padEnd(8) + String(i % 89).padEnd(9) + String(i % 7).padEnd(9) + 'up'));
+    let why = '';
+    for (let tries = 0; tries < 3; tries++) {
+        const small = time(make(n));
+        const big = time(make(4 * n));
+        const base = time(dense(4 * n));
+        assert.ok(big < 30000, `${4 * n}: ${Math.round(big)} ms`);
+        if (big < 10 * Math.max(small, 100) && big < 10 * Math.max(base, 100)) return;
+        why = `${n}: ${Math.round(small)} ms, ${4 * n}: ${Math.round(big)} ms, dense ${4 * n}: ${Math.round(base)} ms`;
+    }
+    assert.fail(why);
+}
+
+const sparseRows = (k, head = 'NAME    RX-PKTS  TX-PKTS  STATE', odd = null) => lines(head, ...Array.from({ length: k }, (_, i) => (odd && i === 1 ? odd
+    : i % 2 ? `e${i}`.padEnd(8) + ' '.repeat(9) + String(i % 97).padEnd(9) + 'up' : `e${i}`.padEnd(8) + String(i % 89).padEnd(9) + ' '.repeat(9) + 'down')));
+
+test('a pinned table builds in near-linear time (#838, beside #509)', () => {
+    assert.match(gc.heuristicTemplate([{ name: 'a', text: sparseRows(20) }]), /column\(/);
+    scales(k => sparseRows(k), 1000);
+});
+
+test('a table left unpinned by the ADR limit builds in near-linear time (#838)', () => {
+    const adr = k => sparseRows(k, 'NAME    RX       TX       STATE', 'e1      TX                down');
+    assert.doesNotMatch(gc.heuristicTemplate([{ name: 'a', text: adr(20) }]), /column\(/);
+    scales(adr, 1000);
+});

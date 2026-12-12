@@ -7672,6 +7672,35 @@
     }
 
     /**
+     * headerAbove is the header line the engine finds for row i of lines
+     * (a sample's lines, each read by rawOf) for header texts hs: the
+     * cells of the nearest line above holding them all as whole words;
+     * null when row i holds them itself (it is a header), when no line
+     * above does, or when the nearest holds one twice. One forward pass
+     * per lines and header set, kept with lines: scanning up from each row
+     * made Generate quadratic in a table's rows (#838 review).
+     */
+    const headerIndex = new WeakMap();
+    function headerAbove(lines, i, hs, rawOf = x => x) {
+        let per = headerIndex.get(lines);
+        if (!per) headerIndex.set(lines, (per = new Map()));
+        const key = hs.join('\u0000');
+        let at = per.get(key);
+        if (!at) {
+            at = new Array(lines.length);
+            let cur = null;
+            for (let j = 0; j < lines.length; j++) {
+                const c = headerCellsOf(rawOf(lines[j]), hs);
+                at[j] = c ? null : cur;
+                if (c) cur = c;
+            }
+            per.set(key, at);
+        }
+        const c = at[i];
+        return !c || c === 'ambiguous' ? null : c;
+    }
+
+    /**
      * captureSpans is where line tl's captures caps (simMatch's) stand in
      * raw: per variable, {start, end} in display columns (tabs expanded),
      * null for an empty capture, or null when a capture can't be placed.
@@ -7755,25 +7784,26 @@
             if (!families.has(g.pin)) families.set(g.pin, []);
         });
         groups.forEach(g => g.pin && families.has(g.pin) && families.get(g.pin).push(g));
-        const limit = budget && budget.limit;
-        if (budget) budget.limit = Infinity;
-        try {
-            families.forEach((fam, pin) => {
-                const made = pinFamily(fam, pin, bySample, voided, all);
-                if (!made) {
-                    auditFamily(ctx, fam, pin, bySample);
-                    return;
-                }
-                // (Split into groups of one line after the names are
-                // settled, splitPinned.)
-                fam.forEach(g => {
-                    g.lines = made.get(g);
-                    g.pinned = true;
-                });
+        // (Within the simulation budget, #523: a table the budget runs out
+        // on is left as it was, unpinned, and its rows in doubt still fail
+        // position-doubt; so is every table after it.)
+        families.forEach((fam, pin) => {
+            let made = null;
+            try {
+                made = pinFamily(fam, pin, bySample, voided, all);
+                if (!made) auditFamily(ctx, fam, pin, bySample);
+            } catch (err) {
+                if (!(err instanceof BudgetExceeded)) throw err;
+                made = null;
+            }
+            if (!made) return;
+            // (Split into groups of one line after the names are
+            // settled, splitPinned.)
+            fam.forEach(g => {
+                g.lines = made.get(g);
+                g.pinned = true;
             });
-        } finally {
-            if (budget) budget.limit = limit;
-        }
+        });
     }
 
     /**
@@ -7805,11 +7835,8 @@
                 const L = r.line;
                 const caps = simKeep(tl, L.raw);
                 if (!caps) return;
-                const lines = bySample.get(L.sample) || [];
-                if (headerCellsOf(L.raw, hs)) return;
-                let cells = null;
-                for (let j = L.index - 1; j >= 0 && !cells; j--) cells = headerCellsOf(lines[j].raw, hs);
-                if (!cells || cells === 'ambiguous') return;
+                const cells = headerAbove(bySample.get(L.sample) || [], L.index, hs, x => x.raw);
+                if (!cells) return;
                 const spans = captureSpans(tl, L.raw, caps);
                 if (!spans) return;
                 const off = vars.some((p, k) => {
@@ -7847,6 +7874,11 @@
 
     function pinFamily(fam, pin, bySample, voided, all) {
         if (fam.some(g => g.children.length)) return null;
+        // (No table of "|" cells, however its lines read them: as a pipe
+        // line, or the "|" marks as variables of their own ("{{ col1 }}
+        // {{ lane }} {{ col3 }}"). A header text can't hold a "|", and a
+        // cell's place there is its frame's, not its header word's.)
+        if (pin.headers.some(H => H && H.raw.includes('|')) || pin.rows.some(r => r.line.raw.includes('|'))) return null;
         const lines = fam.flatMap(g => g.lines);
         // Every variable of every line names a column with a header text.
         const headOf0 = p => {
@@ -7935,15 +7967,7 @@
         // The header line of a row, as the engine finds it for a line's
         // header texts (each pinned line its group's only set): the nearest
         // line above holding them all. A row holding them is a header.
-        const headerFor = (L, hs) => {
-            const lines = bySample.get(L.sample) || [];
-            if (headerCellsOf(L.raw, hs)) return null;
-            for (let j = L.index - 1; j >= 0; j--) {
-                const c = headerCellsOf(lines[j].raw, hs);
-                if (c) return c === 'ambiguous' ? null : c;
-            }
-            return null;
-        };
+        const headerFor = (L, hs) => headerAbove(bySample.get(L.sample) || [], L.index, hs, x => x.raw);
         const reads = (tl, L) => {
             const caps = simKeep(tl, L.raw);
             if (!caps) return null;
@@ -12364,7 +12388,27 @@
 
     /** countGroups counts a template's <group> tags, void ones included. */
     function countGroups(template) {
-        return (String(template).match(/<group[\s>]/g) || []).length;
+        // (Sibling groups of one opening tag, one right after the other, are
+        // one: Generate writes a pinned table one group per line, all of the
+        // table's name (splitPinned, #838), and the split is no more
+        // structure for rankCandidates' last tie-break.)
+        const text = String(template);
+        const stack = [];
+        const prev = [null];
+        let n = 0;
+        for (const m of text.matchAll(/<group(?=[\s>])[^>]*>|<\/group\s*>/g)) {
+            const d = stack.length;
+            if (m[0][1] === '/') {
+                const open = stack.pop();
+                if (open !== undefined) prev[stack.length] = { tag: open, end: m.index + m[0].length };
+                continue;
+            }
+            const p = prev[d];
+            if (!(p && p.tag === m[0] && /^\s*$/.test(text.slice(p.end, m.index)))) n++;
+            stack.push(m[0]);
+            prev[d + 1] = null;
+        }
+        return n;
     }
 
     /**
@@ -12428,10 +12472,9 @@
         if (!vars.length || vars.some(([n]) => !heads.get(n))) return false;
         const hs = [...new Set(vars.map(([n]) => heads.get(n)))];
         const raw = raws[at];
-        if (raw === undefined || headerCellsOf(raw, hs)) return false;
-        let cells = null;
-        for (let j = at - 1; j >= 0 && !cells; j--) cells = headerCellsOf(raws[j], hs);
-        if (!cells || cells === 'ambiguous') return false;
+        if (raw === undefined) return false;
+        const cells = headerAbove(raws, at, hs);
+        if (!cells) return false;
         // (The source map's columns are byte offsets; a span is in display
         // columns, tabs expanded to 8.)
         const bytes = new TextEncoder().encode(raw);

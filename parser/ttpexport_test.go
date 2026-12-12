@@ -460,3 +460,43 @@ func TestExportTTPCDATA(t *testing.T) {
 		t.Fatalf("got\n%s\nwarnings %+v", got, ws)
 	}
 }
+
+// Same-named sibling groups whose lines column() told apart (Generate's
+// pinned table, one group per line, #838) get one template-level
+// warning: Python TTP reads a row with each of them. Groups of other
+// names, a lone group, and same-named groups with no column() get none.
+func TestExportTTPColumnGroups(t *testing.T) {
+	split := "<group void=\"\">\nNAME RX TX STATE {{ _start_ }}\n</group>\n" +
+		"<group name=\"names*\">\n{{ name | _start_ | column(\"NAME\") }} {{ tx | DIGIT | column(\"TX\") }} {{ state | column(\"STATE\") }}\n</group>\n" +
+		"<group name=\"names*\">\n{{ name | _start_ | column(\"NAME\") }} {{ rx | DIGIT | column(\"RX\") }} {{ state | column(\"STATE\") }}\n</group>\n"
+	groupsOf := func(ws []parser.TTPExportWarning) []parser.TTPExportWarning {
+		return slices.DeleteFunc(slices.Clone(ws), func(w parser.TTPExportWarning) bool { return w.Kind != parser.TTPExportColumnGroups })
+	}
+	_, ws := exportTTP(t, split)
+	got := groupsOf(ws)
+	if len(got) != 1 || got[0].Line != 4 || got[0].Name != "names*" || !reflect.DeepEqual(got[0].Values, []string{"names*"}) {
+		t.Fatalf("column-groups warnings %+v", got)
+	}
+	if want := `template line 4: groups of the same name ("names*") had their lines told apart by the removed column(): Python TTP reads a row with every line that matches it, so it will return such rows more than once, with values under another column's name`; got[0].String() != want {
+		t.Fatalf("got %s\nwant %s", got[0], want)
+	}
+	// Nested: siblings under one parent.
+	nested := "<group name=\"top\">\nT {{ t | _start_ }}\n" +
+		"<group name=\"r*\">\n{{ a | _start_ | column(\"A\") }}\n</group>\n" +
+		"<group name=\"r*\">\n{{ b | _start_ | column(\"B\") }}\n</group>\n</group>\n"
+	if _, ws := exportTTP(t, nested); len(groupsOf(ws)) != 1 || groupsOf(ws)[0].Line != 3 {
+		t.Fatalf("nested: %+v", groupsOf(ws))
+	}
+	for name, in := range map[string]string{
+		"one group":    "<group name=\"r*\">\n{{ a | _start_ | column(\"A\") }}\n{{ b | _start_ | column(\"B\") }}\n</group>\n",
+		"other names":  "<group name=\"r*\">\n{{ a | _start_ | column(\"A\") }}\n</group>\n<group name=\"s*\">\n{{ b | _start_ | column(\"B\") }}\n</group>\n",
+		"no column":    "<group name=\"r*\">\n{{ a | _start_ }}\n</group>\n<group name=\"r*\">\n{{ b | _start_ }} x\n</group>\n",
+		"not siblings": "<group name=\"p\">\nP {{ p | _start_ }}\n<group name=\"r*\">\n{{ a | _start_ | column(\"A\") }}\n</group>\n</group>\n<group name=\"r*\">\n{{ b | _start_ | column(\"B\") }}\n</group>\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, ws := exportTTP(t, in); len(groupsOf(ws)) != 0 {
+				t.Fatalf("warned: %+v", groupsOf(ws))
+			}
+		})
+	}
+}
