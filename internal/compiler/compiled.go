@@ -359,6 +359,8 @@ type Compiler struct {
 	patternEngine *pattern.Engine
 	// quiet is Options.Quiet.
 	quiet bool
+	// noRun is Options.NoRun.
+	noRun bool
 	// vars is Options.Vars.
 	vars map[string]interface{}
 	// warnings collects compileGroup's warnings for the template.
@@ -401,11 +403,19 @@ type Options struct {
 	// BasePath is the template's base_path when it has no base_path
 	// attribute (parser.Options.BasePath).
 	BasePath string
+	// SkipFiles skips the file reads of the template's <extend> and
+	// include= tags (parser.Options.SkipFiles).
+	SkipFiles func(what string)
+	// NoRun is for a compile whose template is never parsed (the Python
+	// TTP export reads the compiled template only): an output's format
+	// this program has no formatter for (format="excel" without the excel
+	// package) is not refused, since no output runs.
+	NoRun bool
 }
 
 // CompileTextWithOptions is CompileText with options.
 func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplate, error) {
-	popts := parser.Options{Sandbox: opts.Sandbox, BasePath: opts.BasePath}
+	popts := parser.Options{Sandbox: opts.Sandbox, BasePath: opts.BasePath, SkipFiles: opts.SkipFiles}
 	if opts.Custom != nil {
 		popts.GoMacro = func(name string) bool { return opts.Custom(ScopeMacro, name) }
 	}
@@ -415,6 +425,7 @@ func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplat
 	}
 	c := NewCompiler()
 	c.quiet = opts.Quiet
+	c.noRun = opts.NoRun
 	c.vars = opts.Vars
 	ct, err := c.CompileTemplate(tmpl)
 	if err != nil {
@@ -646,7 +657,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 	}
 
 	// Read every function call once, now (package call).
-	if err := checkCalls(compiled, c.vars); err != nil {
+	if err := checkCalls(compiled, c.vars, c.noRun); err != nil {
 		return nil, err
 	}
 

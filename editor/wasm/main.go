@@ -332,6 +332,26 @@ func shortTagSpans(this js.Value, args []js.Value) interface{} {
 	return map[string]interface{}{"result": string(data)}
 }
 
+// exportTTP is enginecheck.ExportTTP of a template text: {result: the Python TTP
+// template, warnings: JSON of its warnings}, or {error}.
+func exportTTP(this js.Value, args []js.Value) interface{} {
+	if len(args) < 1 {
+		return map[string]interface{}{"error": "missing template argument"}
+	}
+	out, warnings, err := enginecheck.ExportTTP([]byte(args[0].String()))
+	if err != nil {
+		return map[string]interface{}{"error": err.Error()}
+	}
+	if warnings == nil {
+		warnings = []enginecheck.TTPExportWarning{}
+	}
+	data, err := json.Marshal(warnings)
+	if err != nil {
+		return map[string]interface{}{"error": err.Error()}
+	}
+	return map[string]interface{}{"result": string(out), "warnings": string(data)}
+}
+
 // marshalResults is a parse's results as JSON, for the output pane. A NaN
 // or infinite float (to_float of "nan") isn't JSON, so it fails with a
 // message saying so, and how to see the results as TTP writes them.
@@ -754,6 +774,7 @@ func main() {
 		"formatTable":                js.FuncOf(formatTable),
 		"formatCSV":                  js.FuncOf(formatCSV),
 		"shortTagSpans":              js.FuncOf(shortTagSpans),
+		"exportTTP":                  js.FuncOf(exportTTP),
 		// The engine's stateless parser library calls (package bridge).
 		"engineLoad":        js.FuncOf(engineLoad),
 		"engineView":        js.FuncOf(engineView),
