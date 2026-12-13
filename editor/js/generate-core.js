@@ -5815,9 +5815,20 @@
         // so look headers up by those instead of trying every header on every
         // row (rows x headers was quadratic on long outputs, #509).
         const shapeKey = X => X.indent + '\u0000' + X.tokens.length + '\u0000' + X.tokens[0].text;
+        // (Each sample keeps one header of each indent, body and words:
+        // that is all numbered() reads of a header, so copies of one
+        // header, a table's header repeated through a long output, answer
+        // alike, and trying every copy was rows x copies again, #858. The
+        // words as well as the body: a tab view keeps a line's body.)
         const headersByShape = new Map();
+        const seenHeaders = new Map();
         for (const H of headerList) {
             if (!H.tokens.length) continue; // numbered() never matches a header with no words
+            if (!seenHeaders.has(H.sample)) seenHeaders.set(H.sample, new Set());
+            const seen = seenHeaders.get(H.sample);
+            const same = JSON.stringify([H.indent, H.body, H.tokens.map(t => t.text)]);
+            if (seen.has(same)) continue;
+            seen.add(same);
             const k = shapeKey(H);
             if (!headersByShape.has(k)) headersByShape.set(k, []);
             headersByShape.get(k).push(H);

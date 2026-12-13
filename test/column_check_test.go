@@ -392,3 +392,207 @@ func TestColumnLimitSiblingSetInRow836(t *testing.T) {
 	// line for the second line's set, so Gi2 and Gi3 fail.
 	colCheck(t, tmpl, data, `[{"r":[{"d":"uplink","p":"Gi1","sp":"1000","st":"up"}]}]`)
 }
+
+// TestColumnHeaderWithPipeWarns (#844): a "|" in column()'s header splits
+// the function chain, as in Python TTP, so column() is dropped and no
+// column check runs. The compile warning says so plainly, without the
+// <vars> workaround (column() takes only a quoted header). A re() whose
+// pattern holds "|" keeps the general warning, word for word.
+func TestColumnHeaderWithPipeWarns(t *testing.T) {
+	tmpl := "<group name=\"r\">\n{{ name | column(\"A|B\") }} {{ v | re(\"UP|DOWN\") }}\n</group>\n"
+	ct, err := gottp.CompileTemplate(tmpl)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	warnings := ct.GetWarnings()
+	var col, re []string
+	for _, w := range warnings {
+		switch {
+		case strings.Contains(w, `match variable "name"`) && strings.Contains(w, "column() is dropped"):
+			col = append(col, w)
+		case strings.Contains(w, `match variable "v"`) && strings.Contains(w, "inside quotes"):
+			re = append(re, w)
+		}
+	}
+	if len(col) != 1 {
+		t.Fatalf("want one warning about column(\"A|B\"), got %q (all: %q)", col, warnings)
+	}
+	for _, want := range []string{`column() is dropped because its header contains "|"`, `"column(\"A" and "B\")" are read as separate functions`, "no column check runs", "Python TTP"} {
+		if !strings.Contains(col[0], want) {
+			t.Errorf("column warning lacks %q: %s", want, col[0])
+		}
+	}
+	if strings.Contains(col[0], "<vars>") {
+		t.Errorf("column warning gives the <vars> workaround, which column() doesn't take: %s", col[0])
+	}
+	wantRe := `group "r", match variable "v": the "|" inside quotes in re("UP|DOWN") splits the function chain, as in Python TTP, so "re(\"UP" and "DOWN\")" are read as separate functions; to pass an argument containing "|", define it in <vars> and pass the variable's name`
+	if len(re) != 1 || re[0] != wantRe {
+		t.Errorf("re() warning = %q, want %q", re, wantRe)
+	}
+}
+
+// TestColumnHeaderWithPipeCompileError (#844): when a piece of a split
+// column() can't be read, the compile fails, and its error names the
+// column() limit, since the warning it would point to isn't returned.
+func TestColumnHeaderWithPipeCompileError(t *testing.T) {
+	for _, line := range []string{
+		`{{ n | upper | column("Rx (a|b)") }}`,
+		`{{ n | column("x|y", z) }}`,
+	} {
+		_, err := gottp.CompileTemplate("<group name=\"r\">\n" + line + "\n</group>\n")
+		if err == nil || !strings.Contains(err.Error(), `column() can't check a header that contains "|"`) {
+			t.Errorf("%s: compile error = %v, want one naming the column() limit", line, err)
+		}
+	}
+}
+
+// TestColumnHeaderWithPipeListsPieces (#860 review): a piece of a split
+// column() that is a real function runs, so the warning lists the pieces,
+// as the general quoted-"|" warning does.
+func TestColumnHeaderWithPipeListsPieces(t *testing.T) {
+	tmpl := "<group name=\"r\">\n{{ p }} {{ x | column(\"A|upper|B\") }} {{ d }}\n</group>\n"
+	ct, err := gottp.CompileTemplate(tmpl)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	found := false
+	for _, w := range ct.GetWarnings() {
+		if strings.Contains(w, "column() is dropped") {
+			found = true
+			if !strings.Contains(w, `so "column(\"A" and "upper" and "B\")" are read as separate functions`) {
+				t.Errorf("warning doesn't list the pieces: %s", w)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no column() warning in %q", ct.GetWarnings())
+	}
+}
+
+// TestColumnPipeWarningWording (#860 review): the warning states no header
+// it can't read as written: a call whose argument isn't one positional
+// string says "its argument", and none quotes a header text.
+func TestColumnPipeWarningWording(t *testing.T) {
+	for _, c := range []struct{ line, want string }{
+		{`{{ x | column("A|B") }}`, `column() is dropped because its header contains "|"`},
+		{`{{ x | column("A || B") }}`, `column() is dropped because its header contains "|"`},
+		{`{{ x | column(header="A|B") }}`, `column() is dropped because its argument contains "|"`},
+	} {
+		ct, err := gottp.CompileTemplate("<group name=\"r\">\n" + c.line + "\n</group>\n")
+		if err != nil {
+			t.Errorf("%s: compile: %v", c.line, err)
+			continue
+		}
+		found := false
+		for _, w := range ct.GetWarnings() {
+			if strings.Contains(w, "column() is dropped") {
+				found = true
+				if !strings.Contains(w, c.want) {
+					t.Errorf("%s: warning %s, want %q", c.line, w, c.want)
+				}
+				if strings.Contains(w, `header "`) {
+					t.Errorf("%s: warning quotes a header: %s", c.line, w)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: no column() warning in %q", c.line, ct.GetWarnings())
+		}
+	}
+}
+
+// TestColumnUnquotedArgumentWarns (#863): column() takes one quoted
+// header; a bare word (a <vars> name, say), a number or a keyword argument
+// fails every row, so the compile warns. A custom column function drops
+// the warning.
+func TestColumnUnquotedArgumentWarns(t *testing.T) {
+	const want = `column() needs one quoted header string`
+	for _, line := range []string{
+		`{{ p }} {{ s | column(H) }}`,
+		`{{ p }} {{ s | column(1) }}`,
+		`{{ p }} {{ s | column(header="Status") }}`,
+		`{{ p }} {{ s | column() }}`,
+		`{{ p }} {{ s | column("Port", "Status") }}`,
+	} {
+		tmpl := "<vars>\nH = \"Status\"\n</vars>\n<group name=\"r\">\n" + line + "\n</group>\n"
+		ct, err := gottp.CompileTemplate(tmpl)
+		if err != nil {
+			t.Errorf("%s: compile: %v", line, err)
+			continue
+		}
+		n := 0
+		for _, w := range ct.GetWarnings() {
+			if strings.Contains(w, want) && strings.Contains(w, `match variable "s"`) {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s: want one %q warning, got %q", line, want, ct.GetWarnings())
+		}
+		fns := &gottp.Functions{Match: map[string]gottp.MatchFunc{
+			"column": func(v interface{}, _ []string, _ map[string]interface{}) (interface{}, error) { return v, nil },
+		}}
+		ct, err = gottp.CompileTemplateWithOptions(tmpl, &gottp.CompileOptions{Functions: fns})
+		if err != nil {
+			t.Fatalf("%s: compile with a custom column: %v", line, err)
+		}
+		for _, w := range ct.GetWarnings() {
+			if strings.Contains(w, want) {
+				t.Errorf("%s: custom column kept the warning %s", line, w)
+			}
+		}
+	}
+	// A quoted header gives no warning, and its output is unchanged.
+	got := colParse(t, "<group name=\"r*\">\n{{ p | column(\"Port\") }} {{ s | column(\"Status\") }}\n</group>\n", "Port  Status\neth0  up\n")
+	if want := `[{"r":[{"p":"eth0","s":"up"}]}]`; got != want {
+		t.Errorf("quoted column: got %s, want %s", got, want)
+	}
+}
+
+// TestColumnArgumentAsParsed (#860 review): the argument check agrees
+// with what the call reads: column(("Status")) is the header "Status", so
+// it gives no warning and reads its row; column((H)) is the name H.
+func TestColumnArgumentAsParsed(t *testing.T) {
+	got := colParse(t, "<group name=\"r*\">\n{{ p | column(\"Port\") }} {{ s | column((\"Status\")) }}\n</group>\n", "Port  Status\neth0  up\n")
+	if want := `[{"r":[{"p":"eth0","s":"up"}]}]`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	ct, err := gottp.CompileTemplate("<group name=\"r\">\n{{ p }} {{ s | column((H)) }}\n</group>\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(ct.GetWarnings(), "\n"), "column() needs one quoted header string") {
+		t.Errorf("column((H)): no warning in %q", ct.GetWarnings())
+	}
+}
+
+// TestColumnInvalidHeaderWarns (#860 review): a quoted header that can't
+// name a header cell fails every row, so the compile warns, saying why.
+func TestColumnInvalidHeaderWarns(t *testing.T) {
+	for line, why := range map[string]string{
+		`{{ s | column("") }}`:           "it is empty",
+		`{{ s | column(" Status") }}`:    "a space at its start or end",
+		`{{ s | column("Status ") }}`:    "a space at its start or end",
+		`{{ s | column("Age  (sec)") }}`: "two spaces in a row",
+		`{{ s | column("Age\t(sec)") }}`: "a tab or a line break",
+		`{{ s | column("Age\n(sec)") }}`: "a tab or a line break",
+	} {
+		ct, err := gottp.CompileTemplate("<group name=\"r\">\n{{ p }} " + line + "\n</group>\n")
+		if err != nil {
+			t.Errorf("%s: compile: %v", line, err)
+			continue
+		}
+		n := 0
+		for _, w := range ct.GetWarnings() {
+			if strings.Contains(w, `match variable "s"`) && strings.Contains(w, "can't name a header cell") {
+				n++
+				if !strings.Contains(w, why) {
+					t.Errorf("%s: warning %s, want %q", line, w, why)
+				}
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s: want one warning, got %q", line, ct.GetWarnings())
+		}
+	}
+}
