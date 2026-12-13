@@ -6,7 +6,7 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ### Added
 
-- **`gottp parse --strict`** ([#903](https://github.com/roc-ops/gottp/issues/903)). A parse that passes with gate 1 warnings exits 1 under `--strict` and says why on stderr, as `gottp approve --strict` refuses to approve one: after the output and the warnings, as without it, `gottp parse: --strict: <parser> passed on <sample> with N warnings (listed above)`, or `(in the JSON result on stdout, under warnings)` with `--format json`. The output and the JSON result are the same as without `--strict`. A parse with no warning, and a failing one, keep their exit codes. Without `--strict` nothing changes.
+- **`gottp parse --strict`** ([#903](https://github.com/roc-ops/gottp/issues/903)). A parse that passes with gate 1 warnings exits 1 under `--strict` and says why on stderr, as `gottp approve --strict` refuses to approve one: after the output and the warnings, as without it, `gottp parse: --strict: <parser> passed on <sample> with N warnings (listed above)`, or `(in the JSON result on stdout, under warnings)` with `--format json`. It also fails on the warnings gate 1 gives on the parser's library samples alone, which `approve --strict` refuses on and a parsed sample can hide (a header an `exclude()` keeps off that only the parsed sample holds), and lists them on stderr. The output and the JSON result are the same as without `--strict`. A parse with no warning, and a failing one, keep their exit codes. Without `--strict` nothing changes.
 
 ## [v0.5.4] - 2026-12-13
 
