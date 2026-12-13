@@ -32,6 +32,7 @@ type countsJSON struct {
 	Warnings           []any  `json:"warnings"`
 	WarningCount       *int   `json:"warning_count"`
 	PassedWithWarnings *bool  `json:"passed_with_warnings"`
+	Refused            *bool  `json:"refused"`
 }
 
 func decodeCounts(t *testing.T, stdout string) countsJSON {
@@ -66,6 +67,7 @@ type templateCountsJSON struct {
 	Passed             bool  `json:"passed"`
 	ParserWarnings     *int  `json:"parser_warnings"`
 	PassedWithWarnings *bool `json:"passed_with_warnings"`
+	Refused            *bool `json:"refused"`
 	Parsers            []struct {
 		WarningCount int `json:"warning_count"`
 	} `json:"parsers"`
@@ -163,6 +165,11 @@ func TestApproveJSONCountsWarnings(t *testing.T) {
 	if r.code != cli.ExitOK || v.Kind != "approve" || !v.Passed || *v.WarningCount != 1 || !*v.PassedWithWarnings {
 		t.Fatalf("approve with a warning: %+v\n%+v", r, v)
 	}
+	// Without --strict nothing is refused, and the result says nothing
+	// about refusing.
+	if strings.Contains(r.stdout, `"refused"`) {
+		t.Errorf("approve without --strict names refused:\n%s", r.stdout)
+	}
 	r = runIn(t, unapprovedLibrary(t), "", "approve", "--dry-run", "--format", "json", tArp)
 	if v := decodeCounts(t, r.stdout); r.code != cli.ExitOK || *v.WarningCount != 0 || *v.PassedWithWarnings {
 		t.Fatalf("approve without a warning: %+v", v)
@@ -209,7 +216,11 @@ func TestApproveStrictRefusesWarnings(t *testing.T) {
 			if !strings.Contains(r.stderr, "in the JSON result on stdout, under warnings") {
 				t.Errorf("%v: stderr should point at the JSON result:\n%s", args, r.stderr)
 			}
-			decodeCounts(t, r.stdout)
+			// The JSON says itself that nothing was approved: a script
+			// reading only stdout must not take it for an approval.
+			if v := decodeCounts(t, r.stdout); v.Refused == nil || !*v.Refused {
+				t.Errorf("%v: the JSON result doesn't say it was refused:\n%s", args, r.stdout)
+			}
 		} else if !strings.Contains(r.stderr, "listed above") || !strings.Contains(r.stdout, "WARN allowlist") {
 			t.Errorf("%v: the warnings are listed: %+v", args, r)
 		}
@@ -229,6 +240,10 @@ func TestApproveStrictRefusesWarnings(t *testing.T) {
 func TestApproveStrictWithoutWarnings(t *testing.T) {
 	released(t, "v0.5.0")
 	root := unapprovedLibrary(t)
+	j := runIn(t, root, "", "approve", "--dry-run", "--strict", "--format", "json", tArp)
+	if v := decodeCounts(t, j.stdout); j.code != cli.ExitOK || v.Refused != nil {
+		t.Fatalf("--strict --format json without a warning: %+v\n%+v", j, v)
+	}
 	r := runIn(t, root, "", "approve", "--yes", "--strict", tArp)
 	if r.code != cli.ExitOK || strings.Contains(r.stderr, "--strict") {
 		t.Fatalf("--strict without a warning: %+v", r)
@@ -268,6 +283,11 @@ func TestApproveTemplateStrict(t *testing.T) {
 		if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
 			t.Fatalf("%v: --strict wrote", args)
 		}
+		if len(args) > 1 && args[1] == "--format" {
+			if v := decodeTemplateCounts(t, r.stdout); v.Refused == nil || !*v.Refused {
+				t.Errorf("%v: the JSON result doesn't say it was refused:\n%s", args, r.stdout)
+			}
+		}
 	}
 	j := runIn(t, root, "", "approve", "--dry-run", "--format", "json", ref)
 	v := decodeTemplateCounts(t, j.stdout)
@@ -277,6 +297,9 @@ func TestApproveTemplateStrict(t *testing.T) {
 	}
 	if j.code != cli.ExitOK || !v.Passed || len(v.Parsers) != 2 || sum != 2 || *v.ParserWarnings != sum || !*v.PassedWithWarnings {
 		t.Fatalf("approve-template counts: %+v\n%+v", j, v)
+	}
+	if strings.Contains(j.stdout, `"refused"`) {
+		t.Errorf("approve-template without --strict names refused:\n%s", j.stdout)
 	}
 	r := runIn(t, root, "", "approve", "--yes", ref)
 	if r.code != cli.ExitOK || !strings.Contains(r.stdout, "WARN allowlist") || !strings.Contains(r.stdout, "passed its gates with 1 warning") {
@@ -290,5 +313,32 @@ func TestApproveTemplateStrict(t *testing.T) {
 	}
 	if r := runIn(t, clean, "", "approve", "--yes", "--strict", ref); r.code != cli.ExitOK || strings.Contains(r.stdout+r.stderr, "warning") {
 		t.Fatalf("--strict without a warning: %+v", r)
+	}
+}
+
+// With a new output to approve as well, --strict --yes refuses in one
+// step for the real reason (the warnings, exit 1), not for --yes.
+func TestApproveTemplateStrictNewOutput(t *testing.T) {
+	released(t, "v0.6.0")
+	const ref = "example-os/commands/show-arp/templates/1"
+	tmpl := "example-os/commands/show-arp/templates/1.ttp"
+	root := sharedCopy(t)
+	writeTree(t, root, map[string]string{tmpl: warnVars + readFile(t, filepath.Join(root, tmpl))})
+	if err := os.Remove(filepath.Join(root, "example-os/commands/show-arp/expected/1-1/lab-1.json")); err != nil {
+		t.Fatal(err)
+	}
+	before := treeSnapshot(t, root)
+	for _, args := range [][]string{{"--yes"}, {"--yes", "--format", "json"}} {
+		r := runIn(t, root, "", append(append([]string{"approve", "--strict"}, args...), ref)...)
+		if r.code != cli.ExitCheckFailed || !strings.Contains(r.stderr, "--strict") || strings.Contains(r.stderr, "without --yes") {
+			t.Errorf("%v: --strict with a new output: %+v", args, r)
+		}
+		if after := treeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+			t.Fatalf("%v: --strict wrote", args)
+		}
+	}
+	// Without --strict the new output still needs a person.
+	if r := runIn(t, root, "", "approve", "--yes", ref); r.code != 2 || !strings.Contains(r.stderr, "new outputs") {
+		t.Errorf("--yes with a new output, no --strict: %+v", r)
 	}
 }

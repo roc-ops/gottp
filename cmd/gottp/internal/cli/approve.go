@@ -110,6 +110,7 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 	// --strict refuses a parser whose gates passed with warnings: it
 	// approves nothing for it (#887).
 	refused := *strict && res.Passed && len(res.Warnings) > 0
+	res.Refused = refused
 	if e.format == "json" {
 		written := false
 		if res.Passed && !*dryRun && !refused {
@@ -453,7 +454,14 @@ func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libF
 	for _, n := range res.NewOutputs {
 		fresh = append(fresh, fmt.Sprintf("%s: %s", n.Parser, strings.Join(n.Samples, ", ")))
 	}
-	if len(fresh) > 0 && !dryRun && (yes || e.format == "json") {
+	// --strict approves nothing when a version's gates passed with
+	// warnings: the versions share the template, so it is all of them or
+	// none (#887). It is checked before the new-outputs question, so
+	// --yes fails in one step with the real reason.
+	warnings := res.ParserWarnings()
+	refused := strict && res.Passed && warnings > 0
+	res.Refused = refused
+	if len(fresh) > 0 && !dryRun && !refused && (yes || e.format == "json") {
 		return broken("approving %s would approve new outputs (%s), which a person must see: run it without --yes or --format json and answer the prompt, or approve each parser on its own (gottp approve <parser>)", ref, strings.Join(fresh, "; "))
 	}
 	write := func() error {
@@ -463,11 +471,6 @@ func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libF
 		}
 		return replaceFiles(root, res.Files, false)
 	}
-	// --strict approves nothing when a version's gates passed with
-	// warnings: the versions share the template, so it is all of them or
-	// none (#887).
-	warnings := res.ParserWarnings()
-	refused := strict && res.Passed && warnings > 0
 	if e.format == "json" {
 		if res.Passed && !dryRun && !refused {
 			if err := write(); err != nil {
