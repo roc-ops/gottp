@@ -13,7 +13,7 @@ import (
 	"github.com/roc-ops/gottp/guard"
 )
 
-// hostsProbe is the review fixture's template with the host name's regular
+// hostsProbe is the hosts fixture's template with the host name's regular
 // expression starting with first: saved or refused, or the number of gate
 // failures, would tell whether a host name starts with it.
 func hostsProbe(first string) string {
@@ -196,6 +196,53 @@ func TestMCPDraftTemplateTextIsTheLLMs(t *testing.T) {
 			if strings.Contains(r.text, v) {
 				t.Errorf("%s: holds the original %s", c.name, v)
 			}
+		}
+	}
+}
+
+// A draft template doesn't switch off the field layer: on a parser whose
+// samples the guard blocks through the stored parser, a draft (whatever it
+// calls its variables) is refused before it runs.
+func TestMCPDraftKeepsTheFieldLayer(t *testing.T) {
+	root := hostsLibrary(t, "")
+	cs := connect(t, cli.MCPConfig{Library: root})
+	matchNothing := "<group name=\"g\">\nzzz {{ a | WORD }}\n</group>\n"
+	for _, c := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"parse", map[string]any{"parser": hostsDir, "sample": "edge-1", "template": hostsRenamed}},
+		{"check", map[string]any{"parser": hostsDir, "template": matchNothing}},
+		{"check", map[string]any{"parser": hostsDir, "template": hostsRenamed}},
+		{"infer_schema", map[string]any{"parser": hostsDir, "template": hostsRenamed}},
+	} {
+		r := call(t, cs, c.name, c.args)
+		if !r.isError || !strings.HasPrefix(r.text, mcpserver.WithheldMessage) || holdsHostName(r.text) {
+			t.Errorf("%s %v: not refused:\n%s", c.name, c.args, r.text)
+		}
+	}
+}
+
+// exclude("<text>") can't serve as an oracle for what a sample holds: a
+// draft over a stored parser is blocked whether or not the sample holds
+// the text.
+func TestMCPExcludeIsNoOracle(t *testing.T) {
+	root := hostsLibrary(t, "")
+	cs := connect(t, cli.MCPConfig{Library: root})
+	probe := func(guess string) [2]toolResult {
+		tmpl := "<group name=\"hosts*\">\ninterface {{ name | re(\"Gi\\\\S+\") }} host {{ x | re(\"[a-z0-9-]+\") | exclude(\"" + guess + "\") }}\n</group>\n"
+		return [2]toolResult{
+			call(t, cs, "check", map[string]any{"parser": hostsDir, "template": tmpl}),
+			call(t, cs, "parse", map[string]any{"parser": hostsDir, "sample": "edge-1", "template": tmpl}),
+		}
+	}
+	hit, miss := probe("core-rtr1"), probe("no-such-host")
+	for i := range hit {
+		if !hit[i].isError || !miss[i].isError {
+			t.Fatalf("a probe isn't blocked:\nhit %s\nmiss %s", hit[i].text, miss[i].text)
+		}
+		if hit[i].text != miss[i].text {
+			t.Errorf("the blocks differ, so they tell the probes apart:\nhit %s\nmiss %s", hit[i].text, miss[i].text)
 		}
 	}
 }

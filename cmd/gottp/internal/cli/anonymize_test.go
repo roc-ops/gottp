@@ -584,3 +584,49 @@ func TestAnonymizeRenameFailureSaysWhereTheOriginalsAre(t *testing.T) {
 		t.Fatalf("the original sample isn't stored: %v", err)
 	}
 }
+
+// gottp anonymize --dry-run runs the same final check and names the file
+// and kind, with a masked preview, never the value; it writes nothing.
+func TestAnonymizeDryRunFinalCheck(t *testing.T) {
+	isolateConfig(t)
+	root := hostsLibrary(t, "")
+	writeTree(t, root, map[string]string{hostsDir + "/template.ttp": "<doc>\nCaptured on core-rtr1.\n</doc>\n" + hostsTmpl})
+	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
+		t.Fatalf("key new: %+v", r)
+	}
+	r := runNoWrite(t, root, "anonymize", "--dry-run", "--in-place", "--by", "t")
+	out := r.stdout + r.stderr
+	if strings.Contains(strings.ToLower(out), "core-rtr1") {
+		t.Fatalf("prints the value:\n%s", out)
+	}
+	if !strings.Contains(out, hostsDir+"/template.ttp") || !strings.Contains(out, "hostname") || !strings.Contains(out, "gottp mcp --anonymize") {
+		t.Fatalf("doesn't name the file and kind:\n%s", out)
+	}
+}
+
+// gottp anonymize --dry-run runs the final check when the anonymizer
+// refuses a sample too: over the copy MCP would serve, with the refused
+// sample withheld. The exit code stays the refusal's.
+func TestAnonymizeDryRunFinalCheckWhenRefused(t *testing.T) {
+	isolateConfig(t)
+	root := hostsLibrary(t, "")
+	writeTree(t, root, map[string]string{hostsDir + "/template.ttp": "<doc>\nCaptured on core-rtr1.\n</doc>\n" + hostsTmpl})
+	withOther(t, root)
+	// A template with no group: the anonymizer refuses other-1 as its
+	// baseline, and MCP withholds it.
+	writeTree(t, root, map[string]string{otherDir + "/template.ttp": "interface {{ name }} host {{ hostname }}\n"})
+	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
+		t.Fatalf("key new: %+v", r)
+	}
+	r := runNoWrite(t, root, "anonymize", "--dry-run", "--in-place", "--by", "t")
+	out := r.stdout + r.stderr
+	if r.code != cli.ExitCheckFailed || !strings.Contains(out, "refused") {
+		t.Fatalf("not refused (code %d):\n%s", r.code, out)
+	}
+	if strings.Contains(strings.ToLower(out), "core-rtr1") {
+		t.Fatalf("prints the value:\n%s", out)
+	}
+	if !strings.Contains(out, "FINAL CHECK "+hostsDir+"/template.ttp") || !strings.Contains(out, "gottp mcp --anonymize leaves its parser out") {
+		t.Fatalf("doesn't show the final check:\n%s", out)
+	}
+}

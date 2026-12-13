@@ -90,3 +90,13 @@ func TestCheckOutputParserSchemaMode(t *testing.T) {
 		t.Fatal("a schema beside no parser read as YANG")
 	}
 }
+
+// "{{" marks a template variable only in the template: in a sample it is a
+// secret like any other.
+func TestTemplateSkipOnlyInTemplates(t *testing.T) {
+	exactly(t, textLib("enable secret hunter2{{x\n"), guard.KindSecret, "hunter2{{x")
+	fs := lib("", "<group name=\"x\">\nenable secret {{ pw }}\nusername {{ u }} password {{ p }}\n</group>\n", "nothing\n", "", nil)
+	if res := scan(t, fs); !res.Passed {
+		t.Fatalf("a template's variables flagged: %v", summary(res))
+	}
+}

@@ -1,6 +1,7 @@
 package test
 
 import (
+	"runtime"
 	"testing"
 	"time"
 )
@@ -30,4 +31,24 @@ func bestScalingRatio(t *testing.T, limit float64, measure func() (small, large 
 		}
 	}
 	return ratio, small, large
+}
+
+// gcThenNow runs a full garbage collection and returns the time, to
+// start one timed run of a scaling test (#852). A run inherits the
+// collector's debt from the one before it: the garbage of a larger run
+// (each of these tests times its large size first) is marked and swept
+// during the next run, whenever the collector happens to get to it. Where
+// spare cores run the collector beside the test, as on a developer
+// machine, that is free; on a shared CI runner, or under GOMAXPROCS=1, it
+// lands on whichever run is being timed. A test that subtracts an unbound
+// template's time from a bound one's then sees that debt as most of a
+// small difference: TestYANGLiteralEntryScalesLinearly812's 2,000-row
+// side measured anywhere from 5 ms to 90 ms under GOMAXPROCS=1, putting
+// linear code at 11x-150x against a 14x limit and hiding an injected
+// quadratic (13.5x) on its third attempt. Collecting first, every run
+// pays only for its own garbage: 10x-12x for the same code, and 48x-57x
+// for the quadratic.
+func gcThenNow() time.Time {
+	runtime.GC()
+	return time.Now()
 }

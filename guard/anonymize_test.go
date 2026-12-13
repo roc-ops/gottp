@@ -925,3 +925,59 @@ func sortedCopy(s []string) []string {
 	sort.Strings(out)
 	return out
 }
+
+const reviewDir = "example-os/1-2-3-a/show-review"
+
+// reviewLib is a library with one parser of the given template, manifest
+// extra (appended to the manifest) and samples, approved.
+func reviewLib(t *testing.T, tmpl, manifestExtra string, samples map[string]string) fstest.MapFS {
+	t.Helper()
+	var names []string
+	for n := range samples {
+		names = append(names, n)
+	}
+	f := fstest.MapFS{
+		"library.yaml":               {Data: []byte("format_version: 1\nid: 0b9f6a1c-3d2e-4f50-8a7b-6c5d4e3f2a10\nname: lab\n")},
+		"example-os/platform.yaml":   {Data: []byte("platform: Example OS\n")},
+		reviewDir + "/manifest.yaml": {Data: []byte(anonManifest("show-review", "show review", names...) + manifestExtra)},
+		reviewDir + "/template.ttp":  {Data: []byte(tmpl)},
+	}
+	for n, text := range samples {
+		f[reviewDir+"/samples/"+n+".txt"] = &fstest.MapFile{Data: []byte(text)}
+	}
+	approveAll(t, f)
+	return f
+}
+
+func anonymizeWith(t *testing.T, key []byte, fsys fs.FS, paths ...string) *guard.AnonymizeResult {
+	t.Helper()
+	res, err := guard.Anonymize(fsys, &guard.AnonymizeOptions{Key: key, Paths: paths, By: "Test Person", At: "2026-12-02T10:00:00Z"})
+	if err != nil {
+		t.Fatalf("Anonymize: %v", err)
+	}
+	checkAnonymizeJSON(t, res)
+	return res
+}
+
+func sampleAfter(t *testing.T, f fstest.MapFS, res *guard.AnonymizeResult, name string) string {
+	t.Helper()
+	if res.Refused {
+		t.Fatalf("refused: %+v\n%+v", res.Failures, res.Report)
+	}
+	after := overlay(f, res.Files)
+	if g := scan(t, after); !g.Passed {
+		t.Fatalf("the guard blocks the anonymized library: %v", summary(g))
+	}
+	return string(after[reviewDir+"/samples/"+name+".txt"].Data)
+}
+
+// evidenceLib is reviewLib with one sample, edge-1, whose version evidence
+// is evidence/edge-1.txt.
+func evidenceLib(t *testing.T, tmpl, sample, evidence string) fstest.MapFS {
+	t.Helper()
+	f := reviewLib(t, tmpl, "", map[string]string{"edge-1": sample})
+	f[reviewDir+"/manifest.yaml"] = &fstest.MapFile{Data: []byte(strings.Replace(anonManifest("show-review", "show review", "edge-1"),
+		"    version_source: asserted\n", "    version_source: evidence\n    version_evidence: evidence/edge-1.txt\n", 1))}
+	f[reviewDir+"/evidence/edge-1.txt"] = &fstest.MapFile{Data: []byte(evidence)}
+	return f
+}

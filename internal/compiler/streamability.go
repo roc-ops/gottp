@@ -328,7 +328,7 @@ func markCountReaders(groups []*CompiledGroup, vars map[string]interface{}) {
 }
 
 // analyzeStreamability runs the strict streamability check defined in
-// docs/superpowers/specs/2026-04-27-streaming-parsegroup-design.md and
+// docs/archive/specs/2026-04-27-streaming-parsegroup-design.md and
 // populates g.Streamable, g.NonStreamableReasons, and g.NormalizedPath.
 //
 // Each failed rule contributes one reason. Order matches the spec for

@@ -2,11 +2,14 @@ package cli_test
 
 import (
 	"archive/zip"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/roc-ops/gottp/guard"
 )
 
 // zipText returns the text of every file of the zip at name, by path.
@@ -107,5 +110,40 @@ func TestTestReportsMultiInput(t *testing.T) {
 	}
 	if _, err := os.Stat(out2); err == nil {
 		t.Fatal("blocked reports were written")
+	}
+}
+
+// sample add prints the guard's findings and problems for a multi-input
+// parser's new files as for a single sample's, in text and JSON.
+func TestSampleAddMultiInputGuardFindings(t *testing.T) {
+	root := multiInputLibrary(t)
+	ver := sampleFile(t, "v.txt", "Example OS Software, Version 1.2(3)A\n")
+
+	// (a) A non-documentation address in a capture.
+	intf := sampleFile(t, "i.txt", "Gi0/2 10.20.30.40 up\n")
+	r := run(t, root, "sample", "add", "--dry-run", miParser, "--name", "edge-5", "--input", "interfaces="+intf, "--input", "version="+ver)
+	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK "+miCmd+"/samples/unknown/edge-5/interfaces.txt:1:") || !strings.Contains(r.stdout, "anonymize them (gottp anonymize)") || strings.Contains(r.stdout, "Note:") {
+		t.Errorf("text: want the finding: %+v", r)
+	}
+	r = run(t, root, "sample", "add", "--dry-run", "--format", "json", miParser, "--name", "edge-5", "--input", "interfaces="+intf, "--input", "version="+ver)
+	var doc struct {
+		Guard guard.Result `json:"guard"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("%v: %+v", err, r)
+	}
+	if strings.Contains(r.stdout, "guard_note") || doc.Guard.Passed || len(doc.Guard.Findings) != 1 || doc.Guard.Findings[0].Kind != guard.KindIPv4 || len(doc.Guard.Problems) != 0 {
+		t.Errorf("json: want the finding, passed false: %+v", doc)
+	}
+
+	// (b) A problem: a guard.yaml in the parser's folder that doesn't
+	// read.
+	if err := os.WriteFile(realFile(t, root, miParser, guard.FileName), []byte("accepted: [nope\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	intf = sampleFile(t, "i.txt", "Gi0/2 192.0.2.5 up\n")
+	r = run(t, root, "sample", "add", "--dry-run", miParser, "--name", "edge-6", "--input", "interfaces="+intf, "--input", "version="+ver)
+	if r.code != 0 || !strings.Contains(r.stdout, "PROBLEM "+miCmd+"/"+guard.FileName+": yaml:") {
+		t.Errorf("text: want the problem: %+v", r)
 	}
 }
