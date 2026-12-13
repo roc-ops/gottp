@@ -548,3 +548,51 @@ func TestColumnUnquotedArgumentWarns(t *testing.T) {
 		t.Errorf("quoted column: got %s, want %s", got, want)
 	}
 }
+
+// TestColumnArgumentAsParsed (#860 review): the argument check agrees
+// with what the call reads: column(("Status")) is the header "Status", so
+// it gives no warning and reads its row; column((H)) is the name H.
+func TestColumnArgumentAsParsed(t *testing.T) {
+	got := colParse(t, "<group name=\"r*\">\n{{ p | column(\"Port\") }} {{ s | column((\"Status\")) }}\n</group>\n", "Port  Status\neth0  up\n")
+	if want := `[{"r":[{"p":"eth0","s":"up"}]}]`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	ct, err := gottp.CompileTemplate("<group name=\"r\">\n{{ p }} {{ s | column((H)) }}\n</group>\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(ct.GetWarnings(), "\n"), "column() needs one quoted header string") {
+		t.Errorf("column((H)): no warning in %q", ct.GetWarnings())
+	}
+}
+
+// TestColumnInvalidHeaderWarns (#860 review): a quoted header that can't
+// name a header cell fails every row, so the compile warns, saying why.
+func TestColumnInvalidHeaderWarns(t *testing.T) {
+	for line, why := range map[string]string{
+		`{{ s | column("") }}`:           "it is empty",
+		`{{ s | column(" Status") }}`:    "a space at its start or end",
+		`{{ s | column("Status ") }}`:    "a space at its start or end",
+		`{{ s | column("Age  (sec)") }}`: "two spaces in a row",
+		`{{ s | column("Age\t(sec)") }}`: "a tab or a line break",
+		`{{ s | column("Age\n(sec)") }}`: "a tab or a line break",
+	} {
+		ct, err := gottp.CompileTemplate("<group name=\"r\">\n{{ p }} " + line + "\n</group>\n")
+		if err != nil {
+			t.Errorf("%s: compile: %v", line, err)
+			continue
+		}
+		n := 0
+		for _, w := range ct.GetWarnings() {
+			if strings.Contains(w, `match variable "s"`) && strings.Contains(w, "can't name a header cell") {
+				n++
+				if !strings.Contains(w, why) {
+					t.Errorf("%s: warning %s, want %q", line, w, why)
+				}
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s: want one warning, got %q", line, ct.GetWarnings())
+		}
+	}
+}
