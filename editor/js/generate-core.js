@@ -8519,10 +8519,31 @@
         // No other sample line that a line of the table read (a row of
         // another table, unseen by these) may be read otherwise now: the
         // table is left as it was.
+        // (Save a one-word row at the end of a table of these, up to a
+        // blank line or the end, under its header's first cell, that
+        // only a line of the first cell alone reads: pinned, that line
+        // reads it the same, "ethkc7" after "tefq6    tx-only" where
+        // another sample's table starts with one-word rows, #875 review.)
+        const first = [...pin.heads.keys()][0];
+        const tail = (L, lines) => {
+            const at = lines.indexOf(L);
+            if (L.tokens.length !== 1 || at < 0) return false;
+            let b = at - 1;
+            while (b >= 0 && !rowLines.has(lines[b]) && lines[b].tokens.length === 1 && lines[b].indent === L.indent && lines[b].kind !== 'blank') b--;
+            let e = at + 1;
+            while (e < lines.length && lines[e].kind !== 'blank' && lines[e].tokens.length === 1 && lines[e].indent === L.indent) e++;
+            if (b < 0 || !rowLines.has(lines[b]) || (e < lines.length && lines[e].kind !== 'blank')) return false;
+            const R = lines[b];
+            const H = pin.headers.filter(X => X && X.sample === R.sample && X.index < R.index).pop();
+            const cells = H ? headerCells(H) : [];
+            const w = L.tokens[0];
+            if (cells.length < 2 || L.indent !== R.indent || w.start !== R.tokens[0].start || w.start < cells[0].start - 1 || w.end >= cells[1].start) return false;
+            return fam.every(g => g.lines.every(tl => !simKeep(tl, L.raw) || tl.parts.filter(isVar).every(q => pin.colOf.get(q.name) === first)));
+        };
         for (const lines of all) {
             for (const L of lines) {
                 if (rowLines.has(L) || voided.has(L) || pin.headers.includes(L) || L.kind === 'blank') continue;
-                if (lines.length > 0 && fam.some(g => g.lines.some(tl => simKeep(tl, L.raw)))) return null;
+                if (lines.length > 0 && fam.some(g => g.lines.some(tl => simKeep(tl, L.raw))) && !tail(L, lines)) return null;
             }
         }
         return made;

@@ -236,6 +236,25 @@ test('#875 review M1: a sample of one-word rows only, under the header\'s first 
     assert.deepEqual(unmatched, [2], tpl);
 }));
 
+test('#875 review M1: a one-word row ending another sample\'s table doesn\'t keep a table of one-word samples from being pinned; a value under the hidden admin_state is never read as TX-PKTS', withEngine(async (t, bridge) => {
+    const hdr = 'Peer     TX-PKTS  admin_state';
+    const samples = named([
+        lines(hdr, 'zzxz0', 'zzin1', 'povw2', 'e0abj3', 'zzcl4'),
+        lines(hdr, 'pozd5    tx-only', 'tefq6    tx-only', 'ethkc7'),
+        lines(hdr, 'gxna8', 'ethqi9'),
+    ]);
+    const tpl = gc.heuristicTemplate(samples);
+    assert.match(tpl, /column\("TX-PKTS"\)/, tpl);
+    const r = await check(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
+    const own = await parse(bridge, tpl, samples[1].text);
+    assert.deepEqual(own.unmatched, [], tpl);
+    assert.deepEqual(own.recs.map(x => x.peer), ['pozd5', 'tefq6', 'ethkc7'], JSON.stringify(own.recs));
+    // Before: tx_pkts=err.
+    const { recs, unmatched } = await parse(bridge, tpl, lines(hdr, 'e0ala11           err'));
+    assert.deepEqual(unmatched, [2], JSON.stringify(recs) + '\n' + tpl);
+}));
+
 test('#875 review M1: a leading one-word row ending one column before the next header ("zzpr3" under "Fan   RX-BYTES") still leaves the table recognised and pinned', withEngine(async (t, bridge) => {
     const hdr = 'Fan   RX-BYTES  TX-BYTES';
     const samples = named([
