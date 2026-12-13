@@ -210,8 +210,9 @@ func TestChildTemplatesChainParentVars(t *testing.T) {
 			if s := mustJSON(t, p.Result()); s != want {
 				t.Errorf("AddInput to AllTemplates = %s, want %s", s, want)
 			}
-			// Python TTP 0.10.1, add_input(data) to the root template, gives
-			// [[]] and logs nothing; gottp's AddInput fails, saying so.
+			// Python TTP 0.10.1, add_input(data) to the root template, logs
+			// the missing chain var (for the chained template) but parses
+			// nothing: [[]]. gottp's AddInput fails, saying so.
 			p = gottp.NewParser()
 			if err := p.AddTemplate(tc.template); err != nil {
 				t.Fatal(err)

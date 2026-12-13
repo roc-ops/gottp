@@ -256,7 +256,8 @@ Function arguments and type methods
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-match-variables-chain-naming-a-variable-given-only-when-parsing-357-372>`__).
 * A match variable's ``chain()`` naming a variable whose value is not a
   string or a list of strings (``v = 5``) is dropped with a compile warning,
-  and the match is kept; TTP fails to load the template
+  and the match is kept, and a tuple value is applied as a list; TTP fails
+  to load the template in both cases
   (`details <https://github.com/roc-ops/gottp/blob/main/test/comparison/KNOWN_DIFFERENCES.md#a-match-variables-chain-naming-a-variable-that-holds-no-string-or-list-of-strings-843>`__).
 * Python type methods: in-place methods (``sort``, ``pop``, ...) and methods
   with no JSON result are not ported; ``get(x)`` is ``dict.get``; dict literal

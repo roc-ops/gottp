@@ -297,6 +297,28 @@ func TestMatchChainUnreadableVariable(t *testing.T) {
 	}
 }
 
+// A tuple value of a chain() variable is applied as a list, with no
+// warning (#843): its functions run, so no value is wrong. Python TTP
+// 0.10.1 fails to load the template (UnboundLocalError in extract_chain).
+func TestMatchChainTupleVariable(t *testing.T) {
+	ct, err := CompileTemplate("<vars>\nv = (\"upper\", \"strip\")\n</vars>\n<group name=\"g\">\n{{ a | chain(\"v\") }} {{ b }}\n</group>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := ct.Parse(Inputs{"Default_Input": "foo bar\nbaz qux\n"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := mustJSON(t, res), `[{"g":[{"a":"FOO","b":"bar"},{"a":"BAZ","b":"qux"}]}]`; got != want {
+		t.Errorf("result = %s, want %s", got, want)
+	}
+	for _, w := range ct.GetWarnings() {
+		if strings.Contains(w, `chain("v")`) {
+			t.Errorf("warning %q, want none for a tuple", w)
+		}
+	}
+}
+
 // replaceall and resuball with a dict variable run its replacements in
 // the order the dict is written, as TTP does: gottp records it for the
 // template's own <vars> dicts (#336, #369). A dict passed to the parse has
