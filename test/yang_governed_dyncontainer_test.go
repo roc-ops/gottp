@@ -109,7 +109,7 @@ func TestYANGGovernedDynamicContainerScalesLinearly(t *testing.T) {
 	best := func(ct *gottp.CompiledTemplate, in gottp.Inputs, runs int, check func(*gottp.ParseResult)) time.Duration {
 		b := time.Duration(1<<62 - 1)
 		for i := 0; i < runs; i++ {
-			start := time.Now()
+			start := gcThenNow()
 			res, err := ct.ParseWithValidation(in, nil, opts)
 			if err != nil {
 				t.Fatal(err)

@@ -53,7 +53,7 @@ func TestSourceMapMergeWithLastScalesLinearly731(t *testing.T) {
 			best := func(runs int, parse func() error) time.Duration {
 				b := time.Duration(1<<62 - 1)
 				for i := 0; i < runs; i++ {
-					start := time.Now()
+					start := gcThenNow()
 					if err := parse(); err != nil {
 						t.Fatal(err)
 					}
