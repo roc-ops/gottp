@@ -357,10 +357,13 @@ by its colour (`blocks` and `KIND_BLOCKS` in `js/problems.js`, #867).
   of a human-made or human-edited template; a model-made template's breach
   fails gate 1, so it is a problem), macro warnings, the sample guard's
   findings (with Accept… and Anonymize…), the verdict's schema note and
-  input lines no group matched (with a library open, gate 1's
-  `unmatched-line` failure reports them as a problem too). Its badge is
+  input lines no group matched. With a library open, a line gate 1's
+  `unmatched-line` rule fails is listed once, as that failure in Problems,
+  and a line gate 1 didn't fail stays a note (#886). Its badge is
   neutral. A verdict that passes with gate 1 warnings says so: "Gate 1 and
-  gate 2 pass on edge-1, 2 notes".
+  gate 2 pass on edge-1, 2 notes". The Library panel's verdict splits its
+  rows by the same rule (#885): the failures, then gate 1's warnings under
+  **Notes**, never as warning rows.
 
 Each row is the same in either tab. Click a row to go to the output value, the input line or
 the template line; with several inputs, its chip opens its input. In JSON and YAML, each YANG problem and each difference

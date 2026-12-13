@@ -34,15 +34,6 @@ type Validator struct {
 	// a list inside a record an error per entry rather than one warning per
 	// list (unique.go).
 	StrictListKeys bool
-
-	// Legacy827 keeps the gate 2 checks as they were before #827 for a
-	// parse whose template has a twin shape #827 doesn't handle (several
-	// lists bound at one list path, or a twin with a literal key: the
-	// compiled runtime's twinShapes): no '_' null beside a list's
-	// entries, no reading of a map another list's bound path named by
-	// this list's key, no repeats across records at a key followed by
-	// one '*'. Set it before the first Validate.
-	Legacy827 bool
 }
 
 // NewValidator creates a new validator with a module set
@@ -228,12 +219,18 @@ type RecordOptions struct {
 	// it, records at one key are a collision the entry's shape finding
 	// already says, or repeats the records' check counts.
 	StarKey bool
+	// BoundRecord, for ValidateDynamicEntries, reports whether a bound
+	// group saved the record m: its records' check compares the key
+	// leaves it holds with its own path's segments (#740), so a list of
+	// several keys' records merged at one entry are compared here only
+	// when another group saved them (#873).
+	BoundRecord func(m map[string]interface{}) bool
 }
 
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, starKey: o.StarKey, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, starKey: o.StarKey, boundRec: o.BoundRecord, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -413,6 +410,8 @@ type walker struct {
 	countOK func(holder map[string]interface{}, schema uintptr, key string)
 	// starKey is RecordOptions.StarKey.
 	starKey bool
+	// boundRec is RecordOptions.BoundRecord.
+	boundRec func(m map[string]interface{}) bool
 	// keyed is set while checkUnique checks a dynamic map's entries: their
 	// findings are located at the repeating entry and name it by its key.
 	// keyedCopies maps each copy validated in place of a node of the data
@@ -1274,7 +1273,7 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 					w.keyed, w.keyedCopy = ks, ks != nil
 					w.checkUnique(s, name, childEntry, entries, indices, false)
 					w.keyed, w.keyedCopy = nil, false
-					if ks != nil && len(entries) < len(nestedArray) && !w.v.Legacy827 {
+					if ks != nil && len(entries) < len(nestedArray) {
 						w.checkUniqueAcross(ks, name, childEntry, s, true)
 					}
 				}

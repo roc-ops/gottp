@@ -696,7 +696,7 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 			es.noLine = es.ent == nil
 			w.fail(es, outKey, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", outKey, a.label, jsonKind(a.val)))
 			w.res.Errors[len(w.res.Errors)-1].entries = []string{a.label}
-			w.mergedKeys(s, entry, holder, a.val, a.label)
+			w.mergedKeys(s, entry, holder, a.val, a.label, a.segs, a.ops)
 		}
 		return w.res
 	}
@@ -713,7 +713,12 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 		es.noLine = es.ent == nil
 		w.fail(es, outKey, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", outKey, ks.labels[i], jsonKind(val)))
 		w.res.Errors[len(w.res.Errors)-1].entries = []string{ks.labels[i]}
-		w.mergedKeys(s, entry, holder, val, ks.labels[i])
+		var segs []string
+		var ops []bool
+		if i < len(ks.segs) && i < len(ks.opaque) {
+			segs, ops = ks.segs[i], ks.opaque[i]
+		}
+		w.mergedKeys(s, entry, holder, val, ks.labels[i], segs, ops)
 		if w.starKey {
 			w.recordRepeats(ks, i, outKey, entry, s)
 		}
@@ -784,10 +789,18 @@ func (w *walker) recordRepeats(ks *keyedSet, i int, name string, entry *yang.Ent
 // key, #748), each record whose key leaf holds another value than k,
 // both read as the leaf's type (sameKey): the output keys them all by k.
 // Each is at the line that captured the key leaf, or none. A value not of
-// the leaf's type is reported by its record's own check.
-func (w *walker) mergedKeys(s scope, entry *yang.Entry, holder map[string]interface{}, val interface{}, k string) {
+// the leaf's type is reported by its record's own check. A list of
+// several keys has its entry at the segments segs, one per key, each
+// compared with its own key leaf (#873), for a record no bound group saved
+// (RecordOptions.BoundRecord: a bound one is its records' check's, #740),
+// but for a formatted segment's text (ops, #803: no value of the leaf).
+func (w *walker) mergedKeys(s scope, entry *yang.Entry, holder map[string]interface{}, val interface{}, k string, segs []string, ops []bool) {
 	l, ok := val.([]interface{})
 	keys := keyNames(entry)
+	if ok && len(keys) > 1 && len(segs) == len(keys) && len(ops) == len(keys) {
+		w.mergedMulti(s, entry, l, k, keys, segs, ops)
+		return
+	}
 	if !ok || len(keys) != 1 {
 		return
 	}
@@ -819,6 +832,45 @@ func (w *walker) mergedKeys(s scope, entry *yang.Entry, holder map[string]interf
 			w.fail(ds, keys[0], litDiffMessage(keys[0], call.Str(own), k))
 			e := w.res.Errors[len(w.res.Errors)-1]
 			e.entries, e.merged = []string{k}, true
+		}
+	}
+}
+
+// mergedMulti is mergedKeys for a list of several keys, its records in l
+// at the entry label, keyed by the segments segs (#873).
+func (w *walker) mergedMulti(s scope, entry *yang.Entry, l []interface{}, label string, keys, segs []string, ops []bool) {
+	leaves := make([]*yang.Entry, len(keys))
+	for j, name := range keys {
+		leaf, ok := lookupChild(entry, name)
+		if !ok {
+			return
+		}
+		leaves[j] = leaf
+	}
+	for _, x := range l {
+		m, ok := x.(map[string]interface{})
+		if !ok || w.boundRec == nil || w.boundRec(m) {
+			continue // its records' check compares its keys
+		}
+		for j, leaf := range leaves {
+			if ops[j] {
+				continue
+			}
+			own, has := m[leaf.Name]
+			if !has {
+				continue
+			}
+			switch own.(type) {
+			case map[string]interface{}, []interface{}, nil:
+				continue
+			}
+			if same, ok := w.v.sameKey(call.Str(own), segs[j], leaf); ok && !same {
+				ds := s
+				ds.schema, ds.holder, ds.ent, ds.entPath, ds.noLine = entry, m, m, nil, false
+				w.fail(ds, leaf.Name, litDiffMessage(leaf.Name, call.Str(own), segs[j]))
+				e := w.res.Errors[len(w.res.Errors)-1]
+				e.entries, e.merged = []string{label}, true
+			}
 		}
 	}
 }
@@ -858,7 +910,7 @@ type keyedSet struct {
 // before it didn't exist yet (RecordOptions.NullKey): not one of the
 // list's entries (#827).
 func (w *walker) pathNull(m map[string]interface{}, k string) bool {
-	return k == "_" && !w.v.Legacy827 && w.nullKey != nil && w.nullKey(m) != ""
+	return k == "_" && w.nullKey != nil && w.nullKey(m) != ""
 }
 
 // recordEntries is, for entry i of ks that is a list of records saved at
@@ -944,6 +996,23 @@ func (w *walker) recordEntries(ks *keyedSet, i int, entry *yang.Entry) *keyedSet
 		return nil
 	}
 	return rs
+}
+
+// opaqueCopy is a copy of c (e, or a copy of it with keys put back),
+// standing for the entry e, whose key leaves keys a formatted segment's
+// text keys it by in the output (opaqueKeys): present, with no value to
+// check (#873).
+func (w *walker) opaqueCopy(c, e map[string]interface{}, keys []string) map[string]interface{} {
+	out := make(map[string]interface{}, len(c))
+	for f, x := range c {
+		out[f] = x
+	}
+	w.noteCopy(out, e)
+	if w.opaqueKeys == nil {
+		w.opaqueKeys = map[uintptr][]string{}
+	}
+	w.opaqueKeys[mapPtr(out)] = keys
+	return out
 }
 
 // keyTuple is entry i of ks (data) as the list's key constraint judges
@@ -1042,10 +1111,20 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 			ks.values = append(ks.values, m[k])
 			continue
 		}
+		if _, has := e[name]; op && !has {
+			// A formatted segment's text (#803): the output keys the
+			// entry, but by no key leaf's value; the leaf is there,
+			// never put back or checked (opaqueKeys, #873).
+			ks.values = append(ks.values, w.opaqueCopy(e, e, []string{name}))
+			continue
+		}
 		if own, has := e[name]; has {
 			// The entry holds its key leaf: its own value is checked,
-			// and compared with the key.
-			w.litEntry(ks, len(ks.values), own, k, leaf, lit)
+			// and compared with the key (a formatted segment's text is
+			// never compared).
+			if !op {
+				w.litEntry(ks, len(ks.values), own, k, leaf, lit)
+			}
 			ks.values = append(ks.values, e)
 			continue
 		}
@@ -1101,7 +1180,7 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 	var walk func(m map[string]interface{}, depth int, path []string, lits, ops []bool) bool
 	walk = func(m map[string]interface{}, depth int, path []string, lits, ops []bool) bool {
 		name, vals, ok := w.dynKeys(m)
-		if ok && name != keys[depth] && !w.v.Legacy827 && w.otherList(m, entry) {
+		if ok && name != keys[depth] && w.otherList(m, entry) {
 			// Named by a bound path for another list (#808, #827):
 			// this list's level all the same, by its own key.
 			name = keys[depth]
@@ -1145,9 +1224,18 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 				continue
 			}
 			var c map[string]interface{}
+			var opaque []string
 			for j, leaf := range leaves {
 				if own, has := e[leaf.Name]; has {
-					w.litEntry(ks, len(ks.values), own, at[j], leaf, lits[j])
+					if !ops[j] {
+						w.litEntry(ks, len(ks.values), own, at[j], leaf, lits[j])
+					}
+					continue
+				}
+				if ops[j] {
+					// A formatted segment's text (#803): never put back
+					// or checked (opaqueKeys, #873).
+					opaque = append(opaque, leaf.Name)
 					continue
 				}
 				if c == nil {
@@ -1157,6 +1245,13 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 					}
 				}
 				c[leaf.Name] = w.v.leafKeyValue(at[j], leaf)
+			}
+			if len(opaque) > 0 {
+				if c == nil {
+					c = e
+				}
+				ks.values = append(ks.values, w.opaqueCopy(c, e, opaque))
+				continue
 			}
 			if c == nil {
 				ks.values = append(ks.values, e)
@@ -1178,6 +1273,10 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 type notedArray struct {
 	label string
 	val   []interface{}
+	// segs are the entry's key segments, and ops whether each is a
+	// formatted segment's text (OpaqueKey).
+	segs []string
+	ops  []bool
 }
 
 // notedArrays is, for m, the value of the list node entry that is not
@@ -1192,8 +1291,8 @@ func (w *walker) notedArrays(m map[string]interface{}, entry *yang.Entry) []note
 		return nil
 	}
 	var out []notedArray
-	var walk func(m map[string]interface{}, depth int, path []string)
-	walk = func(m map[string]interface{}, depth int, path []string) {
+	var walk func(m map[string]interface{}, depth int, path []string, ops []bool)
+	walk = func(m map[string]interface{}, depth int, path []string, ops []bool) {
 		name, vals, ok := w.dynKeys(m)
 		if !ok || name != keys[depth] {
 			return
@@ -1207,19 +1306,21 @@ func (w *walker) notedArrays(m map[string]interface{}, entry *yang.Entry) []note
 		sort.Strings(mk)
 		for _, k := range mk {
 			at := append(slices.Clip(path), k)
+			_, op := vals[k].(OpaqueKey)
+			ops := append(slices.Clip(ops), op)
 			switch x := m[k].(type) {
 			case map[string]interface{}:
 				if depth < len(keys)-1 {
-					walk(x, depth+1, at)
+					walk(x, depth+1, at, ops)
 				}
 			case []interface{}:
 				if depth == len(keys)-1 {
-					out = append(out, notedArray{strings.Join(at, "."), x})
+					out = append(out, notedArray{strings.Join(at, "."), x, at, ops})
 				}
 			}
 		}
 	}
-	walk(m, 0, nil)
+	walk(m, 0, nil, nil)
 	return out
 }
 
