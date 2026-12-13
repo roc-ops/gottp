@@ -328,28 +328,43 @@ function letters(i) {
 /**
  * nearLinear builds make(n) and make(4n) and checks that the larger one
  * takes a few seconds at most and not much more than four times as long
- * (quadratic work takes sixteen). Each size is timed best of two to
- * steady the small one.
+ * (quadratic work takes sixteen). Each size is timed best of two, after a
+ * garbage collection, to steady the small one; a ratio over the limit is
+ * tried again, up to three times, so one noisy moment on a shared runner
+ * doesn't fail it (quadratic work fails every try).
  */
 function nearLinear(make, n) {
     const time = text => {
         let best = Infinity;
         for (let i = 0; i < 2; i++) {
+            collect();
             const t0 = process.hrtime.bigint();
             gc.heuristicTemplate(text);
             best = Math.min(best, Number(process.hrtime.bigint() - t0) / 1e6);
         }
         return best;
     };
-    const small = time(make(n));
-    const big = time(make(4 * n));
-    // The cap only catches a hang; the ratio below is what catches quadratic
-    // work. Shared CI runners have taken 7 s on linear work, so the cap is loose.
-    assert.ok(big < 30000, `${4 * n}: ${Math.round(big)} ms`);
-    // A floor on the small time keeps timer noise from failing a fast run.
-    // 4x the input: linear is ~4x, quadratic 16x; 10x leaves room for a noisy runner.
-    assert.ok(big < 10 * Math.max(small, 100), `${n}: ${Math.round(small)} ms, ${4 * n}: ${Math.round(big)} ms`);
+    let why = '';
+    for (let tries = 0; tries < 3; tries++) {
+        const small = time(make(n));
+        const big = time(make(4 * n));
+        // The cap only catches a hang; the ratio below is what catches quadratic
+        // work. Shared CI runners have taken 7 s on linear work, so the cap is loose.
+        assert.ok(big < 30000, `${4 * n}: ${Math.round(big)} ms`);
+        // A floor on the small time keeps timer noise from failing a fast run.
+        // 4x the input: linear is ~4x, quadratic 16x; 10x leaves room for a noisy runner.
+        if (big < 10 * Math.max(small, 100)) return;
+        why = `${n}: ${Math.round(small)} ms, ${4 * n}: ${Math.round(big)} ms`;
+    }
+    assert.fail(why);
 }
+
+/** collect runs a full garbage collection, so a timing doesn't pay for the garbage of the one before. */
+const collect = (() => {
+    require('node:v8').setFlagsFromString('--expose-gc');
+    const run = require('node:vm').runInNewContext('gc');
+    return () => run();
+})();
 
 test('one record of many distinct labels builds in near-linear time (#509)', () => {
     nearLinear(n => Array.from({ length: n }, (_, i) => `Field ${letters(i)}      :val${i}`).join('\n') + '\n', 12500);
@@ -363,6 +378,18 @@ test('lines of many numbers with the same unit build in near-linear time (#509)'
 test('many label/value blocks each before a small table build in near-linear time (#509)', () => {
     const table = 'Port   Status   Speed\nge1    up       fast\nge2    down     slow\n';
     nearLinear(n => Array.from({ length: n }, (_, i) => `Name ${letters(i)}      :v\n\n${table}`).join('\n'), 2000);
+});
+
+// #858: every copy of one header lands in one shape bucket of the
+// numbered-header lookup (#856), so each row under it was tried against
+// every copy, rows x copies. Two samples, so numbered() reads every copy
+// in the other sample.
+test('many copies of one table header across two samples build in near-linear time (#858)', () => {
+    const block = i => `Slot   Card   State   Mode\nSlot ${i % 9 + 1}   up     auto\n`;
+    nearLinear(n => {
+        const blocks = Array.from({ length: n }, (_, i) => block(i));
+        return [blocks.slice(0, n / 2).join('\n'), blocks.slice(n / 2).join('\n')];
+    }, 2000);
 });
 
 // #540: a digit-bearing label word is literal text only when its template
