@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -544,11 +545,18 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 	// "|" inside quotes shows.
 	broken := call.QuotedPipes(strings.Join(funcs, "|"))
 	for _, b := range broken {
+		if call.Name(b.Call) == pattern.ColumnFunction {
+			c.warnings = append(c.warnings, columnPipeWarning(scope, b))
+			continue
+		}
 		c.warnings = append(c.warnings, call.QuotedPipeWarning(scope, b))
 	}
 	for _, f := range funcs {
 		cl, err := call.Parse(f)
 		if err != nil {
+			if b, ok := brokenColumn(broken, f); ok {
+				return fmt.Errorf("%s: %v (column() can't check a header that contains \"|\": the \"|\" inside quotes in %s splits the chain, as in Python TTP)", scope, err, b.Call)
+			}
 			return callError(scope, err, broken)
 		}
 		c.notes(scope, cl)
@@ -566,6 +574,14 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 		c.varNameArgs(scope, cl)
 		if cl.Name == "lookup" {
 			c.lookupSource(cl, matchLookupParams)
+		}
+		if cl.Name == pattern.ColumnFunction {
+			if w := columnArgWarning(scope, cl); w != "" {
+				// A custom function of the name drops the warning, as for
+				// an unknown name.
+				c.unknown = append(c.unknown, UnknownCall{Scope: ScopeMatch, Name: cl.Name, Warning: w})
+				c.warnings = append(c.warnings, w)
+			}
 		}
 		if cl.Name == "geoip_lookup" {
 			// Not ported (#698): the parse fails where it runs. A custom
@@ -804,6 +820,74 @@ func (c *callChecker) regexArgs(scope string, cl *call.Call) error {
 		return fmt.Errorf("%s: %s: %s is not supported: Go's RE2 regex engine can't express it, so the template can't run (TTP would run the function)", scope, what, msg)
 	}
 	return nil
+}
+
+// columnPipeWarning is the compile warning for a column() call whose
+// argument holds a "|" (#844). The "|" splits the chain, as in Python TTP,
+// so column() never runs, and a piece that is a function name runs on its
+// own: the warning lists the pieces, as call.QuotedPipeWarning does.
+// column() takes only a quoted header, so that warning's <vars> workaround
+// doesn't apply. The call is rejoined from the split, so it can differ
+// from the text as written; the warning quotes neither it nor its header.
+func columnPipeWarning(scope string, b call.Broken) string {
+	what := "argument"
+	if cl, err := call.Parse(b.Call); err == nil && len(cl.Args) == 1 && len(cl.Kwargs) == 0 && len(cl.BareWords) == 0 {
+		if _, ok := cl.Args[0].(string); ok {
+			what = "header"
+		}
+	}
+	parts := make([]string, len(b.Parts))
+	for i, p := range b.Parts {
+		parts[i] = strconv.Quote(p)
+	}
+	return fmt.Sprintf(`%s: column() is dropped because its %s contains "|": the "|" splits the function chain, as in Python TTP, so %s are read as separate functions and no column check runs for this variable; column() can't check a header that contains "|"`,
+		scope, what, strings.Join(parts, " and "))
+}
+
+// columnArgWarning is the compile warning for a column() call (#863), or
+// "" when it has one quoted header string that can name a header cell.
+// pattern's populateColumns reads the header as cl reads it, and fails
+// the check on every row for an argument that isn't one string or a
+// header pattern.ValidColumnHeader rejects. A bare name (column(H)) is
+// read as its own text, not looked up in <vars>, so it is warned about
+// too: it checks a header named H, which a table rarely has.
+func columnArgWarning(scope string, cl *call.Call) string {
+	h, isStr := "", false
+	if len(cl.Args) == 1 && len(cl.Kwargs) == 0 && len(cl.BareWords) == 0 {
+		h, isStr = cl.Args[0].(string)
+	}
+	if !isStr || cl.NameArg(0) {
+		return fmt.Sprintf(`%s: %s: column() needs one quoted header string, such as column("Status"); a bare word is read as its own text, not as a <vars> name (column(H) checks a header named "H"), and any other argument (a number, a keyword argument, none or several) fails the column check on every row of this line`,
+			scope, cl.Text)
+	}
+	if pattern.ValidColumnHeader(h) {
+		return ""
+	}
+	var why string
+	switch {
+	case h == "":
+		why = "it is empty"
+	case strings.ContainsAny(h, "\t\r\n"):
+		why = "it holds a tab or a line break"
+	case h[0] == ' ' || h[len(h)-1] == ' ':
+		why = "it has a space at its start or end"
+	default:
+		why = "it holds two spaces in a row"
+	}
+	return fmt.Sprintf(`%s: %s: column()'s header %s can't name a header cell (one line's text, its words set apart by single spaces): %s, so the column check fails on every row of this line`,
+		scope, cl.Text, strconv.Quote(h), why)
+}
+
+// brokenColumn returns the column() call of broken that piece f is a part
+// of, if any.
+func brokenColumn(broken []call.Broken, f string) (call.Broken, bool) {
+	f = strings.TrimSpace(f)
+	for _, b := range broken {
+		if call.Name(b.Call) == pattern.ColumnFunction && slices.Contains(b.Parts, f) {
+			return b, true
+		}
+	}
+	return call.Broken{}, false
 }
 
 // chain reads a "|"-separated chain of scope's functions.
