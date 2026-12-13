@@ -370,11 +370,11 @@ test('a numbered header over rows of numbers in another sample is loud (#810, #8
     await expectLoud(bridge, samples, []);
 }));
 
-test('a header with a negative number reads as before: no numbered header (#810, #819 review)', withEngine(async (t, bridge) => {
-    // "-1" and "1" would both be n_1: negatives stay out of the rule.
+test('a header with a negative number is a numbered header, "-1" named minus_1 (#810, #819 review, #825 item 1)', withEngine(async (t, bridge) => {
+    // ("-1" and "1" would both be n_1, #819 review: "-1" is minus_1.)
     const samples = [sample('temps', ['+------+------+------+', '| -1   | 0    | 1    |', '+------+------+------+', '| lo   | ok   | hi   |', '| ok   | ok   | hi   |', '+------+------+------+'])];
-    const tpl = gc.heuristicTemplate(samples);
-    assert.doesNotMatch(tpl, /\bn_1\b|\bn_1_2\b|\bn_0\b|NOT_/, tpl);
+    const { tpl } = await expectHeader(bridge, samples, [{ minus_1: 'lo', n_0: 'ok', n_1: 'hi' }, { minus_1: 'ok', n_0: 'ok', n_1: 'hi' }], ['-1', '0', '1']);
+    assert.doesNotMatch(tpl, /\bn_1_2\b|NOT_/, tpl);
 }));
 
 // ------------------------------------------------ unseen rows the void header line read (#820)
