@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- **Python TTP export: a `column-in-vars` warning for a name one `<vars>` body defines twice is on the definition its value comes from** ([#888](https://github.com/roc-ops/gottp/issues/888)). It was on the first definition's line. In gottp and in Python TTP 0.10.1 a later definition in the body replaces an earlier one, so the warning is now on the last definition's line (in a `<variables>` or `<v>` body, a CDATA body and a child `<template>`'s `<vars>` too, and in the fallback for a template whose tags the export can't read). A `column()` only an earlier, replaced definition has gets no warning, as before. A line of another value that reads like a definition (a nested `k:` key) is not taken for one. Other exports are unchanged.
+
 ## [v0.5.2] - 2026-12-13
 
 Makes warnings visible instead of reading as passes, and adds a YANG viewer. The editor's Output pane splits Problems (blocking) from Notes (passed, worth a look). `gottp test` and the MCP `test` result count warnings, and `gottp test --strict` fails a run that has any. Allowlist v6 allows `mac_eui` only after `MAC` and `notequal` for a header line. A `column-in-vars` warning is placed in its own template's `<vars>`. `gottp yang tree` prints a module's tree as `pyang -f tree` does, and the editor shows it with the module source and links to the template's `yang=` bindings. Follow-ups are tracked in [#885](https://github.com/roc-ops/gottp/issues/885) to [#892](https://github.com/roc-ops/gottp/issues/892).

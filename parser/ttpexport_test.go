@@ -520,6 +520,104 @@ func TestExportTTPColumnInVarsScopes(t *testing.T) {
 	}
 }
 
+// A name one <vars> body defines twice has the value of its last
+// definition, in gottp and in Python TTP 0.10.1 (exec of the body, or
+// its YAML read as annotations: a later line replaces an earlier one), so
+// the column-in-vars warning sits on that definition's line, not the
+// first's; a column() only an earlier, replaced definition has gets none
+// (#888).
+func TestExportTTPColumnInVarsDuplicate(t *testing.T) {
+	group := "<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n"
+	type want struct {
+		line   int
+		values []string
+	}
+	for name, tc := range map[string]struct {
+		in   string
+		want []want
+	}{
+		// The issue's shape: the second definition has the column().
+		"the second has it": {
+			"<vars>\nk = \"upper\"\nk = \"column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"column('A')"}}},
+		},
+		// Both have one: the value is the second's, on its line.
+		"both have one": {
+			"<vars>\nk = \"column('A')\"\nk = \"upper | column('B')\"\n</vars>\n" + group,
+			[]want{{3, []string{"upper", "column('B')"}}},
+		},
+		// Only the first, replaced, has one: no warning.
+		"only the replaced one": {
+			"<vars>\nk = \"column('A')\"\nk = \"upper\"\n</vars>\n" + group,
+			nil,
+		},
+		// Other definitions between them, and the first on the tag's line.
+		"on the tag's line first": {
+			"<vars>k = \"upper\"\nw = \"lower\"\nk = \"column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"column('A')"}}},
+		},
+		// A YAML body, "name:" (PyYAML keeps the last of a key, as
+		// gottp does).
+		"yaml": {
+			"<vars load=\"yaml\">\nk: \"upper\"\nk: \"column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"column('A')"}}},
+		},
+		// <variables> and <v> are <vars> too.
+		"variables tag": {
+			"<variables>\nk = \"upper\"\nk = \"column('A')\"\n</variables>\n" + group,
+			[]want{{3, []string{"column('A')"}}},
+		},
+		"v tag": {
+			"<v>\nk = \"upper\"\nk = \"column('A')\"\n</v>\n" + group,
+			[]want{{3, []string{"column('A')"}}},
+		},
+		// A CDATA body's lines count.
+		"in CDATA": {
+			"<vars>\n<![CDATA[\nk = \"upper\"\nk = \"column('A')\"\n]]>\n</vars>\n" + group,
+			[]want{{4, []string{"column('A')"}}},
+		},
+		// A list value over several lines.
+		"a list over lines": {
+			"<vars>\nk = \"upper\"\nk = [\n  \"lower\",\n  \"column('A')\",\n]\nw = \"upper\"\n</vars>\n" + group,
+			[]want{{3, []string{"lower", "column('A')"}}},
+		},
+		// A child template's <vars> is read as its own (#842): the
+		// parent's same-named definition gets nothing, the child's
+		// second definition the warning.
+		"a child template's": {
+			"<vars>\nk = \"upper\"\n</vars>\n<template>\n<vars>\nk = \"lower\"\nk = \"column('A')\"\n</vars>\n" + group + "</template>\n",
+			[]want{{7, []string{"column('A')"}}},
+		},
+		// Both scopes with a duplicate and a column() in each: one each.
+		"both scopes": {
+			"<vars>\nk = \"upper\"\nk = \"column('A')\"\n</vars>\n<template>\n<vars>\nk = \"column('B')\"\nk = \"upper | column('C')\"\n</vars>\n" + group + "</template>\n",
+			[]want{{3, []string{"column('A')"}}, {8, []string{"upper", "column('C')"}}},
+		},
+		// A line of another variable's value that reads like a
+		// definition of the name isn't one: the warning stays on the
+		// definition the value comes from.
+		"a nested key": {
+			"<vars load=\"yaml\">\nk: \"column('A')\"\nd:\n  k: 1\n</vars>\n" + group,
+			[]want{{2, []string{"column('A')"}}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, ws := exportTTP(t, tc.in)
+			if got != tc.in {
+				t.Fatalf("changed:\n%s", got)
+			}
+			if len(ws) != len(tc.want) {
+				t.Fatalf("warnings %+v, want %+v", ws, tc.want)
+			}
+			for i, w := range ws {
+				if w.Kind != parser.TTPExportColumnInVars || w.Name != "k" || w.Line != tc.want[i].line || !reflect.DeepEqual(w.Values, tc.want[i].values) {
+					t.Fatalf("warning %d: %+v %q, want %+v", i, w, w.Values, tc.want[i])
+				}
+			}
+		})
+	}
+}
+
 // A template gottp compiles though its XML isn't well formed (a tag
 // never closed) keeps every column-in-vars
 // warning: when the scoped reading misses a variable the compile has with
@@ -537,6 +635,10 @@ func TestExportTTPColumnInVarsMalformed(t *testing.T) {
 		"one after a group":        {group + "<t>\n<vars>\n" + body + "</vars>\n", 6},
 		"<variables> unclosed tag": {"<x>\n<variables>\n" + body + "</variables>\n" + group, 3},
 		"<v> unclosed tag":         {"<x>\n<v>\n" + body + "</v>\n" + group, 3},
+		// A name the body defines twice: the second definition's line
+		// (#888).
+		"a duplicate, unclosed tag": {"<x>\n<vars>\nk = \"upper\"\n" + body + "</vars>\n" + group, 4},
+		"<v> duplicate":             {"<x>\n<v>\nk = \"upper\"\n" + body + "</v>\n" + group, 4},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, ws := exportTTP(t, tc.in)
