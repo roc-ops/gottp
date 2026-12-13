@@ -114,19 +114,14 @@ func TestNameChecksRefuseDashedIPv6(t *testing.T) {
 }
 
 // fourPartVersions are the spellings of a four-part software version in
-// #862, with the version list file each cleans to and whether it is
-// dotted (so its contents, the version as given, hold an address the
-// pattern layer flags in text).
-var fourPartVersions = []struct {
-	v, file string
-	dotted  bool
-}{
-	{"9.12.4.37", "9-12-4-37", true},
-	{"9-12-4-37", "9-12-4-37", false},
-	{"9_12_4_37", "9-12-4-37", false},
-	{"v9.12.4.37", "v9-12-4-37", true},
-	{"R9.12.4.37", "r9-12-4-37", true},
-	{"9.12.4.37-x", "9-12-4-37-x", true},
+// #862, with the version list file each cleans to.
+var fourPartVersions = []struct{ v, file string }{
+	{"9.12.4.37", "9-12-4-37"},
+	{"9-12-4-37", "9-12-4-37"},
+	{"9_12_4_37", "9-12-4-37"},
+	{"v9.12.4.37", "v9-12-4-37"},
+	{"R9.12.4.37", "r9-12-4-37"},
+	{"9.12.4.37-x", "9-12-4-37-x"},
 }
 
 // versionNameFindings returns the guard's lines that flag the name of a
@@ -143,9 +138,9 @@ func versionNameFindings(out string) []string {
 
 // #862: a four-part software version is a version, not an address, in
 // every spelling: parser new (dry run and real) and sample add --version
-// take it, and the guard doesn't flag the version list file named after
-// it. The version list's contents are scanned as any file's, so a dotted
-// version as given still shows there.
+// take it, and the guard passes the library with no acceptance: neither
+// the version list file named after it nor the fields that hold it as a
+// version (the list's software_version, command.yaml's) are flagged.
 func TestFourPartVersionsAreAdded(t *testing.T) {
 	tmpl := sampleFile(t, "t.ttp", sTemplate)
 	f := sampleFile(t, "edge.txt", "Gi0/9 192.0.2.9 up\n")
@@ -163,23 +158,21 @@ func TestFourPartVersionsAreAdded(t *testing.T) {
 			if r := run(t, root, args...); r.code != 0 {
 				t.Fatalf("parser new: %+v", r)
 			}
-			checkVersionGuard(t, root, c.file, c.dotted)
+			checkVersionGuard(t, root, c.file)
 		})
 		t.Run("sample add "+c.v, func(t *testing.T) {
 			root := newLibrary(t)
 			if r := run(t, root, "sample", "add", "--version", c.v, "--asserted", "--name", "edge-9", sIfaces, f); r.code != 0 {
 				t.Fatalf("sample add: %+v", r)
 			}
-			checkVersionGuard(t, root, c.file, c.dotted)
+			checkVersionGuard(t, root, c.file)
 		})
 	}
 }
 
 // checkVersionGuard runs the guard on a library with the version list
-// example-os/versions/<file>.yaml: its name is never flagged, and the
-// library passes unless the version as given is dotted, which its
-// contents (the list's software_version) still show.
-func checkVersionGuard(t *testing.T, root, file string, dotted bool) {
+// example-os/versions/<file>.yaml: the library passes.
+func checkVersionGuard(t *testing.T, root, file string) {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(root, "example-os", library.VersionsDir, file+".yaml")); err != nil {
 		t.Fatalf("no version list: %v", err)
@@ -188,11 +181,52 @@ func checkVersionGuard(t *testing.T, root, file string, dotted bool) {
 	if got := versionNameFindings(r.stdout); len(got) > 0 {
 		t.Errorf("the version list's name is flagged: %v", got)
 	}
-	switch {
-	case !dotted && r.code != 0:
+	if r.code != 0 {
 		t.Errorf("guard: %+v", r)
-	case dotted && (r.code == 0 || !strings.Contains(r.stdout, "example-os/versions/") || !strings.Contains(r.stdout, ".yaml:")):
-		t.Errorf("guard, want the list's contents flagged: %+v", r)
+	}
+}
+
+// #862: a library with a parser for 9.12.4.37 leaves the machine with no
+// acceptance: the guard passes it, and so do the zip export and the
+// schema bundle export (whose version list and templates' folder are
+// named after the version, and whose version list and bundle.yaml hold
+// it).
+func TestFourPartVersionExportsClean(t *testing.T) {
+	released(t, "v0.5.0")
+	root := newLibrary(t)
+	tmpl := sampleFile(t, "t.ttp", sTemplate)
+	if r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", "9.12.4.37", "--command", "show ip route", "--template", tmpl); r.code != 0 {
+		t.Fatalf("parser new: %+v", r)
+	}
+	const id = "example-os/9-12-4-37/show-ip-route"
+	f := sampleFile(t, "edge.txt", "192.0.2.0/24 via 198.51.100.1\n")
+	if r := run(t, root, "sample", "add", "--version", "9.12.4.37", "--asserted", "--name", "edge-9", id, f); r.code != 0 {
+		t.Fatalf("sample add: %+v", r)
+	}
+	if r := run(t, root, "approve", "--yes", id+"/samples/edge-9"); r.code != 0 {
+		t.Fatalf("approve: %+v", r)
+	}
+	if r := run(t, root, "schema", "infer", "--revision", "2026-11-01", id); r.code != 0 {
+		t.Fatalf("schema infer: %+v", r)
+	}
+	if r := run(t, root, "guard"); r.code != 0 {
+		t.Fatalf("guard: %+v", r)
+	}
+	if r := run(t, root, "zip", "export", "--out", filepath.Join(t.TempDir(), "lib.zip")); r.code != 0 {
+		t.Fatalf("zip export: %+v", r)
+	}
+	out := filepath.Join(t.TempDir(), "bundles")
+	if r := runExport(t, root, "--out", out, "example-os"); r.code != 0 {
+		t.Fatalf("export bundle: %+v", r)
+	}
+	for _, p := range []string{"example-os/versions/9-12-4-37.json", "example-os/templates/example-os/9-12-4-37/show-ip-route.ttp"} {
+		if _, err := os.Stat(filepath.Join(out, p)); err != nil {
+			t.Errorf("bundle: %v", err)
+		}
+	}
+	bm, err := os.ReadFile(filepath.Join(out, "example-os", "bundle.yaml"))
+	if err != nil || !strings.Contains(string(bm), "software_version: 9.12.4.37\n") {
+		t.Errorf("bundle.yaml: %v\n%s", err, bm)
 	}
 }
 

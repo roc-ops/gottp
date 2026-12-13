@@ -245,13 +245,14 @@ func TestVersionListNameSkipsAddresses(t *testing.T) {
 	if got := kindsIn(scan(t, fs)); strings.Join(got, " ") != "ipv4" {
 		t.Fatalf("kinds %v, want the file's name flagged without platform.yaml", got)
 	}
-	// The contents are scanned in full: the version as given, and any
-	// address, in the version list.
+	// The contents are scanned too: the list's software_version is a
+	// version (TestVersionFieldsSkipAddresses), and any other address is
+	// flagged.
 	fs = fstest.MapFS{
 		"example-os/platform.yaml":           {Data: []byte("platform: Example OS\n")},
 		"example-os/versions/9-12-4-37.yaml": {Data: []byte("commands:\n  show-arp:\n    template: 1\nsoftware_version: \"9.12.4.37\"\n# peer 10.1.2.3\n")},
 	}
-	if got := summary(scan(t, fs)); strings.Join(got, ",") != "example-os/versions/9-12-4-37.yaml:4:20 ipv4 pattern,example-os/versions/9-12-4-37.yaml:5:8 ipv4 pattern" {
+	if got := summary(scan(t, fs)); strings.Join(got, ",") != "example-os/versions/9-12-4-37.yaml:5:8 ipv4 pattern" {
 		t.Fatalf("contents: %v", got)
 	}
 }
