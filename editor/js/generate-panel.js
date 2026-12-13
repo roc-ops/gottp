@@ -977,7 +977,16 @@
     async function generateCandidates(a) {
         const step = a.onStep || (() => {});
         step('Checking the heuristic draft…');
-        const heuristicTemplate = GC.heuristicTemplate(a.samples, { explain: !!a.explain });
+        // (Written for the allowlist the check judges it against, the
+        // engine's latest: under version 6, notequal() for a header cell,
+        // #889. None when the engine can't say: as before.)
+        let allowlistVersion;
+        try {
+            allowlistVersion = await GC.latestAllowlistVersion(a.engine);
+        } catch (err) {
+            allowlistVersion = undefined;
+        }
+        const heuristicTemplate = GC.heuristicTemplate(a.samples, { explain: !!a.explain, allowlistVersion });
         const heuristic = withMeta(await GC.checkCandidate(a.engine, a.source, heuristicTemplate, { generator: 'heuristic' }), { label: 'heuristic' });
         const out = [heuristic];
         let blocked = null;

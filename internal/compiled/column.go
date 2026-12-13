@@ -34,11 +34,19 @@ import (
 // no other cell at all, not even by as much (ADR 0007, amended
 // 2026-12-12). An empty capture passes.
 //
+// A line that holds no set but holds a header of the group exactly where
+// the group's header line has it (the same display columns) and one more
+// word of the header line where that line has it, ends the header line's
+// scope (#840): it is the header of another table that shares columns
+// with the first one, and the values on it and below it fail until the
+// next header line. It never looks at cell text other than the header
+// line's own words (partialHeader).
+//
 // It fails when there is no header line in scope, when the header line
 // lacks the template line's set or is ambiguous for it, when the value's
-// line is itself a header line of any set of the group (a header is not a
-// row), when the value spans lines and when a column() call has no valid
-// header text.
+// line is itself a header line of any set of the group or a line ending
+// its scope (a header is not a row), when the value spans lines and when a
+// column() call has no valid header text.
 
 // colSpan is a span of display columns [start, end).
 type colSpan struct{ start, end int }
@@ -196,6 +204,98 @@ func readHeaderLine(line string, headers []string) *headerCells {
 	return cells
 }
 
+// headerWord is a word of a header line, at its display columns: a header
+// of the group (named) or another word of the line.
+type headerWord struct {
+	span  colSpan
+	text  string
+	named bool
+}
+
+// headerWords returns the words of header line line, which readings (one
+// per header set of the group, nil for a set the line lacks) read. The
+// headers of a reading that is ambiguous are not named words.
+func headerWords(line string, readings []*headerCells) []headerWord {
+	var words []headerWord
+	seen := map[colSpan]bool{}
+	for _, c := range readings {
+		if c == nil || c.ambiguous {
+			continue
+		}
+		for name, s := range c.named {
+			if !seen[s] {
+				seen[s] = true
+				words = append(words, headerWord{s, name, true})
+			}
+		}
+	}
+	named := len(words)
+	if named == 0 {
+		return nil
+	}
+	sort.Slice(words, func(i, j int) bool { return words[i].span.start < words[j].span.start })
+	rs := []rune(expandTabs(line))
+	inNamed := func(s colSpan) bool {
+		for _, w := range words[:named] {
+			if w.span.overlap(s) > 0 {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < len(rs); {
+		if rs[i] == ' ' {
+			i++
+			continue
+		}
+		j := i
+		for j < len(rs) && rs[j] != ' ' {
+			j++
+		}
+		if s := (colSpan{i, j}); !inNamed(s) {
+			words = append(words, headerWord{s, string(rs[i:j]), false})
+		}
+		i = j
+	}
+	return words
+}
+
+// partialHeader reports whether line, which holds no header set of the
+// group, holds a header of the group and one more word of the group's
+// header line (words, headerWords) each as a whole word at that word's own
+// display columns: the header line of another table sharing those columns
+// (#840).
+func partialHeader(line string, words []headerWord) bool {
+	if len(words) < 2 {
+		return false
+	}
+	// Fast path: most lines hold no header's text.
+	hit := false
+	for _, w := range words {
+		if w.named && strings.Contains(line, w.text) {
+			hit = true
+			break
+		}
+	}
+	if !hit {
+		return false
+	}
+	rs := []rune(expandTabs(line))
+	named, all := 0, 0
+	for _, w := range words {
+		s, e := w.span.start, w.span.end
+		if e > len(rs) || string(rs[s:e]) != w.text ||
+			(s > 0 && rs[s-1] != ' ') || (e < len(rs) && rs[e] != ' ') {
+			continue
+		}
+		all++
+		if w.named {
+			named++
+		}
+	}
+	return named > 0 && all > 1
+}
+
 // columnIndex is one input's header lines for one header set: built once
 // per input, in one pass over its lines.
 type columnIndex struct {
@@ -238,12 +338,34 @@ type columnMatch struct {
 	// offset, its text (without a trailing \r), whether it is itself a
 	// header line, and its header line's cells (nil when none in scope).
 	locate func(off int) (lineStart int, line string, isHeader bool, hdr *headerCells)
+	// failed is set when a value failed its column check: the match's
+	// result is then nil for the check (colRejected).
+	failed bool
+}
+
+// colRejected reports whether a match whose values came out as result was
+// rejected by its column check (#840): a start line so rejected doesn't
+// take a group's first record from a start line whose check passes
+// (assembler.chooseStart).
+func (cm *columnMatch) colRejected(result map[string]interface{}) bool {
+	return result == nil && cm != nil && cm.failed
 }
 
 // pass reports whether variable v, whose capture is submatch group gi,
 // passes its column() calls. A wholeMatch line has no capture to place.
 func (cm *columnMatch) pass(v *pattern.MatchVariable, gi int, wholeMatch bool) bool {
-	if v.ColumnBad || cm == nil || wholeMatch {
+	if cm == nil {
+		return false
+	}
+	if !cm.check(v, gi, wholeMatch) {
+		cm.failed = true
+		return false
+	}
+	return true
+}
+
+func (cm *columnMatch) check(v *pattern.MatchVariable, gi int, wholeMatch bool) bool {
+	if v.ColumnBad || wholeMatch {
 		return false
 	}
 	if 2*gi+1 >= len(cm.loc) || cm.loc[2*gi] < 0 || cm.loc[2*gi] == cm.loc[2*gi+1] {
@@ -268,6 +390,20 @@ func (cm *columnMatch) pass(v *pattern.MatchVariable, gi int, wholeMatch bool) b
 type groupColumns struct {
 	keys []string
 	idxs []*columnIndex
+	// ends holds, in order, the lines that end the scope of the group's
+	// header line above them (partialHeader); nil when none does.
+	ends []int
+}
+
+// endBefore returns the last line of gc.ends above line li, or -1, and
+// whether li is itself one.
+func (gc *groupColumns) endBefore(li int) (int, bool) {
+	k := sort.SearchInts(gc.ends, li)
+	at := k < len(gc.ends) && gc.ends[k] == li
+	if k == 0 {
+		return -1, at
+	}
+	return gc.ends[k-1], at
 }
 
 func headerKey(headers []string) string { return strings.Join(headers, "\x00") }
@@ -301,6 +437,25 @@ func (in *inputLines) groupColumns(group *compiler.CompiledGroup) *groupColumns 
 		gc.keys = append(gc.keys, headerKey(s))
 		gc.idxs = append(gc.idxs, in.columnIndex(s))
 	}
+	if len(gc.idxs) > 0 {
+		// One pass for the lines ending a header line's scope: each line
+		// below a header line is read against that header line's words.
+		var words []headerWord
+		readings := make([]*headerCells, len(gc.idxs))
+		for i, line := range in.lines {
+			full := false
+			for k, idx := range gc.idxs {
+				readings[k] = idx.cells[i]
+				full = full || readings[k] != nil
+			}
+			line = strings.TrimRight(line, "\r")
+			if full {
+				words = headerWords(line, readings)
+			} else if words != nil && partialHeader(line, words) {
+				gc.ends = append(gc.ends, i)
+			}
+		}
+	}
 	if in.colGroups == nil {
 		in.colGroups = map[*compiler.CompiledGroup]*groupColumns{}
 	}
@@ -331,7 +486,10 @@ func lineColumnMatch(in *inputLines, group *compiler.CompiledGroup, headers []st
 			}
 			h = max(h, int(idx.nearest[li]))
 		}
-		if h < 0 {
+		end, isEnd := gc.endBefore(li)
+		isHeader = isHeader || isEnd
+		if h < 0 || end > h {
+			// No header line, or its scope ended above (#840).
 			return in.offsets[li], line, isHeader, nil
 		}
 		if scope != nil {
@@ -355,6 +513,10 @@ type columnTracker struct {
 	// here holds, for the current line, whether it is a header line of
 	// each set.
 	here []*headerCells
+	// words are the group's header line's words (headerWords); end is
+	// whether the current line ends its scope (partialHeader).
+	words []headerWord
+	end   bool
 }
 
 func newColumnTracker(patterns []*pattern.CompiledPattern) *columnTracker {
@@ -385,16 +547,28 @@ func (t *columnTracker) set(headers []string) int {
 // read reads the current line, before its matches. An empty set (only bad
 // column() calls) makes no header line.
 func (t *columnTracker) read(line string) {
+	full := false
 	for i, s := range t.sets {
 		t.here[i] = nil
 		if len(s) > 0 {
 			t.here[i] = readHeaderLine(line, s)
 		}
+		full = full || t.here[i] != nil
+	}
+	t.end = false
+	if full {
+		t.words = headerWords(line, t.here)
+	} else if t.words != nil {
+		t.end = partialHeader(line, t.words)
 	}
 }
 
-// header reports whether the current line is a header line of any set.
+// header reports whether the current line is a header line of any set or
+// ends the group's header line's scope.
 func (t *columnTracker) header() bool {
+	if t.end {
+		return true
+	}
 	for _, c := range t.here {
 		if c != nil {
 			return true
@@ -404,7 +578,8 @@ func (t *columnTracker) header() bool {
 }
 
 // next moves past the current line, after its matches: a header line of
-// any set becomes the group's header line.
+// any set becomes the group's header line; a line ending its scope leaves
+// the group without one.
 func (t *columnTracker) next() {
 	if t.header() {
 		copy(t.last, t.here)
