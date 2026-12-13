@@ -4,6 +4,11 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- **`column()` with a `|` in its header now says it was dropped** ([#844](https://github.com/roc-ops/gottp/issues/844)). As in Python TTP, `{{ x | column("A|B") }}` is split at the `|` into `column("A` and `B")`, which are skipped, so no column check runs for the variable. The compile warning used to be the general one for a quoted `|`, which advises passing the argument through `<vars>`; `column()` takes no `<vars>` name, so that advice didn't apply. The warning now says plainly that `column()` is dropped because its header contains `|` and that no column check runs, and a compile that fails because a piece of such a split can't be read names the same limit. Splitting is unchanged (no gottp-only quoting), and so is every other function's warning, `re("a|b")`'s included. The limit is documented next to `column()` and in ADR 0007.
+- **The Python TTP export's no-I/O mode no longer reads `TTP_TEMPLATES_DIR`** ([#845](https://github.com/roc-ops/gottp/issues/845)). `sandbox.Policy.Getenv` now returns an empty string under the Skip mode, as the other host hooks refuse under it. Nothing reached this path before; the export's output is unchanged.
+
 ## [v0.5.0] - 2026-12-12
 
 Adds the column check. The new gottp-only match variable function `column("HDR")` pins a captured value to a table column: a value that doesn't sit under its header cell, or that overlaps any other header cell, fails the match and is left as an unmatched line, so it is never read under another column's name. Template allowlist version 5 allows `column` under the header exception, and is now the latest version. Generate (now `generate-core/44`) adds `column()` only to table columns that word order can't tell apart; every other template comes out byte for byte as before. `gottp export ttp` (and the editor's File → Export Python TTP template…) writes the copy of a template that Python TTP runs, removing gottp-only checks with a warning for each one. See [ADR 0007](docs/adr/0007-column-check-gottp-only.md).

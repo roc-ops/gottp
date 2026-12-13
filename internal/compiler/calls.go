@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -544,11 +545,18 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 	// "|" inside quotes shows.
 	broken := call.QuotedPipes(strings.Join(funcs, "|"))
 	for _, b := range broken {
+		if call.Name(b.Call) == pattern.ColumnFunction {
+			c.warnings = append(c.warnings, columnPipeWarning(scope, b))
+			continue
+		}
 		c.warnings = append(c.warnings, call.QuotedPipeWarning(scope, b))
 	}
 	for _, f := range funcs {
 		cl, err := call.Parse(f)
 		if err != nil {
+			if b, ok := brokenColumn(broken, f); ok {
+				return fmt.Errorf("%s: %v (column() can't check a header that contains \"|\": the \"|\" inside quotes in %s splits the chain, as in Python TTP)", scope, err, b.Call)
+			}
 			return callError(scope, err, broken)
 		}
 		c.notes(scope, cl)
@@ -804,6 +812,33 @@ func (c *callChecker) regexArgs(scope string, cl *call.Call) error {
 		return fmt.Errorf("%s: %s: %s is not supported: Go's RE2 regex engine can't express it, so the template can't run (TTP would run the function)", scope, what, msg)
 	}
 	return nil
+}
+
+// columnPipeWarning is the compile warning for a column() call whose
+// header holds a "|" (#844). The "|" splits the chain, as in Python TTP,
+// so column() never runs; column() takes only a quoted header, so the
+// <vars> workaround of call.QuotedPipeWarning doesn't apply.
+func columnPipeWarning(scope string, b call.Broken) string {
+	header := b.Call
+	if cl, err := call.Parse(b.Call); err == nil && len(cl.Args) == 1 {
+		if h, ok := cl.Args[0].(string); ok {
+			header = strconv.Quote(h)
+		}
+	}
+	return fmt.Sprintf(`%s: column() is dropped because its header %s contains "|": the "|" splits the function chain, as in Python TTP, so %s is read as separate functions and no column check runs for this variable; column() can't check a header that contains "|"`,
+		scope, header, b.Call)
+}
+
+// brokenColumn returns the column() call of broken that piece f is a part
+// of, if any.
+func brokenColumn(broken []call.Broken, f string) (call.Broken, bool) {
+	f = strings.TrimSpace(f)
+	for _, b := range broken {
+		if call.Name(b.Call) == pattern.ColumnFunction && slices.Contains(b.Parts, f) {
+			return b, true
+		}
+	}
+	return call.Broken{}, false
 }
 
 // chain reads a "|"-separated chain of scope's functions.

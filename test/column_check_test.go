@@ -392,3 +392,56 @@ func TestColumnLimitSiblingSetInRow836(t *testing.T) {
 	// line for the second line's set, so Gi2 and Gi3 fail.
 	colCheck(t, tmpl, data, `[{"r":[{"d":"uplink","p":"Gi1","sp":"1000","st":"up"}]}]`)
 }
+
+// TestColumnHeaderWithPipeWarns (#844): a "|" in column()'s header splits
+// the function chain, as in Python TTP, so column() is dropped and no
+// column check runs. The compile warning says so plainly, without the
+// <vars> workaround (column() takes only a quoted header). A re() whose
+// pattern holds "|" keeps the general warning, word for word.
+func TestColumnHeaderWithPipeWarns(t *testing.T) {
+	tmpl := "<group name=\"r\">\n{{ name | column(\"A|B\") }} {{ v | re(\"UP|DOWN\") }}\n</group>\n"
+	ct, err := gottp.CompileTemplate(tmpl)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	warnings := ct.GetWarnings()
+	var col, re []string
+	for _, w := range warnings {
+		switch {
+		case strings.Contains(w, `match variable "name"`) && strings.Contains(w, `column("A|B")`):
+			col = append(col, w)
+		case strings.Contains(w, `match variable "v"`) && strings.Contains(w, "inside quotes"):
+			re = append(re, w)
+		}
+	}
+	if len(col) != 1 {
+		t.Fatalf("want one warning about column(\"A|B\"), got %q (all: %q)", col, warnings)
+	}
+	for _, want := range []string{`column() is dropped`, `"A|B"`, `contains "|"`, "no column check runs", "Python TTP"} {
+		if !strings.Contains(col[0], want) {
+			t.Errorf("column warning lacks %q: %s", want, col[0])
+		}
+	}
+	if strings.Contains(col[0], "<vars>") {
+		t.Errorf("column warning gives the <vars> workaround, which column() doesn't take: %s", col[0])
+	}
+	wantRe := `group "r", match variable "v": the "|" inside quotes in re("UP|DOWN") splits the function chain, as in Python TTP, so "re(\"UP" and "DOWN\")" are read as separate functions; to pass an argument containing "|", define it in <vars> and pass the variable's name`
+	if len(re) != 1 || re[0] != wantRe {
+		t.Errorf("re() warning = %q, want %q", re, wantRe)
+	}
+}
+
+// TestColumnHeaderWithPipeCompileError (#844): when a piece of a split
+// column() can't be read, the compile fails, and its error names the
+// column() limit, since the warning it would point to isn't returned.
+func TestColumnHeaderWithPipeCompileError(t *testing.T) {
+	for _, line := range []string{
+		`{{ n | upper | column("Rx (a|b)") }}`,
+		`{{ n | column("x|y", z) }}`,
+	} {
+		_, err := gottp.CompileTemplate("<group name=\"r\">\n" + line + "\n</group>\n")
+		if err == nil || !strings.Contains(err.Error(), `column() can't check a header that contains "|"`) {
+			t.Errorf("%s: compile error = %v, want one naming the column() limit", line, err)
+		}
+	}
+}
