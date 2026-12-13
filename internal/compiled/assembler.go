@@ -155,6 +155,9 @@ type asmMatch struct {
 	// order is result's keys in TTP's order when a match function added a
 	// field (patternMatch.order); nil otherwise.
 	order []string
+	// colReject: result is nil because the match failed its column check
+	// (gottp's column(), ADR 0007).
+	colReject bool
 }
 
 // asmRecord is one finished record.
@@ -395,6 +398,17 @@ func (a *assembler) chooseStart(cands []asmMatch, idxs []int, recGroup *asmGroup
 		}
 		if a.isStarted(g.parentID) {
 			return w
+		}
+	}
+	if w.colReject {
+		// No candidate qualifies (a group's first record): the last one
+		// wins, as in TTP, but a start line its column check rejected
+		// counts as not matching the line (ADR 0007, #840), so the last
+		// candidate not so rejected wins when there is one.
+		for k := len(idxs) - 1; k >= 0; k-- {
+			if c := cands[idxs[k]]; !c.colReject {
+				return c
+			}
 		}
 	}
 	return w

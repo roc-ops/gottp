@@ -501,6 +501,19 @@
         return out;
     }
 
+    /**
+     * allowlistOf is the engine's latest template allowlist version, which
+     * check_template judges a template against; none when the engine
+     * can't say (#889).
+     */
+    async function allowlistOf(engine) {
+        try {
+            return await GC.latestAllowlistVersion(engine);
+        } catch (err) {
+            return undefined;
+        }
+    }
+
     /** docNotes splits the heuristic's <doc> of notes from its template. */
     function docNotes(template) {
         const m = /<doc>([\s\S]*?)<\/doc>/.exec(template);
@@ -651,7 +664,10 @@
                     const shown = await guard.names(page.inputs());
                     const g = await guard.check(snap);
                     if (!g.ok) return blockedResult(page, g, shown);
-                    const template = GC.heuristicTemplate(s.src.samples, { explain: true });
+                    // (The draft is written for the allowlist check_template
+                    // checks it against, the engine's latest: under version
+                    // 6, notequal() for a header cell, #889.)
+                    const template = GC.heuristicTemplate(s.src.samples, { explain: true, allowlistVersion: await allowlistOf(page.engine) });
                     const t = await guard.checkText(template, 'template', snap);
                     if (!t.ok) return blockedResult(page, t, shown);
                     return { template, notes: docNotes(template) };

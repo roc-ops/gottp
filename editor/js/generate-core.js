@@ -232,13 +232,19 @@
     //    cell: a row's line has exactly the partners it fills, the split
     //    lines are judged with kinds set aside, and a line holding some
     //    of the partners between its ends but not all is in doubt (#815).
-    // 47: a "|" header of numbers that aren't bare ("1G", "1/1", "-1",
+    // 47: under allowlist version 6 (opts.allowlistVersion, the engine's
+    //    latest in the Generate panel and heuristic_draft), a table header
+    //    cell that exclude("<first word>") kept off a capture of several
+    //    words is notequal("<the whole cell>"), so an unseen value holding
+    //    the word ("Model 9 Clock") is read; templates under version 5 or
+    //    older are unchanged (#889).
+    // 48: a "|" header of numbers that aren't bare ("1G", "1/1", "-1",
     //    "-1" named minus_1) or stacked is the header; the guard column
     //    reads no signed number (a <vars> regex, NO_NUMBER); a mark
     //    glued to a header-less table's first value is its own flag
     //    field, as under a header; with the simulation budget out, the
     //    rows of a table that needed pins are in doubt (#825, #878).
-    const GENERATOR_VERSION = 'generate-core/47';
+    const GENERATOR_VERSION = 'generate-core/48';
 
     // ------------------------------------------------------------ samples
 
@@ -2937,6 +2943,8 @@
             let s = `${pre}{{ ${p.name}${cap}`;
             // One exclude() per word (#590): a capture may drop several headers.
             if (p.notVar === undefined) (p.exclude || []).forEach(w => (s += ` | exclude("${w}")`));
+            // (Allowlist v6's notequal(), #889: placeNotequal's.)
+            (p.notequal || []).forEach(w => (s += ` | notequal("${w}")`));
             // (gottp's column check, #838: pinColumns'.)
             if (p.column) s += ` | column("${p.column}")`;
             if (p.lookup) s += ` | lookup("${p.lookup.table}", add_field="${p.lookup.field}")`;
@@ -3005,6 +3013,11 @@
 
     // The current call's budget: {steps, limit}, or null when unlimited.
     let budget = null;
+
+    // Whether the current heuristicTemplate call may write notequal(): its
+    // opts.allowlistVersion is 6 or later (#889). Under version 5 or older,
+    // or none given, templates are as before.
+    let allowNotequal = false;
 
     function spend(n) {
         if (!budget) return;
@@ -9960,18 +9973,26 @@
                     // holding the word, so "State is {{ state }}" chaining
                     // "MASTER" and "BACKUP" drops the states of every
                     // other sample.
+                    // (Under allowlist v6, a capture TTP's exclude() would
+                    // drop a value holding the word in takes notequal() of
+                    // its whole header value instead, #889: headerWord.)
+                    // Only a table's header line of two or more cells
+                    // (headerCells), never a statement the heuristic read
+                    // as one, and only a whole cell of it.
+                    const ne = allowNotequal && ctx.voidWhy && ctx.voidWhy.get(L) === 'header' ? headerCells(L).map(c => c.text) : null;
+                    if (ne && ne.length < 2) ne.length = 0;
                     for (const chain of /\d/.test(L.raw) ? [false] : [false, true]) {
                         const i = vars.findIndex((p, i) => {
                             const v = m[i + 1];
                             // Not on a capture with text glued to it ("[{{ name }}]",
                             // #516): the word would be its brackets' inside, as
                             // the capture of "[onboard]" was not before.
-                            if (!(v && !!p.exclude === chain && (p.exclude || []).length < MAX_CHAIN && !p.prefix && !p.suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v))) return false;
-                            const h = headerWord(p, v);
+                            if (!(v && (guards(p) > 0) === chain && guards(p) < MAX_CHAIN && !p.prefix && !p.suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v))) return false;
+                            const h = headerWord(p, v, ne);
                             return h && !drops(i, h) && !valueLike(tl, p, h.w, chain ? isValue : () => false);
                         });
                         if (i >= 0) {
-                            addHeaderWord(vars[i], headerWord(vars[i], m[i + 1]));
+                            addHeaderWord(vars[i], headerWord(vars[i], m[i + 1], ne));
                             break;
                         }
                     }
@@ -9980,6 +10001,17 @@
             walk(g.children);
         });
         walk(groups);
+    }
+
+    /**
+     * notequalText: v can be notequal()'s argument (#889): column()'s
+     * header text form (no space at either end, no two in a row; gate 1's
+     * ValidColumnHeader), of plain characters only, so it reads the same
+     * in gottp and in Python TTP, and a header cell's length (headerWord).
+     */
+    function notequalText(v) {
+        return /^[A-Za-z0-9][A-Za-z0-9_\/.:#%+-]*(?: [A-Za-z0-9_\/.:#%+-]+)*$/.test(v) && /[A-Za-z]/.test(v) &&
+            v.split(' ').length <= MAX_WHOLE_WORDS && v.length <= MAX_WHOLE_LENGTH;
     }
 
     /**
@@ -10465,7 +10497,10 @@
 
     /** excludes: capture p has an exclude() that drops a match where it reads v. */
     function excludes(p, v) {
-        return !!p.exclude && v !== undefined && v !== null && p.exclude.some(w => holds(p, v, w));
+        if (v === undefined || v === null) return false;
+        // (notequal(), #889: the whole value only.)
+        if (p.notequal && p.notequal.includes(v)) return true;
+        return !!p.exclude && p.exclude.some(w => holds(p, v, w));
     }
 
     /**
@@ -10727,10 +10762,14 @@
      * more than MAX_WHOLE_WORDS words or MAX_WHOLE_LENGTH characters (a
      * sentence, not a header cell) is a sub exclude, which a capture with
      * a whole one already can't take (null): its whole ones would become
-     * sub ones.
+     * sub ones. Under allowlist v6 (#889), ne is the cells of the table
+     * header line v is read on: a value a sub exclude would read that is
+     * one whole cell of ne, in notequal()'s argument form
+     * (notequalText) is a notequal() of v instead (ne), which drops that
+     * exact value only, so a data value holding the word stays.
      */
-    function headerWord(p, v) {
-        if (!wholeMode(p)) return { w: v.split(' ')[0], sub: true };
+    function headerWord(p, v, ne = null) {
+        if (!wholeMode(p)) return ne && ne.includes(v) && notequalText(v) ? { w: v, sub: false, ne: true } : { w: v.split(' ')[0], sub: true };
         if (v.split(' ').length <= MAX_WHOLE_WORDS && v.length <= MAX_WHOLE_LENGTH) return { w: v, sub: false };
         return p.exclude && p.exclude.length ? null : { w: v.split(' ')[0], sub: true };
     }
@@ -10740,8 +10779,17 @@
 
     /** addHeaderWord adds headerWord's exclude h to capture p (sub: as TTP's exclude()). */
     function addHeaderWord(p, h) {
+        if (h.ne) {
+            p.notequal = (p.notequal || []).filter(x => x !== h.w).concat([h.w]);
+            return;
+        }
         if (h.sub && wordShape(p)) p.subExclude = true;
         addExclude(p, h.w);
+    }
+
+    /** guards is how many exclude()s and notequal()s capture p has. */
+    function guards(p) {
+        return (p.exclude || []).length + (p.notequal || []).length;
     }
 
     /** addExclude adds exclude("<w>") to capture p, after any it has (#590). */
@@ -10928,13 +10976,22 @@
         const voidKey = L => L.indent + L.tokens.map(t => t.text).join(' ');
         const voids = new Set(ctx.voidLines.map(voidKey));
         const entries = dataEntries(groups);
-        const excluded = () => entries.flatMap(e => e.tl.parts.filter(p => isVar(p) && p.exclude));
+        const excluded = () => entries.flatMap(e => e.tl.parts.filter(p => isVar(p) && (p.exclude || p.notequal)));
         const index = matchIndex(entries);
         for (let round = 0; round < 8 && excluded().length; round++) {
             const matches = matchMap(entries, lines.filter(L => voids.has(voidKey(L))), index);
             const ignored = lines.filter(L => voids.has(voidKey(L)) && !matches.has(L));
             let changed = false;
-            excluded().forEach(p => {
+            // (notequal(), #889: the same condition, ignored-header-text.)
+            excluded().filter(p => p.notequal).forEach(p => {
+                const keep = p.notequal.filter(w => ignored.some(L => L.raw.includes(w)));
+                if (keep.length < p.notequal.length) {
+                    if (keep.length) p.notequal = keep;
+                    else delete p.notequal;
+                    changed = true;
+                }
+            });
+            excluded().filter(p => p.exclude).forEach(p => {
                 const keep = p.exclude.filter(w => ignored.some(L => L.raw.includes(w)));
                 if (keep.length < p.exclude.length) {
                     if (keep.length) p.exclude = keep;
@@ -12313,6 +12370,7 @@
             }
             return out;
         };
+        allowNotequal = (opts.allowlistVersion || 0) >= 6;
         try {
             const out = build(new Map());
             // (Clashing spellings numbered in the order the samples showed
@@ -12323,6 +12381,7 @@
             return out;
         } finally {
             markNames = null;
+            allowNotequal = false;
         }
     }
 
@@ -12521,6 +12580,11 @@
         const excluded = [...new Set(vars.filter(({ p }) => p.exclude && p.notVar === undefined).map(({ p }) => p.name))];
         if (excluded.length) {
             notes.push(`- ${nameList(excluded)}: exclude() drops the record a header line the void group ignores would also make`);
+        }
+        // (#889: notequal(), allowlist v6.)
+        const unequal = [...new Set(vars.filter(({ p }) => p.notequal).map(({ p }) => p.name))];
+        if (unequal.length) {
+            notes.push(`- ${nameList(unequal)}: notequal() drops the record a header line the void group ignores would also make, where the value is that header cell exactly; a value only holding the header word stays (allowlist v6)`);
         }
         // (#838: column() pins, named by field only.)
         const pinned = [...new Set(vars.filter(({ p }) => p.column).map(({ p }) => p.name))];

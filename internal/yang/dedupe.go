@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strings"
 )
 
 // DedupeResults drops repeated findings across the validation results of
@@ -125,6 +126,26 @@ func DedupeResults(results map[string]*ValidationResult, canon func(map[string]i
 				touched[p.key] = true
 				if keep != nil && e.secondary && keep.Line == 0 && e.Line > 0 && keep.scalar && e.scalar {
 					keep.Input, keep.Line, keep.Column = e.Input, e.Line, e.Column
+				}
+			}
+		}
+	}
+	// A merged record's key disagreement (MergedRecord) that its group's
+	// own check of the same records already gave, at the same field and
+	// line, is that finding again with the place named: a bound group
+	// whose own path is the literal entry checks the records merged there
+	// itself (#873 review r898b).
+	for _, k := range keys {
+		r := results[k]
+		for _, e := range r.Errors {
+			if !e.merged {
+				continue
+			}
+			for _, f := range r.Errors {
+				if f != e && !f.merged && f.Field == e.Field && f.Input == e.Input && f.Line == e.Line && strings.HasPrefix(e.Message, f.Message+"; at '") {
+					gone[e] = true
+					touched[k] = true
+					break
 				}
 			}
 		}
