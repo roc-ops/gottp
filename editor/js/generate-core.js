@@ -1343,9 +1343,16 @@
                 // (A one-word row among them, loneRow, stays inside the run
                 // but is no row: a void line of its literal text, so the
                 // table is one and no line reads a lone word, #593.)
+                // (A one-word row of a table that starts with one, #875
+                // review: a line of its own, read as base read it when
+                // the table went unrecognised, by a value line outside the
+                // table. A line of the table's first cell alone would read
+                // every one-word line of the input as a row, a title or a
+                // footer too.)
                 const own = rs => {
                     rs.forEach(r => rs.lone.has(r) && items.push({ kind: 'void', line: r, why: 'other' }));
-                    return rs.filter(r => !rs.lone.has(r));
+                    rs.forEach(r => rs.lead && rs.lead.has(r) && items.push({ kind: 'stmt', line: r }));
+                    return rs.filter(r => !rs.lone.has(r) && !(rs.lead && rs.lead.has(r)));
                 };
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
@@ -1838,27 +1845,6 @@
             while (m < lines.length && lines[m].tokens.length === 1 && lines[m].indent === lines[k].indent) m++;
             return m < lines.length && m - k <= 8 && loneRow(lines[m - 1], head, lines[m], lines[m], true) ? lines[m] : null;
         };
-        // (Only one-word rows under the header, up to a blank line or the
-        // end: a table no sample row fills past its first cell, #875
-        // review. Data rows at one indent, each under the first header
-        // cell and ending before the second, of one look. Left out, the
-        // line of the first cell alone that another sample's table gives
-        // reads them as rows of no table, and that table can't be pinned.)
-        const solo = k => {
-            if (!head || rows.length || cells.length < 2) return 0;
-            let m = k;
-            while (m < lines.length && lines[m].kind !== 'blank' && lines[m].tokens.length === 1 && lines[m].indent === lines[k].indent) m++;
-            if (m === k || m - k > 8 || (m < lines.length && lines[m].kind !== 'blank')) return 0;
-            const run = lines.slice(k, m);
-            const w0 = run[0].tokens[0];
-            const chars = t => ['[A-Z]', '[a-z]', '\\d', '[^A-Za-z\\d]'].map(c => (new RegExp(c).test(t) ? 1 : 0)).join('');
-            const ok = run.every(R => {
-                const w = R.tokens[0];
-                return R.kind === 'data' && !R.kv && !R.legend && w.start === w0.start && w.start >= cells[0].start - 1 && w.end < cells[1].start &&
-                    !/:$|^[-=*#~_.+|]+$/.test(w.text) && looks(w.text) === looks(w0.text) && chars(w.text) === chars(w0.text);
-            });
-            return ok && new Set(run.map(R => R.tokens[0].text)).size === run.length ? run.length : 0;
-        };
         const lone = (r, k) => {
             if (!head) return false;
             // (Mid-table, a row of one word stands alone between two rows
@@ -1885,14 +1871,6 @@
             const M = lines[m];
             return m - k <= 8 && loneRow(r, head, P, M, true) && !(fits && !fits(M)) && !prose(head, M, rows);
         };
-        const only = solo(j);
-        if (only) {
-            for (let m = 0; m < only; m++) {
-                rows.push(lines[j + m]);
-                rows.lead.add(lines[j + m]);
-            }
-            return rows;
-        }
         while (j < lines.length) {
             const r = lines[j];
             if (lone(r, j)) {
@@ -8519,31 +8497,10 @@
         // No other sample line that a line of the table read (a row of
         // another table, unseen by these) may be read otherwise now: the
         // table is left as it was.
-        // (Save a one-word row at the end of a table of these, up to a
-        // blank line or the end, under its header's first cell, that
-        // only a line of the first cell alone reads: pinned, that line
-        // reads it the same, "ethkc7" after "tefq6    tx-only" where
-        // another sample's table starts with one-word rows, #875 review.)
-        const first = [...pin.heads.keys()][0];
-        const tail = (L, lines) => {
-            const at = lines.indexOf(L);
-            if (L.tokens.length !== 1 || at < 0) return false;
-            let b = at - 1;
-            while (b >= 0 && !rowLines.has(lines[b]) && lines[b].tokens.length === 1 && lines[b].indent === L.indent && lines[b].kind !== 'blank') b--;
-            let e = at + 1;
-            while (e < lines.length && lines[e].kind !== 'blank' && lines[e].tokens.length === 1 && lines[e].indent === L.indent) e++;
-            if (b < 0 || !rowLines.has(lines[b]) || (e < lines.length && lines[e].kind !== 'blank')) return false;
-            const R = lines[b];
-            const H = pin.headers.filter(X => X && X.sample === R.sample && X.index < R.index).pop();
-            const cells = H ? headerCells(H) : [];
-            const w = L.tokens[0];
-            if (cells.length < 2 || L.indent !== R.indent || w.start !== R.tokens[0].start || w.start < cells[0].start - 1 || w.end >= cells[1].start) return false;
-            return fam.every(g => g.lines.every(tl => !simKeep(tl, L.raw) || tl.parts.filter(isVar).every(q => pin.colOf.get(q.name) === first)));
-        };
         for (const lines of all) {
             for (const L of lines) {
                 if (rowLines.has(L) || voided.has(L) || pin.headers.includes(L) || L.kind === 'blank') continue;
-                if (lines.length > 0 && fam.some(g => g.lines.some(tl => simKeep(tl, L.raw))) && !tail(L, lines)) return null;
+                if (lines.length > 0 && fam.some(g => g.lines.some(tl => simKeep(tl, L.raw)))) return null;
             }
         }
         return made;

@@ -58,6 +58,8 @@ const pad = (cols, cells) => {
     }
     return s.replace(/\s+$/, '');
 };
+/** firsts lists each record's first cell: its table's first column, or the value of a one-word line read as base reads it. */
+const firsts = (recs, key) => recs.map(x => x[key] ?? x.value).sort();
 const table = (cols, rows) => lines(cols.reduce((s, [n, at]) => s.padEnd(at) + n, ''), ...rows.map(r => pad(cols, r)));
 
 // #816: the #838 sweep's multi-word layouts. A cell of two single-spaced
@@ -132,20 +134,23 @@ test('#875 item 2: a table whose samples start with a one-word row is still reco
     const own = await parse(bridge, tpl, lines(hdr, 'zzab9    44                   812'));
     assert.deepEqual(own.unmatched, []);
     assert.ok(own.recs.some(x => x.name === 'zzab9' && x.duplex === 812), JSON.stringify(own.recs));
-    // The leading one-word rows are read as records too, never voided.
+    // The leading one-word rows are read as base reads them (a record of
+    // their own, "value"), never voided and never as a row of the table.
     for (const [i, nm] of [[0, 'gxki0'], [1, 'gxhr4']]) {
         const mine = await parse(bridge, tpl, samples[i].text);
         assert.deepEqual(mine.unmatched, [], tpl);
-        assert.ok(mine.recs.some(x => x.name === nm), nm + ' ' + JSON.stringify(mine.recs) + '\n' + tpl);
+        assert.ok(mine.recs.some(x => x.value === nm), nm + ' ' + JSON.stringify(mine.recs) + '\n' + tpl);
+        assert.ok(!mine.recs.some(x => x.name === nm), nm + ' ' + JSON.stringify(mine.recs) + '\n' + tpl);
     }
 }));
 
 // Review r901a M1: a table whose samples start with a one-word row. Each
-// such row, seen or unseen, first or last, is read as a record (its first
-// cell set, the rest empty) or left unmatched; never consumed silently.
+// such row, seen or unseen, first or last, is read as base reads a one-word
+// line (a "value" record of its own) or left unmatched; never consumed
+// silently.
 // Before: the leading rows became void literal lines ("Gi1/0/1 {{ _start_ }}")
 // that also matched "Gi2/0/5" with no record and no unmatched line.
-test('#875 review M1: leading one-word rows are read as records; an unseen one-word row, first or last, is read or loud, never silently consumed', withEngine(async (t, bridge) => {
+test('#875 review M1: leading one-word rows are read as value records; an unseen one-word row, first or last, is read or loud, never silently consumed', withEngine(async (t, bridge) => {
     const H = 'Interface        Vlan   Speed   Description';
     const samples = named([
         lines(H, 'Gi1/0/1', 'Gi1/0/2          10     1000    uplink', 'Gi1/0/3          20     100     printer'),
@@ -171,10 +176,11 @@ test('#875 review M1: leading one-word rows are read as records; an unseen one-w
         });
     }
     const { recs } = await parse(bridge, tpl, samples[0].text);
-    assert.ok(recs.some(x => x.interface === 'Gi1/0/1' && x.vlan === undefined), JSON.stringify(recs));
+    assert.ok(recs.some(x => x.value === 'Gi1/0/1'), JSON.stringify(recs));
+    assert.ok(!recs.some(x => x.interface === 'Gi1/0/1'), JSON.stringify(recs));
 }));
 
-test('#875 review M1: in a table that starts with one-word rows, one-word rows further down and at its end are records too; the table is pinned, so a value under the hidden OUT-ERR stays unmatched', withEngine(async (t, bridge) => {
+test('#875 review M1: in a table that starts with one-word rows, one-word rows further down and at its end are value records too; the table is pinned, so a value under the hidden OUT-ERR stays unmatched', withEngine(async (t, bridge) => {
     const hdr = 'NAME     Oper Mode    OUT-ERR';
     const samples = named([
         lines(hdr, 'e0aep0', 'gxnf1    60198', 'poev2'),
@@ -187,15 +193,15 @@ test('#875 review M1: in a table that starts with one-word rows, one-word rows f
     for (const [i, names] of [[0, ['e0aep0', 'gxnf1', 'poev2']], [1, ['e0auy3', 'powj4', 'tems5', 'poax6']]]) {
         const { recs, unmatched } = await parse(bridge, tpl, samples[i].text);
         assert.deepEqual(unmatched, [], tpl);
-        assert.deepEqual(recs.map(x => x.name), names, JSON.stringify(recs) + '\n' + tpl);
+        assert.deepEqual(firsts(recs, 'name'), [...names].sort(), JSON.stringify(recs) + '\n' + tpl);
     }
     // Before: "zzrl9  …  47" under OUT-ERR read oper_mode=47.
     const { recs, unmatched } = await parse(bridge, tpl, lines(hdr, 'zqab7', 'e0agx8   551864', 'zzrl9                 47', 'tems9', 'zz1'));
     assert.deepEqual(unmatched, [4], JSON.stringify(recs) + '\n' + tpl);
-    assert.deepEqual(recs.map(x => x.name), ['zqab7', 'e0agx8', 'tems9', 'zz1'], JSON.stringify(recs));
+    assert.deepEqual(firsts(recs, 'name'), ['e0agx8', 'tems9', 'zqab7', 'zz1'], JSON.stringify(recs));
 }));
 
-test('#875 review M1: a run of one-word rows between full rows of a table that starts with one is read as records; the table is pinned, so a value under Slot is never read as Admin State', withEngine(async (t, bridge) => {
+test('#875 review M1: a run of one-word rows between full rows of a table that starts with one is read as value records; the table is pinned, so a value under Slot is never read as Admin State', withEngine(async (t, bridge) => {
     const hdr = 'Unit  Admin State  Voice-Vlan Slot';
     const samples = named([
         lines(hdr, 'e0az0', 'gxao1 74           254', 'gxdm2', 'gxme3', 'tekq4 82911'),
@@ -208,14 +214,14 @@ test('#875 review M1: a run of one-word rows between full rows of a table that s
     for (const [i, names] of [[0, ['e0az0', 'gxao1', 'gxdm2', 'gxme3', 'tekq4']], [1, ['tece5', 'pori6', 'zzuw7']]]) {
         const { recs, unmatched } = await parse(bridge, tpl, samples[i].text);
         assert.deepEqual(unmatched, [], tpl);
-        assert.deepEqual(recs.map(x => x.unit), names, JSON.stringify(recs) + '\n' + tpl);
+        assert.deepEqual(firsts(recs, 'unit'), [...names].sort(), JSON.stringify(recs) + '\n' + tpl);
     }
     // Before: admin_state=28.
     const { recs, unmatched } = await parse(bridge, tpl, lines(hdr, 'gxst9                           28'));
     assert.deepEqual(unmatched, [2], JSON.stringify(recs) + '\n' + tpl);
 }));
 
-test('#875 review M1: a sample of one-word rows only, under the header\'s first cell, is a table too; the samples stay pinned', withEngine(async (t, bridge) => {
+test('#875 review M1: a sample of one-word rows only, under the header\'s first cell, reads as base reads it (value records); an unseen value under Errors alone stays unmatched', withEngine(async (t, bridge) => {
     const hdr = 'Unit     Errors   Status';
     const samples = named([
         lines(hdr, 'e0aa1', 'gxbb2    41       ok', 'pocc3    7        down'),
@@ -223,20 +229,19 @@ test('#875 review M1: a sample of one-word rows only, under the header\'s first 
         lines(hdr, 'e0atf7', 'poov8'),
     ]);
     const tpl = gc.heuristicTemplate(samples);
-    // Before: the third sample's rows were read outside the table, so no column was pinned.
-    assert.match(tpl, /column\("Unit"\)/, tpl);
+    assert.doesNotMatch(tpl, /\bcol\d\b/, tpl);
     const r = await check(bridge, samples, tpl);
     assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
     for (const [i, names] of [[0, ['e0aa1', 'gxbb2', 'pocc3']], [1, ['zzdd4', 'teee5']], [2, ['e0atf7', 'poov8']]]) {
         const { recs, unmatched } = await parse(bridge, tpl, samples[i].text);
         assert.deepEqual(unmatched, [], tpl);
-        assert.deepEqual(recs.map(x => x.unit), names, JSON.stringify(recs) + '\n' + tpl);
+        assert.deepEqual(firsts(recs, 'unit'), [...names].sort(), JSON.stringify(recs) + '\n' + tpl);
     }
     const { unmatched } = await parse(bridge, tpl, lines(hdr, 'gxen10            5'));
     assert.deepEqual(unmatched, [2], tpl);
 }));
 
-test('#875 review M1: a one-word row ending another sample\'s table doesn\'t keep a table of one-word samples from being pinned; a value under the hidden admin_state is never read as TX-PKTS', withEngine(async (t, bridge) => {
+test('#875 review M1: a table of one-word samples and full rows stays pinned; its one-word rows read as value records; a value under the hidden admin_state is never read as TX-PKTS', withEngine(async (t, bridge) => {
     const hdr = 'Peer     TX-PKTS  admin_state';
     const samples = named([
         lines(hdr, 'zzxz0', 'zzin1', 'povw2', 'e0abj3', 'zzcl4'),
@@ -249,27 +254,27 @@ test('#875 review M1: a one-word row ending another sample\'s table doesn\'t kee
     assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
     const own = await parse(bridge, tpl, samples[1].text);
     assert.deepEqual(own.unmatched, [], tpl);
-    assert.deepEqual(own.recs.map(x => x.peer), ['pozd5', 'tefq6', 'ethkc7'], JSON.stringify(own.recs));
+    assert.deepEqual(firsts(own.recs, 'peer'), ['ethkc7', 'pozd5', 'tefq6'], JSON.stringify(own.recs));
     // Before: tx_pkts=err.
     const { recs, unmatched } = await parse(bridge, tpl, lines(hdr, 'e0ala11           err'));
     assert.deepEqual(unmatched, [2], JSON.stringify(recs) + '\n' + tpl);
 }));
 
-test('#875 review M1: a leading one-word row ending one column before the next header ("zzpr3" under "Fan   RX-BYTES") still leaves the table recognised and pinned', withEngine(async (t, bridge) => {
+test('#875 review M1: a leading one-word row ending one column before the next header ("zzpr3" under "Fan   RX-BYTES") still leaves the table recognised (header names)', withEngine(async (t, bridge) => {
     const hdr = 'Fan   RX-BYTES  TX-BYTES';
     const samples = named([
         lines(hdr, 'zzpr3', 'e0ab1 4410      77', 'gxcd2 9         60122'),
         lines(hdr, 'poqq4', 'tevv5 81        3'),
     ]);
     const tpl = gc.heuristicTemplate(samples);
-    // Before: col1..col3 and an info group of the leading rows.
-    assert.doesNotMatch(tpl, /\bcol\d\b|\bvalue\b/, tpl);
-    assert.match(tpl, /column\("RX-BYTES"\)/, tpl);
+    // Before: col1..col3.
+    assert.doesNotMatch(tpl, /\bcol\d\b/, tpl);
+    assert.match(tpl, /\{\{ fan[ |}][\s\S]*\{\{ rx_bytes[ |}]/, tpl);
     const r = await check(bridge, samples, tpl);
     assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
     const { recs, unmatched } = await parse(bridge, tpl, samples[0].text);
     assert.deepEqual(unmatched, []);
-    assert.deepEqual(recs.map(x => x.fan), ['zzpr3', 'e0ab1', 'gxcd2'], JSON.stringify(recs));
+    assert.deepEqual(firsts(recs, 'fan'), ['e0ab1', 'gxcd2', 'zzpr3'], JSON.stringify(recs));
 }));
 
 test('#875 review M1: a one-word row in the middle of a table reads as before (base): "gi1/0/2" alone among Port Vlan Speed rows', withEngine(async (t, bridge) => {
@@ -353,4 +358,74 @@ test('#816 review M2: a two-word cell off its column\'s start fails gate 1 even 
     const { recs } = await parse(bridge, tpl, samples[0].text);
     assert.equal(r.gate1.passed, false, tpl + '\n' + JSON.stringify(recs));
     assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), JSON.stringify(r.gate1.failures));
+}));
+
+// Review r901b: a one-word row of a table that starts with one is read by a
+// line outside the table (base's value line), never by a line of the
+// table's first cell alone. That line read every one-word line of the
+// input with a digit as a row of the table: a title, a prompt, a footer, a
+// row of another table.
+const OUTSIDE = [
+    ['a title only the unseen input has', [lines('Port      Vlan    Speed', 'gi1', 'gi2       10      1000', 'gi3       20      100')],
+        lines('sw2', 'Port      Vlan    Speed', 'gi7', 'gi8       40      1000'), ['sw2']],
+    ['a prompt after the table', [lines('Port      Vlan    Speed', 'gi1', 'gi2       10      1000', 'gi3       20      100', 'sw1#')],
+        lines('Port      Vlan    Speed', 'gi7', 'gi8       40      1000', 'sw2#'), ['sw1#', 'sw2#']],
+    ['a footer after a blank line', [lines('Port      Vlan    Speed', 'gi1', 'gi2       10      1000', 'gi3       20      100')],
+        lines('Port      Vlan    Speed', 'gi7', 'gi8       40      1000', '', 'Total5'), ['Total5']],
+    ['a title over each sample', [lines('Unit1', 'Port      Vlan    Speed', 'gi1', 'gi2       10      1000'), lines('Unit2', 'Port      Vlan    Speed', 'gi4       10      1000', 'gi5')],
+        lines('Unit3', 'Port      Vlan    Speed', 'gi7', 'gi8       40      1000'), ['Unit1', 'Unit2', 'Unit3']],
+    ['a one-word row of a second table', [lines('Port      Vlan    Speed', 'gi1', 'gi2       10      1000', 'gi3       20      100', '', 'Vlan   Ports', '10     gi2', '20', '30     gi3')],
+        lines('Port      Vlan    Speed', 'gi7', 'gi8       40      1000', '', 'Vlan   Ports', '40     gi8', '50'), ['20', '50']],
+    ['an uptime block after the table', [lines('Port      Vlan    Speed', 'gi1', 'gi2       10      1000')],
+        lines('Port      Vlan    Speed', 'gi8       40      1000', '', 'Uptime', '5d3h'), ['5d3h']],
+];
+for (const [what, texts, unseen, outside] of OUTSIDE) {
+    test(`#875 review r901b: ${what} is never read as a row of a table that starts with a one-word row`, withEngine(async (t, bridge) => {
+        const samples = named(texts);
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await check(bridge, samples, tpl);
+        assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
+        for (const text of [...texts, unseen]) {
+            const { recs, unmatched } = await parse(bridge, tpl, text);
+            const ls = text.split('\n');
+            for (const o of outside) {
+                const at = ls.indexOf(o) + 1;
+                if (!at) continue;
+                assert.ok(!recs.some(x => x.port === o), `${o} read as a port\n${tpl}\n${JSON.stringify(recs)}`);
+                assert.ok(recs.some(x => Object.values(x).map(String).includes(o)) || unmatched.includes(at),
+                    `${o} lost silently\n${tpl}\n${JSON.stringify(recs)} ${JSON.stringify(unmatched)}`);
+            }
+        }
+    }));
+}
+
+test('#875 review r901b: ports with no description, over a second table of one-word rows ("Ch  Description" over Pq1…Pq8), are never read as that table\'s rows', withEngine(async (t, bridge) => {
+    const text = lines(
+        'Port      Description',
+        '-------   -----------',
+        'ze1       lab-a',
+        'ze2       printer',
+        'ze3',
+        'ze4',
+        'ze5       camera',
+        'ze6',
+        'ze7       socket_4/2',
+        'ze8       ap',
+        'ze9       socket_1/7',
+        'ze10      uplink',
+        '',
+        'Ch        Description',
+        '-------   -----------',
+        ...[1, 2, 3, 4, 5, 6, 7, 8].map(i => 'Pq' + i),
+    );
+    const samples = named([text]);
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
+    const { recs, unmatched } = await parse(bridge, tpl, text);
+    assert.deepEqual(unmatched, [], tpl);
+    for (const p of ['ze3', 'ze4', 'ze6']) {
+        assert.ok(!recs.some(x => x.ch === p), `${p} read as a Ch\n${tpl}\n${JSON.stringify(recs)}`);
+        assert.ok(recs.some(x => Object.values(x).includes(p)), `${p} lost\n${tpl}\n${JSON.stringify(recs)}`);
+    }
 }));
