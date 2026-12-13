@@ -1,0 +1,6 @@
+module: ex-tree
+  +--rw system
+     +--rw (transport)
+        +--:(tcp)
+           +--rw tcp-port?    uint16
+           +--rw keepalive?   boolean

@@ -1,0 +1,17 @@
+module: cisco-nx-os-show-interface-brief
+  +--ro show-interface-brief
+     +--ro hostname           string
+     +--ro mac_addr           mac-address
+     +--ro TABLE_interface
+        +--ro ROW_interface* []
+           +--ro admin_up          boolean
+           +--ro eth_mtu           uint32
+           +--ro interface         string
+           +--ro ip_addr?          ipv4-address
+           +--ro portmode?         string
+           +--ro ratemode?         string
+           +--ro speed             string
+           +--ro state             string
+           +--ro state_rsn_desc?   string
+           +--ro type?             string
+           +--ro vlan?             string

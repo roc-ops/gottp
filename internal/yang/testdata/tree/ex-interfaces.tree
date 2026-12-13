@@ -1,0 +1,16 @@
+module: ex-interfaces
+  +--rw interfaces
+     +--rw interface* [name]
+        +--rw name      -> ../config/name
+        +--rw config
+        |  +--rw name?   string
+        |  +--rw mtu?    uint16
+        +--ro state
+           +--ro name?          string
+           +--ro mtu?           uint16
+           +--ro oper-status?   enumeration
+           +--ro address?       ext:ipv4-address
+           +--ro counters
+              +--ro in-octets?    ext:counter64
+              +--ro out-octets?   ext:counter64
+              +--ro in-errors?    ext:counter64

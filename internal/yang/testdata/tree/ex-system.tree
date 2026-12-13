@@ -1,0 +1,5 @@
+module: ex-system
+  +--ro system
+     +--ro clock* [timezone]
+        +--ro timezone      string
+        +--ro utc-offset?   int16
