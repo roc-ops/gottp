@@ -34,7 +34,9 @@ const exampleLibrary = "../editor/testdata/example-library"
 // here, as the library predates the records that could prove more. And
 // (#470): an empty (0-byte) sample parses to [] as in Python TTP, so the
 // v1 edge library's core-2 sample has [] as its approved output in place
-// of [{}].
+// of [{}]. And (#868): every check result carries warning_count and
+// passed_with_warnings, and the test result its warning counts and
+// passed_with_warnings, all 0 or false here.
 const exampleGolden = "testdata/example-library.golden.json"
 
 // v1EdgeLibrary is a library of single-command parsers with a sample

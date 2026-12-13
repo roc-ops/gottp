@@ -66,8 +66,9 @@ var commands = []command{
 	{"sample", "add [flags] <parser> <file>", "add a sample to a parser and show what the sample guard finds in it (a person step)", runSample},
 	{"schema", "infer [flags] <parser> | bind [flags] <parser> <module>... | rename-modules [flags]", "infer a parser's schema.yang and write its template's yang= binding; bind a parser to a standard YANG model instead; give commands' schemas version-free module names", runSchema},
 	{"stamp", "[--library <dir>] [--dry-run] [--yang-dir <dir>] [<path>...]", "re-stamp the gottp version on the selected parsers, only if every test passes unchanged (a person step)", runStamp},
-	{"test", "[--library <dir>] [--reports <file>] [--yang-dir <dir>] [<path>...]", "check every test case of the library, or of the platform, software version and parser folders named; writes nothing but --reports", runTest},
+	{"test", "[--library <dir>] [--reports <file>] [--strict] [--yang-dir <dir>] [<path>...]", "check every test case of the library, or of the platform, software version and parser folders named; writes nothing but --reports", runTest},
 	{"version", "", "show the gottp version", runVersion},
+	{"yang", "tree [flags] <module file> | <module>[@<revision>]", "print a YANG module's RFC 8340 tree (the `pyang -f tree` layout), or one schema node path of it; writes nothing", runYANG},
 	{"zip", "export [flags] | import <file.zip> --into <dir>", "export the library as a deterministic zip through the sample guard, or import one into a new folder (person steps)", runZip},
 }
 

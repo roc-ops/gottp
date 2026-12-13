@@ -812,7 +812,12 @@
                             class: 'lib-label',
                             title: `${r.path}: ${r.published ? `published ${r.published}; it never changes` : 'draft (no date until a bundle export records one)'}`,
                         },
-                        el('span', { text: `Revision ${r.number}` }),
+                        el('button', {
+                            class: 'lib-label lib-template-button',
+                            text: `Revision ${r.number}`,
+                            title: `View ${r.path}: its YANG tree and source`,
+                            onclick: () => this.viewYANG(r.path),
+                        }),
                         el('span', { class: 'lib-muted', text: ` ${r.published ? `· published ${r.published}` : '· draft'} · ${Tree.usersText(r.users)}` }))));
                     const versions = c.versions.map(v => {
                         const entry = v.parser && byPath.get(v.parser);
@@ -846,6 +851,19 @@
                     el('ul', {},
                         group('Commands', 'lib-commands', cmds),
                         group('Version lists', 'lib-lists', lists))));
+            }
+            // The library's yang/ folder: the standard modules it stores.
+            const modules = this.files ? [...this.files.keys()].filter(isLibraryModule).sort() : [];
+            if (modules.length) {
+                tree.append(el('li', { class: 'lib-node lib-platform lib-yang-folder' },
+                    el('div', { class: 'lib-label', text: 'yang/', title: 'The standard YANG modules the library stores' }),
+                    el('ul', {}, ...modules.map(p => el('li', { class: 'lib-node lib-yang-module' },
+                        el('button', {
+                            class: 'lib-label lib-template-button',
+                            text: p.slice(5),
+                            title: `View ${p}: its YANG tree and source`,
+                            onclick: () => this.viewYANG(p),
+                        }))))));
             }
         }
 
@@ -1442,7 +1460,7 @@
                 this.ui.diff.replaceChildren(el('div', { class: 'lib-muted', text: 'No sample: nothing to compare.' }));
                 this.setMarkers(c.failures, c.warnings);
                 this.app.setLibraryCompare(null, null);
-                this.showVerdict(entry, verdictKind(verdictOf(c)), this.verdictHead(verdictOf(c), hasSchema));
+                this.showVerdict(entry, verdictKind(verdictOf(c)), this.verdictHead(verdictOf(c), hasSchema, undefined, c.warnings));
                 return;
             }
             const s = entry.samples.find(x => x.name === this.sample);
@@ -1478,7 +1496,7 @@
             if (problem !== null) {
                 box.prepend(el('div', { class: 'lib-warn-item', text: `Read-only: ${problem}. The engine parses the file's own bytes; edit it outside the editor.` }));
             }
-            this.showVerdict(entry, r.passed ? 'pass' : 'fail', this.verdictHead(r.passed ? 'pass' : 'fail', hasSchema, r));
+            this.showVerdict(entry, r.passed ? 'pass' : 'fail', this.verdictHead(r.passed ? 'pass' : 'fail', hasSchema, r, r.warnings));
             // The compare is the engine's too: the saved state's check
             // result. It goes in the Output pane's Diff tab.
             const check = this.checks.get(entry.parser.path);
@@ -1577,17 +1595,22 @@
             this.app.setLibraryVerdict({ kind: 'fail', text: `Engine error: ${res.error}` });
         }
 
-        /** verdictHead is the verdict's headline, in the Library panel and the status bar. */
-        verdictHead(verdict, hasSchema, parse) {
+        /**
+         * verdictHead is the verdict's headline, in the Library panel and
+         * the status bar. A pass with gate 1 warnings says how many notes
+         * it has (#867): they passed, and the Notes tab lists them.
+         */
+        verdictHead(verdict, hasSchema, parse, warnings) {
             // Gate 2 applies only to a parser with schema.yang.
             const passes = hasSchema ? 'Gate 1 and gate 2 pass' : 'Gate 1 passes (no schema.yang, so no gate 2)';
             const head = verdict === 'pass' ? passes : verdict === 'unapproved' ? 'Unapproved samples' : 'Fails';
-            return parse ? `${head} on ${parse.sample.sample}` : head;
+            const n = verdict === 'pass' && Array.isArray(warnings) ? warnings.length : 0;
+            return (parse ? `${head} on ${parse.sample.sample}` : head) + (n ? `, ${n} note${n === 1 ? '' : 's'}` : '');
         }
 
         renderFailures(failures, warnings, verdict, hasSchema, parse) {
             const wrap = el('div');
-            wrap.append(el('div', { class: `lib-verdict lib-${verdict}`, text: this.verdictHead(verdict, hasSchema, parse) }));
+            wrap.append(el('div', { class: `lib-verdict lib-${verdict}`, text: this.verdictHead(verdict, hasSchema, parse, warnings) }));
             const ul = el('ul', { class: 'lib-failures' });
             for (const f of failures) {
                 ul.append(this.failureItem(f, 'FAIL'));
@@ -2156,7 +2179,13 @@
                 const o = others(r.users);
                 box.append(el('div', { class: 'lib-uses', title: r.path },
                     el('span', { text: `and schema revision ${r.number}${r.published ? ` (published ${r.published}: a change is the next number)` : ' (draft)'}` }),
-                    el('span', { class: o.length ? 'lib-shared' : '', text: o.length ? `, shared with ${o.join(', ')}` : '' })));
+                    el('span', { class: o.length ? 'lib-shared' : '', text: o.length ? `, shared with ${o.join(', ')}` : '' }),
+                    el('button', {
+                        class: 'lib-mini-button',
+                        text: 'View schema',
+                        title: `View ${r.path}: its YANG tree (the nodes this template binds marked) and source`,
+                        onclick: () => this.viewYANG(r.path),
+                    })));
             }
             if (isBound(entry)) {
                 box.append(this.renderBinding(entry));
@@ -2193,6 +2222,14 @@
                     title: 'Load a folder of <module>@<revision>.yang files into memory for the checks: only a copy with the pinned sha256 is used, and nothing of it is saved to the library or exported',
                     onclick: () => this.loadModuleFolder(),
                 }));
+            for (const m of entry.binding) {
+                box.append(el('button', {
+                    class: 'lib-mini-button',
+                    text: `View ${m.name}`,
+                    title: `View ${m.name}@${m.revision}: its YANG tree (the nodes this template binds marked) and source`,
+                    onclick: () => this.viewYANG(`yang/${m.name}@${m.revision}.yang`, `${m.name}@${m.revision}.yang`),
+                }));
+            }
             if (loaded.length) {
                 box.append(el('button', {
                     class: 'lib-mini-button',
@@ -2202,6 +2239,23 @@
                 }));
             }
             return box;
+        }
+
+        /**
+         * viewYANG opens the YANG viewer (#870) on a library file (a schema
+         * revision, a module of the yang/ folder) or, when the library
+         * doesn't hold it, on moduleFile of the loaded module folder.
+         */
+        viewYANG(path, moduleFile) {
+            let text = this.fileText(path);
+            if (text === null && moduleFile && wasmBridge.modules && wasmBridge.modules[moduleFile]) {
+                text = dec(wasmBridge.modules[moduleFile]);
+            }
+            if (text === null) {
+                this.notify(`${moduleFile || path} isn't in the library${moduleFile ? ' nor in a loaded module folder: Load module folder… to view it' : ''}`, 'warning');
+                return;
+            }
+            this.app.openYANGViewer(moduleFile || path, text);
         }
 
         /**
@@ -2576,7 +2630,7 @@
                 }
                 monaco.editor.setModelMarkers(im, 'gottp-guard', marks);
             }
-            // The findings are Problems rows too, with Accept and Anonymize.
+            // The findings are Notes rows too, with Accept and Anonymize.
             this.app.setGuardProblems(findings, input === undefined ? this.sample : input);
             const what = input !== undefined && this.current && isMultiInput(this.current) ? 'this capture' : 'this sample';
             const line = this.ui.guardLine;
@@ -2965,7 +3019,7 @@
             if (n === 0) {
                 return '';
             }
-            return ` The sample guard finds ${n} value${n === 1 ? '' : 's'} in the new files: accept or anonymize ${n === 1 ? 'it' : 'them'} (Problems) before the library leaves this machine.`;
+            return ` The sample guard finds ${n} value${n === 1 ? '' : 's'} in the new files: accept or anonymize ${n === 1 ? 'it' : 'them'} (Notes) before the library leaves this machine.`;
         }
 
         /**

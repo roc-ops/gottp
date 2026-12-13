@@ -1,0 +1,3 @@
+submodule: ex-tree-shapes-a (belongs-to ex-tree-shapes)
+  +--rw parts
+     +--rw first?   string

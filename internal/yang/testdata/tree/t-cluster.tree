@@ -1,0 +1,124 @@
+module: t-cluster
+  +--rw top
+  |  +--rw item* [id]
+  |     +--rw id            uint8
+  |     +--rw name?         string
+  |     +--rw np
+  |     |  +--rw m       string
+  |     |  +--rw deep
+  |     |     +--rw d    string
+  |     +--rw pres!
+  |     |  +--rw m    string
+  |     +--rw w
+  |     |  +--rw m    string
+  |     +--rw ff {f}?
+  |     |  +--rw m    string
+  |     +--rw wm            string
+  |     +--rw gp
+  |     |  +--rw m    string
+  |     +--rw gw
+  |     |  +--rw m    string
+  |     +--rw gf {f}?
+  |     |  +--rw m    string
+  |     +--rw (ch)?
+  |     |  +--:(a)
+  |     |  |  +--rw a1?     string
+  |     |  |  +--rw ca
+  |     |  |     +--rw m    string
+  |     |  +--:(b)
+  |     |     +--rw b1?     string
+  |     +--ro st
+  |     |  +--ro m    string
+  |     +--rw sub* [k]
+  |     |  +--rw k    string
+  |     +--rw tags*         string
+  |     +--ro cnt* []
+  |     |  +--ro v?   string
+  |     +--rw u?            union
+  |     +--rw gc!
+  |     |  +--rw m    string
+  |     +--rw r2
+  |     |  +--rw rc
+  |     |     +--rw gm?   string
+  |     +--rw r3
+  |     |  +--rw gc {f}?
+  |     |     +--rw m    string
+  |     +--rw q1
+  |     |  +--rw ll*   string
+  |     +--rw q2
+  |     |  +--rw outer
+  |     |     +--rw inner!
+  |     |        +--rw m    string
+  |     +--rw q3
+  |     |  +--rw outer
+  |     |     +--rw inner
+  |     |        +--rw m?   string
+  |     +--rw q4!
+  |     |  +--rw ll*   string
+  |     +--rw r4!
+  |     |  +--rw gm    string
+  |     +--rw r5!
+  |     |  +--rw gm?   string
+  |     +--rw r6
+  |     |  +--rw (c2)?
+  |     |     +--:(x)
+  |     |     |  +--rw x?   string
+  |     |     +--:(y)
+  |     |        +--rw y?   string
+  |     +--rw r7
+  |     |  +--rw ml* [k] {f}?
+  |     |     +--rw k    string
+  |     +--rw r8
+  |     |  +--rw (c3)?
+  |     |     +--:(s)
+  |     |     |  +--rw s
+  |     |     |     +--rw a?   string
+  |     |     +--:(t)
+  |     |        +--rw t?   string
+  |     +--rw type?         identityref
+  |     +--rw eth
+  |     |  +--rw m    string
+  |     +--rw n?            uint8
+  |     +--rw big
+  |     |  +--rw m    string
+  |     +--rw pw
+  |     |  +--rw m    string
+  |     +--rw up
+  |     |  +--rw m    string
+  |     +--rw (wc)?
+  |     |  +--:(wca)
+  |     |  |  +--rw wca1?   string
+  |     |  +--:(wcb)
+  |     |     +--rw wcb1?   string
+  |     +--rw (sc)?
+  |     |  +--:(scl)
+  |     |  |  +--rw scl?    string
+  |     |  +--:(scm)
+  |     |     +--rw scm?    string
+  |     +--rw dc
+  |     |  +--rw c1?   string
+  |     |  +--rw c2?   string
+  |     |  +--rw dl*   string
+  |     |  +--rw dm*   string
+  |     |  +--rw dk* [k]
+  |     |     +--rw k    string
+  |     +--rw mx?           uint8
+  |     +--rw mc
+  |     |  +--rw lo?   uint8
+  |     |  +--rw hi?   uint8
+  |     +--rw mv*           uint8
+  |     +--rw mn?           string
+  |     +--rw lu* [k]
+  |     |  +--rw k    union
+  |     +--rw uq* [k]
+  |     |  +--rw k    string
+  |     |  +--rw a?   string
+  |     |  +--rw b
+  |     |     +--rw c?   string
+  |     +--rw aw
+  |     |  +--rw m    string
+  |     +--rw ap
+  |        +--rw m    string
+  +--rw lims!
+     +--rw lim* [id]
+        +--rw id    uint8

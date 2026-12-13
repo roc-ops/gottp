@@ -2018,9 +2018,108 @@ class GottpEditor {
         SafeDOM.renderRemovableList(list, modules.map(name => ({
             name,
             detail: `${this.state.yangModules[name].length} bytes`,
-        })), name => this.removeYANGModule(name), 'No YANG modules loaded');
+        })), name => this.removeYANGModule(name), 'No YANG modules loaded',
+        name => this.openYANGViewer(name, this.state.yangModules[name]));
+    }
+
+    /**
+     * yangViewerModules is every YANG module text the editor holds, for
+     * the imports and includes of a module the viewer shows: the library's
+     * yang/ folder, a loaded module folder, then the YANG modules list
+     * (keyed by module name or file name).
+     */
+    yangViewerModules() {
+        const out = {};
+        const dec = b => new TextDecoder().decode(b);
+        const files = this.library && this.library.files;
+        if (files) {
+            for (const [p, b] of files) {
+                if (/^yang\/[^/]+\.yang$/.test(p)) {
+                    out[p.slice(5)] = dec(b);
+                }
+            }
+        }
+        for (const [n, b] of Object.entries(wasmBridge.modules || {})) {
+            if (!(n in out)) {
+                out[n] = dec(b);
+            }
+        }
+        for (const [n, text] of Object.entries(this.state.yangModules || {})) {
+            if (!(n in out)) {
+                out[n] = text;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * openYANGViewer shows a YANG module read-only (#870): its RFC 8340
+     * tree (collapsible, each node's details, a search), its highlighted
+     * source, and the tree as `gottp yang tree` prints it. A node the
+     * open template binds (yang=) links to its group.
+     */
+    async openYANGViewer(title, content) {
+        const body = document.getElementById('yang-viewer-body');
+        document.getElementById('yang-viewer-title').textContent = title;
+        body.textContent = 'Building the tree…';
+        this.showModal('yang-viewer-modal');
+        const modules = this.yangViewerModules();
+        let r;
+        try {
+            r = await wasmBridge.yangTree(content, modules);
+        } catch (err) {
+            body.textContent = `The tree can't be built: ${err.message}`;
+            return;
+        }
+        // The texts the Source tab shows, by module name: the ones the
+        // tree was built from (an import's revision, not always the latest).
+        const sources = Object.assign({}, r.sources || {});
+        sources[r.tree.module] = content;
+        const template = templateEditor ? templateEditor.getValue() : '';
+        const links = YANGViewer.templateLinks(template);
+        YANGViewer.render(body, {
+            tree: r.tree,
+            text: r.text,
+            sources,
+            links,
+            bindings: await this.yangViewerBindings([...links.keys()]),
+            onLink: (l) => {
+                this.closeModal('yang-viewer-modal');
+                if (templateEditor) {
+                    templateEditor.revealLineInCenter(l.line);
+                    templateEditor.setPosition({ lineNumber: l.line, column: 1 });
+                    templateEditor.focus();
+                }
+            },
+        });
     }
     
+    /**
+     * yangViewerBindings asks the engine what each of the open template's
+     * yang= paths binds, over the modules the template's check uses (#883):
+     * a library parser's gate 2 modules, else the YANG modules list. The
+     * viewer links only these; on an error, nothing is linked.
+     */
+    async yangViewerBindings(paths) {
+        if (!paths.length) {
+            return null;
+        }
+        try {
+            if (this.library && this.library.isOpen()) {
+                const entry = this.library.current;
+                if (!entry) {
+                    return null;
+                }
+                const res = await wasmBridge.engineYANGBindings(this.library.parserFiles(entry), entry.parser.path, paths);
+                return res.error ? null : res.result.bindings;
+            }
+            return (await wasmBridge.yangBindings(paths, this.state.yangModules)).bindings;
+        } catch (err) {
+            console.warn('YANG viewer: the template\'s bindings can\'t be resolved:', err);
+            return null;
+        }
+    }
+
     removeYANGModule(moduleName) {
         delete this.state.yangModules[moduleName];
         this.updateYANGModulesList();
@@ -2203,9 +2302,11 @@ class GottpEditor {
             sourceMapsCheckbox.checked = this.state.sourceMapsEnabled;
             sourceMapsCheckbox.addEventListener('change', (e) => {
                 this.state.sourceMapsEnabled = e.target.checked;
-                const hint = document.getElementById('problems-hint');
-                if (hint) {
-                    hint.hidden = e.target.checked;
+                for (const id of ['problems-hint', 'notes-hint']) {
+                    const hint = document.getElementById(id);
+                    if (hint) {
+                        hint.hidden = e.target.checked;
+                    }
                 }
                 const colorControls = document.getElementById('source-map-color-controls');
                 if (colorControls) {
@@ -2497,24 +2598,35 @@ class GottpEditor {
 
     /**
      * renderProblems lists every problem (EditorProblems.collectProblems)
-     * in the Problems tab, with the tab's badge (errors and warnings, red
-     * with any error), and updates the status bar and the Output markers.
+     * in the Problems tab or the Notes tab (EditorProblems.blocks, #867),
+     * each with its badge (Problems: red with any error, else amber;
+     * Notes: neutral), and updates the status bar and the Output markers,
+     * which go on every row, whichever tab lists it.
      */
     renderProblems() {
         const P = EditorProblems;
         this.problems = P.collectProblems(this.problemSources);
-        const counts = P.problemCounts(this.problems);
+        const tabs = P.splitProblems(this.problems);
+        const counts = P.problemCounts(tabs.problems);
         const $ = id => document.getElementById(id);
         const badge = $('problems-badge');
         if (badge) {
-            const n = counts.errors + counts.warnings;
+            const n = tabs.problems.length;
             badge.hidden = n === 0;
             badge.textContent = String(n);
             badge.classList.toggle('badge-error', counts.errors > 0);
         }
-        const hint = $('problems-hint');
-        if (hint) {
-            hint.hidden = !!this.state.sourceMapsEnabled;
+        const notesBadge = $('notes-badge');
+        if (notesBadge) {
+            notesBadge.hidden = tabs.notes.length === 0;
+            notesBadge.textContent = String(tabs.notes.length);
+        }
+        // Source maps off: neither tab's rows have input locations.
+        for (const id of ['problems-hint', 'notes-hint']) {
+            const hint = $(id);
+            if (hint) {
+                hint.hidden = !!this.state.sourceMapsEnabled;
+            }
         }
         const note = $('problems-note');
         if (note) {
@@ -2527,18 +2639,22 @@ class GottpEditor {
             um.hidden = unmatched === 0;
             um.textContent = `${unmatched} unmatched line${unmatched === 1 ? '' : 's'}`;
         }
-        const empty = $('problems-empty');
-        if (empty) {
-            empty.hidden = this.problems.length > 0;
+        for (const [tab, rows] of [['problems', tabs.problems], ['notes', tabs.notes]]) {
+            const empty = $(`${tab}-empty`);
+            if (empty) {
+                empty.hidden = rows.length > 0;
+            }
         }
-        const list = $('problems-list');
-        if (list) {
-            // With 2+ inputs, each row names its input (#566), and with
-            // an input of several samples, its sample (#585).
-            const hc = this.inputHintContext();
-            this.problemChipNames = hc.names;
-            this.problemChipSamples = hc.sampleCounts;
-            list.replaceChildren(...this.problems.map(p => this.problemRow(p)));
+        // With 2+ inputs, each row names its input (#566), and with an
+        // input of several samples, its sample (#585).
+        const hc = this.inputHintContext();
+        this.problemChipNames = hc.names;
+        this.problemChipSamples = hc.sampleCounts;
+        for (const [tab, rows] of [['problems', tabs.problems], ['notes', tabs.notes]]) {
+            const list = $(`${tab}-list`);
+            if (list) {
+                list.replaceChildren(...rows.map(p => this.problemRow(p)));
+            }
         }
         if (typeof this.updateStatusBar === 'function') {
             this.updateStatusBar();
@@ -2546,7 +2662,7 @@ class GottpEditor {
         this.renderOutputMarkers();
     }
 
-    /** problemRow is one row of the Problems tab: text only, never HTML. */
+    /** problemRow is one row of the Problems or Notes tab: text only, never HTML. */
     problemRow(p) {
         const li = document.createElement('li');
         li.className = 'problem-item';
@@ -2746,7 +2862,7 @@ class GottpEditor {
      * null. note ({short, text}, or null) is the verdict's schema note
      * (#494): the template binds yang= paths with no schema, saved or
      * bound. A mark and a tooltip on the status bar, and an info row in
-     * Problems.
+     * Notes.
      */
     setLibraryVerdict(v) {
         this.libraryVerdict = v || null;
@@ -2761,26 +2877,32 @@ class GottpEditor {
     }
 
     /**
-     * updateStatusBar shows the library verdict, the problem count
-     * (errors and warnings: red with an error, amber with warnings only),
-     * and the number of inputs. Timing is updateOutputStats'.
+     * updateStatusBar shows the library verdict, the problem count (the
+     * Problems tab's rows: red with an error, amber with warnings only),
+     * the Notes tab's count, never coloured, and the number of inputs. Timing is updateOutputStats'.
      */
     updateStatusBar() {
         const $ = id => document.getElementById(id);
+        const tabs = EditorProblems.splitProblems(this.problems);
+        // Both buttons open showProblems' tab, and their titles say which.
+        const shows = this.statusBarTab() === 'notes' ? 'the notes' : 'the problems';
         const verdict = $('status-verdict');
         if (verdict) {
             const v = this.libraryVerdict;
             verdict.hidden = !v;
             verdict.className = 'status-item status-button' + (v ? ` status-${v.kind}` : '');
             verdict.textContent = v ? `● ${v.text}${v.note ? ` (${v.note.short})` : ''}` : '';
-            verdict.title = v ? `${v.text}: show the problems${v.note ? `\n${v.note.text}` : ''}` : '';
+            verdict.title = v ? `${v.text}: show ${shows}${v.note ? `\n${v.note.text}` : ''}` : '';
         }
-        const counts = EditorProblems.problemCounts(this.problems);
-        const n = counts.errors + counts.warnings;
+        const counts = EditorProblems.problemCounts(tabs.problems);
+        const n = tabs.problems.length;
+        const k = tabs.notes.length;
         const problems = $('status-problems');
         if (problems) {
-            problems.className = 'status-item status-button' + (counts.errors ? ' status-error' : counts.warnings ? ' status-warning' : '');
-            problems.textContent = n === 0 ? 'No problems' : `● ${n} problem${n === 1 ? '' : 's'}`;
+            // The notes passed: they never colour it.
+            problems.className = 'status-item status-button' + (counts.errors ? ' status-error' : n ? ' status-warning' : '');
+            problems.title = `Show ${shows}`;
+            problems.textContent = (n === 0 ? 'No problems' : `● ${n} problem${n === 1 ? '' : 's'}`) + (k ? `, ${k} note${k === 1 ? '' : 's'}` : '');
         }
         const inputs = $('status-inputs');
         if (inputs) {
@@ -3268,10 +3390,20 @@ class GottpEditor {
         this.buildInputNavigation();
     }
 
-    /** showProblems selects the Problems tab, expanding Output if it is collapsed. */
-    showProblems() {
+    /**
+     * showProblems selects tab ('problems' or 'notes'), expanding Output if
+     * it is collapsed. With no tab (the status bar), the Problems tab, or
+     * the Notes tab when there are notes and no problems.
+     */
+    showProblems(tab) {
         this.expandPane('output');
-        this.outputTabs.select('problems');
+        this.outputTabs.select(tab === 'problems' || tab === 'notes' ? tab : this.statusBarTab());
+    }
+
+    /** statusBarTab is the tab the status bar opens: Problems, or Notes when there are notes and no problems. */
+    statusBarTab() {
+        const tabs = EditorProblems.splitProblems(this.problems);
+        return tabs.problems.length === 0 && tabs.notes.length > 0 ? 'notes' : 'problems';
     }
 
     expandPane(id) {

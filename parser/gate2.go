@@ -121,6 +121,10 @@ type engineRun struct {
 	info           *templateInfo
 	module         string
 	mods           *gottp.YANGModules
+	// bindsModule says whether a yang= binding may name module mod: the
+	// one module-name rule gate 2 holds every binding to (bindable), set
+	// with mods.
+	bindsModule func(mod string) bool
 	// schemaFailures are gate 2 failures of the schema and template
 	// alone; with any, gate 2 doesn't validate the samples.
 	schemaFailures []Failure
@@ -142,6 +146,37 @@ func (r *engineRun) stamp(fs []Failure) {
 		r.fingerprints = newFingerprinter(r.p, r.info)
 	}
 	r.fingerprints.stamp(fs)
+}
+
+// SchemaModules returns the YANG modules gate 2 checks the template's
+// yang= bindings against: the schema, the bundle's files or the bound
+// standard modules (name to text). It is nil when the parser has none
+// gate 2 can load. binds reports whether gate 2 lets a yang= value name
+// its module (the text before its first ":"): it is exactly the rule gate
+// 2 refuses a binding by with schema-binding, before it resolves any
+// path, so a value binds refuses is never resolved. With no modules,
+// binds refuses every value.
+func (p *Parser) SchemaModules() (modules map[string]string, binds func(yang string) bool) {
+	r := p.prepare()
+	if r.mods == nil {
+		return nil, func(string) bool { return false }
+	}
+	out := make(map[string]string, len(r.mods.Modules))
+	for k, v := range r.mods.Modules {
+		out[k] = v
+	}
+	return out, func(v string) bool {
+		_, ok := r.bindable(v)
+		return ok
+	}
+}
+
+// bindable cuts the module a yang= value v names (the text before its
+// first ":", all of v when it has none) and says whether gate 2 lets a
+// binding name it.
+func (r *engineRun) bindable(v string) (mod string, ok bool) {
+	mod, _, _ = strings.Cut(v, ":")
+	return mod, r.bindsModule != nil && r.bindsModule(mod)
 }
 
 func (p *Parser) prepare() *engineRun {
@@ -189,13 +224,14 @@ func (p *Parser) prepare() *engineRun {
 		return r
 	}
 	r.mods = &gottp.YANGModules{Modules: map[string]string{name: string(p.Schema)}}
+	r.bindsModule = func(mod string) bool { return mod == name }
 	if r.info == nil {
 		return r
 	}
 	bound := false
 	for _, b := range r.bindings() {
-		mod, _, _ := strings.Cut(b.value, ":")
-		if mod == name {
+		mod, ok := r.bindable(b.value)
+		if ok {
 			bound = true
 			continue
 		}

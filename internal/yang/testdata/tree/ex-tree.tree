@@ -1,0 +1,66 @@
+module: ex-tree
+  +--rw sub-data
+  |  +--rw v?   tt:percent
+  +--rw system
+  |  +--rw hostname           string
+  |  +--rw load?              tt:percent
+  |  +--rw dns*               string
+  |  +--rw tls!
+  |  |  +--rw cert?   string
+  |  +--rw server* [name proto]
+  |  |  +--rw name      string
+  |  |  +--rw proto     uint16
+  |  |  +--rw addr?     string
+  |  |  x--rw old?      string
+  |  |  o--rw older?    string
+  |  |  +--rw fancy?    empty {fancy}?
+  |  |  +--rw ip        string
+  |  |  +--rw port      uint16
+  |  |  +--rw label?    string
+  |  |  +--rw weight?   int32
+  |  +--rw (transport)
+  |  |  +--:(udp)
+  |  |  |  +--rw udp?         empty
+  |  |  +--:(tcp)
+  |  |  |  +--rw tcp-port?    uint16
+  |  |  |  +--rw keepalive?   boolean
+  |  |  +--:(sctp)
+  |  |     +--rw sctp
+  |  |        +--rw streams?   uint8
+  |  +--rw (log)?
+  |  |  +--:(syslog)
+  |  |     +--rw syslog?      string
+  |  +--rw kind?              identityref
+  |  +--rw server-ref?        -> ../server/name
+  |  +--rw global-ref?        -> /tt:global/name
+  |  +--rw blob?              <anydata>
+  |  +--rw raw                <anyxml>
+  |  +--rw checked?           string
+  |  +---x restart
+  |  |  +---w input
+  |  |  |  +---w delay?   uint32
+  |  |  +--ro output
+  |  |     +--ro ok?   boolean
+  |  +--rw location?          string
+  +--ro state
+     +--ro uptime?   uint64
+     +--ro peer* []
+        +--ro addr?   string
+
+  augment /tt:global:
+    +--rw extra?   string {fancy}?
+    +--rw more {fancy}?
+       +--rw x?   int8
+
+  rpcs:
+    +---x reset
+    |  +---w input
+    |     +---w mode    string
+    +---x ping
+    +---x status
+       +--ro output
+          +--ro up?   boolean
+
+  notifications:
+    +---n alarm
+       +--ro severity?   uint8

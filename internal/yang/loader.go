@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/openconfig/goyang/pkg/yang"
 )
 
 // LoadModuleFromFile loads a YANG module from a file path
@@ -106,4 +108,51 @@ func ExtractImports(content string) []string {
 		}
 	}
 	return imports
+}
+
+// ModuleRevision returns the latest revision date the module or submodule
+// in YANG content states (its own revision statements, read with goyang's
+// statement parser: on one line, never a description's or a comment's
+// text), or "" when it states none or doesn't parse.
+func ModuleRevision(content string) string {
+	stmts, err := yang.Parse(content, "")
+	if err != nil {
+		return ""
+	}
+	latest := ""
+	for _, top := range stmts {
+		if top.Keyword != "module" && top.Keyword != "submodule" {
+			continue
+		}
+		for _, st := range top.SubStatements() {
+			if st.Keyword == "revision" && st.Argument > latest {
+				latest = st.Argument
+			}
+		}
+	}
+	return latest
+}
+
+// ModuleCandidate is one text of a module that a lookup may pick: its file
+// revision (from <module>@<revision>.yang, else its revision statements).
+type ModuleCandidate struct {
+	Key      string
+	Revision string
+}
+
+// PickRevision picks among the texts of one module (#870): the one of
+// revision rev when rev is given and there is one, else the latest
+// revision. Of equal revisions, the first candidate wins (the first folder
+// searched). It returns -1 when cands is empty.
+func PickRevision(cands []ModuleCandidate, rev string) int {
+	pick := -1
+	for i, c := range cands {
+		if rev != "" && c.Revision == rev {
+			return i
+		}
+		if pick < 0 || c.Revision > cands[pick].Revision {
+			pick = i
+		}
+	}
+	return pick
 }

@@ -1,0 +1,13 @@
+module: ex-tree
+  +--rw system
+     +--rw server* [name proto]
+        +--rw name      string
+        +--rw proto     uint16
+        +--rw addr?     string
+        x--rw old?      string
+        o--rw older?    string
+        +--rw fancy?    empty {fancy}?
+        +--rw ip        string
+        +--rw port      uint16
+        +--rw label?    string
+        +--rw weight?   int32

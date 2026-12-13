@@ -1,0 +1,5 @@
+module ex-pe {
+  namespace "urn:example:pe";
+  prefix pa;
+  container dev { leaf id { type string; } leaf extra { type string; } }
+}

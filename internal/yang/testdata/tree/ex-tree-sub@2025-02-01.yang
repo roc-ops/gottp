@@ -1,0 +1,18 @@
+submodule ex-tree-sub {
+  yang-version 1.1;
+  belongs-to ex-tree {
+    prefix et;
+  }
+
+  import ex-tree-types {
+    prefix tt;
+  }
+
+  revision 2025-02-01;
+
+  container sub-data {
+    leaf v {
+      type tt:percent;
+    }
+  }
+}

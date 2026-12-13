@@ -1,0 +1,6 @@
+module: ex-tree
+
+  augment /tt:global:
+    +--rw extra?   string {fancy}?
+    +--rw more {fancy}?
+       +--rw x?   int8

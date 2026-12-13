@@ -73,9 +73,10 @@
     /**
      * renderRemovableList fills container with one row per item ({name,
      * detail}): the name and detail as text, and a Remove button that calls
-     * onRemove(name). With no items it shows emptyText.
+     * onRemove(name); with onView, first a View button that calls
+     * onView(name). With no items it shows emptyText.
      */
-    function renderRemovableList(container, items, onRemove, emptyText) {
+    function renderRemovableList(container, items, onRemove, emptyText, onView) {
         const doc = container.ownerDocument;
         const div = (cls, text) => {
             const d = doc.createElement('div');
@@ -98,12 +99,21 @@
             strong.className = 'removable-item-name';
             strong.textContent = item.name;
             head.append(strong, div('removable-item-detail', item.detail));
+            row.append(head);
+            if (onView) {
+                const view = doc.createElement('button');
+                view.className = 'button-secondary removable-item-view';
+                view.type = 'button';
+                view.textContent = 'View';
+                view.addEventListener('click', () => onView(item.name));
+                row.append(view);
+            }
             const button = doc.createElement('button');
             button.className = 'button-secondary removable-item-remove';
             button.type = 'button';
             button.textContent = 'Remove';
             button.addEventListener('click', () => onRemove(item.name));
-            row.append(head, button);
+            row.append(button);
             return row;
         });
         container.replaceChildren(...rows);

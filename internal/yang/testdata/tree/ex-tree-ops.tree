@@ -1,0 +1,17 @@
+module: ex-tree-ops
+  +--rw sys
+     +---x restart
+     +--rw label?        name-t
+     +--rw load?         pct
+     +--rw load2?        pct
+     +--rw (mode)?
+     |  +--:(auto)
+     |     +--rw auto?   boolean
+     +--ro entries* []
+        +--ro v?   string
+
+  rpcs:
+    +---x reset
+    +---x probe
+       +---w input
+          +---w target?   string

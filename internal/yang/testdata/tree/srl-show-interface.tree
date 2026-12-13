@@ -1,0 +1,20 @@
+module: nokia-sr-linux-show-interface
+  +--ro show-interface
+     +--ro router-id      ipv4-address
+     +--ro system-name    string
+     +--ro interfaces* []
+        +--ro admin-state      string
+        +--ro last-change      string
+        +--ro mtu              uint32
+        +--ro name             string
+        +--ro oper-state       string
+        +--ro statistics!
+        |  +--ro in-errors     uint32
+        |  +--ro in-octets     uint32
+        |  +--ro out-octets    uint32
+        +--ro subinterfaces* []
+           +--ro index             uint32
+           +--ro ipv4-addresses*   ipv4-prefix
+           +--ro ipv6-addresses*   ipv6-prefix
+           +--ro oper-state        string
+           +--ro vlan-id?          uint32

@@ -980,6 +980,13 @@ body.resizing .monaco-editor {
     font-size: 12px;
 }
 
+.removable-item-view {
+    padding: 4px 12px;
+    font-size: 12px;
+    margin-left: auto;
+    margin-right: 6px;
+}
+
 .removable-empty {
     color: var(--text-secondary);
     text-align: center;
@@ -1584,7 +1591,7 @@ body:not(.library-open) .library-empty {
 .lib-input-row[hidden] { display: none; }
 .lib-inputs-count { font-size: 11px; }
 
-/* Problems tab (js/problems.js, app.js renderProblems) */
+/* Problems and Notes tabs (js/problems.js, app.js renderProblems) */
 .badge {
     display: inline-block;
     min-width: 16px;
@@ -1603,6 +1610,12 @@ body:not(.library-open) .library-empty {
 
 .badge.badge-error {
     background-color: var(--error-color);
+}
+
+/* The Notes tab's count: passed, so never alarm-coloured (#867). */
+.badge.badge-neutral {
+    background-color: var(--border-color);
+    color: var(--text-primary);
 }
 
 .badge[hidden],
@@ -2213,4 +2226,219 @@ body:not(.library-open) .library-empty {
     align-items: center;
     gap: 6px;
     margin-top: 6px;
+}
+
+/* The YANG viewer (#870, js/yang-viewer.js): Tree, Source and Text tabs. */
+.yv-tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--border-color);
+    margin-bottom: 10px;
+}
+
+.yv-tab {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-secondary);
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.yv-tab.active {
+    color: var(--text-primary);
+    border-bottom-color: var(--accent-color);
+}
+
+.yv-searchbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.yv-search {
+    flex: 1;
+    padding: 6px 8px;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
+.yv-count,
+.yv-muted {
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.yv-split {
+    display: flex;
+    gap: 12px;
+    min-height: 0;
+}
+
+.yv-tree {
+    flex: 3;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    max-height: 60vh;
+    overflow: auto;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 4px 0;
+}
+
+.yv-section {
+    color: var(--text-secondary);
+    padding: 6px 8px 2px;
+}
+
+.yv-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 1px 8px 1px 0;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.yv-row:hover {
+    background: var(--bg-hover);
+}
+
+.yv-row.yv-selected {
+    background: var(--bg-active);
+}
+
+.yv-row.yv-match .yv-name {
+    outline: 1px solid var(--warning-color);
+}
+
+.yv-twisty {
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    width: 16px;
+    padding: 0;
+    cursor: pointer;
+}
+
+.yv-flags,
+.yv-keys,
+.yv-features {
+    color: var(--text-secondary);
+}
+
+/* A keyless list's "[]" (as pyang prints it) is a box in fonts with
+   ligatures. */
+.yv-keys {
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "calt" 0;
+}
+
+.yv-type {
+    color: var(--syntax-keyword);
+}
+
+.yv-bound {
+    font-size: 11px;
+    padding: 0 5px;
+    border-radius: 3px;
+    color: var(--text-on-accent);
+    background: var(--accent-color);
+}
+
+.yv-details {
+    flex: 2;
+    max-height: 60vh;
+    overflow: auto;
+    font-size: 13px;
+}
+
+.yv-details-title {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+
+.yv-props {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 4px 10px;
+    margin: 0 0 10px;
+}
+
+.yv-props dt {
+    color: var(--text-secondary);
+}
+
+.yv-props dd {
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.yv-goto,
+.yv-link {
+    display: block;
+    margin-top: 6px;
+    padding: 4px 10px;
+    font-size: 12px;
+}
+
+.yv-source-head {
+    color: var(--text-secondary);
+    font-size: 12px;
+    margin-bottom: 6px;
+}
+
+.yv-source,
+.yv-text {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    max-height: 65vh;
+    overflow: auto;
+    margin: 0;
+    padding: 6px 0;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
+.yv-text {
+    padding: 6px 10px;
+}
+
+.yv-line {
+    display: block;
+    padding-right: 10px;
+}
+
+.yv-line.yv-current {
+    background: var(--bg-active);
+}
+
+.yv-lineno {
+    display: inline-block;
+    width: 4em;
+    padding-right: 1em;
+    text-align: right;
+    color: var(--text-muted);
+    user-select: none;
+}
+
+.yv-kw {
+    color: var(--syntax-keyword);
+}
+
+.yv-str {
+    color: var(--success-color);
+}
+
+.yv-cmt {
+    color: var(--text-muted);
+    font-style: italic;
 }

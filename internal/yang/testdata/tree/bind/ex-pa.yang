@@ -1,0 +1,5 @@
+module ex-pa {
+  namespace "urn:example:pa";
+  prefix ex;
+  container system { leaf name { type string; } }
+}

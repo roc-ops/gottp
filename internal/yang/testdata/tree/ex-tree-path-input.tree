@@ -1,0 +1,5 @@
+module: ex-tree
+  +--rw system
+     +---x restart
+        +---w input
+           +---w delay?   uint32

@@ -1,0 +1,5 @@
+module: ex-tree-width
+  +--rw top
+     +--rw (ch)?
+        +--:(x)
+           +--rw x1?           string

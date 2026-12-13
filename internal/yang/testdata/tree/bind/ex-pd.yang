@@ -1,0 +1,5 @@
+module ex-pd {
+  namespace "urn:example:pd";
+  prefix pd;
+  container dev { leaf id { type string; } }
+}

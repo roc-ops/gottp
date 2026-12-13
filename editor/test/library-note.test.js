@@ -6,7 +6,7 @@
 // showVerdict, setDraftSchema and schemaBindingChanged) and app.js
 // (GottpEditor's setLibraryVerdict, updateStatusBar, renderProblems and
 // jumpToProblem) run in a vm context on a minimal fake DOM, with a fake app:
-// the Library panel's note, the status bar's mark and tooltip, the Problems
+// the Library panel's note, the status bar's mark and tooltip, the Notes
 // info row and its click, a bind or unbind that runs the verdict once, and
 // a parser switch that doesn't run it again. Run from the repo root:
 //   node --test editor/test/*.test.js
@@ -89,7 +89,7 @@ class FakeNode {
  */
 function load() {
     const ids = {};
-    for (const id of ['status-verdict', 'status-problems', 'status-inputs', 'problems-list', 'problems-badge', 'problems-empty']) {
+    for (const id of ['status-verdict', 'status-problems', 'status-inputs', 'problems-list', 'problems-badge', 'problems-empty', 'notes-list', 'notes-badge', 'notes-empty']) {
         ids[id] = new FakeNode('div');
     }
     const ctx = {
@@ -209,13 +209,15 @@ test('setLibraryVerdict with a note: the status bar mark and tooltip, and an inf
     app.setLibraryVerdict({ kind: 'fail', text: 'Fails on edge-1', note });
     const v = ids['status-verdict'];
     assert.equal(v.textContent, '● Fails on edge-1 (no schema.yang)');
-    assert.equal(v.title, 'Fails on edge-1: show the problems\nThe template binds yang= paths, but the parser has no schema.yang.');
+    // Its only row is the note, so the click opens Notes (#867).
+    assert.equal(v.title, 'Fails on edge-1: show the notes\nThe template binds yang= paths, but the parser has no schema.yang.');
     const rows = noteRows(app);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].severity, 'info');
     assert.equal(rows[0].message, note.text);
-    // The row in the Problems list: clicking it opens the Generate panel.
-    const list = ids['problems-list'];
+    // The row in the Notes list (it blocks nothing, #867): clicking it opens the Generate panel.
+    assert.equal(ids['problems-list'].children.length, 0);
+    const list = ids['notes-list'];
     const buttons = list.find(n => n.className === 'problem-row' && n.find(m => m.textContent === note.text).length > 0);
     assert.equal(buttons.length, 1);
     buttons[0].listeners.click();
@@ -284,4 +286,16 @@ test('with no verdict shown (closed, or an engine error), a re-note does nothing
     assert.equal(lib.runs, 0);
     assert.equal(notes(lib).length, 0);
     assert.equal(app.libraryVerdict, undefined);
+});
+
+test('verdictHead: a pass with gate 1 warnings says how many notes it has (#867); other verdicts are as before', () => {
+    const { lib } = setup();
+    const parse = { sample: { sample: 'edge-1' } };
+    const w = [{ rule: 'allowlist', message: 'm' }, { rule: 'allowlist', message: 'n' }];
+    assert.equal(lib.verdictHead('pass', true, parse, w), 'Gate 1 and gate 2 pass on edge-1, 2 notes');
+    assert.equal(lib.verdictHead('pass', false, undefined, w.slice(1)), 'Gate 1 passes (no schema.yang, so no gate 2), 1 note');
+    assert.equal(lib.verdictHead('pass', true, parse, []), 'Gate 1 and gate 2 pass on edge-1');
+    assert.equal(lib.verdictHead('pass', true, parse), 'Gate 1 and gate 2 pass on edge-1');
+    assert.equal(lib.verdictHead('fail', true, parse, w), 'Fails on edge-1');
+    assert.equal(lib.verdictHead('unapproved', true, undefined, w), 'Unapproved samples');
 });
