@@ -5055,8 +5055,9 @@
 
     // A "|" cell's word that is no number: it holds a character other than
     // a digit or "." (#820, numberedGuard), and is no signed number,
-    // "-3" or "+1.5" (#825 item 2). A lone "-", "10-20" or "1.2.3" is no
-    // number. Written with "|", so in <vars> (PIPE_NO_NUMBER_VAR): "|"
+    // "-3" or "+1.5" (#825 item 2). A lone "-", "10-20", "+x" or "N/A" is
+    // no number; "1.2.3" or "10.0.0.1", only digits and dots, is one, as
+    // before. Written with "|", so in <vars> (PIPE_NO_NUMBER_VAR): "|"
     // can't be written inside re().
     const PIPE_NO_NUMBER = '(?:[^\\s\\x7c]*[^\\s\\x7c\\d.+-][^\\s\\x7c]*|[\\d.+-]+[+-][\\d.+-]*|[+-](?:\\.[\\d.]*|[\\d.]*\\.|[\\d.]*\\.[\\d.]*\\.[\\d.]*)?)';
     const PIPE_NO_NUMBER_RE = new RegExp(`^(?:${PIPE_NO_NUMBER})$`);

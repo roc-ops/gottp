@@ -166,6 +166,17 @@ test('#825.2: a "-" placeholder under a guard column seen only with words is rea
     assert.ok(unmatched.includes(6), JSON.stringify(unmatched) + '\n' + tpl);
 }));
 
+test('#825.2 (kept): under "| -1 | 0 |", words of only digits and dots (1.2.3, an IPv4 address) are left unmatched; "N/A" and "+x" are read', withEngine(async (t, bridge) => {
+    const head = ['-1', '0'];
+    const rec = (a, b) => ({ minus_1: a, n_0: b });
+    const samples = [sample('s', [F(2), R(head), F(2), R(['up', '5']), R(['dn', '6']), F(2)])];
+    const tpl = await expectRead(bridge, samples, [rec('up', '5'), rec('dn', '6')], head);
+    const { recs, unmatched } = await expectUnseen(bridge, tpl, [F(2), R(head), F(2), R(['N/A', '7']), R(['+x', '8']), R(['1.2.3', '9']), R(['10.0.0.1', '3']), F(2)],
+        { 4: rec('N/A', '7'), 5: rec('+x', '8'), 6: rec('1.2.3', '9'), 7: rec('10.0.0.1', '3') }, head);
+    assert.ok(recs.some(x => x.n_0 === '7') && recs.some(x => x.n_0 === '8'), JSON.stringify(recs) + '\n' + tpl);
+    assert.ok(unmatched.includes(6) && unmatched.includes(7), JSON.stringify(unmatched) + '\n' + tpl);
+}));
+
 // ------------------------------------------------ #825 item 3: kept as documented
 
 test('#825.3 (kept): an unseen row the same as the numbered header is ignored as a reprinted header', withEngine(async (t, bridge) => {
