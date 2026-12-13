@@ -33,6 +33,16 @@ func TestColumnPartialHeaderEndsScope840(t *testing.T) {
 			"Gi3   wan     down\n"
 		colCheck(t, tmpl, data, `[{"ports":[{"n":"core","p":"Gi1","s":"up"},{"n":"wan","p":"Gi3","s":"down"}]}]`)
 	})
+	t.Run("a shortened header repeat", func(t *testing.T) {
+		// A repeat of the header line that keeps only some of its words
+		// ends the scope too (the cost of the rule): Gi2 is an unmatched
+		// line, reported, not a silent drop. Before #840 it was read.
+		data := "Port  Name    Status\n" +
+			"Gi1   core    up\n" +
+			"Port  Name\n" +
+			"Gi2   edge    down\n"
+		colCheck(t, tmpl, data, `[{"ports":{"n":"core","p":"Gi1","s":"up"}}]`)
+	})
 	t.Run("in a nested group", func(t *testing.T) {
 		const nested = `<group name="slots">
 Slot {{ slot }} is present
@@ -80,6 +90,19 @@ func TestColumnPartialHeaderUnchanged840(t *testing.T) {
 			"Gi1   core    up\n" +
 			"Port    Name  Vlan\n"
 		colCheck(t, tmpl, data, `[{"ports":[{"n":"core","p":"Gi1","s":"up"},{"n":"Name","p":"Port","s":"Vlan"}]}]`)
+	})
+	t.Run("a checked name at its place, no second header word", func(t *testing.T) {
+		// Known limit (silent, as before #840): "Name" is at its place
+		// but no other word of the header line is, so the line is read
+		// as a row of the first header. One header word at its place
+		// looks the same as a row whose value equals its header, so the
+		// rule can't end the scope on it without failing such rows.
+		data := "Port  Name    Status\n" +
+			"Gi1   core    up\n" +
+			"\n" +
+			"Intf  Name    Speed\n" +
+			"Gi2   edge    1000\n"
+		colCheck(t, tmpl, data, `[{"ports":[{"n":"core","p":"Gi1","s":"up"},{"n":"Name","p":"Intf","s":"Speed"},{"n":"edge","p":"Gi2","s":"1000"}]}]`)
 	})
 	t.Run("a one-name set", func(t *testing.T) {
 		// A line holding the whole of a one-name set is a header line, as
