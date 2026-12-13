@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- **Generate: many copies of one table header across samples no longer take quadratic time** ([#858](https://github.com/roc-ops/gottp/issues/858)). A table header repeated through a long output (`Slot   Card   State   Mode` before each block, split across two samples) had each row tried against every copy when looking for a numbered header: 17 s at 8,000 blocks, now under 0.5 s. Each sample now keeps one copy of each header for that lookup. Templates are unchanged byte for byte (`generate-core/44` stays).
+
 ## [v0.5.0] - 2026-12-12
 
 Adds the column check. The new gottp-only match variable function `column("HDR")` pins a captured value to a table column: a value that doesn't sit under its header cell, or that overlaps any other header cell, fails the match and is left as an unmatched line, so it is never read under another column's name. Template allowlist version 5 allows `column` under the header exception, and is now the latest version. Generate (now `generate-core/44`) adds `column()` only to table columns that word order can't tell apart; every other template comes out byte for byte as before. `gottp export ttp` (and the editor's File → Export Python TTP template…) writes the copy of a template that Python TTP runs, removing gottp-only checks with a warning for each one. See [ADR 0007](docs/adr/0007-column-check-gottp-only.md).
