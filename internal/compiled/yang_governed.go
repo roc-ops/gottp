@@ -2458,6 +2458,15 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 	// merely reads like one (a value another group captured, #812).
 	var opaque []string
 	madeBy := map[string]bool{}
+	// litField is, per own key, whether a bound path names it as a
+	// literal there (gp.entryLit, by own's index before the formatted
+	// keys are dropped: an index after it would be another key's, #832).
+	litField := map[string]bool{}
+	for j, k := range own {
+		if j < len(gp.entryLit) && gp.entryLit[j] {
+			litField[k.field] = true
+		}
+	}
 	for j, k := range own {
 		if !opaqueSeg(k.key) {
 			continue
@@ -2490,12 +2499,7 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 	// not judged again here. A key leaf an entry holds is compared once,
 	// here or in aboveKeys (aboveSeen).
 	litAt := func(k ownKeyAt) bool {
-		for j := range own {
-			if own[j].field == k.field {
-				return j < len(gp.entryLit) && gp.entryLit[j]
-			}
-		}
-		return false
+		return litField[k.field]
 	}
 	out := r.putBackKeys(entries, own, "", func(e map[string]interface{}, k ownKeyAt, held interface{}) {
 		if gg.entryKeys != nil {
@@ -2530,8 +2534,8 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 		// A literal a bound path names, put back: its group's records'
 		// check judged it (as yangPutBack keys are, checkPlace).
 		var lits []string
-		for j, k := range own {
-			if j < len(gp.entryLit) && gp.entryLit[j] {
+		for _, k := range own {
+			if litField[k.field] {
 				lits = append(lits, k.field)
 			}
 		}

@@ -164,6 +164,22 @@ func (r *Runtime) keyPosAt(e map[string]interface{}, k ownKeyAt) (yang.Position,
 // order: one per key (yang.Validator.PathPlan, Own, and OwnStarLit for a
 // list with several keys), or nil.
 func (r *Runtime) ownKeyKinds(segs []string, yangPath string) []bool {
+	kind := r.ownKeyKindAt(segs, yangPath)
+	n := len(segs)
+	out := make([]bool, 0, len(kind))
+	for i := n - len(kind); i < n; i++ {
+		dyn, ok := kind[i]
+		if !ok || i < 0 {
+			return nil
+		}
+		out = append(out, dyn)
+	}
+	return out
+}
+
+// ownKeyKindAt is ownKeyKinds' kinds by segment, those of every
+// segment the plan names, contiguous at the end or not.
+func (r *Runtime) ownKeyKindAt(segs []string, yangPath string) map[int]bool {
 	pk, lits := r.yangValidator.PathPlan(yangPath, segs)
 	kind := map[int]bool{}
 	for _, list := range pk {
@@ -185,14 +201,5 @@ func (r *Runtime) ownKeyKinds(segs []string, yangPath string) []bool {
 			kind[l.Seg] = false
 		}
 	}
-	n := len(segs)
-	out := make([]bool, 0, len(kind))
-	for i := n - len(kind); i < n; i++ {
-		dyn, ok := kind[i]
-		if !ok || i < 0 {
-			return nil
-		}
-		out = append(out, dyn)
-	}
-	return out
+	return kind
 }

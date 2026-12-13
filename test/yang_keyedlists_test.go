@@ -938,6 +938,10 @@ const (
 //
 // Not covered here: item 13 (the line of a `**` merge's held-key
 // finding) and item 14 (duplicates, accepted).
+//
+// Since #832 a list of records at one key of a bound path gets the keys
+// that path gives put back, so the false "List key 'k' is missing" that
+// rows with a twin writing beside a literal at one key had is gone.
 func TestYANGGate2Leftovers827(t *testing.T) {
 	run827(t, []klCase{
 		{"1 multikey twin valid", p827 + "<group name=\"pair.two.{{ k }}.{{ w }}\" yang=\"c8:twin2/two\">\nd {{ k | to_int }} {{ w }} {{ u }}\n</group>", "host r1\nd 1 x a\nd 2 y b\n", []string{
@@ -1786,7 +1790,6 @@ func TestYANGGate2Leftovers827(t *testing.T) {
 			"E system.mport.{{ k }} mport Field 'mport' entry '1' has an array, expected an object @Default_Input:2",
 			"W system mport List 'mport' has 2 entries that repeat the key (id) of an earlier entry of the same list (first: entry '1' repeats entry '1', id=1); YANG requires them to differ @Default_Input:3",
 			"W system w Field 'w' not defined in YANG schema @Default_Input:5",
-			"W system.mport.{{ k }} k List key 'k' is missing; YANG requires it in instance data @:0",
 			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema @Default_Input:2",
 			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema @Default_Input:3",
 			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system.mport.2' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:4",
@@ -1815,7 +1818,6 @@ func TestYANGGate2Leftovers827(t *testing.T) {
 			"W system._ _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'system._', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema @Default_Input:1",
 			"W system._ mport List 'mport' has 2 entries that repeat the key (id) of an earlier entry of the same list (first: entry '1' repeats entry '1', id=1); YANG requires them to differ @Default_Input:3",
 			"W system._ w Field 'w' not defined in YANG schema @Default_Input:5",
-			"W system.mport.{{ k }} k List key 'k' is missing; YANG requires it in instance data @:0",
 			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema @Default_Input:2",
 			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema @Default_Input:3",
 			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system.mport.2' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:4",
@@ -1864,7 +1866,6 @@ func TestYANGGate2Leftovers827(t *testing.T) {
 			"E system.mport.{{ k }}* mport Field 'mport' entry '5' has an array, expected an object @Default_Input:4",
 			"W system._ mport List 'mport' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry '5' repeats entry '5', id=5); YANG requires them to differ @:0",
 			"W system._ w Field 'w' not defined in YANG schema @Default_Input:4",
-			"W system.mport.{{ k }}* k List key 'k' is missing; YANG requires it in instance data @:0",
 			"W system.mport.{{ k }}* m Field 'm' not defined in YANG schema; at 'system.mport.1' in the output of input 'Default_Input', saved by group 'system.mport.1' (unbound) @Default_Input:4",
 			"W system.mport.{{ k }}* mport List 'mport' has 1 entry that repeats the key (k) of an earlier entry of the same list (first: entry '5' repeats entry '5', k=5); YANG requires them to differ @Default_Input:4",
 			"W system.mport.{{ k }}* v Field 'v' not defined in YANG schema @Default_Input:4",
@@ -1875,21 +1876,17 @@ func TestYANGGate2Leftovers827(t *testing.T) {
 			"E pair.two.{{ k }}.{{ w }}* two Field 'two' entry '1.x' has an array, expected an object @Default_Input:2",
 			"W pair._ two List 'two' has 2 entries that repeat the key (a c) of an earlier entry of the same list (first: entry '1.x' repeats entry '1.x', a=1, c=\"x\"); YANG requires them to differ @:0",
 			"W pair._ u Field 'u' not defined in YANG schema @Default_Input:4",
-			"W pair.two.{{ k }}.{{ w }}* k List key 'k' is missing; YANG requires it in instance data @:0",
 			"W pair.two.{{ k }}.{{ w }}* two List 'two' has 2 entries that repeat the key (k w) of an earlier entry of the same list (first: entry '1.x' repeats entry '1.x', k=1, w=\"x\"); YANG requires them to differ @Default_Input:4",
 			"W pair.two.{{ k }}.{{ w }}* v Field 'v' not defined in YANG schema @Default_Input:2",
 			"W pair.two.{{ k }}.{{ w }}* v Field 'v' not defined in YANG schema @Default_Input:3",
-			"W pair.two.{{ k }}.{{ w }}* w List key 'w' is missing; YANG requires it in instance data @:0",
 		}},
 		{"r3 pair P_ PU/PT/PL/S twd", "<group name=\"pair.two.{{ a }}.{{ c }}\">\nu {{ a }} {{ c }} {{ v | to_int }}\n</group>\n<group name=\"pair.two.{{ k }}.{{ w }}\" yang=\"c8:twin2/two\">\nt {{ k | to_int }} {{ w }} {{ u }}\n</group>\n<group name=\"pair.two.1.{{ c }}\">\nb {{ c }} {{ v | to_int }}\n</group>\n<group name=\"pair._\" yang=\"c8:pair\">\nhost {{ name }}\n</group>\n", "host r2\nu 1 x 6\nb x 5\nt 1 x q\n", []string{
 			"E pair._ two Field 'two' entry '1.x' has an array, expected an object @Default_Input:2",
 			"E pair.two.{{ k }}.{{ w }} two Field 'two' entry '1.x' has an array, expected an object @Default_Input:2",
 			"W pair._ two List 'two' has 2 entries that repeat the key (a c) of an earlier entry of the same list (first: entry '1.x' repeats entry '1.x', a=1, c=\"x\"); YANG requires them to differ @:0",
 			"W pair._ u Field 'u' not defined in YANG schema @Default_Input:4",
-			"W pair.two.{{ k }}.{{ w }} k List key 'k' is missing; YANG requires it in instance data @:0",
 			"W pair.two.{{ k }}.{{ w }} v Field 'v' not defined in YANG schema @Default_Input:2",
 			"W pair.two.{{ k }}.{{ w }} v Field 'v' not defined in YANG schema @Default_Input:3",
-			"W pair.two.{{ k }}.{{ w }} w List key 'w' is missing; YANG requires it in instance data @:0",
 		}},
 		{"r3 S L1*/T/U/S d1", "<group name=\"system.mport.1*\">\nb {{ v | to_int }} {{ m }}\n</group>\n<group name=\"system.mport.{{ k }}\" yang=\"c8:twin/mport\">\nt {{ k | to_int }} {{ w }}\n</group>\n<group name=\"system.mport.{{ n }}\">\nu {{ n }} {{ v | to_int }} {{ m }}\n</group>\n<group name=\"system\" yang=\"c8:system\">\nhost {{ name }}\n</group>\n", "host r2\nb 5 x\nu 2 6 y\nt 5 x\n", []string{
 			"E system  Container 'system' is a list of 2 entries in the results at 'system' of input 'Default_Input', where YANG has one instance: bind the list they are entries of, or save one record there @:0",
@@ -1931,7 +1928,6 @@ func TestYANGGate2Leftovers827(t *testing.T) {
 			"W system._ _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'system._', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema @Default_Input:1",
 			"W system._ mport List 'mport' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry '1' repeats entry '1', id=1); YANG requires them to differ @:0",
 			"W system._ w Field 'w' not defined in YANG schema @Default_Input:4",
-			"W system.mport.{{ k }} k List key 'k' is missing; YANG requires it in instance data @:0",
 			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema @Default_Input:2",
 			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system.mport.2' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}**' (unbound) @Default_Input:3",
 			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema @Default_Input:2",
@@ -1953,7 +1949,6 @@ func TestYANGGate2Leftovers827(t *testing.T) {
 			"W system._ _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'system._', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema @Default_Input:1",
 			"W system._ mport List 'mport' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry '1' repeats entry '1', id=1); YANG requires them to differ @:0",
 			"W system._ w Field 'w' not defined in YANG schema @Default_Input:4",
-			"W system.mport.{{ k }} k List key 'k' is missing; YANG requires it in instance data @:0",
 			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema @Default_Input:2",
 			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system.mport.2' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}**' (unbound) @Default_Input:3",
 			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema @Default_Input:2",

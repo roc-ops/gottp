@@ -135,6 +135,14 @@ type afterPlace struct {
 	// nested holds, by identity, the dicts below the one entry checked
 	// at a governed place, each with its keys below it (nestedWhere).
 	nested map[uintptr]nestedAt
+	// segs and keys are, for a noted place of a path without null
+	// segments, the group's path segments (formatters kept, '*'s
+	// dropped) and the keys they took there, one per segment.
+	// kinds is, of those segments, the ones the bound path's plan names
+	// as its list entry's own keys, each dynamic or literal
+	// (ownKeyKindAt).
+	segs, keys []string
+	kinds      map[int]bool
 }
 
 type afterPlaceKey struct {
@@ -1420,6 +1428,11 @@ func (r *Runtime) noteAfterPlace(group *compiler.CompiledGroup, resKey, yangPath
 	w.placeSeen[pk] = true
 	p := &afterPlace{container: container, key: key, root: mapID(root), group: group, resKey: resKey, path: yangPath, nesting: nesting, where: where, null: null}
 	if !null && len(segs) == len(parts) {
+		p.segs, p.keys = make([]string, len(segs)), make([]string, len(parts))
+		for i, pp := range parts {
+			p.segs[i], p.keys[i] = strings.TrimRight(segs[i], "*"), pp.key
+		}
+		p.kinds = r.ownKeyKindAt(segs, yangPath)
 		// The keys its own key segments took (#744).
 		if own := r.ownKeySegs(group, segs, yangPath); len(own) > 0 {
 			keys := make([]string, len(parts))
@@ -1861,7 +1874,7 @@ func (w *yangWrites) drop() {
 // when set, for one merge later).
 func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]bool, acc *govResults) {
 	var entries []map[string]interface{}
-	single := false
+	single, list := false, false
 	switch {
 	case p.gov:
 		entries, single = p.entries, p.single
@@ -1894,6 +1907,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 					entries = append(entries, m)
 				}
 			}
+			list = len(entries) > 0
 		}
 	}
 	// The entry as the records' check saw its record: with the keys its
@@ -1904,6 +1918,39 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	data := entries
 	if single && !p.gov && p.self == nil && !p.nests {
 		data = r.putBackKeys(entries, p.own, p.path, nil)
+	}
+	// Records of several groups saved at the entry's key, a list there
+	// (#832): each is under the entry's keys all the same. The keys the
+	// group's own key segments took are put back into each, as into one
+	// entry; a key a formatted segment made, its text, is never missing.
+	// A dict no group saved as a record there, made by a path through
+	// the key (….cfg saved first), is the entry's too: a leaf another
+	// item holds isn't missing from it.
+	var opaque, elsewhere map[uintptr][]string
+	var listed map[uintptr]bool // listedSkeletons, read when asked
+	var put []ownKeyAt
+	// unput is entries as they were, when keys were put back into data:
+	// the repeats of those keys are read from it, as before (#832).
+	var unput interface{}
+	if list && !p.gov && p.self == nil && !p.nests && !p.null && !r.yangValidator.Legacy827 {
+		put, opaque = r.listEntryKeys(w, p, entries)
+		// The group's own records are judged as before (its records'
+		// check judged their keys): only the others get the keys back.
+		var others []map[string]interface{}
+		var at []int
+		for i, e := range entries {
+			if wr := w.stored.at(r.canonOf(e)); wr == nil || wr.group != p.group {
+				others, at = append(others, e), append(at, i)
+			}
+		}
+		if len(others) > 0 {
+			data = slices.Clone(entries)
+			for j, e := range r.putBackKeys(others, put, p.path, nil) {
+				data[at[j]] = e
+			}
+			unput = entries
+		}
+		elsewhere = w.heldElsewhere(r, entries)
 	}
 	if len(entries) == 0 && p.self == nil && !p.nests {
 		return
@@ -1989,6 +2036,24 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			if h := e.Holder(); h != nil && slices.Contains(w.opaqueAt.at(r.canonOf(h)), e.Field) && strings.HasPrefix(e.Message, "List key '"+e.Field+"' is missing") {
 				return false // keyed by a formatted segment's key (#812)
 			}
+			if h := e.Holder(); h != nil && opaque != nil && slices.Contains(opaque[mapID(r.canonOf(h))], e.Field) && strings.HasPrefix(e.Message, "List key '"+e.Field+"' is missing") {
+				return false // the same, in a list at the key (#832)
+			}
+			if h := e.Holder(); h != nil && !p.null && p.self == nil && !p.nests && !r.yangValidator.Legacy827 && w.skeleton[mapID(r.canonOf(h))] != nil && w.stored.at(r.canonOf(h)) == nil {
+				if listed == nil {
+					listed = w.listedSkeletons(r, p.container[p.key])
+				}
+				if listed[mapID(r.canonOf(h))] {
+					// A bound path's map of entries, an item of a list
+					// there beside records saved at the list's key: the
+					// entries are judged at that path's place, the
+					// records beside them as its list's (#812, #832).
+					return false
+				}
+			}
+			if h := e.Holder(); h != nil && elsewhere != nil && slices.Contains(elsewhere[mapID(r.canonOf(h))], e.Field) && strings.HasPrefix(e.Message, "Required field '") {
+				return false // another item at the key holds it (#832)
+			}
 			if h := e.Holder(); p.entryUnder != nil && h != nil && p.entryUnder[mapID(r.canonOf(h))] {
 				return false // a bound path's, below the entry (#773)
 			}
@@ -2048,6 +2113,38 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			o.PathKeys, o.PathLits = nil, nil
 		}
 		got := r.yangValidator.ValidateRecordsWith(data, p.path, p.group.Name, o)
+		if unput != nil && !container {
+			// The keys put back are the one entry's, which each record
+			// at the key is part of: entries that repeat only them are
+			// that entry's shape (#752, reported as it), not repeats the
+			// put back made. The repeats of those keys are the entries'
+			// as they are, with no key put back. So is the path's level
+			// error (no field of the records is the node's): a key put
+			// back is a field the node defines, which would hide it.
+			putRepeat := func(e *yang.ValidationError) bool {
+				if e.Field == "" && strings.Contains(e.Message, " defines none of the fields ") {
+					return true
+				}
+				return e.Field == "" && len(e.UniqueLeaves()) > 0 && !slices.ContainsFunc(e.UniqueLeaves(), func(l []string) bool {
+					return len(l) != 1 || !slices.ContainsFunc(put, func(k ownKeyAt) bool { return k.field == l[0] })
+				})
+			}
+			got.Errors = slices.DeleteFunc(got.Errors, putRepeat)
+			got.Warnings = slices.DeleteFunc(got.Warnings, putRepeat)
+			ou := o
+			ou.Visit, ou.CountSeen = nil, nil
+			as := r.yangValidator.ValidateRecordsWith(unput, p.path, p.group.Name, ou)
+			for _, e := range as.Errors {
+				if putRepeat(e) {
+					got.Errors = append(got.Errors, e)
+				}
+			}
+			for _, e := range as.Warnings {
+				if putRepeat(e) {
+					got.Warnings = append(got.Warnings, e)
+				}
+			}
+		}
 		for _, e := range got.Errors {
 			if keepIt(e) {
 				res.Valid = false
@@ -2406,4 +2503,131 @@ func (r *Runtime) groupChainName(g *compiler.CompiledGroup) string {
 		}
 	}
 	return name
+}
+
+// listEntryKeys is, for the entries of a list at p's key (several
+// groups' records saved at one entry, #832), the keys p's path took
+// there, one per key leaf of the list: put is the keys a plain or a
+// literal segment took, put back into the entries that lack them (the
+// bound group's records' check judged them, pathVarRecord, PathLits),
+// and opaque the key leaves each entry lacks whose key a formatted
+// segment made there (madeByFormatted): the key is that segment's text,
+// never the leaf's value, so never missing (#812).
+func (r *Runtime) listEntryKeys(w *yangWrites, p *afterPlace, entries []map[string]interface{}) (put []ownKeyAt, opaque map[uintptr][]string) {
+	keys := r.yangValidator.ListKeys(p.path)
+	n := len(keys)
+	if n == 0 || len(p.segs) < n {
+		return nil, nil
+	}
+	// The entry is keyed by the path's last segments, one per key leaf,
+	// each an own key the plan names or a formatted segment.
+	for j := range keys {
+		i := len(p.segs) - n + j
+		if _, ok := p.kinds[i]; !ok && !opaqueSeg(p.segs[i]) {
+			return nil, nil
+		}
+	}
+	gg := &govGroup{cg: p.group, segs: p.segs, raw: p.segs}
+	for j, leaf := range keys {
+		i := len(p.segs) - n + j
+		k := ownKeyAt{field: leaf, key: p.keys[i]}
+		if _, ok := p.kinds[i]; ok {
+			put = append(put, k)
+			continue
+		}
+		for _, e := range entries {
+			if _, has := e[leaf]; has {
+				continue
+			}
+			if !r.madeByFormatted(w, gg, []map[string]interface{}{e}, k, i) {
+				continue
+			}
+			if opaque == nil {
+				opaque = map[uintptr][]string{}
+			}
+			id := mapID(r.canonOf(e))
+			opaque[id] = append(opaque[id], leaf)
+		}
+	}
+	return put, opaque
+}
+
+// heldElsewhere is, for each of entries that is only a holder (a dict a
+// path through their key made: no group saved it as a record and every
+// value in it is a dict or a list), the fields another of them holds. A
+// record with a value of its own is never one, whether or not it is in
+// w.stored (a "**" group's records are not, #832).
+func (w *yangWrites) heldElsewhere(r *Runtime, entries []map[string]interface{}) map[uintptr][]string {
+	var out map[uintptr][]string
+	for i, e := range entries {
+		c := r.canonOf(e)
+		if wr := w.stored.at(c); wr != nil || !holderOnly(e) {
+			continue
+		}
+		for j, o := range entries {
+			if j == i {
+				continue
+			}
+			for f := range o {
+				if _, has := e[f]; has {
+					continue
+				}
+				if out == nil {
+					out = map[uintptr][]string{}
+				}
+				out[mapID(c)] = append(out[mapID(c)], f)
+			}
+		}
+	}
+	return out
+}
+
+// listedSkeletons is, by identity, the dicts a bound path's dynamic
+// segment made (dynKeys), which its keys go through (skeleton), that no
+// group saved as a record and that are items of a list in v, at any
+// depth: a bound path's map of a list's entries
+// that records another group saved at the list's key went beside, in a
+// list there (#832).
+func (w *yangWrites) listedSkeletons(r *Runtime, v interface{}) map[uintptr]bool {
+	out := map[uintptr]bool{}
+	seen := map[uintptr]bool{}
+	var walk func(v interface{}, inList bool)
+	walk = func(v interface{}, inList bool) {
+		switch x := v.(type) {
+		case map[string]interface{}:
+			id := mapID(x)
+			if _, _, dyn := r.dynKeys(x); inList && dyn && w.skeleton[mapID(r.canonOf(x))] != nil && w.stored.at(r.canonOf(x)) == nil {
+				out[mapID(r.canonOf(x))] = true
+			}
+			if seen[id] {
+				return
+			}
+			seen[id] = true
+			for _, c := range x {
+				walk(c, false)
+			}
+		case []interface{}:
+			for _, c := range x {
+				walk(c, true)
+			}
+		}
+	}
+	walk(v, false)
+	return out
+}
+
+// holderOnly is whether every value of e is a dict or a list: a dict made
+// only to hold the levels below it.
+func holderOnly(e map[string]interface{}) bool {
+	if len(e) == 0 {
+		return false
+	}
+	for _, v := range e {
+		switch v.(type) {
+		case map[string]interface{}, []interface{}:
+		default:
+			return false
+		}
+	}
+	return true
 }
