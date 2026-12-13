@@ -802,12 +802,14 @@ func (s *scanner) patternPath(file string) {
 		if p == file {
 			name = strings.TrimSuffix(seg, path.Ext(seg))
 		}
-		// The dashed forms, but no address in a parser's software
-		// version folder: its name is made from the manifest's
-		// software_version, which the guard scans in its own form (a
-		// four-part version such as 9.12.4.37 would otherwise flag its
-		// folder, 9-12-4-37, too).
-		dashed := dashedHits(name, s.versionFolder(p))
+		// The dashed forms, but no address in a name made from a
+		// software version: a parser's version folder (its manifest's
+		// software_version) and a library's version list file,
+		// <platform>/versions/<v>.yaml (its software_version, #862). The
+		// guard scans that field in its own form, in the file's contents;
+		// a four-part version such as 9.12.4.37 would otherwise flag the
+		// name, 9-12-4-37, too.
+		dashed := dashedHits(name, s.versionFolder(p) || (p == file && s.versionList(p)))
 		var v6 []hit
 		for _, h := range dashed {
 			if h.kind == KindIPv6 {
@@ -847,6 +849,28 @@ func (s *scanner) versionFolder(p string) bool {
 		}
 	}
 	return s.versionFolders[p]
+}
+
+// Names in a library's own layout (ADR 0005; library.VersionsDir,
+// library.PlatformFile): a platform folder at the top of the library holds
+// platform.yaml and a versions folder of version lists.
+const (
+	libraryVersionsDir  = "versions"
+	libraryPlatformFile = "platform.yaml"
+)
+
+// versionList reports whether the file p is a version list of a library's
+// platform, <platform>/versions/<v>.yaml right in the versions folder of a
+// platform folder (not a dot folder) at the top of the scanned file
+// system, holding platform.yaml. Its name is the cleaned form of its
+// software_version.
+func (s *scanner) versionList(p string) bool {
+	parts := strings.Split(p, "/")
+	if len(parts) != 3 || parts[1] != libraryVersionsDir || strings.HasPrefix(parts[0], ".") || path.Ext(parts[2]) != ".yaml" || parts[2] == ".yaml" {
+		return false
+	}
+	fi, err := fs.Stat(s.fsys, parts[0]+"/"+libraryPlatformFile)
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // hostnameRe is a dotted name in a file or folder name: two labels or more,

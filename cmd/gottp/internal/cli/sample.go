@@ -356,23 +356,25 @@ func guardName(what, name, hint string) error {
 }
 
 // guardVersionName is guardName for a software version, which names a
-// parser's version folder: the cleaned form keeps the guard's exemption
-// for that folder (#487, #512), where the address rule (IPv4 and IPv6) is
-// skipped (a four-part version such as 9.12.4.37 makes 9-12-4-37). The
-// version as given is checked as any name.
+// library's version list file (<platform>/versions/<v>.yaml) and a
+// parser's version folder in the library's view: as the guard does for
+// those names (#487, #512, #862), the address rules (IPv4 and IPv6) are
+// skipped, on the version as given and on its cleaned form, so a
+// four-part version such as 9.12.4.37 (cleaned, 9-12-4-37) passes. Every
+// other rule (a MAC, an email, a host name) applies as to any name.
 func guardVersionName(what, name, hint string) error {
 	return guardNameAs(what, name, hint, true)
 }
 
-func guardNameAs(what, name, hint string, versionFolder bool) error {
-	if err := scanName(what, name, hint, false); err != nil {
+func guardNameAs(what, name, hint string, version bool) error {
+	if err := scanName(what, name, hint, version); err != nil {
 		return err
 	}
 	clean := parser.CleanName(name)
 	if clean == "" || clean == name {
 		return nil
 	}
-	return scanName(what, clean, hint, versionFolder)
+	return scanName(what, clean, hint, version)
 }
 
 // scanName is guardName on one form of a name, leaving out address

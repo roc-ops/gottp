@@ -417,8 +417,10 @@ func TestSampleAddGuardsTheManifest(t *testing.T) {
 	root := newLibrary(t)
 	f := sampleFile(t, "edge-2.txt", "Gi0/2 203.0.113.9 up\n")
 	r := run(t, root, "sample", "add", sIfaces, f, "--version", "10.66.77.88", "--asserted")
-	// The version names a new version list, whose file and text hold it.
-	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK example-os/versions/10*********.yaml") || strings.Contains(r.stdout, "10.66.77.88") {
+	// The version is new text in the command's command.yaml and in a new
+	// version list. The list's name, made from the version, skips the
+	// address rules (#862); its text doesn't.
+	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK example-os/commands/show-interfaces-brief/command.yaml:3:19 ipv4") || !strings.Contains(r.stdout, "BLOCK example-os/versions/10-66-77-88.yaml:5:19 ipv4") || strings.Contains(r.stdout, "10.66.77.88") {
 		t.Errorf("want the manifest's finding, masked: %+v", r)
 	}
 }

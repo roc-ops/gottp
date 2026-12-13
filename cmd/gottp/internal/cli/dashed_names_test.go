@@ -1,9 +1,13 @@
 package cli_test
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/roc-ops/gottp/library"
 )
 
 // sample add and parser new refuse the dashed forms of an address and a
@@ -106,5 +110,125 @@ func TestNameChecksRefuseDashedIPv6(t *testing.T) {
 	}
 	if r := run(t, root, "sample", "add", "--name", "show-ipv6-route-cafe-babe", sIfaces, f); r.code != 0 {
 		t.Errorf("an ordinary name: %+v", r)
+	}
+}
+
+// fourPartVersions are the spellings of a four-part software version in
+// #862, with the version list file each cleans to and whether it is
+// dotted (so its contents, the version as given, hold an address the
+// pattern layer flags in text).
+var fourPartVersions = []struct {
+	v, file string
+	dotted  bool
+}{
+	{"9.12.4.37", "9-12-4-37", true},
+	{"9-12-4-37", "9-12-4-37", false},
+	{"9_12_4_37", "9-12-4-37", false},
+	{"v9.12.4.37", "v9-12-4-37", true},
+	{"R9.12.4.37", "r9-12-4-37", true},
+	{"9.12.4.37-x", "9-12-4-37-x", true},
+}
+
+// versionNameFindings returns the guard's lines that flag the name of a
+// version list file, <platform>/versions/<v>.yaml.
+func versionNameFindings(out string) []string {
+	var got []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "/versions/") && strings.Contains(l, "(name)") {
+			got = append(got, l)
+		}
+	}
+	return got
+}
+
+// #862: a four-part software version is a version, not an address, in
+// every spelling: parser new (dry run and real) and sample add --version
+// take it, and the guard doesn't flag the version list file named after
+// it. The version list's contents are scanned as any file's, so a dotted
+// version as given still shows there.
+func TestFourPartVersionsAreAdded(t *testing.T) {
+	tmpl := sampleFile(t, "t.ttp", sTemplate)
+	f := sampleFile(t, "edge.txt", "Gi0/9 192.0.2.9 up\n")
+	for _, c := range fourPartVersions {
+		t.Run("parser new "+c.v, func(t *testing.T) {
+			root := newLibrary(t)
+			args := []string{"parser", "new", "--platform", "Example OS", "--version", c.v, "--command", "show ip route", "--template", tmpl}
+			before := treeSnapshot(t, root)
+			if r := run(t, root, append(args, "--dry-run")...); r.code != 0 {
+				t.Fatalf("--dry-run: %+v", r)
+			}
+			if !reflect.DeepEqual(before, treeSnapshot(t, root)) {
+				t.Fatal("a dry run wrote")
+			}
+			if r := run(t, root, args...); r.code != 0 {
+				t.Fatalf("parser new: %+v", r)
+			}
+			checkVersionGuard(t, root, c.file, c.dotted)
+		})
+		t.Run("sample add "+c.v, func(t *testing.T) {
+			root := newLibrary(t)
+			if r := run(t, root, "sample", "add", "--version", c.v, "--asserted", "--name", "edge-9", sIfaces, f); r.code != 0 {
+				t.Fatalf("sample add: %+v", r)
+			}
+			checkVersionGuard(t, root, c.file, c.dotted)
+		})
+	}
+}
+
+// checkVersionGuard runs the guard on a library with the version list
+// example-os/versions/<file>.yaml: its name is never flagged, and the
+// library passes unless the version as given is dotted, which its
+// contents (the list's software_version) still show.
+func checkVersionGuard(t *testing.T, root, file string, dotted bool) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(root, "example-os", library.VersionsDir, file+".yaml")); err != nil {
+		t.Fatalf("no version list: %v", err)
+	}
+	r := run(t, root, "guard")
+	if got := versionNameFindings(r.stdout); len(got) > 0 {
+		t.Errorf("the version list's name is flagged: %v", got)
+	}
+	switch {
+	case !dotted && r.code != 0:
+		t.Errorf("guard: %+v", r)
+	case dotted && (r.code == 0 || !strings.Contains(r.stdout, "example-os/versions/") || !strings.Contains(r.stdout, ".yaml:")):
+		t.Errorf("guard, want the list's contents flagged: %+v", r)
+	}
+}
+
+// #862: the version's exemption is from the address rules only. A MAC, an
+// email or a host name as a version is refused, as given or cleaned; an
+// address in another name (platform, command, sample, the sample file's
+// name) is refused as before.
+func TestFourPartVersionExemptionIsNarrow(t *testing.T) {
+	root := newLibrary(t)
+	tmpl := sampleFile(t, "t.ttp", sTemplate)
+	f := sampleFile(t, "edge.txt", "Gi0/9 192.0.2.9 up\n")
+	single := func(platform, version, command string) []string {
+		return []string{"parser", "new", "--platform", platform, "--version", version, "--command", command, "--template", tmpl}
+	}
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"--version mac":            {single("Example OS", "00:11:22:33:44:55", "show arp"), "--version looks like a mac"},
+		"--version dashed mac":     {single("Example OS", "00-11-22-33-44-55", "show arp"), "--version looks like a mac"},
+		"--version email":          {single("Example OS", "ops@corp-lab.zz", "show arp"), "--version looks like an email"},
+		"--version host":           {single("Example OS", "rtr1.corp-lab.zz", "show arp"), "--version looks like a hostname"},
+		"--platform ipv4":          {single("10.1.2.3", "9.12.4.37", "show arp"), "--platform looks like an ipv4"},
+		"--platform dashed ipv4":   {single("OS 10 1 2 3", "9.12.4.37", "show arp"), "--platform looks like an ipv4"},
+		"--command ipv4":           {single("Example OS", "9.12.4.37", "show ip route 10.1.2.3"), "--command looks like an ipv4"},
+		"sample add --name ipv4":   {[]string{"sample", "add", "--version", "9.12.4.37", "--asserted", "--name", "10.1.2.3", sIfaces, f}, "the sample name looks like an ipv4"},
+		"sample add file ipv4":     {[]string{"sample", "add", "--version", "9.12.4.37", "--asserted", sIfaces, sampleFile(t, "10.1.2.3.txt", "Gi0/9 192.0.2.9 up\n")}, "the sample file's name looks like an ipv4"},
+		"sample add --name dashed": {[]string{"sample", "add", "--version", "9.12.4.37", "--asserted", "--name", "10-1-2-3", sIfaces, f}, "the sample name looks like an ipv4"},
+	} {
+		before := treeSnapshot(t, root)
+		r := run(t, root, c.args...)
+		if r.code != 2 || !strings.Contains(r.stderr, c.want) || strings.Contains(r.stderr, "10.1.2.3") || strings.Contains(r.stderr, "corp-lab") || strings.Contains(r.stderr, "22:33") {
+			t.Errorf("%s: want exit 2 with %q, masked: %+v", name, c.want, r)
+		}
+		if !reflect.DeepEqual(before, treeSnapshot(t, root)) {
+			t.Errorf("%s: a refusal wrote", name)
+		}
 	}
 }

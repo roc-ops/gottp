@@ -307,6 +307,68 @@ func TestNewParserRefusals(t *testing.T) {
 	}
 }
 
+// #862: a four-part software version is a version, not an address, in
+// every spelling, as gottp parser new takes it: the version as given and
+// cleaned skip the address rules, the guard leaves the version list file
+// named after it (<platform>/versions/<v>.yaml) alone, and every other
+// rule (a MAC, an email, a host name) still refuses a version.
+func TestNewParserFourPartVersions(t *testing.T) {
+	tmpl := "<group name=\"x\">\n{{ x }}\n</group>\n"
+	for _, v := range []string{"9.12.4.37", "9-12-4-37", "9_12_4_37", "v9.12.4.37", "R9.12.4.37", "9.12.4.37-x"} {
+		for name, o := range map[string]bridge.NewParserOptions{
+			"single": {Platform: "Other-OS", SoftwareVersion: v, Command: "show clock", Template: tmpl, Created: testAt},
+			"multi":  {Platform: "Other-OS", SoftwareVersion: v, Name: "clock with version", Inputs: map[string]string{"clock": "show clock", "version": "show version"}, Template: tmpl, Created: testAt},
+		} {
+			w, resp := bridge.NewParser(files(t), o)
+			got := decode(t, resp)
+			if got.Error != "" || w == nil {
+				t.Errorf("%s %s: %+v", name, v, got)
+				continue
+			}
+			var res bridge.NewParserResult
+			if err := json.Unmarshal(got.Result, &res); err != nil {
+				t.Fatal(err)
+			}
+			if !hasPrefix(res.Files, "other-os/versions/") {
+				t.Errorf("%s %s: no version list in %v", name, v, res.Files)
+			}
+			for _, f := range res.Guard.Findings {
+				if f.Line == 0 && strings.Contains(f.File, "/versions/") {
+					t.Errorf("%s %s: the version list's name is flagged: %+v", name, v, f)
+				}
+			}
+		}
+	}
+	for v, kind := range map[string]string{"02:00:5e:00:53:01": "mac", "ops@corp-lab.zz": "email", "rtr1.corp-lab.zz": "hostname", "02-00-5e-00-53-01": "mac"} {
+		o := bridge.NewParserOptions{Platform: "Other-OS", SoftwareVersion: v, Command: "show clock", Template: tmpl}
+		w, resp := bridge.NewParser(files(t), o)
+		if got := decode(t, resp); w != nil || !strings.Contains(got.Error, "the software version looks like") || !strings.Contains(got.Error, kind) || strings.Contains(got.Error, v) {
+			t.Errorf("version %s: %+v", v, got)
+		}
+	}
+	// The other names are as before: an address in the platform or the
+	// command is refused, with a four-part version beside it.
+	for name, o := range map[string]bridge.NewParserOptions{
+		"platform": {Platform: "edge 10.1.2.3", SoftwareVersion: "9.12.4.37", Command: "show clock", Template: tmpl},
+		"command":  {Platform: "Other-OS", SoftwareVersion: "9.12.4.37", Command: "ping 10.1.2.3", Template: tmpl},
+	} {
+		w, resp := bridge.NewParser(files(t), o)
+		if got := decode(t, resp); w != nil || !strings.Contains(got.Error, "looks like an ipv4") || strings.Contains(got.Error, "10.1.2.3") {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// hasPrefix reports whether one of files starts with prefix.
+func hasPrefix(files []string, prefix string) bool {
+	for _, f := range files {
+		if strings.HasPrefix(f, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // A sample named from its file's name (the editor's suggestion, as gottp
 // sample add names one with no --name) is refused when the file's own name
 // looks like an address or a dotted host name, even where the cleaned name
