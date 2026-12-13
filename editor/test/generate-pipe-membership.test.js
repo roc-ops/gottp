@@ -174,3 +174,30 @@ test('#813 item 6: a "|---|" header rule with jointless rules between rows reads
     assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1) + '\n' + tpl);
     assert.deepEqual(r.samples[0].output, [{ ports: [{ port: '1/1', media: 'copper' }, { port: '1/2', media: 'fiber' }, { port: '1/3', media: 'copper' }] }]);
 }));
+
+for (const style of ['md', 'framed', 'eq']) {
+    test(`#813 a header-only second table (${style}): its header is no row, and its unseen rows are read by no other table`, withEngine(async (t, bridge) => {
+        // The second table has a header and no rows. Its header shares
+        // "Read" with the first's (no value of either), and rows under it
+        // on unseen input would be read by the first table's line.
+        const tables = [[['Line', 'Desc', 'Read'], [['front', 'down', '99']]], [['Port', 'State', 'Read'], []]];
+        const lines = draw(style, '', tables, null);
+        const samples = [sample('s', lines)];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await check(bridge, samples, tpl);
+        assert.deepEqual(wrongs(r.samples[0].output, tables, 0, []), [], JSON.stringify(r.samples[0].output) + '\n' + tpl);
+        if (r.gate1.passed) {
+            const u = [sample('u', draw(style, '', tables, [1, ['1/1', 'up', '-']]))];
+            const ru = await check(bridge, u, tpl);
+            assert.deepEqual(wrongs(ru.samples[0].output, tables, 1, ['1/1', 'up', '-']), [], JSON.stringify(ru.samples[0].output) + '\n' + tpl);
+        }
+    }));
+}
+
+test('#813 a header-only table of another width changes nothing', withEngine(async (t, bridge) => {
+    const lines = draw('md', '', [[['Sensor', 'Temp'], [['inlet', '31'], ['outlet', '38']]], [['Fan', 'Status', 'Rpm'], []]], null);
+    const samples = [sample('s', lines)];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    assert.match(JSON.stringify(r.samples[0].output), /"outlet"/, tpl);
+}));

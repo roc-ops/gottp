@@ -4557,6 +4557,13 @@
         const first = new Map();
         const voids = new Map();
         const BARE = /^-?\d+(?:\.\d+)?$/;
+        // Header-only tables (#813): a lone row with no empty cell over a
+        // header's own rule, a markdown "|---|" one or a "+===+" one, and
+        // no row under it ({indent, n, head}). Its rows, on unseen input,
+        // would be read by another table's line of its indent and cell
+        // count. ("| Removable disks | | |" over "|---|---|---|" is a
+        // section's title, not a header.)
+        const lone = [];
         const GENERIC = L => /^(?:parameters?|keys?|fields?)$/i.test(L.pipeRow.cells[0].value) && /^values?$/i.test(L.pipeRow.cells[1].value);
         all.forEach(lines => {
             lines.forEach(L => {
@@ -4574,6 +4581,14 @@
                 const over = lines[i - 1];
                 i = j;
                 const rows = block.filter(L => L.pipeRow);
+                if (rows.length === 1) {
+                    const L = rows[0];
+                    const k = block.indexOf(L);
+                    const rule = block[k + 1];
+                    const joints = R => [...R.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
+                    const own = rule && isFrame(rule) && joints(rule) === L.pipeRow.layout && ((/^\|[\s:|-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-')) || rule.raw.includes('='));
+                    if (own && k <= 1 && block.length <= k + 3 && L.pipeRow.cells.every(c => c.value !== '')) lone.push({ indent: L.indent, n: L.pipeRow.cells.length, head: L.pipeRow.cells.map(c => c.value.replace(/\s+/g, ' ')).join('|') });
+                }
                 if (rows.length < 2) continue;
                 const n = L => L.pipeRow.cells.length;
                 if (rows.some((L, k) => k > 0 && n(L) > 2 && L.pipeRow.cells[0].value === '' && L.pipeRow.cells.filter(c => c.value !== '').length === 1)) continue;
@@ -4644,15 +4659,16 @@
                 // Rows in a header's place (#813 item 4), in a block with
                 // a table break (two frame lines in a row between
                 // segments): a segment of at most MAX_STACK rows at the
-                // block's start or right after such a break, over one
-                // frame line and a segment of its cell count. Structure
-                // only, never a cell's text.
+                // block's start or right after such a break, with a frame
+                // line right under it. Structure only, never a cell's
+                // text.
                 const gap = (a, b) => block.indexOf(b.rows[0]) - block.indexOf(a.rows[a.rows.length - 1]) - 1;
                 const placed = new Set();
-                if (segs.some((x, m) => m > 0 && gap(segs[m - 1], x) >= 2)) {
+                const breakBefore = m => m > 0 && gap(segs[m - 1], segs[m]) >= 2 && block.slice(block.indexOf(segs[m - 1].rows[segs[m - 1].rows.length - 1]) + 1, block.indexOf(segs[m].rows[0])).every(isFrame);
+                if (segs.some((x, m) => breakBefore(m))) {
                     segs.forEach((x, m) => {
-                        const next = segs[m + 1];
-                        if ((m === 0 || gap(segs[m - 1], x) >= 2) && next && next.n === x.n && gap(x, next) === 1 && x.rows.length <= MAX_STACK) x.rows.forEach(L => placed.add(L));
+                        const after = block[block.indexOf(x.rows[x.rows.length - 1]) + 1];
+                        if ((m === 0 || breakBefore(m)) && after && isFrame(after) && x.rows.length <= MAX_STACK) x.rows.forEach(L => placed.add(L));
                     });
                 }
                 const heads = (s, k, loose) => {
@@ -4801,6 +4817,7 @@
                 }
                 const found = [];
                 const role = new Map(); // row → 'header' | 'stray'
+                let headless = false;
                 if (labelBlock) {
                     // (A label with no value is a void line.)
                     rows.filter(L => GENERIC(L) || L.pipeRow.cells[1].value === '').forEach(L => role.set(L, 'header'));
@@ -4808,6 +4825,15 @@
                 } else {
                     let table = null;
                     let unsure = false;
+                    // (A segment after a table break, framed under as a
+                    // header is, with no rows of its cell count under it:
+                    // a header-only table's header, or a one-row table,
+                    // the same lines. Its block is left unmatched, #813.)
+                    const rowless = (s, k) => {
+                        const next = segs[k + 1];
+                        const after = block[block.indexOf(s.rows[s.rows.length - 1]) + 1];
+                        return breakBefore(k) && s.rows.length <= MAX_STACK && !!after && isFrame(after) && (!next || next.n !== s.n || gap(s, next) >= 2);
+                    };
                     segs.forEach((s, k) => {
                         if (k === 0 && numbered) {
                             s.rows.forEach(L => role.set(L, 'header'));
@@ -4826,6 +4852,11 @@
                                 s.rows.forEach(L => role.set(L, 'header'));
                                 table = { n: s.n, header: s.rows.slice(), rows: [] };
                                 found.push(table);
+                                return;
+                            }
+                            if (broken(table, s) && rowless(s, k)) {
+                                s.rows.forEach(L => role.set(L, 'stray'));
+                                headless = true;
                                 return;
                             }
                             if (heads(s, k) && !s.rows.every(GENERIC)) {
@@ -4912,7 +4943,7 @@
                 // over "| erin | dev |"), it is one of that table's rows:
                 // plain values, no header guessed. Under a header, the
                 // block is read as other lines are.
-                let back = false;
+                let back = headless;
                 rows.filter(L => role.get(L) === 'stray').forEach(L => {
                     const t = tables.find(x => !x.label && n(L) === x.n && pipeReads(x.rows, L));
                     if (!t) return;
@@ -4958,6 +4989,11 @@
             back.add(a.block);
             back.add(b.block);
         }));
+        // (So are a table's beside a header-only one of its indent and
+        // cell count under another header.)
+        insts.forEach(a => {
+            if (lone.some(h => h.n === a.n && h.indent === a.rows[0].indent && !a.key.endsWith('|' + h.head))) back.add(a.block);
+        });
         // (So are a numbered header's, #810, when no column's capture can
         // keep its header row off the table's lines: numberedGuard.)
         // Its header row is left unmatched too, never void: TTP reads a
