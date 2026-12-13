@@ -428,7 +428,8 @@
                             <button class="output-tab" id="output-tab-approved" role="tab" data-tab="approved" aria-selected="false" aria-controls="output-approved" title="The approved output of the open sample">Approved</button>
                             <button class="output-tab" id="output-tab-diff" role="tab" data-tab="diff" aria-selected="false" aria-controls="output-diff" title="The engine's compare with the approved output (runs on Save)">Diff</button>
                         </span>
-                        <button class="output-tab" id="output-tab-problems" role="tab" data-tab="problems" aria-selected="false" aria-controls="output-problems" title="YANG, template and library problems, and unmatched input lines">Problems <span id="problems-badge" class="badge" hidden></span></button>
+                        <button class="output-tab" id="output-tab-problems" role="tab" data-tab="problems" aria-selected="false" aria-controls="output-problems" title="What blocks the parser: template, YANG and library failures, and differences from the approved output">Problems <span id="problems-badge" class="badge" hidden></span></button>
+                        <button class="output-tab" id="output-tab-notes" role="tab" data-tab="notes" aria-selected="false" aria-controls="output-notes" title="What passed but is worth a look: gate 1 warnings, macro warnings, sample guard findings and unmatched input lines">Notes <span id="notes-badge" class="badge badge-neutral" hidden></span></button>
                     </div>
                     <span class="output-library-actions" hidden>
                         <button class="action-button library-approve-button" id="library-approve-sample-btn" title="Approve the open sample's output: shows the diff, then asks">Approve sample</button>
@@ -462,9 +463,14 @@
                 <div id="output-problems" class="output-body problems-body" role="tabpanel" aria-labelledby="output-tab-problems" hidden>
                     <p id="problems-hint" class="lib-muted" hidden>Source maps are off: problems show without input locations. Turn them on in ⚙ Settings.</p>
                     <p id="problems-note" class="lib-muted" hidden></p>
-                    <p id="problems-unmatched" class="lib-muted" hidden></p>
                     <p id="problems-empty" class="lib-muted">No problems.</p>
                     <ul id="problems-list" class="problems-list"></ul>
+                </div>
+                <!-- Notes passed: EditorProblems.blocks says which tab (#867) -->
+                <div id="output-notes" class="output-body problems-body" role="tabpanel" aria-labelledby="output-tab-notes" hidden>
+                    <p id="problems-unmatched" class="lib-muted" hidden></p>
+                    <p id="notes-empty" class="lib-muted">No notes.</p>
+                    <ul id="notes-list" class="problems-list"></ul>
                 </div>
             </div>
             </div>

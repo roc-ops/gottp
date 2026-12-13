@@ -2497,20 +2497,28 @@ class GottpEditor {
 
     /**
      * renderProblems lists every problem (EditorProblems.collectProblems)
-     * in the Problems tab, with the tab's badge (errors and warnings, red
-     * with any error), and updates the status bar and the Output markers.
+     * in the Problems tab or the Notes tab (EditorProblems.blocks, #867),
+     * each with its badge (Problems: red with any error, else amber;
+     * Notes: neutral), and updates the status bar and the Output markers,
+     * which go on every row, whichever tab lists it.
      */
     renderProblems() {
         const P = EditorProblems;
         this.problems = P.collectProblems(this.problemSources);
-        const counts = P.problemCounts(this.problems);
+        const tabs = P.splitProblems(this.problems);
+        const counts = P.problemCounts(tabs.problems);
         const $ = id => document.getElementById(id);
         const badge = $('problems-badge');
         if (badge) {
-            const n = counts.errors + counts.warnings;
+            const n = tabs.problems.length;
             badge.hidden = n === 0;
             badge.textContent = String(n);
             badge.classList.toggle('badge-error', counts.errors > 0);
+        }
+        const notesBadge = $('notes-badge');
+        if (notesBadge) {
+            notesBadge.hidden = tabs.notes.length === 0;
+            notesBadge.textContent = String(tabs.notes.length);
         }
         const hint = $('problems-hint');
         if (hint) {
@@ -2527,18 +2535,22 @@ class GottpEditor {
             um.hidden = unmatched === 0;
             um.textContent = `${unmatched} unmatched line${unmatched === 1 ? '' : 's'}`;
         }
-        const empty = $('problems-empty');
-        if (empty) {
-            empty.hidden = this.problems.length > 0;
+        for (const [tab, rows] of [['problems', tabs.problems], ['notes', tabs.notes]]) {
+            const empty = $(`${tab}-empty`);
+            if (empty) {
+                empty.hidden = rows.length > 0;
+            }
         }
-        const list = $('problems-list');
-        if (list) {
-            // With 2+ inputs, each row names its input (#566), and with
-            // an input of several samples, its sample (#585).
-            const hc = this.inputHintContext();
-            this.problemChipNames = hc.names;
-            this.problemChipSamples = hc.sampleCounts;
-            list.replaceChildren(...this.problems.map(p => this.problemRow(p)));
+        // With 2+ inputs, each row names its input (#566), and with an
+        // input of several samples, its sample (#585).
+        const hc = this.inputHintContext();
+        this.problemChipNames = hc.names;
+        this.problemChipSamples = hc.sampleCounts;
+        for (const [tab, rows] of [['problems', tabs.problems], ['notes', tabs.notes]]) {
+            const list = $(`${tab}-list`);
+            if (list) {
+                list.replaceChildren(...rows.map(p => this.problemRow(p)));
+            }
         }
         if (typeof this.updateStatusBar === 'function') {
             this.updateStatusBar();
@@ -2546,7 +2558,7 @@ class GottpEditor {
         this.renderOutputMarkers();
     }
 
-    /** problemRow is one row of the Problems tab: text only, never HTML. */
+    /** problemRow is one row of the Problems or Notes tab: text only, never HTML. */
     problemRow(p) {
         const li = document.createElement('li');
         li.className = 'problem-item';
@@ -2746,7 +2758,7 @@ class GottpEditor {
      * null. note ({short, text}, or null) is the verdict's schema note
      * (#494): the template binds yang= paths with no schema, saved or
      * bound. A mark and a tooltip on the status bar, and an info row in
-     * Problems.
+     * Notes.
      */
     setLibraryVerdict(v) {
         this.libraryVerdict = v || null;
@@ -2761,9 +2773,9 @@ class GottpEditor {
     }
 
     /**
-     * updateStatusBar shows the library verdict, the problem count
-     * (errors and warnings: red with an error, amber with warnings only),
-     * and the number of inputs. Timing is updateOutputStats'.
+     * updateStatusBar shows the library verdict, the problem count (the
+     * Problems tab's rows: red with an error, amber with warnings only),
+     * the Notes tab's count, never coloured, and the number of inputs. Timing is updateOutputStats'.
      */
     updateStatusBar() {
         const $ = id => document.getElementById(id);
@@ -2775,12 +2787,15 @@ class GottpEditor {
             verdict.textContent = v ? `● ${v.text}${v.note ? ` (${v.note.short})` : ''}` : '';
             verdict.title = v ? `${v.text}: show the problems${v.note ? `\n${v.note.text}` : ''}` : '';
         }
-        const counts = EditorProblems.problemCounts(this.problems);
-        const n = counts.errors + counts.warnings;
+        const tabs = EditorProblems.splitProblems(this.problems);
+        const counts = EditorProblems.problemCounts(tabs.problems);
+        const n = tabs.problems.length;
+        const k = tabs.notes.length;
         const problems = $('status-problems');
         if (problems) {
-            problems.className = 'status-item status-button' + (counts.errors ? ' status-error' : counts.warnings ? ' status-warning' : '');
-            problems.textContent = n === 0 ? 'No problems' : `● ${n} problem${n === 1 ? '' : 's'}`;
+            // The notes passed: they never colour it.
+            problems.className = 'status-item status-button' + (counts.errors ? ' status-error' : n ? ' status-warning' : '');
+            problems.textContent = (n === 0 ? 'No problems' : `● ${n} problem${n === 1 ? '' : 's'}`) + (k ? `, ${k} note${k === 1 ? '' : 's'}` : '');
         }
         const inputs = $('status-inputs');
         if (inputs) {
@@ -3268,10 +3283,18 @@ class GottpEditor {
         this.buildInputNavigation();
     }
 
-    /** showProblems selects the Problems tab, expanding Output if it is collapsed. */
-    showProblems() {
+    /**
+     * showProblems selects tab ('problems' or 'notes'), expanding Output if
+     * it is collapsed. With no tab (the status bar), the Problems tab, or
+     * the Notes tab when there are notes and no problems.
+     */
+    showProblems(tab) {
         this.expandPane('output');
-        this.outputTabs.select('problems');
+        if (tab !== 'problems' && tab !== 'notes') {
+            const tabs = EditorProblems.splitProblems(this.problems);
+            tab = tabs.problems.length === 0 && tabs.notes.length > 0 ? 'notes' : 'problems';
+        }
+        this.outputTabs.select(tab);
     }
 
     expandPane(id) {

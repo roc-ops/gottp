@@ -179,10 +179,12 @@ The application features a modern, organized interface:
 * **Command palette** (Ctrl/Cmd+K): type to search every command (menu
   items, panels, output formats, layout); ↑/↓ and Enter run one, Esc closes.
 * **Output header**: Result (and, in library mode, Approved and Diff) tabs,
-  Problems with its count, the format selector, ⬇ Download and word wrap
-* **Status bar**: the library verdict (in library mode), the problem count,
-  the number of inputs and the compile and execution times. Click the verdict
-  or the count to open Problems.
+  Problems and Notes, each with its count, the format selector, ⬇ Download
+  and word wrap
+* **Status bar**: the library verdict (in library mode), the problem and
+  note counts, the number of inputs and the compile and execution times.
+  Click the verdict or the count to open Problems (Notes when there are
+  notes and no problems).
 * **Editor Headers**: Word wrap toggle checkboxes for each editor (Input, Template, Output)
 * **Auto-completion**: Context-aware suggestions for TTP functions
 * **Syntax Highlighting**: Custom highlighting for TTP templates
@@ -329,18 +331,31 @@ were.
 
 ### Problems
 
-The Output pane's **Problems** tab lists YANG errors and warnings, template
-compile errors, macro warnings and input lines no group matched; with a
-library open, also the engine's failures for the open parser, the
-differences from the approved output and the sample guard's findings (with
-Accept… and Anonymize…). The badge counts errors and warnings, red when
-there is an error. Click a row to go to the output value, the input line or
+The Output pane lists what it finds in two tabs, by one rule: whether the
+row blocks the parser (it fails a gate, or blocks Save and approve), not
+by its colour (`blocks` and `KIND_BLOCKS` in `js/problems.js`, #867).
+
+* **Problems** (blocking): template compile errors, samples that don't
+  parse, YANG errors and warnings (both fail gate 2), Generate's failures
+  and, with a library open, the engine's failures for the open parser
+  (gate 1, gate 2) and the differences from the approved output. Its badge
+  counts them, red when there is an error, amber otherwise.
+* **Notes** (passed, worth a look): gate 1's warnings (an allowlist breach
+  of a human-made or human-edited template; a model-made template's breach
+  fails gate 1, so it is a problem), macro warnings, the sample guard's
+  findings (with Accept… and Anonymize…), the verdict's schema note and
+  input lines no group matched (with a library open, gate 1's
+  `unmatched-line` failure reports them as a problem too). Its badge is
+  neutral. A verdict that passes with gate 1 warnings says so: "Gate 1 and
+  gate 2 pass on edge-1, 2 notes".
+
+Each row is the same in either tab. Click a row to go to the output value, the input line or
 the template line; with several inputs, its chip opens its input. In JSON and YAML, each YANG problem and each difference
 from the approved output has a wavy marker on its output value; a YANG
 marker's hover links to the input line it came from. Table and CSV have no
 markers. Input locations need source maps, which are on by default: with
-them off, Problems still lists every problem, without input locations, and
-says so.
+them off, Problems and Notes still list every row, without input locations,
+and Problems says so.
 
 ### Word Wrap Control
 
@@ -406,7 +421,7 @@ editor/
 │   ├── result-path.js      # Source-map ResultPath helpers (escaped keys, indexed lookups, child templates)
 │   ├── theme.js            # Light / dark / System theme: the page's data-theme, Monaco themes
 │   ├── highlight-colors.js # Source-map highlight colours: per-theme palettes, each control's CSS, swatches, group ranges
-│   ├── problems.js         # Problems: collecting them, and locating them in the output
+│   ├── problems.js         # Problems and Notes: collecting them, the tab of each, and locating them in the output
 │   ├── inputs.js           # Named inputs: the Input pane's tabs, naming and the engine's input order
 │   ├── layout.js           # Resizable, collapsible panes and their remembered sizes
 │   ├── shell.js            # Top bar, command palette, rail and side panels, Output tabs

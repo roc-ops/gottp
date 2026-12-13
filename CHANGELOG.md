@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Changed
+
+- **Editor: the Output pane splits Problems (blocking) from Notes (passed, worth a look)** ([#867](https://github.com/roc-ops/gottp/issues/867)). One tested rule decides the tab, whether a row blocks the parser (it fails a gate, or blocks Save and approve), never its colour (`blocks` in `editor/js/problems.js`). Problems: compile errors, samples that don't parse, gate 1 and gate 2 failures, YANG errors and warnings, differences from the approved output and Generate's failures. Notes: gate 1's warnings (an allowlist breach of a human-made or human-edited template), macro warnings, the sample guard's findings, the schema note and unmatched lines. So a human-made template with an allowlist breach (a `<macro>`, say) now shows 0 problems and 1 note; the same template marked `generator: model` still shows the breach as a problem. Each tab has its own count (the Notes badge is neutral), the status bar reads "No problems, N notes", and a passing verdict with gate 1 warnings ends ", N notes". The rows, their wavy markers and jumps are unchanged.
+
 ## [v0.5.1] - 2026-12-13
 
 Fixes cases where gottp gave silent wrong output, or a wrong verdict, without saying so. Generate (now `generate-core/46`) pins or fails a table column whose header the template's names hide, so an unseen row is no longer read under another column's name. Gate 2 gives fewer false findings and misses fewer true ones when several groups write the same map or a path has literal keys. `column()` warns when its header holds a `|` or its argument isn't one quoted string. A `chain()` that brings in nothing always warns, as in Python TTP. Four-part software versions can be added to a library. The numbered-header pass in Generate runs in linear time again. Leftovers are tracked in [#871](https://github.com/roc-ops/gottp/issues/871), [#873](https://github.com/roc-ops/gottp/issues/873) and [#875](https://github.com/roc-ops/gottp/issues/875).
