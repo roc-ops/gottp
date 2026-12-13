@@ -183,8 +183,14 @@ func (r *Runtime) pathVarValues(segs []string, m, vars map[string]interface{}) m
 // as the list's entries as it does a dynamic one's (#740). Its entry is
 // not noted for locating: a literal segment is template text, which no
 // line captured.
+//
+// below is the key leaf each segment of an unbound group's path below
+// every bound path fills, where the schema below a bound group places it
+// (dynKeysBelow): a variable with a formatter there is noted under that
+// leaf too, its text the key (yang.OpaqueKey), never a value of the leaf,
+// so the bound node above reads the map as the list's entries (#873).
 func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]interface{}, segs []string, parts []pathPart, vals map[string]interface{}, smr *smRecord, bound []boundPath, lits, below map[int]string) {
-	if (len(vals) == 0 && len(lits) == 0) || len(segs) != len(parts) {
+	if (len(vals) == 0 && len(lits) == 0 && len(below) == 0) || len(segs) != len(parts) {
 		return
 	}
 	prevDyn := false // the segment before was a noted dynamic key
@@ -244,10 +250,24 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 			continue
 		}
 		sub := wholeVarSegRe.FindStringSubmatch(segs[i])
+		var opaque interface{}
+		if _, placed := below[i]; sub == nil && placed && ownerOf(bound, i) == nil && opaqueSeg(segs[i]) {
+			// An unbound group's variable with a formatter, below every
+			// bound path, at a key the schema below a bound group
+			// places (top.two.{{ a | upper }}.x under a bound top): a
+			// key of the list's map all the same, its text, never a
+			// value (#803, #873).
+			name, _, _ := strings.Cut(strings.TrimSpace(segs[i][2:len(segs[i])-2]), "|")
+			sub = []string{segs[i], strings.TrimSpace(name), ""}
+			opaque = yang.OpaqueKey(parts[i].key)
+		}
 		if sub == nil {
 			continue
 		}
 		v, ok := vals[sub[1]]
+		if opaque != nil {
+			v, ok = opaque, true
+		}
 		if !ok {
 			continue
 		}
@@ -1744,7 +1764,7 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 		if r.ownLitValue(o.group) != "" && shared[0].group != o.group {
 			continue // checked with the first literal group's map
 		}
-		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: o.nesting, StarKey: r.starRepeats(o.group)})
+		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: o.nesting, StarKey: r.starRepeats(o.group), BoundRecord: r.boundRecord})
 		// A finding about entries only other groups saved is theirs, not
 		// this check's groups' (o's, or every literal group sharing the
 		// map): their own check reports it (#776 review).
@@ -1997,6 +2017,16 @@ func (r *Runtime) mergedNotes(res *yang.ValidationResult, o ownDyn, input string
 			e.Message += ", saved by " + govGroupName(wr.group)
 		}
 	}
+}
+
+// boundRecord reports whether a group bound to a schema node saved the
+// record m (yang.RecordOptions.BoundRecord).
+func (r *Runtime) boundRecord(m map[string]interface{}) bool {
+	if r.yangW == nil {
+		return false
+	}
+	wr := r.yangW.stored.at(r.canonOf(m))
+	return wr != nil && wr.group != nil && wr.group.Attributes["yang"] != ""
 }
 
 // ownJob is a group's first results key in the validation, and its
