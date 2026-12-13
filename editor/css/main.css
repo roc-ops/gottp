@@ -1515,6 +1515,9 @@ body:not(.library-open) .library-empty {
 
 .lib-fail-item code { color: var(--error-color); }
 .lib-warn-item code { color: var(--warning-color); }
+/* Notes passed (#885): neutral, as the Output pane's Notes tab. */
+.lib-note-item code { color: var(--text-secondary); }
+.lib-notes-title { color: var(--text-secondary); font-weight: 600; margin: 8px 0 2px; }
 .lib-diff { padding-left: 12px; }
 
 .lib-muted { color: var(--text-secondary); }
