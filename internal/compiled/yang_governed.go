@@ -1659,7 +1659,10 @@ func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, 
 // a dynamic key) in an entry of a list above beside the one gg's path
 // names (sibAt), as checkOwnDyn checks the map gg saved in: the findings
 // about the map as a whole (an entry that is a list, repeated keys, the
-// count) are kept; an entry's values are its place's (#803).
+// count) are kept; an entry's values are its place's (#803). It passes no
+// BoundRecord, so mergedMulti checks no record here: a record's key value
+// is one of an entry's values, its place's check's, and checking it here
+// too would report it twice or in another shape's output (#873 review).
 func (r *Runtime) siblingMap(w *yangWrites, gg *govGroup, at govAt, input string) {
 	if len(at.dicts) < 2 || len(at.keys) < 1 {
 		return

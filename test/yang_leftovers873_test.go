@@ -1,6 +1,10 @@
 package test
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 // #873 (1): an unbound path whose key at the bound list's own key
 // position is another formatted text (top.ent.{{ q | upper }} beside a
@@ -112,4 +116,57 @@ func TestYANGLiteralEntryFormattedUnderBound873(t *testing.T) {
 			"E top c List key 'c' is 'x', but the path segment '9y' keys this entry in the output @Default_Input:2"}},
 		{"a key of another type", u("top.two.{{ a | upper }}.x", "pb {{ a }} {{ c }} {{ m }}"), "pa e2\npb 1 x mm\n", []string{"E top a Field 'a' has invalid type string in item 0, expected uint8 @Default_Input:2"}},
 	})
+}
+
+// A formatted key of a list bound under a bound container is read as the
+// list's entries only where no other group saves through that map: a
+// holder (….x.cfg) and a record there merge into a list that the node
+// above can't tell from an array, so that map is read as before, and the
+// list group's own findings keep their paths (#873 review).
+func TestYANGLiteralEntryFormattedBoundUnderBound873(t *testing.T) {
+	top := grp812("top", "le:top", "pa {{ name }}")
+	lst := func(body string) string { return grp812("top.two.{{ a | upper }}.x", "le:top/two", body) }
+	full := lst("pc {{ a | to_int }} {{ m }}")
+	cfg := grp812("top.two.{{ a | upper }}.x.cfg", "", "pb {{ q | to_int }}")
+	before := []string{
+		"E top m Required field 'two/m' is missing @:0",
+		"W top a List key 'a' is missing; YANG requires it in instance data @:0",
+		"W top c List key 'c' is missing; YANG requires it in instance data @:0",
+		"W top {{ a | upper }} Field '{{ a | upper }}' not defined in YANG schema @:0",
+	}
+	runLE812(t, []klCase{
+		{"alone: valid", top + "\n" + full, "pa e1\npc 7 nn\n", nil},
+		{"alone: m missing", top + "\n" + lst("pc {{ a | to_int }}"), "pa e1\npc 7\n", []string{"E top.two.{{ a | upper }}.x m Required field 'm' is missing in item 0 @Default_Input:2"}},
+		{"holder first: as before", top + "\n" + cfg + "\n" + full, "pa e1\npb 3\npc 7 nn\n", before},
+		{"record first: as before", top + "\n" + cfg + "\n" + full, "pa e1\npc 7 nn\npb 3\n", before},
+		{"holder and two records: as before", top + "\n" + cfg + "\n" + full, "pa e1\npb 3\npc 7 nn\npc 8 mm\n", before},
+		{"holder and a record missing m", top + "\n" + cfg + "\n" + lst("pc {{ a | to_int }}"), "pa e1\npb 3\npc 7\n", append([]string{
+			"E top.two.{{ a | upper }}.x m Required field 'm' is missing in item 0 @:0",
+			"E top.two.{{ a | upper }}.x m Required field 'm' is missing in item 0 @Default_Input:3"}, before...)},
+		{"unbound list with a holder: as before", top + "\n" + cfg + "\n" + grp812("top.two.{{ a | upper }}.x", "", "pc {{ a | to_int }} {{ m }}"), "pa e1\npb 3\npc 7 nn\n", before},
+	})
+}
+
+// Two faults of one bound list, at two entries under a bound top saved by
+// other groups through the formatted key's map, keep a finding each with
+// its path (#873 review: they had merged into one).
+func TestYANGLiteralEntryFormattedTwoFaults873(t *testing.T) {
+	tpl := grp812("top.two.{{ a | upper }}.{{ q }}", "", "pa {{ q }}") + "\n" +
+		grp812("top.two.{{ a | upper }}.{{ c }}", "le:top/two", "pb {{ a | to_int }} {{ c }} {{ m }}") + "\n" +
+		grp812("top", "le:top", "pc {{ name }}") + "\n" +
+		grp812("top.two.{{ a | upper }}.{{ c }}**", "", "pe {{ v | to_int }}")
+	got := govFindingsIn(t, tpl, one("pa e1\npb 1 x mm\npc e1\npc e1\npe 6\n"), map[string]string{"le": leMod})
+	for _, w := range []string{
+		"E top.two.{{ a | upper }}.{{ c }} m Required field 'm' is missing; at 'top[0].two.{{ a | upper }}.e1' in the output of input 'Default_Input', saved by group 'top.two.{{ a | upper }}.{{ q }}' (unbound) @:0",
+		"E top.two.{{ a | upper }}.{{ c }} m Required field 'm' is missing; at 'top[2].two.{{ a | upper }}.x' in the output of input 'Default_Input' @:0",
+	} {
+		if n := slices.Index(got, w); n < 0 {
+			t.Errorf("missing %s\nfindings:\n  %s", w, strings.Join(got, "\n  "))
+		}
+	}
+	for _, g := range got {
+		if strings.Contains(g, "has an array") || strings.Contains(g, "in item") {
+			t.Errorf("unexpected %s", g)
+		}
+	}
 }
