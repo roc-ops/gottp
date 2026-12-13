@@ -133,6 +133,9 @@ func BuildTree(main Source, lookup func(name string) (Source, bool)) (*Tree, err
 				missing = append(missing, name)
 				continue
 			}
+			if src.Err != nil {
+				return nil, fmt.Errorf("%s (which %s needs): %w", name, top.Argument, src.Err)
+			}
 			ss, err := yang.Parse(src.Content, src.Name)
 			if err != nil {
 				return nil, fmt.Errorf("%s (which %s needs) doesn't parse as YANG: %w", name, top.Argument, err)
