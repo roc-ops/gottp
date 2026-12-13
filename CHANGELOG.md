@@ -4,6 +4,13 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- **`gottp parse` and `gottp approve` count warnings, and `gottp approve --strict` approves nothing for a parser with one** ([#887](https://github.com/roc-ops/gottp/issues/887)). `gottp parse` ends a parse that passed with gate 1 warnings with how many (`gottp parse: <parser> passed on <sample> with 2 warnings (listed above)`, on stderr). `gottp approve` lists a passing parser's gate 1 warnings before its diff, under `<parser> passed its gates with 2 warnings:`. The `approve` result gains `warning_count` and `passed_with_warnings`, as check and parse results have them, and the `approve-template` result `parser_warnings` and `passed_with_warnings` (all optional in the result schema, format version 1). `--strict` approves nothing for a parser whose gates passed with a warning (for a template, no version when any has one), writes nothing, says why on stderr and exits 1, in every mode; under `--format json` the printed result then has `refused: true` (absent otherwise, so output without `--strict` is unchanged). Without it, what approve writes and the exit codes are unchanged, and without a warning so is the output. Approve is a person step, never served over MCP, so no MCP tool changes; the MCP `parse` reply already carries the counts (#868).
+
+### Fixed
+
+- **MCP messages named a `gottp check` command that doesn't exist** ([#890](https://github.com/roc-ops/gottp/issues/890)). `mcpserver.LeftOutMessage`, `ProblemWithheldMessage` and `FinalCheckFailedMessage` now point at `gottp test` (and `gottp anonymize --dry-run`). A test fails when a message, tool description or usage line of `cmd/gottp` names a `gottp <command>` that isn't one.
 ### Fixed
 
 - **Editor: the Library panel's verdict lists gate 1's warnings as notes, and an unmatched line shows once** ([#885](https://github.com/roc-ops/gottp/issues/885), [#886](https://github.com/roc-ops/gottp/issues/886)). The panel splits its rows by the Output pane's rule (`blocks` in `editor/js/problems.js`, #867): the failures, then gate 1's warnings under **Notes**, so a passing parser shows no warning rows. With a library open, a sample line gate 1 fails as `unmatched-line` was in Problems (the failure) and in Notes (the unmatched line); it is now in Problems only, and an unmatched line gate 1 didn't fail stays in Notes. Markers and jumps are unchanged.

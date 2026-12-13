@@ -647,7 +647,7 @@ const SelfCheckMessage = "--anonymize: the anonymized copy of the library failed
 // (servedFilesCheck); the parser folder follows it. The rest of the
 // library is still served. Like SelfCheckMessage, it carries no file path,
 // preview, kind or count.
-const LeftOutMessage = "--anonymize: this parser doesn't load, or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret, serial, AS number or a device name from a command-line prompt), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp check and gottp anonymize --dry-run. The parser:"
+const LeftOutMessage = "--anonymize: this parser doesn't load, or failed the final check before serving (a file of it, or a file name, would carry a host name, domain, email, secret, serial, AS number or a device name from a command-line prompt), so it is left out of the anonymized copy and nothing from it is returned; the rest of the library is still served. A person can see why with gottp test and gottp anonymize --dry-run. The parser:"
 
 // CoverageWithheldMessage is the message of the problem coverage adds, on
 // an --anonymize server, for each withheld sample its selection holds.
@@ -667,7 +667,7 @@ const WithheldSampleMessage = "--anonymize: this sample is withheld from the ano
 // the reply is served. Like SelfCheckMessage, it carries no file path,
 // preview, kind or count. It is served inside a reply, so it avoids words
 // the guard's secret patterns take ("secret or ...").
-const ProblemWithheldMessage = "--anonymize: this problem's message would carry a value the final check looks for, and it is about no parser that can be named, so the message is withheld; the rest of the reply is served. A person can see it with gottp check."
+const ProblemWithheldMessage = "--anonymize: this problem's message would carry a value the final check looks for, and it is about no parser that can be named, so the message is withheld; the rest of the reply is served. A person can see it with gottp test."
 
 // FinalCheck runs, over the library at root, the final check an
 // --anonymize server with key runs before it serves anything
@@ -696,7 +696,7 @@ func FinalCheck(root string, key []byte) ([]guard.FinalHit, error) {
 // FinalCheckFailedMessage is FinalCheck's error when it can't make the
 // anonymized copy for a reason other than a fixed call failure: its own
 // error could quote the library.
-const FinalCheckFailedMessage = "gottp mcp --anonymize couldn't make its anonymized copy of the library, so the final check didn't run; gottp check and gottp guard show why"
+const FinalCheckFailedMessage = "gottp mcp --anonymize couldn't make its anonymized copy of the library, so the final check didn't run; gottp test, gottp guard and gottp anonymize --dry-run show why"
 
 // anonymizeView replaces v.fsys with a self-checked anonymized copy. A
 // sample the anonymizer refuses as its baseline (it fails its checks now,

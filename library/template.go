@@ -200,7 +200,11 @@ type ApproveTemplateResult struct {
 	// Changes are the library's files the approval changes, with their
 	// diffs.
 	Changes []parser.Change `json:"changes"`
-	Files   []File          `json:"-"`
+	// Refused is set by gottp approve --strict when a version's gates
+	// passed with a warning and so nothing was approved; absent otherwise.
+	// ApproveTemplate never sets it.
+	Refused bool   `json:"refused,omitempty"`
+	Files   []File `json:"-"`
 }
 
 // ApproveNewOutputs are one version's samples whose approved output is

@@ -98,6 +98,10 @@ type ApproveResult struct {
 	// value. They never block. Set by library.Approve (guard.CaptureWarnings)
 	// when the gates passed; absent otherwise.
 	CaptureWarnings []CaptureWarning `json:"capture_warnings,omitempty"`
+	// Refused is set by gottp approve --strict when the gates passed with
+	// a warning and so nothing was approved; absent otherwise. Approve
+	// never sets it.
+	Refused bool `json:"refused,omitempty"`
 	// Files are the files to write: every change that isn't
 	// ChangeUnchanged, approved outputs first, then the manifest. Empty
 	// when the gates failed, or when the approved outputs and the stamp's
