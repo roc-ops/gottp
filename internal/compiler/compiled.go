@@ -950,22 +950,17 @@ func (c *Compiler) compileGroup(group *parser.Group, templateVars map[string]int
 			re := regexp.MustCompile(`\{\{([\S\s]+?)\}\}`)
 
 			// A chain() naming no variable the template is built with is
-			// dropped, as TTP's extract_chain drops it (#357).
+			// dropped, as TTP's extract_chain drops it (#357), at any
+			// depth, and so is one whose variable holds nothing gottp can
+			// read (#843); the match is kept, with a warning naming it.
 			for _, varMatch := range re.FindAllStringSubmatch(line, -1) {
-				parts := strings.Split(varMatch[1], "|")
-				fns := call.Split(strings.Join(parts[1:], "|"))
-				varName := strings.TrimSpace(parts[0])
+				varName := strings.TrimSpace(strings.Split(varMatch[1], "|")[0])
 				if call.Name(varName) == "chain" {
 					// {{ chain("v") }} runs chain("v") (#779).
-					fns = append([]string{varName}, fns...)
 					varName = "chain"
 				}
-				for _, part := range fns {
-					if cl, err := call.Parse(part); err == nil && cl.Name == "chain" && len(cl.Strs) > 0 {
-						if _, ok := templateVars[cl.Strs[0]]; !ok {
-							c.warnings = append(c.warnings, fmt.Sprintf("group %q, match variable %q: %s names no variable the template is built with, so it is dropped, as in Python TTP: give the variable in <vars>, or with the Python-style API as ParserOptions.Vars or AddVars before AddTemplate (TTP's vars= and add_vars before add_template); a variable passed only when parsing comes too late", group.Name, varName, cl.Text))
-						}
-					}
+				for _, p := range pattern.ChainProblems(varMatch[1], templateVars) {
+					c.warnings = append(c.warnings, chainProblemWarning(group.Name, varName, p))
 				}
 				// A chain() expands the chain()s it brings in, at any
 				// depth (#588); TTP fails to load a cycle of them.
@@ -1064,6 +1059,33 @@ func (c *Compiler) compilePatternWithVars(line string, exactSpace, exact bool, v
 	}
 	cp.PopulateFlagsWithUses(variables)
 	return cp, variables, nil
+}
+
+// chainProblemWarning is the compile warning for a match variable's chain()
+// that brings in nothing, or drops a list item (#357, #843).
+func chainProblemWarning(group, varName string, p pattern.ChainProblem) string {
+	what := p.Call
+	if n := len(p.Via); n > 0 {
+		verb := "brings"
+		if n > 1 {
+			verb = "bring"
+		}
+		via := strings.Join(p.Via[:n-1], ", ")
+		if via != "" {
+			via += " and "
+		}
+		what = fmt.Sprintf("%s, which %s%s %s in,", p.Call, via, p.Via[n-1], verb)
+	}
+	prefix := fmt.Sprintf("group %q, match variable %q: %s", group, varName, what)
+	switch p.Kind {
+	case pattern.ChainNone:
+		return fmt.Sprintf("%s names variable %q, whose value is None, so it is dropped, as in Python TTP (which logs that the chain var is not found)", prefix, p.Var)
+	case pattern.ChainNotText:
+		return fmt.Sprintf("%s names variable %q, whose value %s is not a string or a list of strings, so it is dropped; Python TTP fails to load the template", prefix, p.Var, call.Repr(p.Value))
+	case pattern.ChainItemNotText:
+		return fmt.Sprintf("%s names variable %q, whose item %d (%s) is not a string, so the item is dropped; Python TTP fails to load the template", prefix, p.Var, p.Item, call.Repr(p.Value))
+	}
+	return prefix + " names no variable the template is built with, so it is dropped, as in Python TTP: give the variable in <vars>, or with the Python-style API as ParserOptions.Vars or AddVars before AddTemplate (TTP's vars= and add_vars before add_template); a variable passed only when parsing comes too late"
 }
 
 // chainWithoutVariable fails the compile on a chain() without a
