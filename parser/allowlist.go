@@ -79,6 +79,19 @@ type Allowlist struct {
 	//	                     line break, no space at either end and no two
 	//	                     spaces in a row)
 	//
+	//	after-mac-pattern    mac_eui only (version 6, #869): directly after
+	//	                     the MAC pattern, which is the variable's only
+	//	                     pattern (no other pattern name, no re()), so
+	//	                     it only rewrites a MAC the sample holds
+	//	                     ("0207.1122.7a73" -> "02:07:11:22:7a:73");
+	//	                     after any other text it pads that text out
+	//	                     to a MAC the sample never held
+	//
+	// notequal("HDR") (version 6, #807) is under ignored-header-text with
+	// column's header text form: it compares the whole value with plain
+	// text, never a regex, so "OK?" is fine. A data line it drops is matched
+	// by no template line, so gate 1 reports it as unmatched.
+	//
 	// column("HDR") (version 5, #836) is gottp only: the value must sit
 	// under header cell HDR of the nearest header line above it, or its
 	// template line doesn't match (ADR 0007). Python TTP has no column
@@ -96,6 +109,14 @@ const (
 	conditionSampleLegend      = "sample-legend"
 	conditionNamedRegexes      = "named-regexes"
 	conditionTopOfTemplate     = "top-of-template"
+	conditionAfterMACPattern   = "after-mac-pattern"
+)
+
+// Functions with a condition of their own (Allowlist.Conditions).
+const (
+	macEUIFunction   = "mac_eui"
+	notequalFunction = "notequal"
+	macPatternName   = "MAC"
 )
 
 //go:embed allowlists/*.json
@@ -135,6 +156,11 @@ func loadAllowlists() (map[int]*Allowlist, error) {
 			for fn, cond := range a.Conditions {
 				switch cond {
 				case conditionLiteralArgument, conditionVoidGroupOnly, conditionIgnoredHeaderText, conditionAddField:
+				case conditionAfterMACPattern:
+					if fn != macEUIFunction {
+						allowlistsErr = fmt.Errorf("%s: the %s condition is for %s only, not %s", name, cond, macEUIFunction, fn)
+						return
+					}
 				default:
 					allowlistsErr = fmt.Errorf("%s: unknown condition %q for %s", name, cond, fn)
 					return
@@ -160,6 +186,14 @@ func loadAllowlists() (map[int]*Allowlist, error) {
 					allowlistsErr = fmt.Errorf("%s: <%s> is allowed only under a tag condition", name, tag)
 					return
 				}
+			}
+			if slices.Contains(a.Functions, macEUIFunction) && a.Conditions[macEUIFunction] != conditionAfterMACPattern {
+				allowlistsErr = fmt.Errorf("%s: %s is allowed only under the %s condition", name, macEUIFunction, conditionAfterMACPattern)
+				return
+			}
+			if slices.Contains(a.Functions, notequalFunction) && a.Conditions[notequalFunction] != conditionIgnoredHeaderText {
+				allowlistsErr = fmt.Errorf("%s: %s is allowed only under the %s condition", name, notequalFunction, conditionIgnoredHeaderText)
+				return
 			}
 			if slices.Contains(a.Functions, "lookup") && a.Conditions["lookup"] != conditionAddField {
 				allowlistsErr = fmt.Errorf("%s: lookup is allowed only under the add-field condition", name)

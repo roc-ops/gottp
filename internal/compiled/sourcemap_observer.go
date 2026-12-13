@@ -2,6 +2,7 @@ package compiled
 
 import (
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -916,6 +917,41 @@ func (o *smObserver) noteRaw(sm *smMatch) {
 		if sm.raw == nil {
 			sm.raw = map[string]string{}
 		}
-		sm.raw[name] = o.data[s:e]
+		sm.raw[name] = macEUIRaw(sm, name, o.data[s:e])
 	}
+}
+
+// macFullRe is the MAC pattern, whole.
+var macFullRe = regexp.MustCompile(`^(?:` + pattern.PatternMAC + `)$`)
+
+// macEUIRaw is raw as {{ v | MAC | mac_eui }} stores it: the EUI form of
+// a MAC the line holds, when the variable runs mac_eui directly after the
+// MAC pattern and raw is a whole MAC (12 hex digits, so mac_eui only
+// rewrites them, #869); raw itself otherwise. A value is then located at
+// the line whose MAC it is, in any of the MAC forms.
+func macEUIRaw(sm *smMatch, name, raw string) string {
+	pv := patternVar(sm, name)
+	if pv == nil {
+		return raw
+	}
+	fns := pv.Functions
+	for i := 1; i < len(fns); i++ {
+		if fns[i] == "mac_eui" && fns[i-1] == "MAC" {
+			t := strings.TrimSpace(raw)
+			if !macFullRe.MatchString(t) {
+				return raw
+			}
+			var b strings.Builder
+			for _, r := range strings.ToLower(t) {
+				if r != ':' && r != '-' && r != '.' {
+					if b.Len() > 0 && b.Len()%3 == 2 {
+						b.WriteByte(':')
+					}
+					b.WriteRune(r)
+				}
+			}
+			return b.String()
+		}
+	}
+	return raw
 }
