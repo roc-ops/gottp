@@ -570,6 +570,20 @@ Submodules are accepted. A submodule is registered under its `belongs-to` module
 
 Every `yang=` group gets an entry, even one that produced no records. Its path is still checked. With several inputs, a group's results are merged into one entry. It is valid only if every input's records are valid.
 
+### Viewing a Module's Tree
+
+`gottp yang tree` prints a module's schema as an RFC 8340 tree, the layout `pyang -f tree` prints, so you can see the data node paths a `yang` attribute can name:
+
+```
+gottp yang tree ifs.yang
+gottp yang tree --yang-dir ~/yang/openconfig openconfig-interfaces
+gottp yang tree --path /interfaces/interface ifs.yang
+```
+
+Give a module file, or a module name (`name` or `name@revision`; a name alone takes the latest revision). Modules it imports or includes are read from the module file's folder, the library's `yang/` folder (when you are in a library, or give `--library`) and each `--yang-dir`. `--path` prints only the nodes on that schema node path and everything under its last node. `--format json` prints each node with its details: type, range, length, pattern, enum values, default, units, `when`, `must`, description, the file and line it is defined at, and the `yang=` value that binds a group to it. It reads only, and writes nothing.
+
+The text is `pyang -f tree`'s output byte for byte, with these differences: long lines are not wrapped (pyang's `--tree-line-length`), deviation modules are not applied, and with `--path` an augment section is kept only when the path starts with its target (pyang keeps every augment section). The editor shows the same tree: **View** on a YANG module in the 🧩 **Context** panel, and the module and schema buttons of a library parser, open a viewer with a collapsible, searchable tree, each node's details, and the module's source; a node a template group binds links to that group.
+
 ### What Is Checked
 
 Values are checked as JSON values. A captured value is a string, so an integer leaf needs `to_int`:

@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- **A read-only YANG viewer: `gottp yang tree` and the editor's YANG viewer** ([#870](https://github.com/roc-ops/gottp/issues/870)). `gottp yang tree <module file> | <module>[@<revision>] [--path <schema path>]` prints a module's RFC 8340 tree, the same text as `pyang -f tree` (pinned by golden tests against pyang 2.7.1; long lines aren't wrapped, deviations aren't applied, and `--path` keeps an augment section only when the path starts with its target); `--format json` adds each node's details. In the editor, **View** on a YANG module (Context panel), on a library's `yang/` module, a parser's schema or a binding's module opens a viewer with a collapsible, searchable Tree tab with each node's details, a highlighted read-only Source tab a node jumps to, and the plain text; a node a template group binds is marked and links to that group's line. It runs in the WebAssembly engine, with no server.
+
 ## [v0.5.1] - 2026-12-13
 
 Fixes cases where gottp gave silent wrong output, or a wrong verdict, without saying so. Generate (now `generate-core/46`) pins or fails a table column whose header the template's names hide, so an unseen row is no longer read under another column's name. Gate 2 gives fewer false findings and misses fewer true ones when several groups write the same map or a path has literal keys. `column()` warns when its header holds a `|` or its argument isn't one quoted string. A `chain()` that brings in nothing always warns, as in Python TTP. Four-part software versions can be added to a library. The numbered-header pass in Generate runs in linear time again. Leftovers are tracked in [#871](https://github.com/roc-ops/gottp/issues/871), [#873](https://github.com/roc-ops/gottp/issues/873) and [#875](https://github.com/roc-ops/gottp/issues/875).
