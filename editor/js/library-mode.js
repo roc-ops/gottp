@@ -1460,7 +1460,7 @@
                 this.ui.diff.replaceChildren(el('div', { class: 'lib-muted', text: 'No sample: nothing to compare.' }));
                 this.setMarkers(c.failures, c.warnings);
                 this.app.setLibraryCompare(null, null);
-                this.showVerdict(entry, verdictKind(verdictOf(c)), this.verdictHead(verdictOf(c), hasSchema));
+                this.showVerdict(entry, verdictKind(verdictOf(c)), this.verdictHead(verdictOf(c), hasSchema, undefined, c.warnings));
                 return;
             }
             const s = entry.samples.find(x => x.name === this.sample);
@@ -1496,7 +1496,7 @@
             if (problem !== null) {
                 box.prepend(el('div', { class: 'lib-warn-item', text: `Read-only: ${problem}. The engine parses the file's own bytes; edit it outside the editor.` }));
             }
-            this.showVerdict(entry, r.passed ? 'pass' : 'fail', this.verdictHead(r.passed ? 'pass' : 'fail', hasSchema, r));
+            this.showVerdict(entry, r.passed ? 'pass' : 'fail', this.verdictHead(r.passed ? 'pass' : 'fail', hasSchema, r, r.warnings));
             // The compare is the engine's too: the saved state's check
             // result. It goes in the Output pane's Diff tab.
             const check = this.checks.get(entry.parser.path);
@@ -1595,17 +1595,22 @@
             this.app.setLibraryVerdict({ kind: 'fail', text: `Engine error: ${res.error}` });
         }
 
-        /** verdictHead is the verdict's headline, in the Library panel and the status bar. */
-        verdictHead(verdict, hasSchema, parse) {
+        /**
+         * verdictHead is the verdict's headline, in the Library panel and
+         * the status bar. A pass with gate 1 warnings says how many notes
+         * it has (#867): they passed, and the Notes tab lists them.
+         */
+        verdictHead(verdict, hasSchema, parse, warnings) {
             // Gate 2 applies only to a parser with schema.yang.
             const passes = hasSchema ? 'Gate 1 and gate 2 pass' : 'Gate 1 passes (no schema.yang, so no gate 2)';
             const head = verdict === 'pass' ? passes : verdict === 'unapproved' ? 'Unapproved samples' : 'Fails';
-            return parse ? `${head} on ${parse.sample.sample}` : head;
+            const n = verdict === 'pass' && Array.isArray(warnings) ? warnings.length : 0;
+            return (parse ? `${head} on ${parse.sample.sample}` : head) + (n ? `, ${n} note${n === 1 ? '' : 's'}` : '');
         }
 
         renderFailures(failures, warnings, verdict, hasSchema, parse) {
             const wrap = el('div');
-            wrap.append(el('div', { class: `lib-verdict lib-${verdict}`, text: this.verdictHead(verdict, hasSchema, parse) }));
+            wrap.append(el('div', { class: `lib-verdict lib-${verdict}`, text: this.verdictHead(verdict, hasSchema, parse, warnings) }));
             const ul = el('ul', { class: 'lib-failures' });
             for (const f of failures) {
                 ul.append(this.failureItem(f, 'FAIL'));
@@ -2625,7 +2630,7 @@
                 }
                 monaco.editor.setModelMarkers(im, 'gottp-guard', marks);
             }
-            // The findings are Problems rows too, with Accept and Anonymize.
+            // The findings are Notes rows too, with Accept and Anonymize.
             this.app.setGuardProblems(findings, input === undefined ? this.sample : input);
             const what = input !== undefined && this.current && isMultiInput(this.current) ? 'this capture' : 'this sample';
             const line = this.ui.guardLine;
@@ -3014,7 +3019,7 @@
             if (n === 0) {
                 return '';
             }
-            return ` The sample guard finds ${n} value${n === 1 ? '' : 's'} in the new files: accept or anonymize ${n === 1 ? 'it' : 'them'} (Problems) before the library leaves this machine.`;
+            return ` The sample guard finds ${n} value${n === 1 ? '' : 's'} in the new files: accept or anonymize ${n === 1 ? 'it' : 'them'} (Notes) before the library leaves this machine.`;
         }
 
         /**
