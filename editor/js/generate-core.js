@@ -4671,7 +4671,10 @@
                         if ((m === 0 || breakBefore(m)) && after && isFrame(after) && x.rows.length <= MAX_STACK) x.rows.forEach(L => placed.add(L));
                     });
                 }
-                const heads = (s, k, loose) => {
+                // amb: a placed row alone made a header of s (below).
+                let amb = false;
+                const heads = (s, k, loose) => { const r = heads0(s, k, loose); if (r && r.amb) { if (!loose) amb = true; return true; } return !!r; };
+                const heads0 = (s, k, loose) => {
                     const next = segs[k + 1];
                     if (!next || !framed(s, next) || next.n !== s.n || s.rows.length > MAX_STACK) return false;
                     if (s.n === 2 && s.rows.every(GENERIC)) return true;
@@ -4681,8 +4684,19 @@
                     // (Nor of a row that stands where another table's
                     // header does, placed: "| Slot | Temp | Desc |" after
                     // a table break doesn't make "Desc" a value, #813.)
-                    const values = q => new Set(rows.filter(L => n(L) === s.n && !s.rows.includes(L) && !placed.has(L)).map(L => L.pipeRow.cells[q].value).filter(Boolean));
-                    if (s.rows.some(L => L.pipeRow.cells.some((c, q) => c.value !== '' && values(q).has(c.value)))) return false;
+                    // A placed row may also be a plain data row (an
+                    // every-row framed table: "| eth1 | up |" after a
+                    // break). Only a placed row that repeats one of s's
+                    // rows (a repeated header) is surely left out; when a
+                    // different placed row alone decides, s may be a
+                    // header or a row: amb, and the block stays unmatched
+                    // (loud, #813).
+                    const txt = L => L.pipeRow.cells.map(c => c.value).join('|');
+                    const same = L => s.rows.some(S => txt(S) === txt(L));
+                    const valuesBy = keep => q => new Set(rows.filter(L => n(L) === s.n && !s.rows.includes(L) && keep(L)).map(L => L.pipeRow.cells[q].value).filter(Boolean));
+                    const clash = vf => s.rows.some(L => L.pipeRow.cells.some((c, q) => c.value !== '' && vf(q).has(c.value)));
+                    if (clash(valuesBy(L => !placed.has(L)))) return false;
+                    const ambiguous = clash(valuesBy(L => !(placed.has(L) && same(L))));
                     // (A header row whose first cell is empty takes it from
                     // the spanning rows above it: "| Port | Link |" over a
                     // partial frame and "|      | State | Speed |".)
@@ -4693,16 +4707,17 @@
                     const words = cellsOf(s).filter(c => /[A-Za-z]{2}/.test(c.value) && !/\d/.test(c.value)).length * 2 > cellsOf(s).length;
                     const word0 = h0 && !/\d/.test(h0) && (/^[A-Za-z][A-Za-z .()/_-]*$/.test(h0) && /[A-Za-z]{2}/.test(h0) ? true : /^[^\sA-Za-z0-9]+$/.test(h0) && words);
                     if (!word0 || b0.length === 0 || b0.some(v => shape(v) === shape(h0))) return false;
-                    if (loose) return true;
+                    if (loose) return ambiguous ? { amb: true } : true;
                     // (A one-row header has no bare number: "| Rack id | 0 |"
                     // is a row. A ruler of port numbers is a stacked
                     // header's.)
                     if (s.rows.length === 1 && cellsOf(s).some(c => BARE.test(c.value))) return false;
-                    return !s.rows.some(L => L.pipeRow.cells.some((c, q) => {
+                    const ok = !s.rows.some(L => L.pipeRow.cells.some((c, q) => {
                         if (!/\d/.test(c.value)) return false;
                         const under = next.rows.map(R => R.pipeRow.cells[q].value).filter(Boolean);
                         return under.some(v => kind(v) === kind(c.value));
                     }));
+                    return ok && ambiguous ? { amb: true } : ok;
                 };
                 // An unframed header (#770 item 1): the first row of a
                 // segment at the block's start or after a frame line, over
@@ -4857,6 +4872,7 @@
                             if (broken(table, s) && rowless(s, k)) {
                                 s.rows.forEach(L => role.set(L, 'stray'));
                                 headless = true;
+                                lone.push({ indent: s.rows[0].indent, n: s.n, head: s.rows.map(L => L.pipeRow.cells.map(c => c.value.replace(/\s+/g, ' ')).join('|')).join('/') });
                                 return;
                             }
                             if (heads(s, k) && !s.rows.every(GENERIC)) {
@@ -4943,7 +4959,7 @@
                 // over "| erin | dev |"), it is one of that table's rows:
                 // plain values, no header guessed. Under a header, the
                 // block is read as other lines are.
-                let back = headless;
+                let back = headless || amb;
                 rows.filter(L => role.get(L) === 'stray').forEach(L => {
                     const t = tables.find(x => !x.label && n(L) === x.n && pipeReads(x.rows, L));
                     if (!t) return;

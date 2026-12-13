@@ -201,3 +201,66 @@ test('#813 a header-only table of another width changes nothing', withEngine(asy
     const r = await check(bridge, samples, tpl);
     assert.match(JSON.stringify(r.samples[0].output), /"outlet"/, tpl);
 }));
+
+// Every-row framed tables with a table break (review r912a M1, M3, M4):
+// a row standing after the break is placed (it stands where a header
+// would), but it may also be a plain data row. Placing must never drop
+// a valid sample row silently: each sample row is read, or gate 1 fails.
+const rowW = (w, cs) => '|' + cs.map(c => ' ' + String(c).padEnd(w - 1)).join('|') + '|';
+const ruleW = (w, n, ch) => '+' + Array(n).fill(ch.repeat(w)).join('+') + '+';
+const everyFramed = (w, ch, rows) => [ruleW(w, rows[0].length, ch), ...rows.flatMap(r => [rowW(w, r), ruleW(w, r.length, ch)])];
+const MROWS = {
+    M1: [[['Mgmt', 'up'], ['eth0', 'down']], [['eth1', 'up'], ['eth2', 'down']]],
+    M4: [[['Mgmt', 'auto', 'up'], ['eth0', '1G', 'down']], [['eth1', '10G', 'up'], ['eth2', '1G', 'down']]],
+};
+const mLines = {
+    M1: (w, ch) => [...everyFramed(w, ch, MROWS.M1[0]), ...everyFramed(w, ch, MROWS.M1[1])],
+    M4: (w, ch) => [...everyFramed(w, ch, MROWS.M4[0]), ...everyFramed(w, ch, MROWS.M4[1])],
+    M3: (w, ch) => [ruleW(w, 2, ch), rowW(w, ['Mgmt', 'up']), ruleW(w, 2, ch), rowW(w, ['eth0', 'down']), rowW(w, ['eth3', 'down']), ruleW(w, 2, ch),
+        ruleW(w, 2, ch), rowW(w, ['eth1', 'up']), ruleW(w, 2, ch), rowW(w, ['eth2', 'down']), ruleW(w, 2, ch)],
+};
+const mRows = { M1: MROWS.M1.flat(), M4: MROWS.M4.flat(), M3: [['Mgmt', 'up'], ['eth0', 'down'], ['eth3', 'down'], ['eth1', 'up'], ['eth2', 'down']] };
+for (const name of ['M1', 'M3', 'M4']) {
+    for (const [w, ch] of [[6, '-'], [9, '-'], [6, '=']]) {
+        test(`#813 r912a ${name} (width ${w}, "${ch}" rules): a first row placed after a table break never drops a sample row silently`, withEngine(async (t, bridge) => {
+            const samples = [sample('s', mLines[name](w, ch))];
+            const tpl = gc.heuristicTemplate(samples);
+            const r = await check(bridge, samples, tpl);
+            if (!r.gate1.passed) return;
+            const recs = records(r.samples[0].output).map(([, x]) => x);
+            const missing = mRows[name].filter(R => !recs.some(x => has(x, R)));
+            assert.deepEqual(missing, [], JSON.stringify(r.samples[0].output) + '\n' + tpl);
+        }));
+    }
+}
+
+// A header-only framed table after a framed one, two samples (r912a H1):
+// sample 2's header-only table must count as one too, or "User|Type" is
+// read as a row with gate 1 passing.
+for (const w of [7, 10]) {
+    for (const eq of [false, true]) {
+        for (const first of ['Mgmt', 'fan1']) {
+            for (const two of [true, false]) {
+                // One sample with first row "Mgmt": "Fan|Count" over
+                // capitalized rows is not found as a header at all, on base
+                // as well (review S4, a follow-up).
+                const todo = !two && first === 'Mgmt' ? 'S4: a header over capitalized rows is read as a row (pre-existing)' : false;
+                test(`#813 r912a H1 (width ${w}, ${eq ? '"="' : '"-"'} header rule, first row ${first}, ${two ? 2 : 1} samples): a header-only table's header is never read as a row`, { todo }, withEngine(async (t, bridge) => {
+                    const tb = (h, rows) => [ruleW(w, 2, '-'), rowW(w, h), ruleW(w, 2, eq ? '=' : '-'), ...rows.map(R => rowW(w, R)), ...(rows.length ? [ruleW(w, 2, '-')] : [])];
+                    const s1 = [...tb(['Fan', 'Count'], [[first, '00:07:13'], ['psu3', 'ok'], ['rear', 'auto']]), ...tb(['User', 'Type'], [])];
+                    const s2 = [...tb(['Fan', 'Count'], [['fan2', '00:07:13'], ['ge4', 'ok'], ['lo1', 'auto']]), ...tb(['User', 'Type'], [])];
+                    const samples = two ? [sample('s1', s1), sample('s2', s2)] : [sample('s1', s1)];
+                    const tables = [[['Fan', 'Count'], [[first, '00:07:13']]], [['User', 'Type'], []]];
+                    const tpl = gc.heuristicTemplate(samples);
+                    const r = await check(bridge, samples, tpl);
+                    r.samples.forEach(s => assert.deepEqual(wrongs(s.output, tables, 0, []), [], JSON.stringify(s.output) + '\n' + tpl));
+                    if (r.gate1.passed) {
+                        const u = [sample('u', [...tb(['Fan', 'Count'], [['fan2', '1']]), ...tb(['User', 'Type'], [['bob', 'admin']])])];
+                        const ru = await check(bridge, u, tpl);
+                        assert.deepEqual(wrongs(ru.samples[0].output, tables, 1, ['bob', 'admin']), [], JSON.stringify(ru.samples[0].output) + '\n' + tpl);
+                    }
+                }));
+            }
+        }
+    }
+}
