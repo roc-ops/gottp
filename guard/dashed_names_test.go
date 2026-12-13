@@ -6,6 +6,7 @@ package guard_test
 
 import (
 	"fmt"
+	"path"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -114,7 +115,9 @@ func TestDashedNamesNotFlagged(t *testing.T) {
 // only that rule. The platform and command folders, and the host-name rule
 // everywhere, are as for any folder.
 func TestDashedNamesSkipVersionFolderAddresses(t *testing.T) {
-	manifest := "format_version: 1\nplatform: Example OS\nsoftware_version: unknown\ncommand: show ip route\ncommand_stem: show-ip-route\nprovenance:\n  generator: human\n"
+	// The folder's name is its parser's software_version, cleaned (#862
+	// review).
+	manifest := "format_version: 1\nplatform: Example OS\nsoftware_version: 9.12.4.37\ncommand: show ip route\ncommand_stem: show-ip-route\nprovenance:\n  generator: human\n"
 	template := "<group name=\"x\">\nnever {{ matches }}\n</group>\n"
 	for _, c := range []struct {
 		dir  string
@@ -129,8 +132,9 @@ func TestDashedNamesSkipVersionFolderAddresses(t *testing.T) {
 	} {
 		t.Run(c.dir, func(t *testing.T) {
 			fs := fstest.MapFS{
-				c.dir + "/" + parser.ManifestFile: {Data: []byte(manifest)},
-				c.dir + "/template.ttp":           {Data: []byte(template)},
+				strings.SplitN(c.dir, "/", 2)[0] + "/platform.yaml": {Data: []byte("platform: Example OS\n")},
+				c.dir + "/" + parser.ManifestFile:                   {Data: []byte(manifest)},
+				c.dir + "/template.ttp":                             {Data: []byte(template)},
 			}
 			var got []string
 			for _, f := range scan(t, fs).Findings {
@@ -145,6 +149,7 @@ func TestDashedNamesSkipVersionFolderAddresses(t *testing.T) {
 	// version folder is a plain folder.
 	dir := "example-os/9-12-4-37/show-ip-route"
 	fs := fstest.MapFS{
+		"example-os/platform.yaml":      {Data: []byte("platform: Example OS\n")},
 		dir + "/" + parser.ManifestFile: {Data: []byte(manifest)},
 		dir + "/template.ttp":           {Data: []byte(template)},
 		dir + "/samples/10-1-2-4.txt":   {Data: []byte("clean\n")},
@@ -181,5 +186,86 @@ func TestLockFileSkipped(t *testing.T) {
 	fs["notes/"+parser.LockFile] = &fstest.MapFile{Data: []byte(lock)}
 	if res := scan(t, fs); res.Passed {
 		t.Fatalf("a lock file below the top is skipped too")
+	}
+}
+
+// #862: in a library's own layout (ADR 0005) a software version names a
+// file, <platform>/versions/<v>.yaml, made from the version list's
+// software_version. The address rules (IPv4 and IPv6) leave that file's
+// name alone, as they do the version folder of a parser folder; every
+// other rule, every other name and the file's contents are as for any
+// file.
+func TestVersionListNameSkipsAddresses(t *testing.T) {
+	const list = "commands:\n  show-arp:\n    template: 1\nsoftware_version: \"9_12_4_37\"\n"
+	for _, c := range []struct {
+		file string
+		want []string // the flagged paths' depth (0 is the platform folder's), with their kinds
+	}{
+		{"example-os/versions/9-12-4-37.yaml", nil},
+		{"example-os/versions/9-12-4-37-x.yaml", nil},
+		{"example-os/versions/v9-12-4-37.yaml", nil},
+		{"example-os/versions/10-1-2-3.yaml", nil},
+		// A name that isn't its version's cleaned form (the cleanup rule
+		// makes no "--") is any file's (#862 review).
+		{"example-os/versions/fd12-3456--1.yaml", []string{"2 ipv6"}},
+		// The other rules still apply to the version.
+		{"example-os/versions/rtr1-corp-lab-zz.yaml", []string{"2 hostname"}},
+		{"example-os/versions/02-00-5e-00-53-01.yaml", []string{"2 mac"}},
+		// Only the dashed forms, which the cleanup rule makes: a dotted
+		// name (no version list's, which is cleaned) is any file's.
+		{"example-os/versions/10.1.2.3.yaml", []string{"2 ipv4"}},
+		{"example-os/versions/fd12:3456::1.yaml", []string{"2 ipv6"}},
+		// No other name: the platform folder, a file under versions/ that
+		// isn't <v>.yaml right in it, or a version file elsewhere.
+		{"os-10-1-2-3/versions/9-12-4-37.yaml", []string{"0 ipv4"}},
+		{"example-os/versions/10-1-2-3.yml", []string{"2 ipv4"}},
+		{"example-os/versions/10-1-2-3.txt", []string{"2 ipv4"}},
+		{"example-os/versions/10-1-2-3/1.yaml", []string{"2 ipv4"}},
+		{"example-os/versions/old/10-1-2-3.yaml", []string{"3 ipv4"}},
+		{"example-os/other/10-1-2-3.yaml", []string{"2 ipv4"}},
+		{"example-os/commands/10-1-2-3.yaml", []string{"2 ipv4"}},
+		{"example-os/commands/show-arp/samples/10-1-2-3.txt", []string{"4 ipv4"}},
+		{"lib/example-os/versions/10-1-2-3.yaml", []string{"3 ipv4"}},
+		{".example-os/versions/10-1-2-3.yaml", []string{"2 ipv4"}},
+	} {
+		t.Run(c.file, func(t *testing.T) {
+			platform := strings.SplitN(c.file, "/", 2)[0]
+			if strings.HasPrefix(c.file, "lib/") {
+				platform = "lib/example-os"
+			}
+			// The list's software_version is the one its name is made
+			// from, where the name is to pass (#862 review).
+			data := list
+			if c.want == nil {
+				data = "software_version: " + strings.TrimSuffix(path.Base(c.file), ".yaml") + "\n"
+			}
+			fs := fstest.MapFS{
+				platform + "/platform.yaml": {Data: []byte("platform: Example OS\n")},
+				c.file:                      {Data: []byte(data)},
+			}
+			var got []string
+			for _, f := range scan(t, fs).Findings {
+				got = append(got, fmt.Sprint(strings.Count(f.File, "/"), " ", f.Kind))
+			}
+			if strings.Join(got, ",") != strings.Join(c.want, ",") {
+				t.Fatalf("findings %v, want %v", got, c.want)
+			}
+		})
+	}
+	// A platform folder is one holding platform.yaml: without it, the
+	// version file is a plain file.
+	fs := fstest.MapFS{"example-os/versions/10-1-2-3.yaml": {Data: []byte(list)}}
+	if got := kindsIn(scan(t, fs)); strings.Join(got, " ") != "ipv4" {
+		t.Fatalf("kinds %v, want the file's name flagged without platform.yaml", got)
+	}
+	// The contents are scanned too: the list's software_version is a
+	// version (TestVersionFieldsSkipAddresses), and any other address is
+	// flagged.
+	fs = fstest.MapFS{
+		"example-os/platform.yaml":           {Data: []byte("platform: Example OS\n")},
+		"example-os/versions/9-12-4-37.yaml": {Data: []byte("commands:\n  show-arp:\n    template: 1\nsoftware_version: \"9.12.4.37\"\n# peer 10.1.2.3\n")},
+	}
+	if got := summary(scan(t, fs)); strings.Join(got, ",") != "example-os/versions/9-12-4-37.yaml:5:8 ipv4 pattern" {
+		t.Fatalf("contents: %v", got)
 	}
 }

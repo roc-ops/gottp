@@ -29,6 +29,13 @@ type Outgoing struct {
 	// finding is reported once, and it is accepted only when it is
 	// accepted for every entry.
 	Sources []string
+	// VersionNames are Path, or folders above it, named after a software
+	// version, and VersionFields where the file's text holds a software
+	// version: the address rules skip the version there, and only there,
+	// when it is one token with one address (VersionToken) and a name is
+	// its cleaned form (#862).
+	VersionNames  []VersionName
+	VersionFields []VersionField
 }
 
 // CheckFiles runs the sample guard's pattern layer over files about to
@@ -66,6 +73,15 @@ func CheckFiles(fsys fs.FS, files []Outgoing) (*Result, error) {
 	sort.Strings(guardFiles)
 	s.loadAcceptances(guardFiles)
 
+	s.versionNames = map[string][]string{}
+	for _, f := range files {
+		if err := checkVersionNaming(f); err != nil {
+			return nil, err
+		}
+		for _, n := range f.VersionNames {
+			s.versionNames[n.Path] = append(s.versionNames[n.Path], n.Version)
+		}
+	}
 	sorted := append([]Outgoing(nil), files...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
 	for i, f := range sorted {
@@ -76,7 +92,7 @@ func CheckFiles(fsys fs.FS, files []Outgoing) (*Result, error) {
 		if again && (!bytes.Equal(sorted[i-1].Data, f.Data) || len(f.Sources) == 0 || len(sorted[i-1].Sources) == 0) {
 			return nil, fmt.Errorf("%s is given twice, with other data or without sources", f.Path)
 		}
-		c := leafCtx{scoped: true, scopes: []string{}}
+		c := leafCtx{scoped: true, scopes: []string{}, versions: f.VersionFields}
 		for i, src := range f.Sources {
 			if !fs.ValidPath(src) {
 				return nil, fmt.Errorf("%s: source %q is not a library-relative path", f.Path, src)
@@ -107,10 +123,14 @@ func CheckFiles(fsys fs.FS, files []Outgoing) (*Result, error) {
 				s.patternJSON(f.Path, data, leaves, func(jsonLeaf) leafCtx { return c })
 			} else {
 				s.problem(f.Path, "not one JSON value (%v): scanned as text", err)
-				s.outgoingLines(f.Path, string(data), c)
+				s.outgoingLines(f.Path, string(data), c, nil)
 			}
 		} else {
-			s.outgoingLines(f.Path, string(data), c)
+			var versions []versionSpan
+			if path.Ext(f.Path) == ".yaml" {
+				versions = outgoingYAMLSpans(data, f.VersionFields)
+			}
+			s.outgoingLines(f.Path, string(data), c, versions)
 		}
 		if c.parserDir != "" {
 			s.copyFindings(f.Path, f.Data, c.parserDir, &c)
@@ -127,10 +147,13 @@ func CheckFiles(fsys fs.FS, files []Outgoing) (*Result, error) {
 }
 
 // outgoingLines runs the pattern layer over an outgoing file's text line by
-// line, read in c's mode.
-func (s *scanner) outgoingLines(name, text string, c leafCtx) {
+// line, read in c's mode, skipping the software versions at versions.
+func (s *scanner) outgoingLines(name, text string, c leafCtx, versions []versionSpan) {
 	for i, hs := range modeLineHits(text, c.mode) {
 		for _, h := range hs {
+			if versionHit(versions, i, h) {
+				continue
+			}
 			s.add(Finding{File: name, Line: i + 1, Column: h.col + 1, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value})
 		}
 	}

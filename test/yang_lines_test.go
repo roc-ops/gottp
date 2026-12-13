@@ -243,6 +243,9 @@ s {{ s | to_int }}
 // Judging the held values and locating repeated tuples are linear in the
 // records.
 func TestYANGReplacedValueScalesLinearly762(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing-sensitive; skipped in -short mode")
+	}
 	run := func(n int) time.Duration {
 		var b strings.Builder
 		for i := 0; i < n; i++ {
@@ -496,6 +499,9 @@ v {{ v | to_int }}
 // Deciding which findings are the template's is linear in the findings
 // and the records.
 func TestYANGTemplateValueScalesLinearly(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing-sensitive; skipped in -short mode")
+	}
 	run := func(n int) time.Duration {
 		var b strings.Builder
 		for i := 0; i < n; i++ {

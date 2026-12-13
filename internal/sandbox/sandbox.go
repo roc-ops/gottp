@@ -50,7 +50,8 @@ type Policy struct {
 	// Skip, when set, is called instead of each file read a template's
 	// text asks for as it is read (an <extend>, an include=), which is
 	// then skipped: the template is read as if the tag added nothing. Any
-	// other side effect is refused, as Enabled refuses it. For a caller
+	// other side effect is refused, as Enabled refuses it, and Getenv
+	// returns "". For a caller
 	// that only analyses a template's own text (parser.ExportTTP).
 	Skip func(what string)
 	// what names the side effect in a refusal (see For).
@@ -111,9 +112,10 @@ func (p Policy) ReadDir(dir string) ([]fs.DirEntry, error) {
 	return os.ReadDir(dir)
 }
 
-// Getenv is os.Getenv; an enabled Policy reads no variable and returns "".
+// Getenv is os.Getenv; a Policy that is enabled or skips (Skip) reads no
+// variable and returns "".
 func (p Policy) Getenv(key string) string {
-	if p.Enabled {
+	if p.Enabled || p.Skip != nil {
 		return ""
 	}
 	return os.Getenv(key)

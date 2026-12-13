@@ -232,7 +232,7 @@
     //    cell: a row's line has exactly the partners it fills, the split
     //    lines are judged with kinds set aside, and a line holding some
     //    of the partners between its ends but not all is in doubt (#815).
-    const GENERATOR_VERSION = 'generate-core/44';
+    const GENERATOR_VERSION = 'generate-core/46';
 
     // ------------------------------------------------------------ samples
 
@@ -5815,9 +5815,20 @@
         // so look headers up by those instead of trying every header on every
         // row (rows x headers was quadratic on long outputs, #509).
         const shapeKey = X => X.indent + '\u0000' + X.tokens.length + '\u0000' + X.tokens[0].text;
+        // (Each sample keeps one header of each indent, body and words:
+        // that is all numbered() reads of a header, so copies of one
+        // header, a table's header repeated through a long output, answer
+        // alike, and trying every copy was rows x copies again, #858. The
+        // words as well as the body: a tab view keeps a line's body.)
         const headersByShape = new Map();
+        const seenHeaders = new Map();
         for (const H of headerList) {
             if (!H.tokens.length) continue; // numbered() never matches a header with no words
+            if (!seenHeaders.has(H.sample)) seenHeaders.set(H.sample, new Set());
+            const seen = seenHeaders.get(H.sample);
+            const same = JSON.stringify([H.indent, H.body, H.tokens.map(t => t.text)]);
+            if (seen.has(same)) continue;
+            seen.add(same);
             const k = shapeKey(H);
             if (!headersByShape.has(k)) headersByShape.set(k, []);
             headersByShape.get(k).push(H);
@@ -7793,7 +7804,7 @@
         // same way is read in order by design, #513, and its values may lie
         // under a neighbour's header with no doubt.)
         groups.forEach(g => {
-            if (!g.pin || !(doubtful.has(g) || optional(g) || skips(g))) return;
+            if (!g.pin || !(doubtful.has(g) || optional(g) || skips(g) || hiddenCells(g).length || mergedVars([g], g.pin).length)) return;
             if (!families.has(g.pin)) families.set(g.pin, []);
         });
         groups.forEach(g => g.pin && families.has(g.pin) && families.get(g.pin).push(g));
@@ -7805,6 +7816,11 @@
             try {
                 made = pinFamily(fam, pin, bySample, voided, all);
                 if (!made) auditFamily(ctx, fam, pin, bySample);
+                // (A table left unpinned with a variable reading two
+                // columns as one, mergedVars: no position check tells an
+                // unseen row's cells apart under it, so its rows are in
+                // doubt, #846.)
+                if (!made && (mergedVars(fam, pin).length || fam.some(g => hiddenCells(g).some(c => c.why !== 'end')))) fam.forEach(g => pin.rows.forEach(r => ctx.doubts.push({ L: r.line, g })));
             } catch (err) {
                 if (!(err instanceof BudgetExceeded)) throw err;
                 made = null;
@@ -7817,6 +7833,141 @@
                 g.pinned = true;
             });
         });
+    }
+
+    /**
+     * stackHidden (#846) is whether a name word (JOINED_NAME: "TX-PKTS",
+     * as emptyNames drops) of a table's first header line has no word of
+     * any row under it while header words left and right of it do: a
+     * column no sample fills, in a table of several header lines.
+     * Header and word positions only.
+     */
+    function stackHidden(firsts, rows) {
+        const rowToks = rows.map(r => tokensOf(expandTabs(r.line.raw)));
+        const filled = w => rowToks.some(ts => ts.some(t => overlap(w, t) > 0));
+        return firsts.some(H => {
+            if (!H) return false;
+            const ws = tokensOf(expandTabs(H.raw));
+            const fill = ws.map(filled);
+            return ws.some((w, k) => JOINED_NAME.test(w.text) && !fill[k] && fill.slice(0, k).some(Boolean) && fill.slice(k + 1).some(Boolean));
+        });
+    }
+
+    /**
+     * mergedVars (#846) is the variables of family fam's lines whose
+     * header text, on a header line, holds two header words or more that
+     * separate words of the sample rows lie under, one under each and
+     * under no other of them: one variable reading two columns
+     * ("mtu_tx_pkts" over "9000" under MTU and "65978" under TX-PKTS).
+     * Rows count only where their words under the header text line up
+     * with its words and have no word past the header line's end.
+     * Header and word positions only.
+     */
+    function mergedVars(fam, pin) {
+        const out = [];
+        const rowToks = pin.rows.map(r => tokensOf(expandTabs(r.line.raw)));
+        fam.forEach(g => g.lines.forEach(tl => tl.parts.forEach(p => {
+            if (!isVar(p) || out.includes(p)) return;
+            const n = pin.colOf.get(p.name);
+            const h = n === undefined ? '' : pin.heads.get(n) || '';
+            if (!/\S\s+\S/.test(h)) return;
+            const hit = pin.headers.some(H => {
+                if (!H) return false;
+                const x = expandTabs(H.raw);
+                const at = wholeWordAt(x, h);
+                if (at.length !== 1) return false;
+                const ws = tokensOf(x).filter(w => w.start >= at[0] && w.end <= at[0] + h.length);
+                // Only a row whose words under the header text line up
+                // with its header words counts: each under one header
+                // word, no two under the same one, as cells under
+                // columns are, and none starting past the header line's
+                // end (a title line over longer rows is no header).
+                const span = { start: at[0], end: at[0] + h.length };
+                const last = Math.max(...tokensOf(x).map(w => w.end));
+                const ones = rowToks.filter(ts => {
+                    if (ts.some(t => t.start > last)) return false;
+                    const under = ts.filter(t => overlap(span, t) > 0).map(t => ws.filter(w => overlap(w, t) > 0));
+                    return under.every(o => o.length === 1) && new Set(under.map(o => o[0])).size === under.length;
+                });
+                const lone = ws.filter(w => ones.some(ts => ts.some(t => overlap(w, t) > 0 && ws.every(v => v === w || overlap(v, t) === 0))));
+                return lone.length > 1 && lone.some(w => JOINED_NAME.test(w.text));
+            });
+            if (hit) out.push(Object.assign({}, p, { head: h }));
+        })));
+        return out;
+    }
+
+    /**
+     * hiddenCells (#846) is, per line of table group g, the header words in
+     * the line's range (from its first variable's header cell to its
+     * last's, on each header line) that none of its variables fills by
+     * position: a name word (JOINED_NAME, as emptyNames drops) under no
+     * variable's header text (a header column no sample fills, its name
+     * left out, #796), or a leading name word of a
+     * variable's header text of several words that no sample row has a
+     * word under while a later word of it has one ("TX-PKTS STATE" over
+     * "up" under STATE only), or the mirror, a name word after a filled
+     * one and before no filled one ("OUT-ERR DROP-PKTS" over values under
+     * OUT-ERR only, 'trail'). After the line's last variable, a name word
+     * no sample fills and no line's variable reads is 'end': it makes the
+     * table a pin candidate but never puts its rows in doubt (a last
+     * column often empty is common). Header positions and the rows' word
+     * positions only. Returns [{tl, word, why: 'none' | 'lead' | 'trail' | 'end'}].
+     */
+    function hiddenCells(g) {
+        const out = [];
+        const pin = g.pin;
+        if (!pin) return out;
+        const rowToks = pin.rows.map(r => tokensOf(expandTabs(r.line.raw)));
+        const filled = w => rowToks.some(ts => ts.some(t => overlap(w, t) > 0));
+        // covered: a word some line's variable reads, by its header text.
+        const covered = (x, w) => g.lines.some(tl => tl.parts.some(p => {
+            if (!isVar(p)) return false;
+            const n = pin.colOf.get(p.name);
+            const h = n === undefined ? '' : pin.heads.get(n) || '';
+            return h && wholeWordAt(x, h).some(a => w.start >= a && w.end <= a + h.length);
+        }));
+        pin.headers.forEach(H => {
+            if (!H) return;
+            const x = expandTabs(H.raw);
+            const words = tokensOf(x);
+            g.lines.forEach(tl => {
+                if (tl.pipe) return;
+                const vars = tl.parts.filter(isVar);
+                const spans = [];
+                for (const p of vars) {
+                    const n = pin.colOf.get(p.name);
+                    const h = n === undefined ? '' : pin.heads.get(n) || '';
+                    const at = h ? wholeWordAt(x, h) : [];
+                    if (at.length !== 1) return;
+                    spans.push({ start: at[0], end: at[0] + h.length });
+                }
+                if (spans.length < 2) return;
+                const lo = Math.min(...spans.map(s => s.start));
+                const hi = Math.max(...spans.map(s => s.end));
+                words.forEach(w => {
+                    if (w.start < lo) return;
+                    if (w.end > hi) {
+                        // After the line's last column: a name word no
+                        // sample fills and no line's variable reads
+                        // (a last column no sample fills, its name left
+                        // out).
+                        if (w.start >= hi && JOINED_NAME.test(w.text) && !filled(w) && !covered(x, w)) out.push({ tl, word: w, why: 'end' });
+                        return;
+                    }
+                    const own = spans.find(s => w.start >= s.start && w.end <= s.end);
+                    if (!own) return JOINED_NAME.test(w.text) && out.push({ tl, word: w, why: 'none' });
+                    if (filled(w) || !JOINED_NAME.test(w.text)) return;
+                    const fillAt = (a, b) => words.some(v => v !== w && v.start >= a && v.end <= b && filled(v));
+                    if (fillAt(w.end, own.end) && !fillAt(own.start, w.start)) out.push({ tl, word: w, why: 'lead' });
+                    // The mirror: filled before it in its header text,
+                    // never after it ("OUT-ERR DROP-PKTS" over values
+                    // under OUT-ERR only).
+                    else if (fillAt(own.start, w.start) && !fillAt(w.end, own.end)) out.push({ tl, word: w, why: 'trail' });
+                });
+            });
+        });
+        return out;
     }
 
     /**
@@ -8661,6 +8812,19 @@
                 headers: t.instances.map(it => (Array.isArray(it.headers) ? it.headers[0] : it.header)),
                 rows: cols.flatMap(c => c.rows).concat(doubted.map(d => d.r)),
             };
+        } else if (header && ctx.doubts && t.instances.some(it => Array.isArray(it.headers) && it.headers.length > 1)) {
+            // A table under a header of several lines has no column()
+            // check (pinColumns needs one header line). If a name word of
+            // its first header line, between two that rows fill, has no
+            // row's word under it (stackHidden), an unseen row's value
+            // there is read under a neighbour's name: its rows are in
+            // doubt, so gate 1 fails (#846; a sample row taken as a
+            // second header line, "ethaa  up" under NAME and STATE).
+            const rows = cols.flatMap(c => c.rows).concat(doubted.map(d => d.r));
+            const firsts = t.instances.map(it => (Array.isArray(it.headers) ? it.headers[0] : it.header));
+            if (stackHidden(firsts, rows)) {
+                rows.forEach(r => ctx.doubts.push({ L: r.line, g }));
+            }
         }
         // (The other shapes' tables follow, each a group of its own.)
         const withRest = out => (rest.length ? [].concat(out, ...rest.map(sub => tableGroup(ctx, sub))) : out);
