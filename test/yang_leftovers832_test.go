@@ -89,3 +89,44 @@ func TestYANGLiteralKeyUnderFormatted832(t *testing.T) {
 		{"three keys: valid", three + "\n" + grp812("top.three.{{ a | upper }}.y.z", "", "n {{ m }}"), "b 1 z mm\nn mm\n", nil},
 	})
 }
+
+// #832 review: a "**" group's records are records, not the holders a path
+// through the key made, though no group is noted as saving them: one that
+// lacks a mandatory leaf is reported, as with a plain or "*" path.
+func TestYANGLiteralEntryDoubleStarRecord832(t *testing.T) {
+	const fx = "top.two.{{ a | upper }}.x"
+	const fc = "top.two.{{ a | upper }}.{{ c | upper }}"
+	mMiss := func(g string) string { return "E " + g + " m Required field 'm' is missing in item 0 @:0" }
+	runLE812(t, []klCase{
+		{"formatted key", grp812(fx+"**", "", "pb {{ v | to_int }}") + "\n" + grp812(fx, "le:top/two", "pc {{ a | to_int }} {{ m }}"),
+			"pb 6\npc 7 nn\n", []string{mMiss(fx)}},
+		{"all keys formatted", grp812(fc+"**", "", "pb {{ v | to_int }}") + "\n" + grp812(fc, "le:top/two", "pc {{ a | to_int }} {{ c }} {{ m }}"),
+			"pb 6\npc 7 x nn\n", []string{mMiss(fc)}},
+		{"literal keys", grp812("top.two.1.x**", "", "pb {{ v | to_int }}") + "\n" + grp812("top.two.1.x", "le:top/two", "pc {{ m }}"),
+			"pb 5\npc mm\n", []string{
+				mMiss("top.two.1.x"),
+				"E top.two.1.x two Field 'two' entry '1.x' has an array, expected an object @:0",
+				"W top.two.1.x  1 of 2 entries of list 'two' in the output repeat the key (a c) of an earlier entry (first: entry 1 repeats entry 0, a=1, c=\"x\"); YANG requires them to differ @:0",
+			}},
+		{"variable keys", grp812("top.two.1.x**", "", "pb {{ v | to_int }}") + "\n" + grp812("top.two.{{ a }}.{{ c }}", "le:top/two", "pc {{ a | to_int }} {{ c }} {{ m }}"),
+			"pb 5\npc 1 x mm\n", []string{
+				mMiss("top.two.{{ a }}.{{ c }}"),
+				"E top.two.{{ a }}.{{ c }} two Field 'two' entry '1.x' has an array, expected an object @:0",
+			}},
+	})
+}
+
+// #832 review: the keys put back into a holder a path through the key
+// made don't hide the path's level error: the records hold no field of
+// the bound node.
+func TestYANGLiteralEntryLevelErrorKept832(t *testing.T) {
+	const g = "top.ent.{{ name }}"
+	runLE812(t, []klCase{
+		{"nested path through a literal entry", grp812("top.ent.e1.sub.{{ id }}", "", "pa {{ id }}") + "\n" + grp812(g, "le:top/ent", "pb {{ name }}"),
+			"pb e1\npa s1\n", []string{
+				"E " + g + "  YANG path 'le:top/ent' defines none of the fields sub; the path must name the node each match maps to (a list, not its container) @:0",
+				"E " + g + " ent Field 'ent' entry 'e1' has an array, expected an object @:0",
+				"W " + g + " sub Field 'sub' not defined in YANG schema @:0",
+			}},
+	})
+}

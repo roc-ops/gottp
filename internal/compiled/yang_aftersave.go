@@ -2118,8 +2118,13 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			// at the key is part of: entries that repeat only them are
 			// that entry's shape (#752, reported as it), not repeats the
 			// put back made. The repeats of those keys are the entries'
-			// as they are, with no key put back.
+			// as they are, with no key put back. So is the path's level
+			// error (no field of the records is the node's): a key put
+			// back is a field the node defines, which would hide it.
 			putRepeat := func(e *yang.ValidationError) bool {
+				if e.Field == "" && strings.Contains(e.Message, " defines none of the fields ") {
+					return true
+				}
 				return e.Field == "" && len(e.UniqueLeaves()) > 0 && !slices.ContainsFunc(e.UniqueLeaves(), func(l []string) bool {
 					return len(l) != 1 || !slices.ContainsFunc(put, func(k ownKeyAt) bool { return k.field == l[0] })
 				})
@@ -2547,13 +2552,16 @@ func (r *Runtime) listEntryKeys(w *yangWrites, p *afterPlace, entries []map[stri
 	return put, opaque
 }
 
-// heldElsewhere is, for each of entries no group saved as a record (a
-// dict a path through their key made), the fields another of them holds.
+// heldElsewhere is, for each of entries that is only a holder (a dict a
+// path through their key made: no group saved it as a record and every
+// value in it is a dict or a list), the fields another of them holds. A
+// record with a value of its own is never one, whether or not it is in
+// w.stored (a "**" group's records are not, #832).
 func (w *yangWrites) heldElsewhere(r *Runtime, entries []map[string]interface{}) map[uintptr][]string {
 	var out map[uintptr][]string
 	for i, e := range entries {
 		c := r.canonOf(e)
-		if wr := w.stored.at(c); wr != nil {
+		if wr := w.stored.at(c); wr != nil || !holderOnly(e) {
 			continue
 		}
 		for j, o := range entries {
@@ -2606,4 +2614,20 @@ func (w *yangWrites) listedSkeletons(r *Runtime, v interface{}) map[uintptr]bool
 	}
 	walk(v, false)
 	return out
+}
+
+// holderOnly is whether every value of e is a dict or a list: a dict made
+// only to hold the levels below it.
+func holderOnly(e map[string]interface{}) bool {
+	if len(e) == 0 {
+		return false
+	}
+	for _, v := range e {
+		switch v.(type) {
+		case map[string]interface{}, []interface{}:
+		default:
+			return false
+		}
+	}
+	return true
 }
