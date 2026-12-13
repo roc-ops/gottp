@@ -541,3 +541,423 @@ host {{ name }}
 	res := gate2(t, fixture{template: mk("_.system"), schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n  port 2\n"}})
 	wantGate2Pass(t, res)
 }
+
+// #751, #752, #755: gate 2 reports one count per list per output, with
+// one severity, and never a wrong one.
+
+// countFailures is res's failures about an entry count.
+func countFailures(res *parser.Gate2Result) []parser.Failure {
+	var out []parser.Failure
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "-elements") {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// wantOneCountError wants exactly one count failure, a yang-error with
+// msg, at no line.
+func wantOneCountError(t *testing.T, res *parser.Gate2Result, msg string) {
+	t.Helper()
+	wantCount(t, res, msg)
+	if c := countFailures(res); len(c) != 1 {
+		t.Fatalf("want one count, got:\n%s", describe(res.Failures))
+	}
+}
+
+// #751: the count of system's mport, made after every group saved,
+// is the one count; #343's per-results count and a bound child's
+// record-count warning defer to it.
+func TestGate2CountOneSeverity(t *testing.T) {
+	sys := `<group name="system" yang="` + lcSys + `">
+host {{ name }}
+`
+	for _, tc := range []struct {
+		name, tmpl    string
+		few, ok, many string
+	}{
+		{"child and a later top group", sys + `<group name="mport*">
+  port {{ id | to_int }}
+</group>
+</group>
+<group name="system.mport*" yang="` + lcSys + `/mport">
+more {{ id | to_int }}
+</group>
+`, "", "host r1\n  port 1\nmore 2\n", "host r1\n  port 1\nmore 2\nmore 3\nmore 4\n"},
+		{"bound child", sys + `<group name="mport*" yang="` + lcSys + `/mport">
+  port {{ id | to_int }}
+</group>
+</group>
+`, "host r1\n  port 1\n", "host r1\n  port 1\n  port 2\n", "host r1\n  port 1\n  port 2\n  port 3\n  port 4\n"},
+		{"top list", sys + `</group>
+<group name="system.mport*" yang="` + lcSys + `/mport">
+port {{ id | to_int }}
+</group>
+`, "host r1\nport 1\n", "host r1\nport 1\nport 2\n", "host r1\nport 1\nport 2\nport 3\nport 4\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.few != "" {
+				res := gate2(t, fixture{template: tc.tmpl, schema: lcSchema, samples: map[string]string{"a": tc.few}})
+				wantOneCountError(t, res, "Field 'mport' has 1 entry, fewer than min-elements 2")
+			}
+			res := gate2(t, fixture{template: tc.tmpl, schema: lcSchema, samples: map[string]string{"a": tc.ok}})
+			wantGate2Pass(t, res)
+			res = gate2(t, fixture{template: tc.tmpl, schema: lcSchema, samples: map[string]string{"a": tc.many}})
+			wantOneCountError(t, res, "Field 'mport' has 4 entries, more than max-elements 3")
+		})
+	}
+}
+
+// #752: system.mport.1* and system.mport.2* save {"1":[…],"2":[…]} at
+// mport: each entry's shape is reported under its group, with no count.
+func TestGate2CountStarKeys(t *testing.T) {
+	tmpl := `<group name="system" yang="` + lcSys + `">
+host {{ name }}
+</group>
+<group name="system.mport.1*" yang="` + lcSys + `/mport">
+port {{ id | to_int }} a
+</group>
+<group name="system.mport.2*" yang="` + lcSys + `/mport">
+port {{ id | to_int }} b
+</group>
+`
+	for _, in := range []string{"host r1\nport 1 a\nport 2 b\n", "host r1\nport 1 a\n"} {
+		res := gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": in}})
+		wantNoCount(t, res)
+		if len(groupMsgs(res, "system.mport.1*", "Field 'mport' entry '1' has an array, expected an object")) != 1 {
+			t.Fatalf("want entry 1's shape under system.mport.1*, got:\n%s", describe(res.Failures))
+		}
+		for _, f := range res.Failures {
+			if strings.Contains(f.Message, "List key 'id' is missing") || strings.Contains(f.Message, "Field '1' not defined") {
+				t.Fatalf("want the map read as mport's entries, got:\n%s", describe(res.Failures))
+			}
+		}
+	}
+	// Control: without '*' the keys are entries, counted.
+	plain := strings.ReplaceAll(strings.ReplaceAll(tmpl, ".1*", ".1"), ".2*", ".2")
+	res := gate2(t, fixture{template: plain, schema: lcSchema, samples: map[string]string{"a": "host r1\nport 1 a\nport 2 b\n"}})
+	wantGate2Pass(t, res)
+	res = gate2(t, fixture{template: plain, schema: lcSchema, samples: map[string]string{"a": "host r1\nport 1 a\n"}})
+	wantOneCountError(t, res, "Field 'mport' has 1 entry, fewer than min-elements 2")
+}
+
+// #755: system._._ counts its records where they are, under system's '_'
+// key, beside its shape warning: no false 0 entries.
+func TestGate2CountNestedNullBelowNode(t *testing.T) {
+	tmpl := `<group name="system._._" yang="` + lcSys + `">
+host {{ name }}
+<group name="mport*">
+  port {{ id | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n  port 2\n"}})
+	wantFindingMsg(t, res, "The records of group 'system._._' are not at 'system' in the output")
+	wantNoCount(t, res)
+	res = gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n"}})
+	wantOneCountError(t, res, "Field 'mport' has 1 entry, fewer than min-elements 2")
+	res = gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n  port 2\n  port 3\n  port 4\n"}})
+	wantOneCountError(t, res, "Field 'mport' has 4 entries, more than max-elements 3")
+}
+
+// PR #776 review: the entry-count group's issues in other forms, through
+// gate 2.
+
+// Review 1: entry 9's shape is filed under system.mport.9* only, the
+// group that saved it.
+func TestGate2StarKeyEntryOnlyUnderSaver(t *testing.T) {
+	tmpl := `<group name="system" yang="` + lcSys + `">
+host {{ name }}
+</group>
+<group name="system.mport.{{ id }}" yang="` + lcSys + `/mport">
+port {{ id | to_int }} a
+</group>
+<group name="system.mport.9*" yang="` + lcSys + `/mport">
+port {{ id | to_int }} b
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host r1\nport 1 a\nport 9 b\n"}})
+	n := 0
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "entry '9' has an array") {
+			n++
+			if !strings.Contains(f.Message, "group 'system.mport.9*'") {
+				t.Fatalf("want entry 9's shape under system.mport.9* only, got:\n%s", describe(res.Failures))
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("want entry 9's shape once, got:\n%s", describe(res.Failures))
+	}
+	wantNoCount(t, res)
+	// Review 5: four objects beside the array are certainly too many.
+	res = gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host r1\nport 1 a\nport 2 a\nport 3 a\nport 4 a\nport 9 b\n"}})
+	wantCount(t, res, "Field 'mport' has at least 4 entries, more than max-elements 3")
+}
+
+// Review 3: unbound mport.1* / mport.2* children of a bound system.
+func TestGate2StarKeyUnboundChildren(t *testing.T) {
+	tmpl := `<group name="system" yang="` + lcSys + `">
+host {{ name }}
+<group name="mport.1*">
+  port {{ id | to_int }} a
+</group>
+<group name="mport.2*">
+  port {{ id | to_int }} b
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1 a\n  port 2 b\n"}})
+	wantNoCount(t, res)
+	wantFindingMsg(t, res, "Field 'mport' entry '1' has an array, expected an object")
+	wantFindingMsg(t, res, "saved by group 'mport.2*' (unbound)")
+}
+
+// Reviews 2 and 4: '_' paths with a bound child pass on valid input, and
+// keep only the true count otherwise.
+func TestGate2CountNullBoundChild(t *testing.T) {
+	for _, path := range []string{"system._", "system._._", "system._._._"} {
+		t.Run(path, func(t *testing.T) {
+			tmpl := `<group name="` + path + `" yang="` + lcSys + `">
+host {{ name }}
+<group name="mport*" yang="` + lcSys + `/mport">
+  port {{ id | to_int }}
+</group>
+</group>
+`
+			res := gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n  port 2\n"}})
+			wantNoCount(t, res)
+			res = gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n"}})
+			wantOneCountError(t, res, "Field 'mport' has 1 entry, fewer than min-elements 2")
+			res = gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1\n  port 2\n  port 3\n  port 4\n"}})
+			wantOneCountError(t, res, "Field 'mport' has 4 entries, more than max-elements 3")
+		})
+	}
+}
+
+// PR #776 final review, through gate 2. (An unbound top group, final
+// review 3, is rejected by gate 2 before it parses: test/
+// TestYANGStarKeyUnboundTop776 covers it.)
+
+func TestGate2StarKeysFinal(t *testing.T) {
+	sys := `<group name="system" yang="` + lcSys + `">
+host {{ name }}
+`
+	dyn := `<group name="system.mport.{{ id }}" yang="` + lcSys + `/mport">
+port {{ id | to_int }} a
+</group>
+`
+	t.Run("two star groups", func(t *testing.T) {
+		tmpl := sys + "</group>\n" + dyn + `<group name="system.mport.9*" yang="` + lcSys + `/mport">
+port {{ id | to_int }} b
+</group>
+<group name="system.mport.8*" yang="` + lcSys + `/mport">
+port {{ id | to_int }} c
+</group>
+`
+		res := gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host r1\nport 1 a\nport 8 c\nport 9 b\n"}})
+		for _, f := range res.Failures {
+			if strings.Contains(f.Message, "has an array") && strings.Contains(f.Message, "group 'system.mport.{{ id }}'") {
+				t.Fatalf("want no entry finding under system.mport.{{ id }}, got:\n%s", describe(res.Failures))
+			}
+		}
+		wantNoCount(t, res)
+	})
+	t.Run("unbound child beside a bound sibling", func(t *testing.T) {
+		tmpl := sys + `<group name="mport.1*">
+  port {{ id | to_int }} a
+</group>
+<group name="mport.{{ id }}" yang="` + lcSys + `/mport">
+  port {{ id | to_int }} b
+</group>
+</group>
+`
+		res := gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host r1\n  port 1 a\n  port 2 b\n"}})
+		if len(groupMsgs(res, "system", "entry '1' has an array")) != 1 || len(groupMsgs(res, "mport.{{ id }}", "entry '1' has an array")) != 0 {
+			t.Fatalf("want entry 1's shape under system only, got:\n%s", describe(res.Failures))
+		}
+		wantNoCount(t, res)
+	})
+}
+
+func TestGate2CountNullEmptyStart(t *testing.T) {
+	tmpl := `<group name="system._._._" yang="` + lcSys + `">
+host {{ _start_ }}
+  name {{ name }}
+<group name="mport*" yang="` + lcSys + `/mport">
+  port {{ id | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host\n  port 1\n  port 2\n"}})
+	wantNoCount(t, res)
+	res = gate2(t, fixture{template: tmpl, schema: lcSchema, samples: map[string]string{"a": "host\n  port 1\n"}})
+	wantOneCountError(t, res, "Field 'mport' has 1 entry, fewer than min-elements 2")
+}
+
+// #777: the count follow-ups of #776 through gate 2. lc777Schema is
+// lcSchema with a container pair holding a list with two keys.
+
+const lc777Schema = `module example-os-1-2-3-a-show-interfaces-brief {
+  yang-version 1.1;
+  namespace "urn:gottp:parser:example-os:1-2-3-a:show-interfaces-brief";
+  prefix sib;
+  revision 2026-12-01;
+  container system {
+    config false;
+    leaf name { type string; }
+    list mport { key id; min-elements 2; max-elements 3; leaf id { type uint8; } leaf rx { type int16; } }
+  }
+  container other { config false; leaf name { type string; } }
+  container pair {
+    config false;
+    leaf name { type string; }
+    list two { key "a c"; min-elements 2; max-elements 3;
+      leaf a { type uint8; } leaf c { type string { pattern '[a-z].*'; } } leaf rx { type int16; } }
+  }
+}
+`
+
+const (
+	lcPair  = shapeMod + ":pair"
+	lcOther = shapeMod + ":other"
+)
+
+// Item 1: unbound two.1.x* children of a bound pair, and a top
+// pair.two.1.x* beside a bound pair.two.{{ a }}.{{ c }}.
+func TestGate2TwoKeyStar777(t *testing.T) {
+	children := `<group name="pair" yang="` + lcPair + `">
+host {{ name }}
+<group name="two.1.x*">
+  port {{ rx | to_int }} a
+</group>
+<group name="two.1.y*">
+  port {{ rx | to_int }} b
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: children, schema: lc777Schema, samples: map[string]string{"a": "host r1\n  port 1 a\n  port 2 b\n"}})
+	wantNoCount(t, res)
+	wantFindingMsg(t, res, "Field 'two' entry '1.x' has an array, expected an object")
+	wantFindingMsg(t, res, "saved by group 'two.1.y*' (unbound)")
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "is missing") || strings.Contains(f.Message, "Field '1' not defined") {
+			t.Fatalf("want the map read as two's entries, got:\n%s", describe(res.Failures))
+		}
+	}
+	// An absolute child of a bound group passes gate 2's binding rule,
+	// and is placed as a top group is.
+	beside := `<group name="pair" yang="` + lcPair + `">
+host {{ name }}
+</group>
+<group name="other" yang="` + lcOther + `">
+sys {{ name }}
+<group name="/pair.two.1.x*">
+b {{ rx | to_int }}
+</group>
+</group>
+<group name="pair.two.{{ a }}.{{ c }}" yang="` + lcPair + `/two">
+d {{ a | to_int }} {{ c }} {{ rx | to_int }}
+</group>
+`
+	res = gate2(t, fixture{template: beside, schema: lc777Schema, samples: map[string]string{"a": "host r1\nsys s1\nb 5\nd 2 y 5\n"}})
+	wantNoCount(t, res)
+	wantFindingMsg(t, res, "saved by group '/pair.two.1.x*' (unbound)")
+	res = gate2(t, fixture{template: beside, schema: lc777Schema, samples: map[string]string{"a": "host r1\nsys s1\nb 5\nd 2 y 5\nd 3 y 5\nd 4 y 5\nd 5 y 5\n"}})
+	wantCount(t, res, "Field 'two' has at least 4 entries, more than max-elements 3")
+}
+
+// Item 2: an unbound /system.mport.9* beside a bound system holding a
+// bound mport.{{ id }}, and /system.mport.1 / .2 below a bound system
+// (absolute children of a bound other, placed as top groups are).
+func TestGate2UnboundStarElsewhere777(t *testing.T) {
+	children := `<group name="system" yang="` + lcSys + `">
+host {{ name }}
+<group name="mport.{{ id }}" yang="` + lcSys + `/mport">
+d {{ id | to_int }} {{ rx | to_int }}
+</group>
+</group>
+<group name="other" yang="` + lcOther + `">
+pair {{ name }}
+<group name="/system.mport.9*">
+b {{ id | to_int }} {{ rx | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: children, schema: lc777Schema, samples: map[string]string{"a": "host r1\nd 1 5\npair p1\nb 9 5\n"}})
+	wantNoCount(t, res)
+	wantFindingMsg(t, res, "Field 'mport' entry '9' has an array, expected an object; saved by group '/system.mport.9*' (unbound)")
+	res = gate2(t, fixture{template: children, schema: lc777Schema, samples: map[string]string{"a": "host r1\nd 1 5\nd 2 5\nd 3 5\nd 4 5\npair p1\nb 9 5\n"}})
+	wantCount(t, res, "Field 'mport' has at least 4 entries, more than max-elements 3")
+	below := `<group name="system" yang="` + lcSys + `">
+host {{ name }}
+</group>
+<group name="other" yang="` + lcOther + `">
+pair {{ name }}
+<group name="/system.mport.1">
+b {{ id | to_int }} {{ rx | to_int }}
+</group>
+<group name="/system.mport.2">
+c {{ id | to_int }} {{ rx | to_int }}
+</group>
+</group>
+`
+	res = gate2(t, fixture{template: below, schema: lc777Schema, samples: map[string]string{"a": "host r1\npair p1\nb 1 5\nc 2 5\n"}})
+	if !res.Passed {
+		t.Fatalf("want valid output to pass, got:\n%s", describe(res.Failures))
+	}
+	res = gate2(t, fixture{template: below, schema: lc777Schema, samples: map[string]string{"a": "host r1\npair p1\nb 1 5\n"}})
+	wantOneCountError(t, res, "Field 'mport' has 1 entry, fewer than min-elements 2")
+}
+
+// Items 3 and 4: a key repeated across two groups' records merged under
+// '_', and the '_' keys of system._._._ told once.
+func TestGate2NullRecords777(t *testing.T) {
+	two := `<group name="system._._" yang="` + lcSys + `">
+host {{ name }}
+<group name="mport*">
+  port {{ id | to_int }}
+</group>
+</group>
+<group name="system._._" yang="` + lcSys + `">
+hx {{ _start_ }}
+<group name="mport*">
+  pp {{ id | to_int }}
+</group>
+</group>
+`
+	res := gate2(t, fixture{template: two, schema: lc777Schema, samples: map[string]string{"a": "host r1\n  port 1\n  port 2\nhx\n  pp 1\n"}})
+	n := 0
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "repeats the key (id)") {
+			n++
+			if f.Validation == nil || f.Validation.Line != 5 || !strings.Contains(f.Message, "saved by group 'mport*' (unbound) of group 'system._._'") {
+				t.Fatalf("want the repeat at line 5, naming its group, got:\n%s", describe(res.Failures))
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("want the repeated key once, got:\n%s", describe(res.Failures))
+	}
+	nested := `<group name="system._._._" yang="` + lcSys + `">
+host {{ name }}
+<group name="mport*">
+  port {{ id | to_int }}
+</group>
+</group>
+`
+	res = gate2(t, fixture{template: nested, schema: lc777Schema, samples: map[string]string{"a": "host r1\n  port 1\n  port 2\n"}})
+	n = 0
+	for _, f := range res.Failures {
+		if strings.Contains(f.Message, "Field '_' not defined") {
+			n++
+			if f.Validation != nil && f.Validation.Line != 0 {
+				t.Fatalf("want the '_' keys at no line, got:\n%s", describe(res.Failures))
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("want the '_' keys told once, got:\n%s", describe(res.Failures))
+	}
+}
