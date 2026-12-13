@@ -95,6 +95,33 @@
     }
 
     /**
+     * The lines gate 1's unmatched-line rule fails in the shown sample, as
+     * "<input>\n<line>" keys of the editor's inputs (#886): such a line is
+     * a problem, the library row, and not also an unmatched-line note. A
+     * multi-input parser's failure names its capture (Failure.input, the
+     * input's name); a single-command parser's names none, and is the one
+     * input's when the editor has exactly one. Only failures count: a
+     * line gate 1 didn't fail (or doesn't name) stays a note.
+     */
+    function gate1Unmatched(library, inputs) {
+        const out = new Set();
+        const names = Object.keys(inputs || {});
+        for (const f of (library && library.failures) || []) {
+            if (!f || f.rule !== 'unmatched-line' || !Array.isArray(f.lines)) {
+                continue;
+            }
+            const input = f.input || (names.length === 1 ? names[0] : null);
+            if (!input) {
+                continue;
+            }
+            for (const line of f.lines) {
+                out.add(`${input}\n${line}`);
+            }
+        }
+        return out;
+    }
+
+    /**
      * The differences of a compare result as Problems (warnings): one per
      * difference, at its JSON Pointer. The output may be right and the
      * approval stale, so none is an error.
@@ -261,8 +288,13 @@
         }
         all.push(...diffProblems(s.compare));
         all.push(...guardProblems(s.guard));
+        // A line gate 1 fails as unmatched is that problem's row only (#886).
+        const failed = gate1Unmatched(s.library, s.inputs);
         for (const [input, lines] of Object.entries(unmatchedLines(s.sourceMap, s.inputs))) {
             for (const line of lines) {
+                if (failed.has(`${input}\n${line}`)) {
+                    continue;
+                }
                 all.push({ severity: 'info', kind: 'unmatched', message: 'No group matched this line', input, line });
             }
         }
@@ -299,8 +331,9 @@
      *     a model-made one's breach is a failure, so a problem).
      *   - macro: a compile warning about a macro, which fails no gate.
      *   - guard: the sample guard's findings (they block exports only).
-     *   - unmatched: lines no group matched. With a library open, gate 1's
-     *     unmatched-line failure reports them as a problem.
+     *   - unmatched: lines no group matched. With a library open, a line
+     *     gate 1's unmatched-line rule fails is that failure's row, a
+     *     problem, and not also a note (#886).
      *   - library-note: the verdict's schema note (no gate 2 runs).
      *
      * KIND_BLOCKS is the rule's table: true or false for the whole kind,

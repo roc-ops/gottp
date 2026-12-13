@@ -234,6 +234,7 @@ async function setup(bridge, opts = {}) {
         LibraryStore: require('../js/library-store.js'),
         LibraryDialogs: require('../js/library-dialogs.js'),
         LibraryTree: require('../js/library-tree.js'),
+        EditorProblems: require('../js/problems.js'), // the page loads it before library-mode.js
         LibrarySteps: require('../js/library-steps.js'),
         KeyStore: require('../js/key-store.js'),
         AbortController,
