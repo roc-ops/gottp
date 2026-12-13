@@ -750,11 +750,24 @@ func columnInVars(text string, cc *compiler.CompiledTemplate) []TTPExportWarning
 		}
 		return true
 	}
-	if !walk(root) {
+	if !walk(root) || missed(cc, warnings) {
 		return columnInVarsFlat(text, cc)
 	}
 	slices.SortStableFunc(warnings, func(a, b TTPExportWarning) int { return a.Line - b.Line })
 	return warnings
+}
+
+// missed reports whether a variable of ct, or of a template under it,
+// holds a column() and none of warnings names it: the scoped reading
+// missed its definition (XML the compile reads, but not so: a tag never
+// closed puts a <vars> in its body), so no warning is lost.
+func missed(ct *compiler.CompiledTemplate, warnings []TTPExportWarning) bool {
+	for name, value := range ct.Vars {
+		if holdsColumn(value) && !slices.ContainsFunc(warnings, func(w TTPExportWarning) bool { return w.Name == name }) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(ct.Templates, func(child *compiler.CompiledTemplate) bool { return missed(child, warnings) })
 }
 
 // columnInVarsFlat is columnInVars reading the compiled template's
@@ -938,11 +951,23 @@ func chainValueFuncs(value any) []string {
 	return funcs
 }
 
-// varsElemRe finds a <vars> element's body.
-var varsElemRe = regexp.MustCompile(`(?is)<vars\b[^>]*>(.*?)</vars\s*>`)
+// varsElemRe finds a <vars> (or <variables>, <v>) element: its body is
+// the submatch varsBody gives.
+var varsElemRe = regexp.MustCompile(`(?is)<vars\b[^>]*>(.*?)</vars\s*>|<variables\b[^>]*>(.*?)</variables\s*>|<v\b[^>]*>(.*?)</v\s*>`)
+
+// varsBody returns the offsets of the body in a varsElemRe submatch
+// index.
+func varsBody(loc []int) (int, int) {
+	for i := 2; i+1 < len(loc); i += 2 {
+		if loc[i] >= 0 {
+			return loc[i], loc[i+1]
+		}
+	}
+	return loc[1], loc[1]
+}
 
 // varsLine returns the line of template variable name's definition in a
-// <vars> element of text (outside comments; a CDATA body is read): the
+// <vars> (or <variables>, <v>) element of text (outside comments; a CDATA body is read): the
 // first line in one whose
 // text, from the line start or the tag's ">", is the name and "=" or
 // ":"; else the <vars> tag's line; 0 when there is none.
@@ -955,8 +980,9 @@ func varsLine(text, name string) int {
 			first = strings.Count(blank[:loc[0]], "\n") + 1
 		}
 		// From the tag's ">", so a definition on the tag's line counts.
-		from := strings.LastIndexByte(blank[:loc[2]], '>')
-		if d := def.FindStringIndex(blank[from:loc[3]]); d != nil {
+		start, end := varsBody(loc)
+		from := strings.LastIndexByte(blank[:start], '>')
+		if d := def.FindStringIndex(blank[from:end]); d != nil {
 			return strings.Count(blank[:from+d[0]], "\n") + 1
 		}
 	}

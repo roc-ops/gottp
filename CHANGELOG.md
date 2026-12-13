@@ -6,7 +6,7 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ### Fixed
 
-- **Python TTP export: a `column-in-vars` warning is on the line of the template its variable belongs to, one per definition** ([#842](https://github.com/roc-ops/gottp/issues/842)). The line was the first definition of that name anywhere in the template, so a child `<template>`'s variable named like its parent's was placed on the parent's line, and a name two templates defined with a `column()` gave one warning. Each template's `<vars>` are now read as its own, as in Python TTP: the warning is on the definition in that template's `<vars>` (the later one, when a later `<vars>` redefines it), and each template's definition gets its own warning. A `<variables>` tag is read too. Other exports are unchanged.
+- **Python TTP export: a `column-in-vars` warning is on the line of the template its variable belongs to, one per definition** ([#842](https://github.com/roc-ops/gottp/issues/842)). The line was the first definition of that name anywhere in the template, so a child `<template>`'s variable named like its parent's was placed on the parent's line, and a name two templates defined with a `column()` gave one warning. Each template's `<vars>` are now read as its own, as in Python TTP: the warning is on the definition in that template's `<vars>` (the later one, when a later `<vars>` redefines it), and each template's definition gets its own warning. A `<variables>` or `<v>` tag's warning, on line 0 before, is now on its definition's line too. A template whose tags the export can't read as Python TTP does (a tag never closed, which gottp compiles) keeps the old placement, so no warning is lost. Other exports are unchanged.
 
 ## [v0.5.1] - 2026-12-13
 

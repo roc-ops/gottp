@@ -520,6 +520,36 @@ func TestExportTTPColumnInVarsScopes(t *testing.T) {
 	}
 }
 
+// A template gottp compiles though its XML isn't well formed (a tag
+// never closed) keeps every column-in-vars
+// warning: when the scoped reading misses a variable the compile has with
+// a column(), the export reads every <vars> as one scope (#881 review).
+// <variables> and <v> are <vars> there too.
+func TestExportTTPColumnInVarsMalformed(t *testing.T) {
+	body := "k = \"column('A')\"\n"
+	group := "<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n"
+	for name, tc := range map[string]struct {
+		in   string
+		line int
+	}{
+		"an unclosed tag before":   {"<x>\n<vars>\n" + body + "</vars>\n" + group, 3},
+		"a stray unclosed tag":     {"<t>\n<vars>\n" + body + "</vars>\n" + group, 3},
+		"one after a group":        {group + "<t>\n<vars>\n" + body + "</vars>\n", 6},
+		"<variables> unclosed tag": {"<x>\n<variables>\n" + body + "</variables>\n" + group, 3},
+		"<v> unclosed tag":         {"<x>\n<v>\n" + body + "</v>\n" + group, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, ws := exportTTP(t, tc.in)
+			if out != tc.in {
+				t.Fatalf("changed:\n%s", out)
+			}
+			if len(ws) != 1 || ws[0].Kind != parser.TTPExportColumnInVars || ws[0].Name != "k" || ws[0].Line != tc.line {
+				t.Fatalf("warnings %+v", ws)
+			}
+		})
+	}
+}
+
 // A CDATA section's text is template text: a column() there is removed
 // like any other (review round 2, F2).
 func TestExportTTPCDATA(t *testing.T) {
