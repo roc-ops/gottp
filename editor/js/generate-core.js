@@ -5811,9 +5811,20 @@
         const headerList = [...headers].filter(H => H.kind === 'text' && !H.notHeader);
         const numbered = (H, L) => H.sample !== L.sample && H.indent === L.indent && H.tokens.length === L.tokens.length && H.tokens[0].text === L.tokens[0].text &&
             alike(H.body.replace(/\s+/g, ' '), L.body.replace(/\s+/g, ' ')) && L.tokens.every((t, k) => t.text === H.tokens[k].text || /\d/.test(t.text));
+        // numbered() first needs the same indent, word count and first word,
+        // so look headers up by those instead of trying every header on every
+        // row (rows x headers was quadratic on long outputs, #509).
+        const shapeKey = X => X.indent + '\u0000' + X.tokens.length + '\u0000' + X.tokens[0].text;
+        const headersByShape = new Map();
+        for (const H of headerList) {
+            if (!H.tokens.length) continue; // numbered() never matches a header with no words
+            const k = shapeKey(H);
+            if (!headersByShape.has(k)) headersByShape.set(k, []);
+            headersByShape.get(k).push(H);
+        }
         all.forEach(lines => lines.forEach((L, i) => {
             if (L.kind !== 'data' || !L.hasDigit || L.kv || L.eq || L.legend || L.tokens.length < 3) return;
-            if (!headerList.some(H => numbered(H, L))) return;
+            if (!(headersByShape.get(shapeKey(L)) || []).some(H => numbered(H, L))) return;
             let j = i + 1;
             while (j < lines.length && lines[j].kind === 'sep') j++;
             const R = lines[j];
