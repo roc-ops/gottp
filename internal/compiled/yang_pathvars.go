@@ -39,6 +39,13 @@ type dynKeyMap struct {
 	// bound group's path placed the segment (PathKeys.ListAt), else 0:
 	// another list's check reads the map by its own key (#808).
 	list uintptr
+	// placed is set when name came from an unbound group's segment that
+	// the schema below a bound group places at a key leaf (noteDynKeys's
+	// below), not from a bound group's own path: a bound path naming the
+	// map for another list (list set) takes it over, and such a segment
+	// saving into a map a bound path named for another list keeps that
+	// name, the bound node above reading it by its own key (#827).
+	placed bool
 	// savers holds, by key, the first group whose literal segment made
 	// it (noteLitKey): a finding about that entry names it (#776 review).
 	savers map[string]*compiler.CompiledGroup
@@ -190,7 +197,13 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 			// unbound group's dynamic key there is an entry of the same
 			// list (#748), not another map (#794).
 			star := b != nil && i == b.n-1 && r.yangStarKey[b.g] != ""
-			holder := r.noteLitKey(group, root, parts, i, key, star)
+			var list uintptr
+			if star {
+				// The key leaf of the list b binds: another list's check
+				// reads the map by its own key (#808, #827).
+				list = r.yangValidator.SchemaNodeID(b.g.Attributes["yang"])
+			}
+			holder := r.noteLitKey(group, root, parts, i, key, star, list)
 			if sub := wholeVarSegRe.FindStringSubmatch(segs[i]); sub != nil && sub[2] == "*" {
 				// A variable key followed by one '*' placed as a key
 				// leaf (StarKeyBelow): its records' key is where the
@@ -290,29 +303,41 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 		if k, ok := below[i]; ok && owner == nil {
 			key, byPath = k, true
 		}
+		placedKey := owner == nil && byPath
 		d := r.yangDynKeys.at(holder)
 		switch {
 		case d == nil:
-			d = &dynKeyMap{name: key, vals: map[string]interface{}{}, bound: byPath, list: list}
+			d = &dynKeyMap{name: key, vals: map[string]interface{}{}, bound: byPath, list: list, placed: placedKey}
 			r.yangDynKeys.set(holder, d)
 		case d.name == key:
 			d.bound = d.bound || byPath
+			d.placed = d.placed && placedKey
 			if d.list == 0 {
 				d.list = list
 			}
 		case !byPath && d.bound:
 			// An unbound group's key in a bound group's map: an entry of
 			// the same list, keyed by the bound path's key leaf (#748).
-		case byPath && !d.bound && d.name != "":
-			// A bound path names the map an unbound one made first.
-			d.name, d.bound, d.list = key, true, list
+		case placedKey && d.bound && !d.placed && d.list != 0 && d.name != "":
+			// An unbound group's key the schema places, in a map a bound
+			// path named for another list (#827): an entry of both, the
+			// bound node above reading it by its own key (otherList).
+		case byPath && (!d.bound || (d.placed && !placedKey && list != 0)) && d.name != "":
+			// A bound path names the map an unbound one made first, or
+			// names it for another list where an unbound key the schema
+			// places named it first (#827).
+			d.name, d.bound, d.list, d.placed = key, true, list, false
+		case owner != nil && d.bound && !d.placed && d.list != 0 && list != 0 && d.list != list:
+			// Two bound paths naming the map for two other lists (#827):
+			// it keeps the first's name, so a bound node above reads it by
+			// its own key (otherList), as for one.
 		default:
 			d.name = ""
 		}
 		if _, seen := d.vals[parts[i].key]; !seen {
 			d.vals[parts[i].key] = v
 		}
-		if !byPath {
+		if !byPath || placedKey {
 			// An unbound group's key beside a bound path's (#748): its
 			// saver, named in a finding about its entry (#803).
 			r.noteSaver(d, parts[i].key, group)
@@ -360,8 +385,9 @@ func (r *Runtime) noteStarRecordKey(root map[string]interface{}, parts []pathPar
 // segment's key its value (yang.LitKey), and returns it (nil when the
 // output holds no such key there; noteDynKeys). bound is set for a key
 // that names the map as a bound path's dynamic key does (noteDynKeys's
-// byPath).
-func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]interface{}, parts []pathPart, i int, key string, bound bool) map[string]interface{} {
+// byPath), and list the identity of the list whose key leaf key is, when
+// known (dynKeyMap.list).
+func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]interface{}, parts []pathPart, i int, key string, bound bool, list uintptr) map[string]interface{} {
 	holder := lastMapAt(root, parts[:i])
 	if holder == nil {
 		return nil
@@ -372,13 +398,16 @@ func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]inte
 	d := r.yangDynKeys.at(holder)
 	switch {
 	case d == nil:
-		d = &dynKeyMap{name: key, vals: map[string]interface{}{}, bound: bound}
+		d = &dynKeyMap{name: key, vals: map[string]interface{}{}, bound: bound, list: list}
 		r.yangDynKeys.set(holder, d)
 	case d.name == key:
 		d.bound = d.bound || bound
+		if d.list == 0 {
+			d.list = list
+		}
 	case bound && !d.bound && d.name != "":
 		// The bound path names the map an unbound one made first.
-		d.name, d.bound = key, true
+		d.name, d.bound, d.list = key, true, list
 	default:
 		d.name = ""
 	}
@@ -543,7 +572,7 @@ func (r *Runtime) unboundLitKeys(cg *compiler.CompiledGroup, segs []string) map[
 		if b.template != tmpl {
 			continue
 		}
-		bs := b.path
+		bs := mergedPlace(b.path)
 		if len(bs) < n && staticPrefix(bs, segs) {
 			for _, l := range r.yangValidator.PathLitsBelow(b.yang, segs, len(bs), ends) {
 				add(l.Seg, l.Leaf.Name)
@@ -711,6 +740,7 @@ func (r *Runtime) unboundDynKeys(cg *compiler.CompiledGroup, segs []string) map[
 		if b.template != tmpl {
 			continue
 		}
+		b.path = mergedPlace(b.path)
 		type placed struct {
 			seg  int
 			leaf string
@@ -736,6 +766,13 @@ func (r *Runtime) unboundDynKeys(cg *compiler.CompiledGroup, segs []string) map[
 					keys = append(keys, placed{i, k})
 				}
 			}
+			below()
+		case len(b.path) < len(path) && sameVarPrefix(b.path, path) && len(r.yangValidator.ListKeys(b.yang)) == 0 && len(r.yangValidator.AboveKeySegs(b.yang, b.path)) == 0:
+			// Below a bound path with a variable segment that keys no
+			// list (top.{{ c }} bound to a container), the same variable
+			// there (#827): wherever its value puts the record, a bound
+			// record there is the node the segments below are matched
+			// down from.
 			below()
 		default:
 			continue
@@ -843,6 +880,40 @@ func staticPrefix(bs, segs []string) bool {
 		}
 	}
 	return true
+}
+
+// mergedPlace is bs, a bound group's path, as the place its records are
+// in the output: one ending in a '_' segment ("system._") merges them
+// into the dict at the path before it (#827). Any other path is as it
+// is.
+func mergedPlace(bs []string) []string {
+	n := len(bs)
+	if n < 2 || bs[n-1] != "_" || slices.Contains(bs[:n-1], "_") {
+		return bs
+	}
+	return bs[:n-1]
+}
+
+// sameVarPrefix reports whether segs begins with the segments of bs, each
+// a plain key or a whole variable without formatter or '*', and at least
+// one a variable (staticPrefix but for the variables, #827).
+func sameVarPrefix(bs, segs []string) bool {
+	if len(bs) == 0 || len(bs) > len(segs) {
+		return false
+	}
+	vars := false
+	for i, s := range bs {
+		if s != segs[i] || s == "" || s == "_" || strings.ContainsAny(s, "*|") {
+			return false
+		}
+		if strings.Contains(s, "{{") {
+			if !wholeVarSegRe.MatchString(s) {
+				return false
+			}
+			vars = true
+		}
+	}
+	return vars
 }
 
 // yangNodeName is the last node name of yangPath, without a prefix.
@@ -1475,7 +1546,7 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 		if r.ownLitValue(o.group) != "" && shared[0].group != o.group {
 			continue // checked with the first literal group's map
 		}
-		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: o.nesting})
+		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: o.nesting, StarKey: r.starRepeats(o.group)})
 		// A finding about entries only other groups saved is theirs, not
 		// this check's groups' (o's, or every literal group sharing the
 		// map): their own check reports it (#776 review).
@@ -1799,4 +1870,13 @@ func (r *Runtime) noteSavedIn(g *compiler.CompiledGroup, root map[string]interfa
 		r.yangSavedIn[g] = map[uintptr]bool{}
 	}
 	r.yangSavedIn[g][mapID(root)] = true
+}
+
+// starRepeats is RecordOptions.StarKey for g's check of the map it saved
+// in: its path ends in its list's key followed by one '*' (#752), and it
+// is dynamic, so the check of its records doesn't count their repeats
+// (they may be entries of several list instances): the check of the map,
+// where they are entries of one, does (#827).
+func (r *Runtime) starRepeats(g *compiler.CompiledGroup) bool {
+	return r.yangStarKey[g] != "" && dynPathVarRe.MatchString(g.Name)
 }

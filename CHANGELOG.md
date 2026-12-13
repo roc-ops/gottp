@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- **Gate 2: leftovers of #824** ([#827](https://github.com/roc-ops/gottp/issues/827)). A group bound to another list of the same name at a list's path (a twin) no longer makes false findings on valid output, nor hides the list's own entries from its checks. A key followed by `*` before a list's last key places the entry. A dynamic list under a dynamic container key is checked as the container's. A `_` path key after a list is warned once. `unique` and key repeats are found across #752's array entries. A dynamic bound `*` group's repeated key is reported. A repeat warning sits at the first repeat's line. An unbound dynamic group's entry findings name the group that saved the entry. Not changed: arrays at a list's keys still aren't counted against `max-elements`, and a `**` record's held-key finding still has no line.
+
 ## [v0.5.0] - 2026-12-12
 
 Adds the column check. The new gottp-only match variable function `column("HDR")` pins a captured value to a table column: a value that doesn't sit under its header cell, or that overlaps any other header cell, fails the match and is left as an unmatched line, so it is never read under another column's name. Template allowlist version 5 allows `column` under the header exception, and is now the latest version. Generate (now `generate-core/44`) adds `column()` only to table columns that word order can't tell apart; every other template comes out byte for byte as before. `gottp export ttp` (and the editor's File → Export Python TTP template…) writes the copy of a template that Python TTP runs, removing gottp-only checks with a warning for each one. See [ADR 0007](docs/adr/0007-column-check-gottp-only.md).

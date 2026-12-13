@@ -714,10 +714,16 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 		w.fail(es, outKey, fmt.Sprintf("Field '%s' entry '%s' has %s, expected an object", outKey, ks.labels[i], jsonKind(val)))
 		w.res.Errors[len(w.res.Errors)-1].entries = []string{ks.labels[i]}
 		w.mergedKeys(s, entry, holder, val, ks.labels[i])
+		if w.starKey {
+			w.recordRepeats(ks, i, outKey, entry, s)
+		}
 	}
 	w.keyed = ks
 	w.checkUnique(s, outKey, entry, entries, indices, false)
 	w.keyed = nil
+	if w.starKey && len(entries) < len(ks.values) {
+		w.checkUniqueAcross(ks, outKey, entry, s, false)
+	}
 	if p := v.props(entry); !p.skip && entry.ListAttr != nil && (ks.countable() || uint64(ks.objects()) > p.max) {
 		// An entry that is not an object is reported above, and the
 		// entries can't be counted then (a wrong count is worse than
@@ -750,6 +756,27 @@ func (v *Validator) ValidateDynamicEntries(holder, container map[string]interfac
 	w.finishDupWarnings()
 	w.res.Warnings = dedupeOnce(w.res.Warnings)
 	return w.res
+}
+
+// recordRepeats checks the records entry i of ks holds, a list of
+// records saved at the entry's keys (recordEntries), for repeats of one
+// another's keys and unique values, as checkRecordEntries does for a
+// parent's check of the map (#827): the group whose map it is says so
+// too, with no bound parent. Their fields are the records' own check's.
+func (w *walker) recordRepeats(ks *keyedSet, i int, name string, entry *yang.Entry, s scope) {
+	rs := w.recordEntries(ks, i, entry)
+	if rs == nil || len(rs.values) < 2 {
+		return
+	}
+	entries := make([]map[string]interface{}, len(rs.values))
+	indices := make([]int, len(rs.values))
+	for j, v := range rs.values {
+		entries[j], indices[j] = v.(map[string]interface{}), j
+	}
+	keyed := w.keyed
+	w.keyed = rs
+	w.checkUnique(s, name, entry, entries, indices, false)
+	w.keyed = keyed
 }
 
 // mergedKeys reports, for val, the records a list holds at the key k of a
@@ -820,6 +847,18 @@ type keyedSet struct {
 	// formatter, written as it is (OpaqueKey): never a key leaf's value
 	// (#811), so a record there isn't given it (#808 review).
 	opaque [][]bool
+	// nulls holds the maps read whose stray '_' key a '_' segment of a
+	// path made (RecordOptions.NullKey): no entry, but a field the check
+	// of the list's parent reports with the path's message (#827).
+	nulls []map[string]interface{}
+}
+
+// pathNull reports whether key k of m, a map read as a list's entries, is
+// the stray '_' a '_' segment of a group's path made where the element
+// before it didn't exist yet (RecordOptions.NullKey): not one of the
+// list's entries (#827).
+func (w *walker) pathNull(m map[string]interface{}, k string) bool {
+	return k == "_" && w.nullKey != nil && w.nullKey(m) != ""
 }
 
 // recordEntries is, for entry i of ks that is a list of records saved at
@@ -977,14 +1016,19 @@ func (w *walker) keyedEntries(m map[string]interface{}, entry *yang.Entry) (*key
 		return nil, false
 	}
 	mk := make([]string, 0, len(m))
+	var nulls []map[string]interface{}
 	for k := range m {
 		if _, ok := vals[k]; !ok {
+			if w.pathNull(m, k) {
+				nulls = append(nulls, m)
+				continue
+			}
 			return nil, false // a key no dynamic segment made
 		}
 		mk = append(mk, k)
 	}
 	sort.Strings(mk)
-	ks := &keyedSet{}
+	ks := &keyedSet{nulls: nulls}
 	for _, k := range mk {
 		e, ok := m[k].(map[string]interface{})
 		ks.origs = append(ks.origs, e)
@@ -1057,12 +1101,21 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 	var walk func(m map[string]interface{}, depth int, path []string, lits, ops []bool) bool
 	walk = func(m map[string]interface{}, depth int, path []string, lits, ops []bool) bool {
 		name, vals, ok := w.dynKeys(m)
+		if ok && name != keys[depth] && w.otherList(m, entry) {
+			// Named by a bound path for another list (#808, #827):
+			// this list's level all the same, by its own key.
+			name = keys[depth]
+		}
 		if !ok || name != keys[depth] {
 			return false
 		}
 		mk := make([]string, 0, len(m))
 		for k := range m {
 			if _, ok := vals[k]; !ok {
+				if w.pathNull(m, k) {
+					ks.nulls = append(ks.nulls, m)
+					continue
+				}
 				return false // a key no segment made
 			}
 			mk = append(mk, k)

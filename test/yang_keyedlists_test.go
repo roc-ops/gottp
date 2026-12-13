@@ -2,6 +2,7 @@ package test
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -645,7 +646,8 @@ func TestYANGListRecordsNestedList808(t *testing.T) {
 // (system.mport.1* beside a bound system), when a '_' merges above it
 // (_.sub.{{ x }} under mport.1*), and when one group's path holds both
 // (system.mport.1*.sub.{{ x }}, system.mport.{{ n }}*.sub.{{ x }}). A
-// '_' above it without '*' reads the same (control).
+// '_' above it without '*' reads the same (control). P2's entry names its
+// saver, as P1's does (#827 item 15).
 func TestYANGListRecordsNestedListRound4_808(t *testing.T) {
 	top := func(star, b, line string) string {
 		return sys808 + "</group>\n<group name=\"system.mport." + star + "\">\nb " + b + "{{ v | to_int }} {{ m }}\n<group name=\"sub.{{ x }}\">\n s " + line + "\n</group>\n</group>"
@@ -685,10 +687,10 @@ func TestYANGListRecordsNestedListRound4_808(t *testing.T) {
 		{"P1: a bad nested value", single("system.mport.1*.sub.{{ x }}", full), "host r1\ns 3 a 99999\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.1*.sub.{{ x }}' (unbound) @:0", "E system r Field 'r' value is out of range in item 0 @Default_Input:2"}},
 		{"P1: a bad nested key", single("system.mport.1*.sub.{{ x }}", full), "host r1\ns 250 a 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.1*.sub.{{ x }}' (unbound) @:0", "E system s Field 's' value is out of range in item 0 @Default_Input:2"}},
 		{"P1: a nested mandatory leaf missing", single("system.mport.1*.sub.{{ x }}", noQ), "host r1\ns 3 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.1*.sub.{{ x }}' (unbound) @:0", "E system q Required field 'mport/sub/q' is missing in item 0 @:0"}},
-		{"P2: valid", single("system.mport.{{ n }}*.sub.{{ x }}", "{{ n }} "+full), "host r1\ns 1 3 a 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object @:0"}},
-		{"P2: a bad nested value", single("system.mport.{{ n }}*.sub.{{ x }}", "{{ n }} "+full), "host r1\ns 1 3 a 99999\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object @:0", "E system r Field 'r' value is out of range in item 0 @Default_Input:2"}},
-		{"P2: a bad nested key", single("system.mport.{{ n }}*.sub.{{ x }}", "{{ n }} "+full), "host r1\ns 1 250 a 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object @:0", "E system s Field 's' value is out of range in item 0 @Default_Input:2"}},
-		{"P2: a nested mandatory leaf missing", single("system.mport.{{ n }}*.sub.{{ x }}", "{{ n }} "+noQ), "host r1\ns 1 3 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object @:0", "E system q Required field 'mport/sub/q' is missing in item 0 @:0"}},
+		{"P2: valid", single("system.mport.{{ n }}*.sub.{{ x }}", "{{ n }} "+full), "host r1\ns 1 3 a 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.{{ n }}*.sub.{{ x }}' (unbound) @:0"}},
+		{"P2: a bad nested value", single("system.mport.{{ n }}*.sub.{{ x }}", "{{ n }} "+full), "host r1\ns 1 3 a 99999\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.{{ n }}*.sub.{{ x }}' (unbound) @:0", "E system r Field 'r' value is out of range in item 0 @Default_Input:2"}},
+		{"P2: a bad nested key", single("system.mport.{{ n }}*.sub.{{ x }}", "{{ n }} "+full), "host r1\ns 1 250 a 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.{{ n }}*.sub.{{ x }}' (unbound) @:0", "E system s Field 's' value is out of range in item 0 @Default_Input:2"}},
+		{"P2: a nested mandatory leaf missing", single("system.mport.{{ n }}*.sub.{{ x }}", "{{ n }} "+noQ), "host r1\ns 1 3 1\n", []string{"E system m Required field 'mport/m' is missing in item 0 @:0", "E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.{{ n }}*.sub.{{ x }}' (unbound) @:0", "E system q Required field 'mport/sub/q' is missing in item 0 @:0"}},
 	})
 }
 
@@ -878,5 +880,335 @@ func TestYANGListRecordsScalesLinearly808(t *testing.T) {
 	}
 	if ratio > limit {
 		t.Errorf("#808 record checking scaling regressed: %dx more rows cost %.1fx more (limit %.0fx)", factor, ratio, limit)
+	}
+}
+
+// c827Mod has a keyed list with unique, min/max and a mandatory leaf
+// (system/mport), a two-key list (pair/two), and lists of the same name
+// in other containers (twin/mport, twin2/two, alike/port) for groups bound
+// beside them.
+const c827Mod = `module c8 { yang-version 1.1; namespace "urn:c8"; prefix c8;
+  container system { leaf name { type string; }
+    list mport { key id; min-elements 2; max-elements 3; unique v;
+      leaf id { type uint8 { range "0..200"; } } leaf v { type int16; }
+      leaf m { type string; mandatory true; }
+      list sub { key s; leaf s { type uint8 { range "0..200"; } }
+        leaf q { type string; mandatory true; } leaf r { type int16; } } } }
+  container pair { leaf name { type string; }
+    list two { key "a c"; min-elements 2; max-elements 3;
+      leaf a { type uint8; } leaf c { type string { pattern '[a-z].*'; } }
+      leaf v { type int16; } } }
+  container other { list port { key k; leaf k { type uint8; } leaf w { type string; } } }
+  container twin { list mport { key k; leaf k { type uint8; } leaf w { type string; } } }
+  container twin2 { list two { key "k w"; leaf k { type uint8; } leaf w { type string; } leaf u { type string; } } }
+  container alike { list port { key id; leaf id { type uint8; } leaf v { type int16; }
+      leaf m { type string; } } }
+}`
+
+const (
+	s827 = "<group name=\"system\" yang=\"c8:system\">\nhost {{ name }}\n</group>\n"
+	p827 = "<group name=\"pair\" yang=\"c8:pair\">\nhost {{ name }}\n</group>\n"
+	t827 = "<group name=\"system.mport.{{ k }}\" yang=\"c8:twin/mport\">\nt {{ k | to_int }} {{ w }}\n</group>\n"
+)
+
+// TestYANGGate2Leftovers827 covers the gate 2 leftovers of #824 (#827).
+// Rows are named for the issue's items:
+//   - 1–4: a group bound to another list (a twin) at a list's path
+//     doesn't make its entries the list's own, nor hide the list's other
+//     entries from its checks.
+//   - 5, 8: a '_' path key is warned once, by the group that wrote it.
+//   - 6: a key followed by '*' before the last key places the entry.
+//   - 7: a dynamic list under a dynamic container key is the list's own.
+//   - 10: unique and key repeats are counted across array entries.
+//   - 11: a dynamic bound star group's records repeat its key.
+//   - 12: a repeat warning sits on the first repeat.
+//   - 15: an unbound dynamic group's entry finding names its saver.
+//   - 16: counts and array entries of an unbound dynamic group.
+//
+// Not covered here: item 13 (the line of a `**` merge's held-key
+// finding) and item 14 (duplicates, accepted).
+func TestYANGGate2Leftovers827(t *testing.T) {
+	run827(t, []klCase{
+		{"1 multikey twin valid", p827 + "<group name=\"pair.two.{{ k }}.{{ w }}\" yang=\"c8:twin2/two\">\nd {{ k | to_int }} {{ w }} {{ u }}\n</group>", "host r1\nd 1 x a\nd 2 y b\n", []string{
+			"W pair u Field 'u' not defined in YANG schema @Default_Input:2",
+			"W pair u Field 'u' not defined in YANG schema @Default_Input:3",
+		}},
+		{"1 multikey twin 4", p827 + "<group name=\"pair.two.{{ k }}.{{ w }}\" yang=\"c8:twin2/two\">\nd {{ k | to_int }} {{ w }} {{ u }}\n</group>", "host r1\nd 1 x a\nd 2 y b\nd 3 y b\nd 4 y b\n", []string{
+			"E pair two Field 'two' has 4 entries, more than max-elements 3 @:0",
+			"W pair u Field 'u' not defined in YANG schema @Default_Input:2",
+			"W pair u Field 'u' not defined in YANG schema @Default_Input:3",
+			"W pair u Field 'u' not defined in YANG schema @Default_Input:4",
+			"W pair u Field 'u' not defined in YANG schema @Default_Input:5",
+		}},
+		{"2 star twin", s827 + "<group name=\"system.mport.{{ k }}*\" yang=\"c8:twin/mport\">\nt {{ k | to_int }} {{ w }}\n</group>", "host r1\nt 1 a\nt 2 b\n", []string{
+			"E system m Required field 'mport/m' is missing in item 0 @:0",
+			"E system m Required field 'mport/m' is missing in item 1 @:0",
+			"E system mport Field 'mport' entry '1' has an array, expected an object @Default_Input:2",
+			"E system mport Field 'mport' entry '2' has an array, expected an object @Default_Input:3",
+			"E system.mport.{{ k }}* mport Field 'mport' entry '1' has an array, expected an object @Default_Input:2",
+			"E system.mport.{{ k }}* mport Field 'mport' entry '2' has an array, expected an object @Default_Input:3",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:2",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:3",
+		}},
+		{"2 star twin 4", s827 + "<group name=\"system.mport.{{ k }}*\" yang=\"c8:twin/mport\">\nt {{ k | to_int }} {{ w }}\n</group>", "host r1\nt 1 a\nt 2 b\nt 3 b\nt 4 b\n", []string{
+			"E system m Required field 'mport/m' is missing in item 0 @:0",
+			"E system m Required field 'mport/m' is missing in item 1 @:0",
+			"E system m Required field 'mport/m' is missing in item 2 @:0",
+			"E system m Required field 'mport/m' is missing in item 3 @:0",
+			"E system mport Field 'mport' entry '1' has an array, expected an object @Default_Input:2",
+			"E system mport Field 'mport' entry '2' has an array, expected an object @Default_Input:3",
+			"E system mport Field 'mport' entry '3' has an array, expected an object @Default_Input:4",
+			"E system mport Field 'mport' entry '4' has an array, expected an object @Default_Input:5",
+			"E system.mport.{{ k }}* mport Field 'mport' entry '1' has an array, expected an object @Default_Input:2",
+			"E system.mport.{{ k }}* mport Field 'mport' entry '2' has an array, expected an object @Default_Input:3",
+			"E system.mport.{{ k }}* mport Field 'mport' entry '3' has an array, expected an object @Default_Input:4",
+			"E system.mport.{{ k }}* mport Field 'mport' entry '4' has an array, expected an object @Default_Input:5",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:2",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:3",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:4",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:5",
+		}},
+		{"2c own star 4", s827 + "<group name=\"system.mport.{{ id }}*\" yang=\"c8:system/mport\">\nb {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 5 x\nb 2 6 x\nb 3 7 x\nb 4 8 x\n", []string{
+			"E system.mport.{{ id }}* mport Field 'mport' entry '1' has an array, expected an object @Default_Input:2",
+			"E system.mport.{{ id }}* mport Field 'mport' entry '2' has an array, expected an object @Default_Input:3",
+			"E system.mport.{{ id }}* mport Field 'mport' entry '3' has an array, expected an object @Default_Input:4",
+			"E system.mport.{{ id }}* mport Field 'mport' entry '4' has an array, expected an object @Default_Input:5",
+		}},
+		{"2d unbound star 4", s827 + "<group name=\"system.mport.{{ n }}*\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 5 x\nb 2 6 x\nb 3 7 x\nb 4 8 x\n", []string{
+			"E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.{{ n }}*' (unbound) @Default_Input:2",
+			"E system mport Field 'mport' entry '2' has an array, expected an object; saved by group 'system.mport.{{ n }}*' (unbound) @Default_Input:3",
+			"E system mport Field 'mport' entry '3' has an array, expected an object; saved by group 'system.mport.{{ n }}*' (unbound) @Default_Input:4",
+			"E system mport Field 'mport' entry '4' has an array, expected an object; saved by group 'system.mport.{{ n }}*' (unbound) @Default_Input:5",
+		}},
+		{"2e own star alone 4", "<group name=\"system.mport.{{ id }}*\" yang=\"c8:system/mport\">\nb {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>", "b 1 5 x\nb 2 6 x\nb 3 7 x\nb 4 8 x\n", []string{
+			"E system.mport.{{ id }}* mport Field 'mport' entry '1' has an array, expected an object @Default_Input:1",
+			"E system.mport.{{ id }}* mport Field 'mport' entry '2' has an array, expected an object @Default_Input:2",
+			"E system.mport.{{ id }}* mport Field 'mport' entry '3' has an array, expected an object @Default_Input:3",
+			"E system.mport.{{ id }}* mport Field 'mport' entry '4' has an array, expected an object @Default_Input:4",
+		}},
+		{"3 three", s827 + t827 + "<group name=\"system.mport.{{ id }}\" yang=\"c8:alike/port\">\nd {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nt 1 a\nd 2 5 x\n", []string{
+			"E system m Required field 'mport/m' is missing in item 0 @:0",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:2",
+			"W system.mport.{{ k }}  'system.mport.1' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.mport.{{ k }}', is: 'c8:twin/mport' (the node of group 'system.mport.{{ k }}') or 'c8:alike/port' (the node of group 'system.mport.{{ id }}'); bind the group that saved it, or give it a path of its own @:0",
+			"W system.mport.{{ k }}  'system.mport.2' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.mport.{{ id }}', is: 'c8:twin/mport' (the node of group 'system.mport.{{ k }}') or 'c8:alike/port' (the node of group 'system.mport.{{ id }}'); bind the group that saved it, or give it a path of its own @:0",
+		}},
+		{"3 three 4", s827 + t827 + "<group name=\"system.mport.{{ id }}\" yang=\"c8:alike/port\">\nd {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nt 1 a\nt 2 a\nd 3 5 x\nd 4 6 x\n", []string{
+			"E system m Required field 'mport/m' is missing in item 0 @:0",
+			"E system m Required field 'mport/m' is missing in item 1 @:0",
+			"E system mport Field 'mport' has 4 entries, more than max-elements 3 @:0",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:2",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:3",
+			"W system.mport.{{ k }}  'system.mport.1' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.mport.{{ k }}', is: 'c8:twin/mport' (the node of group 'system.mport.{{ k }}') or 'c8:alike/port' (the node of group 'system.mport.{{ id }}'); bind the group that saved it, or give it a path of its own @:0",
+			"W system.mport.{{ k }}  'system.mport.2' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.mport.{{ k }}', is: 'c8:twin/mport' (the node of group 'system.mport.{{ k }}') or 'c8:alike/port' (the node of group 'system.mport.{{ id }}'); bind the group that saved it, or give it a path of its own @:0",
+			"W system.mport.{{ k }}  'system.mport.3' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.mport.{{ id }}', is: 'c8:twin/mport' (the node of group 'system.mport.{{ k }}') or 'c8:alike/port' (the node of group 'system.mport.{{ id }}'); bind the group that saved it, or give it a path of its own @:0",
+			"W system.mport.{{ k }}  'system.mport.4' in the output of input 'Default_Input' can't be checked: nothing tells which YANG node the 1 record there, saved by group 'system.mport.{{ id }}', is: 'c8:twin/mport' (the node of group 'system.mport.{{ k }}') or 'c8:alike/port' (the node of group 'system.mport.{{ id }}'); bind the group that saved it, or give it a path of its own @:0",
+		}},
+		{"4 unbound beside twin", s827 + t827 + "<group name=\"system.mport.{{ n }}\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "b 1 5 x\nb 2 6 x\nt 3 q\n", []string{
+			"E system m Required field 'mport/m' is missing; at 'system.mport.3' in the output of input 'Default_Input', saved by group 'system.mport.{{ k }}' @:0",
+			"W system w Field 'w' not defined in YANG schema; at 'system.mport.3' in the output of input 'Default_Input', saved by group 'system.mport.{{ k }}' @Default_Input:3",
+			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system.mport.1' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:1",
+			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system.mport.2' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:2",
+			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema; at 'system.mport.1' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:1",
+			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema; at 'system.mport.2' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:2",
+		}},
+		{"4 unbound beside twin host", s827 + t827 + "<group name=\"system.mport.{{ n }}\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 5 x\nb 2 6 x\nt 3 q\n", []string{
+			"E system m Required field 'mport/m' is missing in item 2 @:0",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:4",
+			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system.mport.1' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:2",
+			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system.mport.2' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:3",
+			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema; at 'system.mport.1' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:2",
+			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema; at 'system.mport.2' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:3",
+		}},
+		{"4 unbound first", "<group name=\"system.mport.{{ n }}\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>\n" + s827 + t827, "b 1 5 x\nb 2 6 x\nt 3 q\n", []string{
+			"E system m Required field 'mport/m' is missing; at 'system.mport.3' in the output of input 'Default_Input', saved by group 'system.mport.{{ k }}' @:0",
+			"W system w Field 'w' not defined in YANG schema; at 'system.mport.3' in the output of input 'Default_Input', saved by group 'system.mport.{{ k }}' @Default_Input:3",
+			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system.mport.1' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:1",
+			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system.mport.2' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:2",
+			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema; at 'system.mport.1' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:1",
+			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema; at 'system.mport.2' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:2",
+		}},
+		{"4 nested", strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.{{ n }}\">\n b {{ n }} {{ v | to_int }} {{ m }}\n</group>\n</group>\n" + t827, "host r1\n b 1 5 x\n b 2 6 x\nt 3 q\n", []string{
+			"E system m Required field 'mport/m' is missing in item 2 @:0",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:4",
+			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system.mport.1' in the output of input 'Default_Input', saved by group 'mport.{{ n }}' (unbound) @Default_Input:2",
+			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system.mport.2' in the output of input 'Default_Input', saved by group 'mport.{{ n }}' (unbound) @Default_Input:3",
+			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema; at 'system.mport.1' in the output of input 'Default_Input', saved by group 'mport.{{ n }}' (unbound) @Default_Input:2",
+			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema; at 'system.mport.2' in the output of input 'Default_Input', saved by group 'mport.{{ n }}' (unbound) @Default_Input:3",
+		}},
+		{"4 nested twin first", t827 + strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.{{ n }}\">\n b {{ n }} {{ v | to_int }} {{ m }}\n</group>\n</group>\n", "host r1\n b 1 5 x\n b 2 6 x\nt 3 q\n", []string{
+			"E system  Container 'system' is a list of 2 entries in the results at 'system' of input 'Default_Input', where YANG has one instance: bind the list they are entries of, or save one record there @:0",
+			"E system m Required field 'mport/m' is missing in item 0 @:0",
+			"E system mport Field 'mport' has 1 entry, fewer than min-elements 2 @:0",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:4",
+			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system[1].mport.1' in the output of input 'Default_Input', saved by group 'mport.{{ n }}' (unbound) @Default_Input:2",
+			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system[1].mport.2' in the output of input 'Default_Input', saved by group 'mport.{{ n }}' (unbound) @Default_Input:3",
+			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema; at 'system[1].mport.1' in the output of input 'Default_Input', saved by group 'mport.{{ n }}' (unbound) @Default_Input:2",
+			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema; at 'system[1].mport.2' in the output of input 'Default_Input', saved by group 'mport.{{ n }}' (unbound) @Default_Input:3",
+		}},
+		{"4 twin first host", t827 + s827 + "<group name=\"system.mport.{{ n }}\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 5 x\nb 2 6 x\nt 3 q\n", []string{
+			"E system  Container 'system' is a list of 2 entries in the results at 'system' of input 'Default_Input', where YANG has one instance: bind the list they are entries of, or save one record there @:0",
+			"E system m Required field 'mport/m' is missing in item 0 @:0",
+			"E system mport Field 'mport' has 1 entry, fewer than min-elements 2 @:0",
+			"W system w Field 'w' not defined in YANG schema @Default_Input:4",
+			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system[1].mport.1' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:2",
+			"W system.mport.{{ k }} m Field 'm' not defined in YANG schema; at 'system[1].mport.2' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:3",
+			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema; at 'system[1].mport.1' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:2",
+			"W system.mport.{{ k }} v Field 'v' not defined in YANG schema; at 'system[1].mport.2' in the output of input 'Default_Input', saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:3",
+		}},
+		{"5 _ after list", s827 + "<group name=\"system.mport._.1\">\nb {{ v | to_int }} {{ m }}\n</group>\n<group name=\"system.mport._.2\">\nc {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 5 x\nc 6 y\n", []string{
+			"W system _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'system.mport._.1', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema @:0",
+		}},
+		{"5 _ both", s827 + "<group name=\"system._.mport._.1\">\nb {{ v | to_int }} {{ m }}\n</group>\n<group name=\"system._.mport._.2\">\nc {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 5 x\nc 6 y\n", []string{
+			"W system _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'system._.mport._.1', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema @:0",
+		}},
+		{"6 star first key", p827 + "<group name=\"pair.two.{{ a }}*.{{ c }}\">\nb {{ a }} {{ c }} {{ v | to_int }}\n</group>", "host r1\nb 1 x 5\nb 2 y 6\n", []string{
+			"E pair two Field 'two' entry '1' has an array, expected an object; saved by group 'pair.two.{{ a }}*.{{ c }}' (unbound) @:0",
+			"E pair two Field 'two' entry '2' has an array, expected an object; saved by group 'pair.two.{{ a }}*.{{ c }}' (unbound) @:0",
+		}},
+		{"7 top c mport", "<group name=\"top.{{ c }}\" yang=\"c8:system\">\nhost {{ c }} {{ name }}\n</group>\n<group name=\"top.{{ c }}.mport.{{ n }}\">\nb {{ c }} {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host s1 r1\nb s1 1 5 x\nb s1 2 6 y\n", nil},
+		{"7 top c bad", "<group name=\"top.{{ c }}\" yang=\"c8:system\">\nhost {{ c }} {{ name }}\n</group>\n<group name=\"top.{{ c }}.mport.{{ n }}\">\nb {{ c }} {{ n }} {{ v | to_int }} {{ m }}\n</group>\n<group name=\"top.{{ c }}.mport.{{ n }}\">\nz {{ c }} {{ n }} {{ v | to_int }}\n</group>", "host s1 r1\nb s1 1 5 x\nb s1 2 6 y\nb s1 3 6 y\nz s1 4 99999\nb s2 1 5 x\n", []string{
+			"E top.{{ c }} m Required field 'mport/m' is missing in item 3 @:0",
+			"E top.{{ c }} mport Field 'mport' has 4 entries, more than max-elements 3 @:0",
+			"E top.{{ c }} v Field 'v' value is out of range in item 3 @Default_Input:5",
+			"W top.{{ c }} mport List 'mport' has 1 entry that repeats the unique (v) of an earlier entry of the same list (first: entry '3' repeats entry '2', v=6); YANG requires them to differ; saved by group 'top.{{ c }}.mport.{{ n }}' (unbound) @Default_Input:4",
+		}},
+		{"8 two bound systems", s827 + "<group name=\"system\" yang=\"c8:system\">\nh2 {{ name }}\n<group name=\"mport.{{ id }}\">\n b {{ id }} {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\nh2 r1\n b 1 5 x\n b 2 6 y\n", []string{
+			"E system  Container 'system' is a list of 2 entries in the results at 'system' of input 'Default_Input', where YANG has one instance: bind the list they are entries of, or save one record there @:0",
+			"E system mport Field 'mport' has 0 entries, fewer than min-elements 2 @:0",
+		}},
+		{"8b sys and sys_ nested", s827 + "<group name=\"system._\" yang=\"c8:system\">\nh2 {{ name }}\n<group name=\"mport.{{ id }}\">\n b {{ id }} {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\nh2 r1\n b 1 5 x\n b 2 6 y\n", nil},
+		{"8c both nested star", strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.1*\">\n b {{ v | to_int }} {{ m }}\n</group>\n</group>\n<group name=\"system\" yang=\"c8:system\">\nh2 {{ name }}\n<group name=\"mport.2*\">\n c {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\n b 5 x\nh2 r1\n c 6 y\n", []string{
+			"E system  Container 'system' is a list of 2 entries in the results at 'system' of input 'Default_Input', where YANG has one instance: bind the list they are entries of, or save one record there @:0",
+			"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.1*' (unbound) @Default_Input:2",
+			"E system mport Field 'mport' entry '2' has an array, expected an object in item 0; saved by group 'mport.2*' (unbound) @Default_Input:4",
+		}},
+		{"8d sys star merge", s827 + "<group name=\"system**\" yang=\"c8:system\">\nh2 {{ name }}\n<group name=\"mport.{{ id }}\">\n b {{ id }} {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\nh2 r1\n b 1 5 x\n b 2 6 y\n", nil},
+		{"8e sys and top unbound twice", s827 + "<group name=\"system\" yang=\"c8:system\">\nh2 {{ name }}\n</group>\n<group name=\"system.mport.{{ n }}\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 5 x\nb 2 6 y\n", nil},
+		{"8f sys _ twice", s827 + "<group name=\"system._\" yang=\"c8:system\">\nh2 {{ name }}\n</group>\n<group name=\"system.mport.{{ n }}\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nh2 r1\nb 1 5 x\nb 2 6 y\n", nil},
+		{"8g two _ bound", "<group name=\"system._\" yang=\"c8:system\">\nhost {{ name }}\n</group>\n<group name=\"system._\" yang=\"c8:system\">\nh2 {{ name }}\n</group>\n<group name=\"system.mport.{{ n }}\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nh2 r1\nb 1 5 x\nb 2 6 y\n", []string{
+			"W system._ _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'system._', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema @Default_Input:1",
+		}},
+		{"8h two star bound", "<group name=\"system.mport.{{ id }}*\" yang=\"c8:system/mport\">\nb {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>\n<group name=\"system.mport.{{ id }}*\" yang=\"c8:system/mport\">\nc {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>", "b 1 5 x\nc 2 6 y\n", []string{
+			"E system.mport.{{ id }}* mport Field 'mport' entry '1' has an array, expected an object @Default_Input:1",
+			"E system.mport.{{ id }}* mport Field 'mport' entry '2' has an array, expected an object @Default_Input:2",
+		}},
+		{"8i two system star", "<group name=\"system*\" yang=\"c8:system\">\nhost {{ name }}\n</group>\n<group name=\"system*\" yang=\"c8:system\">\nh2 {{ name }}\n</group>", "host r1\nh2 r2\n", []string{
+			"E system*  Container 'system' is a list of 2 entries in the results at 'system' of input 'Default_Input', where YANG has one instance: bind the list they are entries of, or save one record there @:0",
+			"E system* mport Field 'mport' has 0 entries, fewer than min-elements 2 @:0",
+			"E system* mport Field 'mport' has 0 entries, fewer than min-elements 2 @:0",
+		}},
+		{"8j two bound sys lit", s827 + "<group name=\"system\" yang=\"c8:system\">\nh2 {{ name }}\n</group>\n<group name=\"system.mport.1\">\nb {{ v | to_int }} {{ m }}\n</group>\n<group name=\"system.mport.2\">\nc {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 5 x\nc 6 y\n", nil},
+		{"8k two bound sys _ lit", "<group name=\"system._\" yang=\"c8:system\">\nhost {{ name }}\n</group>\n<group name=\"system._\" yang=\"c8:system\">\nh2 {{ name }}\n</group>\n<group name=\"system.mport.1\">\nb {{ v | to_int }} {{ m }}\n</group>\n<group name=\"system.mport.2\">\nc {{ v | to_int }} {{ m }}\n</group>", "host r1\nh2 r1\nb 5 x\nc 6 y\n", []string{
+			"W system._ _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'system._', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema @Default_Input:1",
+		}},
+		{"8l one _ bound", "<group name=\"system._\" yang=\"c8:system\">\nhost {{ name }}\n</group>\n<group name=\"system.mport.{{ n }}\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 5 x\nb 2 6 y\n", []string{
+			"W system._ _ Field '_' not defined in YANG schema: it comes from the '_' segment of the path of group 'system._', which leaves a '_' key in the output where the element before it didn't exist yet; change the group's path rather than the schema @Default_Input:1",
+		}},
+		{"8m two plain bound dyn", s827 + "<group name=\"system\" yang=\"c8:system\">\nh2 {{ name }}\n</group>\n<group name=\"system.mport.{{ n }}\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 5 x\nb 2 6 y\n", nil},
+		{"10 unique arrays", strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.1*\">\n b {{ v | to_int }} {{ m }}\n</group>\n<group name=\"mport.2*\">\n c {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\n b 5 x\n c 5 y\n", []string{
+			"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.1*' (unbound) @Default_Input:2",
+			"E system mport Field 'mport' entry '2' has an array, expected an object in item 0; saved by group 'mport.2*' (unbound) @Default_Input:3",
+			"W system mport List 'mport' has 1 entry that repeats the unique (v) of an earlier entry of the same list (first: entry '2' repeats entry '1', v=5 in item 0); YANG requires them to differ; saved by group 'mport.2*' (unbound) @Default_Input:3",
+		}},
+		{"10 unique objects", strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.1\">\n b {{ v | to_int }} {{ m }}\n</group>\n<group name=\"mport.2\">\n c {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\n b 5 x\n c 5 y\n", []string{
+			"W system mport List 'mport' has 1 entry that repeats the unique (v) of an earlier entry of the same list (first: entry '2' repeats entry '1', v=5 in item 0); YANG requires them to differ; saved by group 'mport.2' (unbound) @Default_Input:3",
+		}},
+		{"10b arrays multi", strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.1*\">\n b {{ v | to_int }} {{ m }}\n</group>\n<group name=\"mport.2*\">\n c {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\n b 5 x\n b 5 x\n c 5 y\n c 5 y\n", []string{
+			"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.1*' (unbound) @Default_Input:2",
+			"E system mport Field 'mport' entry '2' has an array, expected an object in item 0; saved by group 'mport.2*' (unbound) @Default_Input:4",
+			"W system mport List 'mport' has 2 entries that repeat the key (id) of an earlier entry of the same list (first: entry '1' repeats entry '1', id=1 in item 0); YANG requires them to differ @:0",
+			"W system mport List 'mport' has 3 entries that repeat the unique (v) of an earlier entry of the same list (first: entry '1' repeats entry '1', v=5 in item 0); YANG requires them to differ @Default_Input:3",
+		}},
+		{"10c mixed", strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.1\">\n b {{ v | to_int }} {{ m }}\n</group>\n<group name=\"mport.3\">\n d {{ v | to_int }} {{ m }}\n</group>\n<group name=\"mport.2*\">\n c {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\n b 5 x\n d 5 x\n c 5 y\n", []string{
+			"E system mport Field 'mport' entry '2' has an array, expected an object in item 0; saved by group 'mport.2*' (unbound) @Default_Input:4",
+			"W system mport List 'mport' has 2 entries that repeat the unique (v) of an earlier entry of the same list (first: entry '3' repeats entry '1', v=5 in item 0); YANG requires them to differ @Default_Input:3",
+		}},
+		{"10d arrays distinct", strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.1*\">\n b {{ v | to_int }} {{ m }}\n</group>\n<group name=\"mport.2*\">\n c {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\n b 5 x\n c 6 y\n", []string{
+			"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.1*' (unbound) @Default_Input:2",
+			"E system mport Field 'mport' entry '2' has an array, expected an object in item 0; saved by group 'mport.2*' (unbound) @Default_Input:3",
+		}},
+		{"10e bound star unique", "<group name=\"system.mport.{{ id }}*\" yang=\"c8:system/mport\">\nb {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>", "b 1 5 x\nb 2 5 y\nb 2 5 y\n", []string{
+			"E system.mport.{{ id }}* mport Field 'mport' entry '1' has an array, expected an object @Default_Input:1",
+			"E system.mport.{{ id }}* mport Field 'mport' entry '2' has an array, expected an object @Default_Input:2",
+			"W system.mport.{{ id }}* mport List 'mport' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry '2' repeats entry '2', id=2); YANG requires them to differ @Default_Input:3",
+			"W system.mport.{{ id }}* mport List 'mport' has 2 entries that repeat the unique (v) of an earlier entry of the same list (first: entry '2' repeats entry '2', v=5); YANG requires them to differ @Default_Input:3",
+		}},
+		{"11 bound star alone", "<group name=\"system.mport.{{ id }}*\" yang=\"c8:system/mport\">\nb {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>", "b 1 5 x\nb 1 6 y\n", []string{
+			"E system.mport.{{ id }}* mport Field 'mport' entry '1' has an array, expected an object @Default_Input:1",
+			"W system.mport.{{ id }}* mport List 'mport' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry '1' repeats entry '1', id=1); YANG requires them to differ @Default_Input:2",
+		}},
+		{"11 bound star with sys", s827 + "<group name=\"system.mport.{{ id }}*\" yang=\"c8:system/mport\">\nb {{ id | to_int }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 5 x\nb 1 6 y\n", []string{
+			"E system.mport.{{ id }}* mport Field 'mport' entry '1' has an array, expected an object @Default_Input:2",
+			"W system.mport.{{ id }}* mport List 'mport' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry '1' repeats entry '1', id=1); YANG requires them to differ @Default_Input:3",
+		}},
+		{"12 two items repeat", strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.1*\">\n b {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\n b 5 x\n b 6 y\nhost r2\n b 7 x\n b 8 y\n", []string{
+			"E system  Container 'system' is a list of 2 entries in the results at 'system' of input 'Default_Input', where YANG has one instance: bind the list they are entries of, or save one record there @:0",
+			"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.1*' (unbound) @Default_Input:2",
+			"E system mport Field 'mport' entry '1' has an array, expected an object in item 1; saved by group 'mport.1*' (unbound) @Default_Input:5",
+			"W system mport List 'mport' has 2 entries that repeat the key (id) of an earlier entry of the same list (first: entry '1' repeats entry '1', id=1 in item 0); YANG requires them to differ; saved by group 'mport.1*' (unbound) @:0",
+		}},
+		{"12b two items repeat dyn", strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.{{ n }}*\">\n b {{ n }} {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\n b 1 5 x\n b 1 6 y\nhost r2\n b 2 7 x\n b 2 8 y\n", []string{
+			"E system  Container 'system' is a list of 2 entries in the results at 'system' of input 'Default_Input', where YANG has one instance: bind the list they are entries of, or save one record there @:0",
+			"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.{{ n }}*' (unbound) @Default_Input:2",
+			"E system mport Field 'mport' entry '2' has an array, expected an object in item 1; saved by group 'mport.{{ n }}*' (unbound) @Default_Input:5",
+			"W system mport List 'mport' has 2 entries that repeat the key (id) of an earlier entry of the same list (first: entry '1' repeats entry '1', id=1 in item 0); YANG requires them to differ @Default_Input:3",
+		}},
+		{"12c two items unique", strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.{{ n }}\">\n b {{ n }} {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\n b 1 5 x\n b 2 5 y\nhost r2\n b 1 7 x\n b 2 7 y\n", []string{
+			"E system  Container 'system' is a list of 2 entries in the results at 'system' of input 'Default_Input', where YANG has one instance: bind the list they are entries of, or save one record there @:0",
+			"W system mport List 'mport' has 2 entries that repeat the unique (v) of an earlier entry of the same list (first: entry '2' repeats entry '1', v=5 in item 0); YANG requires them to differ; saved by group 'mport.{{ n }}' (unbound) @Default_Input:3",
+		}},
+		{"15 unbound dyn saver", s827 + "<group name=\"system.mport.{{ n }}\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 5 x\nb 2 99999 y\n", []string{
+			"E system v Field 'v' value is out of range in item 1 @Default_Input:3",
+		}},
+		{"15b nested dyn", strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.{{ n }}\">\n b {{ n }} {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\n b 1 5 x\n b 2 99999 y\n", []string{
+			"E system v Field 'v' value is out of range in item 1 @Default_Input:3",
+		}},
+		{"15c top lit", s827 + "<group name=\"system.mport.1\">\nb {{ v | to_int }} {{ m }}\n</group>\n<group name=\"system.mport.2\">\nc {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 5 x\nc 99999 y\n", []string{
+			"E system v Field 'v' value is out of range in item 1 @Default_Input:3",
+		}},
+		{"15d nested star", strings.TrimSuffix(s827, "</group>\n") + "<group name=\"mport.1*\">\n b {{ v | to_int }} {{ m }}\n</group>\n</group>", "host r1\n b 99999 x\n", []string{
+			"E system mport Field 'mport' entry '1' has an array, expected an object in item 0; saved by group 'mport.1*' (unbound) @Default_Input:2",
+			"E system v Field 'v' value is out of range in item 0 @Default_Input:2",
+		}},
+		{"15e top unbound star", s827 + "<group name=\"system.mport.{{ n }}*\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 99999 x\n", []string{
+			"E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.{{ n }}*' (unbound) @Default_Input:2",
+			"E system v Field 'v' value is out of range in item 0 @Default_Input:2",
+		}},
+		{"15f top dyn repeat", s827 + "<group name=\"system.mport.{{ n }}\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 5 x\nb 2 5 y\n", []string{
+			"W system mport List 'mport' has 1 entry that repeats the unique (v) of an earlier entry of the same list (first: entry '2' repeats entry '1', v=5); YANG requires them to differ; saved by group 'system.mport.{{ n }}' (unbound) @Default_Input:3",
+		}},
+		{"15g top dyn star repeat", s827 + "<group name=\"system.mport.{{ n }}*\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 5 x\nb 1 6 y\n", []string{
+			"E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.{{ n }}*' (unbound) @Default_Input:2",
+			"W system mport List 'mport' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry '1' repeats entry '1', id=1); YANG requires them to differ; saved by group 'system.mport.{{ n }}*' (unbound) @Default_Input:3",
+		}},
+		{"16 four entries", s827 + "<group name=\"system.mport.{{ n }}\">\nb {{ n }} {{ v | to_int }} {{ m }}\n</group>", "host r1\nb 1 5 x\nb 2 6 y\nb 3 7 y\nb 4 8 y\n", []string{
+			"E system mport Field 'mport' has 4 entries, more than max-elements 3 @:0",
+		}},
+		{"16 cfg array", s827 + "<group name=\"system.mport.{{ n }}*.cfg\">\nb {{ n }} {{ c }}\n</group>", "host r1\nb 1 x\nb 2 y\n", []string{
+			"E system m Required field 'mport/m' is missing in item 0 @:0",
+			"E system m Required field 'mport/m' is missing in item 1 @:0",
+			"E system mport Field 'mport' entry '1' has an array, expected an object; saved by group 'system.mport.{{ n }}*.cfg' (unbound) @:0",
+			"E system mport Field 'mport' entry '2' has an array, expected an object; saved by group 'system.mport.{{ n }}*.cfg' (unbound) @:0",
+			"W system cfg Field 'cfg' not defined in YANG schema @:0",
+			"W system cfg Field 'cfg' not defined in YANG schema @:0",
+		}},
+	})
+}
+
+// run827 wants exactly the findings of each case, in any order: a
+// duplicate (one finding per array entry, say) is listed as often as it
+// comes.
+func run827(t *testing.T, cases []klCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := govFindingsIn(t, tc.tpl, one(tc.in.(string)), map[string]string{"c8": c827Mod})
+			want := append([]string(nil), tc.want...)
+			sort.Strings(got)
+			sort.Strings(want)
+			if strings.Join(got, "\n") != strings.Join(want, "\n") {
+				t.Errorf("findings:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+			}
+		})
 	}
 }

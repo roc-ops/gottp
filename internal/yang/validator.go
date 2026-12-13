@@ -211,12 +211,20 @@ type RecordOptions struct {
 	// or "/limits/lim" under a non-presence container), as
 	// ValidationError.CountedIn names a count (#741).
 	CountSeen func(holder map[string]interface{}, schema uintptr, key string)
+	// StarKey, for ValidateDynamicEntries, says the group's path ends in
+	// its list's key followed by one '*' (#752) and the check of its
+	// records doesn't count their repeats (a dynamic group's): the records
+	// it saves at one key are each an entry, so their repeats of one
+	// another's keys and unique values are reported here (#827). Without
+	// it, records at one key are a collision the entry's shape finding
+	// already says, or repeats the records' check counts.
+	StarKey bool
 }
 
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, starKey: o.StarKey, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -394,6 +402,8 @@ type walker struct {
 	oneInstance bool
 	// countOK is RecordOptions.CountSeen.
 	countOK func(holder map[string]interface{}, schema uintptr, key string)
+	// starKey is RecordOptions.StarKey.
+	starKey bool
 	// keyed is set while checkUnique checks a dynamic map's entries: their
 	// findings are located at the repeating entry and name it by its key.
 	// keyedCopies maps each copy validated in place of a node of the data
@@ -404,6 +414,10 @@ type walker struct {
 	keyed       *keyedSet
 	canonCopies map[uintptr]canonCopy
 	keyedCopy   bool
+	// across is set while checkUniqueAcross checks a list's entries and
+	// the records its array entries hold together: by index, the entry
+	// (an array's index, or -1 for every object entry) each was read from.
+	across []int
 	// instance is RecordOptions.Instance, and root the validated path.
 	instance map[string]map[string]interface{}
 	root     string
@@ -1191,6 +1205,13 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 					// A map a dynamic path segment made: the list's
 					// entries, keyed by its variable (#713).
 					value, ks = keyed.values, keyed
+					for _, h := range keyed.nulls {
+						// A stray '_' a path's '_' segment made beside
+						// the entries (#827): said as where it is.
+						ns := s.child(name, s.index)
+						ns.schema, ns.holder = childEntry, h
+						w.warn(ns, "_", w.nullKey(h), false)
+					}
 				}
 			}
 			if nestedMap, ok := value.(map[string]interface{}); ok {
@@ -1244,6 +1265,9 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 					w.keyed, w.keyedCopy = ks, ks != nil
 					w.checkUnique(s, name, childEntry, entries, indices, false)
 					w.keyed, w.keyedCopy = nil, false
+					if ks != nil && len(entries) < len(nestedArray) {
+						w.checkUniqueAcross(ks, name, childEntry, s, true)
+					}
 				}
 			} else {
 				what := "a container"
@@ -1301,6 +1325,51 @@ func (w *walker) checkRecordEntries(ks *keyedSet, i int, name string, entry *yan
 	w.keyed, w.keyedCopy = rs, true
 	w.checkUnique(s, name, entry, entries, indices, false)
 	w.keyed, w.keyedCopy = keyed, keyedCopy
+}
+
+// checkUniqueAcross checks the unique constraints (not the key) of the
+// list node entry (field name of s's node) across the entries of ks when
+// some are lists of records saved at their keys (#752, #808): those
+// records are entries of the list as much as an object entry is, so a
+// record repeating another entry's unique values is a repeat (#827). The
+// repeats within one entry's records, and among the object entries, are
+// counted already (checkRecordEntries, checkUnique), so only the others
+// are counted here, in the same warning. secondary is a parent's check of
+// the map (keyedCopy).
+func (w *walker) checkUniqueAcross(ks *keyedSet, name string, entry *yang.Entry, s scope, secondary bool) {
+	all := &keyedSet{}
+	var entries []map[string]interface{}
+	var indices, groups []int
+	add := func(m, orig map[string]interface{}, label string, group int) {
+		all.origs = append(all.origs, orig)
+		all.labels = append(all.labels, label)
+		indices = append(indices, len(entries))
+		entries = append(entries, m)
+		groups = append(groups, group)
+	}
+	arrays := 0
+	for i, v := range ks.values {
+		switch v := v.(type) {
+		case map[string]interface{}:
+			add(v, ks.origs[i], ks.labels[i], -1)
+		case []interface{}:
+			rs := w.recordEntries(ks, i, entry)
+			if rs == nil {
+				continue
+			}
+			arrays++
+			for j, r := range rs.values {
+				add(r.(map[string]interface{}), rs.origs[j], rs.labels[j], i)
+			}
+		}
+	}
+	if arrays == 0 {
+		return
+	}
+	keyed, keyedCopy, across := w.keyed, w.keyedCopy, w.across
+	w.keyed, w.keyedCopy, w.across = all, secondary, groups
+	w.checkUnique(s, name, entry, entries, indices, false)
+	w.keyed, w.keyedCopy, w.across = keyed, keyedCopy, across
 }
 
 // uniqueFindings is list without the findings about one of the key

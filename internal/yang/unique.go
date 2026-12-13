@@ -248,6 +248,13 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 		seen := make(map[string]int, len(entries))
 		var count *dupCount
 		isKey := strings.HasPrefix(c.what, "key ")
+		if isKey && w.across != nil {
+			continue
+		}
+		// For checkUniqueAcross, the entries (each array's records, the
+		// object entries) a value was seen in: a repeat within one of
+		// them is counted by that one's check.
+		var seenIn map[string]map[int]bool
 		for i, data := range entries {
 			if isKey && w.keyed != nil && !records {
 				data = w.keyTuple(w.keyed, indices[i], data, entry)
@@ -257,6 +264,20 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 				continue
 			}
 			first, dup := seen[key]
+			if w.across != nil {
+				g := w.across[i]
+				if seenIn == nil {
+					seenIn = map[string]map[int]bool{}
+				}
+				if seenIn[key] == nil {
+					seenIn[key] = map[int]bool{}
+				}
+				in := seenIn[key][g]
+				seenIn[key][g] = true
+				if dup && in {
+					continue
+				}
+			}
 			if !dup {
 				seen[key] = indices[i]
 				continue
@@ -307,9 +328,13 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 			}
 			if count == nil {
 				count = w.dupCounter(es, listName, c.what, records)
-				count.warning.leaves, count.warning.list, count.warning.rep, count.warning.repAt = c.paths, entry, data, es.ent
+				count.warning.leaves, count.warning.list = c.paths, entry
 			}
 			if count.dups == 0 {
+				// The first repeat, which the message names, is where
+				// the warning is: a later call for another item's list
+				// (two items' records, #827) adds to the count only.
+				count.warning.rep, count.warning.repAt = data, es.ent
 				if records && w.oneInstance {
 					count.first = fmt.Sprintf("entry %d repeats entry %d, %s", indices[i], first, desc)
 				} else if records {
@@ -325,7 +350,7 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 				count.warning.entries = append(count.warning.entries, label)
 			}
 		}
-		if count != nil {
+		if count != nil && w.across == nil {
 			count.total += len(entries)
 		}
 	}
