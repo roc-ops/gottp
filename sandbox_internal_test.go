@@ -995,7 +995,7 @@ func TestHostAccessGoesThroughSandbox(t *testing.T) {
 		}
 		if d.IsDir() {
 			switch path {
-			case "ttp-original", "examples", "cmd/gottp", "test", "do-work", "internal/sandbox", ".git":
+			case "ttp-original", "examples", "cmd/gottp", "test", "internal/sandbox", ".git":
 				return filepath.SkipDir
 			}
 			if strings.HasPrefix(d.Name(), ".") && path != "." {
