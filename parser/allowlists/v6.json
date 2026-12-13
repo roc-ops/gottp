@@ -1,0 +1,42 @@
+{
+  "version": 6,
+  "description": "Version 5 plus two functions (2026-12-13). mac_eui (roc-ops/gottp#869), under after-mac-pattern: directly after the MAC pattern, the variable's only pattern, so it only rewrites a MAC the sample holds into its EUI form. notequal (roc-ops/gottp#807), under ignored-header-text: one quoted header text argument (plain text, as column's), on a data-group variable, whose text is in a line a void group of the same template ignores in at least one sample, so it drops the header line a data row would also match. For a template without mac_eui or notequal it allows exactly what version 5 allows.",
+  "tags": ["template", "group", "lookup", "vars", "doc"],
+  "tag_conditions": {
+    "lookup": "sample-legend",
+    "vars": "named-regexes",
+    "doc": "top-of-template"
+  },
+  "template_attributes": [],
+  "group_attributes": {
+    "name": [],
+    "void": [""],
+    "method": ["table"],
+    "yang": [],
+    "input": []
+  },
+  "group_attribute_conditions": {
+    "input": "input-routing"
+  },
+  "max_group_depth": 3,
+  "functions": [
+    "_start_", "_end_", "_exact_",
+    "DIGIT", "WORD", "PHRASE", "ORPHRASE", "ROW", "IP", "IPV6", "PREFIX", "PREFIXV6", "MAC", "re",
+    "ignore",
+    "joinmatches", "to_list",
+    "to_int", "to_float",
+    "mac_eui",
+    "exclude", "notequal",
+    "lookup",
+    "column"
+  ],
+  "conditions": {
+    "re": "literal-argument",
+    "ignore": "void-group-only",
+    "exclude": "ignored-header-text",
+    "lookup": "add-field",
+    "column": "ignored-header-text",
+    "mac_eui": "after-mac-pattern",
+    "notequal": "ignored-header-text"
+  }
+}
