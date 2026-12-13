@@ -441,6 +441,115 @@ func TestExportTTPColumnInVars(t *testing.T) {
 	}
 }
 
+// A column-in-vars warning sits on the line of the definition in the
+// <vars> scope its value came from, one per definition: a child
+// <template>'s variable named like the parent's isn't placed on the
+// parent's line, and a name both scopes define with a column() gets a
+// warning in each (#842).
+func TestExportTTPColumnInVarsScopes(t *testing.T) {
+	type want struct {
+		line   int
+		values []string
+	}
+	for name, tc := range map[string]struct {
+		in   string
+		want []want
+	}{
+		// The issue's example: the child's definition, line 6.
+		"child named like the parent's": {
+			"<vars>\nk = \"upper\"\n</vars>\n<template>\n<vars>\nk = \"column('A')\"\n</vars>\n<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n</template>\n",
+			[]want{{6, []string{"column('A')"}}},
+		},
+		// Both scopes with a column(): one warning each, on its own line.
+		"both scopes": {
+			"<vars>\nk = \"column('A')\"\n</vars>\n<template>\n<vars>\nk = \"upper | column('B')\"\n</vars>\n<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n</template>\n",
+			[]want{{2, []string{"column('A')"}}, {6, []string{"upper", "column('B')"}}},
+		},
+		// Sibling child templates, only the second's holding a column().
+		"only the second child's": {
+			"<template>\n<vars>\nk = \"upper\"\n</vars>\n<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n</template>\n<template>\n<vars>\nk = \"column('A')\"\n</vars>\n<group name=\"h\">\n{{ a }} {{ b }}\n</group>\n</template>\n",
+			[]want{{11, []string{"column('A')"}}},
+		},
+		// Two sibling child templates, both with a column().
+		"two children": {
+			"<template>\n<vars>\nk = \"column('A')\"\n</vars>\n<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n</template>\n<template>\n<vars>\nk = \"column('B')\"\n</vars>\n<group name=\"h\">\n{{ a }} {{ b }}\n</group>\n</template>\n",
+			[]want{{3, []string{"column('A')"}}, {11, []string{"column('B')"}}},
+		},
+		// Nested templates: a grandchild's definition on its own line,
+		// the root's on its own.
+		"nested": {
+			"<template>\n<vars>\nk = \"column('A')\"\n</vars>\n<template>\n<vars>\nk = \"upper\"\n</vars>\n<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n<template>\n<vars>\nk = \"column('C')\"\n</vars>\n<group name=\"h\">\n{{ a }} {{ b }}\n</group>\n</template>\n</template>\n</template>\n",
+			[]want{{3, []string{"column('A')"}}, {14, []string{"column('C')"}}},
+		},
+		// A later <vars> of the same template redefines the variable: the
+		// definition the value comes from.
+		"redefined later": {
+			"<vars>\nk = \"upper\"\n</vars>\n<vars>\nk = \"column('A')\"\n</vars>\n<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n",
+			[]want{{5, []string{"column('A')"}}},
+		},
+		// One redefined without a column() has none.
+		"redefined without": {
+			"<vars>\nk = \"column('A')\"\n</vars>\n<vars>\nk = \"upper\"\n</vars>\n<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n",
+			nil,
+		},
+		// <variables> is <vars> too.
+		"variables tag": {
+			"<variables>\nk = \"column('A')\"\n</variables>\n<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n",
+			[]want{{2, []string{"column('A')"}}},
+		},
+		// A <vars> in a <doc> is documentation: no variable.
+		"in a doc": {
+			"<doc>\n<vars>\nk = \"column('A')\"\n</vars>\n</doc>\n<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n",
+			nil,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, ws := exportTTP(t, tc.in)
+			if got != tc.in {
+				t.Fatalf("changed:\n%s", got)
+			}
+			if len(ws) != len(tc.want) {
+				t.Fatalf("warnings %+v, want %+v", ws, tc.want)
+			}
+			for i, w := range ws {
+				if w.Kind != parser.TTPExportColumnInVars || w.Name != "k" || w.Line != tc.want[i].line || !reflect.DeepEqual(w.Values, tc.want[i].values) {
+					t.Fatalf("warning %d: %+v %q, want %+v", i, w, w.Values, tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+// A template gottp compiles though its XML isn't well formed (a tag
+// never closed) keeps every column-in-vars
+// warning: when the scoped reading misses a variable the compile has with
+// a column(), the export reads every <vars> as one scope (#881 review).
+// <variables> and <v> are <vars> there too.
+func TestExportTTPColumnInVarsMalformed(t *testing.T) {
+	body := "k = \"column('A')\"\n"
+	group := "<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n"
+	for name, tc := range map[string]struct {
+		in   string
+		line int
+	}{
+		"an unclosed tag before":   {"<x>\n<vars>\n" + body + "</vars>\n" + group, 3},
+		"a stray unclosed tag":     {"<t>\n<vars>\n" + body + "</vars>\n" + group, 3},
+		"one after a group":        {group + "<t>\n<vars>\n" + body + "</vars>\n", 6},
+		"<variables> unclosed tag": {"<x>\n<variables>\n" + body + "</variables>\n" + group, 3},
+		"<v> unclosed tag":         {"<x>\n<v>\n" + body + "</v>\n" + group, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, ws := exportTTP(t, tc.in)
+			if out != tc.in {
+				t.Fatalf("changed:\n%s", out)
+			}
+			if len(ws) != 1 || ws[0].Kind != parser.TTPExportColumnInVars || ws[0].Name != "k" || ws[0].Line != tc.line {
+				t.Fatalf("warnings %+v", ws)
+			}
+		})
+	}
+}
+
 // A CDATA section's text is template text: a column() there is removed
 // like any other (review round 2, F2).
 func TestExportTTPCDATA(t *testing.T) {
