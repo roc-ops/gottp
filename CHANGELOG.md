@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- **Python TTP export: a `column-in-vars` warning is on the line of the template its variable belongs to, one per definition** ([#842](https://github.com/roc-ops/gottp/issues/842)). The line was the first definition of that name anywhere in the template, so a child `<template>`'s variable named like its parent's was placed on the parent's line, and a name two templates defined with a `column()` gave one warning. Each template's `<vars>` are now read as its own, as in Python TTP: the warning is on the definition in that template's `<vars>` (the later one, when a later `<vars>` redefines it), and each template's definition gets its own warning. A `<variables>` tag is read too. Other exports are unchanged.
+
 ## [v0.5.1] - 2026-12-13
 
 Fixes cases where gottp gave silent wrong output, or a wrong verdict, without saying so. Generate (now `generate-core/46`) pins or fails a table column whose header the template's names hide, so an unseen row is no longer read under another column's name. Gate 2 gives fewer false findings and misses fewer true ones when several groups write the same map or a path has literal keys. `column()` warns when its header holds a `|` or its argument isn't one quoted string. A `chain()` that brings in nothing always warns, as in Python TTP. Four-part software versions can be added to a library. The numbered-header pass in Generate runs in linear time again. Leftovers are tracked in [#871](https://github.com/roc-ops/gottp/issues/871), [#873](https://github.com/roc-ops/gottp/issues/873) and [#875](https://github.com/roc-ops/gottp/issues/875).
