@@ -27,6 +27,7 @@ func runParse(_ context.Context, e *env, args []string) error {
 	fl.Var(&inputs, "input", "a multi-input parser's capture, as `name=file`: give one for each declared input, in place of the sample file")
 	fl.Var(&emptyInputs, "expect-empty-input", "a multi-input parser's `input` whose capture legitimately has nothing to record (as a manifest's expect_empty list marks it); may be given more than once")
 	setName := fl.String("name", "set", "the sample set's name, with --input")
+	strict := fl.Bool("strict", false, "fail a parse that passes with warnings: exit 1 and say why, after printing the output and the warnings as without it")
 	sourceMap := fl.Bool("source-map", false, "add the output's source map to the parse result (needs --format json): for each sample line, the template lines that matched it")
 	yangFlag := yangDirFlag(fl)
 	pos, err := e.parse(fl, args, 2)
@@ -146,6 +147,16 @@ func runParse(_ context.Context, e *env, args []string) error {
 	}
 	if !res.Passed {
 		return &exitError{code: ExitCheckFailed}
+	}
+	// --strict fails a parse that passed with warnings (#903), as approve
+	// --strict refuses to approve one: the result is printed as without
+	// it, then the exit is 1.
+	if n := len(res.Warnings); *strict && n > 0 {
+		at := "listed above"
+		if e.format == "json" {
+			at = "in the JSON result on stdout, under warnings"
+		}
+		return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("--strict: %s passed on %s with %d %s (%s); under --strict a parse with warnings fails: fix each one or report it", res.Parser.Path, res.Sample.Sample, n, plural(n, "warning", "warnings"), at)}
 	}
 	return nil
 }
