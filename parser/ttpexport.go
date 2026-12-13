@@ -1,8 +1,10 @@
 package parser
 
 import (
+	"encoding/xml"
 	"fmt"
 	"html"
+	"io"
 	"maps"
 	"regexp"
 	"slices"
@@ -693,11 +695,86 @@ func blankComments(text string) string {
 	return string(b)
 }
 
-// columnInVars returns a warning for each variable of the template's own
-// <vars> whose value holds a column() call: the export changes no <vars>
-// value, so a chain() of it, here (refused) or in a template that extends
-// this one, brings the check into Python TTP, which fails it.
+// columnInVars returns a warning for each definition, in the template's
+// or a child <template>'s <vars>, of a variable whose value holds a
+// column() call: the export changes no <vars> value, so a chain() of it,
+// here (refused) or in a template that extends this one, brings the check
+// into Python TTP, which fails it.
+//
+// Each <vars> element is read on its own, as the engine reads it (a
+// compile of the element alone), in the template it belongs to as Python
+// TTP reads the text: the text's top level is a template, and each
+// <template> element in it, or in one of those, is a template of its own
+// with its own variables, a later <vars> of a template redefining an
+// earlier one's variable. So each variable of each template whose value
+// holds a column() gets one warning, on its definition's line in the
+// <vars> element that last defines it there: a child's variable named
+// like the parent's isn't placed on the parent's line, and a name two
+// templates define with a column() gets a warning in each (#842). When
+// the export can't read the text so, it reads every <vars> as one
+// template's (columnInVarsFlat).
 func columnInVars(text string, cc *compiler.CompiledTemplate) []TTPExportWarning {
+	root, ok := readVarsScopes(text)
+	if !ok {
+		return columnInVarsFlat(text, cc)
+	}
+	blank := blankComments(text)
+	var warnings []TTPExportWarning
+	var walk func(s *varsScope) bool
+	walk = func(s *varsScope) bool {
+		// name's value and the element defining it last, in s.
+		type def struct {
+			value any
+			elem  varsElem
+		}
+		defs := map[string]def{}
+		for _, e := range s.vars {
+			ec, _, err := compileForExport(text[e.start:e.end])
+			if err != nil {
+				return false
+			}
+			for name, value := range ec.Vars {
+				defs[name] = def{value, e}
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(defs)) {
+			d := defs[name]
+			if holdsColumn(d.value) {
+				warnings = append(warnings, columnInVarsWarning(d.elem.defLine(blank, name), name, d.value))
+			}
+		}
+		for _, child := range s.children {
+			if !walk(child) {
+				return false
+			}
+		}
+		return true
+	}
+	if !walk(root) || missed(cc, warnings) {
+		return columnInVarsFlat(text, cc)
+	}
+	slices.SortStableFunc(warnings, func(a, b TTPExportWarning) int { return a.Line - b.Line })
+	return warnings
+}
+
+// missed reports whether a variable of ct, or of a template under it,
+// holds a column() and none of warnings names it: the scoped reading
+// missed its definition (XML the compile reads, but not so: a tag never
+// closed puts a <vars> in its body), so no warning is lost.
+func missed(ct *compiler.CompiledTemplate, warnings []TTPExportWarning) bool {
+	for name, value := range ct.Vars {
+		if holdsColumn(value) && !slices.ContainsFunc(warnings, func(w TTPExportWarning) bool { return w.Name == name }) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(ct.Templates, func(child *compiler.CompiledTemplate) bool { return missed(child, warnings) })
+}
+
+// columnInVarsFlat is columnInVars reading the compiled template's
+// variables and its child templates' as one template's: one warning per
+// variable name, on the first definition of that name in any <vars>
+// (varsLine).
+func columnInVarsFlat(text string, cc *compiler.CompiledTemplate) []TTPExportWarning {
 	type found struct {
 		name  string
 		value any
@@ -705,21 +782,10 @@ func columnInVars(text string, cc *compiler.CompiledTemplate) []TTPExportWarning
 	var all []found
 	seen := map[string]bool{}
 	scan := func(vars map[string]any) {
-		var names []string
-		for name := range vars {
-			names = append(names, name)
-		}
-		slices.Sort(names)
-		for _, name := range names {
-			if seen[name] {
-				continue
-			}
-			for _, f := range chainValueFuncs(vars[name]) {
-				if c, err := call.Parse(strings.TrimSpace(f)); err == nil && c.Name == "column" {
-					seen[name] = true
-					all = append(all, found{name, vars[name]})
-					break
-				}
+		for _, name := range slices.Sorted(maps.Keys(vars)) {
+			if !seen[name] && holdsColumn(vars[name]) {
+				seen[name] = true
+				all = append(all, found{name, vars[name]})
 			}
 		}
 	}
@@ -729,16 +795,136 @@ func columnInVars(text string, cc *compiler.CompiledTemplate) []TTPExportWarning
 	}
 	var warnings []TTPExportWarning
 	for _, f := range all {
-		warnings = append(warnings, TTPExportWarning{
-			Line:    varsLine(text, f.name),
-			Kind:    TTPExportColumnInVars,
-			Name:    f.name,
-			Values:  chainValueFuncs(f.value),
-			Message: fmt.Sprintf("template variable %s holds column(), kept: the export changes no <vars> value, so a chain(%q) of it, in this template or one that extends it, brings the check into Python TTP, which fails it; remove the column() from the value by hand", f.name, f.name),
-		})
+		warnings = append(warnings, columnInVarsWarning(varsLine(text, f.name), f.name, f.value))
 	}
 	slices.SortStableFunc(warnings, func(a, b TTPExportWarning) int { return a.Line - b.Line })
 	return warnings
+}
+
+// holdsColumn reports whether a chain() of a template variable with value
+// brings in a column() call.
+func holdsColumn(value any) bool {
+	for _, f := range chainValueFuncs(value) {
+		if c, err := call.Parse(strings.TrimSpace(f)); err == nil && c.Name == "column" {
+			return true
+		}
+	}
+	return false
+}
+
+// columnInVarsWarning is the TTPExportColumnInVars warning for template
+// variable name, with value, defined on line.
+func columnInVarsWarning(line int, name string, value any) TTPExportWarning {
+	return TTPExportWarning{
+		Line:    line,
+		Kind:    TTPExportColumnInVars,
+		Name:    name,
+		Values:  chainValueFuncs(value),
+		Message: fmt.Sprintf("template variable %s holds column(), kept: the export changes no <vars> value, so a chain(%q) of it, in this template or one that extends it, brings the check into Python TTP, which fails it; remove the column() from the value by hand", name, name),
+	}
+}
+
+// bareLessThanRe finds a "<" that can't start a tag, a comment or an end
+// tag, as tmpllayout.ReadXML reads one.
+var bareLessThanRe = regexp.MustCompile(`<([^A-Za-z_/!?]|$)`)
+
+// varsScope is a template's <vars> elements, in order, and its child
+// <template> elements' scopes, in order.
+type varsScope struct {
+	vars     []varsElem
+	children []*varsScope
+}
+
+// varsElem is a <vars> (or <variables>, <v>) element: the offsets, in the
+// template text, of its start, just after its start tag, and its end; its
+// start tag's 1-based line.
+type varsElem struct {
+	start, body, end, line int
+}
+
+// defLine returns the line of template variable name's definition in the
+// element (in blank, the template with its comments blanked): the first
+// line of its body whose text, from the line start or the tag's ">", is
+// the name and "=" or ":"; else the element's start tag's line.
+func (e varsElem) defLine(blank, name string) int {
+	// From the tag's ">", so a definition on the tag's line counts.
+	from := e.body - 1
+	if d := varsDefRe(name).FindStringIndex(blank[from:e.end]); d != nil {
+		return strings.Count(blank[:from+d[0]], "\n") + 1
+	}
+	return e.line
+}
+
+// readVarsScopes reads the template text's <vars> elements as Python TTP
+// does, each in the template it belongs to: the text's top level, or a
+// <template> element in it, or in one of those (another tag's body
+// holds none). It is false when the text isn't XML it can read.
+func readVarsScopes(text string) (*varsScope, bool) {
+	const open, closing = "<_root_>", "</_root_>"
+	// A bare "<" that can't start a tag ("for <{{ vr }}>") is blanked,
+	// so every offset stays the text's.
+	input := open + bareLessThanRe.ReplaceAllString(text, " $1") + closing
+	d := xml.NewDecoder(strings.NewReader(input))
+	d.Strict = false
+	d.Entity = xml.HTMLEntity
+	type frame struct {
+		name  string
+		scope *varsScope // set on a template's frame (the root's too)
+		vars  *varsElem  // set on a <vars> element's frame
+	}
+	root := &varsScope{}
+	var stack []frame
+	// inTemplates reports whether every open element is a template.
+	inTemplates := func() bool {
+		for _, f := range stack {
+			if f.scope == nil {
+				return false
+			}
+		}
+		return true
+	}
+	for {
+		line, _ := d.InputPos()
+		off := int(d.InputOffset())
+		tok, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, false
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			f := frame{name: strings.ToLower(t.Name.Local)}
+			switch {
+			case len(stack) == 0:
+				f.scope = root
+			case !inTemplates():
+			case f.name == "template":
+				f.scope = &varsScope{}
+				parent := stack[len(stack)-1].scope
+				parent.children = append(parent.children, f.scope)
+			case f.name == "vars" || f.name == "variables" || f.name == "v":
+				f.vars = &varsElem{start: off - len(open), body: int(d.InputOffset()) - len(open), line: line}
+			}
+			stack = append(stack, f)
+		case xml.EndElement:
+			if len(stack) == 0 {
+				return nil, false
+			}
+			f := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if f.vars != nil {
+				f.vars.end = int(d.InputOffset()) - len(open)
+				if f.vars.end > len(text) || f.vars.body > f.vars.end {
+					return nil, false
+				}
+				scope := stack[len(stack)-1].scope
+				scope.vars = append(scope.vars, *f.vars)
+			}
+		}
+	}
+	return root, true
 }
 
 // chainValueFuncs returns the functions a chain() of a template variable
@@ -765,27 +951,46 @@ func chainValueFuncs(value any) []string {
 	return funcs
 }
 
-// varsElemRe finds a <vars> element's body.
-var varsElemRe = regexp.MustCompile(`(?is)<vars\b[^>]*>(.*?)</vars\s*>`)
+// varsElemRe finds a <vars> (or <variables>, <v>) element: its body is
+// the submatch varsBody gives.
+var varsElemRe = regexp.MustCompile(`(?is)<vars\b[^>]*>(.*?)</vars\s*>|<variables\b[^>]*>(.*?)</variables\s*>|<v\b[^>]*>(.*?)</v\s*>`)
+
+// varsBody returns the offsets of the body in a varsElemRe submatch
+// index.
+func varsBody(loc []int) (int, int) {
+	for i := 2; i+1 < len(loc); i += 2 {
+		if loc[i] >= 0 {
+			return loc[i], loc[i+1]
+		}
+	}
+	return loc[1], loc[1]
+}
 
 // varsLine returns the line of template variable name's definition in a
-// <vars> element of text (outside comments; a CDATA body is read): the
+// <vars> (or <variables>, <v>) element of text (outside comments; a CDATA body is read): the
 // first line in one whose
 // text, from the line start or the tag's ">", is the name and "=" or
 // ":"; else the <vars> tag's line; 0 when there is none.
 func varsLine(text, name string) int {
 	blank := blankComments(text)
-	def := regexp.MustCompile(`(?m)(?:^|>)[ \t]*` + regexp.QuoteMeta(name) + `[ \t]*[=:]`)
+	def := varsDefRe(name)
 	first := 0
 	for _, loc := range varsElemRe.FindAllStringSubmatchIndex(blank, -1) {
 		if first == 0 {
 			first = strings.Count(blank[:loc[0]], "\n") + 1
 		}
 		// From the tag's ">", so a definition on the tag's line counts.
-		from := strings.LastIndexByte(blank[:loc[2]], '>')
-		if d := def.FindStringIndex(blank[from:loc[3]]); d != nil {
+		start, end := varsBody(loc)
+		from := strings.LastIndexByte(blank[:start], '>')
+		if d := def.FindStringIndex(blank[from:end]); d != nil {
 			return strings.Count(blank[:from+d[0]], "\n") + 1
 		}
 	}
 	return first
+}
+
+// varsDefRe finds a definition of template variable name: from a line's
+// start or a tag's ">", the name and "=" or ":".
+func varsDefRe(name string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)(?:^|>)[ \t]*` + regexp.QuoteMeta(name) + `[ \t]*[=:]`)
 }
