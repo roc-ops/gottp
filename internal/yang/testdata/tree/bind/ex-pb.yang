@@ -1,0 +1,5 @@
+module ex-pb {
+  namespace "urn:example:pb";
+  prefix ex;
+  container system { leaf name { type string; } }
+}

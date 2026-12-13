@@ -34,10 +34,6 @@ type Tree struct {
 	// RPCs and Notifications are the module's rpcs and notifications.
 	RPCs          []*TreeNode `json:"rpcs,omitempty"`
 	Notifications []*TreeNode `json:"notifications,omitempty"`
-	// Prefixes maps the prefixes the module's text uses to their modules:
-	// its own (a submodule's belongs-to prefix) and its imports'. The
-	// editor reads a template's yang="<prefix>:<path>" with them.
-	Prefixes map[string]string `json:"prefixes,omitempty"`
 }
 
 // TreeAugment is an augment of another module's node.
@@ -98,9 +94,14 @@ type TreeNode struct {
 	Must          []string `json:"must,omitempty"`
 	// Default is a leaf's or choice's default, or a leaf-list's defaults,
 	// refines applied.
-	Default     []string `json:"default,omitempty"`
-	Units       string   `json:"units,omitempty"`
-	Description string   `json:"description,omitempty"`
+	Default []string `json:"default,omitempty"`
+	// DefaultFromType says Default is the type's (a typedef's): the node
+	// states none.
+	DefaultFromType bool   `json:"default_from_type,omitempty"`
+	Units           string `json:"units,omitempty"`
+	// UnitsFromType says Units are the type's (a typedef's).
+	UnitsFromType bool   `json:"units_from_type,omitempty"`
+	Description   string `json:"description,omitempty"`
 	// File and Line say where the node's statement is: the name the
 	// module or submodule holding it was loaded under (Source.Name) and
 	// its 1-based line. A node a grouping adds is at its line in the
@@ -112,6 +113,12 @@ type TreeNode struct {
 	// choice, a case, and the nodes of an rpc, action or notification.
 	Binding  string      `json:"binding,omitempty"`
 	Children []*TreeNode `json:"children,omitempty"`
+
+	// unfiltered is the node's Children before Filter cut them: pyang
+	// sizes a choice's or case's column over all its children, shown or
+	// not.
+	unfiltered []*TreeNode
+	filtered   bool
 }
 
 // BuildTree builds the tree of the module (or submodule) in main. lookup
@@ -228,18 +235,6 @@ func (ms *ModuleSet) tree(keyword, name string) (*Tree, error) {
 	if errs := root.GetErrors(); len(errs) > 0 {
 		return nil, fmt.Errorf("module %s: %w", name, errors.Join(errs...))
 	}
-	t.Prefixes = map[string]string{}
-	switch {
-	case mod.Prefix != nil:
-		t.Prefixes[mod.Prefix.Name] = b.modName
-	case mod.BelongsTo != nil && mod.BelongsTo.Prefix != nil:
-		t.Prefixes[mod.BelongsTo.Prefix.Name] = b.modName
-	}
-	for _, im := range mod.Import {
-		if im.Prefix != nil {
-			t.Prefixes[im.Prefix.Name] = im.Name
-		}
-	}
 	// The includes the text states (gottp links a submodule to its module
 	// and sibling submodules with includes of its own: linkSubmoduleScopes).
 	mods := []*yang.Module{mod}
@@ -256,7 +251,7 @@ func (ms *ModuleSet) tree(keyword, name string) (*Tree, error) {
 	// config true); node gives an rpc or notification none.
 	for _, c := range b.children(root) {
 		switch {
-		case c.e.RPC != nil:
+		case isOperation(c.e):
 			if n := b.node(c, "rpc", "", root, cfgTrue); n != nil {
 				t.RPCs = append(t.RPCs, n)
 			}
@@ -283,7 +278,7 @@ func (ms *ModuleSet) tree(keyword, name string) (*Tree, error) {
 			if target == nil {
 				continue
 			}
-			if tm, err := target.InstantiatingModule(); err == nil && tm == b.modName {
+			if tm, err := instantiatingModule(target); err == nil && tm == b.modName {
 				continue // an augment of the module's own node: in Data
 			}
 			mode := "augment"
@@ -316,6 +311,17 @@ func (ms *ModuleSet) tree(keyword, name string) (*Tree, error) {
 				b.applyUsesAugment(target, ua.u, ua.ctx)
 			}
 			for _, c := range adds {
+				// A node (not a case) an augment adds to a choice is in an
+				// implicit case goyang makes; pyang's augment section
+				// draws the node with no case line (the module's own tree
+				// draws the case).
+				if kindOf(c.e) == "case" && len(c.e.Dir) == 1 {
+					if st := statementOf(c.e); st == nil || st.Keyword != "case" {
+						for _, x := range c.e.Dir {
+							c.e = x
+						}
+					}
+				}
 				if n := b.node(c, mode, binding, target, inherited); n != nil {
 					ta.Nodes = append(ta.Nodes, n)
 				}
@@ -442,6 +448,13 @@ func descend(e *yang.Entry, steps []string) *yang.Entry {
 				next = e.RPC.Input
 			case "output":
 				next = e.RPC.Output
+			}
+			// goyang gives an rpc with no input (or output) statement an
+			// empty one with no parent and no statement; an augment can
+			// still add to it (#883). Hang it under its rpc so its module
+			// and config can be found.
+			if next != nil && next.Parent == nil {
+				next.Parent = e
 			}
 		}
 		if next == nil {
@@ -775,7 +788,7 @@ func (b *treeBuilder) rankOf(a *yang.Entry) int {
 // kindOf returns e's YANG keyword.
 func kindOf(e *yang.Entry) string {
 	switch {
-	case e.RPC != nil:
+	case isOperation(e):
 		if e.Node != nil && e.Node.Kind() == "action" {
 			return "action"
 		}
@@ -842,7 +855,7 @@ func bindingOf(e *yang.Entry) string {
 		if x.IsChoice() || x.IsCase() {
 			continue
 		}
-		if x.RPC != nil || x.Kind == yang.NotificationEntry || x.Kind == yang.InputEntry || x.Kind == yang.OutputEntry {
+		if isOperation(x) || x.Kind == yang.NotificationEntry || x.Kind == yang.InputEntry || x.Kind == yang.OutputEntry {
 			return ""
 		}
 		names = append(names, x.Name)
@@ -850,7 +863,7 @@ func bindingOf(e *yang.Entry) string {
 	if top == nil || len(names) == 0 {
 		return ""
 	}
-	mod, err := top.InstantiatingModule()
+	mod, err := instantiatingModule(top)
 	if err != nil {
 		return ""
 	}
@@ -858,6 +871,31 @@ func bindingOf(e *yang.Entry) string {
 		names[i], names[j] = names[j], names[i]
 	}
 	return mod + ":" + strings.Join(names, "/")
+}
+
+// isOperation says e is an rpc or action. goyang leaves RPC nil for an
+// action with no input and no output (#883), so the statement says too.
+func isOperation(e *yang.Entry) bool {
+	if e.RPC != nil {
+		return true
+	}
+	if e.Node != nil {
+		k := e.Node.Kind()
+		return k == "rpc" || k == "action"
+	}
+	return false
+}
+
+// instantiatingModule is e.InstantiatingModule, but an error, not a
+// panic, when goyang can't find e's module (an entry with no statement
+// and no parent panics in goyang).
+func instantiatingModule(e *yang.Entry) (mod string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			mod, err = "", fmt.Errorf("no module for %s: %v", e.Name, r)
+		}
+	}()
+	return e.InstantiatingModule()
 }
 
 // statementOf returns e's statement, nil when it has none.
@@ -928,7 +966,7 @@ func ownCfg(kind string, byAugment bool, inherited cfg, st *yang.Statement, e *y
 // prefixOf returns the prefix shown before e's name: its module's own
 // prefix when e is another module's node, added by an augment.
 func (b *treeBuilder) prefixOf(e *yang.Entry) string {
-	if mod, err := e.InstantiatingModule(); err == nil && mod != b.modName {
+	if mod, err := instantiatingModule(e); err == nil && mod != b.modName {
 		if m, ok := b.ms.GetModule(mod); ok && m.Prefix != nil {
 			return m.Prefix.Name
 		}
@@ -1084,6 +1122,19 @@ func (b *treeBuilder) node(c child, mode, binding string, parent *yang.Entry, in
 		if m := locationRE.FindStringSubmatch(st.Location()); m != nil {
 			n.File = m[1]
 			n.Line, _ = strconv.Atoi(m[2])
+		}
+	}
+	// A leaf with no default or units of its own takes its type's
+	// (a typedef's, RFC 7950 7.3.4 and 7.6.1); a leaf-list too, with no
+	// min-elements (7.7.2). Not a mandatory leaf or a key.
+	if t := e.Type; t != nil && (kind == "leaf" || kind == "leaf-list") {
+		if len(n.Default) == 0 && t.HasDefault && t.Default != "" && !n.Mandatory && !n.Key && n.MinElements == 0 {
+			n.Default = []string{t.Default}
+			n.DefaultFromType = true
+		}
+		if n.Units == "" && t.Units != "" {
+			n.Units = t.Units
+			n.UnitsFromType = true
 		}
 	}
 	childBinding := ""
@@ -1265,7 +1316,7 @@ func containsString(list []string, s string) bool {
 
 // ownPrefix returns the prefix e's module gives itself.
 func (b *treeBuilder) ownPrefix(e *yang.Entry) string {
-	mod, err := e.InstantiatingModule()
+	mod, err := instantiatingModule(e)
 	if err != nil {
 		return ""
 	}
@@ -1381,6 +1432,9 @@ func filterNodes(nodes []*TreeNode, steps []string, found bool) ([]*TreeNode, bo
 			continue
 		}
 		cp := *n
+		if !n.filtered {
+			cp.unfiltered, cp.filtered = n.Children, true
+		}
 		cp.Children = kids
 		out = append(out, &cp)
 		found = true
@@ -1436,12 +1490,17 @@ func (n *TreeNode) shownName() string {
 	return n.Name
 }
 
-// nameWidth is pyang's get_width.
+// nameWidth is pyang's get_width: a choice's or case's width is over all
+// its children, those a --path hides too.
 func nameWidth(w int, nodes []*TreeNode) int {
 	for _, n := range nodes {
 		var l int
 		if n.Kind == "choice" || n.Kind == "case" {
-			l = 3 + nameWidth(0, n.Children)
+			kids := n.Children
+			if n.filtered {
+				kids = n.unfiltered
+			}
+			l = 3 + nameWidth(0, kids)
 		} else {
 			l = len(n.shownName())
 		}

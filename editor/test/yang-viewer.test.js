@@ -78,6 +78,20 @@ test('a missing import is the engine error, naming it', withEngine(async (t, bri
     await assert.rejects(bridge.yangTree(MAIN, { 'ex-tree-sub@2025-02-01.yang': MODULES['ex-tree-sub@2025-02-01.yang'] }), /ex-tree-types/);
 }));
 
+test('the engine resolves the viewer\'s yang= paths as the check does', withEngine(async (t, bridge) => {
+    const bind = path.join(__dirname, '..', '..', 'internal', 'yang', 'testdata', 'tree', 'bind');
+    const mods = {};
+    for (const n of ['ex-pd', 'ex-pe']) {
+        mods[n] = fs.readFileSync(path.join(bind, `${n}.yang`), 'utf8');
+    }
+    const r = await bridge.yangBindings(['pd:dev/id', 'pa:dev.extra', 'dev/id'], mods);
+    assert.deepEqual(r.bindings, { 'pd:dev/id': 'ex-pd:dev/id', 'pa:dev.extra': 'ex-pe:dev/extra' });
+    assert.ok(r.errors['dev/id'], 'a path in two modules binds nothing');
+    // The tree says which text each module came from.
+    const tr = await bridge.yangTree(MAIN, MODULES);
+    assert.equal(tr.sources['ex-tree-types'], MODULES['ex-tree-types@2025-01-01.yang']);
+}));
+
 const LEAF = (o) => Object.assign({ kind: 'leaf', config: 'rw', type: 'string' }, o);
 
 test('nodeText follows RFC 8340', () => {
@@ -171,6 +185,22 @@ test('details show invert-match patterns, bits, defaults and inherited when', ()
     assert.equal(d.Config, 'configuration (rw)');
 });
 
+test('details mark a default and units taken from the type', () => {
+    const d = Object.fromEntries(yv.details({ kind: 'leaf', config: 'rw', default: ['abc'], default_from_type: true, units: 'percent', units_from_type: true }));
+    assert.equal(d['Default (from its type)'], 'abc');
+    assert.equal(d['Units (from its type)'], 'percent');
+    assert.equal(d.Default, undefined);
+    const own = Object.fromEntries(yv.details({ kind: 'leaf', config: 'rw', default: ['5'], units: 'per-cent' }));
+    assert.equal(own.Default, '5');
+    assert.equal(own.Units, 'per-cent');
+});
+
+test('a keyless list keeps pyang\'s [] and the stylesheet turns off its ligature', () => {
+    assert.equal(yv.nodeText({ kind: 'list', config: 'ro', name: 'entries' }).keys, '[]');
+    const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'main.css'), 'utf8');
+    assert.match(css, /\.yv-keys \{[^}]*font-variant-ligatures: none/);
+});
+
 test('details never call a notification\'s node configuration', () => {
     // An augment-added notification's nodes print rw (as pyang does);
     // nested ones print no flags.
@@ -186,11 +216,10 @@ test('templateLinks reads a <group> tag split over lines', () => {
 });
 
 // A tree with a choice, an augment into it from the module, and a second
-// module, for bindLinks.
+// module, for the viewer's links.
 const BIND_TREE = {
     keyword: 'module',
     module: 'm',
-    prefixes: { mp: 'm', op: 'o' },
     data: [{
         name: 'top', kind: 'container', config: 'rw', binding: 'm:top', children: [
             { name: 'l', kind: 'leaf', config: 'rw', binding: 'm:top/l' },
@@ -211,24 +240,22 @@ const BIND_TREE = {
     ] }],
 };
 
-test('bindLinks resolves yang= paths as FindSchemaByPath does', () => {
-    const bound = (path) => [...yv.bindLinks(BIND_TREE, new Map([[path, [{ line: 1, name: 'g' }]]])).keys()];
-    assert.deepEqual(bound('m:top/l'), ['m:top/l'], 'module name');
-    assert.deepEqual(bound('mp:top/l'), ['m:top/l'], 'the module\'s prefix');
-    assert.deepEqual(bound('m:top.ifs.name'), ['m:top/ifs/name'], 'dotted');
-    assert.deepEqual(bound('m:top/ifs*'), ['m:top/ifs'], 'a trailing *');
-    assert.deepEqual(bound('m: mp:top / mp:l '), ['m:top/l'], 'per-step prefixes and spaces');
-    assert.deepEqual(bound('m:top/a'), ['m:top/a'], 'through the choice');
-    assert.deepEqual(bound('m:top/ch/ca/a'), ['m:top/a'], 'naming the choice and case');
-    assert.deepEqual(bound('m:top/ch'), [], 'ends on a choice');
-    assert.deepEqual(bound('m:top/nope'), [], 'no such node');
-    assert.deepEqual(bound('zz:top/l'), [], 'no such module or prefix');
-    assert.deepEqual(bound('op:other/x'), ['o:other/x'], 'an augment\'s node, by its target\'s prefix');
-    assert.deepEqual(bound('top/ifs/name'), ['m:top/ifs/name'], 'unprefixed, in one module');
-    assert.deepEqual(bound('top/l'), [], 'unprefixed, in two modules');
-    assert.deepEqual(bound('other/x'), ['o:other/x']);
-    const two = yv.bindLinks(BIND_TREE, new Map([['m:top/l', [{ line: 9, name: 'b' }]], ['mp:top.l', [{ line: 2, name: 'a' }]]]));
-    assert.deepEqual(two.get('m:top/l'), [{ line: 2, name: 'a' }, { line: 9, name: 'b' }], 'forms of one path join');
+test('bindLinks marks only what the engine resolved', () => {
+    const links = new Map([
+        ['m:top/l', [{ line: 9, name: 'b' }]],
+        ['mp:top.l', [{ line: 2, name: 'a' }]],
+        ['top/l', [{ line: 4, name: 'amb' }]],
+        ['zz:top', [{ line: 5, name: 'z' }]],
+    ]);
+    // The engine's answer: top/l is ambiguous and zz unknown, so neither
+    // is in it.
+    const resolved = { 'm:top/l': 'm:top/l', 'mp:top.l': 'm:top/l' };
+    const out = yv.bindLinks(links, resolved);
+    assert.deepEqual([...out.keys()], ['m:top/l']);
+    assert.deepEqual(out.get('m:top/l'), [{ line: 2, name: 'a' }, { line: 9, name: 'b' }], 'forms of one path join');
+    assert.equal(yv.bindLinks(links, null).size, 0, 'no engine answer, no links');
+    assert.equal(yv.bindLinks(links, { 'top/l': '' }).size, 0, 'an empty binding links nothing');
+    assert.equal(yv.bindLinks(new Map([['constructor', [{ line: 1, name: 'c' }]]]), {}).size, 0, 'no prototype keys');
 });
 
 test('highlight keeps the text and marks keywords, strings and comments', () => {
@@ -349,7 +376,7 @@ test('render: a collapsible tree, details, and a source line per node', () => {
     const src = 'module m {\n  namespace "urn:m";\n  container system {\n    leaf hostname {\n      type string;\n    }\n  }\n}\n';
     const links = yv.templateLinks('<group name="sys" yang="m:system">\n</group>\n');
     const followed = [];
-    const { v, q } = mount({ tree: TREE_FIXTURE, text: 'module: m\n', sources: { m: src }, links, onLink: l => followed.push(l) });
+    const { v, q } = mount({ tree: TREE_FIXTURE, text: 'module: m\n', sources: { m: src }, links, bindings: { 'm:system': 'm:system' }, onLink: l => followed.push(l) });
     const names = () => q('yv-row').map(r => r.children[2].textContent);
     assert.deepEqual(names(), ['system', 'hostname', 'server*', 'name', 'weight?', 'm:extra?', 'reset']);
     assert.deepEqual(q('yv-section').map(s => s.textContent), ['module: m', 'augment /o:x:', 'rpcs:']);
@@ -422,9 +449,10 @@ test('render never builds HTML from module text', () => {
     assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|outerHTML/);
 });
 
-test('render: marks a node bound by prefix form, dotted, over lines', () => {
-    const links = yv.templateLinks('<group name="t"\n yang="mp:top">\n<group name="n" yang="m:top.ifs.name">\n</group>\n</group>\n');
-    const { v, q } = mount({ tree: BIND_TREE, text: '', sources: {}, links });
+test('render: marks the nodes the engine bound, over lines', () => {
+    const links = yv.templateLinks('<group name="t"\n yang="mp:top">\n<group name="n" yang="m:top.ifs.name">\n</group>\n<group name="x" yang="top/l">\n</group>\n</group>\n');
+    const bindings = { 'mp:top': 'm:top', 'm:top.ifs.name': 'm:top/ifs/name' };
+    const { v, q } = mount({ tree: BIND_TREE, text: '', sources: {}, links, bindings });
     assert.deepEqual(q('yv-is-bound').map(r => r.children[2].textContent), ['top', 'name?']);
     v.select(Number(q('yv-is-bound')[1].dataset.id));
     assert.match(q('yv-link')[0].textContent, /group n, template line 3/);

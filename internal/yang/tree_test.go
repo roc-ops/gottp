@@ -70,6 +70,11 @@ var treeGoldens = []struct{ file, golden string }{
 	{"testdata/tree/ex-tree-shapes-a@2025-03-01.yang", "ex-tree-shapes-a"},
 	{"testdata/tree/ex-tree-shapes-b@2025-03-01.yang", "ex-tree-shapes-b"},
 	{"testdata/tree/ex-tree-shapes-c@2025-03-01.yang", "ex-tree-shapes-c"},
+	// The shapes of the #883 re-check: an empty rpc and action, augments
+	// of an rpc's absent input and output, a node an augment adds to
+	// another module's choice (no implicit case drawn), an empty key list.
+	{"testdata/tree/ex-tree-ops@2025-04-01.yang", "ex-tree-ops"},
+	{"testdata/tree/ex-tree-ops-aug@2025-04-01.yang", "ex-tree-ops-aug"},
 }
 
 func buildFileTree(t *testing.T, file string) *Tree {
@@ -126,6 +131,16 @@ func TestTreePath(t *testing.T) {
 				t.Errorf("path %s\n--- got\n%s\n--- want\n%s", tc.path, got, want)
 			}
 		})
+	}
+	// A choice's column is as wide as all its cases' nodes, shown or not,
+	// as pyang sizes it (#883).
+	wt := buildFileTree(t, "testdata/tree/ex-tree-width@2025-05-01.yang")
+	want, err := os.ReadFile(filepath.Join("testdata", "tree", "ex-tree-width-path-case.tree"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sub, ok := wt.Filter("/top/ch/x/x1"); !ok || sub.Text() != string(want) {
+		t.Errorf("path through a choice: got\n%s\nwant\n%s", sub.Text(), want)
 	}
 	for _, p := range []string{"/nope", "/system/nope", "/system/hostname/deeper"} {
 		if _, ok := tr.Filter(p); ok {
@@ -306,9 +321,6 @@ func TestTreeShapeDetails(t *testing.T) {
 	if onb := get(tr.Data, "top", "pick", "on-b"); onb.Kind != "case" || len(onb.Children) != 0 {
 		t.Errorf(`on-b (if-feature "fa and not fb") = %s`, js(onb))
 	}
-	if js(tr.Prefixes) != `{"sh":"ex-tree-shapes","tb":"ex-tree-base"}` {
-		t.Errorf("prefixes = %s", js(tr.Prefixes))
-	}
 	var sys *TreeAugment
 	for _, a := range tr.Augments {
 		if a.Target == "/tb:sys" {
@@ -358,8 +370,22 @@ func TestPickRevision(t *testing.T) {
 	if PickRevision(nil, "") != -1 {
 		t.Error("no candidates picked one")
 	}
-	if got := ModuleRevision("module m {\n revision 2024-01-01;\n revision \"2025-02-03\" { }\n}"); got != "2025-02-03" {
-		t.Errorf("ModuleRevision = %q", got)
+	for text, want := range map[string]string{
+		"module m {\n revision 2024-01-01;\n revision \"2025-02-03\" { }\n}": "2025-02-03",
+		// One line (#883).
+		"module m { namespace \"u\"; prefix m; revision 2024-05-06; revision 2023-01-01; }": "2024-05-06",
+		// A description line that starts with "revision" is no revision.
+		"module m {\n description\n  \"text\n   revision 2099-01-01 is not\";\n revision 2024-01-01;\n}": "2024-01-01",
+		"module m {\n // revision 2099-01-01\n revision 2024-01-01;\n}":                                  "2024-01-01",
+		// A submodule's own revisions; none at all.
+		"submodule s { belongs-to m { prefix m; } revision 2022-02-02; }": "2022-02-02",
+		"module m { prefix m; }": "",
+		// A revision inside a statement that isn't the module's is not its.
+		"module m { import x { prefix x; revision-date 2099-01-01; } revision 2020-01-01; }": "2020-01-01",
+	} {
+		if got := ModuleRevision(text); got != want {
+			t.Errorf("ModuleRevision(%q) = %q, want %q", text, got, want)
+		}
 	}
 }
 
@@ -392,5 +418,44 @@ func TestTreeErrors(t *testing.T) {
 	}
 	if _, err := BuildTree(Source{Name: "x", Content: "container c;"}, none); err == nil {
 		t.Error("text that is no module built a tree")
+	}
+}
+
+// TestTreeOpsDetails pins the JSON of the #883 re-check's shapes: an
+// empty action is an action with no binding; a node an augment adds to
+// another module's choice binds through the choice; a typedef's default
+// and units are shown, marked as the type's.
+func TestTreeOpsDetails(t *testing.T) {
+	tr := buildFileTree(t, "testdata/tree/ex-tree-ops@2025-04-01.yang")
+	js := func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	if r := findNode(tr.Data, "sys", "restart"); r == nil || r.Kind != "action" || r.Config != "-x" || r.Binding != "" {
+		t.Errorf("restart (an empty action) = %s", js(r))
+	}
+	if l := findNode(tr.Data, "sys", "label"); l == nil || js(l.Default) != `["abc"]` || !l.DefaultFromType || l.Units != "" {
+		t.Errorf("label (the typedef's default) = %s", js(l))
+	}
+	if l := findNode(tr.Data, "sys", "load"); l == nil || l.Units != "percent" || !l.UnitsFromType || l.Default != nil {
+		t.Errorf("load (the typedef's units) = %s", js(l))
+	}
+	if l := findNode(tr.Data, "sys", "load2"); l == nil || l.Units != "per-cent" || l.UnitsFromType || js(l.Default) != `["5"]` || l.DefaultFromType {
+		t.Errorf("load2 (its own units and default) = %s", js(l))
+	}
+	ta := buildFileTree(t, "testdata/tree/ex-tree-ops-aug@2025-04-01.yang")
+	var sec *TreeAugment
+	for _, a := range ta.Augments {
+		if a.Target == "/op:sys/op:mode" {
+			sec = a
+		}
+	}
+	if sec == nil || len(sec.Nodes) != 2 || sec.Nodes[0].Kind != "leaf" || sec.Nodes[0].Binding != "ex-tree-ops:sys/manual" || sec.Nodes[1].Kind != "case" {
+		t.Fatalf("augment /op:sys/op:mode = %s", js(sec))
+	}
+	for _, a := range ta.Augments {
+		if a.Target == "/op:reset/op:output" && (len(a.Nodes) != 1 || a.Nodes[0].Config != "ro" || a.Nodes[0].Binding != "") {
+			t.Errorf("augment of the empty output = %s", js(a))
+		}
 	}
 }

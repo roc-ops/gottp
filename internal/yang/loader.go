@@ -6,8 +6,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
+
+	"github.com/openconfig/goyang/pkg/yang"
 )
 
 // LoadModuleFromFile loads a YANG module from a file path
@@ -109,15 +110,24 @@ func ExtractImports(content string) []string {
 	return imports
 }
 
-var revisionStmt = regexp.MustCompile(`(?m)^\s*revision\s+["']?(\d{4}-\d{2}-\d{2})`)
-
-// ModuleRevision returns the latest revision date stated in YANG content
-// ("revision 2024-01-02 {"), or "" when it states none.
+// ModuleRevision returns the latest revision date the module or submodule
+// in YANG content states (its own revision statements, read with goyang's
+// statement parser: on one line, never a description's or a comment's
+// text), or "" when it states none or doesn't parse.
 func ModuleRevision(content string) string {
+	stmts, err := yang.Parse(content, "")
+	if err != nil {
+		return ""
+	}
 	latest := ""
-	for _, m := range revisionStmt.FindAllStringSubmatch(content, -1) {
-		if m[1] > latest {
-			latest = m[1]
+	for _, top := range stmts {
+		if top.Keyword != "module" && top.Keyword != "submodule" {
+			continue
+		}
+		for _, st := range top.SubStatements() {
+			if st.Keyword == "revision" && st.Argument > latest {
+				latest = st.Argument
+			}
 		}
 	}
 	return latest

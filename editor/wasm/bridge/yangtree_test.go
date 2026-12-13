@@ -74,13 +74,22 @@ func TestYANGTreeImportRevisionDate(t *testing.T) {
 		t.Fatalf("YANGTree: %s", r.Error)
 	}
 	var res struct {
-		Text string `json:"text"`
+		Text    string            `json:"text"`
+		Sources map[string]string `json:"sources"`
 	}
 	if err := json.Unmarshal(r.Result, &res); err != nil {
 		t.Fatal(err)
 	}
 	if want := treeText(t, "ex-tree-shapes.tree"); res.Text != want {
 		t.Fatalf("text =\n%s\nwant\n%s", res.Text, want)
+	}
+	// "Show in source" opens the revision the tree was built from, not
+	// the latest (#883).
+	if res.Sources["ex-tree-base"] != treeText(t, "ex-tree-base@2025-01-01.yang") {
+		t.Error("sources: ex-tree-base is not the import's revision-date text")
+	}
+	if res.Sources["ex-tree-shapes"] != treeText(t, "ex-tree-shapes@2025-03-01.yang") || res.Sources["ex-tree-shapes-a"] == "" {
+		t.Errorf("sources: want the module and its submodules, got keys %v", len(res.Sources))
 	}
 }
 
@@ -102,5 +111,68 @@ func TestYANGTreeLatestRevisionAndErrors(t *testing.T) {
 	}
 	if r := bridge.YANGTree("module bad {", nil); r.Error == "" {
 		t.Fatal("an unparsable module should be an error")
+	}
+}
+
+type bindingsResult struct {
+	Bindings map[string]string `json:"bindings"`
+	Errors   map[string]string `json:"errors"`
+}
+
+func bindingsOf(t *testing.T, r *bridge.Response) bindingsResult {
+	t.Helper()
+	if r.Error != "" {
+		t.Fatalf("bindings: %s", r.Error)
+	}
+	var res bindingsResult
+	if err := json.Unmarshal(r.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// The viewer links a group only to what gottp's own path lookup binds it
+// to, over the modules the template's check uses (#883).
+func TestYANGBindings(t *testing.T) {
+	mods := map[string]string{}
+	for _, n := range []string{"ex-pd", "ex-pe"} {
+		mods[n] = treeText(t, "bind/"+n+".yang")
+	}
+	res := bindingsOf(t, bridge.YANGBindings([]string{"pd:dev/id", "dev/id", "nope:x"}, mods))
+	if got := res.Bindings["pd:dev/id"]; got != "ex-pd:dev/id" {
+		t.Errorf("pd:dev/id binds %q, want ex-pd:dev/id", got)
+	}
+	for _, p := range []string{"dev/id", "nope:x"} {
+		if _, ok := res.Bindings[p]; ok || res.Errors[p] == "" {
+			t.Errorf("%s: want no binding and an error, got %q / %q", p, res.Bindings[p], res.Errors[p])
+		}
+	}
+
+	none := bindingsOf(t, bridge.YANGBindings([]string{"pd:dev/extra"}, nil))
+	if len(none.Bindings) != 0 || none.Errors["pd:dev/extra"] == "" {
+		t.Errorf("no modules: want no bindings, got %v", none)
+	}
+}
+
+// A library parser's paths resolve over its gate 2 modules: its schema.
+func TestParserYANGBindings(t *testing.T) {
+	paths := []string{"example-os-show-interfaces-brief:interfaces/interface", "sib:interfaces/interface/ip", "ex-pd:dev/extra"}
+	res := bindingsOf(t, bridge.ParserYANGBindings(only(files(t), pInterfaces), pInterfaces, paths))
+	want := map[string]string{
+		"example-os-show-interfaces-brief:interfaces/interface": "example-os-show-interfaces-brief:interfaces/interface",
+		"sib:interfaces/interface/ip":                           "example-os-show-interfaces-brief:interfaces/interface/ip",
+	}
+	for p, w := range want {
+		if res.Bindings[p] != w {
+			t.Errorf("%s binds %q, want %q (errors %v)", p, res.Bindings[p], w, res.Errors)
+		}
+	}
+	if _, ok := res.Bindings["ex-pd:dev/extra"]; ok {
+		t.Error("a module outside the parser's schema got a binding")
+	}
+	// A parser with no schema binds nothing.
+	none := bindingsOf(t, bridge.ParserYANGBindings(only(files(t), pArpPass), pArpPass, paths))
+	if len(none.Bindings) != 0 {
+		t.Errorf("a parser with no schema: got bindings %v", none.Bindings)
 	}
 }

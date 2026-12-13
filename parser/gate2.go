@@ -144,6 +144,22 @@ func (r *engineRun) stamp(fs []Failure) {
 	r.fingerprints.stamp(fs)
 }
 
+// SchemaModules returns the YANG modules gate 2 checks the template's
+// yang= bindings against: the schema, the bundle's files or the bound
+// standard modules (name to text). It is nil when the parser has none
+// gate 2 can load.
+func (p *Parser) SchemaModules() map[string]string {
+	r := p.prepare()
+	if r.mods == nil {
+		return nil
+	}
+	out := make(map[string]string, len(r.mods.Modules))
+	for k, v := range r.mods.Modules {
+		out[k] = v
+	}
+	return out
+}
+
 func (p *Parser) prepare() *engineRun {
 	r := &engineRun{p: p}
 	text := string(p.Template)

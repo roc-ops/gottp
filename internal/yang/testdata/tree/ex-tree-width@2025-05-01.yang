@@ -1,0 +1,17 @@
+module ex-tree-width {
+  namespace "urn:example:tree-width";
+  prefix tw;
+  revision 2025-05-01;
+  leaf a { type string; }
+  leaf longer-name { type string; }
+  container top {
+    leaf b { type string; }
+    leaf much-longer-name { type string; }
+    choice ch {
+      case x { leaf x1 { type string; } }
+      case y { leaf yyyyyyyyyy { type string; } }
+    }
+  }
+  rpc r { input { leaf i { type string; } leaf iiiiiiiiii { type string; } } }
+  notification n { leaf q { type string; } leaf qqqqqqqqqqqq { type string; } }
+}

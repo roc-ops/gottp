@@ -418,6 +418,23 @@ class GottpWasmBridge {
     }
 
     /**
+     * yangBindings resolves a template's yang= paths over the YANG modules
+     * list (module name → text) as the template's check does (#883).
+     * Resolves to {bindings: {path: binding}, errors: {path: message}}; a
+     * path gottp refuses (ambiguous, not found) is only in errors.
+     */
+    async yangBindings(paths, modules = null) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        const r = JSON.parse(this.gottp.yangBindings(JSON.stringify(paths || []), modules ? JSON.stringify(modules) : ''));
+        if (r.error) {
+            throw new Error(r.error);
+        }
+        return r.result;
+    }
+
+    /**
      * Load a named lookup table from JSON data
      * @param {string} name - Name for the lookup table
      * @param {string} jsonData - JSON string of the lookup table (object of objects)
@@ -692,6 +709,14 @@ class GottpWasmBridge {
     /** engineTest: the test runner over the library (library.Test). */
     engineTest(files, options = {}) {
         return this.engineCall('engineTest', files, JSON.stringify(options), this.modules || undefined);
+    }
+
+    /**
+     * engineYANGBindings: yangBindings for a library parser, over the
+     * modules its gate 2 checks the bindings against. {result, error}.
+     */
+    engineYANGBindings(files, parserDir, paths) {
+        return this.engineCall('engineYANGBindings', files, parserDir, JSON.stringify(paths || []), this.modules || undefined);
     }
 
     /** engineCheck: every test case of one parser ((*parser.Parser).Check). */

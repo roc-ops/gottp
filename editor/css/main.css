@@ -2331,6 +2331,13 @@ body:not(.library-open) .library-empty {
     color: var(--text-secondary);
 }
 
+/* A keyless list's "[]" (as pyang prints it) is a box in fonts with
+   ligatures. */
+.yv-keys {
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "calt" 0;
+}
+
 .yv-type {
     color: var(--syntax-keyword);
 }

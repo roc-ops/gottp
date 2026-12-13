@@ -2071,19 +2071,18 @@ class GottpEditor {
             body.textContent = `The tree can't be built: ${err.message}`;
             return;
         }
-        // The texts the Source tab shows, by module name: the latest
-        // revision of each (keys sort by revision).
-        const sources = {};
-        for (const k of Object.keys(modules).sort()) {
-            sources[k.replace(/\.yang$/, '').replace(/@.*$/, '')] = modules[k];
-        }
+        // The texts the Source tab shows, by module name: the ones the
+        // tree was built from (an import's revision, not always the latest).
+        const sources = Object.assign({}, r.sources || {});
         sources[r.tree.module] = content;
         const template = templateEditor ? templateEditor.getValue() : '';
+        const links = YANGViewer.templateLinks(template);
         YANGViewer.render(body, {
             tree: r.tree,
             text: r.text,
             sources,
-            links: YANGViewer.templateLinks(template),
+            links,
+            bindings: await this.yangViewerBindings([...links.keys()]),
             onLink: (l) => {
                 this.closeModal('yang-viewer-modal');
                 if (templateEditor) {
@@ -2095,6 +2094,32 @@ class GottpEditor {
         });
     }
     
+    /**
+     * yangViewerBindings asks the engine what each of the open template's
+     * yang= paths binds, over the modules the template's check uses (#883):
+     * a library parser's gate 2 modules, else the YANG modules list. The
+     * viewer links only these; on an error, nothing is linked.
+     */
+    async yangViewerBindings(paths) {
+        if (!paths.length) {
+            return null;
+        }
+        try {
+            if (this.library && this.library.isOpen()) {
+                const entry = this.library.current;
+                if (!entry) {
+                    return null;
+                }
+                const res = await wasmBridge.engineYANGBindings(this.library.parserFiles(entry), entry.parser.path, paths);
+                return res.error ? null : res.result.bindings;
+            }
+            return (await wasmBridge.yangBindings(paths, this.state.yangModules)).bindings;
+        } catch (err) {
+            console.warn('YANG viewer: the template\'s bindings can\'t be resolved:', err);
+            return null;
+        }
+    }
+
     removeYANGModule(moduleName) {
         delete this.state.yangModules[moduleName];
         this.updateYANGModulesList();

@@ -174,8 +174,8 @@
         add('When', n.when);
         add('Inherited when', n.inherited_when);
         add('Must', n.must);
-        add('Default', n.default);
-        add('Units', n.units);
+        add(n.default_from_type ? 'Default (from its type)' : 'Default', n.default);
+        add(n.units_from_type ? 'Units (from its type)' : 'Units', n.units);
         add('yang= path', n.binding);
         add('Defined at', n.line ? `${n.file || ''}${n.file ? ' ' : ''}line ${n.line}` : '');
         add('Description', n.description);
@@ -216,151 +216,27 @@
     }
 
     /**
-     * schemaOf builds, from a tree's nodes, the schema a yang= path
-     * resolves in: module name → its root, each schema node {name, choice
-     * (a choice or case), binding, dir: Map name → schema node}. Nodes an
-     * augment adds hang under their target, found by binding.
+     * bindLinks joins templateLinks' yang= paths to the nodes gottp binds
+     * them to: resolved is {path (as written) → binding}, the bindings
+     * wasmBridge.yangBindings (or engineYANGBindings) returns, which the
+     * engine resolves as the template's check does. Nothing is resolved
+     * here: a path not in resolved (ambiguous, not found, refused) binds
+     * nothing. Returns Map of node binding → [{line, name}].
      */
-    function schemaOf(tree) {
-        const mods = new Map();
-        const byBinding = new Map();
-        const nodeFor = (binding) => {
-            if (byBinding.has(binding)) {
-                return byBinding.get(binding);
-            }
-            const colon = binding.indexOf(':');
-            const mod = binding.slice(0, colon);
-            const slash = binding.lastIndexOf('/');
-            let parent;
-            if (slash < 0) {
-                if (!mods.has(mod)) {
-                    mods.set(mod, { name: mod, choice: false, binding: '', dir: new Map() });
-                }
-                parent = mods.get(mod);
-            } else {
-                parent = nodeFor(binding.slice(0, slash));
-            }
-            const name = binding.slice((slash < 0 ? colon : slash) + 1);
-            let sn = parent.dir.get(name);
-            if (!sn) {
-                sn = { name, choice: false, binding, dir: new Map() };
-                parent.dir.set(name, sn);
-            }
-            byBinding.set(binding, sn);
-            return sn;
-        };
-        const all = rows(tree);
-        const at = new Map(); // row id → its schema node
-        for (const r of all) {
-            const n = r.node;
-            const choice = n.kind === 'choice' || n.kind === 'case';
-            const parent = r.parent !== null ? at.get(r.parent) : undefined;
-            if (n.binding && parent && !byBinding.has(n.binding)) {
-                // Under its row's parent, which may be a choice or case.
-                const sn = { name: n.name, choice: false, binding: n.binding, dir: new Map() };
-                parent.dir.set(n.name, sn);
-                byBinding.set(n.binding, sn);
-                at.set(r.id, sn);
-            } else if (n.binding) {
-                at.set(r.id, nodeFor(n.binding));
-            } else if (choice && parent) {
-                let sn = parent.dir.get(n.name);
-                if (!sn) {
-                    sn = { name: n.name, choice: true, binding: '', dir: new Map() };
-                    parent.dir.set(n.name, sn);
-                }
-                at.set(r.id, sn);
-            }
-        }
-        return mods;
-    }
-
-    // lookupData finds the data node name under sn, through its choices
-    // and cases, as internal/yang's lookupChild does.
-    function lookupData(sn, name) {
-        const d = sn.dir.get(name);
-        if (d && !d.choice) {
-            return d;
-        }
-        for (const c of sn.dir.values()) {
-            if (c.choice) {
-                const f = lookupData(c, name);
-                if (f) {
-                    return f;
-                }
-            }
-        }
-        return null;
-    }
-
-    // resolveIn resolves path's steps from root as internal/yang's
-    // resolvePath does: a step names a data node, or else a choice or case;
-    // the path must end on a data node.
-    function resolveIn(root, path) {
-        let cur = root;
-        for (let part of path.replace(/^\/+|\/+$/g, '').split('/')) {
-            part = part.trim();
-            if (!part) {
-                continue;
-            }
-            let c = lookupData(cur, part);
-            if (!c) {
-                const d = cur.dir.get(part);
-                c = d && d.choice ? d : null;
-            }
-            if (!c) {
-                return null;
-            }
-            cur = c;
-        }
-        return cur === root || cur.choice ? null : cur;
-    }
-
-    /**
-     * bindLinks resolves templateLinks' yang= paths against tree as
-     * FindSchemaByPath does: "<module or prefix>:<path>" with the path's
-     * dots as slashes, a trailing * and per-step prefixes dropped; a path
-     * with no colon resolves only when it does in exactly one module.
-     * Returns Map of node binding → [{line, name}]; a path that resolves
-     * nowhere (or in several modules) binds nothing.
-     */
-    function bindLinks(tree, links) {
+    function bindLinks(links, resolved) {
         const out = new Map();
-        if (!links || !tree) {
+        if (!links || !resolved) {
             return out;
         }
-        const mods = schemaOf(tree);
-        const prefixes = tree.prefixes || {};
         for (const [raw, ls] of links) {
-            let hit = null;
-            const idx = raw.indexOf(':');
-            if (idx > 0) {
-                const head = raw.slice(0, idx);
-                const mod = mods.has(head) ? head : Object.prototype.hasOwnProperty.call(prefixes, head) ? prefixes[head] : null;
-                const root = mod && mods.get(mod);
-                if (root) {
-                    const norm = raw.slice(idx + 1).trim().replace(/\*$/, '').replace(/\./g, '/').split('/')
-                        .map(p => p.trim()).filter(Boolean)
-                        .map(p => { const c = p.indexOf(':'); return c > 0 ? p.slice(c + 1).trim() : p; })
-                        .join('/');
-                    hit = resolveIn(root, norm);
-                }
-            } else {
-                const found = [];
-                for (const root of mods.values()) {
-                    const f = resolveIn(root, raw);
-                    if (f) {
-                        found.push(f);
-                    }
-                }
-                hit = found.length === 1 ? found[0] : null;
+            const b = Object.prototype.hasOwnProperty.call(resolved, raw) ? resolved[raw] : '';
+            if (!b) {
+                continue;
             }
-            if (hit && hit.binding) {
-                if (!out.has(hit.binding)) {
-                    out.set(hit.binding, []);
-                }
-                out.get(hit.binding).push(...ls);
+            if (!out.has(b)) {
+                out.set(b, []);
             }
+            out.get(b).push(...ls);
         }
         for (const ls of out.values()) {
             ls.sort((a, b) => a.line - b.line);
@@ -456,7 +332,8 @@
      * render draws the viewer into container. opts: {tree, text (the tree
      * as text), sources (module or submodule name → its text, the main
      * one's at least), links (templateLinks of the open template, or
-     * null), onLink(link) (go to a bound group)}. Returns {select(id),
+     * null), bindings (the engine's {path → binding} for links; with
+     * none, no node is linked), onLink(link) (go to a bound group)}. Returns {select(id),
      * search(q), showTab(name)} for tests and callers.
      */
     function render(container, opts) {
@@ -473,7 +350,7 @@
         };
         const tree = opts.tree;
         const all = rows(tree);
-        const links = opts.links ? bindLinks(tree, opts.links) : null;
+        const links = opts.links ? bindLinks(opts.links, opts.bindings) : null;
         // inNote: the rows inside a notification.
         const inNote = new Set();
         for (const r of all) {

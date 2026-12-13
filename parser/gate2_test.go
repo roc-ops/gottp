@@ -315,3 +315,21 @@ func TestGate2UnprefixedBindingIsRefused(t *testing.T) {
 		t.Errorf("want the binding's template line and the prefixed path to write, got:\n%s", describe(fs))
 	}
 }
+
+func TestSchemaModules(t *testing.T) {
+	p := fixture{template: ifTemplate, schema: ifSchema, samples: map[string]string{"edge-1": ifSample}}.load(t)
+	mods := p.SchemaModules()
+	if len(mods) != 1 || mods["example-os-1-2-3-a-show-interfaces-brief"] != ifSchema {
+		t.Errorf("SchemaModules() = %v keys, want only the schema", len(mods))
+	}
+	if got := (fixture{template: ifTemplate, samples: map[string]string{"edge-1": ifSample}}).load(t).SchemaModules(); got != nil {
+		t.Errorf("a parser with no schema: SchemaModules() = %v, want nil", got)
+	}
+
+	src := stdModules(t, exTypes, exInterfaces)
+	b := pin(t, src, exTypes, exInterfaces)
+	std := loadBound(t, boundFolder(stdTemplate, stdSample, "", b), src).SchemaModules()
+	if len(std) != 2 {
+		t.Errorf("a bound parser: SchemaModules() has %d modules, want the 2 bound ones", len(std))
+	}
+}

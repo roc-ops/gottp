@@ -30,3 +30,20 @@ include each other), and an import's `revision-date` (the module imports
 `ex-tree-base` revision 2025-01-01, not the later 2025-03-01). Their goldens
 (`ex-tree-shapes.tree`, `-a`, `-b`, `-c`) are pyang 2.7.1 output, byte for
 byte; `-a`, `-b` and `-c` are the submodules' own trees.
+
+`ex-tree-ops@*.yang` and `ex-tree-ops-aug@*.yang` (invented) pin the second
+review's shapes: an rpc with no input or output that an augment adds to, an
+empty action, a leaf an augment adds to another module's choice (pyang draws
+no implicit case there), and typedef defaults and units. Their goldens
+(`ex-tree-ops.tree`, `ex-tree-ops-aug.tree`) are pyang 2.7.1 output, byte for
+byte.
+
+`ex-tree-width-path-case.tree` is `pyang -f tree --tree-path /top/ch/x/x1`
+of `ex-tree-width@2025-05-01.yang`: a choice's column is as wide as all its
+cases' nodes, those the path hides too.
+
+`bind/ex-p*.yang` are invented modules for `TestResolveBindings`
+(`../../treebind_test.go`) and the editor bridge's binding tests: prefixes
+that collide across modules (ex-pc imports ex-pd as `pa`, ex-pe's own prefix
+is `pa`), a node in two modules, and two modules sharing one prefix
+(ex-pa and ex-pb, both `ex`).
