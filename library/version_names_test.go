@@ -16,26 +16,36 @@ import (
 // description, bundle.yaml in versions[].software_version, and its folder
 // names the list and the templates' folder.
 func TestFourPartVersionExports(t *testing.T) {
-	f := bundleLibrary(t)
-	arpVariant(t, f, "9.12.4.37", "age", "2026-11-25")
+	for _, c := range []struct{ v, dir string }{
+		{"9.12.4.37", "9-12-4-37"},
+		{"v9.12.4.37", "v9-12-4-37"},
+		{"fd00::1:2", "fd00-1-2"},
+	} {
+		t.Run(c.v, func(t *testing.T) {
+			f := bundleLibrary(t)
+			arpVariant(t, f, c.v, "age", "2026-11-25")
 
-	// The fixture's samples hold MACs (flagged); its addresses are
-	// documentation addresses (never flagged): no address is flagged.
-	if got := ipFindings(t, f); len(got) > 0 {
-		t.Errorf("guard flags the version: %v", got)
-	}
-	res := mustExport(t, f, exportOpts("example-os"))
-	files := fileMap(res.Files)
-	for _, p := range []string{"example-os/versions/9-12-4-37.json", "example-os/templates/example-os/9-12-4-37/show-arp.ttp"} {
-		if _, ok := files[p]; !ok {
-			t.Errorf("no %s in %v", p, bundlePaths(res))
-		}
-	}
-	if !strings.Contains(files["example-os/versions/9-12-4-37.json"], "software version 9.12.4.37:") {
-		t.Errorf("the version list doesn't name the version:\n%s", files["example-os/versions/9-12-4-37.json"])
-	}
-	if !strings.Contains(files["example-os/bundle.yaml"], "software_version: 9.12.4.37\n") {
-		t.Errorf("bundle.yaml doesn't name the version:\n%s", files["example-os/bundle.yaml"])
+			// The fixture's samples hold MACs (flagged); its addresses
+			// are documentation addresses (never flagged): no address is
+			// flagged.
+			if got := ipFindings(t, f); len(got) > 0 {
+				t.Errorf("guard flags the version: %v", got)
+			}
+			res := mustExport(t, f, exportOpts("example-os"))
+			files := fileMap(res.Files)
+			list := "example-os/versions/" + c.dir + ".json"
+			for _, p := range []string{list, "example-os/templates/example-os/" + c.dir + "/show-arp.ttp"} {
+				if _, ok := files[p]; !ok {
+					t.Errorf("no %s in %v", p, bundlePaths(res))
+				}
+			}
+			if !strings.Contains(files[list], "software version "+c.v+":") {
+				t.Errorf("the version list doesn't name the version:\n%s", files[list])
+			}
+			if !strings.Contains(files["example-os/bundle.yaml"], "software_version: "+c.v+"\n") && !strings.Contains(files["example-os/bundle.yaml"], "software_version: \""+c.v+"\"\n") {
+				t.Errorf("bundle.yaml doesn't name the version:\n%s", files["example-os/bundle.yaml"])
+			}
+		})
 	}
 }
 

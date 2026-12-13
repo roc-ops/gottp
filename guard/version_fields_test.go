@@ -185,7 +185,7 @@ func TestCheckFilesVersionFields(t *testing.T) {
 			"p/versions/9-*******.json:1:26 ipv4 pattern /set/description/0",
 			"p/versions/9-*******.json:1:117 ipv4 pattern /set/other",
 		}},
-		{"json, named", guard.Outgoing{Path: "p/versions/9-12-4-37.json", Data: json, VersionNames: []string{"p/versions/9-12-4-37.json"},
+		{"json, named", guard.Outgoing{Path: "p/versions/9-12-4-37.json", Data: json, VersionNames: []guard.VersionName{{Path: "p/versions/9-12-4-37.json", Version: "9.12.4.37"}},
 			VersionFields: []guard.VersionField{{Pointer: "/set/description/0", Offset: len(desc), Value: "9.12.4.37"}}}, []string{
 			"p/versions/9-12-4-37.json:1:117 ipv4 pattern /set/other",
 		}},
@@ -201,7 +201,24 @@ func TestCheckFilesVersionFields(t *testing.T) {
 			"p/bundle.yaml:3:33 ipv4 pattern",
 			"p/bundle.yaml:5:21 ipv4 pattern",
 		}},
-		{"a folder", guard.Outgoing{Path: "p/templates/p/9-12-4-37/show-arp.ttp", Data: []byte("{{ ip }}\n"), VersionNames: []string{"p/templates/p/9-12-4-37"}}, nil},
+		{"a folder", guard.Outgoing{Path: "p/templates/p/9-12-4-37/show-arp.ttp", Data: []byte("{{ ip }}\n"), VersionNames: []guard.VersionName{{Path: "p/templates/p/9-12-4-37", Version: "9.12.4.37"}}}, nil},
+		// A name is tied to its version: the name must be the version's
+		// cleaned form, and the version one token with one address.
+		{"a folder, another version", guard.Outgoing{Path: "p/templates/p/10-1-2-6/show-arp.ttp", Data: []byte("{{ ip }}\n"), VersionNames: []guard.VersionName{{Path: "p/templates/p/10-1-2-6", Version: "9.1"}}}, []string{
+			"p/templates/p/10******:0:0 ipv4 pattern",
+		}},
+		{"a folder, a version of two addresses", guard.Outgoing{Path: "p/templates/p/9-12-4-37-mgmt-10-1-2-3/show-arp.ttp", Data: []byte("{{ ip }}\n"), VersionNames: []guard.VersionName{{Path: "p/templates/p/9-12-4-37-mgmt-10-1-2-3", Version: "9.12.4.37 mgmt 10.1.2.3"}}}, []string{
+			"p/templates/p/9-*******-mgmt-10******:0:0 ipv4 pattern",
+			"p/templates/p/9-*******-mgmt-10******:0:0 ipv4 pattern",
+		}},
+		{"json, a version that isn't one token", guard.Outgoing{Path: "p/x.json", Data: []byte(`{"set": {"description": ["` + desc + `mgmt at 10.1.2.3: one each."]}}` + "\n"),
+			VersionFields: []guard.VersionField{{Pointer: "/set/description/0", Offset: len(desc), Value: "mgmt at 10.1.2.3"}}}, []string{
+			"p/x.json:1:26 ipv4 pattern /set/description/0",
+		}},
+		{"yaml, a version that isn't one token", guard.Outgoing{Path: "p/bundle.yaml", Data: []byte("versions:\n- software_version: http://10.1.2.3/x\n"),
+			VersionFields: []guard.VersionField{{Pointer: "/versions/0/software_version", Value: "http://10.1.2.3/x"}}}, []string{
+			"p/bundle.yaml:2:28 ipv4 pattern",
+		}},
 		{"a folder, not named", guard.Outgoing{Path: "p/templates/p/9-12-4-37/show-arp.ttp", Data: []byte("{{ ip }}\n")}, []string{
 			"p/templates/p/9-*******:0:0 ipv4 pattern",
 		}},
@@ -219,13 +236,135 @@ func TestCheckFilesVersionFields(t *testing.T) {
 	// A named path must be the file's or a folder above it, and a field
 	// a pointer.
 	for _, o := range []guard.Outgoing{
-		{Path: "p/x.json", Data: json, VersionNames: []string{"q/x.json"}},
-		{Path: "p/x.json", Data: json, VersionNames: []string{"p/x"}},
+		{Path: "p/x.json", Data: json, VersionNames: []guard.VersionName{{Path: "q/x.json", Version: "x"}}},
+		{Path: "p/x.json", Data: json, VersionNames: []guard.VersionName{{Path: "p/x", Version: "x"}}},
+		{Path: "p/x.json", Data: json, VersionNames: []guard.VersionName{{Path: "p/x.json"}}},
 		{Path: "p/x.json", Data: json, VersionFields: []guard.VersionField{{Pointer: "set", Value: "9.12.4.37"}}},
 		{Path: "p/x.json", Data: json, VersionFields: []guard.VersionField{{Pointer: "/set/name"}}},
 	} {
 		if _, err := guard.CheckFiles(lib, []guard.Outgoing{o}); err == nil {
 			t.Errorf("%+v: no error", o)
 		}
+	}
+}
+
+// #862 review: a version field skips the address rules only for a value
+// that is one token holding one address, bounded by the token's ends, a
+// letter, '-' or '_' (9.12.4.37, v9.12.4.37, R9.12.4.37, 9.12.4.37-x,
+// fd00::1:2). Anything else under a version key is scanned as before, in
+// every library file that holds a version.
+func TestVersionFieldsOneToken(t *testing.T) {
+	files := map[string]func(v string) (string, string){
+		"version list": func(v string) (string, string) {
+			return "example-os/versions/x.yaml", "software_version: " + v + "\nbased_on: " + v + "\n"
+		},
+		"manifest": func(v string) (string, string) {
+			return "example-os/x/show-arp/manifest.yaml", "software_version: " + v + "\nsamples:\n  edge-9:\n    software_version: " + v + "\n"
+		},
+		"command.yaml": func(v string) (string, string) {
+			return "example-os/commands/show-arp/command.yaml", "samples:\n  x:\n    edge-9:\n      software_version: " + v + "\n"
+		},
+	}
+	pass := []string{"9.12.4.37", "v9.12.4.37", "R9.12.4.37", "9.12.4.37-x", "9.12.4.37_x", "fd00::1:2", "\"9.12.4.37\"", "'fd00::1:2'"}
+	block := []string{
+		"mgmt at 10.1.2.3",
+		"\"router 10.1.2.3 fe80::1234:5678\"",
+		"http://10.1.2.3/x",
+		"a/10.1.2.3",
+		"10.1.2.3:22",
+		"10.1.2.3,10.1.2.4",
+		"9.12.4.37-10.1.2.3",
+		"\"9.12.4.37\\t10.1.2.3\"",
+		"fd00::1:2/64",
+		"(10.1.2.3)",
+	}
+	for name, file := range files {
+		for _, v := range pass {
+			p, d := file(v)
+			f := fstest.MapFS{"example-os/platform.yaml": {Data: []byte("platform: Example OS\n")}, p: {Data: []byte(d)}}
+			if got := kindsIn(scan(t, f)); len(got) > 0 {
+				t.Errorf("%s, %s: flagged %v", name, v, got)
+			}
+		}
+		for _, v := range block {
+			p, d := file(v)
+			f := fstest.MapFS{"example-os/platform.yaml": {Data: []byte("platform: Example OS\n")}, p: {Data: []byte(d)}}
+			if got := kindsIn(scan(t, f)); len(got) == 0 {
+				t.Errorf("%s, %s: not flagged", name, v)
+			}
+		}
+	}
+}
+
+// #862 review: "*" in a version key's path is any mapping key, never a
+// sequence's item, and a duplicate key's values each go through the
+// one-token rule.
+func TestVersionFieldsLayoutKeys(t *testing.T) {
+	for _, c := range []struct{ name, file, data string }{
+		{"manifest samples as a sequence", "example-os/x/show-arp/manifest.yaml", "samples:\n- software_version: 10.1.2.3\n"},
+		{"command.yaml samples as a sequence", "example-os/commands/show-arp/command.yaml", "samples:\n  x:\n  - software_version: 10.1.2.3\n"},
+		{"command.yaml samples as sequences", "example-os/commands/show-arp/command.yaml", "samples:\n- - software_version: 10.1.2.3\n"},
+		{"a duplicate key", "example-os/versions/x.yaml", "software_version: 9.12.4.37\nsoftware_version: mgmt 10.1.2.3\n"},
+		{"a duplicate key, first", "example-os/versions/x.yaml", "software_version: mgmt 10.1.2.3\nsoftware_version: 9.12.4.37\n"},
+	} {
+		f := fstest.MapFS{"example-os/platform.yaml": {Data: []byte("platform: Example OS\n")}, c.file: {Data: []byte(c.data)}}
+		if got := kindsIn(scan(t, f)); !reflect.DeepEqual(got, []string{guard.KindIPv4}) {
+			t.Errorf("%s: got %v, want the address flagged", c.name, got)
+		}
+	}
+}
+
+// #862 review: a name made from a software version skips the address
+// rules only when it is the cleaned form of the version its file or
+// parser holds, and that version is one token with one address.
+func TestVersionNamesTiedToTheVersion(t *testing.T) {
+	const platform = "example-os/platform.yaml"
+	manifest := func(v string) string {
+		return "format_version: 1\nplatform: Example OS\nsoftware_version: " + v + "\ncommand: show arp\ncommand_stem: show-arp\n"
+	}
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  []string // the flagged paths, with their kinds
+	}{
+		{"list, its version", map[string]string{"example-os/versions/10-1-2-6.yaml": "software_version: 10.1.2.6\n"}, nil},
+		{"list, its version dashed", map[string]string{"example-os/versions/10-1-2-6.yaml": "software_version: 10-1-2-6\n"}, nil},
+		{"list, its version v", map[string]string{"example-os/versions/v9-12-4-37.yaml": "software_version: \"v9.12.4.37\"\n"}, nil},
+		{"list, its version with no address", map[string]string{"example-os/versions/9-12-4-37.yaml": "software_version: 9_12_4_37\n"}, nil},
+		{"list, its version with white space", map[string]string{"example-os/versions/9-12-4-37.yaml": "software_version: 9 12 4 37\n"}, []string{"example-os/versions/9-*******.yaml ipv4"}},
+		{"list, its version a URL", map[string]string{"example-os/versions/http-10-1-2-3-x.yaml": "software_version: http://10.1.2.3/x\n"}, []string{"example-os/versions/http-10******-x.yaml ipv4", "example-os/versions/http-10******-x.yaml ipv4"}},
+		{"list, another version", map[string]string{"example-os/versions/rtr-10-1-2-6.yaml": "software_version: \"9.1\"\n"}, []string{"example-os/versions/rtr-10******.yaml ipv4"}},
+		{"list, no version", map[string]string{"example-os/versions/10-1-2-6.yaml": "commands: {}\n"}, []string{"example-os/versions/10******.yaml ipv4"}},
+		{"list, a block version", map[string]string{"example-os/versions/10-1-2-6.yaml": "software_version: |\n  10.1.2.6\n"}, []string{"example-os/versions/10******.yaml ipv4", "example-os/versions/10******.yaml ipv4"}},
+		{"list, not YAML", map[string]string{"example-os/versions/10-1-2-6.yaml": "software_version: [\n"}, []string{"example-os/versions/10******.yaml ipv4"}},
+		{"list, a version of two addresses", map[string]string{"example-os/versions/9-12-4-37-mgmt-10-1-2-3.yaml": "software_version: 9.12.4.37 mgmt 10.1.2.3\n"}, []string{
+			"example-os/versions/9-*******-mgmt-10******.yaml ipv4", "example-os/versions/9-*******-mgmt-10******.yaml ipv4",
+			"example-os/versions/9-*******-mgmt-10******.yaml ipv4", "example-os/versions/9-*******-mgmt-10******.yaml ipv4",
+		}},
+		{"folder, its version", map[string]string{"example-os/10-1-2-6/show-arp/manifest.yaml": manifest("10.1.2.6")}, nil},
+		{"folder, fd00::1:2", map[string]string{"example-os/fd00-1-2/show-arp/manifest.yaml": manifest("fd00::1:2")}, nil},
+		{"folder, another version", map[string]string{"example-os/10-1-2-6/show-arp/manifest.yaml": manifest("\"9.1\"")}, []string{"example-os/10****** ipv4"}},
+		{"folder, a version of two addresses", map[string]string{"example-os/9-12-4-37-mgmt-10-1-2-3/show-arp/manifest.yaml": manifest("9.12.4.37 mgmt 10.1.2.3")}, []string{
+			"example-os/9-*******-mgmt-10****** ipv4", "example-os/9-*******-mgmt-10****** ipv4",
+			"example-os/9-*******-mgmt-10******/show-arp/manifest.yaml ipv4", "example-os/9-*******-mgmt-10******/show-arp/manifest.yaml ipv4",
+		}},
+		{"folder, one parser of two with its version", map[string]string{
+			"example-os/10-1-2-6/show-arp/manifest.yaml": manifest("\"9.1\""),
+			"example-os/10-1-2-6/show-ver/manifest.yaml": manifest("10.1.2.6"),
+		}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := fstest.MapFS{platform: {Data: []byte("platform: Example OS\n")}}
+			for p, d := range c.files {
+				f[p] = &fstest.MapFile{Data: []byte(d)}
+			}
+			var got []string
+			for _, x := range scan(t, f).Findings {
+				got = append(got, x.File+" "+x.Kind)
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
 	}
 }

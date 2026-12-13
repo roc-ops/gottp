@@ -524,9 +524,12 @@ type scanner struct {
 	versionFolders map[string]bool
 	// pathsSeen are the paths whose segments patternPath scanned.
 	pathsSeen map[string]bool
-	// versionNames are the outgoing paths named by a software version
-	// folder (Outgoing.VersionNames).
-	versionNames map[string]bool
+	// versionNames are the outgoing paths named after a software
+	// version, with the versions (Outgoing.VersionNames).
+	versionNames map[string][]string
+	// versionOf caches the software_version of library files
+	// (versionNamed).
+	versionOf map[string]string
 	// limits bound the field layer's parses (Options.Limits).
 	limits *parser.Limits
 	// sampleVals are the values the field layer flags in each parser's
@@ -818,9 +821,11 @@ func (s *scanner) patternPath(file string) {
 		// producer declares (Outgoing.VersionNames: a schema bundle's
 		// versions/<v>.json and templates/<platform>/<v>/). A four-part
 		// version such as 9.12.4.37 would otherwise flag the name
-		// 9-12-4-37. The version's own fields in the contents skip the
-		// address rules too (versionfields.go).
-		dashed := dashedHits(name, s.versionFolder(p) || (p == file && s.versionList(p)) || s.versionNames[p])
+		// 9-12-4-37. Only a name that is its own version's cleaned form,
+		// with that version one token (versionNamed). The version's own
+		// fields in the contents skip the address rules too
+		// (versionfields.go).
+		dashed := dashedHits(name, s.versionNamed(p, file, name))
 		var v6 []hit
 		for _, h := range dashed {
 			if h.kind == KindIPv6 {

@@ -79,8 +79,13 @@ func TestNameChecksRefuseSpacedForms(t *testing.T) {
 			t.Errorf("%s: a refusal wrote", name)
 		}
 	}
-	// The version folder's exemption, as it is.
-	if r := run(t, root, single("Example OS", "9 12 4 37", "show arp")...); r.code != 0 {
+	// The version folder's exemption, where the guard keeps it: the
+	// version is one token (#862 review), so 9_12_4_37 passes and
+	// "9 12 4 37", whose folder the guard would flag, doesn't.
+	if r := run(t, root, single("Example OS", "9_12_4_37", "show arp")...); r.code != 0 {
+		t.Errorf("--version 9_12_4_37: %+v", r)
+	}
+	if r := run(t, root, single("Example OS", "9 12 4 37", "show arp")...); r.code != 2 || !strings.Contains(r.stderr, "--version looks like an ipv4") {
 		t.Errorf("--version 9 12 4 37: %+v", r)
 	}
 }
@@ -105,8 +110,12 @@ func TestNameChecksRefuseDashedIPv6(t *testing.T) {
 	if r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", "1.2(3)A", "--command", "show ipv6 neighbor fd12 3456 789a 1 0 0 0 5", "--template", tmpl); r.code != 2 || !strings.Contains(r.stderr, "--command looks like an ipv6") || strings.Contains(r.stderr, "fd12") {
 		t.Errorf("parser new --command: %+v", r)
 	}
-	if r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", "fd12 3456 789a 1 0 0 0 5", "--command", "show ipv6 neighbor", "--template", tmpl); r.code != 0 {
+	if r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", "fd12_3456_789a_1_0_0_0_5", "--command", "show ipv6 neighbor", "--template", tmpl); r.code != 0 {
 		t.Errorf("--version keeps the exemption: %+v", r)
+	}
+	// Only for one token (#862 review).
+	if r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", "fd12 3456 789a 1 0 0 0 5", "--command", "show ipv6 neighbor", "--template", tmpl); r.code != 2 || !strings.Contains(r.stderr, "--version looks like an ipv6") {
+		t.Errorf("--version with white space: %+v", r)
 	}
 	if r := run(t, root, "sample", "add", "--name", "show-ipv6-route-cafe-babe", sIfaces, f); r.code != 0 {
 		t.Errorf("an ordinary name: %+v", r)
@@ -264,5 +273,57 @@ func TestFourPartVersionExemptionIsNarrow(t *testing.T) {
 		if !reflect.DeepEqual(before, treeSnapshot(t, root)) {
 			t.Errorf("%s: a refusal wrote", name)
 		}
+	}
+}
+
+// #862 review: the name check skips the address rules on a software
+// version only where the guard does (guard.VersionNameSkips): one token
+// with one address, bounded by the token's ends, a letter, '-' or '_'.
+// Anything else is refused, as before #862, and writes nothing.
+func TestVersionNameCheckOneToken(t *testing.T) {
+	tmpl := sampleFile(t, "t.ttp", sTemplate)
+	root := newLibrary(t)
+	for _, v := range []string{"9.12.4.37 mgmt 10.1.2.3", "mgmt at 10.1.2.3", "http://10.1.2.3/x", "a/10.1.2.3", "10.1.2.3:22", "9.12.4.37-10.1.2.3", "(10.1.2.3)", "fd00::1:2/64"} {
+		before := treeSnapshot(t, root)
+		for _, dry := range [][]string{{"--dry-run"}, nil} {
+			r := run(t, root, append([]string{"parser", "new", "--platform", "Example OS", "--version", v, "--command", "show arp", "--template", tmpl}, dry...)...)
+			if r.code != 2 || !strings.Contains(r.stderr, "--version looks like an ip") || strings.Contains(r.stderr, "10.1.2.3") || strings.Contains(r.stderr, "10-1-2-3") {
+				t.Errorf("--version %q %v: %+v", v, dry, r)
+			}
+		}
+		if !reflect.DeepEqual(before, treeSnapshot(t, root)) {
+			t.Errorf("--version %q: a refusal wrote", v)
+		}
+	}
+	for _, v := range []string{"9.12.4.37", "v9.12.4.37", "fd00::1:2"} {
+		root := newLibrary(t)
+		if r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", v, "--command", "show arp", "--template", tmpl); r.code != 0 {
+			t.Errorf("--version %s: %+v", v, r)
+			continue
+		}
+		if r := run(t, root, "guard"); r.code != 0 {
+			t.Errorf("--version %s: guard: %+v", v, r)
+		}
+	}
+}
+
+// #862 review: a version list file whose name isn't its software
+// version's cleaned form gets no exemption: the guard flags the address
+// in its name, as before #862.
+func TestVersionListNameIsItsVersion(t *testing.T) {
+	root := newLibrary(t)
+	tmpl := sampleFile(t, "t.ttp", sTemplate)
+	if r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", "9.1", "--command", "show arp", "--template", tmpl); r.code != 0 {
+		t.Fatalf("parser new: %+v", r)
+	}
+	if r := run(t, root, "guard"); r.code != 0 {
+		t.Fatalf("guard: %+v", r)
+	}
+	if err := os.WriteFile(filepath.Join(root, "example-os", library.VersionsDir, "rtr-10-1-2-6.yaml"), []byte("software_version: \"9.1\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, root, "guard")
+	if r.code == 0 || !strings.Contains(r.stdout, "(name)") || !strings.Contains(r.stdout, "ipv4") || strings.Contains(r.stdout, "10-1-2-6") {
+		t.Errorf("guard: %+v", r)
 	}
 }

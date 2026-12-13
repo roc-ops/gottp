@@ -1065,16 +1065,19 @@ func newMultiInputParser(files Files, opts NewParserOptions) (Written, *Response
 // checkTitleName checks one of the names a new parser's folders are named
 // after (the platform, the software version, the command or name) as
 // given and cleaned, as gottp parser new does: a software version skips
-// the address rules (IPv4 and IPv6), as given and cleaned, as the guard
-// does for the version list file and version folder named after it
-// (#487, #862: 9.12.4.37 makes 9-12-4-37). Every other rule applies to it.
+// the address rules (IPv4 and IPv6), as given and cleaned, where the
+// guard skips them for the version list file, version folder and fields
+// made from it (guard.VersionNameSkips; #487, #862: 9.12.4.37 makes
+// 9-12-4-37, "9.12.4.37 mgmt 10.1.2.3" is refused). Every other rule
+// applies to it.
 func checkTitleName(what, name string) error {
 	const hint = "folders are named after it"
 	version := what == "the software version"
-	if err := checkNameSkip(what, name, hint, version); err != nil {
+	if err := checkNameSkip(what, name, hint, version && guard.VersionNameSkips(name, name)); err != nil {
 		return err
 	}
-	return checkCleanNameSkip(what, name, hint, version)
+	clean := parser.CleanName(name)
+	return checkCleanNameSkip(what, name, hint, version && guard.VersionNameSkips(name, clean))
 }
 
 // checkCleanName is checkName on name's cleaned form, when it differs:

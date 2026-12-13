@@ -29,11 +29,12 @@ type Outgoing struct {
 	// finding is reported once, and it is accepted only when it is
 	// accepted for every entry.
 	Sources []string
-	// VersionNames are Path, or folders above it, whose name is a
-	// software version folder's (a cleaned software version), and
-	// VersionFields where the file's text holds a software version: the
-	// address rules skip the version there, and only there (#862).
-	VersionNames  []string
+	// VersionNames are Path, or folders above it, named after a software
+	// version, and VersionFields where the file's text holds a software
+	// version: the address rules skip the version there, and only there,
+	// when it is one token with one address (VersionToken) and a name is
+	// its cleaned form (#862).
+	VersionNames  []VersionName
 	VersionFields []VersionField
 }
 
@@ -72,13 +73,13 @@ func CheckFiles(fsys fs.FS, files []Outgoing) (*Result, error) {
 	sort.Strings(guardFiles)
 	s.loadAcceptances(guardFiles)
 
-	s.versionNames = map[string]bool{}
+	s.versionNames = map[string][]string{}
 	for _, f := range files {
 		if err := checkVersionNaming(f); err != nil {
 			return nil, err
 		}
 		for _, n := range f.VersionNames {
-			s.versionNames[n] = true
+			s.versionNames[n.Path] = append(s.versionNames[n.Path], n.Version)
 		}
 	}
 	sorted := append([]Outgoing(nil), files...)

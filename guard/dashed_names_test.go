@@ -6,6 +6,7 @@ package guard_test
 
 import (
 	"fmt"
+	"path"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -114,7 +115,9 @@ func TestDashedNamesNotFlagged(t *testing.T) {
 // only that rule. The platform and command folders, and the host-name rule
 // everywhere, are as for any folder.
 func TestDashedNamesSkipVersionFolderAddresses(t *testing.T) {
-	manifest := "format_version: 1\nplatform: Example OS\nsoftware_version: unknown\ncommand: show ip route\ncommand_stem: show-ip-route\nprovenance:\n  generator: human\n"
+	// The folder's name is its parser's software_version, cleaned (#862
+	// review).
+	manifest := "format_version: 1\nplatform: Example OS\nsoftware_version: 9.12.4.37\ncommand: show ip route\ncommand_stem: show-ip-route\nprovenance:\n  generator: human\n"
 	template := "<group name=\"x\">\nnever {{ matches }}\n</group>\n"
 	for _, c := range []struct {
 		dir  string
@@ -129,8 +132,9 @@ func TestDashedNamesSkipVersionFolderAddresses(t *testing.T) {
 	} {
 		t.Run(c.dir, func(t *testing.T) {
 			fs := fstest.MapFS{
-				c.dir + "/" + parser.ManifestFile: {Data: []byte(manifest)},
-				c.dir + "/template.ttp":           {Data: []byte(template)},
+				strings.SplitN(c.dir, "/", 2)[0] + "/platform.yaml": {Data: []byte("platform: Example OS\n")},
+				c.dir + "/" + parser.ManifestFile:                   {Data: []byte(manifest)},
+				c.dir + "/template.ttp":                             {Data: []byte(template)},
 			}
 			var got []string
 			for _, f := range scan(t, fs).Findings {
@@ -145,6 +149,7 @@ func TestDashedNamesSkipVersionFolderAddresses(t *testing.T) {
 	// version folder is a plain folder.
 	dir := "example-os/9-12-4-37/show-ip-route"
 	fs := fstest.MapFS{
+		"example-os/platform.yaml":      {Data: []byte("platform: Example OS\n")},
 		dir + "/" + parser.ManifestFile: {Data: []byte(manifest)},
 		dir + "/template.ttp":           {Data: []byte(template)},
 		dir + "/samples/10-1-2-4.txt":   {Data: []byte("clean\n")},
@@ -200,7 +205,9 @@ func TestVersionListNameSkipsAddresses(t *testing.T) {
 		{"example-os/versions/9-12-4-37-x.yaml", nil},
 		{"example-os/versions/v9-12-4-37.yaml", nil},
 		{"example-os/versions/10-1-2-3.yaml", nil},
-		{"example-os/versions/fd12-3456--1.yaml", nil},
+		// A name that isn't its version's cleaned form (the cleanup rule
+		// makes no "--") is any file's (#862 review).
+		{"example-os/versions/fd12-3456--1.yaml", []string{"2 ipv6"}},
 		// The other rules still apply to the version.
 		{"example-os/versions/rtr1-corp-lab-zz.yaml", []string{"2 hostname"}},
 		{"example-os/versions/02-00-5e-00-53-01.yaml", []string{"2 mac"}},
@@ -226,9 +233,15 @@ func TestVersionListNameSkipsAddresses(t *testing.T) {
 			if strings.HasPrefix(c.file, "lib/") {
 				platform = "lib/example-os"
 			}
+			// The list's software_version is the one its name is made
+			// from, where the name is to pass (#862 review).
+			data := list
+			if c.want == nil {
+				data = "software_version: " + strings.TrimSuffix(path.Base(c.file), ".yaml") + "\n"
+			}
 			fs := fstest.MapFS{
 				platform + "/platform.yaml": {Data: []byte("platform: Example OS\n")},
-				c.file:                      {Data: []byte(list)},
+				c.file:                      {Data: []byte(data)},
 			}
 			var got []string
 			for _, f := range scan(t, fs).Findings {

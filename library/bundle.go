@@ -849,7 +849,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 				tmplRel := path.Join(BundleTemplates, m.p.Dir+".ttp")
 				tmplPath := path.Join(plat.Dir, tmplRel)
 				out.files = append(out.files, File{Path: tmplPath, Data: m.tmpl})
-				out.outgoing = append(out.outgoing, guard.Outgoing{Path: tmplPath, Data: m.tmpl, Sources: []string{path.Join(m.p.Dir, parser.TemplateFile)}, VersionNames: templateVersionFolder(plat, m.p.Dir)})
+				out.outgoing = append(out.outgoing, guard.Outgoing{Path: tmplPath, Data: m.tmpl, Sources: []string{path.Join(m.p.Dir, parser.TemplateFile)}, VersionNames: templateVersionFolder(plat, m.p.Dir, m.p.Manifest.SoftwareVersion)})
 				inc := BundleParser{Module: module, Parser: m.p.Dir, Revision: g.date, Template: tmplRel}
 				if m.p.Manifest.MultiInput() {
 					inc.Name, inc.Inputs = m.p.Manifest.Name, maps.Clone(m.p.Manifest.Inputs)
@@ -919,7 +919,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		tmplRel := path.Join(BundleTemplates, p.Dir+".ttp")
 		tmplPath := path.Join(plat.Dir, tmplRel)
 		out.files = append(out.files, File{Path: tmplPath, Data: p.Template})
-		out.outgoing = append(out.outgoing, guard.Outgoing{Path: tmplPath, Data: p.Template, Sources: []string{path.Join(p.Dir, parser.TemplateFile)}, VersionNames: templateVersionFolder(plat, p.Dir)})
+		out.outgoing = append(out.outgoing, guard.Outgoing{Path: tmplPath, Data: p.Template, Sources: []string{path.Join(p.Dir, parser.TemplateFile)}, VersionNames: templateVersionFolder(plat, p.Dir, p.Manifest.SoftwareVersion)})
 		inc := BundleParser{Binding: pins, Parser: p.Dir, Template: tmplRel}
 		if p.Manifest.MultiInput() {
 			inc.Name, inc.Inputs = p.Manifest.Name, maps.Clone(p.Manifest.Inputs)
@@ -973,7 +973,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		}
 		listPath := path.Join(plat.Dir, listRel)
 		out.files = append(out.files, File{Path: listPath, Data: data})
-		out.outgoing = append(out.outgoing, guard.Outgoing{Path: listPath, Data: data, VersionNames: []string{listPath}, VersionFields: []guard.VersionField{field}})
+		out.outgoing = append(out.outgoing, guard.Outgoing{Path: listPath, Data: data, VersionNames: []guard.VersionName{{Path: listPath, Version: versionSV[v]}}, VersionFields: []guard.VersionField{field}})
 		bp.Versions = append(bp.Versions, BundleVersion{Dir: v, SoftwareVersion: versionSV[v], List: listRel, Modules: mods})
 	}
 	for _, m := range versionMembers {
@@ -1395,9 +1395,9 @@ const instanceDataSetKey = "ietf-yang-instance-data:instance-data-set"
 
 // templateVersionFolder is the folder of a parser's rewritten template in
 // a bundle, <platform>/templates/<platform>/<version folder>: its name is
-// the parser's software version folder's.
-func templateVersionFolder(plat *Platform, parserDir string) []string {
-	return []string{path.Join(plat.Dir, BundleTemplates, path.Dir(parserDir))}
+// the parser's software version folder's, its software version cleaned.
+func templateVersionFolder(plat *Platform, parserDir, softwareVersion string) []guard.VersionName {
+	return []guard.VersionName{{Path: path.Join(plat.Dir, BundleTemplates, path.Dir(parserDir)), Version: softwareVersion}}
 }
 
 func encodeBundleManifest(bm *bundleManifest) ([]byte, error) {
