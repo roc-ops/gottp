@@ -209,7 +209,11 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 				// reads the map by its own key (#827).
 				list = r.yangLitLists[litListKey(group, segs)][i]
 			}
-			holder := r.noteLitKey(group, root, parts, i, key, star, list)
+			// An unbound group's key no group bound to a list is beside:
+			// the schema below a bound group places it (unboundLitKeys),
+			// as dynKeyMap.placed notes.
+			placed := b == nil && list == 0
+			holder := r.noteLitKey(group, root, parts, i, key, star, list, placed)
 			if sub := wholeVarSegRe.FindStringSubmatch(segs[i]); sub != nil && sub[2] == "*" {
 				// A variable key followed by one '*' placed as a key
 				// leaf (StarKeyBelow): its records' key is where the
@@ -406,9 +410,11 @@ func (r *Runtime) noteStarRecordKey(root map[string]interface{}, parts []pathPar
 // segment's key its value (yang.LitKey), and returns it (nil when the
 // output holds no such key there; noteDynKeys). bound is set for a key
 // that names the map as a bound path's dynamic key does (noteDynKeys's
-// byPath), and list the identity of the list whose key leaf key is, when
-// known (dynKeyMap.list).
-func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]interface{}, parts []pathPart, i int, key string, bound bool, list uintptr) map[string]interface{} {
+// byPath), list the identity of the list whose key leaf key is, when
+// known (dynKeyMap.list), and placed for an unbound group's key the
+// schema below a bound group places, beside no group bound to a list
+// (dynKeyMap.placed).
+func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]interface{}, parts []pathPart, i int, key string, bound bool, list uintptr, placed bool) map[string]interface{} {
 	holder := lastMapAt(root, parts[:i])
 	if holder == nil {
 		return nil
@@ -419,16 +425,29 @@ func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]inte
 	d := r.yangDynKeys.at(holder)
 	switch {
 	case d == nil:
-		d = &dynKeyMap{name: key, vals: map[string]interface{}{}, bound: bound, list: list}
+		d = &dynKeyMap{name: key, vals: map[string]interface{}{}, bound: bound, list: list, placed: placed}
 		r.yangDynKeys.set(holder, d)
 	case d.name == key:
 		d.bound = d.bound || bound
+		d.placed = d.placed && placed
 		if d.list == 0 {
 			d.list = list
 		}
 	case bound && !d.bound && d.name != "":
 		// The bound path names the map an unbound one made first.
 		d.name, d.bound, d.list = key, true, list
+	case !bound && list != 0 && d.placed && d.list == 0 && d.name != "":
+		// An unbound literal key beside a twin (unboundLitKeys), in a
+		// map an unbound key the schema places named first (#827
+		// review 2): the entry is both lists', and the map keeps the
+		// name the bound node above reads it by, as it does when the
+		// literal saves first and the placed key renames it.
+	case placed && !d.bound && !d.placed && d.list != 0 && d.name != "":
+		// An unbound key the schema places ("{{ n }}*" at a key leaf),
+		// in a map a literal key beside a twin named first (#827 review
+		// 2): the map takes the name the bound node above reads it by,
+		// the twin's check reading it by its own key (otherList).
+		d.name, d.list, d.placed = key, 0, true
 	default:
 		d.name = ""
 	}
