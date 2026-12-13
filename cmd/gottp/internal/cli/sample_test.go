@@ -412,14 +412,32 @@ func TestSampleAddRefusesANameTheGuardFlags(t *testing.T) {
 	}
 }
 
-// The guard covers the changed manifest too: a version is new text in it.
+// The guard covers the changed manifest too. A version is new text in it
+// and in a new version list, and is a version there (#862): the address
+// rules skip it. An address in another field of command.yaml is flagged.
 func TestSampleAddGuardsTheManifest(t *testing.T) {
 	root := newLibrary(t)
 	f := sampleFile(t, "edge-2.txt", "Gi0/2 203.0.113.9 up\n")
 	r := run(t, root, "sample", "add", sIfaces, f, "--version", "10.66.77.88", "--asserted")
-	// The version names a new version list, whose file and text hold it.
-	if r.code != 0 || !strings.Contains(r.stdout, "BLOCK example-os/versions/10*********.yaml") || strings.Contains(r.stdout, "10.66.77.88") {
-		t.Errorf("want the manifest's finding, masked: %+v", r)
+	if r.code != 0 || !strings.Contains(r.stdout, "The sample guard passes these files: no finding") || strings.Contains(r.stdout, "10.66.77.88") {
+		t.Errorf("want the version passed: %+v", r)
+	}
+	mpath := filepath.Join(root, sCmd, "command.yaml")
+	m, err := os.ReadFile(mpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const entry = "      software_version: 10.66.77.88\n"
+	if !strings.Contains(string(m), entry) {
+		t.Fatalf("no sample entry %q in:\n%s", entry, m)
+	}
+	m = []byte(strings.Replace(string(m), entry, entry+"      hardware: 10.66.77.99\n", 1))
+	if err := os.WriteFile(mpath, m, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = run(t, root, "guard")
+	if r.code != 3 || !strings.Contains(r.stdout, "BLOCK example-os/commands/show-interfaces-brief/command.yaml:") || strings.Count(r.stdout, "BLOCK ") != 1 || strings.Contains(r.stdout, "10.66.77.") {
+		t.Errorf("want the other field flagged, masked: %+v", r)
 	}
 }
 

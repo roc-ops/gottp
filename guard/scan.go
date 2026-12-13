@@ -524,6 +524,12 @@ type scanner struct {
 	versionFolders map[string]bool
 	// pathsSeen are the paths whose segments patternPath scanned.
 	pathsSeen map[string]bool
+	// versionNames are the outgoing paths named after a software
+	// version, with the versions (Outgoing.VersionNames).
+	versionNames map[string][]string
+	// versionOf caches the software_version of library files
+	// (versionNamed).
+	versionOf map[string]string
 	// limits bound the field layer's parses (Options.Limits).
 	limits *parser.Limits
 	// sampleVals are the values the field layer flags in each parser's
@@ -714,6 +720,9 @@ type leafCtx struct {
 	scopes    []string
 	parserDir string
 	mode      textMode
+	// versions are where an outgoing file holds a software version
+	// (Outgoing.VersionFields).
+	versions []VersionField
 }
 
 // patternJSON runs the pattern layer over the strings and keys of a JSON
@@ -740,6 +749,9 @@ func (s *scanner) patternJSON(name string, data []byte, leaves []jsonLeaf, ctxOf
 			}
 		}
 		for _, h := range hits {
+			if c.mode != modeYANG && jsonVersionHit(c.versions, l, h) {
+				continue
+			}
 			f := Finding{File: name, Line: line, Column: col, Pointer: l.pointer, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value}
 			if c.scoped {
 				f.scopes, f.parserDir = c.scopes, c.parserDir
@@ -802,12 +814,18 @@ func (s *scanner) patternPath(file string) {
 		if p == file {
 			name = strings.TrimSuffix(seg, path.Ext(seg))
 		}
-		// The dashed forms, but no address in a parser's software
-		// version folder: its name is made from the manifest's
-		// software_version, which the guard scans in its own form (a
-		// four-part version such as 9.12.4.37 would otherwise flag its
-		// folder, 9-12-4-37, too).
-		dashed := dashedHits(name, s.versionFolder(p))
+		// The dashed forms, but no address in a name made from a
+		// software version (#862): a parser's version folder (its
+		// manifest's software_version), a library's version list file,
+		// <platform>/versions/<v>.yaml, and the names an outgoing file's
+		// producer declares (Outgoing.VersionNames: a schema bundle's
+		// versions/<v>.json and templates/<platform>/<v>/). A four-part
+		// version such as 9.12.4.37 would otherwise flag the name
+		// 9-12-4-37. Only a name that is its own version's cleaned form,
+		// with that version one token (versionNamed). The version's own
+		// fields in the contents skip the address rules too
+		// (versionfields.go).
+		dashed := dashedHits(name, s.versionNamed(p, file, name))
 		var v6 []hit
 		for _, h := range dashed {
 			if h.kind == KindIPv6 {
@@ -847,6 +865,27 @@ func (s *scanner) versionFolder(p string) bool {
 		}
 	}
 	return s.versionFolders[p]
+}
+
+// Names in a library's own layout (ADR 0005; library.VersionsDir,
+// library.PlatformFile): a platform folder at the top of the library holds
+// platform.yaml and a versions folder of version lists.
+const (
+	libraryVersionsDir  = "versions"
+	libraryPlatformFile = "platform.yaml"
+)
+
+// versionList reports whether the file p is a version list of a library's
+// platform, <platform>/versions/<v>.yaml right in the versions folder of a
+// platform folder (not a dot folder) at the top of the scanned file
+// system, holding platform.yaml. Its name is the cleaned form of its
+// software_version.
+func (s *scanner) versionList(p string) bool {
+	parts := strings.Split(p, "/")
+	if len(parts) != 3 || parts[1] != libraryVersionsDir || path.Ext(parts[2]) != ".yaml" || parts[2] == ".yaml" {
+		return false
+	}
+	return s.platformFolder(parts[0])
 }
 
 // hostnameRe is a dotted name in a file or folder name: two labels or more,
@@ -972,8 +1011,17 @@ func (s *scanner) patternLines(name string, data []byte, unacceptable bool) {
 	if unacceptable {
 		mode = modePlain
 	}
+	var versions []versionSpan
+	if !unacceptable && mode == modePlain {
+		if keys := s.libraryVersionKeys(name); keys != nil {
+			versions = yamlVersionSpans(data, keys)
+		}
+	}
 	for i, hs := range modeLineHits(string(data), mode) {
 		for _, h := range hs {
+			if versionHit(versions, i, h) {
+				continue
+			}
 			s.add(Finding{File: name, Line: i + 1, Column: h.col + 1, Kind: h.kind, Layer: LayerPattern, Rule: h.rule, value: h.value, unacceptable: unacceptable})
 		}
 	}

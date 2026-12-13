@@ -299,11 +299,16 @@ func TestNewMultiInputParserRefusals(t *testing.T) {
 		})
 	}
 	// A version's cleaned form keeps the guard's version-folder exemption
-	// from the address rule, as gottp parser new's --version does.
+	// from the address rule, as gottp parser new's --version does, where
+	// the guard keeps it: the version is one token (#862 review).
 	v := newMultiOpts()
-	v.SoftwareVersion = "edge 10 1 2 3"
+	v.SoftwareVersion = "edge_10_1_2_3"
 	if _, resp := bridge.NewParser(multiFiles(t), v); decode(t, resp).Error != "" {
 		t.Errorf("refused a version whose cleaned form is a dotted-quad-like version: %+v", decode(t, resp))
+	}
+	v.SoftwareVersion = "edge 10 1 2 3"
+	if _, resp := bridge.NewParser(multiFiles(t), v); !strings.Contains(decode(t, resp).Error, "looks like an ipv4") {
+		t.Errorf("took a version with white space whose cleaned form is an address: %+v", decode(t, resp))
 	}
 	// A single-command parser can't take a first sample set.
 	o := bridge.NewParserOptions{Platform: "Example OS", SoftwareVersion: "1.2(3)A", Command: "show ip arp", Template: "{{ x }}\n", Created: testAt,
