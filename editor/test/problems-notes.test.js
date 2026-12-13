@@ -151,7 +151,7 @@ class FakeNode {
     replaceChildren(...kids) { this.children = kids; }
 }
 
-const IDS = ['status-verdict', 'status-problems', 'status-inputs', 'problems-badge', 'notes-badge', 'problems-empty', 'notes-empty', 'problems-list', 'notes-list', 'problems-unmatched'];
+const IDS = ['status-verdict', 'status-problems', 'status-inputs', 'problems-badge', 'notes-badge', 'problems-empty', 'notes-empty', 'problems-list', 'notes-list', 'problems-unmatched', 'problems-hint', 'notes-hint'];
 
 function setup() {
     const ids = {};
@@ -238,4 +238,35 @@ test('the unmatched-lines count goes with its rows, in Notes; a blocking YANG wa
     assert.equal(ids['problems-unmatched'].textContent, '2 unmatched lines');
     assert.equal(ids['status-problems'].textContent, '● 1 problem, 2 notes');
     assert.match(ids['status-problems'].className, /status-warning/);
+});
+
+test('the status bar\'s tooltips name the tab its click opens', () => {
+    const { app, ids, selected } = setup();
+    app.libraryVerdict = { kind: 'pass', text: 'Gate 1 and gate 2 pass on edge-1, 1 note' };
+    app.setLibraryProblems([], [BREACH_WARNING], 'edge-1');
+    assert.equal(ids['status-verdict'].title, 'Gate 1 and gate 2 pass on edge-1, 1 note: show the notes');
+    assert.equal(ids['status-problems'].title, 'Show the notes');
+    ids['status-verdict'].hidden = false;
+    app.showProblems();
+    assert.deepEqual(selected, ['notes']);
+    // A problem too: both open Problems, and say so.
+    app.libraryVerdict = { kind: 'fail', text: 'Fails on edge-1' };
+    app.setLibraryProblems([BREACH_WARNING], [BREACH_WARNING], 'edge-1');
+    assert.equal(ids['status-verdict'].title, 'Fails on edge-1: show the problems');
+    assert.equal(ids['status-problems'].title, 'Show the problems');
+    // Nothing at all: Problems, as before.
+    app.setLibraryProblems([], [], null);
+    assert.equal(ids['status-problems'].title, 'Show the problems');
+});
+
+test('source maps off: both tabs say their rows have no input locations', () => {
+    const { app, ids } = setup();
+    app.state.sourceMapsEnabled = false;
+    app.setLibraryProblems([], [BREACH_WARNING], 'edge-1');
+    assert.equal(ids['problems-hint'].hidden, false);
+    assert.equal(ids['notes-hint'].hidden, false);
+    app.state.sourceMapsEnabled = true;
+    app.renderProblems();
+    assert.equal(ids['problems-hint'].hidden, true);
+    assert.equal(ids['notes-hint'].hidden, true);
 });

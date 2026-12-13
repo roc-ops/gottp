@@ -209,7 +209,8 @@ test('setLibraryVerdict with a note: the status bar mark and tooltip, and an inf
     app.setLibraryVerdict({ kind: 'fail', text: 'Fails on edge-1', note });
     const v = ids['status-verdict'];
     assert.equal(v.textContent, '● Fails on edge-1 (no schema.yang)');
-    assert.equal(v.title, 'Fails on edge-1: show the problems\nThe template binds yang= paths, but the parser has no schema.yang.');
+    // Its only row is the note, so the click opens Notes (#867).
+    assert.equal(v.title, 'Fails on edge-1: show the notes\nThe template binds yang= paths, but the parser has no schema.yang.');
     const rows = noteRows(app);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].severity, 'info');

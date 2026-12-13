@@ -184,7 +184,7 @@ The application features a modern, organized interface:
 * **Status bar**: the library verdict (in library mode), the problem and
   note counts, the number of inputs and the compile and execution times.
   Click the verdict or the count to open Problems (Notes when there are
-  notes and no problems).
+  notes and no problems); their tooltips say which.
 * **Editor Headers**: Word wrap toggle checkboxes for each editor (Input, Template, Output)
 * **Auto-completion**: Context-aware suggestions for TTP functions
 * **Syntax Highlighting**: Custom highlighting for TTP templates
@@ -355,7 +355,7 @@ from the approved output has a wavy marker on its output value; a YANG
 marker's hover links to the input line it came from. Table and CSV have no
 markers. Input locations need source maps, which are on by default: with
 them off, Problems and Notes still list every row, without input locations,
-and Problems says so.
+and each tab says so.
 
 ### Word Wrap Control
 

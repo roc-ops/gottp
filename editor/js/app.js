@@ -2203,9 +2203,11 @@ class GottpEditor {
             sourceMapsCheckbox.checked = this.state.sourceMapsEnabled;
             sourceMapsCheckbox.addEventListener('change', (e) => {
                 this.state.sourceMapsEnabled = e.target.checked;
-                const hint = document.getElementById('problems-hint');
-                if (hint) {
-                    hint.hidden = e.target.checked;
+                for (const id of ['problems-hint', 'notes-hint']) {
+                    const hint = document.getElementById(id);
+                    if (hint) {
+                        hint.hidden = e.target.checked;
+                    }
                 }
                 const colorControls = document.getElementById('source-map-color-controls');
                 if (colorControls) {
@@ -2520,9 +2522,12 @@ class GottpEditor {
             notesBadge.hidden = tabs.notes.length === 0;
             notesBadge.textContent = String(tabs.notes.length);
         }
-        const hint = $('problems-hint');
-        if (hint) {
-            hint.hidden = !!this.state.sourceMapsEnabled;
+        // Source maps off: neither tab's rows have input locations.
+        for (const id of ['problems-hint', 'notes-hint']) {
+            const hint = $(id);
+            if (hint) {
+                hint.hidden = !!this.state.sourceMapsEnabled;
+            }
         }
         const note = $('problems-note');
         if (note) {
@@ -2779,15 +2784,17 @@ class GottpEditor {
      */
     updateStatusBar() {
         const $ = id => document.getElementById(id);
+        const tabs = EditorProblems.splitProblems(this.problems);
+        // Both buttons open showProblems' tab, and their titles say which.
+        const shows = this.statusBarTab() === 'notes' ? 'the notes' : 'the problems';
         const verdict = $('status-verdict');
         if (verdict) {
             const v = this.libraryVerdict;
             verdict.hidden = !v;
             verdict.className = 'status-item status-button' + (v ? ` status-${v.kind}` : '');
             verdict.textContent = v ? `● ${v.text}${v.note ? ` (${v.note.short})` : ''}` : '';
-            verdict.title = v ? `${v.text}: show the problems${v.note ? `\n${v.note.text}` : ''}` : '';
+            verdict.title = v ? `${v.text}: show ${shows}${v.note ? `\n${v.note.text}` : ''}` : '';
         }
-        const tabs = EditorProblems.splitProblems(this.problems);
         const counts = EditorProblems.problemCounts(tabs.problems);
         const n = tabs.problems.length;
         const k = tabs.notes.length;
@@ -2795,6 +2802,7 @@ class GottpEditor {
         if (problems) {
             // The notes passed: they never colour it.
             problems.className = 'status-item status-button' + (counts.errors ? ' status-error' : n ? ' status-warning' : '');
+            problems.title = `Show ${shows}`;
             problems.textContent = (n === 0 ? 'No problems' : `● ${n} problem${n === 1 ? '' : 's'}`) + (k ? `, ${k} note${k === 1 ? '' : 's'}` : '');
         }
         const inputs = $('status-inputs');
@@ -3290,11 +3298,13 @@ class GottpEditor {
      */
     showProblems(tab) {
         this.expandPane('output');
-        if (tab !== 'problems' && tab !== 'notes') {
-            const tabs = EditorProblems.splitProblems(this.problems);
-            tab = tabs.problems.length === 0 && tabs.notes.length > 0 ? 'notes' : 'problems';
-        }
-        this.outputTabs.select(tab);
+        this.outputTabs.select(tab === 'problems' || tab === 'notes' ? tab : this.statusBarTab());
+    }
+
+    /** statusBarTab is the tab the status bar opens: Problems, or Notes when there are notes and no problems. */
+    statusBarTab() {
+        const tabs = EditorProblems.splitProblems(this.problems);
+        return tabs.problems.length === 0 && tabs.notes.length > 0 ? 'notes' : 'problems';
     }
 
     expandPane(id) {
