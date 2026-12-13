@@ -1380,9 +1380,9 @@ const (
 	sys777  = "<group name=\"system\" yang=\"c7:system\">\nhost {{ name }}\n"
 )
 
-// arr777 is the finding that entry k of list at a results key holds an
-// array, saved by the unbound group g, at line ln.
-func arr777(key, list, k, g, item string, ln int) string {
+// arrayFinding is #752's finding that entry k of list at results key key
+// holds an array, saved by the unbound group g, at line ln (#777, #808).
+func arrayFinding(key, list, k, g, item string, ln int) string {
 	return "E " + key + " " + list + " Field '" + list + "' entry '" + k + "' has an array, expected an object" + item + "; saved by group '" + g + "' (unbound) @Default_Input:" + strconv.Itoa(ln)
 }
 
@@ -1395,17 +1395,17 @@ func TestYANGCountTwoKeyStarChildren777(t *testing.T) {
 	run777(t, []klCase{
 		// The single-key form, as #776 left it.
 		{"one key: two entries", one, "host r1\n b 5\n c 5\n", []string{
-			arr777("system", "mport", "1", "mport.1*", " in item 0", 2), arr777("system", "mport", "2", "mport.2*", " in item 0", 3)}},
-		{"one key: one entry", one, "host r1\n b 5\n", []string{arr777("system", "mport", "1", "mport.1*", " in item 0", 2)}},
+			arrayFinding("system", "mport", "1", "mport.1*", " in item 0", 2), arrayFinding("system", "mport", "2", "mport.2*", " in item 0", 3)}},
+		{"one key: one entry", one, "host r1\n b 5\n", []string{arrayFinding("system", "mport", "1", "mport.1*", " in item 0", 2)}},
 		// The issue: no false count, key-missing or '1' not defined.
 		{"two keys: two entries", two, "host r1\n b 5\n c 5\n", []string{
-			arr777("pair", "two", "1.x", "two.1.x*", " in item 0", 2), arr777("pair", "two", "1.y", "two.1.y*", " in item 0", 3)}},
-		{"two keys: one entry", two, "host r1\n b 5\n", []string{arr777("pair", "two", "1.x", "two.1.x*", " in item 0", 2)}},
-		{"two keys: a variable first key", dyn, "host r1\n b 1 5\n", []string{arr777("pair", "two", "1.x", "two.{{ a }}.x*", " in item 0", 2)}},
+			arrayFinding("pair", "two", "1.x", "two.1.x*", " in item 0", 2), arrayFinding("pair", "two", "1.y", "two.1.y*", " in item 0", 3)}},
+		{"two keys: one entry", two, "host r1\n b 5\n", []string{arrayFinding("pair", "two", "1.x", "two.1.x*", " in item 0", 2)}},
+		{"two keys: a variable first key", dyn, "host r1\n b 1 5\n", []string{arrayFinding("pair", "two", "1.x", "two.{{ a }}.x*", " in item 0", 2)}},
 		// #808: the record is checked as the entry it is, its key 300
 		// (captured at line 2) out of a's range.
 		{"two keys: a bad variable first key", dyn, "host r1\n b 300 5\n", []string{
-			arr777("pair", "two", "300.x", "two.{{ a }}.x*", " in item 0", 2), "E pair a Field 'a' value is out of range in item 0 @Default_Input:2"}},
+			arrayFinding("pair", "two", "300.x", "two.{{ a }}.x*", " in item 0", 2), "E pair a Field 'a' value is out of range in item 0 @Default_Input:2"}},
 		{"two keys: per_template", perTemplate777(two), gottp.Inputs{"a": "host r1\n b 5\n c 5\n", "b": "none\n"}, []string{
 			"E pair two Field 'two' entry '1.x' has an array, expected an object in item 0; saved by group 'two.1.x*' (unbound) @a:2",
 			"E pair two Field 'two' entry '1.y' has an array, expected an object in item 0; saved by group 'two.1.y*' (unbound) @a:3"}},
@@ -1436,16 +1436,16 @@ func TestYANGCountTwoKeyStarBesideBound777(t *testing.T) {
 		return "E " + key + " " + list + " Field '" + list + "' has at least 4 entries, more than max-elements 3 @:0"
 	}
 	run777(t, []klCase{
-		{"one key: an object beside", one, "host r1\nb 5\nd 2 5\n", []string{arr777("system", "mport", "1", "system.mport.1*", "", 2)}},
+		{"one key: an object beside", one, "host r1\nb 5\nd 2 5\n", []string{arrayFinding("system", "mport", "1", "system.mport.1*", "", 2)}},
 		{"one key: too many", one, "host r1\nb 5\nd 2 5\nd 3 5\nd 4 5\nd 5 5\n", []string{
-			arr777("system", "mport", "1", "system.mport.1*", "", 2), atLeast("system.mport.{{ id }}", "mport")}},
+			arrayFinding("system", "mport", "1", "system.mport.1*", "", 2), atLeast("system.mport.{{ id }}", "mport")}},
 		// The issue: base gave a false 1-entry count and '1' not defined,
 		// and no count of the five entries.
-		{"two keys: an object beside", two, "host r1\nb 5\nd 2 y 5\n", []string{arr777("pair", "two", "1.x", "pair.two.1.x*", "", 2)}},
+		{"two keys: an object beside", two, "host r1\nb 5\nd 2 y 5\n", []string{arrayFinding("pair", "two", "1.x", "pair.two.1.x*", "", 2)}},
 		{"two keys: too many", two, "host r1\nb 5\nd 2 y 5\nd 3 y 5\nd 4 y 5\nd 5 y 5\n", []string{
-			arr777("pair", "two", "1.x", "pair.two.1.x*", "", 2), atLeast("pair.two.{{ a }}.{{ c }}", "two")}},
+			arrayFinding("pair", "two", "1.x", "pair.two.1.x*", "", 2), atLeast("pair.two.{{ a }}.{{ c }}", "two")}},
 		{"two keys: a bad value beside", two, "host r1\nb 5\nd 2 y 99999\n", []string{
-			arr777("pair", "two", "1.x", "pair.two.1.x*", "", 2), "E pair.two.{{ a }}.{{ c }} v Field 'v' value is out of range in item 0 @Default_Input:3"}},
+			arrayFinding("pair", "two", "1.x", "pair.two.1.x*", "", 2), "E pair.two.{{ a }}.{{ c }} v Field 'v' value is out of range in item 0 @Default_Input:3"}},
 		{"two keys: per_input", two, gottp.Inputs{"a": "host r1\nb 5\nd 2 y 5\nd 3 y 5\nd 4 y 5\nd 5 y 5\n", "b": "host r2\nb 5\nd 2 y 5\n"}, []string{
 			"E pair two Field 'two' entry '1.x' has an array, expected an object; saved by group 'pair.two.1.x*' (unbound) @a:2",
 			"E pair two Field 'two' entry '1.x' has an array, expected an object; saved by group 'pair.two.1.x*' (unbound) @b:2",
@@ -1472,7 +1472,7 @@ func TestYANGCountUnboundStarElsewhere777(t *testing.T) {
 	same := star + "\n" + dyn
 	xPre := strings.ReplaceAll(same, "system.", "x.")
 	other := star + "\n" + strings.ReplaceAll(dyn, "system.", "x.")
-	nine := func(g string) string { return arr777("system", "mport", "9", g, "", 2) }
+	nine := func(g string) string { return arrayFinding("system", "mport", "9", g, "", 2) }
 	run777(t, []klCase{
 		// Under bound children: base read the map as one entry (a false
 		// 1-entry count, '9' and '1' not defined, id missing) and lost the
@@ -1494,7 +1494,7 @@ func TestYANGCountUnboundStarElsewhere777(t *testing.T) {
 		// Below a bound system, no list group bound: base gave a false
 		// 1-entry count, '1' not defined and id missing.
 		{"below a bound node", below, "host r1\nb 1 5\nc 2 5\n", []string{
-			arr777("system", "mport", "1", "system.mport.1*", "", 2), arr777("system", "mport", "2", "system.mport.2*", "", 3)}},
+			arrayFinding("system", "mport", "1", "system.mport.1*", "", 2), arrayFinding("system", "mport", "2", "system.mport.2*", "", 3)}},
 		{"below a bound node, no '*': valid", strings.ReplaceAll(below, "*\"", "\""), "host r1\nb 1 5\nc 2 5\n", nil},
 		{"below a bound node, no '*': too few", strings.ReplaceAll(below, "*\"", "\""), "host r1\nb 1 5\n",
 			[]string{"E system mport Field 'mport' has 1 entry, fewer than min-elements 2 @:0"}},

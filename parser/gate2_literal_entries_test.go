@@ -18,16 +18,7 @@ var leSchema = strings.Replace(klSchema, "      container lim { leaf b { type in
 
 func leGate2(t *testing.T, tmpl, sample string) []string {
 	t.Helper()
-	res := gate2(t, fixture{template: tmpl, schema: leSchema, samples: map[string]string{"a": sample}})
-	var out []string
-	for _, f := range res.Failures {
-		if v := f.Validation; v != nil {
-			out = append(out, v.Message+"@"+string(rune('0'+v.Line)))
-			continue
-		}
-		out = append(out, f.Rule+": "+f.Message)
-	}
-	return out
+	return gate2Messages(t, leSchema, tmpl, sample)
 }
 
 func TestGate2LiteralEntries773(t *testing.T) {
@@ -287,16 +278,7 @@ var l803Schema = strings.Replace(leSchema, `        container cfg { leaf q { typ
 
 func l803Gate2(t *testing.T, tmpl, sample string) []string {
 	t.Helper()
-	res := gate2(t, fixture{template: tmpl, schema: l803Schema, samples: map[string]string{"a": sample}})
-	var out []string
-	for _, f := range res.Failures {
-		if v := f.Validation; v != nil {
-			out = append(out, v.Message+"@"+string(rune('0'+v.Line)))
-			continue
-		}
-		out = append(out, f.Rule+": "+f.Message)
-	}
-	return out
+	return gate2Messages(t, l803Schema, tmpl, sample)
 }
 
 func TestGate2LiteralEntries803(t *testing.T) {

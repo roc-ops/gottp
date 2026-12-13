@@ -442,12 +442,6 @@ const (
 	pair808 = "<group name=\"pair\" yang=\"c8:pair\">\nhost {{ name }}\n"
 )
 
-// arr808 is #752's finding that entry k of list at results key key holds
-// an array, saved by the unbound group g, at line ln.
-func arr808(key, list, k, g, item string, ln int) string {
-	return "E " + key + " " + list + " Field '" + list + "' entry '" + k + "' has an array, expected an object" + item + "; saved by group '" + g + "' (unbound) @Default_Input:" + strconv.Itoa(ln)
-}
-
 // Item 1: the records of an unbound mport.1* under a bound system, and of
 // two.1.x* under a bound pair, are checked as the entries they are.
 func TestYANGListRecordsAtKey808(t *testing.T) {
@@ -458,8 +452,8 @@ func TestYANGListRecordsAtKey808(t *testing.T) {
 	top := sys808 + "</group>\n<group name=\"system.mport.1*\">\nb {{ v | to_int }} {{ m }}\n</group>"
 	two := pair808 + "<group name=\"two.1.x*\">\n b {{ v | to_int }}\n</group>\n</group>"
 	twoHeld := pair808 + "<group name=\"two.1.x*\">\n b {{ a | to_int }} {{ c }} {{ v | to_int }}\n</group>\n</group>"
-	arr1 := arr808("system", "mport", "1", "mport.1*", " in item 0", 2)
-	arr2 := arr808("pair", "two", "1.x", "two.1.x*", " in item 0", 2)
+	arr1 := arrayFinding("system", "mport", "1", "mport.1*", " in item 0", 2)
+	arr2 := arrayFinding("pair", "two", "1.x", "two.1.x*", " in item 0", 2)
 	run808(t, []klCase{
 		// Valid records: #752's array finding alone.
 		{"one key: valid", one, "host r1\n b 5 x\n", []string{arr1}},
@@ -479,14 +473,14 @@ func TestYANGListRecordsAtKey808(t *testing.T) {
 			"W system mport List 'mport' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry '1' repeats entry '1', id=1 in item 0); YANG requires them to differ; saved by group 'mport.1*' (unbound) @Default_Input:3"}},
 		{"one key: a mandatory leaf missing", noM, "host r1\n b 5\n", []string{arr1, "E system m Required field 'mport/m' is missing in item 0 @:0"}},
 		// A variable key followed by one '*'.
-		{"a variable key: valid", dyn, "host r1\n b 1 5 x\n", []string{arr808("system", "mport", "1", "mport.{{ id }}*", " in item 0", 2)}},
-		{"a variable key: a bad value", dyn, "host r1\n b 1 99999 x\n", []string{arr808("system", "mport", "1", "mport.{{ id }}*", " in item 0", 2),
+		{"a variable key: valid", dyn, "host r1\n b 1 5 x\n", []string{arrayFinding("system", "mport", "1", "mport.{{ id }}*", " in item 0", 2)}},
+		{"a variable key: a bad value", dyn, "host r1\n b 1 99999 x\n", []string{arrayFinding("system", "mport", "1", "mport.{{ id }}*", " in item 0", 2),
 			"E system v Field 'v' value is out of range in item 0 @Default_Input:2"}},
-		{"a variable key: a bad key", dyn, "host r1\n b 250 5 x\n", []string{arr808("system", "mport", "250", "mport.{{ id }}*", " in item 0", 2),
+		{"a variable key: a bad key", dyn, "host r1\n b 250 5 x\n", []string{arrayFinding("system", "mport", "250", "mport.{{ id }}*", " in item 0", 2),
 			"E system id Field 'id' value is out of range in item 0 @Default_Input:2"}},
 		// A top unbound group below the bound system.
-		{"top: valid", top, "host r1\nb 5 x\n", []string{arr808("system", "mport", "1", "system.mport.1*", "", 2)}},
-		{"top: a bad value", top, "host r1\nb 99999 x\n", []string{arr808("system", "mport", "1", "system.mport.1*", "", 2),
+		{"top: valid", top, "host r1\nb 5 x\n", []string{arrayFinding("system", "mport", "1", "system.mport.1*", "", 2)}},
+		{"top: a bad value", top, "host r1\nb 99999 x\n", []string{arrayFinding("system", "mport", "1", "system.mport.1*", "", 2),
 			"E system v Field 'v' value is out of range in item 0 @Default_Input:2"}},
 		// Two keys.
 		{"two keys: valid", two, "host r1\n b 5\n", []string{arr2}},
@@ -524,7 +518,7 @@ func TestYANGListRecordsRepeatPlace808(t *testing.T) {
 	one := sys808 + "<group name=\"mport.1*\">\n b {{ v | to_int }} {{ m }}\n</group>\n</group>"
 	twoHeld := pair808 + "<group name=\"two.1.x*\">\n b {{ a | to_int }} {{ c }} {{ v | to_int }}\n</group>\n</group>"
 	dynN := sys808 + "<group name=\"mport.{{ n }}*\">\n b {{ n | to_int }} {{ v | to_int }} {{ m }}\n</group>\n</group>"
-	arr1 := arr808("system", "mport", "1", "mport.1*", " in item 0", 2)
+	arr1 := arrayFinding("system", "mport", "1", "mport.1*", " in item 0", 2)
 	rep := func(n, first, saver, at string) string {
 		e := "entry that repeats"
 		if n != "1" {
@@ -542,12 +536,12 @@ func TestYANGListRecordsRepeatPlace808(t *testing.T) {
 			rep("1", "id=1", "mport.1*", ":0")}},
 		{"both agree: the repeat at the line of its key", held, "host r1\n b 1 5 x\n b 1 5 y\n", []string{arr1,
 			rep("1", "id=1", "mport.1*", "Default_Input:3")}},
-		{"two keys, one disagrees: the repeat at no line", twoHeld, "host r1\n b 1 x 5\n b 2 y 5\n", []string{arr808("pair", "two", "1.x", "two.1.x*", " in item 0", 2),
+		{"two keys, one disagrees: the repeat at no line", twoHeld, "host r1\n b 1 x 5\n b 2 y 5\n", []string{arrayFinding("pair", "two", "1.x", "two.1.x*", " in item 0", 2),
 			"E pair a List key 'a' is '2', but the path segment '1' keys this entry in the output @Default_Input:3",
 			"E pair c List key 'c' is 'y', but the path segment 'x' keys this entry in the output @Default_Input:3",
 			"W pair two List 'two' has 1 entry that repeats the key (a c) of an earlier entry of the same list (first: entry '1.x' repeats entry '1.x', a=1, c=\"x\" in item 0); YANG requires them to differ; saved by group 'two.1.x*' (unbound) @:0"}},
 		{"three records: the saver named", one, "host r1\n b 5 x\n b 6 y\n b 7 z\n", []string{arr1, rep("2", "id=1", "mport.1*", ":0")}},
-		{"a variable key: a bad key at its line", dynN, "host r1\n b 250 5 x\n", []string{arr808("system", "mport", "250", "mport.{{ n }}*", " in item 0", 2),
+		{"a variable key: a bad key at its line", dynN, "host r1\n b 250 5 x\n", []string{arrayFinding("system", "mport", "250", "mport.{{ n }}*", " in item 0", 2),
 			"E system id Field 'id' value is out of range in item 0 @Default_Input:2"}},
 	})
 }
@@ -566,7 +560,7 @@ func TestYANGListRecordsRound2_808(t *testing.T) {
 	rep := func(key, at string) string {
 		return "W " + key + " mport List 'mport' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry '3' repeats entry '03', id=3); YANG requires them to differ @" + at
 	}
-	upArr := arr808("system", "mport", "{{ n | upper }}", "mport.{{ n | upper }}*", " in item 0", 2)
+	upArr := arrayFinding("system", "mport", "{{ n | upper }}", "mport.{{ n | upper }}*", " in item 0", 2)
 	run808(t, []klCase{
 		{"N2: top", top, "d 03 3 5 x\nd 3 9 5 y\n", []string{
 			"E system.mport.{{ n }} id List key 'id' is '9', but the path segment '3' keys this entry in the output @Default_Input:2",
@@ -598,13 +592,13 @@ func TestYANGListRecordsNestedList808(t *testing.T) {
 		full = "{{ x }} {{ q }} {{ r | to_int }}"
 		noQ  = "{{ x }} {{ r | to_int }}"
 	)
-	arr := arr808("system", "mport", "1", "mport.1*", " in item 0", 2)
-	arrN := arr808("system", "mport", "1", "mport.{{ n }}*", " in item 0", 2)
+	arr := arrayFinding("system", "mport", "1", "mport.1*", " in item 0", 2)
+	arrN := arrayFinding("system", "mport", "1", "mport.{{ n }}*", " in item 0", 2)
 	badR := "E system r Field 'r' value is out of range in item 0 @Default_Input:3"
 	badS := "E system s Field 's' value is out of range in item 0 @Default_Input:3"
 	noQs := "E system q Required field 'mport/sub/q' is missing in item 0 @:0"
 	subArr := func(k, g string, ln int) string {
-		return arr808("system", "sub", k, g, " in item 0", ln)
+		return arrayFinding("system", "sub", k, g, " in item 0", ln)
 	}
 	up := "sub.{{ x | upper }}*"
 	upArr := subArr("{{ x | upper }}", up, 3)
@@ -710,19 +704,19 @@ func TestYANGBadKeyOfStarEntry808(t *testing.T) {
 	idOut := "E system id Field 'id' value is out of range in item 0 @:0"
 	cPat := "E pair c Field 'c' value \"9\" does not match pattern '[a-z].*' in item 0 @:0"
 	run808(t, []klCase{
-		{"nested", nested, "host r1\n b 5 x\n", []string{arr808("system", "mport", "300", "mport.300*", " in item 0", 2), idOut}},
-		{"nested, two records: the key once", nested, "host r1\n b 5 x\n b 6 y\n", []string{arr808("system", "mport", "300", "mport.300*", " in item 0", 2), idOut,
+		{"nested", nested, "host r1\n b 5 x\n", []string{arrayFinding("system", "mport", "300", "mport.300*", " in item 0", 2), idOut}},
+		{"nested, two records: the key once", nested, "host r1\n b 5 x\n b 6 y\n", []string{arrayFinding("system", "mport", "300", "mport.300*", " in item 0", 2), idOut,
 			"W system mport List 'mport' has 1 entry that repeats the key (id) of an earlier entry of the same list (first: entry '300' repeats entry '300', id=300 in item 0); YANG requires them to differ; saved by group 'mport.300*' (unbound) @:0"}},
-		{"nested: a good key", strings.ReplaceAll(nested, "300", "3"), "host r1\n b 5 x\n", []string{arr808("system", "mport", "3", "mport.3*", " in item 0", 2)}},
-		{"top", top, "host r1\nb 5 x\n", []string{arr808("system", "mport", "300", "system.mport.300*", "", 2), idOut}},
-		{"top: a good key", strings.ReplaceAll(top, "300", "3"), "host r1\nb 5 x\n", []string{arr808("system", "mport", "3", "system.mport.3*", "", 2)}},
-		{"two keys", two, "host r1\n b 5\n", []string{arr808("pair", "two", "1.9", "two.1.9*", " in item 0", 2), cPat}},
-		{"two keys, two groups: the key once", twoTwice, "host r1\n b 5\n c 6\n", []string{arr808("pair", "two", "1.9", "two.1.9*", " in item 0", 2), cPat,
+		{"nested: a good key", strings.ReplaceAll(nested, "300", "3"), "host r1\n b 5 x\n", []string{arrayFinding("system", "mport", "3", "mport.3*", " in item 0", 2)}},
+		{"top", top, "host r1\nb 5 x\n", []string{arrayFinding("system", "mport", "300", "system.mport.300*", "", 2), idOut}},
+		{"top: a good key", strings.ReplaceAll(top, "300", "3"), "host r1\nb 5 x\n", []string{arrayFinding("system", "mport", "3", "system.mport.3*", "", 2)}},
+		{"two keys", two, "host r1\n b 5\n", []string{arrayFinding("pair", "two", "1.9", "two.1.9*", " in item 0", 2), cPat}},
+		{"two keys, two groups: the key once", twoTwice, "host r1\n b 5\n c 6\n", []string{arrayFinding("pair", "two", "1.9", "two.1.9*", " in item 0", 2), cPat,
 			"W pair two List 'two' has 1 entry that repeats the key (a c) of an earlier entry of the same list (first: entry '1.9' repeats entry '1.9', a=1, c=\"9\" in item 0); YANG requires them to differ; saved by group 'two.1.9*' (unbound) @:0"}},
 		// Beside a bound system.mport.{{ id }}: #805 reported it already;
 		// that finding stays, and the bound system's check says it too.
 		{"beside a bound list group", beside, "host r1\nb 5 x\nd 1 5 x\n", []string{
-			arr808("system", "mport", "300", "system.mport.300*", "", 2),
+			arrayFinding("system", "mport", "300", "system.mport.300*", "", 2),
 			"E system id Field 'id' value is out of range in item 1 @:0",
 			"E system.mport.{{ id }} id Field 'id' value is out of range in item 0; at 'system.mport.300' in the output of input 'Default_Input', saved by group 'system.mport.300*' (unbound) @:0"}},
 		{"per_input", nested, gottp.Inputs{"a": "host r1\n b 5 x\n", "b": "none\n"}, []string{
@@ -792,7 +786,7 @@ func TestYANGNullBeforeLiteralEntry808(t *testing.T) {
 		{"top: too many", four, "host r1\nb 5 x\nc 5 y\nd 5 x\ne 5 x\n", []string{"E system mport Field 'mport' has 4 entries, more than max-elements 3 @:0"}},
 		{"nested: valid", nested, "host r1\n b 5 x\n c 5 y\n", nil},
 		{"nested: a bad value", nested, "host r1\n b 5 x\n c 99999 y\n", []string{"E system v Field 'v' value is out of range in item 1 @Default_Input:3"}},
-		{"'*'", star, "host r1\nb 99999 x\n", []string{arr808("system", "mport", "1", "system._.mport.1*", "", 2),
+		{"'*'", star, "host r1\nb 99999 x\n", []string{arrayFinding("system", "mport", "1", "system._.mport.1*", "", 2),
 			"E system v Field 'v' value is out of range in item 0 @Default_Input:2"}},
 		{"'**': valid", top("1**", "2**"), "host r1\nb 5 x\nc 5 y\n", nil},
 		{"per_input", top("1", "2"), gottp.Inputs{"a": "host r1\nb 5 x\nc 5 y\n", "b": "host r2\nb 5 x\nc 99999 y\n"}, []string{

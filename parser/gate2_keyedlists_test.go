@@ -19,9 +19,12 @@ var klSchema = strings.Replace(dkSchema, "    container limits {", `    containe
     }
     container limits {`, 1)
 
-func klGate2(t *testing.T, tmpl, sample string) []string {
+// gate2Messages is the failures of tmpl over sample against schema, each
+// a validation message at its line (message@line) or a rule and its
+// message.
+func gate2Messages(t *testing.T, schema, tmpl, sample string) []string {
 	t.Helper()
-	res := gate2(t, fixture{template: tmpl, schema: klSchema, samples: map[string]string{"a": sample}})
+	res := gate2(t, fixture{template: tmpl, schema: schema, samples: map[string]string{"a": sample}})
 	var out []string
 	for _, f := range res.Failures {
 		if v := f.Validation; v != nil {
@@ -31,6 +34,11 @@ func klGate2(t *testing.T, tmpl, sample string) []string {
 		out = append(out, f.Rule+": "+f.Message)
 	}
 	return out
+}
+
+func klGate2(t *testing.T, tmpl, sample string) []string {
+	t.Helper()
+	return gate2Messages(t, klSchema, tmpl, sample)
 }
 
 func TestGate2KeyedLists(t *testing.T) {
