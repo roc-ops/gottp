@@ -117,6 +117,9 @@ func TestYANGDynKeysPerTemplate(t *testing.T) {
 // The keys are read back once per entry: the time grows linearly with
 // the entries.
 func TestYANGDynKeysScaleLinearly(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing-sensitive; skipped in -short mode")
+	}
 	run := func(n int) time.Duration {
 		var b strings.Builder
 		for i := 0; i < n; i++ {
