@@ -456,7 +456,7 @@ func (t *treeRun) finish(inputLen int) (interface{}, []yangJob, error) {
 	}
 	for i := range t.matches {
 		m := &t.matches[i]
-		if err := asm.add(asmMatch{idx: i, group: m.group, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result, order: m.order}); err != nil {
+		if err := asm.add(asmMatch{idx: i, group: m.group, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result, order: m.order, colReject: m.colReject}); err != nil {
 			return nil, nil, err
 		}
 	}

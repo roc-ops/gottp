@@ -1081,6 +1081,8 @@ type patternMatch struct {
 	// function added a field (extractMatchTTP); nil otherwise.
 	order []string
 	sm    *smMatchInfo // submatch indices, for the source map; nil when it is off
+	// colReject: result is nil because the column check failed (#840).
+	colReject bool
 }
 
 // groupFinish is the second half of parsing a top group: assembling the
@@ -1329,7 +1331,7 @@ func (r *Runtime) finishFlatMatches(group *compiler.CompiledGroup, inputData str
 	asm.allOrder = r.keyOrder != nil
 	asm.trackDropped = obs != nil && obs.detail
 	for i, m := range allMatches {
-		if err := asm.add(asmMatch{idx: i, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result, order: m.order}); err != nil {
+		if err := asm.add(asmMatch{idx: i, pattern: m.patternIdx, start: m.spanStart, end: m.spanEnd, result: m.result, order: m.order, colReject: m.colReject}); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -1662,6 +1664,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 				result:     result,
 				order:      order,
 				sm:         info,
+				colReject:  cm.colRejected(result),
 			})
 		}
 		return dst
@@ -1715,6 +1718,7 @@ func (r *Runtime) matchPattern(group *compiler.CompiledGroup, patternIdx, groupI
 			result:     result,
 			order:      order,
 			sm:         info,
+			colReject:  cm.colRejected(result),
 		})
 	}
 	return dst
@@ -2010,12 +2014,13 @@ func (r *Runtime) parseGroupStream(
 			}
 			inflight = result
 			err := asm.add(asmMatch{
-				idx:     matchIdx,
-				pattern: patternIdx,
-				start:   lineStartOffset,
-				end:     lineEnd,
-				result:  result,
-				order:   order,
+				idx:       matchIdx,
+				pattern:   patternIdx,
+				start:     lineStartOffset,
+				end:       lineEnd,
+				result:    result,
+				order:     order,
+				colReject: cm.colRejected(result),
 			})
 			inflight = nil
 			if err != nil {
