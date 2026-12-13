@@ -671,10 +671,10 @@ func TestGate1Deterministic(t *testing.T) {
 }
 
 func TestAllowlistVersions(t *testing.T) {
-	if got := parser.AllowlistVersions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5}) {
-		t.Fatalf("AllowlistVersions() = %v, want [1 2 3 4 5]", got)
+	if got := parser.AllowlistVersions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5, 6}) {
+		t.Fatalf("AllowlistVersions() = %v, want [1 2 3 4 5 6]", got)
 	}
-	if parser.LatestAllowlistVersion() != 5 {
+	if parser.LatestAllowlistVersion() != 6 {
 		t.Fatalf("LatestAllowlistVersion() = %d", parser.LatestAllowlistVersion())
 	}
 	v1, err := parser.TemplateAllowlist(1)
