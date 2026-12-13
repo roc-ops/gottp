@@ -427,6 +427,12 @@ gottp ports Cerberus 1.3.8, the version TTP 0.10.1's `full` extra installs, so t
 - **Python TTP 0.10.1:** has no parse-time variables; `add_vars` after `add_template` doesn't bring the chain in either. With the native API, pass such variables in `CompileOptions.Vars`, which the template is compiled with (#372).
 - **Test status:** `TestMatchChainParserVars`, `TestCompileOptionsVars`.
 
+### A match variable's `chain()` naming a variable that holds no string or list of strings (#843)
+- **gottp:** a `chain("v")` whose variable `v` holds a number, a bool or a dict (`v = 5`, `v = True`, `v = {"x": 1}`) is dropped, and so is an item of a list value that isn't a string (`v = ["upper", 5]`); the match is kept, with the functions written beside the `chain()`, and the compile warns, naming the variable. A tuple value (`v = ("upper", "strip")`) is applied as a list, with no warning: its functions run.
+- **Python TTP 0.10.1:** fails to load the template: `UnboundLocalError` in `extract_chain` for the value, `AttributeError: 'int' object has no attribute 'split'` for the list item, and `UnboundLocalError` for a tuple too. A missing variable, or one whose value is `None`, at any depth of nested `chain()`s, is the same in both: TTP logs `chain var 'v' not found` and keeps the match, and gottp warns.
+- **Why:** owner decision on #843: a `chain()` gottp can't resolve keeps the match and warns, as TTP does for a missing variable; a template that loaded before still loads.
+- **Test status:** `TestMatchChainUnreadableVariable`, `TestMatchChainTupleVariable`, `TestMatchChainVariableWarning` (`internal/compiler`); `TestChainVariableNotFound` compares the missing and `None` cases with Python TTP.
+
 ## Function arguments and type methods
 
 ### Unquoted words Python TTP can't evaluate (gottp extension)
