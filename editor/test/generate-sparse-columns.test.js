@@ -477,13 +477,25 @@ test('a dense table with a column between, every column filled, passes as on bas
 }));
 
 test('one sparse column with a column between passes as on base (#815 guard)', withEngine(async (t, bridge) => {
-    for (const cols of [MID2, MID1]) {
-        const a = table('a', cols, [['e0a', { 'RX-PKTS': '12', MTU: '1500', 'TX-PKTS': '5' }, 'up'], ['e0b', { 'RX-PKTS': '40', MTU: '9000' }, 'down']]);
-        const b = table('b', cols, [['e1a', { 'RX-PKTS': '1', MTU: '1500', 'TX-PKTS': '7' }, 'up'], ['e1b', { 'RX-PKTS': '2', MTU: '9000' }, 'down']]);
-        const { r, truth, fail } = await run(bridge, [a, b]);
-        assert.equal(r.gate1.passed, true, fail);
-        assert.deepEqual(wrongValues(r, truth), [], fail);
-    }
+    // (MID1, "MTU TX-PKTS" one space apart, is #846 item 2: one name,
+    // mtu_tx_pkts, reads both columns ("1500 5"), and an unseen row with
+    // RX-PKTS empty reads its MTU as rx_pkts. It fails gate 1 since
+    // generate-core/45, below.)
+    const cols = MID2;
+    const a = table('a', cols, [['e0a', { 'RX-PKTS': '12', MTU: '1500', 'TX-PKTS': '5' }, 'up'], ['e0b', { 'RX-PKTS': '40', MTU: '9000' }, 'down']]);
+    const b = table('b', cols, [['e1a', { 'RX-PKTS': '1', MTU: '1500', 'TX-PKTS': '7' }, 'up'], ['e1b', { 'RX-PKTS': '2', MTU: '9000' }, 'down']]);
+    const { r, truth, fail } = await run(bridge, [a, b]);
+    assert.equal(r.gate1.passed, true, fail);
+    assert.deepEqual(wrongValues(r, truth), [], fail);
+}));
+
+test('one sparse column one space from the column before it, read as one name with it, fails gate 1 (#846 item 2)', withEngine(async (t, bridge) => {
+    const cols = MID1;
+    const a = table('a', cols, [['e0a', { 'RX-PKTS': '12', MTU: '1500', 'TX-PKTS': '5' }, 'up'], ['e0b', { 'RX-PKTS': '40', MTU: '9000' }, 'down']]);
+    const b = table('b', cols, [['e1a', { 'RX-PKTS': '1', MTU: '1500', 'TX-PKTS': '7' }, 'up'], ['e1b', { 'RX-PKTS': '2', MTU: '9000' }, 'down']]);
+    const { r, fail } = await run(bridge, [a, b]);
+    assert.equal(r.gate1.passed, false, fail);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
 }));
 
 test('a header word with nothing under it reads as on base (#815 guard)', withEngine(async (t, bridge) => {

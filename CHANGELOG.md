@@ -6,6 +6,12 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ### Fixed
 
+- **Generate: a header column the template's names hide no longer lets an unseen row pass with a wrong value (`generate-core/45`)** ([#846](https://github.com/roc-ops/gottp/issues/846) items 1 and 2, and the two shapes from #847's review). Three shapes passed gate 1 on the samples and then read an unseen row's value under another column's name:
+  - a header column no sample fills, whose name Generate leaves out (`TX-PKTS` in `NAME  RX-PKTS TX-PKTS  STATE` over `gxaa       50          down`): an unseen `gxac          45       down` read `rx_pkts` 45;
+  - a header name of several words that the samples fill only in part (`tx_pkts_state` over `up` under `STATE`, `rx_pkts_tx_pkts` over values under `TX-PKTS` only), or that holds two columns' values (`mtu_tx_pkts`): an unseen row's `MTU` or `RX-PKTS` value read under the other name;
+  - a sample's first data row taken as a second header line (`ethaa                    up` under `NAME     RX-PKTS TX-PKTS STATE`).
+
+  Such a table now gets `column()` checks, so an unseen value off its column is an unmatched line. Where it can't be pinned, its rows fail gate 1's `position-doubt`. This is decided by header and word positions only: a name word (`TX-PKTS`, joined by `-` or `_`) that no row has a word under, between two that rows do fill, or one merged into a neighbour's name. A header name of plain words filled under its last word only (`Configured Speed` over `50%`) is left as it was. Other templates are unchanged byte for byte: over the test inputs, the ntc-templates corpus and 1,100 random tables, 36 of 5,001 templates changed, all of these shapes. Still open from #846: multi-word cells that run under the next header (item 3, #816), `|` tables (item 4, #813), record order (item 5), and a name that runs into the next column's header (`e0a6576` under `NAME  RX-PKTS`).
 - **Generate: many copies of one table header across samples no longer take quadratic time** ([#858](https://github.com/roc-ops/gottp/issues/858)). A table header repeated through a long output (`Slot   Card   State   Mode` before each block, split across two samples) had each row tried against every copy when looking for a numbered header: 17 s at 8,000 blocks, now under 0.5 s. Each sample now keeps one copy of each header for that lookup. Templates are unchanged byte for byte (`generate-core/44` stays).
 
 ## [v0.5.0] - 2026-12-12
