@@ -6,6 +6,7 @@ import (
 	"testing/fstest"
 
 	"github.com/roc-ops/gottp/guard"
+	"github.com/roc-ops/gottp/parser"
 )
 
 // #862: a software version is exempt from the address rules (IPv4, IPv6)
@@ -366,5 +367,89 @@ func TestVersionNamesTiedToTheVersion(t *testing.T) {
 				t.Errorf("got %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// hiddenSecondAddress are versions that hold a second IPv4 address the
+// pattern layer doesn't count on its own: one run of four numbers right
+// after another (the dashed and dotted scans skip a group that follows a
+// number), or after an address the guard never flags (a documentation
+// address, a link-local, a mask). #862 round-2 review.
+var hiddenSecondAddress = []string{
+	"9-12-4-37-10-1-2-3",
+	"10-1-2-3-10-1-2-4",
+	"9-12-4-37-0-10-1-2-3",
+	"9.12.4.37.10.1.2.3",
+	"1.10.1.2.3",
+	"10.1.2.3.4",
+	"192.0.2.1-10.1.2.3",
+	"fe80::1-10.1.2.3",
+	"255.255.255.0-10.1.2.3",
+	"9.12.4.37-2",
+}
+
+// unflaggedName are hiddenSecondAddress versions whose dashed name the
+// pattern layer doesn't flag, before #862 too.
+var unflaggedName = map[string]bool{"192.0.2.1-10.1.2.3": true, "255.255.255.0-10.1.2.3": true}
+
+// oneAddressVersions are versions of one address that stay exempt.
+var oneAddressVersions = []string{
+	"9.12.4.37", "v9.12.4.37", "R9.12.4.37", "9.12.4.37-x", "fd00::1:2",
+	"::ffff:10.1.2.3", "rtr-10.1.2.3", "R10.1.2.3", "fd12:3456:789a:1:0:0:0:5",
+}
+
+// #862 round-2 review: a version that hides a second IPv4 address is not
+// a version token, so neither its fields nor the names made from it skip
+// the address rules: the version list's name and the parser's version
+// folder are flagged as on base.
+func TestVersionHidingASecondAddress(t *testing.T) {
+	files := func(v string) map[string]fstest.MapFS {
+		c := parser.CleanName(v)
+		return map[string]fstest.MapFS{
+			"version list": {"example-os/versions/" + c + ".yaml": {Data: []byte("software_version: \"" + v + "\"\n")}},
+			"version folder": {"example-os/" + c + "/show-arp/manifest.yaml": {Data: []byte(
+				"format_version: 1\nplatform: Example OS\nsoftware_version: \"" + v + "\"\ncommand: show arp\ncommand_stem: show-arp\n")}},
+		}
+	}
+	findings := func(f fstest.MapFS) (named, any bool) {
+		f["example-os/platform.yaml"] = &fstest.MapFile{Data: []byte("platform: Example OS\n")}
+		for _, x := range scan(t, f).Findings {
+			if x.Kind == guard.KindIPv4 || x.Kind == guard.KindIPv6 {
+				any = true
+				named = named || x.Line == 0
+			}
+		}
+		return named, any
+	}
+	for _, v := range hiddenSecondAddress {
+		if guard.VersionToken(v) {
+			t.Errorf("VersionToken(%q) = true", v)
+		}
+		if c := parser.CleanName(v); guard.VersionNameSkips(v, c) {
+			t.Errorf("VersionNameSkips(%q, %q) = true", v, c)
+		}
+		for what, f := range files(v) {
+			named, any := findings(f)
+			if !any {
+				t.Errorf("%s %q: not flagged", what, v)
+			}
+			// The pattern layer never flags the dashed names of these
+			// two (as on base): the first group is an address it
+			// ignores, and it skips the group after a number. Their
+			// software_version field is flagged, so the file blocks.
+			if !named && !unflaggedName[v] {
+				t.Errorf("%s %q: the name was not flagged", what, v)
+			}
+		}
+	}
+	for _, v := range append(oneAddressVersions, "9_12_4_37") {
+		if v != "9_12_4_37" && !guard.VersionToken(v) {
+			t.Errorf("VersionToken(%q) = false", v)
+		}
+		for what, f := range files(v) {
+			if _, any := findings(f); any {
+				t.Errorf("%s %q: flagged", what, v)
+			}
+		}
 	}
 }

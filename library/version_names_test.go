@@ -80,3 +80,30 @@ func ipFindings(t *testing.T, f fs.FS) []guard.Finding {
 	}
 	return out
 }
+
+// #862 round-2 review: a version that hides a second IPv4 address (one
+// run of four numbers after another, or after an address the guard never
+// flags) gets no exemption. The library's guard flags it, and neither the
+// zip export nor the schema bundle export ships it.
+func TestVersionHidingASecondAddressBlocksExports(t *testing.T) {
+	for _, v := range []string{
+		"9-12-4-37-10-1-2-3", "10-1-2-3-10-1-2-4", "9-12-4-37-0-10-1-2-3", "9.12.4.37.10.1.2.3",
+		"1.10.1.2.3", "10.1.2.3.4", "192.0.2.1-10.1.2.3", "fe80::1-10.1.2.3", "255.255.255.0-10.1.2.3", "9.12.4.37-2",
+	} {
+		t.Run(v, func(t *testing.T) {
+			f := bundleLibrary(t)
+			arpVariant(t, f, v, "age", "2026-11-25")
+			if got := ipFindings(t, f); len(got) == 0 {
+				t.Errorf("guard: no address flagged")
+			}
+			zr, err := library.ExportZip(f, nil)
+			if _, blocked := guard.IsBlocked(err); !blocked || zr == nil || zr.Passed || zr.Zip != nil {
+				t.Errorf("zip export: err %v", err)
+			}
+			br, err := exportBundle(f, exportOpts("example-os"))
+			if _, blocked := guard.IsBlocked(err); !blocked && (err != nil || br.Passed) {
+				t.Errorf("export bundle: err %v, passed %v", err, br != nil && br.Passed)
+			}
+		})
+	}
+}

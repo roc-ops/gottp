@@ -320,7 +320,7 @@ func TestNewParserRefusals(t *testing.T) {
 // rule (a MAC, an email, a host name) still refuses a version.
 func TestNewParserFourPartVersions(t *testing.T) {
 	tmpl := "<group name=\"x\">\n{{ x }}\n</group>\n"
-	for _, v := range []string{"9.12.4.37", "9-12-4-37", "9_12_4_37", "v9.12.4.37", "R9.12.4.37", "9.12.4.37-x", "fd00::1:2"} {
+	for _, v := range []string{"9.12.4.37", "9-12-4-37", "9_12_4_37", "v9.12.4.37", "R9.12.4.37", "9.12.4.37-x", "fd00::1:2", "::ffff:10.1.2.3", "rtr-10.1.2.3", "R10.1.2.3"} {
 		for name, o := range map[string]bridge.NewParserOptions{
 			"single": {Platform: "Other-OS", SoftwareVersion: v, Command: "show clock", Template: tmpl, Created: testAt},
 			"multi":  {Platform: "Other-OS", SoftwareVersion: v, Name: "clock with version", Inputs: map[string]string{"clock": "show clock", "version": "show version"}, Template: tmpl, Created: testAt},
@@ -351,6 +351,11 @@ func TestNewParserFourPartVersions(t *testing.T) {
 		// by the token's ends, a letter, '-' or '_'.
 		"9.12.4.37 mgmt 10.1.2.3": "ipv4", "mgmt at 10.1.2.3": "ipv4", "http://10.1.2.3/x": "ipv4", "a/10.1.2.3": "ipv4",
 		"10.1.2.3:22": "ipv4", "9.12.4.37-10.1.2.3": "ipv4", "(10.1.2.3)": "ipv4", "fd00::1:2/64": "ipv6",
+		// Round 2: a second IPv4 address the pattern layer doesn't count
+		// on its own, after a number or an address it never flags.
+		"9-12-4-37-10-1-2-3": "ipv4", "10-1-2-3-10-1-2-4": "ipv4", "9-12-4-37-0-10-1-2-3": "ipv4", "9.12.4.37.10.1.2.3": "ipv4",
+		"1.10.1.2.3": "ipv4", "10.1.2.3.4": "ipv4", "192.0.2.1-10.1.2.3": "ipv4", "fe80::1-10.1.2.3": "ipv4",
+		"255.255.255.0-10.1.2.3": "ipv4", "9.12.4.37-2": "ipv4",
 	} {
 		o := bridge.NewParserOptions{Platform: "Other-OS", SoftwareVersion: v, Command: "show clock", Template: tmpl}
 		w, resp := bridge.NewParser(files(t), o)

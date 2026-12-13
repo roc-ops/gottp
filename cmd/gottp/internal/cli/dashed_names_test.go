@@ -283,11 +283,15 @@ func TestFourPartVersionExemptionIsNarrow(t *testing.T) {
 func TestVersionNameCheckOneToken(t *testing.T) {
 	tmpl := sampleFile(t, "t.ttp", sTemplate)
 	root := newLibrary(t)
-	for _, v := range []string{"9.12.4.37 mgmt 10.1.2.3", "mgmt at 10.1.2.3", "http://10.1.2.3/x", "a/10.1.2.3", "10.1.2.3:22", "9.12.4.37-10.1.2.3", "(10.1.2.3)", "fd00::1:2/64"} {
+	for _, v := range []string{"9.12.4.37 mgmt 10.1.2.3", "mgmt at 10.1.2.3", "http://10.1.2.3/x", "a/10.1.2.3", "10.1.2.3:22", "9.12.4.37-10.1.2.3", "(10.1.2.3)", "fd00::1:2/64",
+		// Round 2: a second IPv4 address the pattern layer doesn't count
+		// on its own, after a number or an address it never flags.
+		"9-12-4-37-10-1-2-3", "10-1-2-3-10-1-2-4", "9-12-4-37-0-10-1-2-3", "9.12.4.37.10.1.2.3", "1.10.1.2.3", "10.1.2.3.4",
+		"192.0.2.1-10.1.2.3", "fe80::1-10.1.2.3", "255.255.255.0-10.1.2.3", "9.12.4.37-2"} {
 		before := treeSnapshot(t, root)
 		for _, dry := range [][]string{{"--dry-run"}, nil} {
 			r := run(t, root, append([]string{"parser", "new", "--platform", "Example OS", "--version", v, "--command", "show arp", "--template", tmpl}, dry...)...)
-			if r.code != 2 || !strings.Contains(r.stderr, "--version looks like an ip") || strings.Contains(r.stderr, "10.1.2.3") || strings.Contains(r.stderr, "10-1-2-3") {
+			if r.code != 2 || !strings.Contains(r.stderr, "--version looks like an ip") || strings.Contains(r.stderr, "10.1.2.3") || strings.Contains(r.stderr, "10-1-2-3") || strings.Contains(r.stderr, v) {
 				t.Errorf("--version %q %v: %+v", v, dry, r)
 			}
 		}
@@ -295,7 +299,7 @@ func TestVersionNameCheckOneToken(t *testing.T) {
 			t.Errorf("--version %q: a refusal wrote", v)
 		}
 	}
-	for _, v := range []string{"9.12.4.37", "v9.12.4.37", "fd00::1:2"} {
+	for _, v := range []string{"9.12.4.37", "v9.12.4.37", "R9.12.4.37", "9.12.4.37-x", "9_12_4_37", "fd00::1:2", "::ffff:10.1.2.3", "rtr-10.1.2.3", "R10.1.2.3"} {
 		root := newLibrary(t)
 		if r := run(t, root, "parser", "new", "--platform", "Example OS", "--version", v, "--command", "show arp", "--template", tmpl); r.code != 0 {
 			t.Errorf("--version %s: %+v", v, r)

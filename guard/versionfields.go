@@ -318,7 +318,24 @@ func versionLike(s string, none bool) bool {
 	if len(addrs) != 1 {
 		return false
 	}
+	// No second IPv4 address hides next to the one: the token, cleaned,
+	// holds at most one run of four octets. The pattern layer counts one
+	// address in 9-12-4-37-10-1-2-3, 9.12.4.37-2 or 1.10.1.2.3 (it skips a
+	// group that follows a number) and none for an address it never flags
+	// (192.0.2.1-10.1.2.3, fe80::1-10.1.2.3, 255.255.255.0-10.1.2.3).
+	// Only for an IPv4 hit: an IPv6 address's own groups can hold such a
+	// run (fd12-3456-789a-1-0-0-0-5).
+	labels := strings.Split(parser.CleanName(s), "-")
+	quads := 0
+	for i := 0; i+4 <= len(labels); i++ {
+		if octets(labels[i : i+4]) {
+			quads++
+		}
+	}
 	h := addrs[0]
+	if h.kind == KindIPv4 && quads > 1 {
+		return false
+	}
 	bound := func(r rune) bool { return r == '-' || r == '_' || unicode.IsLetter(r) }
 	if h.col > 0 {
 		if r, _ := utf8.DecodeLastRuneInString(s[:h.col]); !bound(r) {
