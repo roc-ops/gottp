@@ -165,6 +165,70 @@ B {{ y }}
 	}
 }
 
+// A child template's chain() doesn't see its parent's <vars> (#843): as in
+// Python TTP 0.10.1, it is dropped with a warning naming the variable and
+// the match is kept. The [[]] of #843 is the input, not the chain():
+// PythonParser.AddInput, like TTP's add_input, gives the data to the root
+// template only, so the child parses nothing, with or without the chain().
+// TTP's ttp(data=...) gives it to every template (AllTemplates).
+func TestChildTemplatesChainParentVars(t *testing.T) {
+	const chained = "<vars>\nv = \"upper\"\n</vars>\n<template>\n<group name=\"g\">\n{{ a | chain(\"v\") }} {{ b }}\n</group>\n</template>\n"
+	plain := strings.Replace(chained, ` | chain("v")`, "", 1)
+	const data = "foo bar\nbaz qux\n"
+	// Python TTP 0.10.1, ttp(data=..., template=...).result() for both.
+	const want = `[[{"g":[{"a":"foo","b":"bar"},{"a":"baz","b":"qux"}]}]]`
+	for _, tc := range []struct {
+		name, template string
+		warn           bool
+	}{{"chain", chained, true}, {"no chain", plain, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ct, err := gottp.CompileTemplate(tc.template)
+			if err != nil {
+				t.Fatal(err)
+			}
+			warned := strings.Contains(strings.Join(ct.GetWarnings(), "\n"), `match variable "a": chain("v") names no variable the template is built with`)
+			if warned != tc.warn {
+				t.Errorf("chain warning = %v, want %v: %q", warned, tc.warn, ct.GetWarnings())
+			}
+			got, err := ct.Parse(gottp.Inputs{"Default_Input": data}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := mustJSON(t, got); s != want {
+				t.Errorf("Parse = %s, want %s", s, want)
+			}
+			p := gottp.NewParser()
+			if err := p.AddTemplate(tc.template); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.AddInputWithOptions(data, &gottp.InputOptions{TemplateName: gottp.AllTemplates}); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Parse(); err != nil {
+				t.Fatal(err)
+			}
+			if s := mustJSON(t, p.Result()); s != want {
+				t.Errorf("AddInput to AllTemplates = %s, want %s", s, want)
+			}
+			// Python TTP 0.10.1, add_input(data) to the root template, gives
+			// [[]] and logs nothing; gottp's AddInput fails, saying so.
+			p = gottp.NewParser()
+			if err := p.AddTemplate(tc.template); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.AddInput(data, ""); err == nil || !strings.Contains(err.Error(), `AddInput: no template is named "_root_template_"`) {
+				t.Errorf("AddInput to the root template: err = %v, want the no-template error", err)
+			}
+			if err := p.Parse(); err != nil {
+				t.Fatal(err)
+			}
+			if s := mustJSON(t, p.Result()); s != `[[]]` {
+				t.Errorf("AddInput to the root template = %s, want [[]]", s)
+			}
+		})
+	}
+}
+
 // ParseOptions.Lookups reach every child template, as ttp.add_lookup does.
 func TestChildTemplatesRuntimeLookups(t *testing.T) {
 	tpl := `<template>

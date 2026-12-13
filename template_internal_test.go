@@ -268,6 +268,35 @@ func TestMatchChainParserVars(t *testing.T) {
 	}
 }
 
+// A match variable's chain() whose variable gottp can't read keeps the
+// match and the functions written beside it, and warns (#843). Python TTP
+// 0.10.1 gives these results for None and a missing variable (logging
+// "chain var not found"), and fails to load the template for the others.
+func TestMatchChainUnreadableVariable(t *testing.T) {
+	for _, v := range []string{"", "v = None", "v = 5", "v = True", `v = {"x": 1}`, `v = ["lower", 5]`, `w = "chain('missing')"`} {
+		t.Run(v, func(t *testing.T) {
+			tpl := "<vars>\n" + v + "\n</vars>\n<group name=\"g\">\n{{ a | chain(\"v\") | upper }} {{ b | chain(\"w\") }}\n</group>"
+			if v == "" {
+				tpl = "<group name=\"g\">\n{{ a | chain(\"v\") | upper }} {{ b }}\n</group>"
+			}
+			ct, err := CompileTemplate(tpl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := ct.Parse(Inputs{"Default_Input": "foo bar\nbaz qux\n"}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := mustJSON(t, res), `[{"g":[{"a":"FOO","b":"bar"},{"a":"BAZ","b":"qux"}]}]`; got != want {
+				t.Errorf("result = %s, want %s", got, want)
+			}
+			if w := strings.Join(ct.GetWarnings(), "\n"); !strings.Contains(w, `chain("v")`) && !strings.Contains(w, `chain('missing')`) {
+				t.Errorf("warnings %q, want one naming the chain()", ct.GetWarnings())
+			}
+		})
+	}
+}
+
 // replaceall and resuball with a dict variable run its replacements in
 // the order the dict is written, as TTP does: gottp records it for the
 // template's own <vars> dicts (#336, #369). A dict passed to the parse has

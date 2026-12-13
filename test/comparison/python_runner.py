@@ -47,7 +47,7 @@ def normalize_result(result):
     return str(result)
 
 
-def run_ttp(template_str, data_str=None, vars_dict=None, lookup_tables=None, inputs=None):
+def run_ttp(template_str, data_str=None, vars_dict=None, lookup_tables=None, inputs=None, all_templates=False):
     """
     Run Python TTP with given template and data.
     
@@ -58,6 +58,9 @@ def run_ttp(template_str, data_str=None, vars_dict=None, lookup_tables=None, inp
         lookup_tables: Lookup tables as dict (optional)
         inputs: Named inputs as a list of [name, data] pairs, added in
             order (optional)
+        all_templates: add data_str to every template, child templates
+            included, as ttp(data=...) does; by default add_input gives it
+            to the root template only
     
     Returns:
         Normalized result as JSON-serializable structure
@@ -74,7 +77,10 @@ def run_ttp(template_str, data_str=None, vars_dict=None, lookup_tables=None, inp
         
         # Add data if provided
         if data_str:
-            parser.add_input(data_str)
+            if all_templates:
+                parser.add_input(data_str, template_name="_all_")
+            else:
+                parser.add_input(data_str)
         for name, data in inputs or []:
             parser.add_input(data, input_name=name)
         
@@ -116,6 +122,7 @@ def main():
     parser.add_argument("--vars", "-v", help="Variables as JSON string or file path")
     parser.add_argument("--lookups", "-l", help="Lookup tables as JSON string or file path")
     parser.add_argument("--inputs", help="Named inputs as a JSON list of [name, data] pairs")
+    parser.add_argument("--all-templates", action="store_true", help="Add --data to every template, child templates included (ttp(data=...))")
     parser.add_argument("--template-file", action="store_true", help="Treat template as file path")
     parser.add_argument("--data-file", action="store_true", help="Treat data as file path")
     parser.add_argument("--vars-file", action="store_true", help="Treat vars as file path")
@@ -159,7 +166,7 @@ def main():
     
     # Run TTP
     inputs = json.loads(args.inputs) if args.inputs else None
-    result = run_ttp(template_str, data_str, vars_dict, lookup_tables, inputs)
+    result = run_ttp(template_str, data_str, vars_dict, lookup_tables, inputs, args.all_templates)
     
     # Output as JSON
     print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))

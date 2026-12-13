@@ -1071,6 +1071,98 @@ func ChainCycle(inner string, vars map[string]interface{}) []string {
 	return nil
 }
 
+// ChainProblem is a chain() that brings in nothing, or less than its
+// variable holds (#843). Python TTP's extract_chain logs "chain var not
+// found" for a variable the template doesn't have, or whose value is None,
+// and fails to load the template for a value that is not a string or a
+// list of strings; gottp drops what it can't read and keeps the match.
+type ChainProblem struct {
+	// Call is the chain() as written, trimmed: chain("v").
+	Call string
+	// Via are the chain()s, outermost first, that bring Call in from the
+	// variables they name; empty for a chain() the match variable has.
+	Via []string
+	// Var is the variable Call names.
+	Var string
+	// Kind says what is wrong.
+	Kind ChainProblemKind
+	// Value is the variable's value (ChainNotText), or the list item
+	// (ChainItemNotText).
+	Value interface{}
+	// Item is the 1-based position of the item in the variable's list
+	// (ChainItemNotText).
+	Item int
+}
+
+// ChainProblemKind is what is wrong with a ChainProblem.
+type ChainProblemKind int
+
+const (
+	// ChainNotFound: the template has no variable of the name.
+	ChainNotFound ChainProblemKind = iota
+	// ChainNone: the variable's value is None.
+	ChainNone
+	// ChainNotText: the variable's value is not a string or a list.
+	ChainNotText
+	// ChainItemNotText: an item of the variable's list is not a string.
+	ChainItemNotText
+)
+
+// ChainProblems returns, for the inside of a {{ variable }}, every chain()
+// that brings in nothing or drops a list item, its chain()s expanded at any
+// depth as expandChain expands them, in the order TTP reads them. A cycle
+// is ChainCycle's to report; it is not walked again here.
+func ChainProblems(inner string, vars map[string]interface{}) []ChainProblem {
+	var problems []ChainProblem
+	e := &Engine{}
+	// names are the variables being expanded around this one.
+	var walk func(text, name string, via, names []string)
+	walk = func(text, name string, via, names []string) {
+		if slices.Contains(names, name) {
+			return
+		}
+		value, ok := vars[name]
+		switch {
+		case !ok:
+			problems = append(problems, ChainProblem{Call: text, Via: via, Var: name, Kind: ChainNotFound})
+			return
+		case value == nil:
+			problems = append(problems, ChainProblem{Call: text, Via: via, Var: name, Kind: ChainNone})
+			return
+		}
+		switch v := value.(type) {
+		case string, []string:
+		case []interface{}:
+			for i, item := range v {
+				if _, ok := item.(string); !ok {
+					problems = append(problems, ChainProblem{Call: text, Via: via, Var: name, Kind: ChainItemNotText, Value: item, Item: i + 1})
+				}
+			}
+		default:
+			problems = append(problems, ChainProblem{Call: text, Via: via, Var: name, Kind: ChainNotText, Value: value})
+			return
+		}
+		via, names = append(slices.Clone(via), text), append(slices.Clone(names), name)
+		for _, f := range e.extractFunctionsFromChainValue(value) {
+			if c, err := call.Parse(f); err == nil && c.Name == "chain" && len(c.Strs) > 0 {
+				walk(c.Text, c.Strs[0], via, names)
+			}
+		}
+	}
+	parts := strings.Split(inner, "|")
+	fns := call.Split(strings.Join(parts[1:], "|"))
+	if head := strings.TrimSpace(parts[0]); call.Name(head) == "chain" {
+		// {{ chain("v") }}: the variable's name runs chain("v") (#779).
+		fns = append([]string{head}, fns...)
+	}
+	for _, f := range fns {
+		if c, err := call.Parse(f); err == nil && c.Name == "chain" && len(c.Strs) > 0 {
+			walk(c.Text, c.Strs[0], nil, nil)
+		}
+	}
+	return problems
+}
+
 // extractFunctionsFromChainValue extracts function strings from a chain variable value
 // The value can be a string (pipe-separated functions) or a list of strings
 func (e *Engine) extractFunctionsFromChainValue(value interface{}) []string {
