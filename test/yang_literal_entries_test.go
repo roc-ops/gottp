@@ -1918,11 +1918,10 @@ func TestYANGLiteralEntryReview1_812(t *testing.T) {
 	// N3.
 	fb := grp812("top.ent.{{ name | upper }}", "le:top/ent", "b {{ name }} {{ v | to_int }}")
 	const fg = "top.ent.{{ name | upper }}"
-	nameMissing := "W " + fg + " name List key 'name' is missing; YANG requires it in instance data @:0" // as on base
 	cases = append(cases,
-		klCase{"N3 the same text: no warning", fb + "\n" + grp812(fg, "", "n {{ v | to_int }}"), "b e1 5\nn 5\n", []string{nameMissing}},
+		klCase{"N3 the same text: no warning", fb + "\n" + grp812(fg, "", "n {{ v | to_int }}"), "b e1 5\nn 5\n", nil}, // #832
 		klCase{"N3 the same text: a bad value", fb + "\n" + grp812(fg, "", "n {{ v | to_int }}"), "b e1 5\nn 99999\n",
-			[]string{nameMissing, "E " + fg + " v Field 'v' value is out of range in item 1 @Default_Input:2"}},
+			[]string{"E " + fg + " v Field 'v' value is out of range in item 1 @Default_Input:2"}},
 		klCase{"N3 another text: the warning stays", fb + "\n" + grp812("top.ent.{{ q | upper }}", "", "n {{ q }} {{ v | to_int }}"), "b e1 5\nn e2 5\n",
 			[]string{"W " + fg + "  'top.ent.{{ q | upper }}'" + leAt + " can't be checked: nothing tells which YANG node the 1 record there, saved by group 'top.ent.{{ q | upper }}' (unbound), is: 'le:top/ent' (the node of group 'top.ent.{{ name | upper }}') or the path of group 'top.ent.{{ q | upper }}' (unbound)"}},
 	)
@@ -1962,20 +1961,16 @@ func TestYANGLiteralEntryReview2_812(t *testing.T) {
 		if suf != "*" {
 			in = ""
 		}
-		// As on base: the record the unbound group saved first lacks
-		// name, the map's own check says so (leftover).
-		var miss []string
-		if suf != "**" {
-			miss = []string{"W " + g + " name List key 'name' is missing; YANG requires it in instance data @:0"}
-		}
+		// The record the unbound group saved first lacks name, which the
+		// formatted segment gives (no false missing key since #832).
 		w := func(base []string, fs ...string) []string { return append(append([]string(nil), base...), fs...) }
 		cases = append(cases,
 			klCase{"through the same text" + suf + ": valid", b + "\n" + cfg, "b e1 5\nn 5\n", w(arr)},
 			klCase{"through the same text" + suf + ": a bad value", b + "\n" + cfg, "b e1 5\nn 99999\n",
 				w(arr, "E "+g+" q Field 'q' value is out of range "+in+"@Default_Input:2")},
-			klCase{"through the same text" + suf + ", saved first: valid", cfg + "\n" + b, "n 5\nb e1 5\n", w(append(arrFirst, miss...))},
+			klCase{"through the same text" + suf + ", saved first: valid", cfg + "\n" + b, "n 5\nb e1 5\n", w(arrFirst)},
 			klCase{"through the same text" + suf + ", saved first: a bad value", cfg + "\n" + b, "n 99999\nb e1 5\n",
-				w(append(arrFirst, miss...), "E "+g+" q Field 'q' value is out of range"+map[bool]string{true: " in item 0", false: ""}[suf != "**"]+" @Default_Input:1")},
+				w(arrFirst, "E "+g+" q Field 'q' value is out of range"+map[bool]string{true: " in item 0", false: ""}[suf != "**"]+" @Default_Input:1")},
 		)
 	}
 	// Two keys, the last formatted (a warning on base too).

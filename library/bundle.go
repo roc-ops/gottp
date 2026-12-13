@@ -849,7 +849,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 				tmplRel := path.Join(BundleTemplates, m.p.Dir+".ttp")
 				tmplPath := path.Join(plat.Dir, tmplRel)
 				out.files = append(out.files, File{Path: tmplPath, Data: m.tmpl})
-				out.outgoing = append(out.outgoing, guard.Outgoing{Path: tmplPath, Data: m.tmpl, Sources: []string{path.Join(m.p.Dir, parser.TemplateFile)}})
+				out.outgoing = append(out.outgoing, guard.Outgoing{Path: tmplPath, Data: m.tmpl, Sources: []string{path.Join(m.p.Dir, parser.TemplateFile)}, VersionNames: templateVersionFolder(plat, m.p.Dir, m.p.Manifest.SoftwareVersion)})
 				inc := BundleParser{Module: module, Parser: m.p.Dir, Revision: g.date, Template: tmplRel}
 				if m.p.Manifest.MultiInput() {
 					inc.Name, inc.Inputs = m.p.Manifest.Name, maps.Clone(m.p.Manifest.Inputs)
@@ -919,7 +919,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		tmplRel := path.Join(BundleTemplates, p.Dir+".ttp")
 		tmplPath := path.Join(plat.Dir, tmplRel)
 		out.files = append(out.files, File{Path: tmplPath, Data: p.Template})
-		out.outgoing = append(out.outgoing, guard.Outgoing{Path: tmplPath, Data: p.Template, Sources: []string{path.Join(p.Dir, parser.TemplateFile)}})
+		out.outgoing = append(out.outgoing, guard.Outgoing{Path: tmplPath, Data: p.Template, Sources: []string{path.Join(p.Dir, parser.TemplateFile)}, VersionNames: templateVersionFolder(plat, p.Dir, p.Manifest.SoftwareVersion)})
 		inc := BundleParser{Binding: pins, Parser: p.Dir, Template: tmplRel}
 		if p.Manifest.MultiInput() {
 			inc.Name, inc.Inputs = p.Manifest.Name, maps.Clone(p.Manifest.Inputs)
@@ -966,14 +966,14 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 		}
 		contexts[v] = ctx
 		listRel := path.Join(BundleVersions, v+".json")
-		data, err := versionListJSON(plat, v, versionSV[v], mods, versionMods[v], bp.Modules, std[v])
+		data, field, err := versionListJSON(plat, v, versionSV[v], mods, versionMods[v], bp.Modules, std[v])
 		if err != nil {
 			problem(plat.Dir, "%s: %v", listRel, err)
 			return nil
 		}
 		listPath := path.Join(plat.Dir, listRel)
 		out.files = append(out.files, File{Path: listPath, Data: data})
-		out.outgoing = append(out.outgoing, guard.Outgoing{Path: listPath, Data: data})
+		out.outgoing = append(out.outgoing, guard.Outgoing{Path: listPath, Data: data, VersionNames: []guard.VersionName{{Path: listPath, Version: versionSV[v]}}, VersionFields: []guard.VersionField{field}})
 		bp.Versions = append(bp.Versions, BundleVersion{Dir: v, SoftwareVersion: versionSV[v], List: listRel, Modules: mods})
 	}
 	for _, m := range versionMembers {
@@ -993,7 +993,9 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	for _, m := range bp.Modules {
 		bm.Modules = append(bm.Modules, bundleManifestModule{Name: m.Name, Namespace: m.Namespace, Revisions: m.Revisions})
 	}
-	for _, v := range bp.Versions {
+	var bmVersions []guard.VersionField
+	for i, v := range bp.Versions {
+		bmVersions = append(bmVersions, guard.VersionField{Pointer: fmt.Sprintf("/versions/%d/software_version", i), Value: v.SoftwareVersion})
 		mv := bundleManifestVersion{Dir: v.Dir, List: v.List, SoftwareVersion: v.SoftwareVersion}
 		for _, m := range v.Modules {
 			if m.SHA256 != "" {
@@ -1009,7 +1011,7 @@ func buildBundle(lib *Library, plat *Platform, opts BundleOptions, exportDate, d
 	}
 	bmPath := path.Join(plat.Dir, BundleFile)
 	out.files = append(out.files, File{Path: bmPath, Data: data})
-	out.outgoing = append(out.outgoing, guard.Outgoing{Path: bmPath, Data: data})
+	out.outgoing = append(out.outgoing, guard.Outgoing{Path: bmPath, Data: data, VersionFields: bmVersions})
 
 	res.Platforms = append(res.Platforms, bp)
 	return out
@@ -1264,7 +1266,7 @@ func bundleVersionWarnings(res *BundleResult, module string, g *revisionGroup) {
 // yang-library with one module-set, schema and operational datastore, as
 // RFC 9195 instance data in JSON. Its content-id is the SHA-256 of the
 // module files it names, so it changes exactly when they do.
-func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []BundleVersionModule, texts map[string][]byte, modules []BundleModule, std map[string]stdModule) ([]byte, error) {
+func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []BundleVersionModule, texts map[string][]byte, modules []BundleModule, std map[string]stdModule) ([]byte, guard.VersionField, error) {
 	namespaces := map[string]string{}
 	for _, m := range modules {
 		namespaces[m.Name] = m.Namespace
@@ -1315,10 +1317,14 @@ func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []Bundle
 		ContentData   contentData   `json:"content-data"`
 	}
 
-	description := fmt.Sprintf("The YANG modules of platform %s, software version %s: one revision of each command's module.", plat.Config.Platform, softwareVersion)
+	// The description names the software version: the guard is told
+	// where (#862).
+	lead := fmt.Sprintf("The YANG modules of platform %s, software version ", plat.Config.Platform)
+	description := lead + softwareVersion + ": one revision of each command's module."
 	if len(std) > 0 {
-		description = fmt.Sprintf("The YANG modules of platform %s, software version %s: one revision of each command's module, and the standard modules its commands bound to a standard model pin.", plat.Config.Platform, softwareVersion)
+		description = lead + softwareVersion + ": one revision of each command's module, and the standard modules its commands bound to a standard model pin."
 	}
+	field := guard.VersionField{Pointer: "/" + instanceDataSetKey + "/description/0", Offset: len(lead), Value: softwareVersion}
 	h := sha256.New()
 	set := ylModuleSet{Name: vdir, Module: []ylModule{}}
 	// RFC 8525: a standard module's submodules are listed under it; a
@@ -1363,7 +1369,7 @@ func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []Bundle
 		h.Write(texts[m.Name])
 		h.Write([]byte{0})
 	}
-	doc := map[string]instanceDataSet{"ietf-yang-instance-data:instance-data-set": {
+	doc := map[string]instanceDataSet{instanceDataSetKey: {
 		Name:          plat.Dir + "-" + vdir,
 		ContentSchema: contentSchema{Module: []string{datastoresModule, yangLibraryModule}},
 		Description:   []string{description},
@@ -1379,9 +1385,19 @@ func versionListJSON(plat *Platform, vdir, softwareVersion string, mods []Bundle
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(doc); err != nil {
-		return nil, err
+		return nil, guard.VersionField{}, err
 	}
-	return jb.Bytes(), nil
+	return jb.Bytes(), field, nil
+}
+
+// instanceDataSetKey is a version list's top-level key (RFC 9195).
+const instanceDataSetKey = "ietf-yang-instance-data:instance-data-set"
+
+// templateVersionFolder is the folder of a parser's rewritten template in
+// a bundle, <platform>/templates/<platform>/<version folder>: its name is
+// the parser's software version folder's, its software version cleaned.
+func templateVersionFolder(plat *Platform, parserDir, softwareVersion string) []guard.VersionName {
+	return []guard.VersionName{{Path: path.Join(plat.Dir, BundleTemplates, path.Dir(parserDir)), Version: softwareVersion}}
 }
 
 func encodeBundleManifest(bm *bundleManifest) ([]byte, error) {

@@ -172,7 +172,8 @@ type KeySeg struct {
 // with one key; #744), each filling its key leaf whatever its text: a
 // literal key, or a variable of any name (#757, #766). It stops where
 // the path leaves the schema, with the segments matched so far: at a
-// '_' segment, a "*" formatter (a list at the key, not an entry), a list
+// '_' segment, a "*" formatter (a list at the key, not an entry; a
+// variable key before the last with one '*' is placed, and ends it), a list
 // without keys, or fewer key segments than keys. ends(i) (nil for none)
 // reports that a group's path ends at the list name's segment i, saving
 // its record there, an entry of the list: a literal segment after it
@@ -227,6 +228,13 @@ func (v *Validator) KeySegsBelow(yangPath string, segs []string, from int, ends 
 			if val, lit := LitKeySeg(seg); lit {
 				level = append(level, KeySeg{Leaf: leaf, Seg: i + 1 + j, Lit: true, Value: val})
 				continue
+			}
+			if !v.Legacy827 && j < len(keys)-1 && strings.HasSuffix(seg, "}}*") && !strings.HasSuffix(seg, "}}**") && strings.Contains(seg, "{{") {
+				// A variable key before the last followed by one '*'
+				// (two.{{ a }}*.{{ c }}): the map it keys in is the list's,
+				// each value there a list of records where the next key's
+				// map should be (#827). Nothing below it is matched.
+				return append(append(out, level...), KeySeg{Leaf: leaf, Seg: i + 1 + j})
 			}
 			if !strings.Contains(seg, "{{") || strings.TrimRight(seg, "*") == "_" || strings.HasSuffix(seg, "}}*") {
 				return out

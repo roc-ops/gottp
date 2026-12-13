@@ -652,8 +652,8 @@ func documentationASN(n uint64) bool {
 //     an interface path such as 0-0-0-10 does) and those that read as a
 //     Junos interface (ge-1-0-0-0 is ge-1/0/0.0): right after an interface
 //     type, the first number at most 15, and the run ending there. With
-//     skipAddr (a parser's software version folder, named from its
-//     manifest) none is reported.
+//     skipAddr (a name made from a software version: a parser's version
+//     folder, a library's <platform>/versions/<v>.yaml) none is reported.
 //   - three labels or more in a row (a window of the run) that look like a
 //     dotted host name with its dots replaced, as a host name: no label of
 //     the window is a command's verb (show, display), and either its last

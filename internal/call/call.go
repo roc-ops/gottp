@@ -229,6 +229,57 @@ func Name(text string) string {
 	return name
 }
 
+// ArgsText returns the text between the parentheses of one call, as
+// written, trimmed; "" if text is not a call or has no arguments.
+func ArgsText(text string) string {
+	_, options, _, ok := splitCall(strings.TrimSpace(text))
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(options)
+}
+
+// NameArg reports whether positional argument i, as written, is a bare
+// name (H, or (H)), which Parse reads as its own text ("H"), as Python
+// TTP's get_attributes does. It is false for a string literal, any other
+// expression, and when a *x argument is written (its positions aren't in
+// the text).
+func (c *Call) NameArg(i int) bool {
+	s := ArgsText(c.Text)
+	spans, err := splitArgs(s)
+	if err != nil {
+		return false
+	}
+	pos := 0
+	for _, sp := range spans {
+		raw := s[sp.start:sp.end]
+		if strings.HasPrefix(raw, "*") {
+			return false
+		}
+		if variable.IdentStartAt(raw, 0) {
+			k := skipSpace(raw, variable.IdentEnd(raw, 0))
+			if k < len(raw) && raw[k] == '=' && (k+1 >= len(raw) || raw[k+1] != '=') {
+				continue // a keyword argument
+			}
+		}
+		if pos == i {
+			n, err := parseExpr(raw, false)
+			if err != nil {
+				return false
+			}
+			name, ok := n.(nameNode)
+			if !ok {
+				return false
+			}
+			v, err := resolveName(name.name)
+			_, isStr := v.(string)
+			return err == nil && isStr
+		}
+		pos++
+	}
+	return false
+}
+
 // Parse parses one call (a part of a chain, see Split). It fails on text
 // that doesn't fit TTP's call syntax and on broken argument syntax (an
 // unterminated quote, unbalanced brackets; see parseArgs), on an argument

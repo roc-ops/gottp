@@ -426,3 +426,55 @@ func TestWithArgs(t *testing.T) {
 		t.Errorf("ResolvedStrs = %q", got)
 	}
 }
+
+// TestArgsText: the text between a call's parentheses, as written.
+func TestArgsText(t *testing.T) {
+	for in, want := range map[string]string{
+		`upper`:              "",
+		`upper()`:            "",
+		`column("A")`:        `"A"`,
+		`  column( "A" )  `:  `"A"`,
+		`name (x)`:           "x",
+		`f(g(1), (2, 3))`:    "g(1), (2, 3)",
+		`column("a)b")`:      `"a)b"`,
+		`column(header="x")`: `header="x"`,
+		`column(("Status"))`: `("Status")`,
+	} {
+		if got := ArgsText(in); got != want {
+			t.Errorf("ArgsText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestNameArg: whether positional argument i is a bare name, which Parse
+// reads as its own text (#863).
+func TestNameArg(t *testing.T) {
+	cases := []struct {
+		in   string
+		i    int
+		want bool
+	}{
+		{`column(H)`, 0, true},
+		{`column( H )`, 0, true},
+		{`column("H")`, 0, false},
+		{`column(("H"))`, 0, false},
+		{`column((H))`, 0, true},
+		{`column(r"H")`, 0, false},
+		{`column(1)`, 0, false},
+		{`f(a="x", )`, 0, false},
+		{`f("x", H)`, 1, true},
+		{`f(k=1)`, 0, false},
+		{`f(True)`, 0, false},
+		{`f(H)`, 1, false},
+		{`f`, 0, false},
+	}
+	for _, c := range cases {
+		cl, err := Parse(c.in)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", c.in, err)
+		}
+		if got := cl.NameArg(c.i); got != c.want {
+			t.Errorf("NameArg(%q, %d) = %v, want %v", c.in, c.i, got, c.want)
+		}
+	}
+}

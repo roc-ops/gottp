@@ -59,6 +59,13 @@ Without Python TTP 0.10.1, `test/comparison` **fails**; it doesn't skip. To skip
 
 CI also runs `go vet ./...`, `go test -race`, staticcheck and `GOOS=js GOARCH=wasm go build ./...`.
 
+The scaling tests (`Test…ScalesLinearly…`, `Test…ScaleLinearly`) are slow under `-race`: in `test/` they take about 8 to 10 minutes on their own, and the whole package can go past Go's 10-minute default timeout on a busy machine. Give the race run a longer timeout, as CI does (`-timeout 20m`), or skip the scaling tests with `-short`:
+
+```bash
+GOTTP_PYTHON=/path/to/.venv-ttp/bin/python GOWORK=off go test -race -count=1 -timeout 30m ./test/
+GOTTP_PYTHON=/path/to/.venv-ttp/bin/python GOWORK=off go test -race -short ./test/
+```
+
 ### The gottp command
 
 `cmd/gottp` is its own module on Go 1.25. Test it from its folder (with an older Go, `GOTOOLCHAIN=auto` downloads 1.25):

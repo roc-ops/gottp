@@ -79,6 +79,10 @@ type Runtime struct {
 	yangBoundFull *[]boundFull
 	yangAllFull   []boundFull
 	yangGroupTmpl map[*compiler.CompiledGroup]int
+	// yangLitLists is, by unbound group and path (litListKey), the list
+	// each literal key segment unboundLitKeys placed beside a group bound
+	// to that list is an entry of (dynKeyMap.list, #827).
+	yangLitLists map[string]map[int]uintptr
 	// yangOwnHeld is the own-map checks' findings left to another
 	// group's check (restoreOwnDyn).
 	yangOwnHeld []heldFinding
@@ -390,6 +394,9 @@ func NewChildRuntime(compiled *compiler.CompiledTemplate, compileFns *RuntimeFun
 func (r *Runtime) SetYANGModuleSet(moduleSet *yang.ModuleSet) {
 	if moduleSet != nil {
 		r.yangValidator = yang.NewValidator(moduleSet)
+		if r.compiled != nil {
+			r.yangValidator.Legacy827 = r.twinShapes()
+		}
 	} else {
 		r.yangValidator = nil
 	}
