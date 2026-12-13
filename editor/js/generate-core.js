@@ -9115,12 +9115,8 @@
             });
         }
         const headAt = new Map(cols.map((c, i) => [c, headOf(t.instances[i])]));
-        // (lookalikeRows sees the lines in the order before orderLines
-        // sorts them, and the lines orderLines sets apart in a group of
-        // their own.)
-        const unordered = final.slice();
+        const lookalike = header && !(budget && budget.out) ? lookalikeRows(final, r => headAt.get(r.col) || null, partnered) : [];
         const apart = orderLines(final, all, misread);
-        const lookalike = header && !(budget && budget.out) ? lookalikeRows(unordered, r => headAt.get(r.col) || null, partnered, apart) : [];
         // A row in doubt that a line reads otherwise than by position, in
         // any column ("spare", "20" for "spare 20" over an empty Vlan), or
         // any line reads when sliceRow read it off its columns,
@@ -9399,10 +9395,9 @@
      * first and last column, other partners between) are judged
      * whatever their optional parts, and with kinds set aside a column
      * off too. headFor(r) is row r's header line; partnered, the
-     * table's partner columns; apart, the lines orderLines sets apart in
-     * a group of their own. Returns the rows.
+     * table's partner columns. Returns the rows.
      */
-    function lookalikeRows(lines, headFor, partnered = new Set(), apart = new Set()) {
+    function lookalikeRows(lines, headFor, partnered = new Set()) {
         const solid = lines.filter(tl => tl.parts.every(p => !p.opt));
         // (Split lines are told apart by kinds only, and kinds can't be
         // trusted, #809: "-" and "n/a" under RX-PKTS, "1500" under MTU,
@@ -9488,20 +9483,19 @@
             const { inPlace, off } = of(a, b);
             inPlace.forEach(r => out.add(r));
             // A line that reads a row a column off leaves the row in
-            // doubt when both lines stay in the group (#829 item 4):
-            // order can't settle it, as TTP keeps the first of the
-            // group's lines that match a row in an open record but the
-            // last before the sample's first record, so one place or the
-            // other reads the row off its columns (#594's "Po1  bundle
-            // connected" opening an unseen sample, read by the line with
-            // no Name as status=bundle). A line orderLines sets apart
-            // reads in a group of its own, where both readings give a
-            // double match instead. Two lines that read each other's rows
-            // a column off ("RX-PKTS  MTU  TX-PKTS", #815) leave them in
-            // doubt either way: which wins a row is chance.
-            const back = of(b, a);
-            const together = !apart.has(a) && !apart.has(b);
-            if (off.length && (together || back.inPlace.length || back.off.length)) off.forEach(r => out.add(r));
+            // doubt (#829 item 4): order can't settle it, as TTP keeps
+            // the first of a group's lines that match a row in an open
+            // record but the last before the sample's first record, so
+            // one place or the other reads the row off its columns
+            // (#594's "Po1  bundle connected" opening an unseen sample,
+            // read by the line with no Name as status=bundle). A line
+            // orderLines sets apart in a group of its own is no way out:
+            // it is made of the samples' words and needn't match an
+            // unseen row, which the other line then reads off alone
+            // (" *>  198.51.100.2  0 65001 i" as metric=0, weight=65001,
+            // r913a). Two lines that read each other's rows a column off
+            // ("RX-PKTS  MTU  TX-PKTS", #815) were in doubt already.
+            off.forEach(r => out.add(r));
         }));
         return [...out];
     }
@@ -12643,10 +12637,12 @@
         const seen = new Set();
         const out = [];
         (lines || []).forEach(L => {
-            const k = `${L.sample}|${L.index}`;
-            if (seen.has(k) || !at.has(L.sample)) return;
+            if (!at.has(L.sample)) return;
+            const line = lineOf(at.get(L.sample), L.index);
+            const k = `${L.sample}|${line}`;
+            if (seen.has(k)) return;
             seen.add(k);
-            out.push({ sample: at.get(L.sample), line: lineOf(at.get(L.sample), L.index) });
+            out.push({ sample: at.get(L.sample), line });
         });
         const key = doubtKey(list);
         DOUBTS.delete(key);
@@ -12676,11 +12672,13 @@
         out.audits = [];
         const maps = list.map(s => engineLines(s.text));
         (audited || []).forEach(L => {
-            const k = `${L.sample}|${L.index}`;
-            if (seen.has(k) || !at.has(L.sample)) return;
-            seen.add(k);
+            if (!at.has(L.sample)) return;
             const m = maps[at.get(L.sample)];
-            out.audits.push({ sample: at.get(L.sample), line: m ? m[L.index] : L.index + 1 });
+            const line = m ? m[L.index] : L.index + 1;
+            const k = `${L.sample}|${line}`;
+            if (seen.has(k)) return;
+            seen.add(k);
+            out.audits.push({ sample: at.get(L.sample), line });
         });
         out.auditHeads = heads;
     }

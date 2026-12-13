@@ -129,17 +129,53 @@ const BGP = lines(
     ' *bi198.51.100.208   203.0.113.3              0    100      0 10 10 i',
     ' *>                  203.0.113.2                            0 10 10 i');
 
-test('a row whose line is set apart in a group of its own is no row in doubt for the other group\'s line (#829 item 4)', withEngine(async (t, bridge) => {
+test('a row another group\'s line reads a column off is in doubt even when its own line is set apart: that line needn\'t match an unseen row (#829 item 4)', withEngine(async (t, bridge) => {
     // The rows with no Network and no Metric (" *>  203.0.113.2  0 10
-    // 10 i") are read by a line orderLines sets apart in a group of its
-    // own; another group's line that matches them too gives a double
-    // match, not a reading TTP picks by place: no doubt here.
+    // 10 i") get a line of their own in a group set apart, which reads
+    // the samples' rows; an unseen one of one AS ("0 65001 i") isn't
+    // read by it, and the table's line reads it a column off as
+    // metric=0, weight=65001, path=i, gate 1 passing (r913a M1).
     const samples = named([BGP]);
-    const { r, fail } = await check(bridge, samples);
-    assert.equal(r.gate1.passed, true, fail);
-    const bare = records(r.samples[0].output).filter(x => x.next_hop === '203.0.113.2');
-    assert.equal(bare.length, 3, fail);
-    bare.forEach(x => assert.deepEqual(x, { col1: '*>', next_hop: '203.0.113.2', weight: 0, path: '10 10 i' }, fail));
+    const { tpl, r, fail } = await check(bridge, samples);
+    if (r.gate1.passed) {
+        const H = '    Network          Next Hop            Metric LocPrf Weight Path';
+        const { recs } = await parse(bridge, tpl, lines(H, ' *>                  198.51.100.2                           0 65001 i'));
+        const got = recs.filter(x => x.next_hop === '198.51.100.2');
+        assert.deepEqual(got, [{ col1: '*>', next_hop: '198.51.100.2', weight: 0, path: '65001 i' }], fail);
+    }
+    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
+}));
+
+// An invented route table of the edgerouter shape: a row with no "*>"
+// mark (" C       192.0.2.0/24 is directly connected, switch0.1") that
+// the marked lines read a column off where it opens a sample.
+const ROUTES = lines(
+    'Codes: K - kernel, C - connected, S - static, R - RIP, B - BGP',
+    '       O - OSPF, IA - OSPF inter area',
+    '       > - selected route, * - FIB route, p - stale info',
+    '',
+    'IP Route Table for VRF "default"',
+    'S    *> 0.0.0.0/0 [50/0] via 203.0.113.45, eth9',
+    'C    *> 203.0.113.44/30 is directly connected, eth9',
+    'B    *> 203.0.113.48/30 [20/0] via 203.0.113.45, eth9, 1d05h38m',
+    'C    *> 127.0.0.0/8 is directly connected, lo',
+    'B    *> 198.51.100.0/24 [20/0] via 203.0.113.45, eth9, 01:16:38',
+    'C    *> 192.0.2.0/24 is directly connected, switch0.1',
+    'C       192.0.2.0/24 is directly connected, switch0.1',
+    'B    *> 203.0.113.32/30 [20/0] via 203.0.113.45, eth9, 03w0d00h');
+
+test('a route row with no mark that a marked line reads off where it opens a sample is no silent pass (#829 item 4, r913a M1)', withEngine(async (t, bridge) => {
+    const samples = named([ROUTES]);
+    const { tpl, r, fail } = await check(bridge, samples);
+    // (Where it opens a sample, the line with no mark's column reads it
+    // with the route inside the rest of the line, where the sample
+    // reads it as its own value: the route is lost.)
+    if (r.gate1.passed) {
+        const bare = 'C       192.0.2.0/24 is directly connected, switch0.1';
+        const inSample = records(r.samples[0].output).filter(x => Object.values(x).includes('192.0.2.0/24'));
+        const { recs } = await parse(bridge, tpl, lines(bare, 'B    *> 203.0.113.32/30 [20/0] via 203.0.113.45, eth9, 03w0d00h'));
+        assert.deepEqual(recs.slice(0, 1), inSample, fail);
+    }
 }));
 
 // --- #694: a lone "\r" ---
@@ -197,7 +233,7 @@ test('#829 item 7: a dense one-space table reads a value wider than its header u
     const { tpl, r, fail } = await check(bridge, samples);
     assert.equal(r.gate1.passed, true, fail);
     const { recs } = await parse(bridge, tpl, lines(H, 'e0c  1 1234567 7 up'));
-    unseenRight(recs, [{ name: 'e0c', rx: 1, mtu: 1234567, tx: 7, state: 'up' }], 'name', fail);
+    assert.deepEqual(recs, [{ name: 'e0c', rx: 1, mtu: 1234567, tx: 7, state: 'up' }], fail);
 }));
 
 test('#829 owner note: a ports table with an empty Name and Config-mode reads an unseen row by its header columns', withEngine(async (t, bridge) => {
