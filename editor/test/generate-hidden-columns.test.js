@@ -129,11 +129,11 @@ test('#846 C (#847 review shape 2): a sample row taken as a second header line f
     assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), JSON.stringify(r.gate1.failures));
 }));
 
-test('#846: a header name of plain words filled under its last word only is left as it was (no pin, gate 1 passes)', withEngine(async (t, bridge) => {
+test('#875 item 3: a header name of plain words filled under its last word only is pinned (gate 1 passes)', withEngine(async (t, bridge) => {
     const hdr = 'Fan   Status  Configured Speed  Actual Speed';
     const samples = [{ name: 's', text: lines(hdr, '1/1   Ok                    50%           52%', '1/2   Ok                    50%           49%') }];
     const tpl = gc.heuristicTemplate(samples);
-    assert.doesNotMatch(tpl, /column\(/, tpl);
+    assert.match(tpl, /column\(/, tpl);
     const r = await check(bridge, samples, tpl);
     assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
 }));

@@ -232,7 +232,7 @@
     //    cell: a row's line has exactly the partners it fills, the split
     //    lines are judged with kinds set aside, and a line holding some
     //    of the partners between its ends but not all is in doubt (#815).
-    const GENERATOR_VERSION = 'generate-core/46';
+    const GENERATOR_VERSION = 'generate-core/47';
 
     // ------------------------------------------------------------ samples
 
@@ -1724,7 +1724,7 @@
         const cells = headerCells(H);
         const w = R.tokens[0];
         if (cells.length < 2 || R.indent !== P.indent || N.indent !== R.indent || w.start !== P.tokens[0].start || w.start !== N.tokens[0].start) return false;
-        if (w.start < cells[0].start - 1 || w.end >= cells[1].start - 1 || /:$|^[-=*#~_.+|]+$/.test(w.text)) return false;
+        if (w.start < cells[0].start - 1 || w.end >= cells[1].start || /:$|^[-=*#~_.+|]+$/.test(w.text)) return false;
         const chars = t => ['[A-Z]', '[a-z]', '\\d', '[^A-Za-z\\d]'].map(c => (new RegExp(c).test(t) ? 1 : 0)).join('');
         return [P, N].every(X => X.tokens[0].text !== w.text && looks(X.tokens[0].text) === looks(w.text) && chars(X.tokens[0].text) === chars(w.text));
     }
@@ -1828,7 +1828,23 @@
             r.indent.length > head.indent.length && r.tokens[0].end < cells[1].start - 1 && chunksOf(r).length >= 2 && lined(r);
         // (A row of one word, its other cells empty, between two rows of
         // the run: loneRow, #593.)
-        const lone = (r, k) => !!head && rows.length > 0 && loneRow(r, head, rows[rows.length - 1], lines[k + 1]) && !(fits && !fits(lines[k + 1])) && !prose(head, lines[k + 1], rows);
+        // (One-word rows before the run's first row, #875: N is the
+        // first row of two or more words after them, and stands for P
+        // too right under the header. Read as no table, the header lost
+        // its rows and its columns their names, "col1" and "value_2".)
+        const firstRow = k => {
+            let m = k + 1;
+            while (m < lines.length && lines[m].tokens.length === 1 && lines[m].indent === lines[k].indent) m++;
+            return m < lines.length && m - k <= 8 && loneRow(lines[m - 1], head, lines[m], lines[m]) ? lines[m] : null;
+        };
+        const lone = (r, k) => {
+            if (!head) return false;
+            // (Mid-table, a row of one word stands alone between two rows
+            // as before: a run of them there is left as it was.)
+            const N = rows.length > 0 ? lines[k + 1] : firstRow(k);
+            const P = rows.length > 0 ? rows[rows.length - 1] : N;
+            return loneRow(r, head, P, N) && !(fits && !fits(N)) && !prose(head, N, rows.length ? rows : [N]);
+        };
         while (j < lines.length) {
             const r = lines[j];
             if (lone(r, j)) {
@@ -1851,6 +1867,8 @@
             rows.push(r);
             j++;
         }
+        // (One-word rows with no row after them are no table.)
+        if (rows.every(x => rows.lone.has(x))) rows.length = 0;
         return rows;
     }
 
@@ -2425,6 +2443,9 @@
                         cur = { start: w.start, end: c.end, words: [w.text] };
                     } else cur.words.push(w.text);
                 });
+                // (A run not split is one column whose edges the rule
+                // fixes, #816.)
+                if (cur.start === c.start) cur.ruled = true;
                 split.push(cur);
             });
             return split;
@@ -2694,6 +2715,32 @@
                 if (cs && !t[k] && !(next >= 0 && t[next])) cols[k].alone++;
             });
         });
+        // Per column, for #816: its cells of several words standing apart
+        // from the cell before (wide), and where its cells end with the
+        // next cell apart (endsApart) or start apart from the cell before
+        // (startsApart), each counted once per row.
+        const wideApart = k => (row, i) => row[k] && row[k].flat().length > 1 && !touches[i][k];
+        cols.forEach((c, k) => {
+            c.wide = 0;
+            c.endsApart = new Set();
+            c.startsApart = new Set();
+            sliced.forEach((row, i) => {
+                if (!row[k]) return;
+                if (wideApart(k)(row, i)) c.wide++;
+                const sp = span(row[k]);
+                const m = row.findIndex((x, q) => q > k && x);
+                if (m < 0 || !touches[i][m]) c.endsApart.add(sp.end);
+                if (!touches[i][k]) c.startsApart.add(sp.start);
+            });
+        });
+        // Per column: its cells' spans when each ends where its header
+        // ends (a right-aligned column), else null.
+        const endsAtHead = cols.map((c, k) => {
+            const h = spans[k];
+            const cs = sliced.filter(r => r[k]).map(r => span(r[k]));
+            return h && h.words && h.words.length > 0 && cs.length > 0 && cs.every(x => x.end === h.end) ? cs : null;
+        });
+        const anyRightAligned = endsAtHead.map((cs, k) => !!cs && cs.some(x => x.start > spans[k].start));
         // A row of as many chunks as columns read off its columns (its
         // order reading, row.order) is read in order after all when both
         // readings agree, or each chunk fits its column's kind and the
@@ -2798,9 +2845,82 @@
             });
             const oneWord = k => cols[k].one - (row[k].flat().length === 1 ? 1 : 0) === cols[k].filled - 1;
             const single = k => oneWord(k) && row[k].flat().length === 1;
+            // (A column holds a cell of several words standing apart, two
+            // spaces or more from the cell before it, in another row.)
+            const apartWide = (k, i) => cols[k].wide - (wideApart(k)(row, i) ? 1 : 0) > 0;
             const forced = run => run.every(single) || (run.every(k => cols[k].alone > 0) && run.slice(0, -1).every(single));
             runs.forEach(run => {
-                if (run.length < 2 || forced(run)) return;
+                if (run.length < 2) return;
+                // A cell of several words in a run of touching cells,
+                // whose column holds no such cell standing apart in
+                // another row, is a guess (#816: "admin down 1" across
+                // State and Count): its words are one space apart, as are
+                // the cells, so where one cell ends is unknown, unless
+                // both sides of each of its edges in the run sit where
+                // their columns' cells do: the cell before ends where most
+                // of its column's end and this one starts where most of
+                // its own start ("auto Not Present" under a right-aligned
+                // Speed and Type), and likewise after it. One side alone
+                // proves nothing: "primary pool 6" has "pool" where
+                // Count's cells start.
+                // (Or the header proves it: the cell before ends before the
+                // later column's header word starts and the later cell
+                // starts at or after it, "administratively down down"
+                // under Status and Protocol; "admin down 1", "down"
+                // across Count's start, is no proof, and nor is "primary
+                // pool 6" with "pool" at Count's start: a later cell of
+                // several words may begin with the earlier cell's last.)
+                // (An edge counts only where another row has a cell
+                // standing apart at it, two spaces or more from its
+                // neighbour: rows that all touch set no edge of their own.)
+                // (Row i's own cells in the run touch, so they never count.)
+                const endApart = (k, e) => cols[k].endsApart.has(e);
+                const startApart = (k, st) => cols[k].startsApart.has(st);
+                // (One cell is enough where another column of the table
+                // is right-aligned too, a cell of it short of its header's
+                // start: "Current" under "Receive State".)
+                const rightAligned = k => !!endsAtHead[k] && (endsAtHead[k].length >= 2 || anyRightAligned.some((y, m) => y && m !== k));
+                const proven = (x, y) => {
+                    const a = span(row[run[x]]);
+                    const b = span(row[run[y]]);
+                    if (a.end === cols[run[x]].end && b.start === cols[run[y]].edge && endApart(run[x], a.end) && startApart(run[y], b.start)) return true;
+                    // (Or the earlier column is right-aligned under its
+                    // header: each of its cells, two or more, ends where
+                    // its header ends, "Slow periodic" under "Transmit
+                    // State" before "Collecting distributing".)
+                    if (rightAligned(run[x]) && a.end === spans[run[x]].end) return true;
+                    // (Or a rule of dashes fixes both: the earlier cell
+                    // fills its run of dashes to the end and the later one
+                    // starts where the next run starts, "Auto-1000full
+                    // 1000Base SFP" under "------------- ------------".)
+                    const hx = spans[run[x]];
+                    const hy = spans[run[y]];
+                    if (hx && hy && hx.ruled && hy.ruled && a.end === hx.end && b.start === hy.start) return true;
+                    const h = spans[run[y]];
+                    // (It proves the cut only where nothing else could take the
+                    // later cell's first word: the earlier cell ends where its
+                    // column's cells end, the later cell is one word, or the
+                    // earlier cell already ran over an empty column between.)
+                    const over = run[y] > run[x] + 1 && a.end > spans[run[x] + 1].start;
+                    if (!(a.end === cols[run[x]].end || row[run[y]].flat().length === 1 || over)) return false;
+                    return !!h && h.words && h.words.length > 0 && a.end < h.start && b.start >= h.start;
+                };
+                const guess = run.filter((k, x) => row[k].flat().length > 1 && !apartWide(k, i) && !((x === 0 || proven(x - 1, x)) && (x + 1 === run.length || proven(x, x + 1))));
+                // (A run pushed right, a cell before its last running past
+                // where the next column starts, is still read with its last
+                // cell taking the rest, forced: "Port-channel200 copper
+                // trunk to the edge" across Port, Type and Description.)
+                const pushed = run.slice(0, -1).some((k, x) => spans[run[x + 1]] && span(row[k]).end > spans[run[x + 1]].start);
+                if (guess.length && !(pushed && forced(run))) {
+                    guess.forEach(k => {
+                        const x = run.indexOf(k);
+                        unsure.add(k);
+                        if (x > 0) unsure.add(run[x - 1]);
+                        if (x + 1 < run.length) unsure.add(run[x + 1]);
+                    });
+                    return;
+                }
+                if (forced(run)) return;
                 for (let x = 1; x < run.length; x++) {
                     const a = span(row[run[x - 1]]);
                     const b = span(row[run[x]]);
@@ -7786,11 +7906,20 @@
         const bySample = new Map(all.map(lines => [lines.length ? lines[0].sample : null, lines]));
         const voided = new Set(ctx.voidLines.filter(L => ctx.voidTextOf && ctx.voids.has(ctx.voidTextOf.get(L))));
         const families = new Map();
+        const audited = new Set();
         // A table in doubt, or one with a line of optional cells: such a
         // line reads an unseen row with its value under another column
         // as the column it saw (TTP reads any run of spaces as one gap,
         // #815 item 2), so its values are checked by position too.
         const optional = g => g.lines.some(tl => tl.parts.some(p => isVar(p) && p.opt));
+        // (A hidden column that puts an unpinned table's rows in doubt: one
+        // a line runs past, not one after its end (a last column often
+        // empty is common); a plain word only where no line's variable
+        // reads it by its header text: "Tx" of "Tx Rate" over values under
+        // "Rate" alone is that header's, by position, and "Configured"
+        // that a line's "speed" leaves out is another line's
+        // "configured_speed", #875.)
+        const doubtsHidden = c => c.why !== 'end' && (!c.plain || (c.why === 'none' && !c.read));
         // So does a line that skips a column between its first and last
         // (a sparse column: "{{ name }} {{ tx_pkts }} {{ state }}" under
         // NAME RX-PKTS TX-PKTS STATE reads an unseen RX-only row as tx_pkts).
@@ -7804,9 +7933,15 @@
         // same way is read in order by design, #513, and its values may lie
         // under a neighbour's header with no doubt.)
         groups.forEach(g => {
-            if (!g.pin || !(doubtful.has(g) || optional(g) || skips(g) || hiddenCells(g).length || mergedVars([g], g.pin).length)) return;
+            if (!g.pin) return;
+            const was = doubtful.has(g) || optional(g) || skips(g) || hiddenCells(g).some(c => !c.plain) || mergedVars([g], g.pin).length > 0;
+            if (!was && !(hiddenCells(g).length || uncovered(g))) return;
             if (!families.has(g.pin)) families.set(g.pin, []);
+            if (was) audited.add(g.pin);
         });
+        // (A table a candidate only by #875's reasons, a line that leaves
+        // a header word uncovered or a plain hidden word, is left as it
+        // was when it can't be pinned: no audit, as before.)
         groups.forEach(g => g.pin && families.has(g.pin) && families.get(g.pin).push(g));
         // (Within the simulation budget, #523: a table the budget runs out
         // on is left as it was, unpinned, and its rows in doubt still fail
@@ -7815,12 +7950,15 @@
             let made = null;
             try {
                 made = pinFamily(fam, pin, bySample, voided, all);
-                if (!made) auditFamily(ctx, fam, pin, bySample);
+                if (!made && audited.has(pin)) auditFamily(ctx, fam, pin, bySample);
                 // (A table left unpinned with a variable reading two
                 // columns as one, mergedVars: no position check tells an
                 // unseen row's cells apart under it, so its rows are in
                 // doubt, #846.)
-                if (!made && (mergedVars(fam, pin).length || fam.some(g => hiddenCells(g).some(c => c.why !== 'end')))) fam.forEach(g => pin.rows.forEach(r => ctx.doubts.push({ L: r.line, g })));
+                // (So is one with a name of header words two or more
+                // spaces apart, wideName, #875: "name_rx_pkts" over "NAME
+                // RX-PKTS" reads a value under either as its own.)
+                if (!made && (mergedVars(fam, pin).length || fam.some(g => hiddenCells(g).some(doubtsHidden) || wideName(g)))) fam.forEach(g => pin.rows.forEach(r => ctx.doubts.push({ L: r.line, g })));
             } catch (err) {
                 if (!(err instanceof BudgetExceeded)) throw err;
                 made = null;
@@ -7833,6 +7971,68 @@
                 g.pinned = true;
             });
         });
+    }
+
+    /**
+     * uncovered (#875) is whether a line of table group g leaves a word of
+     * its header line under none of its variables' header texts: a column
+     * the line has no cell for, under any name (a plain word, "TXPKTS" or
+     * "Configured Speed", as well as a joined one), at its end ("{{ fan }}
+     * {{ flaps }}" under "Fan  Flaps  admin_state") or between its cells.
+     * Such a line reads an unseen row with a value in that column as the
+     * column it saw (TTP reads any run of spaces as one gap), so the table
+     * is a pin candidate: pinned, column() turns that row into an
+     * unmatched line. Header and variable positions only.
+     */
+    function uncovered(g) {
+        const pin = g.pin;
+        if (!pin) return false;
+        return pin.headers.some(H => {
+            if (!H) return false;
+            const x = expandTabs(H.raw);
+            const words = tokensOf(x);
+            return g.lines.some(tl => {
+                if (tl.pipe) return false;
+                const spans = [];
+                for (const p of tl.parts.filter(isVar)) {
+                    const n = pin.colOf.get(p.name);
+                    const h = n === undefined ? '' : pin.heads.get(n) || '';
+                    const at = h ? wholeWordAt(x, h) : [];
+                    // (A name of header words two or more spaces apart,
+                    // "native_vlan_errors" over "Native-Vlan      Errors",
+                    // reads two header cells as one: a value under either
+                    // passes as it.)
+                    if (at.length !== 1) return !!h && apart(words, h);
+                    spans.push({ start: at[0], end: at[0] + h.length });
+                }
+                return spans.length > 0 && words.some(w => !spans.some(s => w.start >= s.start && w.end <= s.end));
+            });
+        });
+    }
+
+    /** wideName (#875) is whether a variable of table group g's lines is named for header words two or more spaces apart (apart). */
+    function wideName(g) {
+        const pin = g.pin;
+        if (!pin) return false;
+        return pin.headers.some(H => {
+            if (!H) return false;
+            const words = tokensOf(expandTabs(H.raw));
+            return g.lines.some(tl => !tl.pipe && tl.parts.some(p => {
+                if (!isVar(p)) return false;
+                const n = pin.colOf.get(p.name);
+                const h = n === undefined ? '' : pin.heads.get(n) || '';
+                return !!h && apart(words, h);
+            }));
+        });
+    }
+
+    /** apart: header text h is header words that stand, in that order, once in words, with two or more spaces between two of them. */
+    function apart(words, h) {
+        const hw = h.split(' ');
+        if (hw.length < 2) return false;
+        const at = [];
+        for (let k = 0; k + hw.length <= words.length; k++) if (hw.every((t, i) => words[k + i].text === t)) at.push(k);
+        return at.length === 1 && hw.some((t, i) => i > 0 && words[at[0] + i].start - words[at[0] + i - 1].end >= 2);
     }
 
     /**
@@ -7952,18 +8152,19 @@
                         // sample fills and no line's variable reads
                         // (a last column no sample fills, its name left
                         // out).
-                        if (w.start >= hi && JOINED_NAME.test(w.text) && !filled(w) && !covered(x, w)) out.push({ tl, word: w, why: 'end' });
+                        if (w.start >= hi && !filled(w) && !covered(x, w)) out.push({ tl, word: w, why: 'end', plain: !JOINED_NAME.test(w.text) });
                         return;
                     }
                     const own = spans.find(s => w.start >= s.start && w.end <= s.end);
-                    if (!own) return JOINED_NAME.test(w.text) && out.push({ tl, word: w, why: 'none' });
-                    if (filled(w) || !JOINED_NAME.test(w.text)) return;
+                    const plain = !JOINED_NAME.test(w.text);
+                    if (!own) return out.push({ tl, word: w, why: 'none', plain, read: covered(x, w) });
+                    if (filled(w)) return;
                     const fillAt = (a, b) => words.some(v => v !== w && v.start >= a && v.end <= b && filled(v));
-                    if (fillAt(w.end, own.end) && !fillAt(own.start, w.start)) out.push({ tl, word: w, why: 'lead' });
+                    if (fillAt(w.end, own.end) && !fillAt(own.start, w.start)) out.push({ tl, word: w, why: 'lead', plain });
                     // The mirror: filled before it in its header text,
                     // never after it ("OUT-ERR DROP-PKTS" over values
                     // under OUT-ERR only).
-                    else if (fillAt(own.start, w.start) && !fillAt(w.end, own.end)) out.push({ tl, word: w, why: 'trail' });
+                    else if (fillAt(own.start, w.start) && !fillAt(w.end, own.end)) out.push({ tl, word: w, why: 'trail', plain });
                 });
             });
         });
@@ -8032,11 +8233,36 @@
                 if (!sets.has(r)) sets.set(r, []);
                 sets.get(r).push(tl);
             });
-            if (sets.size < 2) continue;
+            if (sets.size < 2 || apartCounts([...sets.values()])) continue;
             const parts = [...sets.values()].map(lines => Object.assign(newGroup(g.name, g.list), { lines, names: g.names, pinned: true }));
             groups.splice(i, 1, ...parts);
             i += parts.length - 1;
         }
+    }
+
+    /**
+     * apartCounts (#875) is whether line sets of a pinned group, each
+     * line of variables of one word each (an optional one: none or one),
+     * read rows of word counts no two sets share. TTP then reads each row
+     * by the one line of its count, and one group keeps the rows in
+     * input order, dropping only a row whose column() fails, as split
+     * groups do (their records come group by group). Lines whose counts
+     * meet stay split: two lines that read one row lose rows (pinFamily).
+     */
+    function apartCounts(sets) {
+        const ONE = new Set(['int', 'sint', 'float', 'ip', 'prefix', 'mac', 'digit', 'word']);
+        const oneWord = p => !p.glue && !p.prefix && !p.suffix && !p.join && !p.rest && (ONE.has(p.type) || (p.type === 're' && !p.re.includes(' ') && !/(?<!\[\^)\\s/.test(p.re)));
+        const range = tl => {
+            if (tl.pipe || tl.startIndicator || tl.parts.some(p => !isVar(p) || !oneWord(p))) return null;
+            return [tl.parts.filter(p => !p.opt).length, tl.parts.length];
+        };
+        const spans = [];
+        for (const lines of sets) {
+            const rs = lines.map(range);
+            if (rs.some(r => !r)) return false;
+            spans.push([Math.min(...rs.map(r => r[0])), Math.max(...rs.map(r => r[1]))]);
+        }
+        return spans.every((a, i) => spans.every((b, j) => i === j || a[1] < b[0] || b[1] < a[0]));
     }
 
     function pinFamily(fam, pin, bySample, voided, all) {
