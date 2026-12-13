@@ -210,6 +210,11 @@ func TestRevisionWithNoSamplesWarns(t *testing.T) {
 	if !res.Passed || !reflect.DeepEqual(res.Warnings, want) {
 		t.Errorf("test: passed %v, warnings %v", res.Passed, res.Warnings)
 	}
+	// A load warning is counted apart from the parsers' gate 1 warnings,
+	// and the run passed with warnings.
+	if res.Summary.LibraryWarnings != 1 || res.Summary.Warnings != 0 || res.Summary.ParsersPassedWithWarnings != 0 || !res.PassedWithWarnings() {
+		t.Errorf("counts: summary %+v, passed_with_warnings %v", res.Summary, res.PassedWithWarnings())
+	}
 }
 
 // A sample's hardware is in the runner's JSON, and changes no result but

@@ -99,7 +99,10 @@
       "samples_failed": 1,
       "samples_unapproved": 1,
       "problems": 0,
-      "information": 4
+      "information": 4,
+      "warnings": 0,
+      "library_warnings": 0,
+      "parsers_passed_with_warnings": 0
     },
     "parsers": [
       {
@@ -219,7 +222,9 @@
             "template_digest": "sha256:1eed40bb569cb349cabb2893e1666768245615740a73e893d976f4014e5dbc81",
             "classification": "unknown"
           }
-        ]
+        ],
+        "warning_count": 0,
+        "passed_with_warnings": false
       },
       {
         "kind": "check",
@@ -268,7 +273,9 @@
             }
           }
         ],
-        "reports": []
+        "reports": [],
+        "warning_count": 0,
+        "passed_with_warnings": false
       },
       {
         "kind": "check",
@@ -300,7 +307,9 @@
             }
           }
         ],
-        "reports": []
+        "reports": [],
+        "warning_count": 0,
+        "passed_with_warnings": false
       },
       {
         "kind": "check",
@@ -353,7 +362,9 @@
             "template_digest": "sha256:38b22fdc95c139c99479f73bf70d18c8da8afa1072bda3ee62cb9dd961397f75",
             "classification": "unknown"
           }
-        ]
+        ],
+        "warning_count": 0,
+        "passed_with_warnings": false
       }
     ],
     "problems": [],
@@ -382,6 +393,7 @@
         "message": "not stamped: no gottp version has vouched for this parser; this is gottp v0.0.0-golden",
         "gottp_version": "v0.0.0-golden"
       }
-    ]
+    ],
+    "passed_with_warnings": false
   }
 }

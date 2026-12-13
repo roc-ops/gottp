@@ -355,6 +355,11 @@ type saveResult struct {
 	Unchanged []string     `json:"unchanged"`
 	// Withheld says why Check is left out.
 	Withheld string `json:"withheld,omitempty"`
+	// WarningCount is the number of the check's gate 1 warnings (of the
+	// template: the LLM's own), and PassedWithWarnings is Saved with at
+	// least one: a save with warnings isn't finished.
+	WarningCount       int  `json:"warning_count"`
+	PassedWithWarnings bool `json:"passed_with_warnings"`
 }
 
 type saveSample struct {
@@ -559,6 +564,7 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 		if c, err := p.Check(); err == nil {
 			c.SetLibrary(v.id, "")
 			out.Failures = c.Failures
+			out.WarningCount = len(c.Warnings)
 			// The parser-level failures are the draft's.
 			r.llm = append(r.llm, "/failures")
 			if s.needsApproval(p) != "" {
@@ -593,11 +599,12 @@ func (s *server) saveParser(ctx context.Context, in saveInput) (*reply, error) {
 	// The reply is guarded before anything is written: a save whose reply
 	// the guard would block is refused.
 	out.Saved = true
+	out.PassedWithWarnings = out.WarningCount > 0
 	if d, err := library.Digest(afterLib); err == nil {
 		out.LibraryDigest = s.keyedDigest(d)
 	}
 	if s.wouldBlock(r, lim) {
-		out.Saved, out.LibraryDigest = false, ""
+		out.Saved, out.LibraryDigest, out.PassedWithWarnings = false, "", false
 		r.blockNote = "save_parser refused, nothing was written: the sample guard blocks its reply."
 		return r, nil
 	}

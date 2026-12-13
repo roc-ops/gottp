@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- **`gottp test` and MCP count warnings, and `gottp test --strict` fails on them** ([#868](https://github.com/roc-ops/gottp/issues/868)). A parser that passes with gate 1 warnings now says so on its verdict line (`ok   <parser> (2 samples, 3 warnings)`), and the summary counts such parsers (`5 passed (2 with warnings), 0 failed`). The `test` result's summary gains `warnings`, `library_warnings` and `parsers_passed_with_warnings`, and the result `passed_with_warnings`; check and parse results gain `warning_count` and `passed_with_warnings` (all optional in the result schema, format version 1). `--strict` makes a run with any warning exit 1 and say why on stderr; without it exit codes are unchanged. Over MCP, `check`, `parse`, `run_tests` and `save_parser` replies carry the counts, and their descriptions say a result with warnings is not finished: fix each warning or report it.
+
 ## [v0.5.1] - 2026-12-13
 
 Fixes cases where gottp gave silent wrong output, or a wrong verdict, without saying so. Generate (now `generate-core/46`) pins or fails a table column whose header the template's names hide, so an unseen row is no longer read under another column's name. Gate 2 gives fewer false findings and misses fewer true ones when several groups write the same map or a path has literal keys. `column()` warns when its header holds a `|` or its argument isn't one quoted string. A `chain()` that brings in nothing always warns, as in Python TTP. Four-part software versions can be added to a library. The numbered-header pass in Generate runs in linear time again. Leftovers are tracked in [#871](https://github.com/roc-ops/gottp/issues/871), [#873](https://github.com/roc-ops/gottp/issues/873) and [#875](https://github.com/roc-ops/gottp/issues/875).

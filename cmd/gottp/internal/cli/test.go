@@ -22,6 +22,7 @@ func runTest(_ context.Context, e *env, args []string) error {
 	fl := e.flags()
 	libFlag := libraryFlag(fl)
 	reportsFlag := fl.String("reports", "", "write the failure reports to this file (a JSON array), through the sample guard; exit 3 and write nothing when it blocks")
+	strictFlag := fl.Bool("strict", false, "fail the run (exit 1) on any warning, a parser's gate 1 warning or a library load warning, as on a failure")
 	yangFlag := yangDirFlag(fl)
 	pos, err := e.parse(fl, args, -1)
 	if err != nil {
@@ -78,7 +79,28 @@ func runTest(_ context.Context, e *env, args []string) error {
 	if !res.Passed {
 		return &exitError{code: ExitCheckFailed}
 	}
+	if *strictFlag {
+		if err := strictWarnings(res.Summary); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// strictWarnings is --strict's verdict on a run that passed: any warning
+// fails it, and the message says how many and of which kind.
+func strictWarnings(s library.TestSummary) error {
+	if s.Warnings+s.LibraryWarnings == 0 {
+		return nil
+	}
+	var parts []string
+	if s.Warnings > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s on %d %s", s.Warnings, plural(s.Warnings, "warning", "warnings"), s.ParsersPassedWithWarnings, plural(s.ParsersPassedWithWarnings, "parser", "parsers")))
+	}
+	if s.LibraryWarnings > 0 {
+		parts = append(parts, fmt.Sprintf("%d library %s", s.LibraryWarnings, plural(s.LibraryWarnings, "warning", "warnings")))
+	}
+	return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("--strict: the run passed with %s (listed above); under --strict a warning fails the run: fix each one or report it", strings.Join(parts, " and "))}
 }
 
 // selectionPaths turns selection arguments into library paths, with a map
@@ -128,7 +150,7 @@ func (e *env) printTest(res *library.TestResult) {
 			fmt.Fprintf(w, "FAIL %s\n", c.Parser.Path)
 			e.printCheckFailures(c)
 		case c.Passed:
-			fmt.Fprintf(w, "ok   %s (%d %s)\n", c.Parser.Path, len(c.Samples), plural(len(c.Samples), "sample", "samples"))
+			fmt.Fprintf(w, "ok   %s (%d %s%s)\n", c.Parser.Path, len(c.Samples), plural(len(c.Samples), "sample", "samples"), warningCount(len(c.Warnings)))
 		default:
 			fmt.Fprintf(w, "--   %s (unapproved samples, below)\n", c.Parser.Path)
 		}
@@ -158,7 +180,11 @@ func (e *env) printTest(res *library.TestResult) {
 		fmt.Fprintf(w, "\nNo parser matched %s: nothing was checked, so the run fails.\n", strings.Join(res.Paths, ", "))
 	}
 	s := res.Summary
-	fmt.Fprintf(w, "\n%d %s: %d passed, %d failed", s.Parsers, plural(s.Parsers, "parser", "parsers"), s.ParsersPassed, s.ParsersFailed)
+	fmt.Fprintf(w, "\n%d %s: %d passed", s.Parsers, plural(s.Parsers, "parser", "parsers"), s.ParsersPassed)
+	if s.ParsersPassedWithWarnings > 0 {
+		fmt.Fprintf(w, " (%d with warnings)", s.ParsersPassedWithWarnings)
+	}
+	fmt.Fprintf(w, ", %d failed", s.ParsersFailed)
 	if s.ParsersUnapproved > 0 {
 		fmt.Fprintf(w, ", %d unapproved", s.ParsersUnapproved)
 	}
@@ -264,6 +290,15 @@ func pretty(raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	return b.String(), nil
+}
+
+// warningCount is the ", N warnings" a passing parser's verdict line
+// ends with; empty without a warning.
+func warningCount(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", %d %s", n, plural(n, "warning", "warnings"))
 }
 
 func orNone(s string) string {
