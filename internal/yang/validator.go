@@ -219,12 +219,18 @@ type RecordOptions struct {
 	// it, records at one key are a collision the entry's shape finding
 	// already says, or repeats the records' check counts.
 	StarKey bool
+	// BoundRecord, for ValidateDynamicEntries, reports whether a bound
+	// group saved the record m: its records' check compares the key
+	// leaves it holds with its own path's segments (#740), so a list of
+	// several keys' records merged at one entry are compared here only
+	// when another group saved them (#873).
+	BoundRecord func(m map[string]interface{}) bool
 }
 
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, starKey: o.StarKey, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, starKey: o.StarKey, boundRec: o.BoundRecord, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -404,6 +410,8 @@ type walker struct {
 	countOK func(holder map[string]interface{}, schema uintptr, key string)
 	// starKey is RecordOptions.StarKey.
 	starKey bool
+	// boundRec is RecordOptions.BoundRecord.
+	boundRec func(m map[string]interface{}) bool
 	// keyed is set while checkUnique checks a dynamic map's entries: their
 	// findings are located at the repeating entry and name it by its key.
 	// keyedCopies maps each copy validated in place of a node of the data

@@ -1922,8 +1922,10 @@ func TestYANGLiteralEntryReview1_812(t *testing.T) {
 		klCase{"N3 the same text: no warning", fb + "\n" + grp812(fg, "", "n {{ v | to_int }}"), "b e1 5\nn 5\n", nil}, // #832
 		klCase{"N3 the same text: a bad value", fb + "\n" + grp812(fg, "", "n {{ v | to_int }}"), "b e1 5\nn 99999\n",
 			[]string{"E " + fg + " v Field 'v' value is out of range in item 1 @Default_Input:2"}},
-		klCase{"N3 another text: the warning stays", fb + "\n" + grp812("top.ent.{{ q | upper }}", "", "n {{ q }} {{ v | to_int }}"), "b e1 5\nn e2 5\n",
-			[]string{"W " + fg + "  'top.ent.{{ q | upper }}'" + leAt + " can't be checked: nothing tells which YANG node the 1 record there, saved by group 'top.ent.{{ q | upper }}' (unbound), is: 'le:top/ent' (the node of group 'top.ent.{{ name | upper }}') or the path of group 'top.ent.{{ q | upper }}' (unbound)"}},
+		// #873: another text is an entry of the list too, its key never
+		// read; the record's q is no leaf of it.
+		klCase{"N3 another text: an entry", fb + "\n" + grp812("top.ent.{{ q | upper }}", "", "n {{ q }} {{ v | to_int }}"), "b e1 5\nn e2 5\n",
+			[]string{"W " + fg + " q Field 'q' not defined in YANG schema" + at812("top.ent.{{ q | upper }}", "top.ent.{{ q | upper }}") + " @Default_Input:2"}},
 	)
 	// N4.
 	n4 := grp812("top.ent.{{ name }}", "ln:top/ent", "b {{ name }} {{ v | to_int }}") + "\n" + grp812("top.ent.e1.sub.{{ id }}", "ln:top/ent/sub", "d {{ id }} {{ v | to_int }}") + "\n" + grp812("top.ent.e2.sub.s0", "", "c {{ v | to_int }}")
@@ -2112,13 +2114,15 @@ func TestYANGLiteralEntryReview4_812(t *testing.T) {
 	b := grp812(g, "le:top/two", "b {{ a | to_int }} {{ c }} {{ m }}")
 	s1 := grp812("top.two.{{ p | upper }}.y", "", "w {{ m }}")
 	s2 := grp812("top.two.{{ q }}.z", "", "n {{ q | re(\".+\") }}\nm {{ m }}")
-	warn := "W " + g + "  'top.two.{{ p | upper }}.y'" + leAt + " can't be checked"
+	// #873: S1's entry, keyed by its own formatted text and 'y', is an
+	// entry of the list (no "can't be checked" warning); its formatted
+	// key is never read as a value.
 	abad := "E " + g + " a Field 'a' has invalid type string, expected uint8" + at812("top.two.{{ p | upper }}.z", "top.two.{{ q }}.z") + " @:0"
 	const in = "b 1 x mm\nw mm\nn {{ p | upper }}\nm mm\n"
 	cases = append(cases,
-		klCase{"N1: S1 then S2", b + "\n" + s1 + "\n" + s2, in, []string{warn, abad}},
-		klCase{"N1: S2 then S1", b + "\n" + s2 + "\n" + s1, in, []string{warn, abad}},
-		klCase{"N1: S2 then S1, valid", b + "\n" + s2 + "\n" + s1, "b 1 x mm\nw mm\nn 2\nm mm\n", []string{warn}},
+		klCase{"N1: S1 then S2", b + "\n" + s1 + "\n" + s2, in, []string{abad}},
+		klCase{"N1: S2 then S1", b + "\n" + s2 + "\n" + s1, in, []string{abad}},
+		klCase{"N1: S2 then S1, valid", b + "\n" + s2 + "\n" + s1, "b 1 x mm\nw mm\nn 2\nm mm\n", nil},
 	)
 	for _, s := range []struct{ name, g, yang, body, sib, sp, in, bin string }{
 		{"two keys", "top.two.{{ a | upper }}.{{ c }}", "le:top/two", "b {{ a | to_int }} {{ c }} {{ m }}", "top.two.{{ q }}.z", "top.two.{{ a | upper }}.z", "n {{ a | upper }}\nm mm\n", "b 1 x mm\n"},
