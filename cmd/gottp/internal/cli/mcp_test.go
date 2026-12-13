@@ -621,3 +621,44 @@ func TestMCPOneResponsePath(t *testing.T) {
 		t.Fatalf("server.go builds an MCP result in %d places; review that each is respond's", results)
 	}
 }
+
+// Inputs and parses are bounded: an input over 1 MiB, or a parse past the
+// time limit, is a call failure.
+func TestMCPLimits(t *testing.T) {
+	root := approvedLibrary(t)
+	cs := connect(t, cli.MCPConfig{Library: root, AllowWrite: true, ParseTimeout: 100 * time.Millisecond})
+	big := strings.Repeat("x", 1<<20+1)
+	for _, c := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"parse", map[string]any{"parser": mcpParser, "text": big}},
+		{"parse", map[string]any{"parser": mcpParser, "text": "x\n", "template": big}},
+		{"parse", map[string]any{"parser": mcpParser, "text": "x\n", "template": goodTmpl, "schema": big}},
+		{"check", map[string]any{"parser": mcpParser, "template": big}},
+		{"infer_schema", map[string]any{"parser": mcpParser, "template": big}},
+		{"save_parser", map[string]any{"platform": "Example OS", "software_version": "2.0", "command": "show clock", "template": big}},
+		{"save_parser", map[string]any{"platform": "Example OS", "software_version": "2.0", "command": "show clock", "template": clockTmpl, "schema": big}},
+	} {
+		if r := call(t, cs, c.name, c.args); !r.isError || !strings.Contains(r.text, "1 MiB") {
+			t.Errorf("%s: an input over 1 MiB: %+v", c.name, r.text[:min(len(r.text), 300)])
+		}
+	}
+	loop := "<macro>\ndef m(d):\n    while True:\n        pass\n</macro>\n<group name=\"interface*\" macro=\"m\">\n{{ name | re(\"Gi\\\\S+\") }} {{ ip | IP }} {{ status | WORD }}\n</group>\n"
+	for _, c := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"parse", map[string]any{"text": "Gi0/0 192.0.2.1 up\n", "template": loop}},
+		{"check", map[string]any{"parser": mcpParser, "template": loop}},
+	} {
+		start := time.Now()
+		r := call(t, cs, c.name, c.args)
+		if !r.isError || !strings.Contains(r.text, "time limit") {
+			t.Errorf("%s: a parse past the time limit: %+v", c.name, r)
+		}
+		if d := time.Since(start); d > 10*time.Second {
+			t.Errorf("%s took %s", c.name, d)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package library_test
 
 import (
 	"errors"
+	"io/fs"
 	"reflect"
 	"strings"
 	"testing"
@@ -360,5 +361,38 @@ func TestAddSampleCopiesTheWholeList(t *testing.T) {
 		if s.Status != want {
 			t.Errorf("%s: %s, want %s", s.Parser, s.Status, want)
 		}
+	}
+}
+
+// Sample add starts a new software version from a bound one: its
+// tests read the supplied module folders, and a note names the deviation
+// modules the new version inherits, to check they apply to it.
+func TestAddSampleBoundVersion(t *testing.T) {
+	f := stdLibrary(t, true)
+	f["example-os/commands/show-interfaces/bindings.yaml"] = &fstest.MapFile{Data: []byte("bindings:\n" + bindingYAML("1", stdPin(t, exTypes, exInterfaces, exDev)))}
+	delete(f, "yang/"+exTypes)
+	delete(f, "yang/"+exInterfaces)
+	dir := fstest.MapFS{exTypes: {Data: stdModule(t, exTypes)}, exInterfaces: {Data: stdModule(t, exInterfaces)}, exDev: {Data: stdModule(t, exDev)}}
+	req := &parser.AddSampleRequest{Name: "edge-2", Text: []byte(stdSample), SoftwareVersion: "2.0", VersionSource: parser.VersionAsserted}
+	res, err := library.AddSample(f, mustID(t, "example-os/1-0/show-interfaces"), req, library.AddSampleOptions{YANGDirs: []fs.FS{dir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range res.Tests {
+		if s.Status == parser.StatusFail {
+			t.Errorf("%s fails: its tests didn't read the supplied modules", s.Parser)
+		}
+	}
+	if !strings.Contains(strings.Join(res.Notes, "\n"), "ex-interfaces-dev@2024-03-01") {
+		t.Errorf("want a note naming the inherited deviation module: %q", res.Notes)
+	}
+	var list string
+	for _, file := range res.Files {
+		if file.Path == "example-os/versions/2-0.yaml" {
+			list = string(file.Data)
+		}
+	}
+	if !strings.Contains(list, "binding: 1") {
+		t.Errorf("want 2.0 to inherit binding 1:\n%s", list)
 	}
 }

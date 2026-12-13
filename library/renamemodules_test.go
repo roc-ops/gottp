@@ -2,6 +2,7 @@ package library_test
 
 import (
 	"errors"
+	"io/fs"
 	"reflect"
 	"strings"
 	"testing"
@@ -478,5 +479,103 @@ func TestRenameIgnoresALookAlikeComment(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("revision 2 lacks %q:\n%s", want, s)
 		}
+	}
+}
+
+// addBoundCommand adds show-interfaces, bound to ex-interfaces (binding
+// 1), to software version 1.0's list of f, with an approved sample. The
+// modules are in no folder of the library.
+func addBoundCommand(t *testing.T, f fstest.MapFS) fstest.MapFS {
+	t.Helper()
+	cdir := "example-os/commands/show-interfaces"
+	f[cdir+"/command.yaml"] = &fstest.MapFile{Data: []byte("command: show interfaces\ncommand_stem: show-interfaces\nsamples:\n  1-0:\n    edge-1:\n      software_version: \"1.0\"\n      version_source: asserted\n")}
+	f[cdir+"/templates.yaml"] = &fstest.MapFile{Data: []byte(templatesYAML)}
+	f[cdir+"/templates/1.ttp"] = &fstest.MapFile{Data: []byte(stdTemplate)}
+	f[cdir+"/bindings.yaml"] = &fstest.MapFile{Data: []byte("bindings:\n" + bindingYAML("1", stdPin(t, exTypes, exInterfaces)))}
+	f[cdir+"/samples/1-0/edge-1.txt"] = &fstest.MapFile{Data: []byte(stdSample)}
+	replaceIn(f, "example-os/versions/1-0.yaml", "commands:\n", "commands:\n  show-interfaces:\n    binding: 1\n    template: 1\n")
+	dir := fstest.MapFS{exTypes: {Data: stdModule(t, exTypes)}, exInterfaces: {Data: stdModule(t, exInterfaces)}}
+	lib, err := library.Load(f)
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	lib.SupplyModules(dir)
+	for _, p := range lib.Parsers {
+		if p.Dir == "example-os/1-0/show-interfaces" {
+			out, err := p.Parse("edge-1", []byte(stdSample), nil)
+			if err != nil || !out.Passed {
+				t.Fatalf("parse: %v %+v", err, out)
+			}
+			f[cdir+"/expected/1-0/edge-1.json"] = &fstest.MapFile{Data: out.Output}
+		}
+	}
+	return dir
+}
+
+// Rename-modules on a library with a bound command refuses without
+// its modules, rather than claim its results are the same; with them
+// (--yang-dir) it renames and finds no difference, leaving the bound
+// command as it was.
+func TestRenameModulesWithBoundCommand(t *testing.T) {
+	f := perVersionLibrary(t)
+	dir := addBoundCommand(t, f)
+	_, err := library.RenameModules(f, &library.RenameOptions{GottpVersion: "v0.5.0"})
+	var re *library.RenameRefusedError
+	if !errors.As(err, &re) || !strings.Contains(re.Error(), "example-os/1-0/show-interfaces") || !strings.Contains(re.Error(), "--yang-dir") {
+		t.Fatalf("want a refusal naming the bound version and --yang-dir, got %v", err)
+	}
+	res, err := library.RenameModules(f, &library.RenameOptions{GottpVersion: "v0.5.0", YANGDirs: []fs.FS{dir}})
+	if err != nil {
+		t.Fatalf("with the modules: %v", err)
+	}
+	if len(res.Differences) > 0 {
+		t.Fatalf("differences: %q", res.Differences)
+	}
+	for _, file := range res.Files {
+		if strings.Contains(file.Path, "show-interfaces") {
+			t.Errorf("the rename wrote the bound command's %s", file.Path)
+		}
+	}
+	g := applyRename(f, res)
+	tr, err := library.Test(g, &library.TestOptions{YANGDirs: []fs.FS{dir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range tr.Parsers {
+		if c.Parser.Path == "example-os/1-0/show-interfaces" && !c.Passed {
+			t.Errorf("the bound parser fails after the rename: %s", failureRules(c))
+		}
+	}
+}
+
+// Rename-modules checks that bound versions' modules can be read
+// only for the selected platforms, and only when it has something to
+// write or remove.
+func TestRenameModulesBoundScope(t *testing.T) {
+	// Nothing to rename: no refusal, though the modules aren't there.
+	f := stdLibrary(t, true)
+	delete(f, "yang/"+exTypes)
+	delete(f, "yang/"+exInterfaces)
+	if _, err := library.RenameModules(f, &library.RenameOptions{GottpVersion: "v0.5.0"}); err != nil {
+		t.Errorf("nothing to rename, but refused: %v", err)
+	}
+	// A bound command on another platform than the one renamed.
+	f = perVersionLibrary(t)
+	cdir := "other-os/commands/show-interfaces"
+	f["other-os/platform.yaml"] = &fstest.MapFile{Data: []byte("platform: Other OS\n")}
+	f["other-os/versions/1-0.yaml"] = &fstest.MapFile{Data: []byte("software_version: \"1.0\"\ncommands:\n  show-interfaces:\n    binding: 1\n    template: 1\n")}
+	f[cdir+"/command.yaml"] = &fstest.MapFile{Data: []byte("command: show interfaces\ncommand_stem: show-interfaces\nsamples:\n  1-0:\n    edge-1:\n      software_version: \"1.0\"\n      version_source: asserted\n")}
+	f[cdir+"/templates.yaml"] = &fstest.MapFile{Data: []byte(templatesYAML)}
+	f[cdir+"/templates/1.ttp"] = &fstest.MapFile{Data: []byte(stdTemplate)}
+	f[cdir+"/bindings.yaml"] = &fstest.MapFile{Data: []byte("bindings:\n" + bindingYAML("1", stdPin(t, exTypes, exInterfaces)))}
+	f[cdir+"/samples/1-0/edge-1.txt"] = &fstest.MapFile{Data: []byte(stdSample)}
+	if _, err := library.Load(f); err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	if _, err := library.RenameModules(f, &library.RenameOptions{GottpVersion: "v0.5.0", Platforms: []string{"example-os"}}); err != nil {
+		t.Errorf("the bound command is on another platform, but refused: %v", err)
+	}
+	if _, err := library.RenameModules(f, &library.RenameOptions{GottpVersion: "v0.5.0"}); err == nil || !strings.Contains(err.Error(), "other-os/1-0/show-interfaces") {
+		t.Errorf("every platform selected: want the bound version refused, got %v", err)
 	}
 }

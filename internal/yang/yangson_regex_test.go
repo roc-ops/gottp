@@ -188,3 +188,20 @@ func mustCompile(t *testing.T, expr string) interface{ MatchString(string) bool 
 	}
 	return re
 }
+
+// #631 G2: an oc-ext:posix-pattern is an extension, which yangson ignores: the
+// XSD pattern is checked. (testdata/yangson-review/p1 has the oracle's
+// cases.)
+func TestYangsonPosixPatternIgnored(t *testing.T) {
+	dir := filepath.Join("testdata", "yangson-review", "p1")
+	m := reviewModel(t, dir)
+	for _, c := range []struct{ doc, want string }{
+		{`{"p:top": {"mac": "00:00:5e:00:53:01"}}`, "valid"},
+		{`{"p:top": {"mac": "00-00-5e-00-53-01"}}`, "yangson.exceptions.YangTypeError: {/p:top/mac} invalid-type: pattern '[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}': 00-00-5e-00-53-01"},
+	} {
+		got, _ := ysRun(t, m, ysTestCase{data: c.doc})
+		if got != c.want {
+			t.Errorf("%s: got %s, want %s", c.doc, got, c.want)
+		}
+	}
+}

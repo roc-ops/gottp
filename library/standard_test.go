@@ -502,3 +502,32 @@ func TestStandardBundle(t *testing.T) {
 		t.Errorf("the supplied folder changed the bundle's files: %d, not %d", len(res2.Files), len(res.Files))
 	}
 }
+
+// Bind refuses a module the library already pins (in a bindings.yaml
+// or yang/) at the same name@revision with another sha256, and a file
+// whose latest revision isn't the one its name says.
+func TestBindRefusesConflicts(t *testing.T) {
+	f := stdLibrary(t, false)
+	id := mustID(t, "example-os/1-0/show-interfaces")
+	edited := append(stdModule(t, exTypes), []byte("// local edit\n")...)
+	dir := fstest.MapFS{exInterfaces: {Data: stdModule(t, exInterfaces)}, exTypes: {Data: edited}}
+	_, err := library.Bind(f, id, library.BindOptions{Modules: []string{"ex-interfaces"}, Dir: dir})
+	if err == nil || !strings.Contains(err.Error(), "ex-types@2024-01-10") || !strings.Contains(err.Error(), "bindings.yaml") {
+		t.Errorf("want a sha256 conflict with bindings.yaml refused, got %v", err)
+	}
+	// Only in yang/ (no binding pins it).
+	delete(f, "example-os/commands/show-interfaces/bindings.yaml")
+	replaceIn(f, "example-os/versions/1-0.yaml", "    binding: 1\n", "")
+	_, err = library.Bind(f, id, library.BindOptions{Modules: []string{"ex-interfaces"}, Dir: dir})
+	if err == nil || !strings.Contains(err.Error(), "yang/ex-types@2024-01-10.yang") {
+		t.Errorf("want a sha256 conflict with yang/ refused, got %v", err)
+	}
+	// A file named for one revision holding another.
+	other := strings.Replace(string(stdModule(t, exTypes)), "revision 2024-01-10", "revision 2024-06-30", 1)
+	dir = fstest.MapFS{exInterfaces: {Data: stdModule(t, exInterfaces)}, exTypes: {Data: []byte(other)}}
+	delete(f, "yang/"+exTypes)
+	_, err = library.Bind(f, id, library.BindOptions{Modules: []string{"ex-interfaces"}, Dir: dir})
+	if err == nil || !strings.Contains(err.Error(), "latest revision is 2024-06-30") {
+		t.Errorf("want a misnamed revision refused, got %v", err)
+	}
+}

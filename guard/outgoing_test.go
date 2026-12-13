@@ -1,6 +1,7 @@
 package guard_test
 
 import (
+	"errors"
 	"testing"
 	"testing/fstest"
 
@@ -117,5 +118,41 @@ func TestCheckFilesYANGFileNameIsNoEmail(t *testing.T) {
 	}
 	if _, err := guard.CheckFiles(lib, []guard.Outgoing{{Path: "x.txt", Data: []byte("ops@2026-11-15.kilo-corp.com\n")}}); err == nil {
 		t.Error("an email should still be found")
+	}
+}
+
+// #526 in a schema bundle (CheckFiles): an outgoing file made from a
+// parser's files is checked for the values its samples hold, and the
+// parser's acceptances cover a copy.
+func TestCheckFilesFindsSampleValues(t *testing.T) {
+	fs := sensitiveLib("", nil)
+	out := []guard.Outgoing{
+		{Path: "bundle/x/template.ttp", Data: []byte("<doc>\nfrom kilo-core-5\n</doc>\n"), Sources: []string{pdir + "/template.ttp"}},
+		{Path: "bundle/x/schema.json", Data: []byte(`{"description": "seen on Kilo-Core-5"}`), Sources: []string{pdir + "/schema.yang"}},
+	}
+	res, err := guard.CheckFiles(fs, out)
+	var b *guard.Blocked
+	if !errors.As(err, &b) || len(res.Findings) != 2 {
+		t.Fatalf("not blocked: %v %v", err, summary(res))
+	}
+	for _, f := range res.Findings {
+		if f.Kind != guard.KindHostname || f.Layer != guard.LayerField {
+			t.Errorf("finding %v", summary(res))
+		}
+	}
+	if res.Findings[0].File != "bundle/x/schema.json" || res.Findings[0].Pointer != "/description" {
+		t.Errorf("json finding %v", summary(res))
+	}
+	if res.Findings[1].File != "bundle/x/template.ttp" || res.Findings[1].Line != 2 || res.Findings[1].Column != 6 {
+		t.Errorf("template finding %v", summary(res))
+	}
+	// A file with no source, or one whose parser's samples hold no such
+	// value, passes.
+	if _, err := guard.CheckFiles(fs, []guard.Outgoing{{Path: "README.md", Data: []byte("kilo-core-5\n")}}); err != nil {
+		t.Errorf("no source: %v", err)
+	}
+	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("kilo-core-5", guard.KindHostname, "parser")))}
+	if _, err := guard.CheckFiles(fs, out); err != nil {
+		t.Errorf("accepted: %v", err)
 	}
 }
