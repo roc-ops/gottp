@@ -270,3 +270,82 @@ test('source maps off: both tabs say their rows have no input locations', () => 
     assert.equal(ids['problems-hint'].hidden, true);
     assert.equal(ids['notes-hint'].hidden, true);
 });
+
+// ------------------------------------- an unmatched line, shown once (#886)
+
+const UNMATCHED_FAIL = 'no template line matches this sample line and no void group ignores it';
+/** unmatchedMap is a source map of one input whose lines (0-based) in un have no match and the rest one. */
+function unmatchedMap(n, un) {
+    const Lines = [];
+    for (let i = 0; i < n; i++) {
+        Lines.push(un.includes(i) ? { LineNumber: i, Matched: false, Matches: [] } : { LineNumber: i, Matched: true, Matches: [{ StartCol: 0, EndCol: 1, ResultPath: 'g' }] });
+    }
+    return { Lines };
+}
+const rowsOf = (all, kind) => all.filter(p => p.kind === kind).map(p => `${p.input} ${p.line}`);
+
+test('a single-command parser: the line gate 1 fails is a problem only; a line it doesn\'t fail stays a note (#886)', () => {
+    const all = P.collectProblems({
+        inputs: { Default_Input: 'a\nb\nc\n' },
+        sourceMap: { Inputs: { Default_Input: unmatchedMap(3, [1, 2]) } },
+        // Gate 1 fails line 2 only (its sample is the shown text; line 3
+        // it didn't see, e.g. a verdict not yet run on the newest edit).
+        library: { failures: [{ rule: 'unmatched-line', message: UNMATCHED_FAIL, lines: [2] }], warnings: [], input: 'edge-1' },
+    });
+    const tabs = P.splitProblems(all);
+    assert.deepEqual(tabs.problems.map(p => `${p.kind} ${p.message} ${p.line}`), [`library unmatched-line: ${UNMATCHED_FAIL} 2`]);
+    assert.deepEqual(rowsOf(tabs.notes, 'unmatched'), ['Default_Input 3']);
+});
+
+test('a multi-input parser: only the capture gate 1 failed on loses its note (#886)', () => {
+    const all = P.collectProblems({
+        inputs: { arp: 'x\ny\n', intf: 'x\ny\n' },
+        sourceMap: { Inputs: { arp: unmatchedMap(2, [0]), intf: unmatchedMap(2, [0, 1]) } },
+        library: { failures: [{ rule: 'unmatched-line', message: UNMATCHED_FAIL, input: 'intf', lines: [1] }], warnings: [], input: 'set-1' },
+    });
+    assert.deepEqual(rowsOf(all, 'library'), ['intf 1']);
+    assert.deepEqual(rowsOf(all, 'unmatched'), ['arp 1', 'intf 2']);
+});
+
+test('an unmatched line stays a note with no library, with another gate 1 rule on it, or with a warning on it (#886)', () => {
+    const base = { inputs: { Default_Input: 'a\nb\n' }, sourceMap: { Inputs: { Default_Input: unmatchedMap(2, [0, 1]) } } };
+    assert.deepEqual(rowsOf(P.collectProblems(base), 'unmatched'), ['Default_Input 1', 'Default_Input 2'], 'no library: as before');
+    const other = P.collectProblems(Object.assign({}, base, { library: { failures: [{ rule: 'catch-all', message: 'c', lines: [1] }], warnings: [], input: 'edge-1' } }));
+    assert.deepEqual(rowsOf(other, 'unmatched'), ['Default_Input 1', 'Default_Input 2'], 'another rule on line 1 is another finding');
+    const warned = P.collectProblems(Object.assign({}, base, { library: { failures: [], warnings: [{ rule: 'unmatched-line', message: UNMATCHED_FAIL, lines: [1] }], input: 'edge-1' } }));
+    assert.deepEqual(rowsOf(warned, 'unmatched'), ['Default_Input 1', 'Default_Input 2'], 'only a gate 1 failure (a problem) takes the row');
+});
+
+test('a gate 1 failure with no input, beside several inputs, can\'t say whose line it is: both rows stay (#886)', () => {
+    const all = P.collectProblems({
+        inputs: { a: 'x\n', b: 'x\n' },
+        sourceMap: { Inputs: { a: unmatchedMap(1, [0]), b: unmatchedMap(1, [0]) } },
+        library: { failures: [{ rule: 'unmatched-line', message: UNMATCHED_FAIL, lines: [1] }], warnings: [], input: 'edge-1' },
+    });
+    assert.deepEqual(rowsOf(all, 'unmatched'), ['a 1', 'b 1']);
+    assert.equal(rowsOf(all, 'library').length, 1);
+});
+
+test('another sample\'s unmatched line (#585) is not the shown sample\'s gate 1 failure: it stays a note (#886)', () => {
+    const all = P.collectProblems({
+        inputs: { Default_Input: 'a\n' },
+        sourceMap: { Inputs: { Default_Input: unmatchedMap(1, [0]) } },
+        library: { failures: [{ rule: 'unmatched-line', message: UNMATCHED_FAIL, lines: [1] }], warnings: [], input: 'edge-1' },
+        sampleRuns: [{ input: 'Default_Input', sample: 'edge-2', inputs: { Default_Input: 'a\n' }, sourceMap: { Inputs: { Default_Input: unmatchedMap(1, [0]) } } }],
+    });
+    assert.deepEqual(all.filter(p => p.kind === 'unmatched').map(p => `${p.sample} ${p.line}`), ['edge-2 1']);
+});
+
+test('with a library open, the unmatched line gate 1 fails counts once: 1 problem, no note (#886)', () => {
+    const { app, ids } = setup();
+    app.problemSources = {
+        inputs: { Default_Input: 'a\nb\n' },
+        sourceMap: { Inputs: { Default_Input: unmatchedMap(2, [1]) } },
+    };
+    app.setLibraryProblems([{ rule: 'unmatched-line', message: UNMATCHED_FAIL, lines: [2] }], [], 'edge-1');
+    assert.equal(ids['problems-badge'].textContent, '1');
+    assert.equal(ids['notes-badge'].hidden, true);
+    assert.equal(ids['problems-unmatched'].hidden, true, 'no "1 unmatched line" in Notes');
+    assert.equal(ids['notes-list'].children.length, 0);
+    assert.equal(ids['status-problems'].textContent, '● 1 problem');
+});
