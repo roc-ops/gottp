@@ -240,6 +240,24 @@ Interface              IP-Address      OK? Method Status    Protocol {{ _start_ 
 </group>`,
 		data: "Interface              IP-Address      OK? Method Status    Protocol\nGigabitEthernet0/0     192.0.2.1       YES manual up        up\nInterfaceVlan10        203.0.113.1     YES NVRAM  up        up\n",
 	},
+	// Version 6 (#869, #807): mac_eui directly after MAC, in each MAC
+	// form, and notequal dropping the header a void group ignores (a row
+	// whose interface only starts with the header text stays).
+	"fn:mac_eui": {
+		template: `<group name="macs*">
+mac {{ mac | MAC | mac_eui }} port {{ port }}
+</group>`,
+		data: "mac 0207.1122.7A73 port Gi0/1\nmac 02-07-11-22-7A-74 port Gi0/2\nmac 02:07:11:22:7a:75 port Gi0/3\n",
+	},
+	"fn:notequal": {
+		template: `<group void="">
+Interface              IP-Address      OK? Method Status    Protocol {{ _start_ }}
+</group>
+<group name="interfaces*">
+{{ interface | notequal("Interface") }} {{ ip }} {{ ok }} {{ method }} {{ status }} {{ protocol }}
+</group>`,
+		data: "Interface              IP-Address      OK? Method Status    Protocol\nGigabitEthernet0/0     192.0.2.1       YES manual up        up\nInterfaceVlan10        203.0.113.1     YES NVRAM  up        up\n",
+	},
 	// Version 4 (#561): a lookup built from the sample's own legend, read
 	// with add_field so the code stays and a code missing from the
 	// legend (X) passes through.

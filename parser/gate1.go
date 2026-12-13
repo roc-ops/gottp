@@ -516,6 +516,10 @@ func (g *gate1) allowlistStatic() {
 					if !args[i].oneQuotedString() {
 						g.breach(l, 0, "", "{{ %s }}: %s needs one quoted string argument written inline", v.text, fn)
 					}
+				case conditionAfterMACPattern:
+					if !afterMACPattern(fns, i) {
+						g.breach(l, 0, "", "{{ %s }}: %s is allowed only directly after the MAC pattern, as the variable's only pattern ({{ %s | MAC | %s }}): there it only rewrites a MAC the sample holds, and after any other text it can pad that text out to a MAC the sample never held", v.text, fn, v.name, fn)
+					}
 				case conditionAddField:
 					if msg := g.addFieldProblem(args[i].c, l.group); msg != "" {
 						g.breach(l, 0, "", "{{ %s }}: %s %s", v.text, fn, msg)
@@ -524,7 +528,7 @@ func (g *gate1) allowlistStatic() {
 					switch {
 					case l.group.void:
 						g.breach(l, 0, "", "{{ %s }}: %s is allowed only on a data-group variable, not in a void group", v.text, fn)
-					case fn == pattern.ColumnFunction && !args[i].headerText(fn):
+					case (fn == pattern.ColumnFunction || fn == notequalFunction) && !args[i].headerText(fn):
 						g.breach(l, 0, "", "{{ %s }}: %s needs one quoted header text argument: not empty, no tab or line break, no space at either end and no two spaces in a row", v.text, fn)
 					case !args[i].headerText(fn):
 						g.breach(l, 0, "", "{{ %s }}: %s needs one literal text argument, with no regex or wildcard", v.text, fn)
@@ -539,16 +543,32 @@ func (g *gate1) allowlistStatic() {
 // indicator or {{ ignore }}).
 type callArgs struct{ c *call.Call }
 
+// afterMACPattern reports whether fns[i] (mac_eui) comes directly after
+// the MAC pattern, and MAC is the only pattern among fns (a variable's
+// functions, in order): no other pattern name and no re(), each of which
+// would let the variable capture text that isn't a MAC (#869).
+func afterMACPattern(fns []string, i int) bool {
+	if i == 0 || fns[i-1] != macPatternName {
+		return false
+	}
+	for _, fn := range fns {
+		if fn != macPatternName && (fn == "re" || isPatternName(fn)) {
+			return false
+		}
+	}
+	return true
+}
+
 // headerText reports whether the call has the one argument the
 // ignored-header-text condition allows function fn: a quoted header text
-// for column() (pattern.ValidColumnHeader: matched as plain text, never as a
-// regex, so "Age (sec)" is fine), and a literal text with no regex
-// metacharacter for any other function.
+// for column() and notequal() (pattern.ValidColumnHeader: matched as
+// plain text, never as a regex, so "Age (sec)" is fine), and a literal
+// text with no regex metacharacter for any other function.
 func (a *callArgs) headerText(fn string) bool {
 	if !a.oneQuotedString() {
 		return false
 	}
-	if fn == pattern.ColumnFunction {
+	if fn == pattern.ColumnFunction || fn == notequalFunction {
 		return pattern.ValidColumnHeader(a.c.Strs[0])
 	}
 	return literalText(a.c.Strs[0])
@@ -933,7 +953,7 @@ func captured(matches []*compiled.MatchMapping, col int) bool {
 	return false
 }
 
-// excludeTexts lists the text of every exclude() or column() the header
+// excludeTexts lists the text of every exclude(), notequal() or column() the header
 // exception may allow (on a data-group variable, one literal text
 // argument), in template order; a breach of its form is reported
 // elsewhere.
@@ -967,7 +987,8 @@ func (g *gate1) ignoredIn(sample, text string) bool {
 	return false
 }
 
-// excludeCondition checks the header exception of exclude() and column():
+// excludeCondition checks the header exception of exclude(), notequal()
+// and column():
 // its text must be in a line a void group ignores, in at least one sample.
 func (g *gate1) excludeCondition() {
 	g.excludeTexts(func(l *tmplLine, v *tmplVar, name, text string) {
