@@ -234,11 +234,10 @@
     //    of the partners between its ends but not all is in doubt (#815).
     // 47: a "|" header of numbers that aren't bare ("1G", "1/1", "-1",
     //    "-1" named minus_1) or stacked is the header; the guard column
-    //    reads no signed number; a two-column unframed "|" header heads;
-    //    a mark glued to a header table's later value, or to a
-    //    header-less table's first, is its own flag field (by
-    //    positions); with the simulation budget out, the rows of a table
-    //    that needed pins are in doubt (#825, #878).
+    //    reads no signed number (a <vars> regex, NO_NUMBER); a mark
+    //    glued to a header-less table's first value is its own flag
+    //    field, as under a header; with the simulation budget out, the
+    //    rows of a table that needed pins are in doubt (#825, #878).
     const GENERATOR_VERSION = 'generate-core/47';
 
     // ------------------------------------------------------------ samples
@@ -2921,6 +2920,8 @@
             // A capture with whole-word excludes reads its <vars> regex of
             // its pattern's words but those (#688, notWordVars).
             else if (p.notVar) cap = ` | re("${p.notVar}")`;
+            // (A guard column's no-number word, #825 item 2: a <vars> regex.)
+            else if (p.type === 're' && p.re === PIPE_NO_NUMBER) cap = ` | re("${p.opt ? 'OPT_' : ''}${PIPE_NO_NUMBER_VAR}")`;
             // An optional MAC is SIM's MAC regex, which has "|", made
             // optional: a <vars> regex read as re("OPT_MAC") (#561).
             else if (p.opt && p.type === 'mac' && tl.vars) cap = ` | re("${OPT_MAC}")`;
@@ -4657,13 +4658,6 @@
                         return under.some(v => kind(v) === kind(c.value));
                     }));
                 };
-                // Labels: two or more letters each, none twice, half or
-                // more with no digit, and (with no Parameter / Value
-                // header) half or more of several words ("Inner TPID
-                // State", "Rack id"): one-word cells, "alice", "Site",
-                // may be data.
-                const labels = (ls, generic) => ls.length > 0 && ls.every(v => /[A-Za-z]{2}/.test(v)) && ls.filter(v => !/\d/.test(v)).length * 2 >= ls.length && new Set(ls).size === ls.length &&
-                    (generic || ls.filter(v => / /.test(v)).length * 2 >= ls.length);
                 // An unframed header (#770 item 1): the first row of a
                 // segment at the block's start or after a frame line, over
                 // the rest with no frame between ("| Port | Speed |" right
@@ -4682,21 +4676,7 @@
                     // | 1a:1d:… |". A capital starting each cell: "|
                     // default | via | blackhole |" or "| mgmt | enabled |
                     // auto |" over rows is a row, #774 review.)
-                    // A two-column one heads too (#878 item 3) when its
-                    // cells are one word each, its first column is no
-                    // label column (labels, below: "| Key Status |" over
-                    // "| Key Fingerprint [MD5] |" stays labels and
-                    // values) and no cell of it is a value of its column
-                    // in another row, in any case ("| Port | Speed |"
-                    // over "| Gi0/1 | 1000 |"; not "| Name | up |" over
-                    // "| eth0 | UP |").
-                    if (s.rows.length < 2 || s.n < 2 || (k > 0 && !framed(segs[k - 1], s))) continue;
-                    if (s.n === 2) {
-                        const top2 = s.rows[0].pipeRow.cells;
-                        if (top2.some(c => /\s/.test(c.value))) continue;
-                        if (labels(s.rows.slice(1).map(L => L.pipeRow.cells[0].value.replace(/\s+/g, ' ')).concat(top2[0].value), false)) continue;
-                        if (s.rows.slice(1).some(L => L.pipeRow.cells.some((c, q) => c.value.toLowerCase() === top2[q].value.toLowerCase()))) continue;
-                    }
+                    if (s.rows.length < 2 || s.n < 3 || (k > 0 && !framed(segs[k - 1], s))) continue;
                     // (Under a framed header of its cell count, a row group
                     // after a frame line is the table's rows, its first row
                     // too, when a cell of that row is a value of its
@@ -4717,6 +4697,13 @@
                     segs.splice(k, 1, head, rest);
                     if (!heads(head, k)) segs.splice(k, 2, s);
                 }
+                // Labels: two or more letters each, none twice, half or
+                // more with no digit, and (with no Parameter / Value
+                // header) half or more of several words ("Inner TPID
+                // State", "Rack id"): one-word cells, "alice", "Site",
+                // may be data.
+                const labels = (ls, generic) => ls.length > 0 && ls.every(v => /[A-Za-z]{2}/.test(v)) && ls.filter(v => !/\d/.test(v)).length * 2 >= ls.length && new Set(ls).size === ls.length &&
+                    (generic || ls.filter(v => / /.test(v)).length * 2 >= ls.length);
                 // (With no Parameter / Value header, values all of one
                 // typed kind, "| New York Office | 10.0.0.1 |", make the
                 // first cells names, not labels.)
@@ -5067,10 +5054,13 @@
     }
 
     // A "|" cell's word that is no number: it holds a character other than
-    // a digit, "." or a sign (#820, numberedGuard; "-3" is a number, #825
-    // item 2).
-    const PIPE_NO_NUMBER = '[^\\s\\x7c]*[^\\s\\x7c\\d.+-][^\\s\\x7c]*';
+    // a digit or "." (#820, numberedGuard), and is no signed number,
+    // "-3" or "+1.5" (#825 item 2). A lone "-", "10-20" or "1.2.3" is no
+    // number. Written with "|", so in <vars> (PIPE_NO_NUMBER_VAR): "|"
+    // can't be written inside re().
+    const PIPE_NO_NUMBER = '(?:[^\\s\\x7c]*[^\\s\\x7c\\d.+-][^\\s\\x7c]*|[\\d.+-]+[+-][\\d.+-]*|[+-](?:\\.[\\d.]*|[\\d.]*\\.|[\\d.]*\\.[\\d.]*\\.[\\d.]*)?)';
     const PIPE_NO_NUMBER_RE = new RegExp(`^(?:${PIPE_NO_NUMBER})$`);
+    const PIPE_NO_NUMBER_VAR = 'NO_NUMBER';
 
     /**
      * pipeGroup is the group of one "|" table (pipeTables, #600.4), built
@@ -8531,10 +8521,8 @@
         });
         // A mark glued to some rows' first value is a field of its own
         // (#600 item 4: markFlags).
-        // (Header-less tables too, #878 item 1: by positions alone; a
-        // later value's mark only under a header, whose positions place
-        // its column: "cmp r0, #0" has no column to stand before.)
-        markFlags(cols, !!header);
+        // (Header-less tables too, #878 item 1: by positions alone.)
+        markFlags(cols);
         const firstName = cols[0].names[0];
         // (A header of two or more cells that isn't text: a sentence over
         // lines read as rows, "Configured speed auto, actual unknown", has
@@ -8698,18 +8686,10 @@
             });
             // (The mark of a marked row, markFlags, is captured glued
             // before its first value.)
-            const markAt = rows[0].mark ? order.indexOf(rows[0].col.names[rows[0].markAt]) : -1;
-            if (rows[0].mark && parts.length && parts[0].lit === undefined && markAt === 0) {
+            if (rows[0].mark && parts.length && parts[0].lit === undefined) {
                 parts[0].glue = true;
                 parts.unshift({ name: uniqueNameOnce(g, rows[0].markName), type: 're', re: rows[0].markRe });
                 return { indent, parts, src: rows.map(r => r.line), rows, cols: [rows[0].markName].concat(order) };
-            }
-            // (Or before a later value, #878 item 1.)
-            const at = markAt;
-            if (at > 0 && parts[at].lit === undefined) {
-                parts[at].glue = true;
-                parts.splice(at, 0, { name: uniqueNameOnce(g, rows[0].markName), type: 're', re: rows[0].markRe });
-                return { indent, parts, src: rows.map(r => r.line), rows, cols: order.slice(0, at).concat([rows[0].markName], order.slice(at)) };
             }
             return { indent, parts, src: rows.map(r => r.line), rows, cols: order };
         };
@@ -8931,11 +8911,11 @@
      * ("[*>]"), so each marked row's line reads any of them (review of
      * #754: two marks gave "{{ flag | re("\\*") }}{{ flag }}"). A
      * header-less table's first values take a mark the same way (#878
-     * item 1). headed: a header table, whose rows may also mark a later
-     * value: with no first-value mark, a mark in the space before one
-     * column, where that column's unmarked values start one column on.
+     * item 1). (A mark glued to a later value stays on it: a line with no
+     * mark reads the marked row too, TTP reading any run of spaces as
+     * one gap, review of #899.)
      */
-    function markFlags(cols, headed = true) {
+    function markFlags(cols) {
         const firstOf = (r, c) => c.names.find(n => r.cells[n] && r.cells[n].length);
         const marked = [];
         const plain = new Set();
@@ -8952,35 +8932,6 @@
         // another mark of the table is no sign: "*1", "+2", " 3".)
         const sign = ({ r, n }) => /^\+\d/.test(r.cells[n][0]);
         if (taken.every(sign)) taken = [];
-        // A mark glued to a later value is the same field (#878 item 1)
-        // when it sits in the space before its column, by positions only:
-        // the rows with no mark there start that value one column after
-        // the mark ("Gi0/1   *up" over "Gi0/2    down"). A mark where the
-        // column's other values start is the cell's own text. (Only with
-        // no first-value mark, all of one column, no tab in the rows, and
-        // under a header.)
-        if (taken.length === 0 && headed) {
-            const later = [];
-            const starts = new Map();
-            const tokenOf = (r, v) => r.line.tokens.filter(x => x.text === v);
-            cols.forEach(c => c.rows.forEach(r => {
-                if (/\t/.test(r.line.raw)) return;
-                const n0 = firstOf(r, c);
-                c.names.forEach(n => {
-                    if (n === n0 || !r.cells[n] || r.cells[n].length !== 1) return;
-                    const v = r.cells[n][0];
-                    const ts = tokenOf(r, v);
-                    if (ts.length !== 1) return;
-                    if (/^[*#>+!][A-Za-z0-9]/.test(v)) later.push({ r, c, n, at: ts[0].start });
-                    else if (!/^[*#>+!]/.test(v)) {
-                        if (!starts.has(n)) starts.set(n, new Set());
-                        starts.get(n).add(ts[0].start);
-                    }
-                });
-            }));
-            const fit = later.filter(({ n, at }) => starts.has(n) && starts.get(n).has(at + 1) && !starts.get(n).has(at));
-            if (fit.length === later.length && new Set(fit.map(x => x.n)).size === 1 && !fit.every(sign)) taken = fit;
-        }
         // Every mark of the table is one flag field: one pattern of them
         // all ("*" and "+" are [*+]), so a row's line takes either.
         const marks = [...new Set(taken.map(({ r, c, n }) => r.cells[n][0][0]))].sort();
@@ -8991,9 +8942,6 @@
             r.mark = v[0][0];
             r.markRe = re;
             r.markName = name;
-            // (By its place: a header-less table's columns are named
-            // later, columnTypes.)
-            r.markAt = c.names.indexOf(n);
             r.cells[n] = [v[0].slice(1)].concat(v.slice(1));
             r.cells[name] = [r.mark];
         });
@@ -10744,7 +10692,7 @@
      */
     function notWordVars(groups) {
         const names = new Map();
-        const used = new Set([OPT_MAC]);
+        const used = new Set([OPT_MAC, PIPE_NO_NUMBER_VAR, 'OPT_' + PIPE_NO_NUMBER_VAR]);
         const out = new Map();
         dataEntries(groups).forEach(({ tl }) => tl.parts.forEach(p => {
             delete p.notVar;
@@ -12256,6 +12204,17 @@
         return any;
     }
 
+    /** noNumberVars: the <vars> regexes of the guard columns' no-number words read (PIPE_NO_NUMBER, #825 item 2), name → regex. */
+    function noNumberVars(groups) {
+        const out = new Map();
+        dataEntries(groups).forEach(({ tl }) => tl.parts.forEach(p => {
+            if (!isVar(p) || p.type !== 're' || p.re !== PIPE_NO_NUMBER) return;
+            if (p.opt) out.set('OPT_' + PIPE_NO_NUMBER_VAR, `(?:${PIPE_NO_NUMBER})?`);
+            else out.set(PIPE_NO_NUMBER_VAR, PIPE_NO_NUMBER);
+        }));
+        return out;
+    }
+
     function renderGroup(g, out) {
         if (g.lines.length === 0 && g.children.length === 0) return;
         out.push(`<group name="${g.name}${g.list ? '*' : ''}">`);
@@ -12411,10 +12370,12 @@
         renderLookups(built.tables || [], out);
         const notVars = notWordVars(groups);
         const optMac = optMacVars(groups);
-        if (optMac || notVars.size) {
+        const noNumber = noNumberVars(groups);
+        if (optMac || notVars.size || noNumber.size) {
             out.push('<vars>');
             if (optMac) out.push(`${OPT_MAC} = ${JSON.stringify(`(?:${SIM.mac})?`)}`);
             notVars.forEach((re, name) => out.push(`${name} = ${JSON.stringify(re)}`));
+            noNumber.forEach((re, name) => out.push(`${name} = ${JSON.stringify(re)}`));
             out.push('</vars>');
         }
         if (ctx.voids.size > 0) {
@@ -12532,6 +12493,10 @@
         const macs = [...new Set(vars.filter(({ p, tl }) => tl.vars && p.opt && !p.rest && p.type === 'mac').map(({ p }) => p.name))];
         if (macs.length) {
             notes.push(`- <vars> ${OPT_MAC}: an optional MAC address, a regex with | written in <vars> since | can't be written inside re(); ${nameList(macs)} read${macs.length === 1 ? 's' : ''} it`);
+        }
+        const noNums = [...new Set(vars.filter(({ p }) => p.type === 're' && p.re === PIPE_NO_NUMBER).map(({ p }) => p.name))];
+        if (noNums.length) {
+            notes.push(`- <vars> ${PIPE_NO_NUMBER_VAR}: a word that is no number, signed or not, so a numbered header's row is never read as a row; a regex with | written in <vars> since | can't be written inside re(); ${nameList(noNums)} read${noNums.length === 1 ? 's' : ''} it`);
         }
         // A group with no lines and no child groups isn't written
         // (renderGroup), so no note names it.

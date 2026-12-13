@@ -1,8 +1,8 @@
 // Header rows Generate's heuristic must never read as data, and values it
 // must never read under the wrong name (#825, #878): "|" headers of numbers
 // that aren't bare ("1G", "1/1"), negative or stacked; the guard column
-// against a negative row; a two-column unframed "|" header; a mark glued
-// to a value that isn't the first; and a table built without checking
+// against a negative row; a two-column key/value block left as rows; a
+// mark glued to a value that isn't the first; and a table built without checking
 // (the simulation budget ran out) whose lines read each other's rows.
 // Each case has an unseen sample: its rows are read right, or left
 // unmatched (loud), never read with a wrong value.
@@ -147,6 +147,25 @@ test('#825.2: under "| 1 | 2 |", a row "| -3 | -4 |" is left unmatched, never re
     assert.ok(unmatched.includes(5) && unmatched.includes(6), JSON.stringify(unmatched) + '\n' + tpl);
 }));
 
+test('#825.2: the guard column reads a lone "-" placeholder, as before; only a signed number is left unmatched', withEngine(async (t, bridge) => {
+    const head = ['1', '2', '3'];
+    const rec = (a, b, c) => ({ n_1: a, n_2: b, n_3: c });
+    const samples = [sample('s', [F(3), R(head), F(3), R(['up', '-', 'dn']), R(['-', 'dn', 'up']), R(['dn', 'up', '-']), F(3)])];
+    const tpl = await expectRead(bridge, samples, [rec('up', '-', 'dn'), rec('-', 'dn', 'up'), rec('dn', 'up', '-')], head);
+    await expectUnseen(bridge, tpl, [F(3), R(head), F(3), R(['up', 'up', '-']), R(['-', 'dn', '-']), F(3)], { 4: rec('up', 'up', '-'), 5: rec('-', 'dn', '-') }, head);
+}));
+
+test('#825.2: a "-" placeholder under a guard column seen only with words is read; "-3" is left unmatched', withEngine(async (t, bridge) => {
+    const head = ['1', '2', '3'];
+    const rec = (a, b, c) => ({ n_1: a, n_2: b, n_3: c });
+    const samples = [sample('s', [F(3), R(head), F(3), R(['up', '5', 'dn']), R(['dn', '6', 'up']), F(3)])];
+    const tpl = await expectRead(bridge, samples, [rec('up', '5', 'dn'), rec('dn', '6', 'up')], head);
+    const { recs, unmatched } = await expectUnseen(bridge, tpl, [F(3), R(head), F(3), R(['-', '7', '-']), R(['up', '8', 'dn']), R(['-3', '9', '-4']), F(3)],
+        { 4: rec('-', '7', '-'), 5: rec('up', '8', 'dn'), 6: rec('-3', '9', '-4') }, head);
+    assert.ok(recs.some(x => x.n_2 === '7'), JSON.stringify(recs) + '\n' + tpl);
+    assert.ok(unmatched.includes(6), JSON.stringify(unmatched) + '\n' + tpl);
+}));
+
 // ------------------------------------------------ #825 item 3: kept as documented
 
 test('#825.3 (kept): an unseen row the same as the numbered header is ignored as a reprinted header', withEngine(async (t, bridge) => {
@@ -182,29 +201,32 @@ test('#825.1 (kept): a framed row with a unit and an empty cell over a rule is a
     ], ['Memory report', 'Total', 'Free']);
 }));
 
-test('#878.3: a two-column unframed header over rows is the header, never a row', withEngine(async (t, bridge) => {
-    const samples = [sample('s', ['| Port  | Speed |', '| Gi0/1 | 1000  |', '| Gi0/2 | 100   |'])];
-    const tpl = await expectRead(bridge, samples, [{ port: 'Gi0/1', speed: '1000' }, { port: 'Gi0/2', speed: '100' }], ['Port', 'Speed']);
-    await expectUnseen(bridge, tpl, ['| Port  | Speed |', '| Gi0/3 | 10    |', '| Gi0/4 | 40    |'], { 2: { port: 'Gi0/3', speed: '10' }, 3: { port: 'Gi0/4', speed: '40' } }, ['Port', 'Speed']);
-}));
+// (A two-column unframed "|" header can't be told by position from a
+// key/value block's first row, review of #899: each stays rows, as
+// before; #878 item 3 is left for a follow-up.)
+for (const [what, rows, unseen] of [
+    ['"| Hostname | Core |"', [['Hostname', 'Core'], ['uptime', '5d'], ['version', '15.2']], [['Hostname', 'Edge'], ['uptime', '9d'], ['version', '16.1']]],
+    ['"| Status | Up |"', [['Status', 'Up'], ['mtu', '1500'], ['duplex', 'full'], ['speed', '1000']], [['Status', 'Down'], ['mtu', '9000'], ['duplex', 'half'], ['speed', '100']]],
+]) {
+    test(`#878.3 (kept): a two-column key/value block whose first row is ${what} reads every row, its first too`, withEngine(async (t, bridge) => {
+        const line = cs => '| ' + cs.join(' | ') + ' |';
+        const rec = ([a, b]) => ({ col1: a, col2: b });
+        const samples = [sample('s', rows.map(line))];
+        const tpl = await expectRead(bridge, samples, rows.map(rec), []);
+        await expectUnseen(bridge, tpl, unseen.map(line), Object.fromEntries(unseen.map((r, k) => [k + 1, rec(r)])));
+    }));
+}
 
-test('#878.3: a two-column unframed header of names over words and numbers is the header', withEngine(async (t, bridge) => {
-    const samples = [sample('s', ['| Name  | Vlan |', '| alpha | 10   |', '| beta  | 20   |'])];
-    const tpl = await expectRead(bridge, samples, [{ name: 'alpha', vlan: '10' }, { name: 'beta', vlan: '20' }], ['Name', 'Vlan']);
-    await expectUnseen(bridge, tpl, ['| Name  | Vlan |', '| gamma | 30   |'], { 2: { name: 'gamma', vlan: '30' } }, ['Name', 'Vlan']);
-}));
-
-test('#878.3: a two-column unframed block of words is never dropped silently', withEngine(async (t, bridge) => {
-    const samples = [sample('s', ['| Port | Status |', '| eth0 | up     |', '| eth1 | down   |'])];
+test('#878.3 (kept): a two-column key/value block of capitalised keys never reads its first row as a header', withEngine(async (t, bridge) => {
+    const line = cs => '| ' + cs.join(' | ') + ' |';
+    const samples = [sample('s', [['Vendor', 'Cisco'], ['OS', 'IOS-XE'], ['HW', 'C9300'], ['SN', 'FOC1234X']].map(line))];
     const tpl = gc.heuristicTemplate(samples);
     const r = await check(bridge, samples, tpl);
     const recs = records(r.samples.map(s => s.output));
-    const msg = JSON.stringify(recs) + '\n' + tpl;
-    // Read right, or gate 1 fails: never an empty output that passes.
-    if (r.gate1.passed) {
-        assert.deepEqual(sorted(recs), sorted([{ port: 'eth0', status: 'up' }, { port: 'eth1', status: 'down' }]), msg);
-        await expectUnseen(bridge, tpl, ['| Port | Status |', '| eth9 | up     |'], { 2: { port: 'eth9', status: 'up' } }, ['Port', 'Status']);
-    }
+    // (Never "vendor" = "OS" and the like: the first row is no header.)
+    assert.ok(!recs.some(x => Object.keys(x).some(k => /vendor|cisco/i.test(k))), JSON.stringify(recs) + '\n' + tpl);
+    const { recs: un } = await parse(bridge, tpl, [['Vendor', 'Arista'], ['OS', 'EOS']].map(line).join('\n') + '\n');
+    assert.ok(!un.some(x => Object.keys(x).some(k => /vendor|arista/i.test(k))), JSON.stringify(un) + '\n' + tpl);
 }));
 
 test('#878.3 (kept): a two-column block whose first row is a row like the rest stays rows', withEngine(async (t, bridge) => {
@@ -218,20 +240,45 @@ test('#878.3 (kept): a two-column block whose first row is a row like the rest s
 
 // ------------------------------------------------ #878 item 1: a mark glued to a value that isn't the first
 
-test('#878.1: a mark glued to a later value, where plain rows start a column later, is its own field', withEngine(async (t, bridge) => {
-    const samples = [sample('s', ['Port     Status   Vlan', 'Gi0/1   *up       10', 'Gi0/2    down     20', 'Gi0/3    up       30'])];
-    const tpl = gc.heuristicTemplate(samples);
-    const r = await check(bridge, samples, tpl);
-    const recs = records(r.samples.map(s => s.output));
-    const msg = JSON.stringify(recs) + '\n' + tpl;
-    assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + msg);
-    const statuses = recs.map(x => x.status).sort();
-    assert.deepEqual(statuses, ['down', 'up', 'up'], msg);
-    assert.ok(recs.some(x => Object.values(x).includes('*')), msg);
-    const flag = Object.keys(recs.find(x => Object.values(x).includes('*'))).find(k => recs.find(x => x[k] === '*'));
-    await expectUnseen(bridge, tpl, ['Port     Status   Vlan', 'Gi0/4   *down     40', 'Gi0/5    up       50'], {
-        2: { port: 'Gi0/4', [flag]: '*', status: 'down', vlan: '40' },
-        3: { port: 'Gi0/5', status: 'up', vlan: '50' },
+// (A mark glued to a later value stays on it, as before, review of #899:
+// a line with no mark reads the marked row too, TTP reading any run of
+// spaces as one gap, so a flag field gave each marked row twice. Left
+// for a follow-up.)
+for (const [what, lines, want, unseen, unseenWant] of [
+    ['under a header, in a middle column',
+        ['Port     Status   Vlan', 'Gi0/1   *up       10', 'Gi0/2    down     20', 'Gi0/3    up       30'],
+        [['Gi0/1', '*up', '10'], ['Gi0/2', 'down', '20'], ['Gi0/3', 'up', '30']],
+        ['Port     Status   Vlan', 'Gi0/4   *down     40', 'Gi0/5    up       50'], { 2: ['Gi0/4', '*down', '40'], 3: ['Gi0/5', 'up', '50'] }],
+    ['in the last column, under numbers',
+        ['Duplex   Speed', '-63     *uplink', '-86      spare', '-87      lab_core', '-8      *srv', '-97      lab_core'],
+        [['-63', '*uplink'], ['-86', 'spare'], ['-87', 'lab_core'], ['-8', '*srv'], ['-97', 'lab_core']],
+        ['Duplex   Speed', '-11     *core', '-12      x'], { 2: ['-11', '*core'], 3: ['-12', 'x'] }],
+    ['in a right-aligned column, where its header starts',
+        ['Port   Ref  Vlan', 'Gi0/1  #12  10', 'Gi0/2   34  20', 'Gi0/3   56  30'],
+        [['Gi0/1', '#12', '10'], ['Gi0/2', '34', '20'], ['Gi0/3', '56', '30']],
+        ['Port   Ref  Vlan', 'Gi0/4  #78  40', 'Gi0/5  123  50'], { 2: ['Gi0/4', '#78', '40'], 3: ['Gi0/5', '123', '50'] }],
+]) {
+    test(`#878.1 (kept): a mark glued to a later value ${what} stays on the value, each row read once`, withEngine(async (t, bridge) => {
+        const names = lines[0].trim().split(/\s+/).map(h => h.toLowerCase());
+        const rec = vs => Object.fromEntries(vs.map((v, k) => [names[k], v]));
+        const tpl = await expectRead(bridge, [sample('s', lines)], want.map(rec), []);
+        await expectUnseen(bridge, tpl, unseen, Object.fromEntries(Object.entries(unseenWant).map(([n, vs]) => [n, rec(vs)])));
+    }));
+}
+
+test('#878.1 (kept): a sparse table with a mark glued to a later value passes gate 1 and reads as before', withEngine(async (t, bridge) => {
+    const H = 'Port     Status   Vlan  Desc';
+    const samples = [sample('s', [H, 'Gi0/1    *up      10    uplink', 'Gi0/2     down    20    srv', 'Gi0/3             30    spare', 'Gi0/4     up            lab'])];
+    const tpl = await expectRead(bridge, samples, [
+        { port: 'Gi0/1', status: '*up', vlan: '10', desc: 'uplink' },
+        { port: 'Gi0/2', status: 'down', vlan: '20', desc: 'srv' },
+        { port: 'Gi0/3', vlan: '30', desc: 'spare' },
+        { port: 'Gi0/4', status: 'up', desc: 'lab' },
+    ], []);
+    await expectUnseen(bridge, tpl, [H, 'Gi0/5    *up            core', 'Gi0/6             60    x', 'Gi0/8   *down     80    y'], {
+        2: { port: 'Gi0/5', status: '*up', desc: 'core' },
+        3: { port: 'Gi0/6', vlan: '60', desc: 'x' },
+        4: { port: 'Gi0/8', status: '*down', vlan: '80', desc: 'y' },
     });
 }));
 
