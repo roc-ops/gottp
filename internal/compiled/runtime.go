@@ -394,6 +394,9 @@ func NewChildRuntime(compiled *compiler.CompiledTemplate, compileFns *RuntimeFun
 func (r *Runtime) SetYANGModuleSet(moduleSet *yang.ModuleSet) {
 	if moduleSet != nil {
 		r.yangValidator = yang.NewValidator(moduleSet)
+		if r.compiled != nil {
+			r.yangValidator.Legacy827 = r.twinShapes()
+		}
 	} else {
 		r.yangValidator = nil
 	}

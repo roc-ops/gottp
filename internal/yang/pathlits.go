@@ -229,7 +229,7 @@ func (v *Validator) KeySegsBelow(yangPath string, segs []string, from int, ends 
 				level = append(level, KeySeg{Leaf: leaf, Seg: i + 1 + j, Lit: true, Value: val})
 				continue
 			}
-			if j < len(keys)-1 && strings.HasSuffix(seg, "}}*") && !strings.HasSuffix(seg, "}}**") && strings.Contains(seg, "{{") {
+			if !v.Legacy827 && j < len(keys)-1 && strings.HasSuffix(seg, "}}*") && !strings.HasSuffix(seg, "}}**") && strings.Contains(seg, "{{") {
 				// A variable key before the last followed by one '*'
 				// (two.{{ a }}*.{{ c }}): the map it keys in is the list's,
 				// each value there a list of records where the next key's

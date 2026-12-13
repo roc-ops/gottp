@@ -34,6 +34,15 @@ type Validator struct {
 	// a list inside a record an error per entry rather than one warning per
 	// list (unique.go).
 	StrictListKeys bool
+
+	// Legacy827 keeps the gate 2 checks as they were before #827 for a
+	// parse whose template has a twin shape #827 doesn't handle (several
+	// lists bound at one list path, or a twin with a literal key: the
+	// compiled runtime's twinShapes): no '_' null beside a list's
+	// entries, no reading of a map another list's bound path named by
+	// this list's key, no repeats across records at a key followed by
+	// one '*'. Set it before the first Validate.
+	Legacy827 bool
 }
 
 // NewValidator creates a new validator with a module set
@@ -1265,7 +1274,7 @@ func (w *walker) validateFieldTypes(data map[string]interface{}, names []string,
 					w.keyed, w.keyedCopy = ks, ks != nil
 					w.checkUnique(s, name, childEntry, entries, indices, false)
 					w.keyed, w.keyedCopy = nil, false
-					if ks != nil && len(entries) < len(nestedArray) {
+					if ks != nil && len(entries) < len(nestedArray) && !w.v.Legacy827 {
 						w.checkUniqueAcross(ks, name, childEntry, s, true)
 					}
 				}
