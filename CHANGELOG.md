@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+## [v0.5.1] - 2026-12-13
+
+Fixes cases where gottp gave silent wrong output, or a wrong verdict, without saying so. Generate (now `generate-core/46`) pins or fails a table column whose header the template's names hide, so an unseen row is no longer read under another column's name. Gate 2 gives fewer false findings and misses fewer true ones when several groups write the same map or a path has literal keys. `column()` warns when its header holds a `|` or its argument isn't one quoted string. A `chain()` that brings in nothing always warns, as in Python TTP. Four-part software versions can be added to a library. The numbered-header pass in Generate runs in linear time again. Leftovers are tracked in [#871](https://github.com/roc-ops/gottp/issues/871), [#873](https://github.com/roc-ops/gottp/issues/873) and [#875](https://github.com/roc-ops/gottp/issues/875).
+
 ### Fixed
 
 - **Generate: a header column the template's names hide no longer lets an unseen row pass with a wrong value (`generate-core/46`)** ([#846](https://github.com/roc-ops/gottp/issues/846) items 1 and 2, and the two shapes from #847's review). These shapes passed gate 1 on the samples and then read an unseen row's value under another column's name:
@@ -858,7 +862,8 @@ This release makes GoTTP's matching and results follow Python TTP 0.10.1 much mo
 - **Parent span bookkeeping.** Parent-to-match index lists are stored as `{lo, hi}` ranges, cutting allocations on the same input from 4.32M to 1.28M (−70%) and 426 MB to 164 MB (−62%).
 - **Dynamic path resolution.** The `{{ variable }}` regex is compiled once instead of on every call, and substitution no longer compiles a regex per placeholder. This affects every template with a named group.
 
-[Unreleased]: https://github.com/roc-ops/gottp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/roc-ops/gottp/compare/v0.5.1...HEAD
+[v0.5.1]: https://github.com/roc-ops/gottp/compare/v0.5.0...v0.5.1
 [v0.5.0]: https://github.com/roc-ops/gottp/compare/v0.4.2...v0.5.0
 [v0.4.2]: https://github.com/roc-ops/gottp/compare/v0.4.1...v0.4.2
 [v0.4.1]: https://github.com/roc-ops/gottp/compare/v0.4.0...v0.4.1
