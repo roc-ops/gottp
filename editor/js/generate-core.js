@@ -4884,7 +4884,15 @@
                     const valuesBy = keep => q => new Set(rows.filter(L => n(L) === s.n && !s.rows.includes(L) && keep(L)).map(L => L.pipeRow.cells[q].value).filter(Boolean));
                     const clash = vf => s.rows.some(L => L.pipeRow.cells.some((c, q) => c.value !== '' && vf(q).has(c.value)));
                     if (clash(valuesBy(L => !placed.has(L)))) return false;
-                    const ambiguous = clash(valuesBy(L => !(placed.has(L) && same(L))));
+                    // (A repeat proves a header only where the rule under
+                    // s differs from the frames between its rows: in an
+                    // every-row framed table with one rule throughout, a
+                    // row on top of every page may be a data row: loud,
+                    // #813.)
+                    const under = L => block[block.indexOf(L) + 1];
+                    const sRule = under(s.rows[s.rows.length - 1]);
+                    const uniform = next.rows.length === 1 && !!under(next.rows[0]) && isFrame(under(next.rows[0])) && !!sRule && under(next.rows[0]).raw.trim() === sRule.raw.trim();
+                    const ambiguous = clash(valuesBy(L => !(placed.has(L) && same(L) && !uniform)));
                     // (A header row whose first cell is empty takes it from
                     // the spanning rows above it: "| Port | Link |" over a
                     // partial frame and "|      | State | Speed |".)

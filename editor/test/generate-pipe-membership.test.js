@@ -264,3 +264,69 @@ for (const w of [7, 10]) {
         }
     }
 }
+
+// A repeated first row in an every-row framed table (review r912b M2):
+// "| Mgmt | up |" on top of every page, one rule throughout, sharing no
+// value with other rows. Structure can't tell it from a repeated header,
+// so it must not be dropped as one: every row read, or gate 1 fails.
+// A repeat proves a header only where the rule under it differs from
+// the frames between rows (R2 below).
+const join2 = (lines, crlf) => lines.join(crlf ? '\r\n' : '\n') + (crlf ? '\r\n' : '\n');
+const W2 = 8;
+const pageW = (rows, ch, n) => [ruleW(W2, n, ch), ...rows.flatMap(r => [rowW(W2, r), ruleW(W2, n, ch)])];
+const POOLD = [i => 'eth' + i, i => ['down', 'err'][i % 2], i => ['1G', '10G'][i % 2], () => 'half'];
+const MGMT = ['Mgmt', 'up', 'auto', 'full'];
+// Judge: no table row missing, no header read as a row.
+function missOrWrong(out, rowsWanted, head) {
+    const recs = records(out).map(([, x]) => x);
+    const bad = rowsWanted.filter(R => !recs.some(x => has(x, R))).map(R => 'MISS ' + R.join('|'));
+    if (head && recs.some(x => has(x, head))) bad.push('WRONG header ' + head.join('|'));
+    return bad;
+}
+for (const P of [2, 3, 4]) {
+    for (const n of [2, 3, 4]) {
+        test(`#813 r912b M2d (${P} pages, ${n} cells): a row on top of every page, one rule throughout, is never dropped silently`, withEngine(async (t, bridge) => {
+            for (const ch of ['-', '=']) {
+                for (const crlf of [0, 1]) {
+                    for (const ns of [1, 2]) {
+                        const mk = off => { let i = off; return Array.from({ length: P }, () => [MGMT.slice(0, n), POOLD.slice(0, n).map(f => f(i++)), POOLD.slice(0, n).map(f => f(i++))]); };
+                        const sp = [mk(0), mk(20)].slice(0, ns);
+                        const samples = sp.map((pages, k) => ({ name: 's' + k, text: join2(pages.flatMap(r => pageW(r, ch, n)), crlf) }));
+                        const tpl = gc.heuristicTemplate(samples);
+                        const r = await check(bridge, samples, tpl);
+                        if (!r.gate1.passed) continue;
+                        r.samples.forEach((s, k) => assert.deepEqual(missOrWrong(s.output, sp[k].flat(), null), [], `${ch} crlf${crlf} s${ns}\n` + JSON.stringify(s.output) + '\n' + tpl));
+                    }
+                }
+            }
+        }));
+    }
+}
+
+// A real repeated header framed by the same rule as its rows can't be
+// told from M2d: loud. Over a different rule ("+===+", R2), over grouped
+// rows (R3), in markdown (R5) or on one page (R4), it still reads.
+const RH = ['Port', 'State', 'Speed'];
+const pg3 = (h, rows, hr) => [ruleW(W2, 3, '-'), rowW(W2, h), ruleW(W2, 3, hr), ...rows.flatMap(r => [rowW(W2, r), ruleW(W2, 3, '-')])];
+test('#813 r912b: a repeated header framed by the same rule as every row is loud', withEngine(async (t, bridge) => {
+    const samples = [sample('s', [...pg3(RH, [['1/1', 'down', '1G'], ['1/2', 'err', '10G']], '-'), ...pg3(RH, [['2/1', 'down', '1G'], ['2/2', 'err', '1G']], '-')])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, false, JSON.stringify(r.samples[0].output) + '\n' + tpl);
+}));
+const RCASES = [
+    ['R2 repeated header over "+===+", every row framed', [...pg3(RH, [['1/1', 'down', '1G'], ['1/2', 'err', '10G']], '='), ...pg3(RH, [['2/1', 'down', '1G']], '=')], [['1/1', 'down', '1G'], ['1/2', 'err', '10G'], ['2/1', 'down', '1G']]],
+    ['R3 repeated header framed, rows grouped', [ruleW(W2, 3, '-'), rowW(W2, RH), ruleW(W2, 3, '-'), rowW(W2, ['1/1', 'down', '1G']), rowW(W2, ['1/2', 'err', '10G']), ruleW(W2, 3, '-'),
+        ruleW(W2, 3, '-'), rowW(W2, RH), ruleW(W2, 3, '-'), rowW(W2, ['2/1', 'down', '1G']), rowW(W2, ['2/2', 'down', '1G']), ruleW(W2, 3, '-')], [['1/1', 'down', '1G'], ['1/2', 'err', '10G'], ['2/1', 'down', '1G'], ['2/2', 'down', '1G']]],
+    ['R4 every-row framed, one page', pg3(RH, [['1/1', 'down', '1G'], ['1/2', 'err', '10G']], '-'), [['1/1', 'down', '1G'], ['1/2', 'err', '10G']]],
+    ['R5 markdown repeated header', [rowW(W2, RH), '|' + Array(3).fill('-'.repeat(W2)).join('|') + '|', rowW(W2, ['1/1', 'down', '1G']), '', rowW(W2, RH), '|' + Array(3).fill('-'.repeat(W2)).join('|') + '|', rowW(W2, ['2/1', 'err', '1G'])], [['1/1', 'down', '1G'], ['2/1', 'err', '1G']]],
+];
+for (const [name, lines, want] of RCASES) {
+    test(`#813 r912b ${name}: reads every row, header not a row`, withEngine(async (t, bridge) => {
+        const samples = [sample('s', lines)];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await check(bridge, samples, tpl);
+        assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
+        assert.deepEqual(missOrWrong(r.samples[0].output, want, RH), [], JSON.stringify(r.samples[0].output) + '\n' + tpl);
+    }));
+}
