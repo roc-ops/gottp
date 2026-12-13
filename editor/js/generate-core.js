@@ -232,7 +232,28 @@
     //    cell: a row's line has exactly the partners it fills, the split
     //    lines are judged with kinds set aside, and a line holding some
     //    of the partners between its ends but not all is in doubt (#815).
-    const GENERATOR_VERSION = 'generate-core/47';
+    // 47: under allowlist version 6 (opts.allowlistVersion, the engine's
+    //    latest in the Generate panel and heuristic_draft), a table header
+    //    cell that exclude("<first word>") kept off a capture of several
+    //    words is notequal("<the whole cell>"), so an unseen value holding
+    //    the word ("Model 9 Clock") is read; templates under version 5 or
+    //    older are unchanged (#889).
+    // 48: a "|" header of numbers that aren't bare ("1G", "1/1", "-1",
+    //    "-1" named minus_1) or stacked is the header; the guard column
+    //    reads no signed number (a <vars> regex, NO_NUMBER); a mark
+    //    glued to a header-less table's first value is its own flag
+    //    field, as under a header; with the simulation budget out, the
+    //    rows of a table that needed pins are in doubt (#825, #878).
+    // 49: a cell of single-spaced words is one cell only where position
+    //    proves its column (edges, right-aligned header end, dash rule,
+    //    next header's start), else its row is in doubt (#816); a name
+    //    running under the next header puts its row in doubt; hidden
+    //    columns under plain-word names are pinned or failed; a table
+    //    whose samples start with one-word rows is recognised, its
+    //    one-word rows read by the value line outside it; a pinned
+    //    table whose lines read rows of disjoint word counts stays one
+    //    group (#875).
+    const GENERATOR_VERSION = 'generate-core/49';
 
     // ------------------------------------------------------------ samples
 
@@ -3088,6 +3109,8 @@
             // A capture with whole-word excludes reads its <vars> regex of
             // its pattern's words but those (#688, notWordVars).
             else if (p.notVar) cap = ` | re("${p.notVar}")`;
+            // (A guard column's no-number word, #825 item 2: a <vars> regex.)
+            else if (p.type === 're' && p.re === PIPE_NO_NUMBER) cap = ` | re("${p.opt ? 'OPT_' : ''}${PIPE_NO_NUMBER_VAR}")`;
             // An optional MAC is SIM's MAC regex, which has "|", made
             // optional: a <vars> regex read as re("OPT_MAC") (#561).
             else if (p.opt && p.type === 'mac' && tl.vars) cap = ` | re("${OPT_MAC}")`;
@@ -3103,6 +3126,8 @@
             let s = `${pre}{{ ${p.name}${cap}`;
             // One exclude() per word (#590): a capture may drop several headers.
             if (p.notVar === undefined) (p.exclude || []).forEach(w => (s += ` | exclude("${w}")`));
+            // (Allowlist v6's notequal(), #889: placeNotequal's.)
+            (p.notequal || []).forEach(w => (s += ` | notequal("${w}")`));
             // (gottp's column check, #838: pinColumns'.)
             if (p.column) s += ` | column("${p.column}")`;
             if (p.lookup) s += ` | lookup("${p.lookup.table}", add_field="${p.lookup.field}")`;
@@ -3171,6 +3196,11 @@
 
     // The current call's budget: {steps, limit}, or null when unlimited.
     let budget = null;
+
+    // Whether the current heuristicTemplate call may write notequal(): its
+    // opts.allowlistVersion is 6 or later (#889). Under version 5 or older,
+    // or none given, templates are as before.
+    let allowNotequal = false;
 
     function spend(n) {
         if (!budget) return;
@@ -4895,25 +4925,37 @@
                 const numbered = (() => {
                     const s = segs[0];
                     // (A label table stays one: "|Shelf id | 7|".)
-                    if (labelBlock || !s || s.rows.length !== 1 || block[0] !== s.rows[0]) return null;
-                    const top = s.rows[0];
-                    const full = top.pipeRow.cells.filter(c => c.value !== '');
-                    // (Unsigned numbers only: "-1" and "1" would both be
-                    // n_1, #819 review.)
-                    const num = v => /^\d+(?:\.\d+)?$/.test(v);
-                    if (!full.some(c => num(c.value)) || !full.every(c => num(c.value) || /^[A-Za-z][A-Za-z .()/_#-]*$/.test(c.value))) return null;
+                    // (Stacked rows of numbers head as one does, each a
+                    // row of the header: "| 1 | 2 |" over "| 3 | 4 |",
+                    // #825 item 1.)
+                    if (labelBlock || !s || s.rows.length > MAX_STACK || block[0] !== s.rows[0]) return null;
+                    const top = s.rows[s.rows.length - 1];
+                    // (A number with a unit, a slot or a sign, "1G",
+                    // "1/1", "-1", is a number cell too, #825 item 1:
+                    // each names its own column, cellName. Such a row,
+                    // and each row of a stacked header, has no empty
+                    // cell: "| Memory Total | 1.0G | | |" over a rule is
+                    // a row, as before.)
+                    const plain = v => /^\d+(?:\.\d+)?$/.test(v);
+                    const wide = v => /^-\d+$|^\d+[A-Za-z]{1,2}$|^\d+(?:\/\d+)+$/.test(v);
+                    if (!s.rows.every(L => {
+                        const full = L.pipeRow.cells.filter(c => c.value !== '');
+                        const strict = s.rows.length > 1 || full.some(c => wide(c.value));
+                        if (strict && full.length !== L.pipeRow.cells.length) return false;
+                        return full.some(c => plain(c.value) || wide(c.value)) && full.every(c => plain(c.value) || wide(c.value) || /^[A-Za-z][A-Za-z .()/_#-]*$/.test(c.value));
+                    })) return null;
                     if (heads(s, 0)) return null;
-                    const rule = block[1];
+                    const rule = block[s.rows.length];
                     const joints = L => [...L.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
                     if (!rule || !isFrame(rule) || joints(rule) !== top.pipeRow.layout) return null;
                     const framedTop = !!over && isFrame(over) && over.indent === top.indent;
                     const markdown = /^\|[\s:|-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-');
                     if (!framedTop && !markdown) return null;
-                    if (!segs[1] || segs[1].n !== s.n || block[2] !== segs[1].rows[0]) return null;
+                    if (!segs[1] || segs[1].n !== s.n || block[s.rows.length + 1] !== segs[1].rows[0]) return null;
                     let m = 1;
                     while (segs[m + 1] && segs[m + 1].n === s.n) m++;
                     const last = segs[m].rows[segs[m].rows.length - 1];
-                    const between = block.slice(2, block.indexOf(last)).filter(L => !L.pipeRow);
+                    const between = block.slice(s.rows.length + 1, block.indexOf(last)).filter(L => !L.pipeRow);
                     return between.some(L => L.raw.trim() === rule.raw.trim()) ? 'loud' : 'head';
                 })();
                 if (numbered === 'loud') {
@@ -5089,11 +5131,12 @@
         // So is one whose void header line would read a row of any sample
         // ("| 1 | 5 |" or "| 1 | 2 |" under "| 1 | 2 |"): that row would
         // be ignored while gate 1 passes (#819 review).
-        const numHeads = new Set(insts.filter(t => t.numbered).map(t => t.header[0]));
+        // (Every row of a stacked one, #825 item 1.)
+        const numHeads = new Set(insts.filter(t => t.numbered).flatMap(t => t.header));
         const rowsAll = all.flatMap(lines => lines.filter(L => L.pipeRow && !numHeads.has(L)));
-        insts.filter(t => t.numbered && (numberedGuard(t.header[0], insts.filter(x => x.key === t.key).flatMap(x => x.rows)) < 0 || rowsAll.some(L => voidReads(t.header[0], L)))).forEach(t => {
+        insts.filter(t => t.numbered && (numberedGuard(t.header, insts.filter(x => x.key === t.key).flatMap(x => x.rows)) < 0 || rowsAll.some(L => t.header.some(H => voidReads(H, L))))).forEach(t => {
             back.add(t.block);
-            voids.delete(t.header[0]);
+            t.header.forEach(H => voids.delete(H));
         });
         // A numbered header's void line reads only its own text (#820):
         // TTP reads a digit in a line's text as any number, so "| 1 | 2 |"
@@ -5101,7 +5144,7 @@
         // 1 passes. {{ _start_ | _exact_ }} keeps its digits literal in
         // gottp and Python TTP; such a row is then left unmatched (loud).
         // (By text: a void line of the same text elsewhere is exact too.)
-        ctx.exactVoids = new Set(insts.filter(t => t.numbered && voids.get(t.header[0]) === 'header').map(t => t.header[0].indent + t.header[0].body));
+        ctx.exactVoids = new Set(insts.filter(t => t.numbered).flatMap(t => t.header).filter(H => voids.get(H) === 'header').map(H => H.indent + H.body));
         // (Their rows are left unmatched; frames and headers stay void.)
         back.forEach(block => block.forEach(L => first.delete(L)));
         if (taken.size === 0) {
@@ -5190,22 +5233,31 @@
      * never read as data or ignored. -1 when there is none: a template
      * line sees no frames, so the header row would be read as a row.
      */
-    function numberedGuard(header, rows) {
-        const cells = header.pipeRow.cells;
+    function numberedGuard(headers, rows) {
+        // (Each row of a stacked header kept off, #825 item 1: a column
+        // whose cell is a word in every header row, each excluded, or a
+        // number in every one.)
+        const cellsOf = q => headers.map(H => (H.pipeRow.cells[q] ? H.pipeRow.cells[q].value : ''));
         const valsOf = q => rows.map(L => (L.pipeRow.cells[q] ? L.pipeRow.cells[q].value : '')).filter(Boolean);
-        const ok = q => /^\S+$/.test(cells[q].value) && !!wordShape(pipeCapture('x', valsOf(q)));
-        const qs = cells.map((c, q) => q);
-        const word = qs.find(q => !/^-?\d+(?:\.\d+)?$/.test(cells[q].value) && ok(q));
+        const ok = q => cellsOf(q).every(v => /^\S+$/.test(v)) && !!wordShape(pipeCapture('x', valsOf(q)));
+        const qs = headers[0].pipeRow.cells.map((c, q) => q);
+        const bare = v => /^-?\d+(?:\.\d+)?$/.test(v);
+        const word = qs.find(q => cellsOf(q).every(v => !bare(v)) && ok(q));
         if (word !== undefined) return word;
         const noNumber = q => pipeCapture('x', valsOf(q)).re === PIPE_WORD && valsOf(q).every(v => PIPE_NO_NUMBER_RE.test(v));
-        const num = qs.find(q => /^-?\d+(?:\.\d+)?$/.test(cells[q].value) && noNumber(q));
+        const num = qs.find(q => cellsOf(q).every(bare) && noNumber(q));
         return num === undefined ? -1 : num;
     }
 
     // A "|" cell's word that is no number: it holds a character other than
-    // a digit or "." (#820, numberedGuard).
-    const PIPE_NO_NUMBER = '[^\\s\\x7c]*[^\\s\\x7c\\d.][^\\s\\x7c]*';
+    // a digit or "." (#820, numberedGuard), and is no signed number,
+    // "-3" or "+1.5" (#825 item 2). A lone "-", "10-20", "+x" or "N/A" is
+    // no number; "1.2.3" or "10.0.0.1", only digits and dots, is one, as
+    // before. Written with "|", so in <vars> (PIPE_NO_NUMBER_VAR): "|"
+    // can't be written inside re().
+    const PIPE_NO_NUMBER = '(?:[^\\s\\x7c]*[^\\s\\x7c\\d.+-][^\\s\\x7c]*|[\\d.+-]+[+-][\\d.+-]*|[+-](?:\\.[\\d.]*|[\\d.]*\\.|[\\d.]*\\.[\\d.]*\\.[\\d.]*)?)';
     const PIPE_NO_NUMBER_RE = new RegExp(`^(?:${PIPE_NO_NUMBER})$`);
+    const PIPE_NO_NUMBER_VAR = 'NO_NUMBER';
 
     /**
      * pipeGroup is the group of one "|" table (pipeTables, #600.4), built
@@ -5295,7 +5347,9 @@
                 });
                 // (A numbered header's numbers name their columns, #810:
                 // "| 1 | 2 |" over rows is "n_1", "n_2".)
-                if (t.instances[0].numbered) words = words.filter(w => /[A-Za-z0-9]/.test(w));
+                // ("| -1 | -2 |" is "minus_1", "minus_2": not "1"'s
+                // n_1, #825 item 1.)
+                if (t.instances[0].numbered) words = words.filter(w => /[A-Za-z0-9]/.test(w)).map(w => w.replace(/^-(?=\d)/, 'minus '));
                 else {
                     if (words.length && words.every(w => /^[\d ]+$/.test(w))) raw.add(k);
                     words = words.filter(w => /[A-Za-z]/.test(w));
@@ -5310,11 +5364,12 @@
         // (A numbered header's row is kept off the table's lines by a
         // column that reads every word but its number, #810.)
         if (t.instances[0].numbered) {
-            const q = numberedGuard(bottom, rows);
+            const heads = head.filter(L => L.pipeRow.cells.length === n);
+            const q = numberedGuard(heads, rows);
             // (A number column reads no number, #820; a word column every
-            // word but its header word.)
+            // word but its header words.)
             if (q >= 0 && /^-?\d+(?:\.\d+)?$/.test(cellOf(bottom, q))) parts[q].re = PIPE_NO_NUMBER;
-            else if (q >= 0) addExclude(parts[q], cellOf(bottom, q));
+            else if (q >= 0) heads.forEach(H => addExclude(parts[q], cellOf(H, q)));
         }
         rows.forEach(L => {
             const cs = L.pipeRow.cells;
@@ -7955,43 +8010,77 @@
      * sample line the table's lines read is lost. Otherwise the table is
      * left as it was: its rows in doubt still fail position-doubt.
      */
+    // A table in doubt, or one with a line of optional cells: such a
+    // line reads an unseen row with its value under another column as
+    // the column it saw (TTP reads any run of spaces as one gap, #815
+    // item 2), so its values are checked by position too (pinColumns).
+    // So does a line that skips a column between its first and last (a
+    // sparse column: "{{ name }} {{ tx_pkts }} {{ state }}" under NAME
+    // RX-PKTS TX-PKTS STATE reads an unseen RX-only row as tx_pkts).
+    // (Not every table: a table whose rows sit off their columns the
+    // same way is read in order by design, #513, and its values may lie
+    // under a neighbour's header with no doubt.) auditedPins is that
+    // test: a table it holds that can't be pinned is audited
+    // (auditFamily).
+    function auditedPins(g, doubtful) {
+        if (!g.pin) return false;
+        const optional = g.lines.some(tl => tl.parts.some(p => isVar(p) && p.opt));
+        const skips = g.lines.some(tl => {
+            const order = [...g.pin.heads.keys()];
+            const at = [...new Set(tl.parts.filter(isVar).map(p => order.indexOf(g.pin.colOf.get(p.name))))];
+            if (at.some(k => k < 0)) return false;
+            return at.length > 1 && Math.max(...at) - Math.min(...at) + 1 > at.length;
+        });
+        return doubtful.has(g) || optional || skips || hiddenCells(g).some(c => !c.plain) || mergedVars([g], g.pin).length > 0;
+    }
+
+    // (A hidden column that puts an unpinned table's rows in doubt: one
+    // a line runs past, not one after its end (a last column often empty
+    // is common); a plain word only where no line's variable reads it by
+    // its header text: "Tx" of "Tx Rate" over values under "Rate" alone
+    // is that header's, by position, and "Configured" that a line's
+    // "speed" leaves out is another line's "configured_speed", #875.)
+    const doubtsHidden = c => c.why !== 'end' && (!c.plain || (c.why === 'none' && !c.read));
+
+    // needsPins: a table pinColumns tries to pin, auditedPins' or one a
+    // line of which leaves a header word uncovered or a plain hidden word
+    // (#875); the latter, when it can't be pinned, is left as it was.
+    function needsPins(g, doubtful) {
+        return auditedPins(g, doubtful) || (!!g.pin && (hiddenCells(g).length > 0 || uncovered(g)));
+    }
+
+    // leftInDoubt: the rows of a table pinColumns leaves in doubt when it
+    // can't pin it (auditFamily for auditedPins' tables, and a hidden or
+    // merged column or a wide name, #846/#875).
+    function leftInDoubt(g, doubtful) {
+        return auditedPins(g, doubtful) || (!!g.pin && (hiddenCells(g).some(doubtsHidden) || wideName(g)));
+    }
+
+    /**
+     * unpinnedDoubts: with the simulation budget run out (#523), no table
+     * is pinned (pinColumns) and none is checked: the rows of each table
+     * pinColumns would have checked by position are in doubt, so gate 1
+     * fails a template that reads one (#878 item 2: two lines of a sparse
+     * table, kept in one group, read each other's rows, "eth0 12" as
+     * tx_pkts, while gate 1 passed).
+     */
+    function unpinnedDoubts(ctx, groups) {
+        const doubtful = new Set(ctx.doubts.map(d => d.g));
+        groups.forEach(g => {
+            if (leftInDoubt(g, doubtful)) g.pin.rows.forEach(r => ctx.doubts.push({ L: r.line, g }));
+        });
+    }
+
     function pinColumns(ctx, groups, all) {
         const doubtful = new Set(ctx.doubts.map(d => d.g));
         const bySample = new Map(all.map(lines => [lines.length ? lines[0].sample : null, lines]));
         const voided = new Set(ctx.voidLines.filter(L => ctx.voidTextOf && ctx.voids.has(ctx.voidTextOf.get(L))));
         const families = new Map();
         const audited = new Set();
-        // A table in doubt, or one with a line of optional cells: such a
-        // line reads an unseen row with its value under another column
-        // as the column it saw (TTP reads any run of spaces as one gap,
-        // #815 item 2), so its values are checked by position too.
-        const optional = g => g.lines.some(tl => tl.parts.some(p => isVar(p) && p.opt));
-        // (A hidden column that puts an unpinned table's rows in doubt: one
-        // a line runs past, not one after its end (a last column often
-        // empty is common); a plain word only where no line's variable
-        // reads it by its header text: "Tx" of "Tx Rate" over values under
-        // "Rate" alone is that header's, by position, and "Configured"
-        // that a line's "speed" leaves out is another line's
-        // "configured_speed", #875.)
-        const doubtsHidden = c => c.why !== 'end' && (!c.plain || (c.why === 'none' && !c.read));
-        // So does a line that skips a column between its first and last
-        // (a sparse column: "{{ name }} {{ tx_pkts }} {{ state }}" under
-        // NAME RX-PKTS TX-PKTS STATE reads an unseen RX-only row as tx_pkts).
-        const skips = g => g.pin && g.lines.some(tl => {
-            const order = [...g.pin.heads.keys()];
-            const at = [...new Set(tl.parts.filter(isVar).map(p => order.indexOf(g.pin.colOf.get(p.name))))];
-            if (at.some(k => k < 0)) return false;
-            return at.length > 1 && Math.max(...at) - Math.min(...at) + 1 > at.length;
-        });
-        // (Not every table: a table whose rows sit off their columns the
-        // same way is read in order by design, #513, and its values may lie
-        // under a neighbour's header with no doubt.)
         groups.forEach(g => {
-            if (!g.pin) return;
-            const was = doubtful.has(g) || optional(g) || skips(g) || hiddenCells(g).some(c => !c.plain) || mergedVars([g], g.pin).length > 0;
-            if (!was && !(hiddenCells(g).length || uncovered(g))) return;
+            if (!needsPins(g, doubtful)) return;
             if (!families.has(g.pin)) families.set(g.pin, []);
-            if (was) audited.add(g.pin);
+            if (auditedPins(g, doubtful)) audited.add(g.pin);
         });
         // (A table a candidate only by #875's reasons, a line that leaves
         // a header word uncovered or a plain hidden word, is left as it
@@ -8749,7 +8838,8 @@
         });
         // A mark glued to some rows' first value is a field of its own
         // (#600 item 4: markFlags).
-        if (header) markFlags(cols);
+        // (Header-less tables too, #878 item 1: by positions alone.)
+        markFlags(cols);
         const firstName = cols[0].names[0];
         // (A header of two or more cells that isn't text: a sentence over
         // lines read as rows, "Configured speed auto, actual unknown", has
@@ -9136,7 +9226,11 @@
      * value that starts with the character in every row stays whole. The
      * marks of one table are one field with one pattern of them all
      * ("[*>]"), so each marked row's line reads any of them (review of
-     * #754: two marks gave "{{ flag | re("\\*") }}{{ flag }}").
+     * #754: two marks gave "{{ flag | re("\\*") }}{{ flag }}"). A
+     * header-less table's first values take a mark the same way (#878
+     * item 1). (A mark glued to a later value stays on it: a line with no
+     * mark reads the marked row too, TTP reading any run of spaces as
+     * one gap, review of #899.)
      */
     function markFlags(cols) {
         const firstOf = (r, c) => c.names.find(n => r.cells[n] && r.cells[n].length);
@@ -10182,18 +10276,26 @@
                     // holding the word, so "State is {{ state }}" chaining
                     // "MASTER" and "BACKUP" drops the states of every
                     // other sample.
+                    // (Under allowlist v6, a capture TTP's exclude() would
+                    // drop a value holding the word in takes notequal() of
+                    // its whole header value instead, #889: headerWord.)
+                    // Only a table's header line of two or more cells
+                    // (headerCells), never a statement the heuristic read
+                    // as one, and only a whole cell of it.
+                    const ne = allowNotequal && ctx.voidWhy && ctx.voidWhy.get(L) === 'header' ? headerCells(L).map(c => c.text) : null;
+                    if (ne && ne.length < 2) ne.length = 0;
                     for (const chain of /\d/.test(L.raw) ? [false] : [false, true]) {
                         const i = vars.findIndex((p, i) => {
                             const v = m[i + 1];
                             // Not on a capture with text glued to it ("[{{ name }}]",
                             // #516): the word would be its brackets' inside, as
                             // the capture of "[onboard]" was not before.
-                            if (!(v && !!p.exclude === chain && (p.exclude || []).length < MAX_CHAIN && !p.prefix && !p.suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v))) return false;
-                            const h = headerWord(p, v);
+                            if (!(v && (guards(p) > 0) === chain && guards(p) < MAX_CHAIN && !p.prefix && !p.suffix && /^[A-Za-z][A-Za-z0-9 _/-]*$/.test(v))) return false;
+                            const h = headerWord(p, v, ne);
                             return h && !drops(i, h) && !valueLike(tl, p, h.w, chain ? isValue : () => false);
                         });
                         if (i >= 0) {
-                            addHeaderWord(vars[i], headerWord(vars[i], m[i + 1]));
+                            addHeaderWord(vars[i], headerWord(vars[i], m[i + 1], ne));
                             break;
                         }
                     }
@@ -10202,6 +10304,17 @@
             walk(g.children);
         });
         walk(groups);
+    }
+
+    /**
+     * notequalText: v can be notequal()'s argument (#889): column()'s
+     * header text form (no space at either end, no two in a row; gate 1's
+     * ValidColumnHeader), of plain characters only, so it reads the same
+     * in gottp and in Python TTP, and a header cell's length (headerWord).
+     */
+    function notequalText(v) {
+        return /^[A-Za-z0-9][A-Za-z0-9_\/.:#%+-]*(?: [A-Za-z0-9_\/.:#%+-]+)*$/.test(v) && /[A-Za-z]/.test(v) &&
+            v.split(' ').length <= MAX_WHOLE_WORDS && v.length <= MAX_WHOLE_LENGTH;
     }
 
     /**
@@ -10687,7 +10800,10 @@
 
     /** excludes: capture p has an exclude() that drops a match where it reads v. */
     function excludes(p, v) {
-        return !!p.exclude && v !== undefined && v !== null && p.exclude.some(w => holds(p, v, w));
+        if (v === undefined || v === null) return false;
+        // (notequal(), #889: the whole value only.)
+        if (p.notequal && p.notequal.includes(v)) return true;
+        return !!p.exclude && p.exclude.some(w => holds(p, v, w));
     }
 
     /**
@@ -10915,7 +11031,7 @@
      */
     function notWordVars(groups) {
         const names = new Map();
-        const used = new Set([OPT_MAC]);
+        const used = new Set([OPT_MAC, PIPE_NO_NUMBER_VAR, 'OPT_' + PIPE_NO_NUMBER_VAR]);
         const out = new Map();
         dataEntries(groups).forEach(({ tl }) => tl.parts.forEach(p => {
             delete p.notVar;
@@ -10949,10 +11065,14 @@
      * more than MAX_WHOLE_WORDS words or MAX_WHOLE_LENGTH characters (a
      * sentence, not a header cell) is a sub exclude, which a capture with
      * a whole one already can't take (null): its whole ones would become
-     * sub ones.
+     * sub ones. Under allowlist v6 (#889), ne is the cells of the table
+     * header line v is read on: a value a sub exclude would read that is
+     * one whole cell of ne, in notequal()'s argument form
+     * (notequalText) is a notequal() of v instead (ne), which drops that
+     * exact value only, so a data value holding the word stays.
      */
-    function headerWord(p, v) {
-        if (!wholeMode(p)) return { w: v.split(' ')[0], sub: true };
+    function headerWord(p, v, ne = null) {
+        if (!wholeMode(p)) return ne && ne.includes(v) && notequalText(v) ? { w: v, sub: false, ne: true } : { w: v.split(' ')[0], sub: true };
         if (v.split(' ').length <= MAX_WHOLE_WORDS && v.length <= MAX_WHOLE_LENGTH) return { w: v, sub: false };
         return p.exclude && p.exclude.length ? null : { w: v.split(' ')[0], sub: true };
     }
@@ -10962,8 +11082,17 @@
 
     /** addHeaderWord adds headerWord's exclude h to capture p (sub: as TTP's exclude()). */
     function addHeaderWord(p, h) {
+        if (h.ne) {
+            p.notequal = (p.notequal || []).filter(x => x !== h.w).concat([h.w]);
+            return;
+        }
         if (h.sub && wordShape(p)) p.subExclude = true;
         addExclude(p, h.w);
+    }
+
+    /** guards is how many exclude()s and notequal()s capture p has. */
+    function guards(p) {
+        return (p.exclude || []).length + (p.notequal || []).length;
     }
 
     /** addExclude adds exclude("<w>") to capture p, after any it has (#590). */
@@ -11150,13 +11279,22 @@
         const voidKey = L => L.indent + L.tokens.map(t => t.text).join(' ');
         const voids = new Set(ctx.voidLines.map(voidKey));
         const entries = dataEntries(groups);
-        const excluded = () => entries.flatMap(e => e.tl.parts.filter(p => isVar(p) && p.exclude));
+        const excluded = () => entries.flatMap(e => e.tl.parts.filter(p => isVar(p) && (p.exclude || p.notequal)));
         const index = matchIndex(entries);
         for (let round = 0; round < 8 && excluded().length; round++) {
             const matches = matchMap(entries, lines.filter(L => voids.has(voidKey(L))), index);
             const ignored = lines.filter(L => voids.has(voidKey(L)) && !matches.has(L));
             let changed = false;
-            excluded().forEach(p => {
+            // (notequal(), #889: the same condition, ignored-header-text.)
+            excluded().filter(p => p.notequal).forEach(p => {
+                const keep = p.notequal.filter(w => ignored.some(L => L.raw.includes(w)));
+                if (keep.length < p.notequal.length) {
+                    if (keep.length) p.notequal = keep;
+                    else delete p.notequal;
+                    changed = true;
+                }
+            });
+            excluded().filter(p => p.exclude).forEach(p => {
                 const keep = p.exclude.filter(w => ignored.some(L => L.raw.includes(w)));
                 if (keep.length < p.exclude.length) {
                     if (keep.length) p.exclude = keep;
@@ -12427,6 +12565,17 @@
         return any;
     }
 
+    /** noNumberVars: the <vars> regexes of the guard columns' no-number words read (PIPE_NO_NUMBER, #825 item 2), name → regex. */
+    function noNumberVars(groups) {
+        const out = new Map();
+        dataEntries(groups).forEach(({ tl }) => tl.parts.forEach(p => {
+            if (!isVar(p) || p.type !== 're' || p.re !== PIPE_NO_NUMBER) return;
+            if (p.opt) out.set('OPT_' + PIPE_NO_NUMBER_VAR, `(?:${PIPE_NO_NUMBER})?`);
+            else out.set(PIPE_NO_NUMBER_VAR, PIPE_NO_NUMBER);
+        }));
+        return out;
+    }
+
     function renderGroup(g, out) {
         if (g.lines.length === 0 && g.children.length === 0) return;
         out.push(`<group name="${g.name}${g.list ? '*' : ''}">`);
@@ -12524,6 +12673,7 @@
             }
             return out;
         };
+        allowNotequal = (opts.allowlistVersion || 0) >= 6;
         try {
             const out = build(new Map());
             // (Clashing spellings numbered in the order the samples showed
@@ -12534,6 +12684,7 @@
             return out;
         } finally {
             markNames = null;
+            allowNotequal = false;
         }
     }
 
@@ -12559,6 +12710,7 @@
                 built.noSim = true;
                 guardCatchAll(built.ctx, built.groups);
                 guardUntyped(built.ctx, built.groups, built.all);
+                unpinnedDoubts(built.ctx, built.groups);
             }
         } finally {
             budget = null;
@@ -12581,10 +12733,12 @@
         renderLookups(built.tables || [], out);
         const notVars = notWordVars(groups);
         const optMac = optMacVars(groups);
-        if (optMac || notVars.size) {
+        const noNumber = noNumberVars(groups);
+        if (optMac || notVars.size || noNumber.size) {
             out.push('<vars>');
             if (optMac) out.push(`${OPT_MAC} = ${JSON.stringify(`(?:${SIM.mac})?`)}`);
             notVars.forEach((re, name) => out.push(`${name} = ${JSON.stringify(re)}`));
+            noNumber.forEach((re, name) => out.push(`${name} = ${JSON.stringify(re)}`));
             out.push('</vars>');
         }
         if (ctx.voids.size > 0) {
@@ -12703,6 +12857,10 @@
         if (macs.length) {
             notes.push(`- <vars> ${OPT_MAC}: an optional MAC address, a regex with | written in <vars> since | can't be written inside re(); ${nameList(macs)} read${macs.length === 1 ? 's' : ''} it`);
         }
+        const noNums = [...new Set(vars.filter(({ p }) => p.type === 're' && p.re === PIPE_NO_NUMBER).map(({ p }) => p.name))];
+        if (noNums.length) {
+            notes.push(`- <vars> ${PIPE_NO_NUMBER_VAR}: a word that is no number, signed or not, so a numbered header's row is never read as a row; a regex with | written in <vars> since | can't be written inside re(); ${nameList(noNums)} read${noNums.length === 1 ? 's' : ''} it`);
+        }
         // A group with no lines and no child groups isn't written
         // (renderGroup), so no note names it.
         const written = g => g.lines.length > 0 || g.children.length > 0;
@@ -12725,6 +12883,11 @@
         const excluded = [...new Set(vars.filter(({ p }) => p.exclude && p.notVar === undefined).map(({ p }) => p.name))];
         if (excluded.length) {
             notes.push(`- ${nameList(excluded)}: exclude() drops the record a header line the void group ignores would also make`);
+        }
+        // (#889: notequal(), allowlist v6.)
+        const unequal = [...new Set(vars.filter(({ p }) => p.notequal).map(({ p }) => p.name))];
+        if (unequal.length) {
+            notes.push(`- ${nameList(unequal)}: notequal() drops the record a header line the void group ignores would also make, where the value is that header cell exactly; a value only holding the header word stays (allowlist v6)`);
         }
         // (#838: column() pins, named by field only.)
         const pinned = [...new Set(vars.filter(({ p }) => p.column).map(({ p }) => p.name))];

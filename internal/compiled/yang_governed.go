@@ -193,6 +193,22 @@ func (gg *govGroup) plainOwnKeySegs(r *Runtime) []ownKeySeg {
 	return gg.plainKeys
 }
 
+// litKeysAfter reports whether every segment of gg's path after the
+// segment i is a literal key segment of the list gg binds, one of its own
+// keys (ownKeys): the entry ends at the path's end (#873).
+func (gg *govGroup) litKeysAfter(i int) bool {
+	n, k := len(gg.segs), len(gg.ownKeys)
+	if gg.kind != "list" || i >= n-1 || i < n-k {
+		return false
+	}
+	for s := i + 1; s < n; s++ {
+		if gg.ownKeys[s-(n-k)] {
+			return false
+		}
+	}
+	return true
+}
+
 // plainVarSegs is segs with each segment that is one variable with
 // formatters ("{{ name | upper }}", yang.OneVarSeg) written as the
 // variable alone, its '*'s kept: a key of the map all the same, whatever
@@ -1595,7 +1611,7 @@ func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, 
 		}
 		d := govCand{cg: c.cg, full: c.full, next: c.next}
 		switch {
-		case !bound && c.full && c.litNode == 0 && ownKeyPlace(gg, path):
+		case !bound && c.full && c.litNode == 0 && (ownKeyPlace(gg, path) || otherTextPlace(gg, path)):
 			// An unbound path ending in a literal key where gg's last
 			// segment keys the list gg binds: that list's entry, as
 			// #740 reads the literal (#748 review).
@@ -1643,7 +1659,10 @@ func (r *Runtime) dynamicClaim(w *yangWrites, gg *govGroup, path string) (bool, 
 // a dynamic key) in an entry of a list above beside the one gg's path
 // names (sibAt), as checkOwnDyn checks the map gg saved in: the findings
 // about the map as a whole (an entry that is a list, repeated keys, the
-// count) are kept; an entry's values are its place's (#803).
+// count) are kept; an entry's values are its place's (#803). It passes no
+// BoundRecord, so mergedMulti checks no record here: a record's key value
+// is one of an entry's values, its place's check's, and checking it here
+// too would report it twice or in another shape's output (#873 review).
 func (r *Runtime) siblingMap(w *yangWrites, gg *govGroup, at govAt, input string) {
 	if len(at.dicts) < 2 || len(at.keys) < 1 {
 		return
@@ -1705,7 +1724,27 @@ func opaqueOwn(gg *govGroup, path string) bool {
 }
 
 func ownKeyPlace(gg *govGroup, path string) bool {
+	return ownKeyPlaceText(gg, path, false)
+}
+
+// otherTextPlace reports whether path, the static path of an unbound
+// group that saved there, is the entry gg's key segments make, as
+// ownKeyPlace reads it, with at least one of its keys at a variable of
+// gg's own another formatted segment's text (top.ent.{{ q | upper }}
+// beside a bound top.ent.{{ name | upper }} or top.ent.{{ name }}): that
+// group's segment made the key, its text, so it is an entry of the list
+// with a key never read as a value (#873).
+func otherTextPlace(gg *govGroup, path string) bool {
+	return ownKeyPlaceText(gg, path, true)
+}
+
+// ownKeyPlaceText is ownKeyPlace; with other, a key at a variable of
+// gg's own may be any formatted segment's text, and one must be.
+func ownKeyPlaceText(gg *govGroup, path string, other bool) bool {
 	n, k := len(gg.segs), len(gg.ownKeys)
+	if other && k == 0 {
+		return false
+	}
 	if k == 0 {
 		if gg.kind != "list" || gg.lastVar == "" || n < 2 || gg.segs[n-2] != gg.name {
 			return false
@@ -1726,12 +1765,17 @@ func ownKeyPlace(gg *govGroup, path string) bool {
 		// another node, #750 round 2): not gg's list.
 		return false
 	}
+	texts := false
 	for j, dyn := range gg.ownKeys {
 		i := n - k + j
 		if !dyn {
 			if keys[i] != gg.segs[i] {
 				return false
 			}
+			continue
+		}
+		if other && opaqueSeg(keys[i]) && keys[i] != gg.segs[i] {
+			texts = true
 			continue
 		}
 		if _, ok := yang.LitKeySeg(keys[i]); !ok && !(opaqueSeg(gg.segs[i]) && keys[i] == gg.segs[i]) {
@@ -1741,7 +1785,7 @@ func ownKeyPlace(gg *govGroup, path string) bool {
 			return false
 		}
 	}
-	return true
+	return !other || texts
 }
 
 // judgePlace judges a governed place, once the noted places' checks have
@@ -2437,6 +2481,16 @@ func (r *Runtime) restoreKey(w *yangWrites, gg *govGroup, gp *govPlace, entries 
 			segs = gg.plainOwnKeySegs(r)
 		}
 		own = ownKeysAt(segs, len(gg.segs), gp.keys, gp.dicts)
+		if own == nil && len(segs) > 0 && gg.litKeysAfter(segs[len(segs)-1].seg) && len(gp.keys) >= len(gg.segs) {
+			// Its own keys end in literal key segments after the
+			// variables' (top.two.{{ a }}.x, or {{ a | upper }}): the
+			// entry ends at the path's end all the same, its keys at
+			// the variables' segments those the place's path has there;
+			// a formatted segment's text is left out below (#873). The
+			// literal ones are its records' check's (PathLits).
+			n := segs[len(segs)-1].seg + 1
+			own = ownKeysAt(segs, n, gp.keys[:len(gp.keys)-(len(gg.segs)-n)], gp.dicts)
+		}
 		if own != nil {
 			ownSeg = make([]int, len(segs))
 			for j, sg := range segs {
