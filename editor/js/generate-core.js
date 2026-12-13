@@ -9565,15 +9565,20 @@
             if (a === b) return;
             const { inPlace, off } = of(a, b);
             inPlace.forEach(r => out.add(r));
-            // A line that reads a row a column off is ordered (orderLines,
-            // #594: "Po1 bundle connected" with no Name read as a status
-            // by the line with no Name), unless the row's line reads the
-            // first line's rows too: two sparse columns that aren't next
-            // to each other ("RX-PKTS  MTU  TX-PKTS", #815) give lines
-            // that read each other's rows a column off, so no order
-            // reads both samples right, and which wins a row is chance.
-            const back = of(b, a);
-            if (off.length && (back.inPlace.length || back.off.length)) off.forEach(r => out.add(r));
+            // A line that reads a row a column off leaves the row in
+            // doubt (#829 item 4): order can't settle it, as TTP keeps
+            // the first of a group's lines that match a row in an open
+            // record but the last before the sample's first record, so
+            // one place or the other reads the row off its columns
+            // (#594's "Po1  bundle connected" opening an unseen sample,
+            // read by the line with no Name as status=bundle). A line
+            // orderLines sets apart in a group of its own is no way out:
+            // it is made of the samples' words and needn't match an
+            // unseen row, which the other line then reads off alone
+            // (" *>  198.51.100.2  0 65001 i" as metric=0, weight=65001,
+            // r913a). Two lines that read each other's rows a column off
+            // ("RX-PKTS  MTU  TX-PKTS", #815) were in doubt already.
+            off.forEach(r => out.add(r));
         }));
         return [...out];
     }
@@ -12687,15 +12692,40 @@
     // are kept, the latest first.
     const DOUBTS = new Map();
     const doubtKey = list => list.map(s => s.text).join('\u0000');
+    /**
+     * engineLines maps each of sample text's lines, as splitLines splits
+     * it, to its line number in the engine, which splits on "\n" only: a
+     * lone "\r" ends a line here but not there (#694), so a row's doubt
+     * is checked on the engine's line that holds it. Returns null when
+     * the two count alike.
+     */
+    function engineLines(text) {
+        if (!/\r(?!\n)/.test(text)) return null;
+        const out = [];
+        let n = 1;
+        const re = /\r\n|\r|\n/g;
+        out.push(n);
+        let m;
+        while ((m = re.exec(text)) !== null) {
+            if (m[0] !== '\r') n++;
+            out.push(n);
+        }
+        return out;
+    }
+
     function rememberDoubts(list, lines) {
         const at = new Map(list.map((s, i) => [s.name, i]));
+        const maps = list.map(s => engineLines(s.text));
+        const lineOf = (i, index) => (maps[i] ? maps[i][index] : index + 1);
         const seen = new Set();
         const out = [];
         (lines || []).forEach(L => {
-            const k = `${L.sample}|${L.index}`;
-            if (seen.has(k) || !at.has(L.sample)) return;
+            if (!at.has(L.sample)) return;
+            const line = lineOf(at.get(L.sample), L.index);
+            const k = `${L.sample}|${line}`;
+            if (seen.has(k)) return;
             seen.add(k);
-            out.push({ sample: at.get(L.sample), line: L.index + 1 });
+            out.push({ sample: at.get(L.sample), line });
         });
         const key = doubtKey(list);
         DOUBTS.delete(key);
@@ -12723,11 +12753,15 @@
         const at = new Map(list.map((s, i) => [s.name, i]));
         const seen = new Set();
         out.audits = [];
+        const maps = list.map(s => engineLines(s.text));
         (audited || []).forEach(L => {
-            const k = `${L.sample}|${L.index}`;
-            if (seen.has(k) || !at.has(L.sample)) return;
+            if (!at.has(L.sample)) return;
+            const m = maps[at.get(L.sample)];
+            const line = m ? m[L.index] : L.index + 1;
+            const k = `${L.sample}|${line}`;
+            if (seen.has(k)) return;
             seen.add(k);
-            out.audits.push({ sample: at.get(L.sample), line: L.index + 1 });
+            out.audits.push({ sample: at.get(L.sample), line });
         });
         out.auditHeads = heads;
     }

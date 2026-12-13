@@ -87,8 +87,16 @@ test('a row with an empty cell under a header is read by its own columns, not on
     const samples = [{ name: 'ports-a', text: PORTS_A }, { name: 'ports-b', text: PORTS_B }];
     const tpl = gc.heuristicTemplate(samples);
     const { r, fail } = await parse(bridge, samples, tpl);
-    assert.equal(r.gate1.passed, true, fail);
     checkPorts(r.samples.flatMap(s => rows(s.output)), fail);
+    // "Po1  bundle  connected  trunk  a-full  a-1000" opens no sample, so
+    // the samples read it right; the line with no Name reads it a column
+    // off ("status=bundle, vlan=connected"), and wins it as an unseen
+    // sample's first row (#829 item 4): its row stays in doubt, and
+    // gate 1 fails.
+    assert.equal(r.gate1.passed, false, fail);
+    const doubt = r.gate1.failures.filter(f => f.rule === 'position-doubt');
+    assert.ok(doubt.some(f => f.sample === 'ports-a' && f.lines.includes(8)), fail);
+    assert.deepEqual([...new Set(r.gate1.failures.map(f => f.rule))], ['position-doubt'], fail);
 }));
 
 test('a row with an empty cell is read the same whether or not it opens a sample the template never saw (#594, #520 follow-up)', withEngine(async (t, bridge) => {
@@ -98,8 +106,8 @@ test('a row with an empty cell is read the same whether or not it opens a sample
     // sample, and to its end: the kinds of its columns (no number in
     // Status) keep the line with a Name from reading it either way.
     // (Not every row: "Po1  bundle  connected  trunk  a-full  a-1000"
-    // opening a sample is read by the line with no Name, whose cells take
-    // its words as well; see the PR's follow-ups.)
+    // opening a sample is read by the line with no Name, a column off; so
+    // gate 1 holds Po1's row in doubt, #829 item 4.)
     const tpl = gc.heuristicTemplate([{ name: 'ports-a', text: PORTS_A }, { name: 'ports-b', text: PORTS_B }]);
     const lines = (PORTS_A + PORTS_B).split('\n').filter(l => l.trim() && !l.startsWith('Port'));
     const header = PORTS_A.split('\n')[0];
