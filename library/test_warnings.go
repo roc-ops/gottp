@@ -21,8 +21,38 @@ func (res TestResult) MarshalJSON() ([]byte, error) {
 		plain
 		PassedWithWarnings bool `json:"passed_with_warnings"`
 	}{plain(res), res.PassedWithWarnings()}
-	// No HTML escaping here: the encoder that called MarshalJSON escapes
-	// the bytes if it was asked to.
+	return marshalNoEscape(v)
+}
+
+// ParserWarnings sums the approved software versions' gate 1 warnings
+// (each ApproveResult.Warnings), as TestSummary.ParserWarnings sums a test
+// run's.
+func (res *ApproveTemplateResult) ParserWarnings() int {
+	n := 0
+	for _, p := range res.Parsers {
+		n += len(p.Warnings)
+	}
+	return n
+}
+
+// MarshalJSON writes the result with parser_warnings (ParserWarnings) and
+// passed_with_warnings (Passed with at least one), derived when it is
+// encoded so they never disagree with passed and parsers. gottp approve
+// --strict approves nothing then.
+func (res ApproveTemplateResult) MarshalJSON() ([]byte, error) {
+	type plain ApproveTemplateResult
+	n := res.ParserWarnings()
+	v := struct {
+		plain
+		ParserWarnings     int  `json:"parser_warnings"`
+		PassedWithWarnings bool `json:"passed_with_warnings"`
+	}{plain(res), n, res.Passed && n > 0}
+	return marshalNoEscape(v)
+}
+
+// marshalNoEscape encodes v without HTML escaping: the encoder that called
+// MarshalJSON escapes the bytes if it was asked to.
+func marshalNoEscape(v any) ([]byte, error) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
