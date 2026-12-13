@@ -600,12 +600,43 @@ func TestExportTTPColumnInVarsDuplicate(t *testing.T) {
 			"<vars load=\"yaml\">\nk: \"column('A')\"\nd:\n  k: 1\n</vars>\n" + group,
 			[]want{{2, []string{"column('A')"}}},
 		},
+		// A nested key or a block scalar's line with the definition's
+		// own value isn't the definition either (#894 review).
+		"a nested key, same value": {
+			"<vars load=\"yaml\">\nk: \"column('A')\"\nd:\n  k: \"column('A')\"\n</vars>\n" + group,
+			[]want{{2, []string{"column('A')"}}},
+		},
+		"a block scalar's line": {
+			"<vars load=\"yaml\">\nk: \"column('A')\"\ndoc: |\n  k: \"column('A')\"\n</vars>\n" + group,
+			[]want{{2, []string{"column('A')"}}},
+		},
+		"redefined, then a nested key": {
+			"<vars load=\"yaml\">\nk: \"upper\"\nk: \"column('A')\"\nd:\n  k: \"column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"column('A')"}}},
+		},
+		"between flow mappings": {
+			"<vars load=\"yaml\">\nd: {\n  k: upper}\nk: \"column('A')\"\ne: {\n  k: \"column('A')\"}\n</vars>\n" + group,
+			[]want{{4, []string{"column('A')"}}},
+		},
+		// The value comes from another variable's.
+		"from another variable": {
+			"<vars>\nk = \"upper\"\na = \"column('A')\"\nk = a\n</vars>\n" + group,
+			[]want{{4, []string{"column('A')"}}},
+		},
+		// An indented definition, under an if.
+		"under an if": {
+			"<vars>\nk = \"upper\"\nif True:\n    k = \"column('A')\"\n</vars>\n" + group,
+			[]want{{4, []string{"column('A')"}}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, ws := exportTTP(t, tc.in)
 			if got != tc.in {
 				t.Fatalf("changed:\n%s", got)
 			}
+			// Only k's: another variable's is its own (a, "from another
+			// variable").
+			ws = slices.DeleteFunc(ws, func(w parser.TTPExportWarning) bool { return w.Name != "k" })
 			if len(ws) != len(tc.want) {
 				t.Fatalf("warnings %+v, want %+v", ws, tc.want)
 			}
@@ -639,6 +670,9 @@ func TestExportTTPColumnInVarsMalformed(t *testing.T) {
 		// (#888).
 		"a duplicate, unclosed tag": {"<x>\n<vars>\nk = \"upper\"\n" + body + "</vars>\n" + group, 4},
 		"<v> duplicate":             {"<x>\n<v>\nk = \"upper\"\n" + body + "</v>\n" + group, 4},
+		// The first <vars> defines the name twice, never with the value:
+		// the next one's definition (#894 review).
+		"a later <vars>": {"<x>\n<vars>\nk = \"lower\"\nk = \"upper\"\n</vars>\n<vars>\nk = \"x\"\n" + body + "</vars>\n" + group, 8},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, ws := exportTTP(t, tc.in)
