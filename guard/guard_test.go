@@ -627,3 +627,57 @@ func sorted(s []string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// guard.yaml's free text is scanned (all but the accepted values), and a
+// finding there can't be accepted away.
+func TestGuardFileFreeTextScanned(t *testing.T) {
+	fs := textLib("peer 10.9.9.9\n")
+	a := acc("10.9.9.9", "ipv4", "library")
+	a.Reason = "seen on core-rtr-1 at 10.9.9.9"
+	b := acc("10.9.9.8", "ipv4", "library")
+	b.AcceptedBy = "ops@corp-lab.zz"
+	fs["guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(a, b))}
+	res := scan(t, fs)
+	got := summary(res)
+	want := []string{"guard.yaml:7:18 email pattern", "guard.yaml:12:35 ipv4 pattern"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("findings:\n%s\nwant:\n%s\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"), fs["guard.yaml"].Data)
+	}
+}
+
+// Keys of an approved output that a dynamic-path group made from captured
+// values are checked by their variable, or flagged as secrets when the
+// variable can't be told.
+func TestDynamicPathKeys(t *testing.T) {
+	tmpl := "<group name=\"devices.{{ hostname }}\">\nhostname {{ hostname }}\n mtu {{ mtu }}\n</group>\n"
+	expected := `[{"devices": {"core-rtr-3": {"mtu": "1500"}}}]`
+	res := scan(t, lib("", tmpl, "hostname core-rtr-3\n mtu 1500\n", expected, nil))
+	var got []string
+	for _, s := range summary(res) {
+		if strings.Contains(s, "expected/") {
+			got = append(got, s)
+		}
+	}
+	// The pointer names the key, masked: it is the value.
+	if strings.Join(got, " ") != pdir+"/expected/edge-1.json:1:15 hostname field devices.hostname /0/devices/"+guard.Preview("core-rtr-3") {
+		t.Fatalf("findings %v", summary(res))
+	}
+	// A key under a variable that isn't sensitive passes.
+	tmpl2 := "<group name=\"ports.{{ port }}\">\nport {{ port }} mtu {{ mtu }}\n</group>\n"
+	res = scan(t, lib("", tmpl2, "port Gi0/0 mtu 1500\n", `[{"ports": {"Gi0/0": {"mtu": "1500"}}}]`, nil))
+	if len(res.Findings) > 0 {
+		t.Fatalf("a port name flagged: %v", summary(res))
+	}
+	// Two dynamic variables that can't be told apart: the strictest kind.
+	tmpl3 := "<group name=\"{{ site }}.{{ hostname }}\">\nhost {{ hostname }} at {{ site }}\n</group>\n"
+	res = scan(t, lib("sensitive:\n  hostname: none\n", tmpl3, "host core-rtr-4 at lab\n", `[{"lab": {"core-rtr-4": {}}}]`, nil))
+	kinds := map[string]bool{}
+	for _, f := range res.Findings {
+		if strings.Contains(f.File, "expected/") {
+			kinds[f.Kind+" "+f.Pointer] = true
+		}
+	}
+	if !kinds["secret /0/"+guard.Preview("lab")] || !kinds["secret /0/"+guard.Preview("lab")+"/"+guard.Preview("core-rtr-4")] {
+		t.Fatalf("unrecoverable dynamic keys not flagged as secret: %v", summary(res))
+	}
+}

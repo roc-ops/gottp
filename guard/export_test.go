@@ -183,3 +183,165 @@ func TestNoUnguardedExport(t *testing.T) {
 		t.Fatal("Blocked is not an error")
 	}
 }
+
+// #526 in an exported failure report: a value the field layer flags in
+// the report's input, quoted in the template it carries, is a finding at
+// the report's template, scoped to the parser's template.ttp.
+func TestExportFailureReportsFindsValueInTemplate(t *testing.T) {
+	tmpl := reportTemplate + "<doc>\nCaptured on kilo-core-5.\n</doc>\n"
+	fs := lib("", tmpl, "Gi0/0 192.0.2.1 kilo-core-5\n", `[{"interfaces": [{"name": "Gi0/0", "ip": "192.0.2.1", "hostname": "other.example.org"}]}]`, nil)
+	rs := reports(t, fs)
+	_, res, err := guard.ExportFailureReports(fs, "reports.json", rs)
+	if _, blocked := guard.IsBlocked(err); !blocked {
+		t.Fatalf("not blocked: %v", err)
+	}
+	found := false
+	for _, f := range res.Findings {
+		if f.Pointer == "/0/template" {
+			found = f.Kind == guard.KindHostname && f.Layer == guard.LayerField
+		}
+	}
+	if !found {
+		t.Fatalf("no finding at the template: %v", summary(res))
+	}
+	// Accepted for the samples only, the template's copy still blocks;
+	// for template.ttp too, it passes.
+	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("kilo-core-5", guard.KindHostname, "samples/edge-1.txt")))}
+	_, res, _ = guard.ExportFailureReports(fs, "reports.json", rs)
+	if len(res.Findings) != 1 || res.Findings[0].Pointer != "/0/template" {
+		t.Fatalf("accepted for the sample: %v", summary(res))
+	}
+	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("kilo-core-5", guard.KindHostname, "samples/edge-1.txt"), acc("kilo-core-5", guard.KindHostname, "template.ttp")))}
+	if _, res, err := guard.ExportFailureReports(fs, "reports.json", rs); err != nil {
+		t.Fatalf("accepted for both: %v %v", err, summary(res))
+	}
+}
+
+// #543 round 1: a prompt's device name in a failure report's input,
+// inputs or context samples is a host name finding of the export, scoped
+// to the sample it came from, as in the library (#531).
+func TestExportFailureReportsFlagsPromptNames(t *testing.T) {
+	fs := failingLib("kilo-core-5#show arp\nGi0/0 198.51.100.7 other.example.org\n", "edge.example.org")
+	rs := reports(t, fs)
+	_, res, err := guard.ExportFailureReports(fs, "reports.json", rs)
+	if _, blocked := guard.IsBlocked(err); !blocked {
+		t.Fatalf("not blocked: %v %v", err, summary(res))
+	}
+	var got []string
+	for _, f := range res.Findings {
+		if f.Kind == guard.KindHostname {
+			got = append(got, f.Pointer)
+		}
+		if strings.Contains(f.String(), "kilo") {
+			t.Fatalf("value shown: %s", f.String())
+		}
+	}
+	if strings.Join(got, " ") != "/0/input" {
+		t.Fatalf("hostname findings at %v: %v", got, summary(res))
+	}
+	// Accepted for the sample, it passes.
+	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("kilo-core-5", guard.KindHostname, "samples/edge-1.txt")))}
+	if _, res, err := guard.ExportFailureReports(fs, "reports.json", rs); err != nil {
+		t.Fatalf("accepted: %v %v", err, summary(res))
+	}
+	// Accepted for another file only, it still blocks.
+	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("kilo-core-5", guard.KindHostname, "template.ttp")))}
+	if _, _, err := guard.ExportFailureReports(fs, "reports.json", rs); err == nil {
+		t.Fatal("an acceptance of template.ttp unblocked the sample's prompt")
+	}
+}
+
+// A context sample's input in a failure report is checked by variable,
+// scoped to that sample; a template that can't parse a report's input is a
+// problem that blocks.
+func TestExportFieldLayerGaps(t *testing.T) {
+	fs := lib("", "<group name=\"sys\">\nhostname {{ hostname }}\n</group>\n", "hostname edge.example.net\n", "", nil)
+	ref := parser.ParserRef{Path: pdir}
+	bad := []parser.FailureReport{{Kind: parser.KindFailureReport, FormatVersion: 1, Parser: ref, Sample: "edge-1",
+		Input: "hostname core-rtr-1\n", Template: "<group name=\"x\">\nhostname {{ a | re(\"(\") }}\n</group>\n"}}
+	_, res, err := guard.ExportFailureReports(fs, "r.json", bad)
+	if _, ok := guard.IsBlocked(err); !ok || len(res.Problems) == 0 {
+		t.Fatalf("a template that doesn't compile didn't block: %v", err)
+	}
+	for _, p := range res.Problems {
+		if strings.Contains(p.Message, "core-rtr-1") {
+			t.Errorf("problem echoes the input: %s", p.Message)
+		}
+	}
+
+	ctx := []parser.FailureReport{{Kind: parser.KindFailureReport, FormatVersion: 1, Parser: ref, Sample: "edge-1",
+		Input: "hostname edge.example.net\n", Template: string(fs[pdir+"/template.ttp"].Data),
+		ContextSamples: []parser.ContextSample{{Name: "edge-2", Input: "hostname core-rtr-2\n"}}}}
+	_, res, err = guard.ExportFailureReports(fs, "r.json", ctx)
+	if _, ok := guard.IsBlocked(err); !ok {
+		t.Fatalf("a context sample's hostname didn't block: %v", err)
+	}
+	if got := strings.Join(summary(res), " "); !strings.HasSuffix(got, "hostname field sys.hostname /0/context_samples/0/input") || len(res.Findings) != 1 {
+		t.Fatalf("findings %v", got)
+	}
+	// Accepting it for that context sample's file clears it; for the
+	// report's own sample it doesn't.
+	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("core-rtr-2", "hostname", "samples/edge-1.txt")))}
+	if _, _, err := guard.ExportFailureReports(fs, "r.json", ctx); err == nil {
+		t.Fatal("an acceptance of the report's sample covered the context sample")
+	}
+	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("core-rtr-2", "hostname", "samples/edge-2.txt")))}
+	if _, _, err := guard.ExportFailureReports(fs, "r.json", ctx); err != nil {
+		t.Fatalf("an acceptance of the context sample didn't cover it: %v", err)
+	}
+}
+
+// CheckOutput guards a command's JSON output: the exact bytes, with the
+// failure reports in it scoped and checked by variable as an export is.
+func TestCheckOutput(t *testing.T) {
+	fs := failingLib("Gi0/0 10.0.3.77 edge.example.net\n", "other.example.org")
+	rs := reports(t, fs)
+	if len(rs) == 0 {
+		t.Fatal("no reports")
+	}
+	doc := struct {
+		Kind    string                 `json:"kind"`
+		Problem string                 `json:"problem"`
+		Reports []parser.FailureReport `json:"reports"`
+	}{"test", "line 16: unknown field \"10.0.3.99\"", rs}
+	data := mustJSON(t, doc)
+	res, err := guard.CheckOutput(fs, "stdout", data)
+	if _, ok := guard.IsBlocked(err); !ok || res == nil || res.Passed {
+		t.Fatalf("not blocked: %v", err)
+	}
+	var inReport, outside bool
+	for _, f := range res.Findings {
+		if strings.HasPrefix(f.Pointer, "/reports/") {
+			inReport = true
+		}
+		if f.Pointer == "/problem" {
+			outside = true
+		}
+	}
+	if !inReport || !outside {
+		t.Fatalf("findings %v", summary(res))
+	}
+	// The sample's file acceptance covers the report's values; a value
+	// outside every report needs the library's.
+	fs[pdir+"/guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("10.0.3.77", "ipv4", "samples/edge-1.txt")))}
+	res, _ = guard.CheckOutput(fs, "stdout", data)
+	if got := summary(res); len(got) != 1 || !strings.Contains(got[0], "/problem") {
+		t.Fatalf("findings %v", got)
+	}
+	fs["guard.yaml"] = &fstest.MapFile{Data: []byte(guardYAML(acc("10.0.3.99", "ipv4", "library")))}
+	if res, err := guard.CheckOutput(fs, "stdout", data); err != nil || !res.Passed {
+		t.Fatalf("accepted output blocked: %v %v", err, summary(res))
+	}
+	if _, err := guard.CheckOutput(fs, "stdout", []byte("not json")); err == nil {
+		t.Fatal("not JSON: no error")
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

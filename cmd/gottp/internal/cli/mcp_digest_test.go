@@ -1,5 +1,7 @@
 package cli_test
 
+// The keyed library digest every MCP reply carries.
+
 import (
 	"io/fs"
 	"os"
@@ -74,7 +76,7 @@ func treeDigest(t *testing.T, fsys fs.FS) string {
 // Every MCP reply carries the server's keyed digest of the library, never
 // the real one: under --anonymize a client could otherwise rebuild the raw
 // library from the anonymized copy plus a guess of a host name and check
-// the guess against the digest (the fifth review's repro).
+// the guess against the digest.
 func TestMCPDigestIsKeyed(t *testing.T) {
 	isolateConfig(t)
 	root := hostsLibrary(t, "")
@@ -227,34 +229,5 @@ func TestMCPDigestChangesAfterSave(t *testing.T) {
 	}
 	if real := digestOf(t, root); d2 == real || strings.Contains(d2, real[strings.LastIndex(real, ":")+1:]) {
 		t.Fatalf("the reply digest is the real one")
-	}
-}
-
-// A self-check failure other than a sample to withhold fails the call with
-// a fixed message and the paths of the files involved only: no preview,
-// rule name or count, so a hit and a miss read the same.
-func TestMCPAnonymizeSelfCheckFailureIsFixed(t *testing.T) {
-	// The template only matches host names of one shape, so anonymizing
-	// changes the parse.
-	tmpl := "<group name=\"hosts*\">\ninterface {{ name | re(\"Gi\\\\S+\") }} host {{ hostname | re(\"core-[a-z0-9]+\") }}\n</group>\n"
-	var replies []toolResult
-	for _, sample := range []string{"interface Gi0/0 host core-rtr1\n", "interface Gi0/0 host core-sw77\ninterface Gi0/1 host core-sw78\n"} {
-		isolateConfig(t)
-		root := hostsLibrary(t, "")
-		writeTree(t, root, map[string]string{hostsDir + "/template.ttp": tmpl, hostsDir + "/samples/edge-1.txt": sample})
-		if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
-			t.Fatalf("key new: %+v", r)
-		}
-		cs := connect(t, cli.MCPConfig{Library: root, Anonymize: true})
-		r := call(t, cs, "list_parsers", nil)
-		// The other-failure path names the parser folder, never a file.
-		want := mcpserver.AnonymizedNotice + "\n" + mcpserver.SelfCheckMessage + " " + hostsDir + "."
-		if !r.isError || r.text != want {
-			t.Fatalf("%q: reply\n%s\nwant\n%s", sample, r.text, want)
-		}
-		replies = append(replies, r)
-	}
-	if replies[0].text != replies[1].text || replies[0].isError != replies[1].isError {
-		t.Fatalf("hit and miss differ:\n%s\n%s", replies[0].text, replies[1].text)
 	}
 }

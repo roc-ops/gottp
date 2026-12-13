@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
+	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
 	"github.com/roc-ops/gottp/guard"
 )
 
@@ -492,5 +494,145 @@ func TestGuardStagedLinkedWorktreeHook(t *testing.T) {
 		if r.code != 3 || !strings.HasPrefix(r.stdout, "BLOCK "+gSampleReal+":1:7 ipv4") || strings.Count(r.stdout, "BLOCK ") != 1 {
 			t.Fatalf("from %s: %+v", cwd, r)
 		}
+	}
+}
+
+// #531: a capture's prompt names its device: plain gottp guard flags it as
+// a host name, plain gottp mcp withholds the parser, and a guard.yaml
+// acceptance clears both.
+func TestPromptDeviceNameBlocksPlainExports(t *testing.T) {
+	root := multiInputLibrary(t)
+	capture := realFile(t, root, filepath.FromSlash(miParser), "samples", "edge-1", "version.txt")
+	b, err := os.ReadFile(capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(capture, append([]byte("kilo-core-5#show version\n"), b...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, root, "guard")
+	if r.code == 0 || !strings.Contains(r.stdout, "hostname") || strings.Contains(r.stdout+r.stderr, "kilo-core-5") {
+		t.Fatalf("gottp guard: %+v", r)
+	}
+	cs := connect(t, cli.MCPConfig{Library: root})
+	if got := call(t, cs, "read_parser", map[string]any{"parser": miParser}); !got.isError || !strings.HasPrefix(got.text, mcpserver.GuardBlockMessage) || strings.Contains(got.text, "kilo-core-5") {
+		t.Fatalf("read_parser: %+v", got)
+	}
+	if r := run(t, root, "guard", "accept", miParser+"/samples/edge-1/version.txt", "--value", "kilo-core-5", "--kind", "hostname", "--reason", "lab", "--by", "Test Person"); r.code != 0 {
+		t.Fatalf("accept: %+v", r)
+	}
+	if r := run(t, root, "guard"); r.code != 0 {
+		t.Fatalf("gottp guard after the acceptance: %+v", r)
+	}
+	cs = connect(t, cli.MCPConfig{Library: root})
+	if got := call(t, cs, "read_parser", map[string]any{"parser": miParser}); got.isError {
+		t.Fatalf("read_parser after the acceptance: %+v", got)
+	}
+}
+
+// #526: a value a sensitive tag marks in a sample, typed into the
+// template's literal text, blocks gottp guard and plain gottp mcp even
+// where the samples' own findings are accepted for their files, until the
+// copy is accepted too.
+func TestTemplateCopyOfSampleValueBlocks(t *testing.T) {
+	root := multiInputLibrary(t)
+	appendView(t, root, viewPath(miParser, "manifest.yaml"), "sensitive:\n  ver.dev: hostname\n")
+	for _, f := range []string{"samples/edge-1/version.txt", "expected/edge-1.json"} {
+		if r := run(t, root, "guard", "accept", miParser+"/"+f, "--value", "lab-rtr-alpha", "--kind", "hostname", "--reason", "lab", "--by", "Test Person"); r.code != 0 {
+			t.Fatalf("accept %s: %+v", f, r)
+		}
+	}
+	if r := run(t, root, "guard"); r.code != 0 {
+		t.Fatalf("gottp guard with the samples' findings accepted: %+v", r)
+	}
+	appendView(t, root, viewPath(miParser, "template.ttp"), "<doc>\nCaptured on LAB-RTR-ALPHA.\n</doc>\n")
+	r := run(t, root, "guard")
+	if r.code == 0 || !strings.Contains(r.stdout, "templates/1.ttp") || strings.Contains(strings.ToLower(r.stdout+r.stderr), "lab-rtr-alpha") {
+		t.Fatalf("gottp guard: %+v", r)
+	}
+	cs := connect(t, cli.MCPConfig{Library: root})
+	if got := call(t, cs, "read_parser", map[string]any{"parser": miParser}); !got.isError || !strings.HasPrefix(got.text, mcpserver.GuardBlockMessage) || strings.Contains(strings.ToLower(got.text), "lab-rtr-alpha") {
+		t.Fatalf("read_parser: %+v", got)
+	}
+	if r := run(t, root, "guard", "accept", miParser+"/template.ttp", "--value", "lab-rtr-alpha", "--kind", "hostname", "--reason", "lab", "--by", "Test Person"); r.code != 0 {
+		t.Fatalf("accept the template: %+v", r)
+	}
+	if r := run(t, root, "guard"); r.code != 0 {
+		t.Fatalf("gottp guard after accepting the copy: %+v", r)
+	}
+}
+
+// #543 round 1: a prompt's device name in a failing sample leaves in the
+// failure report's input: gottp test --format json and --reports block
+// (exit 3) and print or write nothing of it, until it is accepted for the
+// sample; a multi-input parser's capture (inputs) too.
+func TestFailureReportPromptNameBlocks(t *testing.T) {
+	const name = "kilo-core-5"
+	// --reports prints the text view too, which is local display and not
+	// guarded: only its block message is checked.
+	blocked := func(label string, r result) {
+		t.Helper()
+		shown := r.stdout + r.stderr
+		if strings.Contains(label, "--reports") {
+			shown = r.stderr
+		}
+		if r.code != 3 || strings.Contains(shown, name) {
+			t.Fatalf("%s: want exit 3 without the name: %+v", label, r)
+		}
+	}
+	root := testLibrary(t)
+	writeTree(t, root, map[string]string{gSample: name + "#show interfaces brief\nGi0/0 198.51.100.9 up\n"})
+	blocked("test --format json", runTest(t, root, "--format", "json"))
+	out := filepath.Join(t.TempDir(), "reports.json")
+	blocked("test --reports", runTest(t, root, "--reports", out))
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatal("blocked reports were written")
+	}
+	if r := run(t, root, "guard", "accept", gSample, "--value", name, "--kind", "hostname", "--reason", "lab", "--by", "Test Person"); r.code != 0 {
+		t.Fatalf("accept: %+v", r)
+	}
+	if r := runTest(t, root, "--format", "json"); r.code != 1 {
+		t.Fatalf("test --format json after the acceptance: %+v", r)
+	}
+	if r := runTest(t, root, "--reports", out); r.code != 1 {
+		t.Fatalf("test --reports after the acceptance: %+v", r)
+	}
+
+	root = multiInputLibrary(t)
+	writeTree(t, root, map[string]string{miParser + "/samples/edge-1/interfaces.txt": name + "#show interfaces brief\nGi0/0 192.0.2.1 down\nGi0/1 198.51.100.7 down\n"})
+	blocked("multi-input test --format json", runTest(t, root, "--format", "json"))
+	blocked("multi-input test --reports", runTest(t, root, "--reports", filepath.Join(t.TempDir(), "reports.json")))
+}
+
+// #507 round 2: a schema line "password: <value>" or "password:<value>"
+// isn't a YANG extension statement (its prefix isn't declared), so gottp
+// guard and a read_parser reply find the value; a declared extension is
+// still syntax.
+func TestGuardSchemaColonWordIsPlainText(t *testing.T) {
+	const head = "module example-os-1-2-3-a-show-interfaces-brief {\n  yang-version 1.1;\n  namespace \"urn:example:sib\";\n  prefix sib;\n  import example-ext { prefix ext; }\n"
+	for _, line := range []string{"  password: hunter2Secret\n", "  password:hunter2Secret\n", "  password: hunter2Secret;\n"} {
+		root := testLibrary(t)
+		writeTree(t, root, map[string]string{tInterfaces + "/schema.yang": head + line + "}\n"})
+		r := runNoWrite(t, root, "guard")
+		if r.code != 3 || !strings.Contains(r.stdout, "BLOCK example-os/commands/show-interfaces-brief/schema/1.yang:6:") || !strings.Contains(r.stdout, "secret") {
+			t.Errorf("%q: guard exit %d:\n%s", line, r.code, r.stdout)
+		}
+		if strings.Contains(r.stdout+r.stderr, "hunter2Secret") {
+			t.Errorf("%q: the value is echoed:\n%s", line, r.stdout)
+		}
+		cs := connect(t, cli.MCPConfig{Library: root})
+		rp := call(t, cs, "read_parser", map[string]any{"parser": tInterfaces})
+		if !rp.isError || !strings.HasPrefix(rp.text, mcpserver.GuardBlockMessage) || strings.Contains(rp.text, "hunter2Secret") {
+			t.Errorf("%q: read_parser not blocked:\n%s", line, rp.text)
+		}
+	}
+	root := testLibrary(t)
+	writeTree(t, root, map[string]string{tInterfaces + "/schema.yang": head + "  ext:secret-hint password;\n  sib:key-name key;\n}\n"})
+	if r := runNoWrite(t, root, "guard"); r.code != 0 {
+		t.Errorf("declared extensions blocked: %+v", r)
+	}
+	rp := call(t, connect(t, cli.MCPConfig{Library: root}), "read_parser", map[string]any{"parser": tInterfaces})
+	if rp.isError {
+		t.Errorf("read_parser of declared extensions blocked:\n%s", rp.text)
 	}
 }

@@ -1,72 +1,93 @@
 package cli_test
 
+// gottp mcp --anonymize's final check over every file it serves. The host
+// names are invented.
+
 import (
 	"strings"
 	"testing"
-
-	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
 )
 
-// otherDir is a second parser of hostsLibrary's platform and version.
-const otherDir = "example-os/1-2-3-a/show-other"
-
-// otherManifest is otherDir's manifest with the given sample entries.
-func otherManifest(samples string) string {
-	return "format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show other\ncommand_stem: show-other\nprovenance:\n  generator: human\n" +
-		"samples:\n" + samples
+// The last check: a served file the anonymizer doesn't rewrite (an
+// already-anonymized sample's evidence) holding a value the guard finds in
+// the raw library, in any case, withholds its sample.
+func TestMCPAnonymizeFinalCheckWithholds(t *testing.T) {
+	isolateConfig(t)
+	root := twoSampleLibrary(t, hostsSample, "uptime is 3 days\n", "lab-sw5 uplink CORE-RTR1 uptime is 3 days\n", "    anonymized: true\n    anonymizer_rules_version: 1\n")
+	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
+		t.Fatalf("key new: %+v", r)
+	}
+	r := checkNoHostName(t, root)
+	withheldOnly(t, r, "edge-2", "edge-1")
 }
 
-// withOther adds otherDir to root: a person-made parser of hostsTmpl with
-// one sample, other-1, holding no value of hostsSample.
-func withOther(t *testing.T, root string) {
+// A template holding a sample's host name (in a <doc>) is served by no
+// tool: the last check covers templates, not only samples. The parser is
+// left out; list_parsers is still served.
+func TestMCPAnonymizeFinalCheckCoversTemplate(t *testing.T) {
+	isolateConfig(t)
+	root := hostsLibrary(t, "")
+	writeTree(t, root, map[string]string{hostsDir + "/template.ttp": "<doc>\nCaptured on core-rtr1.\n</doc>\n" + hostsTmpl})
+	rs := anonymizedCalls(t, root,
+		toolCall{"read_parser", map[string]any{"parser": hostsDir}},
+		toolCall{"read_parser", map[string]any{"parser": hostsDir + "/samples/edge-1"}},
+		toolCall{"infer_schema", map[string]any{"parser": hostsDir}},
+		toolCall{"list_parsers", nil},
+	)
+	for i, what := range []string{"read_parser", "read_parser sample", "infer_schema"} {
+		leftOut(t, what, rs[i], hostsDir)
+	}
+	listsLeftOut(t, rs[3])
+}
+
+// listsLeftOut asserts r is list_parsers served, listing the hosts parser
+// as left out and not among the parsers.
+func listsLeftOut(t *testing.T, r toolResult) {
 	t.Helper()
+	if r.isError || !strings.Contains(r.text, `"left_out": [`) || strings.Contains(r.text, `"path": "`+hostsDir+`"`) {
+		t.Errorf("list_parsers doesn't list %s as left out only:\n%s", hostsDir, r.text)
+	}
+}
+
+// A schema holding a host name in another case is caught the same way.
+func TestMCPAnonymizeFinalCheckCoversSchema(t *testing.T) {
+	isolateConfig(t)
+	root := hostsLibrary(t, "")
+	writeTree(t, root, map[string]string{hostsDir + "/schema.yang": "module hosts {\n  namespace \"urn:example:hosts\";\n  prefix h;\n  description \"from CORE-RTR1\";\n}\n"})
+	rs := anonymizedCalls(t, root, toolCall{"read_parser", map[string]any{"parser": hostsDir}})
+	leftOut(t, "read_parser", rs[0], hostsDir)
+}
+
+// A sample named after a device's host name (its file and manifest key)
+// leaves its parser out: every call naming it fails, naming the parser
+// folder only.
+func TestMCPAnonymizeFinalCheckCoversSamplePaths(t *testing.T) {
+	isolateConfig(t)
+	root := hostsLibrary(t, "")
 	writeTree(t, root, map[string]string{
-		otherDir + "/manifest.yaml":       otherManifest("  other-1:\n    software_version: 1.2(3)A\n    version_source: asserted\n"),
-		otherDir + "/template.ttp":        hostsTmpl,
-		otherDir + "/samples/other-1.txt": "interface Gi0/7 host lab-sw7\n",
+		hostsDir + "/manifest.yaml": "format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show hosts\ncommand_stem: show-hosts\nprovenance:\n  generator: human\n" +
+			"samples:\n  core-rtr1:\n    software_version: 1.2(3)A\n    version_source: asserted\n",
+		hostsDir + "/samples/core-rtr1.txt": hostsSample,
 	})
-}
-
-// leftOut asserts r is the fixed message for the parser at dir, left out of
-// the anonymized copy, naming that folder only.
-func leftOut(t *testing.T, what string, r toolResult, dir string) {
-	t.Helper()
-	if !r.isError || !strings.Contains(r.text, mcpserver.LeftOutMessage+" "+dir+".") {
-		t.Errorf("%s: not the left-out message naming %s:\n%s", what, dir, r.text)
+	if err := removeFile(root, hostsDir+"/samples/edge-1.txt"); err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(r.text, dir+"/") {
-		t.Errorf("%s: names a file path:\n%s", what, r.text)
+	calls := []toolCall{
+		{"read_parser", map[string]any{"parser": hostsDir}},
+		{"check", map[string]any{"parser": hostsDir}},
+		{"run_tests", nil},
+		{"parse", map[string]any{"parser": hostsDir, "sample": "core-rtr1"}},
+		{"list_parsers", nil},
 	}
-}
-
-// served asserts r is a successful reply.
-func served(t *testing.T, what string, r toolResult) {
-	t.Helper()
-	if r.isError {
-		t.Errorf("%s: not served:\n%s", what, r.text)
+	rs := anonymizedCalls(t, root, calls...)
+	for i, c := range calls[:4] {
+		if c.tool == "run_tests" {
+			served(t, c.tool, rs[i])
+			continue
+		}
+		leftOut(t, c.tool, rs[i], hostsDir)
 	}
-}
-
-// A host name inside a description word holding ":", "/" or "_" is a value
-// of its own: its copy in the version evidence is replaced.
-func TestMCPAnonymizeDescriptionWordsSplit(t *testing.T) {
-	for _, desc := range []string{"to core-rtr1:Gi0/1", "core-rtr1/Gi0/1", "TO_CORE-RTR1"} {
-		t.Run(desc, func(t *testing.T) {
-			isolateConfig(t)
-			root := descriptionLibrary(t, "interface Gi0/0 description "+desc+"\n", "1.2(3)A core-rtr1 uptime\n")
-			rs := anonymizedCalls(t, root,
-				toolCall{"read_parser", map[string]any{"parser": hostsDir}},
-				toolCall{"read_parser", map[string]any{"parser": hostsDir + "/samples/edge-1"}},
-				toolCall{"parse", map[string]any{"parser": hostsDir, "sample": "edge-1"}},
-				toolCall{"check", map[string]any{"parser": hostsDir}},
-				toolCall{"run_tests", nil},
-				toolCall{"list_parsers", nil},
-			)
-			if r := rs[0]; r.isError || !strings.Contains(r.text, " uptime") {
-				t.Fatalf("edge-1's evidence isn't served:\n%s", r.text)
-			}
-		})
-	}
+	listsLeftOut(t, rs[4])
 }
 
 // A parser that doesn't load, whose manifest quotes a host name (a sample
@@ -100,31 +121,6 @@ func TestMCPAnonymizeLoadErrorMessages(t *testing.T) {
 			leftOut(t, "check", rs[3], otherDir)
 			served(t, "read_parser hosts", rs[4])
 		})
-	}
-}
-
-// A version evidence shared with an already-anonymized sample withholds
-// every sample sharing it (#542 review); the rest of the library is
-// served, and the reply names no evidence path.
-func TestMCPAnonymizeSharedEvidenceWithholdsSamples(t *testing.T) {
-	isolateConfig(t)
-	root := hostsLibrary(t, "")
-	writeTree(t, root, map[string]string{
-		hostsDir + "/manifest.yaml": "format_version: 1\nplatform: Example OS\nsoftware_version: 1.2(3)A\ncommand: show hosts\ncommand_stem: show-hosts\nprovenance:\n  generator: human\n" +
-			"samples:\n  edge-1:\n    software_version: 1.2(3)A\n    version_source: evidence\n    version_evidence: evidence/shared.txt\n" +
-			"  edge-2:\n    software_version: 1.2(3)A\n    version_source: evidence\n    version_evidence: evidence/shared.txt\n    anonymized: true\n    anonymizer_rules_version: 1\n",
-		hostsDir + "/samples/edge-2.txt":  "interface Gi0/3 host lab-sw5\n",
-		hostsDir + "/evidence/shared.txt": "1.2(3)A uptime\n",
-	})
-	rs := anonymizedCalls(t, root, toolCall{"list_parsers", nil})
-	served(t, "list_parsers", rs[0])
-	for _, want := range []string{hostsDir + "/samples/edge-1.txt", hostsDir + "/samples/edge-2.txt"} {
-		if !strings.Contains(rs[0].text, want) {
-			t.Errorf("list_parsers: %s isn't withheld:\n%s", want, rs[0].text)
-		}
-	}
-	if strings.Contains(rs[0].text, "shared.txt") {
-		t.Errorf("list_parsers names the evidence path:\n%s", rs[0].text)
 	}
 }
 
@@ -219,20 +215,6 @@ func TestMCPAnonymizeFinalCheckLeavesOutOneParser(t *testing.T) {
 	served(t, "check other", rs[8])
 }
 
-// Interface-shaped words are no values: a description naming
-// Port-channel1, and a template doc showing it, are served.
-func TestMCPAnonymizeInterfaceWordsExempt(t *testing.T) {
-	isolateConfig(t)
-	root := descriptionLibrary(t, "interface Gi0/0 description member of Port-channel1\n", "1.2(3)A uptime\n")
-	writeTree(t, root, map[string]string{hostsDir + "/template.ttp": "<doc>\nExample: interface Port-channel1 description uplink\n</doc>\n<group name=\"ifaces*\">\ninterface {{ name | re(\"\\\\S+\") }} description {{ description | ORPHRASE }}\n</group>\n"})
-	rs := anonymizedCalls(t, root,
-		toolCall{"read_parser", map[string]any{"parser": hostsDir}},
-		toolCall{"list_parsers", nil},
-	)
-	served(t, "read_parser", rs[0])
-	served(t, "list_parsers", rs[1])
-}
-
 // A value a person accepted in guard.yaml for a file is exempt from the
 // final check in that file: a template doc naming an accepted host name is
 // served.
@@ -248,24 +230,5 @@ func TestMCPAnonymizeAcceptedValuesExempt(t *testing.T) {
 	served(t, "read_parser", rs[0])
 	if !strings.Contains(rs[0].text, "Example: edge-sw2") {
 		t.Errorf("the template isn't served as it is:\n%s", rs[0].text)
-	}
-}
-
-// gottp anonymize --dry-run runs the same final check and names the file
-// and kind, with a masked preview, never the value; it writes nothing.
-func TestAnonymizeDryRunFinalCheck(t *testing.T) {
-	isolateConfig(t)
-	root := hostsLibrary(t, "")
-	writeTree(t, root, map[string]string{hostsDir + "/template.ttp": "<doc>\nCaptured on core-rtr1.\n</doc>\n" + hostsTmpl})
-	if r := run(t, root, "anonymize", "key", "new"); r.code != 0 {
-		t.Fatalf("key new: %+v", r)
-	}
-	r := runNoWrite(t, root, "anonymize", "--dry-run", "--in-place", "--by", "t")
-	out := r.stdout + r.stderr
-	if strings.Contains(strings.ToLower(out), "core-rtr1") {
-		t.Fatalf("prints the value:\n%s", out)
-	}
-	if !strings.Contains(out, hostsDir+"/template.ttp") || !strings.Contains(out, "hostname") || !strings.Contains(out, "gottp mcp --anonymize") {
-		t.Fatalf("doesn't name the file and kind:\n%s", out)
 	}
 }

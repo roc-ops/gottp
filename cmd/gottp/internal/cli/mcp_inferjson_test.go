@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/roc-ops/gottp/cmd/gottp/internal/cli"
 	"github.com/roc-ops/gottp/cmd/gottp/internal/mcpserver"
@@ -86,5 +87,37 @@ func TestMCPInferSchemaJSON(t *testing.T) {
 		if r := call(t, cs, "infer_schema_json", args); !r.isError {
 			t.Errorf("%v: not an error: %+v", args, r)
 		}
+	}
+}
+
+// #507 round 2: a 1 MiB draft of default(...) placeholders in <doc> is
+// checked in near-linear time.
+func TestMCPInferSchemaManyDefaultsQuick(t *testing.T) {
+	root := approvedLibrary(t)
+	cs := connect(t, cli.MCPConfig{Library: root})
+	unit := `{{ x | default("a") }} `
+	line := strings.Repeat(unit, 2000) + "\n"
+	draft := func(size int) string {
+		return goodTmpl + "<doc>\n" + strings.Repeat(line, (size-len(goodTmpl)-20)/len(line)) + "</doc>\n"
+	}
+	infer := func(tmpl string) time.Duration {
+		if len(tmpl) > 1<<20 {
+			t.Fatalf("draft is %d bytes", len(tmpl))
+		}
+		start := time.Now()
+		r := call(t, cs, "infer_schema", map[string]any{"parser": mcpParser, "template": tmpl})
+		if strings.Contains(r.text, "1 MiB") {
+			t.Errorf("the draft was refused for size:\n%s", r.text[:min(300, len(r.text))])
+		}
+		return time.Since(start)
+	}
+	quarter := infer(draft(1 << 18))
+	whole := infer(draft(1 << 20))
+	// A quadratic scan takes 16x a quarter of the draft.
+	if whole > 9*quarter+time.Second*timeScale {
+		t.Errorf("infer_schema of a 1 MiB draft of defaults took %s, of 256 KiB %s: not near-linear", whole, quarter)
+	}
+	if whole > 40*time.Second*timeScale {
+		t.Errorf("infer_schema of a 1 MiB draft of defaults took %s", whole)
 	}
 }

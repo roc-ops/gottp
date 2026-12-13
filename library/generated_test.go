@@ -336,3 +336,32 @@ func TestSaveGeneratedHeuristicIsUnapproved(t *testing.T) {
 		t.Fatalf("an approved heuristic parser passes, got %+v", c)
 	}
 }
+
+// A model-made template saved over a bound parser keeps its binding;
+// a schema for a bound version is refused up front.
+func TestSaveGeneratedBound(t *testing.T) {
+	f := stdLibrary(t, true)
+	req := &library.GeneratedParser{
+		Platform: "Example OS", SoftwareVersion: "1.0", Command: "show interfaces",
+		Template:   stdTemplate + "\n",
+		Provenance: library.GeneratedProvenance{ModelID: "example-model"},
+		Created:    generatedAt,
+	}
+	res, err := library.SaveGenerated(f, req)
+	if err != nil {
+		t.Fatalf("a template-only save on a bound parser: %v", err)
+	}
+	out := overlayOf(f, res.Files)
+	if l := string(out["example-os/versions/1-0.yaml"].Data); !strings.Contains(l, "binding: 1") {
+		t.Errorf("the save moved the binding:\n%s", l)
+	}
+	p, err := loadView(out, "example-os/1-0/show-interfaces")
+	if err != nil || !p.Bound() {
+		t.Fatalf("the saved parser isn't bound: %v", err)
+	}
+	schema := "module x { }\n"
+	req.Schema = &schema
+	if _, err := library.SaveGenerated(f, req); err == nil || !strings.Contains(err.Error(), "bound to a standard YANG model") {
+		t.Errorf("want a schema for a bound version refused, got %v", err)
+	}
+}

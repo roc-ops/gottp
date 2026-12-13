@@ -542,3 +542,111 @@ func TestMakeYangsonLibrary(t *testing.T) {
 		}
 	}
 }
+
+// gapDir writes files into a new directory.
+func gapDir(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// gapValidate validates doc against the model of dir, with the library
+// MakeYangsonLibraryWith makes: "valid", or the error.
+func gapValidate(t *testing.T, dir, doc string, opts YangsonOptions) string {
+	t.Helper()
+	lib, err := MakeYangsonLibraryWith(osFS{}, dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadYangsonModelWith(osFS{}, lib, dir, opts)
+	if err != nil {
+		return err.Error()
+	}
+	got, _ := ysRun(t, m, ysTestCase{data: doc})
+	return got
+}
+
+// conformance is the conformance-type the library gives each module.
+func conformance(t *testing.T, lib string) map[string]string {
+	t.Helper()
+	var l struct {
+		MS struct {
+			Module []struct {
+				Name string `json:"name"`
+				CT   string `json:"conformance-type"`
+			} `json:"module"`
+		} `json:"ietf-yang-library:modules-state"`
+	}
+	if err := json.Unmarshal([]byte(lib), &l); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, m := range l.MS.Module {
+		out[m.Name] = m.CT
+	}
+	return out
+}
+
+var rfc7950 = YangsonOptions{RFC7950: true}
+
+// #631 G1: TTP's _make_library lists a module whose only top-level data comes
+// from uses import-only; with RFC7950 it is implemented.
+func TestYangsonLibraryModuleWithOnlyTopUses(t *testing.T) {
+	dir := gapDir(t, map[string]string{
+		"m.yang": `module m {
+  yang-version 1.1; namespace "urn:example:m"; prefix m;
+  grouping top { container top { leaf a { type string; } } }
+  uses top;
+}`,
+		"t.yang": `module t {
+  yang-version 1.1; namespace "urn:example:t"; prefix t;
+  grouping g { leaf x { type string; } }
+}`,
+		// A module whose data is all in a submodule, and a submodule
+		// without data (OpenConfig's BGP and others are written so).
+		"s.yang": `module s {
+  yang-version 1.1; namespace "urn:example:s"; prefix s;
+  include s-data; include s-groupings;
+}`,
+		"s-data.yang": `submodule s-data {
+  yang-version 1.1; belongs-to s { prefix s; }
+  include s-groupings;
+  uses s-top;
+}`,
+		"s-groupings.yang": `submodule s-groupings {
+  yang-version 1.1; belongs-to s { prefix s; }
+  grouping s-top { container stop { leaf b { type string; } } }
+}`,
+	})
+	ttp, err := MakeYangsonLibrary(osFS{}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := conformance(t, ttp); got["m"] != "import" || got["t"] != "import" || got["s"] != "import" {
+		t.Errorf("TTP's library: %v, want m, s and t import-only (TTP's _make_library)", got)
+	}
+	if got := gapValidate(t, dir, `{"m:top": {"a": "x"}}`, YangsonOptions{}); got != "yangson.exceptions.RawMemberError: /m:top" {
+		t.Errorf("TTP's library: %s", got)
+	}
+	std, err := MakeYangsonLibraryWith(osFS{}, dir, rfc7950)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := conformance(t, std); got["m"] != "implement" || got["t"] != "import" || got["s"] != "implement" {
+		t.Errorf("RFC 7950 library: %v, want m and s implemented, t import-only", got)
+	}
+	for _, c := range []struct{ doc, want string }{
+		{`{"m:top": {"a": "x"}}`, "valid"},
+		{`{"s:stop": {"b": "x"}}`, "valid"},
+		{`{"m:top": {"zz": "x"}}`, "yangson.exceptions.RawMemberError: /m:top/zz"},
+	} {
+		if got := gapValidate(t, dir, c.doc, rfc7950); got != c.want {
+			t.Errorf("RFC 7950 %s: got %s, want %s", c.doc, got, c.want)
+		}
+	}
+}

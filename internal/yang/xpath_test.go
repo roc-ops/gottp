@@ -516,3 +516,98 @@ func BenchmarkWhenSiblingList(b *testing.B) {
 		}
 	}
 }
+
+// #631 G3: a when comparing an identityref with a literal written with the
+// importing module's prefix ('ift:eth'), as OpenConfig's augments do.
+// yangson compares strings, so the when is never true; with RFC7950 the
+// identities are compared.
+func TestYangsonIdentityrefWhen(t *testing.T) {
+	dir := gapDir(t, map[string]string{
+		"ids.yang": `module ids {
+  yang-version 1.1; namespace "urn:example:ids"; prefix ift;
+  identity iftype; identity eth { base iftype; } identity lo { base iftype; }
+}`,
+		"m.yang": `module m {
+  yang-version 1.1; namespace "urn:example:m"; prefix m;
+  import ids { prefix ift; }
+  container top {
+    leaf type { type identityref { base ift:iftype; } }
+    container eth { when "../type = 'ift:eth'"; leaf speed { type uint32; } }
+    container noeth { when "../type != 'ift:eth'"; leaf x { type string; } }
+    container named { when "../type = 'ids:eth'"; leaf x { type string; } }
+  }
+}`,
+	})
+	eth := `{"m:top": {"type": "ids:eth", "eth": {"speed": 10}}}`
+	lo := `{"m:top": {"type": "ids:lo", "eth": {"speed": 10}}}`
+	// yangson's verdicts (validate_yangson keeps them).
+	for _, c := range []struct{ doc, want string }{
+		{eth, "yangson.exceptions.SchemaError: {/m:top} member-not-allowed: eth"},
+		{lo, "yangson.exceptions.SchemaError: {/m:top} member-not-allowed: eth"},
+	} {
+		if got := gapValidate(t, dir, c.doc, YangsonOptions{}); got != c.want {
+			t.Errorf("yangson %s: got %s, want %s", c.doc, got, c.want)
+		}
+	}
+	for _, c := range []struct{ doc, want string }{
+		{eth, "valid"},
+		{lo, "yangson.exceptions.SchemaError: {/m:top} member-not-allowed: eth"},
+		{`{"m:top": {"type": "ids:lo", "noeth": {"x": "a"}}}`, "valid"},
+		{`{"m:top": {"type": "ids:eth", "noeth": {"x": "a"}}}`, "yangson.exceptions.SchemaError: {/m:top} member-not-allowed: noeth"},
+		// 'ids:eth' names no declared prefix: the strings are compared,
+		// as before, and the RFC 7951 value matches.
+		{`{"m:top": {"type": "ids:eth", "named": {"x": "a"}}}`, "valid"},
+	} {
+		if got := gapValidate(t, dir, c.doc, rfc7950); got != c.want {
+			t.Errorf("RFC 7950 %s: got %s, want %s", c.doc, got, c.want)
+		}
+	}
+}
+
+// #631 G3 over a record (a yang= group, gate 2): the when is decided.
+func TestValidatorIdentityrefWhen(t *testing.T) {
+	ms := NewModuleSet()
+	for name, body := range map[string]string{
+		"ids": `module ids {
+  yang-version 1.1; namespace "urn:example:ids"; prefix ift;
+  identity iftype; identity eth { base iftype; } identity lo { base iftype; }
+}`,
+		"m": `module m {
+  yang-version 1.1; namespace "urn:example:m"; prefix m;
+  import ids { prefix ift; }
+  container top {
+    leaf type { type identityref { base ift:iftype; } }
+    container eth { when "../type = 'ift:eth'"; leaf speed { type uint32; } }
+  }
+}`,
+	} {
+		if err := ms.AddModule(name, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ms.ProcessAllModules(); err != nil {
+		t.Fatal(err)
+	}
+	rec := func(ty string) []map[string]interface{} {
+		return []map[string]interface{}{{"type": ty, "eth": map[string]interface{}{"speed": int64(10)}}}
+	}
+	for _, c := range []struct {
+		ty   string
+		fail bool
+	}{{"ids:eth", false}, {"ids:lo", true}} {
+		res := NewValidator(ms).Validate(rec(c.ty), "m:top", "g")
+		var msgs []string
+		for _, e := range append(res.Errors, res.Warnings...) {
+			msgs = append(msgs, e.Error())
+		}
+		failed := false
+		for _, m := range msgs {
+			if strings.Contains(m, "eth") {
+				failed = true
+			}
+		}
+		if failed != c.fail {
+			t.Errorf("type %s: errors %q, want a when failure: %v", c.ty, msgs, c.fail)
+		}
+	}
+}

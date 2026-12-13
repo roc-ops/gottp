@@ -398,3 +398,37 @@ func TestWideIntegers(t *testing.T) {
 		})
 	}
 }
+
+// newTestValidatorMods loads several modules and returns a Validator.
+func newTestValidatorMods(t testing.TB, mods map[string]string) *Validator {
+	t.Helper()
+	ms := NewModuleSet()
+	for name, src := range mods {
+		if err := ms.AddModule(name, src); err != nil {
+			t.Fatalf("AddModule %s: %v", name, err)
+		}
+	}
+	if err := ms.ProcessAllModules(); err != nil {
+		t.Fatalf("ProcessAllModules: %v", err)
+	}
+	return NewValidator(ms)
+}
+
+// assertClean checks that r is valid with no warnings.
+func assertClean(t *testing.T, r *ValidationResult) {
+	t.Helper()
+	if !r.Valid || len(r.Errors) > 0 || len(r.Warnings) > 0 {
+		t.Errorf("expected valid with no warnings, got Valid=%v errors: %s; warnings: %s", r.Valid, formatErrors(r), formatWarnings(r))
+	}
+}
+
+// assertWarned checks that r has a warning on field containing want.
+func assertWarned(t *testing.T, r *ValidationResult, field, want string) {
+	t.Helper()
+	for _, e := range r.Warnings {
+		if e.Field == field && strings.Contains(e.Message, want) {
+			return
+		}
+	}
+	t.Errorf("expected a warning on %q containing %q, got: %s (errors: %s)", field, want, formatWarnings(r), formatErrors(r))
+}
