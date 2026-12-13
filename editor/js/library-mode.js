@@ -1598,7 +1598,8 @@
         /**
          * verdictHead is the verdict's headline, in the Library panel and
          * the status bar. A pass with gate 1 warnings says how many notes
-         * it has (#867): they passed, and the Notes tab lists them.
+         * it has (#867): they passed, and the Notes tab and the panel's Notes
+         * list them (#885).
          */
         verdictHead(verdict, hasSchema, parse, warnings) {
             // Gate 2 applies only to a parser with schema.yang.
@@ -1608,22 +1609,33 @@
             return (parse ? `${head} on ${parse.sample.sample}` : head) + (n ? `, ${n} note${n === 1 ? '' : 's'}` : '');
         }
 
+        /**
+         * renderFailures is the Library panel's verdict: its headline, the
+         * failures, then the notes, split by the Output pane's rule
+         * (EditorProblems.blocks, #867, #885): gate 1's warnings passed, so
+         * they are notes under a Notes heading, never WARN rows.
+         */
         renderFailures(failures, warnings, verdict, hasSchema, parse) {
             const wrap = el('div');
             wrap.append(el('div', { class: `lib-verdict lib-${verdict}`, text: this.verdictHead(verdict, hasSchema, parse, warnings) }));
-            const ul = el('ul', { class: 'lib-failures' });
-            for (const f of failures) {
-                ul.append(this.failureItem(f, 'FAIL'));
+            const blocks = root.EditorProblems.blocks;
+            const rows = { problems: [], notes: [] };
+            for (const [list, severity] of [[failures, 'error'], [warnings, 'warning']]) {
+                for (const f of list || []) {
+                    const blocking = blocks({ kind: 'library', severity });
+                    (blocking ? rows.problems : rows.notes).push(this.failureItem(f, blocking ? 'FAIL' : 'NOTE'));
+                }
             }
-            for (const f of warnings || []) {
-                ul.append(this.failureItem(f, 'WARN'));
+            if (rows.problems.length) {
+                wrap.append(el('ul', { class: 'lib-failures' }, ...rows.problems));
             }
-            if (ul.childElementCount) {
-                wrap.append(ul);
+            if (rows.notes.length) {
+                wrap.append(el('div', { class: 'lib-notes-title', text: 'Notes' }), el('ul', { class: 'lib-failures lib-notes' }, ...rows.notes));
             }
             return wrap;
         }
 
+        /** failureItem is one row of the verdict: level FAIL (a problem) or NOTE (passed, worth a look). */
         failureItem(f, level) {
             const where = [];
             if (f.input) {
@@ -1635,7 +1647,7 @@
             if (f.template_line) {
                 where.push(`template line ${f.template_line}`);
             }
-            return el('li', { class: `lib-${level === 'FAIL' ? 'fail' : 'warn'}-item` },
+            return el('li', { class: `lib-${level === 'FAIL' ? 'fail' : 'note'}-item` },
                 el('code', { text: f.rule }),
                 document.createTextNode(` ${where.length ? `(${where.join('; ')}) ` : ''}${f.message}`));
         }
