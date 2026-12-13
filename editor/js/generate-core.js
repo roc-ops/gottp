@@ -232,7 +232,7 @@
     //    cell: a row's line has exactly the partners it fills, the split
     //    lines are judged with kinds set aside, and a line holding some
     //    of the partners between its ends but not all is in doubt (#815).
-    const GENERATOR_VERSION = 'generate-core/45';
+    const GENERATOR_VERSION = 'generate-core/46';
 
     // ------------------------------------------------------------ samples
 
@@ -7820,7 +7820,7 @@
                 // columns as one, mergedVars: no position check tells an
                 // unseen row's cells apart under it, so its rows are in
                 // doubt, #846.)
-                if (!made && (mergedVars(fam, pin).length || fam.some(g => hiddenCells(g).length))) fam.forEach(g => pin.rows.forEach(r => ctx.doubts.push({ L: r.line, g })));
+                if (!made && (mergedVars(fam, pin).length || fam.some(g => hiddenCells(g).some(c => c.why !== 'end')))) fam.forEach(g => pin.rows.forEach(r => ctx.doubts.push({ L: r.line, g })));
             } catch (err) {
                 if (!(err instanceof BudgetExceeded)) throw err;
                 made = null;
@@ -7906,8 +7906,13 @@
      * left out, #796), or a leading name word of a
      * variable's header text of several words that no sample row has a
      * word under while a later word of it has one ("TX-PKTS STATE" over
-     * "up" under STATE only). Header positions and the rows' word positions
-     * only. Returns [{tl, word, why: 'none' | 'lead'}].
+     * "up" under STATE only), or the mirror, a name word after a filled
+     * one and before no filled one ("OUT-ERR DROP-PKTS" over values under
+     * OUT-ERR only, 'trail'). After the line's last variable, a name word
+     * no sample fills and no line's variable reads is 'end': it makes the
+     * table a pin candidate but never puts its rows in doubt (a last
+     * column often empty is common). Header positions and the rows' word
+     * positions only. Returns [{tl, word, why: 'none' | 'lead' | 'trail' | 'end'}].
      */
     function hiddenCells(g) {
         const out = [];
@@ -7915,6 +7920,13 @@
         if (!pin) return out;
         const rowToks = pin.rows.map(r => tokensOf(expandTabs(r.line.raw)));
         const filled = w => rowToks.some(ts => ts.some(t => overlap(w, t) > 0));
+        // covered: a word some line's variable reads, by its header text.
+        const covered = (x, w) => g.lines.some(tl => tl.parts.some(p => {
+            if (!isVar(p)) return false;
+            const n = pin.colOf.get(p.name);
+            const h = n === undefined ? '' : pin.heads.get(n) || '';
+            return h && wholeWordAt(x, h).some(a => w.start >= a && w.end <= a + h.length);
+        }));
         pin.headers.forEach(H => {
             if (!H) return;
             const x = expandTabs(H.raw);
@@ -7934,12 +7946,24 @@
                 const lo = Math.min(...spans.map(s => s.start));
                 const hi = Math.max(...spans.map(s => s.end));
                 words.forEach(w => {
-                    if (w.start < lo || w.end > hi) return;
+                    if (w.start < lo) return;
+                    if (w.end > hi) {
+                        // After the line's last column: a name word no
+                        // sample fills and no line's variable reads
+                        // (a last column no sample fills, its name left
+                        // out).
+                        if (w.start >= hi && JOINED_NAME.test(w.text) && !filled(w) && !covered(x, w)) out.push({ tl, word: w, why: 'end' });
+                        return;
+                    }
                     const own = spans.find(s => w.start >= s.start && w.end <= s.end);
                     if (!own) return JOINED_NAME.test(w.text) && out.push({ tl, word: w, why: 'none' });
-                    if (filled(w)) return;
-                    const later = words.filter(v => v.start > w.start && v.end <= own.end);
-                    if (JOINED_NAME.test(w.text) && later.some(filled) && !words.some(v => v.start >= own.start && v.end <= w.start && filled(v))) out.push({ tl, word: w, why: 'lead' });
+                    if (filled(w) || !JOINED_NAME.test(w.text)) return;
+                    const fillAt = (a, b) => words.some(v => v !== w && v.start >= a && v.end <= b && filled(v));
+                    if (fillAt(w.end, own.end) && !fillAt(own.start, w.start)) out.push({ tl, word: w, why: 'lead' });
+                    // The mirror: filled before it in its header text,
+                    // never after it ("OUT-ERR DROP-PKTS" over values
+                    // under OUT-ERR only).
+                    else if (fillAt(own.start, w.start) && !fillAt(w.end, own.end)) out.push({ tl, word: w, why: 'trail' });
                 });
             });
         });

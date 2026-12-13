@@ -480,7 +480,7 @@ test('one sparse column with a column between passes as on base (#815 guard)', w
     // (MID1, "MTU TX-PKTS" one space apart, is #846 item 2: one name,
     // mtu_tx_pkts, reads both columns ("1500 5"), and an unseen row with
     // RX-PKTS empty reads its MTU as rx_pkts. It fails gate 1 since
-    // generate-core/45, below.)
+    // generate-core/46, below.)
     const cols = MID2;
     const a = table('a', cols, [['e0a', { 'RX-PKTS': '12', MTU: '1500', 'TX-PKTS': '5' }, 'up'], ['e0b', { 'RX-PKTS': '40', MTU: '9000' }, 'down']]);
     const b = table('b', cols, [['e1a', { 'RX-PKTS': '1', MTU: '1500', 'TX-PKTS': '7' }, 'up'], ['e1b', { 'RX-PKTS': '2', MTU: '9000' }, 'down']]);

@@ -160,3 +160,49 @@ test('#846: a title line with a joined name over indented rows of many words pas
     const r = await check(bridge, samples, tpl);
     assert.ok(!r.gate1.failures.some(f => f.rule === 'position-doubt'), JSON.stringify(r.gate1.failures) + '\n' + tpl);
 }));
+
+/**
+ * assertPinned holds the outcome for a table a column() pin can read
+ * safely: gate 1 passes, the unseen row is unmatched (no record of its
+ * name), and a row like the samples' still reads.
+ */
+async function assertPinned(bridge, samples, hdr, row, ownRow) {
+    const tpl = gc.heuristicTemplate(samples);
+    assert.match(tpl, /column\(/, tpl);
+    const r = await check(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
+    const { recs, unmatched } = await parse(bridge, tpl, lines(hdr, row));
+    const name = row.trim().split(/\s+/)[0];
+    assert.deepEqual(unmatched, [2], `${row}\n${tpl}\n${JSON.stringify(recs)}`);
+    assert.deepEqual(recs.filter(x => Object.values(x).includes(name)), [], `${row}\n${tpl}`);
+    const own = await parse(bridge, tpl, lines(hdr, ownRow));
+    const ownName = ownRow.trim().split(/\s+/)[0];
+    assert.deepEqual(own.unmatched, [], `${ownRow}\n${tpl}`);
+    assert.ok(own.recs.some(x => Object.values(x).includes(ownName)), JSON.stringify(own.recs));
+}
+
+test('#846 A at the end: a joined header column after the last filled one is pinned; an unseen value under it is never read as its neighbour', withEngine(async (t, bridge) => {
+    const hdr = 'NAME  RX-PKTS  TX-PKTS';
+    const samples = [{ name: 's', text: lines(hdr, 'gxaa       50', 'gxab       51') }];
+    await assertPinned(bridge, samples, hdr, 'gxac                45', 'gxad       52');
+}));
+
+test('#846 B mirror: a header cell "OUT-ERR DROP-PKTS" filled under OUT-ERR only; an unseen DROP-PKTS value is never read as Configured Speed', withEngine(async (t, bridge) => {
+    const hdr = 'Fan     OUT-ERR DROP-PKTS  Configured Speed   STATE';
+    const samples = [{ name: 's', text: lines(hdr, 'e0aup0    39323            7', 'zzcn1         8            6', 'e0alu2      686            50893') }];
+    await assertLoud(bridge, samples, hdr, 'zzpj6     85257    314267');
+}));
+
+test('#846 B mirror: a header cell "Speed RX-PKTS" filled under Speed only; an unseen RX-PKTS value is never read as Status', withEngine(async (t, bridge) => {
+    const hdr = 'Unit      Speed RX-PKTS Status';
+    const samples = [{ name: 's', text: lines(hdr, 'poxa0     off               78', 'ethkf1    up                16') }];
+    await assertLoud(bridge, samples, hdr, 'tezi6     err     13781');
+}));
+
+test('#846: a last column often empty but filled in some sample stays as it was (no pin, gate 1 passes)', withEngine(async (t, bridge) => {
+    const hdr = 'NAME  RX-PKTS  TX-PKTS';
+    const samples = [{ name: 's', text: lines(hdr, 'gxaa       50', 'gxab       51       7', 'gxae       53') }];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
+}));
