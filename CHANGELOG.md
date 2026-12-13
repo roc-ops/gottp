@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- **Editor: the Library panel's verdict lists gate 1's warnings as notes, and an unmatched line shows once** ([#885](https://github.com/roc-ops/gottp/issues/885), [#886](https://github.com/roc-ops/gottp/issues/886)). The panel splits its rows by the Output pane's rule (`blocks` in `editor/js/problems.js`, #867): the failures, then gate 1's warnings under **Notes**, so a passing parser shows no warning rows. With a library open, a sample line gate 1 fails as `unmatched-line` was in Problems (the failure) and in Notes (the unmatched line); it is now in Problems only, and an unmatched line gate 1 didn't fail stays in Notes. Markers and jumps are unchanged.
+
 ## [v0.5.2] - 2026-12-13
 
 Makes warnings visible instead of reading as passes, and adds a YANG viewer. The editor's Output pane splits Problems (blocking) from Notes (passed, worth a look). `gottp test` and the MCP `test` result count warnings, and `gottp test --strict` fails a run that has any. Allowlist v6 allows `mac_eui` only after `MAC` and `notequal` for a header line. A `column-in-vars` warning is placed in its own template's `<vars>`. `gottp yang tree` prints a module's tree as `pyang -f tree` does, and the editor shows it with the module source and links to the template's `yang=` bindings. Follow-ups are tracked in [#885](https://github.com/roc-ops/gottp/issues/885) to [#892](https://github.com/roc-ops/gottp/issues/892).

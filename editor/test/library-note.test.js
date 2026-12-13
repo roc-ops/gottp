@@ -299,3 +299,71 @@ test('verdictHead: a pass with gate 1 warnings says how many notes it has (#867)
     assert.equal(lib.verdictHead('fail', true, parse, w), 'Fails on edge-1');
     assert.equal(lib.verdictHead('unapproved', true, undefined, w), 'Unapproved samples');
 });
+
+// ------------------------------------------------- the panel's Notes (#885)
+
+const items = (node, cls) => node.find(n => n.className.split(' ').includes(cls));
+/** textOf is a node's text: its own and its children's, in order (text nodes are strings here). */
+const textOf = n => (typeof n === 'string' ? n : n.textContent + n.children.map(textOf).join(''));
+
+test('renderFailures: a passing parser\'s gate 1 warnings are notes, not WARN rows (#885)', () => {
+    const { lib } = setup();
+    const parse = { sample: { sample: 'edge-1' } };
+    const w = [{ rule: 'allowlist', message: 'macro is outside the allowlist', template_line: 3 }];
+    const box = lib.renderFailures([], w, 'pass', true, parse);
+    // The verdict as before: it passed, with 1 note.
+    assert.equal(items(box, 'lib-verdict')[0].textContent, 'Gate 1 and gate 2 pass on edge-1, 1 note');
+    // No WARN row, and no row in the failures list.
+    assert.equal(items(box, 'lib-warn-item').length, 0, 'no WARN row');
+    assert.equal(items(box, 'lib-fail-item').length, 0);
+    // The warning is a note, under a Notes heading, with its rule, place and message.
+    const notes = items(box, 'lib-note-item');
+    assert.equal(notes.length, 1);
+    assert.match(textOf(notes[0]), /allowlist/);
+    assert.match(textOf(notes[0]), /\(template line 3\) macro is outside the allowlist/);
+    assert.equal(items(box, 'lib-notes-title').length, 1);
+    assert.equal(items(box, 'lib-notes-title')[0].textContent, 'Notes');
+});
+
+test('renderFailures: a failing parser\'s failures are FAIL rows, its warnings notes; none, no Notes heading (#885)', () => {
+    const { lib } = setup();
+    const parse = { sample: { sample: 'edge-1' } };
+    const f = [{ rule: 'unmatched-line', message: 'no template line matches this sample line and no void group ignores it', lines: [2] }];
+    const w = [{ rule: 'allowlist', message: 'm' }];
+    const box = lib.renderFailures(f, w, 'fail', true, parse);
+    assert.equal(items(box, 'lib-verdict')[0].textContent, 'Fails on edge-1');
+    const fails = items(box, 'lib-fail-item');
+    assert.equal(fails.length, 1);
+    assert.match(textOf(fails[0]), /\(sample line 2\) no template line matches/);
+    assert.equal(items(box, 'lib-warn-item').length, 0);
+    assert.equal(items(box, 'lib-note-item').length, 1);
+    // The notes come after the failures.
+    const order = box.find(n => /lib-(fail|note)-item/.test(n.className)).map(n => n.className);
+    assert.deepEqual(order, ['lib-fail-item', 'lib-note-item']);
+
+    const clean = lib.renderFailures([], [], 'pass', true, parse);
+    assert.equal(items(clean, 'lib-notes-title').length, 0);
+    assert.equal(items(clean, 'lib-failures').length, 0, 'no empty list');
+    const failsOnly = lib.renderFailures(f, [], 'fail', true, parse);
+    assert.equal(items(failsOnly, 'lib-notes-title').length, 0);
+    assert.equal(items(failsOnly, 'lib-fail-item').length, 1);
+});
+
+test('renderFailures goes by the Output pane\'s rule (EditorProblems.blocks): the same rows in Problems and Notes (#885)', () => {
+    const { lib, app } = setup();
+    const f = [{ rule: 'catch-all', message: 'c', template_line: 2 }];
+    const w = [{ rule: 'allowlist', message: 'a', template_line: 4 }, { rule: 'allowlist', message: 'b' }];
+    const box = lib.renderFailures(f, w, 'fail', true);
+    app.setLibraryProblems(f, w, 'edge-1');
+    const tabs = app.problems.reduce((o, p) => {
+        (EditorProblemsBlocks(p) ? o.problems : o.notes).push(p);
+        return o;
+    }, { problems: [], notes: [] });
+    assert.equal(items(box, 'lib-fail-item').length, tabs.problems.length);
+    assert.equal(items(box, 'lib-note-item').length, tabs.notes.length);
+});
+
+/** EditorProblemsBlocks is the Output pane's rule: blocks in problems.js. */
+function EditorProblemsBlocks(p) {
+    return require('../js/problems.js').blocks(p);
+}
