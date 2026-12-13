@@ -9,7 +9,7 @@ import (
 // checked parser's gate 1 warning or a library load warning. gottp test
 // --strict fails such a run.
 func (res *TestResult) PassedWithWarnings() bool {
-	return res.Passed && res.Summary.Warnings+res.Summary.LibraryWarnings > 0
+	return res.Passed && res.Summary.ParserWarnings+res.Summary.LibraryWarnings > 0
 }
 
 // MarshalJSON writes the result with passed_with_warnings

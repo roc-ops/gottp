@@ -35,7 +35,7 @@ type testJSON struct {
 	Summary            struct {
 		ParsersPassed             int `json:"parsers_passed"`
 		ParsersPassedWithWarnings int `json:"parsers_passed_with_warnings"`
-		Warnings                  int `json:"warnings"`
+		ParserWarnings            int `json:"parser_warnings"`
 		LibraryWarnings           int `json:"library_warnings"`
 	} `json:"summary"`
 	Parsers []struct {
@@ -102,8 +102,8 @@ func TestTestVerdictCountsSeveralWarnings(t *testing.T) {
 	for _, p := range v.Parsers {
 		n += len(p.Warnings)
 	}
-	if n < 2 || v.Summary.Warnings != n {
-		t.Fatalf("summary.warnings %d, the parsers hold %d (want at least 2)", v.Summary.Warnings, n)
+	if n < 2 || v.Summary.ParserWarnings != n {
+		t.Fatalf("summary.parser_warnings %d, the parsers hold %d (want at least 2)", v.Summary.ParserWarnings, n)
 	}
 	r = runTest(t, root)
 	if want := "ok   " + tArp + " (1 sample, " + itoa(n) + " warnings)\n"; !strings.Contains(r.stdout, want) {
@@ -124,17 +124,17 @@ func TestTestJSONCountsWarnings(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	v := decodeTest(t, r.stdout)
-	if !v.Passed || !v.PassedWithWarnings || v.Summary.ParsersPassed != 3 || v.Summary.ParsersPassedWithWarnings != 1 || v.Summary.Warnings != 1 || v.Summary.LibraryWarnings != 0 {
+	if !v.Passed || !v.PassedWithWarnings || v.Summary.ParsersPassed != 3 || v.Summary.ParsersPassedWithWarnings != 1 || v.Summary.ParserWarnings != 1 || v.Summary.LibraryWarnings != 0 {
 		t.Fatalf("counts: %+v\n%s", v, r.stdout)
 	}
 
 	clean := testLibrary(t)
 	r = runTest(t, clean, "--format", "json")
 	v = decodeTest(t, r.stdout)
-	if r.code != cli.ExitOK || !v.Passed || v.PassedWithWarnings || v.Summary.ParsersPassedWithWarnings != 0 || v.Summary.Warnings != 0 {
+	if r.code != cli.ExitOK || !v.Passed || v.PassedWithWarnings || v.Summary.ParsersPassedWithWarnings != 0 || v.Summary.ParserWarnings != 0 {
 		t.Fatalf("clean counts: %+v", v)
 	}
-	for _, key := range []string{`"passed_with_warnings": false`, `"parsers_passed_with_warnings": 0`, `"warnings": 0`, `"library_warnings": 0`} {
+	for _, key := range []string{`"passed_with_warnings": false`, `"parsers_passed_with_warnings": 0`, `"parser_warnings": 0`, `"library_warnings": 0`} {
 		if !strings.Contains(r.stdout, key) {
 			t.Errorf("want %s in:\n%s", key, r.stdout)
 		}
@@ -150,8 +150,8 @@ func TestTestStrictFailsOnWarnings(t *testing.T) {
 	if r.code != cli.ExitCheckFailed {
 		t.Fatalf("--strict with a warning: want exit 1, got %+v", r)
 	}
-	if !strings.Contains(r.stderr, "--strict") || !strings.Contains(r.stderr, "1 warning") {
-		t.Errorf("stderr should say why:\n%s", r.stderr)
+	if !strings.Contains(r.stderr, "--strict") || !strings.Contains(r.stderr, "1 warning") || !strings.Contains(r.stderr, "(listed above)") {
+		t.Errorf("stderr should say why, and where the warnings are:\n%s", r.stderr)
 	}
 	if !strings.Contains(r.stdout, "ok   "+tArp+" (1 sample, 1 warning)\n") {
 		t.Errorf("stdout:\n%s", r.stdout)
@@ -164,7 +164,11 @@ func TestTestStrictFailsOnWarnings(t *testing.T) {
 	if j.code != cli.ExitCheckFailed || !strings.Contains(j.stderr, "--strict") {
 		t.Fatalf("--strict --format json: %+v", j)
 	}
-	if v := decodeTest(t, j.stdout); v.Summary.Warnings != 1 {
+	// The warnings are in the JSON on stdout, not listed above.
+	if strings.Contains(j.stderr, "listed above") || !strings.Contains(j.stderr, "parsers[].warnings") {
+		t.Errorf("--strict --format json: stderr should point at the JSON result:\n%s", j.stderr)
+	}
+	if v := decodeTest(t, j.stdout); v.Summary.ParserWarnings != 1 {
 		t.Fatalf("json: %+v", v)
 	}
 
@@ -203,8 +207,13 @@ func TestMCPRepliesCountWarnings(t *testing.T) {
 	}
 	r = call(t, cs, "run_tests", nil)
 	sum, _ := r.data["summary"].(map[string]any)
-	if r.isError || r.data["passed"] != true || r.data["passed_with_warnings"] != false || sum["warnings"] != float64(0) || sum["parsers_passed_with_warnings"] != float64(0) {
+	if r.isError || r.data["passed"] != true || r.data["passed_with_warnings"] != false || sum["parser_warnings"] != float64(0) || sum["parsers_passed_with_warnings"] != float64(0) {
 		t.Fatalf("run_tests without a warning: %s", r.text)
+	}
+	// summary.warnings would read as len(warnings), the library's load
+	// warnings; the parsers' sum is parser_warnings.
+	if _, has := sum["warnings"]; has {
+		t.Errorf("run_tests summary has a warnings key: %s", r.text)
 	}
 
 	writeTree(t, root, map[string]string{mcpParser + "/template.ttp": warnTmpl})
@@ -221,7 +230,7 @@ func TestMCPRepliesCountWarnings(t *testing.T) {
 	}
 	r = call(t, cs, "run_tests", nil)
 	sum, _ = r.data["summary"].(map[string]any)
-	if r.isError || r.data["passed"] != true || r.data["passed_with_warnings"] != true || sum["warnings"] != float64(1) || sum["parsers_passed_with_warnings"] != float64(1) {
+	if r.isError || r.data["passed"] != true || r.data["passed_with_warnings"] != true || sum["parser_warnings"] != float64(1) || sum["parsers_passed_with_warnings"] != float64(1) {
 		t.Fatalf("run_tests with a warning: %s", r.text)
 	}
 }
@@ -237,7 +246,7 @@ func TestMCPFailingCheckIsNotPassedWithWarnings(t *testing.T) {
 	}
 	r = call(t, cs, "run_tests", nil)
 	sum, _ := r.data["summary"].(map[string]any)
-	if r.isError || r.data["passed"] != false || r.data["passed_with_warnings"] != false || sum["warnings"] != float64(1) || sum["parsers_passed_with_warnings"] != float64(0) {
+	if r.isError || r.data["passed"] != false || r.data["passed_with_warnings"] != false || sum["parser_warnings"] != float64(1) || sum["parsers_passed_with_warnings"] != float64(0) {
 		t.Fatalf("failing run_tests: %s", r.text)
 	}
 }

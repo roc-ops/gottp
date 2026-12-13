@@ -382,7 +382,7 @@ const SaveInputsMessage = "save_parser refused, nothing was written: it can't ch
 
 // SaveGateMessage is all save_parser says when it refuses because a gate
 // fails on a sample: no sample, count, status or reason.
-const SaveGateMessage = "save_parser refused, nothing was written: a gate fails on a sample. A person can run gottp check to see which."
+const SaveGateMessage = "save_parser refused, nothing was written: a gate fails on a sample. A person can run gottp test on the parser to see which."
 
 // SaveLockedMessage is all save_parser says when another writer holds the
 // library's write lock: who holds it is for the person (the gottp command

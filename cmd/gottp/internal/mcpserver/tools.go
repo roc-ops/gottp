@@ -108,7 +108,7 @@ const SamplesVersusInputs = "Samples or inputs: an input is one command (or othe
 // gate results (check, parse, run_tests, save_parser) say about warnings
 // (#868): an agent otherwise reads passed and stops, and the warnings are
 // never fixed or reported.
-const WarningsNotFinished = "A result with warnings (warning_count above 0, passed_with_warnings true; for run_tests, summary.warnings and summary.library_warnings) is not finished, even when it passed: fix each warning, or report it to the user."
+const WarningsNotFinished = "A result with warnings (warning_count above 0, passed_with_warnings true; for run_tests, summary.parser_warnings and summary.library_warnings) is not finished, even when it passed: fix each warning, or report it to the user."
 
 func (s *server) register() {
 	addTool(s, ToolListParsers, "List the library's parsers as a platform → software version → command tree, each with its command (or a multi-input parser's name and inputs) and test status (pass, fail or unapproved; a parser whose current template was generated, by a model or the heuristic generator, and no person has approved is unapproved, with no pass or fail), plus the library id and digest.", s.listParsers)
@@ -968,7 +968,7 @@ func (s *server) runTests(ctx context.Context, in testInput) (*reply, error) {
 	for i, c := range res.Parsers {
 		if c.Unapproved {
 			// Its warnings go with its details, and so out of the count.
-			res.Summary.Warnings -= len(c.Warnings)
+			res.Summary.ParserWarnings -= len(c.Warnings)
 			res.Parsers[i] = unapprovedOnly(c)
 		}
 	}

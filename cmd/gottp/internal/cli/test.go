@@ -80,7 +80,7 @@ func runTest(_ context.Context, e *env, args []string) error {
 		return &exitError{code: ExitCheckFailed}
 	}
 	if *strictFlag {
-		if err := strictWarnings(res.Summary); err != nil {
+		if err := strictWarnings(res.Summary, e.format == "json"); err != nil {
 			return err
 		}
 	}
@@ -88,19 +88,27 @@ func runTest(_ context.Context, e *env, args []string) error {
 }
 
 // strictWarnings is --strict's verdict on a run that passed: any warning
-// fails it, and the message says how many and of which kind.
-func strictWarnings(s library.TestSummary) error {
-	if s.Warnings+s.LibraryWarnings == 0 {
+// fails it, and the message says how many, of which kind, and where they
+// are: listed above in text output, in the JSON result on stdout under
+// --format json.
+func strictWarnings(s library.TestSummary, asJSON bool) error {
+	if s.ParserWarnings+s.LibraryWarnings == 0 {
 		return nil
 	}
-	var parts []string
-	if s.Warnings > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s on %d %s", s.Warnings, plural(s.Warnings, "warning", "warnings"), s.ParsersPassedWithWarnings, plural(s.ParsersPassedWithWarnings, "parser", "parsers")))
+	var parts, where []string
+	if s.ParserWarnings > 0 {
+		where = append(where, "parsers[].warnings")
+		parts = append(parts, fmt.Sprintf("%d %s on %d %s", s.ParserWarnings, plural(s.ParserWarnings, "warning", "warnings"), s.ParsersPassedWithWarnings, plural(s.ParsersPassedWithWarnings, "parser", "parsers")))
 	}
 	if s.LibraryWarnings > 0 {
+		where = append(where, "warnings")
 		parts = append(parts, fmt.Sprintf("%d library %s", s.LibraryWarnings, plural(s.LibraryWarnings, "warning", "warnings")))
 	}
-	return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("--strict: the run passed with %s (listed above); under --strict a warning fails the run: fix each one or report it", strings.Join(parts, " and "))}
+	at := "listed above"
+	if asJSON {
+		at = "in the JSON result on stdout, under " + strings.Join(where, " and ")
+	}
+	return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("--strict: the run passed with %s (%s); under --strict a warning fails the run: fix each one or report it", strings.Join(parts, " and "), at)}
 }
 
 // selectionPaths turns selection arguments into library paths, with a map

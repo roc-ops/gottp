@@ -522,7 +522,7 @@
         "paths": {"description": "The selection: library-relative platform, software version or parser folders, sorted. Empty for the whole library.", "type": "array", "items": {"type": "string", "minLength": 1}},
         "selection_empty": {"description": "True when paths were given but no parser under them was checked (there is none, or none that loads); the run then fails. Never true for a whole-library run.", "type": "boolean"},
         "passed": {"description": "True when the library has no problem, every checked parser passed (no sample failed or is unapproved, and no parser is model-made and unapproved), and the selection isn't empty.", "type": "boolean"},
-        "passed_with_warnings": {"description": "passed is true and the run has a warning: a checked parser's gate 1 warning (summary.warnings) or a library load warning (summary.library_warnings) (gottp v0.5.2 and later). gottp test --strict fails such a run.", "type": "boolean"},
+        "passed_with_warnings": {"description": "passed is true and the run has a warning: a checked parser's gate 1 warning (summary.parser_warnings) or a library load warning (summary.library_warnings) (gottp v0.5.2 and later). gottp test --strict fails such a run.", "type": "boolean"},
         "summary": {
           "type": "object",
           "additionalProperties": false,
@@ -538,7 +538,7 @@
             "samples_unapproved": {"description": "Unapproved samples: counted apart from failed ones, and failing the run.", "type": "integer", "minimum": 0},
             "problems": {"type": "integer", "minimum": 0},
             "information": {"type": "integer", "minimum": 0},
-            "warnings": {"description": "The checked parsers' gate 1 warnings, summed (gottp v0.5.2 and later).", "type": "integer", "minimum": 0},
+            "parser_warnings": {"description": "The checked parsers' gate 1 warnings, summed (gottp v0.5.2 and later). Not the length of warnings: that is library_warnings.", "type": "integer", "minimum": 0},
             "library_warnings": {"description": "The library's load warnings: the length of warnings (gottp v0.5.2 and later).", "type": "integer", "minimum": 0},
             "parsers_passed_with_warnings": {"description": "Parsers counted in parsers_passed that have a gate 1 warning (gottp v0.5.2 and later).", "type": "integer", "minimum": 0}
           }

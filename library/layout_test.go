@@ -212,7 +212,7 @@ func TestRevisionWithNoSamplesWarns(t *testing.T) {
 	}
 	// A load warning is counted apart from the parsers' gate 1 warnings,
 	// and the run passed with warnings.
-	if res.Summary.LibraryWarnings != 1 || res.Summary.Warnings != 0 || res.Summary.ParsersPassedWithWarnings != 0 || !res.PassedWithWarnings() {
+	if res.Summary.LibraryWarnings != 1 || res.Summary.ParserWarnings != 0 || res.Summary.ParsersPassedWithWarnings != 0 || !res.PassedWithWarnings() {
 		t.Errorf("counts: summary %+v, passed_with_warnings %v", res.Summary, res.PassedWithWarnings())
 	}
 }

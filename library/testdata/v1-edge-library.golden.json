@@ -58,7 +58,7 @@
       "samples_unapproved": 0,
       "problems": 3,
       "information": 1,
-      "warnings": 0,
+      "parser_warnings": 0,
       "library_warnings": 0,
       "parsers_passed_with_warnings": 0
     },

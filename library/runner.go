@@ -119,9 +119,10 @@ type TestSummary struct {
 	SamplesUnapproved int `json:"samples_unapproved"`
 	Problems          int `json:"problems"`
 	Information       int `json:"information"`
-	// Warnings sums the checked parsers' gate 1 warnings
-	// (CheckResult.Warnings), whether they passed or not.
-	Warnings int `json:"warnings"`
+	// ParserWarnings sums the checked parsers' gate 1 warnings
+	// (CheckResult.Warnings), whether they passed or not. It is not
+	// len(TestResult.Warnings): that is LibraryWarnings.
+	ParserWarnings int `json:"parser_warnings"`
 	// LibraryWarnings is len(TestResult.Warnings), the library's load
 	// warnings.
 	LibraryWarnings int `json:"library_warnings"`
@@ -288,7 +289,7 @@ func Test(fsys fs.FS, opts *TestOptions) (*TestResult, error) {
 func (res *TestResult) summarise() {
 	s := TestSummary{Parsers: len(res.Parsers), Problems: len(res.Problems), Information: len(res.Information), LibraryWarnings: len(res.Warnings)}
 	for _, c := range res.Parsers {
-		s.Warnings += len(c.Warnings)
+		s.ParserWarnings += len(c.Warnings)
 		switch {
 		case c.Unapproved:
 			s.ParsersUnapproved++
