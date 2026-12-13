@@ -86,23 +86,29 @@ func TestDashedIPv6NamesNotFlagged(t *testing.T) {
 }
 
 // A parser's software version folder keeps its exemption from the
-// address rule for IPv6 too (#487); other folders don't have it.
+// address rule for IPv6 too (#487), when it is its manifest's
+// software_version cleaned (#862 review); other folders don't have it.
 func TestDashedIPv6VersionFolderExempt(t *testing.T) {
-	manifest := "format_version: 1\nplatform: Example OS\nsoftware_version: unknown\ncommand: show ip route\ncommand_stem: show-ip-route\nprovenance:\n  generator: human\n"
+	manifest := func(v string) string {
+		return "format_version: 1\nplatform: Example OS\nsoftware_version: \"" + v + "\"\ncommand: show ip route\ncommand_stem: show-ip-route\nprovenance:\n  generator: human\n"
+	}
 	template := "<group name=\"x\">\nnever {{ matches }}\n</group>\n"
 	for _, c := range []struct {
-		dir  string
-		want int
+		dir, version string
+		want         int
 	}{
-		{"example-os/2600-1700--5/show-ip-route", 0},
-		{"example-os/fd12-3456-789a-1-0-0-0-5/show-ip-route", 0},
-		{"os-2600-1700--5/9-12-4-37/show-ip-route", 1},
-		{"example-os/9-12-4-37/show-2600-1700--5", 1},
+		{"example-os/2600-1700-ab-5/show-ip-route", "2600:1700:ab::5", 0},
+		{"example-os/fd12-3456-789a-1-0-0-0-5/show-ip-route", "fd12:3456:789a:1:0:0:0:5", 0},
+		// The cleanup rule makes no "--": no version is named so.
+		{"example-os/2600-1700--5/show-ip-route", "2600:1700::5", 1},
+		{"os-2600-1700--5/9-12-4-37/show-ip-route", "9.12.4.37", 1},
+		{"example-os/9-12-4-37/show-2600-1700--5", "9.12.4.37", 1},
 	} {
 		t.Run(c.dir, func(t *testing.T) {
 			fs := fstest.MapFS{
-				c.dir + "/" + parser.ManifestFile: {Data: []byte(manifest)},
-				c.dir + "/template.ttp":           {Data: []byte(template)},
+				strings.SplitN(c.dir, "/", 2)[0] + "/platform.yaml": {Data: []byte("platform: Example OS\n")},
+				c.dir + "/" + parser.ManifestFile:                   {Data: []byte(manifest(c.version))},
+				c.dir + "/template.ttp":                             {Data: []byte(template)},
 			}
 			res := scan(t, fs)
 			if len(res.Findings) != c.want {
