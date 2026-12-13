@@ -184,9 +184,10 @@ The application features a modern, organized interface:
   node a template group binds (`yang=`) is marked and links to that group
   (a `<group>` tag may span lines). The engine resolves each path
   (`yangBindings`, `engineYANGBindings`) as the template's check does, over
-  the same modules: a library parser's gate 2 modules, else the YANG
-  modules list; the viewer links only what it returns, so a path the check
-  refuses links to nothing. **Show in source** opens the revision the tree
+  the same modules: a library parser's gate 2 modules, with gate 2's
+  module-name rule (the module by name, never its prefix or no module),
+  else the YANG modules list; the viewer links only what it returns, so a
+  path the check refuses links to nothing. **Show in source** opens the revision the tree
   was built from.
 * **Command palette** (Ctrl/Cmd+K): type to search every command (menu
   items, panels, output formats, layout); ↑/↓ and Enter run one, Esc closes.

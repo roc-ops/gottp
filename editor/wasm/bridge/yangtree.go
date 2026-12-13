@@ -89,28 +89,42 @@ type YANGBindingsResult struct {
 // returns.
 func YANGBindings(paths []string, modules map[string]string) (resp *Response) {
 	defer recoverTo(&resp, "bindings")
-	return yangBindings(paths, modules)
+	return yangBindings(paths, modules, nil)
 }
 
 // ParserYANGBindings resolves the yang= paths of the parser folder dir
 // over the modules its gate 2 checks them against (its schema, bundle
-// or bound standard modules). A parser with none binds no path.
+// or bound standard modules). A path whose module gate 2 refuses (its
+// schema-binding rule: the schema's module by name, not its prefix nor
+// no module) binds nothing, as it doesn't in the check (#883). A parser
+// with no modules binds no path.
 func ParserYANGBindings(files Files, dir string, paths []string, modules ...Files) (resp *Response) {
 	defer recoverTo(&resp, "bindings")
 	p, r := loadParser(files, dir, modules...)
 	if r != nil {
 		return r
 	}
-	return yangBindings(paths, p.SchemaModules())
+	m, binds := p.SchemaModules()
+	return yangBindings(paths, m, binds)
 }
 
-func yangBindings(paths []string, modules map[string]string) *Response {
+// yangBindings resolves paths over modules (name to text). A path binds
+// refuses gets that refusal as its error and isn't resolved; nil binds
+// refuses none.
+func yangBindings(paths []string, modules map[string]string, binds func(string) bool) *Response {
 	res := YANGBindingsResult{Bindings: map[string]string{}, Errors: map[string]string{}}
-	if len(modules) == 0 {
-		for _, p := range paths {
+	var resolve []string
+	for _, p := range paths {
+		switch {
+		case len(modules) == 0:
 			res.Errors[p] = "no YANG modules to bind to"
+		case binds != nil && !binds(p):
+			res.Errors[p] = "the check refuses a binding of this module (schema-binding): name the module itself, not its prefix or no module"
+		default:
+			resolve = append(resolve, p)
 		}
-	} else {
+	}
+	if len(resolve) > 0 {
 		srcs := make([]iyang.Source, 0, len(modules))
 		names := make([]string, 0, len(modules))
 		for n := range modules {
@@ -120,11 +134,16 @@ func yangBindings(paths []string, modules map[string]string) *Response {
 		for _, n := range names {
 			srcs = append(srcs, iyang.Source{Name: n, Content: modules[n]})
 		}
-		b, e, err := iyang.ResolveBindings(srcs, paths)
+		b, e, err := iyang.ResolveBindings(srcs, resolve)
 		if err != nil {
 			return &Response{Error: err.Error()}
 		}
-		res.Bindings, res.Errors = b, e
+		for k, v := range b {
+			res.Bindings[k] = v
+		}
+		for k, v := range e {
+			res.Errors[k] = v
+		}
 	}
 	b, err := Marshal(res)
 	if err != nil {

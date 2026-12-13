@@ -865,12 +865,35 @@ func bindingOf(e *yang.Entry) string {
 	}
 	mod, err := instantiatingModule(top)
 	if err != nil {
-		return ""
+		if mod = rootModuleOf(top); mod == "" {
+			return ""
+		}
 	}
 	for i, j := 0, len(names)-1; i < j; i, j = i+1, j-1 {
 		names[i], names[j] = names[j], names[i]
 	}
 	return mod + ":" + strings.Join(names, "/")
+}
+
+// rootModuleOf names the module top, a top-level node, is in, when
+// goyang's InstantiatingModule can't tell (two revisions of one module in
+// the set make its namespace match both, #883): the module entry top hangs
+// from, when that is a module (not a submodule) of top's own namespace.
+// "" otherwise.
+func rootModuleOf(top *yang.Entry) string {
+	root := top.Parent
+	if root == nil || root.Parent != nil || root.Node == nil {
+		return ""
+	}
+	m, ok := root.Node.(*yang.Module)
+	if !ok || m.Kind() != "module" || m.Namespace == nil {
+		return ""
+	}
+	ns := top.Namespace()
+	if ns == nil || ns.Name != m.Namespace.Name {
+		return ""
+	}
+	return m.Name
 }
 
 // isOperation says e is an rpc or action. goyang leaves RPC nil for an

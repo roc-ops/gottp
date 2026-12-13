@@ -186,13 +186,14 @@ func (r *engineRun) prepareBundle(b *BundleSchema) {
 		return
 	}
 	r.mods = &gottp.YANGModules{Modules: b.Files}
+	r.bindsModule = func(mod string) bool { return mod == name }
 	if r.info == nil {
 		return
 	}
 	bound := false
 	for _, bd := range r.bindings() {
-		mod, _, _ := strings.Cut(bd.value, ":")
-		if mod == name {
+		mod, ok := r.bindable(bd.value)
+		if ok {
 			bound = true
 			continue
 		}

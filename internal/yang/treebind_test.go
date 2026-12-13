@@ -59,3 +59,18 @@ func TestResolveBindings(t *testing.T) {
 		t.Errorf("errors = %v", errs)
 	}
 }
+
+// Two revisions of one module in the set (#883 re-check NIT): a path the
+// check resolves binds to the module's own name, not to nothing.
+func TestResolveBindingsTwoRevisions(t *testing.T) {
+	const old = "module ex-q3 { yang-version 1.1; namespace \"urn:example:q3\"; prefix q3; revision 2025-01-01; container old { leaf a { type string; } } }\n"
+	const cur = "module ex-q3 { yang-version 1.1; namespace \"urn:example:q3\"; prefix q3; revision 2025-02-01; revision 2025-01-01; container new { leaf a { type string; } } }\n"
+	srcs := []Source{{Name: "ex-q3@2025-01-01", Content: old}, {Name: "ex-q3@2025-02-01", Content: cur}}
+	got, errs, err := ResolveBindings(srcs, []string{"ex-q3:new/a", "q3:new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["ex-q3:new/a"] != "ex-q3:new/a" || got["q3:new"] != "ex-q3:new" {
+		t.Errorf("bindings = %v, errors = %v", got, errs)
+	}
+}
