@@ -1,0 +1,208 @@
+module ex-tree {
+  yang-version 1.1;
+  namespace "urn:example:ex-tree";
+  prefix et;
+
+  import ex-tree-types {
+    prefix tt;
+  }
+
+  include ex-tree-sub;
+
+  description
+    "Every shape an RFC 8340 tree shows. Invented for gottp's tests.";
+
+  revision 2025-02-01;
+
+  feature fancy;
+
+  identity eth {
+    base tt:base-kind;
+  }
+
+  grouping endpoint {
+    uses tt:address {
+      refine port {
+        mandatory true;
+      }
+    }
+    leaf label {
+      type string;
+    }
+  }
+
+  container system {
+    description "System settings.";
+    leaf hostname {
+      type string;
+      mandatory true;
+      description "The host name.";
+    }
+    leaf load {
+      type tt:percent;
+    }
+    leaf-list dns {
+      type string;
+      max-elements 3;
+      ordered-by user;
+    }
+    container tls {
+      presence "TLS is on.";
+      leaf cert {
+        type string;
+      }
+    }
+    list server {
+      key "name proto";
+      unique "addr";
+      min-elements 1;
+      leaf name {
+        type string;
+      }
+      leaf proto {
+        type uint16;
+      }
+      leaf addr {
+        type string {
+          length "1..64";
+          pattern '[a-z.]+';
+        }
+      }
+      leaf old {
+        type string;
+        status deprecated;
+      }
+      leaf older {
+        type string;
+        status obsolete;
+      }
+      leaf fancy {
+        if-feature fancy;
+        type empty;
+      }
+      uses endpoint;
+      leaf weight {
+        type int32 {
+          range "0..100";
+        }
+        default "1";
+        units "percent";
+      }
+    }
+    choice transport {
+      mandatory true;
+      leaf udp {
+        type empty;
+      }
+      case tcp {
+        leaf tcp-port {
+          type uint16;
+        }
+        leaf keepalive {
+          type boolean;
+        }
+      }
+      container sctp {
+        leaf streams {
+          type uint8;
+        }
+      }
+    }
+    choice log {
+      leaf syslog {
+        type string;
+      }
+    }
+    leaf kind {
+      type identityref {
+        base tt:base-kind;
+      }
+    }
+    leaf server-ref {
+      type leafref {
+        path "../server/name";
+      }
+    }
+    leaf global-ref {
+      type leafref {
+        path "/tt:global/tt:name";
+      }
+    }
+    anydata blob;
+    anyxml raw {
+      mandatory true;
+    }
+    leaf checked {
+      when "../hostname != 'x'";
+      must "string-length(.) > 2";
+      type string;
+    }
+    action restart {
+      input {
+        leaf delay {
+          type uint32;
+        }
+      }
+      output {
+        leaf ok {
+          type boolean;
+        }
+      }
+    }
+  }
+
+  augment "/et:system" {
+    leaf location {
+      type string;
+    }
+  }
+
+  augment "/tt:global" {
+    if-feature fancy;
+    leaf extra {
+      type string;
+    }
+    container more {
+      leaf x {
+        type int8;
+      }
+    }
+  }
+
+  container state {
+    config false;
+    leaf uptime {
+      type uint64;
+    }
+    list peer {
+      leaf addr {
+        type string;
+      }
+    }
+  }
+
+  rpc reset {
+    input {
+      leaf mode {
+        type string;
+        mandatory true;
+      }
+    }
+  }
+
+  rpc ping;
+
+  rpc status {
+    output {
+      leaf up {
+        type boolean;
+      }
+    }
+  }
+
+  notification alarm {
+    leaf severity {
+      type uint8;
+    }
+  }
+}

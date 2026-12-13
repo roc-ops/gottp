@@ -1,0 +1,101 @@
+module: ex-tree-shapes
+  +--rw parts
+  |  +--rw first?    string
+  |  +--rw from-c?   string
+  |  +--rw from-b?   string
+  +--rw top
+  |  +--rw a?            string
+  |  +--rw d?            string
+  |  +--rw dl*           string
+  |  +--rw m             string
+  |  +--rw c!
+  |  |  +--rw v?   string
+  |  +--rw (ch)?
+  |  |  +--:(c1)
+  |  |  |  +--rw c1l?    string
+  |  |  +--:(c2)
+  |  |     +--rw c2l?    string
+  |  +--ro st?           string
+  |  +--rw inner
+  |  |  +--rw i?       string
+  |  |  +--rw added?   string
+  |  +--rw (pick)?
+  |  |  x--:(on-a)
+  |  |  |  x--rw on-a?   string {fa}?
+  |  |  +--:(on-b)
+  |  |  +--:(on-c)
+  |  |     +--rw on-c?   string
+  |  +--rw ll*           uint8
+  |  +--rw s2?           string
+  |  +--rw flags?        bits
+  |  +--rw ratio?        decimal64
+  |  +--rw ratio2?       decimal64
+  |  +--rw l* [k]
+  |  |  +--rw k          string
+  |  |  +---x reset
+  |  |  |  +---w input
+  |  |  |  |  +---w (how)?
+  |  |  |  |     +--:(force)
+  |  |  |  |     |  +---w force?   boolean
+  |  |  |  |     +--:(soft)
+  |  |  |  |        +---w soft?    empty
+  |  |  |  +--ro output
+  |  |  |     +--ro ok?   boolean
+  |  |  +---n changed
+  |  |     +-- why?   string
+  |  +---x act2
+  |  |  +---w input
+  |  |  |  +---w i?   string
+  |  |  +--rw output
+  |  |     +--rw o?   string
+  |  +---n n2
+  |  |  +--rw w?   string
+  |  +--ro cc
+  |  |  +--ro z?   string
+  |  +--rw later
+  |  |  +--rw deep
+  |  |     +--rw own?     string
+  |  |     +--rw early?   string
+  |  +--rw mid?          string
+  +--rw flag?    string
+  +--ro st
+     +--ro x
+        +--ro y?   string
+        +--ro q?   string
+
+  augment /tb:sys:
+    +--rw extra?      string {fa}?
+    +--rw (mode)? {fa}?
+       +--:(m1)
+       |  +--rw m1?   string
+       +--:(m2)
+          +--rw m2?   string
+  augment /tb:sys/tb:srv:
+    +--ro stats
+    |  +--ro hits?   uint64
+    +---n srv-down
+       +--rw at?   string
+  augment /tb:reboot/tb:input:
+    +---w reason?   string
+  augment /tb:alarm:
+    +--ro text?   string
+
+  rpcs:
+    +---x run
+       +---w input
+       |  +---w (what)
+       |     +--:(p)
+       |     |  +---w p?   string
+       |     +--:(q)
+       |        +---w q
+       |           +---w qq?   string
+       +--ro output
+          +--ro (res)?
+             +--:(o)
+                +--ro o?   string
+
+  notifications:
+    +---n note
+       +--ro (kind)?
+          +--:(z)
+             +--ro z?   string

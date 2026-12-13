@@ -1,0 +1,102 @@
+module ex-tree-shapes {
+  yang-version 1.1;
+  namespace "urn:example:tree-shapes";
+  prefix sh;
+  import ex-tree-base { prefix tb; revision-date 2025-01-01; }
+  include ex-tree-shapes-a;
+  include ex-tree-shapes-c;
+  include ex-tree-shapes-b;
+  revision 2025-03-01;
+  feature fa;
+  feature fb;
+
+  grouping gr {
+    leaf a { type string; }
+    leaf d { type string; default "orig"; }
+    leaf-list dl { type string; default "x"; }
+    leaf m { type string; }
+    container c { leaf v { type string; } }
+    choice ch {
+      default c1;
+      case c1 { leaf c1l { type string; } }
+      case c2 { leaf c2l { type string; } }
+    }
+    leaf st { type string; }
+    container inner { leaf i { type string; } }
+  }
+
+  container top {
+    uses gr {
+      when "../sh:flag = 'on'";
+      refine a { must "../m = 'ok'"; description "Refined a."; }
+      refine d { default "refined"; }
+      refine dl { default "y"; }
+      refine m { mandatory true; }
+      refine c { presence "Refined presence."; }
+      refine ch { default c2; }
+      refine st { config false; }
+      augment "inner" {
+        leaf added { type string; }
+      }
+    }
+    choice pick {
+      leaf on-a { if-feature fa; type string; status deprecated; }
+      leaf on-b { if-feature "fa and not fb"; type string; }
+      leaf on-c { type string; }
+    }
+    leaf gone { if-feature "not fa"; type string; }
+    leaf-list ll { type uint8; default 5; default 7; ordered-by user; }
+    leaf s2 {
+      type string {
+        pattern "[a-z]+";
+        pattern "x.*" { modifier invert-match; }
+      }
+    }
+    leaf flags { type bits { bit up; bit down { position 4; } } }
+    leaf ratio { type decimal64 { fraction-digits 2; } }
+    leaf ratio2 { type decimal64 { fraction-digits 2; range "0..1"; } }
+    list l {
+      key "k";
+      leaf k { type string; }
+      action reset {
+        input {
+          choice how { leaf force { type boolean; } case soft { leaf soft { type empty; } } }
+        }
+        output { leaf ok { type boolean; } }
+      }
+      notification changed { leaf why { type string; } }
+    }
+  }
+  leaf flag { type string; }
+  container st { config false; container x { leaf y { type string; } } }
+
+  rpc run {
+    input {
+      choice what { mandatory true; leaf p { type string; } container q { leaf qq { type string; } } }
+    }
+    output { choice res { leaf o { type string; } } }
+  }
+  notification note { choice kind { leaf z { type string; } } }
+
+  augment "/sh:top" {
+    action act2 { input { leaf i { type string; } } output { leaf o { type string; } } }
+    notification n2 { leaf w { type string; } }
+    container cc { config false; leaf z { type string; } }
+  }
+  augment "/sh:st/sh:x" { leaf q { type string; } }
+  augment "/sh:top/sh:later/sh:deep" { leaf early { type string; } }
+  augment "/sh:top" { leaf mid { type string; } }
+  augment "/sh:top" { container later { container deep { leaf own { type string; } } } }
+  augment "/tb:sys" {
+    when "tb:name = 'x'";
+    if-feature fa;
+    leaf extra { type string; }
+    choice mode { leaf m1 { type string; } leaf m2 { type string; } }
+  }
+  augment "/tb:sys/tb:srv" {
+    container stats { config false; leaf hits { type uint64; } }
+    notification srv-down { leaf at { type string; } }
+  }
+  augment "/tb:reboot/tb:input" { leaf reason { type string; } }
+  augment "/tb:alarm" { leaf text { type string; } }
+}

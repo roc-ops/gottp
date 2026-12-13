@@ -1,0 +1,17 @@
+module: t-ifs
+  +--rw interfaces
+  |  +--rw interface* [name]
+  |     +--rw name     string
+  |     +--rw mtu?     uint16
+  |     +--rw speed?   union
+  |     +--rw vlans*   string
+  +--rw ports
+  |  +--rw port* [name]
+  |     +--rw name     string
+  |     +--ro state
+  |        +--ro oper    string
+  |        +--ro mtu?    uint16
+  +--rw cpus
+     +--rw cpu* [id]
+        +--rw id      uint8
+        +--rw load?   uint8

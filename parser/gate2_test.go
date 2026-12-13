@@ -315,3 +315,84 @@ func TestGate2UnprefixedBindingIsRefused(t *testing.T) {
 		t.Errorf("want the binding's template line and the prefixed path to write, got:\n%s", describe(fs))
 	}
 }
+
+func TestSchemaModules(t *testing.T) {
+	p := fixture{template: ifTemplate, schema: ifSchema, samples: map[string]string{"edge-1": ifSample}}.load(t)
+	mods, _ := p.SchemaModules()
+	if len(mods) != 1 || mods["example-os-1-2-3-a-show-interfaces-brief"] != ifSchema {
+		t.Errorf("SchemaModules() = %v keys, want only the schema", len(mods))
+	}
+	got, binds := (fixture{template: ifTemplate, samples: map[string]string{"edge-1": ifSample}}).load(t).SchemaModules()
+	if got != nil || binds(ifModule+":interfaces/interface") {
+		t.Errorf("a parser with no schema: SchemaModules() = %v, and binds a path", got)
+	}
+
+	src := stdModules(t, exTypes, exInterfaces)
+	b := pin(t, src, exTypes, exInterfaces)
+	std, _ := loadBound(t, boundFolder(stdTemplate, stdSample, "", b), src).SchemaModules()
+	if len(std) != 2 {
+		t.Errorf("a bound parser: SchemaModules() has %d modules, want the 2 bound ones", len(std))
+	}
+}
+
+// SchemaModules' binds is gate 2's module-name rule (#883): each yang=
+// value it refuses is one gate 2 refuses with schema-binding, and each it
+// lets through gate 2 doesn't refuse, for a standalone schema and a bound
+// parser (a bundle: TestBundleBindable).
+func TestSchemaModulesBinds(t *testing.T) {
+	refused := func(p *parser.Parser) bool {
+		res, err := p.Gate2()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range res.Failures {
+			if f.Rule == parser.RuleSchemaBinding && strings.Contains(f.Message, "which") {
+				return true
+			}
+		}
+		return false
+	}
+	// The standalone schema: only its module name, never its prefix or
+	// no prefix.
+	schema := map[string]bool{
+		ifModule + ":interfaces/interface":       true,
+		ifModule + ":interfaces/interface/ip":    true,
+		"sib:interfaces/interface":               false,
+		"interfaces/interface":                   false,
+		"/" + ifModule + ":interfaces/interface": false,
+		" " + ifModule + ":interfaces/interface": false,
+		"other:interfaces/interface":             false,
+	}
+	_, binds := fixture{template: ifTemplate, schema: ifSchema, samples: map[string]string{"edge-1": ifSample}}.load(t).SchemaModules()
+	for v, want := range schema {
+		if got := binds(v); got != want {
+			t.Errorf("schema: binds(%q) = %v, want %v", v, got, want)
+		}
+		tmpl := strings.Replace(ifTemplate, ifModule+":interfaces/interface", v, 1)
+		if refused(fixture{template: tmpl, schema: ifSchema, samples: map[string]string{"edge-1": ifSample}}.load(t)) == want {
+			t.Errorf("schema: binds(%q) = %v, and gate 2 doesn't agree", v, want)
+		}
+	}
+
+	// A bound parser: any pinned module (not a submodule), by name, not
+	// by prefix.
+	src := stdModules(t, exTypes, exInterfaces)
+	pins := pin(t, src, exTypes, exInterfaces)
+	std := map[string]bool{
+		"ex-interfaces:interfaces/interface": true,
+		"exif:interfaces/interface":          false,
+		"ex-types:interfaces/interface":      true,
+		"ext:interfaces/interface":           false,
+		"interfaces/interface":               false,
+	}
+	_, binds = loadBound(t, boundFolder(stdTemplate, stdSample, "", pins), src).SchemaModules()
+	for v, want := range std {
+		if got := binds(v); got != want {
+			t.Errorf("standard: binds(%q) = %v, want %v", v, got, want)
+		}
+		tmpl := strings.Replace(stdTemplate, "ex-interfaces:interfaces/interface", v, 1)
+		if refused(loadBound(t, boundFolder(tmpl, stdSample, "", pins), src)) == want {
+			t.Errorf("standard: binds(%q) = %v, and gate 2 doesn't agree", v, want)
+		}
+	}
+}

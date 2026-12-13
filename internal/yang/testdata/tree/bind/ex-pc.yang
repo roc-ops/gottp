@@ -1,0 +1,6 @@
+module ex-pc {
+  namespace "urn:example:pc";
+  prefix pc;
+  import ex-pd { prefix pa; }
+  augment "/pa:dev" { leaf extra { type string; } }
+}

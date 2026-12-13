@@ -1,0 +1,3 @@
+submodule: ex-tree-sub (belongs-to ex-tree)
+  +--rw sub-data
+     +--rw v?   tt:percent

@@ -176,6 +176,19 @@ The application features a modern, organized interface:
   and their colours). Click the open icon again to close it. Drag the panel's edge to
   resize it (double-click resets it). At 1200 px wide or less the panel
   floats over the panes and closes when you click into a pane.
+* **YANG viewer** (#870): **View** on a YANG module (Context panel), a
+  library's `yang/` module, a parser's schema or a binding's module opens
+  its RFC 8340 tree (the `pyang -f tree` text, as `gottp yang tree` prints
+  it): a collapsible, searchable Tree tab with each node's details, a
+  highlighted read-only Source tab a node jumps to, and the plain Text. A
+  node a template group binds (`yang=`) is marked and links to that group
+  (a `<group>` tag may span lines). The engine resolves each path
+  (`yangBindings`, `engineYANGBindings`) as the template's check does, over
+  the same modules: a library parser's gate 2 modules, with gate 2's
+  module-name rule (the module by name, never its prefix or no module),
+  else the YANG modules list; the viewer links only what it returns, so a
+  path the check refuses links to nothing. **Show in source** opens the revision the tree
+  was built from.
 * **Command palette** (Ctrl/Cmd+K): type to search every command (menu
   items, panels, output formats, layout); ↑/↓ and Enter run one, Esc closes.
 * **Output header**: Result (and, in library mode, Approved and Diff) tabs,

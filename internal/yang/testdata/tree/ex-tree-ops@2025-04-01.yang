@@ -1,0 +1,40 @@
+module ex-tree-ops {
+  yang-version 1.1;
+  namespace "urn:example:tree-ops";
+  prefix op;
+
+  revision 2025-04-01;
+
+  typedef name-t {
+    type string;
+    default "abc";
+  }
+  typedef pct {
+    type uint8;
+    units percent;
+  }
+
+  rpc reset;
+  rpc probe {
+    input {
+      leaf target { type string; }
+    }
+  }
+  container sys {
+    action restart;
+    leaf label { type name-t; }
+    leaf load { type pct; }
+    leaf load2 {
+      type pct;
+      units "per-cent";
+      default 5;
+    }
+    choice mode {
+      leaf auto { type boolean; }
+    }
+    list entries {
+      config false;
+      leaf v { type string; }
+    }
+  }
+}

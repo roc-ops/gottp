@@ -151,6 +151,25 @@ func engineCheck(_ js.Value, args []js.Value) any {
 	return filesCall(args, func(f bridge.Files) *bridge.Response { return bridge.Check(f, dir, mods) })
 }
 
+// engineYANGBindings(files, parserDir, pathsJSON, modules?) →
+// bridge.ParserYANGBindings: the node each yang= path binds in the
+// modules the parser's gate 2 checks it against (#883).
+func engineYANGBindings(_ js.Value, args []js.Value) any {
+	if len(args) < 3 {
+		return argError(fmt.Errorf("missing arguments: need files, parser folder, paths"))
+	}
+	dir := args[1].String()
+	var paths []string
+	if err := json.Unmarshal([]byte(args[2].String()), &paths); err != nil {
+		return argError(fmt.Errorf("paths: %w", err))
+	}
+	mods, err := jsModules(args, 3)
+	if err != nil {
+		return argError(err)
+	}
+	return filesCall(args, func(f bridge.Files) *bridge.Response { return bridge.ParserYANGBindings(f, dir, paths, mods) })
+}
+
 // engineParse(files, parserDir, sampleName, sampleText, expectEmpty) →
 // bridge.Parse. sampleText is a Uint8Array.
 func engineParse(_ js.Value, args []js.Value) any {

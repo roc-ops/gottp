@@ -1,0 +1,6 @@
+module: ex-tree
+
+  rpcs:
+    +---x reset
+       +---w input
+          +---w mode    string

@@ -301,13 +301,14 @@ func (r *engineRun) prepareStandard() {
 		return
 	}
 	r.mods = &gottp.YANGModules{Modules: mods}
+	r.bindsModule = func(mod string) bool { return containsString(mains, mod) }
 	if r.info == nil {
 		return
 	}
 	bound := false
 	for _, b := range r.bindings() {
-		mod, _, _ := strings.Cut(b.value, ":")
-		if containsString(mains, mod) {
+		mod, ok := r.bindable(b.value)
+		if ok {
 			bound = true
 			continue
 		}

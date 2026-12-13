@@ -1,0 +1,8 @@
+submodule ex-tree-shapes-a {
+  yang-version 1.1;
+  belongs-to ex-tree-shapes { prefix sh; }
+  revision 2025-03-01;
+  container parts {
+    leaf first { type string; }
+  }
+}

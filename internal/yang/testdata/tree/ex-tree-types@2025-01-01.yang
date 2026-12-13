@@ -1,0 +1,33 @@
+module ex-tree-types {
+  yang-version 1.1;
+  namespace "urn:example:ex-tree-types";
+  prefix ttyp;
+
+  description "Types and groupings ex-tree imports. Invented for gottp's tests.";
+
+  revision 2025-01-01;
+
+  typedef percent {
+    type uint8 {
+      range "0..100";
+    }
+  }
+
+  identity base-kind;
+
+  grouping address {
+    leaf ip {
+      type string;
+      mandatory true;
+    }
+    leaf port {
+      type uint16;
+    }
+  }
+
+  container global {
+    leaf name {
+      type string;
+    }
+  }
+}

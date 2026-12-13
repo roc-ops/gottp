@@ -1,0 +1,28 @@
+module ex-tree-ops-aug {
+  yang-version 1.1;
+  namespace "urn:example:tree-ops-aug";
+  prefix opa;
+
+  import ex-tree-ops { prefix op; }
+
+  revision 2025-04-01;
+
+  augment "/op:reset/op:output" {
+    leaf done { type boolean; }
+  }
+  augment "/op:reset/op:input" {
+    leaf force { type boolean; }
+  }
+  augment "/op:probe/op:output" {
+    leaf rtt { type uint32; }
+  }
+  augment "/op:sys/op:mode" {
+    leaf manual { type string; }
+    case other {
+      leaf other { type string; }
+    }
+  }
+  augment "/op:sys" {
+    action stop;
+  }
+}

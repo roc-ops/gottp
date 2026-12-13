@@ -1,0 +1,14 @@
+module ex-tree-base {
+  yang-version 1.1;
+  namespace "urn:example:tree-base";
+  prefix tb;
+  revision 2025-03-01;
+  revision 2025-01-01;
+  container sys {
+    leaf name { type string; }
+    leaf newer { type string; }
+    list srv { key "id"; leaf id { type uint8; } }
+  }
+  rpc reboot { input { leaf delay { type uint32; } } }
+  notification alarm { leaf sev { type uint8; } }
+}

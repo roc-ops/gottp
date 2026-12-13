@@ -1,0 +1,14 @@
+module: ex-tree-ops-aug
+
+  augment /op:reset/op:output:
+    +--ro done?   boolean
+  augment /op:reset/op:input:
+    +---w force?   boolean
+  augment /op:probe/op:output:
+    +--ro rtt?   uint32
+  augment /op:sys/op:mode:
+    +--rw manual?     string
+    +--:(other)
+       +--rw other?   string
+  augment /op:sys:
+    +---x stop

@@ -570,6 +570,20 @@ Submodules are accepted. A submodule is registered under its `belongs-to` module
 
 Every `yang=` group gets an entry, even one that produced no records. Its path is still checked. With several inputs, a group's results are merged into one entry. It is valid only if every input's records are valid.
 
+### Viewing a Module's Tree
+
+`gottp yang tree` prints a module's schema as an RFC 8340 tree, the layout `pyang -f tree` prints, so you can see the data node paths a `yang` attribute can name:
+
+```
+gottp yang tree ifs.yang
+gottp yang tree --yang-dir ~/yang/openconfig openconfig-interfaces
+gottp yang tree --path /interfaces/interface ifs.yang
+```
+
+Give a module file, or a module name (`name` or `name@revision`; a name alone takes the latest revision found in any of the folders). Modules it imports or includes are read from the module file's folder, the library's `yang/` folder (when you are in a library, or give `--library`) and each `--yang-dir`: an import or include with a `revision-date` gets that revision, else the latest. `--path` prints only the nodes on that schema node path and everything under its last node. `--format json` prints each node with its details: type, the range and length the module states, patterns (an `invert-match` pattern, one a value must not match, listed apart), enum and bit names, defaults (refines applied) and units, each marked when it comes from the leaf's typedef, `when` (and, apart, the `when` of the `uses` or `augment` that added the node), `must`, description, the file and line it is defined at, and the `yang=` value that binds a group to it. It reads only, and writes nothing.
+
+The text is `pyang -f tree`'s output byte for byte, with these differences: long lines are not wrapped (pyang's `--tree-line-length`), deviation modules are not applied, with `--path` an augment section is kept only when the path starts with its target (pyang keeps every augment section), and a `--path` that names no node (one an `if-feature` hides too) is an error, where pyang prints the nodes on the path up to it. As in pyang, every feature counts as supported, so an `if-feature` node shows unless its expression is false that way, and a submodule's tree shows its own nodes and those of the submodules it includes. A YANG 1.1 submodule may augment a node its module defines; gottp shows that augment where pyang 2.7.1 wrongly reports the node as not found. Modules goyang can't load (it rejects some valid ones, such as `ietf-ipv4-unicast-routing`, with "augment: already set") are an error. The editor shows the same tree: **View** on a YANG module in the 🧩 **Context** panel, and the module and schema buttons of a library parser, open a viewer with a collapsible, searchable tree, each node's details, and the module's source; a node a template group binds links to that group. gottp resolves each `yang` attribute as the template's check does, over the same modules (a library parser's schema, bundle or bound standard modules, else the YANG modules list), so a path the check refuses (for a library parser, one that names its module by prefix or names no module, as gate 2's `schema-binding` rule refuses; an ambiguous prefix, a path in several modules, no such node) links to nothing; a node's **Show in source** opens the revision the tree was built from.
+
 ### What Is Checked
 
 Values are checked as JSON values. A captured value is a string, so an integer leaf needs `to_int`:

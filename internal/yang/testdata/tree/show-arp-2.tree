@@ -1,0 +1,7 @@
+module: example-os-2-0-show-arp
+  +--ro show-arp
+     +--ro entries* []
+        +--ro address      ipv4-address
+        +--ro age          string
+        +--ro interface    string
+        +--ro mac          mac-address
