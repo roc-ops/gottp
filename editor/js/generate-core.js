@@ -1718,13 +1718,13 @@
      * holds two or more words at R's indent: a one-word line at the end
      * of the rows is left as it was.
      */
-    function loneRow(R, H, P, N) {
+    function loneRow(R, H, P, N, slack) {
         if (!R || !P || !N || !H || R.tokens.length !== 1 || R.kv || R.legend || (R.kind !== 'text' && R.kind !== 'data')) return false;
         if (N.kv || N.legend || N.tokens.length < 2 || (N.kind !== 'text' && N.kind !== 'data') || P.tokens.length < 1) return false;
         const cells = headerCells(H);
         const w = R.tokens[0];
         if (cells.length < 2 || R.indent !== P.indent || N.indent !== R.indent || w.start !== P.tokens[0].start || w.start !== N.tokens[0].start) return false;
-        if (w.start < cells[0].start - 1 || w.end >= cells[1].start || /:$|^[-=*#~_.+|]+$/.test(w.text)) return false;
+        if (w.start < cells[0].start - 1 || w.end >= cells[1].start - (slack ? 0 : 1) || /:$|^[-=*#~_.+|]+$/.test(w.text)) return false;
         const chars = t => ['[A-Z]', '[a-z]', '\\d', '[^A-Za-z\\d]'].map(c => (new RegExp(c).test(t) ? 1 : 0)).join('');
         return [P, N].every(X => X.tokens[0].text !== w.text && looks(X.tokens[0].text) === looks(w.text) && chars(X.tokens[0].text) === chars(w.text));
     }
@@ -1810,6 +1810,7 @@
         // (The one-word rows it ran past, loneRow: rows of the run that are
         // no rows of the table; structure() gives them to the void group.)
         rows.lone = new Set();
+        rows.lead = new Set();
         // Under a header, a row indented under the first column's header
         // cell (its first word ends before the second cell), lined up with
         // the header, is one more row (an inventory's
@@ -1835,21 +1836,76 @@
         const firstRow = k => {
             let m = k + 1;
             while (m < lines.length && lines[m].tokens.length === 1 && lines[m].indent === lines[k].indent) m++;
-            return m < lines.length && m - k <= 8 && loneRow(lines[m - 1], head, lines[m], lines[m]) ? lines[m] : null;
+            return m < lines.length && m - k <= 8 && loneRow(lines[m - 1], head, lines[m], lines[m], true) ? lines[m] : null;
+        };
+        // (Only one-word rows under the header, up to a blank line or the
+        // end: a table no sample row fills past its first cell, #875
+        // review. Data rows at one indent, each under the first header
+        // cell and ending before the second, of one look. Left out, the
+        // line of the first cell alone that another sample's table gives
+        // reads them as rows of no table, and that table can't be pinned.)
+        const solo = k => {
+            if (!head || rows.length || cells.length < 2) return 0;
+            let m = k;
+            while (m < lines.length && lines[m].kind !== 'blank' && lines[m].tokens.length === 1 && lines[m].indent === lines[k].indent) m++;
+            if (m === k || m - k > 8 || (m < lines.length && lines[m].kind !== 'blank')) return 0;
+            const run = lines.slice(k, m);
+            const w0 = run[0].tokens[0];
+            const chars = t => ['[A-Z]', '[a-z]', '\\d', '[^A-Za-z\\d]'].map(c => (new RegExp(c).test(t) ? 1 : 0)).join('');
+            const ok = run.every(R => {
+                const w = R.tokens[0];
+                return R.kind === 'data' && !R.kv && !R.legend && w.start === w0.start && w.start >= cells[0].start - 1 && w.end < cells[1].start &&
+                    !/:$|^[-=*#~_.+|]+$/.test(w.text) && looks(w.text) === looks(w0.text) && chars(w.text) === chars(w0.text);
+            });
+            return ok && new Set(run.map(R => R.tokens[0].text)).size === run.length ? run.length : 0;
         };
         const lone = (r, k) => {
             if (!head) return false;
             // (Mid-table, a row of one word stands alone between two rows
             // as before: a run of them there is left as it was.)
-            const N = rows.length > 0 ? lines[k + 1] : firstRow(k);
-            const P = rows.length > 0 ? rows[rows.length - 1] : N;
-            return loneRow(r, head, P, N) && !(fits && !fits(N)) && !prose(head, N, rows.length ? rows : [N]);
+            // (A full row read yet: the leading one-word rows come first.)
+            const full = rows.length > rows.lead.size;
+            const N = full ? lines[k + 1] : firstRow(k);
+            const P = full ? rows[rows.length - 1] : N;
+            // (A row of the table's, read as a record, may end a space
+            // before the second header cell, "zzpr3" under "Fan
+            // RX-BYTES": a void line takes no such word, #593.)
+            const slack = !full || rows.lead.size > 0;
+            if (loneRow(r, head, P, N, slack) && !(fits && !fits(N)) && !prose(head, N, full ? rows : [N])) return true;
+            // (In a table that starts with one-word rows, so read with a
+            // line of the first cell alone, so are one-word rows at its
+            // end, up to a blank line or the end of the input: "poev2"
+            // after the last full row; and a run of them between two full
+            // rows, "gxdm2", "gxme3". Left out, that line would read them
+            // as rows of no table.)
+            if (!full || !rows.lead.size) return false;
+            let m = k + 1;
+            while (m < lines.length && lines[m].kind !== 'blank' && lines[m].tokens.length === 1 && lines[m].indent === r.indent) m++;
+            if (m === lines.length || lines[m].kind === 'blank') return loneRow(r, head, P, P, true);
+            const M = lines[m];
+            return m - k <= 8 && loneRow(r, head, P, M, true) && !(fits && !fits(M)) && !prose(head, M, rows);
         };
+        const only = solo(j);
+        if (only) {
+            for (let m = 0; m < only; m++) {
+                rows.push(lines[j + m]);
+                rows.lead.add(lines[j + m]);
+            }
+            return rows;
+        }
         while (j < lines.length) {
             const r = lines[j];
             if (lone(r, j)) {
                 rows.push(r);
-                rows.lone.add(r);
+                // (Before the first row, one is a row of the table, its
+                // first cell filled and the rest empty, read as a record
+                // as any row is: never a void line of its text, which
+                // would leave the sample's record out and read an unseen
+                // one-word row as nothing.)
+                // (Nor, in such a table, is one further down: the
+                // table's line of the first cell alone reads it.)
+                if (rows.length - 1 === rows.lead.size || rows.lead.size) rows.lead.add(r);
+                else rows.lone.add(r);
                 j++;
                 continue;
             }
@@ -1868,7 +1924,7 @@
             j++;
         }
         // (One-word rows with no row after them are no table.)
-        if (rows.every(x => rows.lone.has(x))) rows.length = 0;
+        if (rows.every(x => rows.lone.has(x) || rows.lead.has(x))) rows.length = 0;
         return rows;
     }
 
@@ -2729,8 +2785,12 @@
                 if (wideApart(k)(row, i)) c.wide++;
                 const sp = span(row[k]);
                 const m = row.findIndex((x, q) => q > k && x);
-                if (m < 0 || !touches[i][m]) c.endsApart.add(sp.end);
-                if (!touches[i][k]) c.startsApart.add(sp.start);
+                // (Or touching where both cells are one word: the word
+                // count, not the text, forces that cut.)
+                const one = x => x && x.flat().length === 1;
+                const pv = (() => { for (let q = k - 1; q >= 0; q--) if (row[q]) return q; return -1; })();
+                if (m < 0 || !touches[i][m] || (one(row[k]) && one(row[m]))) c.endsApart.add(sp.end);
+                if (!touches[i][k] || (one(row[k]) && pv >= 0 && one(row[pv]))) c.startsApart.add(sp.start);
             });
         });
         // Per column: its cells' spans when each ends where its header
@@ -2905,7 +2965,23 @@
                     if (!(a.end === cols[run[x]].end || row[run[y]].flat().length === 1 || over)) return false;
                     return !!h && h.words && h.words.length > 0 && a.end < h.start && b.start >= h.start;
                 };
-                const guess = run.filter((k, x) => row[k].flat().length > 1 && !apartWide(k, i) && !((x === 0 || proven(x - 1, x)) && (x + 1 === run.length || proven(x, x + 1))));
+                // (A cell of a column whose cells of several words stand
+                // apart in other rows is read as one only where each cut
+                // beside it lands where a column's cells start apart: its
+                // own start, and the next cell's, or where the cell before
+                // ends at or before the later column's header and the later
+                // cell starts at or after it. "Routing Engine 0 REV 07"
+                // with "REV" where Version's cells start, "*> i
+                // 198.51.100.0/24 203.0.113.2" with the address past Next
+                // Hop's header start; "admin down core b" with "down" a
+                // space before Peer's cells and header is a guess.)
+                const atHead = (x, y) => {
+                    const h = spans[run[y]];
+                    return !!h && h.words && h.words.length > 0 && span(row[run[x]]).end <= h.start && span(row[run[y]]).start >= h.start;
+                };
+                const cut = (x, y) => startApart(run[y], span(row[run[y]]).start) || atHead(x, y);
+                const anchored = x => (x === 0 || cut(x - 1, x)) && (x + 1 === run.length || cut(x, x + 1));
+                const guess = run.filter((k, x) => row[k].flat().length > 1 && !(apartWide(k, i) && anchored(x)) && !((x === 0 || proven(x - 1, x)) && (x + 1 === run.length || proven(x, x + 1))));
                 // (A run pushed right, a cell before its last running past
                 // where the next column starts, is still read with its last
                 // cell taking the rest, forced: "Port-channel200 copper
