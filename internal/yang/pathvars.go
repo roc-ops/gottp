@@ -858,7 +858,7 @@ type keyedSet struct {
 // before it didn't exist yet (RecordOptions.NullKey): not one of the
 // list's entries (#827).
 func (w *walker) pathNull(m map[string]interface{}, k string) bool {
-	return k == "_" && !w.v.Legacy827 && w.nullKey != nil && w.nullKey(m) != ""
+	return k == "_" && w.nullKey != nil && w.nullKey(m) != ""
 }
 
 // recordEntries is, for entry i of ks that is a list of records saved at
@@ -1101,7 +1101,7 @@ func (w *walker) keyedMulti(m map[string]interface{}, entry *yang.Entry) (*keyed
 	var walk func(m map[string]interface{}, depth int, path []string, lits, ops []bool) bool
 	walk = func(m map[string]interface{}, depth int, path []string, lits, ops []bool) bool {
 		name, vals, ok := w.dynKeys(m)
-		if ok && name != keys[depth] && !w.v.Legacy827 && w.otherList(m, entry) {
+		if ok && name != keys[depth] && w.otherList(m, entry) {
 			// Named by a bound path for another list (#808, #827):
 			// this list's level all the same, by its own key.
 			name = keys[depth]

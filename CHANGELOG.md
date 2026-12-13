@@ -10,6 +10,7 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ### Fixed
 
+- **Gate 2: maps written by more than one group, with two or more other lists at one path** ([#871](https://github.com/roc-ops/gottp/issues/871)). A template with groups bound to two or more lists other than a list's own at its path (twins beside a third list, two twins and a literal key), or a twin with a literal key below a bound container (`pair.two.1.{{ w }}` below `pair._`), kept the gate 2 checks it had before #827, which read the map as one entry: false fewer-than-min-elements, `'1' not defined` and key-missing findings on valid output, while a bad value, a twin's out-of-range key or #752's `entry 'x1' has an array` went unreported. Those templates now get #827's rules: each list checks each entry by its own key and schema. A literal key beside a bound `system**` is placed as beside `system` (no false findings; a bad value is found). Other shapes' findings are unchanged. Leftovers are listed in the PR.
 - **MCP messages named a `gottp check` command that doesn't exist** ([#890](https://github.com/roc-ops/gottp/issues/890)). `mcpserver.LeftOutMessage`, `ProblemWithheldMessage` and `FinalCheckFailedMessage` now point at `gottp test` (and `gottp anonymize --dry-run`). A test fails when a message, tool description or usage line of `cmd/gottp` names a `gottp <command>` that isn't one.
 ### Fixed
 

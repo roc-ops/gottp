@@ -1932,7 +1932,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	// unput is entries as they were, when keys were put back into data:
 	// the repeats of those keys are read from it, as before (#832).
 	var unput interface{}
-	if list && !p.gov && p.self == nil && !p.nests && !p.null && !r.yangValidator.Legacy827 {
+	if list && !p.gov && p.self == nil && !p.nests && !p.null {
 		put, opaque = r.listEntryKeys(w, p, entries)
 		// The group's own records are judged as before (its records'
 		// check judged their keys): only the others get the keys back.
@@ -2039,7 +2039,7 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 			if h := e.Holder(); h != nil && opaque != nil && slices.Contains(opaque[mapID(r.canonOf(h))], e.Field) && strings.HasPrefix(e.Message, "List key '"+e.Field+"' is missing") {
 				return false // the same, in a list at the key (#832)
 			}
-			if h := e.Holder(); h != nil && !p.null && p.self == nil && !p.nests && !r.yangValidator.Legacy827 && w.skeleton[mapID(r.canonOf(h))] != nil && w.stored.at(r.canonOf(h)) == nil {
+			if h := e.Holder(); h != nil && !p.null && p.self == nil && !p.nests && w.skeleton[mapID(r.canonOf(h))] != nil && w.stored.at(r.canonOf(h)) == nil {
 				if listed == nil {
 					listed = w.listedSkeletons(r, p.container[p.key])
 				}

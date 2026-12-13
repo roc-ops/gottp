@@ -329,11 +329,8 @@ func (w *walker) checkUnique(s scope, listName string, entry *yang.Entry, entrie
 			if count == nil {
 				count = w.dupCounter(es, listName, c.what, records)
 				count.warning.leaves, count.warning.list = c.paths, entry
-				if w.v.Legacy827 {
-					count.warning.rep, count.warning.repAt = data, es.ent
-				}
 			}
-			if count.dups == 0 && !w.v.Legacy827 {
+			if count.dups == 0 {
 				// The first repeat, which the message names, is where
 				// the warning is: a later call for another item's list
 				// (two items' records, #827) adds to the count only.
