@@ -244,7 +244,7 @@
     //    glued to a header-less table's first value is its own flag
     //    field, as under a header; with the simulation budget out, the
     //    rows of a table that needed pins are in doubt (#825, #878).
-    const GENERATOR_VERSION = 'generate-core/48';
+    const GENERATOR_VERSION = 'generate-core/50';
 
     // ------------------------------------------------------------ samples
 
@@ -4641,6 +4641,20 @@
                     for (let m = k - 1; m >= 0 && joined(segs[m], segs[m + 1]); m--) out.unshift(...segs[m].rows);
                     return out;
                 };
+                // Rows in a header's place (#813 item 4), in a block with
+                // a table break (two frame lines in a row between
+                // segments): a segment of at most MAX_STACK rows at the
+                // block's start or right after such a break, over one
+                // frame line and a segment of its cell count. Structure
+                // only, never a cell's text.
+                const gap = (a, b) => block.indexOf(b.rows[0]) - block.indexOf(a.rows[a.rows.length - 1]) - 1;
+                const placed = new Set();
+                if (segs.some((x, m) => m > 0 && gap(segs[m - 1], x) >= 2)) {
+                    segs.forEach((x, m) => {
+                        const next = segs[m + 1];
+                        if ((m === 0 || gap(segs[m - 1], x) >= 2) && next && next.n === x.n && gap(x, next) === 1 && x.rows.length <= MAX_STACK) x.rows.forEach(L => placed.add(L));
+                    });
+                }
                 const heads = (s, k, loose) => {
                     const next = segs[k + 1];
                     if (!next || !framed(s, next) || next.n !== s.n || s.rows.length > MAX_STACK) return false;
@@ -4648,7 +4662,10 @@
                     // (No header cell is a value of its column in any row of
                     // its width in the block: "| Mgmt | up |" over "| eth0 |
                     // down |" and "| eth1 | up |" is a row.)
-                    const values = q => new Set(rows.filter(L => n(L) === s.n && !s.rows.includes(L)).map(L => L.pipeRow.cells[q].value).filter(Boolean));
+                    // (Nor of a row that stands where another table's
+                    // header does, placed: "| Slot | Temp | Desc |" after
+                    // a table break doesn't make "Desc" a value, #813.)
+                    const values = q => new Set(rows.filter(L => n(L) === s.n && !s.rows.includes(L) && !placed.has(L)).map(L => L.pipeRow.cells[q].value).filter(Boolean));
                     if (s.rows.some(L => L.pipeRow.cells.some((c, q) => c.value !== '' && values(q).has(c.value)))) return false;
                     // (A header row whose first cell is empty takes it from
                     // the spanning rows above it: "| Port | Link |" over a
@@ -4927,18 +4944,19 @@
                 });
             }
         });
-        // Tables of one indent and cell count whose captures read each
-        // other's rows can't be told apart by a template line (it sees no
-        // column widths): their rows are left unmatched.
+        // Tables of one indent and cell count under different headers
+        // can't be told apart by a template line (it sees no column
+        // widths, and no header above it): their rows are left unmatched
+        // (#813). Whether one table's captures read the other's sample
+        // rows is no test: an unseen "| fan3 | 12 |" under Fan|Status is
+        // read by a Sensor|Temp line whose sample rows hold no "ok", and a
+        // value's kind never decides a table (#809).
         const insts = [...first.values()].filter(t => !t.label);
-        const reads = (key, L) => pipeReads(insts.filter(t => t.key === key).flatMap(t => t.rows), L);
         const back = new Set();
         insts.forEach(a => insts.forEach(b => {
             if (a.key === b.key || a.n !== b.n || a.rows[0].indent !== b.rows[0].indent) return;
-            if (b.rows.some(L => reads(a.key, L))) {
-                back.add(a.block);
-                back.add(b.block);
-            }
+            back.add(a.block);
+            back.add(b.block);
         }));
         // (So are a numbered header's, #810, when no column's capture can
         // keep its header row off the table's lines: numberedGuard.)

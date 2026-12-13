@@ -347,7 +347,11 @@ test('a "|" block of "Label:value" cells is left to the other passes, in its sec
 
 // ------------------------------------------------ re-review of #683
 
-test('two "|" tables of one width touching in a section: the second header heads its own rows (blocker 1)', withEngine(async (t, bridge) => {
+test('two "|" tables of one width touching in a section: the second header heads its own rows, which stay unmatched (blocker 1, #813)', withEngine(async (t, bridge) => {
+    // (#813: a template line sees no header above it, so on unseen input
+    // "| psu3 | 0 |" under Probe was read as a lane while the probes went
+    // missing. Both tables' rows are left unmatched, loud; the header is
+    // still no row.)
     const samples = [sample('trays', [
         'Tray 5',
         '  Mode: fast',
@@ -379,12 +383,10 @@ test('two "|" tables of one width touching in a section: the second header heads
     ])];
     const tpl = gc.heuristicTemplate(samples);
     const r = await check(bridge, samples, tpl);
-    assert.equal(r.gate1.passed, true, failures(r) + '\n' + tpl);
+    assert.equal(r.gate1.passed, false, failures(r) + '\n' + tpl);
     const out = JSON.stringify(r.samples[0].output);
-    assert.ok(!/"Probe"|"Read"/.test(out), out + '\n' + tpl);
-    const trays = listAt(r.samples[0].output, 'tray');
-    assert.deepEqual(trays.map(x => (listAt(x, 'lanes') || []).map(y => y.lane)), [['5/1', '5/2'], ['6/1']], out);
-    assert.deepEqual(trays.map(x => (listAt(x, 'probes') || []).map(y => y.probe)), [['front', 'rear'], ['front', 'rear']], out);
+    assert.ok(!/"Probe"|"Read"|"front"|"5\/1"/.test(out), out + '\n' + tpl);
+    assert.ok(r.samples[0].unmatchedLines.includes(6) && r.samples[0].unmatchedLines.includes(12), JSON.stringify(r.samples[0].unmatchedLines));
 }));
 
 test('a header over a single row is a header, two or three columns (blocker 2)', withEngine(async (t, bridge) => {
@@ -512,13 +514,17 @@ test('a one-row segment between frames inside a table is a row, not a new header
 }));
 
 test('a second one-row table: after a table break it is a table; with no break both lines stay unmatched (B3)', withEngine(async (t, bridge) => {
+    // (After the break "| Fan | Rpm |" heads its own row, never a row.
+    // Lane|Rate and Fan|Rpm are of one width, so their rows are left
+    // unmatched, loud, #813: on unseen input "| f3 | 0 |" was read as a
+    // lane.)
     const head = ['+------+------+', '| Lane | Rate |', '+------+------+', '| 5/1  | 25G  |', '| 5/2  | 10G  |'];
     let samples = [sample('broken', head.concat(['+------+------+', '+------+------+', '| Fan  | Rpm  |', '+------+------+', '| f-a  | 4000 |', '+------+------+']))];
     let tpl = gc.heuristicTemplate(samples);
     let r = await check(bridge, samples, tpl);
-    assert.equal(r.gate1.passed, true, failures(r) + '\n' + tpl);
-    assert.deepEqual(listAt(r.samples[0].output, 'lanes').map(x => x.lane), ['5/1', '5/2'], tpl);
-    assert.deepEqual(listAt(r.samples[0].output, 'fans'), [{ fan: 'f-a', rpm: 4000 }], tpl);
+    assert.equal(r.gate1.passed, false, failures(r) + '\n' + tpl);
+    assert.ok(!/"Fan"|"Rpm"|"f-a"|"5\/1"/.test(JSON.stringify(r.samples[0].output)), JSON.stringify(r.samples[0].output) + '\n' + tpl);
+    assert.deepEqual(r.samples[0].unmatchedLines.filter(i => [4, 5, 10].includes(i)), [4, 5, 10], JSON.stringify(r.samples[0].unmatchedLines));
     samples = [sample('flat', head.concat(['+------+------+', '| Fan  | Rpm  |', '+------+------+', '| f-a  | 4000 |', '+------+------+']))];
     tpl = gc.heuristicTemplate(samples);
     r = await check(bridge, samples, tpl);
