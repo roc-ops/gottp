@@ -100,6 +100,19 @@ test('renderRemovableList shows a library module name as text only', () => {
     assert.equal(list.children[0].textContent, 'No YANG modules loaded');
 });
 
+test('renderRemovableList adds a View button when given onView', () => {
+    const doc = fakeDocument();
+    const list = new FakeNode(doc, 'div');
+    const viewed = [];
+    const removed = [];
+    sd.renderRemovableList(list, [{ name: 'ex-a', detail: '1 bytes' }], n => removed.push(n), 'none', n => viewed.push(n));
+    const buttons = list.all().filter(n => n.tagName === 'BUTTON');
+    assert.deepEqual(buttons.map(b => b.textContent), ['View', 'Remove']);
+    buttons[0].listeners.click();
+    assert.deepEqual(viewed, ['ex-a']);
+    assert.deepEqual(removed, []);
+});
+
 test('app.js has no inline handlers and builds no list from strings', () => {
     const src = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
     assert.doesNotMatch(src, /onclick="/);

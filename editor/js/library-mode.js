@@ -812,7 +812,12 @@
                             class: 'lib-label',
                             title: `${r.path}: ${r.published ? `published ${r.published}; it never changes` : 'draft (no date until a bundle export records one)'}`,
                         },
-                        el('span', { text: `Revision ${r.number}` }),
+                        el('button', {
+                            class: 'lib-label lib-template-button',
+                            text: `Revision ${r.number}`,
+                            title: `View ${r.path}: its YANG tree and source`,
+                            onclick: () => this.viewYANG(r.path),
+                        }),
                         el('span', { class: 'lib-muted', text: ` ${r.published ? `· published ${r.published}` : '· draft'} · ${Tree.usersText(r.users)}` }))));
                     const versions = c.versions.map(v => {
                         const entry = v.parser && byPath.get(v.parser);
@@ -846,6 +851,19 @@
                     el('ul', {},
                         group('Commands', 'lib-commands', cmds),
                         group('Version lists', 'lib-lists', lists))));
+            }
+            // The library's yang/ folder: the standard modules it stores.
+            const modules = this.files ? [...this.files.keys()].filter(isLibraryModule).sort() : [];
+            if (modules.length) {
+                tree.append(el('li', { class: 'lib-node lib-platform lib-yang-folder' },
+                    el('div', { class: 'lib-label', text: 'yang/', title: 'The standard YANG modules the library stores' }),
+                    el('ul', {}, ...modules.map(p => el('li', { class: 'lib-node lib-yang-module' },
+                        el('button', {
+                            class: 'lib-label lib-template-button',
+                            text: p.slice(5),
+                            title: `View ${p}: its YANG tree and source`,
+                            onclick: () => this.viewYANG(p),
+                        }))))));
             }
         }
 
@@ -2156,7 +2174,13 @@
                 const o = others(r.users);
                 box.append(el('div', { class: 'lib-uses', title: r.path },
                     el('span', { text: `and schema revision ${r.number}${r.published ? ` (published ${r.published}: a change is the next number)` : ' (draft)'}` }),
-                    el('span', { class: o.length ? 'lib-shared' : '', text: o.length ? `, shared with ${o.join(', ')}` : '' })));
+                    el('span', { class: o.length ? 'lib-shared' : '', text: o.length ? `, shared with ${o.join(', ')}` : '' }),
+                    el('button', {
+                        class: 'lib-mini-button',
+                        text: 'View schema',
+                        title: `View ${r.path}: its YANG tree (the nodes this template binds marked) and source`,
+                        onclick: () => this.viewYANG(r.path),
+                    })));
             }
             if (isBound(entry)) {
                 box.append(this.renderBinding(entry));
@@ -2193,6 +2217,14 @@
                     title: 'Load a folder of <module>@<revision>.yang files into memory for the checks: only a copy with the pinned sha256 is used, and nothing of it is saved to the library or exported',
                     onclick: () => this.loadModuleFolder(),
                 }));
+            for (const m of entry.binding) {
+                box.append(el('button', {
+                    class: 'lib-mini-button',
+                    text: `View ${m.name}`,
+                    title: `View ${m.name}@${m.revision}: its YANG tree (the nodes this template binds marked) and source`,
+                    onclick: () => this.viewYANG(`yang/${m.name}@${m.revision}.yang`, `${m.name}@${m.revision}.yang`),
+                }));
+            }
             if (loaded.length) {
                 box.append(el('button', {
                     class: 'lib-mini-button',
@@ -2202,6 +2234,23 @@
                 }));
             }
             return box;
+        }
+
+        /**
+         * viewYANG opens the YANG viewer (#870) on a library file (a schema
+         * revision, a module of the yang/ folder) or, when the library
+         * doesn't hold it, on moduleFile of the loaded module folder.
+         */
+        viewYANG(path, moduleFile) {
+            let text = this.fileText(path);
+            if (text === null && moduleFile && wasmBridge.modules && wasmBridge.modules[moduleFile]) {
+                text = dec(wasmBridge.modules[moduleFile]);
+            }
+            if (text === null) {
+                this.notify(`${moduleFile || path} isn't in the library${moduleFile ? ' nor in a loaded module folder: Load module folder… to view it' : ''}`, 'warning');
+                return;
+            }
+            this.app.openYANGViewer(moduleFile || path, text);
         }
 
         /**

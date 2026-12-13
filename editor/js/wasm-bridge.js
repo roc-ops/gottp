@@ -400,6 +400,24 @@ class GottpWasmBridge {
     }
 
     /**
+     * yangTree builds the RFC 8340 tree of a YANG module for the YANG
+     * viewer (#870), as `gottp yang tree` does. modules is an object of
+     * module name or file name (<module>@<revision>.yang) → text: the
+     * modules content imports and includes. Resolves to {text, tree};
+     * rejects with the engine's error (a missing import, a parse error).
+     */
+    async yangTree(content, modules = null) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        const r = JSON.parse(this.gottp.yangTree(String(content), modules ? JSON.stringify(modules) : ''));
+        if (r.error) {
+            throw new Error(r.error);
+        }
+        return r.result;
+    }
+
+    /**
      * Load a named lookup table from JSON data
      * @param {string} name - Name for the lookup table
      * @param {string} jsonData - JSON string of the lookup table (object of objects)

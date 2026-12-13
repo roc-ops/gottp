@@ -536,6 +536,17 @@
         </div>
     </div>
 
+    <!-- YANG viewer (#870): js/yang-viewer.js fills the body -->
+    <div id="yang-viewer-modal" class="modal">
+        <div class="modal-content" style="max-width: 1100px;">
+            <div class="modal-header">
+                <h2 id="yang-viewer-title">YANG module</h2>
+                <button class="modal-close" data-modal="yang-viewer-modal">&times;</button>
+            </div>
+            <div class="modal-body" id="yang-viewer-body"></div>
+        </div>
+    </div>
+
     <!-- Command palette (Ctrl/Cmd+K) -->
     <div id="command-palette" class="palette" role="dialog" aria-modal="true" aria-label="Command palette" hidden>
         <div class="palette-box">
@@ -562,6 +573,7 @@
     <script src="js/inputs.js?v=dev"></script>
     <script src="js/input-hints.js?v=dev"></script>
     <script src="js/safe-dom.js?v=dev"></script>
+    <script src="js/yang-viewer.js?v=dev"></script>
     <script src="js/layout.js?v=dev"></script>
     <script src="js/shell.js?v=dev"></script>
     <script src="js/highlight-colors.js?v=dev"></script>

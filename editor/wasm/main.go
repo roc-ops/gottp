@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/roc-ops/gottp"
+	"github.com/roc-ops/gottp/editor/wasm/bridge"
 	_ "github.com/roc-ops/gottp/excel"
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/parser"
@@ -457,6 +458,23 @@ func formatCSV(this js.Value, args []js.Value) interface{} {
 // object of module name -> content for the modules already loaded) so that
 // imports resolve against them. A module that fails to parse or resolve is
 // reported as an error.
+// yangTree(content, modulesJSON?) → bridge.YANGTree as a bridge.Response
+// JSON string: the RFC 8340 tree of a module, for the YANG viewer (#870).
+// modulesJSON is an object of module name or file name → text, the modules
+// content imports and includes.
+func yangTree(_ js.Value, args []js.Value) interface{} {
+	if len(args) < 1 || args[0].Type() != js.TypeString {
+		return argError(fmt.Errorf("missing argument: content"))
+	}
+	var mods map[string]string
+	if len(args) >= 2 && args[1].Type() == js.TypeString && args[1].String() != "" {
+		if err := json.Unmarshal([]byte(args[1].String()), &mods); err != nil {
+			return argError(fmt.Errorf("modules: %w", err))
+		}
+	}
+	return bridge.YANGTree(args[0].String(), mods).JSON()
+}
+
 func loadYANGModule(this js.Value, args []js.Value) interface{} {
 	if len(args) < 2 {
 		return map[string]interface{}{
@@ -764,6 +782,7 @@ func main() {
 		"compileTemplateWithOptions": js.FuncOf(compileTemplateWithOptions),
 		"parseTemplate":              js.FuncOf(parseTemplate),
 		"loadYANGModule":             js.FuncOf(loadYANGModule),
+		"yangTree":                   js.FuncOf(yangTree),
 		"loadLookupFromJSON":         js.FuncOf(loadLookupFromJSON),
 		"loadLookupFromYAML":         js.FuncOf(loadLookupFromYAML),
 		"loadLookupFromCSV":          js.FuncOf(loadLookupFromCSV),
