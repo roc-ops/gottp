@@ -41,10 +41,11 @@ type dynKeyMap struct {
 	list uintptr
 	// placed is set when name came from an unbound group's segment that
 	// the schema below a bound group places at a key leaf (noteDynKeys's
-	// below), not from a bound group's own path: a bound path naming the
-	// map for another list (list set) takes it over, and such a segment
-	// saving into a map a bound path named for another list keeps that
-	// name, the bound node above reading it by its own key (#827).
+	// below), not from a bound group's own path: a key of another list
+	// (list set: a bound path's, or a literal beside a twin) takes it
+	// over, and such a segment saving into a map a key of another list
+	// named keeps that name, the bound node above reading it by its own
+	// key (otherList), whichever saves first (#827).
 	placed bool
 	// savers holds, by key, the first group whose literal segment made
 	// it (noteLitKey): a finding about that entry names it (#776 review).
@@ -328,10 +329,11 @@ func (r *Runtime) noteDynKeys(group *compiler.CompiledGroup, root map[string]int
 		case !byPath && d.bound:
 			// An unbound group's key in a bound group's map: an entry of
 			// the same list, keyed by the bound path's key leaf (#748).
-		case placedKey && d.bound && !d.placed && d.list != 0 && d.name != "":
-			// An unbound group's key the schema places, in a map a bound
-			// path named for another list (#827): an entry of both, the
-			// bound node above reading it by its own key (otherList).
+		case placedKey && !d.placed && d.list != 0 && d.name != "":
+			// An unbound group's key the schema places, in a map a key of
+			// another list named (a bound path's, or a literal beside a
+			// twin: #827): an entry of both, the bound node above reading
+			// it by its own key (otherList).
 		case byPath && (!d.bound || (d.placed && !placedKey && list != 0)) && d.name != "":
 			// A bound path names the map an unbound one made first, or
 			// names it for another list where an unbound key the schema
@@ -435,19 +437,20 @@ func (r *Runtime) noteLitKey(group *compiler.CompiledGroup, root map[string]inte
 		}
 	case bound && !d.bound && d.name != "":
 		// The bound path names the map an unbound one made first.
-		d.name, d.bound, d.list = key, true, list
-	case !bound && list != 0 && d.placed && d.list == 0 && d.name != "":
-		// An unbound literal key beside a twin (unboundLitKeys), in a
-		// map an unbound key the schema places named first (#827
-		// review 2): the entry is both lists', and the map keeps the
-		// name the bound node above reads it by, as it does when the
-		// literal saves first and the placed key renames it.
-	case placed && !d.bound && !d.placed && d.list != 0 && d.name != "":
+		d.name, d.bound, d.list, d.placed = key, true, list, placed
+	case list != 0 && d.placed && d.list == 0 && d.name != "":
+		// A key of a list (a twin's own key followed by one '*', or a
+		// literal key beside a twin: unboundLitKeys), in a map an
+		// unbound key the schema places named first (#827 review 3): the
+		// map takes the list's name, so that list's check reads it by
+		// its own key and the bound node above by its own (otherList),
+		// as when the list's key saves first.
+		d.name, d.list, d.placed = key, list, false
+	case placed && d.list != 0 && d.name != "":
 		// An unbound key the schema places ("{{ n }}*" at a key leaf),
-		// in a map a literal key beside a twin named first (#827 review
-		// 2): the map takes the name the bound node above reads it by,
-		// the twin's check reading it by its own key (otherList).
-		d.name, d.list, d.placed = key, 0, true
+		// in a map a key of a list named first (#827 review 3): the map
+		// keeps that name, the bound node above reading it by its own
+		// key (otherList), as noteDynKeys does for "{{ n }}".
 	default:
 		d.name = ""
 	}
@@ -583,7 +586,8 @@ func (r *Runtime) withStarKey(group *compiler.CompiledGroup, segs []string, lits
 // The map such a segment makes a key in is then the list's entries,
 // read and counted as such (noteDynKeys). Where two bound groups place a
 // segment at different keys, which is meant can't be known, and nothing
-// is placed.
+// is placed; but a place through another entry of a bound group's list
+// yields to one matched down from a bound path above (ownPlaces, #827).
 //
 // A segment placed beside a group bound to a list (the last case) is an
 // entry of that list, noted in yangLitLists (#827). Where that list is
@@ -635,13 +639,15 @@ func (r *Runtime) unboundLitPlaces(cg *compiler.CompiledGroup, segs []string) (m
 	type place struct {
 		leaf string
 		list uintptr // beside a group bound to this list, else 0
+		sib  bool    // through another entry of a bound group's list
 	}
 	places := map[int][]place{}
+	sib := false
 	add := func(seg int, leaf string) {
-		places[seg] = append(places[seg], place{leaf: leaf})
+		places[seg] = append(places[seg], place{leaf: leaf, sib: sib})
 	}
 	addBeside := func(seg int, leaf string, list uintptr) {
-		places[seg] = append(places[seg], place{leaf, list})
+		places[seg] = append(places[seg], place{leaf: leaf, list: list})
 	}
 	for _, b := range r.boundFullPaths() {
 		if b.template != tmpl {
@@ -665,6 +671,7 @@ func (r *Runtime) unboundLitPlaces(cg *compiler.CompiledGroup, segs []string) (m
 			// (top.ent.e2.sub.s0 beside top.ent.e1 or top.ent.{{ name }}):
 			// what is below the entry is matched down from the list's
 			// node, as below b's own (#812).
+			sib = true
 			keys := r.yangValidator.ListKeys(b.yang)
 			for j, k := range keys {
 				if i := len(bs) - len(keys) + j; !strings.Contains(segs[i], "{{") {
@@ -680,6 +687,7 @@ func (r *Runtime) unboundLitPlaces(cg *compiler.CompiledGroup, segs []string) (m
 				}
 				add(n-1, leaf)
 			}
+			sib = false
 			continue
 		}
 		if len(bs) != n {
@@ -717,6 +725,7 @@ func (r *Runtime) unboundLitPlaces(cg *compiler.CompiledGroup, segs []string) (m
 	var out map[int]string
 	var lists map[int]uintptr
 	for seg, ps := range places {
+		ps = ownPlaces(ps, func(p place) bool { return p.sib })
 		leaf, list, ok := ps[0].leaf, ps[0].list, true
 		var beside *place
 		for i := range ps {
@@ -843,7 +852,9 @@ func (r *Runtime) endsInTemplate(tmpl int, segs []string) func(i int) bool {
 // under which a top system.mport.1* holds sub.{{ x }}), matched down from
 // its node (yang.Validator.KeySegsBelow), a merging '_' left out (#808
 // review round 4). Where two bound groups would place a segment at
-// different keys, nothing is placed.
+// different keys, nothing is placed; but a place through another entry
+// of a bound group's list yields to one matched down from a bound path
+// above (ownPlaces, #827).
 func (r *Runtime) unboundDynKeys(cg *compiler.CompiledGroup, segs []string) map[int]string {
 	if r.yangValidator == nil || r.compiled == nil || len(segs) < 2 {
 		return nil
@@ -851,8 +862,7 @@ func (r *Runtime) unboundDynKeys(cg *compiler.CompiledGroup, segs []string) map[
 	tmpl := r.groupTemplates()[cg]
 	path, _, _, back := mergedBelow(segs, 0, nil)
 	ends := r.endsInTemplate(tmpl, path)
-	var out map[int]string
-	conflict := false
+	all := map[int][]dynPlace{}
 	for _, b := range r.boundFullPaths() {
 		if b.template != tmpl {
 			continue
@@ -861,12 +871,13 @@ func (r *Runtime) unboundDynKeys(cg *compiler.CompiledGroup, segs []string) map[
 		type placed struct {
 			seg  int
 			leaf string
+			sib  bool // through another entry of the list b binds
 		}
 		var keys []placed
 		below := func() {
 			for _, k := range r.yangValidator.KeySegsBelow(b.yang, path, len(b.path), ends) {
 				if !k.Lit {
-					keys = append(keys, placed{k.Seg, k.Leaf.Name})
+					keys = append(keys, placed{seg: k.Seg, leaf: k.Leaf.Name})
 				}
 			}
 		}
@@ -880,10 +891,13 @@ func (r *Runtime) unboundDynKeys(cg *compiler.CompiledGroup, segs []string) map[
 			lk := r.yangValidator.ListKeys(b.yang)
 			for j, k := range lk {
 				if i := len(b.path) - len(lk) + j; wholeVarSegRe.MatchString(path[i]) {
-					keys = append(keys, placed{i, k})
+					keys = append(keys, placed{seg: i, leaf: k})
 				}
 			}
 			below()
+			for j := range keys {
+				keys[j].sib = true
+			}
 		case len(b.path) < len(path) && sameVarPrefix(b.path, path) && len(r.yangValidator.ListKeys(b.yang)) == 0 && len(r.yangValidator.AboveKeySegs(b.yang, b.path)) == 0:
 			// Below a bound path with a variable segment that keys no
 			// list (top.{{ c }} bound to a container), the same variable
@@ -896,20 +910,51 @@ func (r *Runtime) unboundDynKeys(cg *compiler.CompiledGroup, segs []string) map[
 		}
 		for _, k := range keys {
 			seg := back[k.seg]
-			if prev, ok := out[seg]; ok {
-				conflict = conflict || prev != k.leaf
-				continue
-			}
-			if out == nil {
-				out = map[int]string{}
-			}
-			out[seg] = k.leaf
+			all[seg] = append(all[seg], dynPlace{k.leaf, k.sib})
 		}
 	}
-	if conflict {
-		return nil
+	var out map[int]string
+	for seg, ps := range all {
+		ps = ownPlaces(ps, func(p dynPlace) bool { return p.sib })
+		for _, p := range ps[1:] {
+			if p.leaf != ps[0].leaf {
+				return nil
+			}
+		}
+		if out == nil {
+			out = map[int]string{}
+		}
+		out[seg] = ps[0].leaf
 	}
 	return out
+}
+
+// dynPlace is a key leaf unboundDynKeys places a segment at, sib set when
+// it is placed through another entry of a bound group's list.
+type dynPlace struct {
+	leaf string
+	sib  bool
+}
+
+// ownPlaces is ps, the places a segment is placed at, without those
+// through another entry of a bound group's list (sib) when there are
+// others (#827 review 3): a bound path above the segment places it in its
+// own schema, where the bound node above reads the map, while through
+// an entry of another list at the same path (a twin's: system.mport.1.sub
+// beside system.mport.{{ k }} bound to twin/mport) its key leaf is the
+// twin's, which reads the map by its own key (otherList) once it saves
+// there. Before, the two places were a conflict and placed nothing.
+func ownPlaces[P any](ps []P, sib func(P) bool) []P {
+	var own []P
+	for _, p := range ps {
+		if !sib(p) {
+			own = append(own, p)
+		}
+	}
+	if len(own) == 0 {
+		return ps
+	}
+	return own
 }
 
 // nullMerged is segs as the output's keys follow them (walkKeys): a '_'
