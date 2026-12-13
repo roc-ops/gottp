@@ -4,12 +4,18 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+## [v0.5.2] - 2026-12-13
+
+Makes warnings visible instead of reading as passes, and adds a YANG viewer. The editor's Output pane splits Problems (blocking) from Notes (passed, worth a look). `gottp test` and the MCP `test` result count warnings, and `gottp test --strict` fails a run that has any. Allowlist v6 allows `mac_eui` only after `MAC` and `notequal` for a header line. A `column-in-vars` warning is placed in its own template's `<vars>`. `gottp yang tree` prints a module's tree as `pyang -f tree` does, and the editor shows it with the module source and links to the template's `yang=` bindings. Follow-ups are tracked in [#885](https://github.com/roc-ops/gottp/issues/885) to [#892](https://github.com/roc-ops/gottp/issues/892).
+
 ### Fixed
 
 - **Python TTP export: a `column-in-vars` warning is on the line of the template its variable belongs to, one per definition** ([#842](https://github.com/roc-ops/gottp/issues/842)). The line was the first definition of that name anywhere in the template, so a child `<template>`'s variable named like its parent's was placed on the parent's line, and a name two templates defined with a `column()` gave one warning. Each template's `<vars>` are now read as its own, as in Python TTP: the warning is on the definition in that template's `<vars>` (the later one, when a later `<vars>` redefines it), and each template's definition gets its own warning. A `<variables>` or `<v>` tag's warning, on line 0 before, is now on its definition's line too. A template whose tags the export can't read as Python TTP does (a tag never closed, which gottp compiles) keeps the old placement, so no warning is lost. Other exports are unchanged.
+
 ### Changed
 
 - **Editor: the Output pane splits Problems (blocking) from Notes (passed, worth a look)** ([#867](https://github.com/roc-ops/gottp/issues/867)). One tested rule decides the tab, whether a row blocks the parser (it fails a gate, or blocks Save and approve), never its colour (`blocks` in `editor/js/problems.js`). Problems: compile errors, samples that don't parse, gate 1 and gate 2 failures, YANG errors and warnings, differences from the approved output and Generate's failures. Notes: gate 1's warnings (an allowlist breach of a human-made or human-edited template), macro warnings, the sample guard's findings, the schema note and unmatched lines. So a human-made template with an allowlist breach (a `<macro>`, say) now shows 0 problems and 1 note; the same template marked `generator: model` still shows the breach as a problem. Each tab has its own count (the Notes badge is neutral), the status bar reads "No problems, N notes", and a passing verdict with gate 1 warnings ends ", N notes". The rows, their wavy markers and jumps are unchanged.
+
 ### Added
 
 - **A read-only YANG viewer: `gottp yang tree` and the editor's YANG viewer** ([#870](https://github.com/roc-ops/gottp/issues/870)). `gottp yang tree <module file> | <module>[@<revision>] [--path <schema path>]` prints a module's RFC 8340 tree, the same text as `pyang -f tree` (pinned by golden tests against pyang 2.7.1; long lines aren't wrapped, deviations aren't applied, and `--path` keeps an augment section only when the path starts with its target); `--format json` adds each node's details. In the editor, **View** on a YANG module (Context panel), on a library's `yang/` module, a parser's schema or a binding's module opens a viewer with a collapsible, searchable Tree tab with each node's details, a highlighted read-only Source tab a node jumps to, and the plain text; a node a template group binds is marked and links to that group's line: the engine resolves each `yang` attribute as the template's check does, over the same modules (a library parser's gate 2 modules, with gate 2's rule that a binding names the module itself, never its prefix or no module; else the YANG modules list), so a path the check refuses links to nothing. **Show in source** opens the revision the tree was built from, and a typedef's default and units are shown, marked as the type's. A module named without a revision is the latest across the folders, and an import's `revision-date` is honoured. It runs in the WebAssembly engine, with no server.
@@ -874,7 +880,8 @@ This release makes GoTTP's matching and results follow Python TTP 0.10.1 much mo
 - **Parent span bookkeeping.** Parent-to-match index lists are stored as `{lo, hi}` ranges, cutting allocations on the same input from 4.32M to 1.28M (−70%) and 426 MB to 164 MB (−62%).
 - **Dynamic path resolution.** The `{{ variable }}` regex is compiled once instead of on every call, and substitution no longer compiles a regex per placeholder. This affects every template with a named group.
 
-[Unreleased]: https://github.com/roc-ops/gottp/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/roc-ops/gottp/compare/v0.5.2...HEAD
+[v0.5.2]: https://github.com/roc-ops/gottp/compare/v0.5.1...v0.5.2
 [v0.5.1]: https://github.com/roc-ops/gottp/compare/v0.5.0...v0.5.1
 [v0.5.0]: https://github.com/roc-ops/gottp/compare/v0.4.2...v0.5.0
 [v0.4.2]: https://github.com/roc-ops/gottp/compare/v0.4.1...v0.4.2
