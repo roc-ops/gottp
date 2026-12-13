@@ -1,6 +1,6 @@
 /**
- * Problems: what the Output pane's Problems tab lists, and where each one is
- * in the output.
+ * Problems: what the Output pane's Problems and Notes tabs list, and where
+ * each one is in the output. blocks (KIND_BLOCKS) says which tab.
  *
  * collectProblems gathers YANG errors and warnings, compile errors, macro
  * warnings, unmatched input lines and, with a library open, the engine's
@@ -279,6 +279,66 @@
             .map((p, i) => ({ p, i }))
             .sort((a, b) => (SEVERITY_ORDER[a.p.severity] - SEVERITY_ORDER[b.p.severity]) || (a.i - b.i))
             .map(x => x.p);
+    }
+
+    /**
+     * The Output pane lists each row in one of two tabs (#867), by one
+     * rule: whether it blocks the parser (fails a gate, or blocks Save and
+     * approve), never by its colour.
+     *
+     * - Problems (blocks):
+     *   - compile: the template doesn't compile.
+     *   - sample: another sample of the input didn't parse.
+     *   - library, error: the engine's failures (gate 1, gate 2, engine).
+     *   - yang, error or warning: both fail gate 2.
+     *   - diff: a difference from the approved output blocks approval.
+     *   - generate: the Generate panel's candidate failed a gate.
+     * - Notes (passed, worth a look):
+     *   - library, warning: gate 1's warnings (Gate1Result.Warnings, e.g.
+     *     an allowlist breach of a human-made or human-edited template;
+     *     a model-made one's breach is a failure, so a problem).
+     *   - macro: a compile warning about a macro, which fails no gate.
+     *   - guard: the sample guard's findings (they block exports only).
+     *   - unmatched: lines no group matched. With a library open, gate 1's
+     *     unmatched-line failure reports them as a problem.
+     *   - library-note: the verdict's schema note (no gate 2 runs).
+     *
+     * KIND_BLOCKS is the rule's table: true or false for the whole kind,
+     * or by severity. A kind not in it blocks, so a new kind is never
+     * hidden among the notes.
+     */
+    const KIND_BLOCKS = Object.freeze({
+        compile: true,
+        sample: true,
+        library: Object.freeze({ error: true, warning: false }),
+        yang: true,
+        diff: true,
+        generate: true,
+        macro: false,
+        guard: false,
+        unmatched: false,
+        'library-note': false,
+    });
+
+    /** blocks says whether a problem goes in the Problems tab (true) or in Notes (false): KIND_BLOCKS. */
+    function blocks(p) {
+        const rule = p ? KIND_BLOCKS[p.kind] : undefined;
+        if (typeof rule === 'boolean') {
+            return rule;
+        }
+        if (rule && typeof rule[p.severity] === 'boolean') {
+            return rule[p.severity];
+        }
+        return true;
+    }
+
+    /** splitProblems splits collectProblems' rows by blocks, each tab in their order. */
+    function splitProblems(all) {
+        const out = { problems: [], notes: [] };
+        for (const p of all || []) {
+            (blocks(p) ? out.problems : out.notes).push(p);
+        }
+        return out;
     }
 
     /** The number of problems of each severity. */
@@ -826,6 +886,9 @@
         pointerTokens,
         scanJSONPointers,
         collectProblems,
+        KIND_BLOCKS,
+        blocks,
+        splitProblems,
         unmatchedLines,
         problemCounts,
         problemLocation,
