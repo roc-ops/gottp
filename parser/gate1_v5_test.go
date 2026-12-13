@@ -127,3 +127,20 @@ func TestAllowlistV5IsV4PlusColumn(t *testing.T) {
 		t.Errorf("v5 is more than v4 plus column:\n%+v\n%+v", &w, v4)
 	}
 }
+
+// TestGate1ColumnHeaderWithPipe (#844): column() whose header holds "|"
+// is dropped (the "|" splits the chain), and gate 1 reports the compile
+// warning that says so as a compile failure, which the editor shows.
+func TestGate1ColumnHeaderWithPipe(t *testing.T) {
+	tmpl := "<group name=\"r*\">\n{{ port }} {{ rx | column(\"Rx|Tx\") }}\n</group>\n"
+	res := gate1(t, humanMade, tmpl, map[string]string{"s1": "Port  Rx|Tx\neth0  12\n"})
+	found := false
+	for _, f := range wantFail(t, res, parser.RuleCompile) {
+		if strings.Contains(f.Message, `column() is dropped because its header contains "|"`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no compile failure names the dropped column():\n%s", describe(res.Failures))
+	}
+}

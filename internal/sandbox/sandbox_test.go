@@ -61,3 +61,21 @@ func TestEnabledPolicyRefusesEverything(t *testing.T) {
 		t.Errorf("zero Check = %v", err)
 	}
 }
+
+// TestSkipPolicyReadsNoEnvironment: under Skip (the Python TTP export's
+// no-I/O mode) Getenv reads no variable and returns "", as the other
+// hooks refuse; it doesn't report a skipped read either (#845).
+func TestSkipPolicyReadsNoEnvironment(t *testing.T) {
+	t.Setenv("GOTTP_SANDBOX_TEST", "value")
+	var skipped []string
+	skip := Policy{Skip: func(what string) { skipped = append(skipped, what) }}.For("TTP_TEMPLATES_DIR")
+	if got := skip.Getenv("GOTTP_SANDBOX_TEST"); got != "" {
+		t.Errorf("Skip Getenv = %q, want empty", got)
+	}
+	if _, err := skip.ReadFile(filepath.Join(t.TempDir(), "f.txt")); !errors.Is(err, ErrDisallowed) {
+		t.Errorf("Skip ReadFile = %v, want a refusal", err)
+	}
+	if len(skipped) != 0 {
+		t.Errorf("Skip called for %q; only Skipping reports a skipped read", skipped)
+	}
+}
