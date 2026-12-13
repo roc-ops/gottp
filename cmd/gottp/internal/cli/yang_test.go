@@ -89,6 +89,41 @@ func TestYANGTreeByNameFromLibraryAndYANGDir(t *testing.T) {
 	}
 }
 
+// A name alone takes the latest revision in any folder, not the first
+// folder's; an import's revision-date takes that revision (#870).
+func TestYANGTreeRevisionAcrossFolders(t *testing.T) {
+	root := newLibrary(t)
+	copyTreeModules(t, filepath.Join(root, "yang"), "ex-tree@2025-02-01.yang", "ex-tree-sub@2025-02-01.yang")
+	// An older ex-tree-types, without the grouping ex-tree uses, in the
+	// library's folder (searched first); the latest in --yang-dir.
+	old := strings.Replace(treeFile(t, "ex-tree-types@2025-01-01.yang"), "grouping", "grouping-gone", 1)
+	if err := os.WriteFile(filepath.Join(root, "yang", "ex-tree-types@2024-01-01.yang"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	extra := filepath.Join(t.TempDir(), "std")
+	copyTreeModules(t, extra, "ex-tree-types@2025-01-01.yang")
+	if r := run(t, root, "yang", "tree", "--yang-dir", extra, "ex-tree"); r.code != 0 || r.stdout != treeFile(t, "ex-tree.tree") {
+		t.Fatalf("yang tree ex-tree (latest ex-tree-types): %+v", r)
+	}
+
+	// ex-tree-shapes imports ex-tree-base revision-date 2025-01-01; a later
+	// ex-tree-base without the notification it augments must not be used.
+	dir := t.TempDir()
+	copyTreeModules(t, dir, "ex-tree-shapes@2025-03-01.yang", "ex-tree-shapes-a@2025-03-01.yang",
+		"ex-tree-shapes-b@2025-03-01.yang", "ex-tree-shapes-c@2025-03-01.yang", "ex-tree-base@2025-01-01.yang")
+	later := strings.Replace(treeFile(t, "ex-tree-base@2025-03-01.yang"), "notification alarm", "notification alarm-gone", 1)
+	if err := os.WriteFile(filepath.Join(dir, "ex-tree-base@2025-03-01.yang"), []byte(later), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, dir, "yang", "tree", "ex-tree-shapes@2025-03-01.yang"); r.code != 0 || r.stdout != treeFile(t, "ex-tree-shapes.tree") {
+		t.Fatalf("yang tree ex-tree-shapes (import revision-date): %+v", r)
+	}
+	// The module named on the command line: the latest across folders too.
+	if r := run(t, dir, "yang", "tree", "--yang-dir", dir, "ex-tree-base"); r.code != 0 || !strings.Contains(r.stdout, "alarm-gone") {
+		t.Fatalf("yang tree ex-tree-base (latest): %+v", r)
+	}
+}
+
 func TestYANGTreeOfAParserSchema(t *testing.T) {
 	root := newLibrary(t)
 	schema := filepath.Join(t.TempDir(), "schema.yang")

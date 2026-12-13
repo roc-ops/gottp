@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -33,6 +34,10 @@ type Tree struct {
 	// RPCs and Notifications are the module's rpcs and notifications.
 	RPCs          []*TreeNode `json:"rpcs,omitempty"`
 	Notifications []*TreeNode `json:"notifications,omitempty"`
+	// Prefixes maps the prefixes the module's text uses to their modules:
+	// its own (a submodule's belongs-to prefix) and its imports'. The
+	// editor reads a template's yang="<prefix>:<path>" with them.
+	Prefixes map[string]string `json:"prefixes,omitempty"`
 }
 
 // TreeAugment is an augment of another module's node.
@@ -55,9 +60,11 @@ type TreeNode struct {
 	Kind string `json:"kind"`
 	// Status is "deprecated" or "obsolete"; empty for current.
 	Status string `json:"status,omitempty"`
-	// Config is the RFC 8340 flags: "rw" (configuration), "ro" (state, an
-	// output or a notification's node), "-w" (an input's), "-x" (an rpc or
-	// action), "-n" (a notification); empty for a case.
+	// Config is the RFC 8340 flags, as pyang gives them: "rw"
+	// (configuration), "ro" (state, an output's or a top-level
+	// notification's node), "-w" (an input's), "-x" (an rpc or action), "-n"
+	// (a notification); empty for a case and for the nodes of a notification
+	// inside a data node (pyang prints "+--" with no flags for them).
 	Config string `json:"config,omitempty"`
 	// Type is the type as the tree shows it: the type statement's argument
 	// as written, "-> <path>" for a leafref, "<anydata>" or "<anyxml>".
@@ -72,17 +79,26 @@ type TreeNode struct {
 	Presence   string   `json:"presence,omitempty"`
 	IfFeatures []string `json:"if_features,omitempty"`
 	// The node's limits and other properties, as the module states them.
-	Range       string   `json:"range,omitempty"`
-	Length      string   `json:"length,omitempty"`
-	Patterns    []string `json:"patterns,omitempty"`
-	Enums       []string `json:"enums,omitempty"`
-	MinElements uint64   `json:"min_elements,omitempty"`
-	MaxElements string   `json:"max_elements,omitempty"`
-	OrderedBy   string   `json:"ordered_by,omitempty"`
-	Unique      []string `json:"unique,omitempty"`
-	When        []string `json:"when,omitempty"`
-	Must        []string `json:"must,omitempty"`
-	Default     string   `json:"default,omitempty"`
+	Range    string   `json:"range,omitempty"`
+	Length   string   `json:"length,omitempty"`
+	Patterns []string `json:"patterns,omitempty"`
+	// InvertMatchPatterns are the patterns with "modifier invert-match":
+	// a value must not match them.
+	InvertMatchPatterns []string `json:"invert_match_patterns,omitempty"`
+	Enums               []string `json:"enums,omitempty"`
+	Bits                []string `json:"bits,omitempty"`
+	MinElements         uint64   `json:"min_elements,omitempty"`
+	MaxElements         string   `json:"max_elements,omitempty"`
+	OrderedBy           string   `json:"ordered_by,omitempty"`
+	Unique              []string `json:"unique,omitempty"`
+	When                []string `json:"when,omitempty"`
+	// InheritedWhen are the when conditions of the uses and augment
+	// statements that added the node: it exists only when they hold too.
+	InheritedWhen []string `json:"inherited_when,omitempty"`
+	Must          []string `json:"must,omitempty"`
+	// Default is a leaf's or choice's default, or a leaf-list's defaults,
+	// refines applied.
+	Default     []string `json:"default,omitempty"`
 	Units       string   `json:"units,omitempty"`
 	Description string   `json:"description,omitempty"`
 	// File and Line say where the node's statement is: the name the
@@ -100,10 +116,12 @@ type TreeNode struct {
 
 // BuildTree builds the tree of the module (or submodule) in main. lookup
 // finds the text of the modules and submodules it imports and includes,
-// and theirs, by name; for a submodule, also the module it belongs to.
+// and theirs, by name and, when the import or include gives one, revision
+// (else it should give the latest); for a submodule, also the module it
+// belongs to.
 // Only the modules main needs are loaded, so the tree shows what pyang's
 // shows for main alone: no other module's augments.
-func BuildTree(main Source, lookup func(name string) (Source, bool)) (*Tree, error) {
+func BuildTree(main Source, lookup func(name, revision string) (Source, bool)) (*Tree, error) {
 	stmts, err := yang.Parse(main.Content, main.Name)
 	if err != nil {
 		return nil, fmt.Errorf("%s doesn't parse as YANG: %w", main.Name, err)
@@ -128,7 +146,11 @@ func BuildTree(main Source, lookup func(name string) (Source, bool)) (*Tree, err
 				continue
 			}
 			loaded[name] = true
-			src, ok := lookup(name)
+			rev := ""
+			if r := subStmt(sub, "revision-date"); r != nil {
+				rev = r.Argument
+			}
+			src, ok := lookup(name, rev)
 			if !ok {
 				missing = append(missing, name)
 				continue
@@ -158,9 +180,19 @@ func BuildTree(main Source, lookup func(name string) (Source, bool)) (*Tree, err
 	return ms.tree(top.Keyword, top.Argument)
 }
 
+// cfg is a node's config as pyang works it out (its i_config): true,
+// false, or none for the nodes of an rpc, action or notification.
+type cfg int8
+
+const (
+	cfgNone cfg = iota
+	cfgTrue
+	cfgFalse
+)
+
 // tree builds the Tree of module (or submodule) name of ms.
 func (ms *ModuleSet) tree(keyword, name string) (*Tree, error) {
-	b := &treeBuilder{ms: ms, v: NewValidator(ms)}
+	b := &treeBuilder{ms: ms, v: NewValidator(ms), usesDone: map[*yang.Entry]map[*yang.Uses]bool{}, augCtx: map[*yang.Entry]walkCtx{}, augRank: map[*yang.Augment]int{}, mention: map[string]int{}}
 	t := &Tree{Keyword: keyword, Module: name}
 	var root *yang.Entry
 	var mod *yang.Module
@@ -172,10 +204,15 @@ func (ms *ModuleSet) tree(keyword, name string) (*Tree, error) {
 		if mod.BelongsTo != nil {
 			t.BelongsTo = mod.BelongsTo.Name
 		}
-		// A submodule's nodes are its module's: its own entry (goyang
-		// builds one for any module node) holds just them.
-		root = yang.ToEntry(mod)
+		// A submodule's tree is pyang's: its module's nodes that it and
+		// the submodules it includes define, with their augments applied
+		// (and no others').
 		b.modName = t.BelongsTo
+		var ok bool
+		if root, ok = ms.GetSchema(t.BelongsTo); !ok {
+			return nil, fmt.Errorf("submodule %s: module %s has no schema", name, t.BelongsTo)
+		}
+		b.sub = mod
 	} else {
 		var ok bool
 		mod, ok = ms.GetModule(name)
@@ -191,18 +228,18 @@ func (ms *ModuleSet) tree(keyword, name string) (*Tree, error) {
 	if errs := root.GetErrors(); len(errs) > 0 {
 		return nil, fmt.Errorf("module %s: %w", name, errors.Join(errs...))
 	}
-	for _, c := range b.children(root) {
-		switch {
-		case c.e.RPC != nil:
-			t.RPCs = append(t.RPCs, b.node(c, "rpc", "", root))
-		case c.e.Kind == yang.NotificationEntry:
-			t.Notifications = append(t.Notifications, b.node(c, "notification", "", root))
-		default:
-			t.Data = append(t.Data, b.node(c, "data", b.modName+":", root))
+	t.Prefixes = map[string]string{}
+	switch {
+	case mod.Prefix != nil:
+		t.Prefixes[mod.Prefix.Name] = b.modName
+	case mod.BelongsTo != nil && mod.BelongsTo.Prefix != nil:
+		t.Prefixes[mod.BelongsTo.Prefix.Name] = b.modName
+	}
+	for _, im := range mod.Import {
+		if im.Prefix != nil {
+			t.Prefixes[im.Prefix.Name] = im.Name
 		}
 	}
-	// Augments of other modules' nodes, the module's and its included
-	// submodules', in their order.
 	// The includes the text states (gottp links a submodule to its module
 	// and sibling submodules with includes of its own: linkSubmoduleScopes).
 	mods := []*yang.Module{mod}
@@ -212,10 +249,29 @@ func (ms *ModuleSet) tree(keyword, name string) (*Tree, error) {
 			mods = append(mods, inc.Module)
 		}
 	}
-	own := map[string]bool{}
-	for _, m := range mods {
-		own[m.Name] = true
+	own := includedUnits(mod)
+	b.own = own
+	b.rankAugments(mod, own)
+	// Top-level data nodes are configuration (pyang walks them with
+	// config true); node gives an rpc or notification none.
+	for _, c := range b.children(root) {
+		switch {
+		case c.e.RPC != nil:
+			if n := b.node(c, "rpc", "", root, cfgTrue); n != nil {
+				t.RPCs = append(t.RPCs, n)
+			}
+		case c.e.Kind == yang.NotificationEntry:
+			if n := b.node(c, "notification", "", root, cfgTrue); n != nil {
+				t.Notifications = append(t.Notifications, n)
+			}
+		default:
+			if n := b.node(c, "data", b.modName+":", root, cfgTrue); n != nil {
+				t.Data = append(t.Data, n)
+			}
+		}
 	}
+	// Augments of other modules' nodes, the module's and its included
+	// submodules', in their order.
 	for _, m := range mods {
 		for _, a := range m.Augment {
 			// goyang links a submodule's scope to its module's: keep the
@@ -246,17 +302,104 @@ func (ms *ModuleSet) tree(keyword, name string) (*Tree, error) {
 					binding = tb + "/"
 				}
 			}
-			b.walk(a, a.Statement(), func(n string, feats []string) {
+			// The augment's nodes take the target's config (pyang's
+			// v_inherit_properties on each node an augment adds).
+			inherited := b.cfgOf(target, 0)
+			var adds []child
+			var uaugs []usesAugment
+			b.walk(a, a.Statement(), walkCtx{}, func(n string, ctx walkCtx) {
 				if ce := target.Dir[n]; ce != nil {
-					ta.Nodes = append(ta.Nodes, b.node(child{e: ce, aug: a.Statement(), feats: feats}, mode, binding, target))
+					adds = append(adds, child{e: ce, aug: a.Statement(), ctx: ctx})
 				}
-			})
+			}, func(u *yang.Uses, ctx walkCtx) { uaugs = append(uaugs, usesAugment{u, ctx}) })
+			for _, ua := range uaugs {
+				b.applyUsesAugment(target, ua.u, ua.ctx)
+			}
+			for _, c := range adds {
+				if n := b.node(c, mode, binding, target, inherited); n != nil {
+					ta.Nodes = append(ta.Nodes, n)
+				}
+			}
 			if len(ta.Nodes) > 0 {
 				t.Augments = append(t.Augments, ta)
 			}
 		}
 	}
 	return t, nil
+}
+
+// includedUnits returns the names of mod and of the submodules its text
+// includes, and theirs, in turn.
+func includedUnits(mod *yang.Module) map[string]bool {
+	own := map[string]bool{}
+	var visit func(m *yang.Module)
+	visit = func(m *yang.Module) {
+		if own[m.Name] {
+			return
+		}
+		own[m.Name] = true
+		stated := subArgs(m.Statement(), "include")
+		for _, inc := range m.Include {
+			if inc.Module != nil && containsString(stated, inc.Name) {
+				visit(inc.Module)
+			}
+		}
+	}
+	visit(mod)
+	return own
+}
+
+// rankAugments fills augRank and mention for the augments of mod and of
+// the submodules it includes (own names them all).
+func (b *treeBuilder) rankAugments(mod *yang.Module, own map[string]bool) {
+	rank := 0
+	visited := map[string]bool{}
+	var visit func(m *yang.Module)
+	visit = func(m *yang.Module) {
+		if visited[m.Name] {
+			return
+		}
+		visited[m.Name] = true
+		stated := subArgs(m.Statement(), "include")
+		for _, inc := range m.Include {
+			if inc.Module != nil && containsString(stated, inc.Name) && own[inc.Module.Name] {
+				visit(inc.Module)
+			}
+		}
+		for _, a := range m.Augment {
+			if r := yang.RootNode(a); r == nil || !own[r.Name] {
+				continue
+			}
+			rank++
+			b.augRank[a] = rank
+			steps := pathSteps(a.Name)
+			for k := 1; k <= len(steps); k++ {
+				b.note(strings.Join(steps[:k], "/"), rank)
+			}
+		}
+	}
+	visit(mod)
+}
+
+// note records rank as a mention of the node at path when it is the first.
+func (b *treeBuilder) note(path string, rank int) {
+	if r, ok := b.mention[path]; !ok || rank < r {
+		b.mention[path] = rank
+	}
+}
+
+// schemaPath returns e's schema node names from its module down, joined by
+// "/" (choices, cases, input and output included, as augment paths name
+// them).
+func schemaPath(e *yang.Entry) string {
+	var names []string
+	for ; e != nil && e.Parent != nil; e = e.Parent {
+		names = append(names, e.Name)
+	}
+	for i, j := 0, len(names)-1; i < j; i, j = i+1, j-1 {
+		names[i], names[j] = names[j], names[i]
+	}
+	return strings.Join(names, "/")
 }
 
 // augmentTarget finds the entry augment a of root's module targets.
@@ -282,6 +425,12 @@ func (ms *ModuleSet) augmentTarget(root *yang.Entry, a *yang.Augment) *yang.Entr
 			e = r
 		}
 	}
+	return descend(e, steps)
+}
+
+// descend follows the schema node names steps (prefixes cut) down from e,
+// into an rpc's or action's input and output too.
+func descend(e *yang.Entry, steps []string) *yang.Entry {
 	for _, s := range steps {
 		if _, n, ok := strings.Cut(s, ":"); ok {
 			s = n
@@ -308,14 +457,53 @@ type treeBuilder struct {
 	v  *Validator
 	// modName is the module whose tree it is (a submodule's module).
 	modName string
+	// usesDone holds, per entry, the uses whose augment was applied under
+	// it; augCtx the walkCtx of the entries applyUsesAugment adds to
+	// Augmented.
+	usesDone map[*yang.Entry]map[*yang.Uses]bool
+	augCtx   map[*yang.Entry]walkCtx
+	// augRank orders the module's augments as pyang applies them: its
+	// included submodules' (in include order, depth first), then its own,
+	// each in statement order. mention holds, per schema node path (names
+	// joined by "/"), the first rank whose augment adds that node or names
+	// it on its target path: pyang places a node an augment's path names
+	// before it exists where that augment would add it.
+	augRank map[*yang.Augment]int
+	mention map[string]int
+	// sub is the submodule whose tree it is (nil for a module); own holds
+	// the names of the module or submodule and of the submodules it
+	// includes.
+	sub *yang.Module
+	own map[string]bool
 }
 
-// child is a child entry and, when an augment added it, the augment;
-// feats are the if-features of the uses statements that added it.
+// walkCtx is what the uses and augment statements on the way to a node
+// give it: their if-features (RFC 7950 7.21.2: a uses' if-feature applies
+// to every node it adds) and their when conditions.
+type walkCtx struct {
+	feats, whens []string
+}
+
+// with returns c plus s's if-features and when.
+func (c walkCtx) with(s *yang.Statement) walkCtx {
+	return walkCtx{
+		feats: append(append([]string(nil), c.feats...), subArgs(s, "if-feature")...),
+		whens: append(append([]string(nil), c.whens...), subArgs(s, "when")...),
+	}
+}
+
+// child is a child entry and, when an augment added it, the augment.
 type child struct {
-	e     *yang.Entry
-	aug   *yang.Statement
-	feats []string
+	e   *yang.Entry
+	aug *yang.Statement
+	ctx walkCtx
+}
+
+// usesAugment is a uses' augment (RFC 7950 7.17: it augments a node the
+// uses adds) and the walkCtx of the uses.
+type usesAugment struct {
+	u   *yang.Uses
+	ctx walkCtx
 }
 
 // dataKeywords are the statements that add a node to the tree.
@@ -327,38 +515,120 @@ var dataKeywords = map[string]bool{
 
 // walk calls add with the name of each node statement s (of AST node n)
 // adds, in their order: a uses adds its grouping's (in place), an include
-// its submodule's. feats are the if-features of the uses statements on the
-// way to the node (RFC 7950 7.21.2: a uses' if-feature applies to every
-// node it adds).
-func (b *treeBuilder) walk(n yang.Node, s *yang.Statement, add func(name string, feats []string)) {
-	b.walkDepth(n, s, add, nil, 0)
+// its submodule's. usesAug, when not nil, is called with each uses that
+// has an augment.
+func (b *treeBuilder) walk(n yang.Node, s *yang.Statement, ctx walkCtx, add func(string, walkCtx), usesAug func(*yang.Uses, walkCtx)) {
+	b.walkDepth(n, s, ctx, add, usesAug, 0)
 }
 
-func (b *treeBuilder) walkDepth(n yang.Node, s *yang.Statement, add func(string, []string), feats []string, depth int) {
+func (b *treeBuilder) walkDepth(n yang.Node, s *yang.Statement, ctx walkCtx, add func(string, walkCtx), usesAug func(*yang.Uses, walkCtx), depth int) {
 	if s == nil || depth > 64 {
 		return
 	}
 	for _, sub := range s.SubStatements() {
 		switch {
 		case dataKeywords[sub.Keyword]:
-			add(sub.Argument, feats)
+			add(sub.Argument, ctx)
 		case sub.Keyword == "input" || sub.Keyword == "output":
-			add(sub.Keyword, feats)
+			add(sub.Keyword, ctx)
 		case sub.Keyword == "uses":
+			inner := ctx.with(sub)
 			if g := yang.FindGrouping(n, sub.Argument, map[string]bool{}); g != nil {
-				f := append(append([]string(nil), feats...), subArgs(sub, "if-feature")...)
-				b.walkDepth(g, g.Statement(), add, f, depth+1)
+				b.walkDepth(g, g.Statement(), inner, add, usesAug, depth+1)
+			}
+			if usesAug != nil {
+				if u := usesNode(n, sub); u != nil && u.Augment != nil {
+					usesAug(u, inner)
+				}
 			}
 		case sub.Keyword == "include":
 			if m, ok := n.(*yang.Module); ok {
 				for _, inc := range m.Include {
 					if inc.Name == sub.Argument && inc.Module != nil {
-						b.walkDepth(inc.Module, inc.Module.Statement(), add, feats, depth+1)
+						b.walkDepth(inc.Module, inc.Module.Statement(), ctx, add, usesAug, depth+1)
 					}
 				}
 			}
 		}
 	}
+}
+
+// usesNode returns the uses of AST node n whose statement is s.
+func usesNode(n yang.Node, s *yang.Statement) *yang.Uses {
+	v := reflect.ValueOf(n)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		return nil
+	}
+	f := v.Elem().FieldByName("Uses")
+	if !f.IsValid() {
+		return nil
+	}
+	us, ok := f.Interface().([]*yang.Uses)
+	if !ok {
+		return nil
+	}
+	for _, u := range us {
+		if u != nil && u.Statement() == s {
+			return u
+		}
+	}
+	return nil
+}
+
+// applyUsesAugment adds the nodes of u's augment to its target, a node u
+// adds under e (goyang applies only a module's own augments). The nodes
+// are copies, as a grouping's uses (and so its augment) can be used in
+// several places.
+func (b *treeBuilder) applyUsesAugment(e *yang.Entry, u *yang.Uses, ctx walkCtx) {
+	if b.usesDone[e] == nil {
+		b.usesDone[e] = map[*yang.Uses]bool{}
+	}
+	if b.usesDone[e][u] {
+		return
+	}
+	b.usesDone[e][u] = true
+	target := descend(e, pathSteps(u.Augment.Name))
+	if target == nil {
+		return
+	}
+	ae := yang.ToEntry(u.Augment)
+	if ae == nil || len(ae.Errors) > 0 {
+		return
+	}
+	cp := dupEntry(ae, target, 0)
+	for name, ce := range cp.Dir {
+		if target.Dir == nil {
+			target.Dir = map[string]*yang.Entry{}
+		}
+		if _, ok := target.Dir[name]; !ok {
+			ce.Parent = target
+			target.Dir[name] = ce
+		}
+	}
+	target.Augmented = append(target.Augmented, cp)
+	b.augCtx[cp] = ctx
+}
+
+// dupEntry returns a copy of e and its children under parent.
+func dupEntry(e, parent *yang.Entry, depth int) *yang.Entry {
+	if e == nil || depth > 64 {
+		return e
+	}
+	c := *e
+	c.Parent = parent
+	if e.Dir != nil {
+		c.Dir = make(map[string]*yang.Entry, len(e.Dir))
+		for k, v := range e.Dir {
+			c.Dir[k] = dupEntry(v, &c, depth+1)
+		}
+	}
+	if e.RPC != nil {
+		r := *e.RPC
+		r.Input = dupEntry(e.RPC.Input, &c, depth+1)
+		r.Output = dupEntry(e.RPC.Output, &c, depth+1)
+		c.RPC = &r
+	}
+	return &c
 }
 
 // children returns e's children in the module's order (RFC 7950 7.13: a
@@ -376,33 +646,71 @@ func (b *treeBuilder) children(e *yang.Entry) []child {
 		}
 		return out
 	}
-	if len(e.Dir) == 0 {
-		return nil
-	}
 	seen := map[string]bool{}
 	var out []child
-	collect := func(aug *yang.Statement) func(string, []string) {
-		return func(name string, feats []string) {
+	collect := func(aug *yang.Statement) func(string, walkCtx) {
+		return func(name string, ctx walkCtx) {
 			if seen[name] {
 				return
 			}
 			if ce := e.Dir[name]; ce != nil {
 				seen[name] = true
-				out = append(out, child{e: ce, aug: aug, feats: feats})
+				out = append(out, child{e: ce, aug: aug, ctx: ctx})
 			}
 		}
 	}
-	if e.Node != nil {
-		b.walk(e.Node, e.Node.Statement(), collect(nil))
+	var uaugs []usesAugment
+	ua := func(u *yang.Uses, ctx walkCtx) { uaugs = append(uaugs, usesAugment{u, ctx}) }
+	switch {
+	case b.sub != nil && e.Parent == nil:
+		b.walk(b.sub, b.sub.Statement(), walkCtx{}, collect(nil), ua)
+	case e.Node != nil:
+		b.walk(e.Node, e.Node.Statement(), walkCtx{}, collect(nil), ua)
 	}
+	// The augments' nodes, in pyang's order: by the rank of the augment
+	// that adds a node, or of an earlier augment whose path names it.
+	augs := make([]*yang.Entry, 0, len(e.Augmented))
 	for _, a := range e.Augmented {
-		if a != nil && a.Node != nil {
-			b.walk(a.Node, a.Node.Statement(), collect(a.Node.Statement()))
+		if a != nil && a.Node != nil && b.shows(a) {
+			augs = append(augs, a)
 		}
+	}
+	sort.SliceStable(augs, func(i, j int) bool { return b.rankOf(augs[i]) < b.rankOf(augs[j]) })
+	nOwn := len(out)
+	for _, a := range augs {
+		b.walk(a.Node, a.Node.Statement(), b.augCtx[a], collect(a.Node.Statement()), ua)
+	}
+	if len(b.mention) > 0 && len(out) > nOwn+1 {
+		base := schemaPath(e)
+		if base != "" {
+			base += "/"
+		}
+		ranks := map[*yang.Entry]int{}
+		for _, a := range augs {
+			r := b.rankOf(a)
+			for name := range a.Dir {
+				k := r
+				if m, ok := b.mention[base+name]; ok && m < k {
+					k = m
+				}
+				if ce := e.Dir[name]; ce != nil {
+					ranks[ce] = k
+				}
+			}
+		}
+		added := out[nOwn:]
+		sort.SliceStable(added, func(i, j int) bool { return ranks[added[i].e] < ranks[added[j].e] })
+	}
+	// A uses' augment adds to a node below e: apply it before that node's
+	// children are listed.
+	for _, u := range uaugs {
+		b.applyUsesAugment(e, u.u, u.ctx)
 	}
 	var rest []string
 	for name := range e.Dir {
-		if !seen[name] {
+		// A submodule's tree has none of the nodes its module's other
+		// submodules add.
+		if !seen[name] && (b.sub == nil || e.Parent != nil && !b.hiddenAugment(e.Dir[name])) {
 			rest = append(rest, name)
 		}
 	}
@@ -411,6 +719,57 @@ func (b *treeBuilder) children(e *yang.Entry) []child {
 		out = append(out, child{e: e.Dir[name]})
 	}
 	return out
+}
+
+// shows reports whether the nodes of a (an entry in a target's Augmented)
+// are in the tree: in a submodule's tree, an augment of its module's other
+// submodules is not.
+func (b *treeBuilder) shows(a *yang.Entry) bool {
+	au, ok := a.Node.(*yang.Augment)
+	if b.sub == nil || !ok {
+		return true
+	}
+	if _, ranked := b.augRank[au]; ranked {
+		return true
+	}
+	r := yang.RootNode(au)
+	if r == nil {
+		return true
+	}
+	unit := r.Name
+	if r.Kind() == "submodule" && r.BelongsTo != nil {
+		unit = r.BelongsTo.Name
+	}
+	return unit != b.modName && !b.own[r.Name]
+}
+
+// hiddenAugment reports whether ce comes from an augment a submodule's
+// tree doesn't show.
+func (b *treeBuilder) hiddenAugment(ce *yang.Entry) bool {
+	if ce == nil || ce.Node == nil {
+		return false
+	}
+	for n := ce.Node; n != nil; n = n.ParentNode() {
+		if au, ok := n.(*yang.Augment); ok {
+			return !b.shows(&yang.Entry{Node: au})
+		}
+	}
+	return false
+}
+
+// rankOf returns the rank of the augment whose entry (in a target's
+// Augmented) a is: a uses' augment comes first (pyang applies it as it
+// expands the grouping), an augment of another module last.
+func (b *treeBuilder) rankOf(a *yang.Entry) int {
+	if au, ok := a.Node.(*yang.Augment); ok {
+		if r, ok := b.augRank[au]; ok {
+			return r
+		}
+	}
+	if _, ok := b.augCtx[a]; ok {
+		return 0
+	}
+	return math.MaxInt32
 }
 
 // kindOf returns e's YANG keyword.
@@ -501,26 +860,98 @@ func bindingOf(e *yang.Entry) string {
 	return mod + ":" + strings.Join(names, "/")
 }
 
-// node builds c's TreeNode, and those of its children. mode is pyang's:
-// "data", "augment", "input", "output", "rpc" or "notification".
-// binding is the binding of c's parent plus "/" ("<module>:" at the top);
-// "" under an rpc, action or notification. parent is c's parent entry.
-func (b *treeBuilder) node(c child, mode, binding string, parent *yang.Entry) *TreeNode {
+// statementOf returns e's statement, nil when it has none.
+func statementOf(e *yang.Entry) *yang.Statement {
+	if e == nil || e.Node == nil {
+		return nil
+	}
+	return e.Node.Statement()
+}
+
+// addedByAugment reports whether an augment statement holds e's.
+func addedByAugment(e *yang.Entry) bool {
+	if e == nil || e.Node == nil {
+		return false
+	}
+	p := e.Node.ParentNode()
+	return p != nil && p.Kind() == "augment"
+}
+
+// configOf returns the config st (refined by refines, the last one
+// winning) states, if any.
+func configOf(st *yang.Statement, refines []*yang.Refine) (cfg, bool) {
+	val := ""
+	if c := subStmt(st, "config"); c != nil {
+		val = c.Argument
+	}
+	for _, r := range refines {
+		if r.Config != nil {
+			val = r.Config.Name
+		}
+	}
+	switch val {
+	case "true":
+		return cfgTrue, true
+	case "false":
+		return cfgFalse, true
+	}
+	return cfgNone, false
+}
+
+// cfgOf works out e's config as pyang does (v_inherit_properties): an
+// rpc, action or notification and what it holds have none, unless an
+// augment adds it (pyang then gives it the target's); a config statement
+// sets it, else it is the parent's.
+func (b *treeBuilder) cfgOf(e *yang.Entry, depth int) cfg {
+	if e == nil || e.Parent == nil || depth > 64 {
+		return cfgTrue
+	}
+	parent := b.cfgOf(e.Parent, depth+1)
+	return ownCfg(kindOf(e), addedByAugment(e), parent, statementOf(e), e)
+}
+
+// ownCfg is a node's config given its parent's (inherited).
+func ownCfg(kind string, byAugment bool, inherited cfg, st *yang.Statement, e *yang.Entry) cfg {
+	if (kind == "rpc" || kind == "action" || kind == "notification") && !byAugment {
+		return cfgNone
+	}
+	if inherited == cfgNone {
+		return cfgNone
+	}
+	refines, _ := refinesFor(e)
+	if v, ok := configOf(st, refines); ok {
+		return v
+	}
+	return inherited
+}
+
+// prefixOf returns the prefix shown before e's name: its module's own
+// prefix when e is another module's node, added by an augment.
+func (b *treeBuilder) prefixOf(e *yang.Entry) string {
+	if mod, err := e.InstantiatingModule(); err == nil && mod != b.modName {
+		if m, ok := b.ms.GetModule(mod); ok && m.Prefix != nil {
+			return m.Prefix.Name
+		}
+	}
+	return ""
+}
+
+// node builds c's TreeNode, and those of its children; nil when an
+// if-feature of it is false with every feature on (pyang drops such a
+// node). mode is pyang's: "data", "augment", "input", "output", "rpc" or
+// "notification". binding is the binding of c's parent plus "/"
+// ("<module>:" at the top); "" under an rpc, action or notification.
+// parent is c's parent entry, inherited its config.
+func (b *treeBuilder) node(c child, mode, binding string, parent *yang.Entry, inherited cfg) *TreeNode {
 	e := c.e
 	kind := kindOf(e)
 	if kind == "input" || kind == "output" {
 		mode = kind
 	}
-	n := &TreeNode{Name: e.Name, Kind: kind}
-	var st *yang.Statement
-	if e.Node != nil {
-		st = e.Node.Statement()
-	}
-	if mod, err := e.InstantiatingModule(); err == nil && mod != b.modName {
-		if m, ok := b.ms.GetModule(mod); ok && m.Prefix != nil {
-			n.Prefix = m.Prefix.Name
-		}
-	}
+	n := &TreeNode{Name: e.Name, Kind: kind, Prefix: b.prefixOf(e)}
+	st := statementOf(e)
+	refines, _ := refinesFor(e)
+	own := ownCfg(kind, c.aug != nil, inherited, st, e)
 	// pyang's flags (get_flags_str).
 	switch {
 	case kind == "case":
@@ -530,20 +961,20 @@ func (b *treeBuilder) node(c child, mode, binding string, parent *yang.Entry) *T
 		n.Config = "-x"
 	case kind == "notification":
 		n.Config = "-n"
-	case mode == "output" || mode == "notification" || mode == "rpc":
-		n.Config = "ro"
-	case e.ReadOnly():
-		n.Config = "ro"
-	default:
+	case own == cfgTrue:
 		n.Config = "rw"
+	case own == cfgFalse || mode == "output" || mode == "notification":
+		n.Config = "ro"
 	}
 	if s := subStmt(st, "status"); s != nil && s.Argument != "current" {
 		n.Status = s.Argument
 	}
 	// An implicit case (RFC 7950 7.9.2) has no statement of its own: it
 	// shows its node's status, as pyang's does, and nothing else of it.
-	if kind == "case" && (st == nil || st.Keyword != "case") {
+	implicitCase := kind == "case" && (st == nil || st.Keyword != "case")
+	if implicitCase {
 		st = nil
+		refines = nil
 	}
 	// if-features: the node's own, its uses', its refines', its
 	// augment's.
@@ -555,16 +986,21 @@ func (b *treeBuilder) node(c child, mode, binding string, parent *yang.Entry) *T
 			}
 		}
 	}
-	addFeats(c.feats)
-	if refines, _ := refinesFor(e); len(refines) > 0 {
+	if !implicitCase {
+		addFeats(c.ctx.feats)
 		for _, r := range refines {
 			for _, f := range r.IfFeature {
 				addFeats([]string{f.Name})
 			}
 		}
+		if c.aug != nil {
+			addFeats(subArgs(c.aug, "if-feature"))
+		}
 	}
-	if c.aug != nil {
-		addFeats(subArgs(c.aug, "if-feature"))
+	for _, f := range n.IfFeatures {
+		if !ifFeatureOn(f) {
+			return nil
+		}
 	}
 	p := b.v.props(e)
 	switch kind {
@@ -584,8 +1020,11 @@ func (b *treeBuilder) node(c child, mode, binding string, parent *yang.Entry) *T
 	if kind == "container" {
 		if ps := subStmt(st, "presence"); ps != nil {
 			n.Presence = ps.Argument
-		} else if p.presence {
-			n.Presence = "(refined)"
+		}
+		for _, r := range refines {
+			if r.Presence != nil {
+				n.Presence = r.Presence.Name
+			}
 		}
 	}
 	if kind == "list" {
@@ -604,39 +1043,45 @@ func (b *treeBuilder) node(c child, mode, binding string, parent *yang.Entry) *T
 		}
 	}
 	n.When = subArgs(st, "when")
+	if !implicitCase {
+		n.InheritedWhen = append(append([]string(nil), c.ctx.whens...), subArgs(c.aug, "when")...)
+	}
 	n.Must = subArgs(st, "must")
-	n.Description = e.Description
+	n.Default = subArgs(st, "default")
+	if !implicitCase {
+		n.Description = e.Description
+	}
+	for _, r := range refines {
+		for _, m := range r.Must {
+			if m != nil {
+				n.Must = append(n.Must, m.Name)
+			}
+		}
+		if r.Default != nil {
+			n.Default = []string{r.Default.Name}
+		}
+		if r.Description != nil {
+			n.Description = r.Description.Name
+		}
+	}
 	if u := subStmt(st, "units"); u != nil {
 		n.Units = u.Argument
 	} else {
 		n.Units = e.Units
 	}
-	if d := subStmt(st, "default"); d != nil {
-		n.Default = d.Argument
-	}
 	switch kind {
 	case "leaf", "leaf-list":
 		n.Type = typeName(st, b.ownPrefix(e))
 		if t := e.Type; t != nil && t.Kind != yang.Yleafref {
-			base := yang.BaseTypedefs[t.Kind.String()]
-			if len(t.Range) > 0 && (base == nil || base.YangType == nil || !t.Range.Equal(base.YangType.Range)) {
-				n.Range = t.Range.String()
-			}
-			if len(t.Length) > 0 && (base == nil || base.YangType == nil || !t.Length.Equal(base.YangType.Length)) {
-				n.Length = t.Length.String()
-			}
-			n.Patterns = append([]string(nil), t.Pattern...)
-			if t.Enum != nil {
-				n.Enums = t.Enum.Names()
-			}
+			typeDetails(n, e, t)
 		}
 	case "anydata":
 		n.Type = "<anydata>"
 	case "anyxml":
 		n.Type = "<anyxml>"
 	}
-	if e.Node != nil {
-		if m := locationRE.FindStringSubmatch(e.Node.Statement().Location()); m != nil {
+	if st != nil {
+		if m := locationRE.FindStringSubmatch(st.Location()); m != nil {
 			n.File = m[1]
 			n.Line, _ = strconv.Atoi(m[2])
 		}
@@ -652,9 +1097,161 @@ func (b *treeBuilder) node(c child, mode, binding string, parent *yang.Entry) *T
 		childBinding = n.Binding + "/"
 	}
 	for _, cc := range b.children(e) {
-		n.Children = append(n.Children, b.node(cc, mode, childBinding, e))
+		cn := b.node(cc, mode, childBinding, e, own)
+		// A choice's node that isn't a case is in an implicit case of its
+		// name (RFC 7950 7.9.2), which pyang shows even when it drops the
+		// node for its if-feature. goyang makes these cases in data
+		// trees, not in an input, output or notification.
+		if kind == "choice" && kindOf(cc.e) != "case" {
+			ic := &TreeNode{Name: cc.e.Name, Kind: "case", Prefix: b.prefixOf(cc.e)}
+			if s := subStmt(statementOf(cc.e), "status"); s != nil && s.Argument != "current" {
+				ic.Status = s.Argument
+			}
+			if cn != nil {
+				ic.Children = []*TreeNode{cn}
+			}
+			cn = ic
+		}
+		if cn != nil {
+			n.Children = append(n.Children, cn)
+		}
 	}
 	return n
+}
+
+// typeDetails sets n's limits from its type t, the type statement of e
+// and the typedefs it is derived from: a range or length only when one of
+// them states it (not a built-in type's own, such as decimal64's).
+func typeDetails(n *TreeNode, e *yang.Entry, t *yang.YangType) {
+	var ast *yang.Type
+	switch x := e.Node.(type) {
+	case *yang.Leaf:
+		ast = x.Type
+	case *yang.LeafList:
+		ast = x.Type
+	}
+	// The type statements, the leaf's first, then each typedef's.
+	var chain []*yang.Type
+	for x, depth := ast, 0; x != nil && depth < 64; depth++ {
+		chain = append(chain, x)
+		if x.YangType == nil || x.YangType.Base == nil || x.YangType.Base == x {
+			break
+		}
+		x = x.YangType.Base
+	}
+	var hasRange, hasLength bool
+	for _, x := range chain {
+		hasRange = hasRange || x.Range != nil
+		hasLength = hasLength || x.Length != nil
+	}
+	if hasRange && len(t.Range) > 0 {
+		n.Range = t.Range.String()
+	}
+	if hasLength && len(t.Length) > 0 {
+		n.Length = t.Length.String()
+	}
+	// Patterns, the base type's first (as RFC 7950 9.4.6 ANDs them all),
+	// each once.
+	type pat struct {
+		re     string
+		invert bool
+	}
+	seen := map[pat]bool{}
+	for i := len(chain) - 1; i >= 0; i-- {
+		for _, p := range chain[i].Pattern {
+			if p == nil {
+				continue
+			}
+			k := pat{p.Name, p.Modifier != nil && p.Modifier.Name == "invert-match"}
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			if k.invert {
+				n.InvertMatchPatterns = append(n.InvertMatchPatterns, k.re)
+			} else {
+				n.Patterns = append(n.Patterns, k.re)
+			}
+		}
+	}
+	if ast == nil {
+		// No statement to read modifiers from: goyang's list.
+		n.Patterns = append([]string(nil), t.Pattern...)
+	}
+	if t.Enum != nil {
+		n.Enums = byValue(t.Enum)
+	}
+	if t.Bit != nil {
+		n.Bits = byValue(t.Bit)
+	}
+}
+
+// byValue returns an enumeration's names or bits' names in the order of
+// their values or positions (the module's order, unless it sets them).
+func byValue(et *yang.EnumType) []string {
+	var names []string
+	for _, v := range et.Values() {
+		names = append(names, et.Name(v))
+	}
+	return names
+}
+
+// ifFeatureOn evaluates an if-feature expression (RFC 7950 7.20.2) with
+// every feature on, as pyang does by default: "f" and "a or b" are true,
+// "not f" and "a and not b" false. An expression it can't read is true.
+func ifFeatureOn(expr string) bool {
+	expr = strings.NewReplacer("(", " ( ", ")", " ) ").Replace(expr)
+	toks := strings.Fields(expr)
+	pos := 0
+	var orExpr func() (bool, bool)
+	var factor func() (bool, bool)
+	factor = func() (bool, bool) {
+		if pos >= len(toks) {
+			return false, false
+		}
+		t := toks[pos]
+		pos++
+		switch t {
+		case "not":
+			v, ok := factor()
+			return !v, ok
+		case "(":
+			v, ok := orExpr()
+			if !ok || pos >= len(toks) || toks[pos] != ")" {
+				return false, false
+			}
+			pos++
+			return v, true
+		case ")", "and", "or":
+			return false, false
+		}
+		return true, true
+	}
+	andExpr := func() (bool, bool) {
+		v, ok := factor()
+		for ok && pos < len(toks) && toks[pos] == "and" {
+			pos++
+			var w bool
+			w, ok = factor()
+			v = v && w
+		}
+		return v, ok
+	}
+	orExpr = func() (bool, bool) {
+		v, ok := andExpr()
+		for ok && pos < len(toks) && toks[pos] == "or" {
+			pos++
+			var w bool
+			w, ok = andExpr()
+			v = v || w
+		}
+		return v, ok
+	}
+	v, ok := orExpr()
+	if !ok || pos != len(toks) {
+		return true
+	}
+	return v
 }
 
 func containsString(list []string, s string) bool {

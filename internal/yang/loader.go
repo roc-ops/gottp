@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -106,4 +107,42 @@ func ExtractImports(content string) []string {
 		}
 	}
 	return imports
+}
+
+var revisionStmt = regexp.MustCompile(`(?m)^\s*revision\s+["']?(\d{4}-\d{2}-\d{2})`)
+
+// ModuleRevision returns the latest revision date stated in YANG content
+// ("revision 2024-01-02 {"), or "" when it states none.
+func ModuleRevision(content string) string {
+	latest := ""
+	for _, m := range revisionStmt.FindAllStringSubmatch(content, -1) {
+		if m[1] > latest {
+			latest = m[1]
+		}
+	}
+	return latest
+}
+
+// ModuleCandidate is one text of a module that a lookup may pick: its file
+// revision (from <module>@<revision>.yang, else its revision statements).
+type ModuleCandidate struct {
+	Key      string
+	Revision string
+}
+
+// PickRevision picks among the texts of one module (#870): the one of
+// revision rev when rev is given and there is one, else the latest
+// revision. Of equal revisions, the first candidate wins (the first folder
+// searched). It returns -1 when cands is empty.
+func PickRevision(cands []ModuleCandidate, rev string) int {
+	pick := -1
+	for i, c := range cands {
+		if rev != "" && c.Revision == rev {
+			return i
+		}
+		if pick < 0 || c.Revision > cands[pick].Revision {
+			pick = i
+		}
+	}
+	return pick
 }

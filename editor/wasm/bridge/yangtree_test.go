@@ -59,6 +59,31 @@ func TestYANGTreeMatchesPyang(t *testing.T) {
 	}
 }
 
+// An import's revision-date takes that revision, not the latest (#870).
+func TestYANGTreeImportRevisionDate(t *testing.T) {
+	later := strings.Replace(treeText(t, "ex-tree-base@2025-03-01.yang"), "notification alarm", "notification alarm-gone", 1)
+	mods := map[string]string{
+		"ex-tree-shapes-a@2025-03-01.yang": treeText(t, "ex-tree-shapes-a@2025-03-01.yang"),
+		"ex-tree-shapes-b@2025-03-01.yang": treeText(t, "ex-tree-shapes-b@2025-03-01.yang"),
+		"ex-tree-shapes-c@2025-03-01.yang": treeText(t, "ex-tree-shapes-c@2025-03-01.yang"),
+		"ex-tree-base@2025-01-01.yang":     treeText(t, "ex-tree-base@2025-01-01.yang"),
+		"ex-tree-base@2025-03-01.yang":     later,
+	}
+	r := bridge.YANGTree(treeText(t, "ex-tree-shapes@2025-03-01.yang"), mods)
+	if r.Error != "" {
+		t.Fatalf("YANGTree: %s", r.Error)
+	}
+	var res struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(r.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	if want := treeText(t, "ex-tree-shapes.tree"); res.Text != want {
+		t.Fatalf("text =\n%s\nwant\n%s", res.Text, want)
+	}
+}
+
 func TestYANGTreeLatestRevisionAndErrors(t *testing.T) {
 	old := strings.Replace(treeText(t, "ex-tree-types@2025-01-01.yang"), "grouping", "grouping-gone", 1)
 	mods := map[string]string{

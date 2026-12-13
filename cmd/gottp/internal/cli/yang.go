@@ -100,13 +100,11 @@ func runYANGTree(_ context.Context, e *env, args []string) error {
 		dirs = append(dirs, moduleDir{d, e.abs((*yangDirs)[i])})
 	}
 
-	lookup := func(name string) (iyang.Source, bool) {
-		for _, d := range dirs {
-			if src, ok := findModule(d, name, ""); ok {
-				return src, true
-			}
-		}
-		return iyang.Source{}, false
+	// A name alone takes the latest revision found in any of the folders; an
+	// import's or include's revision-date takes that revision when there is
+	// one (#870).
+	lookup := func(name, rev string) (iyang.Source, bool) {
+		return findModule(dirs, name, rev, false)
 	}
 	if isModuleFile {
 		name, err := iyang.ExtractModuleName(main.Content)
@@ -119,12 +117,8 @@ func runYANGTree(_ context.Context, e *env, args []string) error {
 		if len(dirs) == 0 {
 			return broken("%s is not a file, and there is no library (no library.yaml in %s or above) or --yang-dir to find a module of that name in", pos[0], e.inv.Dir)
 		}
-		found := false
-		for _, d := range dirs {
-			if main, found = findModule(d, name, rev); found {
-				break
-			}
-		}
+		var found bool
+		main, found = findModule(dirs, name, rev, true)
 		if !found {
 			var where []string
 			for _, d := range dirs {
@@ -152,47 +146,49 @@ func runYANGTree(_ context.Context, e *env, args []string) error {
 	return err
 }
 
-// findModule finds module name in d: <name>@<rev>.yang when rev is given,
-// else <name>.yang or the latest <name>@<revision>.yang.
-func findModule(d moduleDir, name, rev string) (iyang.Source, bool) {
-	ents, err := fs.ReadDir(d.fsys, ".")
-	if err != nil {
-		return iyang.Source{}, false
+// findModule finds module name in dirs: of its texts, <name>.yang and
+// <name>@<revision>.yang in any folder, the one of revision rev, else the
+// latest (a bare <name>.yang's revision is its latest revision statement).
+// With exact, a rev that no text has finds nothing.
+func findModule(dirs []moduleDir, name, rev string, exact bool) (iyang.Source, bool) {
+	type cand struct {
+		dir  moduleDir
+		file string
+		text string
+		err  error
 	}
-	var cands []string
-	for _, ent := range ents {
-		n := ent.Name()
-		if ent.IsDir() || !strings.HasSuffix(n, ".yang") {
+	var cands []cand
+	var revs []iyang.ModuleCandidate
+	for _, d := range dirs {
+		ents, err := fs.ReadDir(d.fsys, ".")
+		if err != nil {
 			continue
 		}
-		stem := strings.TrimSuffix(n, ".yang")
-		switch {
-		case rev != "":
-			if stem == name+"@"+rev {
-				cands = append(cands, n)
+		var files []string
+		for _, ent := range ents {
+			n := ent.Name()
+			if ent.IsDir() || !strings.HasSuffix(n, ".yang") {
+				continue
 			}
-		case stem == name:
-			cands = append(cands, n)
-		case strings.HasPrefix(stem, name+"@"):
-			cands = append(cands, n)
+			if stem := strings.TrimSuffix(n, ".yang"); stem == name || strings.HasPrefix(stem, name+"@") {
+				files = append(files, n)
+			}
+		}
+		sort.Strings(files)
+		for _, n := range files {
+			b, err := fs.ReadFile(d.fsys, n)
+			r := strings.TrimPrefix(strings.TrimSuffix(n, ".yang"), name)
+			if r = strings.TrimPrefix(r, "@"); r == "" {
+				r = iyang.ModuleRevision(string(b))
+			}
+			cands = append(cands, cand{d, n, string(b), err})
+			revs = append(revs, iyang.ModuleCandidate{Key: n, Revision: r})
 		}
 	}
-	if len(cands) == 0 {
+	i := iyang.PickRevision(revs, rev)
+	if i < 0 || (exact && rev != "" && revs[i].Revision != rev) {
 		return iyang.Source{}, false
 	}
-	// The latest <name>@<revision>.yang wins; a bare <name>.yang only when
-	// there is none.
-	sort.Slice(cands, func(i, j int) bool {
-		ai, aj := strings.Contains(cands[i], "@"), strings.Contains(cands[j], "@")
-		if ai != aj {
-			return !ai
-		}
-		return cands[i] < cands[j]
-	})
-	pick := cands[len(cands)-1]
-	b, err := fs.ReadFile(d.fsys, pick)
-	if err != nil {
-		return iyang.Source{Name: name, Origin: "file '" + filepath.Join(d.name, pick) + "'", Err: err}, true
-	}
-	return iyang.Source{Name: name, Content: string(b), Origin: "file '" + filepath.Join(d.name, pick) + "'"}, true
+	c := cands[i]
+	return iyang.Source{Name: name, Content: c.text, Origin: "file '" + filepath.Join(c.dir.name, c.file) + "'", Err: c.err}, true
 }

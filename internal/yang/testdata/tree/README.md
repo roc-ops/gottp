@@ -20,3 +20,13 @@ with its target, and filters under the target. `ex-tree-path-server`,
 an RFC 8340 tree draws (choice and case, presence, keys, leafref, status,
 if-feature, uses with refine, augments, actions, rpcs and notifications), a
 submodule and an imported module.
+
+`ex-tree-shapes*.yang` and `ex-tree-base@*.yang` (also invented) pin the
+shapes the PR #883 review found: implicit cases in rpc input and output and
+notifications, nodes from `uses` … `augment`, refines, `invert-match`, a
+leaf-list's defaults, a notification inside a container, inherited `when`,
+`if-feature` pruning, augment order across submodules (`-a`, `-b`, `-c`
+include each other), and an import's `revision-date` (the module imports
+`ex-tree-base` revision 2025-01-01, not the later 2025-03-01). Their goldens
+(`ex-tree-shapes.tree`, `-a`, `-b`, `-c`) are pyang 2.7.1 output, byte for
+byte; `-a`, `-b` and `-c` are the submodules' own trees.

@@ -19,40 +19,42 @@ type YANGTreeResult struct {
 // content. modules holds the texts its imports and includes are read from,
 // keyed by module name (the YANG modules list) or by file name,
 // <module>.yang or <module>@<revision>.yang (a library's yang/ folder, a
-// loaded module folder); of several revisions, the latest is used.
+// loaded module folder); of several texts, the one of an import's
+// revision-date, else the latest revision, is used.
 func YANGTree(content string, modules map[string]string) *Response {
 	name, err := iyang.ExtractModuleName(content)
 	if err != nil {
 		return &Response{Error: err.Error()}
 	}
-	lookup := func(want string) (iyang.Source, bool) {
-		if text, ok := modules[want]; ok {
-			return iyang.Source{Name: want, Content: text, Origin: "module " + want}, true
-		}
-		var cands []string
+	lookup := func(want, rev string) (iyang.Source, bool) {
+		var keys []string
 		for k := range modules {
 			stem := strings.TrimSuffix(k, ".yang")
-			if stem == k {
-				continue
-			}
-			if stem == want || strings.HasPrefix(stem, want+"@") {
-				cands = append(cands, k)
+			if k == want || stem != k && (stem == want || strings.HasPrefix(stem, want+"@")) {
+				keys = append(keys, k)
 			}
 		}
-		if len(cands) == 0 {
+		sort.Strings(keys)
+		cands := make([]iyang.ModuleCandidate, len(keys))
+		for i, k := range keys {
+			r := ""
+			if _, after, ok := strings.Cut(strings.TrimSuffix(k, ".yang"), "@"); ok && k != want {
+				r = after
+			} else {
+				r = iyang.ModuleRevision(modules[k])
+			}
+			cands[i] = iyang.ModuleCandidate{Key: k, Revision: r}
+		}
+		i := iyang.PickRevision(cands, rev)
+		if i < 0 {
 			return iyang.Source{}, false
 		}
-		// The latest <module>@<revision>.yang; a bare <module>.yang only
-		// when there is none.
-		sort.Slice(cands, func(i, j int) bool {
-			ai, aj := strings.Contains(cands[i], "@"), strings.Contains(cands[j], "@")
-			if ai != aj {
-				return !ai
-			}
-			return cands[i] < cands[j]
-		})
-		pick := cands[len(cands)-1]
-		return iyang.Source{Name: want, Content: modules[pick], Origin: "file '" + pick + "'"}, true
+		k := keys[i]
+		origin := "file '" + k + "'"
+		if k == want {
+			origin = "module " + want
+		}
+		return iyang.Source{Name: want, Content: modules[k], Origin: origin}, true
 	}
 	tree, err := iyang.BuildTree(iyang.Source{Name: name, Content: content}, lookup)
 	if err != nil {

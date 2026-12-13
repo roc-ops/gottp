@@ -104,7 +104,7 @@ const TREE_FIXTURE = {
             { name: 'hostname', kind: 'leaf', config: 'rw', type: 'string', binding: 'm:system/hostname', line: 4, mandatory: true, description: 'The name.' },
             { name: 'server', kind: 'list', config: 'rw', keys: ['name'], binding: 'm:system/server', line: 6, children: [
                 { name: 'name', kind: 'leaf', config: 'rw', type: 'string', key: true, binding: 'm:system/server/name', line: 7 },
-                { name: 'weight', kind: 'leaf', config: 'rw', type: 'int32', range: '0..100', units: 'percent', default: '1', binding: 'm:system/server/weight', line: 8 },
+                { name: 'weight', kind: 'leaf', config: 'rw', type: 'int32', range: '0..100', units: 'percent', default: ['1'], binding: 'm:system/server/weight', line: 8 },
             ] },
         ],
     }],
@@ -155,6 +155,80 @@ test('templateLinks finds the bound groups and their lines', () => {
     assert.deepEqual(links.get('ex:interfaces/interface/ip'), [{ line: 3, name: 'ip' }]);
     assert.equal(yv.templateLinks('<group name="x" myyang="a:b">').size, 0);
     assert.equal(yv.templateLinks(null).size, 0);
+});
+
+test('details show invert-match patterns, bits, defaults and inherited when', () => {
+    const d = Object.fromEntries(yv.details({
+        kind: 'leaf', config: 'rw', patterns: ['[a-z]+'], invert_match_patterns: ['x.*'], bits: ['up', 'down'],
+        default: ['5', '7'], when: ['../on'], inherited_when: ['../mode = "a"'],
+    }));
+    assert.equal(d.Pattern, '[a-z]+');
+    assert.equal(d['Pattern (invert-match: must not match)'], 'x.*');
+    assert.equal(d.Bits, 'up\ndown');
+    assert.equal(d.Default, '5\n7');
+    assert.equal(d.When, '../on');
+    assert.equal(d['Inherited when'], '../mode = "a"');
+    assert.equal(d.Config, 'configuration (rw)');
+});
+
+test('details never call a notification\'s node configuration', () => {
+    // An augment-added notification's nodes print rw (as pyang does);
+    // nested ones print no flags.
+    assert.equal(Object.fromEntries(yv.details({ kind: 'leaf', config: 'rw' }, true)).Config, 'notification content (rw)');
+    assert.equal(Object.fromEntries(yv.details({ kind: 'leaf' }, true)).Config, 'notification content');
+    assert.equal(Object.fromEntries(yv.details({ kind: 'notification', config: '-n' }, true)).Config, 'notification (-n)');
+});
+
+test('templateLinks reads a <group> tag split over lines', () => {
+    const tpl = 'x\n<group\n  name="ifs*"\n  yang="ex:interfaces/interface">\n</group>\n';
+    const links = yv.templateLinks(tpl);
+    assert.deepEqual([...links.entries()], [['ex:interfaces/interface', [{ line: 2, name: 'ifs*' }]]]);
+});
+
+// A tree with a choice, an augment into it from the module, and a second
+// module, for bindLinks.
+const BIND_TREE = {
+    keyword: 'module',
+    module: 'm',
+    prefixes: { mp: 'm', op: 'o' },
+    data: [{
+        name: 'top', kind: 'container', config: 'rw', binding: 'm:top', children: [
+            { name: 'l', kind: 'leaf', config: 'rw', binding: 'm:top/l' },
+            { name: 'ch', kind: 'choice', config: 'rw', children: [
+                { name: 'ca', kind: 'case', children: [
+                    { name: 'a', kind: 'leaf', config: 'rw', binding: 'm:top/a' },
+                ] },
+            ] },
+            { name: 'ifs', kind: 'list', config: 'rw', binding: 'm:top/ifs', children: [
+                { name: 'name', kind: 'leaf', config: 'rw', binding: 'm:top/ifs/name' },
+            ] },
+        ],
+    }],
+    augments: [{ target: '/op:other', nodes: [
+        { name: 'x', prefix: 'mp', kind: 'leaf', config: 'rw', binding: 'o:other/x' },
+    ] }, { target: '/op:top', nodes: [
+        { name: 'l', prefix: 'mp', kind: 'leaf', config: 'rw', binding: 'o:top/l' },
+    ] }],
+};
+
+test('bindLinks resolves yang= paths as FindSchemaByPath does', () => {
+    const bound = (path) => [...yv.bindLinks(BIND_TREE, new Map([[path, [{ line: 1, name: 'g' }]]])).keys()];
+    assert.deepEqual(bound('m:top/l'), ['m:top/l'], 'module name');
+    assert.deepEqual(bound('mp:top/l'), ['m:top/l'], 'the module\'s prefix');
+    assert.deepEqual(bound('m:top.ifs.name'), ['m:top/ifs/name'], 'dotted');
+    assert.deepEqual(bound('m:top/ifs*'), ['m:top/ifs'], 'a trailing *');
+    assert.deepEqual(bound('m: mp:top / mp:l '), ['m:top/l'], 'per-step prefixes and spaces');
+    assert.deepEqual(bound('m:top/a'), ['m:top/a'], 'through the choice');
+    assert.deepEqual(bound('m:top/ch/ca/a'), ['m:top/a'], 'naming the choice and case');
+    assert.deepEqual(bound('m:top/ch'), [], 'ends on a choice');
+    assert.deepEqual(bound('m:top/nope'), [], 'no such node');
+    assert.deepEqual(bound('zz:top/l'), [], 'no such module or prefix');
+    assert.deepEqual(bound('op:other/x'), ['o:other/x'], 'an augment\'s node, by its target\'s prefix');
+    assert.deepEqual(bound('top/ifs/name'), ['m:top/ifs/name'], 'unprefixed, in one module');
+    assert.deepEqual(bound('top/l'), [], 'unprefixed, in two modules');
+    assert.deepEqual(bound('other/x'), ['o:other/x']);
+    const two = yv.bindLinks(BIND_TREE, new Map([['m:top/l', [{ line: 9, name: 'b' }]], ['mp:top.l', [{ line: 2, name: 'a' }]]]));
+    assert.deepEqual(two.get('m:top/l'), [{ line: 2, name: 'a' }, { line: 9, name: 'b' }], 'forms of one path join');
 });
 
 test('highlight keeps the text and marks keywords, strings and comments', () => {
@@ -346,4 +420,12 @@ test('render: a module with no nodes says so', () => {
 test('render never builds HTML from module text', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'yang-viewer.js'), 'utf8');
     assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|outerHTML/);
+});
+
+test('render: marks a node bound by prefix form, dotted, over lines', () => {
+    const links = yv.templateLinks('<group name="t"\n yang="mp:top">\n<group name="n" yang="m:top.ifs.name">\n</group>\n</group>\n');
+    const { v, q } = mount({ tree: BIND_TREE, text: '', sources: {}, links });
+    assert.deepEqual(q('yv-is-bound').map(r => r.children[2].textContent), ['top', 'name?']);
+    v.select(Number(q('yv-is-bound')[1].dataset.id));
+    assert.match(q('yv-link')[0].textContent, /group n, template line 3/);
 });

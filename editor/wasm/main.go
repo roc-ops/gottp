@@ -453,15 +453,11 @@ func formatCSV(this js.Value, args []js.Value) interface{} {
 	return map[string]interface{}{"result": fmt.Sprint(r), "error": nil}
 }
 
-// loadYANGModule validates a YANG module and returns it as YANGModules JSON.
-// Args: moduleName, moduleContent, and optionally loadedModulesJSON (a JSON
-// object of module name -> content for the modules already loaded) so that
-// imports resolve against them. A module that fails to parse or resolve is
-// reported as an error.
 // yangTree(content, modulesJSON?) → bridge.YANGTree as a bridge.Response
 // JSON string: the RFC 8340 tree of a module, for the YANG viewer (#870).
 // modulesJSON is an object of module name or file name → text, the modules
-// content imports and includes.
+// content imports and includes; of several revisions, an import's
+// revision-date, else the latest, is used.
 func yangTree(_ js.Value, args []js.Value) interface{} {
 	if len(args) < 1 || args[0].Type() != js.TypeString {
 		return argError(fmt.Errorf("missing argument: content"))
@@ -475,6 +471,11 @@ func yangTree(_ js.Value, args []js.Value) interface{} {
 	return bridge.YANGTree(args[0].String(), mods).JSON()
 }
 
+// loadYANGModule validates a YANG module and returns it as YANGModules JSON.
+// Args: moduleName, moduleContent, and optionally loadedModulesJSON (a JSON
+// object of module name -> content for the modules already loaded) so that
+// imports resolve against them. A module that fails to parse or resolve is
+// reported as an error.
 func loadYANGModule(this js.Value, args []js.Value) interface{} {
 	if len(args) < 2 {
 		return map[string]interface{}{

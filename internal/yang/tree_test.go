@@ -11,9 +11,9 @@ import (
 // dirLookup finds a module's text among the .yang files of dirs, by the
 // name its file gives ("<name>.yang" or "<name>@<revision>.yang", the
 // latest revision winning), as the gottp command's yang tree does.
-func dirLookup(t *testing.T, dirs ...string) func(string) (Source, bool) {
+func dirLookup(t *testing.T, dirs ...string) func(string, string) (Source, bool) {
 	t.Helper()
-	return func(name string) (Source, bool) {
+	return func(name, rev string) (Source, bool) {
 		for _, dir := range dirs {
 			ents, err := os.ReadDir(dir)
 			if err != nil {
@@ -25,7 +25,7 @@ func dirLookup(t *testing.T, dirs ...string) func(string) (Source, bool) {
 				if n == name+".yang" && best == "" {
 					best = n
 				}
-				if strings.HasPrefix(n, name+"@") && strings.HasSuffix(n, ".yang") && n > best {
+				if strings.HasPrefix(n, name+"@") && strings.HasSuffix(n, ".yang") && (rev == "" && n > best || n == name+"@"+rev+".yang") {
 					best = n
 				}
 			}
@@ -63,6 +63,13 @@ var treeGoldens = []struct{ file, golden string }{
 	{"testdata/t-cluster.yang", "t-cluster"},
 	{"testdata/tree/ex-tree@2025-02-01.yang", "ex-tree"},
 	{"testdata/tree/ex-tree-sub@2025-02-01.yang", "ex-tree-sub"},
+	// The shapes of the #883 review: implicit cases in input, output and
+	// notifications, a uses' augment, refines, if-feature pruning, a
+	// nested notification, augments' config and order, submodule trees.
+	{"testdata/tree/ex-tree-shapes@2025-03-01.yang", "ex-tree-shapes"},
+	{"testdata/tree/ex-tree-shapes-a@2025-03-01.yang", "ex-tree-shapes-a"},
+	{"testdata/tree/ex-tree-shapes-b@2025-03-01.yang", "ex-tree-shapes-b"},
+	{"testdata/tree/ex-tree-shapes-c@2025-03-01.yang", "ex-tree-shapes-c"},
 }
 
 func buildFileTree(t *testing.T, file string) *Tree {
@@ -184,7 +191,7 @@ func TestTreeNodeDetails(t *testing.T) {
 		t.Errorf("addr = %s", js(addr))
 	}
 	w := get("system", "server", "weight")
-	if w.Range != "0..100" || w.Default != "1" || w.Units != "percent" {
+	if w.Range != "0..100" || js(w.Default) != `["1"]` || w.Units != "percent" {
 		t.Errorf("weight = %s", js(w))
 	}
 	if load := get("system", "load"); load.Range != "0..100" {
@@ -234,6 +241,128 @@ func TestTreeNodeDetails(t *testing.T) {
 	}
 }
 
+// TestTreeShapeDetails pins the details (the JSON) of the shapes the
+// #883 review found: refines applied (config, default, must, presence,
+// description), invert-match patterns, a leaf-list's defaults, bits, an
+// implicit decimal64 range, inherited when conditions, a nested
+// notification's nodes, and pruned if-features.
+func TestTreeShapeDetails(t *testing.T) {
+	tr := buildFileTree(t, "testdata/tree/ex-tree-shapes@2025-03-01.yang")
+	get := func(nodes []*TreeNode, names ...string) *TreeNode {
+		t.Helper()
+		n := findNode(nodes, names...)
+		if n == nil {
+			t.Fatalf("no node %v", names)
+		}
+		return n
+	}
+	js := func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	when := `["../sh:flag = 'on'"]`
+	if a := get(tr.Data, "top", "a"); js(a.Must) != `["../m = 'ok'"]` || a.Description != "Refined a." || js(a.InheritedWhen) != when {
+		t.Errorf("a (refined must, description; the uses' when) = %s", js(a))
+	}
+	if d := get(tr.Data, "top", "d"); js(d.Default) != `["refined"]` {
+		t.Errorf("d (refined default) = %s", js(d))
+	}
+	if dl := get(tr.Data, "top", "dl"); js(dl.Default) != `["y"]` {
+		t.Errorf("dl (refined default) = %s", js(dl))
+	}
+	if c := get(tr.Data, "top", "c"); c.Presence != "Refined presence." {
+		t.Errorf("c (refined presence) = %s", js(c))
+	}
+	if ch := get(tr.Data, "top", "ch"); js(ch.Default) != `["c2"]` {
+		t.Errorf("ch (refined default) = %s", js(ch))
+	}
+	if st := get(tr.Data, "top", "st"); st.Config != "ro" {
+		t.Errorf("st (refine config false) = %s", js(st))
+	}
+	if added := get(tr.Data, "top", "inner", "added"); added.Config != "rw" || js(added.InheritedWhen) != when {
+		t.Errorf("added (a uses' augment) = %s", js(added))
+	}
+	if ll := get(tr.Data, "top", "ll"); js(ll.Default) != `["5","7"]` {
+		t.Errorf("ll (two defaults) = %s", js(ll))
+	}
+	if s2 := get(tr.Data, "top", "s2"); js(s2.Patterns) != `["[a-z]+"]` || js(s2.InvertMatchPatterns) != `["x.*"]` {
+		t.Errorf("s2 (invert-match) = %s", js(s2))
+	}
+	if f := get(tr.Data, "top", "flags"); js(f.Bits) != `["up","down"]` {
+		t.Errorf("flags (bits) = %s", js(f))
+	}
+	if r := get(tr.Data, "top", "ratio"); r.Range != "" {
+		t.Errorf("ratio (decimal64, no range stated) = %s", js(r))
+	}
+	if r := get(tr.Data, "top", "ratio2"); r.Range != "0.00..1.00" {
+		t.Errorf("ratio2 = %s", js(r))
+	}
+	if why := get(tr.Data, "top", "l", "changed", "why"); why.Config != "" {
+		t.Errorf("why (a nested notification's node) = %s", js(why))
+	}
+	if n := findNode(tr.Data, "top", "gone"); n != nil {
+		t.Errorf(`gone (if-feature "not fa") is shown: %s`, js(n))
+	}
+	if onb := get(tr.Data, "top", "pick", "on-b"); onb.Kind != "case" || len(onb.Children) != 0 {
+		t.Errorf(`on-b (if-feature "fa and not fb") = %s`, js(onb))
+	}
+	if js(tr.Prefixes) != `{"sh":"ex-tree-shapes","tb":"ex-tree-base"}` {
+		t.Errorf("prefixes = %s", js(tr.Prefixes))
+	}
+	var sys *TreeAugment
+	for _, a := range tr.Augments {
+		if a.Target == "/tb:sys" {
+			sys = a
+		}
+	}
+	if sys == nil {
+		t.Fatalf("no augment /tb:sys: %s", js(tr.Augments))
+	}
+	if x := get(sys.Nodes, "extra"); js(x.InheritedWhen) != `["tb:name = 'x'"]` || js(x.IfFeatures) != `["fa"]` {
+		t.Errorf("extra (the augment's when and if-feature) = %s", js(x))
+	}
+}
+
+// TestTreeImportRevision: an import's revision-date reaches the lookup.
+func TestTreeImportRevision(t *testing.T) {
+	file := "testdata/tree/ex-tree-shapes@2025-03-01.yang"
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := dirLookup(t, filepath.Dir(file))
+	asked := map[string]string{}
+	if _, err := BuildTree(Source{Name: "ex-tree-shapes", Content: string(b)}, func(name, rev string) (Source, bool) {
+		asked[name] = rev
+		return inner(name, rev)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if asked["ex-tree-base"] != "2025-01-01" {
+		t.Errorf("ex-tree-base asked for revision %q, want 2025-01-01", asked["ex-tree-base"])
+	}
+}
+
+// TestPickRevision: an asked-for revision wins when there is one, else the
+// latest; of equal revisions, the first.
+func TestPickRevision(t *testing.T) {
+	c := []ModuleCandidate{{"a", "2024-01-01"}, {"b", "2025-01-01"}, {"c", "2025-01-01"}, {"d", ""}}
+	for _, tc := range []struct {
+		rev  string
+		want int
+	}{{"", 1}, {"2024-01-01", 0}, {"2023-01-01", 1}} {
+		if got := PickRevision(c, tc.rev); got != tc.want {
+			t.Errorf("PickRevision(%q) = %d, want %d", tc.rev, got, tc.want)
+		}
+	}
+	if PickRevision(nil, "") != -1 {
+		t.Error("no candidates picked one")
+	}
+	if got := ModuleRevision("module m {\n revision 2024-01-01;\n revision \"2025-02-03\" { }\n}"); got != "2025-02-03" {
+		t.Errorf("ModuleRevision = %q", got)
+	}
+}
+
 func lineOf(t *testing.T, file, prefix string) int {
 	t.Helper()
 	b, err := os.ReadFile(file)
@@ -252,7 +381,7 @@ func lineOf(t *testing.T, file, prefix string) int {
 // TestTreeErrors: a module that doesn't parse, or whose import isn't
 // found, is an error naming the cause, not an empty or partial tree.
 func TestTreeErrors(t *testing.T) {
-	none := func(string) (Source, bool) { return Source{}, false }
+	none := func(string, string) (Source, bool) { return Source{}, false }
 	if _, err := BuildTree(Source{Name: "x", Content: "module x {"}, none); err == nil {
 		t.Error("a module that doesn't parse built a tree")
 	}

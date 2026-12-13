@@ -181,7 +181,10 @@ The application features a modern, organized interface:
   its RFC 8340 tree (the `pyang -f tree` text, as `gottp yang tree` prints
   it): a collapsible, searchable Tree tab with each node's details, a
   highlighted read-only Source tab a node jumps to, and the plain Text. A
-  node a template group binds (`yang=`) is marked and links to that group.
+  node a template group binds (`yang=`) is marked and links to that group;
+  the path resolves as the template's check resolves it (module name or
+  prefix, slashes or dots, choice and case names optional), and a `<group>`
+  tag may span lines.
 * **Command palette** (Ctrl/Cmd+K): type to search every command (menu
   items, panels, output formats, layout); ↑/↓ and Enter run one, Esc closes.
 * **Output header**: Result (and, in library mode, Approved and Diff) tabs,

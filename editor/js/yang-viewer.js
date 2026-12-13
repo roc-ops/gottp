@@ -135,9 +135,12 @@
 
     /**
      * details lists a node's properties to show: [label, value] pairs, the
-     * value text (a list joined), only those the node has.
+     * value text (a list joined), only those the node has. inNotification
+     * says the node is inside a notification: its config flag (rw, when an
+     * augment put the notification under configuration, as pyang prints
+     * it) then says nothing about configuration.
      */
-    function details(n) {
+    function details(n, inNotification) {
         const out = [];
         const add = (label, v) => {
             if (v === undefined || v === null || v === '' || v === false || (Array.isArray(v) && v.length === 0)) {
@@ -147,7 +150,11 @@
         };
         add('Kind', n.kind);
         add('Status', n.status);
-        add('Config', { rw: 'configuration (rw)', ro: 'state (ro)', '-w': 'input (-w)', '-x': 'rpc or action (-x)', '-n': 'notification (-n)' }[n.config] || n.config);
+        if (inNotification && n.kind !== 'notification') {
+            add('Config', n.config ? `notification content (${n.config})` : 'notification content');
+        } else {
+            add('Config', { rw: 'configuration (rw)', ro: 'state (ro)', '-w': 'input (-w)', '-x': 'rpc or action (-x)', '-n': 'notification (-n)' }[n.config] || n.config);
+        }
         add('Type', n.type);
         add('Keys', n.keys && n.keys.join(' '));
         add('List key', n.key);
@@ -157,12 +164,15 @@
         add('Range', n.range);
         add('Length', n.length);
         add('Pattern', n.patterns);
+        add('Pattern (invert-match: must not match)', n.invert_match_patterns);
         add('Enum', n.enums);
+        add('Bits', n.bits);
         add('Min elements', n.min_elements);
         add('Max elements', n.max_elements);
         add('Ordered by', n.ordered_by);
         add('Unique', n.unique);
         add('When', n.when);
+        add('Inherited when', n.inherited_when);
         add('Must', n.must);
         add('Default', n.default);
         add('Units', n.units);
@@ -174,30 +184,188 @@
 
     /**
      * templateLinks finds a template's groups bound to a YANG path:
-     * Map of yang= value → [{line (1-based), name}], one entry per group.
+     * Map of yang= value (as written) → [{line (1-based, the line the
+     * <group tag starts on), name}], one entry per group. A tag may span
+     * lines.
      */
     function templateLinks(text) {
         const links = new Map();
-        const lines = String(text || '').split('\n');
-        lines.forEach((l, i) => {
-            const re = /<group\b([^>]*)>?/g;
-            let m;
-            while ((m = re.exec(l))) {
-                const attrs = m[1];
-                const y = /(?:^|\s)yang\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attrs);
-                if (!y) {
-                    continue;
-                }
-                const path = y[1] !== undefined ? y[1] : y[2];
-                const nm = /(?:^|\s)name\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attrs);
-                const name = nm ? (nm[1] !== undefined ? nm[1] : nm[2]) : '';
-                if (!links.has(path)) {
-                    links.set(path, []);
-                }
-                links.get(path).push({ line: i + 1, name });
+        const s = String(text || '');
+        const attr = (attrs, name) => {
+            const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(attrs);
+            return m ? (m[1] !== undefined ? m[1] : m[2]) : null;
+        };
+        const re = /<group\b([^>]*)>?/g;
+        let m;
+        while ((m = re.exec(s))) {
+            const path = attr(m[1], 'yang');
+            if (path === null) {
+                continue;
             }
-        });
+            const name = attr(m[1], 'name') || '';
+            let line = 1;
+            for (let k = s.indexOf('\n'); k !== -1 && k < m.index; k = s.indexOf('\n', k + 1)) {
+                line++;
+            }
+            if (!links.has(path)) {
+                links.set(path, []);
+            }
+            links.get(path).push({ line, name });
+        }
         return links;
+    }
+
+    /**
+     * schemaOf builds, from a tree's nodes, the schema a yang= path
+     * resolves in: module name → its root, each schema node {name, choice
+     * (a choice or case), binding, dir: Map name → schema node}. Nodes an
+     * augment adds hang under their target, found by binding.
+     */
+    function schemaOf(tree) {
+        const mods = new Map();
+        const byBinding = new Map();
+        const nodeFor = (binding) => {
+            if (byBinding.has(binding)) {
+                return byBinding.get(binding);
+            }
+            const colon = binding.indexOf(':');
+            const mod = binding.slice(0, colon);
+            const slash = binding.lastIndexOf('/');
+            let parent;
+            if (slash < 0) {
+                if (!mods.has(mod)) {
+                    mods.set(mod, { name: mod, choice: false, binding: '', dir: new Map() });
+                }
+                parent = mods.get(mod);
+            } else {
+                parent = nodeFor(binding.slice(0, slash));
+            }
+            const name = binding.slice((slash < 0 ? colon : slash) + 1);
+            let sn = parent.dir.get(name);
+            if (!sn) {
+                sn = { name, choice: false, binding, dir: new Map() };
+                parent.dir.set(name, sn);
+            }
+            byBinding.set(binding, sn);
+            return sn;
+        };
+        const all = rows(tree);
+        const at = new Map(); // row id → its schema node
+        for (const r of all) {
+            const n = r.node;
+            const choice = n.kind === 'choice' || n.kind === 'case';
+            const parent = r.parent !== null ? at.get(r.parent) : undefined;
+            if (n.binding && parent && !byBinding.has(n.binding)) {
+                // Under its row's parent, which may be a choice or case.
+                const sn = { name: n.name, choice: false, binding: n.binding, dir: new Map() };
+                parent.dir.set(n.name, sn);
+                byBinding.set(n.binding, sn);
+                at.set(r.id, sn);
+            } else if (n.binding) {
+                at.set(r.id, nodeFor(n.binding));
+            } else if (choice && parent) {
+                let sn = parent.dir.get(n.name);
+                if (!sn) {
+                    sn = { name: n.name, choice: true, binding: '', dir: new Map() };
+                    parent.dir.set(n.name, sn);
+                }
+                at.set(r.id, sn);
+            }
+        }
+        return mods;
+    }
+
+    // lookupData finds the data node name under sn, through its choices
+    // and cases, as internal/yang's lookupChild does.
+    function lookupData(sn, name) {
+        const d = sn.dir.get(name);
+        if (d && !d.choice) {
+            return d;
+        }
+        for (const c of sn.dir.values()) {
+            if (c.choice) {
+                const f = lookupData(c, name);
+                if (f) {
+                    return f;
+                }
+            }
+        }
+        return null;
+    }
+
+    // resolveIn resolves path's steps from root as internal/yang's
+    // resolvePath does: a step names a data node, or else a choice or case;
+    // the path must end on a data node.
+    function resolveIn(root, path) {
+        let cur = root;
+        for (let part of path.replace(/^\/+|\/+$/g, '').split('/')) {
+            part = part.trim();
+            if (!part) {
+                continue;
+            }
+            let c = lookupData(cur, part);
+            if (!c) {
+                const d = cur.dir.get(part);
+                c = d && d.choice ? d : null;
+            }
+            if (!c) {
+                return null;
+            }
+            cur = c;
+        }
+        return cur === root || cur.choice ? null : cur;
+    }
+
+    /**
+     * bindLinks resolves templateLinks' yang= paths against tree as
+     * FindSchemaByPath does: "<module or prefix>:<path>" with the path's
+     * dots as slashes, a trailing * and per-step prefixes dropped; a path
+     * with no colon resolves only when it does in exactly one module.
+     * Returns Map of node binding → [{line, name}]; a path that resolves
+     * nowhere (or in several modules) binds nothing.
+     */
+    function bindLinks(tree, links) {
+        const out = new Map();
+        if (!links || !tree) {
+            return out;
+        }
+        const mods = schemaOf(tree);
+        const prefixes = tree.prefixes || {};
+        for (const [raw, ls] of links) {
+            let hit = null;
+            const idx = raw.indexOf(':');
+            if (idx > 0) {
+                const head = raw.slice(0, idx);
+                const mod = mods.has(head) ? head : Object.prototype.hasOwnProperty.call(prefixes, head) ? prefixes[head] : null;
+                const root = mod && mods.get(mod);
+                if (root) {
+                    const norm = raw.slice(idx + 1).trim().replace(/\*$/, '').replace(/\./g, '/').split('/')
+                        .map(p => p.trim()).filter(Boolean)
+                        .map(p => { const c = p.indexOf(':'); return c > 0 ? p.slice(c + 1).trim() : p; })
+                        .join('/');
+                    hit = resolveIn(root, norm);
+                }
+            } else {
+                const found = [];
+                for (const root of mods.values()) {
+                    const f = resolveIn(root, raw);
+                    if (f) {
+                        found.push(f);
+                    }
+                }
+                hit = found.length === 1 ? found[0] : null;
+            }
+            if (hit && hit.binding) {
+                if (!out.has(hit.binding)) {
+                    out.set(hit.binding, []);
+                }
+                out.get(hit.binding).push(...ls);
+            }
+        }
+        for (const ls of out.values()) {
+            ls.sort((a, b) => a.line - b.line);
+        }
+        return out;
     }
 
     // The YANG statement keywords the highlighter marks (RFC 7950 section 14).
@@ -305,7 +473,14 @@
         };
         const tree = opts.tree;
         const all = rows(tree);
-        const links = opts.links || null;
+        const links = opts.links ? bindLinks(tree, opts.links) : null;
+        // inNote: the rows inside a notification.
+        const inNote = new Set();
+        for (const r of all) {
+            if (r.parent !== null && (inNote.has(r.parent) || all[r.parent].node.kind === 'notification')) {
+                inNote.add(r.id);
+            }
+        }
         const sources = opts.sources || {};
         const collapsed = new Set();
         let selected = null;
@@ -408,7 +583,7 @@
             const t = nodeText(n);
             const parts = [el('div', 'yv-details-title', `${t.flags} ${t.name}`)];
             const dl = el('dl', 'yv-props');
-            for (const [k, v] of details(n)) {
+            for (const [k, v] of details(n, inNote.has(r.id))) {
                 dl.append(el('dt', '', k), el('dd', '', v));
             }
             parts.push(dl);
@@ -545,7 +720,7 @@
         };
     }
 
-    const api = { nodeText, sections, rows, search, details, templateLinks, highlight, render };
+    const api = { nodeText, sections, rows, search, details, templateLinks, bindLinks, highlight, render };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     } else {
