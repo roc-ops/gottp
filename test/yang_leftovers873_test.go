@@ -72,6 +72,18 @@ func TestYANGLiteralEntryKeyDisagrees873(t *testing.T) {
 		{"the keys agree", grp812(g+"*", "le:top/two", "b {{ a | to_int }} {{ c }} {{ m }}") + "\n" + u, "b 1 x mm\nn 1 x mm\n",
 			[]string{arr(g+"*", "1"), rep(g+"*", "Default_Input:2")}},
 	})
+	// A bound group whose own path is the literal entry checks the records
+	// there itself: the disagreement is reported once, not again as a
+	// merged record's (#873 review r898b).
+	lit := func(f, held, seg, line string) string {
+		return "E top.two.1.x " + f + " List key '" + f + "' is '" + held + "', but the path segment '" + seg + "' keys this entry in the output @Default_Input:" + line
+	}
+	runLE812(t, []klCase{
+		{"a bound literal group at the entry", grp812("top.two.1.x", "", "pa {{ m }} {{ a | to_int }}") + "\n" + grp812("top.two.1.x", "le:top/two", "pb {{ m }}"), "pa mm 7\npb nn\n",
+			[]string{arr("top.two.1.x", "1"), lit("a", "7", "1", "1")}},
+		{"a bound literal group first, two keys", grp812("top.two.1.x", "le:top/two", "pb {{ m }}") + "\n" + grp812("top.two.1.x", "", "pa {{ m }} {{ a | to_int }} {{ c }}"), "pb nn\npa mm 7 y\n",
+			[]string{arr("top.two.1.x", "1"), lit("a", "7", "1", "2"), lit("c", "y", "x", "2")}},
+	})
 }
 
 // #873 (4): a bound path whose list keys end in literal key segments after

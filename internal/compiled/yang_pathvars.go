@@ -2052,7 +2052,11 @@ func (r *Runtime) ownKeyLeafAt(b boundPath, i int) string {
 
 // groupInMap reports whether another group of group's template, bound or
 // not, has a path that goes on below the map segment i of segs is a key
-// in: the same segments before i, and one at i or more (#873 review).
+// in: the same segments before i, and one at i or more (#873 review). It
+// is any other group in the list's map, not only one through this key: a
+// literal entry beside it (top.two.300.y) gets its findings from the bound
+// list group with its path, which the node above, reading the map, would
+// give without one (#873 review r898b).
 func (r *Runtime) groupInMap(group *compiler.CompiledGroup, segs []string, i int) bool {
 	tmpl := r.groupTemplates()[group]
 	for _, b := range r.yangAllFull {
