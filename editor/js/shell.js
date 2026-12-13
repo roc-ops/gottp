@@ -305,8 +305,8 @@
     }
 
     /**
-     * The Output pane's tabs: Result (the output editor), and in library
-     * mode Approved and Diff. Library mode shows and hides the Approved and
+     * The Output pane's tabs: Result (the output editor), Problems and
+     * Notes, and in library mode Approved and Diff. Library mode shows and hides the Approved and
      * Diff tabs through #library-approved-pane's hidden attribute; when they
      * go, Result is selected again.
      */
@@ -322,6 +322,7 @@
                 approved: document.getElementById('output-approved'),
                 diff: document.getElementById('output-diff'),
                 problems: document.getElementById('output-problems'),
+                notes: document.getElementById('output-notes'),
             };
             this.tab = 'result';
             for (const t of this.tabs) {
@@ -343,7 +344,7 @@
         }
 
         available(tab) {
-            if (tab === 'result' || tab === 'problems') {
+            if (tab === 'result' || tab === 'problems' || tab === 'notes') {
                 return true;
             }
             return (tab === 'approved' || tab === 'diff') && !this.libraryTabs.hidden;
@@ -574,7 +575,8 @@
                 { id: 'output.table', title: 'Output as Table', run: setFormat('table') },
                 { id: 'output.csv', title: 'Output as CSV', run: setFormat('csv') },
                 { id: 'output.download', title: 'Download output', run: () => app.download() },
-                { id: 'output.problems', title: 'Show problems', run: () => app.showProblems() },
+                { id: 'output.problems', title: 'Show problems', run: () => app.showProblems('problems') },
+                { id: 'output.notes', title: 'Show notes', run: () => app.showProblems('notes') },
                 { id: 'layout.reset', title: 'Reset layout', run: () => this.resetLayout() },
                 { id: 'pane.toggle.input', title: 'Toggle Input pane', run: () => app.layout.toggle('input') },
                 { id: 'pane.toggle.template', title: 'Toggle Template pane', run: () => app.layout.toggle('template') },

@@ -1584,7 +1584,7 @@ body:not(.library-open) .library-empty {
 .lib-input-row[hidden] { display: none; }
 .lib-inputs-count { font-size: 11px; }
 
-/* Problems tab (js/problems.js, app.js renderProblems) */
+/* Problems and Notes tabs (js/problems.js, app.js renderProblems) */
 .badge {
     display: inline-block;
     min-width: 16px;
@@ -1603,6 +1603,12 @@ body:not(.library-open) .library-empty {
 
 .badge.badge-error {
     background-color: var(--error-color);
+}
+
+/* The Notes tab's count: passed, so never alarm-coloured (#867). */
+.badge.badge-neutral {
+    background-color: var(--border-color);
+    color: var(--text-primary);
 }
 
 .badge[hidden],
