@@ -767,8 +767,9 @@ const SWITCHPORT = [
 test('a line over dashes is a header, not a statement (#518 review 2)', withEngine(async (t, bridge) => {
     const tpl = gc.heuristicTemplate(SWITCHPORT);
     assert.ok(!/^Vlan Name[^\n]*\{\{ (?!_start_)/m.test(tpl), tpl);
-    // Its rows are read under its columns.
-    assert.ok(/\{\{ egress_rule \}\} \{\{ port_membership_type \}\}/.test(tpl), tpl);
+    // Its rows are read under its columns (pinned by header position
+    // since #875: "Port Membership Type" is filled under one word only).
+    assert.ok(/\{\{ egress_rule[^}]*\}\} \{\{ port_membership_type[^}]*\}\}/.test(tpl), tpl);
     const r = await gc.checkCandidate(bridge, { samples: SWITCHPORT.map((text, i) => ({ name: `s${i}`, text })) }, tpl, { generator: 'heuristic' });
     assert.equal(r.error, '', tpl);
     assert.ok(!r.samples.flatMap(s => strings(s.output)).some(v => /Egress|Membership/.test(v)), `${outJSON(r)}\n${tpl}`);
