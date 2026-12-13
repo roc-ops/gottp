@@ -136,7 +136,7 @@ func TestGate1ColumnHeaderWithPipe(t *testing.T) {
 	res := gate1(t, humanMade, tmpl, map[string]string{"s1": "Port  Rx|Tx\neth0  12\n"})
 	found := false
 	for _, f := range wantFail(t, res, parser.RuleCompile) {
-		if strings.Contains(f.Message, `column() is dropped because its header "Rx|Tx" contains "|"`) {
+		if strings.Contains(f.Message, `column() is dropped because its header contains "|"`) {
 			found = true
 		}
 	}

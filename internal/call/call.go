@@ -229,6 +229,16 @@ func Name(text string) string {
 	return name
 }
 
+// ArgsText returns the text between the parentheses of one call, as
+// written, trimmed; "" if text is not a call or has no arguments.
+func ArgsText(text string) string {
+	_, options, _, ok := splitCall(strings.TrimSpace(text))
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(options)
+}
+
 // Parse parses one call (a part of a chain, see Split). It fails on text
 // that doesn't fit TTP's call syntax and on broken argument syntax (an
 // unterminated quote, unbalanced brackets; see parseArgs), on an argument

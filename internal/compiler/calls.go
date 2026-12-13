@@ -575,6 +575,13 @@ func (c *callChecker) variable(groupScope string, v *pattern.MatchVariable) erro
 		if cl.Name == "lookup" {
 			c.lookupSource(cl, matchLookupParams)
 		}
+		if cl.Name == pattern.ColumnFunction && !columnArgOK(cl) {
+			// A custom function of the name drops the warning, as for an
+			// unknown name.
+			w := columnArgWarning(scope, cl)
+			c.unknown = append(c.unknown, UnknownCall{Scope: ScopeMatch, Name: cl.Name, Warning: w})
+			c.warnings = append(c.warnings, w)
+		}
 		if cl.Name == "geoip_lookup" {
 			// Not ported (#698): the parse fails where it runs. A custom
 			// function of the name drops the warning, as for an unknown
@@ -815,18 +822,51 @@ func (c *callChecker) regexArgs(scope string, cl *call.Call) error {
 }
 
 // columnPipeWarning is the compile warning for a column() call whose
-// header holds a "|" (#844). The "|" splits the chain, as in Python TTP,
-// so column() never runs; column() takes only a quoted header, so the
-// <vars> workaround of call.QuotedPipeWarning doesn't apply.
+// argument holds a "|" (#844). The "|" splits the chain, as in Python TTP,
+// so column() never runs, and a piece that is a function name runs on its
+// own: the warning lists the pieces, as call.QuotedPipeWarning does.
+// column() takes only a quoted header, so that warning's <vars> workaround
+// doesn't apply. The call is rejoined from the split, so it can differ
+// from the text as written; the warning quotes neither it nor its header.
 func columnPipeWarning(scope string, b call.Broken) string {
-	header := b.Call
-	if cl, err := call.Parse(b.Call); err == nil && len(cl.Args) == 1 {
-		if h, ok := cl.Args[0].(string); ok {
-			header = strconv.Quote(h)
+	what := "argument"
+	if cl, err := call.Parse(b.Call); err == nil && len(cl.Args) == 1 && len(cl.Kwargs) == 0 && len(cl.BareWords) == 0 {
+		if _, ok := cl.Args[0].(string); ok {
+			what = "header"
 		}
 	}
-	return fmt.Sprintf(`%s: column() is dropped because its header %s contains "|": the "|" splits the function chain, as in Python TTP, so %s is read as separate functions and no column check runs for this variable; column() can't check a header that contains "|"`,
-		scope, header, b.Call)
+	parts := make([]string, len(b.Parts))
+	for i, p := range b.Parts {
+		parts[i] = strconv.Quote(p)
+	}
+	return fmt.Sprintf(`%s: column() is dropped because its %s contains "|": the "|" splits the function chain, as in Python TTP, so %s are read as separate functions and no column check runs for this variable; column() can't check a header that contains "|"`,
+		scope, what, strings.Join(parts, " and "))
+}
+
+// columnArgWarning is the compile warning for a column() call that isn't
+// given one quoted header string (#863). A bare word is read as its own
+// text, not looked up in <vars> (column(H) checks a header named H, which
+// a table rarely has), and pattern's populateColumns fails any other
+// argument (a number, a keyword argument, none or several) on every row.
+func columnArgWarning(scope string, cl *call.Call) string {
+	return fmt.Sprintf(`%s: %s: column() needs one quoted header string, such as column("Status"); a bare word is read as its own text, not as a <vars> name (column(H) checks a header named "H"), and any other argument (a number, a keyword argument, none or several) fails the column check on every row of this line`,
+		scope, cl.Text)
+}
+
+// columnArgOK reports whether cl, a column() call, has one quoted header
+// string. pattern's populateColumns fails any other argument but a bare
+// word, which the call reads as its own text (column(H) is "H", as for
+// TTP's other functions), so it is told by the text as written: a string
+// literal starts with a quote, after a prefix such as r.
+func columnArgOK(cl *call.Call) bool {
+	if len(cl.Args) != 1 || len(cl.Kwargs) != 0 || len(cl.BareWords) != 0 {
+		return false
+	}
+	if _, ok := cl.Args[0].(string); !ok {
+		return false
+	}
+	raw := strings.TrimLeft(call.ArgsText(cl.Text), "rRuUbBfF")
+	return raw != "" && (raw[0] == '"' || raw[0] == '\'')
 }
 
 // brokenColumn returns the column() call of broken that piece f is a part
