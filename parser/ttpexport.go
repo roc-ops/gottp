@@ -6,6 +6,7 @@ import (
 	"html"
 	"io"
 	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -740,7 +741,7 @@ func columnInVars(text string, cc *compiler.CompiledTemplate) []TTPExportWarning
 		for _, name := range slices.Sorted(maps.Keys(defs)) {
 			d := defs[name]
 			if holdsColumn(d.value) {
-				warnings = append(warnings, columnInVarsWarning(d.elem.defLine(blank, name), name, d.value))
+				warnings = append(warnings, columnInVarsWarning(d.elem.defLine(text, blank, name, d.value), name, d.value))
 			}
 		}
 		for _, child := range s.children {
@@ -795,7 +796,7 @@ func columnInVarsFlat(text string, cc *compiler.CompiledTemplate) []TTPExportWar
 	}
 	var warnings []TTPExportWarning
 	for _, f := range all {
-		warnings = append(warnings, columnInVarsWarning(varsLine(text, f.name), f.name, f.value))
+		warnings = append(warnings, columnInVarsWarning(varsLine(text, f.name, f.value), f.name, f.value))
 	}
 	slices.SortStableFunc(warnings, func(a, b TTPExportWarning) int { return a.Line - b.Line })
 	return warnings
@@ -842,17 +843,70 @@ type varsElem struct {
 	start, body, end, line int
 }
 
-// defLine returns the line of template variable name's definition in the
-// element (in blank, the template with its comments blanked): the first
-// line of its body whose text, from the line start or the tag's ">", is
-// the name and "=" or ":"; else the element's start tag's line.
-func (e varsElem) defLine(blank, name string) int {
+// defLine returns the line of the definition, in the element, of
+// template variable name, whose value the element gives it (defIn), in
+// the template text (blank: with its comments blanked); else the
+// element's start tag's line.
+func (e varsElem) defLine(text, blank, name string, value any) int {
 	// From the tag's ">", so a definition on the tag's line counts.
-	from := e.body - 1
-	if d := varsDefRe(name).FindStringIndex(blank[from:e.end]); d != nil {
-		return strings.Count(blank[:from+d[0]], "\n") + 1
+	if line, n, _ := defIn(text, blank, e.start, e.body-1, e.end, name, value); n > 0 {
+		return line
 	}
 	return e.line
+}
+
+// defIn returns the line, in the template text (blank: with its comments
+// blanked), of the definition of template variable name with value in the
+// <vars> element from start to end, whose start tag's ">" is at from, and
+// how many lines of the element read like one: whose text, from the line
+// start or the tag's ">", is the name and "=" or ":" (varsDefRe). One
+// such line is the definition. Of several, the value is the last real
+// definition's, in gottp and in Python TTP (a later definition replaces
+// an earlier one), and a line of another value can read like one (a
+// nested "name:" key, a block scalar's line): the definition is the last
+// that, with the name of every other such line renamed, still gives the
+// name value in the element (matched), read in place; else, with matched
+// false, the last such line (#888).
+func defIn(text, blank string, start, from, end int, name string, value any) (line, n int, matched bool) {
+	defs := varsDefRe(name).FindAllStringIndex(blank[from:end], -1)
+	lineOf := func(d []int) int { return strings.Count(blank[:from+d[0]], "\n") + 1 }
+	switch len(defs) {
+	case 0:
+		return 0, 0, false
+	case 1:
+		return lineOf(defs[0]), 1, true
+	}
+	// The name's offset in each such line, and a name the element doesn't
+	// hold to rename it to.
+	at := make([]int, len(defs))
+	for i, d := range defs {
+		at[i] = from + d[0] + strings.Index(blank[from+d[0]:from+d[1]], name)
+	}
+	other := name + "_"
+	for strings.Contains(text[start:end], other) {
+		other += "_"
+	}
+	for i := len(defs) - 1; i >= 0; i-- {
+		var b strings.Builder
+		prev := start
+		for j, o := range at {
+			if j == i {
+				continue
+			}
+			b.WriteString(text[prev:o])
+			b.WriteString(other)
+			prev = o + len(name)
+		}
+		b.WriteString(text[prev:end])
+		ec, _, err := compileForExport(b.String())
+		if err != nil {
+			continue
+		}
+		if v, ok := ec.Vars[name]; ok && reflect.DeepEqual(v, value) {
+			return lineOf(defs[i]), len(defs), true
+		}
+	}
+	return lineOf(defs[len(defs)-1]), len(defs), false
 }
 
 // readVarsScopes reads the template text's <vars> elements as Python TTP
@@ -966,25 +1020,32 @@ func varsBody(loc []int) (int, int) {
 	return loc[1], loc[1]
 }
 
-// varsLine returns the line of template variable name's definition in a
-// <vars> (or <variables>, <v>) element of text (outside comments; a CDATA body is read): the
-// first line in one whose
-// text, from the line start or the tag's ">", is the name and "=" or
-// ":"; else the <vars> tag's line; 0 when there is none.
-func varsLine(text, name string) int {
+// varsLine returns the line of template variable name's definition, with
+// value, in a <vars> (or <variables>, <v>) element of text (outside
+// comments; a CDATA body is read): in the first with one line that reads
+// like one, or with several of which one gives the name value (defIn);
+// else the last such line of an element with several; else the first
+// <vars> tag's line; 0 when there is none.
+func varsLine(text, name string, value any) int {
 	blank := blankComments(text)
-	def := varsDefRe(name)
-	first := 0
+	first, last := 0, 0
 	for _, loc := range varsElemRe.FindAllStringSubmatchIndex(blank, -1) {
 		if first == 0 {
 			first = strings.Count(blank[:loc[0]], "\n") + 1
 		}
 		// From the tag's ">", so a definition on the tag's line counts.
-		start, end := varsBody(loc)
+		start, _ := varsBody(loc)
 		from := strings.LastIndexByte(blank[:start], '>')
-		if d := def.FindStringIndex(blank[from:end]); d != nil {
-			return strings.Count(blank[:from+d[0]], "\n") + 1
+		line, n, matched := defIn(text, blank, loc[0], from, loc[1], name, value)
+		if matched {
+			return line
 		}
+		if n > 0 {
+			last = line
+		}
+	}
+	if last != 0 {
+		return last
 	}
 	return first
 }

@@ -150,7 +150,8 @@ func runParse(_ context.Context, e *env, args []string) error {
 	return nil
 }
 
-// printFailures lists a parse's failures and warnings on stderr.
+// printFailures lists a parse's failures and warnings on stderr, and
+// how many warnings a parse that passed has.
 func (e *env) printFailures(res *parser.ParseResult) {
 	w := e.inv.Stderr
 	var all []parser.Failure
@@ -166,6 +167,12 @@ func (e *env) printFailures(res *parser.ParseResult) {
 		fmt.Fprintf(w, "WARN %s\n", describeFailure(f))
 	}
 	if res.Passed {
+		// A parse that passed with warnings isn't finished (#887): the
+		// count goes under the warnings, as gottp test's verdict line
+		// carries it.
+		if n := len(res.Warnings); n > 0 {
+			fmt.Fprintf(w, "gottp parse: %s passed on %s with %d %s (listed above)\n", res.Parser.Path, res.Sample.Sample, n, plural(n, "warning", "warnings"))
+		}
 		return
 	}
 	fmt.Fprintf(w, "gottp parse: %s failed on %s\n", res.Parser.Path, res.Sample.Sample)

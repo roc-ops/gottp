@@ -51,6 +51,7 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 	libFlag := libraryFlag(fl)
 	yes := fl.Bool("yes", false, "approve without asking (for a script a person runs deliberately)")
 	dryRun := fl.Bool("dry-run", false, "show the diff and the files that would be written, and write nothing")
+	strict := fl.Bool("strict", false, "approve nothing for a parser whose gates pass with warnings: exit 1 and say why")
 	yangFlag := yangDirFlag(fl)
 	pos, err := e.parse(fl, args, 1)
 	if err != nil {
@@ -72,7 +73,7 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 		if err != nil {
 			return broken("%v", err)
 		}
-		return e.approveTemplate(ctx, ref, *libFlag, *yes, *dryRun, yangDir)
+		return e.approveTemplate(ctx, ref, *libFlag, *yes, *dryRun, *strict, yangDir)
 	}
 	id, err := library.ParseID(idArg)
 	if err != nil {
@@ -106,9 +107,13 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 		return broken("%s: %v", id, err)
 	}
 
+	// --strict refuses a parser whose gates passed with warnings: it
+	// approves nothing for it (#887).
+	refused := *strict && res.Passed && len(res.Warnings) > 0
+	res.Refused = refused
 	if e.format == "json" {
 		written := false
-		if res.Passed && !*dryRun {
+		if res.Passed && !*dryRun && !refused {
 			if err := writeApproval(root, res); err != nil {
 				return err
 			}
@@ -125,12 +130,19 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 		if !res.Passed {
 			return &exitError{code: ExitCheckFailed}
 		}
+		if refused {
+			return strictApproveRefusal(res.Parser.Path, len(res.Warnings), "in the JSON result on stdout, under warnings")
+		}
 		return nil
 	}
 
 	if !res.Passed {
 		e.printApproveFailures(res)
 		return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("%s fails its gates, so nothing was approved", id)}
+	}
+	e.printApproveWarnings(res)
+	if refused {
+		return strictApproveRefusal(res.Parser.Path, len(res.Warnings), "listed above")
 	}
 	e.printChanges(res.Changes)
 	e.printCaptureWarnings(res)
@@ -175,6 +187,28 @@ func runApprove(ctx context.Context, e *env, args []string) error {
 		e.printf("approved %s (gottp %s, %s)\n", id, res.GottpVersion, res.Accepted)
 	}
 	return nil
+}
+
+// strictApproveRefusal is approve --strict's refusal of a parser (or a
+// template's versions) whose gates passed with n warnings, which are at.
+func strictApproveRefusal(what string, n int, at string) error {
+	return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("--strict: %s passed its gates with %d %s (%s); under --strict a parser with warnings isn't approved, so nothing was approved: fix each one or report it", what, n, plural(n, "warning", "warnings"), at)}
+}
+
+// printApproveWarnings lists the warnings of an approval whose gates
+// passed, under a line that counts them (as gottp test's verdict line
+// does); nothing without a warning. A result with warnings isn't
+// finished (#887).
+func (e *env) printApproveWarnings(res *parser.ApproveResult) {
+	n := len(res.Warnings)
+	if n == 0 {
+		return
+	}
+	e.printf("%s passed its gates with %d %s:\n", res.Parser.Path, n, plural(n, "warning", "warnings"))
+	describe := describerFor(res.Parser.MultiInput())
+	for _, f := range res.Warnings {
+		e.printf("  WARN %s\n", describe(f))
+	}
 }
 
 // writeApproval writes an approval's files, but only if the library still
@@ -387,7 +421,7 @@ func runStamp(_ context.Context, e *env, args []string) error {
 
 // approveTemplate approves every software version that uses a template
 // (library.ApproveTemplate): addressed by platform, command and number.
-func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libFlag string, yes, dryRun bool, yangDir []fs.FS) error {
+func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libFlag string, yes, dryRun, strict bool, yangDir []fs.FS) error {
 	version, err := stampVersion(dryRun)
 	if err != nil {
 		return err
@@ -420,7 +454,14 @@ func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libF
 	for _, n := range res.NewOutputs {
 		fresh = append(fresh, fmt.Sprintf("%s: %s", n.Parser, strings.Join(n.Samples, ", ")))
 	}
-	if len(fresh) > 0 && !dryRun && (yes || e.format == "json") {
+	// --strict approves nothing when a version's gates passed with
+	// warnings: the versions share the template, so it is all of them or
+	// none (#887). It is checked before the new-outputs question, so
+	// --yes fails in one step with the real reason.
+	warnings := res.ParserWarnings()
+	refused := strict && res.Passed && warnings > 0
+	res.Refused = refused
+	if len(fresh) > 0 && !dryRun && !refused && (yes || e.format == "json") {
 		return broken("approving %s would approve new outputs (%s), which a person must see: run it without --yes or --format json and answer the prompt, or approve each parser on its own (gottp approve <parser>)", ref, strings.Join(fresh, "; "))
 	}
 	write := func() error {
@@ -431,7 +472,7 @@ func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libF
 		return replaceFiles(root, res.Files, false)
 	}
 	if e.format == "json" {
-		if res.Passed && !dryRun {
+		if res.Passed && !dryRun && !refused {
 			if err := write(); err != nil {
 				return err
 			}
@@ -441,6 +482,9 @@ func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libF
 		}
 		if !res.Passed {
 			return &exitError{code: ExitCheckFailed}
+		}
+		if refused {
+			return strictApproveRefusal(ref.String(), warnings, "in the JSON result on stdout, under parsers[].warnings")
 		}
 		return nil
 	}
@@ -459,6 +503,12 @@ func (e *env) approveTemplate(ctx context.Context, ref library.TemplateRef, libF
 	e.printf("template %s is used by %s\n", ref.Path(), strings.Join(users, ", "))
 	for _, sk := range res.Skipped {
 		e.printf("  %s: %s\n", sk.Parser, sk.Reason)
+	}
+	for _, p := range res.Parsers {
+		e.printApproveWarnings(p)
+	}
+	if refused {
+		return strictApproveRefusal(ref.String(), warnings, "listed above")
 	}
 	e.printChanges(res.Changes)
 	for _, f := range fresh {
