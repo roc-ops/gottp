@@ -100,63 +100,83 @@ func TestMeterCheckCurrentHeap(t *testing.T) {
 }
 
 // The ParseAlloc budget counts what Check is asked for, of this Meter
-// alone, with no watcher.
+// alone, with no watcher; values the parse holds fail it once they are
+// more than the budget.
 func TestMeterAlloc(t *testing.T) {
-	m := Start(1<<20, 0, nil)
+	m := Start(64<<20, 0, nil)
 	defer m.Stop()
 	if m.done != nil {
 		t.Fatal("a ParseAlloc-only Meter watches the heap")
 	}
-	other := Start(1<<20, 0, nil) // another parse's
+	other := Start(64<<20, 0, nil) // another parse's
+	var held [][]byte
 	for i := 0; i < 3; i++ {
-		if err := m.Check(300<<10, what("300 KiB")); err != nil {
-			t.Fatalf("Check %d of 300 KiB = %v", i, err)
+		if err := m.Check(20<<20, what("20 MiB")); err != nil {
+			t.Fatalf("Check %d of 20 MiB = %v", i, err)
 		}
+		held = append(held, make([]byte, 20<<20))
 	}
-	err := m.Check(300<<10, what("the fourth 300 KiB"))
-	if !errors.Is(err, ErrLimit) || !errors.Is(err, sandbox.ErrDisallowed) || !strings.Contains(err.Error(), "the fourth 300 KiB") || !strings.Contains(err.Error(), "MacroLimits.ParseAlloc") {
+	err := m.Check(20<<20, what("the fourth 20 MiB"))
+	if !errors.Is(err, ErrLimit) || !errors.Is(err, sandbox.ErrDisallowed) || !strings.Contains(err.Error(), "the fourth 20 MiB") || !strings.Contains(err.Error(), "MacroLimits.ParseAlloc") {
 		t.Fatalf("fourth Check = %v", err)
 	}
 	if err := m.Check(Small-1, what("small")); err != nil {
 		t.Fatalf("a small value counts: %v", err)
 	}
-	if err := other.Check(1<<20, what("1 MiB")); err != nil {
+	if err := other.Check(20<<20, what("20 MiB")); err != nil {
 		t.Fatalf("another parse's Meter counts this one's: %v", err)
 	}
-	// Garbage in the process doesn't count.
+	if err := m.Check(100<<10, what("100 KiB")); err != nil {
+		t.Fatalf("Check(100 KiB) with 4 MiB left = %v", err)
+	}
+	runtime.KeepAlive(held)
+}
+
+// When the count would go over the budget but the values counted have
+// been freed (s = s + line in a loop), the count starts again from the
+// live heap, and the parse goes on.
+func TestMeterRebase(t *testing.T) {
+	m := Start(64<<20, 0, nil)
+	defer m.Stop()
 	var sink []byte
-	for i := 0; i < 64; i++ {
-		sink = make([]byte, 1<<20)
+	for i := 0; i < 20; i++ {
+		if err := m.Check(20<<20, what("20 MiB")); err != nil {
+			t.Fatalf("Check %d of 20 MiB, none kept = %v", i, err)
+		}
+		sink = make([]byte, 20<<20)
+		sink[0] = 1
 	}
 	_ = sink
-	if err := m.Check(100<<10, what("100 KiB")); err != nil {
-		t.Fatalf("Check(100 KiB) with 124 KiB left = %v", err)
+	if err := m.Check(65<<20, what("65 MiB")); err == nil {
+		t.Fatal("a value over the whole budget fits")
 	}
 }
 
 // Fits tests a value against what is left of the budget without
 // spending it.
 func TestMeterFits(t *testing.T) {
-	m := Start(1<<20, 0, nil)
+	m := Start(64<<20, 0, nil)
 	defer m.Stop()
 	for i := 0; i < 10; i++ {
-		if err := m.Fits(900<<10, what("900 KiB")); err != nil {
-			t.Fatalf("Fits %d of 900 KiB = %v", i, err)
+		if err := m.Fits(50<<20, what("50 MiB")); err != nil {
+			t.Fatalf("Fits %d of 50 MiB = %v", i, err)
 		}
 	}
-	if err := m.Check(900<<10, what("900 KiB")); err != nil {
+	if err := m.Check(50<<20, what("50 MiB")); err != nil {
 		t.Fatalf("Check after Fits = %v", err)
 	}
-	err := m.Fits(200<<10, what("200 KiB more"))
-	if !errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), "200 KiB more") || !strings.Contains(err.Error(), "MacroLimits.ParseAlloc") {
+	held := make([]byte, 50<<20)
+	err := m.Fits(20<<20, what("20 MiB more"))
+	if !errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), "20 MiB more") || !strings.Contains(err.Error(), "MacroLimits.ParseAlloc") {
 		t.Fatalf("Fits over the budget = %v", err)
 	}
-	if err := m.Check(100<<10, what("100 KiB")); err != nil {
+	if err := m.Check(10<<20, what("10 MiB")); err != nil {
 		t.Fatalf("a failed Fits spent the budget: %v", err)
 	}
 	if err := m.Fits(Small-1, what("small")); err != nil {
 		t.Fatalf("a small value is tested: %v", err)
 	}
+	runtime.KeepAlive(held)
 }
 
 func TestSize(t *testing.T) {

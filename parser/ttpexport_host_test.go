@@ -60,6 +60,22 @@ func TestExportTTPHostAccess(t *testing.T) {
 		{"input url in a yaml body", "<input name=\"in\" load=\"yaml\">\nurl: /nonexistent-dir/\n</input>\n" + grp, parser.TTPExportReadsFile, 1, []string{"url=\"/nonexistent-dir/\""}},
 		{"input url in a json body", grp + "<input name=\"in\" load=\"json\">\n{\"url\": [\"/nonexistent-dir/\"]}\n</input>\n", parser.TTPExportReadsFile, 4, []string{"url=\"/nonexistent-dir/\""}},
 		{"excel update in a yaml body", grp + "<output format=\"excel\" load=\"yaml\">\nupdate: true\nurl: /nonexistent-dir/\nfilename: x\n</output>\n", parser.TTPExportReadsFile, 4, []string{"update"}},
+		// csv and ini bodies are a tag's settings too: a csv row's first
+		// cell (or key= column's) names a setting, an ini section does,
+		// and each is a mapping, whose keys are what Python TTP iterates
+		// as an input's urls (#952 review r952c M6).
+		{"input url in a csv body", "<input name=\"in\" load=\"csv\">\nname,/nonexistent-dir/\nurl,x\n</input>\n" + grp, parser.TTPExportReadsFile, 1, []string{"/nonexistent-dir/"}},
+		{"input url in a csv body with key=", grp + "<input name=\"in\" load=\"csv\" key=\"k\">\nn,k,/nonexistent-dir/\nq,url,x\n</input>\n", parser.TTPExportReadsFile, 4, []string{"/nonexistent-dir/"}},
+		{"input url in an ini body", "<input name=\"in\" load=\"ini\">\n[url]\n/nonexistent-dir/ = x\n</input>\n" + grp, parser.TTPExportReadsFile, 1, []string{"/nonexistent-dir/"}},
+		{"input URL section in an ini body", "<input name=\"in\" load=\"ini\">\n[URL]\n/nonexistent-dir/: x\n</input>\n" + grp, parser.TTPExportReadsFile, 1, []string{"/nonexistent-dir/"}},
+		{"input url in an ini body's DEFAULT", "<input name=\"in\" load=\"ini\">\n[DEFAULT]\n/nonexistent-dir/ = x\n[url]\n</input>\n" + grp, parser.TTPExportReadsFile, 1, []string{"/nonexistent-dir/"}},
+		{"input url mapping in a yaml body", "<input name=\"in\" load=\"yaml\">\nurl:\n  /nonexistent-dir/: x\n</input>\n" + grp, parser.TTPExportReadsFile, 1, []string{"/nonexistent-dir/"}},
+		// update is read as Python reads a value: an attribute's text is
+		// true unless empty, a YAML body's quoted 'off' is text.
+		{"excel update attribute false", grp + "<output format=\"excel\" update=\"false\" url=\"/nonexistent-dir/\" filename=\"x\"/>\n", parser.TTPExportReadsFile, 4, []string{"update"}},
+		{"excel update quoted off in a yaml body", grp + "<output format=\"excel\" load=\"yaml\">\nupdate: 'off'\nfilename: x\n</output>\n", parser.TTPExportReadsFile, 4, []string{"update"}},
+		{"excel update yes in a yaml body", grp + "<output format=\"excel\" load=\"yaml\">\nupdate: yes\nfilename: x\n</output>\n", parser.TTPExportReadsFile, 4, []string{"update"}},
+		{"excel update in a python body", grp + "<output format=\"excel\">\nupdate = \"off\"\nfilename = \"x\"\n</output>\n", parser.TTPExportReadsFile, 4, []string{"update"}},
 		{"n2g method", grp + "<output format=\"n2g\" method=\"dump_file\" path=\"t\"/>\n", parser.TTPExportReadsFile, 4, []string{"method=\"dump_file\"", "N2G"}},
 		{"dns", "<group name=\"t\">\nhost {{ h | dns }}\n</group>\n", parser.TTPExportDNS, 2, []string{"dns", "DNS queries"}},
 		{"rdns", "<group name=\"t\">\nhost {{ h }}\n<group name=\"u\">\n peer {{ p | rdns }}\n</group>\n</group>\n", parser.TTPExportDNS, 4, []string{"rdns"}},
@@ -121,6 +137,17 @@ func TestExportTTPNoHostAccess(t *testing.T) {
 		"yaml input":         "<input name=\"in\" load=\"yaml\">\ngroups: t\n</input>\n<group name=\"t\" input=\"in\">\nhost {{ h }}\n</group>\n",
 		"n2g from_list":      grp + "<output format=\"n2g\" method=\"from_list\" path=\"t\"/>\n",
 		"n2g default method": grp + "<output format=\"n2g\" path=\"t\"/>\n",
+		// PyYAML reads these as false or None (YAML 1.1), and Python TTP's
+		// excel formatter updates no workbook (#952 review r952c).
+		"yaml update off":   grp + "<output format=\"excel\" load=\"yaml\">\nupdate: off\nfilename: x.xlsx\n</output>\n",
+		"yaml update No":    grp + "<output format=\"excel\" load=\"yaml\">\nupdate: No\nfilename: x.xlsx\n</output>\n",
+		"yaml update FALSE": grp + "<output format=\"excel\" load=\"yaml\">\nupdate: FALSE\nfilename: x.xlsx\n</output>\n",
+		"yaml update null":  grp + "<output format=\"excel\" load=\"yaml\">\nupdate: ~\nfilename: x.xlsx\n</output>\n",
+		"yaml update empty": grp + "<output format=\"excel\" load=\"yaml\">\nupdate:\nfilename: x.xlsx\n</output>\n",
+		"yaml update 0":     grp + "<output format=\"excel\" load=\"yaml\">\nupdate: 0\nfilename: x.xlsx\n</output>\n",
+		"python update off": grp + "<output format=\"excel\">\nupdate = False\nfilename = \"x.xlsx\"\n</output>\n",
+		"csv input":         "<input name=\"in\" load=\"csv\">\nname,txt\nextensions,x\n</input>\n<group name=\"t\" input=\"in\">\nhost {{ h }}\n</group>\n",
+		"ini input":         "<input name=\"in\" load=\"ini\">\n[filters]\nx = 1\n</input>\n<group name=\"t\" input=\"in\">\nhost {{ h }}\n</group>\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if ws := hostWarnings(t, tmpl); len(ws) != 0 {
@@ -282,5 +309,16 @@ func TestExportTTPDNSChildTemplate(t *testing.T) {
 				t.Errorf("rdns warnings on lines %v, want [%d]", lines, tc.line)
 			}
 		})
+	}
+}
+
+// A template gottp can't compile still has what Python TTP runs as code
+// said, in the export's error: a jinja2 format set in a YAML body is no
+// output gottp compiles (#952 review r952c).
+func TestExportTTPHostAccessCompileError(t *testing.T) {
+	const grp = "<group name=\"t\">\nhost {{ h }}\n</group>\n"
+	_, _, err := parser.ExportTTP([]byte(grp + "<output load=\"yaml\">\nformat: jinja2\nx: \"{{ 7*7 }}\"\n</output>\n"))
+	if err == nil || !strings.Contains(err.Error(), "can't compile") || !strings.Contains(err.Error(), "template line 4") || !strings.Contains(err.Error(), "Jinja2") {
+		t.Fatalf("error %v, want gottp's compile error with the jinja2 warning", err)
 	}
 }

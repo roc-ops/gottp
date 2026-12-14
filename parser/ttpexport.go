@@ -125,7 +125,8 @@ func (w TTPExportWarning) String() string {
 // column (macro("column")), literal text, a comment and a regex holding
 // "column(" are kept as written.
 //
-// It fails when the template doesn't compile, when a line with a column()
+// It fails when the template doesn't compile (its error then also says
+// what of the above the template text holds), when a line with a column()
 // or a group with yang= can't be placed in the template text, when a
 // column() comes from somewhere the export can't rewrite (a chain() of a
 // template variable), when a chain() names a variable the export can't
@@ -135,6 +136,17 @@ func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 	text := string(template)
 	cc, skipped, err := compileForExport(text)
 	if err != nil {
+		// What Python TTP runs as code or that touches the host is read
+		// from the text, so it is still said, in the error (#952 review
+		// r952c: a jinja2 format set in a YAML body is no output gottp
+		// compiles).
+		var host []string
+		for _, w := range hostAccess(text, nil, nil) {
+			host = append(host, w.String())
+		}
+		if len(host) > 0 {
+			return nil, nil, fmt.Errorf("gottp can't compile the template, and the export finds what to remove in gottp's compiled template: %v; in Python TTP, which has no sandbox, the template also holds: %s", err, strings.Join(host, "; "))
+		}
 		return nil, nil, fmt.Errorf("gottp can't compile the template, and the export finds what to remove in gottp's compiled template: %v", err)
 	}
 	// The layout reads an <extend> as lines it can't see; the compile

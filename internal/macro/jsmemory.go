@@ -33,8 +33,11 @@ const jsMemPrelude = `(function (check, fits) {
 		mmax = Math.max, mmin = Math.min, trunc = Math.trunc, Num = Number, Str = String,
 		Prox = Proxy, MapC = Map, mapGet = Map.prototype.get, mapSet = Map.prototype.set,
 		mapHas = Map.prototype.has, indexOf = String.prototype.indexOf,
-		RE = RegExp, reExec = RegExp.prototype.exec,
+		RE = RegExp, RP = RegExp.prototype, reExec = RP.exec, reReplace = RP[Symbol.replace],
 		strReplace = String.prototype.replace, strReplaceAll = String.prototype.replaceAll,
+		strSlice = String.prototype.slice, arrJoin = Array.prototype.join, arrPush = Array.prototype.push,
+		ownDesc = Object.getOwnPropertyDescriptor, ownNames = Object.getOwnPropertyNames,
+		ownSymbols = Object.getOwnPropertySymbols,
 		reSource = Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get,
 		reFlags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags").get,
 		symIterator = Symbol.iterator, symReplace = Symbol.replace, symSplit = Symbol.split;
@@ -64,7 +67,8 @@ const jsMemPrelude = `(function (check, fits) {
 		return mmax(mmin(e, l) - mmin(s, l), 0);
 	}
 	// size of a value's text in a join or a concat.
-	function chars(s) { s = Str(s); return /^[\x00-\x7f]*$/.test(s) ? 1 : 2; }
+	var ascii = /^[\x00-\x7f]*$/, digitRef = /\$[0-9]/;
+	function chars(s) { return apply(reExec, ascii, [Str(s)]) !== null ? 1 : 2; }
 	function textSize(v) { return typeof v === "string" ? v.length : v == null ? 0 : 24; }
 	// joinSize is k times the size of o's items joined with sep chars
 	// between them. It checks with early as it walks a long array, so
@@ -100,7 +104,6 @@ const jsMemPrelude = `(function (check, fits) {
 			return;
 		}
 		var re = clone(pat, all), m;
-		re.lastIndex = 0;
 		while ((m = apply(reExec, re, [s])) !== null) {
 			var ml = Str(m[0]).length;
 			each(m.index, ml);
@@ -108,41 +111,156 @@ const jsMemPrelude = `(function (check, fits) {
 			if (ml === 0) re.lastIndex = m.index + 1;
 		}
 	}
+	// groupsOf is a regexp's groups and its match: the k of subst.
+	function groupsOf(re) {
+		var f = apply(reFlags, re, []), keep = "";
+		for (var i = 0; i < 4; i++) if (apply(indexOf, f, ["imsu"[i]]) >= 0) keep += "imsu"[i];
+		return apply(reExec, new RE("(?:" + apply(reSource, re, []) + ")|", keep), [""]).length;
+	}
+	// subst reads a replacement as goja does (writeSubstitution, which
+	// has no $<name>): $$, $&, $-backtick and $' and, with k the match
+	// and its groups, a $n or $nn (as many digits as name one) for group
+	// n; any other "$" is text. It gives the chars of text, the count of
+	// each kind, and of each group ([n, count] pairs). indexOf finds the
+	// "$"s, so a long repl isn't walked a char at a time.
+	function subst(repl, k) {
+		var p = { lit: repl.length, whole: 0, pre: 0, post: 0, groups: [] }, rl = repl.length, counts = {};
+		for (var i = apply(indexOf, repl, ["$", 0]); i >= 0 && i + 1 < rl; ) {
+			var c = repl[i + 1], next = i + 2;
+			if (c === "$") p.lit--;
+			else if (c === "&") { p.whole++; p.lit -= 2; }
+			else if (c === "\x60") { p.pre++; p.lit -= 2; }
+			else if (c === "'") { p.post++; p.lit -= 2; }
+			else if (c >= "0" && c <= "9") {
+				var n = group(repl, i + 1, k);
+				if (n[0] > 0) {
+					if (counts[n[0]] === undefined) { counts[n[0]] = 0; apply(arrPush, p.groups, [n[0]]); }
+					counts[n[0]]++;
+					p.lit -= n[1] - i;
+					next = n[1];
+				}
+			}
+			i = apply(indexOf, repl, ["$", next]);
+		}
+		for (var j = 0; j < p.groups.length; j++) p.groups[j] = [p.groups[j], counts[p.groups[j]]];
+		return p;
+	}
+	// group reads the digits of a $n at j as goja does: [n, the end].
+	function group(repl, j, k) {
+		var n = 0;
+		while (j < repl.length) {
+			var d = repl.charCodeAt(j) - 48;
+			if (d < 0 || d > 9 || n * 10 + d >= k) break;
+			n = n * 10 + d;
+			j++;
+		}
+		return [n, j];
+	}
+	// size is the chars a match (m, at at, with groups g, in a string of
+	// L) gives with repl read as p.
+	function size(p, L, at, ml, g) {
+		var n = p.lit + p.whole * ml + p.pre * at + p.post * mmax(L - at - ml, 0);
+		for (var i = 0; i < p.groups.length; i++) {
+			var v = g[p.groups[i][0]];
+			if (v !== undefined) n += p.groups[i][1] * Str(v).length;
+		}
+		return n;
+	}
 	// replaced is the size of s.replace(pat, repl) (all: replaceAll or a
-	// global pattern), counting the matches: each one gives repl, whose
-	// $& and $n give the match, and whose $-backtick and $' give the text
-	// before and after it.
+	// global pattern; start: a sticky pattern's lastIndex) for a string
+	// pat or a regexp goja matches itself, counting the matches.
 	// It asks early with the size so far each time that doubles, so a
 	// replace already over the limit fails before the walk is done.
-	function replaced(s, pat, repl, all, early) {
-		// Only a "$" and the char after it count other than one char
-		// each; indexOf finds them, so a long repl isn't walked a char at
-		// a time.
-		var lit = repl.length, whole = 0, pre = 0, post = 0;
-		for (var i = apply(indexOf, repl, ["$", 0]); i >= 0 && i + 1 < repl.length; i = apply(indexOf, repl, ["$", i + 2])) {
-			var c = repl[i + 1];
-			if (c === "&" || c === "<" || (c >= "0" && c <= "9")) { whole++; lit -= 2; }
-			else if (c === "\x60") { pre++; lit -= 2; }
-			else if (c === "'") { post++; lit -= 2; }
-			else lit--;
-		}
-		var L = s.length;
-		if (L + (L + 1) * (lit + (whole + pre + post) * L) < small) return 0;
-		if (all && pre + post === 0 && L <= quick) {
+	function replaced(s, pat, repl, all, start, early) {
+		var re = typeof pat !== "string";
+		var p = subst(repl, re && apply(reExec, digitRef, [repl]) !== null ? groupsOf(pat) : 1);
+		var L = s.length, refs = p.whole + p.pre + p.post;
+		for (var i = 0; i < p.groups.length; i++) refs += p.groups[i][1];
+		if (L + (L + 1) * (p.lit + refs * L) < small) return 0;
+		if (all && p.pre + p.post === 0 && L <= quick) {
 			// Without $-backtick or $', a match's size doesn't depend on
 			// where it is: the built-in replace with "" and with one char
 			// gives the matches' count and length (k and m) at once, in a
-			// string no more than twice s's length, far faster than a walk.
-			var r = typeof pat === "string" ? strReplaceAll : strReplace, p = typeof pat === "string" ? pat : clone(pat, true);
-			var rest = apply(r, s, [p, ""]).length, k = apply(r, s, [p, "#"]).length - rest, m = L - rest;
-			return L + k * lit + (whole - 1) * m;
+			// string no more than twice s's length, far faster than a walk;
+			// with "$n", group n's length in all (each at most L, so it is
+			// made only when k of them would be small).
+			var c = re ? clone(pat, true) : pat;
+			function rep(r) { return (re ? apply(reReplace, c, [s, r]) : apply(strReplaceAll, s, [c, r])).length; }
+			var rest = rep(""), k = rep("#") - rest, m = L - rest;
+			if (p.groups.length === 0 || k * L <= quick) {
+				var n = L + k * p.lit + (p.whole - 1) * m;
+				for (var j = 0; j < p.groups.length; j++) n += p.groups[j][1] * (rep("$" + p.groups[j][0]) - rest);
+				return n;
+			}
 		}
-		var n = L, next = small;
-		matches(s, pat, all, function (at, ml) {
-			if (n < big) n += lit + (whole - 1) * ml + pre * at + post * (L - at - ml);
-			if (n >= next) { early(n); next = 2 * n; }
-		});
-		return n;
+		var total = L, next = small;
+		function tally(at, ml, g) {
+			if (total < big) total += size(p, L, at, ml, g) - ml;
+			if (total >= next) { early(total); next = 2 * total; }
+		}
+		if (!re) {
+			matches(s, pat, all, function (at, ml) { tally(at, ml, []); });
+			return total;
+		}
+		// The built-in replace, with a function that tallies each match
+		// and gives "", walks them in one pass: an exec a match would
+		// take as long as the rest of a string that isn't ASCII each.
+		var c = clone(pat, all);
+		c.lastIndex = start;
+		apply(reReplace, c, [s, function () {
+			var a = arguments, k = a.length - 2;
+			tally(a[k], Str(a[0]).length, a);
+			return "";
+		}]);
+		return total;
+	}
+	// substitute is a replace function that gives what goja makes of
+	// repl for each match (writeSubstitution), its size checked first:
+	// for a regexp whose matches the macro's code may make (its own exec,
+	// flags or properties), which only the replace itself finds.
+	function substitute(s, repl, what) {
+		var L = s.length, parsed = [], pending = 0;
+		if (L >= small) check(L, what);
+		return function () {
+			var a = arguments, k = a.length - 2, m = Str(a[0]), at = a[k];
+			var p = parsed[k] || (parsed[k] = subst(repl, k));
+			pending += 2 * size(p, L, at, m.length, a);
+			if (pending >= small) { check(pending, what); pending = 0; }
+			var out = [], from = 0, rl = repl.length;
+			for (var i = apply(indexOf, repl, ["$", 0]); i >= 0 && i + 1 < rl; ) {
+				var c = repl[i + 1], next = i + 2, piece = null;
+				if (c === "$") piece = "$";
+				else if (c === "&") piece = m;
+				else if (c === "\x60") piece = apply(strSlice, s, [0, at]);
+				else if (c === "'") piece = at + m.length < L ? apply(strSlice, s, [at + m.length]) : "";
+				else if (c >= "0" && c <= "9") {
+					var n = group(repl, i + 1, k);
+					if (n[0] > 0) { piece = a[n[0]] === undefined ? "" : Str(a[n[0]]); next = n[1]; }
+				}
+				if (piece !== null) {
+					apply(arrPush, out, [apply(strSlice, repl, [from, i]), piece]);
+					from = next;
+				}
+				i = apply(indexOf, repl, ["$", next]);
+			}
+			apply(arrPush, out, [apply(strSlice, repl, [from])]);
+			return apply(arrJoin, out, [""]);
+		};
+	}
+	// plain is a regexp goja matches itself, as its own exec, flags and
+	// properties are RegExp.prototype's (only its lastIndex is its own).
+	var protoNames = ["exec", "flags", "global", "ignoreCase", "multiline", "dotAll", "unicode", "sticky", "source"], protoDescs = [];
+	for (var pi = 0; pi < protoNames.length; pi++) protoDescs[pi] = ownDesc(RP, protoNames[pi]);
+	function plain(re) {
+		if (!isRegExp(re) || getProto(re) !== RP) return false;
+		var own = ownNames(re);
+		if (own.length !== 1 || own[0] !== "lastIndex" || ownSymbols(re).length > 0 || typeof re.lastIndex !== "number") return false;
+		for (var i = 0; i < protoNames.length; i++) {
+			var d = ownDesc(RP, protoNames[i]), e = protoDescs[i];
+			if (d === e) continue;
+			if (d === undefined || e === undefined || d.value !== e.value || d.get !== e.get) return false;
+		}
+		return true;
 	}
 	// accumulate wraps a callback whose results a built-in puts together:
 	// each result's size, from size, counts once the sizes add up.
@@ -164,24 +282,45 @@ const jsMemPrelude = `(function (check, fits) {
 		for (var i = 0; i < a.length && n < big; i++) n += textSize(a[i]);
 		return n;
 	});
+	// A replace with a regexp (or any pattern with a [Symbol.replace]) is
+	// the pattern's [Symbol.replace]: a regexp's is checked here, called
+	// by String.prototype.replace or not, and another's is the macro's own
+	// code. via names the String.prototype method that called it.
+	var via = null;
+	define(RP, symReplace, named("[Symbol.replace]", function (str, repl) {
+		var re = this, what = via || "RegExp.prototype[Symbol.replace]";
+		via = null;
+		if (re === null || typeof re !== "object" && typeof re !== "function") return apply(reReplace, re, arguments);
+		var s = Str(str);
+		if (typeof repl === "function") {
+			if (s.length >= small) check(s.length, what);
+			return apply(reReplace, re, [s, accumulate(repl, what, function (r) { return Str(r).length; })]);
+		}
+		repl = Str(repl);
+		if (!plain(re)) return apply(reReplace, re, [s, substitute(s, repl, what)]);
+		var flags = apply(reFlags, re, []), global = apply(indexOf, flags, ["g"]) >= 0;
+		var li = re.lastIndex, start = !global && apply(indexOf, flags, ["y"]) >= 0 && li > 0 ? trunc(li) : 0;
+		// twice its text's size (measured)
+		var n = 2 * replaced(s, re, repl, global, start, function (m) { if (2 * m >= small) fits(2 * m, what); });
+		if (n >= small) check(n, what);
+		return apply(reReplace, re, [s, repl]);
+	}));
 	["replace", "replaceAll"].forEach(function (name) {
-		var orig = S[name];
+		var orig = S[name], what = "String.prototype." + name;
 		define(S, name, named(name, function (pat, repl) {
 			var s = Str(this);
-			var custom = pat != null && typeof pat === "object" && !isRegExp(pat) && pat[symReplace] != null;
-			if (custom) return apply(orig, s, arguments); // the macro's own code makes its result
-			var re = isRegExp(pat);
-			if (!re) pat = Str(pat);
-			var all = name === "replaceAll" || re && apply(indexOf, apply(reFlags, pat, []), ["g"]) >= 0;
+			if (pat != null && (typeof pat === "object" || typeof pat === "function") && pat[symReplace] != null) {
+				via = what;
+				try { return apply(orig, s, arguments); } finally { via = null; }
+			}
+			pat = Str(pat);
 			if (typeof repl === "function") {
-				if (s.length >= small) check(s.length, "String.prototype." + name);
-				repl = accumulate(repl, "String.prototype." + name, function (r) { return Str(r).length; });
+				if (s.length >= small) check(s.length, what);
+				repl = accumulate(repl, what, function (r) { return Str(r).length; });
 			} else {
 				repl = Str(repl);
-				var what = "String.prototype." + name;
-				// twice its text's size (measured)
-				var n = 2 * replaced(s, pat, repl, all, function (m) { if (2 * m >= small) fits(2 * m, what); });
-				if (n >= small) check(n, "String.prototype." + name);
+				var n = 2 * replaced(s, pat, repl, name === "replaceAll", 0, function (m) { if (2 * m >= small) fits(2 * m, what); });
+				if (n >= small) check(n, what);
 			}
 			return apply(orig, s, [pat, repl]);
 		}));

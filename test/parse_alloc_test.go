@@ -82,9 +82,25 @@ var builtinCases = []struct{ name, tmpl, mention string }{
 	{"js string concat apply", jsMacro("var s = 'x'.repeat(1000000); var a = new Array(1500).fill(s); data.n = ''.concat.apply('', a).length;"), "concat"},
 	{"js replaceAll", jsMacro("var s = 'a'.repeat(6000); data.n = s.replaceAll('a', 'b'.repeat(200000)).length;"), "replaceAll"},
 	{"js replace regexp", jsMacro("var s = 'a'.repeat(6000); data.n = s.replace(/a/g, 'b'.repeat(200000)).length;"), "replace"},
-	// many matches: the check counts them as it walks them, and fails as
-	// soon as the count is over the limit, not after the last one.
-	{"js replace regexp many matches", jsMacro("var s = 'a'.repeat(60000); data.n = s.replace(/a/g, 'b'.repeat(20000)).length;"), "replace"},
+	// many matches: their count and length are found without a walk.
+	{"js replace regexp many matches", jsMacro("var s = 'a'.repeat(12000); data.n = s.replace(/a/g, 'b'.repeat(100000)).length;"), "replace"},
+	// A replacement's $< and $n are two chars each (goja has no named
+	// groups in a replacement, and a $n past the groups is text), which
+	// an empty match makes many copies of; a $n's group may be far
+	// longer than its match (a lookahead's); a sticky pattern starts at
+	// its lastIndex; an exec of the pattern's own, or a [Symbol.replace]
+	// called directly, makes the matches (#952 review r952c M4, M5).
+	{"js replaceAll '' $<", jsMacro("var s = 'x'.repeat(40000); data.n = s.replaceAll('', '$<'.repeat(15000)).length;"), "replaceAll"},
+	{"js replace empty match $1", jsMacro("var s = 'x'.repeat(20000); data.n = s.replace(/(?:)/g, '$1'.repeat(30000)).length;"), "replace"},
+	{"js replace lookahead group", jsMacro("var s = 'x'.repeat(1000); data.n = s.replace(/(?=(x+))/g, '$1'.repeat(2500)).length;"), "replace"},
+	// A $` (or $') makes each match's size depend on where it is, so the
+	// check walks the matches, and fails as soon as the count is over
+	// the limit, not after the last one.
+	{"js replace $` walks the matches", jsMacro("var s = 'x'.repeat(4000); data.n = s.replace(/x/g, '$\x60'.repeat(150)).length;"), "replace"},
+	{"js replace sticky lastIndex", jsMacro("var s = 'a' + 'x'.repeat(300000); var re = /x+/y; re.lastIndex = 1; data.n = s.replace(re, '$&'.repeat(3000)).length;"), "replace"},
+	{"js replace own exec", jsMacro("var big = 'x'.repeat(300000), s = 'q'.repeat(70000), re = /zz/g, k = 0; re.exec = function (t) { if (k++ < 1) { var m = [big]; m.index = 0; m.input = t; return m; } return null; }; data.n = s.replace(re, '$&'.repeat(4000)).length;"), "replace"},
+	{"js Symbol.replace called", jsMacro("data.n = /x/g[Symbol.replace]('x'.repeat(3000), 'ab'.repeat(200000)).length;"), "Symbol.replace"},
+	{"js Symbol.replace of a custom pattern", jsMacro("var o = {}; o[Symbol.replace] = function (s, r) { return RegExp.prototype[Symbol.replace].call(/x/g, s, r); }; data.n = 'x'.repeat(3000).replace(o, 'ab'.repeat(200000)).length;"), "replace"},
 	{"js Uint8Array", jsMacro("data.n = new Uint8Array(1500000000).length;"), "Uint8Array"},
 	{"js ArrayBuffer", jsMacro("data.n = new ArrayBuffer(1500000000).byteLength;"), "ArrayBuffer"},
 	{"js spread keys", jsMacro("data.n = [...Array(50000000).keys()].length;"), "keys"},
@@ -100,8 +116,11 @@ func TestParseAllocBuiltins(t *testing.T) {
 		name string
 		opts *gottp.CompileOptions
 	}{
-		{"ParseMemory 64 MiB", &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseMemory: 64 << 20}}},
-		{"default Sandbox", &gottp.CompileOptions{Sandbox: true}},
+		// The rows want the size check's error, not a timeout's: a long
+		// Timeout and ParseTimeout keep a slow (race) build to the check.
+		// ParseAlloc is Sandbox's default.
+		{"ParseMemory 64 MiB", &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseMemory: 64 << 20, Timeout: 30 * time.Second, ParseTimeout: time.Minute}}},
+		{"default Sandbox", &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{Timeout: 30 * time.Second, ParseTimeout: time.Minute}}},
 	} {
 		for _, tc := range builtinCases {
 			t.Run(limits.name+"/"+tc.name, func(t *testing.T) {
@@ -184,6 +203,57 @@ data.js = [a.join("-"), "ab".concat("cd", 1), "aXbX".replaceAll("X", "$&$&"), "a
 	}
 }
 
+// A replace gives the same result with and without Sandbox whatever
+// makes its matches: a string, a regexp goja matches itself, or one it
+// matches through the regexp's own exec, flags or properties, which the
+// Sandbox replaces by a function of its own (#952 review r952c M4, M5).
+func TestParseAllocReplaceKeepsValues(t *testing.T) {
+	exprs := []string{
+		`s.replace('b', '[$1|$<|$0|$&|$$|$]')`, `s.replaceAll('b', "$\x60|$'|$2")`, `s.replaceAll('', '.')`,
+		`s.replace(/a(b)/g, '[$1|$&|$2|$10|$01|$<n>|$0|$$|$]')`, `s.replace(/a(?<n>b)/g, '[$<n>|$1]')`,
+		`s.replace(/(?=(b+))/g, '[$1]')`, `s.replace(/(?:)/gu, '|')`, `s.replace(/b/g, "$\x60$'")`,
+		`(function () { var r = /ab/y; r.lastIndex = 3; return s.replace(r, 'Z') + r.lastIndex; })()`,
+		`(function () { var r = /ab/gy; r.lastIndex = 3; return s.replace(r, 'Z') + r.lastIndex; })()`,
+		`(function () { var r = /a(b)/g; r.foo = 1; return s.replace(r, '[$1|$&|$2|$10|$0|$$|$]'); })()`,
+		`(function () { var r = /a(b)/g; r.exec = function (t) { return RegExp.prototype.exec.call(this, t); }; return s.replace(r, '<$1$&>'); })()`,
+		`(function () { var r = /a/g, k = 0; r.exec = function (t) { if (k++ < 2) { var m = ['ab', 'b']; m.index = 0; m.input = t; return m; } return null; }; return s.replace(r, '$1$&'); })()`,
+		`(function () { var r = /b/g; Object.defineProperty(r, 'flags', {value: ''}); return s.replace(r, '$&$&'); })()`,
+		`(function () { var r = /b/g; Object.defineProperty(r, 'global', {value: false}); return s.replace(r, "$\x60"); })()`,
+		`(function () { var r = /(b)/g; r.foo = 1; return s.replace(r, function (m, g, i) { return g + i; }); })()`,
+		`/b/g[Symbol.replace](s, '$&$&')`,
+		`(function () { var o = {}; o[Symbol.replace] = function (t, r) { return typeof r + String(r); }; return s.replace(o, '$&'); })()`,
+	}
+	var b strings.Builder
+	b.WriteString("var s = 'ab\\ncab\\uD83D\\uDE00cbb'.repeat(4); data.out = [];\n")
+	for _, e := range exprs {
+		fmt.Fprintf(&b, "try { data.out.push(String(%s)); } catch (e) { data.out.push('ERR ' + e); }\n", e)
+	}
+	tmpl := jsMacro(b.String()) + "\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>"
+	var first []any
+	for _, sandbox := range []bool{false, true} {
+		ct := compileT(t, tmpl, &gottp.CompileOptions{Sandbox: sandbox})
+		res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
+		if err != nil {
+			t.Fatalf("sandbox %v: %v", sandbox, err)
+		}
+		got := res.([]any)[0].(map[string]any)["i"].(map[string]any)["out"].([]any)
+		if !sandbox {
+			first = got
+			continue
+		}
+		for i := range got {
+			if fmt.Sprint(got[i]) != fmt.Sprint(first[i]) {
+				t.Errorf("%s: Sandbox gives\n%v\nwant\n%v", exprs[i], got[i], first[i])
+			}
+		}
+	}
+	for i, v := range first {
+		if strings.HasPrefix(fmt.Sprint(v), "ERR") {
+			t.Errorf("%s: %v", exprs[i], v)
+		}
+	}
+}
+
 // Parses running side by side under the default Sandbox don't fail each
 // other: each parse has its own budget (#952 review M2).
 func TestParseAllocParallel(t *testing.T) {
@@ -242,10 +312,15 @@ func TestParseAllocPythonAPIBodies(t *testing.T) {
 	}
 }
 
-// A value grown a little at a time costs the budget its size, not the
-// sum of its sizes along the way: these valid parses pass under the
-// default Sandbox, with the results they have without it, while a value
-// that doubles still fails (#952 review r952b M2).
+// A value grown a little at a time doesn't run out of the budget: these
+// valid parses pass under the Sandbox, with the results they have
+// without it, while a value that doubles still fails (#952 reviews
+// r952b M2, r952c M1). An in-place list += or extend costs its growth;
+// a str + costs its whole size, and the budget, once spent, is re-based
+// on the live heap. The Sandbox runs with a 16 MiB budget, which the
+// str rows' + spend five times over (out grows past 64 KiB to 100 KiB,
+// by 33 bytes a step); 3000 lines keep their copying (some 150 MB,
+// quadratic in the lines) quick under -race.
 func TestParseAllocGrowsInSteps(t *testing.T) {
 	section := func(lines int) string {
 		var b strings.Builder
@@ -266,15 +341,19 @@ func TestParseAllocGrowsInSteps(t *testing.T) {
 	}{
 		{"list += [l.strip()]", loop("[]", "out += [l.strip()]"), 10000, 10000},
 		{"list += [x]", loop("[]", "out += [l]"), 50000, 50000},
-		{"str += line", loop("''", "out += l.strip() + '\\n'"), 10000, 335600},
+		{"str += line", loop("''", "out += l.strip() + '\\n'"), 3000, 100680},
 		{"list.extend", loop("[]", "out.extend([l, l])"), 50000, 100000},
-		{"str = str + line", loop("''", "out = out + l + '\\n'"), 10000, 335600},
+		{"str = str + line", loop("''", "out = out + l + '\\n'"), 3000, 100680},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := gottp.Inputs{"Default_Input": section(tc.lines)}
 			var first string
 			for _, sandbox := range []bool{false, true} {
-				ct := compileT(t, tc.tmpl, &gottp.CompileOptions{Sandbox: sandbox})
+				opts := &gottp.CompileOptions{Sandbox: sandbox}
+				if sandbox {
+					opts.MacroLimits = &gottp.MacroLimits{ParseAlloc: 16 << 20}
+				}
+				ct := compileT(t, tc.tmpl, opts)
 				res, err := ct.Parse(in, nil, nil)
 				if err != nil {
 					t.Fatalf("sandbox %v: %v", sandbox, err)

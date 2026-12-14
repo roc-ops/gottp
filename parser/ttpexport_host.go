@@ -4,9 +4,12 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/compiler"
@@ -220,9 +223,11 @@ func firstBodyLine(s string) string {
 }
 
 // settings returns the values of e's setting name: its attributes', then
-// the value its loaded body sets (Python TTP reads both), as text. With
-// option, names are matched in any case, as Python TTP's <input>, <group>
-// and <output> match their options; else exactly.
+// the value its loaded body sets (Python TTP reads both), as text: a
+// list's items or a mapping's keys (what Python iterates; a csv or ini
+// body's settings are mappings) joined with ",". With option, names are
+// matched in any case, as Python TTP's <input>, <group> and <output>
+// match their options; else exactly.
 func settings(e *hostElem, body map[string]interface{}, name string, option bool) []string {
 	var out []string
 	if option {
@@ -246,6 +251,13 @@ func settings(e *hostElem, body map[string]interface{}, name string, option bool
 			for _, p := range v {
 				parts = append(parts, fmt.Sprint(p))
 			}
+			out = append(out, strings.Join(parts, ","))
+		case map[string]interface{}:
+			parts := make([]string, 0, len(v))
+			for p := range v {
+				parts = append(parts, p)
+			}
+			sort.Strings(parts)
 			out = append(out, strings.Join(parts, ","))
 		default:
 			out = append(out, fmt.Sprint(v))
@@ -295,7 +307,7 @@ func hostAccess(text string, cc *compiler.CompiledTemplate, layout *tmpllayout.L
 		warnings = append(warnings, TTPExportWarning{Line: line, Kind: kind, Name: name, Values: values, Message: fmt.Sprintf(format, args...)})
 	}
 	elems, ok := readHostElems(text)
-	if !ok {
+	if !ok && cc != nil {
 		warnings = hostAccessCompiled(cc)
 	}
 	inputs := map[string]bool{}
@@ -353,12 +365,14 @@ func hostAccess(text string, cc *compiler.CompiledTemplate, layout *tmpllayout.L
 			if stmt != "" {
 				add(e.line, TTPExportPythonCode, e.name, []string{stmt}, "%s body kept: Python TTP loads it with exec as Python code, with no sandbox, and gottp reads only name = value lines with literal values: %q is code; check the body before you run the export", e.tagText("name", "load", "format"), stmt)
 			}
-		case "yaml", "json":
-			// An <input>'s or <output>'s settings may be set in a YAML or
-			// JSON body too: Python TTP loads it and reads its top-level
-			// keys as the tag's attributes (#952 review).
+		case "yaml", "json", "csv", "ini":
+			// An <input>'s or <output>'s settings may be set in a YAML,
+			// JSON, csv or ini body too: Python TTP loads it and reads its
+			// top-level keys as the tag's attributes (#952 review): a csv
+			// row's key cell, an ini section.
 			if isInputTag(e.role) || isOutputTag(e.role) {
-				body = structuredBody(e.body.String(), load)
+				key, _ := e.attr("key")
+				body = structuredBody(e.body.String(), load, key)
 			}
 		}
 		if e.role == "lookup" {
@@ -376,7 +390,8 @@ func hostAccess(text string, cc *compiler.CompiledTemplate, layout *tmpllayout.L
 		if !isOutputTag(e.role) {
 			continue
 		}
-		if f, _ := e.attr("format"); f == "jinja2" {
+		formats := settings(e, body, "format", false)
+		if slices.Contains(formats, "jinja2") {
 			add(e.line, TTPExportJinja2, e.name, []string{"jinja2"}, "%s kept: Python TTP renders its body with a Jinja2 environment that has no sandbox, so template code there can reach Python objects and run code; check the body before you run the export", e.tagText("name", "format"))
 		}
 		for _, r := range settings(e, body, "returner", true) {
@@ -394,7 +409,6 @@ func hostAccess(text string, cc *compiler.CompiledTemplate, layout *tmpllayout.L
 		if yangson {
 			add(e.line, TTPExportReadsFile, e.name, []string{"validate_yangson"}, "%s validate_yangson kept: Python TTP reads YANG module files (and a YANG library) from the paths it names", e.tagText("name"))
 		}
-		formats := settings(e, body, "format", false)
 		if slices.Contains(formats, "n2g") {
 			for _, m := range settings(e, body, "method", false) {
 				if m = strings.TrimSpace(m); m != "" && !n2gDataMethods[m] {
@@ -402,16 +416,13 @@ func hostAccess(text string, cc *compiler.CompiledTemplate, layout *tmpllayout.L
 				}
 			}
 		}
-		if slices.Contains(formats, "excel") {
-			for _, u := range settings(e, body, "update", false) {
-				if !falsy(u) {
-					add(e.line, TTPExportReadsFile, e.name, []string{"update"}, "%s format=\"excel\" update kept: Python TTP reads the workbook it updates", e.tagText("name"))
-					break
-				}
-			}
+		if slices.Contains(formats, "excel") && updates(e, body, load) {
+			add(e.line, TTPExportReadsFile, e.name, []string{"update"}, "%s format=\"excel\" update kept: Python TTP reads the workbook it updates", e.tagText("name"))
 		}
 	}
-	warnings = append(warnings, dnsWarnings(cc, layout)...)
+	if cc != nil {
+		warnings = append(warnings, dnsWarnings(cc, layout)...)
+	}
 	sort.SliceStable(warnings, func(i, j int) bool { return warnings[i].Line < warnings[j].Line })
 	return warnings
 }
@@ -420,26 +431,109 @@ func hostAccess(text string, cc *compiler.CompiledTemplate, layout *tmpllayout.L
 // the results alone, touching no file.
 var n2gDataMethods = map[string]bool{"from_list": true, "from_dict": true}
 
-// structuredBody reads a YAML or JSON body as Python TTP's loader of
-// that name would: the settings it reads (nil when the body isn't a
-// mapping, or can't be read).
-func structuredBody(body, load string) map[string]interface{} {
+// structuredBody reads a YAML, JSON, csv or ini body as Python TTP's
+// loader of that name would (key: a csv body's key= column): the settings
+// it reads (nil when the body isn't a mapping, or can't be read).
+func structuredBody(body, load, key string) map[string]interface{} {
 	if strings.TrimSpace(body) == "" {
 		return nil
 	}
-	vals, err := variable.NewLoader().Load(body, load)
+	vals, err := variable.NewLoader().LoadTag(body, nil, load, key)
 	if err != nil {
 		return nil
 	}
 	return vals
 }
 
-func falsy(s string) bool {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "false", "0", "none", "no":
-		return true
+// updates says whether an excel output updates its workbook: whether its
+// update, the body's when the body sets one (Python TTP puts the body's
+// settings over the attributes), is true as Python reads it: an
+// attribute's text unless it's empty, a body's value by Python's truth
+// (a YAML body's plain scalar as PyYAML resolves it: off, no, ~ are false
+// or None there).
+func updates(e *hostElem, body map[string]interface{}, load string) bool {
+	v, ok := body["update"]
+	if !ok {
+		a, ok := e.attr("update")
+		return ok && a != ""
 	}
-	return false
+	if load == "yaml" {
+		if t, ok := yamlTruth(e.body.String(), "update"); ok {
+			return t
+		}
+	}
+	return pyTruth(v)
+}
+
+// pyTruth is a loaded value's truth in Python.
+func pyTruth(v interface{}) bool {
+	switch v := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case int:
+		return v != 0
+	case int64:
+		return v != 0
+	case uint64:
+		return v != 0
+	case float64:
+		return v != 0
+	case string:
+		return v != ""
+	case []interface{}:
+		return len(v) > 0
+	case map[string]interface{}:
+		return len(v) > 0
+	}
+	return true
+}
+
+// PyYAML's (YAML 1.1) false, null and zero plain scalars.
+var yamlFalsy = regexp.MustCompile(`^(?:no|No|NO|false|False|FALSE|off|Off|OFF|~|null|Null|NULL|[-+]?0b[0_]+|[-+]?0[0-7_]*|0x[0_]+|[-+]?0[0_]*\.[0_]*(?:[eE][-+][0-9]+)?|\.[0_]+(?:[eE][-+][0-9]+)?)?$`)
+
+// yamlTruth is the truth in Python of the value a YAML body's top-level
+// mapping gives key (the last, as PyYAML keeps it), when it is there
+// itself (not by a merge key) and as PyYAML reads it (ok false else).
+func yamlTruth(body, key string) (truth, ok bool) {
+	var doc yaml.Node
+	if yaml.Unmarshal([]byte(body), &doc) != nil || doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 {
+		return false, false
+	}
+	root := doc.Content[0]
+	if root.Kind == yaml.AliasNode {
+		root = root.Alias
+	}
+	if root == nil || root.Kind != yaml.MappingNode {
+		return false, false
+	}
+	var v *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if k := root.Content[i]; k.Kind == yaml.ScalarNode && k.Value == key {
+			v = root.Content[i+1]
+		}
+	}
+	if v != nil && v.Kind == yaml.AliasNode {
+		v = v.Alias
+	}
+	if v == nil {
+		return false, false
+	}
+	switch v.Kind {
+	case yaml.MappingNode, yaml.SequenceNode:
+		return len(v.Content) > 0, true
+	case yaml.ScalarNode:
+		if v.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+			return v.Value != "", true
+		}
+		if v.Style&yaml.TaggedStyle != 0 {
+			// A tag of its own: as yaml.v3 decoded it.
+			return false, false
+		}
+		return !yamlFalsy.MatchString(v.Value), true
+	}
+	return false, false
 }
 
 // dnsWarnings returns a TTPExportDNS warning for each match variable of

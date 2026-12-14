@@ -88,21 +88,17 @@ type pyInterp struct {
 
 // memCheck reports whether the + or += of statement st may make a and b's
 // sum, a value of their sizes together, under the compile's memory
-// limit; when it may not, it sets in.memErr. Only the sum's growth counts
-// (memlimit.Meter.Grow): b's items and the arrays the list grows out of
-// for a list a extended in place (inplace), else the smaller of the two,
-// as the larger is a value the budget has counted already, so that a
-// value grown a little at a time costs its size, not the sum of its
-// sizes along the way.
+// limit; when it may not, it sets in.memErr. For a list a extended in
+// place (inplace), b's items and the arrays the list grows out of count
+// (memlimit.Meter.Grow); else all of the sum counts, as it may be kept
+// beside a and b. In s = s + t, where it isn't, the budget, once spent,
+// is re-based on the live heap (memlimit.Meter.Check), so that a value
+// grown a little at a time doesn't run out of it.
 func (in *pyInterp) memCheck(a, b pyVal, st *pyStmt, inplace bool) bool {
 	if in.l == nil || in.l.Mem == nil || in.memErr != nil {
 		return in.memErr == nil
 	}
 	sa, sb := pySize(a.v), pySize(b.v)
-	growth := min(sa, sb)
-	if inplace {
-		growth = 3 * sb
-	}
 	what := "a + or +="
 	if st == nil {
 		st = in.cur
@@ -110,7 +106,14 @@ func (in *pyInterp) memCheck(a, b pyVal, st *pyStmt, inplace bool) bool {
 	if st != nil {
 		what = fmt.Sprintf("line %q", shorten(in.text(st), 60))
 	}
-	if err := in.l.Mem.Grow(growth, sa+sb, func(n int64) string { return fmt.Sprintf("%s would make %s", what, memlimit.Size(n)) }); err != nil {
+	desc := func(n int64) string { return fmt.Sprintf("%s would make %s", what, memlimit.Size(n)) }
+	var err error
+	if inplace {
+		err = in.l.Mem.Grow(3*sb, sa+sb, desc)
+	} else {
+		err = in.l.Mem.Check(sa+sb, func() string { return desc(sa + sb) })
+	}
+	if err != nil {
 		in.memErr = err
 		return false
 	}

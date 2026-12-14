@@ -149,8 +149,8 @@ type CompileOptions struct {
 	// string's +, += or template literal, which can double a string in
 	// each step: Starlark's step limit and the time limits bound the
 	// former, only the time limits the latter (JavaScript has no step
-	// limit). Set MacroLimits.ParseMemory, or run the process with an OS
-	// memory limit, to bound those too.
+	// limit; #957 tracks counting them). Set MacroLimits.ParseMemory, or
+	// run the process with an OS memory limit, to bound those too.
 	Sandbox bool
 
 	// MacroLimits bound each macro call of the template's parses; nil
@@ -236,8 +236,10 @@ type MacroLimits struct {
 	// counts what a macro allocates, so gottp watches the process's Go
 	// heap: every 2 ms while the parse runs it reads the heap, and once
 	// that has grown more than ParseMemory since the parse began it runs
-	// a garbage collection and fails the parse if what is still live
-	// has. A parse is stopped between records, or in a macro call as a
+	// a garbage collection, and fails the parse if what is surely still
+	// live (less what was allocated during the collection) has, and a
+	// collection at least 4 ms later finds that too, so garbage made
+	// fast doesn't fail it. A parse is stopped between records, or in a macro call as a
 	// ParseTimeout stops it, so it can go past ParseMemory by what it
 	// allocates in a few ms. The size-checked built-ins (see ParseAlloc)
 	// also check the heap's room before they make a value. A ParseStream
@@ -259,8 +261,14 @@ type MacroLimits struct {
 	// none, and 1 GiB (1 << 30) with the Sandbox option; a negative value
 	// turns it off. A built-in that would make a value of 64 KiB or more
 	// works out its size first and fails, before it makes the value, when
-	// that is more than is left of the budget; the value then counts,
-	// and the budget isn't given back when it is freed. A parse over it
+	// that is more than is left of the budget; the value then counts.
+	// Nothing is taken off when a value is freed, but once the values
+	// counted are more than the budget, gottp collects the heap and
+	// counts from the process's live Go heap instead, which holds all the
+	// parse still holds: a loop that makes each value from the last
+	// (s = s + line) goes on, while one that keeps them fails. So a parse
+	// can fail when the process's live heap (other parses' values, a
+	// large input) is itself near the budget. A parse over it
 	// fails with an error that matches ErrMemoryLimit, ErrSandbox and
 	// ErrMacroLimit, which says "MacroLimits.ParseAlloc".
 	//
@@ -275,17 +283,19 @@ type MacroLimits struct {
 	// (so Array(n).fill), flat, map, slice, from, and the spread of an
 	// iterator ([...a.keys()], f.apply), JSON.stringify, and new
 	// ArrayBuffer and the typed arrays.
-	// A Starlark x + y, x += y or extend counts what it adds (the shorter
-	// side of a +), and checks the whole value against what is left when
-	// its size passes a power of two, so a string or list built a line at
-	// a time spends about its own size. What a macro builds from many
-	// small values (a comprehension, a loop of appends, a JavaScript push
-	// loop or Object.assign) isn't counted: Starlark's step limit and the
-	// time limits bound it. A JavaScript string's +, += and template
-	// literal aren't counted either, and as JavaScript has no step limit
-	// only the time limits bound them, though a string doubled in each
-	// step reaches gigabytes well within those. ParseMemory, or an OS
-	// memory limit on the process, bounds all of these.
+	// A Starlark x + y, and a string's, bytes' or tuple's x += y, count
+	// the whole new value, as do JavaScript's String and Array concat and
+	// slice: the macro may keep it beside x and y. A list's x += y or extend, which
+	// grows the list in place, counts what it adds, and checks the whole
+	// list against what is left when its size passes a power of two. What
+	// a macro builds from many small values (a comprehension, a loop of
+	// appends, a JavaScript push loop or Object.assign) isn't counted:
+	// Starlark's step limit and the time limits bound it. A JavaScript
+	// string's +, += and template literal aren't counted either (#957
+	// tracks counting them), and as JavaScript has no step limit only the
+	// time limits bound them, though a string doubled in each step
+	// reaches gigabytes well within those. ParseMemory, or an OS memory limit on the process,
+	// bounds all of these.
 	// The default of 1 GiB is below a common container's memory and far
 	// above what any macro of an ordinary template makes. With child
 	// templates it bounds them all together.

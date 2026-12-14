@@ -335,10 +335,12 @@ func pyMemAddBuiltin(inplace bool) func(*starlark.Thread, *starlark.Builtin, sta
 		if ux > 0 {
 			uy, ny := seqBytes(y)
 			if uy == ux && !(inplace && ux == elemSize && isList(x)) {
-				// A new value of both sizes, but only the smaller one's
-				// counts: in s = s + t, the larger is s, which the
-				// budget has counted, and which is let go.
-				if err := memGrow(thread, sat(ux, min(nx, ny)), sat(ux, nx+ny), func() string { return fmt.Sprintf("%s + %s", typeWord(x), typeWord(y)) }); err != nil {
+				// A new value of both sizes, and all of it counts: the
+				// macro may keep it beside x and y. In s = s + t, where
+				// it doesn't, the budget, once spent, is re-based on the
+				// live heap (memlimit.Meter.Check), so a value grown a
+				// little at a time doesn't run out of it.
+				if err := memCheck(thread, sat(ux, nx+ny), func() string { return fmt.Sprintf("%s + %s", typeWord(x), typeWord(y)) }); err != nil {
 					return nil, err
 				}
 			}
