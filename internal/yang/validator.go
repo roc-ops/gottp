@@ -155,13 +155,15 @@ type RecordOptions struct {
 	// PathKeys maps the group's path variables to the key leaf of the
 	// list above the node their segment is the key of (PathVarPlan).
 	PathKeys PathKeys
-	// PathSegs is the group's path, by segment (formatters included).
-	// A must over a record that holds a path value (PathVar) reads that
-	// value as absent, as the output has it, only where the record's own
-	// path, its values in place of the variables, matches the schema
-	// exactly (pathPlaced); otherwise, and when PathSegs is nil, the must
-	// takes no leaf the record lacks as absent (#956).
-	PathSegs []string
+	// PathOf is the path the record holder (one PathVar names fields of)
+	// was saved at in the output, by segment, each the key as the output
+	// has it followed by its formatter, or nil when it isn't known. A
+	// must over a record that holds a path value (PathVar) reads that
+	// value as absent, as the output has it, only where that path matches
+	// the schema of the bound node exactly (pathPlaced); otherwise the
+	// value is not known, and the must takes no leaf the record lacks as
+	// absent (#956).
+	PathOf func(holder map[string]interface{}) []string
 	// PathLits is the group's literal path segments at a single-key
 	// list's key (PathPlan, #740), each with its key in the output.
 	PathLits []PathLit
@@ -243,7 +245,7 @@ type RecordOptions struct {
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathSegs: o.PathSegs, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, starKey: o.StarKey, boundRec: o.BoundRecord, shared: o.Shared, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathOf: o.PathOf, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, starKey: o.StarKey, boundRec: o.BoundRecord, shared: o.Shared, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -473,12 +475,13 @@ type walker struct {
 	// record held itself (HeldPathValue): neither does a must over them.
 	// hidden holds, by item, the fields that are path values the caller
 	// put back (PathVar), which the output doesn't hold as leaves: a must
-	// over the record reads them as absent (notePathValues, #956).
+	// over the record reads them as absent, or as not known where the
+	// record's path doesn't name its node (notePathValues, #956).
 	// hideNames and hideData are the record being walked's (validateItem).
 	shared     bool
 	pathValues map[int]bool
 	hidden     map[int]map[string]bool
-	pathSegs   []string
+	pathOf     func(map[string]interface{}) []string
 	hideNames  map[string]bool
 	hideData   uintptr
 

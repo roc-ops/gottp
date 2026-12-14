@@ -129,7 +129,7 @@ func TestYANGSilentVerdictsYangson(t *testing.T) {
 		mod, src string
 		cases    []silentCase
 	}
-	for _, r := range []run{{"mi", miMod, itemizedShapeCases}, {"mx", mxMod, pathValueMustCases}} {
+	for _, r := range []run{{"mi", miMod, itemizedShapeCases}, {"mx", mxMod, pathValueMustCases}, {"mr", mrMod, pathValueKeyCases}} {
 		var docs []interface{}
 		var gots [][]string
 		for _, tc := range r.cases {
@@ -242,6 +242,90 @@ func TestYANGMustPathValue(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, _ := silentFindings(t, tc.tpl, tc.in, mods)
 			checkSilentWant(t, got, tc.want)
+		})
+	}
+}
+
+// mrMod has containers named as Python writes a boolean and None in a
+// path key (True, None), beside one named as JSON writes it (true).
+const mrMod = `module mr { yang-version 1.1; namespace "urn:mr"; prefix mr;
+  container top { config false;
+    container true { must "boolean(a) = boolean(b)" { error-message "AB"; }
+      leaf a { type string; } leaf b { type string; } }
+    container True { must "boolean(a) = boolean(b)" { error-message "AB"; }
+      leaf a { type string; } leaf b { type string; } }
+    container None { must "boolean(a) = boolean(b)" { error-message "AB"; }
+      leaf a { type string; } leaf b { type string; } }
+    container nm { must "not(a)" { error-message "NA"; }
+      leaf a { type string; } leaf b { type string; } }
+    container sys { must "boolean(a) = boolean(b)" { error-message "AB"; }
+      leaf a { type string; } leaf b { type string; } } } }`
+
+func mrSet(v string) string {
+	return "<macro>\ndef seta(data):\n    data[\"a\"] = " + v + "\n    return data\n</macro>\n"
+}
+
+// pathValueKeyCases place a path value by the key the output has (#956
+// review r962a): the runtime writes it as Python would (True, None,
+// 1.5), and a path's other variables and literal text count. Where the
+// key isn't the bound node's name, the must stays undecided.
+var pathValueKeyCases = []silentCase{
+	{"True is not the node true", mrSet("True") + `<group name="top.{{ a }}" yang="mr:top/true" macro="seta">
+aa {{ a }}
+</group>`, "aa x\n", []string{`can't decide`}},
+	{"True is not the node true, b held", mrSet("True") + `<group name="top.{{ a }}" yang="mr:top/true" macro="seta">
+aa {{ a }} {{ b }}
+</group>`, "aa x y\n", []string{`'top.True' in the output of input 'Default_Input' can't be checked`, `can't decide`}},
+	{"True is the node True", mrSet("True") + `<group name="top.{{ a }}" yang="mr:top/True" macro="seta">
+aa {{ a }} {{ b }}
+</group>`, "aa x y\n", []string{`fails must "boolean(a) = boolean(b)": AB`}},
+	{"True is the node True, must holds", mrSet("True") + `<group name="top.{{ a }}" yang="mr:top/True" macro="seta">
+aa {{ a }}
+</group>`, "aa x\n", nil},
+	{"None is the node None", mrSet("None") + `<group name="top.{{ a }}" yang="mr:top/None" macro="seta">
+aa {{ a }} {{ b }}
+</group>`, "aa x y\n", []string{`fails must "boolean(a) = boolean(b)": AB`, `Field 'a' has invalid type <nil>`}}, // the type: #713's, as before
+	{"a float is no node's name", mrSet("1.0") + `<group name="top.{{ a }}" yang="mr:top/sys" macro="seta">
+aa {{ a }} {{ b }}
+</group>`, "aa x y\n", []string{`can't decide`}},
+	{"an int is no node's name", `<group name="top.{{ a }}" yang="mr:top/sys">
+aa {{ a | to_int }} {{ b }}
+</group>`, "aa 5 y\n", []string{`can't decide`}},
+	{"a template variable first: valid", `<vars>
+t = "top"
+</vars>
+<group name="{{ t }}.{{ a }}" yang="mr:top/nm">
+aa {{ a }} {{ b }}
+</group>`, "aa nm y\n", nil},
+	{"a template variable first: must fails", `<vars>
+t = "top"
+</vars>
+<group name="{{ t }}.{{ a }}" yang="mr:top/sys">
+aa {{ a }} {{ b }}
+</group>`, "aa sys y\n", []string{`fails must "boolean(a) = boolean(b)": AB`}},
+	{"a variable first", `<group name="{{ c }}.{{ a }}" yang="mr:top/sys">
+aa {{ c }} {{ a }} {{ b }}
+</group>`, "aa top sys y\n", []string{`fails must "boolean(a) = boolean(b)": AB`}},
+	{"a variable part of a segment", `<group name="top.s{{ a }}" yang="mr:top/sys">
+aa {{ a }} {{ b }}
+</group>`, "aa ys y\n", []string{`fails must "boolean(a) = boolean(b)": AB`}},
+	{"a variable part of a segment, must holds", `<group name="top.s{{ a }}" yang="mr:top/nm">
+aa {{ a }} {{ b }}
+</group>`, "aa ys y\n", []string{`'top.sys' in the output of input 'Default_Input' can't be checked`, `can't decide`}},
+	{"a variable part of a segment, valid", `<group name="top.n{{ a }}" yang="mr:top/nm">
+aa {{ a }} {{ b }}
+</group>`, "aa m y\n", nil},
+}
+
+func TestYANGMustPathValueKey(t *testing.T) {
+	mods := map[string]string{"mr": mrMod}
+	for _, tc := range pathValueKeyCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, data := silentFindings(t, tc.tpl, tc.in, mods)
+			checkSilentWant(t, got, tc.want)
+			if t.Failed() {
+				t.Logf("output %v", data)
+			}
 		})
 	}
 }

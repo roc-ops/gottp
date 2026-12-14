@@ -1,7 +1,6 @@
 package yang
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/openconfig/goyang/pkg/yang"
@@ -123,12 +122,16 @@ func isListKey(list *yang.Entry, name string) bool {
 // of item item, holds as fields (RecordOptions.PathVar, HeldPathValue).
 //
 // A value the caller put back (PathVar) is a key of the output's path, or
-// not in it at all: the output's node doesn't hold it as a leaf. A must
-// over the record reads it as the output has it, absent (#956): it is
-// hidden from the evaluation (xctx.hide), which takes it as absent where
-// the record holds all its data and as not known otherwise. Reading it as
-// the record holds it decided a must from a value the output doesn't hold,
-// passing a real violation (r951b) or failing a valid output.
+// not in it at all: the output's node doesn't hold it as a leaf, so a
+// must over the record never reads it as the record holds it (#956): it
+// is hidden from the evaluation (xctx.hide). Reading it as held decided a
+// must from a value the output doesn't hold, passing a real violation
+// (r951b) or failing a valid output. Where the path the record was saved
+// at names the bound node exactly (pathPlaced), the record is that node
+// and the value is absent there, as an optional leaf the record lacks
+// (#931). Otherwise (the path names another node, or isn't known) the
+// value is not known, and so is any leaf the record lacks (pathValues):
+// a must that reads it stays undecided.
 //
 // A value the record held itself (HeldPathValue, a "**" merge) is the
 // output's field, but the record isn't the output's whole node: a must
@@ -156,12 +159,11 @@ func (w *walker) notePathValues(item int, rec map[string]interface{}) {
 				}
 			}
 			if placed == 0 {
-				// Not known to be the output's node: as before #956.
+				// Not known to be the output's node.
 				if w.pathValues == nil {
 					w.pathValues = map[int]bool{}
 				}
 				w.pathValues[item] = true
-				continue
 			}
 			if w.hidden == nil {
 				w.hidden = map[int]map[string]bool{}
@@ -186,37 +188,20 @@ func (w *walker) notePathValues(item int, rec map[string]interface{}) {
 	}
 }
 
-// pathPlaced reports whether the group's path (pathSegs), with the
-// values rec holds in place of its variables, matches the schema of the
-// bound node exactly (exactVarPlan): the record is then the output's node,
-// and a path value it holds is a key of the output's path the schema
-// names, not a leaf of the node. A path that names another node
-// (top.{{ b }} with b "y" for top/sys), a segment that is not one
-// variable alone, or a variable the record doesn't hold, can't be told.
+// pathPlaced reports whether the path rec was saved at (PathOf: each key
+// as the output has it, a variable's value as the runtime wrote it, and
+// a segment only partly a variable whole) matches the schema of the bound
+// node exactly (exactVarPlan): the record is then the output's node, and
+// a path value it holds is a key of the output's path, not a leaf of the
+// node. A path that names another node (top.{{ b }} with b "y" for
+// top/sys, or "True" for top/true), or one not known, can't be told.
 func (w *walker) pathPlaced(rec map[string]interface{}) bool {
-	if len(w.pathSegs) == 0 {
+	if w.pathOf == nil {
 		return false
 	}
-	segs := make([]string, len(w.pathSegs))
-	for i, s := range w.pathSegs {
-		base := strings.TrimRight(s, "*")
-		if !strings.Contains(base, "{{") {
-			segs[i] = s
-			continue
-		}
-		name := wholeVar(base)
-		if name == "" {
-			return false
-		}
-		v, ok := rec[name]
-		if !ok || v == nil {
-			return false
-		}
-		switch v.(type) {
-		case map[string]interface{}, []interface{}:
-			return false
-		}
-		segs[i] = fmt.Sprint(v) + s[len(base):]
+	segs := w.pathOf(rec)
+	if len(segs) == 0 {
+		return false
 	}
 	_, ok := w.v.exactVarPlan(w.root, segs)
 	return ok

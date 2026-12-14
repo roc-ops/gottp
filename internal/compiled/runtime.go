@@ -63,9 +63,10 @@ type Runtime struct {
 	// yangPathKeys maps a bound group to its path variables that are the
 	// key of a list above its node (yang.Validator.PathVarPlan).
 	yangPathKeys map[*compiler.CompiledGroup]yang.PathKeys
-	// yangPathSegs is a bound group's path, by segment, for
-	// RecordOptions.PathSegs (pathVarsChecked).
-	yangPathSegs map[*compiler.CompiledGroup][]string
+	// yangFormed holds, per record YANG validates with path values put
+	// back (by identity: the saved record, then its copy), the path it was
+	// saved at, for RecordOptions.PathOf (noteFormed).
+	yangFormed mapTable[[]string]
 	// yangPathLits maps a bound group to its literal path segments at a
 	// single-key list's key, with their keys in the output (#740).
 	yangPathLits map[*compiler.CompiledGroup][]yang.PathLit
@@ -1178,7 +1179,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		o := yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathSegs: r.yangPathSegs[j.group], PathLits: r.recordLits(j.group), DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: j.nesting, Shared: r.sharedNode(j.group)}
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathOf: r.formedPath, PathLits: r.recordLits(j.group), DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: j.nesting, Shared: r.sharedNode(j.group)}
 		r.checkOptions(&o, j.group)
 		res := r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, o)
 		if r.yangInput != "" && r.yangInputs > 1 {
@@ -1460,6 +1461,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 			return false, nil
 		}
 		fs.pathVals.note(m, taken)
+		fs.r.noteFormed(m, taken, parts)
 	}
 	yrec := m
 	merges := fs.yang && parts[len(parts)-1].formatter == "**"
@@ -1486,6 +1488,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	if noteYANG {
 		if merges {
 			fs.pathVals.note(yrec, fs.pathVals.of(m))
+			fs.r.yangFormed.copyTo(m, yrec)
 		}
 		fs.noteYANG(yrec, smr)
 	}

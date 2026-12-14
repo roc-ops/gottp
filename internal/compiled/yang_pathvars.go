@@ -91,10 +91,6 @@ func (d *dynEntry) keyVar(field string) (dynKeyVar, bool) {
 // key (yang.Validator.PathVarPlan, noted in yangPathKeys).
 func (r *Runtime) pathVarsChecked(group *compiler.CompiledGroup, segs []string, yangPath string) []string {
 	pk, lits := r.yangValidator.PathPlan(yangPath, segs)
-	if r.yangPathSegs == nil {
-		r.yangPathSegs = make(map[*compiler.CompiledGroup][]string)
-	}
-	r.yangPathSegs[group] = segs
 	if pk != nil {
 		if r.yangPathKeys == nil {
 			r.yangPathKeys = make(map[*compiler.CompiledGroup]yang.PathKeys)
@@ -1435,8 +1431,31 @@ func (r *Runtime) notePathVars(list, recs []map[string]interface{}) {
 		}
 		if len(added) > 0 {
 			r.yangRestored.set(m, added)
+			r.yangFormed.copyTo(recs[i], m)
 		}
 	}
+}
+
+// noteFormed notes parts, the path the record m was saved at, when YANG
+// validates m with path values put back (taken): a must over it reads
+// them as absent only where that path names the bound node (PathOf,
+// #956). The keys are the output's, as formPath made them (call.Str,
+// IntKeys), not the values' own text.
+func (r *Runtime) noteFormed(m map[string]interface{}, taken map[string]interface{}, parts []pathPart) {
+	if len(taken) == 0 {
+		return
+	}
+	segs := make([]string, len(parts))
+	for i, p := range parts {
+		segs[i] = p.key + p.formatter
+	}
+	r.yangFormed.set(m, segs)
+}
+
+// formedPath is RecordOptions.PathOf: the path the record holder was saved
+// at (noteFormed), or nil.
+func (r *Runtime) formedPath(holder map[string]interface{}) []string {
+	return r.yangFormed.at(holder)
 }
 
 // noteHeldPathValues notes, for each record of recs (validated as the map
