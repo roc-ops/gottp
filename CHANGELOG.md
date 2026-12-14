@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- **`gottp parse --strict`** ([#903](https://github.com/roc-ops/gottp/issues/903)). A parse that passes with gate 1 warnings exits 1 under `--strict` and says why on stderr, as `gottp approve --strict` refuses to approve one: after the output and the warnings, as without it, `gottp parse: --strict: <parser> passed on <sample> with N warnings (listed above)`, or `(in the JSON result on stdout, under warnings)` with `--format json`. It also fails on the warnings gate 1 gives on the parser's library samples alone, which `approve --strict` refuses on and a parsed sample can hide (a header an `exclude()` keeps off that only the parsed sample holds), and lists them on stderr. The output and the JSON result are the same as without `--strict`. A parse with no warning, and a failing one, keep their exit codes. Without `--strict` nothing changes.
+
 ## [v0.5.4] - 2026-12-13
 
 Generate fixes for silent wrong values in tables, with `generate-core/50`. Same-width `|` tables are tied to their headers by structure, and gate 1 fails where structure can't tell them apart. `|` header rows of units, slots, signs and stacked numbers are no longer read as data. In fixed-width tables, a multi-word cell is read as one cell only where its column's position proves it. A row another line reads a column off is now in doubt. `column()` ends a header's scope at a later table that shares a column, and keeps a group's first record when it has several start lines. Generate writes `notequal` for a table header cell under allowlist v6. Some templates that passed gate 1 now fail it on their samples, where a misread was possible.
