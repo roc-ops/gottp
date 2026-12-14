@@ -308,8 +308,14 @@ type columnLayout struct {
 	// in that cell alone; ostarts and oends those of words in no cell.
 	starts, ends   []map[int]bool
 	ostarts, oends map[int]bool
-	rows           int  // lines read under the header line
-	blank          bool // the line before was blank
+	// nrow counts the row words read in each cell (the header's not
+	// included); nstart and nend count them per start and per end.
+	nrow         []int
+	nstart, nend []map[int]int
+	// first and last are the leftmost and rightmost cells.
+	first, last colSpan
+	rows        int  // lines read under the header line
+	blank       bool // the line before was blank
 }
 
 func newColumnLayout(words []headerWord) *columnLayout {
@@ -317,10 +323,19 @@ func newColumnLayout(words []headerWord) *columnLayout {
 		return nil
 	}
 	l := &columnLayout{ostarts: map[int]bool{}, oends: map[int]bool{}}
-	for _, w := range words {
+	for i, w := range words {
 		l.cells = append(l.cells, w.span)
 		l.starts = append(l.starts, map[int]bool{w.span.start: true})
 		l.ends = append(l.ends, map[int]bool{w.span.end: true})
+		l.nrow = append(l.nrow, 0)
+		l.nstart = append(l.nstart, map[int]int{})
+		l.nend = append(l.nend, map[int]int{})
+		if i == 0 || w.span.start < l.first.start {
+			l.first = w.span
+		}
+		if i == 0 || w.span.start > l.last.start {
+			l.last = w.span
+		}
 	}
 	return l
 }
@@ -355,38 +370,68 @@ func (l *columnLayout) cell(w colSpan) (n, c int) {
 	return n, c
 }
 
-// endsScope reports whether line, which holds no header set of the group,
-// ends the scope of the group's header line: another table's header line,
-// by where its words sit. A line that doesn't is read into the layout.
+// aligned reports whether the row words read in cell c, at least one, all
+// share a start or all share an end: a column whose rows are ragged says
+// nothing about a word that doesn't fit it.
+func (l *columnLayout) aligned(c int) bool {
+	n := l.nrow[c]
+	if n == 0 {
+		return false
+	}
+	for _, k := range l.nstart[c] {
+		if k == n {
+			return true
+		}
+	}
+	for _, k := range l.nend[c] {
+		if k == n {
+			return true
+		}
+	}
+	return false
+}
+
+// overflows reports whether w, in cell c alone, runs past the cell's end
+// and past every end read in it.
+func (l *columnLayout) overflows(w colSpan, c int) bool {
+	if w.end <= l.cells[c].end {
+		return false
+	}
+	for e := range l.ends[c] {
+		if e >= w.end {
+			return false
+		}
+	}
+	return true
+}
+
+// tally counts the words of ws, each moved left by d, that fit the layout
+// and that misfit it.
 //
 // A word fits when it sits in one cell and starts or ends where a word
 // read in that cell did, or lies within the cell, or spans it; or when it
 // sits in no cell, apart (two spaces each side), and starts or ends where
-// a word in no cell did. A word in one cell or apart that doesn't fit
-// misfits. A word in more than one cell says nothing, nor does a word one
-// space after a word that overflows its cell or isn't in one cell alone
-// (pushed right), or that shares the cell of the word before (a phrase).
-//
-// Only once a line has been read under the header line: the first line
-// after a blank line ends the scope when one word misfits; any other line
-// when at least two do and they outnumber the words that fit.
-func (l *columnLayout) endsScope(line string) bool {
-	if l == nil {
-		return false
+// a word in no cell did. Any other word in one cell misfits, but only
+// when the cell's rows are aligned; any other word apart in no cell
+// misfits. A word in more than one cell counts neither way, nor does a
+// word one space after a word that overflows its cell or isn't in one
+// cell alone (pushed right), or that shares the cell of the word before
+// (a phrase). After a word that overflows its cell past every end read
+// there, the rest of the line is pushed and counts neither way.
+func (l *columnLayout) tally(line []colSpan, d int) (fit, mis int) {
+	ws := make([]colSpan, len(line))
+	for i, w := range line {
+		ws[i] = colSpan{w.start - d, w.end - d}
 	}
-	ws := lineWords(line)
-	if len(ws) == 0 {
-		l.blank = true
-		return false
-	}
-	afterBlank := l.blank
-	l.blank = false
-	fit, mis := 0, 0
 	for k, w := range ws {
 		n, c := l.cell(w)
-		if k > 0 && w.start-ws[k-1].end == 1 {
-			pn, pc := l.cell(ws[k-1])
-			if pn != 1 || ws[k-1].end > l.cells[pc].end || (n > 0 && w.overlap(l.cells[pc]) > 0) {
+		if k > 0 {
+			p := ws[k-1]
+			pn, pc := l.cell(p)
+			if pn == 1 && l.overflows(p, pc) {
+				break
+			}
+			if w.start-p.end == 1 && (pn != 1 || p.end > l.cells[pc].end || (n > 0 && w.overlap(l.cells[pc]) > 0)) {
 				continue
 			}
 		}
@@ -408,14 +453,39 @@ func (l *columnLayout) endsScope(line string) bool {
 				(w.start >= cs.start && w.end <= cs.end) ||
 				(w.start <= cs.start && w.end >= cs.end) {
 				fit++
-			} else {
+			} else if l.aligned(c) {
 				mis++
 			}
 		}
 	}
-	if (afterBlank && l.rows > 0 && mis >= 1) || (l.rows > 1 && mis >= 2 && mis > fit) {
+	return fit, mis
+}
+
+// endsScope reports whether line, which holds no header set of the group,
+// ends the scope of the group's header line: another table's header line,
+// by where its words sit. A line that doesn't is read into the layout.
+//
+// Only the first line after a blank line, once a line has been read under
+// the header line, can end it, and only when it reaches across the table
+// (its first word starts before the leftmost cell ends, its last word ends
+// after the rightmost cell starts), none of its words is in two cells, at
+// least two of its words misfit (tally) and no fewer fit, and no shift of
+// the whole line by up to three columns either way leaves no word
+// misfitting (a row printed a little off its column).
+func (l *columnLayout) endsScope(line string) bool {
+	if l == nil {
+		return false
+	}
+	ws := lineWords(line)
+	if len(ws) == 0 {
+		l.blank = true
+		return false
+	}
+	if l.blank && l.rows > 0 && l.foreign(ws) {
+		l.blank = false
 		return true
 	}
+	l.blank = false
 	l.rows++
 	for _, w := range ws {
 		switch n, c := l.cell(w); n {
@@ -423,9 +493,34 @@ func (l *columnLayout) endsScope(line string) bool {
 			l.ostarts[w.start], l.oends[w.end] = true, true
 		case 1:
 			l.starts[c][w.start], l.ends[c][w.end] = true, true
+			l.nrow[c]++
+			l.nstart[c][w.start]++
+			l.nend[c][w.end]++
 		}
 	}
 	return false
+}
+
+// foreign reports whether the words ws of a line after a blank line are
+// another table's header line (endsScope).
+func (l *columnLayout) foreign(ws []colSpan) bool {
+	if ws[0].start >= l.first.end || ws[len(ws)-1].end <= l.last.start {
+		return false
+	}
+	for _, w := range ws {
+		if n, _ := l.cell(w); n > 1 {
+			return false
+		}
+	}
+	if fit, mis := l.tally(ws, 0); mis < 2 || mis < fit {
+		return false
+	}
+	for d := -3; d <= 3; d++ {
+		if _, mis := l.tally(ws, d); d != 0 && mis == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // columnIndex is one input's header lines for one header set: built once
