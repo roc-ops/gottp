@@ -258,7 +258,7 @@
     //    rows unmatched whatever their values; a row in a header's
     //    place (block start, after a table break) is no value of a
     //    header's column, unless it may be a data row: then loud (#813).
-    const GENERATOR_VERSION = 'generate-core/50';
+    const GENERATOR_VERSION = 'generate-core/51';
 
     // ------------------------------------------------------------ samples
 
@@ -5196,10 +5196,17 @@
         // value's kind never decides a table (#809).
         const insts = [...first.values()].filter(t => !t.label);
         const back = new Set();
+        // Unless structure proves each one's header (#920, scopeProven):
+        // then each table's group starts on its own header and ends on
+        // the others' (pipeScopes), and a row is read under the header it
+        // sits under. Settled below, after the other rules leave blocks
+        // unmatched.
+        const clashes = new Map(); // indent|n → [inst]
         insts.forEach(a => insts.forEach(b => {
             if (a.key === b.key || a.n !== b.n || a.rows[0].indent !== b.rows[0].indent) return;
-            back.add(a.block);
-            back.add(b.block);
+            const k = a.rows[0].indent + '|' + a.n;
+            if (!clashes.has(k)) clashes.set(k, new Set());
+            clashes.get(k).add(a).add(b);
         }));
         // (So are a table's beside a header-only one of its indent and
         // cell count under another header.)
@@ -5228,6 +5235,31 @@
         // gottp and Python TTP; such a row is then left unmatched (loud).
         // (By text: a void line of the same text elsewhere is exact too.)
         ctx.exactVoids = new Set(insts.filter(t => t.numbered).flatMap(t => t.header).filter(H => voids.get(H) === 'header').map(H => H.indent + H.body));
+        // A clash's tables are scoped when every one of them is proven and
+        // no other rule left its block unmatched; else every one of them
+        // is left unmatched (a block left so may hold another clash's
+        // table: until nothing changes).
+        const sets = [...clashes.values()].map(s => [...s]);
+        const text = L => L.pipeRow.cells.map(c => c.value.replace(/\s+/g, ' ')).join('|');
+        const starts = s => new Set(s.map(a => a.key + '\u0000' + text(a.header[0]))).size === new Set(s.map(a => text(a.header[0]))).size;
+        const scoped = new Set(sets.filter(s => s.every(scopeProven) && starts(s)));
+        for (let changed = true; changed;) {
+            changed = false;
+            sets.forEach(s => {
+                if (scoped.has(s) && s.some(a => back.has(a.block))) scoped.delete(s);
+                if (scoped.has(s) || s.every(a => back.has(a.block))) return;
+                s.forEach(a => back.add(a.block));
+                changed = true;
+            });
+        }
+        scoped.forEach(s => {
+            const scope = { starts: new Map() };
+            s.forEach(a => {
+                if (!scope.starts.has(a.key)) scope.starts.set(a.key, new Set());
+                scope.starts.get(a.key).add(a.header[0]);
+                a.scope = scope;
+            });
+        });
         // (Their rows are left unmatched; frames and headers stay void.)
         back.forEach(block => block.forEach(L => first.delete(L)));
         if (taken.size === 0) {
@@ -5235,6 +5267,35 @@
             return null;
         }
         return { taken, first, voids };
+    }
+
+    /**
+     * scopeProven: structure proves table a's header (#920), so its group
+     * may start on it and end on another same-width table's: the header
+     * (rows of a's cell count only) stands at its block's start or after a
+     * frame line, a header's own rule is right under it (a markdown
+     * "|---|" one or a "+===+" one) and a's rows right under that, and no
+     * other frame line of the table (above the header, between its rows
+     * or right after them) is of that rule. Under a plain "+---+" rule a
+     * header stands as a row on top of a page does (r912a M1d, M3d), and
+     * a rule that frames rows as well frames a row as it does a header
+     * (an every-row framed table, M2d): neither proves one. Structure
+     * only, never a cell's text.
+     */
+    function scopeProven(a) {
+        if (!a.header || !a.header.length || a.numbered || a.label) return false;
+        const b = a.block;
+        if (a.header.some(L => !L.pipeRow || L.pipeRow.cells.length !== a.n)) return false;
+        const h0 = b.indexOf(a.header[0]);
+        const hz = b.indexOf(a.header[a.header.length - 1]);
+        if (h0 < 0 || hz - h0 !== a.header.length - 1 || (h0 > 0 && !isFrame(b[h0 - 1]))) return false;
+        const rule = b[hz + 1];
+        if (!rule || !isFrame(rule) || b[hz + 2] !== a.rows[0]) return false;
+        const own = (/^\|[\s:|-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-')) || rule.raw.includes('=');
+        if (!own) return false;
+        const rz = b.indexOf(a.rows[a.rows.length - 1]);
+        const frames = [b[h0 - 1], ...b.slice(hz + 2, rz + 2)].filter(L => L && !L.pipeRow);
+        return !frames.some(L => L.raw.trim() === rule.raw.trim());
     }
 
     /**
@@ -5474,7 +5535,65 @@
         });
         g.lines = [...byShape.values()];
         if (g.lines.length > 1) g.lines.forEach(markStart);
+        // (A table scoped by its header, #920: pipeScopes.)
+        if (t.instances[0].scope) g.scope = { set: t.instances[0].scope, key: t.instances[0].key };
         return g;
+    }
+
+    /**
+     * pipeScopes scopes same-width "|" tables by their headers (#920):
+     * each scoped table's group is put in a "_" group that starts on its
+     * own header line and ends on the other tables' header lines, which
+     * leave the void group (a void line and a data group's _start_ on one
+     * line is a fake header). Gate 1 lets one line be one group's _start_
+     * and another's _end_. A table whose group is not a top-level one, or
+     * whose header's void line also stands for other lines, or that
+     * reads no row line, can't be so scoped: then every table of its set is left unmatched (its row
+     * lines dropped, loud), as #813 left them. Returns the groups to
+     * render in place of groups.
+     */
+    function pipeScopes(ctx, groups) {
+        const all = [];
+        const walk = gs => gs.forEach(g => {
+            if (g.scope) all.push(g);
+            walk(g.children || []);
+        });
+        walk(groups);
+        if (all.length === 0) return groups;
+        const top = new Set(groups);
+        const sets = new Map();
+        all.forEach(g => {
+            if (!sets.has(g.scope.set)) sets.set(g.scope.set, []);
+            sets.get(g.scope.set).push(g);
+        });
+        const wrap = new Map();
+        sets.forEach((gs, set) => {
+            // The void text of each key's header lines: one text, held by
+            // those lines only.
+            const texts = new Map();
+            const ok = gs.length === set.starts.size && new Set(gs.map(g => g.scope.key)).size === gs.length && gs.every(g => top.has(g) && g.lines.length > 0) && [...set.starts].every(([key, hs]) => {
+                const ts = new Set([...hs].map(H => ctx.voidTextOf && ctx.voidTextOf.get(H)));
+                const [text] = ts;
+                if (ts.size !== 1 || !text || !ctx.voids.has(text) || !/ \{\{ _start_ \}\}$/.test(text)) return false;
+                if (ctx.voidLines.some(L => ctx.voidTextOf.get(L) === text && !hs.has(L))) return false;
+                texts.set(key, text);
+                return true;
+            });
+            if (!ok) {
+                gs.forEach(g => {
+                    g.lines = [];
+                    delete g.scope;
+                });
+                return;
+            }
+            texts.forEach(text => ctx.voids.delete(text));
+            gs.forEach(g => {
+                const own = texts.get(g.scope.key);
+                const ends = [...texts].filter(([key]) => key !== g.scope.key).map(([, text]) => text.replace(/ \{\{ _start_ \}\}$/, ' {{ _end_ }}'));
+                wrap.set(g, [own, ...ends]);
+            });
+        });
+        return groups.map(g => (wrap.has(g) ? { name: '_', list: false, lines: [], raw: wrap.get(g), children: [g] } : g));
     }
 
     const pipeRes = new WeakMap();
@@ -12666,7 +12785,10 @@
 
     function renderGroup(g, out) {
         if (g.lines.length === 0 && g.children.length === 0) return;
+        // (A "_" group scoping a table by its header lines, pipeScopes.)
+        if (g.raw && g.children.every(c => c.lines.length === 0 && c.children.length === 0)) return;
         out.push(`<group name="${g.name}${g.list ? '*' : ''}">`);
+        (g.raw || []).forEach(text => out.push(text));
         g.lines.forEach(tl => out.push(renderLine(tl)));
         g.children.forEach(c => renderGroup(c, out));
         out.push('</group>');
@@ -12848,9 +12970,12 @@
         rememberPins(list, groups, audited);
         const out = [];
         renderLookups(built.tables || [], out);
-        const notVars = notWordVars(groups);
-        const optMac = optMacVars(groups);
-        const noNumber = noNumberVars(groups);
+        // Scoped "|" tables (#920) before <vars>: a table left unmatched
+        // there reads no <vars> regex.
+        const shown = pipeScopes(ctx, groups);
+        const notVars = notWordVars(shown);
+        const optMac = optMacVars(shown);
+        const noNumber = noNumberVars(shown);
         if (optMac || notVars.size || noNumber.size) {
             out.push('<vars>');
             if (optMac) out.push(`${OPT_MAC} = ${JSON.stringify(`(?:${SIM.mac})?`)}`);
@@ -12861,7 +12986,7 @@
         if (ctx.voids.size > 0) {
             out.push('<group void="">', ...ctx.voids.keys(), '</group>');
         }
-        groups.forEach(g => renderGroup(g, out));
+        shown.forEach(g => renderGroup(g, out));
         if (opts.explain && out.length) {
             out.unshift('<doc>', ...explainNotes(list, ctx, groups, built.tables || [], !!built.noSim).map(xmlText), '</doc>');
         }

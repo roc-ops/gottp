@@ -168,7 +168,14 @@ func TestGate1StartEndSharedLineDifferential(t *testing.T) {
 		`{"fans":[{"fan":"fan1","status":"ok"},{"fan":"fan2","status":"fail"},{"fan":"fan9","status":"ok"},{"fan":"fan10","status":"absent"}],"sensors":[{"sensor":"cpu","temp":"45"},{"sensor":"psu","temp":"30"},{"sensor":"gpu","temp":"50"},{"sensor":"hdd","temp":"7"}]}`,
 		`{"fans":[{"fan":"fan1","status":"ok"},{"fan":"fan2","status":"fail"}],"sensors":[{"sensor":"cpu","temp":"45"}]}`,
 	}
-	ct, err := gottp.CompileTemplate(scopedTables)
+	differential(t, scopedTables, inputs, want)
+}
+
+// differential checks that gottp and Python TTP both read tmpl's inputs
+// as want.
+func differential(t *testing.T, tmpl string, inputs, want []string) {
+	t.Helper()
+	ct, err := gottp.CompileTemplate(tmpl)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +199,7 @@ for d in req["inputs"]:
 print(json.dumps(out))
 `
 	var gotPy []any
-	pythonTTP(t, script, map[string]any{"template": scopedTables, "inputs": inputs}, &gotPy)
+	pythonTTP(t, script, map[string]any{"template": tmpl, "inputs": inputs}, &gotPy)
 	for i := range inputs {
 		w := normJSON(t, json.RawMessage(want[i]))
 		if !reflect.DeepEqual(gotPy[i], w) {
@@ -227,4 +234,65 @@ func normJSON(t *testing.T, v any) any {
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// scoped3 is scopedTables with a third table: each header line opens its
+// table's group and closes the two others', one of which is not open
+// (it closed at an earlier header): that _end_ does nothing.
+const scoped3 = `<group name="_">
+| Sensor | Temp | {{ _start_ }}
+| Fan | Status | {{ _end_ }}
+| Lane | Rate | {{ _end_ }}
+<group name="sensors*">
+| {{ sensor | WORD }} | {{ temp | DIGIT }} |
+</group>
+</group>
+<group name="_">
+| Fan | Status | {{ _start_ }}
+| Sensor | Temp | {{ _end_ }}
+| Lane | Rate | {{ _end_ }}
+<group name="fans*">
+| {{ fan | WORD }} | {{ status | re("[a-z]+") }} |
+</group>
+</group>
+<group name="_">
+| Lane | Rate | {{ _start_ }}
+| Sensor | Temp | {{ _end_ }}
+| Fan | Status | {{ _end_ }}
+<group name="lanes*">
+| {{ lane | re("[0-9/]+") }} | {{ rate | re("[0-9]+G") }} |
+</group>
+</group>
+`
+
+var scoped3Inputs = []string{
+	"| Sensor | Temp |\n| cpu | 45 |\n| Fan | Status |\n| fan1 | ok |\n| Lane | Rate |\n| 7/1 | 25G |\n| Fan | Status |\n| fan2 | fail |\n| Sensor | Temp |\n| gpu | 50 |\n",
+	"| Lane | Rate |\n| 7/1 | 25G |\n| Sensor | Temp |\n| cpu | 45 |\n| Lane | Rate |\n| 7/2 | 10G |\n| Fan | Status |\n| fan1 | ok |\n",
+}
+
+// With three tables, a header line also holds the _end_ of a group that
+// is not open, which TTP drops (unused): it is no double match either,
+// unless a line of its own top group matches there too.
+func TestGate1StartEndThreeTables(t *testing.T) {
+	for _, in := range scoped3Inputs {
+		for _, prov := range []string{humanMade, generatedV2} {
+			wantPass(t, gate1(t, prov, scoped3, map[string]string{"s": in}))
+		}
+	}
+	// A sensors row line that reads the Lane header: TTP reads the header
+	// as a sensor where sensors is open, and the line fails.
+	shadow := strings.Replace(scoped3, "{{ temp | DIGIT }}", "{{ temp | WORD }}", 1)
+	fs := wantFail(t, gate1(t, humanMade, shadow, map[string]string{"s": scoped3Inputs[1]}), parser.RuleDoubleMatch)
+	if !containsLine(fs, 5) {
+		t.Errorf("want a double match on the Lane header under sensors (sample line 5), got:\n%s", describe(fs))
+	}
+}
+
+// Python TTP reads the three scoped tables as gottp does.
+func TestGate1StartEndThreeTablesDifferential(t *testing.T) {
+	want := []string{
+		`{"fans":[{"fan":"fan1","status":"ok"},{"fan":"fan2","status":"fail"}],"lanes":[{"lane":"7/1","rate":"25G"}],"sensors":[{"sensor":"cpu","temp":"45"},{"sensor":"gpu","temp":"50"}]}`,
+		`{"fans":[{"fan":"fan1","status":"ok"}],"lanes":[{"lane":"7/1","rate":"25G"},{"lane":"7/2","rate":"10G"}],"sensors":[{"sensor":"cpu","temp":"45"}]}`,
+	}
+	differential(t, scoped3, scoped3Inputs, want)
 }
