@@ -294,10 +294,21 @@ const MB_STYLES = {
     '"+===+", no frames': (h, rows) => [prow(h), prule(h.length, '=', '+'), '', ...rows.map(prow), ''],
     '"+===+" framed': (h, rows) => [prule(h.length, '-', '+'), prow(h), prule(h.length, '=', '+'), '', ...rows.map(prow), prule(h.length, '-', '+'), ''],
 };
+// One sample of the shape: only cell text would tell the header from a
+// data row over its totals rule (below, #949), so JOIN_ONE decides, as
+// generate-core.js's JOIN_ONE does (keep the two in step): 'join' reads
+// the rows, 'loud' leaves the block unmatched, 'keep' reads it as
+// generate-core/53 did, the rows dropped as a title.
+const JOIN_ONE = 'join';
 for (const [style, draw] of Object.entries(MB_STYLES)) for (const c of MB) {
     const lines = rows => draw(c.head, rows);
-    test(`#942: ${style} header, rule, blank line, rows (${c.name}): rows read, or loud`, withEngine(async (t, bridge) => {
+    test(`#942: ${style} header, rule, blank line, rows (${c.name}), one sample: ${JOIN_ONE}`, withEngine(async (t, bridge) => {
         const r = await run(bridge, [lines(c.rows)], lines(c.unseen));
+        if (JOIN_ONE === 'loud') return assert.equal(r.seen.gate1.passed, false, r.tpl);
+        if (JOIN_ONE === 'keep') {
+            if (r.seen.gate1.passed) assert.ok(!records(r.seen.samples[0].output).some(([, rec]) => has(rec, c.rows[0])), r.tpl);
+            return;
+        }
         if (!r.seen.gate1.passed) return;
         const recs = records(r.seen.samples[0].output);
         for (const R of c.rows) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped\n${r.tpl}`);
@@ -306,14 +317,20 @@ for (const [style, draw] of Object.entries(MB_STYLES)) for (const c of MB) {
     }));
 }
 
-test('#942: two samples of the blank-line shape read every row, or are loud', withEngine(async (t, bridge) => {
-    const lines = rows => [prow(['Port', 'Status']), prule(2, '-', '|'), '', ...rows.map(prow), ''];
-    const ss = [lines([['eth0', 'up'], ['eth1', 'down']]), lines([['eth2', 'up']])];
-    const r = await run(bridge, ss, lines([['eth3', 'down']]));
-    if (!r.seen.gate1.passed) return;
-    const recs = r.seen.samples.flatMap(x => records(x.output));
-    for (const R of [['eth0', 'up'], ['eth1', 'down'], ['eth2', 'up']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped\n${r.tpl}`);
-}));
+// Two samples: the header repeated in both proves it (#949).
+for (const [style, draw] of Object.entries(MB_STYLES)) {
+    test(`#942: ${style} header, rule, blank line, rows, two samples: every row read`, withEngine(async (t, bridge) => {
+        const lines = rows => draw(['Port', 'Status'], rows);
+        const ss = [lines([['eth0', 'up'], ['eth1', 'down']]), lines([['eth2', 'up']])];
+        const r = await run(bridge, ss, lines([['eth3', 'down']]));
+        assert.equal(r.seen.gate1.passed, true, r.tpl);
+        const recs = r.seen.samples.flatMap(x => records(x.output));
+        for (const R of [['eth0', 'up'], ['eth1', 'down'], ['eth2', 'up']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped\n${r.tpl}`);
+        assert.ok(!recs.some(([, rec]) => has(rec, ['Port'])), r.tpl);
+        assert.equal(r.unseen.passed, true, r.tpl);
+        assert.ok(records(r.unseen.out).some(([, rec]) => has(rec, ['eth3', 'down'])), r.tpl);
+    }));
+}
 
 // A capitalized row after the blank line: right under the rule it would
 // be in doubt (a total under a totals rule, r937a), but a total sits
@@ -326,12 +343,73 @@ test('#942: "+===+" header, blank line, a capitalized row, two samples: read und
     assert.ok(!r.seen.samples.some(x => records(x.output).some(([, rec]) => has(rec, ['Port']))), r.tpl);
 }));
 
-test('#942: the same table without the blank line gives the same template', () => {
-    const rows = [['eth0', 'up'], ['eth1', 'down']];
-    const tight = [prow(['Port', 'Status']), prule(2, '-', '|'), ...rows.map(prow), ''];
-    const loose = [prow(['Port', 'Status']), prule(2, '-', '|'), '', ...rows.map(prow), ''];
-    assert.equal(gc.heuristicTemplate([sample('s', loose)]), gc.heuristicTemplate([sample('s', tight)]));
+test('#942: the same table without the blank line, two samples, gives the same template', () => {
+    const draw = (gap, rows) => [prow(['Port', 'Status']), prule(2, '-', '|'), ...(gap ? [''] : []), ...rows.map(prow), ''];
+    const A = [['eth0', 'up'], ['eth1', 'down']], B = [['eth2', 'up']];
+    const tpl = gap => gc.heuristicTemplate([sample('a', draw(gap, A)), sample('b', draw(gap, B))]);
+    assert.equal(tpl(true), tpl(false));
 });
+
+// --- #949: twins of the #942 shape that must not join ----------------------
+
+// Two header-only tables of one width, a blank line between: the second
+// one's own rule is no closing frame of rows (#949 M1). Read as base did:
+// nothing, no header a row.
+{
+    const H1 = ['Port', 'Status', 'Speed'], H2 = ['Name', 'Mode', 'Vlan'];
+    const forms = {
+        md: [prow(H1), prule(3, '-', '|'), '', prow(H2), prule(3, '-', '|'), ''],
+        '"+===+"': [prow(H1), prule(3, '=', '+'), '', prow(H2), prule(3, '=', '+'), ''],
+        '"+===+" under a top frame': [prule(3, '-', '+'), prow(H1), prule(3, '=', '+'), '', prow(H2), prule(3, '=', '+'), ''],
+    };
+    for (const [name, lines] of Object.entries(forms)) {
+        test(`#949 M1: two header-only tables of one width (${name}), a blank line between: no header read as a row`, withEngine(async (t, bridge) => {
+            const r = await run(bridge, [lines], lines);
+            assert.equal(r.seen.gate1.passed, true, r.tpl);
+            const recs = records(r.seen.samples[0].output);
+            assert.ok(!recs.some(([, rec]) => has(rec, ['Port']) || has(rec, ['Name'])), `${r.tpl}\n${JSON.stringify(r.seen.samples[0].output)}`);
+        }));
+    }
+}
+
+// A data row over its own totals rule, a blank line, then totals (#949
+// M2, M3). With two samples the leading row differs, so it is no header:
+// every row read, as base reads it.
+{
+    const T0 = prule(3, '-', '+'), EQ = prule(3, '=', '+'), MD = prule(3, '-', '|');
+    const forms = {
+        '"+===+" framed': (r0, tots) => [T0, prow(r0), EQ, '', ...tots.map(prow), T0, ''],
+        '"+===+", no frames': (r0, tots) => [prow(r0), EQ, '', ...tots.map(prow), ''],
+        md: (r0, tots) => [prow(r0), MD, '', ...tots.map(prow), ''],
+        '"+===+" framed, two totals': (r0, tots) => [T0, prow(r0), EQ, '', ...tots.map(prow), prow(['Avg', '1', '4']), T0, ''],
+    };
+    for (const [name, draw] of Object.entries(forms)) {
+        test(`#949 M3: a row over its totals rule, blank line, totals (${name}), two samples: every row read`, withEngine(async (t, bridge) => {
+            const a = [['Mgmt', 'ok', '3'], [['Total', '2', '9']]], b = [['psu', 'up', '4'], [['Total', '1', '4']]];
+            const ss = [draw(...a), draw(...b)];
+            const r = await run(bridge, ss, draw(['Core', 'down', '7'], [['Total', '3', '7']]));
+            assert.equal(r.seen.gate1.passed, true, r.tpl);
+            [a, b].forEach(([r0, tots], q) => {
+                const recs = records(r.seen.samples[q].output);
+                for (const R of [r0, ...tots]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped in sample ${q}\n${r.tpl}`);
+            });
+        }));
+    }
+    // One sample: the same lines as #942's header, rule, blank line, a row.
+    // JOIN_ONE 'join' reads "Mgmt" as the header (a known limit, dropped
+    // silently, or loud); 'loud' is loud; 'keep' reads every row, or is
+    // loud, as base.
+    for (const [name, draw] of Object.entries(forms)) {
+        test(`#949 M2: a row over its totals rule, blank line, totals (${name}), one sample: ${JOIN_ONE}`, withEngine(async (t, bridge) => {
+            const lines = draw(['Mgmt', 'ok', '3'], [['Total', '2', '9']]);
+            const r = await run(bridge, [lines], lines);
+            if (JOIN_ONE === 'loud') return assert.equal(r.seen.gate1.passed, false, r.tpl);
+            const read = r.seen.gate1.passed && records(r.seen.samples[0].output).some(([, rec]) => has(rec, ['Mgmt', 'ok', '3']));
+            if (JOIN_ONE === 'keep') return assert.ok(read || !r.seen.gate1.passed, r.tpl);
+            assert.ok(!read, `known limit (#949 M2): now read; update the pin\n${r.tpl}`);
+        }));
+    }
+}
 
 // --- Known limits: structure can't tell the cases apart --------------------
 // Each pins today's result. A change that makes one loud or right should

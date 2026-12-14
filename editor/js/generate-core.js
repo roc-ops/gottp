@@ -271,7 +271,8 @@
     //    reads, is in doubt; "\r\r\n" is one line break (#917, #919).
     // 54: a "|" header over its own "|---|" or "+===+" rule, blank
     //    lines, then rows at its "|" positions: its rows, the header
-    //    proven (#942); a marked row beside an unmarked one stays in its
+    //    proven, when the header is in every sample or there is one
+    //    (JOIN_ONE) (#942, #949); a marked row beside an unmarked one stays in its
     //    run of table rows (#916).
     const GENERATOR_VERSION = 'generate-core/54';
 
@@ -4789,6 +4790,14 @@
      * instance {key, header, rows, label}, voids: Map of a frame, header
      * or title line → 'sep' | 'header'}, or null when there is no table.
      */
+    // A "|" header over its own rule, blank lines, then rows at its "|"
+    // positions, in one sample (#942, #949): 'join' reads the rows as
+    // its; 'keep' leaves the header a header-only table and the rows a
+    // title (as generate-core/53 did); 'loud' joins them in doubt, so the
+    // block stays unmatched. Only cell text would tell a header there
+    // from a data row over its totals.
+    const JOIN_ONE = 'join';
+
     function pipeTables(ctx, all) {
         const taken = new Set();
         const first = new Map();
@@ -4802,10 +4811,16 @@
         // section's title, not a header.)
         const lone = [];
         const GENERIC = L => /^(?:parameters?|keys?|fields?)$/i.test(L.pipeRow.cells[0].value) && /^values?$/i.test(L.pipeRow.cells[1].value);
+        all.forEach(lines => lines.forEach(L => {
+            if (L.kind !== 'blank' && L.kind !== 'sep') L.pipeRow = pipeCells(L.raw);
+        }));
+        // A header row repeated in every sample (same indent, "|"
+        // positions and cells), as a header is and a data row mostly
+        // isn't: the #942 join's evidence where there are two samples or
+        // more.
+        const cellKey = L => L.indent + '\u0000' + L.pipeRow.layout + '\u0000' + L.pipeRow.cells.map(c => c.value).join('\u0000');
+        const inAll = L => all.every(ls => ls.some(M => M.pipeRow && cellKey(M) === cellKey(L)));
         all.forEach(lines => {
-            lines.forEach(L => {
-                if (L.kind !== 'blank' && L.kind !== 'sep') L.pipeRow = pipeCells(L.raw);
-            });
             let i = 0;
             while (i < lines.length) {
                 if (!lines[i].pipeRow) {
@@ -4819,8 +4834,9 @@
                 // "+===+" one, as a header-only table's below) and under a
                 // top frame, if any, all at the header's "|" positions,
                 // alone; then blank lines; then rows of those positions at
-                // its indent, with at most a closing frame of them, and
-                // nothing else of the block: the header's rows, read as if
+                // its indent, with at most a closing plain "+---+" frame
+                // of them, and nothing else of the block: the header's
+                // rows, read as if
                 // the blank lines were not there (#942), never a lone
                 // header over rows it drops as a title. Under a plain
                 // "+---+" rule a header is drawn as a row on top of a page
@@ -4830,6 +4846,7 @@
                 // totals rule have the total right under the rule, so
                 // there the header is proven, never in doubt, below.)
                 let gapAt = null;
+                let gapDoubt = false;
                 const hk = block.findIndex(L => L.pipeRow);
                 if (hk >= 0 && hk <= 1 && block.length === hk + 2) {
                     const H = block[hk];
@@ -4839,13 +4856,25 @@
                     while (b < lines.length && lines[b].kind === 'blank') b++;
                     let e = b;
                     while (e < lines.length && lines[e].pipeRow && lines[e].indent === H.indent && lines[e].pipeRow.layout === H.pipeRow.layout) e++;
-                    if (e > b && e < lines.length && lines[e].indent === H.indent && own(lines[e])) e++;
+                    // (The closing frame is a plain "+---+" one: a "|---|"
+                    // or "+===+" rule there is a header's own, the line
+                    // above it another header-only table's header, #949.)
+                    if (e > b && e < lines.length && lines[e].indent === H.indent && own(lines[e]) && lines[e].raw.trim()[0] === '+' && !lines[e].raw.includes('=')) e++;
                     const ends = e >= lines.length || lines[e].indent !== H.indent || !(lines[e].pipeRow || isFrame(lines[e]));
                     const R = block[hk + 1];
                     const ownRule = (/^\|[\s:|-]*\|$/.test(R.raw.trim()) && R.raw.includes('-')) || R.raw.includes('=');
-                    if (ownRule && block.every((L, q) => q === hk || own(L)) && b > j && e > b && ends) {
+                    // (With two samples or more, H joins only when it is
+                    // repeated in every one: "| Mgmt | ok | 3 |" over its
+                    // "+===+" rule and a blank line, then "| Total | 2 |
+                    // 9 |", is a row over its totals in one sample and
+                    // "| Psu | up | 4 |" in another, #949. In one sample
+                    // nothing but cell text tells that row from a header,
+                    // JOIN_ONE.)
+                    const proven = all.length > 1 ? inAll(H) : JOIN_ONE !== 'keep';
+                    if (ownRule && block.every((L, q) => q === hk || own(L)) && b > j && e > b && ends && proven) {
                         block.push(...lines.slice(b, e));
                         gapAt = lines[b];
+                        if (all.length === 1 && JOIN_ONE === 'loud') gapDoubt = true;
                         j = e;
                     }
                 }
@@ -5290,6 +5319,11 @@
                 // over "| erin | dev |"), it is one of that table's rows:
                 // plain values, no header guessed. Under a header, the
                 // block is read as other lines are.
+                // (A one-sample #942 join under JOIN_ONE 'loud' is in doubt.)
+                if (gapDoubt) {
+                    amb = true;
+                    inDoubt = true;
+                }
                 let back = headless || amb;
                 rows.filter(L => role.get(L) === 'stray').forEach(L => {
                     const t = tables.find(x => !x.label && n(L) === x.n && pipeReads(x.rows, L));
