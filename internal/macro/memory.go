@@ -583,6 +583,14 @@ func memMethodCheck(thread *starlark.Thread, x starlark.Value, name string, rest
 		}
 		n := seq.Len()
 		size := sat(int64(max(n-1, 0)), int64(len(sep)))
+		if n == 0 {
+			return nil
+		}
+		if _, ok := seq.Index(0).(starlark.String); ok && seq.Type() == "string.elems" {
+			// elems(): each item is one byte of the string, so no walk
+			// (which would box every one of them). elem_ords() gives ints.
+			return memCheck(thread, sat(size+int64(n), 2), func() string { return fmt.Sprintf("str.join of %d items", n) })
+		}
 		for i := 0; i < n && size < 1<<61; i++ {
 			if s, ok := seq.Index(i).(starlark.String); ok {
 				size += int64(len(s))

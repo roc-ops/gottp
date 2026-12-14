@@ -2,6 +2,8 @@ package macro
 
 import (
 	"fmt"
+	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/dop251/goja"
@@ -23,7 +25,7 @@ import (
 // made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (check, fits, made) {
+const jsMemPrelude = `(function (check, fits, made, width, count) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
@@ -71,8 +73,8 @@ const jsMemPrelude = `(function (check, fits, made) {
 		return mmax(mmin(e, l) - mmin(s, l), 0);
 	}
 	// size of a value's text in a join or a concat.
-	var ascii = /^[\x00-\x7f]*$/, digitRef = /\$[0-9]/;
-	function chars(s) { return apply(reExec, ascii, [Str(s)]) !== null ? 1 : 2; }
+	var digitRef = /\$[0-9]/;
+	function chars(s) { return width(Str(s)); }
 	function textSize(v) { return typeof v === "string" ? v.length : v == null ? 0 : 24; }
 	// joinSize is k times the size of o's items joined with sep chars
 	// between them. It checks with early as it walks a long array, so
@@ -578,14 +580,14 @@ const jsMemPrelude = `(function (check, fits, made) {
 	})();
 	// JSON.parse: its strings' text, a value for each item (a comma: 24
 	// bytes, a boxed number's 8 with its slot) and a property for each
-	// member (a colon), counted with the built-in replace dropping the
-	// other chars.
+	// member (a colon), counted in Go (a regexp over the text costs more
+	// than the parse).
 	(function () {
-		var orig = JSON.parse, notComma = /[^,]+/g, notColon = /[^:]+/g;
+		var orig = JSON.parse;
 		define(JSON, "parse", named("parse", function (t) {
 			var s = Str(t), l = s.length;
 			if (l * 72 >= small) {
-				var commas = apply(reReplace, notComma, [s, ""]).length, colons = apply(reReplace, notColon, [s, ""]).length;
+				var commas = count(s, 44), colons = count(s, 58);
 				charge(l * chars(s) + (commas + 1) * 24 + colons * 88, "JSON.parse");
 			}
 			return apply(orig, JSON, arguments);
@@ -663,6 +665,58 @@ func jsMemoryChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string) error
 			}
 		}
 	}
-	_, err = fn(goja.Undefined(), vm.ToValue(checker(m.Check)), vm.ToValue(checker(m.Fits)), vm.ToValue(checker(m.Made)))
+	_, err = fn(goja.Undefined(), vm.ToValue(checker(m.Check)), vm.ToValue(checker(m.Fits)), vm.ToValue(checker(m.Made)),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(textWidth(call.Argument(0))) }),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return vm.ToValue(textCount(call.Argument(0), uint16(call.Argument(1).ToInteger())))
+		}))
 	return err
+}
+
+// jsText is v as a goja string. Its kind tells goja's two forms apart:
+// an all-ASCII string is a Go string, any other UTF-16 (which a slice of
+// one can make, ASCII or not).
+func jsText(v goja.Value) (goja.String, string, bool) {
+	s, ok := v.(goja.String)
+	if !ok {
+		s, _ = v.ToString().(goja.String)
+	}
+	if s == nil {
+		return nil, "", true
+	}
+	if reflect.ValueOf(s).Kind() == reflect.String {
+		return s, s.String(), true
+	}
+	return s, "", false
+}
+
+// textWidth is the bytes a char of v takes in a copy goja makes: 1 when
+// all its chars are ASCII, else 2. A walk in Go: a regexp's, in the
+// macro's VM, was most of a Sandbox call's time on a long string.
+func textWidth(v goja.Value) int64 {
+	s, _, ascii := jsText(v)
+	if ascii {
+		return 1
+	}
+	for i, n := 0, s.Length(); i < n; i++ {
+		if s.CharAt(i) > 0x7f {
+			return 2
+		}
+	}
+	return 1
+}
+
+// textCount is how many of v's chars are c (an ASCII char).
+func textCount(v goja.Value, c uint16) int64 {
+	s, text, ascii := jsText(v)
+	if ascii {
+		return int64(strings.Count(text, string(rune(c))))
+	}
+	var k int64
+	for i, n := 0, s.Length(); i < n; i++ {
+		if s.CharAt(i) == c {
+			k++
+		}
+	}
+	return k
 }

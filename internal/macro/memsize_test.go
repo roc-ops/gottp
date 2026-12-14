@@ -98,7 +98,7 @@ func TestJSMemChargeNearSize(t *testing.T) {
 		" var m = new Map(pairs); var js = JSON.stringify(o); var ja = JSON.stringify(a); var keep;"
 	// These iterate an array, which first asks that its spread (640
 	// bytes an item, growth's garbage included) fits: more than half
-	// again their size leaves, so only the undercount is tested.
+	// again their size leaves, so only the undercount is tested (#959).
 	iterated := map[string]bool{"new Map(pairs)": true, "new Set(a)": true, "Object.fromEntries(pairs)": true}
 	for _, expr := range []string{
 		"new Map(pairs)", "new Set(a)", "Object.fromEntries(pairs)", "Object.assign({}, o)",
@@ -141,5 +141,35 @@ func TestJSMemChargeNearSize(t *testing.T) {
 			}
 			runtime.KeepAlive(vm)
 		})
+	}
+}
+
+// textWidth and textCount read a goja string as the regexps they
+// replace did (#952 CI: a regexp walk of a long string was most of a
+// Sandbox call's time): 1 for all ASCII, else 2, and a char's count.
+func TestJSTextScan(t *testing.T) {
+	vm := goja.New()
+	for _, tc := range []struct {
+		src           string
+		width, commas int64
+	}{
+		{`""`, 1, 0},
+		{`"a,b,,c"`, 1, 3},
+		{`"é,a"`, 2, 1},
+		{`"é".slice(1) + ",,"`, 1, 2},
+		{`"aĀ".slice(0, 1)`, 1, 0},
+		{`"x".repeat(100000) + "￿"`, 2, 0},
+		{`12345`, 1, 0},
+	} {
+		v, err := vm.RunString(tc.src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := textWidth(v); w != tc.width {
+			t.Errorf("width of %s = %d, want %d", tc.src, w, tc.width)
+		}
+		if c := textCount(v, ','); c != tc.commas {
+			t.Errorf("commas of %s = %d, want %d", tc.src, c, tc.commas)
+		}
 	}
 }

@@ -361,6 +361,8 @@ The budget counts what the built-ins are asked to make, and doesn't give it back
 
 The live heap is the process's, not the parse's (Go can't tell which values a parse holds): other parses' values, other work's and a large input count in it once the count has passed the budget. So when the process's live heap is within a value's size of the budget, that value fails, however small it is next to the budget, and when the live heap is over the budget, every checked value of 64 KiB or more fails. Give `ParseAlloc` room above what the process holds for other work, or run parses in a process of their own.
 
+With `Sandbox`, a JavaScript `replace` or `replaceAll` with a regexp takes about three times as long as without it, since gottp replaces with a function of its own that counts the result as it is built ([#960](https://github.com/roc-ops/gottp/issues/960) tracks making it faster).
+
 These aren't counted:
 
 - What a macro builds from many small values: a comprehension, a loop of small appends, a JavaScript `push` loop or an object spread (`{...o}`). Starlark's step limit and the time limits bound it.
