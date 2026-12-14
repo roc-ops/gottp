@@ -123,6 +123,10 @@ type CompiledTemplate struct {
 	// Compilation warnings (non-fatal issues like Python-specific syntax in Starlark macros)
 	Warnings []string
 
+	// VarsUnread are the statements of its python <vars> bodies gottp
+	// doesn't run (parser.VarsUnread); not saved.
+	VarsUnread []parser.VarsUnread `json:"-" yaml:"-"`
+
 	// Streamable is true iff every top-level group is streamable.
 	// Used by ParseStream to gate entry; false means ParseStream returns
 	// *TemplateNotStreamableError without invoking the callback.
@@ -499,7 +503,8 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 		KeyOrderSaved:   true,
 		Sandbox:         tmpl.Sandbox,
 		// Parse warnings, e.g. text outside any <group> that is ignored.
-		Warnings: append([]string{}, tmpl.Warnings...),
+		Warnings:   append([]string{}, tmpl.Warnings...),
+		VarsUnread: tmpl.VarsUnread,
 	}
 
 	// Parse and copy vars
