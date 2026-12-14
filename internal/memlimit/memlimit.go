@@ -29,6 +29,7 @@ package memlimit
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"runtime"
 	"runtime/metrics"
 	"sync"
@@ -269,8 +270,7 @@ func (m *Meter) poll() error {
 	}
 	// The heap may be mostly garbage: collect it, and count what is
 	// live.
-	runtime.GC()
-	_, live := heap()
+	live := liveAfterGC(func(live uint64) bool { return live > m.base && int64(live-m.base) > m.limit })
 	if live > m.base && int64(live-m.base) > m.limit {
 		e := &Error{Limit: m.limit}
 		m.err.Store(e)
@@ -330,6 +330,26 @@ func (m *Meter) Fits(n int64, what func() string) error {
 	return nil
 }
 
+// Grow is Check for a value of full bytes that a parse makes by adding
+// growth bytes to one it has (s + t, l += t, l.extend(t)): it counts
+// only growth, so that a value grown a little at a time, in a loop,
+// costs the budget its size, not the sum of its sizes along the way
+// (#952 review). It also asks Fits with full, but only when full has
+// grown past a power of two, so that the loop asks it a few times in all.
+// what describes the value (it is given full).
+func (m *Meter) Grow(growth, full int64, what func(full int64) string) error {
+	if m == nil || full < Small {
+		return nil
+	}
+	desc := func() string { return what(full) }
+	if growth >= Small || bits.Len64(uint64(full)) != bits.Len64(uint64(max(full-growth, 0))) {
+		if err := m.Fits(full, desc); err != nil {
+			return err
+		}
+	}
+	return m.Check(growth, desc)
+}
+
 // room reports whether the heap has room for n more bytes under the
 // ParseMemory: its objects now, and when they leave none, what is live
 // after a collection.
@@ -346,8 +366,30 @@ func (m *Meter) room(n int64) bool {
 	if n <= m.limit-grown(objects) {
 		return true
 	}
-	runtime.GC()
-	_, live := heap()
+	live := liveAfterGC(func(live uint64) bool { return n > m.limit-grown(live) })
 	m.trigger = max(m.trigger, live)
 	return n <= m.limit-grown(live)
+}
+
+// gcTries is how many collections liveAfterGC may run.
+const gcTries = 4
+
+// liveAfterGC collects the heap and returns what is live. While over
+// says that is too much it collects again, up to gcTries times, and
+// keeps the least: what is allocated while a collection marks counts as
+// live in it, though it may be garbage by the end, so a process making
+// garbage fast can look many MiB over its limit after one collection
+// and be under it after the next. (Subtracting what was allocated while
+// the collection ran would undercount: that also takes in what is
+// allocated after the marking, while the collection sweeps, such as the
+// next string of a macro that doubles one.)
+func liveAfterGC(over func(live uint64) bool) uint64 {
+	runtime.GC()
+	_, live := heap()
+	for i := 1; i < gcTries && over(live); i++ {
+		runtime.GC()
+		_, l := heap()
+		live = min(live, l)
+	}
+	return live
 }

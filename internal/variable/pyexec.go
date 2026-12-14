@@ -88,14 +88,20 @@ type pyInterp struct {
 
 // memCheck reports whether the + or += of statement st may make a and b's
 // sum, a value of their sizes together, under the compile's memory
-// limit; when it may not, it sets in.memErr.
-func (in *pyInterp) memCheck(a, b pyVal, st *pyStmt) bool {
+// limit; when it may not, it sets in.memErr. Only the sum's growth counts
+// (memlimit.Meter.Grow): b's items and the arrays the list grows out of
+// for a list a extended in place (inplace), else the smaller of the two,
+// as the larger is a value the budget has counted already, so that a
+// value grown a little at a time costs its size, not the sum of its
+// sizes along the way.
+func (in *pyInterp) memCheck(a, b pyVal, st *pyStmt, inplace bool) bool {
 	if in.l == nil || in.l.Mem == nil || in.memErr != nil {
 		return in.memErr == nil
 	}
-	n := pySize(a.v) + pySize(b.v)
-	if n < 1<<16 {
-		return true
+	sa, sb := pySize(a.v), pySize(b.v)
+	growth := min(sa, sb)
+	if inplace {
+		growth = 3 * sb
 	}
 	what := "a + or +="
 	if st == nil {
@@ -104,7 +110,7 @@ func (in *pyInterp) memCheck(a, b pyVal, st *pyStmt) bool {
 	if st != nil {
 		what = fmt.Sprintf("line %q", shorten(in.text(st), 60))
 	}
-	if err := in.l.Mem.Check(n, func() string { return fmt.Sprintf("%s would make %s", what, memlimit.Size(n)) }); err != nil {
+	if err := in.l.Mem.Grow(growth, sa+sb, func(n int64) string { return fmt.Sprintf("%s would make %s", what, memlimit.Size(n)) }); err != nil {
 		in.memErr = err
 		return false
 	}
@@ -271,7 +277,6 @@ func uniqueNames(ns []string) []string {
 // block runs stmts.
 func (in *pyInterp) block(stmts []*pyStmt) error {
 	for _, st := range stmts {
-		in.cur = st
 		if err := in.stmt(st); err != nil {
 			return err
 		}
@@ -404,7 +409,7 @@ func (in *pyInterp) augmented(st *pyStmt) error {
 	if a.kind == pyList && (v.kind == pyList || v.kind == pyTupleKind) {
 		// list += iterable extends the list in place: every name holding
 		// it sees it.
-		if !in.memCheck(a, v, st) {
+		if !in.memCheck(a, v, st, true) {
 			return nil
 		}
 		// Every name holding the list holds its items: appending to them
@@ -430,7 +435,7 @@ func (in *pyInterp) augmented(st *pyStmt) error {
 		}
 		return nil
 	}
-	if !in.memCheck(a, v, st) {
+	if !in.memCheck(a, v, st, false) {
 		return nil
 	}
 	sum, err := pyAdd(a, v)
@@ -782,7 +787,7 @@ func (in *pyInterp) evalRes(n *pyNode) (pyRes, error) {
 		if b.err != nil {
 			return b, nil
 		}
-		if !in.memCheck(a.pyVal, b.pyVal, nil) {
+		if !in.memCheck(a.pyVal, b.pyVal, nil, false) {
 			return pyRes{err: errPyEval}, nil
 		}
 		s, err := pyAdd(a.pyVal, b.pyVal)

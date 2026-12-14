@@ -2,6 +2,7 @@ package test
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
 	"runtime/metrics"
 	"strings"
@@ -79,8 +80,11 @@ var builtinCases = []struct{ name, tmpl, mention string }{
 	{"py split", pyMacro("    s = ' ' * 40000000\n    data['n'] = len(s.split(' '))"), "split"},
 	{"js join", jsMacro("var s = 'x'.repeat(1000000); var a = new Array(800).fill(s); data.n = a.join('').length;"), "join"},
 	{"js string concat apply", jsMacro("var s = 'x'.repeat(1000000); var a = new Array(1500).fill(s); data.n = ''.concat.apply('', a).length;"), "concat"},
-	{"js replaceAll", jsMacro("var s = 'a'.repeat(60000); data.n = s.replaceAll('a', 'b'.repeat(20000)).length;"), "replaceAll"},
-	{"js replace regexp", jsMacro("var s = 'a'.repeat(60000); data.n = s.replace(/a/g, 'b'.repeat(20000)).length;"), "replace"},
+	{"js replaceAll", jsMacro("var s = 'a'.repeat(6000); data.n = s.replaceAll('a', 'b'.repeat(200000)).length;"), "replaceAll"},
+	{"js replace regexp", jsMacro("var s = 'a'.repeat(6000); data.n = s.replace(/a/g, 'b'.repeat(200000)).length;"), "replace"},
+	// many matches: the check counts them as it walks them, and fails as
+	// soon as the count is over the limit, not after the last one.
+	{"js replace regexp many matches", jsMacro("var s = 'a'.repeat(60000); data.n = s.replace(/a/g, 'b'.repeat(20000)).length;"), "replace"},
 	{"js Uint8Array", jsMacro("data.n = new Uint8Array(1500000000).length;"), "Uint8Array"},
 	{"js ArrayBuffer", jsMacro("data.n = new ArrayBuffer(1500000000).byteLength;"), "ArrayBuffer"},
 	{"js spread keys", jsMacro("data.n = [...Array(50000000).keys()].length;"), "keys"},
@@ -235,5 +239,91 @@ func TestParseAllocPythonAPIBodies(t *testing.T) {
 		if err := p.AddTemplate("<vars>\na = 'x' * 3\n</vars>\n<group name=\"i\">\ninterface {{ intf }}\n</group>"); err != nil {
 			t.Errorf("sandbox %v: %v", sandbox, err)
 		}
+	}
+}
+
+// A value grown a little at a time costs the budget its size, not the
+// sum of its sizes along the way: these valid parses pass under the
+// default Sandbox, with the results they have without it, while a value
+// that doubles still fails (#952 review r952b M2).
+func TestParseAllocGrowsInSteps(t *testing.T) {
+	section := func(lines int) string {
+		var b strings.Builder
+		b.WriteString("section A\n")
+		for i := 0; i < lines; i++ {
+			fmt.Fprintf(&b, " set item-%06d value 192.0.2.%d\n", i, i%250)
+		}
+		return b.String()
+	}
+	grp := "\n<group name=\"sec\" macro=\"m\">\nsection {{ name }}\n {{ cfg | _line_ | joinmatches }}\n</group>"
+	loop := func(init, step string) string {
+		return pyMacro("    out = "+init+"\n    for l in data.pop('cfg').splitlines():\n        "+step+"\n    data['n'] = len(out)") + grp
+	}
+	for _, tc := range []struct {
+		name, tmpl string
+		lines      int
+		want       int
+	}{
+		{"list += [l.strip()]", loop("[]", "out += [l.strip()]"), 10000, 10000},
+		{"list += [x]", loop("[]", "out += [l]"), 50000, 50000},
+		{"str += line", loop("''", "out += l.strip() + '\\n'"), 10000, 335600},
+		{"list.extend", loop("[]", "out.extend([l, l])"), 50000, 100000},
+		{"str = str + line", loop("''", "out = out + l + '\\n'"), 10000, 335600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := gottp.Inputs{"Default_Input": section(tc.lines)}
+			var first string
+			for _, sandbox := range []bool{false, true} {
+				ct := compileT(t, tc.tmpl, &gottp.CompileOptions{Sandbox: sandbox})
+				res, err := ct.Parse(in, nil, nil)
+				if err != nil {
+					t.Fatalf("sandbox %v: %v", sandbox, err)
+				}
+				got := toJSONString(t, res)
+				if !sandbox {
+					first = got
+				} else if got != first {
+					t.Errorf("Sandbox changed the results:\n%s\nwant\n%s", got, first)
+				}
+			}
+			if !strings.Contains(first, fmt.Sprintf(`"n":%d`, tc.want)) {
+				t.Errorf("results %s, want n %d", first, tc.want)
+			}
+		})
+	}
+	for name, body := range map[string]string{
+		"s += s":      "    s = 'x'\n    for i in range(40):\n        s += s\n    data['n'] = len(s)",
+		"s = s + s":   "    s = 'x'\n    for i in range(40):\n        s = s + s\n    data['n'] = len(s)",
+		"l += l":      "    l = [1]\n    for i in range(40):\n        l += l\n    data['n'] = len(l)",
+		"l.extend(l)": "    l = [1]\n    for i in range(40):\n        l.extend(l)\n    data['n'] = len(l)",
+	} {
+		t.Run("doubling "+name, func(t *testing.T) {
+			grew, err := parsePeak(t, pyMacro(body), &gottp.CompileOptions{Sandbox: true})
+			if !errors.Is(err, gottp.ErrMemoryLimit) {
+				t.Fatalf("error %v, want ErrMemoryLimit", err)
+			}
+			if grew > 1536<<20 {
+				t.Errorf("the heap grew by %d MiB before the error", grew>>20)
+			}
+		})
+	}
+}
+
+// The same in a <vars> body under the Python-style API's Sandbox.
+func TestParseAllocVarsGrowInSteps(t *testing.T) {
+	var body strings.Builder
+	body.WriteString("a = ''\n")
+	for i := 0; i < 8000; i++ {
+		fmt.Fprintf(&body, "a += 'set item-%06d value 192.0.2.%d and some more text here\\n'\n", i, i%250)
+	}
+	grp := "\n<group name=\"i\">\ninterface {{ intf }}\n</group>"
+	p := gottp.NewParserWithOptions(&gottp.ParserOptions{Sandbox: true})
+	if err := p.AddTemplate("<vars>\n" + body.String() + "</vars>" + grp); err != nil {
+		t.Errorf("a <vars> body grown a line at a time: %v", err)
+	}
+	p = gottp.NewParserWithOptions(&gottp.ParserOptions{Sandbox: true})
+	err := p.AddTemplate("<vars>\na = 'x'\n" + strings.Repeat("a += a\n", 60) + "</vars>" + grp)
+	if !errors.Is(err, gottp.ErrMemoryLimit) {
+		t.Errorf("a <vars> body doubling a += a: %v, want ErrMemoryLimit", err)
 	}
 }

@@ -216,6 +216,29 @@ func memCheck(thread *starlark.Thread, n int64, what func() string) error {
 	return nil
 }
 
+// memGrow is memCheck for a value of full bytes made by adding growth
+// bytes to one the macro has (memlimit.Meter.Grow): only growth counts.
+func memGrow(thread *starlark.Thread, growth, full int64, what func() string) error {
+	if full < memSmall || thread == nil {
+		return nil
+	}
+	st, _ := thread.Local(memLocal).(*memState)
+	if st == nil {
+		return nil
+	}
+	if err := st.m.Grow(growth, full, func(n int64) string {
+		return fmt.Sprintf("macro %s's %s would make %s", st.name, what(), memlimit.Size(n))
+	}); err != nil {
+		return memError(err)
+	}
+	return nil
+}
+
+// listGrowth is the bytes an item added to a list takes as the list
+// grows: its own, and the arrays the list has grown out of (it grows by
+// a quarter or so at a time) until they are collected (measured).
+const listGrowth = 3 * elemSize
+
 // memError is a memory limit error in a macro: it also matches
 // ErrLimit, as a macro's other gottp limits do.
 func memError(err error) error { return &memLimitError{err} }
@@ -311,8 +334,11 @@ func pyMemAddBuiltin(inplace bool) func(*starlark.Thread, *starlark.Builtin, sta
 		ux, nx := seqBytes(x)
 		if ux > 0 {
 			uy, ny := seqBytes(y)
-			if uy == ux {
-				if err := memCheck(thread, sat(ux, nx+ny), func() string { return fmt.Sprintf("%s + %s", typeWord(x), typeWord(y)) }); err != nil {
+			if uy == ux && !(inplace && ux == elemSize && isList(x)) {
+				// A new value of both sizes, but only the smaller one's
+				// counts: in s = s + t, the larger is s, which the
+				// budget has counted, and which is let go.
+				if err := memGrow(thread, sat(ux, min(nx, ny)), sat(ux, nx+ny), func() string { return fmt.Sprintf("%s + %s", typeWord(x), typeWord(y)) }); err != nil {
 					return nil, err
 				}
 			}
@@ -324,7 +350,7 @@ func pyMemAddBuiltin(inplace bool) func(*starlark.Thread, *starlark.Builtin, sta
 			}
 			// Starlark's list += iterable: in place.
 			if n := lenOf(y); n > 0 {
-				if err := memCheck(thread, sat(int64(l.Len())+n, elemSize), func() string { return fmt.Sprintf("list += of %d items", n) }); err != nil {
+				if err := memGrow(thread, sat(n, listGrowth), sat(int64(l.Len())+n, elemSize), func() string { return fmt.Sprintf("list += of %d items", n) }); err != nil {
 					return nil, err
 				}
 			}
@@ -340,6 +366,8 @@ func pyMemAddBuiltin(inplace bool) func(*starlark.Thread, *starlark.Builtin, sta
 		return starlark.Binary(syntax.PLUS, x, y)
 	}
 }
+
+func isList(v starlark.Value) bool { _, ok := v.(*starlark.List); return ok }
 
 // typeWord is how a message names a repeated value: "a str of 10
 // characters", or its repr when that is short.
@@ -373,9 +401,9 @@ func memMethodCheck(thread *starlark.Thread, x starlark.Value, name string, rest
 	}
 	switch name {
 	case "extend":
-		if _, ok := x.(*starlark.List); ok && len(rest) == 1 {
+		if l, ok := x.(*starlark.List); ok && len(rest) == 1 {
 			if n := lenOf(rest[0]); n > 0 {
-				return memCheck(thread, sat(n, elemSize), func() string { return fmt.Sprintf("list.extend of %d items", n) })
+				return memGrow(thread, sat(n, listGrowth), sat(int64(l.Len())+n, elemSize), func() string { return fmt.Sprintf("list.extend of %d items", n) })
 			}
 		}
 	case "replace":
@@ -489,7 +517,15 @@ func ctorCheck(thread *starlark.Thread, pyName string, args starlark.Tuple) erro
 			return memCheck(thread, sat(n, elemSize), func() string { return fmt.Sprintf("%s() of %d items", pyName, n) })
 		}
 	case "str", "bytes":
+		if _, ok := args[0].(starlark.String); ok && pyName == "str" {
+			return nil // str(s) is s
+		}
 		if n := reprSize(args[0], 1<<62); n > 0 {
+			switch args[0].(type) {
+			case starlark.String, starlark.Bytes:
+			default:
+				n = sat(n, 3) // built as repr is: see reprCheck
+			}
 			return memCheck(thread, n, func() string { return fmt.Sprintf("%s() of a %s", pyName, pyTypeName(args[0])) })
 		}
 	}
@@ -544,7 +580,10 @@ func reprCheck(thread *starlark.Thread, what string, args ...starlark.Value) err
 	for _, a := range args {
 		size += reprSize(a, 1<<62)
 	}
-	return memCheck(thread, size, func() string { return what })
+	// The text is built in a buffer that grows by doubling: as it grows,
+	// the old buffer and the new one are both held, and a walk's garbage
+	// too (measured: about 3.5 times the text at the peak).
+	return memCheck(thread, sat(size, 3), func() string { return what })
 }
 
 // formatCheck checks the size of format's formatting with args, whose

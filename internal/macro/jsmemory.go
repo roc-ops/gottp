@@ -27,13 +27,14 @@ const jsMemPrelude = `(function (check, fits) {
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
 	// spread: the growth's garbage included), measured on goja.
-	var small = 65536, elem = 16, grown = 128, spread = 640, big = 1e15;
+	var small = 65536, elem = 16, grown = 128, spread = 640, big = 1e15, quick = 1 << 24;
 	var apply = Reflect.apply, construct = Reflect.construct, defineProperty = Object.defineProperty,
 		getProto = Object.getPrototypeOf, objectKeys = Object.keys, isArray = Array.isArray,
 		mmax = Math.max, mmin = Math.min, trunc = Math.trunc, Num = Number, Str = String,
 		Prox = Proxy, MapC = Map, mapGet = Map.prototype.get, mapSet = Map.prototype.set,
 		mapHas = Map.prototype.has, indexOf = String.prototype.indexOf,
 		RE = RegExp, reExec = RegExp.prototype.exec,
+		strReplace = String.prototype.replace, strReplaceAll = String.prototype.replaceAll,
 		reSource = Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get,
 		reFlags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags").get,
 		symIterator = Symbol.iterator, symReplace = Symbol.replace, symSplit = Symbol.split;
@@ -111,21 +112,35 @@ const jsMemPrelude = `(function (check, fits) {
 	// global pattern), counting the matches: each one gives repl, whose
 	// $& and $n give the match, and whose $-backtick and $' give the text
 	// before and after it.
-	function replaced(s, pat, repl, all) {
-		var lit = 0, whole = 0, pre = 0, post = 0;
-		for (var i = 0; i < repl.length; i++) {
-			if (repl[i] !== "$" || i + 1 >= repl.length) { lit++; continue; }
-			var c = repl[++i];
-			if (c === "&" || c === "<" || (c >= "0" && c <= "9")) whole++;
-			else if (c === "\x60") pre++;
-			else if (c === "'") post++;
-			else lit++;
+	// It asks early with the size so far each time that doubles, so a
+	// replace already over the limit fails before the walk is done.
+	function replaced(s, pat, repl, all, early) {
+		// Only a "$" and the char after it count other than one char
+		// each; indexOf finds them, so a long repl isn't walked a char at
+		// a time.
+		var lit = repl.length, whole = 0, pre = 0, post = 0;
+		for (var i = apply(indexOf, repl, ["$", 0]); i >= 0 && i + 1 < repl.length; i = apply(indexOf, repl, ["$", i + 2])) {
+			var c = repl[i + 1];
+			if (c === "&" || c === "<" || (c >= "0" && c <= "9")) { whole++; lit -= 2; }
+			else if (c === "\x60") { pre++; lit -= 2; }
+			else if (c === "'") { post++; lit -= 2; }
+			else lit--;
 		}
 		var L = s.length;
 		if (L + (L + 1) * (lit + (whole + pre + post) * L) < small) return 0;
-		var n = L;
+		if (all && pre + post === 0 && L <= quick) {
+			// Without $-backtick or $', a match's size doesn't depend on
+			// where it is: the built-in replace with "" and with one char
+			// gives the matches' count and length (k and m) at once, in a
+			// string no more than twice s's length, far faster than a walk.
+			var r = typeof pat === "string" ? strReplaceAll : strReplace, p = typeof pat === "string" ? pat : clone(pat, true);
+			var rest = apply(r, s, [p, ""]).length, k = apply(r, s, [p, "#"]).length - rest, m = L - rest;
+			return L + k * lit + (whole - 1) * m;
+		}
+		var n = L, next = small;
 		matches(s, pat, all, function (at, ml) {
 			if (n < big) n += lit + (whole - 1) * ml + pre * at + post * (L - at - ml);
+			if (n >= next) { early(n); next = 2 * n; }
 		});
 		return n;
 	}
@@ -163,7 +178,9 @@ const jsMemPrelude = `(function (check, fits) {
 				repl = accumulate(repl, "String.prototype." + name, function (r) { return Str(r).length; });
 			} else {
 				repl = Str(repl);
-				var n = 2 * replaced(s, pat, repl, all); // twice its text's size (measured)
+				var what = "String.prototype." + name;
+				// twice its text's size (measured)
+				var n = 2 * replaced(s, pat, repl, all, function (m) { if (2 * m >= small) fits(2 * m, what); });
 				if (n >= small) check(n, "String.prototype." + name);
 			}
 			return apply(orig, s, [pat, repl]);

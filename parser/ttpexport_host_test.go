@@ -53,6 +53,14 @@ func TestExportTTPHostAccess(t *testing.T) {
 		{"input url in body", grp + "<input name=\"in\" load=\"python\">\nurl = \"/nonexistent-dir/\"\n</input>\n", parser.TTPExportReadsFile, 4, []string{"url=\"/nonexistent-dir/\""}},
 		{"group input path", "<group name=\"t\" input=\"/nonexistent-dir/show.txt\">\nhost {{ h }}\n</group>\n", parser.TTPExportReadsFile, 1, []string{"input=\"/nonexistent-dir/show.txt\""}},
 		{"validate_yangson", grp + "<output>\nvalidate_yangson=\"yang_mod_dir='/nonexistent-dir/', yang_mod_lib='/nonexistent-dir/lib.json'\"\n</output>\n", parser.TTPExportReadsFile, 4, []string{"validate_yangson"}},
+		// Python TTP reads a YAML or JSON body's keys as the tag's
+		// attributes (#952 review).
+		{"returner in a yaml body", grp + "<output load=\"yaml\">\nreturner: file\nurl: /nonexistent-dir/\n</output>\n", parser.TTPExportReturner, 4, []string{"returner=\"file\""}},
+		{"returner in a json body", grp + "<output load=\"json\">\n{\"returner\": \"file\", \"url\": \"/nonexistent-dir/\"}\n</output>\n", parser.TTPExportReturner, 4, []string{"returner=\"file\""}},
+		{"input url in a yaml body", "<input name=\"in\" load=\"yaml\">\nurl: /nonexistent-dir/\n</input>\n" + grp, parser.TTPExportReadsFile, 1, []string{"url=\"/nonexistent-dir/\""}},
+		{"input url in a json body", grp + "<input name=\"in\" load=\"json\">\n{\"url\": [\"/nonexistent-dir/\"]}\n</input>\n", parser.TTPExportReadsFile, 4, []string{"url=\"/nonexistent-dir/\""}},
+		{"excel update in a yaml body", grp + "<output format=\"excel\" load=\"yaml\">\nupdate: true\nurl: /nonexistent-dir/\nfilename: x\n</output>\n", parser.TTPExportReadsFile, 4, []string{"update"}},
+		{"n2g method", grp + "<output format=\"n2g\" method=\"dump_file\" path=\"t\"/>\n", parser.TTPExportReadsFile, 4, []string{"method=\"dump_file\"", "N2G"}},
 		{"dns", "<group name=\"t\">\nhost {{ h | dns }}\n</group>\n", parser.TTPExportDNS, 2, []string{"dns", "DNS queries"}},
 		{"rdns", "<group name=\"t\">\nhost {{ h }}\n<group name=\"u\">\n peer {{ p | rdns }}\n</group>\n</group>\n", parser.TTPExportDNS, 4, []string{"rdns"}},
 	}
@@ -108,6 +116,11 @@ func TestExportTTPNoHostAccess(t *testing.T) {
 		"doc":                "<doc>\nNo <macro> here; see the docs.\n</doc>\n" + grp,
 		"comment":            "<!-- <macro>import os</macro> -->\n" + grp,
 		"print":              "<group name=\"t\">\nhost {{ h | print }}\n</group>\n",
+		"yaml output self":   grp + "<output load=\"yaml\">\nreturner: self\nformat: json\n</output>\n",
+		"json output":        grp + "<output load=\"json\">\n{\"format\": \"json\"}\n</output>\n",
+		"yaml input":         "<input name=\"in\" load=\"yaml\">\ngroups: t\n</input>\n<group name=\"t\" input=\"in\">\nhost {{ h }}\n</group>\n",
+		"n2g from_list":      grp + "<output format=\"n2g\" method=\"from_list\" path=\"t\"/>\n",
+		"n2g default method": grp + "<output format=\"n2g\" path=\"t\"/>\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if ws := hostWarnings(t, tmpl); len(ws) != 0 {

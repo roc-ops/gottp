@@ -143,10 +143,14 @@ type CompileOptions struct {
 	// parse's own: parses running side by side don't count against each
 	// other. A parse over it fails with an error that matches
 	// ErrMemoryLimit and ErrSandbox, and a <vars> or <lookup> over it
-	// fails the compile with one. What a macro builds a little at a time
-	// (a loop of small appends, a JavaScript string's + or +=) is bounded
-	// only by the step and time limits; set MacroLimits.ParseMemory to
-	// bound that too.
+	// fails the compile with one. What a macro builds from many small
+	// values (a comprehension, a loop of appends, a JavaScript push loop
+	// or Object.assign) isn't counted, and neither is a JavaScript
+	// string's +, += or template literal, which can double a string in
+	// each step: Starlark's step limit and the time limits bound the
+	// former, only the time limits the latter (JavaScript has no step
+	// limit). Set MacroLimits.ParseMemory, or run the process with an OS
+	// memory limit, to bound those too.
 	Sandbox bool
 
 	// MacroLimits bound each macro call of the template's parses; nil
@@ -271,11 +275,17 @@ type MacroLimits struct {
 	// (so Array(n).fill), flat, map, slice, from, and the spread of an
 	// iterator ([...a.keys()], f.apply), JSON.stringify, and new
 	// ArrayBuffer and the typed arrays.
-	// What a macro builds from small values a little at a time (a loop of
-	// appends, a JavaScript string's + or + in a template literal) isn't
-	// checked: the step and time limits bound that, and ParseMemory does.
-	// A Starlark x += y in a loop counts each new value whole, so a long
-	// string built that way spends the budget faster than it takes memory.
+	// A Starlark x + y, x += y or extend counts what it adds (the shorter
+	// side of a +), and checks the whole value against what is left when
+	// its size passes a power of two, so a string or list built a line at
+	// a time spends about its own size. What a macro builds from many
+	// small values (a comprehension, a loop of appends, a JavaScript push
+	// loop or Object.assign) isn't counted: Starlark's step limit and the
+	// time limits bound it. A JavaScript string's +, += and template
+	// literal aren't counted either, and as JavaScript has no step limit
+	// only the time limits bound them, though a string doubled in each
+	// step reaches gigabytes well within those. ParseMemory, or an OS
+	// memory limit on the process, bounds all of these.
 	// The default of 1 GiB is below a common container's memory and far
 	// above what any macro of an ordinary template makes. With child
 	// templates it bounds them all together.

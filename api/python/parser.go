@@ -211,7 +211,6 @@ func NewParser() *Parser {
 	return NewParserWithOptions(nil)
 }
 
-// policy is the parser's side-effect policy (Options.Sandbox).
 // compileOptions are the compiler options of a template or output the
 // parser compiles: with Options.Sandbox, the Sandbox's memory limits
 // bound its <vars> and <lookup> bodies (#929), as gottp's
@@ -221,6 +220,7 @@ func (p *Parser) compileOptions() compiler.Options {
 	return compiler.Options{Sandbox: p.sandbox, Custom: p.customFunction, Alloc: l.ParseAlloc, Memory: l.ParseMemory}
 }
 
+// policy is the parser's side-effect policy (Options.Sandbox).
 func (p *Parser) policy() sandbox.Policy {
 	return sandbox.Policy{Enabled: p.sandbox}
 }

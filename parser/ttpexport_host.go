@@ -346,11 +346,19 @@ func hostAccess(text string, cc *compiler.CompiledTemplate, layout *tmpllayout.L
 			add(e.line, TTPExportReadsFile, e.name, []string{path}, "%s kept: Python TTP reads the file %s", e.tagText("name", "include"), path)
 		}
 		var body map[string]interface{}
-		if load == "python" {
+		switch load {
+		case "python":
 			var stmt string
 			body, stmt = pythonBody(e.body.String())
 			if stmt != "" {
 				add(e.line, TTPExportPythonCode, e.name, []string{stmt}, "%s body kept: Python TTP loads it with exec as Python code, with no sandbox, and gottp reads only name = value lines with literal values: %q is code; check the body before you run the export", e.tagText("name", "load", "format"), stmt)
+			}
+		case "yaml", "json":
+			// An <input>'s or <output>'s settings may be set in a YAML or
+			// JSON body too: Python TTP loads it and reads its top-level
+			// keys as the tag's attributes (#952 review).
+			if isInputTag(e.role) || isOutputTag(e.role) {
+				body = structuredBody(e.body.String(), load)
 			}
 		}
 		if e.role == "lookup" {
@@ -386,7 +394,15 @@ func hostAccess(text string, cc *compiler.CompiledTemplate, layout *tmpllayout.L
 		if yangson {
 			add(e.line, TTPExportReadsFile, e.name, []string{"validate_yangson"}, "%s validate_yangson kept: Python TTP reads YANG module files (and a YANG library) from the paths it names", e.tagText("name"))
 		}
-		if slices.Contains(settings(e, body, "format", false), "excel") {
+		formats := settings(e, body, "format", false)
+		if slices.Contains(formats, "n2g") {
+			for _, m := range settings(e, body, "method", false) {
+				if m = strings.TrimSpace(m); m != "" && !n2gDataMethods[m] {
+					add(e.line, TTPExportReadsFile, e.name, []string{m}, "%s format=\"n2g\" method=%q kept: Python TTP calls the N2G diagram's method of that name with the results, and N2G's methods may read or write files (from_file, dump_file)", e.tagText("name"), m)
+				}
+			}
+		}
+		if slices.Contains(formats, "excel") {
 			for _, u := range settings(e, body, "update", false) {
 				if !falsy(u) {
 					add(e.line, TTPExportReadsFile, e.name, []string{"update"}, "%s format=\"excel\" update kept: Python TTP reads the workbook it updates", e.tagText("name"))
@@ -398,6 +414,24 @@ func hostAccess(text string, cc *compiler.CompiledTemplate, layout *tmpllayout.L
 	warnings = append(warnings, dnsWarnings(cc, layout)...)
 	sort.SliceStable(warnings, func(i, j int) bool { return warnings[i].Line < warnings[j].Line })
 	return warnings
+}
+
+// n2gDataMethods are the N2G diagram methods that build the diagram from
+// the results alone, touching no file.
+var n2gDataMethods = map[string]bool{"from_list": true, "from_dict": true}
+
+// structuredBody reads a YAML or JSON body as Python TTP's loader of
+// that name would: the settings it reads (nil when the body isn't a
+// mapping, or can't be read).
+func structuredBody(body, load string) map[string]interface{} {
+	if strings.TrimSpace(body) == "" {
+		return nil
+	}
+	vals, err := variable.NewLoader().Load(body, load)
+	if err != nil {
+		return nil
+	}
+	return vals
 }
 
 func falsy(s string) bool {
