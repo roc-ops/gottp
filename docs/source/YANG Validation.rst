@@ -326,27 +326,31 @@ tracks the remaining cases), when the group itemizes its records (with an
 ``itemize`` attribute or function, any ``chain``, or a ``functions`` that
 names a variable whose value is known only when it runs: one the parse
 passes or the template is compiled with, a getter, or, when the group's
-functions may be read from the datum's variables (with the parse's own group
-functions, or variables the parse passes), any name a ``record``, ``count``
-or ``gpvlookup(..., record=...)`` of the template may save, whatever its
-shape, or any name at all when the parse or the compile registers a match
-function of its own, which may save one; a template variable whose own value
-can't itemize, or a name no variable can have, such as a function's own, is
-read as it is), when another group's ``itemize`` path saves at the node,
-above it or below it, when a ``<vars name>`` path saves at the node or below
-it, or above it with a variable named as the node's key there or at a
-dynamic path, when any group of the template has a ``chain`` or a
-``functions`` that names such a variable, when several inputs merge into one
-``per_template`` result, or when an ``<output>`` has a macro or functions,
-which may change the results after they are validated, and for a mandatory
-leaf, a key, a leaf with a default, a leaf-list, a list, a presence
-container and a node above the record. This is yangson's check
-(``validate_yangson`` checks the same statements on the same nodes), except
-that gottp reports every false ``must``, where yangson stops at the first,
-and warns where it can't decide over a record, where yangson, which sees a
-whole instance and supplies defaults, decides. A ``must`` a ``deviation``
-adds, replaces or deletes is not applied; a warning says the node's ``must``
-statements aren't checked.
+functions are read from the datum's variables (with the parse's own group
+functions, or when the parse passes a variable the group's functions or
+defaults read), any name a ``record``, ``count`` or ``gpvlookup(...,
+record=...)`` of the template may save, whatever its shape (``gpvlookup``
+saves under its ``record`` as the run keys it, so ``record=True`` saves
+``true`` and ``record=None`` saves ``null``), or any name at all when the
+template calls a match function the parse or the compile registers of its
+own with keyword arguments, or under a name that always gets them
+(``record``, ``set``, ``lookup``, ``gpvlookup`` and the like), which may
+then save one; a template variable whose own value can't itemize, or a name
+no variable can have, such as a function's own, is read as it is), when
+another group's ``itemize`` path saves at the node, above it or below it,
+when a ``<vars name>`` path saves at the node or below it, or above it with
+a variable named as the node's key there or at a dynamic path, when any
+group of the template has a ``chain`` or a ``functions`` that names such a
+variable, when several inputs merge into one ``per_template`` result, or
+when an ``<output>`` has a macro or functions, which may change the results
+after they are validated, and for a mandatory leaf, a key, a leaf with a
+default, a leaf-list, a list, a presence container and a node above the
+record. This is yangson's check (``validate_yangson`` checks the same
+statements on the same nodes), except that gottp reports every false
+``must``, where yangson stops at the first, and warns where it can't decide
+over a record, where yangson, which sees a whole instance and supplies
+defaults, decides. A ``must`` a ``deviation`` adds, replaces or deletes is
+not applied; a warning says the node's ``must`` statements aren't checked.
 
 List keys and unique
 ~~~~~~~~~~~~~~~~~~~~

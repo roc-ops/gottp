@@ -371,6 +371,16 @@ func TestYANGMustAbsentFunctionsVar(t *testing.T) {
 			return v, nil
 		},
 	}}
+	// writes registers the match function name, which saves fx in the
+	// datum's vars when it gets them, with own's group functions when
+	// group is set (r951h).
+	writes := func(name string, group bool) *gottp.Functions {
+		f := &gottp.Functions{Match: map[string]gottp.MatchFunc{name: ownMatch.Match["savefx"]}}
+		if group {
+			f.Group = own.Group
+		}
+		return f
+	}
 	const lkPy = "<lookup name=\"lk\" load=\"python\">\n{\"" + fx + "\": [\"*\"]}\n</lookup>\n"
 	const lkJSON = "<lookup name=\"lk\" load=\"json\">\n{\"" + fx + "\": [\"*\"]}\n</lookup>\n"
 	for _, tc := range []struct {
@@ -388,7 +398,24 @@ func TestYANGMustAbsentFunctionsVar(t *testing.T) {
 		{"a template var gpvlookup may replace", "<vars>\nfx = \"contains('b')\"\n</vars>\n" + lkPy + "<group name=\"rr\">\nff {{ v | gpvlookup('lk', record='fx') }}\n</group>\n" + sysA + oth, "ff q\ncc x\nbb y\n", nil, nil, own, []string{undecided}},
 		// gpvlookup's other arguments save nothing.
 		{"gpvlookup without record", lkPy + "<group name=\"rr\">\nff {{ v | gpvlookup('lk', 'fx') }}\n</group>\n" + sysA + strings.Replace(oth, `"fx"`, `"keep"`, 1), "ff q\ncc x\nbb y\n", nil, nil, own, []string{`fails must "boolean(a) = boolean(b)"`}},
+		// gpvlookup saves under its record as the runtime keys it, a
+		// non-string as Python's str of it in TTP's spelling: True as
+		// "true", None as "null" (r951h H1-H6).
+		{"gpvlookup record=True saves true", lkPy + "<group name=\"rr\">\nff {{ v | gpvlookup('lk', record=True) }}\n</group>\n" + sysA + strings.Replace(oth, `"fx"`, `"true"`, 1), "ff q\ncc x\nbb y\n", nil, nil, own, []string{undecided}},
+		{"gpvlookup record=None saves null", lkPy + "<group name=\"rr\">\nff {{ v | gpvlookup('lk', record=None) }}\n</group>\n" + sysA + strings.Replace(oth, `"fx"`, `"null"`, 1), "ff q\ncc x\nbb y\n", nil, nil, own, []string{undecided}},
+		{"gpvlookup record=1.0 saves 1", lkPy + "<group name=\"rr\">\nff {{ v | gpvlookup('lk', record=1.0) }}\n</group>\n" + sysA + strings.Replace(oth, `"fx"`, `"1"`, 1), "ff q\ncc x\nbb y\n", nil, nil, own, []string{undecided}},
+		{"gpvlookup record=['a'] saves [a]", lkPy + "<group name=\"rr\">\nff {{ v | gpvlookup('lk', record=['a']) }}\n</group>\n" + sysA + strings.Replace(oth, `"fx"`, `"[a]"`, 1), "ff q\ncc x\nbb y\n", nil, nil, own, []string{undecided}},
+		{"gpvlookup record=True saves no True", lkPy + "<group name=\"rr\">\nff {{ v | gpvlookup('lk', record=True) }}\n</group>\n" + sysA + strings.Replace(oth, `"fx"`, `"True"`, 1), "ff q\ncc x\nbb y\n", nil, nil, own, []string{`fails must "boolean(a) = boolean(b)"`}},
+		{"gpvlookup record=False saves nothing", lkPy + "<group name=\"rr\">\nff {{ v | gpvlookup('lk', record=False) }}\n</group>\n" + sysA + strings.Replace(oth, `"fx"`, `"False"`, 1), "ff q\ncc x\nbb y\n", nil, nil, own, []string{`fails must "boolean(a) = boolean(b)"`}},
 		{"a custom match function", "<group name=\"rr\">\nff {{ v | savefx(x=1) }}\n</group>\n" + sysA + oth, "ff q\ncc x\nbb y\n", nil, nil, ownMatch, []string{undecided}},
+		// Only a custom match function the template calls so that it
+		// gets the datum's vars may save a name, and only where the
+		// group's pipeline is built from them (r951h C2-C6, W2, W4).
+		{"a custom match function, unused", sysA + strings.Replace(oth, `"fx"`, `"keep"`, 1), "cc x\nbb y\n", nil, nil, writes("unused", true), []string{`fails must "boolean(a) = boolean(b)"`}},
+		{"a custom match function, unused, Parse vars", sysA + strings.Replace(oth, `"fx"`, `"keep"`, 1), "cc x\nbb y\n", gottp.Vars{"zz": "1"}, nil, writes("unused", false), []string{`fails must "boolean(a) = boolean(b)"`}},
+		{"a custom match function without keyword arguments", "<group name=\"rr\">\nff {{ v | idm }}\n</group>\n" + sysA + strings.Replace(oth, `"fx"`, `"keep"`, 1), "ff q\ncc x\nbb y\n", nil, nil, writes("idm", true), []string{`fails must "boolean(a) = boolean(b)"`}},
+		{"a custom match function, shared pipeline", "<group name=\"rr\">\nff {{ v | wr(x=1) }}\n</group>\n" + sysA + oth, "ff q\ncc x\nbb y\n", gottp.Vars{"zz": "1"}, nil, writes("wr", false), []string{`fails must "boolean(a) = boolean(b)"`}},
+		{"a custom record", "<group name=\"rr\">\nff {{ v | record('zz') }}\n</group>\n" + sysA + oth, "ff q\ncc x\nbb y\n", nil, nil, writes("record", true), []string{undecided}},
 		{"Parse vars", sysA + oth, "cc x\nbb y\n", gottp.Vars{"fx": fx}, nil, nil, []string{undecided}},
 		{"ParseOptions.Vars", sys + oth, "cc x\nbb y\n", nil, map[string]interface{}{"fx": fx}, nil, []string{undecided}},
 		// With the parse's own group functions a group's pipeline is

@@ -156,24 +156,36 @@ func (r *Runtime) pipelineFor(group *compiler.CompiledGroup, vars map[string]int
 	if pl, ok := r.pipelines[group]; ok {
 		return pl
 	}
-	if r.shared != nil && (r.runtimeFunctions == nil || len(r.runtimeFunctions.Group) == 0) {
-		var pl *groupPipeline
-		if v, ok := r.shared.m.Load(group); ok {
-			pl = v.(*groupPipeline)
-		} else {
-			built := r.buildPipeline(group, r.compiled.Vars)
-			v, _ := r.shared.m.LoadOrStore(group, built)
-			pl = v.(*groupPipeline)
-		}
-		if !r.parseVarsOverride(pl.varDeps) {
-			return pl
-		}
+	if pl := r.sharedPipeline(group); pl != nil {
+		return pl
 	}
 	pl := r.buildPipeline(group, vars)
 	if r.pipelines == nil {
 		r.pipelines = make(map[*compiler.CompiledGroup]*groupPipeline)
 	}
 	r.pipelines[group] = pl
+	return pl
+}
+
+// sharedPipeline returns the pipeline built once for the template's vars
+// (r.shared) that group uses in this parse, or nil when the parse builds
+// group's own from its vars (pipelineFor): with group functions of the
+// parse's own, or passed vars naming one the pipeline depends on.
+func (r *Runtime) sharedPipeline(group *compiler.CompiledGroup) *groupPipeline {
+	if r.shared == nil || r.runtimeFunctions != nil && len(r.runtimeFunctions.Group) > 0 {
+		return nil
+	}
+	var pl *groupPipeline
+	if v, ok := r.shared.m.Load(group); ok {
+		pl = v.(*groupPipeline)
+	} else {
+		built := r.buildPipeline(group, r.compiled.Vars)
+		v, _ := r.shared.m.LoadOrStore(group, built)
+		pl = v.(*groupPipeline)
+	}
+	if r.parseVarsOverride(pl.varDeps) {
+		return nil
+	}
 	return pl
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -207,8 +208,11 @@ type yangLists struct {
 	shared        map[*compiler.CompiledGroup]bool
 	outputsChange bool
 	// recordable holds the names a record() of the template may save
-	// (recordable).
-	recordable map[string]bool
+	// (recordable), and customWrites whether a custom match function of
+	// the template gets the datum's vars (customMatchWrites): 0 not yet
+	// found, 1 no, 2 yes.
+	recordable   map[string]bool
+	customWrites int
 }
 
 // sharedNode reports whether the records of g, a bound group, may lack
@@ -234,19 +238,20 @@ func (r *Runtime) itemizes(g *compiler.CompiledGroup) bool {
 	return chain || len(calls) > 0
 }
 
-// chainItems returns the functions a group's functions value v stands
-// for when the group's pipeline is built, as addChain reads it: addChain
-// looks the whole value up in the vars the pipeline is built with (as
+// chainItems returns the functions g's functions value v stands for when
+// the group's pipeline is built, as addChain reads it: addChain looks the
+// whole value up in the vars the pipeline is built with (as
 // ResolveGroupChain does), and takes the variable's functions when there
 // is one, else v itself. known is false when the variable's value is
 // known only when the parse runs: a variable of the parse (Parse's vars,
 // ParseOptions.Vars or LateVars) or of the compile, a getter, whose value
-// comes from the input, or, while the pipeline may be built from the
-// datum's vars, a name a record() or gpvlookup() of the template may
-// save (recordable, r951f/r951g) or any name at all when a custom match
-// function, which may save any name, is registered (customMatch). A
-// template variable none of these touch has its own value.
-func (r *Runtime) chainItems(v string) (items []string, known bool) {
+// comes from the input, or, when g's pipeline is built from the datum's
+// vars (datumPipeline), a name a record(), count() or gpvlookup() of the
+// template may save (recordable, r951f/r951g/r951h) or any name at all
+// when a custom match function of the template gets those vars
+// (customMatchWrites, r951h). A template variable none of these touch has
+// its own value.
+func (r *Runtime) chainItems(g *compiler.CompiledGroup, v string) (items []string, known bool) {
 	for _, m := range []map[string]interface{}{r.parseVars, r.parseOptVars, r.parseLateVars} {
 		if _, ok := m[v]; ok {
 			return nil, false
@@ -258,7 +263,7 @@ func (r *Runtime) chainItems(v string) (items []string, known bool) {
 	if _, ok := r.compiled.CompileVars[v]; ok {
 		return nil, false
 	}
-	if r.recordsResolve() && (r.recordable()[v] || r.customMatch()) {
+	if (r.recordable()[v] || r.customMatchWrites()) && r.datumPipeline(g) {
 		return nil, false
 	}
 	val, ok := r.compiled.Vars[v]
@@ -282,39 +287,43 @@ func (r *Runtime) chainItems(v string) (items []string, known bool) {
 	return []string{v}, true
 }
 
-// customMatch reports whether the parse or the compile registers a
-// match function of its own. One called with keyword arguments gets the
-// datum's vars (kwargs["_datum_vars"]) and may save any name there, so
-// with it no functions value has a value known before the parse runs.
-func (r *Runtime) customMatch() bool {
-	for _, f := range []*RuntimeFunctions{r.runtimeFunctions, r.compileFunctions} {
-		if f != nil && len(f.Match) > 0 {
-			return true
-		}
-	}
-	return false
+// datumPipeline reports whether g's pipeline is built from the datum's
+// vars, which the template's record()s and custom match functions add to
+// while the parse runs, rather than the one built once from the
+// template's vars, which none of them reach: exactly when pipelineFor
+// doesn't take the shared one (sharedPipeline).
+func (r *Runtime) datumPipeline(g *compiler.CompiledGroup) bool {
+	return r.sharedPipeline(g) == nil
 }
 
-// recordsResolve reports whether a group's pipeline may be built from the
-// datum's vars, which the template's record()s add to while the parse
-// runs (pipelineFor): always with the parse's own group functions, and
-// when the parse passes vars, which may stand for one of the pipeline's
-// variables. Otherwise every pipeline is the one built once from the
-// template's vars, which no record() reaches.
-func (r *Runtime) recordsResolve() bool {
-	if r.runtimeFunctions != nil && len(r.runtimeFunctions.Group) > 0 {
-		return true
+// customMatchWrites reports whether a match function the parse or the
+// compile registers of its own (matchFuncOverridden), whether a new name
+// or one replacing a built-in, is called by the template so that it gets
+// the keyword map (matchCallGetsKwargs, as the runtime decides), which
+// carries the datum's vars (kwargs["_datum_vars"]): it may then save any
+// name there. The calls are the template's, as recordable finds them
+// (templateCalls). It is found once per parse (yangLists).
+func (r *Runtime) customMatchWrites() bool {
+	ls := r.yangListsOf()
+	if ls.customWrites == 0 {
+		ls.customWrites = 1
+		r.templateCalls(func(c *call.Call) {
+			if r.matchFuncOverridden(c.Name) && matchCallGetsKwargs(c.Name, c) {
+				ls.customWrites = 2
+			}
+		})
 	}
-	return len(r.parseVars) > 0 || len(r.parseOptVars) > 0 || len(r.parseLateVars) > 0
+	return ls.customWrites == 2
 }
 
 // recordable returns every name a record() of the template may save as a
-// variable, whatever its shape: the arguments of each record() of a match
-// variable, of each group's record= and of each record() in a group's
-// functions or chain, in a template variable or in a variable the parse
-// passes (any of which a chain may run), count()'s var and globvar, and
-// gpvlookup()'s record, which saves the keys it finds. A record() saves
-// its target, or its source without one; both are taken. It is found once per parse (yangLists).
+// variable, whatever its shape: the arguments of each record() and
+// count() the template calls (templateCalls), as written (call.Str, as
+// they save it), and gpvlookup()'s record, which saves the keys it finds
+// under the name the runtime binds and keys (match.LookupRecordName:
+// record=True saves "true", None "null"). A record() saves its target, or
+// its source without one; both are taken. It is found once per parse
+// (yangLists).
 func (r *Runtime) recordable() map[string]bool {
 	ls := r.yangListsOf()
 	if ls.recordable != nil {
@@ -322,21 +331,12 @@ func (r *Runtime) recordable() map[string]bool {
 	}
 	names := map[string]bool{}
 	ls.recordable = names
-	addCall := func(c *call.Call) {
+	r.templateCalls(func(c *call.Call) {
 		switch c.Name {
 		case "record", "count":
 		case "gpvlookup":
-			// gpvlookup(name, add_field, record, multimatch) saves the
-			// keys it finds under record, its third argument.
-			if len(c.Args) > 2 {
-				if s := call.Str(c.Args[2]); s != "" {
-					names[s] = true
-				}
-			}
-			if v, ok := c.Kwarg("record"); ok {
-				if s := call.Str(v); s != "" {
-					names[s] = true
-				}
+			if name, ok := match.LookupRecordName(c); ok {
+				names[name] = true
 			}
 			return
 		default:
@@ -352,11 +352,20 @@ func (r *Runtime) recordable() map[string]bool {
 				names[s] = true
 			}
 		}
-	}
+	})
+	return names
+}
+
+// templateCalls calls add with every function call the template may run:
+// each call of a match variable, each group's record= (as a record()) and
+// each call in a group's functions or chain, in a template variable or in
+// a variable the parse passes (any of which a chain may run). Group calls
+// are taken as well as match calls (conservative: a name may be both).
+func (r *Runtime) templateCalls(add func(*call.Call)) {
 	addText := func(text string) {
 		for _, part := range call.Split(text) {
 			if c, err := call.Parse(part); err == nil {
-				addCall(c)
+				add(c)
 			}
 		}
 	}
@@ -377,13 +386,13 @@ func (r *Runtime) recordable() map[string]bool {
 		for _, p := range g.Patterns {
 			for _, mv := range p.Variables {
 				for _, c := range mv.Calls().All {
-					addCall(c)
+					add(c)
 				}
 			}
 		}
 		if rec, ok := g.Attributes["record"]; ok {
 			if c, err := call.Parse("record(" + rec + ")"); err == nil {
-				addCall(c)
+				add(c)
 			}
 		}
 		for _, attr := range [...]string{"functions", "chain"} {
@@ -410,7 +419,6 @@ func (r *Runtime) recordable() map[string]bool {
 			addValue(v)
 		}
 	}
-	return names
 }
 
 // itemizeCalls returns g's itemize calls, from its itemize attribute and
@@ -418,7 +426,7 @@ func (r *Runtime) recordable() map[string]bool {
 // addChain, with chainItems for what a functions value stands for);
 // chain reports that g has a chain, or functions naming a variable whose
 // value is known only when the parse runs (r951e, r951f).
-func itemizeCalls(g *compiler.CompiledGroup, chainItems func(string) ([]string, bool)) (calls []*call.Call, chain bool) {
+func itemizeCalls(g *compiler.CompiledGroup, chainItems func(*compiler.CompiledGroup, string) ([]string, bool)) (calls []*call.Call, chain bool) {
 	if g.Chain != "" {
 		return nil, true
 	}
@@ -429,7 +437,7 @@ func itemizeCalls(g *compiler.CompiledGroup, chainItems func(string) ([]string, 
 	var items []string
 	if fns != "" {
 		var known bool
-		if items, known = chainItems(fns); !known {
+		if items, known = chainItems(g, fns); !known {
 			return nil, true
 		}
 	}
