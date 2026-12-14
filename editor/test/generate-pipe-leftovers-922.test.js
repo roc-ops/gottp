@@ -123,6 +123,57 @@ test('#916.2: the template is the one base gave; only gate 1 changes', () => {
     assert.match(tpl, /area_has_no_authentication/);
 });
 
+// Shortened area blocks (r961a S2): one or two rows under "Area has no
+// authentication", so no two lines read each other's rows and the #916.2
+// doubt has nothing to go on. Known limit, as at base: "Area has no
+// authentication" heads its one or two SPF lines and "algorithm" is read
+// under "has no authentication" with gate 1 passing. A rule on spacing
+// alone (single-spaced header and rows put the rows in doubt) caught these
+// but failed gate 1 on 134 of 2267 ntc samples that base passed, so it was
+// not kept; a follow-up issue tracks them.
+const TOP = [
+    ' Number of areas attached to this router: 1',
+    '    Area 0.0.0.0 (BACKBONE)',
+    '        Number of interfaces in this area is 9(11)',
+    '        Number of fully adjacent neighbors in this area is 2',
+    '        Area has no authentication',
+];
+const LAST = '        SPF algorithm last executed 00:00:22.990 ago';
+const RUNS = '        SPF algorithm executed 35480 times';
+for (const [what, lines] of [
+    ['the "last executed" line', [...TOP, LAST]],
+    ['the "executed N times" line', [...TOP, RUNS]],
+    ['both SPF lines', [...TOP, LAST, RUNS]],
+]) {
+    test(`known limit (#916.2, r961a S2): an area block ending after ${what} reads "algorithm" as a value, gate 1 passing`, withEngine(async (t, bridge) => {
+        const samples = [sample('s', lines)];
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await check(bridge, samples, tpl);
+        assert.equal(r.gate1.passed, true, tpl);
+        assert.ok(records(r.samples.map(s => s.output)).some(x => Object.values(x).includes('algorithm')), tpl);
+    }));
+}
+
+test('#916.2: two areas of the whole block fail gate 1 (position-doubt)', withEngine(async (t, bridge) => {
+    await expectLoud(bridge, [sample('s', [...TOP, LAST, RUNS, '        Number of LSA 68. Checksum 0x2A7C1E', '    Area 0.0.0.1', '        Number of interfaces in this area is 3(4)', '        Number of fully adjacent neighbors in this area is 2', '        Area has no authentication', LAST, '        SPF algorithm executed 12 times', '        Number of LSA 7. Checksum 0x2A7C1E'])], 'position-doubt');
+}));
+
+test('#916.2: the area block with no "Area has no authentication" line, or ending at it, is read right', withEngine(async (t, bridge) => {
+    await expectRead(bridge, [sample('s', TOP)], [{ attached_this_router: '1' }, { area: '0.0.0.0', interfaces_this_area: '9(11)', neighbors_this_area: '2' }], []);
+    const noauth = [...TOP.slice(0, 4), LAST, RUNS];
+    const tpl = gc.heuristicTemplate([sample('s', noauth)]);
+    const r = await check(bridge, [sample('s', noauth)], tpl);
+    assert.equal(r.gate1.passed, true, tpl);
+    const vals = records(r.samples.map(s => s.output)).flatMap(x => Object.values(x));
+    assert.ok(vals.includes('00:00:22.990') && vals.includes('35480') && !vals.includes('algorithm'), JSON.stringify(vals) + '\n' + tpl);
+}));
+
+// A header and rows two spaces apart are a table, as before.
+test('#916.2: a header and rows with two-space gaps stay a table that gate 1 passes', withEngine(async (t, bridge) => {
+    const lines = ['Name   Status  Count', 'alpha  up      3', 'beta   down    4'];
+    await expectRead(bridge, [sample('s', lines)], [{ name: 'alpha', status: 'up', count: '3' }, { name: 'beta', status: 'down', count: '4' }], ['Name', 'Status']);
+}));
+
 // ------------------------------------------------ #922 item 1: "+1" and "-1.5" numbered headers
 
 for (const [what, head, names] of [
@@ -164,6 +215,43 @@ test('#922.2: a "|---|" rule with another count of joints is no header\'s rule: 
     const tpl = gc.heuristicTemplate(samples);
     assert.doesNotMatch(tpl, /n_1/, tpl);
 }));
+
+// A "+" in a header cell is no joint: the header's joints are its "|"
+// (r961a M1). "| +1 | 2 |" has three, so a rule of four is not its rule.
+test('#922.2: a "+" cell is no joint: "| +1 | 2 |" over a rule of three columns is read as before', withEngine(async (t, bridge) => {
+    const samples = [sample('s', ['| +1 | 2  |', '|----|----|----|', '| ab | cd |', '| ef | gh |'])];
+    const tpl = gc.heuristicTemplate(samples);
+    assert.doesNotMatch(tpl, /plus_1|n_2/, tpl);
+    const r = await check(bridge, samples, tpl);
+    assert.ok(records(r.samples.map(s => s.output)).some(x => Object.values(x).includes('+1')), tpl);
+}));
+
+// "+" and decimal headers (#922 item 1) over each rule #922 item 2 takes
+// (r961a S1), the short "|=|=|" too: one joint per "|" of the row.
+const RULES = n => [
+    ['an unaligned "|---|" rule', '|' + '---|'.repeat(n)],
+    ['a "|:-:|" rule', '|' + ':-:|'.repeat(n)],
+    ['a "|-|" rule', '|' + '-|'.repeat(n)],
+    ['a "|===|" rule', '|' + '========|'.repeat(n)],
+    ['a short "|=|" rule', '|' + '=|'.repeat(n)],
+];
+for (const [head, names] of [
+    [['+1', '2'], ['plus_1', 'n_2']],
+    [['1', '+1'], ['n_1', 'plus_1']],
+    [['0.5', '+2', '3'], ['n_0_5', 'plus_2', 'n_3']],
+    [['+1', '2.5'], ['plus_1', 'n_2_5']],
+]) {
+    for (const [what, rule] of RULES(head.length)) {
+        test(`#922.1+2: "${R(head).trim()}" over ${what} is the header`, withEngine(async (t, bridge) => {
+            const words = [['up', 'dn', 'up'], ['dn', 'up', 'dn']].map(w => w.slice(0, head.length));
+            const samples = [sample('s', [R(head), rule, R(words[0]), R(words[1])])];
+            const rec = w => Object.fromEntries(names.map((k, i) => [k, w[i]]));
+            const tpl = await expectRead(bridge, samples, words.map(rec), head);
+            const un = ['dn', 'dn', 'dn'].slice(0, head.length);
+            await expectUnseen(bridge, tpl, [R(head), rule, R(un)], { 3: rec(un) }, head);
+        }));
+    }
+}
 
 // ------------------------------------------------ known limits
 

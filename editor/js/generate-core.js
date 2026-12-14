@@ -289,6 +289,8 @@
     //    a "|===|" rule, or a "|---|" rule with a joint per "|" of the row
     //    wherever its joints stand, heads (#922 items 1, 2). Lines of a
     //    table that each read another line's rows are in doubt (#916).
+    //    A rule's joints count against the row's "|" only, never a "+"
+    //    in a cell.
     const GENERATOR_VERSION = 'generate-core/56';
 
     // ------------------------------------------------------------ samples
@@ -5220,10 +5222,12 @@
                     // joint per "|" of the row heads where its joints
                     // stand elsewhere, "| 1    | 2    |" over "|---|---|",
                     // #922 item 2. Any other rule's joints stand at the
-                    // row's "|".)
+                    // row's "|". Such a rule and the row are counted by
+                    // their "|" alone: a "+" in a cell, "| +1 | 2 |", is
+                    // no joint.)
                     const pipeRule = !!rule && /^\|[\s:|=-]*\|$/.test(rule.raw.trim()) && /[-=]/.test(rule.raw) && rule.indent === top.indent;
-                    const count = L => [...L.raw].filter(ch => ch === '|' || ch === '+').length;
-                    if (!rule || !isFrame(rule) || (joints(rule) !== top.pipeRow.layout && !(pipeRule && count(rule) === count(top)))) return null;
+                    const bars = L => [...L.raw].filter(ch => ch === '|').length;
+                    if (!rule || !isFrame(rule) || (joints(rule) !== top.pipeRow.layout && !(pipeRule && bars(rule) === bars(top)))) return null;
                     const framedTop = !!over && isFrame(over) && over.indent === top.indent;
                     if (!framedTop && !pipeRule) return null;
                     if (!segs[1] || segs[1].n !== s.n || block[s.rows.length + 1] !== segs[1].rows[0]) return null;
