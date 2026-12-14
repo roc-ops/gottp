@@ -144,20 +144,70 @@ func memMethod(x starlark.Value, name string, v starlark.Value) starlark.Value {
 		return v
 	}
 	return starlark.NewBuiltin(name, func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-		if err := memMethodCheck(thread, x, name, args); err != nil {
+		if err := memMethodCheck(thread, x, name, args, len(kwargs)); err != nil {
 			return nil, err
 		}
-		return starlark.Call(thread, v, args, kwargs)
+		r, err := starlark.Call(thread, v, args, kwargs)
+		return memResult(thread, x, name, r), err
 	})
 }
 
 // memMethods are the methods that can make a large value from small
-// ones, which the rewrite sends through pyStrMethodName under the
-// Sandbox option for a size check (memMethodCheck).
+// ones, or copy one, which the rewrite sends through pyStrMethodName
+// under the Sandbox option for a size check (memMethodCheck), and those
+// whose result is sized for one (memResult).
 var memMethods = map[string]bool{
 	"extend": true, "replace": true, "join": true,
 	"split": true, "rsplit": true, "splitlines": true,
-	"keys": true, "values": true, "items": true,
+	"keys": true, "values": true, "items": true, "copy": true, "update": true,
+	"upper": true, "lower": true, "title": true, "capitalize": true,
+	"codepoints": true, "codepoint_ords": true,
+	"union": true, "intersection": true, "difference": true, "symmetric_difference": true,
+}
+
+// memResult is r, x.name(...)'s result: a string's codepoints() and
+// codepoint_ords() iterators get the most items they give (sizedIter),
+// so that a list() or a join of them is checked as a string's elems()
+// is.
+func memResult(thread *starlark.Thread, x starlark.Value, name string, r starlark.Value) starlark.Value {
+	if name != "codepoints" && name != "codepoint_ords" || !memOn(thread) {
+		return r
+	}
+	s, ok := x.(starlark.String)
+	it, ok2 := r.(starlark.Iterable)
+	if !ok || !ok2 {
+		return r
+	}
+	unit := int64(elemSize)
+	if name == "codepoints" {
+		unit = boxedSize
+	}
+	return sizedIter{it, int64(len(s)), unit}
+}
+
+// sizedIter is an iterator, with the most items it gives (lenOf): it
+// is the iterator in all else.
+type sizedIter struct {
+	starlark.Iterable
+	n, unit int64
+}
+
+// boxedSize is the bytes a list's or tuple's item takes when it is a
+// string made for it (a string's elems() or codepoints(): measured 32).
+const boxedSize = 2 * elemSize
+
+// itemSize is the bytes each item of list(v) or tuple(v) takes: a
+// string's elems() and codepoints() give new one-char strings.
+func itemSize(v starlark.Value) int64 {
+	if s, ok := v.(sizedIter); ok {
+		return s.unit
+	}
+	if x, ok := v.(starlark.Indexable); ok && v.Type() == "string.elems" && x.Len() > 0 {
+		if _, ok := x.Index(0).(starlark.String); ok {
+			return boxedSize
+		}
+	}
+	return elemSize
 }
 
 // memLocal is the thread-local key of a call's memState.
@@ -196,6 +246,10 @@ const memSmall = memlimit.Small
 // elemSize is the bytes a list or tuple element takes (a
 // starlark.Value).
 const elemSize = 16
+
+// entrySize is the bytes a dict's or set's entry takes: measured 75 to
+// 123 as its table fills, so that the count is within a third of it.
+const entrySize = 96
 
 // memCheck returns the error of a value of n bytes that would take the
 // parse past its memory limit; what describes it ("a" * 900000000)
@@ -386,6 +440,9 @@ func typeWord(v starlark.Value) string {
 
 // lenOf is v's length when it has one (a range, a list, a dict), else -1.
 func lenOf(v starlark.Value) int64 {
+	if s, ok := v.(sizedIter); ok {
+		return s.n
+	}
 	if s, ok := v.(starlark.Sequence); ok {
 		return int64(s.Len())
 	}
@@ -395,9 +452,9 @@ func lenOf(v starlark.Value) int64 {
 	return -1
 }
 
-// memMethodCheck checks the size of x.name(rest...), a method memMethods
-// names, before it runs.
-func memMethodCheck(thread *starlark.Thread, x starlark.Value, name string, rest starlark.Tuple) error {
+// memMethodCheck checks the size of x.name(rest..., and nkw keyword
+// arguments), a method memMethods names, before it runs.
+func memMethodCheck(thread *starlark.Thread, x starlark.Value, name string, rest starlark.Tuple, nkw int) error {
 	if thread == nil || thread.Local(memLocal) == nil {
 		return nil
 	}
@@ -415,12 +472,14 @@ func memMethodCheck(thread *starlark.Thread, x starlark.Value, name string, rest
 		}
 		old, ok1 := rest[0].(starlark.String)
 		repl, ok2 := rest[1].(starlark.String)
-		if !ok1 || !ok2 || len(repl) <= len(old) {
-			return nil
+		if !ok1 || !ok2 || old == repl {
+			return nil // s itself
 		}
 		// At most one replacement for each character of s, and one more.
+		// A shorter or same-size replacement is a copy of s all the same
+		// (#952 review r952d M2).
 		most := int64(len(s))/int64(max(len(old), 1)) + 1
-		if int64(len(s))+sat(most, int64(len(repl)-len(old))) < memSmall {
+		if int64(len(s))+sat(most, int64(max(len(repl)-len(old), 0))) < memSmall {
 			return nil
 		}
 		k := int64(strings.Count(string(s), string(old)))
@@ -431,8 +490,59 @@ func memMethodCheck(thread *starlark.Thread, x starlark.Value, name string, rest
 				}
 			}
 		}
-		size := int64(len(s)) + sat(k, int64(len(repl)-len(old)))
+		if k == 0 {
+			return nil // s itself
+		}
+		size := int64(len(s)) + sat(k, int64(max(len(repl)-len(old), 0))) - min(k*int64(max(len(old)-len(repl), 0)), int64(len(s)))
 		return memCheck(thread, size, func() string { return fmt.Sprintf("str.replace of %d occurrences", k) })
+	case "upper", "lower", "title", "capitalize":
+		// A copy of s (#952 review r952d M2), but an ASCII s with no
+		// letter to change is s itself.
+		s, ok := x.(starlark.String)
+		if !ok || len(s) < memSmall {
+			return nil
+		}
+		n := int64(len(s))
+		switch {
+		case !isASCII(string(s)):
+			n += n / 2 // a letter's other case may take more bytes
+		case name == "upper" && !strings.ContainsAny(string(s), "abcdefghijklmnopqrstuvwxyz"),
+			name == "lower" && !strings.ContainsAny(string(s), "ABCDEFGHIJKLMNOPQRSTUVWXYZ"):
+			return nil
+		}
+		return memCheck(thread, n, func() string { return fmt.Sprintf("str.%s of %d", name, len(s)) })
+	case "union", "intersection", "difference", "symmetric_difference":
+		// A new set (#952 review r952d M2).
+		set, ok := x.(*starlark.Set)
+		if !ok {
+			return nil
+		}
+		n := int64(set.Len())
+		for _, a := range rest {
+			if k := lenOf(a); k > 0 && (name == "union" || name == "symmetric_difference") {
+				n += k
+			}
+		}
+		return memCheck(thread, sat(n, entrySize), func() string { return fmt.Sprintf("set.%s of %d items", name, n) })
+	case "update":
+		// The entries it adds, in place.
+		var have int64
+		switch c := x.(type) {
+		case *starlark.Dict:
+			have = int64(c.Len())
+		case *starlark.Set:
+			have = int64(c.Len())
+		default:
+			return nil
+		}
+		n := int64(nkw)
+		for _, a := range rest {
+			n += max(lenOf(a), 0)
+		}
+		if n == 0 {
+			return nil
+		}
+		return memGrow(thread, sat(n, entrySize), sat(have+n, entrySize), func() string { return fmt.Sprintf("%s.update of %d items", pyTypeName(x), n) })
 	case "split", "rsplit", "splitlines":
 		s, ok := x.(starlark.String)
 		if !ok || sat(int64(len(s))+1, 2*elemSize) < memSmall {
@@ -440,21 +550,32 @@ func memMethodCheck(thread *starlark.Thread, x starlark.Value, name string, rest
 		}
 		k := splitCount(string(s), name, rest)
 		return memCheck(thread, sat(k, 2*elemSize), func() string { return fmt.Sprintf("str.%s into %d parts", name, k) })
-	case "keys", "values", "items":
-		d, ok := x.(*starlark.Dict)
-		if !ok {
+	case "keys", "values", "items", "copy":
+		// A dict's, or a read-only mapping's (whose copy is a dict).
+		if _, ok := x.(starlark.IterableMapping); !ok {
+			return nil
+		}
+		n := lenOf(x)
+		if n <= 0 {
 			return nil
 		}
 		unit := int64(elemSize)
-		if name == "items" {
-			unit = 4 * elemSize
+		switch name {
+		case "items":
+			unit = 72 // a 2-tuple and its slot (measured)
+		case "copy":
+			unit = entrySize
 		}
-		n := int64(d.Len())
 		return memCheck(thread, sat(n, unit), func() string { return fmt.Sprintf("dict.%s of %d items", name, n) })
 	case "join":
 		sep, ok := x.(starlark.String)
 		if !ok || len(rest) != 1 {
 			return nil
+		}
+		if it, ok := rest[0].(sizedIter); ok {
+			// A string's codepoints: its text, and a sep between each.
+			size := it.n + sat(max(it.n-1, 0), int64(len(sep)))
+			return memCheck(thread, size, func() string { return fmt.Sprintf("str.join of %d characters", it.n) })
 		}
 		seq, ok := rest[0].(starlark.Indexable)
 		if !ok {
@@ -507,16 +628,32 @@ func splitCount(s, name string, rest starlark.Tuple) int64 {
 	return k
 }
 
-// ctorCheck checks the size of list(x), tuple(x), set(x), str(x) and
-// bytes(x), a type object's call, before it runs.
-func ctorCheck(thread *starlark.Thread, pyName string, args starlark.Tuple) error {
-	if len(args) != 1 || thread == nil || thread.Local(memLocal) == nil {
+// ctorCheck checks the size of list(x), tuple(x), set(x), dict(x, and
+// nkw keyword arguments), str(x) and bytes(x), a type object's call,
+// before it runs.
+func ctorCheck(thread *starlark.Thread, pyName string, args starlark.Tuple, nkw int) error {
+	if thread == nil || thread.Local(memLocal) == nil {
+		return nil
+	}
+	if pyName == "dict" && len(args) <= 1 {
+		// A copy of x's entries (#952 review r952d M2).
+		n := int64(nkw)
+		if len(args) == 1 {
+			n += max(lenOf(args[0]), 0)
+		}
+		return memCheck(thread, sat(n, entrySize), func() string { return fmt.Sprintf("dict() of %d items", n) })
+	}
+	if len(args) != 1 {
 		return nil
 	}
 	switch pyName {
 	case "list", "tuple", "set":
 		if n := lenOf(args[0]); n > 0 {
-			return memCheck(thread, sat(n, elemSize), func() string { return fmt.Sprintf("%s() of %d items", pyName, n) })
+			unit := itemSize(args[0])
+			if pyName == "set" {
+				unit = entrySize
+			}
+			return memCheck(thread, sat(n, unit), func() string { return fmt.Sprintf("%s() of %d items", pyName, n) })
 		}
 	case "str", "bytes":
 		if _, ok := args[0].(starlark.String); ok && pyName == "str" {
@@ -691,4 +828,76 @@ func powCheck(thread *starlark.Thread, x, y starlark.Int) error {
 	}
 	size := sat(bits, e) / 8
 	return memCheck(thread, size, func() string { return fmt.Sprintf("%s ** %s", x.String(), y.String()) })
+}
+
+// setOpCheck checks the size of a op b, a new set or dict, before it is
+// made (#952 review r952d M2).
+func setOpCheck(thread *starlark.Thread, op syntax.Token, a, b starlark.Value) error {
+	if !memOn(thread) {
+		return nil
+	}
+	var na, nb int64
+	switch x := a.(type) {
+	case *starlark.Set:
+		y, ok := b.(*starlark.Set)
+		if !ok {
+			return nil
+		}
+		na, nb = int64(x.Len()), int64(y.Len())
+	case *starlark.Dict:
+		y, ok := b.(*starlark.Dict)
+		if !ok || op != syntax.PIPE {
+			return nil
+		}
+		na, nb = int64(x.Len()), int64(y.Len())
+	default:
+		return nil
+	}
+	n := na + nb
+	switch op {
+	case syntax.MINUS:
+		n = na
+	case syntax.AMP:
+		n = min(na, nb)
+	}
+	return memCheck(thread, sat(n, entrySize), func() string { return fmt.Sprintf("%s %s %s", typeWord(a), op, typeWord(b)) })
+}
+
+// sliceCheck checks the size of x[start:end:step] (as Slice takes them,
+// over n items) before it is made (#952 review r952d M2): a list's slice
+// is a copy, and so is a string's, bytes' or tuple's with a step other
+// than 1 (with 1, it is a part of x), and a non-ASCII string's, which is
+// sliced by characters.
+func sliceCheck(thread *starlark.Thread, x starlark.Value, n, start, end, step int) error {
+	if !memOn(thread) {
+		return nil
+	}
+	var count int64
+	if step > 0 && end > start {
+		count = int64((end - start + step - 1) / step)
+	} else if step < 0 && start > end {
+		count = int64((start - end - step - 1) / -step)
+	}
+	var size int64
+	switch v := x.(type) {
+	case *starlark.List:
+		size = sat(count, elemSize)
+	case starlark.Tuple:
+		if step != 1 {
+			size = sat(count, elemSize)
+		}
+	case starlark.Bytes:
+		if step != 1 {
+			size = count
+		}
+	case starlark.String:
+		if n < len(v) {
+			// Characters: as many bytes as the most a character of v
+			// takes on average.
+			size = sat(count, int64((len(v)+n-1)/max(n, 1)))
+		} else if step != 1 {
+			size = count
+		}
+	}
+	return memCheck(thread, size, func() string { return fmt.Sprintf("a slice of %s", typeWord(x)) })
 }

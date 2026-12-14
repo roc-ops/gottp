@@ -180,6 +180,103 @@ func TestMeterRebase(t *testing.T) {
 	}
 }
 
+// Made counts a value already made: when it takes the count past the
+// budget, the live heap it counts from holds the value, so the value
+// isn't counted twice. Check of the same value, asked after it is made,
+// counts it twice and fails.
+func TestMeterMade(t *testing.T) {
+	const size = 24 << 20
+	runtime.GC()
+	_, live := heap()
+	alloc := int64(live) + size*3/2
+	for _, made := range []bool{true, false} {
+		runtime.GC()
+		m := Start(alloc, 0, nil)
+		if err := m.Check(alloc-1, what("fill")); err != nil {
+			t.Fatal(err)
+		}
+		v := make([]byte, size)
+		v[0] = 1
+		var err error
+		if made {
+			err = m.Made(size, what("24 MiB made"))
+		} else {
+			err = m.Check(size, what("24 MiB made"))
+		}
+		if made && err != nil {
+			t.Errorf("Made of a value in half again its size = %v", err)
+		}
+		if !made && err == nil {
+			t.Errorf("Check of a value already made, in half again its size: no error")
+		}
+		runtime.KeepAlive(v)
+		m.Stop()
+	}
+	// A value made that the budget can't hold fails.
+	runtime.GC()
+	_, live = heap()
+	m := Start(int64(live)+size/2, 0, nil)
+	defer m.Stop()
+	if err := m.Check(int64(live)+size/2-1, what("fill")); err != nil {
+		t.Fatal(err)
+	}
+	v := make([]byte, size)
+	v[0] = 1
+	if err := m.Made(size, what("24 MiB made")); err == nil {
+		t.Error("Made of a value twice the budget left: no error")
+	}
+	runtime.KeepAlive(v)
+}
+
+// When other work holds most of the budget, a loop of garbage (s = s +
+// line) doesn't collect the heap on every value: after a count from the
+// live heap, the next waits for an eighth of the budget more (#952
+// review r952d M3). A value kept still fails, within that eighth.
+func TestMeterRebaseNearFullHeap(t *testing.T) {
+	const budget = 64 << 20
+	runtime.GC()
+	_, live := heap()
+	if live > budget/4 {
+		t.Skipf("the live heap, %d MiB, leaves too little of the budget", live>>20)
+	}
+	// Other work's values: all the budget but the live heap, a 4 MiB
+	// value and 4 MiB less a little, so after a count the next 4 MiB
+	// value doesn't fit (the last is garbage by then).
+	other := make([]*[1024]byte, (budget-8<<20-int(live)+256<<10)/1024)
+	for i := range other {
+		other[i] = new([1024]byte)
+	}
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	c0 := gcCycles()
+	var sink []byte
+	for i := 0; i < 200; i++ {
+		if err := m.Check(4<<20, what("4 MiB")); err != nil {
+			t.Fatalf("Check %d of 4 MiB, none kept = %v", i, err)
+		}
+		sink = make([]byte, 4<<20)
+		sink[0] = 1
+	}
+	// 800 MiB counted, an eighth of the budget (8 MiB) between counts:
+	// 100 collections, and the runtime's own.
+	if n := gcCycles() - c0; n > 140 {
+		t.Errorf("200 values of 4 MiB, none kept, ran %d collections", n)
+	}
+	var held [][]byte
+	for i := 0; ; i++ {
+		if err := m.Check(4<<20, what("4 MiB kept")); err != nil {
+			break
+		}
+		if i*4<<20 > budget/8+8<<20 {
+			t.Fatalf("%d values of 4 MiB kept, more than an eighth of the budget past it, and no error", i+1)
+		}
+		held = append(held, make([]byte, 4<<20))
+	}
+	runtime.KeepAlive(other)
+	runtime.KeepAlive(held)
+	_ = sink
+}
+
 // Fits tests a value against what is left of the budget without
 // spending it.
 func TestMeterFits(t *testing.T) {

@@ -19,10 +19,11 @@ import (
 // (n bytes, what), which throws when n would go over the limit and counts
 // n in the parse's budget, and fits, which throws the same way but does
 // not count n: it is for a value that may never be made (an iterator,
-// which a spread makes into an array but a for-of loop does not). The
+// which a spread makes into an array but a for-of loop does not), and
+// made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (check, fits) {
+const jsMemPrelude = `(function (check, fits, made) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
@@ -45,14 +46,17 @@ const jsMemPrelude = `(function (check, fits) {
 		defineProperty(obj, name, { value: f, writable: true, configurable: true, enumerable: false });
 	}
 	function named(name, f) { defineProperty(f, "name", { value: name, configurable: true }); return f; }
-	// wrap makes obj[name] check the size its arguments would make first.
-	function wrap(obj, owner, name, size, peek) {
+	// wrap makes obj[name] check the size its arguments would make first;
+	// with peek, only that it fits, and with keep, the size of the value
+	// it makes that may be kept (an iterator's spread into an array).
+	function wrap(obj, owner, name, size, peek, keep) {
 		var orig = obj[name];
 		if (typeof orig !== "function") return;
 		var f = named(typeof name === "string" ? name : "[Symbol.iterator]", function () {
 			var what = owner + (typeof name === "string" ? name : "[Symbol.iterator]");
 			var n = size(this, arguments, function (m) { if (m >= small) fits(m, what); });
 			if (n >= small) (peek ? fits : check)(n, what);
+			if (keep) { n = keep(this, arguments); if (n >= small) check(n, what); }
 			return apply(orig, this, arguments);
 		});
 		define(obj, name, f);
@@ -91,15 +95,16 @@ const jsMemPrelude = `(function (check, fits) {
 		return new RE(apply(reSource, re, []), flags);
 	}
 	// matches calls each(index, length) for the matches of pat in s, all
-	// of them or the first one only.
+	// of them or the first one only. An empty pattern matches at each
+	// place, the end too, and no further: indexOf from past the end gives
+	// the end again.
 	function matches(s, pat, all, each) {
 		if (typeof pat === "string") {
 			var i = apply(indexOf, s, [pat, 0]);
 			while (i >= 0) {
 				each(i, pat.length);
-				if (!all) return;
+				if (!all || pat.length === 0 && i >= s.length) return;
 				i = apply(indexOf, s, [pat, i + mmax(pat.length, 1)]);
-				if (pat.length === 0 && i > s.length) return;
 			}
 			return;
 		}
@@ -335,7 +340,9 @@ const jsMemPrelude = `(function (check, fits) {
 				if (!isRegExp(sep) && Str(sep) === "") k = s.length;
 				else matches(s, isRegExp(sep) ? sep : Str(sep), true, function () { k++; });
 				if (limit !== undefined) k = mmin(k, num(limit, 0) >>> 0);
-				if (k * 3 * elem >= small) check(k * 3 * elem, "String.prototype.split");
+				// A non-ASCII string's pieces are copies of its text.
+				var text = 2 * s.length >= small && chars(s) === 2 ? 2 * s.length : 0;
+				if (k * 3 * elem + text >= small) check(k * 3 * elem + text, "String.prototype.split");
 			}
 			return apply(orig, s, arguments);
 		}));
@@ -390,16 +397,31 @@ const jsMemPrelude = `(function (check, fits) {
 	wrap(Array, "Array.", "from", function (o, a) { return len(a[0]) * 2 * elem; });
 	// An iterator makes no array, but a spread ([...a.keys()]) or an
 	// Array.from of it makes one in a single step: the array must fit.
-	var values = wrap(A, "Array.prototype.", "values", function (o) { return len(o) * spread; }, true);
+	// The array it makes is counted too, as a for-of loop's garbage if
+	// it is one (#952 review r952d M2).
+	function items(unit) { return function (o) { return len(o) * unit; }; }
+	var values = wrap(A, "Array.prototype.", "values", items(spread), true, items(elem));
 	if (values) define(A, symIterator, values);
-	wrap(A, "Array.prototype.", "keys", function (o) { return len(o) * spread; }, true);
-	wrap(A, "Array.prototype.", "entries", function (o) { return len(o) * 2 * spread; }, true);
-	wrap(S, "String.prototype.", symIterator, function (s) { return Str(s).length * spread; }, true);
+	wrap(A, "Array.prototype.", "keys", items(spread), true, items(elem));
+	wrap(A, "Array.prototype.", "entries", items(2 * spread), true, items(spread));
+	// [...s]: a string of one char for each (measured: 43 bytes).
+	wrap(S, "String.prototype.", symIterator, function (s) { return Str(s).length * spread; }, true, function (s) { return Str(s).length * 3 * elem; });
+	// A Map's or a Set's: its items, or [key, value] pairs (an array
+	// each: measured 640 bytes).
+	[Map.prototype, Set.prototype].forEach(function (P) {
+		var owner = P === Map.prototype ? "Map.prototype." : "Set.prototype.";
+		function count(unit) { return function (o) { var n = 0; try { n = mmax(num(o.size, 0), 0); } catch (e) {} return n * unit; }; }
+		var pairs = P === Map.prototype ? spread : elem;
+		var it = wrap(P, owner, P === Map.prototype ? "entries" : "values", count(pairs), false);
+		if (it) define(P, symIterator, it);
+		if (P === Map.prototype) { wrap(P, owner, "keys", count(elem), false); wrap(P, owner, "values", count(elem), false); }
+		else { wrap(P, owner, "keys", count(elem), false); wrap(P, owner, "entries", count(spread), false); }
+	});
 	// Function.prototype.apply and Reflect make a list of an array-like's
-	// items ({length: 50000000}).
-	wrap(Function.prototype, "Function.prototype.", "apply", function (f, a) { return len(a[1]) * 2 * grown; }, true);
-	wrap(Reflect, "Reflect.", "apply", function (r, a) { return len(a[2]) * 2 * grown; }, true);
-	wrap(Reflect, "Reflect.", "construct", function (r, a) { return len(a[1]) * 2 * grown; }, true);
+	// items ({length: 50000000}), which the function may keep (Array.of).
+	wrap(Function.prototype, "Function.prototype.", "apply", function (f, a) { return len(a[1]) * 2 * grown; }, true, function (f, a) { return len(a[1]) * elem; });
+	wrap(Reflect, "Reflect.", "apply", function (r, a) { return len(a[2]) * 2 * grown; }, true, function (r, a) { return len(a[2]) * elem; });
+	wrap(Reflect, "Reflect.", "construct", function (r, a) { return len(a[1]) * 2 * grown; }, true, function (r, a) { return len(a[1]) * elem; });
 	// new ArrayBuffer(n) and new Uint8Array(n) make n bytes (n items) at
 	// once: the constructors become proxies that check it first.
 	function sized(name, size) {
@@ -416,6 +438,14 @@ const jsMemPrelude = `(function (check, fits) {
 		define(C.prototype, "constructor", P);
 	}
 	sized("ArrayBuffer", function (a) { return mmax(num(a[0], 0), 0); });
+	// new Map(pairs) and new Set(items): 88 bytes an entry (measured).
+	function entries(a) {
+		var x = a[0];
+		if (x === null || typeof x !== "object") return 0;
+		return (isArray(x) ? len(x) : mmax(num(x.size, 0), 0)) * 88;
+	}
+	sized("Map", entries);
+	sized("Set", entries);
 	["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array",
 		"Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"].forEach(function (name) {
 		var C = globalThis[name];
@@ -427,6 +457,140 @@ const jsMemPrelude = `(function (check, fits) {
 			return isArray(x) || !(symIterator in x) || typeof x.length === "number" ? len(x) * unit : 0;
 		});
 	});
+	// Kept copies (#952 review r952d M2): a built-in whose result is a
+	// copy of its input, or sized by it, counts that result, before it is
+	// made where its size is known from the input, else as soon as it is
+	// made (an object's keys, an array's filter).
+	function charge(n, what) { if (n >= small) check(n, what); }
+	function counted(obj, owner, name, before, after) {
+		var orig = obj[name];
+		if (typeof orig !== "function") return;
+		var what = owner + name;
+		define(obj, name, named(name, function () {
+			if (before) charge(before(this, arguments), what);
+			var r = apply(orig, this, arguments);
+			if (after) { var n = after(r, this, arguments); if (n >= small) made(n, what); }
+			return r;
+		}));
+	}
+	// text is the bytes of s's copy: k is the bytes a char that isn't
+	// ASCII takes in it (a string of those is UTF-16: 2).
+	function text(s, k) { s = Str(s); return 2 * s.length < small ? 0 : s.length * (chars(s) === 2 ? k : 1); }
+	["toUpperCase", "toLowerCase", "toLocaleUpperCase", "toLocaleLowerCase"].forEach(function (name) {
+		counted(S, "String.prototype.", name, function (s) { return text(s, 2); });
+	});
+	// normalize: a decomposed char may be three.
+	counted(S, "String.prototype.", "normalize", function (s, a) {
+		var f = a[0] === undefined ? "NFC" : Str(a[0]);
+		return text(s, f === "NFD" || f === "NFKD" ? 6 : 2);
+	});
+	// A part of a string that isn't ASCII is a copy (an ASCII string's
+	// shares its text): counted when it is at least an eighth of s, so
+	// that finding out (a walk of s) costs no more than the copy.
+	["slice", "substring", "substr", "trim", "trimStart", "trimEnd"].forEach(function (name) {
+		counted(S, "String.prototype.", name, null, function (r, s) {
+			var l = Str(r).length;
+			if (2 * l < small) return 0;
+			if (chars(r) === 2) return 2 * l;
+			s = Str(s);
+			return 8 * l >= s.length && chars(s) === 2 ? l : 0;
+		});
+	});
+	// The %-escapes: an encoded ASCII char is 3 chars (escape's too), and
+	// one that isn't is up to 9 (escape's 6), counted with the built-in
+	// replace dropping the chars that stay as they are.
+	function escaped(keepRe, wide) {
+		return function (r, a) {
+			var s = Str(a[0]), l = s.length;
+			if (l * wide < small) return 0;
+			var rest = apply(reReplace, keepRe, [s, ""]), k = rest.length;
+			var nk = k === 0 ? 0 : apply(reReplace, /[\x00-\x7f]+/g, [rest, ""]).length;
+			return (l - k) + (k - nk) * 3 + nk * wide;
+		};
+	}
+	function before(f) { return function (o, a) { return f(null, a); }; }
+	counted(globalThis, "", "encodeURIComponent", before(escaped(/[A-Za-z0-9\-_.!~*'()]+/g, 9)));
+	counted(globalThis, "", "encodeURI", before(escaped(/[A-Za-z0-9\-_.!~*'();\/?:@&=+$,#]+/g, 9)));
+	counted(globalThis, "", "escape", before(escaped(/[A-Za-z0-9@*_+\-.\/]+/g, 6)));
+	// A decoded string's size isn't known until it is made (an escape is
+	// one char or none of a UTF-8 run): counted as soon as it is.
+	["decodeURIComponent", "decodeURI", "unescape"].forEach(function (name) {
+		counted(globalThis, "", name, null, function (r) {
+			var l = Str(r).length;
+			return 2 * l < small ? 0 : l * chars(r);
+		});
+	});
+	// An object's keys, values or [key, value] pairs: before, for an
+	// array or a string (its length), else after (the result's).
+	function keyed(unit) {
+		return [function (o, a) {
+			var x = a[0];
+			return isArray(x) || typeof x === "string" ? len(x) * unit : 0;
+		}, function (r, o, a) {
+			var x = a[0];
+			return isArray(x) || typeof x === "string" ? 0 : len(r) * unit;
+		}];
+	}
+	[["keys", 40], ["values", elem], ["entries", spread], ["getOwnPropertyNames", 40]].forEach(function (kv) {
+		var f = keyed(kv[1]);
+		counted(Object, "Object.", kv[0], f[0], f[1]);
+	});
+	counted(Object, "Object.", "getOwnPropertyDescriptors", function (o, a) {
+		var x = a[0];
+		return x === null || x === undefined ? 0 : ownNames(Object(x)).length * spread;
+	});
+	// Object.assign adds each source's properties to its target, and
+	// fromEntries makes an object of an iterable's pairs (measured: 102
+	// and 118 bytes each).
+	counted(Object, "Object.", "assign", function (o, a) {
+		var n = 0;
+		for (var i = 1; i < a.length && n < big; i++) {
+			var x = a[i];
+			if (x === null || x === undefined) continue;
+			n += isArray(x) || typeof x === "string" ? len(x) : objectKeys(x).length;
+		}
+		return n * 104;
+	});
+	counted(Object, "Object.", "fromEntries", function (o, a) {
+		var x = a[0];
+		if (x === null || typeof x !== "object") return 0;
+		return (isArray(x) ? len(x) : mmax(num(x.size, 0), 0)) * 104;
+	});
+	// Copies of an array, whole or in part.
+	counted(A, "Array.prototype.", "filter", null, function (r) { return len(r) * elem; });
+	["toReversed", "toSorted", "with"].forEach(function (name) {
+		counted(A, "Array.prototype.", name, function (o) { return len(o) * elem; });
+	});
+	counted(A, "Array.prototype.", "toSpliced", function (o, a) { return (len(o) + mmax(a.length - 2, 0)) * elem; });
+	counted(A, "Array.prototype.", "splice", function (o, a) { return (a.length < 2 ? len(o) : mmin(mmax(num(a[1], 0), 0), len(o))) * elem; });
+	// match: a global regexp's matches (a string each: 32 bytes).
+	counted(S, "String.prototype.", "match", null, function (r) { return r === null ? 0 : len(r) * 2 * elem; });
+	// A typed array's copies (its own constructor, not the proxy).
+	(function () {
+		var T = getProto(Int8Array.prototype);
+		["toReversed", "toSorted", "with"].forEach(function (name) {
+			counted(T, "%TypedArray%.prototype.", name, function (o) {
+				var u = 1;
+				try { u = num(o.BYTES_PER_ELEMENT, 1); } catch (e) {}
+				return len(o) * u;
+			});
+		});
+	})();
+	// JSON.parse: its strings' text, a value for each item (a comma: 24
+	// bytes, a boxed number's 8 with its slot) and a property for each
+	// member (a colon), counted with the built-in replace dropping the
+	// other chars.
+	(function () {
+		var orig = JSON.parse, notComma = /[^,]+/g, notColon = /[^:]+/g;
+		define(JSON, "parse", named("parse", function (t) {
+			var s = Str(t), l = s.length;
+			if (l * 72 >= small) {
+				var commas = apply(reReplace, notComma, [s, ""]).length, colons = apply(reReplace, notColon, [s, ""]).length;
+				charge(l * chars(s) + (commas + 1) * 24 + colons * 88, "JSON.parse");
+			}
+			return apply(orig, JSON, arguments);
+		}));
+	})();
 	// JSON.stringify: the text of each value, each time it is in the
 	// value (one array 800 times in another is 800 copies of its text).
 	(function () {
@@ -499,6 +663,6 @@ func jsMemoryChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string) error
 			}
 		}
 	}
-	_, err = fn(goja.Undefined(), vm.ToValue(checker(m.Check)), vm.ToValue(checker(m.Fits)))
+	_, err = fn(goja.Undefined(), vm.ToValue(checker(m.Check)), vm.ToValue(checker(m.Fits)), vm.ToValue(checker(m.Made)))
 	return err
 }

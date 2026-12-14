@@ -149,8 +149,10 @@ type CompileOptions struct {
 	// string's +, += or template literal, which can double a string in
 	// each step: Starlark's step limit and the time limits bound the
 	// former, only the time limits the latter (JavaScript has no step
-	// limit; #957 tracks counting them). Set MacroLimits.ParseMemory, or
-	// run the process with an OS memory limit, to bound those too.
+	// limit; #957 tracks counting them). Run the process with an OS
+	// memory limit to bound those too. MacroLimits.ParseMemory bounds
+	// what is built a little at a time, but not a string doubled in each
+	// step, which passes it by gigabytes (see ParseMemory).
 	Sandbox bool
 
 	// MacroLimits bound each macro call of the template's parses; nil
@@ -242,6 +244,12 @@ type MacroLimits struct {
 	// fast doesn't fail it. A parse is stopped between records, or in a macro call as a
 	// ParseTimeout stops it, so it can go past ParseMemory by what it
 	// allocates in a few ms, and what it keeps while a collection runs.
+	// So it doesn't bound a JavaScript string's +, += or template
+	// literal doubled in each step: every step allocates more than the
+	// last, and the parse doubles the string several times more before
+	// the collections confirm it (with ParseMemory at 64 MiB, the heap
+	// reached 0.9 to 1.8 GiB for s += s and s = s + s, and over 3 GiB for
+	// a template literal). Only an OS memory limit bounds that.
 	// The heap is collected when the parse begins, so garbage left from
 	// before (an earlier parse's results) is not counted in its
 	// starting point. The size-checked built-ins (see ParseAlloc)
@@ -269,36 +277,59 @@ type MacroLimits struct {
 	// counted are more than the budget, gottp collects the heap and
 	// counts from the process's live Go heap instead, which holds all the
 	// parse still holds: a loop that makes each value from the last
-	// (s = s + line) goes on, while one that keeps them fails. So a parse
-	// can fail when the process's live heap (other parses' values, a
-	// large input) is itself near the budget. A parse over it
+	// (s = s + line) goes on, while one that keeps them fails. After a
+	// collection the count may pass the budget by an eighth of it before
+	// the next, so a process whose live heap is near the budget collects
+	// once for each eighth, not for each value; a kept value still fails
+	// within an eighth past the budget. The live heap is the process's:
+	// other parses' values, other work's and a large input count in it
+	// (though not in the count before the first collection), so a value
+	// fails, however small next to the budget, when the process's live
+	// heap is within its size of the budget, and every checked value
+	// fails when the live heap is over it. A parse over it
 	// fails with an error that matches ErrMemoryLimit, ErrSandbox and
 	// ErrMacroLimit, which says "MacroLimits.ParseAlloc".
 	//
 	// The size-checked built-ins are, in Starlark, x * n and x *= n,
-	// x + y and x += y, list.extend, list(), tuple(), set(), bytes(),
-	// sorted(), reversed(), enumerate(), zip(), str(), repr(), pow(), %
-	// with its widths and str.format with its widths and precisions,
-	// str.join, str.replace, str.split and its kin, and dict.items(),
-	// keys() and values(), however they are reached (an alias, getattr);
-	// and in JavaScript, String repeat, padStart, padEnd, concat,
-	// replace, replaceAll and split, Array join, toString, concat, fill
-	// (so Array(n).fill), flat, map, slice, from, and the spread of an
-	// iterator ([...a.keys()], f.apply), JSON.stringify, and new
-	// ArrayBuffer and the typed arrays.
+	// x + y and x += y, list.extend, list(), tuple(), set(), dict(),
+	// bytes(), sorted(), reversed(), enumerate(), zip(), str(), repr(),
+	// pow(), % with its widths and str.format with its widths and
+	// precisions, str.join, str.replace, str.split and its kin, upper,
+	// lower, title and capitalize, a slice that copies (a list's, a
+	// non-ASCII string's, or one with a step), dict.items(), keys(),
+	// values(), copy() and update(), a set's union, intersection,
+	// difference, symmetric_difference and update, and |, &, -, ^ (and
+	// |= ...) of sets or dicts, however they are reached (an alias,
+	// getattr); and in JavaScript, String repeat, padStart, padEnd,
+	// concat, replace, replaceAll, split, match, normalize and the case
+	// conversions, and a slice, substring, substr or trim of a non-ASCII
+	// string (an eighth of it or more), encodeURIComponent, encodeURI,
+	// escape and their decoders, Array join, toString, concat, fill (so
+	// Array(n).fill), flat, map, slice, filter, splice, toReversed,
+	// toSorted, toSpliced, with, from, the spread of an iterator
+	// ([...a], [...a.keys()], [...map], f.apply), Object.keys, values,
+	// entries, getOwnPropertyNames, getOwnPropertyDescriptors, assign and
+	// fromEntries, JSON.parse and JSON.stringify, new Map and new Set,
+	// new ArrayBuffer and the typed arrays and their copies.
 	// A Starlark x + y, and a string's, bytes' or tuple's x += y, count
 	// the whole new value, as do JavaScript's String and Array concat and
 	// slice: the macro may keep it beside x and y. A list's x += y or extend, which
 	// grows the list in place, counts what it adds, and checks the whole
 	// list against what is left when its size passes a power of two. What
 	// a macro builds from many small values (a comprehension, a loop of
-	// appends, a JavaScript push loop or Object.assign) isn't counted:
-	// Starlark's step limit and the time limits bound it. A JavaScript
-	// string's +, += and template literal aren't counted either (#957
-	// tracks counting them), and as JavaScript has no step limit only the
-	// time limits bound them, though a string doubled in each step
-	// reaches gigabytes well within those. ParseMemory, or an OS memory limit on the process,
-	// bounds all of these.
+	// appends, a JavaScript push loop, an object spread {...o}) isn't
+	// counted: Starlark's step limit and the time limits bound it. Nor
+	// are the few built-ins that copy what can't be sized without the
+	// cost of the copy: a JavaScript slice, substring or trim of a
+	// non-ASCII string shorter than an eighth of it (and ASCII itself),
+	// String.raw, Object.groupBy and Map.groupBy, and the spread of a
+	// generator or a matchAll iterator. A JavaScript string's +, += and
+	// template literal aren't counted either (#957 tracks counting them),
+	// and as JavaScript has no step limit only the time limits bound
+	// them, though a string doubled in each step reaches gigabytes well
+	// within those. An OS memory limit on the process bounds all of
+	// these; ParseMemory bounds a value built a little at a time, but
+	// not a string doubled in each step (see ParseMemory).
 	// The default of 1 GiB is below a common container's memory and far
 	// above what any macro of an ordinary template makes. With child
 	// templates it bounds them all together.

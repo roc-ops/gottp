@@ -114,6 +114,7 @@ const Small = 1 << 16
 type Meter struct {
 	alloc int64        // ParseAlloc; 0 for none
 	used  atomic.Int64 // what Check has counted against alloc
+	floor atomic.Int64 // used as the last rebase left it; 0 for none
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
@@ -323,9 +324,35 @@ func (m *Meter) Check(n int64, what func() string) error {
 		return &Error{Limit: m.limit, What: what()}
 	}
 	if m.alloc > 0 {
-		if used := m.used.Add(n); used > m.alloc || used < 0 {
+		if used := m.used.Add(n); used > m.ceiling() || used < 0 {
 			m.used.Add(-n)
-			if !m.rebase(n) {
+			if !m.rebase(n, n) {
+				return &Error{Limit: m.alloc, Alloc: true, What: what()}
+			}
+		}
+	}
+	return nil
+}
+
+// Made is Check for a value of n bytes that is already made (an
+// object's keys, whose count isn't known before): it counts n, but when
+// that takes the count past the budget, the live heap it counts from
+// holds the value, so it adds nothing to it, and fails when the live
+// heap is over the budget. (Check would count the value twice there.)
+func (m *Meter) Made(n int64, what func() string) error {
+	if m == nil || n < Small {
+		return nil
+	}
+	if e := m.err.Load(); e != nil {
+		return e
+	}
+	if m.limit > 0 && !m.room(0) {
+		return &Error{Limit: m.limit, What: what()}
+	}
+	if m.alloc > 0 {
+		if used := m.used.Add(n); used > m.ceiling() || used < 0 {
+			m.used.Add(-n)
+			if !m.rebase(n, 0) {
 				return &Error{Limit: m.alloc, Alloc: true, What: what()}
 			}
 		}
@@ -335,8 +362,9 @@ func (m *Meter) Check(n int64, what func() string) error {
 
 // rebase is for a value of n bytes (0 for Fits) that would take the
 // budget's count past it: it collects the heap, and when the process's
-// live heap and n fit in the budget it counts from there instead,
-// adding n, and reports true. The count is of what the parse's
+// live heap and extra (n, or 0 for a value already made, which the live
+// heap holds) fit in the budget it counts from there instead, adding
+// extra, and reports true. The count is of what the parse's
 // built-ins have made, and nothing is taken off it when a value is
 // freed, so a loop that makes a new value from the last (s = s + line)
 // would count every value along the way. But all the parse holds is in
@@ -344,24 +372,38 @@ func (m *Meter) Check(n int64, what func() string) error {
 // parse, whatever else the process holds, and the count may start from
 // it. It is false, and the value fails, when the process's live heap
 // leaves no room, though other work's values may be most of it.
-func (m *Meter) rebase(n int64) bool {
+//
+// When the live heap leaves little room (other work holds most of the
+// budget), the count would soon reach the budget again, and a loop of
+// garbage would collect the heap over and over (#952 review r952d M3):
+// so after a rebase the count may go an eighth of the budget past it
+// (ceiling) before the next. A value the parse keeps fails at that
+// rebase, so the parse can go past the budget by that eighth.
+func (m *Meter) rebase(n, extra int64) bool {
 	live := int64(min(collect().live, uint64(m.alloc)+1))
-	if live > m.alloc-n {
+	if live > m.alloc-extra {
 		return false
 	}
 	for {
 		old := m.used.Load()
-		if old <= m.alloc-n {
+		if old <= m.ceiling()-n {
 			// Another rebase made room meanwhile.
 			if m.used.CompareAndSwap(old, old+n) {
 				return true
 			}
 			continue
 		}
-		if m.used.CompareAndSwap(old, live+n) {
+		if m.used.CompareAndSwap(old, live+extra) {
+			m.floor.Store(live + extra)
 			return true
 		}
 	}
+}
+
+// ceiling is how far the count may go before a rebase: the budget, or
+// an eighth of it past where the last rebase left it.
+func (m *Meter) ceiling() int64 {
+	return max(m.alloc, m.floor.Load()+m.alloc/8)
 }
 
 // Fits is Check without the charge: it returns the error of a value of n
@@ -381,9 +423,9 @@ func (m *Meter) Fits(n int64, what func() string) error {
 		return &Error{Limit: m.limit, What: what()}
 	}
 	if m.alloc > 0 {
-		if used := m.used.Load(); n > m.alloc-used && !m.rebase(n) {
+		if used := m.used.Load(); n > m.ceiling()-used && !m.rebase(n, n) {
 			return &Error{Limit: m.alloc, Alloc: true, What: what()}
-		} else if n > m.alloc-used {
+		} else if n > m.ceiling()-used {
 			m.used.Add(-n) // rebase counted it; Fits doesn't
 		}
 	}
@@ -412,10 +454,12 @@ func (m *Meter) Grow(growth, full int64, what func(full int64) string) error {
 
 // room reports whether the heap has room for n more bytes under the
 // ParseMemory: its objects now, and when they leave none, what was live
-// when a collection began. Within a Tick of the last collection it
-// doesn't run another, but counts what that one found and all the heap
-// has grown by since, so that a parse near its limit doesn't collect on
-// every value it checks.
+// when a collection began. Within a Tick of the last collection, and
+// when no other collection has run since, it doesn't run another, but
+// counts what that one found and all the heap has grown by since, so
+// that a parse near its limit doesn't collect on every value it checks.
+// (Another collection, the runtime's own, frees garbage, which would
+// hide what the heap grew by: #952 review r952d.)
 func (m *Meter) room(n int64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -430,7 +474,7 @@ func (m *Meter) room(n int64) bool {
 		return true
 	}
 	c := lastCollection()
-	if c.seq == 0 || time.Since(c.at) >= Tick {
+	if c.seq == 0 || time.Since(c.at) >= Tick || gcCycles() != c.cycles {
 		c = collect()
 		objects, _ = heap()
 	}
@@ -449,6 +493,14 @@ type collection struct {
 	live    uint64    // the live heap it marked
 	lower   uint64    // at least what was live when it began
 	objects uint64    // the heap objects when it ended
+	cycles  uint64    // the runtime's count of collections when it ended
+}
+
+// gcCycles is the runtime's count of collections.
+func gcCycles() uint64 {
+	s := []metrics.Sample{{Name: cyclesName}}
+	metrics.Read(s)
+	return s[0].Value.Uint64()
 }
 
 // gc serializes the Meters' collections: one that begins after a caller
@@ -522,8 +574,11 @@ func runGC() collection {
 	if marked == 0 {
 		marked = s[1].Value.Uint64() // no tick seen: all until now
 	}
+	// The count first: a collection that ends after it makes the two
+	// differ, and room collects again.
+	count := gcCycles()
 	objects, live := heap()
-	c := collection{at: time.Now(), live: live, objects: objects}
+	c := collection{at: time.Now(), live: live, objects: objects, cycles: count}
 	if during := marked - before; marked >= before && during < live {
 		c.lower = live - during
 	}

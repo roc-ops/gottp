@@ -206,7 +206,8 @@ data.js = [a.join("-"), "ab".concat("cd", 1), "aXbX".replaceAll("X", "$&$&"), "a
 // A replace gives the same result with and without Sandbox whatever
 // makes its matches: a string, a regexp goja matches itself, or one it
 // matches through the regexp's own exec, flags or properties, which the
-// Sandbox replaces by a function of its own (#952 review r952c M4, M5).
+// Sandbox replaces by a function of its own (#952 review r952c M4, M5),
+// and an empty pattern, which matches at each place (#952 review r952d M1).
 func TestParseAllocReplaceKeepsValues(t *testing.T) {
 	exprs := []string{
 		`s.replace('b', '[$1|$<|$0|$&|$$|$]')`, `s.replaceAll('b', "$\x60|$'|$2")`, `s.replaceAll('', '.')`,
@@ -222,6 +223,10 @@ func TestParseAllocReplaceKeepsValues(t *testing.T) {
 		`(function () { var r = /(b)/g; r.foo = 1; return s.replace(r, function (m, g, i) { return g + i; }); })()`,
 		`/b/g[Symbol.replace](s, '$&$&')`,
 		`(function () { var o = {}; o[Symbol.replace] = function (t, r) { return typeof r + String(r); }; return s.replace(o, '$&'); })()`,
+		// An empty pattern matches at the end too, and no further
+		// (#952 review r952d M1: the walk stayed at the end).
+		"'aXbXc'.repeat(60).replaceAll('', '$\x60')", `'x'.repeat(256).replaceAll('', "$'")`,
+		"'x'.repeat(300).replace(/(?:)/g, '$\x60')",
 	}
 	var b strings.Builder
 	b.WriteString("var s = 'ab\\ncab\\uD83D\\uDE00cbb'.repeat(4); data.out = [];\n")
@@ -404,5 +409,131 @@ func TestParseAllocVarsGrowInSteps(t *testing.T) {
 	err := p.AddTemplate("<vars>\na = 'x'\n" + strings.Repeat("a += a\n", 60) + "</vars>" + grp)
 	if !errors.Is(err, gottp.ErrMemoryLimit) {
 		t.Errorf("a <vars> body doubling a += a: %v, want ErrMemoryLimit", err)
+	}
+}
+
+// keptCopies are built-ins that copy a value sized by their input (#952
+// review r952d M2): each copy is about 4 MB (one whose built-in checks
+// an iterator's spread fits, less), and setup makes the input.
+var keptCopies = []struct{ name, js, setup, expr string }{
+	{"py upper", "", "a = 'x' * 4000000", "a.upper()"},
+	{"py lower", "", "a = 'X' * 4000000", "a.lower()"},
+	{"py title", "", "a = 'x' * 4000000", "a.title()"},
+	{"py capitalize", "", "a = 'x' * 4000000", "a.capitalize()"},
+	{"py replace same size", "", "a = 'x' * 4000000", "a.replace('x', 'y')"},
+	{"py replace shorter", "", "a = 'x' * 8000000", "a.replace('xx', 'y')"},
+	{"py str[::-1]", "", "a = 'x' * 4000000", "a[::-1]"},
+	{"py str[::2]", "", "a = 'x' * 8000000", "a[::2]"},
+	{"py non-ASCII str[1:]", "", "a = 'é' * 2000000", "a[1:]"},
+	{"py bytes[::-1]", "", "a = bytes('x' * 4000000)", "a[::-1]"},
+	{"py list(elems)", "", "a = 'x' * 250000", "list(a.elems())"},
+	{"py list(codepoint_ords)", "", "a = 'x' * 250000", "list(a.codepoint_ords())"},
+	{"py tuple(codepoints)", "", "a = 'x' * 250000", "tuple(a.codepoints())"},
+	{"py list(elem_ords)", "", "a = 'x' * 250000", "list(a.elem_ords())"},
+	{"py join(elems)", "", "a = 'é' * 2000000", "''.join(a.elems())"},
+	{"py dict(d)", "", "d = {i: i for i in range(60000)}", "dict(d)"},
+	{"py dict(**d)", "", "d = {'k%d' % i: i for i in range(60000)}", "dict(**d)"},
+	{"py {} | dict", "", "d = {i: i for i in range(60000)}", "{} | d"},
+	{"py dict | dict", "", "d = {i: i for i in range(60000)}", "d | {}"},
+	{"py list(l)", "", "l = [0] * 250000", "list(l)"},
+	{"py l[:]", "", "l = [0] * 250000", "l[:]"},
+	{"py l[::-1]", "", "l = [0] * 250000", "l[::-1]"},
+	{"py l[::2]", "", "l = [0] * 500000", "l[::2]"},
+	{"py tuple[::-1]", "", "t = tuple([0] * 250000)", "t[::-1]"},
+	{"py set union", "", "s = set(range(60000))", "s.union([])"},
+	{"py set |", "", "s = set(range(60000))", "s | set()"},
+	{"py set difference", "", "s = set(range(60000))", "s.difference([])"},
+	{"py set symmetric_difference", "", "s = set(range(60000))", "s.symmetric_difference([])"},
+	{"py set intersection", "", "s = set(range(60000))", "s.intersection(s)"},
+	{"py set(l)", "", "l = list(range(60000))", "set(l)"},
+	{"js toUpperCase", "js", "var a = 'x'.repeat(4000000);", "a.toUpperCase()"},
+	{"js toLowerCase", "js", "var a = 'X'.repeat(4000000);", "a.toLowerCase()"},
+	{"js toLocaleUpperCase", "js", "var a = 'x'.repeat(4000000);", "a.toLocaleUpperCase()"},
+	{"js toLocaleLowerCase", "js", "var a = 'X'.repeat(4000000);", "a.toLocaleLowerCase()"},
+	{"js normalize", "js", "var a = '\\u00e9'.repeat(1000000);", "a.normalize('NFD')"},
+	{"js encodeURIComponent", "js", "var a = '\\u00e9'.repeat(400000);", "encodeURIComponent(a)"},
+	{"js encodeURI", "js", "var a = '\\u00e9'.repeat(400000);", "encodeURI(a)"},
+	{"js escape", "js", "var a = '\\u0100'.repeat(400000);", "escape(a)"},
+	{"js decodeURIComponent", "js", "var a = '%41'.repeat(4000000);", "decodeURIComponent(a)"},
+	{"js unescape", "js", "var a = '%41'.repeat(4000000);", "unescape(a)"},
+	{"js Object.keys", "js", "var a = new Array(100000).fill(0);", "Object.keys(a)"},
+	{"js Object.values", "js", "var a = new Array(250000).fill(0);", "Object.values(a)"},
+	{"js Object.entries", "js", "var a = new Array(12000).fill(0);", "Object.entries(a)"},
+	{"js Object.getOwnPropertyNames", "js", "var a = new Array(100000).fill(0);", "Object.getOwnPropertyNames(a)"},
+	{"js Object.assign", "js", "var o = {}; for (var i = 0; i < 30000; i++) o['k' + i] = i;", "Object.assign({}, o)"},
+	{"js Object.fromEntries", "js", "var e = []; for (var i = 0; i < 10000; i++) e.push(['k' + i, i]);", "Object.fromEntries(e)"},
+	{"js filter", "js", "var a = new Array(250000).fill(0);", "a.filter(function () { return true; })"},
+	{"js toReversed", "js", "var a = new Array(250000).fill(0);", "a.toReversed()"},
+	{"js toSorted", "js", "var a = new Array(250000).fill(0);", "a.toSorted()"},
+	{"js toSpliced", "js", "var a = new Array(250000).fill(0);", "a.toSpliced(0, 0)"},
+	{"js with", "js", "var a = new Array(250000).fill(0);", "a.with(0, 1)"},
+	{"js spread array", "js", "var a = new Array(30000).fill(0);", "[...a]"},
+	{"js spread string", "js", "var a = 'x'.repeat(30000);", "[...a]"},
+	{"js spread Map", "js", "var m = new Map(); for (var i = 0; i < 30000; i++) m.set(i, i);", "[...m.keys()]"},
+	{"js Array.from", "js", "var a = new Array(30000).fill(0);", "Array.from(a)"},
+	{"js Array.from string", "js", "var a = 'x'.repeat(30000);", "Array.from(a)"},
+	{"js apply", "js", "var a = new Array(60000).fill(65);", "Array.of.apply(null, a)"},
+	{"js match", "js", "var a = 'x'.repeat(250000);", "a.match(/x/g)"},
+	{"js JSON.parse string", "js", "var a = '\"' + 'x'.repeat(4000000) + '\"';", "JSON.parse(a)"},
+	{"js JSON.parse array", "js", "var a = '[' + '0,'.repeat(250000) + '0]';", "JSON.parse(a)"},
+	{"js new Map", "js", "var e = []; for (var i = 0; i < 10000; i++) e.push([i, i]);", "new Map(e)"},
+	{"js new Set", "js", "var a = []; for (var i = 0; i < 10000; i++) a.push(i);", "new Set(a)"},
+	{"js non-ASCII slice", "js", "var a = '\u00e9'.repeat(2000000);", "a.slice(1)"},
+	{"js non-ASCII substring", "js", "var a = '\u00e9'.repeat(2000000);", "a.substring(1)"},
+	{"js ASCII part of non-ASCII", "js", "var a = '\u00e9' + 'x'.repeat(4000000);", "a.slice(1)"},
+	{"js non-ASCII split", "js", "var a = '\u00e9'.repeat(2000000) + ',';", "a.split(',')"},
+	{"js typed slice", "js", "var a = new Uint8Array(4000000);", "a.slice()"},
+	{"js typed map", "js", "var a = new Uint8Array(4000000);", "a.map(function (x) { return x; })"},
+	{"js typed filter", "js", "var a = new Uint8Array(4000000);", "a.filter(function () { return true; })"},
+	{"js typed from", "js", "var a = new Float64Array(500000);", "Float64Array.from(a)"},
+	{"js typed toReversed", "js", "var a = new Uint8Array(4000000);", "a.toReversed()"},
+	{"js new typed of typed", "js", "var a = new Uint8Array(4000000);", "new Uint8Array(a)"},
+	{"js ArrayBuffer slice", "js", "var a = new ArrayBuffer(4000000);", "a.slice(0)"},
+}
+
+// A copy that a built-in makes counts in full, as x + y does (#952 review
+// r952d M2): 100 kept copies fail the parse under a small ParseAlloc, and
+// 100 that aren't kept give the results they give without Sandbox.
+func TestParseAllocKeptCopies(t *testing.T) {
+	if raceEnabled {
+		// 100 copies of each row's value, under the race detector, pass
+		// the 30 s macro Timeout; the charges run on one goroutine, and
+		// the test runs without -race.
+		t.Skip("too slow under -race")
+	}
+	limits := &gottp.MacroLimits{ParseAlloc: 32 << 20, Timeout: 30 * time.Second, ParseTimeout: time.Minute}
+	for _, tc := range keptCopies {
+		t.Run(tc.name, func(t *testing.T) {
+			var kept, dropped string
+			if tc.js == "" {
+				kept = pyMacro("    " + strings.ReplaceAll(tc.setup, "\n", "\n    ") + "\n    keep_ = []\n    for i in range(100):\n        keep_.append(" + tc.expr + ")\n    data['n'] = len(keep_)")
+				dropped = pyMacro("    " + strings.ReplaceAll(tc.setup, "\n", "\n    ") + "\n    lens_ = []\n    for i in range(100):\n        x_ = " + tc.expr + "\n        lens_.append(len(x_))\n    data['n'] = lens_")
+			} else {
+				kept = jsMacro(tc.setup + " var keep_ = []; for (var i_ = 0; i_ < 100; i_++) keep_.push(" + tc.expr + "); data.n = keep_.length;")
+				dropped = jsMacro(tc.setup + " var lens_ = []; for (var i_ = 0; i_ < 100; i_++) { var x_ = " + tc.expr + "; lens_.push(x_.length === undefined ? (x_.size === undefined ? Object.keys(x_).length : x_.size) : x_.length); } data.n = lens_;")
+			}
+			grp := "\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>"
+			in := gottp.Inputs{"Default_Input": "interface Gi1\n"}
+			_, err := compileT(t, kept+grp, &gottp.CompileOptions{Sandbox: true, MacroLimits: limits}).Parse(in, nil, nil)
+			if !errors.Is(err, gottp.ErrMemoryLimit) {
+				t.Errorf("100 kept copies: error %v, want ErrMemoryLimit", err)
+			}
+			var first string
+			for _, sandbox := range []bool{false, true} {
+				opts := &gottp.CompileOptions{Sandbox: sandbox}
+				if sandbox {
+					opts.MacroLimits = limits
+				}
+				res, err := compileT(t, dropped+grp, opts).Parse(in, nil, nil)
+				if err != nil {
+					t.Fatalf("100 copies not kept, sandbox %v: %v", sandbox, err)
+				}
+				if got := toJSONString(t, res); !sandbox {
+					first = got
+				} else if got != first {
+					t.Errorf("Sandbox changed the results:\n%s\nwant\n%s", got, first)
+				}
+			}
+		})
 	}
 }

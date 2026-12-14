@@ -140,7 +140,7 @@ func pyStrBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tu
 		case 0:
 			return starlark.String(""), nil
 		case 1:
-			if err := ctorCheck(thread, "str", args); err != nil {
+			if err := ctorCheck(thread, "str", args, 0); err != nil {
 				return nil, err
 			}
 			return starlark.String(pyStrOf(args[0])), nil
@@ -290,7 +290,7 @@ func starlarkIndex(x, y starlark.Value) (starlark.Value, error) {
 
 // x[lo:hi:step], with None for a missing part: a non-ASCII string sliced
 // by characters, else Starlark's slice.
-func pySliceBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+func pySliceBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 	if len(args) != 4 {
 		return nil, fmt.Errorf("%s: want 4 arguments", pySliceName)
 	}
@@ -304,6 +304,9 @@ func pySliceBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple
 	}
 	start, end, step, err := sliceIndices(args[1], args[2], args[3], sliceable.Len())
 	if err != nil {
+		return nil, err
+	}
+	if err := sliceCheck(thread, x, sliceable.Len(), start, end, step); err != nil {
 		return nil, err
 	}
 	return sliceable.Slice(start, end, step), nil
@@ -426,7 +429,7 @@ func pyStrMethodBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starl
 		}
 	}
 	if memMethods[name] {
-		if err := memMethodCheck(thread, x, name, rest); err != nil {
+		if err := memMethodCheck(thread, x, name, rest, len(kwargs)); err != nil {
 			return nil, err
 		}
 	}
@@ -436,7 +439,8 @@ func pyStrMethodBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starl
 	}
 	if !pyStrMethods[name] {
 		// A method memMethods names, which takes no offsets.
-		return starlark.Call(thread, method, rest, kwargs)
+		r, err := starlark.Call(thread, method, rest, kwargs)
+		return memResult(thread, x, name, r), err
 	}
 	s, ok := x.(starlark.String)
 	if !ok || isASCII(string(s)) || len(kwargs) > 0 {

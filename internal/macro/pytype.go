@@ -71,7 +71,7 @@ func (t *pyTypeObj) CallInternal(thread *starlark.Thread, args starlark.Tuple, k
 	if !ok {
 		return nil, fmt.Errorf("TypeError: cannot create '%s' instances", t.pyName)
 	}
-	if err := ctorCheck(thread, t.pyName, args); err != nil {
+	if err := ctorCheck(thread, t.pyName, args, len(kwargs)); err != nil {
 		return nil, err
 	}
 	return starlark.Call(thread, fn, args, kwargs)

@@ -3,6 +3,7 @@ package parser_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -320,5 +321,31 @@ func TestExportTTPHostAccessCompileError(t *testing.T) {
 	_, _, err := parser.ExportTTP([]byte(grp + "<output load=\"yaml\">\nformat: jinja2\nx: \"{{ 7*7 }}\"\n</output>\n"))
 	if err == nil || !strings.Contains(err.Error(), "can't compile") || !strings.Contains(err.Error(), "template line 4") || !strings.Contains(err.Error(), "Jinja2") {
 		t.Fatalf("error %v, want gottp's compile error with the jinja2 warning", err)
+	}
+}
+
+// A setting a list or mapping gives (a csv row's cells) is each a path to
+// Python TTP's url, so each gets its own warning, not one of them joined
+// with "," (#952 review r952d).
+func TestExportTTPURLParts(t *testing.T) {
+	const grp = "<group name=\"t\">\nhost {{ h }}\n</group>\n"
+	for name, tmpl := range map[string]string{
+		"csv key=":    grp + "<input name=\"in\" load=\"csv\" key=\"k\">\nn,k,/nonexistent-dir/data.txt\nq,url,x\n</input>\n",
+		"json list":   grp + "<input name=\"in\" load=\"json\">\n{\"url\": [\"/nonexistent-dir/data.txt\", \"n\"]}\n</input>\n",
+		"yaml map":    grp + "<input name=\"in\" load=\"yaml\">\nurl:\n  /nonexistent-dir/data.txt: x\n  n: y\n</input>\n",
+		"ini section": grp + "<input name=\"in\" load=\"ini\">\n[url]\n/nonexistent-dir/data.txt = x\nn = y\n</input>\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got [][]string
+			for _, w := range hostWarnings(t, tmpl) {
+				if w.Kind == parser.TTPExportReadsFile {
+					got = append(got, w.Values)
+				}
+			}
+			want := [][]string{{"/nonexistent-dir/data.txt"}, {"n"}}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("url warnings' values %q, want %q", got, want)
+			}
+		})
 	}
 }

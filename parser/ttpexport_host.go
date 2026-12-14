@@ -230,10 +230,23 @@ func firstBodyLine(s string) string {
 // match their options; else exactly.
 func settings(e *hostElem, body map[string]interface{}, name string, option bool) []string {
 	var out []string
+	for _, parts := range settingParts(e, body, name, option) {
+		out = append(out, strings.Join(parts, ","))
+	}
+	return out
+}
+
+// settingParts returns the values of e's setting name as settings does,
+// each a list's items or a mapping's keys apart (each one a path to
+// Python TTP's url, #952 review r952d).
+func settingParts(e *hostElem, body map[string]interface{}, name string, option bool) [][]string {
+	var out [][]string
 	if option {
-		out = e.option(name)
+		for _, v := range e.option(name) {
+			out = append(out, []string{v})
+		}
 	} else if v, ok := e.attr(name); ok {
-		out = append(out, v)
+		out = append(out, []string{v})
 	}
 	keys := make([]string, 0, len(body))
 	for k := range body {
@@ -245,22 +258,22 @@ func settings(e *hostElem, body map[string]interface{}, name string, option bool
 	for _, k := range keys {
 		switch v := body[k].(type) {
 		case string:
-			out = append(out, v)
+			out = append(out, []string{v})
 		case []interface{}:
 			var parts []string
 			for _, p := range v {
 				parts = append(parts, fmt.Sprint(p))
 			}
-			out = append(out, strings.Join(parts, ","))
+			out = append(out, parts)
 		case map[string]interface{}:
 			parts := make([]string, 0, len(v))
 			for p := range v {
 				parts = append(parts, p)
 			}
 			sort.Strings(parts)
-			out = append(out, strings.Join(parts, ","))
+			out = append(out, parts)
 		default:
-			out = append(out, fmt.Sprint(v))
+			out = append(out, []string{fmt.Sprint(v)})
 		}
 	}
 	return out
@@ -381,9 +394,11 @@ func hostAccess(text string, cc *compiler.CompiledTemplate, layout *tmpllayout.L
 			}
 		}
 		if isInputTag(e.role) {
-			for _, url := range settings(e, body, "url", true) {
-				if url != "" {
-					add(e.line, TTPExportReadsFile, e.name, []string{url}, "%s url=%q kept: Python TTP reads the files it names", e.tagText("name"), url)
+			for _, urls := range settingParts(e, body, "url", true) {
+				for _, url := range urls {
+					if url != "" {
+						add(e.line, TTPExportReadsFile, e.name, []string{url}, "%s url=%q kept: Python TTP reads the files it names", e.tagText("name"), url)
+					}
 				}
 			}
 		}
