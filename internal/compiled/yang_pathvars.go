@@ -91,6 +91,10 @@ func (d *dynEntry) keyVar(field string) (dynKeyVar, bool) {
 // key (yang.Validator.PathVarPlan, noted in yangPathKeys).
 func (r *Runtime) pathVarsChecked(group *compiler.CompiledGroup, segs []string, yangPath string) []string {
 	pk, lits := r.yangValidator.PathPlan(yangPath, segs)
+	if r.yangPathSegs == nil {
+		r.yangPathSegs = make(map[*compiler.CompiledGroup][]string)
+	}
+	r.yangPathSegs[group] = segs
 	if pk != nil {
 		if r.yangPathKeys == nil {
 			r.yangPathKeys = make(map[*compiler.CompiledGroup]yang.PathKeys)

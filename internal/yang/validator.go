@@ -155,6 +155,13 @@ type RecordOptions struct {
 	// PathKeys maps the group's path variables to the key leaf of the
 	// list above the node their segment is the key of (PathVarPlan).
 	PathKeys PathKeys
+	// PathSegs is the group's path, by segment (formatters included).
+	// A must over a record that holds a path value (PathVar) reads that
+	// value as absent, as the output has it, only where the record's own
+	// path, its values in place of the variables, matches the schema
+	// exactly (pathPlaced); otherwise, and when PathSegs is nil, the must
+	// takes no leaf the record lacks as absent (#956).
+	PathSegs []string
 	// PathLits is the group's literal path segments at a single-key
 	// list's key (PathPlan, #740), each with its key in the output.
 	PathLits []PathLit
@@ -236,7 +243,7 @@ type RecordOptions struct {
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, starKey: o.StarKey, boundRec: o.BoundRecord, shared: o.Shared, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathSegs: o.PathSegs, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, starKey: o.StarKey, boundRec: o.BoundRecord, shared: o.Shared, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -462,10 +469,18 @@ type walker struct {
 	held xheld
 	// shared is RecordOptions.Shared: a must doesn't take an optional
 	// leaf the record lacks as absent. pathValues holds the records (by
-	// item, 0 for a lone record) that hold a path variable's value, put
-	// back or held (notePathValues): neither does a must over them.
+	// item, 0 for a lone record) that hold a path variable's value the
+	// record held itself (HeldPathValue): neither does a must over them.
+	// hidden holds, by item, the fields that are path values the caller
+	// put back (PathVar), which the output doesn't hold as leaves: a must
+	// over the record reads them as absent (notePathValues, #956).
+	// hideNames and hideData are the record being walked's (validateItem).
 	shared     bool
 	pathValues map[int]bool
+	hidden     map[int]map[string]bool
+	pathSegs   []string
+	hideNames  map[string]bool
+	hideData   uintptr
 
 	// opaqueKeys holds, by a record copy's identity (recordEntries),
 	// the key leaves a formatted path segment keys it by: present in the
@@ -894,6 +909,14 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 		s.node = w.doc.root
 	} else if info.condsBelow || s.top == "" && w.v.props(schemaEntry).hasMusts() {
 		s.node = &xnode{value: data, entry: schemaEntry, parent: s.parent, index: -1}
+	}
+	if s.top == "" {
+		// A record: the path values it holds aren't the output's
+		// (notePathValues).
+		w.hideNames, w.hideData = w.hidden[max(s.item, 0)], 0
+		if w.hideNames != nil {
+			w.hideData = dataIdentity(data)
+		}
 	}
 	if s.top == "" && !s.node.isRoot() && w.v.props(schemaEntry).hasMusts() {
 		// The record is a node of its own: its must statements apply.

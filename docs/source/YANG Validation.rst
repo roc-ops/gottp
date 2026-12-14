@@ -321,8 +321,10 @@ when another group of the template saves at the record's node or below it (a
 an unnamed child into its parent's), when the record holds a path value
 (``a`` in ``top.{{ a }}``, which the output holds as a key rather than a
 leaf; a variable filling the bound list's own key segment and named as the
-key, ``k`` in ``top.ent.{{ k }}``, is the key leaf and doesn't count; #956
-tracks the remaining cases), when the group itemizes its records (with an
+key, ``k`` in ``top.ent.{{ k }}``, is the key leaf and doesn't count; when
+the record's path with its values names the node exactly, the path value is
+read as absent, as the output has it, and the ``must`` is decided (#956)),
+when the group itemizes its records (with an
 ``itemize`` attribute or function, any ``chain``, or a ``functions`` that
 names a variable whose value is known only when it runs: one the parse
 passes or the template is compiled with, a getter, or, when the group's
@@ -529,8 +531,12 @@ changes it:
   and an out-of-range error on item 1. What the record's child groups save
   into the merged dict, and the keys the record doesn't have, come from that
   dict, so the children's data is checked with the record.
-* With ``itemize``, the records the values come from are checked, not the
-  itemized values. When the group has child groups, their records have no
+* With ``itemize``, the records the values come from are checked, and the
+  itemized values at the group's node too: a value that isn't a record where
+  YANG has a container or a list entry is an error (``'top.sys[0]' in the
+  output of input 'Default_Input' is "x", not a record, where YANG has an
+  instance of the container 'sys' there``, #958). Values itemized into a
+  leaf-list are checked as its elements on the records. When the group has child groups, their records have no
   dict to go into (the path holds the itemized values), so only the fields
   the record holds are checked: their types and restrictions, not the keys
   and other nodes it lacks.
