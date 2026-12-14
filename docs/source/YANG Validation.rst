@@ -327,8 +327,10 @@ tracks the remaining cases), when the group itemizes its records (with an
 names a variable whose value is known only when it runs: one the parse
 passes or the template is compiled with, a getter, or, when the group's
 functions may be read from the datum's variables (with the parse's own group
-functions, or variables the parse passes), any name a ``record`` of the
-template may save, whatever its shape; a template variable whose own value
+functions, or variables the parse passes), any name a ``record``, ``count``
+or ``gpvlookup(..., record=...)`` of the template may save, whatever its
+shape, or any name at all when the parse or the compile registers a match
+function of its own, which may save one; a template variable whose own value
 can't itemize, or a name no variable can have, such as a function's own, is
 read as it is), when another group's ``itemize`` path saves at the node,
 above it or below it, when a ``<vars name>`` path saves at the node or below
