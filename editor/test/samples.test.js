@@ -403,7 +403,7 @@ test('InputTabs: the sample strip shows the shown input\'s samples when it has s
 });
 
 test('InputTabs: a workspace\'s samples load into the tabs and come back the same; sample counts show on the strip', (t) => {
-    const { tabs, strip, editor } = tabsEnv(t);
+    const { tabs, strip, editor, container } = tabsEnv(t);
     const sets = { routes: { samples: [{ name: 'r1', text: R1 }, { name: 'r2', text: R2 }], active: 1 }, version: S.singleSet('v\n') };
     const saved = JSON.parse(JSON.stringify(S.savedFromSets(sets)));
     tabs.setInputs(saved.inputs, 'routes', saved.inputSamples);
@@ -416,6 +416,13 @@ test('InputTabs: a workspace\'s samples load into the tabs and come back the sam
     tabs.setCounts({ routes: 1 }, { routes: { r1: 2, r2: 1 } });
     const counts = stripTabs(strip).map(c => (c.children[0].children[1] || {}).textContent);
     assert.deepEqual(counts, ['2', '1']);
+    // Each count says where its lines are listed (#906).
+    assert.deepEqual(stripTabs(strip).map(c => c.children[0].children[1].title), ['2 unmatched lines, listed in Notes', '1 unmatched line, listed in Notes']);
+    assert.equal(container.children[0].children[0].children.at(-1).title, '1 unmatched line, listed in Notes');
+    tabs.setCounts({ routes: 3 }, {}, { routes: 1 });
+    assert.equal(container.children[0].children[0].children.at(-1).title, '3 unmatched lines: 1 listed in Problems (gate 1 fails it), 2 in Notes');
+    tabs.setCountsInProblems({ routes: 3 });
+    assert.equal(container.children[0].children[0].children.at(-1).title, '3 unmatched lines, listed in Problems (gate 1 fails them)');
     // revealInput's path: another input's sample, shown at once.
     tabs.select('version');
     tabs.selectSample('r1', 'routes');
