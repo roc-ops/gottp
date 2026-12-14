@@ -113,21 +113,32 @@ func TestPythonVarsReview928bDifferential(t *testing.T) {
 // body of many += lines loads in time linear in it (review r928b: 100k
 // took 14 s).
 func TestPythonVarsAugmentedLinear(t *testing.T) {
-	var b strings.Builder
-	b.WriteString("x = []\ny = x\n")
-	for i := 0; i < 100000; i++ {
-		b.WriteString("x += [1]\n")
+	// Compare two sizes rather than a wall-clock bound: CI's -race run is
+	// several times slower, but stays linear. Five times the lines should
+	// take about five times as long; quadratic += would take 25 times.
+	run := func(n int) time.Duration {
+		var b strings.Builder
+		b.WriteString("x = []\ny = x\n")
+		for i := 0; i < n; i++ {
+			b.WriteString("x += [1]\n")
+		}
+		start := time.Now()
+		got, err := NewLoader().Load(b.String(), "python")
+		d := time.Since(start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := len(got["y"].([]interface{})); m != n {
+			t.Fatalf("len(y) = %d, want %d", m, n)
+		}
+		return d
 	}
-	start := time.Now()
-	l := NewLoader()
-	got, err := l.Load(b.String(), "python")
-	if err != nil {
-		t.Fatal(err)
+	small := run(20000)
+	large := run(100000)
+	if small < 10*time.Millisecond {
+		small = 10 * time.Millisecond
 	}
-	if n := len(got["y"].([]interface{})); n != 100000 {
-		t.Fatalf("len(y) = %d, want 100000", n)
-	}
-	if d := time.Since(start); d > 4*time.Second {
-		t.Errorf("100000 += lines took %v, want under 4s", d)
+	if large > 12*small {
+		t.Errorf("100000 += lines took %v, 20000 took %v: more than 12 times as long, want near-linear", large, small)
 	}
 }
