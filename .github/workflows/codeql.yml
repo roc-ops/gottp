@@ -1,0 +1,72 @@
+name: CodeQL
+
+# Static analysis of the Go code (the root module, cmd/gottp and
+# editor/wasm) and the editor's JavaScript; findings go to the repository's
+# code scanning alerts. Weekly as well, for new queries.
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built by hand (below): the autobuilder finds no module at the
+          # top with go.work there, and editor/wasm isn't in go.work.
+          - language: go
+            build-mode: manual
+          - language: javascript-typescript
+            build-mode: none
+    steps:
+      - uses: actions/checkout@v4
+
+      - if: matrix.language == 'go'
+        uses: actions/setup-go@v5
+        with:
+          # The release's Go (release.yml, govulncheck.yml).
+          go-version: "1.26"
+          check-latest: true
+          cache-dependency-path: |
+            go.sum
+            cmd/gottp/go.sum
+            editor/wasm/go.sum
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      # The root module and cmd/gottp (go.work; the root's ./... leaves out
+      # cmd/gottp, a module of its own), then editor/wasm, outside go.work:
+      # its bridge for the host, and main.go and engine.go, which build for
+      # js/wasm only.
+      - if: matrix.language == 'go'
+        name: Build the Go code
+        run: |
+          go build ./...
+          (cd cmd/gottp && go build ./...)
+          cd editor/wasm
+          GOWORK=off go build ./bridge/...
+          GOWORK=off GOOS=js GOARCH=wasm go build ./...
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}

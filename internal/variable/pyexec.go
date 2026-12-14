@@ -80,8 +80,10 @@ type pyInterp struct {
 	// memErr is set when a + or += would take the compile past its
 	// memory limit (Loader.Mem, #929); the run stops with it.
 	memErr error
-	// cur is the statement running, which a memory error names.
-	cur *pyStmt
+	// cur is the statement running, which a memory error names; lines,
+	// the line of the statement that last set each name (#907).
+	cur   *pyStmt
+	lines map[string]int
 }
 
 // memCheck reports whether the + or += of statement st may make a and b's
@@ -141,6 +143,11 @@ func (in *pyInterp) set(name string, v pyVal) {
 	in.kind[name] = v.kind
 	in.id[name] = v.id
 	in.shares[name] = v.shares
+	if in.cur != nil {
+		in.lines[name] = in.cur.line
+	} else {
+		delete(in.lines, name)
+	}
 	if len(v.unsure) > 0 {
 		in.unsure[name] = true
 	} else {
@@ -178,8 +185,10 @@ func (in *pyInterp) skip(st *pyStmt) {
 func (in *pyInterp) skipText(text string, roots []string, any bool) {
 	names := in.touched(roots)
 	if any {
-		// It may set any name, the ones it names (def f) among them.
+		// It may set any name, the ones it names (def f) among them,
+		// so no earlier statement is sure to have set one last.
 		in.anyUnsure = true
+		clear(in.lines)
 	}
 	in.l.Skipped = append(in.l.Skipped, text)
 	in.l.skippedNames = append(in.l.skippedNames, names)
@@ -277,6 +286,7 @@ func (in *pyInterp) stmt(st *pyStmt) error {
 	if testHookLine != nil {
 		testHookLine()
 	}
+	in.cur = st
 	if st.deep {
 		in.skip(st)
 		return nil
@@ -1039,6 +1049,7 @@ func (l *Loader) runPython(src string, stmts []*pyStmt) (*pyInterp, error) {
 		pos:     map[string]int{},
 		holders: map[int]map[string]bool{},
 		sharers: map[int]map[string]bool{},
+		lines:   map[string]int{},
 	}
 	if pyHasAnnotations(stmts) {
 		in.nextID++
@@ -1060,6 +1071,31 @@ func (l *Loader) runPython(src string, stmts []*pyStmt) (*pyInterp, error) {
 		stmts = stmts[1:]
 	}
 	return in, in.block(stmts)
+}
+
+// PythonSetLine runs data, a python <vars> body, as LoadPython does,
+// and returns the 1-based line, in data, of the statement that last set
+// name, and the value it gave name: the definition the value comes from,
+// though the line doesn't read like one (k += ..., if c: k = ..., a = 1;
+// k = ...) or the value reads name's earlier one (k = k + ...). ok is
+// false when gottp can't tell: the body doesn't load, doesn't set name,
+// or a statement gottp doesn't run may set it (#907).
+func PythonSetLine(data, name string) (line int, value interface{}, ok bool) {
+	src := pyNormalize(data)
+	stmts, _, err := pyParse(src)
+	if err != nil {
+		return 0, nil, false
+	}
+	in, err := NewLoader().runPython(src, stmts)
+	if err != nil || in.unsure[name] {
+		return 0, nil, false
+	}
+	v, set := in.vals[name]
+	line = in.lines[name]
+	if !set || line == 0 {
+		return 0, nil, false
+	}
+	return line, v, true
 }
 
 // SkippedNames are the names each statement in Skipped may set, in the

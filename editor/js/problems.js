@@ -122,6 +122,41 @@
     }
 
     /**
+     * unmatchedSplit is, for each input of the main parse, how many of its
+     * lines no group matched (an input tab's count, and its red gutter
+     * marks) and how many of those gate 1 fails as unmatched-line, which
+     * Problems lists instead of Notes (#886, #906): {input: {lines,
+     * inProblems}}. src is collectProblems's.
+     */
+    function unmatchedSplit(src) {
+        const s = src || {};
+        const failed = gate1Unmatched(s.library, s.inputs);
+        const out = {};
+        for (const [input, lines] of Object.entries(unmatchedLines(s.sourceMap, s.inputs))) {
+            out[input] = { lines: lines.length, inProblems: lines.filter(l => failed.has(`${input}\n${l}`)).length };
+        }
+        return out;
+    }
+
+    /**
+     * unmatchedTitle is an unmatched-line count's tooltip (#906): n lines,
+     * inProblems of them listed in Problems as gate 1 failures, the rest
+     * in Notes.
+     */
+    function unmatchedTitle(n, inProblems) {
+        const k = Math.min(Math.max(inProblems || 0, 0), n);
+        const lines = `${n} unmatched line${n === 1 ? '' : 's'}`;
+        const gate = `gate 1 fails ${k === 1 ? 'it' : 'them'}`;
+        if (k === 0) {
+            return `${lines}, listed in Notes`;
+        }
+        if (k === n) {
+            return `${lines}, listed in Problems (${gate})`;
+        }
+        return `${lines}: ${k} listed in Problems (${gate}), ${n - k} in Notes`;
+    }
+
+    /**
      * The differences of a compare result as Problems (warnings): one per
      * difference, at its JSON Pointer. The output may be right and the
      * approval stale, so none is an error.
@@ -227,7 +262,14 @@
      *   library?: {failures: object[], warnings: object[], input: string|null}|null,
      *   generate?: Array<{gate, rule, message, input, line, templateLine}>|null,
      *   compare?: object|null, guard?: {findings: object[], input: string|null}|null,
-     *   libraryNote?: string|null, sampleRuns?: object[]|null, shownSamples?: {[input]: string}|null}} src
+     *   libraryNote?: string|null, sampleRuns?: object[]|null, shownSamples?: {[input]: string}|null,
+     *   inputLabels?: {[input]: string}|null}} src
+     *
+     * inputLabels names an input as the Input pane does (#905): a
+     * single-command library parser's one input is the editor's
+     * Default_Input, shown as its sample (e.g. core-1), the name the
+     * library's own rows give it. A row on such an input keeps its input
+     * (its jump) and gets inputLabel, which problemLocation shows.
      */
     function collectProblems(src) {
         const s = src || {};
@@ -305,6 +347,12 @@
         for (const p of all) {
             if (p.input && p.sample === undefined && Object.prototype.hasOwnProperty.call(shown, p.input) && p.kind !== 'generate') {
                 p.sample = shown[p.input];
+            }
+        }
+        const labels = s.inputLabels || {};
+        for (const p of all) {
+            if (p.input && p.sample === undefined && Object.prototype.hasOwnProperty.call(labels, p.input) && labels[p.input]) {
+                p.inputLabel = labels[p.input];
             }
         }
         return all
@@ -389,10 +437,13 @@
         return c;
     }
 
-    /** A row's location label: "<input> <line>:<column>", "template line <n>" or "output". */
+    /**
+     * A row's location label: "<input> <line>:<column>" (the input as the
+     * Input pane names it, #905), "template line <n>" or "output".
+     */
     function problemLocation(p) {
         if (p.input && p.line) {
-            return `${p.input}${p.sample ? '/' + p.sample : ''} ${p.line}${p.column ? ':' + p.column : ''}`;
+            return `${p.inputLabel || p.input}${p.sample ? '/' + p.sample : ''} ${p.line}${p.column ? ':' + p.column : ''}`;
         }
         if (p.templateLine) {
             return `template line ${p.templateLine}`;
@@ -933,6 +984,8 @@
         blocks,
         splitProblems,
         unmatchedLines,
+        unmatchedSplit,
+        unmatchedTitle,
         problemCounts,
         problemLocation,
         resultPathAtInput,

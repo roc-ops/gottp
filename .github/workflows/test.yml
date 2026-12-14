@@ -121,6 +121,19 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      # The release builds with go.work; go install builds from
+      # cmd/gottp/go.mod alone. Both must link the same module versions
+      # (only gottp itself differs: this checkout, or the release required).
+      - name: Same dependencies with and without go.work
+        run: |
+          deps() { go version -m "$1" | awk '$1 == "dep" && $2 != "github.com/roc-ops/gottp" { print $2, $3 }'; }
+          go build -trimpath -o "$RUNNER_TEMP/ws" .
+          GOWORK=off go build -trimpath -o "$RUNNER_TEMP/off" .
+          if ! diff <(deps "$RUNNER_TEMP/off") <(deps "$RUNNER_TEMP/ws"); then
+            echo "::error file=cmd/gottp/go.mod::the release (go.work) links other module versions than go install (cmd/gottp/go.mod): require them in cmd/gottp/go.mod (GOWORK=off go get)"
+            exit 1
+          fi
+
       - name: go test -race
         run: go test -race -count=1 ./...
 

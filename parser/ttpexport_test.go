@@ -632,6 +632,65 @@ func TestExportTTPColumnInVarsDuplicate(t *testing.T) {
 			"<vars>\nk = \"upper\"\nif True:\n    k = \"column('A')\"\n</vars>\n" + group,
 			[]want{{4, []string{"column('A')"}}},
 		},
+		// Layouts where no definition line gives the value with the
+		// others renamed, or where the live definition isn't a line that
+		// reads like one: the warning is on the statement that last sets
+		// the name when gottp runs the body (#907).
+		"redefined from itself": {
+			"<vars>\nk = \"upper\"\nk = k + \" | column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"upper", "column('A')"}}},
+		},
+		"redefined from itself, then kept": {
+			"<vars>\nk = \"upper\"\nk = k + \" | column('A')\"\nk = k\nw = \"lower\"\n</vars>\n" + group,
+			[]want{{4, []string{"upper", "column('A')"}}},
+		},
+		"a later call": {
+			"<vars>\nk = \"upper\"\nk = k + \" | column('A')\"\nw = len(k)\n</vars>\n" + group,
+			[]want{{3, []string{"upper", "column('A')"}}},
+		},
+		"kept from an earlier one": {
+			"<vars>\nk = \"column('A')\"\nk = k\n</vars>\n" + group,
+			[]want{{3, []string{"column('A')"}}},
+		},
+		"an augmented assignment": {
+			"<vars>\nk = \"upper\"\nk += \" | column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"upper", "column('A')"}}},
+		},
+		"an if on one line": {
+			"<vars>\nk = \"upper\"\nif True: k = \"column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"column('A')"}}},
+		},
+		"after a semicolon": {
+			"<vars>\nk = \"upper\"\nw = 1; k = \"column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"column('A')"}}},
+		},
+		"in CDATA, redefined from itself": {
+			"<vars>\n<![CDATA[\nk = \"upper\"\nk = k + \" | column('A')\"\n]]>\n</vars>\n" + group,
+			[]want{{4, []string{"upper", "column('A')"}}},
+		},
+		"load python, an augmented assignment": {
+			"<vars load=\"python\">\nk = \"upper\"\nk += \" | column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"upper", "column('A')"}}},
+		},
+		// A later statement gottp doesn't run may set any name (a
+		// call), so running the body can't tell which statement set it
+		// last, and with the other lines renamed, none gives the value:
+		// the warning, still given, is on the last line that reads like a
+		// definition (#907).
+		"a later call: the last such line": {
+			"<vars>\nk = \"upper\"\nk = k + \" | column('A')\"\nprint(k)\n</vars>\n" + group,
+			[]want{{3, []string{"upper", "column('A')"}}},
+		},
+		// There, a += is no line that reads like a definition: the
+		// warning is on the one that does.
+		"a later call, an augmented assignment": {
+			"<vars>\nk = \"upper\"\nk += \" | column('A')\"\nprint(k)\n</vars>\n" + group,
+			[]want{{2, []string{"upper", "column('A')"}}},
+		},
+		"a later call, kept: the last such line": {
+			"<vars>\nk = \"upper\"\nk = k + \" | column('A')\"\nk = k\nprint(k)\n</vars>\n" + group,
+			[]want{{4, []string{"upper", "column('A')"}}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, ws := exportTTP(t, tc.in)
@@ -674,6 +733,9 @@ func TestExportTTPColumnInVarsMalformed(t *testing.T) {
 		// (#888).
 		"a duplicate, unclosed tag": {"<x>\n<vars>\nk = \"upper\"\n" + body + "</vars>\n" + group, 4},
 		"<v> duplicate":             {"<x>\n<v>\nk = \"upper\"\n" + body + "</v>\n" + group, 4},
+		// The statement that last sets it, when the line that reads
+		// like a definition isn't it (#907).
+		"an augmented assignment": {"<x>\n<vars>\nk = \"\"\nk += \"column('A')\"\n</vars>\n" + group, 4},
 		// The first <vars> defines the name twice, never with the value:
 		// the next one's definition (#894 review).
 		"a later <vars>": {"<x>\n<vars>\nk = \"lower\"\nk = \"upper\"\n</vars>\n<vars>\nk = \"x\"\n" + body + "</vars>\n" + group, 8},

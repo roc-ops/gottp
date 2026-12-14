@@ -584,6 +584,7 @@ class GottpEditor {
             const samples = await this.parseOtherSamples(this.problemSources.inputs, varsJSON, yangModulesJSON, lookupsJSON);
             this.problemSources.sampleRuns = samples.runs;
             this.problemSources.shownSamples = samples.shown;
+            this.problemSources.inputLabels = this.problemInputLabels(this.problemSources.inputs);
             
             this.displayOutput(parseResult.data);
             this.updateOutputStats(compileTime, executionTime);
@@ -636,6 +637,7 @@ class GottpEditor {
             this.problemSources.inputOrder = null;
             this.problemSources.sampleRuns = null;
             this.problemSources.shownSamples = null;
+            this.problemSources.inputLabels = null;
             this.renderProblems();
         }
     }
@@ -2575,10 +2577,13 @@ class GottpEditor {
         const counts = {};
         // Each tab's count: a scratch input's, or a capture's of the open set.
         const sampleCounts = {};
+        // How many of each count Problems lists, as gate 1 failures (#906).
+        const inProblems = {};
         if (!this.inputTabs.isSampleMode() || this.inputTabs.isCaptureMode()) {
-            const un = EditorProblems.unmatchedLines(sourceMap, this.problemSources.inputs || {});
-            for (const [name, lines] of Object.entries(un)) {
-                counts[name] = lines.length;
+            const split = EditorProblems.unmatchedSplit(Object.assign({}, this.problemSources, { sourceMap }));
+            for (const [name, c] of Object.entries(split)) {
+                counts[name] = c.lines;
+                inProblems[name] = c.inProblems;
             }
             // Each sample's own count on the sample strip (#585), the
             // shown one's from this parse.
@@ -2591,10 +2596,27 @@ class GottpEditor {
                 sampleCounts[r.input][r.sample] = own.length;
             }
         }
-        this.inputTabs.setCounts(counts, sampleCounts);
+        this.inputTabs.setCounts(counts, sampleCounts, inProblems);
     }
     
     // ---- Problems ------------------------------------------------------
+
+    /**
+     * problemInputLabels names the parsed inputs as the Input pane does,
+     * for the Problems and Notes rows (#905): a single-command library
+     * parser's one input (the editor's Default_Input) is its shown sample,
+     * the name the library's rows give it. Elsewhere an input's tab is its
+     * name: null.
+     */
+    problemInputLabels(inputs) {
+        const tabs = this.inputTabs;
+        const names = Object.keys(inputs || {});
+        if (!tabs || !tabs.isSampleMode() || tabs.isCaptureMode() || names.length !== 1) {
+            return null;
+        }
+        const sample = tabs.activeName();
+        return sample ? { [names[0]]: sample } : null;
+    }
 
     /**
      * renderProblems lists every problem (EditorProblems.collectProblems)
@@ -2633,11 +2655,16 @@ class GottpEditor {
             note.hidden = !this.problemSources.compareNote;
             note.textContent = this.problemSources.compareNote || '';
         }
+        // Notes' unmatched lines; those gate 1 fails are Problems' rows
+        // (#886), which the footer counts too (#906), as an input tab's
+        // count does.
         const unmatched = this.problems.filter(p => p.kind === 'unmatched').length;
+        const failed = Object.values(P.unmatchedSplit(this.problemSources)).reduce((n, c) => n + c.inProblems, 0);
         const um = $('problems-unmatched');
         if (um) {
             um.hidden = unmatched === 0;
-            um.textContent = `${unmatched} unmatched line${unmatched === 1 ? '' : 's'}`;
+            um.textContent = `${unmatched} unmatched line${unmatched === 1 ? '' : 's'}`
+                + (failed > 0 ? ` (${failed} more in Problems: gate 1 fails ${failed === 1 ? 'it' : 'them'})` : '');
         }
         for (const [tab, rows] of [['problems', tabs.problems], ['notes', tabs.notes]]) {
             const empty = $(`${tab}-empty`);
@@ -2797,7 +2824,7 @@ class GottpEditor {
      * brings them back.
      */
     clearParseProblems() {
-        Object.assign(this.problemSources, { validationResults: null, sourceMap: null, inputs: null, inputOrder: null, sampleRuns: null, shownSamples: null, compileError: null, macroMarkers: [] });
+        Object.assign(this.problemSources, { validationResults: null, sourceMap: null, inputs: null, inputOrder: null, sampleRuns: null, shownSamples: null, inputLabels: null, compileError: null, macroMarkers: [] });
         this.renderProblems();
     }
 
@@ -2832,6 +2859,16 @@ class GottpEditor {
         const none = (!failures || failures.length === 0) && (!warnings || warnings.length === 0);
         this.problemSources.library = none ? null : { failures: failures || [], warnings: warnings || [], input: input || null };
         this.renderProblems();
+        // The tab counts' tooltips say which lines gate 1 fails (#906):
+        // the verdict may come after the parse that counted them.
+        const tabs = this.inputTabs;
+        if (tabs && typeof tabs.setCountsInProblems === 'function' && (!tabs.isSampleMode() || tabs.isCaptureMode())) {
+            const inProblems = {};
+            for (const [name, c] of Object.entries(EditorProblems.unmatchedSplit(this.problemSources))) {
+                inProblems[name] = c.inProblems;
+            }
+            tabs.setCountsInProblems(inProblems);
+        }
     }
 
     /**
