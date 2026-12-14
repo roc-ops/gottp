@@ -284,7 +284,12 @@
     //    after a page break reads as a row only where that header is read
     //    as one table's elsewhere and no other table of its width is
     //    beside it; else it is in doubt, loud (#955).
-    const GENERATOR_VERSION = 'generate-core/55';
+    // 56: "+1" and "-1.5" cells are number cells of a "|"
+    //    numbered header ("plus_1", "minus_1_5"); a numbered header over
+    //    a "|===|" rule, or a "|---|" rule with a joint per "|" of the row
+    //    wherever its joints stand, heads (#922 items 1, 2). Lines of a
+    //    table that each read another line's rows are in doubt (#916).
+    const GENERATOR_VERSION = 'generate-core/56';
 
     // ------------------------------------------------------------ samples
 
@@ -5193,13 +5198,14 @@
                     if (labelBlock || !s || s.rows.length > MAX_STACK || block[0] !== s.rows[0]) return null;
                     const top = s.rows[s.rows.length - 1];
                     // (A number with a unit, a slot or a sign, "1G",
-                    // "1/1", "-1", is a number cell too, #825 item 1:
+                    // "1/1", "-1", "+1" or "-1.5" (#922 item 1), is a
+                    // number cell too, #825 item 1:
                     // each names its own column, cellName. Such a row,
                     // and each row of a stacked header, has no empty
                     // cell: "| Memory Total | 1.0G | | |" over a rule is
                     // a row, as before.)
                     const plain = v => /^\d+(?:\.\d+)?$/.test(v);
-                    const wide = v => /^-\d+$|^\d+[A-Za-z]{1,2}$|^\d+(?:\/\d+)+$/.test(v);
+                    const wide = v => /^[+-]\d+(?:\.\d+)?$|^\d+[A-Za-z]{1,2}$|^\d+(?:\/\d+)+$/.test(v);
                     if (!s.rows.every(L => {
                         const full = L.pipeRow.cells.filter(c => c.value !== '');
                         const strict = s.rows.length > 1 || full.some(c => wide(c.value));
@@ -5209,10 +5215,17 @@
                     if (heads(s, 0)) return null;
                     const rule = block[s.rows.length];
                     const joints = L => [...L.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
-                    if (!rule || !isFrame(rule) || joints(rule) !== top.pipeRow.layout) return null;
+                    // (A rule of "|" and "-" or "=", "|---|---|" or
+                    // "|===|===|", heads with no top frame; one with a
+                    // joint per "|" of the row heads where its joints
+                    // stand elsewhere, "| 1    | 2    |" over "|---|---|",
+                    // #922 item 2. Any other rule's joints stand at the
+                    // row's "|".)
+                    const pipeRule = !!rule && /^\|[\s:|=-]*\|$/.test(rule.raw.trim()) && /[-=]/.test(rule.raw) && rule.indent === top.indent;
+                    const count = L => [...L.raw].filter(ch => ch === '|' || ch === '+').length;
+                    if (!rule || !isFrame(rule) || (joints(rule) !== top.pipeRow.layout && !(pipeRule && count(rule) === count(top)))) return null;
                     const framedTop = !!over && isFrame(over) && over.indent === top.indent;
-                    const markdown = /^\|[\s:|-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-');
-                    if (!framedTop && !markdown) return null;
+                    if (!framedTop && !pipeRule) return null;
                     if (!segs[1] || segs[1].n !== s.n || block[s.rows.length + 1] !== segs[1].rows[0]) return null;
                     let m = 1;
                     while (segs[m + 1] && segs[m + 1].n === s.n) m++;
@@ -5703,7 +5716,7 @@
         const valsOf = q => rows.map(L => (L.pipeRow.cells[q] ? L.pipeRow.cells[q].value : '')).filter(Boolean);
         const ok = q => cellsOf(q).every(v => /^\S+$/.test(v)) && !!wordShape(pipeCapture('x', valsOf(q)));
         const qs = headers[0].pipeRow.cells.map((c, q) => q);
-        const bare = v => /^-?\d+(?:\.\d+)?$/.test(v);
+        const bare = v => /^[+-]?\d+(?:\.\d+)?$/.test(v);
         const word = qs.find(q => cellsOf(q).every(v => !bare(v)) && ok(q));
         if (word !== undefined) return word;
         const noNumber = q => pipeCapture('x', valsOf(q)).re === PIPE_WORD && valsOf(q).every(v => PIPE_NO_NUMBER_RE.test(v));
@@ -5811,7 +5824,8 @@
                 // "| 1 | 2 |" over rows is "n_1", "n_2".)
                 // ("| -1 | -2 |" is "minus_1", "minus_2": not "1"'s
                 // n_1, #825 item 1.)
-                if (t.instances[0].numbered) words = words.filter(w => /[A-Za-z0-9]/.test(w)).map(w => w.replace(/^-(?=\d)/, 'minus '));
+                // ("| +1 | +2 |" is "plus_1", "plus_2", #922 item 1.)
+                if (t.instances[0].numbered) words = words.filter(w => /[A-Za-z0-9]/.test(w)).map(w => w.replace(/^-(?=\d)/, 'minus ').replace(/^\+(?=\d)/, 'plus '));
                 else {
                     if (words.length && words.every(w => /^[\d ]+$/.test(w))) raw.add(k);
                     words = words.filter(w => /[A-Za-z]/.test(w));
@@ -5830,7 +5844,7 @@
             const q = numberedGuard(heads, rows);
             // (A number column reads no number, #820; a word column every
             // word but its header words.)
-            if (q >= 0 && /^-?\d+(?:\.\d+)?$/.test(cellOf(bottom, q))) parts[q].re = PIPE_NO_NUMBER;
+            if (q >= 0 && /^[+-]?\d+(?:\.\d+)?$/.test(cellOf(bottom, q))) parts[q].re = PIPE_NO_NUMBER;
             else if (q >= 0) heads.forEach(H => addExclude(parts[q], cellOf(H, q)));
         }
         rows.forEach(L => {
@@ -9800,6 +9814,15 @@
         }
         // (The other shapes' tables follow, each a group of its own.)
         const withRest = out => (rest.length ? [].concat(out, ...rest.map(sub => tableGroup(ctx, sub))) : out);
+        // When every line is set apart, no order reads each row by the
+        // line it was sliced for: each line reads another's row off its
+        // columns ("SPF algorithm | executed 35480 times" under a line of
+        // a two-word first cell, #916 item 2). The rows the line TTP
+        // keeps misreads are in doubt, so gate 1 fails rather than a value
+        // going under another column's name in silence.
+        if (apart.size > 0 && apart.size === final.length && own.length === 0 && ctx.doubts) {
+            apart.misread.forEach(r => ctx.doubts.push({ L: r.line, g }));
+        }
         if ((apart.size === 0 || apart.size === final.length) && own.length === 0) return withRest(g);
         // Lines no order keeps from misreading a row are a group of their
         // own, so gate 1 reports the double match rather than the values
@@ -9920,6 +9943,8 @@
      */
     function orderLines(lines, rows, misread) {
         const apart = new Set();
+        // (The rows the line TTP keeps for them misreads, apart.misread.)
+        apart.misread = [];
         if (lines.length < 2 || (budget && budget.out)) return apart;
         const owner = new Map();
         lines.forEach(tl => tl.rows.forEach(r => owner.set(r, tl)));
@@ -9959,6 +9984,7 @@
             // own row is no better set apart.
             const o = owner.get(r);
             if (bad.has(win) && o && !bad.has(o)) apart.add(o);
+            if (bad.has(win)) apart.misread.push(r);
         });
         return apart;
     }
