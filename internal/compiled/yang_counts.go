@@ -3,7 +3,6 @@ package compiled
 import (
 	"fmt"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -207,6 +206,9 @@ type yangLists struct {
 	// after they are validated.
 	shared        map[*compiler.CompiledGroup]bool
 	outputsChange bool
+	// recordable holds the names a record() of the template may save
+	// (recordable).
+	recordable map[string]bool
 }
 
 // sharedNode reports whether the records of g, a bound group, may lack
@@ -228,47 +230,166 @@ func (r *Runtime) itemizes(g *compiler.CompiledGroup) bool {
 	if g == nil {
 		return false
 	}
-	calls, chain := itemizeCalls(g, r.mayBeVar)
+	calls, chain := itemizeCalls(g, r.chainItems)
 	return chain || len(calls) > 0
 }
 
-// bareNameRe matches a functions value that is one bare name, which a
-// group's record() may save as a variable while the parse runs.
-var bareNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-// mayBeVar reports whether a group's chain or functions value v may name
-// a variable when the group's pipeline is built (addChain looks the whole
-// value up in the vars it is built with, as ResolveGroupChain does): a
-// variable of the template, of its compile or of the parse. With the
-// parse's own group functions the pipeline is built from the datum's
-// vars when the group first runs (pipelineFor), which a group's record()
-// may have added to, so any bare name may then name one (r951e).
-func (r *Runtime) mayBeVar(v string) bool {
-	if bareNameRe.MatchString(v) && r.runtimeFunctions != nil && len(r.runtimeFunctions.Group) > 0 {
-		return true
-	}
+// chainItems returns the functions a group's functions value v stands
+// for when the group's pipeline is built, as addChain reads it: addChain
+// looks the whole value up in the vars the pipeline is built with (as
+// ResolveGroupChain does), and takes the variable's functions when there
+// is one, else v itself. known is false when the variable's value is
+// known only when the parse runs: a variable of the parse (Parse's vars,
+// ParseOptions.Vars or LateVars) or of the compile, a getter, whose value
+// comes from the input, or a name a record() of the template may save
+// while the pipeline may be built from the datum's vars (recordable,
+// r951f). A template variable none of these touch has its own value.
+func (r *Runtime) chainItems(v string) (items []string, known bool) {
 	for _, m := range []map[string]interface{}{r.parseVars, r.parseOptVars, r.parseLateVars} {
 		if _, ok := m[v]; ok {
-			return true
+			return nil, false
+		}
+	}
+	if r.compiled == nil {
+		return []string{v}, true
+	}
+	if _, ok := r.compiled.CompileVars[v]; ok {
+		return nil, false
+	}
+	if r.recordsResolve() && r.recordable()[v] {
+		return nil, false
+	}
+	val, ok := r.compiled.Vars[v]
+	if !ok {
+		return []string{v}, true
+	}
+	if _, getter := r.templateGetter(v); getter {
+		return nil, false
+	}
+	switch val := val.(type) {
+	case string:
+		return []string{val}, true
+	case []interface{}:
+		for _, item := range val {
+			if s, ok := item.(string); ok {
+				items = append(items, s)
+			}
+		}
+		return items, true
+	}
+	return []string{v}, true
+}
+
+// recordsResolve reports whether a group's pipeline may be built from the
+// datum's vars, which the template's record()s add to while the parse
+// runs (pipelineFor): always with the parse's own group functions, and
+// when the parse passes vars, which may stand for one of the pipeline's
+// variables. Otherwise every pipeline is the one built once from the
+// template's vars, which no record() reaches.
+func (r *Runtime) recordsResolve() bool {
+	if r.runtimeFunctions != nil && len(r.runtimeFunctions.Group) > 0 {
+		return true
+	}
+	return len(r.parseVars) > 0 || len(r.parseOptVars) > 0 || len(r.parseLateVars) > 0
+}
+
+// recordable returns every name a record() of the template may save as a
+// variable, whatever its shape: the arguments of each record() of a match
+// variable, of each group's record= and of each record() in a group's
+// functions or chain, in a template variable or in a variable the parse
+// passes (any of which a chain may run), and count()'s var and globvar.
+// A record() saves its target, or its source without one; both are
+// taken. It is found once per parse (yangLists).
+func (r *Runtime) recordable() map[string]bool {
+	ls := r.yangListsOf()
+	if ls.recordable != nil {
+		return ls.recordable
+	}
+	names := map[string]bool{}
+	ls.recordable = names
+	addCall := func(c *call.Call) {
+		switch c.Name {
+		case "record", "count":
+		default:
+			return
+		}
+		for _, a := range c.Args {
+			if s := call.Str(a); s != "" {
+				names[s] = true
+			}
+		}
+		for _, kw := range c.Kwargs {
+			if s := call.Str(kw.Value); s != "" {
+				names[s] = true
+			}
+		}
+	}
+	addText := func(text string) {
+		for _, part := range call.Split(text) {
+			if c, err := call.Parse(part); err == nil {
+				addCall(c)
+			}
+		}
+	}
+	addValue := func(v interface{}) {
+		switch v := v.(type) {
+		case string:
+			addText(v)
+		case []interface{}:
+			for _, item := range v {
+				if s, ok := item.(string); ok {
+					addText(s)
+				}
+			}
+		}
+	}
+	var visit func(g *compiler.CompiledGroup)
+	visit = func(g *compiler.CompiledGroup) {
+		for _, p := range g.Patterns {
+			for _, mv := range p.Variables {
+				for _, c := range mv.Calls().All {
+					addCall(c)
+				}
+			}
+		}
+		if rec, ok := g.Attributes["record"]; ok {
+			if c, err := call.Parse("record(" + rec + ")"); err == nil {
+				addCall(c)
+			}
+		}
+		for _, attr := range [...]string{"functions", "chain"} {
+			addText(g.Attributes[attr])
+		}
+		addText(g.Functions)
+		addText(g.Chain)
+		for _, ch := range g.Groups {
+			visit(ch)
 		}
 	}
 	if r.compiled != nil {
-		if _, ok := r.compiled.Vars[v]; ok {
-			return true
+		for _, g := range r.compiled.Groups {
+			visit(g)
 		}
-		if _, ok := r.compiled.CompileVars[v]; ok {
-			return true
+		for _, m := range []map[string]interface{}{r.compiled.Vars, r.compiled.CompileVars} {
+			for _, v := range m {
+				addValue(v)
+			}
 		}
 	}
-	return false
+	for _, m := range []map[string]interface{}{r.parseVars, r.parseOptVars, r.parseLateVars} {
+		for _, v := range m {
+			addValue(v)
+		}
+	}
+	return names
 }
 
 // itemizeCalls returns g's itemize calls, from its itemize attribute and
 // its functions, as the group's pipeline reads them (buildPipeline,
-// addChain); chain reports that g has a chain, or functions that mayBeVar
-// takes as a variable's name, whose functions are known only when it runs
-// (r951e).
-func itemizeCalls(g *compiler.CompiledGroup, mayBeVar func(string) bool) (calls []*call.Call, chain bool) {
+// addChain, with chainItems for what a functions value stands for);
+// chain reports that g has a chain, or functions naming a variable whose
+// value is known only when the parse runs (r951e, r951f).
+func itemizeCalls(g *compiler.CompiledGroup, chainItems func(string) ([]string, bool)) (calls []*call.Call, chain bool) {
 	if g.Chain != "" {
 		return nil, true
 	}
@@ -276,17 +397,23 @@ func itemizeCalls(g *compiler.CompiledGroup, mayBeVar func(string) bool) (calls 
 	if fns == "" {
 		fns = g.Attributes["functions"]
 	}
-	if fns != "" && mayBeVar(fns) {
-		return nil, true
+	var items []string
+	if fns != "" {
+		var known bool
+		if items, known = chainItems(fns); !known {
+			return nil, true
+		}
 	}
 	if v, ok := g.Attributes["itemize"]; ok {
 		if c, err := call.Parse("itemize(" + v + ")"); err == nil {
 			calls = append(calls, c)
 		}
 	}
-	for _, part := range call.Split(fns) {
-		if c, err := call.Parse(part); err == nil && c.Name == "itemize" {
-			calls = append(calls, c)
+	for _, item := range items {
+		for _, part := range call.Split(item) {
+			if c, err := call.Parse(part); err == nil && c.Name == "itemize" {
+				calls = append(calls, c)
+			}
 		}
 	}
 	return calls, false
@@ -316,7 +443,7 @@ func (r *Runtime) pathWriters() (writers []pathWriter, anywhere bool) {
 	}
 	var visit func(g *compiler.CompiledGroup)
 	visit = func(g *compiler.CompiledGroup) {
-		calls, chain := itemizeCalls(g, r.mayBeVar)
+		calls, chain := itemizeCalls(g, r.chainItems)
 		if chain {
 			anywhere = true
 		}

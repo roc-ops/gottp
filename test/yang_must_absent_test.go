@@ -343,10 +343,11 @@ aa {{ a | _start_ }}
 	}
 }
 
-// functions= naming a variable the parse passes, or one a group's
-// record() saves while it runs, is a chain too (r951e M1): the variable
-// may itemize into the bound node, so its must isn't decided from the
-// record.
+// functions= naming a variable the parse passes, or one a record() of the
+// template saves while it runs, is a chain too (r951e M1, r951f M1): the
+// variable may itemize into the bound node, so its must isn't decided
+// from the record. A name no variable can have, or a template variable
+// whose own value can't itemize, is decided (r951f L1, L3).
 func TestYANGMustAbsentFunctionsVar(t *testing.T) {
 	mods := map[string]string{"mx": mxMod}
 	const undecided = `The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`
@@ -375,6 +376,24 @@ func TestYANGMustAbsentFunctionsVar(t *testing.T) {
 		// Without them the pipelines are built from the template's
 		// vars: fx is a function's name, and the must is decided.
 		{"a recorded var, no own group functions", rec + sysA + oth, "ff " + fx + "\ncc x\nbb y\n", nil, nil, nil, []string{`fails must "boolean(a) = boolean(b)"`}},
+		// A record() saves any name, not only a bare one (r951f M1).
+		{"a match's record() saves my-fx", "<group name=\"rr\">\nff {{ v | re(\".+\") | record(\"my-fx\") }}\n</group>\n" + sysA + strings.Replace(oth, `"fx"`, `"my-fx"`, 1), "ff " + fx + "\ncc x\nbb y\n", nil, nil, own, []string{undecided}},
+		{"a group's record= saves a.b", "<group name=\"rr\" record=\"v, a.b\">\nff {{ v | re(\".+\") }}\n</group>\n" + sysA + strings.Replace(oth, `"fx"`, `"a.b"`, 1), "ff " + fx + "\ncc x\nbb y\n", nil, nil, own, []string{undecided}},
+		{"a record() in functions saves my-fx", "<group name=\"rr\" functions=\"record('v', 'my-fx')\">\nff {{ v | re(\".+\") }}\n</group>\n" + sysA + strings.Replace(oth, `"fx"`, `"my-fx"`, 1), "ff " + fx + "\ncc x\nbb y\n", nil, nil, own, []string{undecided}},
+		// A name no variable can have is the function's own (r951f L1).
+		{"own group function by its name", sysA + strings.Replace(oth, `"fx"`, `"keep"`, 1), "cc x\nbb y\n", nil, nil, own, []string{`fails must "boolean(a) = boolean(b)"`}},
+		{"a built-in function by its name, own group functions", sysA + strings.Replace(oth, `"fx"`, `"joinmatches"`, 1), "cc x\nbb y\n", nil, nil, own, []string{`fails must "boolean(a) = boolean(b)"`}},
+		// ... unless a record() may save that name.
+		{"own group function's name recorded", "<group name=\"rr\" record=\"v, keep\">\nff {{ v | re(\".+\") }}\n</group>\n" + sysA + strings.Replace(oth, `"fx"`, `"keep"`, 1), "ff " + fx + "\ncc x\nbb y\n", nil, nil, own, []string{undecided}},
+		// A template variable's own value, which can't itemize, is no
+		// chain (r951f L3)...
+		{"a template var that can't itemize", "<vars>\nfx = \"contains('b')\"\n</vars>\n" + sysA + oth, "cc x\nbb y\n", nil, nil, nil, []string{`fails must "boolean(a) = boolean(b)"`}},
+		{"a template var list that can't itemize", "<vars>\nfx = [\"contains('b')\", \"keep\"]\n</vars>\n" + sysA + oth, "cc x\nbb y\n", nil, nil, own, []string{`fails must "boolean(a) = boolean(b)"`}},
+		// ... but a getter's value comes from the input, a record() may
+		// replace a variable's value, and so may the parse's vars.
+		{"a getter", "<vars>\nfx = \"gethostname\"\n</vars>\n" + sysA + oth, "cc x\nbb y\n", nil, nil, nil, []string{undecided}},
+		{"a template var a record() may replace", "<vars>\nfx = \"contains('b')\"\n</vars>\n" + rec + sysA + oth, "ff " + fx + "\ncc x\nbb y\n", nil, nil, own, []string{undecided}},
+		{"a template var the parse's vars replace", "<vars>\nfx = \"contains('b')\"\n</vars>\n" + sysA + oth, "cc x\nbb y\n", gottp.Vars{"fx": fx}, nil, nil, []string{undecided}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ct, err := gottp.CompileTemplate(tc.tpl)
