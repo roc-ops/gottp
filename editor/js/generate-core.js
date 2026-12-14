@@ -259,8 +259,8 @@
     //    place (block start, after a table break) is no value of a
     //    header's column, unless it may be a data row: then loud (#813).
     // 52: a "|" row over its own "|---|" or "+===+" rule with a
-    //    capitalized row under it is in doubt (loud), not read as a row;
-    //    lines stacked over a "|---|" rule are rows; a marked row beside
+    //    capitalized row under it is in doubt (loud), not read as a row,
+    //    and same-width tables beside it are loud too; a marked row beside
     //    an unmarked one is a row, not a section over it (#916, #918).
     const GENERATOR_VERSION = 'generate-core/52';
 
@@ -4885,8 +4885,9 @@
                 // the next segment's rows right under that, and no other
                 // frame line of the table (the one above s, those between
                 // its rows or right after them, up to a table break) is of
-                // that rule. A markdown rule has one header line over it,
-                // so stacked lines over a "|---|" rule are no header. Where
+                // that rule (over a markdown "|---|" rule, one line only:
+                // a stacked header over one is left to the tests below,
+                // as before). Where
                 // the word-shape test would read the block as headerless
                 // (a capitalized row under s: "| Mgmt | up |", "| Total |
                 // 740 |"), such a row may still be rows over a totals rule
@@ -4927,9 +4928,6 @@
                 const heads0 = (s, k, loose) => {
                     const next = segs[k + 1];
                     if (!next || !framed(s, next) || next.n !== s.n || s.rows.length > MAX_STACK) return false;
-                    // (A markdown "|---|" rule has one header line over it:
-                    // stacked lines right over one are rows, r937a.)
-                    if (s.rows.length > 1 && mdRule(block[block.indexOf(s.rows[s.rows.length - 1]) + 1])) return false;
                     if (s.n === 2 && s.rows.every(GENERIC)) return true;
                     // (No header cell is a value of its column in any row of
                     // its width in the block: "| Mgmt | up |" over "| eth0 |
@@ -5242,6 +5240,11 @@
                         if (!L.pipeRow) voids.set(L, 'sep');
                         else if (role.get(L) === 'header' && !inDoubt) voids.set(L, 'header');
                     });
+                    // (A block in doubt is no table, but its rows may be a
+                    // table's: same-width tables beside it, in any sample,
+                    // can't be told from it, so they are left unmatched as
+                    // beside a header-only one, #813, r937b.)
+                    if (inDoubt) new Set(rows.map(n)).forEach(w => lone.push({ indent: rows[0].indent, n: w, head: '\u0000doubt' }));
                     continue;
                 }
                 tables.forEach(t => {

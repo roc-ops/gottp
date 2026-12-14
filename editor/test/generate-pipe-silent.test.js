@@ -207,15 +207,55 @@ test('rows over a totals rule (r937a B6): two samples, the rule once in one and 
         for (const R of [['Mgmt', 'ok'], ['Psu', 'failed'], ['Total', '2']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped in ${s.name}\n${tpl}`);
     });
 }));
-// Lines stacked over a markdown "|---|" rule are rows: markdown has one
-// header line (r937a B3).
-test('stacked lines over a markdown rule are rows (r937a B3): loud, or every row read', withEngine(async (t, bridge) => {
-    const lines = ['| mgmt   | up     |', '| lo0    | down   |', '|--------|--------|', '| Total  | 2      |', ''];
-    const r = await run(bridge, [lines], lines);
-    if (!r.seen.gate1.passed) return;
-    const recs = records(r.seen.samples[0].output);
-    for (const R of [['mgmt', 'up'], ['lo0', 'down'], ['Total', '2']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped\n${r.tpl}`);
-}));
+// An in-doubt block is no table, but a same-width table under another
+// header beside it, in the same sample or another, must not read its
+// rows: both stay loud, as on base (r937b D1-D9).
+{
+    const T = '+--------+--------+', E = '+========+========+', M = '|--------|--------|';
+    const r2 = (a, b) => '| ' + a.padEnd(7) + '| ' + b.padEnd(7) + '|';
+    const H = [T, r2('Fan', 'Status'), E, r2('Mgmt', 'ok'), r2('Psu', 'failed'), T];
+    const P = [T, r2('Port', 'State'), E, r2('rear', 'ok'), r2('side', 'failed'), T];
+    const cases = [
+        ['two samples, "+===+" both', [H, P]],
+        ['two samples, other one markdown', [H, [r2('Port', 'State'), M, r2('rear', 'ok'), r2('side', 'failed')]]],
+        ['two samples, other one "+---+"', [H, [T, r2('Port', 'State'), T, r2('rear', 'ok'), r2('side', 'failed'), T]]],
+        ['one sample, in-doubt block first', [[...H, '', ...P]]],
+        ['one sample, in-doubt block second', [[...P, '', ...H]]],
+        ['totals row in doubt', [[T, r2('Fan', 'Count'), E, r2('Total', '740'), T], [T, r2('Port', 'State'), E, r2('rear', 'ok'), T]]],
+    ];
+    for (const [name, samples] of cases) {
+        test(`in-doubt block beside a same-width table (r937b): ${name}: loud`, withEngine(async (t, bridge) => {
+            const ss = samples.map((l, i) => sample('s' + i, l));
+            const tpl = gc.heuristicTemplate(ss);
+            const res = await gc.checkCandidate(bridge, { samples: ss }, tpl, { generator: 'heuristic' });
+            assert.equal(res.gate1.passed, false, tpl);
+        }));
+    }
+}
+
+// A real two-line header over a markdown "|---|" rule, framed or not,
+// reads right (r937b S1-S4): the rule does not make stacked lines rows.
+{
+    const r3 = (...c) => '| ' + c.map(x => x.padEnd(7)).join('| ') + '|';
+    const M2 = '|--------|--------|', M3 = '|--------|--------|--------|', T3 = '+--------+--------+--------+';
+    const cases = [
+        ['two columns', [r3('Port', 'Admin'), r3('', 'Status'), M2, r3('eth0', 'up'), r3('eth1', 'down')], [['eth0', 'up'], ['eth1', 'down']]],
+        ['three columns', [r3('Port', 'Admin', 'Oper'), r3('Name', 'Status', 'Status'), M3, r3('eth0', 'up', 'down'), r3('eth1', 'down', 'up')], [['eth0', 'up', 'down'], ['eth1', 'down', 'up']]],
+        ['framed', [T3, r3('Port', 'Admin', 'Oper'), r3('Name', 'Status', 'Status'), M3, r3('eth0', 'up', 'down'), r3('eth1', 'down', 'up'), T3], [['eth0', 'up', 'down'], ['eth1', 'down', 'up']]],
+        ['units line', [r3('Slot', 'Temp', 'Fan'), r3('', '(C)', '(rpm)'), M3, r3('1', '41', '3200'), r3('2', '44', '3300')], [['1', '41', '3200'], ['2', '44', '3300']]],
+    ];
+    for (const [name, lines, rows] of cases) {
+        test(`stacked header over a markdown rule (r937b): ${name}: gate 1 passes, every row read, no header line a row`, withEngine(async (t, bridge) => {
+            const ss = [sample('s0', lines)];
+            const tpl = gc.heuristicTemplate(ss);
+            const res = await gc.checkCandidate(bridge, { samples: ss }, tpl, { generator: 'heuristic' });
+            assert.equal(res.gate1.passed, true, tpl);
+            const recs = records(res.samples[0].output);
+            for (const R of rows) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped\n${tpl}`);
+            assert.ok(!recs.some(([, rec]) => has(rec, ['Port']) || has(rec, ['Slot'])), tpl);
+        }));
+    }
+}
 
 // --- Known limits: structure can't tell the cases apart --------------------
 // Each pins today's result. A change that makes one loud or right should
@@ -274,6 +314,18 @@ test('known limit (#918 item 4): an unseen same-width table after a group: rows 
 // " Gi0/605") aren't joined as one table, and the unmarked row is read
 // as more values of the marked row's record. Base reads it the same.
 // Left for a follow-up: pinned here so a change shows.
+// r937a B3: two rows stacked over a markdown "|---|" rule are drawn
+// exactly as a two-line header over one (r937b S1-S4, read right above),
+// so they are read as a header and dropped. Only cell text sets them apart.
+test('known limit (r937a B3): rows stacked over a markdown rule are read as a header', withEngine(async (t, bridge) => {
+    const lines = ['| mgmt   | up     |', '| lo0    | down   |', '|--------|--------|', '| Total  | 2      |', ''];
+    const r = await run(bridge, [lines], lines);
+    assert.equal(r.seen.gate1.passed, true, r.tpl);
+    const recs = records(r.seen.samples[0].output);
+    assert.ok(recs.some(([, rec]) => has(rec, ['Total', '2'])), r.tpl);
+    assert.ok(!recs.some(([, rec]) => has(rec, ['mgmt'])), r.tpl);
+}));
+
 test('known limit (#916 item 3 leftover): "!eth604" over " Gi0/605": the unmarked row is read into the marked row\'s record', withEngine(async (t, bridge) => {
     const r = await run(bridge, [[mk('!', 'Gi0/603', 'full', '3712'), mk('!', 'eth604', 'down', '3983'), mk(' ', 'Gi0/605', 'down', '1864')]], [mk('!', 'eth606', 'auto', '1183')]);
     assert.equal(r.seen.gate1.passed, true, r.tpl);
