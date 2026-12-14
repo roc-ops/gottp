@@ -520,3 +520,83 @@ test('known limit (#942): plain "+---+" header box, blank line, rows: rows of wo
     assert.ok(!records(r.seen.samples[0].output).some(([, rec]) => has(rec, ['front', 'down'])), r.tpl);
     assert.equal(r.unseen.passed, false, r.tpl);
 }));
+
+// --- #944 items 1 and 3: a header's place, its rule used again ------------
+
+// A line at its block's start (or right under a frame) over a header's own
+// rule ("+===+" or a markdown "|---|") with rows right under that rule
+// stands where a header does. When the rule is used again further down
+// (a second table drawn right under the first's closing frame, #944 item
+// 1; a totals row between two such rules, item 3), the header is not
+// proven, and the line was read as a plain row of a header-less table:
+// tables of one width under different headers merged into one group with
+// gate 1 passing. Such a block is now in doubt: loud, or read right.
+// silentWrongs: gate 1 passes on samples whose tables are [header, rows]
+// lists, and a header is read as a row or a row read with another table's.
+async function silentWrongs(bridge, samples, tablesOf) {
+    const ss = samples.map((l, i) => sample('s' + i, l));
+    const tpl = gc.heuristicTemplate(ss);
+    const res = await gc.checkCandidate(bridge, { samples: ss }, tpl, { generator: 'heuristic' });
+    if (!res.gate1.passed) return { tpl, bad: [] };
+    const bad = res.samples.flatMap((s, q) => {
+        const recs = records(s.output);
+        const missing = tablesOf[q].flatMap(([, rows]) => rows.filter(R => !recs.some(([, rec]) => has(rec, R))).map(R => `${R.join('|')} not read in s${q}`));
+        return [...missing, ...wrongs(s.output, tablesOf[q])];
+    });
+    return { tpl, bad };
+}
+{
+    const r3 = (...c) => '| ' + c.map(x => x.padEnd(7)).join('| ') + '|';
+    const T3 = prule(3, '-', '+'), E3 = prule(3, '=', '+');
+    const A = ['Port', 'Rate', 'Temp'], B = ['Lane', 'Rpm', 'Temp'];
+    const ar = [['eth1', 'failed', '30'], ['eth0', 'up', '44']], br = [['top', '83', '85'], ['side', '24', '67']];
+    const ar2 = [['te1/3', 'ok', '66']], br2 = [['rear', '46', '17'], ['psu', '0', '28']];
+    // Item 1: "+===+" tables drawn back to back, one closing frame between
+    // (no top frame, no blank line), headers sharing a word ("Temp").
+    const glued = (top, a, b) => [...(top ? [T3] : []), r3(...A), E3, ...a.map(x => r3(...x)), T3, r3(...B), E3, ...b.map(x => r3(...x)), T3, ''];
+    for (const top of [false, true]) {
+        for (const ns of [1, 2]) {
+            test(`#944 item 1: "+===+" tables back to back${top ? ' under a top frame' : ''}, headers sharing a word, ${ns} sample(s): never silent`, withEngine(async (t, bridge) => {
+                const samples = [glued(top, ar, br), glued(top, ar2, br2)].slice(0, ns);
+                const tablesOf = [[[A, ar], [B, br]], [[A, ar2], [B, br2]]];
+                const { tpl, bad } = await silentWrongs(bridge, samples, tablesOf);
+                assert.deepEqual(bad, [], tpl);
+            }));
+        }
+    }
+    // Item 3: a totals row between the header's rule and the same rule
+    // again, the rows under that ("| Total | 69 |" between two "|---|"
+    // rules), in two tables of one width.
+    const r2 = (...c) => '| ' + c.map(x => x.padEnd(7)).join('| ') + '|';
+    const STY = {
+        md: (h, tot, rows) => [r2(...h), prule(2, '-', '|'), r2(...tot), prule(2, '-', '|'), ...rows.map(x => r2(...x)), ''],
+        eq: (h, tot, rows) => [r2(...h), prule(2, '=', '+'), r2(...tot), prule(2, '=', '+'), ...rows.map(x => r2(...x)), prule(2, '-', '+'), ''],
+        'eq framed': (h, tot, rows) => [prule(2, '-', '+'), r2(...h), prule(2, '=', '+'), r2(...tot), prule(2, '=', '+'), ...rows.map(x => r2(...x)), prule(2, '-', '+'), ''],
+    };
+    const P = ['Psu', 'Rate'], L = ['Lane', 'Mode'];
+    const pr = [['top', 'idle'], ['psu', 'ok'], ['front', 'auto']], lr = [['te1/3', 'up']];
+    // Rows, the rule again, then the total: one row over the rule is
+    // "unsure" (a header or a row), left unmatched with its total, and the
+    // other table's group read them (B3 "over", sweep944).
+    const OVER = {
+        'eq framed': (h, tot, rows) => [prule(2, '-', '+'), r2(...h), prule(2, '=', '+'), ...rows.map(x => r2(...x)), prule(2, '=', '+'), r2(...tot), prule(2, '-', '+'), ''],
+        md: (h, tot, rows) => [r2(...h), prule(2, '-', '|'), ...rows.map(x => r2(...x)), prule(2, '-', '|'), r2(...tot), ''],
+    };
+    for (const [name, draw] of Object.entries(OVER)) {
+        test(`#944 item 3: ${name} tables of one width, a one-row table's total under the rule again: never silent`, withEngine(async (t, bridge) => {
+            const qr = [['eth0', 'idle'], ['Gi0/2', 'up']], lr1 = [['rear', 'failed']];
+            const lines = [...draw(['Probe', 'Status'], ['Total', '89'], qr), ...draw(['Lane', 'Status'], ['Total', '57'], lr1)];
+            const { tpl, bad } = await silentWrongs(bridge, [lines], [[[['Probe', 'Status'], [...qr, ['Total', '89']]], [['Lane', 'Status'], [...lr1, ['Total', '57']]]]]);
+            assert.deepEqual(bad, [], tpl);
+        }));
+    }
+    for (const [name, draw] of Object.entries(STY)) {
+        for (const tw of ['Total', 'Sum']) {
+            test(`#944 item 3: ${name} tables of one width, "${tw}" row between two rules: never silent`, withEngine(async (t, bridge) => {
+                const lines = [...draw(P, [tw, '69'], pr), ...draw(L, [tw, '92'], lr)];
+                const { tpl, bad } = await silentWrongs(bridge, [lines], [[[P, [...pr, [tw, '69']]], [L, [...lr, [tw, '92']]]]]);
+                assert.deepEqual(bad, [], tpl);
+            }));
+        }
+    }
+}

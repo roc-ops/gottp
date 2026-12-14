@@ -381,9 +381,11 @@ func (g *gate1) templateRules() {
 		}
 		var capturing []string
 		allCatchAll := true
+		closing := closingSeparator(l)
 		for _, v := range l.vars {
-			// Rule 3: only void groups ignore.
-			if v.isIgnore() {
+			// Rule 3: only void groups ignore, save a line that only
+			// ends its group on a separator (closingSeparator).
+			if v.isIgnore() && !closing {
 				at(RuleIgnoreOutsideVoid, "{{ %s }} ignores text outside a void group; put ignored lines in a <group void=\"\">", v.text)
 			}
 			if v.captures() || v.has("_line_") {
@@ -397,6 +399,32 @@ func (g *gate1) templateRules() {
 		}
 	})
 }
+
+// closingSeparator says whether data group line l only ends its group on
+// a separator line, "{{ ignore("\\++-+\\++") }} {{ _end_ }}" (#944):
+// its variables are {{ _end_ }} and ignore()s of literal text or a
+// separator regex, no other text. It captures nothing and makes no
+// record: it only ends the group, as an _end_ on a literal line does.
+func closingSeparator(l *tmplLine) bool {
+	end, ign := false, false
+	for _, v := range l.vars {
+		switch {
+		case v.name == "_end_" && v.text == "_end_":
+			end = true
+		case v.isIgnore() && len(v.calls) == 0 && ignorePatternProblem(v) == "":
+			ign = true
+		default:
+			return false
+		}
+	}
+	if !end || !ign {
+		return false
+	}
+	return strings.TrimSpace(varText.ReplaceAllString(l.src, "")) == ""
+}
+
+// varText is a {{ ... }} on a template line.
+var varText = regexp.MustCompile(`\{\{.*?\}\}`)
 
 // ignorePatternProblem says what is wrong with v on a void group line, or
 // returns "".
