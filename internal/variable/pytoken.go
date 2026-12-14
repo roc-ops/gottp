@@ -582,6 +582,9 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int, fstring
 	n := len(src)
 	startLine := *line
 	var fields []pyField
+	// loose: a format spec of a single-quoted f-string has a newline,
+	// which Python 3.12 takes in some specs only.
+	loose := false
 	var scanLiteral func(j int, inSpec bool) (int, error)
 	// scanField scans a replacement field's expression from src[j] (after
 	// "{") through its "}".
@@ -595,8 +598,11 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int, fstring
 			c := src[j]
 			switch {
 			case c == '\n':
+				// Python 3.12 takes a newline in a single-quoted
+				// f-string's field by rules gottp doesn't check
+				// (f"{\n1}" but not f"{1!\nr}").
 				if len(quote) == 1 {
-					return 0, pySyntaxErr(startLine, "unterminated f-string literal")
+					unchecked = true
 				}
 				*line++
 				j++
@@ -648,6 +654,13 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int, fstring
 				for k < n && (src[k] == ' ' || src[k] == '\t') {
 					k++
 				}
+				if k < n && (src[k] == '\n' || src[k] == '#' || src[k] == '\\') {
+					// f"{1!r\n}": Python 3.12 takes a newline or a
+					// comment here, by rules gottp doesn't check.
+					unchecked = true
+					j = k
+					continue
+				}
 				if k >= n || (src[k] != ':' && src[k] != '}') {
 					return 0, pySyntaxErr(fieldLine, "f-string: expecting '}'")
 				}
@@ -660,6 +673,7 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int, fstring
 				if err != nil {
 					return 0, err
 				}
+				unchecked = unchecked || loose
 				fields = append(fields, pyField{text: src[exprStart:exprEnd], line: fieldLine, unchecked: unchecked})
 				return k, nil
 			case depth == 0 && c == '=' && exprEnd < 0:
@@ -686,16 +700,14 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int, fstring
 					continue
 				}
 				j++
-			case c == '#' && len(quote) == 3:
-				// Python 3.12 reads a comment in a field of a
-				// triple-quoted f-string, to the end of its line; gottp
-				// doesn't check such a field.
+			case c == '#':
+				// Python 3.12 reads a comment in a field to the end of
+				// its line (in a single-quoted f-string, the field must
+				// go on past it); gottp doesn't check such a field.
 				unchecked = true
 				for j < n && src[j] != '\n' {
 					j++
 				}
-			case c == '#':
-				return 0, pySyntaxErr(fieldLine, "f-string expression part cannot include '#'")
 			case c == '\\' && j+1 < n && src[j+1] == '\n':
 				*line++
 				j += 2
@@ -726,7 +738,10 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int, fstring
 				}
 			case c == '\n':
 				if len(quote) == 1 {
-					return 0, pySyntaxErr(startLine, "unterminated f-string literal")
+					if !inSpec {
+						return 0, pySyntaxErr(startLine, "unterminated f-string literal")
+					}
+					loose = true
 				}
 				*line++
 				j++

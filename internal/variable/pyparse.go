@@ -48,6 +48,7 @@ type pyNode struct {
 	paren      bool // written in parentheses
 	parens     int  // how many parentheses wrap it, (((x))) 3
 	bytes      bool // a bytes literal
+	yields     bool // an f-string with a yield in a field
 }
 
 type pyStmtKind int
@@ -90,9 +91,15 @@ type pyClause struct {
 	body []*pyStmt
 }
 
-// pyCtx is where a statement is: in a function, in a loop.
+// pyCtx is where a statement is: in a function, in a loop, in a class
+// body; outerFn: a scope around this one is a function's.
 type pyCtx struct {
-	fn, loop, class bool
+	fn, loop, class, outerFn bool
+}
+
+// inner is the context of a def's (fn) or class's body in ctx.
+func (ctx pyCtx) inner(fn bool) pyCtx {
+	return pyCtx{fn: fn, class: !fn, outerFn: ctx.fn || ctx.outerFn}
 }
 
 // pyUnverified is a statement gottp can't tell Python compiles.
@@ -109,6 +116,7 @@ type pyParser struct {
 	unverified []pyUnverified
 	compDepth  int
 	stmtStart  int // the start of the statement being parsed
+	yields     int // the f-string fields with a yield parsed
 	// depth counts the expressions being parsed, nested: past
 	// pyMaxParseDepth, parsing stops (errPyTooDeep).
 	depth int
@@ -253,6 +261,7 @@ func pyParse(src string) (stmts []*pyStmt, unverified []pyUnverified, err error)
 		stmts = append(stmts, p.statement(pyCtx{})...)
 	}
 	p.checkFuture(stmts)
+	p.checkBlocks(stmts, 0)
 	for _, st := range stmts {
 		// Python's parser and compiler fail a body nested deep enough
 		// (5967 nots, 2984 **s or lambdas, 193 (1, 2, ...) tuples:
@@ -306,6 +315,62 @@ func (p *pyParser) checkFuture(stmts []*pyStmt) {
 		}
 	}
 	walk(stmts, true)
+}
+
+// pyMaxBlocks is how many blocks Python's compiler nests in a function
+// or class body, or the module (CO_MAXBLOCKS).
+const pyMaxBlocks = 20
+
+// checkBlocks fails a body nesting more than pyMaxBlocks blocks, dead code
+// included, as Python's compile does ("too many statically nested
+// blocks"). As Python 3.12's compiler counts: a for or while body is one
+// block (its else none), a with body one per item; a try's body is one, an
+// except clause's two, its else none, and a finally's one, and with a
+// finally the others one more; if is none, and a def or class body starts
+// again from none. Statements gottp doesn't
+// check (match, async, with (...)) are warnings already.
+func (p *pyParser) checkBlocks(stmts []*pyStmt, depth int) {
+	for _, st := range stmts {
+		if st.kind != sIf && st.kind != sCompound {
+			continue
+		}
+		hasExcept, hasFinally := false, false
+		for _, c := range st.clauses {
+			hasExcept = hasExcept || c.word == "except"
+			hasFinally = hasFinally || c.word == "finally"
+		}
+		for _, c := range st.clauses {
+			d := depth
+			switch c.word {
+			case "def", "class":
+				d = 0
+			case "for", "while":
+				d++
+			case "with":
+				d += len(st.exprs)
+			case "try":
+				d++
+				if hasExcept && hasFinally {
+					d++
+				}
+			case "except":
+				d += 2
+				if hasFinally {
+					d++
+				}
+			case "else":
+				if st.word == "try" && hasFinally {
+					d++
+				}
+			case "finally":
+				d++
+			}
+			if d > pyMaxBlocks {
+				p.failAt(st.line, "too many statically nested blocks")
+			}
+			p.checkBlocks(c.body, d)
+		}
+	}
 }
 
 // pyMaxDepth is how deep a statement's expressions may nest for gottp to
@@ -377,11 +442,17 @@ func pyStmtCost(st *pyStmt) (frames, comps int) {
 			add(n, 0)
 		}
 	}
-	for _, c := range st.clauses {
-		add(c.test, 0)
+	for k, c := range st.clauses {
+		// Python's parser reads each elif inside the one before: the
+		// kth clause of an if takes k frames more (5966 elifs overflow).
+		base := 0
+		if st.kind == sIf {
+			base = k
+		}
+		add(c.test, base)
 		for _, b := range c.body {
 			bf, bc := pyStmtCost(b)
-			frames, comps = max(frames, bf+1), max(comps, bc)
+			frames, comps = max(frames, bf+1+base), max(comps, bc)
 		}
 	}
 	return frames, comps
@@ -442,8 +513,12 @@ func (p *pyParser) fieldExpr(f pyField, ctx pyCtx) bool {
 		}
 		if sub.isKw("yield") {
 			sub.yieldExpr(ctx)
+			p.yields++
 		} else {
 			n := sub.starExpressions(ctx)
+			if pyHasYield(n) {
+				p.yields++
+			}
 			if n.kind == nStarred {
 				ok = false
 				return
@@ -455,6 +530,7 @@ func (p *pyParser) fieldExpr(f pyField, ctx pyCtx) bool {
 		}
 	}()
 	p.unverified = append(p.unverified, sub.unverified...)
+	p.yields += sub.yields
 	return ok
 }
 
@@ -750,7 +826,7 @@ func (p *pyParser) compound(ctx pyCtx) *pyStmt {
 			st.exprs = append(st.exprs, p.expression(ctx))
 		}
 		p.expect(":")
-		st.clauses = append(st.clauses, pyClause{word: "def", body: p.block(pyCtx{fn: true})})
+		st.clauses = append(st.clauses, pyClause{word: "def", body: p.block(ctx.inner(true))})
 	case "class":
 		n := p.tok()
 		if n.kind != tkName || pyKeywordsAll[pyKw(n)] {
@@ -774,7 +850,7 @@ func (p *pyParser) compound(ctx pyCtx) *pyStmt {
 			st.exprs = append(st.exprs, call.kids...)
 		}
 		p.expect(":")
-		st.clauses = append(st.clauses, pyClause{word: "class", body: p.block(pyCtx{class: true})})
+		st.clauses = append(st.clauses, pyClause{word: "class", body: p.block(ctx.inner(false))})
 	}
 	st.end = p.lastEnd()
 	return st
@@ -945,8 +1021,14 @@ func (p *pyParser) smallStmt(ctx pyCtx) *pyStmt {
 					break
 				}
 			}
-			if t.text == "nonlocal" && !ctx.fn {
-				p.failAt(t.line, "nonlocal declaration not allowed at module level")
+			if t.text == "nonlocal" {
+				switch {
+				case !ctx.fn && !ctx.class:
+					p.failAt(t.line, "nonlocal declaration not allowed at module level")
+				case !ctx.outerFn:
+					// Only a function's scope around this one can bind it.
+					p.failAt(t.line, "no binding for nonlocal '%s' found", st.bound[0])
+				}
 			}
 			p.unverified = append(p.unverified, pyUnverified{line: t.line, text: strings.TrimSpace(p.src[t.start:p.lastEnd()]), why: fmt.Sprintf("gottp doesn't check where a %s statement may appear", t.text)})
 			return st
@@ -1346,9 +1428,7 @@ func (p *pyParser) yieldExpr(ctx pyCtx) *pyNode {
 	if !ctx.fn {
 		p.failAt(t.line, "'yield' outside function")
 	}
-	if p.compDepth > 0 {
-		p.failAt(t.line, "'yield' inside list comprehension")
-	}
+	// A yield in a comprehension fails in checkCompYield.
 	n := &pyNode{kind: nYield, start: t.start, line: t.line}
 	if p.acceptKw("from") {
 		n.kids = append(n.kids, p.expression(ctx))
@@ -1405,7 +1485,7 @@ func (p *pyParser) lambda(ctx pyCtx) *pyNode {
 	p.expect(":")
 	saved := p.compDepth
 	p.compDepth = 0
-	body := p.expression(pyCtx{fn: true})
+	body := p.expression(pyCtx{fn: true, outerFn: ctx.fn || ctx.outerFn})
 	p.compDepth = saved
 	n.kids = append(n.kids, body)
 	n.end = body.end
@@ -1747,9 +1827,49 @@ func (p *pyParser) comprehension(ctx pyCtx, op string, elt, value *pyNode) *pyNo
 		}
 	}
 	p.checkCompWalrus(ctx, elt, value, targets, iters, ifs)
+	parts := append([]*pyNode{elt, value}, ifs...)
+	if len(iters) > 1 {
+		parts = append(parts, iters[1:]...)
+	}
+	p.checkCompYield(op, parts)
 	n.end = p.lastEnd()
 	return n
 }
+
+// checkCompYield fails a yield in a comprehension's own scope: its
+// element, value, conditions and iterables but the first (which Python
+// evaluates in the scope around it), outside a lambda's body.
+func (p *pyParser) checkCompYield(op string, parts []*pyNode) {
+	what := map[string]string{"list": "list comprehension", "set": "set comprehension", "dict": "dict comprehension", "gen": "generator expression"}[op]
+	for _, n := range parts {
+		if y := pyFindYield(n); y != nil {
+			p.failAt(y.line, "'yield' inside %s", what)
+		}
+	}
+}
+
+// pyFindYield is a yield in n (an f-string's field included), outside
+// a lambda's body, or nil.
+func pyFindYield(n *pyNode) *pyNode {
+	if n == nil {
+		return nil
+	}
+	if n.kind == nYield || n.yields {
+		return n
+	}
+	kids := n.kids
+	if n.kind == nLambda && len(kids) > 0 {
+		kids = kids[:len(kids)-1]
+	}
+	for _, k := range kids {
+		if y := pyFindYield(k); y != nil {
+			return y
+		}
+	}
+	return nil
+}
+
+func pyHasYield(n *pyNode) bool { return pyFindYield(n) != nil }
 
 // checkCompWalrus fails a := in a comprehension where Python's compile
 // does: in an iterable (even in a lambda there), rebinding an iteration
@@ -1825,6 +1945,7 @@ func (p *pyParser) atom(ctx pyCtx) *pyNode {
 	case tkString:
 		n := &pyNode{kind: nStr, start: t.start, line: t.line}
 		sawBytes, sawStr := false, false
+		yields := p.yields
 		for p.tok().kind == tkString {
 			s := p.tok()
 			prefix := strings.ToLower(s.text[:strings.IndexAny(s.text, `"'`)])
@@ -1852,6 +1973,7 @@ func (p *pyParser) atom(ctx pyCtx) *pyNode {
 			panic(errPyParse{&mixedBytesError{shorten(strings.TrimSpace(p.src[p.stmtStart:p.lastEnd()]), 60)}})
 		}
 		n.bytes = sawBytes
+		n.yields = p.yields > yields
 		n.end = p.lastEnd()
 		return n
 	case tkOp:
