@@ -196,17 +196,33 @@ test('#922.1: a "+1" header over rows of numbers is loud, as "-1" is: no capture
 
 // ------------------------------------------------ #922 item 2: rules under a numbered header
 
-for (const [what, rule] of [
-    ['a "|---|" rule whose joints stand elsewhere', '|---|---|---|'],
-    ['an aligned "|:--|" rule of other widths', '|:-|:-:|-:|'],
-    ['a "|===|" rule', '|========|========|========|'],
-]) {
-    test(`#922.2: a numbered header over ${what} is the header`, withEngine(async (t, bridge) => {
+// A rule lined up with the header's "|" heads it, "|---|" or "|===|".
+const ALIGNED = (row, ch) => row.replace(/[^|]/g, ch);
+for (const [what, ch] of [['"|---|"', '-'], ['"|===|"', '=']]) {
+    test(`#922.2: a numbered header over a ${what} rule lined up with its "|" is the header`, withEngine(async (t, bridge) => {
         const head = ['1', '2', '3'];
+        const rule = ALIGNED(R(head), ch);
         const samples = [sample('s', [R(head), rule, R(['up', 'dn', 'up']), R(['dn', 'up', 'up'])])];
         const rec = (a, b, c) => ({ n_1: a, n_2: b, n_3: c });
         const tpl = await expectRead(bridge, samples, [rec('up', 'dn', 'up'), rec('dn', 'up', 'up')], head);
         await expectUnseen(bridge, tpl, [R(head), rule, R(['dn', 'dn', 'dn']), R(['4', '5', '6'])], { 3: rec('dn', 'dn', 'dn') }, head);
+    }));
+}
+
+// A rule whose "|" stand elsewhere than the row's (one per "|" of the
+// row): the row heads, but it may as well be a first record over a rule
+// drawn by hand, so its rows are in doubt and gate 1 fails (owner
+// decision, PR #961). A real numbered-header table so drawn fails too.
+for (const [what, rule] of [
+    ['a "|---|" rule whose joints stand elsewhere', '|---|---|---|'],
+    ['a "|:--|" rule of other widths', '|:-|:-:|-:|'],
+    ['a "|===|" rule of other widths', '|========|========|========|'],
+]) {
+    test(`#922.2: a numbered header over ${what} heads, and its rows fail gate 1 (position-doubt)`, withEngine(async (t, bridge) => {
+        const head = ['1', '2', '3'];
+        const samples = [sample('s', [R(head), rule, R(['up', 'dn', 'up']), R(['dn', 'up', 'up'])])];
+        const { tpl } = await expectLoud(bridge, samples, 'position-doubt');
+        assert.match(tpl, /n_1/, tpl);
     }));
 }
 
@@ -227,7 +243,8 @@ test('#922.2: a "+" cell is no joint: "| +1 | 2 |" over a rule of three columns 
 }));
 
 // "+" and decimal headers (#922 item 1) over each rule #922 item 2 takes
-// (r961a S1), the short "|=|=|" too: one joint per "|" of the row.
+// (r961a S1), the short "|=|=|" too: one joint per "|" of the row. Over a
+// rule lined up with the row they read; over any other, gate 1 fails.
 const RULES = n => [
     ['an unaligned "|---|" rule', '|' + '---|'.repeat(n)],
     ['a "|:-:|" rule', '|' + ':-:|'.repeat(n)],
@@ -241,9 +258,10 @@ for (const [head, names] of [
     [['0.5', '+2', '3'], ['n_0_5', 'plus_2', 'n_3']],
     [['+1', '2.5'], ['plus_1', 'n_2_5']],
 ]) {
-    for (const [what, rule] of RULES(head.length)) {
-        test(`#922.1+2: "${R(head).trim()}" over ${what} is the header`, withEngine(async (t, bridge) => {
-            const words = [['up', 'dn', 'up'], ['dn', 'up', 'dn']].map(w => w.slice(0, head.length));
+    const words = [['up', 'dn', 'up'], ['dn', 'up', 'dn']].map(w => w.slice(0, head.length));
+    for (const ch of ['-', '=']) {
+        test(`#922.1+2: "${R(head).trim()}" over a lined-up "${ch}" rule is the header`, withEngine(async (t, bridge) => {
+            const rule = ALIGNED(R(head), ch);
             const samples = [sample('s', [R(head), rule, R(words[0]), R(words[1])])];
             const rec = w => Object.fromEntries(names.map((k, i) => [k, w[i]]));
             const tpl = await expectRead(bridge, samples, words.map(rec), head);
@@ -251,6 +269,28 @@ for (const [head, names] of [
             await expectUnseen(bridge, tpl, [R(head), rule, R(un)], { 3: rec(un) }, head);
         }));
     }
+    for (const [what, rule] of RULES(head.length)) {
+        test(`#922.1+2: "${R(head).trim()}" over ${what} heads, and its rows fail gate 1 (position-doubt)`, withEngine(async (t, bridge) => {
+            const samples = [sample('s', [R(head), rule, R(words[0]), R(words[1])])];
+            const { tpl } = await expectLoud(bridge, samples, 'position-doubt');
+            assert.match(tpl, new RegExp(names[0]), tpl);
+        }));
+    }
+}
+
+// r961a's gen961 tables (seeds 961 and 31337) labelled header-less: a
+// numbered first row over an unaligned rule, rows of words under it. Base
+// read the row as a record; a header reading would be as silent. Both
+// readings are possible, so gate 1 fails.
+for (const [what, lines] of [
+    ['seed 961 pipe-0132', ['| -1         | 2    | 2.5        | 4G   |', '| +1         | +4.6 | +9.1       | -8.2 |', '|=====|=====|-|---|', '| up         | 1/1  | up         | +4.8 |', '| 192.0.2.40 | n/a  | 192.0.2.14 | up   |']],
+    ['seed 961 pipe-0241', ['| -1         | -2 |', '| ok         | 90 |', '|---|------------|', '| 2.9        | up |', '| up         | 4G |', '| 192.0.2.51 | 9G |']],
+    ['seed 961 pipe-0052', ['| 1G   | -1.5 | 2.5 | 4   |', '| +5.9 | ok   | up  | +1  |', '|------------|-|---|=====|', '| up   | 3G   | -7  | n/a |']],
+    ['seed 31337 pipe-0242', ['| -0.5 | 2G    |', '|-|---|', '| up   | rtr-a |', '| eth5 | -9    |', '| ok   | 7.6   |']],
+]) {
+    test(`#922.2 (r961a ${what}): a numbered row over an unaligned rule fails gate 1 (position-doubt)`, withEngine(async (t, bridge) => {
+        await expectLoud(bridge, [sample('s', lines)], 'position-doubt');
+    }));
 }
 
 // ------------------------------------------------ known limits

@@ -287,7 +287,8 @@
     // 56: "+1" and "-1.5" cells are number cells of a "|"
     //    numbered header ("plus_1", "minus_1_5"); a numbered header over
     //    a "|===|" rule, or a "|---|" rule with a joint per "|" of the row
-    //    wherever its joints stand, heads (#922 items 1, 2). Lines of a
+    //    wherever its joints stand, heads (#922 items 1, 2); over a rule
+    //    whose joints are not the row's, its rows are in doubt. Lines of a
     //    table that each read another line's rows are in doubt (#916).
     //    A rule's joints count against the row's "|" only, never a "+"
     //    in a cell.
@@ -5235,7 +5236,14 @@
                     while (segs[m + 1] && segs[m + 1].n === s.n) m++;
                     const last = segs[m].rows[segs[m].rows.length - 1];
                     const between = block.slice(s.rows.length + 1, block.indexOf(last)).filter(L => !L.pipeRow);
-                    return between.some(L => L.raw.trim() === rule.raw.trim()) ? 'loud' : 'head';
+                    if (between.some(L => L.raw.trim() === rule.raw.trim())) return 'loud';
+                    // (Over a rule whose joints stand elsewhere than the
+                    // row's "|", the row may as well be a first record
+                    // over a rule drawn by hand: "| -0.5 | 2G |" over
+                    // "|-|---|". It heads, and its rows are in doubt, so
+                    // neither reading passes gate 1 (owner decision,
+                    // #922 item 2, PR #961).)
+                    return joints(rule) === top.pipeRow.layout ? 'head' : 'unaligned';
                 })();
                 if (numbered === 'loud') {
                     block.forEach(L => {
@@ -5266,7 +5274,7 @@
                     segs.forEach((s, k) => {
                         if (k === 0 && numbered) {
                             s.rows.forEach(L => role.set(L, 'header'));
-                            table = { n: s.n, header: s.rows.slice(), rows: [], numbered: true };
+                            table = { n: s.n, header: s.rows.slice(), rows: [], numbered: true, unaligned: numbered === 'unaligned' };
                             found.push(table);
                             return;
                         }
@@ -5871,6 +5879,9 @@
         });
         g.lines = [...byShape.values()];
         if (g.lines.length > 1) g.lines.forEach(markStart);
+        // (Rows under a numbered header over an unaligned rule are in
+        // doubt: pipeTables, #922 item 2.)
+        if (ctx.doubts) t.instances.filter(it => it.unaligned).forEach(it => it.rows.forEach(L => ctx.doubts.push({ L, g })));
         // (A table scoped by its header, #920: pipeScopes.)
         if (t.instances[0].scope) g.scope = { set: t.instances[0].scope, key: t.instances[0].key };
         return g;
