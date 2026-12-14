@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.0
-	github.com/roc-ops/gottp v0.5.4
+	github.com/roc-ops/gottp v0.5.5
 	gopkg.in/yaml.v3 v3.0.1
 )
 
