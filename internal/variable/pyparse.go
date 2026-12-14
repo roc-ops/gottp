@@ -92,14 +92,24 @@ type pyClause struct {
 }
 
 // pyCtx is where a statement is: in a function, in a loop, in a class
-// body; outerFn: a scope around this one is a function's.
+// body; outerFn: a scope around this one is a function's; outerClass: a
+// scope around this one is a class's (which binds __class__ and
+// __classdict__ for the scopes in it).
 type pyCtx struct {
-	fn, loop, class, outerFn bool
+	fn, loop, class, outerFn, outerClass bool
 }
 
 // inner is the context of a def's (fn) or class's body in ctx.
 func (ctx pyCtx) inner(fn bool) pyCtx {
-	return pyCtx{fn: fn, class: !fn, outerFn: ctx.fn || ctx.outerFn}
+	return pyCtx{fn: fn, class: !fn, outerFn: ctx.fn || ctx.outerFn, outerClass: ctx.class || ctx.outerClass}
+}
+
+// pyAwait is an await, or a list, set or dict comprehension with one in
+// its own scope, whose scope isn't known yet: the comprehension, lambda
+// or statement around it decides (resolveAwaits, flushAwaits).
+type pyAwait struct {
+	pos, line int
+	comp      bool // a comprehension, not an await
 }
 
 // pyUnverified is a statement gottp can't tell Python compiles.
@@ -117,6 +127,7 @@ type pyParser struct {
 	compDepth  int
 	stmtStart  int // the start of the statement being parsed
 	yields     int // the f-string fields with a yield parsed
+	awaits     []pyAwait
 	// depth counts the expressions being parsed, nested: past
 	// pyMaxParseDepth, parsing stops (errPyTooDeep).
 	depth int
@@ -259,6 +270,7 @@ func pyParse(src string) (stmts []*pyStmt, unverified []pyUnverified, err error)
 			continue
 		}
 		stmts = append(stmts, p.statement(pyCtx{})...)
+		p.flushAwaits(0, false)
 	}
 	p.checkFuture(stmts)
 	p.checkBlocks(stmts, 0)
@@ -490,7 +502,7 @@ func pyStmtDepth(st *pyStmt) int {
 }
 
 // pyParseExpr parses text, an f-string replacement field's expression.
-func (p *pyParser) fieldExpr(f pyField, ctx pyCtx) bool {
+func (p *pyParser) fieldExpr(f pyField, ctx pyCtx, s pyTok) bool {
 	toks, err := pyTokenize("(" + f.text + ")")
 	if err != nil {
 		return false
@@ -531,6 +543,13 @@ func (p *pyParser) fieldExpr(f pyField, ctx pyCtx) bool {
 	}()
 	p.unverified = append(p.unverified, sub.unverified...)
 	p.yields += sub.yields
+	if ok {
+		// The field's awaits are decided at the f-string, as the
+		// awaits of the scope around it.
+		for _, a := range sub.awaits {
+			p.awaits = append(p.awaits, pyAwait{pos: s.start, line: s.line, comp: a.comp})
+		}
+	}
 	return ok
 }
 
@@ -640,7 +659,9 @@ func (p *pyParser) unknownStmt(word string) *pyStmt {
 func (p *pyParser) block(ctx pyCtx) []*pyStmt {
 	if p.tok().kind != tkNewline {
 		// A body on the header's line.
-		return p.simpleStmts(ctx)
+		out := p.simpleStmts(ctx)
+		p.flushAwaits(0, ctx.fn)
+		return out
 	}
 	line := p.tok().line
 	p.p++
@@ -655,6 +676,7 @@ func (p *pyParser) block(ctx pyCtx) []*pyStmt {
 			continue
 		}
 		out = append(out, p.statement(ctx)...)
+		p.flushAwaits(0, ctx.fn)
 	}
 	if p.tok().kind == tkDedent {
 		p.p++
@@ -1022,12 +1044,16 @@ func (p *pyParser) smallStmt(ctx pyCtx) *pyStmt {
 				}
 			}
 			if t.text == "nonlocal" {
-				switch {
-				case !ctx.fn && !ctx.class:
+				if !ctx.fn && !ctx.class {
 					p.failAt(t.line, "nonlocal declaration not allowed at module level")
-				case !ctx.outerFn:
-					// Only a function's scope around this one can bind it.
-					p.failAt(t.line, "no binding for nonlocal '%s' found", st.bound[0])
+				}
+				for _, name := range st.bound {
+					// Only a function's scope around this one can bind
+					// a name, but a class's binds __class__ and
+					// __classdict__ for the scopes in it.
+					if !ctx.outerFn && !(ctx.outerClass && (name == "__class__" || name == "__classdict__")) {
+						p.failAt(t.line, "no binding for nonlocal '%s' found", name)
+					}
 				}
 			}
 			p.unverified = append(p.unverified, pyUnverified{line: t.line, text: strings.TrimSpace(p.src[t.start:p.lastEnd()]), why: fmt.Sprintf("gottp doesn't check where a %s statement may appear", t.text)})
@@ -1485,8 +1511,11 @@ func (p *pyParser) lambda(ctx pyCtx) *pyNode {
 	p.expect(":")
 	saved := p.compDepth
 	p.compDepth = 0
-	body := p.expression(pyCtx{fn: true, outerFn: ctx.fn || ctx.outerFn})
+	awaits := len(p.awaits)
+	body := p.expression(pyCtx{fn: true, outerFn: ctx.fn || ctx.outerFn, outerClass: ctx.class || ctx.outerClass})
 	p.compDepth = saved
+	// A lambda is never async.
+	p.flushAwaits(awaits, true)
 	n.kids = append(n.kids, body)
 	n.end = body.end
 	return n
@@ -1634,10 +1663,16 @@ func (p *pyParser) factor(ctx pyCtx) *pyNode {
 func (p *pyParser) power(ctx pyCtx) *pyNode {
 	var base *pyNode
 	if p.isKw("await") {
+		// Valid in a generator expression's own scope (an async
+		// generator) only: gottp parses no async def.
 		t := p.tok()
-		p.failAt(t.line, "'await' outside function")
+		p.p++
+		v := p.primary(ctx)
+		base = &pyNode{kind: nAwait, kids: []*pyNode{v}, start: t.start, end: v.end, line: t.line}
+		p.awaits = append(p.awaits, pyAwait{pos: t.start, line: t.line})
+	} else {
+		base = p.primary(ctx)
 	}
-	base = p.primary(ctx)
 	if p.accept("**") {
 		exp := p.factor(ctx)
 		return &pyNode{kind: nBinOp, op: "**", kids: []*pyNode{base, exp}, start: base.start, end: exp.end, line: base.line}
@@ -1828,17 +1863,59 @@ func (p *pyParser) comprehension(ctx pyCtx, op string, elt, value *pyNode) *pyNo
 	}
 	p.checkCompWalrus(ctx, elt, value, targets, iters, ifs)
 	parts := append([]*pyNode{elt, value}, ifs...)
+	parts = append(parts, targets...)
 	if len(iters) > 1 {
 		parts = append(parts, iters[1:]...)
 	}
 	p.checkCompYield(op, parts)
 	n.end = p.lastEnd()
+	p.resolveAwaits(n, op, iters[0])
 	return n
 }
 
+// resolveAwaits settles the awaits in comprehension n's own scope (all
+// of it but its first iterable, which is in the scope around it): a
+// generator expression with one is an async generator, valid anywhere;
+// a list, set or dict comprehension with one is async, which Python
+// 3.12 allows only in an async function or in a comprehension's scope,
+// so it is decided as an await of the scope around it.
+func (p *pyParser) resolveAwaits(n *pyNode, op string, first *pyNode) {
+	kept := p.awaits[:0]
+	own := false
+	for _, a := range p.awaits {
+		if a.pos >= n.start && (a.pos < first.start || a.pos >= first.end) {
+			own = true
+			continue
+		}
+		kept = append(kept, a)
+	}
+	p.awaits = kept
+	if own && op != "gen" {
+		p.awaits = append(p.awaits, pyAwait{pos: n.start, line: n.line, comp: true})
+	}
+}
+
+// flushAwaits fails the awaits found since the first from: their scope
+// is a function or the module, not an async function.
+func (p *pyParser) flushAwaits(from int, fn bool) {
+	if len(p.awaits) <= from {
+		return
+	}
+	a := p.awaits[from]
+	switch {
+	case a.comp:
+		p.failAt(a.line, "asynchronous comprehension outside of an asynchronous function")
+	case fn:
+		p.failAt(a.line, "'await' outside async function")
+	default:
+		p.failAt(a.line, "'await' outside function")
+	}
+}
+
 // checkCompYield fails a yield in a comprehension's own scope: its
-// element, value, conditions and iterables but the first (which Python
-// evaluates in the scope around it), outside a lambda's body.
+// element, value, conditions, targets (the first's too) and iterables
+// but the first (which Python evaluates in the scope around it),
+// outside a lambda's body.
 func (p *pyParser) checkCompYield(op string, parts []*pyNode) {
 	what := map[string]string{"list": "list comprehension", "set": "set comprehension", "dict": "dict comprehension", "gen": "generator expression"}[op]
 	for _, n := range parts {
@@ -1957,7 +2034,7 @@ func (p *pyParser) atom(ctx pyCtx) *pyNode {
 			if strings.Contains(prefix, "f") {
 				n.kind = nFString
 				for _, f := range s.fields {
-					if f.unchecked || !p.fieldExpr(f, ctx) {
+					if f.unchecked || !p.fieldExpr(f, ctx, s) {
 						p.unverified = append(p.unverified, pyUnverified{line: f.line, text: strings.TrimSpace(s.text), why: fmt.Sprintf("gottp can't check the f-string field {%s}", f.text)})
 					}
 				}
