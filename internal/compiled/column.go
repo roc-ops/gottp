@@ -296,6 +296,138 @@ func partialHeader(line string, words []headerWord) bool {
 	return named > 0 && all > 1
 }
 
+// columnLayout is where the words of a group's header line, and of the
+// lines read under it, start and end (display columns): the layout of the
+// header line's table (#910). A table's rows set the same edges over and
+// over (left-aligned values share a start, right-aligned ones an end);
+// another table's header line, below a blank line, sets new ones. Header
+// positions and spacing only, never cell text (ADR 0007).
+type columnLayout struct {
+	cells []colSpan
+	// starts and ends hold, for each cell, the edges of the words read
+	// in that cell alone; ostarts and oends those of words in no cell.
+	starts, ends   []map[int]bool
+	ostarts, oends map[int]bool
+	rows           int  // lines read under the header line
+	blank          bool // the line before was blank
+}
+
+func newColumnLayout(words []headerWord) *columnLayout {
+	if words == nil {
+		return nil
+	}
+	l := &columnLayout{ostarts: map[int]bool{}, oends: map[int]bool{}}
+	for _, w := range words {
+		l.cells = append(l.cells, w.span)
+		l.starts = append(l.starts, map[int]bool{w.span.start: true})
+		l.ends = append(l.ends, map[int]bool{w.span.end: true})
+	}
+	return l
+}
+
+// lineWords returns the spans of line's words (display columns).
+func lineWords(line string) []colSpan {
+	rs := []rune(expandTabs(line))
+	var ws []colSpan
+	for i := 0; i < len(rs); {
+		if rs[i] == ' ' {
+			i++
+			continue
+		}
+		j := i
+		for j < len(rs) && rs[j] != ' ' {
+			j++
+		}
+		ws = append(ws, colSpan{i, j})
+		i = j
+	}
+	return ws
+}
+
+// cell returns how many cells w overlaps and the last one.
+func (l *columnLayout) cell(w colSpan) (n, c int) {
+	c = -1
+	for i, cs := range l.cells {
+		if w.overlap(cs) > 0 {
+			n, c = n+1, i
+		}
+	}
+	return n, c
+}
+
+// endsScope reports whether line, which holds no header set of the group,
+// ends the scope of the group's header line: another table's header line,
+// by where its words sit. A line that doesn't is read into the layout.
+//
+// A word fits when it sits in one cell and starts or ends where a word
+// read in that cell did, or lies within the cell, or spans it; or when it
+// sits in no cell, apart (two spaces each side), and starts or ends where
+// a word in no cell did. A word in one cell or apart that doesn't fit
+// misfits. A word in more than one cell says nothing, nor does a word one
+// space after a word that overflows its cell or isn't in one cell alone
+// (pushed right), or that shares the cell of the word before (a phrase).
+//
+// Only once a line has been read under the header line: the first line
+// after a blank line ends the scope when one word misfits; any other line
+// when at least two do and they outnumber the words that fit.
+func (l *columnLayout) endsScope(line string) bool {
+	if l == nil {
+		return false
+	}
+	ws := lineWords(line)
+	if len(ws) == 0 {
+		l.blank = true
+		return false
+	}
+	afterBlank := l.blank
+	l.blank = false
+	fit, mis := 0, 0
+	for k, w := range ws {
+		n, c := l.cell(w)
+		if k > 0 && w.start-ws[k-1].end == 1 {
+			pn, pc := l.cell(ws[k-1])
+			if pn != 1 || ws[k-1].end > l.cells[pc].end || (n > 0 && w.overlap(l.cells[pc]) > 0) {
+				continue
+			}
+		}
+		switch n {
+		case 0:
+			apart := (k == 0 || w.start-ws[k-1].end >= 2) &&
+				(k == len(ws)-1 || ws[k+1].start-w.end >= 2)
+			if !apart {
+				continue
+			}
+			if l.ostarts[w.start] || l.oends[w.end] {
+				fit++
+			} else {
+				mis++
+			}
+		case 1:
+			cs := l.cells[c]
+			if l.starts[c][w.start] || l.ends[c][w.end] ||
+				(w.start >= cs.start && w.end <= cs.end) ||
+				(w.start <= cs.start && w.end >= cs.end) {
+				fit++
+			} else {
+				mis++
+			}
+		}
+	}
+	if (afterBlank && l.rows > 0 && mis >= 1) || (l.rows > 1 && mis >= 2 && mis > fit) {
+		return true
+	}
+	l.rows++
+	for _, w := range ws {
+		switch n, c := l.cell(w); n {
+		case 0:
+			l.ostarts[w.start], l.oends[w.end] = true, true
+		case 1:
+			l.starts[c][w.start], l.ends[c][w.end] = true, true
+		}
+	}
+	return false
+}
+
 // columnIndex is one input's header lines for one header set: built once
 // per input, in one pass over its lines.
 type columnIndex struct {
@@ -391,7 +523,8 @@ type groupColumns struct {
 	keys []string
 	idxs []*columnIndex
 	// ends holds, in order, the lines that end the scope of the group's
-	// header line above them (partialHeader); nil when none does.
+	// header line above them (partialHeader, columnLayout.endsScope); nil
+	// when none does.
 	ends []int
 }
 
@@ -441,6 +574,7 @@ func (in *inputLines) groupColumns(group *compiler.CompiledGroup) *groupColumns 
 		// One pass for the lines ending a header line's scope: each line
 		// below a header line is read against that header line's words.
 		var words []headerWord
+		var lay *columnLayout
 		readings := make([]*headerCells, len(gc.idxs))
 		for i, line := range in.lines {
 			full := false
@@ -451,7 +585,8 @@ func (in *inputLines) groupColumns(group *compiler.CompiledGroup) *groupColumns 
 			line = strings.TrimRight(line, "\r")
 			if full {
 				words = headerWords(line, readings)
-			} else if words != nil && partialHeader(line, words) {
+				lay = newColumnLayout(words)
+			} else if words != nil && (partialHeader(line, words) || lay.endsScope(line)) {
 				gc.ends = append(gc.ends, i)
 			}
 		}
@@ -513,10 +648,12 @@ type columnTracker struct {
 	// here holds, for the current line, whether it is a header line of
 	// each set.
 	here []*headerCells
-	// words are the group's header line's words (headerWords); end is
-	// whether the current line ends its scope (partialHeader).
+	// words are the group's header line's words (headerWords) and lay its
+	// table's layout; end is whether the current line ends its scope
+	// (partialHeader, columnLayout.endsScope).
 	words []headerWord
 	end   bool
+	lay   *columnLayout
 }
 
 func newColumnTracker(patterns []*pattern.CompiledPattern) *columnTracker {
@@ -558,8 +695,9 @@ func (t *columnTracker) read(line string) {
 	t.end = false
 	if full {
 		t.words = headerWords(line, t.here)
+		t.lay = newColumnLayout(t.words)
 	} else if t.words != nil {
-		t.end = partialHeader(line, t.words)
+		t.end = partialHeader(line, t.words) || t.lay.endsScope(line)
 	}
 }
 

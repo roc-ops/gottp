@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- **`column()`: a second table whose header shares only an unchecked word with the first one was read against the first header** ([#910](https://github.com/roc-ops/gottp/issues/910), ADR 0007). In outputs such as `show interfaces counters errors` (`Port  Align-Err  FCS-Err ...`, a blank line, then `Port  Single-Col  Multi-Col ...`), the second header line was read as a record and its rows gave silent wrong values. The header line and the rows read under it now set a layout, where their words start and end; the first line after a blank line ends the header line's scope when one of its words sits off that layout, and any other line when at least two of its words do and they outnumber the ones that fit. That line and the rows below it are unmatched lines (loud) until the next header line. Positions and spacing only, never text. Not caught: a header whose words all land on edges the first table set, one with no row read above it, and, with no blank line before it, one with too few words off the layout; those rows are read as before. Templates without `column()` are unchanged, and no output of the 760 ntc samples changes.
+
 ## [v0.5.4] - 2026-12-13
 
 Generate fixes for silent wrong values in tables, with `generate-core/50`. Same-width `|` tables are tied to their headers by structure, and gate 1 fails where structure can't tell them apart. `|` header rows of units, slots, signs and stacked numbers are no longer read as data. In fixed-width tables, a multi-word cell is read as one cell only where its column's position proves it. A row another line reads a column off is now in doubt. `column()` ends a header's scope at a later table that shares a column, and keeps a group's first record when it has several start lines. Generate writes `notequal` for a table header cell under allowlist v6. Some templates that passed gate 1 now fail it on their samples, where a misread was possible.
