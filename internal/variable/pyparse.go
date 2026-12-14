@@ -128,6 +128,9 @@ type pyParser struct {
 	stmtStart  int // the start of the statement being parsed
 	yields     int // the f-string fields with a yield parsed
 	awaits     []pyAwait
+	// noAwait: parsing a function's variable annotation, which Python
+	// never evaluates, so it doesn't check the awaits in it.
+	noAwait bool
 	// depth counts the expressions being parsed, nested: past
 	// pyMaxParseDepth, parsing stops (errPyTooDeep).
 	depth int
@@ -507,7 +510,7 @@ func (p *pyParser) fieldExpr(f pyField, ctx pyCtx, s pyTok) bool {
 	if err != nil {
 		return false
 	}
-	sub := &pyParser{src: "(" + f.text + ")", toks: toks, depth: p.depth}
+	sub := &pyParser{src: "(" + f.text + ")", toks: toks, depth: p.depth, noAwait: p.noAwait}
 	ok := true
 	func() {
 		defer func() {
@@ -1200,7 +1203,10 @@ func (p *pyParser) smallStmt(ctx pyCtx) *pyStmt {
 		st.kind = sAnn
 		p.checkTarget(first, "ann")
 		p.p++
+		saved := p.noAwait
+		p.noAwait = saved || ctx.fn
 		st.exprs = append(st.exprs, p.expression(ctx))
+		p.noAwait = saved
 		if p.accept("=") {
 			if p.isKw("yield") {
 				st.value = p.yieldExpr(ctx)
@@ -1669,7 +1675,9 @@ func (p *pyParser) power(ctx pyCtx) *pyNode {
 		p.p++
 		v := p.primary(ctx)
 		base = &pyNode{kind: nAwait, kids: []*pyNode{v}, start: t.start, end: v.end, line: t.line}
-		p.awaits = append(p.awaits, pyAwait{pos: t.start, line: t.line})
+		if !p.noAwait {
+			p.awaits = append(p.awaits, pyAwait{pos: t.start, line: t.line})
+		}
 	} else {
 		base = p.primary(ctx)
 	}
