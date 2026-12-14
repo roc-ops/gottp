@@ -3,6 +3,7 @@ package compiled
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -217,36 +218,71 @@ type yangLists struct {
 // then not decided from them (yang.RecordOptions.Shared, #931).
 func (r *Runtime) sharedNode(g *compiler.CompiledGroup) bool {
 	ls := r.yangListsOf()
-	return ls.shared[g] || ls.outputsChange || itemizes(g) || r.compiled != nil && r.compiled.ResultsMethod != "per_input" && len(r.datumNames) > 1
+	return ls.shared[g] || ls.outputsChange || r.itemizes(g) || r.compiled != nil && r.compiled.ResultsMethod != "per_input" && len(r.datumNames) > 1
 }
 
 // itemizes reports whether the group may itemize its records: an
 // itemized record isn't an instance of the group's node (r951c). A chain
 // is taken as one that may: its functions may come from a parse's vars.
-func itemizes(g *compiler.CompiledGroup) bool {
+func (r *Runtime) itemizes(g *compiler.CompiledGroup) bool {
 	if g == nil {
 		return false
 	}
-	calls, chain := itemizeCalls(g)
+	calls, chain := itemizeCalls(g, r.mayBeVar)
 	return chain || len(calls) > 0
+}
+
+// bareNameRe matches a functions value that is one bare name, which a
+// group's record() may save as a variable while the parse runs.
+var bareNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// mayBeVar reports whether a group's chain or functions value v may name
+// a variable when the group's pipeline is built (addChain looks the whole
+// value up in the vars it is built with, as ResolveGroupChain does): a
+// variable of the template, of its compile or of the parse. With the
+// parse's own group functions the pipeline is built from the datum's
+// vars when the group first runs (pipelineFor), which a group's record()
+// may have added to, so any bare name may then name one (r951e).
+func (r *Runtime) mayBeVar(v string) bool {
+	if bareNameRe.MatchString(v) && r.runtimeFunctions != nil && len(r.runtimeFunctions.Group) > 0 {
+		return true
+	}
+	for _, m := range []map[string]interface{}{r.parseVars, r.parseOptVars, r.parseLateVars} {
+		if _, ok := m[v]; ok {
+			return true
+		}
+	}
+	if r.compiled != nil {
+		if _, ok := r.compiled.Vars[v]; ok {
+			return true
+		}
+		if _, ok := r.compiled.CompileVars[v]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // itemizeCalls returns g's itemize calls, from its itemize attribute and
 // its functions, as the group's pipeline reads them (buildPipeline,
-// addChain); chain reports that g has a chain, whose functions are known
-// only when it runs.
-func itemizeCalls(g *compiler.CompiledGroup) (calls []*call.Call, chain bool) {
+// addChain); chain reports that g has a chain, or functions that mayBeVar
+// takes as a variable's name, whose functions are known only when it runs
+// (r951e).
+func itemizeCalls(g *compiler.CompiledGroup, mayBeVar func(string) bool) (calls []*call.Call, chain bool) {
 	if g.Chain != "" {
+		return nil, true
+	}
+	fns := g.Functions
+	if fns == "" {
+		fns = g.Attributes["functions"]
+	}
+	if fns != "" && mayBeVar(fns) {
 		return nil, true
 	}
 	if v, ok := g.Attributes["itemize"]; ok {
 		if c, err := call.Parse("itemize(" + v + ")"); err == nil {
 			calls = append(calls, c)
 		}
-	}
-	fns := g.Functions
-	if fns == "" {
-		fns = g.Attributes["functions"]
 	}
 	for _, part := range call.Split(fns) {
 		if c, err := call.Parse(part); err == nil && c.Name == "itemize" {
@@ -256,11 +292,21 @@ func itemizeCalls(g *compiler.CompiledGroup) (calls []*call.Call, chain bool) {
 	return calls, false
 }
 
-// pathWriters returns the paths, from the results' root, that the
-// template saves at other than its groups' own paths: each itemize path
-// (itemizeToPath) and each <vars name> path (storeVarsWithName); anywhere
-// reports a chain, which may itemize to any path (#931, r951d).
-func pathWriters(c *compiler.CompiledTemplate) (paths [][]string, anywhere bool) {
+// pathWriter is a path, from the results' root, that the template saves
+// at other than its groups' own paths (pathWriters). vars marks a <vars
+// name> path, which saves keys, the names of its vars, at the path.
+type pathWriter struct {
+	path []string
+	vars bool
+	keys []string
+}
+
+// pathWriters returns the paths the template saves at other than its
+// groups' own paths: each itemize path (itemizeToPath) and each <vars
+// name> path (storeVarsWithName); anywhere reports a chain, or functions
+// that may name a variable, which may itemize to any path (#931, r951d,
+// r951e).
+func (r *Runtime) pathWriters() (writers []pathWriter, anywhere bool) {
 	split := func(p string) []string {
 		segs := strings.Split(p, ".")
 		for i := range segs {
@@ -270,7 +316,7 @@ func pathWriters(c *compiler.CompiledTemplate) (paths [][]string, anywhere bool)
 	}
 	var visit func(g *compiler.CompiledGroup)
 	visit = func(g *compiler.CompiledGroup) {
-		calls, chain := itemizeCalls(g)
+		calls, chain := itemizeCalls(g, r.mayBeVar)
 		if chain {
 			anywhere = true
 		}
@@ -281,22 +327,26 @@ func pathWriters(c *compiler.CompiledTemplate) (paths [][]string, anywhere bool)
 				continue
 			}
 			if p := call.Str(bound["path"]); p != "" {
-				paths = append(paths, split(p))
+				writers = append(writers, pathWriter{path: split(p)})
 			}
 		}
 		for _, ch := range g.Groups {
 			visit(ch)
 		}
 	}
-	for _, g := range c.Groups {
+	for _, g := range r.compiled.Groups {
 		visit(g)
 	}
-	for _, vw := range c.VarsWithName {
+	for _, vw := range r.compiled.VarsWithName {
 		if vw.Name != "" && len(vw.Vars) > 0 {
-			paths = append(paths, split(vw.Name))
+			w := pathWriter{path: split(vw.Name), vars: true}
+			for k := range vw.Vars {
+				w.keys = append(w.keys, k)
+			}
+			writers = append(writers, w)
 		}
 	}
-	return paths, anywhere
+	return writers, anywhere
 }
 
 // yangListsOf returns the YANG lists of the template's groups.
@@ -362,7 +412,7 @@ func (r *Runtime) yangListsOf() *yangLists {
 	for _, g := range r.compiled.Groups {
 		visit(g, true, false)
 	}
-	writers, anywhere := pathWriters(r.compiled)
+	writers, anywhere := r.pathWriters()
 	ls.shared = sharedNodes(r.compiled.Groups, writers, anywhere)
 	for _, o := range r.compiled.Outputs {
 		if strings.TrimSpace(o.Macro) != "" || strings.TrimSpace(o.Functions) != "" {
@@ -385,13 +435,15 @@ func (r *Runtime) yangListsOf() *yangLists {
 // node such a group's path may reach. A group below b counts only when
 // its keys are b's own, as an unnamed child's are. writers are the paths
 // the template saves at other than its groups' own (pathWriters): one at
-// the node, above it or below it marks it shared; anywhere marks every
-// bound group.
-func sharedNodes(tops []*compiler.CompiledGroup, writers [][]string, anywhere bool) map[*compiler.CompiledGroup]bool {
+// the node, above it or below it marks it shared, though a <vars name>
+// path above it only when one of its vars is named as the node's next key
+// or the path is dynamic (r951e); anywhere marks every bound group.
+func sharedNodes(tops []*compiler.CompiledGroup, writers []pathWriter, anywhere bool) map[*compiler.CompiledGroup]bool {
 	type placed struct {
 		g     *compiler.CompiledGroup
 		path  []string
 		below map[*compiler.CompiledGroup]bool
+		w     *pathWriter
 	}
 	var all []*placed
 	var visit func(g *compiler.CompiledGroup, parent []string, top bool, above []*placed)
@@ -433,8 +485,9 @@ func sharedNodes(tops []*compiler.CompiledGroup, writers [][]string, anywhere bo
 	// A path another route saves at (pathWriters) is a writer of no
 	// group: nothing is below it, and it is below no group, as its path
 	// starts at the results' root.
-	for _, w := range writers {
-		all = append(all, &placed{path: w, below: map[*compiler.CompiledGroup]bool{}})
+	for i := range writers {
+		w := &writers[i]
+		all = append(all, &placed{path: w.path, below: map[*compiler.CompiledGroup]bool{}, w: w})
 	}
 	same := func(a, b string) bool {
 		return dynPathVarRe.MatchString(a) || dynPathVarRe.MatchString(b) || a == b
@@ -477,7 +530,16 @@ func sharedNodes(tops []*compiler.CompiledGroup, writers [][]string, anywhere bo
 				}
 				// A value saved at a node above b's may turn the
 				// node b's records are in into a list (saveCurElements).
+				// <vars name> saves only its vars' names there: it
+				// reaches b's node when one of them is b's next key, or
+				// when its path is dynamic (r951e).
 				n = len(oKeys)
+				if o.w != nil && o.w.vars && !anyDynamic(oKeys) {
+					next := bKeys[n]
+					if !slices.ContainsFunc(o.w.keys, func(k string) bool { return same(k, next) }) {
+						continue
+					}
+				}
 			}
 			for i, s := range bKeys[:n] {
 				if !same(s, oKeys[i]) {
@@ -514,6 +576,11 @@ func resultKeys(path []string) (keys []string, exact bool) {
 		keys = append(keys, segs[i])
 	}
 	return keys, true
+}
+
+// anyDynamic reports whether a key is a dynamic segment.
+func anyDynamic(keys []string) bool {
+	return slices.ContainsFunc(keys, dynPathVarRe.MatchString)
 }
 
 // staticPath reports whether a group's path has no dynamic, null or

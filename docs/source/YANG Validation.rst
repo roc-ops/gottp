@@ -323,10 +323,14 @@ an unnamed child into its parent's), when the record holds a path value
 leaf; a variable filling the bound list's own key segment and named as the
 key, ``k`` in ``top.ent.{{ k }}``, is the key leaf and doesn't count; #956
 tracks the remaining cases), when the group itemizes its records (with an
-``itemize`` attribute or function, or with any ``chain``, whose functions
-are known only when it runs), when another group's ``itemize`` path or a
-``<vars name>`` path saves at the node, above it or below it, when any group
-of the template has a ``chain``, when several inputs merge into one
+``itemize`` attribute or function, any ``chain``, or a ``functions`` that
+names a variable (one of the template or the parse, or, with the parse's own
+group functions, a bare name a group's ``record`` may save), whose functions
+are known only when it runs), when another group's ``itemize`` path saves at
+the node, above it or below it, when a ``<vars name>`` path saves at the
+node or below it, or above it with a variable named as the node's key there
+or at a dynamic path, when any group of the template has a ``chain`` or a
+``functions`` that names a variable, when several inputs merge into one
 ``per_template`` result, or when an ``<output>`` has a macro or functions,
 which may change the results after they are validated, and for a mandatory
 leaf, a key, a leaf with a default, a leaf-list, a list, a presence

@@ -1,6 +1,8 @@
 package test
 
 import (
+	"fmt"
+	"sort"
 	"strings"
 	"testing"
 
@@ -246,6 +248,53 @@ b = "y"
 <group name="top.sys" yang="mx:top/sys">
 cc {{ c }}
 </group>`, one("cc x\n"), []string{"Container 'sys' is a list of 2 entries", `The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		// functions= naming a variable is a chain: the pipeline looks the
+		// value up in the vars, as it does chain= (r951e M1).
+		{"functions naming a template var that itemizes into the node", `<vars>
+fx = "itemize('b', path='top.sys.b')"
+</vars>
+<group name="top.sys" yang="mx:top/sys">
+cc {{ c }}
+</group>
+<group name="oth" functions="fx">
+bb {{ b }}
+</group>`, one("cc x\nbb y\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		{"functions naming a template var that itemizes into the node, a held", `<vars>
+fx = "itemize('b', path='top.sys.b')"
+</vars>
+<group name="top.sys" yang="mx:top/sys">
+cc {{ a }}
+</group>
+<group name="oth" functions="fx">
+bb {{ b }}
+</group>`, one("cc x\nbb y\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		{"own functions naming a var that itemizes", `<vars>
+fx = "itemize('a')"
+</vars>
+<group name="top.sys" yang="mx:top/sys" functions="fx">
+cc {{ a }}
+</group>`, one("cc x\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		// A <vars name> path above the node reaches it only through a
+		// var named as the node's key (r951e S1).
+		{"vars saved above the node, other keys, decide", `<vars name="top">
+zz = "q"
+</vars>
+<group name="top.sys" yang="mx:top/sys">
+cc {{ a }}
+</group>`, one("cc x\n"), []string{`fails must "boolean(a) = boolean(b)"`}},
+		{"vars saved above the node, its key", `<vars name="top">
+sys = "q"
+</vars>
+<group name="top.sys" yang="mx:top/sys">
+cc {{ c }}
+</group>`, one("cc x\n"), []string{`'top.sys' in the output of input 'Default_Input' is "q", not a record`, `The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		{"vars saved above the node at a dynamic path", `<vars name="{{ t }}">
+zz = "q"
+t = "top"
+</vars>
+<group name="top.sys" yang="mx:top/sys">
+cc {{ c }}
+</group>`, one("cc x\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
 		// An itemize path elsewhere doesn't touch the node: decided.
 		{"an itemize path elsewhere decides", `<group name="top.sys" yang="mx:top/sys">
 cc {{ a }}
@@ -289,6 +338,69 @@ aa {{ a | _start_ }}
 			}
 			if bad {
 				t.Errorf("findings:\n  %s\nwant, in order:\n  %s", strings.Join(got, "\n  "), strings.Join(tc.want, "\n  "))
+			}
+		})
+	}
+}
+
+// functions= naming a variable the parse passes, or one a group's
+// record() saves while it runs, is a chain too (r951e M1): the variable
+// may itemize into the bound node, so its must isn't decided from the
+// record.
+func TestYANGMustAbsentFunctionsVar(t *testing.T) {
+	mods := map[string]string{"mx": mxMod}
+	const undecided = `The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`
+	const fx = "itemize('b', path='top.sys.b')"
+	sys := "<group name=\"top.sys\" yang=\"mx:top/sys\">\ncc {{ c }}\n</group>\n"
+	sysA := "<group name=\"top.sys\" yang=\"mx:top/sys\">\ncc {{ a }}\n</group>\n"
+	oth := "<group name=\"oth\" functions=\"fx\">\nbb {{ b }}\n</group>\n"
+	rec := "<group name=\"rec\" record=\"fx\">\nff {{ fx | re(\".+\") }}\n</group>\n"
+	own := &gottp.Functions{Group: map[string]gottp.GroupFunc{
+		"keep": func(d map[string]interface{}, _ []string, _ map[string]interface{}) (map[string]interface{}, bool, error) {
+			return d, true, nil
+		},
+	}}
+	for _, tc := range []struct {
+		name, tpl, in string
+		pv            gottp.Vars
+		ov            map[string]interface{}
+		fns           *gottp.Functions
+		want          []string
+	}{
+		{"Parse vars", sysA + oth, "cc x\nbb y\n", gottp.Vars{"fx": fx}, nil, nil, []string{undecided}},
+		{"ParseOptions.Vars", sys + oth, "cc x\nbb y\n", nil, map[string]interface{}{"fx": fx}, nil, []string{undecided}},
+		// With the parse's own group functions a group's pipeline is
+		// built from the datum's vars, which a group's record() adds to.
+		{"a recorded var", rec + sys + oth, "ff " + fx + "\ncc x\nbb y\n", nil, nil, own, []string{undecided}},
+		// Without them the pipelines are built from the template's
+		// vars: fx is a function's name, and the must is decided.
+		{"a recorded var, no own group functions", rec + sysA + oth, "ff " + fx + "\ncc x\nbb y\n", nil, nil, nil, []string{`fails must "boolean(a) = boolean(b)"`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ct, err := gottp.CompileTemplate(tc.tpl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := ct.ParseWithValidation(gottp.Inputs{"Default_Input": tc.in}, tc.pv, &gottp.ParseOptions{Vars: tc.ov, Functions: tc.fns, YANGModules: &gottp.YANGModules{Modules: mods}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for k, vr := range res.ValidationResults {
+				for _, e := range vr.Errors {
+					got = append(got, fmt.Sprintf("E %s %s %s", k, e.Field, e.Message))
+				}
+				for _, e := range vr.Warnings {
+					got = append(got, fmt.Sprintf("W %s %s %s", k, e.Field, e.Message))
+				}
+			}
+			sort.Strings(got)
+			bad := len(got) != len(tc.want)
+			for i, g := range got {
+				bad = bad || i < len(tc.want) && !strings.Contains(g, tc.want[i]) || strings.Contains(g, "fails must") && !strings.Contains(tc.want[i], "fails must")
+			}
+			if bad {
+				t.Errorf("findings:\n  %s\nwant, in order:\n  %s\noutput: %v", strings.Join(got, "\n  "), strings.Join(tc.want, "\n  "), res.Data)
 			}
 		})
 	}
