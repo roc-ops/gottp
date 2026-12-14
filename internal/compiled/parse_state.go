@@ -162,8 +162,9 @@ type ParseShared struct {
 	left     time.Duration
 	paused   int
 
-	// meter watches the parse's ParseMemory (#929): it cancels the
-	// context with a memlimit.Error once the parse has gone over it.
+	// meter is the parse's ParseAlloc and ParseMemory (#929): with a
+	// ParseMemory it cancels the context with a memlimit.Error once the
+	// parse has gone over it.
 	meter *memlimit.Meter
 }
 
@@ -202,12 +203,12 @@ func (s *ParseShared) init(ctx context.Context, l macro.Limits) {
 			s.deadline = time.Now().Add(l.ParseTimeout)
 			s.timer = time.AfterFunc(l.ParseTimeout, func() { s.cancel(s.cause) })
 		}
-		s.budget = macro.NewParseBudget(ctx, l.ParseSteps)
-		if l.ParseMemory > 0 {
-			cancel := s.cancel
-			s.meter = memlimit.Start(l.ParseMemory, func(err error) { cancel(err) })
-			s.budget.SetMeter(s.meter)
-		}
+		// The parse's memory (#929): its ParseAlloc budget, and with a
+		// ParseMemory a Meter that watches the heap and cancels the
+		// parse's context when it goes over.
+		cancel := s.cancel
+		s.meter = memlimit.Start(l.ParseAlloc, l.ParseMemory, func(err error) { cancel(err) })
+		s.budget = macro.NewParseBudget(ctx, l.ParseSteps, s.meter)
 	})
 }
 

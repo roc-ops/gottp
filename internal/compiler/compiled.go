@@ -418,15 +418,16 @@ type Options struct {
 	// this program has no formatter for (format="excel" without the excel
 	// package) is not refused, since no output runs.
 	NoRun bool
-	// Memory, when > 0, is the most bytes the compile's <vars> and
+	// Alloc and Memory, when > 0, bound what the compile's <vars> and
 	// <lookup> bodies may take as they load (#929): MacroLimits
-	// ParseMemory. Over it, the compile fails with a *memlimit.Error.
-	Memory int64
+	// ParseAlloc and ParseMemory (memlimit.Start). Over either, the
+	// compile fails with a *memlimit.Error.
+	Alloc, Memory int64
 }
 
 // CompileTextWithOptions is CompileText with options.
 func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplate, error) {
-	mem := memlimit.Start(opts.Memory, func(error) {})
+	mem := memlimit.Start(opts.Alloc, opts.Memory, func(error) {})
 	defer mem.Stop()
 	popts := parser.Options{Sandbox: opts.Sandbox, BasePath: opts.BasePath, SkipFiles: opts.SkipFiles, Mem: mem}
 	if opts.Custom != nil {

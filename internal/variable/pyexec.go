@@ -102,7 +102,7 @@ func (in *pyInterp) memCheck(a, b pyVal, st *pyStmt) bool {
 	if st != nil {
 		what = fmt.Sprintf("line %q", shorten(in.text(st), 60))
 	}
-	if err := in.l.Mem.Check(n, fmt.Sprintf("%s would make %s", what, memlimit.Size(n))); err != nil {
+	if err := in.l.Mem.Check(n, func() string { return fmt.Sprintf("%s would make %s", what, memlimit.Size(n)) }); err != nil {
 		in.memErr = err
 		return false
 	}

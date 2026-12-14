@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"unicode"
 
 	"github.com/roc-ops/gottp/internal/memlimit"
 	"go.starlark.net/starlark"
@@ -39,15 +40,125 @@ var (
 	pyMemIadd = starlark.NewBuiltin(pyMemIaddName, pyMemAddBuiltin(true))
 )
 
-// memHelpers are the helpers the rewrite calls under the Sandbox option.
+// pyMemAttrName is the helper that x.name becomes, outside a call, for
+// a method memMethods names under the Sandbox option: j = "".join makes
+// the method a value, which is called later without the rewrite seeing
+// it, so the helper gives the method with its size check (memMethod).
+const pyMemAttrName = "__gottp_memattr__"
+
+var pyMemAttr = starlark.NewBuiltin(pyMemAttrName, func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+	if len(args) != 2 {
+		return nil, fmt.Errorf("%s: want 2 arguments", pyMemAttrName)
+	}
+	name, _ := starlark.AsString(args[1])
+	v, err := getattr(args[0], name)
+	if err != nil {
+		return nil, err
+	}
+	return memMethod(args[0], name, v), nil
+})
+
+// memHelpers are the helpers the rewrite calls under the Sandbox option,
+// and the built-ins that make a large list in one call (memSized) and
+// getattr, with their size checks.
 func memHelpers(d starlark.StringDict) {
 	d[pyMemMulName], d[pyMemAddName], d[pyMemIaddName] = pyMemMul, pyMemAdd, pyMemIadd
+	if d[pyMemAttrName] != nil {
+		return // d has them already
+	}
+	d[pyMemAttrName] = pyMemAttr
+	// d's own built-in, or else Starlark's (starlark.Universe).
+	builtin := func(name string) (*starlark.Builtin, bool) {
+		v := d[name]
+		if v == nil {
+			v = starlark.Universe[name]
+		}
+		b, ok := v.(*starlark.Builtin)
+		return b, ok
+	}
+	for name, size := range memSized {
+		if b, ok := builtin(name); ok {
+			d[name] = sizedBuiltin(b, size)
+		}
+	}
+	if b, ok := builtin("getattr"); ok {
+		d["getattr"] = starlark.NewBuiltin(b.Name(), func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+			v, err := b.CallInternal(thread, args, kwargs)
+			if err != nil || len(args) < 2 {
+				return v, err
+			}
+			name, _ := starlark.AsString(args[1])
+			return memMethod(args[0], name, v), nil
+		})
+	}
+}
+
+// memSized are the built-ins that make a list from an iterable in one
+// call, with the items of the list they would make from args (0 for
+// arguments without a length) and the bytes of each item.
+var memSized = map[string]func(args starlark.Tuple) (items, unit int64){
+	// sorted keeps the items and their keys.
+	"sorted":   func(args starlark.Tuple) (int64, int64) { return firstLen(args), 2 * elemSize },
+	"reversed": func(args starlark.Tuple) (int64, int64) { return firstLen(args), elemSize },
+	// An (index, item) pair for each item.
+	"enumerate": func(args starlark.Tuple) (int64, int64) { return firstLen(args), 4 * elemSize },
+	"zip": func(args starlark.Tuple) (int64, int64) {
+		n := int64(-1)
+		for _, a := range args {
+			if k := lenOf(a); k >= 0 && (n < 0 || k < n) {
+				n = k
+			}
+		}
+		return max(n, 0), int64(len(args)+2) * elemSize
+	},
+}
+
+// firstLen is the length of args[0], 0 when it has none.
+func firstLen(args starlark.Tuple) int64 {
+	if len(args) == 0 {
+		return 0
+	}
+	return max(lenOf(args[0]), 0)
+}
+
+// sizedBuiltin is b with the size of its list checked first.
+func sizedBuiltin(b *starlark.Builtin, size func(starlark.Tuple) (int64, int64)) *starlark.Builtin {
+	return starlark.NewBuiltin(b.Name(), func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		if memOn(thread) {
+			items, unit := size(args)
+			if err := memCheck(thread, sat(items, unit), func() string { return fmt.Sprintf("%s() of %d items", b.Name(), items) }); err != nil {
+				return nil, err
+			}
+		}
+		return b.CallInternal(thread, args, kwargs)
+	})
+}
+
+// memMethod is v, x's attribute name, with its size check when it is a
+// method memMethods names.
+func memMethod(x starlark.Value, name string, v starlark.Value) starlark.Value {
+	if !memMethods[name] {
+		return v
+	}
+	if _, ok := v.(starlark.Callable); !ok {
+		return v
+	}
+	return starlark.NewBuiltin(name, func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		if err := memMethodCheck(thread, x, name, args); err != nil {
+			return nil, err
+		}
+		return starlark.Call(thread, v, args, kwargs)
+	})
 }
 
 // memMethods are the methods that can make a large value from small
 // ones, which the rewrite sends through pyStrMethodName under the
 // Sandbox option for a size check (memMethodCheck).
-var memMethods = map[string]bool{"extend": true, "replace": true, "join": true}
+var memMethods = map[string]bool{
+	"extend": true, "replace": true, "join": true,
+	"split": true, "rsplit": true, "splitlines": true,
+	"keys": true, "values": true, "items": true,
+}
 
 // memLocal is the thread-local key of a call's memState.
 const memLocal = "gottp.memory"
@@ -79,9 +190,8 @@ func memOn(thread *starlark.Thread) bool {
 	return thread != nil && thread.Local(memLocal) != nil
 }
 
-// memSmall is a size not worth checking: well under any limit, and a
-// macro can't make one that large in one call fast enough to matter.
-const memSmall = 1 << 16
+// memSmall is a size not worth checking (memlimit.Small).
+const memSmall = memlimit.Small
 
 // elemSize is the bytes a list or tuple element takes (a
 // starlark.Value).
@@ -98,12 +208,10 @@ func memCheck(thread *starlark.Thread, n int64, what func() string) error {
 	if st == nil {
 		return nil
 	}
-	if err := st.m.Err(); err != nil {
-		// Over the limit already (the Meter's last poll).
+	if err := st.m.Check(n, func() string {
+		return fmt.Sprintf("macro %s's %s would make %s", st.name, what(), memlimit.Size(n))
+	}); err != nil {
 		return memError(err)
-	}
-	if st.m.Check(n, "") != nil {
-		return memError(&memlimit.Error{Limit: st.m.Limit(), What: fmt.Sprintf("macro %s's %s would make %s", st.name, what(), memlimit.Size(n))})
 	}
 	return nil
 }
@@ -295,6 +403,24 @@ func memMethodCheck(thread *starlark.Thread, x starlark.Value, name string, rest
 		}
 		size := int64(len(s)) + sat(k, int64(len(repl)-len(old)))
 		return memCheck(thread, size, func() string { return fmt.Sprintf("str.replace of %d occurrences", k) })
+	case "split", "rsplit", "splitlines":
+		s, ok := x.(starlark.String)
+		if !ok || sat(int64(len(s))+1, 2*elemSize) < memSmall {
+			return nil
+		}
+		k := splitCount(string(s), name, rest)
+		return memCheck(thread, sat(k, 2*elemSize), func() string { return fmt.Sprintf("str.%s into %d parts", name, k) })
+	case "keys", "values", "items":
+		d, ok := x.(*starlark.Dict)
+		if !ok {
+			return nil
+		}
+		unit := int64(elemSize)
+		if name == "items" {
+			unit = 4 * elemSize
+		}
+		n := int64(d.Len())
+		return memCheck(thread, sat(n, unit), func() string { return fmt.Sprintf("dict.%s of %d items", name, n) })
 	case "join":
 		sep, ok := x.(starlark.String)
 		if !ok || len(rest) != 1 {
@@ -306,14 +432,49 @@ func memMethodCheck(thread *starlark.Thread, x starlark.Value, name string, rest
 		}
 		n := seq.Len()
 		size := sat(int64(max(n-1, 0)), int64(len(sep)))
-		for i := 0; i < n; i++ {
+		for i := 0; i < n && size < 1<<61; i++ {
 			if s, ok := seq.Index(i).(starlark.String); ok {
 				size += int64(len(s))
 			}
 		}
-		return memCheck(thread, size, func() string { return fmt.Sprintf("str.join of %d items", n) })
+		// The text is built in a buffer that grows by doubling.
+		return memCheck(thread, sat(size, 2), func() string { return fmt.Sprintf("str.join of %d items", n) })
 	}
 	return nil
+}
+
+// splitCount is the most parts s.name(rest...) gives (split, rsplit or
+// splitlines).
+func splitCount(s, name string, rest starlark.Tuple) int64 {
+	var k int64
+	switch {
+	case name == "splitlines":
+		k = int64(strings.Count(s, "\n")+strings.Count(s, "\r")) + 1
+	case len(rest) > 0 && rest[0] != starlark.None:
+		sep, ok := rest[0].(starlark.String)
+		if !ok || sep == "" {
+			return 0
+		}
+		k = int64(strings.Count(s, string(sep))) + 1
+	default:
+		// Runs of non-space characters.
+		in := false
+		for _, r := range s {
+			sp := unicode.IsSpace(r)
+			if !sp && !in {
+				k++
+			}
+			in = !sp
+		}
+	}
+	if name != "splitlines" && len(rest) > 1 {
+		if m, ok := rest[1].(starlark.Int); ok {
+			if m64, ok := m.Int64(); ok && m64 >= 0 && m64+1 < k {
+				k = m64 + 1
+			}
+		}
+	}
+	return k
 }
 
 // ctorCheck checks the size of list(x), tuple(x), set(x), str(x) and
@@ -397,7 +558,80 @@ func formatCheck(thread *starlark.Thread, what, format string, mark byte, args .
 		size += reprSize(a, 1<<62)
 	}
 	fields := int64(max(strings.Count(format, string(mark)), 1))
-	return memCheck(thread, int64(len(format))+sat(fields, size), func() string { return what })
+	size = int64(len(format)) + sat(fields, size)
+	if mark == '%' {
+		size = min(size+percentWidths(format), 1<<62)
+	}
+	// The text is built in a buffer that grows by doubling.
+	return memCheck(thread, sat(size, 2), func() string { return what })
+}
+
+// percentWidths is the sum of the widths and precisions of format's
+// %-fields ("%800000000d"), each of which pads its field to that size.
+func percentWidths(format string) int64 {
+	var total int64
+	num := func(i int) (int64, int) {
+		var n int64
+		for i < len(format) && format[i] >= '0' && format[i] <= '9' {
+			n = min(sat(n, 10)+int64(format[i]-'0'), 1<<62)
+			i++
+		}
+		return n, i
+	}
+	for i := 0; i < len(format); i++ {
+		if format[i] != '%' {
+			continue
+		}
+		i++
+		if i < len(format) && format[i] == '(' {
+			if j := strings.IndexByte(format[i:], ')'); j >= 0 {
+				i += j + 1
+			}
+		}
+		for i < len(format) && strings.IndexByte("-+ #0", format[i]) >= 0 {
+			i++
+		}
+		w, j := num(i)
+		var p int64
+		if j < len(format) && format[j] == '.' {
+			p, j = num(j + 1)
+		}
+		total = min(total+max(w, p), 1<<62)
+		i = j - 1
+	}
+	return total
+}
+
+// specWidth is the larger of a format spec's width and precision
+// (">800000000", ".5f"), 0 for none.
+func specWidth(spec string) int64 {
+	i := 0
+	if len(spec) >= 2 && strings.IndexByte("<>=^", spec[1]) >= 0 {
+		i = 2
+	} else if len(spec) >= 1 && strings.IndexByte("<>=^", spec[0]) >= 0 {
+		i = 1
+	}
+	for i < len(spec) && strings.IndexByte("+- z#0", spec[i]) >= 0 {
+		i++
+	}
+	num := func() int64 {
+		var n int64
+		for i < len(spec) && spec[i] >= '0' && spec[i] <= '9' {
+			n = min(sat(n, 10)+int64(spec[i]-'0'), 1<<62)
+			i++
+		}
+		return n
+	}
+	w := num()
+	for i < len(spec) && (spec[i] == ',' || spec[i] == '_') {
+		i++
+	}
+	var p int64
+	if i < len(spec) && spec[i] == '.' {
+		i++
+		p = num()
+	}
+	return max(w, p)
 }
 
 // powCheck checks the size of x ** y, ints.

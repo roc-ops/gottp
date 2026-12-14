@@ -525,6 +525,11 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 		return x
 	case *syntax.DotExpr:
 		x.X = rw.expr(x.X)
+		if rw.mem && memMethods[x.Name.Name] {
+			// j = "".join: the method with its size check (#929).
+			lit := &syntax.Literal{Token: syntax.STRING, TokenPos: x.Name.NamePos, Raw: `"` + x.Name.Name + `"`, Value: x.Name.Name}
+			return helperCall(x, pyMemAttrName, x.X, lit)
+		}
 		return x
 	case *syntax.IndexExpr:
 		x.X = rw.expr(x.X)

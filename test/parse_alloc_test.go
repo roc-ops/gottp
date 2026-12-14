@@ -1,0 +1,239 @@
+package test
+
+import (
+	"errors"
+	"runtime"
+	"runtime/metrics"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/roc-ops/gottp"
+)
+
+// The built-ins a macro could make a huge value with check its size
+// before they make it (#929, #952 review): each fails the parse with
+// ErrMemoryLimit while the heap has barely grown, under an explicit
+// ParseMemory and under Sandbox's default per-parse budget
+// (MacroLimits.ParseAlloc), and parses running side by side don't fail
+// each other.
+
+func pyMacro(body string) string {
+	return "<macro>\ndef m(data):\n" + body + "\n    return data\n</macro>"
+}
+
+func jsMacro(body string) string {
+	return "<macro language=\"js\">\nfunction m(data) { " + body + " return data; }\n</macro>"
+}
+
+func heapObjects() uint64 {
+	s := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(s)
+	return s[0].Value.Uint64()
+}
+
+// parsePeak parses tmpl's one-line input and returns the most the heap
+// grew by while it ran, and the error.
+func parsePeak(t *testing.T, tmpl string, opts *gottp.CompileOptions) (int64, error) {
+	t.Helper()
+	ct := compileT(t, tmpl+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", opts)
+	runtime.GC()
+	base := heapObjects()
+	var peak atomic.Uint64
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			if h := heapObjects(); h > peak.Load() {
+				peak.Store(h)
+			}
+			time.Sleep(200 * time.Microsecond)
+		}
+	}()
+	_, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
+	close(done)
+	wg.Wait()
+	return int64(peak.Load()) - int64(base), err
+}
+
+// builtinCases are the r952a review's rows: each value would take from
+// several hundred MiB to GiBs.
+var builtinCases = []struct{ name, tmpl, mention string }{
+	{"py sorted", pyMacro("    data['n'] = len(sorted(range(50000000)))"), "sorted()"},
+	{"py enumerate", pyMacro("    data['n'] = len(enumerate(range(20000000)))"), "enumerate()"},
+	{"py zip", pyMacro("    data['n'] = len(zip(range(40000000), range(40000000)))"), "zip()"},
+	{"py reversed", pyMacro("    data['n'] = len(reversed(range(80000000)))"), "reversed()"},
+	{"py aliased join", pyMacro("    s = 'x' * 1000000\n    l = [s] * 800\n    j = ''.join\n    data['n'] = len(j(l))"), "join"},
+	{"py getattr join", pyMacro("    s = 'x' * 1000000\n    l = [s] * 800\n    data['n'] = len(getattr('', 'join')(l))"), "join"},
+	{"py format width", pyMacro("    data['n'] = len('{:>800000000}'.format(1))"), "str.format"},
+	{"py percent width", pyMacro("    data['n'] = len('%800000000d' % 1)"), "%"},
+	{"py split", pyMacro("    s = ' ' * 40000000\n    data['n'] = len(s.split(' '))"), "split"},
+	{"js join", jsMacro("var s = 'x'.repeat(1000000); var a = new Array(800).fill(s); data.n = a.join('').length;"), "join"},
+	{"js string concat apply", jsMacro("var s = 'x'.repeat(1000000); var a = new Array(1500).fill(s); data.n = ''.concat.apply('', a).length;"), "concat"},
+	{"js replaceAll", jsMacro("var s = 'a'.repeat(60000); data.n = s.replaceAll('a', 'b'.repeat(20000)).length;"), "replaceAll"},
+	{"js replace regexp", jsMacro("var s = 'a'.repeat(60000); data.n = s.replace(/a/g, 'b'.repeat(20000)).length;"), "replace"},
+	{"js Uint8Array", jsMacro("data.n = new Uint8Array(1500000000).length;"), "Uint8Array"},
+	{"js ArrayBuffer", jsMacro("data.n = new ArrayBuffer(1500000000).byteLength;"), "ArrayBuffer"},
+	{"js spread keys", jsMacro("data.n = [...Array(50000000).keys()].length;"), "keys"},
+	{"js array concat apply", jsMacro("var a = new Array(60000).fill(1); var b = new Array(800).fill(a); data.n = [].concat.apply([], b).length;"), "concat"},
+	{"js JSON", jsMacro("var s = 'x'.repeat(1000000); var a = new Array(800).fill(s); data.n = JSON.stringify(a).length;"), "stringify"},
+	{"js padStart", jsMacro("data.n = 'a'.padStart(1500000000).length;"), "padStart"},
+	{"js Array fill", jsMacro("data.n = Array(900000000).fill(0).length;"), "fill"},
+	{"js flat", jsMacro("var a = new Array(60000).fill(1); var b = new Array(800).fill(a); data.n = b.flat().length;"), "flat"},
+}
+
+func TestParseAllocBuiltins(t *testing.T) {
+	for _, limits := range []struct {
+		name string
+		opts *gottp.CompileOptions
+	}{
+		{"ParseMemory 64 MiB", &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseMemory: 64 << 20}}},
+		{"default Sandbox", &gottp.CompileOptions{Sandbox: true}},
+	} {
+		for _, tc := range builtinCases {
+			t.Run(limits.name+"/"+tc.name, func(t *testing.T) {
+				grew, err := parsePeak(t, tc.tmpl, limits.opts)
+				if !errors.Is(err, gottp.ErrMemoryLimit) || !errors.Is(err, gottp.ErrSandbox) {
+					t.Fatalf("error %v, want one matching ErrMemoryLimit and ErrSandbox", err)
+				}
+				if !strings.Contains(err.Error(), tc.mention) {
+					t.Errorf("error %q doesn't name %q", err, tc.mention)
+				}
+				// Before the value is made: the heap grows by its inputs
+				// (up to 60 MiB above) and little more.
+				if grew > 200<<20 {
+					t.Errorf("the heap grew by %d MiB before the error", grew>>20)
+				}
+			})
+		}
+	}
+}
+
+// A value made and dropped between two of the ParseMemory watcher's
+// ticks is checked by its built-in all the same (#952 review M4).
+func TestParseAllocOneOff(t *testing.T) {
+	opts := &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseMemory: 64 << 20}}
+	for name, tmpl := range map[string]string{
+		"ArrayBuffer": jsMacro("new ArrayBuffer(800000000); data.n = 1;"),
+		"replaceAll":  jsMacro("var s = 'a'.repeat(60000); s.replaceAll('a', 'b'.repeat(10000)); data.n = 1;"),
+		"py repeat":   pyMacro("    s = 'a' * 800000000\n    s = ''\n    data['n'] = 1"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			grew, err := parsePeak(t, tmpl, opts)
+			if !errors.Is(err, gottp.ErrMemoryLimit) {
+				t.Fatalf("error %v, want ErrMemoryLimit", err)
+			}
+			if grew > 200<<20 {
+				t.Errorf("the heap grew by %d MiB before the error", grew>>20)
+			}
+		})
+	}
+}
+
+// The same built-ins making ordinary values give the same results with
+// and without Sandbox.
+func TestParseAllocKeepsValues(t *testing.T) {
+	py := pyMacro(`    l = sorted([3, 1, 2]) + list(reversed([1, 2])) + [i for i, _ in enumerate("ab")]
+    z = [a + b for a, b in zip("ab", "cd")]
+    j = "-".join
+    s = getattr(",", "join")(["x", "y"]) + j(["p", "q"])
+    f = "{:>5}|{:.2f}|%4d" % (7,) if False else "{:>5}|{:.2f}".format("a", 1.5) + ("%4d" % 7)
+    d = {"k": 1}
+    data["py"] = [l, z, s, f, "a b c".split(" "), "a\nb".splitlines(), list(d.items()), list(d.keys()), list(d.values())]`)
+	js := jsMacro(`var a = [1, 2, 3];
+data.js = [a.join("-"), "ab".concat("cd", 1), "aXbX".replaceAll("X", "$&$&"), "aXbX".replace(/X/g, function (m) { return m + "!"; }),
+  [...a.keys()], [].concat.apply([], [[1], [2, 3]]), JSON.stringify({x: [1, "y"]}, null, 1), "5".padStart(3, "0"), "ab".repeat(2),
+  Array(3).fill(0), [[1], [2, [3]]].flat(), Array.from("ab"), new Uint8Array(4).length, new ArrayBuffer(8).byteLength, "a,b".split(","),
+  [3, 1].map(function (x) { return x * 2; }), [1, 2, 3].slice(1), Math.max.apply(null, a), [...("hé")], Array.from(a.entries())];`)
+	var want string
+	for _, tmpl := range []string{py, js} {
+		tmpl += "\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>"
+		var first string
+		for _, sandbox := range []bool{false, true} {
+			ct := compileT(t, tmpl, &gottp.CompileOptions{Sandbox: sandbox})
+			res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
+			if err != nil {
+				t.Fatalf("sandbox %v: %v", sandbox, err)
+			}
+			got := toJSONString(t, res)
+			if !sandbox {
+				first = got
+			} else if got != first {
+				t.Errorf("Sandbox changed the results:\n%s\nwant\n%s", got, first)
+			}
+		}
+		want += first
+	}
+	for _, part := range []string{`"1-2-3"`, `"abcd1"`, `"aXXbXX"`, `"aX!bX!"`, `"x,yp-q"`, `"    a|1.50   7"`, `[[0,1],[1,2],[2,3]]`} {
+		if !strings.Contains(want, part) {
+			t.Errorf("results %s don't hold %s", want, part)
+		}
+	}
+}
+
+// Parses running side by side under the default Sandbox don't fail each
+// other: each parse has its own budget (#952 review M2).
+func TestParseAllocParallel(t *testing.T) {
+	tmpl := pyMacro("    l = []\n    for i in range(30):\n        l.append('x' * 5000000)\n    data['n'] = len(l)") +
+		"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>"
+	ct := compileT(t, tmpl, &gottp.CompileOptions{Sandbox: true})
+	var wg sync.WaitGroup
+	errs := make(chan error, 6)
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("parse failed: %v", err)
+		}
+	}
+}
+
+// The Python-style API's Sandbox bounds a <vars> or <lookup> body, and an
+// AddLookup table, as CompileTemplateWithOptions' Sandbox does (#952
+// review).
+func TestParseAllocPythonAPIBodies(t *testing.T) {
+	doubling := "a = \"x\"\n" + strings.Repeat("a = a + a\n", 60)
+	for name, tmpl := range map[string]string{
+		"vars":   "<vars>\n" + doubling + "</vars>\n<group name=\"i\">\ninterface {{ intf }}\n</group>",
+		"lookup": "<lookup name=\"l\" load=\"python\">\n" + doubling + "</lookup>\n<group name=\"i\">\ninterface {{ intf }}\n</group>",
+	} {
+		p := gottp.NewParserWithOptions(&gottp.ParserOptions{Sandbox: true})
+		err := p.AddTemplate(tmpl)
+		if !errors.Is(err, gottp.ErrMemoryLimit) || !strings.Contains(err.Error(), "MacroLimits.ParseAlloc") {
+			t.Errorf("%s: AddTemplate = %v, want ErrMemoryLimit naming MacroLimits.ParseAlloc", name, err)
+		}
+	}
+	p := gottp.NewParserWithOptions(&gottp.ParserOptions{Sandbox: true})
+	if err := p.AddTemplate("<group name=\"i\">\ninterface {{ intf }}\n</group>"); err != nil {
+		t.Fatal(err)
+	}
+	err := p.AddLookup("l", &gottp.LookupOptions{TextData: doubling})
+	if !errors.Is(err, gottp.ErrMemoryLimit) {
+		t.Errorf("AddLookup = %v, want ErrMemoryLimit", err)
+	}
+	// Without Sandbox nothing is bounded, as in Python TTP; an ordinary
+	// body loads either way.
+	for _, sandbox := range []bool{false, true} {
+		p := gottp.NewParserWithOptions(&gottp.ParserOptions{Sandbox: sandbox})
+		if err := p.AddTemplate("<vars>\na = 'x' * 3\n</vars>\n<group name=\"i\">\ninterface {{ intf }}\n</group>"); err != nil {
+			t.Errorf("sandbox %v: %v", sandbox, err)
+		}
+	}
+}

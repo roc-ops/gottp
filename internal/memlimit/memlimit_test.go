@@ -4,6 +4,7 @@ import (
 	"errors"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ var keep [][]byte
 func TestMeterLiveGrowth(t *testing.T) {
 	runtime.GC()
 	done := make(chan error, 1)
-	m := Start(8<<20, func(err error) { done <- err })
+	m := Start(0, 8<<20, func(err error) { done <- err })
 	defer m.Stop()
 	keep = nil
 	for i := 0; i < 64; i++ {
@@ -42,7 +43,7 @@ func TestMeterLiveGrowth(t *testing.T) {
 // Garbage alone doesn't fail the meter.
 func TestMeterGarbage(t *testing.T) {
 	runtime.GC()
-	m := Start(8<<20, func(err error) { t.Errorf("onExceed(%v) for garbage", err) })
+	m := Start(0, 8<<20, func(err error) { t.Errorf("onExceed(%v) for garbage", err) })
 	defer m.Stop()
 	deadline := time.Now().Add(200 * time.Millisecond)
 	var sink []byte
@@ -56,21 +57,106 @@ func TestMeterGarbage(t *testing.T) {
 	}
 }
 
+func what(s string) func() string { return func() string { return s } }
+
+// Check against a ParseMemory compares with the heap as it is.
 func TestMeterCheck(t *testing.T) {
-	m := Start(1<<20, func(error) {})
+	m := Start(0, 1<<20, func(error) {})
 	defer m.Stop()
-	if err := m.Check(1000, "small"); err != nil {
+	if err := m.Check(1000, what("small")); err != nil {
 		t.Fatalf("Check(1000) = %v", err)
 	}
-	err := m.Check(2<<20, `"a" * 2097152 would make 2 MiB`)
-	if !errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), "would make 2 MiB") {
+	err := m.Check(2<<20, what(`"a" * 2097152 would make 2 MiB`))
+	if !errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), "would make 2 MiB") || !strings.Contains(err.Error(), "ParseMemory") {
 		t.Fatalf("Check(2 MiB) = %v", err)
 	}
 	var nilMeter *Meter
-	if err := nilMeter.Check(1<<40, "x"); err != nil || nilMeter.Err() != nil || nilMeter.Poll() != nil {
+	if err := nilMeter.Check(1<<40, what("x")); err != nil || nilMeter.Err() != nil || nilMeter.Poll() != nil {
 		t.Fatal("a nil Meter limits something")
 	}
 	nilMeter.Stop()
+	if Start(0, 0, nil) != nil || Start(-1, -1, nil) != nil {
+		t.Fatal("Start with no limit is not nil")
+	}
+}
+
+// Check against a ParseMemory sees a value made and kept since the last
+// tick: it reads the heap now.
+func TestMeterCheckCurrentHeap(t *testing.T) {
+	runtime.GC()
+	m := Start(0, 32<<20, func(error) {})
+	defer m.Stop()
+	m.Pause() // no tick: only Check reads the heap
+	m.Resume()
+	keep = [][]byte{make([]byte, 24<<20)}
+	if err := m.Check(16<<20, what("16 MiB more")); !errors.Is(err, ErrLimit) {
+		t.Fatalf("Check(16 MiB) with 24 MiB kept under 32 MiB = %v", err)
+	}
+	keep = nil
+	runtime.GC()
+	if err := m.Check(16<<20, what("16 MiB more")); err != nil {
+		t.Fatalf("Check(16 MiB) after the 24 MiB is freed = %v", err)
+	}
+}
+
+// The ParseAlloc budget counts what Check is asked for, of this Meter
+// alone, with no watcher.
+func TestMeterAlloc(t *testing.T) {
+	m := Start(1<<20, 0, nil)
+	defer m.Stop()
+	if m.done != nil {
+		t.Fatal("a ParseAlloc-only Meter watches the heap")
+	}
+	other := Start(1<<20, 0, nil) // another parse's
+	for i := 0; i < 3; i++ {
+		if err := m.Check(300<<10, what("300 KiB")); err != nil {
+			t.Fatalf("Check %d of 300 KiB = %v", i, err)
+		}
+	}
+	err := m.Check(300<<10, what("the fourth 300 KiB"))
+	if !errors.Is(err, ErrLimit) || !errors.Is(err, sandbox.ErrDisallowed) || !strings.Contains(err.Error(), "the fourth 300 KiB") || !strings.Contains(err.Error(), "MacroLimits.ParseAlloc") {
+		t.Fatalf("fourth Check = %v", err)
+	}
+	if err := m.Check(Small-1, what("small")); err != nil {
+		t.Fatalf("a small value counts: %v", err)
+	}
+	if err := other.Check(1<<20, what("1 MiB")); err != nil {
+		t.Fatalf("another parse's Meter counts this one's: %v", err)
+	}
+	// Garbage in the process doesn't count.
+	var sink []byte
+	for i := 0; i < 64; i++ {
+		sink = make([]byte, 1<<20)
+	}
+	_ = sink
+	if err := m.Check(100<<10, what("100 KiB")); err != nil {
+		t.Fatalf("Check(100 KiB) with 124 KiB left = %v", err)
+	}
+}
+
+// Fits tests a value against what is left of the budget without
+// spending it.
+func TestMeterFits(t *testing.T) {
+	m := Start(1<<20, 0, nil)
+	defer m.Stop()
+	for i := 0; i < 10; i++ {
+		if err := m.Fits(900<<10, what("900 KiB")); err != nil {
+			t.Fatalf("Fits %d of 900 KiB = %v", i, err)
+		}
+	}
+	if err := m.Check(900<<10, what("900 KiB")); err != nil {
+		t.Fatalf("Check after Fits = %v", err)
+	}
+	err := m.Fits(200<<10, what("200 KiB more"))
+	if !errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), "200 KiB more") || !strings.Contains(err.Error(), "MacroLimits.ParseAlloc") {
+		t.Fatalf("Fits over the budget = %v", err)
+	}
+	if err := m.Check(100<<10, what("100 KiB")); err != nil {
+		t.Fatalf("a failed Fits spent the budget: %v", err)
+	}
+	if err := m.Fits(Small-1, what("small")); err != nil {
+		t.Fatalf("a small value is tested: %v", err)
+	}
 }
 
 func TestSize(t *testing.T) {
@@ -79,4 +165,29 @@ func TestSize(t *testing.T) {
 			t.Errorf("Size(%d) = %q, want %q", n, got, want)
 		}
 	}
+}
+
+// Meters that tick while others start, pause, resume and stop share no
+// state but under their lock: Start's first tick could run before Start
+// had stored its timer, a nil Reset (PR #952's CI). Run with -race.
+func TestMeterStartStopRace(t *testing.T) {
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				m := Start(1<<30, 1<<30, func(error) {})
+				if i%3 == 0 {
+					time.Sleep(3 * Tick)
+				}
+				m.Pause()
+				m.Resume()
+				_ = m.Poll()
+				m.Stop()
+				m.Stop()
+			}
+		}()
+	}
+	wg.Wait()
 }

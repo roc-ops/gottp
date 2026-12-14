@@ -132,7 +132,7 @@ var (
 	pyLen  = starlark.NewBuiltin("len", pyLenBuiltin)
 )
 
-// str(object=''), as Python's: Python's text of a value. Any other call
+// str(object=""), as Python's: Python's text of a value. Any other call
 // is Starlark's str.
 func pyStrBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	if len(kwargs) == 0 {
@@ -433,6 +433,10 @@ func pyStrMethodBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starl
 	method, err := getattr(x, name)
 	if err != nil {
 		return nil, err
+	}
+	if !pyStrMethods[name] {
+		// A method memMethods names, which takes no offsets.
+		return starlark.Call(thread, method, rest, kwargs)
 	}
 	s, ok := x.(starlark.String)
 	if !ok || isASCII(string(s)) || len(kwargs) > 0 {
@@ -940,7 +944,7 @@ func pyFormatBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark
 			return nil, err
 		}
 	}
-	f := &pyFormatter{pos: args[1:], kw: make(map[string]starlark.Value, len(kwargs))}
+	f := &pyFormatter{thread: thread, pos: args[1:], kw: make(map[string]starlark.Value, len(kwargs))}
 	for _, kv := range kwargs {
 		k, _ := starlark.AsString(kv[0])
 		f.kw[k] = kv[1]
@@ -954,6 +958,7 @@ func pyFormatBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark
 
 // pyFormatter is str.format's state.
 type pyFormatter struct {
+	thread         *starlark.Thread
 	pos            starlark.Tuple
 	kw             map[string]starlark.Value
 	auto           int
@@ -1081,6 +1086,12 @@ func (f *pyFormatter) field(text string, depth int) (string, error) {
 		v = starlark.String(asciiOf(pyReprOf(v)))
 	default:
 		return "", fmt.Errorf("ValueError: Unknown conversion specifier %c", conv)
+	}
+	if w := specWidth(spec); w >= memSmall {
+		// "{:>800000000}" pads its field to that size (#929).
+		if err := memCheck(f.thread, sat(w+reprSize(v, 1<<62), 2), func() string { return fmt.Sprintf("str.format width or precision of %d", w) }); err != nil {
+			return "", err
+		}
 	}
 	return formatSpec(v, spec)
 }

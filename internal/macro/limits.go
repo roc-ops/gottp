@@ -39,10 +39,18 @@ type Limits struct {
 	// macros: the parse checks it between records and its macro calls
 	// while they run, as they check a cancelled ParseBudget context.
 	ParseTimeout time.Duration
-	// ParseMemory is the most bytes of memory one whole parse may take
-	// (#929): its records, results and macro values, measured on the Go
-	// heap (package memlimit). A parse over it fails with
-	// memlimit.ErrLimit, which matches ErrLimit and the Sandbox error.
+	// ParseAlloc is the most bytes the values a parse's macro built-ins
+	// make may take together (#929): each value of 64 KiB or more that a
+	// size-checked built-in would make ("a" * n, ''.join(l),
+	// "a".repeat(n), new ArrayBuffer(n)) counts, of this parse alone, and
+	// the built-in fails before it makes one that would go over (package
+	// memlimit). The error matches memlimit.ErrLimit, ErrLimit and the
+	// Sandbox error.
+	ParseAlloc int64
+	// ParseMemory is the most bytes the process's Go heap may grow by
+	// while one parse runs (#929; package memlimit): a process-wide
+	// measure, which other parses and other work in the process count
+	// too. Off unless set.
 	ParseMemory int64
 }
 
@@ -59,21 +67,21 @@ const (
 	// SandboxParseTimeout is the ParseTimeout of a parse with the Sandbox
 	// option.
 	SandboxParseTimeout = 30 * time.Second
-	// SandboxParseMemory is the ParseMemory of a parse with the Sandbox
-	// option: 1 GiB.
-	SandboxParseMemory = 1 << 30
+	// SandboxParseAlloc is the ParseAlloc of a parse with the Sandbox
+	// option: 1 GiB. The Sandbox option sets no ParseMemory.
+	SandboxParseAlloc = 1 << 30
 )
 
 // ResolveLimits returns the limits a parse's macro calls run with: each
 // field from the last of layers that sets it (non-zero), else the
 // default: DefaultMaxDepth always, and SandboxMaxSteps, SandboxTimeout and
-// SandboxParseTimeout and SandboxParseMemory with sandbox. A negative field turns the limit off
+// SandboxParseTimeout and SandboxParseAlloc with sandbox. A negative field turns the limit off
 // (zero in the result).
 func ResolveLimits(sandbox bool, layers ...Limits) Limits {
 	l := Limits{MaxDepth: DefaultMaxDepth}
 	if sandbox {
 		l.MaxSteps, l.Timeout, l.ParseTimeout = SandboxMaxSteps, SandboxTimeout, SandboxParseTimeout
-		l.ParseMemory = SandboxParseMemory
+		l.ParseAlloc = SandboxParseAlloc
 	}
 	for _, x := range layers {
 		if x.ParseSteps != 0 {
@@ -84,6 +92,9 @@ func ResolveLimits(sandbox bool, layers ...Limits) Limits {
 		}
 		if x.ParseMemory != 0 {
 			l.ParseMemory = x.ParseMemory
+		}
+		if x.ParseAlloc != 0 {
+			l.ParseAlloc = x.ParseAlloc
 		}
 		if x.MaxSteps != 0 {
 			l.MaxSteps = x.MaxSteps
@@ -113,13 +124,16 @@ func ResolveLimits(sandbox bool, layers ...Limits) Limits {
 	if l.ParseMemory < 0 {
 		l.ParseMemory = 0
 	}
+	if l.ParseAlloc < 0 {
+		l.ParseAlloc = 0
+	}
 	return l
 }
 
 // callLimits are l's per-call limits, without the per-parse ones, which a
 // ParseBudget enforces.
 func (l Limits) callLimits() Limits {
-	l.ParseSteps, l.ParseTimeout, l.ParseMemory = 0, 0, 0
+	l.ParseSteps, l.ParseTimeout, l.ParseMemory, l.ParseAlloc = 0, 0, 0, 0
 	return l
 }
 
@@ -132,7 +146,7 @@ type ParseBudget struct {
 	limited bool
 	steps   atomic.Int64 // left, when limited
 	max     int64
-	mem     *memlimit.Meter // the parse's ParseMemory, or nil
+	mem     *memlimit.Meter // the parse's ParseAlloc and ParseMemory, or nil
 	// released is set once the parse is over (Release): its context is
 	// cancelled then, which stops no macro call that runs after it.
 	released atomic.Bool
@@ -153,15 +167,6 @@ func (b *ParseBudget) live() bool {
 	return b != nil && b.ctx != nil && !b.released.Load()
 }
 
-// SetMeter sets m, which watches the parse's ParseMemory and cancels its
-// context when it goes over, as the Meter macro built-ins check a large
-// value's size with first. It must be set before the parse's macros run.
-func (b *ParseBudget) SetMeter(m *memlimit.Meter) {
-	if b != nil {
-		b.mem = m
-	}
-}
-
 // Meter is the parse's memory Meter; nil for none, or once released.
 func (b *ParseBudget) Meter() *memlimit.Meter {
 	if b == nil || b.released.Load() {
@@ -174,7 +179,7 @@ func (b *ParseBudget) Meter() *memlimit.Meter {
 // Meter does, and returns the parse's memory error once the parse has
 // gone over its ParseMemory (#929): a parse that ends between two ticks
 // is checked once more before its results are returned. Nil without a
-// Meter.
+// ParseMemory.
 func (b *ParseBudget) CheckMemory() error {
 	if err := b.Meter().Poll(); err != nil {
 		return memError(err)
@@ -183,16 +188,17 @@ func (b *ParseBudget) CheckMemory() error {
 }
 
 // NewParseBudget returns the budget of a parse that ctx cancels (nil for
-// none) and whose macro calls may take steps Starlark steps together
-// (0 for no limit), or nil when neither bounds anything.
-func NewParseBudget(ctx context.Context, steps int64) *ParseBudget {
+// none), whose macro calls may take steps Starlark steps together (0 for
+// no limit) and whose memory mem limits (nil for none), or nil when none
+// bounds anything.
+func NewParseBudget(ctx context.Context, steps int64, mem *memlimit.Meter) *ParseBudget {
 	if ctx != nil && ctx.Done() == nil {
 		ctx = nil // context.Background(): never cancelled
 	}
-	if ctx == nil && steps <= 0 {
+	if ctx == nil && steps <= 0 && mem == nil {
 		return nil
 	}
-	b := &ParseBudget{ctx: ctx, limited: steps > 0, max: steps}
+	b := &ParseBudget{ctx: ctx, limited: steps > 0, max: steps, mem: mem}
 	b.steps.Store(steps)
 	return b
 }

@@ -116,7 +116,12 @@ function m(data) { var a = []; for (var i = 0; i < 50000000; i++) { a.push("item
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmpl := tc.tmpl + "\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>"
-			ct := compileT(t, tmpl, sandboxSmallMemory())
+			// The memory limit, not the 2 s call Timeout, must stop each
+			// macro: a growing one takes about 1 s to reach 16 MiB under
+			// -race, and longer on a loaded machine.
+			opts := sandboxSmallMemory()
+			opts.MacroLimits.Timeout = 20 * time.Second
+			ct := compileT(t, tmpl, opts)
 			start := time.Now()
 			_, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
 			wantMemoryError(t, err, tc.mention)
