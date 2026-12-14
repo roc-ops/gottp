@@ -29,8 +29,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Built by hand (below): the autobuilder finds no module at the
+          # top with go.work there, and editor/wasm isn't in go.work.
           - language: go
-            build-mode: autobuild
+            build-mode: manual
           - language: javascript-typescript
             build-mode: none
     steps:
@@ -45,11 +47,23 @@ jobs:
           cache-dependency-path: |
             go.sum
             cmd/gottp/go.sum
+            editor/wasm/go.sum
 
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+
+      # The root module and cmd/gottp (go.work), then editor/wasm, a module
+      # of its own: its bridge for the host, and main.go and engine.go,
+      # which build for js/wasm only.
+      - if: matrix.language == 'go'
+        name: Build the Go code
+        run: |
+          go build ./...
+          cd editor/wasm
+          GOWORK=off go build ./bridge/...
+          GOWORK=off GOOS=js GOARCH=wasm go build ./...
 
       - uses: github/codeql-action/analyze@v4
         with:

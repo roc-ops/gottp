@@ -187,7 +187,9 @@ jobs:
           # release: the version cmd/gottp/go.mod requires) would hash this
           # commit as that version, which can't match the tagged one. A
           # release pull request moves to an unreleased version, which is
-          # checked in full; a tag push is always checked.
+          # checked in full; a tag push is always checked. A manual run on
+          # the tag itself is a dry run too, and skips (the tag push checked
+          # that commit).
           if [[ "$GITHUB_EVENT_NAME" != push ]] &&
             git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null; then
             echo "::notice title=go install check skipped::$VERSION is already tagged: a dry run checks cmd/gottp/go.sum only for an unreleased version (the coming release's)."

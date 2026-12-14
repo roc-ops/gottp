@@ -1,6 +1,9 @@
-# Weekly dependency updates into main, one grouped pull request per
-# ecosystem so they don't flood. Security updates (Dependabot alerts) come
-# as they're published, outside these groups.
+# Weekly dependency updates into main. GitHub Actions updates come as one
+# grouped pull request; Go module updates as one pull request per module
+# updated, covering both go.mod files (see group-by below). Security updates
+# (Dependabot alerts) come as they're published, outside these groups, but
+# the ignores below apply to them too: no usable fix is lost, since every
+# version ignored needs Go 1.26.
 version: 2
 updates:
   # The root module and the gottp command. cmd/gottp requires the gottp
@@ -43,8 +46,15 @@ updates:
         versions: [">= 0.0.0-20261010000000-000000000000"]
       - dependency-name: github.com/google/pprof
         versions: [">= 0.0.0-20261006000000-000000000000"]
+    # One pull request per module, bumped in the root and cmd/gottp at once:
+    # a pull request for the root alone would leave cmd/gottp's go.mod
+    # (which go install and test.yml's "Same dependencies" check build
+    # from) behind the release build, which uses go.work. Every module
+    # cmd/gottp links is in its go.mod, so it is bumped there too.
+    # group-by applies to version updates only.
     groups:
       go-modules:
+        group-by: dependency-name
         patterns: ["*"]
     commit-message:
       prefix: "build(deps)"
