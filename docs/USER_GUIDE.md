@@ -342,6 +342,28 @@ More detail is in [Macro Tag](source/Macro%20Tag/).
 
 To run Go code as a macro, register it with `CompileOptions.Functions.Macro` (see [Custom Functions](#custom-functions)).
 
+### Limits for templates from an untrusted source
+
+`CompileOptions.Sandbox` (`ParserOptions.Sandbox` in the Python-style API) fails the compile, with an error matching `gottp.ErrSandbox`, on any side effect (files, packets, printing), and bounds what a template may take from the host. `gottp.MacroLimits` holds the bounds; each is set in `CompileOptions.MacroLimits`, overridden per parse in `ParseOptions.MacroLimits`, and turned off with a negative value:
+
+| Field | With `Sandbox` | Bounds |
+|---|---|---|
+| `MaxSteps` | 100,000,000 | the Starlark steps of one macro call |
+| `Timeout` | 2 s | the time of one macro call |
+| `ParseSteps` | none | the Starlark steps of all a parse's macro calls |
+| `ParseTimeout` | 30 s | the time of a whole parse |
+| `ParseMemory` | 1 GiB | the memory of a whole parse, and of the compile's `<vars>` and `<lookup>` bodies |
+
+`ParseMemory` ([#929](https://github.com/roc-ops/gottp/issues/929)) is enforced two ways. The parse's heap growth is measured every 2 ms, and the parse stops once what it holds past its start is over the limit: a macro that builds a huge string or list, a template that saves many large records, `joinmatches` or `to_list` over a large input. A macro built-in that can make a huge value in one step (`*` of a string or list, `+`, `extend`, `replace`, `join`, `%` and `str.format`, `str()`, `repr()`, `list()`, `pow`; in JavaScript `repeat`, `padStart`, `padEnd`, and `Array` `fill`, `join`, `map`, `slice` and `Array.from`) first checks the size it would make against what is left, and fails before it allocates. A `<vars>` or `<lookup>` body that would make more than the limit (`a = a + a` sixty times, or a very large table) fails the compile. The error matches `gottp.ErrMemoryLimit`, `gottp.ErrMacroLimit` and `gottp.ErrSandbox` and says what went over:
+
+```
+failed to parse group i: group macro m failed: failed to call macro function m: macro m's "ab" * 900000000 would make 1.7 GiB, more than is left of the parse's 16 MiB of memory, gottp's limit (MacroLimits.ParseMemory)
+failed to parse group all: parse used more than 16 MiB of memory, gottp's limit (MacroLimits.ParseMemory)
+failed to parse template: <vars>: line "a = a + a" would make 32 MiB, more than is left of the parse's 16 MiB of memory, gottp's limit (MacroLimits.ParseMemory)
+```
+
+The `gottp` command and its MCP server, which compile every library parser with `Sandbox`, show it as they show any other failed compile or parse: the error text, in the failure report. The heap is the process's, so parses that run at the same time count against each other's limit, and the measure can run past the limit by what the parse allocates in one 2 ms tick before it stops; for a hard bound, run untrusted templates in a process with an OS memory limit too. Without `Sandbox` there is no memory limit unless `ParseMemory` is set (the built-in checks then apply, but not the Starlark `+` and `*` checks, which `Sandbox` compiles in).
+
 ## Template Extension
 
 Templates can include other templates:

@@ -13,6 +13,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/call"
 	macroengine "github.com/roc-ops/gottp/internal/macro"
+	"github.com/roc-ops/gottp/internal/memlimit"
 	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/pyre"
@@ -367,6 +368,8 @@ type Compiler struct {
 	noRun bool
 	// vars is Options.Vars.
 	vars map[string]interface{}
+	// mem bounds the <vars> and <lookup> bodies' loads (Options.Memory).
+	mem *memlimit.Meter
 	// warnings collects compileGroup's warnings for the template.
 	warnings []string
 }
@@ -415,11 +418,17 @@ type Options struct {
 	// this program has no formatter for (format="excel" without the excel
 	// package) is not refused, since no output runs.
 	NoRun bool
+	// Memory, when > 0, is the most bytes the compile's <vars> and
+	// <lookup> bodies may take as they load (#929): MacroLimits
+	// ParseMemory. Over it, the compile fails with a *memlimit.Error.
+	Memory int64
 }
 
 // CompileTextWithOptions is CompileText with options.
 func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplate, error) {
-	popts := parser.Options{Sandbox: opts.Sandbox, BasePath: opts.BasePath, SkipFiles: opts.SkipFiles}
+	mem := memlimit.Start(opts.Memory, func(error) {})
+	defer mem.Stop()
+	popts := parser.Options{Sandbox: opts.Sandbox, BasePath: opts.BasePath, SkipFiles: opts.SkipFiles, Mem: mem}
 	if opts.Custom != nil {
 		popts.GoMacro = func(name string) bool { return opts.Custom(ScopeMacro, name) }
 	}
@@ -431,8 +440,12 @@ func CompileTextWithOptions(templateText string, opts Options) (*CompiledTemplat
 	c.quiet = opts.Quiet
 	c.noRun = opts.NoRun
 	c.vars = opts.Vars
+	c.mem = mem
 	ct, err := c.CompileTemplate(tmpl)
 	if err != nil {
+		return nil, fmt.Errorf("failed to compile template: %w", err)
+	}
+	if err := mem.Poll(); err != nil {
 		return nil, fmt.Errorf("failed to compile template: %w", err)
 	}
 	// Every variable's and lookup's written order is kept: the results
@@ -521,6 +534,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			// Parse vars using variable loader
 			if contentStr, ok := rawContent.(string); ok && contentStr != "" {
 				varLoader := variable.NewLoader()
+				varLoader.Mem = c.mem
 				parsedVars, err := varLoader.Load(contentStr, load)
 				compiled.Warnings = append(compiled.Warnings, varLoader.Warnings...)
 				if err := fatalVarsError(err); err != nil {
@@ -563,6 +577,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 				// Parse vars using variable loader
 				if contentStr, ok := rawContent.(string); ok && contentStr != "" {
 					varLoader := variable.NewLoader()
+					varLoader.Mem = c.mem
 					parsedVars, err := varLoader.Load(contentStr, load)
 					compiled.Warnings = append(compiled.Warnings, varLoader.Warnings...)
 					if err := fatalVarsError(err); err != nil {
@@ -683,6 +698,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 				loadType = "python" // Default loader
 			}
 			loader := variable.NewLoader()
+			loader.Mem = c.mem
 			lookupData, err = loader.LoadTag(lookup.Content, lookup.Included, loadType, lookup.Key)
 			pyKeys = loader.PyKeys
 			if m, ok := lookupData.(map[string]interface{}); ok && err == nil {
@@ -696,6 +712,9 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			if err != nil {
 				// Unknown load types (e.g., "gnmi") compile with nil data.
 				// The lookup can be populated at parse time via ParseOptions.Lookups.
+				if errors.Is(err, memlimit.ErrLimit) {
+					return nil, fmt.Errorf("failed to load lookup table %s: %w", lookup.Name, err)
+				}
 				if strings.Contains(err.Error(), "unsupported variable format") {
 					lookupData = nil
 					err = nil
@@ -857,7 +876,7 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 // error, which Python TTP raises; nil for any other error, which TTP logs.
 func fatalVarsError(err error) error {
 	var interp *variable.INIInterpolationError
-	if errors.Is(err, variable.ErrBytesVar) || errors.As(err, &interp) {
+	if errors.Is(err, variable.ErrBytesVar) || errors.As(err, &interp) || errors.Is(err, memlimit.ErrLimit) {
 		return fmt.Errorf("<vars>: %w", err)
 	}
 	return nil

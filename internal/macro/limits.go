@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/roc-ops/gottp/internal/memlimit"
 	"go.starlark.net/starlark"
 )
 
@@ -38,6 +39,11 @@ type Limits struct {
 	// macros: the parse checks it between records and its macro calls
 	// while they run, as they check a cancelled ParseBudget context.
 	ParseTimeout time.Duration
+	// ParseMemory is the most bytes of memory one whole parse may take
+	// (#929): its records, results and macro values, measured on the Go
+	// heap (package memlimit). A parse over it fails with
+	// memlimit.ErrLimit, which matches ErrLimit and the Sandbox error.
+	ParseMemory int64
 }
 
 // Default limits (ResolveLimits).
@@ -53,17 +59,21 @@ const (
 	// SandboxParseTimeout is the ParseTimeout of a parse with the Sandbox
 	// option.
 	SandboxParseTimeout = 30 * time.Second
+	// SandboxParseMemory is the ParseMemory of a parse with the Sandbox
+	// option: 1 GiB.
+	SandboxParseMemory = 1 << 30
 )
 
 // ResolveLimits returns the limits a parse's macro calls run with: each
 // field from the last of layers that sets it (non-zero), else the
 // default: DefaultMaxDepth always, and SandboxMaxSteps, SandboxTimeout and
-// SandboxParseTimeout with sandbox. A negative field turns the limit off
+// SandboxParseTimeout and SandboxParseMemory with sandbox. A negative field turns the limit off
 // (zero in the result).
 func ResolveLimits(sandbox bool, layers ...Limits) Limits {
 	l := Limits{MaxDepth: DefaultMaxDepth}
 	if sandbox {
 		l.MaxSteps, l.Timeout, l.ParseTimeout = SandboxMaxSteps, SandboxTimeout, SandboxParseTimeout
+		l.ParseMemory = SandboxParseMemory
 	}
 	for _, x := range layers {
 		if x.ParseSteps != 0 {
@@ -71,6 +81,9 @@ func ResolveLimits(sandbox bool, layers ...Limits) Limits {
 		}
 		if x.ParseTimeout != 0 {
 			l.ParseTimeout = x.ParseTimeout
+		}
+		if x.ParseMemory != 0 {
+			l.ParseMemory = x.ParseMemory
 		}
 		if x.MaxSteps != 0 {
 			l.MaxSteps = x.MaxSteps
@@ -97,13 +110,16 @@ func ResolveLimits(sandbox bool, layers ...Limits) Limits {
 	if l.ParseTimeout < 0 {
 		l.ParseTimeout = 0
 	}
+	if l.ParseMemory < 0 {
+		l.ParseMemory = 0
+	}
 	return l
 }
 
 // callLimits are l's per-call limits, without the per-parse ones, which a
 // ParseBudget enforces.
 func (l Limits) callLimits() Limits {
-	l.ParseSteps, l.ParseTimeout = 0, 0
+	l.ParseSteps, l.ParseTimeout, l.ParseMemory = 0, 0, 0
 	return l
 }
 
@@ -116,6 +132,42 @@ type ParseBudget struct {
 	limited bool
 	steps   atomic.Int64 // left, when limited
 	max     int64
+	mem     *memlimit.Meter // the parse's ParseMemory, or nil
+	// released is set once the parse is over (Release): its context is
+	// cancelled then, which stops no macro call that runs after it.
+	released atomic.Bool
+}
+
+// Release marks the parse over, before its context is cancelled to free
+// it: from then on the budget bounds nothing. Macro calls that run after
+// the parse, as the PythonParser's output macros do, must not fail with
+// "context canceled".
+func (b *ParseBudget) Release() {
+	if b != nil {
+		b.released.Store(true)
+	}
+}
+
+// live reports whether the budget's context still bounds its calls.
+func (b *ParseBudget) live() bool {
+	return b != nil && b.ctx != nil && !b.released.Load()
+}
+
+// SetMeter sets m, which watches the parse's ParseMemory and cancels its
+// context when it goes over, as the Meter macro built-ins check a large
+// value's size with first. It must be set before the parse's macros run.
+func (b *ParseBudget) SetMeter(m *memlimit.Meter) {
+	if b != nil {
+		b.mem = m
+	}
+}
+
+// Meter is the parse's memory Meter; nil for none, or once released.
+func (b *ParseBudget) Meter() *memlimit.Meter {
+	if b == nil || b.released.Load() {
+		return nil
+	}
+	return b.mem
 }
 
 // NewParseBudget returns the budget of a parse that ctx cancels (nil for
@@ -137,13 +189,18 @@ func NewParseBudget(ctx context.Context, steps int64) *ParseBudget {
 // nil: it wraps ErrLimit and the context's error (context.Canceled or
 // context.DeadlineExceeded), and its message is the context's cause.
 func (b *ParseBudget) Err() error {
-	if b == nil || b.ctx == nil {
+	if !b.live() {
 		return nil
 	}
 	select {
 	case <-b.ctx.Done():
 		cause, err := context.Cause(b.ctx), b.ctx.Err()
 		var t *parseTimeout
+		var m *memlimit.Error
+		if errors.As(cause, &m) {
+			// Its memory Meter cancelled it.
+			return memError(cause)
+		}
 		if errors.As(cause, &t) {
 			// The parse's ParseTimeout timer (compiled.ParseShared)
 			// cancelled it: a deadline.
@@ -287,7 +344,7 @@ func (g *guard) done(thread *starlark.Thread, err error) error {
 // next is the step count of the guard's next check.
 func (g *guard) next(thread *starlark.Thread) uint64 {
 	n := ^uint64(0)
-	if g.l.MaxDepth > 0 || g.l.Timeout > 0 || g.b != nil && g.b.ctx != nil {
+	if g.l.MaxDepth > 0 || g.l.Timeout > 0 || g.b.live() {
 		n = thread.Steps + guardEvery
 	}
 	if g.l.MaxSteps > 0 {

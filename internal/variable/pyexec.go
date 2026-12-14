@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/roc-ops/gottp/internal/memlimit"
 )
 
 // A python <vars> body is run by Python TTP's load_python_exec with exec.
@@ -75,6 +77,50 @@ type pyInterp struct {
 	// so += and a skipped statement find them in time linear in them.
 	pos              map[string]int
 	holders, sharers map[int]map[string]bool
+	// memErr is set when a + or += would take the compile past its
+	// memory limit (Loader.Mem, #929); the run stops with it.
+	memErr error
+	// cur is the statement running, which a memory error names.
+	cur *pyStmt
+}
+
+// memCheck reports whether the + or += of statement st may make a and b's
+// sum, a value of their sizes together, under the compile's memory
+// limit; when it may not, it sets in.memErr.
+func (in *pyInterp) memCheck(a, b pyVal, st *pyStmt) bool {
+	if in.l == nil || in.l.Mem == nil || in.memErr != nil {
+		return in.memErr == nil
+	}
+	n := pySize(a.v) + pySize(b.v)
+	if n < 1<<16 {
+		return true
+	}
+	what := "a + or +="
+	if st == nil {
+		st = in.cur
+	}
+	if st != nil {
+		what = fmt.Sprintf("line %q", shorten(in.text(st), 60))
+	}
+	if err := in.l.Mem.Check(n, fmt.Sprintf("%s would make %s", what, memlimit.Size(n))); err != nil {
+		in.memErr = err
+		return false
+	}
+	return true
+}
+
+// pySize is the bytes a string's or list's sum takes: a string's
+// length, 16 for each item of a list or tuple; 0 for anything else.
+func pySize(v interface{}) int64 {
+	switch x := v.(type) {
+	case string:
+		return int64(len(x))
+	case []interface{}:
+		return int64(len(x)) * 16
+	case pyTuple:
+		return int64(len(x)) * 16
+	}
+	return 0
 }
 
 func (in *pyInterp) set(name string, v pyVal) {
@@ -216,8 +262,12 @@ func uniqueNames(ns []string) []string {
 // block runs stmts.
 func (in *pyInterp) block(stmts []*pyStmt) error {
 	for _, st := range stmts {
+		in.cur = st
 		if err := in.stmt(st); err != nil {
 			return err
+		}
+		if in.memErr != nil {
+			return in.memErr
 		}
 	}
 	return nil
@@ -344,6 +394,9 @@ func (in *pyInterp) augmented(st *pyStmt) error {
 	if a.kind == pyList && (v.kind == pyList || v.kind == pyTupleKind) {
 		// list += iterable extends the list in place: every name holding
 		// it sees it.
+		if !in.memCheck(a, v, st) {
+			return nil
+		}
 		// Every name holding the list holds its items: appending to them
 		// in place (amortized, as Python's list does) changes no other
 		// value.
@@ -365,6 +418,9 @@ func (in *pyInterp) augmented(st *pyStmt) error {
 				in.warnUnsure(other, text, unsure)
 			}
 		}
+		return nil
+	}
+	if !in.memCheck(a, v, st) {
 		return nil
 	}
 	sum, err := pyAdd(a, v)
@@ -715,6 +771,9 @@ func (in *pyInterp) evalRes(n *pyNode) (pyRes, error) {
 		}
 		if b.err != nil {
 			return b, nil
+		}
+		if !in.memCheck(a.pyVal, b.pyVal, nil) {
+			return pyRes{err: errPyEval}, nil
 		}
 		s, err := pyAdd(a.pyVal, b.pyVal)
 		if err != nil {

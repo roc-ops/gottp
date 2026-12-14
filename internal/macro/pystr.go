@@ -140,6 +140,9 @@ func pyStrBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tu
 		case 0:
 			return starlark.String(""), nil
 		case 1:
+			if err := ctorCheck(thread, "str", args); err != nil {
+				return nil, err
+			}
 			return starlark.String(pyStrOf(args[0])), nil
 		}
 	}
@@ -149,6 +152,9 @@ func pyStrBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tu
 // repr(object), as Python's.
 func pyReprBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	if len(args) == 1 && len(kwargs) == 0 {
+		if err := reprCheck(thread, "repr()", args[0]); err != nil {
+			return nil, err
+		}
 		return starlark.String(pyReprOf(args[0])), nil
 	}
 	return starlark.Call(thread, starlark.Universe["repr"], args, kwargs)
@@ -419,6 +425,11 @@ func pyStrMethodBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starl
 			}
 		}
 	}
+	if memMethods[name] {
+		if err := memMethodCheck(thread, x, name, rest); err != nil {
+			return nil, err
+		}
+	}
 	method, err := getattr(x, name)
 	if err != nil {
 		return nil, err
@@ -556,13 +567,18 @@ func pyExcError(err error) error {
 
 // x % y: Python's printf-style formatting for a string x; Starlark's %
 // (a number's remainder) for anything else.
-func pyPercentBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+func pyPercentBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s: want 2 arguments", pyPercentName)
 	}
 	s, ok := args[0].(starlark.String)
 	if !ok {
 		return starlark.Binary(syntax.PERCENT, args[0], args[1])
+	}
+	if memOn(thread) {
+		if err := formatCheck(thread, "% formatting", string(s), '%', args[1]); err != nil {
+			return nil, err
+		}
 	}
 	out, err := pyPercent(string(s), args[1])
 	if err != nil {
@@ -914,6 +930,15 @@ func pyFormatBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark
 			return nil, err
 		}
 		return starlark.Call(thread, method, args[1:], kwargs)
+	}
+	if memOn(thread) {
+		vals := append(starlark.Tuple(nil), args[1:]...)
+		for _, kv := range kwargs {
+			vals = append(vals, kv[1])
+		}
+		if err := formatCheck(thread, "str.format", string(s), '{', vals...); err != nil {
+			return nil, err
+		}
 	}
 	f := &pyFormatter{pos: args[1:], kw: make(map[string]starlark.Value, len(kwargs))}
 	for _, kv := range kwargs {

@@ -4,6 +4,14 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- **`Sandbox` bounds the memory a parse may take** ([#929](https://github.com/roc-ops/gottp/issues/929)). A template from an untrusted source could take the host's memory with a macro that builds a huge string or list, with many large records, with `joinmatches` or `to_list` over a large input, or with a big `<vars>` or `<lookup>` body. The new `MacroLimits.ParseMemory` bounds a whole parse's memory, 1 GiB by default with `Sandbox` (none without it; a negative value turns it off), and a compile's `<vars>` and `<lookup>` bodies with the compile options' value. The parse's heap growth is measured every 2 ms (a garbage collection first, so only what is still live counts), and a built-in that can make a huge value in one step (Starlark `*`, `+`, `extend`, `replace`, `join`, `%`, `str.format`, `str()`, `repr()`, `list()`, `pow`; JavaScript `repeat`, `padStart`, `padEnd`, `Array` `fill`, `join`, `map`, `slice`, `Array.from`) is refused before it allocates. A parse or compile over it fails with an error matching the new `ErrMemoryLimit`, `ErrMacroLimit` and `ErrSandbox`, naming the macro and the expression, or the `<vars>` line, where it can. The heap is the process's, so parses running at the same time count against each other's limit, and a parse can run past it by what it allocates in one tick. No template in the test corpus, the library tests or the guard tests comes near the default: they give the same results with the limit and checks on for every parse. A Sandbox macro-heavy parse (2,000 records through a group and a match macro) is about 8% slower; parses without macros, and parses without `Sandbox`, are unchanged.
+
+### Fixed
+
+- **`Sandbox` output macros of the Python-style API failed with "context canceled"**. `PythonParser.Parse` with `ParserOptions.Sandbox` ran a template's `<output macro="...">` after the parse's context was released, so every output macro failed the parse with `parse stopped: context canceled`. Output macros now run; the parse's `ParseTimeout`, `ParseSteps` and `ParseMemory` don't bound them (each call's `MaxSteps` and `Timeout` still do).
+
 ## [v0.5.5] - 2026-12-14
 
 Fewer silent wrong values, with `generate-core/53`. `gottp parse --strict` fails a parse that passes with warnings. Gate 1 accepts one header line as one group's `_start_` and another's `_end_`. Generate reads same-width `|` tables under the headers structure proves, makes a ruled `|` header over a capitalized row loud instead of misread, and leaves fewer silent wrong values in fixed-width tables. Python-style `<vars>` bodies are read as Python TTP runs them, or refused with a warning or error where gottp can't match it.

@@ -19,6 +19,7 @@ import (
 	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/functions/output"
 	"github.com/roc-ops/gottp/internal/macro"
+	"github.com/roc-ops/gottp/internal/memlimit"
 	"github.com/roc-ops/gottp/internal/sandbox"
 	"github.com/roc-ops/gottp/internal/smhook"
 	"github.com/roc-ops/gottp/internal/tmpllayout"
@@ -132,9 +133,14 @@ type CompileOptions struct {
 	// load those with LoadCompiledTemplateWithOptions and Sandbox, which
 	// checks the loaded template as the compile does.
 	//
-	// Sandbox doesn't bound the memory a parse takes. It does tighten
-	// the default MacroLimits: each macro call may run 100,000,000
-	// Starlark steps and 2 seconds, and a whole parse 30 seconds.
+	// Sandbox also tightens the default MacroLimits: each macro call may
+	// run 100,000,000 Starlark steps and 2 seconds, and a whole parse 30
+	// seconds and 1 GiB of memory (MacroLimits.ParseMemory), so a
+	// template can't take the host's memory with a macro that builds a
+	// huge string or list, a <vars> or <lookup> that does, or results
+	// that grow without end. A parse over its memory fails with an error
+	// that matches ErrMemoryLimit and ErrSandbox, and a <vars> or
+	// <lookup> over it fails the compile with one.
 	Sandbox bool
 
 	// MacroLimits bound each macro call of the template's parses; nil
@@ -166,25 +172,22 @@ type CompileOptions struct {
 // MacroLimits bound each call of a Starlark or JavaScript macro in a
 // parse: a group, match, input or output macro, with every function it
 // calls (MaxSteps, Timeout, MaxDepth), and a whole parse (ParseSteps,
-// ParseTimeout). A call or parse that runs past a step or time limit
-// fails the parse with an error that matches ErrMacroLimit; a call that
-// recurses past MaxDepth fails it with Python's RecursionError, as Python
-// TTP's parse fails. ParseOptions.Context cancels a parse too.
+// ParseTimeout, ParseMemory). A call or parse that runs past a step,
+// time or memory limit fails the parse with an error that matches
+// ErrMacroLimit; a call that recurses past MaxDepth fails it with
+// Python's RecursionError, as Python TTP's parse fails. ParseOptions.Context cancels a parse too.
 //
 // A zero field takes the default, and a negative one turns the limit off.
 // The defaults are MaxDepth 1000, Python's recursion limit, and no step
 // or time limit, as in Python TTP, where a macro that never finishes
 // hangs the parse; with the Sandbox option they are MaxSteps 100,000,000
-// (about 0.7 s of Starlark), Timeout 2 s and ParseTimeout 30 s. Each field
-// of ParseOptions.MacroLimits overrides CompileOptions.MacroLimits', which
-// overrides the default.
+// (about 0.7 s of Starlark), Timeout 2 s, ParseTimeout 30 s and
+// ParseMemory 1 GiB. Each field of ParseOptions.MacroLimits overrides
+// CompileOptions.MacroLimits', which overrides the default.
 //
-// None of the limits bound memory (x = "a" * 10**9, or s = s + s in a
-// loop, which doubles every few steps): neither go.starlark.net nor goja
-// counts allocations. Run templates from an untrusted source in a
-// process with an OS memory limit (a cgroup, ulimit -v, or GOMEMLIMIT
-// with a watchdog). A macro block's top-level code has its own limit,
-// which is always on: 200,000,000 Starlark steps, at the compile and in
+// Only ParseMemory bounds memory, and only by default with the Sandbox
+// option. A macro block's top-level code has its own limit, which is
+// always on: 200,000,000 Starlark steps, at the compile and in
 // each parse that runs it again.
 type MacroLimits struct {
 	// MaxSteps is the most Starlark execution steps one call may take,
@@ -212,7 +215,44 @@ type MacroLimits struct {
 	// parse with an error that matches ErrMacroLimit and
 	// context.DeadlineExceeded.
 	ParseTimeout time.Duration
+	// ParseMemory is the most bytes of memory one whole parse may take
+	// (#929): its records and results, a joinmatches or to_list, and its
+	// macros' values. The default is none, and 1 GiB (1 << 30) with the
+	// Sandbox option; a negative value turns it off. A parse over it
+	// fails with an error that matches ErrMemoryLimit, ErrSandbox and
+	// ErrMacroLimit, which says "MacroLimits.ParseMemory".
+	//
+	// Neither go.starlark.net nor goja counts what a macro allocates, so
+	// gottp measures the process's Go heap: every 2 ms while the parse
+	// runs it reads the heap, and once that has grown more than
+	// ParseMemory since the parse began it runs a garbage collection and
+	// fails the parse if what is still live has. A parse is stopped
+	// between records, or in a macro call as a ParseTimeout stops it, so
+	// it can go past ParseMemory by what it allocates in a few ms. A
+	// built-in that would make a huge value in one call, which can't be
+	// stopped part way, is refused before it runs: with the Sandbox option,
+	// Starlark's x * n, x *= n, list.extend, str.replace, str.join, list(),
+	// tuple(), set(), str(), repr(), pow(), % and str.format, and
+	// JavaScript's String repeat, padStart and padEnd and Array fill, join,
+	// toString, map, slice and Array.from; repr(), pow() and the rest of
+	// the Starlark ones without it too. A ParseStream callback's memory
+	// doesn't count, nor does what was allocated before the parse began
+	// (the input). The heap is the process's, so in a process running
+	// several parses at once, one parse's growth can count against
+	// another's ParseMemory: set it with room for them all. With child
+	// templates it bounds them all together.
+	//
+	// The compile bounds a <vars> or <lookup> body, and what its python
+	// loader builds, by the
+	// CompileOptions.MacroLimits ParseMemory (1 GiB with the Sandbox
+	// option), with the same error.
+	ParseMemory int64
 }
+
+// ErrMemoryLimit is the error (errors.Is) a parse fails with when it goes
+// past MacroLimits.ParseMemory, and a compile when a <vars> or <lookup>
+// does. It also matches ErrSandbox.
+var ErrMemoryLimit = memlimit.ErrLimit
 
 // ErrMacroLimit is the error (errors.Is) a parse fails with when a macro
 // call runs past MacroLimits.MaxSteps or MacroLimits.Timeout, the parse's
@@ -234,7 +274,7 @@ func (l *MacroLimits) internalLimits() macro.Limits {
 	if l == nil {
 		return macro.Limits{}
 	}
-	return macro.Limits{MaxSteps: l.MaxSteps, Timeout: l.Timeout, MaxDepth: l.MaxDepth, ParseSteps: l.ParseSteps, ParseTimeout: l.ParseTimeout}
+	return macro.Limits{MaxSteps: l.MaxSteps, Timeout: l.Timeout, MaxDepth: l.MaxDepth, ParseSteps: l.ParseSteps, ParseTimeout: l.ParseTimeout, ParseMemory: l.ParseMemory}
 }
 
 // ErrSandbox is the error (errors.Is) a template fails to compile, load or
@@ -262,7 +302,14 @@ func compilerOptions(options *CompileOptions) compiler.Options {
 	if options == nil {
 		return compiler.Options{}
 	}
-	return compiler.Options{Sandbox: options.Sandbox, Custom: customFunctions(options.Functions), Vars: maps.Clone(map[string]interface{}(options.Vars))}
+	return compiler.Options{
+		Sandbox: options.Sandbox,
+		Custom:  customFunctions(options.Functions),
+		Vars:    maps.Clone(map[string]interface{}(options.Vars)),
+		// <vars> and <lookup> bodies load at compile time: the
+		// ParseMemory bound covers them too (#929).
+		Memory: macro.ResolveLimits(options.Sandbox, options.MacroLimits.internalLimits()).ParseMemory,
+	}
 }
 
 // customFunctions reports whether fns has a function of the name in scope;

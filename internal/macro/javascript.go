@@ -158,7 +158,7 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 	if err := b.Err(); err != nil {
 		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
 	}
-	if b != nil && b.ctx != nil {
+	if b.live() {
 		stop := context.AfterFunc(b.ctx, func() { vm.Interrupt(b.Err()) })
 		defer stop()
 	}
@@ -173,9 +173,21 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 				return le
 			}
 		}
+		var ex *goja.Exception
+		if errors.As(err, &ex) {
+			var me *memLimitError
+			if errors.As(ex.Unwrap(), &me) {
+				return me
+			}
+		}
 		return err
 	}
 
+	if m := b.Meter(); m != nil {
+		if err := jsMemoryChecks(vm, m, name); err != nil {
+			return nil, nil, err
+		}
+	}
 	if err := vm.Set("_ttp_", jsLoadTimeTTP(vm)); err != nil {
 		return nil, nil, err
 	}

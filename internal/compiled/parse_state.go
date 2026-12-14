@@ -9,6 +9,7 @@ import (
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/macro"
+	"github.com/roc-ops/gottp/internal/memlimit"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -160,6 +161,10 @@ type ParseShared struct {
 	deadline time.Time
 	left     time.Duration
 	paused   int
+
+	// meter watches the parse's ParseMemory (#929): it cancels the
+	// context with a memlimit.Error once the parse has gone over it.
+	meter *memlimit.Meter
 }
 
 // NewParseShared returns a new ParseShared.
@@ -176,6 +181,8 @@ func (s *ParseShared) Release() {
 		s.timer.Stop()
 	}
 	s.mu.Unlock()
+	s.meter.Stop()
+	s.budget.Release()
 	if s.cancel != nil {
 		s.cancel(nil)
 	}
@@ -184,23 +191,30 @@ func (s *ParseShared) Release() {
 // init makes the shared context and budget, once.
 func (s *ParseShared) init(ctx context.Context, l macro.Limits) {
 	s.once.Do(func() {
-		if l.ParseTimeout > 0 {
+		if l.ParseTimeout > 0 || l.ParseMemory > 0 {
 			if ctx == nil {
 				ctx = context.Background()
 			}
 			ctx, s.cancel = context.WithCancelCause(ctx)
+		}
+		if l.ParseTimeout > 0 {
 			s.cause = macro.ParseTimeoutError(l.ParseTimeout)
 			s.deadline = time.Now().Add(l.ParseTimeout)
 			s.timer = time.AfterFunc(l.ParseTimeout, func() { s.cancel(s.cause) })
 		}
 		s.budget = macro.NewParseBudget(ctx, l.ParseSteps)
+		if l.ParseMemory > 0 {
+			cancel := s.cancel
+			s.meter = memlimit.Start(l.ParseMemory, func(err error) { cancel(err) })
+			s.budget.SetMeter(s.meter)
+		}
 	})
 }
 
-// pause stops the ParseTimeout clock until resume; pauses nest. On nil,
-// or without a ParseTimeout, it does nothing.
+// pause stops the ParseTimeout clock and the ParseMemory Meter until
+// resume; pauses nest. On nil, or without either limit, it does nothing.
 func (s *ParseShared) pause() {
-	if s == nil || s.timer == nil {
+	if s == nil || (s.timer == nil && s.meter == nil) {
 		return
 	}
 	s.mu.Lock()
@@ -209,7 +223,11 @@ func (s *ParseShared) pause() {
 	if s.paused > 1 {
 		return
 	}
+	s.meter.Pause()
 	s.left = 0
+	if s.timer == nil {
+		return
+	}
 	if s.timer.Stop() {
 		// Not fired yet: keep what is left. A timer that fired has
 		// cancelled the context already.
@@ -219,13 +237,17 @@ func (s *ParseShared) pause() {
 
 // resume starts the clock pause stopped again, with the time that was left.
 func (s *ParseShared) resume() {
-	if s == nil || s.timer == nil {
+	if s == nil || (s.timer == nil && s.meter == nil) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.paused--
-	if s.paused > 0 || s.left <= 0 {
+	if s.paused > 0 {
+		return
+	}
+	s.meter.Resume()
+	if s.timer == nil || s.left <= 0 {
 		return
 	}
 	s.deadline = time.Now().Add(s.left)
