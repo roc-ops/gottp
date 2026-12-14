@@ -271,9 +271,9 @@
     //    reads, is in doubt; "\r\r\n" is one line break (#917, #919).
     // 54: a "|" header over its own "|---|" or "+===+" rule, blank
     //    lines, then rows at its "|" positions: its rows, the header
-    //    proven, when the header is in every sample or there is one
-    //    (JOIN_ONE) (#942, #949); a marked row beside an unmarked one stays in its
-    //    run of table rows (#916).
+    //    proven, when the header is in every sample of two or more; in
+    //    one sample, in doubt: loud (#942, #949); a marked row beside an
+    //    unmarked one stays in its run of table rows (#916).
     const GENERATOR_VERSION = 'generate-core/54';
 
     // ------------------------------------------------------------ samples
@@ -4790,14 +4790,6 @@
      * instance {key, header, rows, label}, voids: Map of a frame, header
      * or title line → 'sep' | 'header'}, or null when there is no table.
      */
-    // A "|" header over its own rule, blank lines, then rows at its "|"
-    // positions, in one sample (#942, #949): 'join' reads the rows as
-    // its; 'keep' leaves the header a header-only table and the rows a
-    // title (as generate-core/53 did); 'loud' joins them in doubt, so the
-    // block stays unmatched. Only cell text would tell a header there
-    // from a data row over its totals.
-    const JOIN_ONE = 'join';
-
     function pipeTables(ctx, all) {
         const taken = new Set();
         const first = new Map();
@@ -4868,13 +4860,13 @@
                     // "+===+" rule and a blank line, then "| Total | 2 |
                     // 9 |", is a row over its totals in one sample and
                     // "| Psu | up | 4 |" in another, #949. In one sample
-                    // nothing but cell text tells that row from a header,
-                    // JOIN_ONE.)
-                    const proven = all.length > 1 ? inAll(H) : JOIN_ONE !== 'keep';
+                    // nothing but cell text tells that row from a header:
+                    // joined in doubt, the block unmatched, loud.)
+                    const proven = all.length === 1 || inAll(H);
                     if (ownRule && block.every((L, q) => q === hk || own(L)) && b > j && e > b && ends && proven) {
                         block.push(...lines.slice(b, e));
                         gapAt = lines[b];
-                        if (all.length === 1 && JOIN_ONE === 'loud') gapDoubt = true;
+                        gapDoubt = all.length === 1;
                         j = e;
                     }
                 }
@@ -5319,7 +5311,7 @@
                 // over "| erin | dev |"), it is one of that table's rows:
                 // plain values, no header guessed. Under a header, the
                 // block is read as other lines are.
-                // (A one-sample #942 join under JOIN_ONE 'loud' is in doubt.)
+                // (A one-sample #942 join is in doubt, #949.)
                 if (gapDoubt) {
                     amb = true;
                     inDoubt = true;
