@@ -910,7 +910,17 @@
         return wholeLine(lines, 1, false);
     }
 
+    /**
+     * exportWarningText is a Python TTP export warning as the editor lists
+     * it: "line N: message", or the message alone for a warning with no
+     * line (0: one the export can't place in the template text).
+     */
+    function exportWarningText(w) {
+        return w.line > 0 ? `line ${w.line}: ${w.message}` : w.message;
+    }
+
     const api = {
+        exportWarningText,
         outputRange,
         locateYAMLPath,
         pointerRange,

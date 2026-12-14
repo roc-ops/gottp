@@ -1276,7 +1276,7 @@ class GottpEditor {
             this.showNotification('Python TTP template exported', 'success');
             return;
         }
-        const lines = res.warnings.map(w => `line ${w.line}: ${w.message}`);
+        const lines = res.warnings.map(w => EditorProblems.exportWarningText(w));
         this.showNotification(`Python TTP template exported, with ${res.warnings.length} ${res.warnings.length === 1 ? 'warning' : 'warnings'}:\n${lines.join('\n')}`, 'warning', 0);
     }
 

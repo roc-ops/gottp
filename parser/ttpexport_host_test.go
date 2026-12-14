@@ -103,7 +103,6 @@ func TestExportTTPNoHostAccess(t *testing.T) {
 		"csv lookup":         grp + "<lookup name=\"codes\" load=\"csv\">\nkey,v\nS,static\n</lookup>\n",
 		"self returner":      grp + "<output returner=\"self\" format=\"json\"/>\n",
 		"output functions":   grp + "<output>\nformat = \"json\"\n</output>\n",
-		"jinja2 output":      grp + "<output format=\"jinja2\">\n{% for x in y %}import os{% endfor %}\n</output>\n",
 		"group input names":  "<input name=\"in\" load=\"text\">\nhost a\n</input>\n<group name=\"t\" input=\"in\">\nhost {{ h }}\n</group>\n",
 		"nested group input": "<group name=\"t\">\nhost {{ h }}\n<group name=\"u\" input=\"/nonexistent-dir/x\">\n peer {{ p }}\n</group>\n</group>\n",
 		"doc":                "<doc>\nNo <macro> here; see the docs.\n</doc>\n" + grp,
@@ -154,4 +153,121 @@ func withoutHost(ws []parser.TTPExportWarning) []parser.TTPExportWarning {
 
 func hasKind(ws []parser.TTPExportWarning, kind string) bool {
 	return slices.ContainsFunc(ws, func(w parser.TTPExportWarning) bool { return w.Kind == kind })
+}
+
+// Python TTP lowercases a template's tag names, but matches attribute
+// names exactly, except the option names an <input>, <group> or <output>
+// lowercases (#952 review): a load= written in another case is ignored,
+// so the body is loaded with the default python loader, and a format=
+// written in another case is no jinja2 output. Each case variant gets the
+// warning of what Python TTP does with it.
+func TestExportTTPHostAccessCase(t *testing.T) {
+	const grp = "<group name=\"t\">\nhost {{ h }}\n</group>\n"
+	tests := []struct {
+		name, tmpl string
+		kind       string
+		line       int
+		mentions   []string
+	}{
+		{"vars Load is no loader", "<vars Load=\"yaml\">\nimport os\nos.system(\"true\")\n</vars>\n" + grp, parser.TTPExportPythonCode, 1, []string{"import os"}},
+		{"lookup Load is no loader", grp + "<lookup name=\"l\" LOAD=\"csv\">\nimport os\n</lookup>\n", parser.TTPExportPythonCode, 4, []string{"import os"}},
+		{"input Load is no loader", grp + "<input name=\"in\" Load=\"text\">\nimport os\n</input>\n", parser.TTPExportPythonCode, 4, []string{"import os"}},
+		{"output Load is no loader", grp + "<output Load=\"text\">\nimport os\n</output>\n", parser.TTPExportPythonCode, 4, []string{"import os"}},
+		{"output Format is no jinja2", grp + "<output Format=\"jinja2\">\nimport os\nos.system(\"true\")\n</output>\n", parser.TTPExportPythonCode, 4, []string{"import os"}},
+		{"vars tag case", "<VARS>\nimport os\n</VARS>\n" + grp, parser.TTPExportPythonCode, 1, []string{"import os"}},
+		{"macro tag case", "<Macro>\ndef m(data):\n    return data\n</Macro>\n" + grp, parser.TTPExportMacro, 1, []string{"Python code"}},
+		{"output tag case", grp + "<Output returner=\"file\" url=\"/nonexistent-dir/\"/>\n", parser.TTPExportReturner, 4, []string{"file"}},
+		{"output Returner option", grp + "<output Returner=\"file\" url=\"/nonexistent-dir/\"/>\n", parser.TTPExportReturner, 4, []string{"returner=\"file\"", "writes"}},
+		{"input URL option", grp + "<input name=\"in\" URL=\"/nonexistent-dir/\"/>\n", parser.TTPExportReadsFile, 4, []string{"/nonexistent-dir/"}},
+		{"group Input option", "<group name=\"t\" Input=\"/nonexistent-dir/show.txt\">\nhost {{ h }}\n</group>\n", parser.TTPExportReadsFile, 1, []string{"/nonexistent-dir/show.txt"}},
+		{"geoip2 lookup", grp + "<lookup name=\"geo\" database=\"geoip2\" load=\"ini\">\n[city]\npath=/nonexistent-dir/city.mmdb\n</lookup>\n", parser.TTPExportReadsFile, 4, []string{"database=\"geoip2\"", "GeoIP2"}},
+		{"geoip2 value case", grp + "<lookup name=\"geo\" database=\"GeoIP2\" load=\"ini\">\n[city]\npath=/nonexistent-dir/city.mmdb\n</lookup>\n", parser.TTPExportReadsFile, 4, []string{"GeoIP2"}},
+		{"jinja2 output", grp + "<output format=\"jinja2\">\n{{ ''.__class__.__mro__[1].__subclasses__() }}\n</output>\n", parser.TTPExportJinja2, 4, []string{"format=\"jinja2\"", "sandbox"}},
+		{"jinja2 loop", grp + "<output format=\"jinja2\">\n{% for x in _data_ %}{{ x }}{% endfor %}\n</output>\n", parser.TTPExportJinja2, 4, []string{"jinja2"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := hostWarnings(t, tc.tmpl)
+			var hit *parser.TTPExportWarning
+			for i := range ws {
+				if ws[i].Kind == tc.kind {
+					hit = &ws[i]
+					break
+				}
+			}
+			if hit == nil {
+				t.Fatalf("no %s warning: %v", tc.kind, ws)
+			}
+			if hit.Line != tc.line {
+				t.Errorf("line %d, want %d: %v", hit.Line, tc.line, hit)
+			}
+			for _, m := range tc.mentions {
+				if !strings.Contains(hit.Message, m) {
+					t.Errorf("message %q doesn't mention %q", hit.Message, m)
+				}
+			}
+		})
+	}
+}
+
+// What Python TTP doesn't read in another case, or in that place, gets no
+// warning: an include= or database= in another case, a returner whose
+// value isn't a returner's name, a lookup without its name= (Python TTP
+// skips it), an <extend> in another case or in a <g> (Python TTP extends
+// only <extend> tags under <group> tags), and tags in a group, which
+// Python TTP reads as child groups.
+func TestExportTTPNoHostAccessCase(t *testing.T) {
+	const grp = "<group name=\"t\">\nhost {{ h }}\n</group>\n"
+	for name, tmpl := range map[string]string{
+		"vars Include":          "<vars Include=\"/nonexistent-dir/v.yaml\" load=\"yaml\"/>\n" + grp,
+		"lookup Database":       grp + "<lookup name=\"geo\" Database=\"geoip2\" load=\"ini\">\n[city]\npath=/nonexistent-dir/city.mmdb\n</lookup>\n",
+		"returner value case":   grp + "<output returner=\"File\"/>\n",
+		"lookup without name":   grp + "<lookup Name=\"l\">\nimport os\n</lookup>\n",
+		"Format with text load": grp + "<output Format=\"jinja2\" load=\"text\">\n{{ x }}\n</output>\n",
+		"jinja2 include unread": grp + "<output format=\"jinja2\" include=\"/nonexistent-dir/o.txt\">\n{{ _data_ }}\n</output>\n",
+		"Extend":                "<Extend template=\"/nonexistent-dir/base.ttp\"/>\n" + grp,
+		"extend in a g":         "<g name=\"t\">\nhost {{ h }}\n<extend template=\"/nonexistent-dir/base.ttp\"/>\n</g>\n",
+		"macro in a group":      "<group name=\"t\">\nhost {{ h }}\n<macro>\nimport os\n</macro>\n</group>\n",
+		"vars in a group":       "<group name=\"t\">\nhost {{ h }}\n<vars>\nimport os\n</vars>\n</group>\n",
+		"text input include":    grp + "<input name=\"in\" load=\"text\" include=\"/nonexistent-dir/i.txt\">\nhost a\n</input>\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws := hostWarnings(t, tmpl)
+			if name == "jinja2 include unread" {
+				ws = slices.DeleteFunc(ws, func(w parser.TTPExportWarning) bool { return w.Kind == parser.TTPExportJinja2 })
+			}
+			if len(ws) != 0 {
+				t.Fatalf("warnings %v", ws)
+			}
+		})
+	}
+}
+
+// A match variable's dns or rdns in a child template is warned about
+// once, on its line (#952 review: it was warned about twice, or with line
+// 0 when the template had a <macro> or <vars> of its own).
+func TestExportTTPDNSChildTemplate(t *testing.T) {
+	const g = "<template>\n<group name=\"i\">\ninterface {{ intf }}\n  ip {{ ip | rdns }}\n</group>\n</template>\n"
+	for name, tc := range map[string]struct {
+		tmpl string
+		line int
+	}{
+		"child only":   {g, 4},
+		"child+macro":  {"<macro>\ndef f(d):\n    return d\n</macro>\n" + g, 8},
+		"child+vars":   {"<vars>\nx = 1\n</vars>\n" + g, 7},
+		"child+output": {g + "<output returner=\"self\"/>\n", 4},
+		"two children": {"<template>\n<group name=\"i\">\ninterface {{ intf }}\n  ip {{ ip | dns }}\n</group>\n</template>\n" + g, 10},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var lines []int
+			for _, w := range hostWarnings(t, tc.tmpl) {
+				if w.Kind == parser.TTPExportDNS && w.Values[0] == "rdns" {
+					lines = append(lines, w.Line)
+				}
+			}
+			if !slices.Equal(lines, []int{tc.line}) {
+				t.Errorf("rdns warnings on lines %v, want [%d]", lines, tc.line)
+			}
+		})
+	}
 }
