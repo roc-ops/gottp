@@ -600,3 +600,88 @@ async function silentWrongs(bridge, samples, tablesOf) {
         }
     }
 }
+
+// --- #955: one header printed again (a page break) -----------------------
+
+// Every table drawn under one header ("| Peer | AS |"), printed again after
+// a frame as a page break does: a "+===+" table with a total, then framed
+// tables under the same header, back to back. Base read these right; the
+// first #944 fix made them loud (r955b false findings): a header with no
+// rows of its own was a header-only table for the tables beside it, and a
+// header's place over a rule used again was in doubt. Where every line in
+// a header's place of that indent and cell count has the header's text,
+// there is no other header, and the repeated header is read as a header.
+{
+    const H = ['Peer', 'AS'], H2 = ['Port', 'Rate'];
+    const r1 = [['host-a', 'alpha'], ['down', '-'], ['8533', 'up']], r2 = [['alpha', '5088'], ['host-a', 'failed']], r3 = [['2/5', 'ok'], ['host-b', 'ge3']];
+    const GD = prule(2, '-', '+'), GE = prule(2, '=', '+'), MD = prule(2, '-', '|');
+    const eqt = (h, rows, tot) => [GD, prow(h), GE, ...rows.map(prow), GE, prow(tot), GD];
+    const fr = (h, rows, rule = GD) => [GD, prow(h), rule, ...rows.map(prow), GD];
+    const md = (h, rows) => [prow(h), MD, ...rows.map(prow)];
+    const T = ['Total', '187'];
+    const t1 = eqt(H, r1, T);
+    // readsRight: gate 1 passes, every row is read, no header is read as a
+    // row, and no row is read with another table's (one table here).
+    async function readsRight(bridge, samples, rowsOf) {
+        const ss = samples.map((l, i) => sample('s' + i, l));
+        const tpl = gc.heuristicTemplate(ss);
+        const res = await gc.checkCandidate(bridge, { samples: ss }, tpl, { generator: 'heuristic' });
+        assert.equal(res.gate1.passed, true, `gate 1 fails (a false finding)\n${tpl}`);
+        res.samples.forEach((s, q) => assert.deepEqual(wrongs(s.output, [[H, rowsOf[q]]]).concat(rowsOf[q].filter(R => !records(s.output).some(([, rec]) => has(rec, R))).map(R => `${R.join('|')} not read`)), [], tpl));
+    }
+    const RIGHT = {
+        'one "+===+" table with a total, then two framed ones back to back': [[[...t1, '', ...fr(H, r3), ...fr(H, r2).slice(1)]], [[...r1, T, ...r3, ...r2]]],
+        'the same with "+===+" rules': [[[...t1, '', ...fr(H, r3, GE), ...fr(H, r2, GE).slice(1)]], [[...r1, T, ...r3, ...r2]]],
+        'the framed ones first, the "+===+" table last': [[[...fr(H, r3), ...fr(H, r2).slice(1), '', ...t1]], [[...r3, ...r2, ...r1, T]]],
+        'a "+===+" table, a markdown one, then a framed one': [[[...t1, '', ...md(H, r3), ...fr(H, r2)]], [[...r1, T, ...r3, ...r2]]],
+        'a "+===+" table, a markdown one closed by a frame, then another "+===+" table': [[[...t1, '', ...md(H, r3), GD, ...eqt(H, r2, ['Total', '531']).slice(1)]], [[...r1, T, ...r3, ...r2, ['Total', '531']]]],
+        'the "+===+" table in one sample, the page break in another': [[t1, [...fr(H, r3), ...fr(H, r2).slice(1)]], [[...r1, T], [...r3, ...r2]]],
+        'the same, the page break under "+===+" rules': [[t1, [GD, prow(H), GE, ...r3.map(prow), GD, prow(H), GD, ...r2.map(prow), GD]], [[...r1, T], [...r3, ...r2]]],
+    };
+    for (const [name, [samples, rowsOf]] of Object.entries(RIGHT)) {
+        test(`#955: ${name}, one header throughout: reads right`, withEngine(async (t, bridge) => {
+            await readsRight(bridge, samples, rowsOf);
+        }));
+    }
+    // A table under another header beside the "+===+" table with a total:
+    // base read the total table's rows into the other table's group
+    // ("ports": port "host-a", rate "alpha"), a silent wrong value; never
+    // silent now (loud). Paths are compared across samples too.
+    for (const [name, samples, tablesOf] of [
+        ['a blank line between', [[...t1, '', ...fr(H2, r3)]], [[[H, [...r1, T]], [H2, r3]]]],
+        ['two samples', [t1, fr(H2, r3)], [[[H, [...r1, T]]], [[H2, r3]]]],
+    ]) {
+        test(`#955: a "+===+" table with a total and a same-width table under another header, ${name}: never silent`, withEngine(async (t, bridge) => {
+            const { tpl, bad } = await silentWrongs(bridge, samples, tablesOf);
+            assert.deepEqual(bad, [], tpl);
+            const ss = samples.map((l, i) => sample('s' + i, l));
+            const res = await gc.checkCandidate(bridge, { samples: ss }, tpl, { generator: 'heuristic' });
+            if (!res.gate1.passed) return;
+            const pathsOf = h => new Set(res.samples.flatMap((s, q) => {
+                const rows = tablesOf[q].filter(([x]) => x === h).flatMap(([, R]) => R);
+                return records(s.output).filter(([, rec]) => rows.some(R => has(rec, R))).map(([p]) => p);
+            }));
+            const a = pathsOf(H), b = pathsOf(H2);
+            assert.deepEqual([...a].filter(p => b.has(p)), [], `rows of both tables read at one path\n${tpl}`);
+        }));
+    }
+    // Known limit: the page break in both of two samples, the tables in
+    // another order. A data row in every sample, over a frame ("| host-a
+    // | failed |", the last row of one table), is repeated as a header
+    // is, #942's evidence: it is taken as a header and dropped with gate
+    // 1 passing, as on base (the #949 limit's kind). The first #944 fix
+    // made it loud only by making one-header page breaks loud too (r955b
+    // false findings); telling the row from a header would take its text.
+    for (const rule of [GD, GE]) {
+        test(`known limit (#955): a page break in both of two samples, the rows reordered${rule === GE ? ', "+===+" rules' : ''}: as on base`, withEngine(async (t, bridge) => {
+            const s1 = [...t1, '', ...fr(H, r3, rule), ...fr(H, r2, rule).slice(1)];
+            const s2 = [...t1, '', ...fr(H, r2, rule), ...fr(H, r3, rule).slice(1)];
+            const ss = [s1, s2].map((l, i) => sample('s' + i, l));
+            const tpl = gc.heuristicTemplate(ss);
+            const res = await gc.checkCandidate(bridge, { samples: ss }, tpl, { generator: 'heuristic' });
+            const all = [...r1, T, ...r2, ...r3];
+            const missed = res.gate1.passed && res.samples.some(s => all.some(R => !records(s.output).some(([, rec]) => has(rec, R))));
+            assert.ok(!res.gate1.passed || missed, `now read right; update the pin\n${tpl}`);
+        }));
+    }
+}

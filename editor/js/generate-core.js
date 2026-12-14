@@ -276,9 +276,11 @@
     //    unmarked one stays in its run of table rows (#916).
     // 55: a line in a "|" header's place over a rule the block uses again
     //    (framed tables drawn back to back, a total by a rule) is in
-    //    doubt, not a headerless table's row; a header whose rows are all
-    //    left unmatched is a header-only table for the tables beside it
-    //    (#944).
+    //    doubt, not a headerless table's row; a header with no rows of
+    //    its own beside unmatched rows of its width is a header-only table
+    //    for the tables beside it (#944); neither where every line in a
+    //    header's place of that indent and width is that header's text,
+    //    one header printed again after a page break (#955).
     const GENERATOR_VERSION = 'generate-core/55';
 
     // ------------------------------------------------------------ samples
@@ -5322,6 +5324,28 @@
                     inDoubt = true;
                 }
                 let back = headless || amb;
+                // (A line in a header's place: at its sample's start, or
+                // under a frame, a blank or a line that is no "|" row, right
+                // over a frame line with a "|" row under that. When every
+                // such line of L's indent and cell count, in every sample,
+                // is L's own text, they are one table's header printed
+                // again (a page break), not tables of one width under
+                // other headers, #955: as #813 and #942 compare headers,
+                // by the lines' whole text, never by what the cells hold.)
+                const headText = L => L.pipeRow.cells.map(c => c.value.replace(/\s+/g, ' ')).join('|');
+                const inHeadPlace = (ls, q) => {
+                    const L = ls[q];
+                    if (!L.pipeRow || isFrame(L) || !ls[q + 1] || !isFrame(ls[q + 1]) || !ls[q + 2] || !ls[q + 2].pipeRow) return false;
+                    return q === 0 || isFrame(ls[q - 1]) || ls[q - 1].kind === 'blank' || !ls[q - 1].pipeRow;
+                };
+                const oneHead = H => {
+                    const h = headText(H);
+                    return all.every(ls => ls.every((L, q) => !L.pipeRow || L.indent !== H.indent || L.pipeRow.cells.length !== H.pipeRow.cells.length || !inHeadPlace(ls, q) || headText(L) === h));
+                };
+                // (The same header in a header's place in another block
+                // or sample: the table's header printed again after a
+                // break, as the block under it is no new table's.)
+                const headElse = H => all.some(ls => ls.some((M, q) => !block.includes(M) && M.pipeRow && M.indent === H.indent && M.pipeRow.cells.length === H.pipeRow.cells.length && inHeadPlace(ls, q) && headText(M) === headText(H)));
                 // (Not a line in a header's place whose rule is used again
                 // in the block, #944 items 1 and 3: at the block's start
                 // or right under a frame line, over a header's own rule (a
@@ -5335,6 +5359,7 @@
                 // tables under different headers into one group. By
                 // positions and rules only.)
                 const headPlace = L => {
+                    if (oneHead(L) && headElse(L)) return false;
                     const k = segs.findIndex(x => x.rows.includes(L));
                     const s = segs[k];
                     if (!s || !segs[k + 1] || segs[k + 1].n !== s.n || s.rows.length > MAX_STACK) return false;
@@ -5358,13 +5383,20 @@
                     role.delete(L);
                     t.rows.splice(t.rows.findIndex(R => block.indexOf(R) > block.indexOf(L)) >>> 0, 0, L);
                 });
-                // (A header whose rows were all left unmatched, "| rear |
+                // (A header with no rows of its own while rows of its cell
+                // count in its block are left unmatched (stray: "| rear |
                 // failed |" over a "+===+" rule and a total, #944 item 3,
-                // is a header-only table's for the tables beside it, #813:
-                // a same-width table under another header would read
-                // those rows with gate 1 passing.)
+                // or rows under a plain "+---+" rule) is a header-only
+                // table's for the tables beside it, #813: a same-width
+                // table under another header would read those rows with
+                // gate 1 passing. Not where every line in a header's
+                // place of its indent and cell count is that header's
+                // text (oneHead, #955): there is no other header.)
                 if (!back) {
-                    found.filter(t => t.header && !t.label && t.rows.length === 0 && rows.some(L => role.get(L) === 'stray' && n(L) === t.n)).forEach(t => {
+                    found.filter(t => t.header && !t.label && t.rows.length === 0 && rows.some(L => role.get(L) === 'stray' && n(L) === t.n)).filter(t => {
+                        const H = t.header.find(L => n(L) === t.n);
+                        return H && !oneHead(H);
+                    }).forEach(t => {
                         lone.push({ indent: t.header[0].indent, n: t.n, head: t.header.filter(L => n(L) === t.n).map(L => L.pipeRow.cells.map(c => c.value.replace(/\s+/g, ' ')).join('|')).join('/') });
                     });
                 }
