@@ -170,6 +170,18 @@ func (b *ParseBudget) Meter() *memlimit.Meter {
 	return b.mem
 }
 
+// CheckMemory checks the parse's heap now, as each tick of its memory
+// Meter does, and returns the parse's memory error once the parse has
+// gone over its ParseMemory (#929): a parse that ends between two ticks
+// is checked once more before its results are returned. Nil without a
+// Meter.
+func (b *ParseBudget) CheckMemory() error {
+	if err := b.Meter().Poll(); err != nil {
+		return memError(err)
+	}
+	return nil
+}
+
 // NewParseBudget returns the budget of a parse that ctx cancels (nil for
 // none) and whose macro calls may take steps Starlark steps together
 // (0 for no limit), or nil when neither bounds anything.

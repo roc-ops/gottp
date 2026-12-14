@@ -816,6 +816,11 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	r.checkYANGCounts(nil)
 	r.checkAfterSave(nil)
 	r.checkNullKeys()
+	// A parse that went over its ParseMemory between the Meter's last tick
+	// and now fails here, not with its results (#929).
+	if err := r.parseBudget.CheckMemory(); err != nil {
+		return nil, err
+	}
 	if obs != nil {
 		obs.build(sourceMap, getResultsMap)
 		r.smObs = nil
