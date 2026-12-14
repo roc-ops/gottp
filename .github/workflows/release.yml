@@ -46,11 +46,13 @@ jobs:
           # release-sum.sh clones the repository to check go install.
           fetch-depth: 0
 
-      # The latest Go 1.25 patch release (cmd/gottp's go.mod says 1.25.0):
-      # the binaries get its fixes.
+      # The latest Go 1.26 patch release: the binaries get its fixes.
+      # cmd/gottp's go.mod says 1.25.0, but Go 1.25 no longer gets security
+      # fixes. govulncheck.yml checks the standard library at this version:
+      # change both together.
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version: "1.26"
           check-latest: true
           # No module or build cache: a release is built from scratch.
           cache: false
@@ -151,19 +153,46 @@ jobs:
             fi
             echo "::warning file=CHANGELOG.md::no '## [$VERSION]' section (a dry run's version needn't have one)"
           fi
+          # How to check the archives: the release job attests them.
+          cat >> "$notes" <<NOTES
+
+          ### Verify the archives
+
+          Each archive and SHA256SUMS has a build provenance attestation from this repository's release workflow. With the [GitHub CLI](https://cli.github.com/):
+
+          \`\`\`sh
+          gh attestation verify gottp_${VERSION}_linux_amd64.tar.gz --repo $GITHUB_REPOSITORY
+          sha256sum -c SHA256SUMS --ignore-missing
+          \`\`\`
+
+          See [Verify a release](https://github.com/$GITHUB_REPOSITORY/blob/$REF/README.md#verify-a-release).
+          NOTES
           wc -l "$notes"
 
       # `go install github.com/roc-ops/gottp/cmd/gottp@vX.Y.Z` needs
       # cmd/gottp/go.sum to hold the hash of the root module at this tag.
       # The script tags a clone and runs that go install. A dry run checks it
-      # too when its version is a release version (vX.Y.Z), so a dry run with
-      # the coming version checks the commit before it's tagged.
+      # too when its version is a release version (vX.Y.Z) not yet tagged, so
+      # a dry run with the coming version checks the commit before it's
+      # tagged.
       - name: Check go install (cmd/gottp/go.sum)
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" != push && ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Dry run with $VERSION: not a release version, skipped."
+            exit 0
+          fi
+          # A dry run with a version already released (the default after a
+          # release: the version cmd/gottp/go.mod requires) would hash this
+          # commit as that version, which can't match the tagged one. A
+          # release pull request moves to an unreleased version, which is
+          # checked in full; a tag push is always checked. A manual run on
+          # the tag itself is a dry run too, and skips (the tag push checked
+          # that commit).
+          if [[ "$GITHUB_EVENT_NAME" != push ]] &&
+            git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null; then
+            echo "::notice title=go install check skipped::$VERSION is already tagged: a dry run checks cmd/gottp/go.sum only for an unreleased version (the coming release's)."
             exit 0
           fi
           .github/scripts/release-sum.sh "$VERSION"
@@ -179,8 +208,8 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
 
-  # Creates the GitHub release, on a release tag only: the one job with a
-  # write token.
+  # Attests the archives and creates the GitHub release, on a release tag
+  # only: the one job with a write token.
   release:
     name: release
     needs: build
@@ -188,11 +217,26 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # The attestation: an OIDC token for the Sigstore signing certificate,
+      # and storing the attestation with the repository.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: gottp_${{ needs.build.outputs.version }}
           path: dist
+
+      # A signed SLSA build provenance attestation for each archive and
+      # SHA256SUMS (gh attestation verify checks one), before the release
+      # exists: a failure here creates no release. It names this workflow
+      # run, the tag and the commit.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/gottp_*
+            dist/SHA256SUMS
 
       # The title is "vX.Y.Z — <subject>", as earlier releases were titled,
       # the subject being the first line of the annotated tag's message
