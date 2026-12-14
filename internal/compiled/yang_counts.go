@@ -301,7 +301,8 @@ func (r *Runtime) yangListsOf() *yangLists {
 // (yang.RecordOptions.Shared, #931). A dynamic segment may be any key, so
 // it matches any segment; one before a "_" or after it may move the keys
 // the path walks, so its group's node is taken as shared, and so is any
-// node such a group's path may reach.
+// node such a group's path may reach. A group below b counts only when
+// its keys are b's own, as an unnamed child's are.
 func sharedNodes(tops []*compiler.CompiledGroup) map[*compiler.CompiledGroup]bool {
 	type placed struct {
 		g     *compiler.CompiledGroup
@@ -360,10 +361,20 @@ func sharedNodes(tops []*compiler.CompiledGroup) map[*compiler.CompiledGroup]boo
 		}
 	others:
 		for _, o := range all {
-			if o == b || b.below[o.g] {
+			if o == b {
 				continue
 			}
 			oKeys, oExact := resultKeys(o.path)
+			if b.below[o.g] {
+				// A group below b writes into b's own node when its
+				// keys are b's (an unnamed child, or one named "_"):
+				// its records may sit beside b's there.
+				if oExact && slices.Equal(oKeys, bKeys) {
+					shared[b.g] = true
+					break
+				}
+				continue
+			}
 			if !oExact {
 				// Its keys may be anywhere: it may write into b's node.
 				shared[b.g] = true

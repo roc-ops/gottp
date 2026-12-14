@@ -461,8 +461,11 @@ type walker struct {
 	// holds all its data (must_absent.go).
 	held xheld
 	// shared is RecordOptions.Shared: a must doesn't take an optional
-	// leaf the record lacks as absent.
-	shared bool
+	// leaf the record lacks as absent. pathValues holds the records (by
+	// item, 0 for a lone record) that hold a path variable's value, put
+	// back or held (notePathValues): neither does a must over them.
+	shared     bool
+	pathValues map[int]bool
 
 	// opaqueKeys holds, by a record copy's identity (recordEntries),
 	// the key leaves a formatted path segment keys it by: present in the
@@ -783,11 +786,13 @@ func (w *walker) validate(data interface{}, yangPath string) {
 	var item map[string]interface{}
 	switch d := data.(type) {
 	case map[string]interface{}:
+		w.notePathValues(-1, d, schemaEntry)
 		d = w.litRecord(-1, w.pathVarRecord(-1, d, schemaEntry), schemaEntry)
 		item = w.localNames(d, schemaEntry, scope{path: yangPath, index: -1, item: -1})
 	case []map[string]interface{}:
 		var local []map[string]interface{}
 		for i, orig := range d {
+			w.notePathValues(i, orig, schemaEntry)
 			rec := w.litRecord(i, w.pathVarRecord(i, orig, schemaEntry), schemaEntry)
 			if m := w.localNames(rec, schemaEntry, scope{path: yangPath, index: i, item: i}); !sameMap(m, orig) {
 				if local == nil {

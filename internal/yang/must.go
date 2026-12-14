@@ -101,7 +101,7 @@ func (w *walker) mustCtx(n *xnode, m *mustCond, s scope) *xctx {
 	if m != nil {
 		ctx.module, ctx.defNS = m.node, m.defNS
 	}
-	if w.doc == nil && !w.shared && !w.recordIncomplete(s) {
+	if w.doc == nil && !w.shared && !w.recordIncomplete(s) && !w.pathValues[max(s.item, 0)] {
 		// The record holds all its data: an optional leaf it doesn't
 		// hold is absent (#931).
 		w.held = xheld{v: w.v}

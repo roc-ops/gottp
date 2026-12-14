@@ -152,6 +152,39 @@ aa {{ a | _start_ }}
 bb {{ b }}
 </group>
 </group>`, one("aa x\nbb y\n"), nil},
+		// A path value (#713) stays in the record while the output holds
+		// it as a key, so the record isn't the output's node: the must
+		// stays undecided (r951b). Output {"top":{"sys":{}}}, which
+		// yangson takes as valid.
+		{"a path value", `<group name="top.{{ a }}" yang="mx:top/sys">
+aa {{ a }}
+</group>`, one("aa sys\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		// A list key from the path is the entry's key leaf in the output
+		// too: the must is decided.
+		{"a list key from the path decides", `<group name="top.ent.{{ k }}" yang="mx:top/ent">
+ea {{ k }} {{ a }}
+</group>`, one("ea e1 x\n"), []string{`fails must "boolean(a) = boolean(b)": a and b or neither`}},
+		{"a non-key leaf from a list path", `<group name="top.ent.{{ a }}" yang="mx:top/ent">
+ea {{ k }} {{ a }}
+</group>`, one("ea e1 x\n"), []string{"List key 'k' is 'e1', but the path segment 'x' keys this entry in the output",
+			`The record (mx:top/ent) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		// Known limit, as on base: output {"top":{"sys":{"b":"y"}}}
+		// breaks the must (yangson), but the record holds a and b, so
+		// gottp finds nothing. Pinned so a change shows up here.
+		{"known limit: a path value hides a must violation", `<group name="top.{{ a }}" yang="mx:top/sys">
+aa {{ a }} {{ b }}
+</group>`, one("aa sys y\n"), nil},
+		{"known limit: a path value hides a must violation (**)", `<group name="top.{{ a }}**" yang="mx:top/sys">
+aa {{ a }} {{ b }}
+</group>`, one("aa sys y\n"), nil},
+		// An unnamed child saves its records beside its bound parent's,
+		// so neither holds the whole node (r951b item 6).
+		{"an unnamed child of a bound group", `<group name="sys" yang="mx:sys">
+aa {{ a }}
+<group>
+bb {{ b }}
+</group>
+</group>`, one("aa x\nbb y\n"), []string{"Container 'sys' is a list of 2 entries", undecided}},
 		{"a lone group decides: valid", `<group name="sys**" yang="mx:sys">
 aa {{ a | _start_ }}
 </group>`, one("cc\n"), nil},

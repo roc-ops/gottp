@@ -316,7 +316,9 @@ node-set, so ``not(ds/node) or ds/node = us/node`` is decided when neither
 leaf is there (#931). It stays unknown when the record holds only part of
 its data, when another group of the template saves at the record's node or
 below it (a ``_`` segment is skipped, so a parent saves into its ``_``
-child's node), when several inputs merge into one ``per_template`` result,
+child's node, and an unnamed child into its parent's), when the record
+holds a path value (``a`` in ``top.{{ a }}``, which the output holds as a
+key rather than a leaf), when several inputs merge into one ``per_template`` result,
 or when an ``<output>`` has a macro or functions, which may change the
 results after they are validated,
 and for a mandatory leaf, a key, a leaf with a default, a leaf-list, a

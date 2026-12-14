@@ -523,6 +523,12 @@ func TestYangsonOracle(t *testing.T) {
 		if c.gottpOnly != "" {
 			continue
 		}
+		if strings.HasPrefix(lines[i], "timeout:") {
+			// yangson hangs on some documents (the np container from an
+			// augment, on base too); the oracle gives up on them.
+			t.Logf("%s: no yangson verdict: %s", c.name, lines[i])
+			continue
+		}
 		yangsonValid := lines[i] == "valid"
 		errs := c.errs
 		if c.noFeatureErrs != nil {

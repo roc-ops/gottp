@@ -117,3 +117,33 @@ func isListKey(list *yang.Entry, name string) bool {
 	}
 	return false
 }
+
+// notePathValues notes that rec, the record of item item, holds a path
+// variable's value (RecordOptions.PathVar, HeldPathValue): a value the
+// output holds as a key of its path, or not at all, where the record
+// holds it as a field. A must over the record then doesn't take an
+// optional leaf it lacks as absent, since the record isn't the output's
+// node: a must reading the held value would be decided from a value the
+// output doesn't hold (r951b). A key of the list the record is an entry
+// of doesn't count: the output holds it as the entry's key leaf.
+func (w *walker) notePathValues(item int, rec map[string]interface{}, entry *yang.Entry) {
+	if w.pathVar == nil && w.heldPath == nil {
+		return
+	}
+	for name := range rec {
+		if entry != nil && entry.IsList() && isListKey(entry, name) {
+			continue
+		}
+		held := w.pathVar != nil && w.pathVar(rec, name)
+		if !held && w.heldPath != nil {
+			_, held = w.heldPath(rec, name)
+		}
+		if held {
+			if w.pathValues == nil {
+				w.pathValues = map[int]bool{}
+			}
+			w.pathValues[max(item, 0)] = true
+			return
+		}
+	}
+}
