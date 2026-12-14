@@ -80,3 +80,25 @@ func TestExportTTPVarsNotRun(t *testing.T) {
 		t.Fatalf("warnings %+v, want none", ws)
 	}
 }
+
+// Review r928a: a chain() of a variable a statement gottp doesn't run may
+// set is refused at export, when the statement sets it with := (in an
+// assignment's value or on its own), or a chained assignment gottp reads
+// as text sets it, or a call may set any variable.
+func TestExportTTPVarsNotRunReview928a(t *testing.T) {
+	for name, vars := range map[string]string{
+		"walrus in a value":   "x = (b := \"colu\" + \"mn('A')\")\n",
+		"walrus statement":    "b = 'upper'\n(b := \"column('A')\")\n",
+		"chained, as text":    "m = b = upper\n",
+		"chained, first name": "b = m = upper\n",
+		"method call alias":   "l = []\nb = l\nl.append(\"column('A')\")\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := "<vars>\n" + vars + "</vars>\n<group name=\"g\">\n{{ a | chain(\"b\") }} {{ c }}\n</group>\n"
+			_, _, err := parser.ExportTTP([]byte(in))
+			if err == nil || !strings.Contains(err.Error(), `chain("b")`) {
+				t.Fatalf("err = %v, want the chain() refused", err)
+			}
+		})
+	}
+}

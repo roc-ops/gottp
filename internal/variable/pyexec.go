@@ -5,254 +5,34 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"regexp"
+	"sort"
 	"strings"
 )
 
 // A python <vars> body is run by Python TTP's load_python_exec with exec.
 // LoadPython follows the part of Python exec it can follow exactly
-// (#904): it splits the body into Python's statements (a triple-quoted
-// string, a bracket or a \ continuation goes on over lines; ; separates
-// statements on a line; comments are dropped) and runs
+// (#904). It parses the whole body as Python's compile does (pyparse.go),
+// so a body Python can't compile is a *PythonSyntaxError, even where the
+// error is in code that never runs, and then runs
 //
 //   - name = value and a = b = value, where value is a literal, a name
-//     set before, or +, a conditional expression (x if c else y), not,
-//     and or or of those;
+//     set before, +, unary - and +, a conditional expression (x if c
+//     else y), not, and or or of those;
 //   - name += value, for str, numbers, lists and tuples (a list is
 //     extended in place, so a name sharing it sees it too);
 //   - if, elif and else whose conditions are such values, so a dead
 //     block (if False:) sets nothing;
-//   - pass, and a bare value (a string is the docstring, __doc__, when it
-//     is the first statement).
+//   - pass, and a bare value (a string literal is the docstring,
+//     __doc__, when it is the first statement).
 //
-// Any other statement (for, while, def, del, d[k] = v, a, b = 1, 2, k -= 1,
-// an if whose condition it can't evaluate, ...) it doesn't run: it is a
-// finding (Skipped), with the names it may set (SkippedNames), and a later
-// value read from such a name is a finding too (Warnings).
+// Any other statement (for, while, def, del, d[k] = v, a, b = 1, 2,
+// k -= 1, L.append(1), an if whose condition it can't evaluate, ...) it
+// doesn't run: it is a finding (Skipped), with the names it may set
+// (SkippedNames) or, when it can't tell them (a call of a function), the
+// fact that it may set any (SkippedAny). A later value read from such a
+// name is a finding too (Warnings). A value it can't evaluate is read as
+// a literal or text, a finding (NotLiteral), for each name it sets.
 
-// pyLogical is a logical line of a python body: its first physical line
-// (from 1), that line's indentation (a tab to the next multiple of 8) and
-// its text, with comments dropped and \ continuations joined.
-type pyLogical struct {
-	line, indent int
-	text         string
-}
-
-// pythonLogicalLines splits data into its logical lines, as Python's
-// tokenizer does. A string or bracket never closed is a
-// *PythonSyntaxError.
-func pythonLogicalLines(data string) ([]pyLogical, error) {
-	data = strings.ReplaceAll(data, "\r\n", "\n")
-	data = strings.ReplaceAll(data, "\r", "\n")
-	var out []pyLogical
-	var cur strings.Builder
-	var curLine, curIndent int
-	have := false
-	var stack []byte
-	var stackLine []int
-	lineNo := 1
-	atStart := true
-	flush := func() {
-		if have {
-			out = append(out, pyLogical{line: curLine, indent: curIndent, text: strings.TrimSpace(cur.String())})
-		}
-		cur.Reset()
-		have = false
-	}
-	n := len(data)
-	for i := 0; i < n; {
-		if atStart {
-			atStart = false
-			j, width := i, 0
-			for j < n && (data[j] == ' ' || data[j] == '\t' || data[j] == '\f') {
-				switch data[j] {
-				case ' ':
-					width++
-				case '\t':
-					width = (width/8 + 1) * 8
-				case '\f':
-					width = 0
-				}
-				j++
-			}
-			i = j
-			if j < n && data[j] != '\n' && data[j] != '#' {
-				curLine, curIndent, have = lineNo, width, true
-			}
-			continue
-		}
-		c := data[i]
-		switch {
-		case c == '\n':
-			lineNo++
-			i++
-			if len(stack) > 0 {
-				cur.WriteByte('\n')
-				continue
-			}
-			flush()
-			atStart = true
-			continue
-		case c == '#':
-			for i < n && data[i] != '\n' {
-				i++
-			}
-			continue
-		case c == '\\' && i+1 < n && data[i+1] == '\n':
-			// An explicit line join.
-			cur.WriteByte(' ')
-			lineNo++
-			i += 2
-			if !have {
-				curLine, have = lineNo-1, true
-			}
-			continue
-		case c == '"' || c == '\'':
-			end, nl, ok := scanString(data, i)
-			if !ok {
-				return nil, &PythonSyntaxError{Msg: fmt.Sprintf("unterminated string literal (line %d)", lineNo)}
-			}
-			cur.WriteString(data[i:end])
-			lineNo += nl
-			i = end
-			have = true
-			continue
-		case isIdentStart(c):
-			j := i
-			for j < n && (isIdentStart(data[j]) || (data[j] >= '0' && data[j] <= '9')) {
-				j++
-			}
-			if j < n && (data[j] == '"' || data[j] == '\'') && isPyStringPrefix(data[i:j]) {
-				end, nl, ok := scanString(data, j)
-				if !ok {
-					return nil, &PythonSyntaxError{Msg: fmt.Sprintf("unterminated string literal (line %d)", lineNo)}
-				}
-				cur.WriteString(data[i:end])
-				lineNo += nl
-				i = end
-				have = true
-				continue
-			}
-			cur.WriteString(data[i:j])
-			i = j
-			have = true
-			continue
-		case c == '(' || c == '[' || c == '{':
-			stack = append(stack, c)
-			stackLine = append(stackLine, lineNo)
-		case c == ')' || c == ']' || c == '}':
-			if len(stack) == 0 {
-				return nil, &PythonSyntaxError{Msg: fmt.Sprintf("unmatched '%c' (line %d)", c, lineNo)}
-			}
-			stack, stackLine = stack[:len(stack)-1], stackLine[:len(stackLine)-1]
-		}
-		cur.WriteByte(c)
-		if c != ' ' && c != '\t' && c != '\f' {
-			have = true
-		}
-		i++
-	}
-	if len(stack) > 0 {
-		return nil, &PythonSyntaxError{Msg: fmt.Sprintf("'%c' was never closed (line %d): a bracket is never closed", stack[len(stack)-1], stackLine[len(stackLine)-1])}
-	}
-	flush()
-	return out, nil
-}
-
-// pyScanTop calls f with the offset of each byte of s outside string
-// literals and brackets (depth 0), until f returns false.
-func pyScanTop(s string, f func(i int) bool) {
-	depth := 0
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c == '"' || c == '\'':
-			if end, _, ok := scanString(s, i); ok {
-				i = end - 1
-				continue
-			}
-			return
-		case isIdentStart(c):
-			j := i
-			for j < len(s) && (isIdentStart(s[j]) || (s[j] >= '0' && s[j] <= '9')) {
-				j++
-			}
-			if j < len(s) && (s[j] == '"' || s[j] == '\'') && isPyStringPrefix(s[i:j]) {
-				if end, _, ok := scanString(s, j); ok {
-					i = end - 1
-					continue
-				}
-				return
-			}
-			if depth == 0 && !f(i) {
-				return
-			}
-			i = j - 1
-			continue
-		case c == '(' || c == '[' || c == '{':
-			if depth == 0 && !f(i) {
-				return
-			}
-			depth++
-			continue
-		case c == ')' || c == ']' || c == '}':
-			depth--
-			continue
-		}
-		if depth == 0 && !f(i) {
-			return
-		}
-	}
-}
-
-// pySplitTop splits s at each sep byte at depth 0, outside strings.
-func pySplitTop(s string, sep byte) []string {
-	var parts []string
-	last := 0
-	pyScanTop(s, func(i int) bool {
-		if s[i] == sep {
-			parts = append(parts, s[last:i])
-			last = i + 1
-		}
-		return true
-	})
-	return append(parts, s[last:])
-}
-
-// pyCompound are the keywords that start a compound statement.
-var pyCompound = map[string]bool{
-	"if": true, "elif": true, "else": true, "for": true, "while": true,
-	"def": true, "class": true, "try": true, "except": true, "finally": true,
-	"with": true, "async": true,
-}
-
-// pyFirstWord is s's leading identifier ("" when there is none).
-func pyFirstWord(s string) string {
-	if s == "" || !isIdentStart(s[0]) {
-		return ""
-	}
-	return s[:IdentEnd(s, 0)]
-}
-
-// pyHeader splits a compound statement's line at its header's ":" (at
-// depth 0, not :=): the header, without the ":", and the text after it
-// (a body on the same line). ok is false when it has none.
-func pyHeader(text string) (head, rest string, ok bool) {
-	at := -1
-	pyScanTop(text, func(i int) bool {
-		if text[i] == ':' && !(i+1 < len(text) && text[i+1] == '=') {
-			at = i
-			return false
-		}
-		return true
-	})
-	if at < 0 {
-		return "", "", false
-	}
-	return strings.TrimSpace(text[:at]), strings.TrimSpace(text[at+1:]), true
-}
-
-// pyKind tells a list from a tuple, which gottp's values don't.
 type pyKind int
 
 const (
@@ -261,26 +41,34 @@ const (
 	pyTupleKind
 )
 
-// pyVal is a value an expression gives: its kind, the id of the list or
-// dict object it is (0 for others), and whether it was read from a
+// pyVal is a value an expression gives: its kind, the id of the list,
+// tuple or dict object it is (0 for others), the ids of the objects
+// whose items it shares (shares), and whether it was read from a
 // variable an unread statement may have set (unsure, naming it).
 type pyVal struct {
 	v      interface{}
 	kind   pyKind
 	id     int
+	shares []int
 	unsure []string
 }
 
 // pyInterp runs a python body's statements (see LoadPython).
 type pyInterp struct {
 	l      *Loader
+	src    string
 	vals   map[string]interface{}
 	order  []string
 	kind   map[string]pyKind
 	id     map[string]int
+	shares map[string][]int
 	nextID int
 	unsure map[string]bool // set by a statement gottp didn't run
-	first  bool            // the next statement is the body's first
+	// anyUnsure: a statement gottp didn't run may have set any name.
+	anyUnsure bool
+	// opaque: the body defines functions or classes, whose code a call,
+	// an attribute or an operator may run, setting any name.
+	opaque bool
 }
 
 func (in *pyInterp) set(name string, v pyVal) {
@@ -290,6 +78,7 @@ func (in *pyInterp) set(name string, v pyVal) {
 	in.vals[name] = v.v
 	in.kind[name] = v.kind
 	in.id[name] = v.id
+	in.shares[name] = v.shares
 	if len(v.unsure) > 0 {
 		in.unsure[name] = true
 	} else {
@@ -297,262 +86,90 @@ func (in *pyInterp) set(name string, v pyVal) {
 	}
 }
 
-// skip records a statement gottp doesn't run, text, which may set names.
-func (in *pyInterp) skip(text string, names []string) {
+// text is a statement's text, without the indentation its later lines
+// share with its first.
+func (in *pyInterp) text(st *pyStmt) string {
+	s := in.src[st.start:st.end]
+	col := st.start - (strings.LastIndexByte(in.src[:st.start], '\n') + 1)
+	if col == 0 || !strings.Contains(s, "\n") {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	for k := 1; k < len(lines); k++ {
+		cut := 0
+		for cut < col && cut < len(lines[k]) && (lines[k][cut] == ' ' || lines[k][cut] == '\t') {
+			cut++
+		}
+		lines[k] = lines[k][cut:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// skip records st, a statement gottp doesn't run, and what it may set.
+func (in *pyInterp) skip(st *pyStmt) {
+	roots, any := in.effects([]*pyStmt{st})
+	in.skipText(in.text(st), roots, any)
+}
+
+// skipText records a statement gottp doesn't run, text, which may set
+// the names roots (and the names sharing their objects), or any name.
+func (in *pyInterp) skipText(text string, roots []string, any bool) {
+	names := in.touched(roots)
+	if any {
+		names = nil
+		in.anyUnsure = true
+	}
 	in.l.Skipped = append(in.l.Skipped, text)
 	in.l.skippedNames = append(in.l.skippedNames, names)
+	in.l.skippedAny = append(in.l.skippedAny, any)
 	for _, n := range names {
 		in.unsure[n] = true
 	}
 }
 
+// touched are roots and the names whose values share an object with one
+// of them (an alias, a list made from one with +), which a change to it
+// may change.
+func (in *pyInterp) touched(roots []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(n string) {
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	objs := map[int]bool{}
+	for _, r := range roots {
+		add(r)
+		if id := in.id[r]; id != 0 {
+			objs[id] = true
+		}
+		for _, id := range in.shares[r] {
+			objs[id] = true
+		}
+	}
+	if len(objs) > 0 {
+		for _, n := range in.order {
+			if objs[in.id[n]] {
+				add(n)
+				continue
+			}
+			for _, id := range in.shares[n] {
+				if objs[id] {
+					add(n)
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
 // warnUnsure records that name's value, from statement text, was read
 // from variables a statement gottp didn't run may have set.
 func (in *pyInterp) warnUnsure(name, text string, from []string) {
-	in.l.Warnings = append(in.l.Warnings, fmt.Sprintf("<vars> %s: the value of %s is read from %s, which a statement gottp doesn't run may set first; gottp can't read %s's value (Python TTP runs the text as Python code)", shorten(text, 80), name, strings.Join(from, ", "), name))
-}
-
-// block runs lines[i:] at indentation indent, up to a line indented less;
-// it returns the index of that line.
-func (in *pyInterp) block(lines []pyLogical, i, indent int, run bool) (int, error) {
-	for i < len(lines) {
-		ln := lines[i]
-		if ln.indent < indent {
-			return i, nil
-		}
-		if ln.indent > indent {
-			return i, &PythonSyntaxError{Msg: fmt.Sprintf("unexpected indent (line %d)", ln.line)}
-		}
-		word := pyFirstWord(ln.text)
-		if !pyCompound[word] {
-			for _, s := range pySplitTop(ln.text, ';') {
-				if s = strings.TrimSpace(s); s != "" {
-					if run {
-						if err := in.simple(s); err != nil {
-							return i, err
-						}
-					}
-					in.first = false
-				}
-			}
-			i++
-			continue
-		}
-		// A compound statement: with if, its elif and else clauses.
-		type clause struct {
-			word, head string
-			inline     string
-			from, to   int // its block's lines (from == to: inline)
-		}
-		var clauses []clause
-		for {
-			ln := lines[i]
-			head, rest, ok := pyHeader(ln.text)
-			if !ok {
-				return i, &PythonSyntaxError{Msg: fmt.Sprintf("expected ':' (line %d)", ln.line)}
-			}
-			c := clause{word: pyFirstWord(ln.text), head: head, inline: rest, from: i + 1, to: i + 1}
-			i++
-			if rest == "" {
-				if i >= len(lines) || lines[i].indent <= indent {
-					return i, &PythonSyntaxError{Msg: fmt.Sprintf("expected an indented block (line %d)", ln.line)}
-				}
-				// The block's lines: those indented more than the header.
-				for i < len(lines) && lines[i].indent > indent {
-					i++
-				}
-				c.to = i
-			}
-			clauses = append(clauses, c)
-			if c.word != "if" && c.word != "elif" || i >= len(lines) || lines[i].indent != indent {
-				break
-			}
-			if w := pyFirstWord(lines[i].text); w != "elif" && w != "else" {
-				break
-			}
-		}
-		in.first = false
-		for _, c := range clauses {
-			if c.from == c.to {
-				continue
-			}
-			end, err := in.block(lines[:c.to], c.from, lines[c.from].indent, false)
-			if err != nil {
-				return end, err
-			}
-			if end < c.to {
-				return end, &PythonSyntaxError{Msg: fmt.Sprintf("unindent does not match any outer indentation level (line %d)", lines[end].line)}
-			}
-		}
-		if !run {
-			continue
-		}
-		runClause := func(c clause) error {
-			if c.from == c.to {
-				for _, s := range pySplitTop(c.inline, ';') {
-					if s = strings.TrimSpace(s); s != "" {
-						if err := in.simple(s); err != nil {
-							return err
-						}
-					}
-				}
-				return nil
-			}
-			_, err := in.block(lines[:c.to], c.from, lines[c.from].indent, true)
-			return err
-		}
-		text := func() string {
-			var b strings.Builder
-			for k, c := range clauses {
-				if k > 0 {
-					b.WriteString("\n")
-				}
-				b.WriteString(c.head + ":")
-				if c.inline != "" {
-					b.WriteString(" " + c.inline)
-				}
-				for _, l := range lines[c.from:c.to] {
-					b.WriteString("\n" + strings.Repeat(" ", l.indent-indent) + l.text)
-				}
-			}
-			return b.String()
-		}
-		names := func() []string {
-			var ns []string
-			for _, c := range clauses {
-				ns = append(ns, pyHeaderNames(c.head)...)
-				if c.from == c.to {
-					ns = append(ns, pyAssignedNames(c.inline)...)
-				}
-				for _, l := range lines[c.from:c.to] {
-					if pyCompound[pyFirstWord(l.text)] {
-						h, rest, _ := pyHeader(l.text)
-						ns = append(ns, pyHeaderNames(h)...)
-						ns = append(ns, pyAssignedNames(rest)...)
-						continue
-					}
-					ns = append(ns, pyAssignedNames(l.text)...)
-				}
-			}
-			return uniqueNames(ns)
-		}
-		if word != "if" {
-			in.skip(text(), names())
-			continue
-		}
-		// Run the first clause whose condition holds, if gottp can tell
-		// which.
-		chosen, known := -1, true
-		var unsure []string
-		for k, c := range clauses {
-			if c.word == "else" {
-				chosen = k
-				break
-			}
-			cond := strings.TrimSpace(c.head[len(c.word):])
-			v, err := in.eval(cond)
-			if err != nil {
-				known = false
-				break
-			}
-			unsure = append(unsure, v.unsure...)
-			t, ok := pyTruth(v.v)
-			if !ok {
-				known = false
-				break
-			}
-			if t {
-				chosen = k
-				break
-			}
-		}
-		if !known || len(unsure) > 0 {
-			in.skip(text(), names())
-			continue
-		}
-		if chosen >= 0 {
-			if err := runClause(clauses[chosen]); err != nil {
-				return i, err
-			}
-		}
-	}
-	return i, nil
-}
-
-var pyNameRe = regexp.MustCompile(`[\p{L}_][\p{L}\p{N}_]*`)
-
-// pyHeaderNames are the names a compound statement's header may set:
-// for's targets, def's and class's name, and with's and except's "as".
-func pyHeaderNames(head string) []string {
-	var out []string
-	switch pyFirstWord(head) {
-	case "for":
-		if m := regexp.MustCompile(`^for\s+(.+?)\s+in\b`).FindStringSubmatch(head); m != nil {
-			out = append(out, pyNameRe.FindAllString(m[1], -1)...)
-		}
-	case "def", "class":
-		f := strings.Fields(head)
-		if len(f) > 1 {
-			out = append(out, pyFirstWord(f[1]))
-		}
-	case "async":
-		return pyHeaderNames(strings.TrimSpace(head[len("async"):]))
-	}
-	for _, m := range regexp.MustCompile(`\bas\s+([\p{L}_][\p{L}\p{N}_]*)`).FindAllStringSubmatch(head, -1) {
-		out = append(out, m[1])
-	}
-	return out
-}
-
-// pyAssignedNames are the names the simple statements of text may set:
-// the leading name of each assignment target, del's and import's names.
-func pyAssignedNames(text string) []string {
-	var out []string
-	for _, s := range pySplitTop(text, ';') {
-		s = strings.TrimSpace(s)
-		switch pyFirstWord(s) {
-		case "del", "global", "nonlocal":
-			out = append(out, pyNameRe.FindAllString(s[len(pyFirstWord(s)):], -1)...)
-			continue
-		case "import", "from":
-			out = append(out, pyImportNames(s)...)
-			continue
-		}
-		targets, _, _ := pyAssignParts(s)
-		for _, t := range targets {
-			for _, piece := range pySplitTop(t, ',') {
-				piece = strings.TrimLeft(strings.TrimSpace(piece), "([*")
-				for strings.HasPrefix(piece, "(") || strings.HasPrefix(piece, "[") || strings.HasPrefix(piece, "*") {
-					piece = strings.TrimLeft(piece, "([* ")
-				}
-				if w := pyFirstWord(piece); w != "" {
-					out = append(out, w)
-				}
-			}
-		}
-	}
-	return out
-}
-
-// pyImportNames are the names an import statement binds.
-func pyImportNames(s string) []string {
-	var out []string
-	if i := strings.Index(s, " import "); strings.HasPrefix(s, "from ") && i >= 0 {
-		s = s[i+len(" import "):]
-	} else {
-		s = strings.TrimPrefix(s, "import ")
-	}
-	s = strings.Trim(strings.TrimSpace(s), "()")
-	for _, piece := range strings.Split(s, ",") {
-		f := strings.Fields(piece)
-		switch {
-		case len(f) == 3 && f[1] == "as":
-			out = append(out, f[2])
-		case len(f) >= 1:
-			out = append(out, pyFirstWord(f[0]))
-		}
-	}
-	return out
+	in.l.Warnings = append(in.l.Warnings, fmt.Sprintf("<vars> %s: the value of %s is read from %s, whose value gottp can't tell (a statement it doesn't run may set it, or it reads its value as text); gottp can't read %s's value (Python TTP runs the text as Python code)", shorten(text, 80), name, strings.Join(uniqueNames(from), ", "), name))
 }
 
 func uniqueNames(ns []string) []string {
@@ -567,182 +184,141 @@ func uniqueNames(ns []string) []string {
 	return out
 }
 
-// pyAssignParts splits a simple statement at its assignment: the targets
-// and the value of a = b = value (op ""), or the target and the value of
-// an augmented assignment (op "+", "-", ...). With no assignment,
-// targets is nil.
-func pyAssignParts(s string) (targets []string, value, op string) {
-	last := 0
-	pyScanTop(s, func(i int) bool {
-		if s[i] != '=' || (i+1 < len(s) && s[i+1] == '=') {
-			return true
+// block runs stmts.
+func (in *pyInterp) block(stmts []*pyStmt) error {
+	for _, st := range stmts {
+		if err := in.stmt(st); err != nil {
+			return err
 		}
-		p := byte(0)
-		if i > 0 {
-			p = s[i-1]
-		}
-		switch {
-		case p == '=' || p == '!':
-			return true // == or !=
-		case p == '<' || p == '>':
-			if i < 2 || s[i-2] != p {
-				return true // <= or >=
-			}
-			op = string(p) + string(p)
-		case p == ':':
-			op = ":" // a walrus outside brackets: a SyntaxError
-		case strings.IndexByte("+-*/%&|^@", p) >= 0:
-			op = string(p)
-			if (p == '*' || p == '/') && i >= 2 && s[i-2] == p {
-				op = string(p) + string(p)
-			}
-		}
-		if op != "" {
-			targets = []string{strings.TrimSpace(s[:i-len(op)])}
-			value = strings.TrimSpace(s[i+1:])
-			if op == ":" {
-				targets[0] = strings.TrimSpace(s[:i-1])
-			}
-			return false
-		}
-		targets = append(targets, strings.TrimSpace(s[last:i]))
-		last = i + 1
-		return true
-	})
-	if op == "" && targets != nil {
-		value = strings.TrimSpace(s[last:])
 	}
-	return targets, value, op
+	return nil
 }
 
-// simple runs one simple statement, s.
-func (in *pyInterp) simple(s string) error {
-	first := in.first
-	in.first = false
+func (in *pyInterp) stmt(st *pyStmt) error {
 	if testHookLine != nil {
 		testHookLine()
 	}
-	switch pyFirstWord(s) {
-	case "pass":
-		if s == "pass" {
-			return nil
-		}
-	case "del", "global", "nonlocal", "import", "from", "assert", "raise",
-		"return", "break", "continue", "yield", "print", "exec", "lambda", "await":
-		in.skip(s, pyAssignedNames(s))
+	switch st.kind {
+	case sPass:
 		return nil
+	case sAssign:
+		return in.assign(st)
+	case sAug:
+		return in.augmented(st)
+	case sExpr:
+		return in.expr(st)
+	case sIf:
+		return in.ifStmt(st)
 	}
-	targets, value, op := pyAssignParts(s)
-	if targets == nil {
-		// A bare value: Python evaluates it and drops it; the body's
-		// first statement, a string, is the docstring.
-		v, err := in.eval(s)
-		if err != nil {
-			if errors.Is(err, ErrBytesLiteral) {
-				return bytesVarError("", s, err)
-			}
-			in.skip(s, nil)
-			return nil
-		}
-		if str, ok := v.v.(string); ok && first && !strings.ContainsAny(s[:strings.IndexAny(s, `"'`)], "fF") {
-			in.set("__doc__", pyVal{v: str})
-		}
-		return nil
-	}
-	for _, t := range targets {
-		if !isPythonIdentifier(t) {
-			in.skip(s, pyAssignedNames(s))
-			return nil
-		}
-	}
-	switch op {
-	case "":
-		return in.assign(s, targets, value)
-	case "+":
-		return in.augAdd(s, targets[0], value)
-	}
-	in.skip(s, targets)
+	in.skip(st)
 	return nil
 }
 
-// assign runs targets = value; s is the statement.
-func (in *pyInterp) assign(s string, targets []string, value string) error {
-	v, err := in.eval(value)
+// pyEffectful reports whether evaluating n may set a name or run code
+// gottp can't follow: a := or a call.
+func pyEffectful(n *pyNode) bool {
+	found := false
+	pyWalkRun(n, func(k *pyNode) {
+		if k.kind == nNamed || k.kind == nCall || k.kind == nYield || k.kind == nAwait {
+			found = true
+		}
+	})
+	return found
+}
+
+// assign runs targets = value.
+func (in *pyInterp) assign(st *pyStmt) error {
+	for _, t := range st.targets {
+		if t.kind != nName {
+			in.skip(st)
+			return nil
+		}
+	}
+	if pyEffectful(st.value) {
+		in.skip(st)
+		return nil
+	}
+	valueText := in.src[st.value.start:st.value.end]
+	v, err := in.eval(st.value)
 	if errors.Is(err, ErrBytesLiteral) || errors.Is(err, ErrMixedBytes) {
-		return bytesVarError(targets[0], value, err)
+		return bytesVarError(st.targets[0].name, valueText, err)
 	}
 	if err != nil {
 		// Not a value gottp can evaluate: read it as before #904 (a
-		// literal JSON reads, or else its text), a finding (NotLiteral).
-		key := targets[len(targets)-1]
+		// literal JSON reads, or else its text), a finding (NotLiteral)
+		// for each name it sets.
+		key := st.targets[len(st.targets)-1].name
 		in.l.fellBack = false
-		parsed, perr := in.l.parsePythonValue(key, value)
+		parsed, perr := in.l.parsePythonValue(key, valueText)
 		switch {
 		case errors.Is(perr, ErrBytesLiteral):
-			return bytesVarError(key, value, perr)
+			return bytesVarError(key, valueText, perr)
 		case perr == nil:
-		case strings.HasPrefix(value, "{"):
-			parsed = value
+		case strings.HasPrefix(valueText, "{"):
+			parsed = valueText
 		default:
-			parsed = strings.Trim(value, `"'`)
+			parsed = strings.Trim(valueText, `"'`)
 		}
-		for _, t := range targets {
-			in.set(t, pyVal{v: parsed})
-		}
-		if perr != nil || in.l.fellBack {
-			in.l.NotLiteral = append(in.l.NotLiteral, NotLiteralLine{Key: key, Value: value, Line: s})
+		notLiteral := perr != nil || in.l.fellBack
+		for _, t := range st.targets {
+			val := pyVal{v: parsed}
+			if notLiteral {
+				// A later read gets gottp's text, not Python's value.
+				val.unsure = []string{t.name}
+			}
+			in.set(t.name, val)
+			if notLiteral {
+				in.l.NotLiteral = append(in.l.NotLiteral, NotLiteralLine{Key: t.name, Value: valueText, Line: in.text(st)})
+			}
 		}
 		return nil
 	}
-	if v.kind == pyList || isDict(v.v) {
-		if v.id == 0 {
-			in.nextID++
-			v.id = in.nextID
-		}
-	}
-	for _, t := range targets {
-		in.set(t, v)
+	for _, t := range st.targets {
+		in.set(t.name, v)
 		if len(v.unsure) > 0 {
-			in.warnUnsure(t, s, v.unsure)
+			in.warnUnsure(t.name, in.text(st), v.unsure)
 		}
 	}
 	return nil
 }
 
-func isDict(v interface{}) bool {
-	_, ok := v.(map[string]interface{})
-	return ok
-}
-
-// augAdd runs name += value; s is the statement.
-func (in *pyInterp) augAdd(s, name, value string) error {
+// augmented runs name += value, and skips other augmented assignments.
+func (in *pyInterp) augmented(st *pyStmt) error {
+	target := st.targets[0]
+	if st.op != "+=" || target.kind != nName || pyEffectful(st.value) {
+		in.skip(st)
+		return nil
+	}
+	name := target.name
 	cur, defined := in.vals[name]
 	if !defined {
-		in.skip(s, []string{name})
+		in.skip(st)
 		return nil
 	}
-	v, err := in.eval(value)
+	v, err := in.eval(st.value)
 	if errors.Is(err, ErrBytesLiteral) || errors.Is(err, ErrMixedBytes) {
-		return bytesVarError(name, value, err)
+		return bytesVarError(name, in.src[st.value.start:st.value.end], err)
 	}
 	if err != nil {
-		in.skip(s, []string{name})
+		in.skip(st)
 		return nil
 	}
-	a := pyVal{v: cur, kind: in.kind[name], id: in.id[name]}
-	if in.unsure[name] {
+	a := pyVal{v: cur, kind: in.kind[name], id: in.id[name], shares: in.shares[name]}
+	if in.unsure[name] || in.anyUnsure {
 		a.unsure = []string{name}
 	}
+	text := in.text(st)
 	if a.kind == pyList && (v.kind == pyList || v.kind == pyTupleKind) {
 		// list += iterable extends the list in place: every name holding
 		// it sees it.
 		items := append(append([]interface{}{}, seqItems(a.v)...), seqItems(v.v)...)
 		unsure := append(a.unsure, v.unsure...)
-		for _, other := range in.order {
+		shares := pyJoinShares(a.shares, v.shares, v.id)
+		for _, other := range append([]string{}, in.order...) {
 			if other == name || (a.id != 0 && in.id[other] == a.id) {
-				in.set(other, pyVal{v: items, kind: pyList, id: a.id, unsure: unsure})
+				in.set(other, pyVal{v: items, kind: pyList, id: a.id, shares: shares, unsure: unsure})
 				if len(unsure) > 0 {
-					in.warnUnsure(other, s, unsure)
+					in.warnUnsure(other, text, unsure)
 				}
 			}
 		}
@@ -750,14 +326,394 @@ func (in *pyInterp) augAdd(s, name, value string) error {
 	}
 	sum, err := pyAdd(a, v)
 	if err != nil {
-		in.skip(s, []string{name})
+		in.skip(st)
 		return nil
+	}
+	if sum.kind != pyOther {
+		in.nextID++
+		sum.id = in.nextID
 	}
 	in.set(name, sum)
 	if len(sum.unsure) > 0 {
-		in.warnUnsure(name, s, sum.unsure)
+		in.warnUnsure(name, text, sum.unsure)
 	}
 	return nil
+}
+
+// pyJoinShares are the objects a sequence made from two shares: theirs,
+// and the items of the second (id).
+func pyJoinShares(a, b []int, id int) []int {
+	out := append(append([]int{}, a...), b...)
+	if id != 0 {
+		out = append(out, id)
+	}
+	sort.Ints(out)
+	return out
+}
+
+// expr runs a bare value: Python evaluates it and drops it.
+func (in *pyInterp) expr(st *pyStmt) error {
+	if pyEffectful(st.value) {
+		in.skip(st)
+		return nil
+	}
+	if _, err := in.eval(st.value); err != nil {
+		if errors.Is(err, ErrBytesLiteral) || errors.Is(err, ErrMixedBytes) {
+			return bytesVarError("", in.src[st.value.start:st.value.end], err)
+		}
+		in.skip(st)
+	}
+	return nil
+}
+
+// ifStmt runs the first clause whose condition holds, if gottp can tell
+// which; it skips the statement when it can't.
+func (in *pyInterp) ifStmt(st *pyStmt) error {
+	chosen := -1
+	for k, c := range st.clauses {
+		if c.word == "else" {
+			chosen = k
+			break
+		}
+		if pyEffectful(c.test) {
+			in.skip(st)
+			return nil
+		}
+		v, err := in.eval(c.test)
+		if err != nil || len(v.unsure) > 0 {
+			in.skip(st)
+			return nil
+		}
+		t, ok := pyTruth(v.v)
+		if !ok {
+			in.skip(st)
+			return nil
+		}
+		if t {
+			chosen = k
+			break
+		}
+	}
+	if chosen >= 0 {
+		return in.block(st.clauses[chosen].body)
+	}
+	return nil
+}
+
+// effects are the names stmts may set or change (the names they assign,
+// and the names whose objects they may change: L in L.append(1) or
+// L[0] = 1), or any when gottp can't tell (a call of a function).
+func (in *pyInterp) effects(stmts []*pyStmt) (roots []string, any bool) {
+	var walkStmts func([]*pyStmt)
+	var walkExpr func(*pyNode)
+	var target func(*pyNode)
+	root := func(n *pyNode) {
+		for n != nil && (n.kind == nAttr || n.kind == nSubscript) {
+			n = n.kids[0]
+		}
+		if n != nil && n.kind == nName {
+			roots = append(roots, n.name)
+		}
+	}
+	target = func(n *pyNode) {
+		switch n.kind {
+		case nName:
+			roots = append(roots, n.name)
+		case nAttr, nSubscript:
+			root(n)
+			walkExpr(n)
+		case nTuple, nList, nStarred:
+			for _, k := range n.kids {
+				target(k)
+			}
+		default:
+			walkExpr(n)
+		}
+	}
+	walkExpr = func(n *pyNode) {
+		pyWalkRun(n, func(k *pyNode) {
+			switch k.kind {
+			case nNamed:
+				roots = append(roots, k.name)
+			case nCall:
+				callee := k.kids[0]
+				base := callee
+				for base.kind == nAttr || base.kind == nSubscript {
+					base = base.kids[0]
+				}
+				if callee.kind == nAttr && base.kind == nName && !in.opaque {
+					// A method of a value the body made (a list, a dict):
+					// it may change that value.
+					root(callee)
+				} else {
+					any = true
+				}
+			case nAttr, nSubscript, nBinOp, nUnary, nCompare:
+				if in.opaque {
+					// Code the body defines may run.
+					any = true
+				}
+			}
+		})
+	}
+	walkStmts = func(stmts []*pyStmt) {
+		for _, st := range stmts {
+			if st.kind == sUnknown {
+				any = true
+				continue
+			}
+			for _, t := range st.targets {
+				target(t)
+			}
+			if st.kind == sAnn {
+				roots = append(roots, "__annotations__")
+			}
+			walkExpr(st.value)
+			for _, e := range st.exprs {
+				walkExpr(e)
+			}
+			for _, b := range st.bound {
+				if b == "*" {
+					any = true
+					continue
+				}
+				roots = append(roots, b)
+			}
+			for _, c := range st.clauses {
+				if c.test != nil {
+					walkExpr(c.test)
+				}
+				if c.word == "def" || c.word == "class" {
+					// Its body runs when it is called (a call is any).
+					continue
+				}
+				walkStmts(c.body)
+			}
+		}
+	}
+	walkStmts(stmts)
+	return uniqueNames(roots), any
+}
+
+// errPyEval is the error of a value gottp can't evaluate as Python does.
+var errPyEval = errors.New("not a value gottp can evaluate")
+
+// pyLiteralNode reports whether n is a literal gottp's literal parser
+// reads: a number, a string, True, False, None, a signed number, and a
+// list, tuple or dict of those.
+func pyLiteralNode(n *pyNode) bool {
+	switch n.kind {
+	case nNum, nStr, nConst:
+		return true
+	case nUnary:
+		return (n.op == "-" || n.op == "+") && n.kids[0].kind == nNum && !n.kids[0].paren
+	case nList, nTuple, nDict:
+		for _, k := range n.kids {
+			if k == nil || !pyLiteralNode(k) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// eval evaluates n. An error Python raises evaluating it (a name not
+// set, a TypeError) is returned as an error, as is a value gottp can't
+// evaluate.
+func (in *pyInterp) eval(n *pyNode) (pyVal, error) {
+	r, err := in.evalRes(n)
+	if err != nil {
+		return pyVal{}, err
+	}
+	if r.err != nil {
+		return pyVal{}, r.err
+	}
+	return r.pyVal, nil
+}
+
+// pyRes is a value, or err, an error Python raises evaluating it (which
+// matters only if the value is used).
+type pyRes struct {
+	pyVal
+	err error
+}
+
+func (in *pyInterp) evalRes(n *pyNode) (pyRes, error) {
+	switch n.kind {
+	case nName:
+		v, ok := in.vals[n.name]
+		if !ok {
+			if in.anyUnsure {
+				return pyRes{}, errPyEval
+			}
+			return pyRes{err: fmt.Errorf("name %q is not defined", n.name)}, nil
+		}
+		r := pyRes{pyVal: pyVal{v: v, kind: in.kind[n.name], id: in.id[n.name], shares: in.shares[n.name]}}
+		if in.unsure[n.name] || in.anyUnsure {
+			r.unsure = []string{n.name}
+		}
+		return r, nil
+	case nConst:
+		switch n.name {
+		case "True":
+			return pyRes{pyVal: pyVal{v: true}}, nil
+		case "False":
+			return pyRes{pyVal: pyVal{v: false}}, nil
+		}
+		return pyRes{}, nil
+	case nNum, nStr, nList, nTuple, nDict:
+		if !pyLiteralNode(n) {
+			return pyRes{}, errPyEval
+		}
+		text := in.src[n.start:n.end]
+		lp := &pyLiteralParser{s: text, keys: in.l.keys, order: in.l.order}
+		v, err := lp.value()
+		if err == nil {
+			lp.skipSpace()
+			if lp.i != len(lp.s) {
+				err = errPyEval
+			}
+		}
+		if err != nil {
+			if errors.Is(err, ErrBytesLiteral) || errors.Is(err, ErrMixedBytes) {
+				return pyRes{}, err
+			}
+			return pyRes{}, errPyEval
+		}
+		r := pyRes{pyVal: pyVal{v: v}}
+		switch n.kind {
+		case nList:
+			r.kind = pyList
+		case nTuple:
+			r.kind = pyTupleKind
+		}
+		if n.kind == nList || n.kind == nTuple || n.kind == nDict {
+			in.nextID++
+			r.id = in.nextID
+		}
+		return r, nil
+	case nUnary:
+		if n.op == "not" {
+			v, err := in.evalRes(n.kids[0])
+			if err != nil || v.err != nil {
+				return v, err
+			}
+			t, ok := pyTruth(v.v)
+			if !ok {
+				return pyRes{}, errPyEval
+			}
+			return pyRes{pyVal: pyVal{v: !t, unsure: v.unsure}}, nil
+		}
+		if n.op != "-" && n.op != "+" {
+			return pyRes{}, errPyEval
+		}
+		v, err := in.evalRes(n.kids[0])
+		if err != nil || v.err != nil {
+			return v, err
+		}
+		x, ok := pyNumber(v.v)
+		if !ok {
+			return pyRes{}, errPyEval
+		}
+		switch x := x.(type) {
+		case float64:
+			if n.op == "-" {
+				x = -x
+			}
+			return pyRes{pyVal: pyVal{v: x, unsure: v.unsure}}, nil
+		case *big.Int:
+			if n.op == "-" {
+				x = new(big.Int).Neg(x)
+			}
+			return pyRes{pyVal: pyVal{v: pyIntValue(x), unsure: v.unsure}}, nil
+		}
+		return pyRes{}, errPyEval
+	case nBinOp:
+		if n.op != "+" {
+			return pyRes{}, errPyEval
+		}
+		a, err := in.evalRes(n.kids[0])
+		if err != nil {
+			return a, err
+		}
+		b, err := in.evalRes(n.kids[1])
+		if err != nil {
+			return b, err
+		}
+		if a.err != nil {
+			return a, nil
+		}
+		if b.err != nil {
+			return b, nil
+		}
+		s, err := pyAdd(a.pyVal, b.pyVal)
+		if err != nil {
+			return pyRes{err: err}, nil
+		}
+		if s.kind != pyOther {
+			in.nextID++
+			s.id = in.nextID
+		}
+		return pyRes{pyVal: s}, nil
+	case nIfExp:
+		body, err := in.evalRes(n.kids[0])
+		if err != nil {
+			return body, err
+		}
+		c, err := in.evalRes(n.kids[1])
+		if err != nil {
+			return c, err
+		}
+		orelse, err := in.evalRes(n.kids[2])
+		if err != nil {
+			return orelse, err
+		}
+		if c.err != nil {
+			return c, nil
+		}
+		t, ok := pyTruth(c.v)
+		if !ok {
+			return pyRes{}, errPyEval
+		}
+		r := orelse
+		if t {
+			r = body
+		}
+		r.unsure = append(append([]string{}, c.unsure...), r.unsure...)
+		return r, nil
+	case nBoolOp:
+		// Python gives the first operand that decides it (for or a true
+		// one, for and a false one), or the last.
+		stopOn := n.op == "or"
+		var vals []pyRes
+		for _, k := range n.kids {
+			v, err := in.evalRes(k)
+			if err != nil {
+				return v, err
+			}
+			vals = append(vals, v)
+		}
+		var unsure []string
+		for k, v := range vals {
+			if v.err != nil || k == len(vals)-1 {
+				if len(unsure) > 0 {
+					v.unsure = append(append([]string{}, unsure...), v.unsure...)
+				}
+				return v, nil
+			}
+			t, ok := pyTruth(v.v)
+			if !ok {
+				return pyRes{}, errPyEval
+			}
+			unsure = append(unsure, v.unsure...)
+			if t == stopOn {
+				v.unsure = unsure
+				return v, nil
+			}
+		}
+	}
+	return pyRes{}, errPyEval
 }
 
 func seqItems(v interface{}) []interface{} {
@@ -768,267 +724,6 @@ func seqItems(v interface{}) []interface{} {
 		return s
 	}
 	return nil
-}
-
-// errPyEval is the error of a value gottp can't evaluate as Python does.
-var errPyEval = errors.New("not a value gottp can evaluate")
-
-// eval evaluates s, a Python expression of literals, names set before,
-// +, conditional expressions, not, and and or.
-func (in *pyInterp) eval(s string) (pyVal, error) {
-	p := &pyExpr{in: in, s: s}
-	v, err := p.cond()
-	if err != nil {
-		return pyVal{}, err
-	}
-	p.skipSpace()
-	if p.i != len(p.s) {
-		return pyVal{}, errPyEval
-	}
-	if v.err != nil {
-		return pyVal{}, v.err
-	}
-	return v.pyVal, nil
-}
-
-// pyExpr parses and evaluates an expression. A value's err is an error
-// Python raises evaluating it (a name not set); a parse error is
-// returned, and makes the whole expression one gottp can't evaluate.
-type pyExpr struct {
-	in *pyInterp
-	s  string
-	i  int
-}
-
-type pyRes struct {
-	pyVal
-	err error
-}
-
-func (p *pyExpr) skipSpace() {
-	for p.i < len(p.s) && (p.s[p.i] == ' ' || p.s[p.i] == '\t' || p.s[p.i] == '\n' || p.s[p.i] == '\f') {
-		p.i++
-	}
-}
-
-// keyword reports whether the keyword kw is next, and moves past it.
-func (p *pyExpr) keyword(kw string) bool {
-	p.skipSpace()
-	if !strings.HasPrefix(p.s[p.i:], kw) {
-		return false
-	}
-	end := p.i + len(kw)
-	if end < len(p.s) && IdentStartAt(p.s, end) || end < len(p.s) && p.s[end] >= '0' && p.s[end] <= '9' {
-		return false
-	}
-	p.i = end
-	return true
-}
-
-func (p *pyExpr) cond() (pyRes, error) {
-	v, err := p.or()
-	if err != nil {
-		return v, err
-	}
-	save := p.i
-	if !p.keyword("if") {
-		p.i = save
-		return v, nil
-	}
-	c, err := p.or()
-	if err != nil {
-		return v, err
-	}
-	if !p.keyword("else") {
-		return v, errPyEval
-	}
-	e, err := p.cond()
-	if err != nil {
-		return v, err
-	}
-	if c.err != nil {
-		return c, nil
-	}
-	t, ok := pyTruth(c.v)
-	if !ok {
-		return v, errPyEval
-	}
-	var r pyRes
-	if t {
-		r = v
-	} else {
-		r = e
-	}
-	r.unsure = append(append([]string{}, c.unsure...), r.unsure...)
-	return r, nil
-}
-
-// boolOp parses operands joined by kw (and, or): Python gives the first
-// operand that decides it (for or a true one, for and a false one), or
-// the last.
-func (p *pyExpr) boolOp(kw string, next func() (pyRes, error), stopOn bool) (pyRes, error) {
-	v, err := next()
-	if err != nil {
-		return v, err
-	}
-	decided := false
-	var unsure []string
-	for {
-		save := p.i
-		if !p.keyword(kw) {
-			p.i = save
-			break
-		}
-		w, err := next()
-		if err != nil {
-			return v, err
-		}
-		if decided || v.err != nil {
-			continue
-		}
-		t, ok := pyTruth(v.v)
-		if !ok {
-			return v, errPyEval
-		}
-		unsure = append(unsure, v.unsure...)
-		if t == stopOn {
-			decided = true
-			continue
-		}
-		v = w
-	}
-	if len(unsure) > 0 {
-		v.unsure = append(append([]string{}, unsure...), v.unsure...)
-	}
-	return v, nil
-}
-
-func (p *pyExpr) or() (pyRes, error) { return p.boolOp("or", p.and, true) }
-
-func (p *pyExpr) and() (pyRes, error) { return p.boolOp("and", p.not, false) }
-
-func (p *pyExpr) not() (pyRes, error) {
-	save := p.i
-	if !p.keyword("not") {
-		p.i = save
-		return p.sum()
-	}
-	v, err := p.not()
-	if err != nil || v.err != nil {
-		return v, err
-	}
-	t, ok := pyTruth(v.v)
-	if !ok {
-		return v, errPyEval
-	}
-	return pyRes{pyVal: pyVal{v: !t, unsure: v.unsure}}, nil
-}
-
-func (p *pyExpr) sum() (pyRes, error) {
-	v, err := p.atom()
-	if err != nil {
-		return v, err
-	}
-	for {
-		p.skipSpace()
-		if p.i >= len(p.s) || p.s[p.i] != '+' {
-			return v, nil
-		}
-		p.i++
-		w, err := p.atom()
-		if err != nil {
-			return v, err
-		}
-		if v.err != nil {
-			continue
-		}
-		if w.err != nil {
-			v = w
-			continue
-		}
-		s, err := pyAdd(v.pyVal, w.pyVal)
-		if err != nil {
-			v = pyRes{err: err}
-			continue
-		}
-		v = pyRes{pyVal: s}
-	}
-}
-
-// pyKeywords are Python's keywords, which are no names.
-var pyKeywords = map[string]bool{
-	"and": true, "as": true, "assert": true, "async": true, "await": true, "break": true,
-	"class": true, "continue": true, "def": true, "del": true, "elif": true, "else": true,
-	"except": true, "finally": true, "for": true, "from": true, "global": true, "if": true,
-	"import": true, "in": true, "is": true, "lambda": true, "nonlocal": true, "not": true,
-	"or": true, "pass": true, "raise": true, "return": true, "try": true, "while": true,
-	"with": true, "yield": true,
-}
-
-func (p *pyExpr) atom() (pyRes, error) {
-	p.skipSpace()
-	if p.i >= len(p.s) {
-		return pyRes{}, errPyEval
-	}
-	start := p.i
-	if IdentStartAt(p.s, p.i) {
-		end := IdentEnd(p.s, p.i)
-		word := p.s[p.i:end]
-		quoted := end < len(p.s) && (p.s[end] == '"' || p.s[end] == '\'')
-		switch {
-		case quoted:
-		case word == "True" || word == "False" || word == "None":
-		case pyKeywords[word]:
-			return pyRes{}, errPyEval
-		default:
-			p.i = end
-			if next := p.peek(); next == '(' || next == '[' || next == '.' {
-				return pyRes{}, errPyEval
-			}
-			v, ok := p.in.vals[word]
-			if !ok {
-				return pyRes{err: fmt.Errorf("name %q is not defined", word)}, nil
-			}
-			r := pyRes{pyVal: pyVal{v: v, kind: p.in.kind[word], id: p.in.id[word]}}
-			if p.in.unsure[word] {
-				r.unsure = []string{word}
-			}
-			return r, nil
-		}
-	}
-	lp := &pyLiteralParser{s: p.s, i: p.i, keys: p.in.l.keys, order: p.in.l.order}
-	v, err := lp.value()
-	if err != nil {
-		if errors.Is(err, ErrBytesLiteral) || errors.Is(err, ErrMixedBytes) {
-			return pyRes{}, err
-		}
-		return pyRes{}, errPyEval
-	}
-	p.i = lp.i
-	if next := p.peek(); next == '(' || next == '[' || next == '.' {
-		return pyRes{}, errPyEval
-	}
-	r := pyRes{pyVal: pyVal{v: v}}
-	switch v.(type) {
-	case []interface{}, pyTuple:
-		r.kind = pyList
-		if p.s[start] == '(' {
-			r.kind = pyTupleKind
-		}
-	}
-	return r, nil
-}
-
-// peek is the next byte after spaces, or 0.
-func (p *pyExpr) peek() byte {
-	j := p.i
-	for j < len(p.s) && (p.s[j] == ' ' || p.s[j] == '\t') {
-		j++
-	}
-	if j < len(p.s) {
-		return p.s[j]
-	}
-	return 0
 }
 
 // pyTruth is Python's truth of v; ok is false for a value gottp can't
@@ -1076,32 +771,37 @@ func pyAdd(a, b pyVal) (pyVal, error) {
 		if _, ok := a.v.(pyTuple); ok {
 			v = pyTuple(items)
 		}
-		return pyVal{v: v, kind: a.kind, unsure: unsure}, nil
+		shares := pyJoinShares(append(append([]int{}, a.shares...), a.id), b.shares, b.id)
+		return pyVal{v: v, kind: a.kind, shares: shares, unsure: unsure}, nil
 	}
 	x, xok := pyNumber(a.v)
 	y, yok := pyNumber(b.v)
 	if !xok || !yok {
 		return pyVal{}, errPyEval
 	}
-	if fx, isF := x.(float64); isF {
+	_, xf := x.(float64)
+	_, yf := y.(float64)
+	if xf || yf {
+		fx, ok := pyFloat(x)
+		if !ok {
+			return pyVal{}, errPyEval
+		}
 		fy, ok := pyFloat(y)
 		if !ok {
 			return pyVal{}, errPyEval
 		}
 		return pyVal{v: fx + fy, unsure: unsure}, nil
 	}
-	if fy, isF := y.(float64); isF {
-		fx, ok := pyFloat(x)
-		if !ok {
-			return pyVal{}, errPyEval
-		}
-		return pyVal{v: fx + fy, unsure: unsure}, nil
-	}
-	s := new(big.Int).Add(x.(*big.Int), y.(*big.Int))
+	return pyVal{v: pyIntValue(new(big.Int).Add(x.(*big.Int), y.(*big.Int))), unsure: unsure}, nil
+}
+
+// pyIntValue is s as gottp holds an int: an int when it fits, else the
+// *big.Int.
+func pyIntValue(s *big.Int) interface{} {
 	if s.IsInt64() && s.Int64() >= math.MinInt && s.Int64() <= math.MaxInt {
-		return pyVal{v: int(s.Int64()), unsure: unsure}, nil
+		return int(s.Int64())
 	}
-	return pyVal{v: s, unsure: unsure}, nil
+	return s
 }
 
 // pyNumber is v as a *big.Int (an int, a bool) or a float64.
@@ -1122,16 +822,116 @@ func pyNumber(v interface{}) (interface{}, bool) {
 	return nil, false
 }
 
-// pyFloat is Python's float() of an int, which raises for one too large.
+// pyFloat is Python's float() of a number (a float64 or a *big.Int, as
+// pyNumber gives), which raises for an int too large.
 func pyFloat(v interface{}) (float64, bool) {
-	b := v.(*big.Int)
-	f, _ := new(big.Float).SetInt(b).Float64()
-	if math.IsInf(f, 0) {
-		return 0, false
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case *big.Int:
+		f, _ := new(big.Float).SetInt(x).Float64()
+		if math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	}
-	return f, true
+	return 0, false
+}
+
+// pyHasAnnotations reports whether stmts, a module's, hold an annotated
+// assignment outside a def or class: Python then sets __annotations__
+// to {} before running the module.
+func pyHasAnnotations(stmts []*pyStmt) bool {
+	for _, st := range stmts {
+		if st.kind == sAnn {
+			return true
+		}
+		if st.word == "def" || st.word == "class" {
+			continue
+		}
+		for _, c := range st.clauses {
+			if pyHasAnnotations(c.body) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pyDefines reports whether stmts define a function or a class (or hold
+// a lambda or a statement gottp doesn't parse).
+func pyDefines(stmts []*pyStmt) bool {
+	found := false
+	var walk func([]*pyStmt)
+	lambda := func(n *pyNode) {
+		pyWalk(n, func(k *pyNode) {
+			if k.kind == nLambda {
+				found = true
+			}
+		})
+	}
+	walk = func(stmts []*pyStmt) {
+		for _, st := range stmts {
+			if st.word == "def" || st.word == "class" || st.kind == sUnknown {
+				found = true
+			}
+			lambda(st.value)
+			for _, e := range st.exprs {
+				lambda(e)
+			}
+			for _, t := range st.targets {
+				lambda(t)
+			}
+			for _, c := range st.clauses {
+				if c.test != nil {
+					lambda(c.test)
+				}
+				walk(c.body)
+			}
+		}
+	}
+	walk(stmts)
+	return found
+}
+
+// runPython runs stmts, a parsed body, for l.
+func (l *Loader) runPython(src string, stmts []*pyStmt) (*pyInterp, error) {
+	in := &pyInterp{
+		l:      l,
+		src:    src,
+		vals:   map[string]interface{}{},
+		kind:   map[string]pyKind{},
+		id:     map[string]int{},
+		shares: map[string][]int{},
+		unsure: map[string]bool{},
+		opaque: pyDefines(stmts),
+	}
+	if pyHasAnnotations(stmts) {
+		in.nextID++
+		in.set("__annotations__", pyVal{v: map[string]interface{}{}, id: in.nextID})
+	}
+	if len(stmts) > 0 && stmts[0].kind == sExpr && stmts[0].value.kind == nStr && !stmts[0].value.bytes {
+		// The docstring: a string literal (not an f-string), the first
+		// statement.
+		st := stmts[0]
+		if testHookLine != nil {
+			testHookLine()
+		}
+		v, err := in.eval(st.value)
+		if err != nil {
+			in.skipText(in.text(st), []string{"__doc__"}, false)
+		} else {
+			in.set("__doc__", v)
+		}
+		stmts = stmts[1:]
+	}
+	return in, in.block(stmts)
 }
 
 // SkippedNames are the names each statement in Skipped may set, in the
 // same order (nil for one that sets none gottp can tell).
 func (l *Loader) SkippedNames() [][]string { return l.skippedNames }
+
+// SkippedAny reports, for each statement in Skipped, whether it may set
+// any variable (it calls a function, say), in the same order.
+func (l *Loader) SkippedAny() []bool { return l.skippedAny }

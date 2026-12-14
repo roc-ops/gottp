@@ -57,8 +57,12 @@ func TestNamedVarsUnreadablePythonAndTextFailCompile(t *testing.T) {
 	for _, tt := range []struct{ vars, want string }{
 		{"<vars name=\"v\" load=\"python\">\nx = (\n</vars>", "AttributeError: 'NoneType' object has no attribute 'keys'"},
 		{"<vars name=\"v\">\na = 1\nb = [1,\n</vars>", "AttributeError: 'NoneType' object has no attribute 'keys'"},
-		{"<vars name=\"v\">\na = 1\nfoo bar\n</vars>", `line "foo bar" of its python body is not a name = value line`},
-		{"<vars name=\"v\">\na, b = 1, 2\n</vars>", "its python body doesn't load"},
+		// Python can't compile foo bar (#904: gottp checks the whole body).
+		{"<vars name=\"v\">\na = 1\nfoo bar\n</vars>", "its python body has a SyntaxError: invalid syntax (line 3)"},
+		{"<vars name=\"v\">\na = 1\nfoo(bar)\n</vars>", `line "foo(bar)" of its python body is not a name = value line`},
+		// Python TTP sets a and b (#904: gottp no longer reads the
+		// unpacking as one expression, which loaded nothing).
+		{"<vars name=\"v\">\na, b = 1, 2\n</vars>", `line "a, b = 1, 2" of its python body is not a name = value line`},
 		{"<vars name=\"v\" load=\"text\">\n</vars>", "ValueError: dictionary update sequence element #0 has length 1; 2 is required"},
 		{"<vars load=\"text\">ab</vars>", "ValueError: dictionary update sequence element #0 has length 1; 2 is required"},
 		{"<vars load=\"TEXT\">\nk v\n</vars>", "ValueError"},
@@ -115,7 +119,8 @@ func TestNamedVarsPythonCodeAndSyntaxErrors(t *testing.T) {
 		{"\n    x = 1\n    y = 2\n", "SyntaxError: unexpected indent (line 2)"},
 		{"\nx = 1\nif x:\ny = 2\n", "SyntaxError: expected an indented block"},
 		{"\nx = 'a\n", "SyntaxError: unterminated string literal"},
-		{"\nx = 1 +\n", `the value of "x" in its python body, 1 +, is not a Python literal, and running the body as Python code in gottp fails`},
+		{"\nx = 1 +\n", "its python body has a SyntaxError: invalid syntax (line 2)"},
+		{"\nx = 1 - y\n", `the value of "x" in its python body, 1 - y, is not a Python literal, and running the body as Python code in gottp fails`},
 		{"\ndef f():\n    return 1\nx = 1\n", `sets f to`},
 	} {
 		_, err := gottp.CompileTemplate("<vars name=\"v\">" + tt.body + "</vars>" + group)

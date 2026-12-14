@@ -365,7 +365,9 @@ func (p *pyLiteralParser) number() (interface{}, error) {
 // strconv base 0 reads as octal.
 func isLeadingZeroInt(text string) bool {
 	t := strings.TrimLeft(text, "+-")
-	return len(t) > 1 && t[0] == '0' && t[1] >= '0' && t[1] <= '9'
+	// Python's 00 is the int 0: only a nonzero digit after a leading 0
+	// is refused.
+	return len(t) > 1 && t[0] == '0' && t[1] >= '0' && t[1] <= '9' && strings.Trim(t, "0") != ""
 }
 
 // stringLiterals parses one or more adjacent string literals, which Python

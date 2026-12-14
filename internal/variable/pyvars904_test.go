@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -112,8 +113,16 @@ func pyVarsFinding(l *Loader) string {
 	for _, w := range l.Warnings {
 		b.WriteString(w + "\n")
 	}
-	for _, s := range l.Skipped {
-		b.WriteString(s + "\n")
+	for i, s := range l.Skipped {
+		b.WriteString(s)
+		// The names it may set, as PythonLineWarnings gives them.
+		if i < len(l.skippedNames) && len(l.skippedNames[i]) > 0 {
+			b.WriteString(" (may set " + strings.Join(l.skippedNames[i], ", ") + ")")
+		}
+		if i < len(l.skippedAny) && l.skippedAny[i] {
+			b.WriteString(" (may set any variable)")
+		}
+		b.WriteString("\n")
 	}
 	for _, nl := range l.NotLiteral {
 		b.WriteString(nl.Key + " = " + nl.Value + "\n")
@@ -164,9 +173,18 @@ func TestPythonVarsShapes(t *testing.T) {
 // pyTTPVarsScript loads each python <vars> body (a JSON list on stdin)
 // with Python TTP and prints, for each, its variables, or null when
 // Python TTP fails or loads none.
-const pyTTPVarsScript = `import json, sys, logging
+const pyTTPVarsScript = `import json, sys, logging, warnings
+warnings.filterwarnings("ignore")
 logging.disable(logging.CRITICAL)
 from ttp import ttp
+def inf(v):
+    if isinstance(v, float) and v in (float("inf"), float("-inf")):
+        return "<float %r>" % v
+    if isinstance(v, (list, tuple)):
+        return [inf(x) for x in v]
+    if isinstance(v, dict):
+        return {k: inf(x) for k, x in v.items()}
+    return v
 out = []
 for b in json.load(sys.stdin):
     try:
@@ -174,7 +192,7 @@ for b in json.load(sys.stdin):
         v = dict(p._templates[0].vars)
         v.pop("_vars_to_results_", None)
         v.pop("_var_functions_", None)
-        out.append(json.loads(json.dumps(v)))
+        out.append(json.loads(json.dumps(inf(v))))
     except Exception:
         out.append(None)
 print(json.dumps(out))
@@ -244,7 +262,7 @@ func pyVarsVerdict(body, py string) (verdict, detail string) {
 	}
 	var g string
 	if err == nil {
-		j, jerr := json.Marshal(got)
+		j, jerr := json.Marshal(pyVarsInf(got))
 		if jerr != nil {
 			return "found", jerr.Error()
 		}
@@ -272,15 +290,50 @@ func pyVarsVerdict(body, py string) (verdict, detail string) {
 		}
 	}
 	sort.Strings(names)
+	// A statement that may set any variable names them all.
+	anyName := strings.Contains(f, "(may set any variable)")
 	for _, k := range names {
 		if reflect.DeepEqual(a[k], b[k]) {
 			continue
 		}
-		if !regexp.MustCompile(`\b` + regexp.QuoteMeta(k) + `\b`).MatchString(f) {
+		if !anyName && !regexp.MustCompile(`\b`+regexp.QuoteMeta(k)+`\b`).MatchString(f) {
 			return "silent", fmt.Sprintf("%s: gottp %v, Python TTP %v (finding %q)", k, a[k], b[k], f)
 		}
 	}
 	return "found", ""
+}
+
+// pyVarsInf writes an infinite float in v as pyTTPVarsScript does, a
+// string JSON can hold.
+func pyVarsInf(v interface{}) interface{} {
+	switch x := v.(type) {
+	case float64:
+		if math.IsInf(x, 1) {
+			return "<float inf>"
+		}
+		if math.IsInf(x, -1) {
+			return "<float -inf>"
+		}
+	case []interface{}:
+		out := make([]interface{}, len(x))
+		for i, e := range x {
+			out[i] = pyVarsInf(e)
+		}
+		return out
+	case pyTuple:
+		out := make([]interface{}, len(x))
+		for i, e := range x {
+			out[i] = pyVarsInf(e)
+		}
+		return out
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(x))
+		for k, e := range x {
+			out[k] = pyVarsInf(e)
+		}
+		return out
+	}
+	return v
 }
 
 // pyVarsFuzzSeed seeds randomPythonVarsBody's bodies.
@@ -382,4 +435,466 @@ func TestPythonVarsFuzzDifferential(t *testing.T) {
 		}
 	}
 	t.Logf("seed %d, %d bodies: %d exact, %d found, %d silent", pyVarsFuzzSeed, len(bodies), counts["exact"], counts["found"], counts["silent"])
+}
+
+// pyVarsReview928a are the bodies review r928a of PR #928 found gottp
+// reading wrongly, each a test that failed before its fix. want is the
+// variables Python TTP 0.10.1 loads (exact, no finding); unread are the
+// names gottp's finding must name; syntax: Python can't compile the body
+// (Python TTP loads nothing), and gottp's load fails with its error.
+var pyVarsReview928a = []struct {
+	name   string
+	body   string
+	want   string
+	unread []string
+	syntax string
+}{
+	// 1: float arithmetic panicked.
+	{"float + float", "n = 1.5 + 2.5\n", `{"n":4}`, nil, ""},
+	{"float +=", "n = 1.5\nn += 0.5\n", `{"n":2}`, nil, ""},
+	{"float + bool", "n = 1.0 + True\n", `{"n":2}`, nil, ""},
+	{"int + float", "n = 1 + 0.5\n", `{"n":1.5}`, nil, ""},
+	// 2: a parenthesised list is a list, and list + tuple a TypeError.
+	{"(list) + tuple", "x = ([1]) + (2,)\n", "", []string{"x"}, ""},
+	{"(empty list) + ()", "x = ([]) + ()\n", "", []string{"x"}, ""},
+	{"(list) name + tuple", "a = ([1])\nb = a + (2,)\n", "", []string{"b"}, ""},
+	{"(tuple) + tuple", "x = ((1,)) + (2,)\n", `{"x":[1,2]}`, nil, ""},
+	// 3: __doc__ is set only by a string literal statement.
+	{"doc: + of strings", "\"a\" + \"b\"\nx = 1\n", `{"x":1}`, nil, ""},
+	{"doc: conditional", "\"a\" if 1 else \"b\"\nx = 1\n", `{"x":1}`, nil, ""},
+	{"doc: or", "\"\" or \"x\"\nx = 1\n", `{"x":1}`, nil, ""},
+	{"doc: implicit concat", "\"a\" \"b\"\nx = 1\n", `{"__doc__":"ab","x":1}`, nil, ""},
+	{"doc: parenthesised", "(\"a\")\nx = 1\n", `{"__doc__":"a","x":1}`, nil, ""},
+	// 4 and the nits: Python compiles the whole body, code gottp doesn't
+	// run included.
+	{"syntax: ;;", "x = 1;; y = 2\n", "", nil, "SyntaxError"},
+	{"syntax: tabs and spaces", "if True:\n\tx = 1\n        y = 2\n", "", nil, "TabError"},
+	{"syntax: dead branch", "x = 1\nif False:\n    y = 01\n", "", nil, "SyntaxError"},
+	{"syntax: short-circuited", "x = 1 or 01\n", "", nil, "SyntaxError"},
+	{"syntax: True =", "True = 2\n", "", nil, "SyntaxError"},
+	{"syntax: None =", "None = 1\n", "", nil, "SyntaxError"},
+	{"syntax: pass =", "pass = 1\n", "", nil, "SyntaxError"},
+	{"syntax: 1__0", "x = 1__0\n", "", nil, "SyntaxError"},
+	{"syntax: 1_", "x = 1_\n", "", nil, "SyntaxError"},
+	{"syntax: ur", "x = ur\"a\"\n", "", nil, "SyntaxError"},
+	{"nit: 00 is int", "x = 00\n", `{"x":0}`, nil, ""},
+	{"nit: 0_0 is int", "x = 0_0\n", `{"x":0}`, nil, ""},
+	{"nit: __annotations__", "if False:\n    x: int = 1\ny = 2\n", `{"__annotations__":{},"y":2}`, nil, ""},
+	// 5: a chained assignment gottp reads as text names every target.
+	{"chained text", "b = l = 1 - 1\n", "", []string{"b", "l"}, ""},
+	// A value read as text, read later, is named where it is read.
+	{"text read later", "a = f'''x''' r'''y'''\nk = len = a\n", "", []string{"a", "k", "len"}, ""},
+	// 6: statements that set names without assigning them.
+	{"walrus statement", "k = 'a'\n(k := 'b')\nj = k\n", "", []string{"k", "j"}, ""},
+	{"walrus in if", "k = 'a'\nif (k := 'b'):\n    pass\nj = k\n", "", []string{"k", "j"}, ""},
+	{"walrus in value", "x = (k := 'b')\nj = k\n", "", []string{"x", "k", "j"}, ""},
+	{"method call", "L = []\nL.append(1)\nj = L\n", "", []string{"L", "j"}, ""},
+	{"method call alias", "k = []\nm = k\nk.extend([1])\n", "", []string{"k", "m"}, ""},
+	// 8: match is a finding, not a syntax error.
+	{"match", "x = 1\nmatch x:\n    case 1:\n        y = 2\n", "", []string{"y"}, ""},
+}
+
+// TestPythonVarsReview928a checks review r928a's bodies.
+func TestPythonVarsReview928a(t *testing.T) {
+	for _, c := range pyVarsReview928a {
+		t.Run(c.name, func(t *testing.T) {
+			l := NewLoader()
+			var got map[string]interface{}
+			var err error
+			func() {
+				defer func() {
+					if p := recover(); p != nil {
+						t.Fatalf("panic: %v", p)
+					}
+				}()
+				got, err = l.Load(c.body, "python")
+			}()
+			f := pyVarsFinding(l)
+			switch {
+			case c.syntax != "":
+				if err == nil || !strings.Contains(err.Error(), c.syntax) {
+					t.Fatalf("err = %v, want a %s (loaded %v, finding %q)", err, c.syntax, got, f)
+				}
+			case c.unread == nil:
+				if err != nil {
+					t.Fatalf("error %v", err)
+				}
+				if g := pyVarsJSON(t, got); g != c.want {
+					t.Errorf("got %s, want %s", g, c.want)
+				}
+				if f != "" {
+					t.Errorf("finding %q, want none", f)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("error %v, want a finding", err)
+				}
+				for _, name := range c.unread {
+					if !regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`).MatchString(f) {
+						t.Errorf("finding %q doesn't name %s", f, name)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestPythonVarsReview928aDifferential checks the review bodies' want
+// and syntax against Python TTP 0.10.1 (with GOTTP_PYTHON), and that
+// each body with unread names loads values gottp's don't match (or
+// fails), so the finding is needed.
+func TestPythonVarsReview928aDifferential(t *testing.T) {
+	var bodies []string
+	for _, c := range pyVarsReview928a {
+		bodies = append(bodies, c.body)
+	}
+	py := pythonTTPVars(t, bodies)
+	for i, c := range pyVarsReview928a {
+		switch {
+		case c.syntax != "":
+			// Python TTP logs the SyntaxError and loads no variables.
+			if py[i] != "" && py[i] != "{}" {
+				t.Errorf("%s: Python TTP loads %s, the case says it can't compile the body", c.name, py[i])
+			}
+		case c.unread == nil:
+			if py[i] != c.want {
+				t.Errorf("%s: Python TTP loads %s, the case says %s", c.name, py[i], c.want)
+			}
+		}
+	}
+}
+
+// pyVarsWideFuzzSeed seeds randomWidePythonVarsBody's bodies.
+const pyVarsWideFuzzSeed = 928
+
+// pyFuzzGen makes random Python text in the shapes of review r928a's
+// generator: numbers of every form (some invalid), string literals with
+// prefixes, escapes, triple quotes and implicit concatenation, lists,
+// tuples, dicts, +, not, and, or, comparisons, conditional expressions,
+// chained, augmented, subscript, unpacking, walrus and annotated
+// assignments, method calls, del, if/elif/else, for, while and def
+// blocks, ; and \ continuation, comments, CRLF and an indented body.
+type pyFuzzGen struct{ r *rand.Rand }
+
+var pyFuzzNames = []string{"a", "b", "k", "s", "n", "l", "t", "x", "str", "len", "undefined1", "ok", "_q", "ñ"}
+
+func (g pyFuzzGen) pick(xs ...string) string { return xs[g.r.Intn(len(xs))] }
+
+func (g pyFuzzGen) num() string {
+	if g.r.Float64() < 0.007 {
+		return g.pick("01", "1__0", "1j", "1e", "0x", "00_", "1_")
+	}
+	return g.pick("0", "1", "-1", "-0", "42", "0x1F", "0o17", "0b101", "1_000", "0x_ff", "10000000000000000000000", "-99999999999999999999", "1e3", "1.5", ".5", "1.", "-0.0", "1_0.5e-2", "2E+2", "00", "0.0", "3.14159265358979323846", "1e400", "+1", "- 1", "0_0", "1E-5")
+}
+
+func (g pyFuzzGen) str() string {
+	prefixes := []string{"", "", "", "", "", "", "", "", "", "", "", "", "", "", "r", "u", "R", "U", "f", "F", "fr"}
+	if g.r.Float64() < 0.15 {
+		prefixes = append(prefixes, "b", "rb", "Br")
+	}
+	if g.r.Float64() < 0.1 {
+		prefixes = append(prefixes, "ur")
+	}
+	pre := prefixes[g.r.Intn(len(prefixes))]
+	q := "q"
+	if g.r.Float64() < 0.3 {
+		q = `\q`
+	}
+	body := g.pick("", "a", "column('A')", "x = 1", "a;b", "# not", `\n`, `\t`, `\x41`, `é`, `\N{BULLET}`, q, `\\`, `\'`, `a"b`, "{y}", "{{z}}", "é", `\0`, `\101`, "\\\n")
+	quote := g.pick(`"`, `'`, `"""`, `'''`)
+	if len(quote) == 1 && strings.Contains(body, "\n") {
+		body = "a"
+	}
+	if quote == `"` {
+		body = strings.ReplaceAll(body, `"`, `\"`)
+	}
+	if quote == `'` {
+		body = strings.ReplaceAll(body, `'`, `\'`)
+	}
+	if g.r.Float64() < 0.15 && len(quote) == 3 {
+		body += "\nk = 'inner'\n"
+	}
+	s := pre + quote + body + quote
+	if g.r.Float64() < 0.15 {
+		s += " " + g.str()
+	}
+	return s
+}
+
+func (g pyFuzzGen) join(n int, f func() string, sep string) string {
+	var parts []string
+	for i := 0; i < n; i++ {
+		parts = append(parts, f())
+	}
+	return strings.Join(parts, sep)
+}
+
+func (g pyFuzzGen) atom(d int) string {
+	r := g.r.Float64()
+	switch {
+	case r < 0.25:
+		return g.num()
+	case r < 0.5:
+		return g.str()
+	case r < 0.62:
+		return g.pick(pyFuzzNames...)
+	case r < 0.7:
+		return g.pick("True", "False", "None")
+	case d > 2:
+		return g.num()
+	case r < 0.77:
+		return "[" + g.join(g.r.Intn(4), func() string { return g.expr(d + 1) }, ", ") + "]"
+	case r < 0.84:
+		n := g.r.Intn(4)
+		s := "(" + g.join(n, func() string { return g.expr(d + 1) }, ", ")
+		if n == 1 || (n > 0 && g.r.Float64() < 0.3) {
+			s += ","
+		}
+		return s + ")"
+	case r < 0.9:
+		return "{" + g.join(g.r.Intn(3), func() string { return g.str() + ": " + g.expr(d+1) }, ", ") + "}"
+	}
+	return "(" + g.expr(d+1) + ")"
+}
+
+func (g pyFuzzGen) typed(ty byte) string {
+	switch ty {
+	case 's':
+		return g.str()
+	case 'n':
+		return g.num()
+	case 'l':
+		return "[" + g.join(g.r.Intn(3), func() string { return g.atom(3) }, ", ") + "]"
+	case 't':
+		return "(" + g.join(1+g.r.Intn(2), func() string { return g.atom(3) }, ", ") + ",)"
+	}
+	return g.pick(pyFuzzNames[:10]...)
+}
+
+func (g pyFuzzGen) sum(d int) string {
+	if g.r.Float64() < 0.6 || d > 2 {
+		return g.atom(d + 1)
+	}
+	kinds := "snlvt"
+	ty := kinds[g.r.Intn(5)]
+	parts := []string{g.typed(ty)}
+	for i := 1 + g.r.Intn(2); i > 0; i-- {
+		t := ty
+		if g.r.Float64() >= 0.85 {
+			t = kinds[g.r.Intn(5)]
+		}
+		parts = append(parts, g.typed(t))
+	}
+	return strings.Join(parts, " + ")
+}
+
+func (g pyFuzzGen) not(d int) string {
+	if g.r.Float64() < 0.12 {
+		return "not " + g.not(d+1)
+	}
+	if g.r.Float64() < 0.05 {
+		return g.sum(d) + g.pick(" == ", " - ", " * ", " in ", " is not ", " < ") + g.sum(d)
+	}
+	return g.sum(d)
+}
+
+func (g pyFuzzGen) and(d int) string {
+	p := []string{g.not(d)}
+	for g.r.Float64() < 0.2 && d < 3 {
+		p = append(p, g.not(d+1))
+	}
+	return strings.Join(p, " and ")
+}
+
+func (g pyFuzzGen) or(d int) string {
+	p := []string{g.and(d)}
+	for g.r.Float64() < 0.2 && d < 3 {
+		p = append(p, g.and(d+1))
+	}
+	return strings.Join(p, " or ")
+}
+
+func (g pyFuzzGen) expr(d int) string {
+	if g.r.Float64() < 0.15 && d < 3 {
+		return g.or(d+1) + " if " + g.or(d+1) + " else " + g.expr(d+1)
+	}
+	return g.or(d)
+}
+
+func (g pyFuzzGen) target() string {
+	if g.r.Float64() < 0.05 {
+		return g.pick(append(append([]string{}, pyFuzzNames[:10]...), "True", "None", "print", "pass", "__doc__")...)
+	}
+	return g.pick(pyFuzzNames[:10]...)
+}
+
+func (g pyFuzzGen) simple() string {
+	r := g.r.Float64()
+	switch {
+	case r < 0.45:
+		return g.target() + " = " + g.expr(0)
+	case r < 0.55:
+		return g.target() + " = " + g.target() + " = " + g.expr(0)
+	case r < 0.72:
+		return g.target() + " += " + g.expr(0)
+	case r < 0.75:
+		return g.target() + " -= " + g.expr(0)
+	case r < 0.78:
+		return "pass"
+	case r < 0.83:
+		return g.expr(0)
+	case r < 0.86:
+		return g.pick("d", "l", "k") + "[" + g.atom(3) + "] = " + g.expr(0)
+	case r < 0.89:
+		return g.pick(pyFuzzNames[:6]...) + ", " + g.pick(pyFuzzNames[:6]...) + " = " + g.expr(0) + ", " + g.expr(0)
+	case r < 0.91:
+		return "(" + g.target() + " := " + g.expr(0) + ")"
+	case r < 0.93:
+		return g.pick("l", "k", "s") + ".append(" + g.expr(0) + ")"
+	case r < 0.95:
+		return "del " + g.target()
+	}
+	return g.target() + ": int = " + g.expr(0)
+}
+
+func (g pyFuzzGen) stmts(ind, depth int) []string {
+	var out []string
+	for i := 1 + g.r.Intn(3); i > 0; i-- {
+		r := g.r.Float64()
+		pad := strings.Repeat(" ", ind)
+		if g.r.Float64() <= 0.02 {
+			pad = " "
+			if ind > 0 {
+				pad = "\t"
+			}
+		}
+		if r < 0.2 && depth < 2 {
+			switch g.pick("if", "if", "if", "for", "while", "def") {
+			case "if":
+				out = append(out, pad+"if "+g.expr(0)+":")
+				if g.r.Float64() < 0.2 {
+					out[len(out)-1] += " " + g.simple()
+				} else {
+					out = append(out, g.stmts(ind+[]int{4, 4, 2, 8}[g.r.Intn(4)], depth+1)...)
+				}
+				for j := g.r.Intn(3); j > 0; j-- {
+					out = append(out, pad+"elif "+g.expr(0)+":")
+					out = append(out, g.stmts(ind+4, depth+1)...)
+				}
+				if g.r.Float64() < 0.5 {
+					out = append(out, pad+"else:")
+					out = append(out, g.stmts(ind+4, depth+1)...)
+				}
+			case "for":
+				out = append(out, pad+"for "+g.pick(pyFuzzNames[:6]...)+" in "+g.expr(0)+":")
+				out = append(out, g.stmts(ind+4, depth+1)...)
+			case "while":
+				out = append(out, pad+"while "+g.pick("False", "0", "None")+":")
+				out = append(out, g.stmts(ind+4, depth+1)...)
+			default:
+				out = append(out, pad+"def f"+fmt.Sprint(g.r.Intn(4))+"():")
+				out = append(out, g.stmts(ind+4, depth+1)...)
+			}
+		} else {
+			line := g.simple()
+			if g.r.Float64() < 0.2 {
+				line += "; " + g.simple()
+			}
+			if g.r.Float64() < 0.05 {
+				line += ";"
+			}
+			if g.r.Float64() < 0.01 {
+				line += ";;"
+			}
+			if g.r.Float64() < 0.1 {
+				line += "  # " + g.pick("note", `k = "column('B')"`, `\`)
+			}
+			if i := strings.Index(line, " = "); g.r.Float64() < 0.1 && i >= 0 {
+				line = line[:i+3] + "\\\n   " + line[i+3:]
+			}
+			out = append(out, pad+line)
+		}
+		if g.r.Float64() < 0.05 {
+			out = append(out, "")
+		}
+		if g.r.Float64() < 0.05 {
+			out = append(out, pad+"# comment")
+		}
+	}
+	return out
+}
+
+// randomWidePythonVarsBody makes a body as review r928a's generator does:
+// most start with plain assignments of several names, then random
+// statements; a few use CRLF line ends or are indented.
+func randomWidePythonVarsBody(r *rand.Rand) string {
+	g := pyFuzzGen{r}
+	var lines []string
+	if r.Float64() < 0.7 {
+		names := []string{"a", "b", "k", "s", "n", "l", "t", "x", "ok"}
+		r.Shuffle(len(names), func(i, j int) { names[i], names[j] = names[j], names[i] })
+		for _, nm := range names[:2+r.Intn(5)] {
+			v := []string{g.str(), g.num(), "[]", "[1]", "(1,)", "0", `""`, "True", "None", "{}"}[r.Intn(10)]
+			lines = append(lines, nm+" = "+v)
+		}
+	}
+	lines = append(lines, g.stmts(0, 0)...)
+	body := strings.Join(lines, "\n") + "\n"
+	if r.Float64() < 0.04 {
+		body = strings.ReplaceAll(body, "\n", "\r\n")
+	}
+	if r.Float64() < 0.03 {
+		body = "  " + body
+	}
+	return body
+}
+
+// TestPythonVarsWideFuzzDifferential loads random bodies in review
+// r928a's wider shapes (seed pyVarsWideFuzzSeed) with gottp and Python
+// TTP: gottp must never panic, nor load a value Python TTP doesn't with no
+// finding naming it, nor load a body Python can't compile with no finding.
+func TestPythonVarsWideFuzzDifferential(t *testing.T) {
+	r := rand.New(rand.NewSource(pyVarsWideFuzzSeed))
+	bodies := make([]string, 3000)
+	for i := range bodies {
+		bodies[i] = randomWidePythonVarsBody(r)
+	}
+	py := pythonTTPVars(t, bodies)
+	counts := map[string]int{}
+	for i, body := range bodies {
+		var v, detail string
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					v, detail = "panic", fmt.Sprint(p)
+				}
+			}()
+			p := py[i]
+			if p == "{}" {
+				// Python TTP loads nothing: a SyntaxError (or a body
+				// setting no variable, which gottp reads as none too).
+				p = ""
+			}
+			v, detail = pyVarsVerdict(body, p)
+		}()
+		counts[v]++
+		if v == "silent" || v == "panic" {
+			t.Errorf("%s %q: %s", v, body, detail)
+		}
+	}
+	t.Logf("seed %d, %d bodies: %d exact, %d found, %d silent, %d panic", pyVarsWideFuzzSeed, len(bodies), counts["exact"], counts["found"], counts["silent"], counts["panic"])
+}
+
+// TestPythonVarsZeroIsInt: 00 and 0_0 are the int 0 in Python, not a
+// float (review r928a), which JSON can't tell apart.
+func TestPythonVarsZeroIsInt(t *testing.T) {
+	for _, body := range []string{"x = 00\n", "x = 0_0\n", "x = 00 + 0\n"} {
+		got, err := NewLoader().Load(body, "python")
+		if err != nil {
+			t.Fatalf("%q: %v", body, err)
+		}
+		if _, ok := got["x"].(float64); ok {
+			t.Errorf("%q: x = %#v, a float; want the int 0", body, got["x"])
+		}
+	}
 }

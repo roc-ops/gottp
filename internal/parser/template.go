@@ -2079,7 +2079,7 @@ func (t *Template) loadTagBody(tag, content, load string) (interface{}, error) {
 	}()
 	switch load {
 	case "python":
-		body, err := loader.LoadPython(content)
+		body, err := loader.LoadPythonLenient(content)
 		if errors.Is(err, variable.ErrBytesVar) {
 			return nil, err
 		}
@@ -2516,12 +2516,17 @@ func varsLoadNone(content, load string) string {
 func PythonLineWarnings(tag string, loader *variable.Loader) []string {
 	var out []string
 	names := loader.SkippedNames()
+	anyNames := loader.SkippedAny()
 	for i, line := range loader.Skipped {
 		var ns []string
 		if i < len(names) {
 			ns = names[i]
 		}
-		out = append(out, fmt.Sprintf("<%s> %s is not a name = value line; gottp skips it%s (Python TTP runs the text as Python code)", tag, skippedStatement(line), skippedNamesClause(ns)))
+		clause := skippedNamesClause(ns)
+		if i < len(anyNames) && anyNames[i] {
+			clause = ", and it may set any variable, so gottp can't tell the value of a variable read after it"
+		}
+		out = append(out, fmt.Sprintf("<%s> %s is not a name = value line; gottp skips it%s (Python TTP runs the text as Python code)", tag, skippedStatement(line), clause))
 	}
 	for _, nl := range loader.NotLiteral {
 		out = append(out, fmt.Sprintf("<%s> %s = %s is not a Python literal; gottp reads it as text (Python TTP evaluates it as Python code)", tag, nl.Key, nl.Value))

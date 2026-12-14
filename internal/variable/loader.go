@@ -23,6 +23,9 @@ type Loader struct {
 	// skippedNames holds, for each statement in Skipped, the names it
 	// may set (see SkippedNames).
 	skippedNames [][]string
+	// skippedAny holds, for each statement in Skipped, whether it may
+	// set any variable (see SkippedAny).
+	skippedAny []bool
 	// NotLiteral holds the name = value lines LoadPython read whose value
 	// is not a Python literal, in order; it keeps such a value as its
 	// text (Python's exec would evaluate it, or fail).
@@ -136,17 +139,18 @@ func (l *Loader) loadTag(body string, included []string, format, key string) (ma
 }
 
 // LoadPython loads Python-formatted variables as Python TTP's exec does
-// (#904). It splits the text into Python's logical lines (comments
-// dropped, \ continuations joined, strings and brackets spanning lines)
-// and statements (; splits them), then runs name = value (chained too),
-// += and pass, and the if/elif/else blocks whose conditions it can
-// evaluate; values are literals (see parsePythonValue), earlier names, +,
-// conditional expressions, and, or and not. A statement it doesn't run
-// goes to Skipped, with the names it may set, and a value it can't
-// evaluate is read as a literal or text and goes to NotLiteral. A text
-// Python can't compile (an unclosed string or bracket, a bad indent) is a
-// *PythonSyntaxError. A first statement that is a string sets __doc__, as
-// in Python.
+// (#904). It parses the whole text as Python's compile does: a text
+// Python can't compile (an unclosed string or bracket, a bad indent, a
+// syntax error in code that never runs) is a *PythonSyntaxError, as
+// Python TTP's load_python then loads nothing. It then runs name = value
+// (chained too), += and pass, and the if/elif/else blocks whose
+// conditions it can evaluate; values are literals (see parsePythonValue),
+// earlier names, +, conditional expressions, and, or and not (see
+// pyexec.go). A statement it doesn't run goes to Skipped, with the names
+// it may set, and a value it can't evaluate is read as a literal or text
+// and goes to NotLiteral. A first statement that is a string literal sets
+// __doc__, as in Python. A statement gottp can't check Python compiles
+// (match, global, an f-string field it can't parse) is a warning.
 //
 // Python TTP execs the text, and when that defines no names it evals it
 // (load_python_exec), so a text that is one dict literal loads as that
@@ -154,30 +158,79 @@ func (l *Loader) loadTag(body string, included []string, format, key string) (ma
 // literal (another literal, or code) is an error, and one with nothing but
 // comments loads as no variables.
 func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
-	lines, err := pythonLogicalLines(data)
+	src := pyNormalize(data)
+	stmts, unverified, err := pyParse(src)
 	if err != nil {
 		return nil, err
 	}
-	in := &pyInterp{
-		l:      l,
-		vals:   map[string]interface{}{},
-		kind:   map[string]pyKind{},
-		id:     map[string]int{},
-		unsure: map[string]bool{},
-		first:  true,
+	for _, u := range unverified {
+		l.Warnings = append(l.Warnings, fmt.Sprintf("<vars> line %d, %s: %s, so it can't tell that Python compiles the text; if Python doesn't, Python TTP loads nothing from the tag", u.line, shorten(u.text, 60), u.why))
 	}
-	if len(lines) > 0 {
-		// Python wants the first line unindented; gottp, as before,
-		// reads the body from its first line's indentation.
-		end, err := in.block(lines, 0, lines[0].indent, true)
-		if err != nil {
-			return nil, err
-		}
-		if end < len(lines) {
-			return nil, &PythonSyntaxError{Msg: fmt.Sprintf("unindent does not match any outer indentation level (line %d)", lines[end].line)}
-		}
+	in, err := l.runPython(src, stmts)
+	if err != nil {
+		return nil, err
 	}
-	if len(in.vals) == 0 {
+	// Python TTP evaluates the text as one expression when running it
+	// sets no variable. A statement gottp didn't run that sets names
+	// (its finding says which) sets them in Python too: then the text is
+	// not read as an expression.
+	if len(in.vals) == 0 && !l.skippedSetsNames() {
+		return l.loadPythonExpression(data)
+	}
+	l.top = in.order
+	return in.vals, nil
+}
+
+// LoadPythonLenient is LoadPython for a tag body gottp reads line by
+// line where Python's compile fails (an <output> or <input> body, whose
+// settings gottp applies with a warning): on a syntax error it reads each
+// line on its own, a name = value line Python can't compile keeping its
+// value as text (NotLiteral) and another line skipped (Skipped).
+func (l *Loader) LoadPythonLenient(data string) (map[string]interface{}, error) {
+	vals, err := l.LoadPython(data)
+	var syn *PythonSyntaxError
+	if !errors.As(err, &syn) {
+		return vals, err
+	}
+	l.Warnings, l.Skipped, l.skippedNames, l.skippedAny, l.NotLiteral = nil, nil, nil, nil, nil
+	src := pyNormalize(data)
+	in, _ := l.runPython("", nil)
+	for _, line := range strings.Split(src, "\n") {
+		text := strings.TrimSpace(line)
+		if text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		stmts, _, perr := pyParse(text)
+		if perr == nil {
+			in.src = text
+			if err := in.block(stmts); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if errors.Is(perr, ErrBytesVar) {
+			return nil, perr
+		}
+		if eq := strings.Index(text, "="); eq > 0 && isPythonIdentifier(strings.TrimSpace(text[:eq])) && !strings.HasPrefix(text[eq:], "==") {
+			key, value := strings.TrimSpace(text[:eq]), strings.TrimSpace(text[eq+1:])
+			parsed, perr := l.parsePythonValue(key, value)
+			if errors.Is(perr, ErrBytesLiteral) {
+				return nil, bytesVarError(key, value, perr)
+			}
+			if perr != nil {
+				parsed = strings.Trim(value, `"'`)
+			}
+			in.set(key, pyVal{v: parsed})
+			l.NotLiteral = append(l.NotLiteral, NotLiteralLine{Key: key, Value: value, Line: text})
+			continue
+		}
+		in.skipText(text, nil, false)
+	}
+	// Python TTP evaluates the text as one expression when running it
+	// sets no variable. A statement gottp didn't run that sets names
+	// (its finding says which) sets them in Python too: then the text is
+	// not read as an expression.
+	if len(in.vals) == 0 && !l.skippedSetsNames() {
 		return l.loadPythonExpression(data)
 	}
 	l.top = in.order
@@ -223,7 +276,7 @@ var ErrBytesVar = errors.New("a bytes literal (b\"...\") is not supported: Pytho
 // with nothing but comments is none, and anything else is an error.
 // Its lines are not name = value lines, so none is reported as skipped.
 func (l *Loader) loadPythonExpression(data string) (map[string]interface{}, error) {
-	l.Skipped, l.skippedNames = nil, nil
+	l.Skipped, l.skippedNames, l.skippedAny = nil, nil, nil
 	text := strings.TrimSpace(data)
 	v, err := parsePythonLiteralErr(text, l.keys, l.order)
 	if errors.Is(err, ErrMixedBytes) {
@@ -510,4 +563,15 @@ func (l *Loader) LoadFromReader(reader io.Reader, format string) (map[string]int
 		return nil, fmt.Errorf("failed to read from reader: %w", err)
 	}
 	return l.Load(string(data), format)
+}
+
+// skippedSetsNames reports whether a statement gottp didn't run sets
+// names it can list.
+func (l *Loader) skippedSetsNames() bool {
+	for _, ns := range l.skippedNames {
+		if len(ns) > 0 {
+			return true
+		}
+	}
+	return false
 }
