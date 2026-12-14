@@ -143,16 +143,25 @@ for (const style of ['md', 'eq']) {
     for (const [pos, cap] of [['first', 'Mgmt'], ['last', 'Total']]) {
         const P = (rows, v) => (pos === 'first' ? [[cap, v], ...rows] : [...rows, [cap, v]]);
         const fans = [['fan1', 'ok'], ['fan2', 'failed']];
-        test(`ruled header (#918 item 1): ${style} table, "${cap}" row ${pos}: header is a header, every row read`, withEngine(async (t, bridge) => {
+        // A capitalized row under a header over its own rule: the same
+        // lines may be rows over a totals rule ("| Mgmt | ok |" / "| Psu
+        // | failed |" / "+===+" / "| Total | 2 |", r937a A4), so the
+        // block is in doubt: loud, never the header read as a row (base)
+        // nor rows dropped as a header.
+        test(`ruled header (#918 item 1): ${style} table, "${cap}" row ${pos}: loud, or every row read and no header as a row`, withEngine(async (t, bridge) => {
             const seen = table(style, ['Fan', 'Status'], P(fans, '2'));
             const unseen = table(style, ['Fan', 'Status'], P([['fan3', 'ok']], '1'));
             const r = await run(bridge, [seen], unseen);
-            assert.equal(r.seen.gate1.passed, true, r.tpl);
-            assert.deepEqual(wrongs(r.seen.samples[0].output, [[['Fan', 'Status'], fans]]), [], r.tpl);
-            const recs = records(r.seen.samples[0].output);
-            for (const R of [...fans, [cap, '2']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} not read\n${r.tpl}`);
-            assert.equal(r.unseen.passed, true, r.tpl);
-            assert.deepEqual(wrongs(r.unseen.out, [[['Fan', 'Status'], [['fan3', 'ok']]]]), [], r.tpl);
+            if (r.seen.gate1.passed) {
+                assert.deepEqual(wrongs(r.seen.samples[0].output, [[['Fan', 'Status'], fans]]), [], r.tpl);
+                const recs = records(r.seen.samples[0].output);
+                for (const R of [...fans, [cap, '2']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} not read\n${r.tpl}`);
+            }
+            if (r.unseen.passed) {
+                assert.deepEqual(wrongs(r.unseen.out, [[['Fan', 'Status'], [['fan3', 'ok']]]]), [], r.tpl);
+                const recs = records(r.unseen.out);
+                for (const R of [['fan3', 'ok'], [cap, '1']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} not read\n${r.tpl}`);
+            }
         }));
         test(`ruled header (#932 note a): two ${style} tables of one width, "${cap}" row ${pos} in both: never silent`, withEngine(async (t, bridge) => {
             const a = [['Sensor', 'Temp'], [['inlet', '31'], ['outlet', '38']]];
@@ -165,6 +174,48 @@ for (const style of ['md', 'eq']) {
         }));
     }
 }
+
+// Rows right over a rule used once, a totals row under it (r937a A4, A5,
+// B6): no header there, the rows' words capitalized. A header can't be
+// told from these by structure, so the block is loud or read right, and
+// no row is dropped as a header line.
+const TOTALS = [
+    ['eq', ['+--------+--------+', '| Mgmt   | ok     |', '| Psu    | failed |', '+========+========+', '| Total  | 2      |', '+--------+--------+']],
+    ['md', ['| Mgmt   | ok     |', '| Psu    | failed |', '|--------|--------|', '| Total  | 2      |', '']],
+    ['eq one row', ['+--------+--------+', '| Mgmt   | ok     |', '+========+========+', '| Total  | 1      |', '+--------+--------+']],
+];
+for (const [name, lines] of TOTALS) {
+    test(`rows over a totals rule (r937a): ${name}: loud, or every row read`, withEngine(async (t, bridge) => {
+        const r = await run(bridge, [lines], lines);
+        if (!r.seen.gate1.passed) return;
+        const recs = records(r.seen.samples[0].output);
+        for (const L of lines.filter(x => /^\| [A-Z]/.test(x))) {
+            const cells = L.split('|').map(c => c.trim()).filter(Boolean);
+            assert.ok(recs.some(([, rec]) => has(rec, cells)), `${cells.join('|')} dropped\n${r.tpl}`);
+        }
+    }));
+}
+test('rows over a totals rule (r937a B6): two samples, the rule once in one and twice in the other: no row dropped', withEngine(async (t, bridge) => {
+    const s1 = ['+--------+--------+', '| Mgmt   | ok     |', '| Psu    | failed |', '+========+========+', '| Total  | 2      |', '+--------+--------+'];
+    const s2 = ['+--------+--------+', '| Mgmt   | ok     |', '+========+========+', '| Psu    | failed |', '+========+========+', '| Total  | 2      |', '+--------+--------+'];
+    const ss = [sample('a', s1), sample('b', s2)];
+    const tpl = gc.heuristicTemplate(ss);
+    const res = await gc.checkCandidate(bridge, { samples: ss }, tpl, { generator: 'heuristic' });
+    if (!res.gate1.passed) return;
+    res.samples.forEach(s => {
+        const recs = records(s.output);
+        for (const R of [['Mgmt', 'ok'], ['Psu', 'failed'], ['Total', '2']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped in ${s.name}\n${tpl}`);
+    });
+}));
+// Lines stacked over a markdown "|---|" rule are rows: markdown has one
+// header line (r937a B3).
+test('stacked lines over a markdown rule are rows (r937a B3): loud, or every row read', withEngine(async (t, bridge) => {
+    const lines = ['| mgmt   | up     |', '| lo0    | down   |', '|--------|--------|', '| Total  | 2      |', ''];
+    const r = await run(bridge, [lines], lines);
+    if (!r.seen.gate1.passed) return;
+    const recs = records(r.seen.samples[0].output);
+    for (const R of [['mgmt', 'up'], ['lo0', 'down'], ['Total', '2']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped\n${r.tpl}`);
+}));
 
 // --- Known limits: structure can't tell the cases apart --------------------
 // Each pins today's result. A change that makes one loud or right should
@@ -216,4 +267,16 @@ test('known limit (#918 item 4): an unseen same-width table after a group: rows 
     const r = await run(bridge, [fans], [...fans, '| Psu    | State  |', '|--------|--------|', '| psu1   | ok     |', '']);
     assert.equal(r.seen.gate1.passed, true, r.tpl);
     assert.equal(r.unseen.passed, false, r.tpl);
+}));
+
+// #916 item 3 leftover (r937a, mark878 seed 2718): two marked rows over an
+// unmarked one whose first word is of another kind ("!eth604" over
+// " Gi0/605") aren't joined as one table, and the unmarked row is read
+// as more values of the marked row's record. Base reads it the same.
+// Left for a follow-up: pinned here so a change shows.
+test('known limit (#916 item 3 leftover): "!eth604" over " Gi0/605": the unmarked row is read into the marked row\'s record', withEngine(async (t, bridge) => {
+    const r = await run(bridge, [[mk('!', 'Gi0/603', 'full', '3712'), mk('!', 'eth604', 'down', '3983'), mk(' ', 'Gi0/605', 'down', '1864')]], [mk('!', 'eth606', 'auto', '1183')]);
+    assert.equal(r.seen.gate1.passed, true, r.tpl);
+    const recs = records(r.seen.samples[0].output);
+    assert.ok(recs.some(([, rec]) => vals(rec).includes('!eth604') && vals(rec).includes('Gi0/605')), r.tpl);
 }));

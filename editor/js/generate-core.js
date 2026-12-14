@@ -258,9 +258,10 @@
     //    rows unmatched whatever their values; a row in a header's
     //    place (block start, after a table break) is no value of a
     //    header's column, unless it may be a data row: then loud (#813).
-    // 52: a "|" header over its own "|---|" or "+===+" rule heads a
-    //    capitalized row; a marked row beside an unmarked one is a row,
-    //    not a section over it (#916, #918).
+    // 52: a "|" row over its own "|---|" or "+===+" rule with a
+    //    capitalized row under it is in doubt (loud), not read as a row;
+    //    lines stacked over a "|---|" rule are rows; a marked row beside
+    //    an unmarked one is a row, not a section over it (#916, #918).
     const GENERATOR_VERSION = 'generate-core/52';
 
     // ------------------------------------------------------------ samples
@@ -4884,13 +4885,18 @@
                 // the next segment's rows right under that, and no other
                 // frame line of the table (the one above s, those between
                 // its rows or right after them, up to a table break) is of
-                // that rule. Such a row heads whatever its rows hold: a
-                // capitalized row under it ("| Mgmt | up |", "| Total |
-                // 740 |") no longer makes the block headerless. Structure
-                // only: under a plain "+---+" rule, or one that frames rows
-                // too, a header stands as a row on top of a page does
-                // (r912a M1d, M3d), and the word-shape test decides as
-                // before.
+                // that rule. A markdown rule has one header line over it,
+                // so stacked lines over a "|---|" rule are no header. Where
+                // the word-shape test would read the block as headerless
+                // (a capitalized row under s: "| Mgmt | up |", "| Total |
+                // 740 |"), such a row may still be rows over a totals rule
+                // (r937a A4, A5): the block is in doubt (amb), unmatched
+                // and loud, never a header read as a row or rows dropped
+                // as a header. Under a plain "+---+" rule, or one that
+                // frames rows too, a header stands as a row on top of a
+                // page does (r912a M1d, M3d), and the word-shape test
+                // decides as before.
+                const mdRule = L => !!L && isFrame(L) && /^\|[\s:|-]*\|$/.test(L.raw.trim()) && L.raw.includes('-');
                 const ruled = (s, k) => {
                     const next = segs[k + 1];
                     if (!next || next.n !== s.n || s.rows.length > MAX_STACK) return false;
@@ -4899,8 +4905,7 @@
                     if (h0 > 0 && !isFrame(block[h0 - 1])) return false;
                     const rule = block[hz + 1];
                     if (!rule || !isFrame(rule) || block[hz + 2] !== next.rows[0]) return false;
-                    const own = (/^\|[\s:|-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-')) || rule.raw.includes('=');
-                    if (!own) return false;
+                    if (!(mdRule(rule) && s.rows.length === 1) && !rule.raw.includes('=')) return false;
                     const frames = h0 > 0 ? [block[h0 - 1]] : [];
                     for (let q = hz + 2; q < block.length; q++) {
                         if (block[q].pipeRow) continue;
@@ -4911,10 +4916,20 @@
                 };
                 // amb: a placed row alone made a header of s (below).
                 let amb = false;
-                const heads = (s, k, loose) => { const r = heads0(s, k, loose); if (r && r.amb) { if (!loose) amb = true; return true; } return !!r; };
+                // inDoubt: a ruled header the word-shape test reads as a row
+                // (ruled, below): its lines may be rows, so they get no void
+                // line of their text either, which would match them (and a
+                // like row of another sample) as a header and drop them
+                // silently (r937a B6). They are left to the rows' lines, or
+                // unmatched.
+                let inDoubt = false;
+                const heads = (s, k, loose) => { const r = heads0(s, k, loose); if (r && r.amb) { if (!loose) amb = true; if (!loose && r.doubt) inDoubt = true; return true; } return !!r; };
                 const heads0 = (s, k, loose) => {
                     const next = segs[k + 1];
                     if (!next || !framed(s, next) || next.n !== s.n || s.rows.length > MAX_STACK) return false;
+                    // (A markdown "|---|" rule has one header line over it:
+                    // stacked lines right over one are rows, r937a.)
+                    if (s.rows.length > 1 && mdRule(block[block.indexOf(s.rows[s.rows.length - 1]) + 1])) return false;
                     if (s.n === 2 && s.rows.every(GENERIC)) return true;
                     // (No header cell is a value of its column in any row of
                     // its width in the block: "| Mgmt | up |" over "| eth0 |
@@ -4952,8 +4967,13 @@
                     // cells are mostly words.)
                     const words = cellsOf(s).filter(c => /[A-Za-z]{2}/.test(c.value) && !/\d/.test(c.value)).length * 2 > cellsOf(s).length;
                     const word0 = h0 && !/\d/.test(h0) && (/^[A-Za-z][A-Za-z .()/_-]*$/.test(h0) && /[A-Za-z]{2}/.test(h0) ? true : /^[^\sA-Za-z0-9]+$/.test(h0) && words);
-                    if (!word0 || b0.length === 0 || (!ruled(s, k) && b0.some(v => shape(v) === shape(h0)))) return false;
-                    if (loose) return ambiguous ? { amb: true } : true;
+                    if (!word0 || b0.length === 0) return false;
+                    const clashShape = b0.some(v => shape(v) === shape(h0));
+                    if (clashShape && !ruled(s, k)) return false;
+                    // (A ruled s the shape test reads as a row is in doubt
+                    // where it would head: loud, never headed, r937a.)
+                    const doubt = clashShape ? { amb: true, doubt: true } : null;
+                    if (loose) return doubt || (ambiguous ? { amb: true } : true);
                     // (A one-row header has no bare number: "| Rack id | 0 |"
                     // is a row. A ruler of port numbers is a stacked
                     // header's.)
@@ -4963,6 +4983,7 @@
                         const under = next.rows.map(R => R.pipeRow.cells[q].value).filter(Boolean);
                         return under.some(v => kind(v) === kind(c.value));
                     }));
+                    if (ok && doubt) return doubt;
                     return ok && ambiguous ? { amb: true } : ok;
                 };
                 // An unframed header (#770 item 1): the first row of a
@@ -5219,7 +5240,7 @@
                     block.forEach(L => {
                         taken.add(L);
                         if (!L.pipeRow) voids.set(L, 'sep');
-                        else if (role.get(L) === 'header') voids.set(L, 'header');
+                        else if (role.get(L) === 'header' && !inDoubt) voids.set(L, 'header');
                     });
                     continue;
                 }

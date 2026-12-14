@@ -249,8 +249,8 @@ for (const w of [7, 10]) {
             for (const two of [true, false]) {
                 // One sample with first row "Mgmt": over a "+===+" rule,
                 // which nothing else in the table is drawn with, "Fan|Count"
-                // is proven a header by structure (#918 item 1) and the
-                // block is read or loud. Over a plain "+---+" rule it stands
+                // may be a header or rows over a totals rule: the block is
+                // loud (#918 item 1, r937a). Over a plain "+---+" rule it stands
                 // as "| Mgmt | up |" on top of a page does (r912a M3d, #918
                 // item 2): structure can't tell the two apart, and reading
                 // it as a header would drop M3d's first row silently. A
