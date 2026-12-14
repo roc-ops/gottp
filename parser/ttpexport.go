@@ -49,25 +49,32 @@ const (
 // TTPExportWarning is one gottp-only feature a Python TTP export removed.
 type TTPExportWarning struct {
 	// Line is the 1-based template line: the variable's line, the line
-	// of the group's <group> tag, or the <extend> tag's line (0 when the
+	// of the group's <group> tag, or the tag's line (<extend>, and the tag
+	// a TTPExportHostKinds warning names) (0 when the
 	// export can't tell which tag it is).
 	Line int `json:"line"`
 	// Kind is what was removed: TTPExportColumn, TTPExportColumnInvalid
 	// or TTPExportYANG; TTPExportColumnGroups, what a removed column()
 	// leaves same-named groups to do; or what was kept: TTPExportExtend, an extended
 	// template the export didn't read, or TTPExportColumnInVars, a
-	// column() in a <vars> value.
+	// column() in a <vars> value; or a part kept that Python TTP runs
+	// as code or that touches the host (TTPExportHostKinds, #930).
 	Kind string `json:"kind"`
 	// Name is the match variable's name as gottp reads it (column), the
 	// group's name attribute (yang, and column-groups' first such group;
 	// "" for a group without one), the
 	// extended template's path (extend), or the template variable's name
-	// (column-in-vars).
+	// (column-in-vars); for a TTPExportHostKinds warning, the tag's
+	// name as written in lowercase ("macro", "vars", "output", "group",
+	// ...), or the match variable's name (dns).
 	Name string `json:"name"`
 	// Values are the header texts the variable's column() calls named, in
 	// template order (a call gottp reads no header from, such as column
 	// with no argument, as written), the group's yang= value, or the
-	// names of the same-named groups (column-groups).
+	// names of the same-named groups (column-groups); for a
+	// TTPExportHostKinds warning, what was found: the statement
+	// (python-code), the returner, the path or setting read
+	// (reads-file), dns or rdns.
 	Values []string `json:"values"`
 	// Message says what Python TTP won't do.
 	Message string `json:"message"`
@@ -103,6 +110,12 @@ func (w TTPExportWarning) String() string {
 // as written, with a TTPExportExtend warning: what it brings in is not
 // looked at (export that template too).
 //
+// It also warns, without changing anything, about each part it keeps
+// that Python TTP, which has no sandbox, runs as code or that touches the
+// host (#930): a <macro>, a python body gottp doesn't read as name =
+// value lines with literal values, a file, syslog or terminal returner,
+// a file read and dns or rdns (TTPExportHostKinds; hostAccess).
+//
 // Where they are is read from gottp's own compile of the template: a
 // column() is removed only from a template line gottp compiles as a
 // group's line, and only where it is a function of one of its {{ ... }}
@@ -136,6 +149,8 @@ func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 		return nil, nil, err
 	}
 	warnings = append(warnings, unread...)
+	warnings = append(warnings, hostAccess(text, cc, layout)...)
+	sort.SliceStable(warnings, func(i, j int) bool { return warnings[i].Line < warnings[j].Line })
 
 	// The template lines whose column() calls go, and the groups whose
 	// yang= goes.

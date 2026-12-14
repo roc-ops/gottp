@@ -1,0 +1,157 @@
+package parser_test
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/roc-ops/gottp/parser"
+)
+
+// hostKinds are the warnings of what the export keeps that Python TTP
+// runs as code or that touches the host (#930).
+var hostKinds = parser.TTPExportHostKinds
+
+// hostWarnings returns the export's #930 warnings, each as
+// "kind line name: message".
+func hostWarnings(t *testing.T, tmpl string) []parser.TTPExportWarning {
+	t.Helper()
+	_, ws := exportTTP(t, tmpl)
+	return slices.DeleteFunc(ws, func(w parser.TTPExportWarning) bool { return !slices.Contains(hostKinds, w.Kind) })
+}
+
+// Each kind of content Python TTP runs as code, or that touches the host,
+// gets a warning naming the tag and its line (#930).
+func TestExportTTPHostAccess(t *testing.T) {
+	const grp = "<group name=\"t\">\nhost {{ h }}\n</group>\n"
+	tests := []struct {
+		name, tmpl string
+		kind       string
+		line       int
+		mentions   []string
+	}{
+		{"macro", "<macro>\ndef m(data):\n    return data\n</macro>\n" + grp, parser.TTPExportMacro, 1, []string{"<macro>", "Python code"}},
+		{"macro in a child template", "<template>\n<template name=\"c\">\n<macro>\ndef m(data):\n    return data\n</macro>\n" + grp + "</template>\n</template>\n", parser.TTPExportMacro, 3, []string{"<macro>"}},
+		{"vars import", "<vars>\nimport os\nx = \"a\"\n</vars>\n" + grp, parser.TTPExportPythonCode, 1, []string{"<vars>", "import os"}},
+		{"vars call", "<vars>\nx = open(\"/nonexistent-dir/f\").read()\n</vars>\n" + grp, parser.TTPExportPythonCode, 1, []string{"<vars>", "open("}},
+		{"vars dunder", "<vars>\nx = ().__class__.__bases__\n</vars>\n" + grp, parser.TTPExportPythonCode, 1, []string{"__class__"}},
+		{"variables alias", "<variables>\ndef f():\n    return 1\n</variables>\n" + grp, parser.TTPExportPythonCode, 1, []string{"<variables>", "def f"}},
+		{"lookup python", grp + "<lookup name=\"l\">\nx = __import__(\"os\")\n</lookup>\n", parser.TTPExportPythonCode, 4, []string{"<lookup name=\"l\">", "__import__"}},
+		{"input python", grp + "<input name=\"in\">\nimport os\n</input>\n", parser.TTPExportPythonCode, 4, []string{"<input name=\"in\">"}},
+		{"output python", grp + "<output>\nexec(\"y = 1\")\n</output>\n", parser.TTPExportPythonCode, 4, []string{"<output>", "exec("}},
+		{"returner file", grp + "<output returner=\"file\" url=\"/nonexistent-dir/\" filename=\"x.txt\"/>\n", parser.TTPExportReturner, 4, []string{"returner=\"file\"", "writes"}},
+		{"returner syslog", grp + "<output returner=\"syslog\" servers=\"192.0.2.1\"/>\n", parser.TTPExportReturner, 4, []string{"returner=\"syslog\"", "UDP"}},
+		{"returner terminal", grp + "<output returner=\"terminal\"/>\n", parser.TTPExportReturner, 4, []string{"returner=\"terminal\"", "prints"}},
+		{"returner in body", grp + "<output>\nreturner = \"file\"\nurl = \"/nonexistent-dir/\"\n</output>\n", parser.TTPExportReturner, 4, []string{"returner=\"file\""}},
+		{"extend", "<extend template=\"/nonexistent-dir/base.ttp\"/>\n" + grp, parser.TTPExportReadsFile, 1, []string{"<extend template=\"/nonexistent-dir/base.ttp\">", "reads"}},
+		{"vars include", "<vars include=\"/nonexistent-dir/v.yaml\" load=\"yaml\"/>\n" + grp, parser.TTPExportReadsFile, 1, []string{"include=\"/nonexistent-dir/v.yaml\""}},
+		{"lookup include", grp + "<lookup name=\"l\" include=\"/nonexistent-dir/l.csv\" load=\"csv\"/>\n", parser.TTPExportReadsFile, 4, []string{"include=\"/nonexistent-dir/l.csv\""}},
+		{"output include", grp + "<output include=\"/nonexistent-dir/o.txt\"/>\n", parser.TTPExportReadsFile, 4, []string{"include="}},
+		{"input url", grp + "<input name=\"in\" url=\"/nonexistent-dir/\"/>\n", parser.TTPExportReadsFile, 4, []string{"url=\"/nonexistent-dir/\""}},
+		{"input url in body", grp + "<input name=\"in\" load=\"python\">\nurl = \"/nonexistent-dir/\"\n</input>\n", parser.TTPExportReadsFile, 4, []string{"url=\"/nonexistent-dir/\""}},
+		{"group input path", "<group name=\"t\" input=\"/nonexistent-dir/show.txt\">\nhost {{ h }}\n</group>\n", parser.TTPExportReadsFile, 1, []string{"input=\"/nonexistent-dir/show.txt\""}},
+		{"validate_yangson", grp + "<output>\nvalidate_yangson=\"yang_mod_dir='/nonexistent-dir/', yang_mod_lib='/nonexistent-dir/lib.json'\"\n</output>\n", parser.TTPExportReadsFile, 4, []string{"validate_yangson"}},
+		{"dns", "<group name=\"t\">\nhost {{ h | dns }}\n</group>\n", parser.TTPExportDNS, 2, []string{"dns", "DNS queries"}},
+		{"rdns", "<group name=\"t\">\nhost {{ h }}\n<group name=\"u\">\n peer {{ p | rdns }}\n</group>\n</group>\n", parser.TTPExportDNS, 4, []string{"rdns"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := hostWarnings(t, tc.tmpl)
+			var hit *parser.TTPExportWarning
+			for i := range ws {
+				if ws[i].Kind == tc.kind {
+					hit = &ws[i]
+					break
+				}
+			}
+			if hit == nil {
+				t.Fatalf("no %s warning: %v", tc.kind, ws)
+			}
+			if hit.Line != tc.line {
+				t.Errorf("line %d, want %d: %v", hit.Line, tc.line, hit)
+			}
+			for _, m := range tc.mentions {
+				if !strings.Contains(hit.Message, m) {
+					t.Errorf("message %q doesn't mention %q", hit.Message, m)
+				}
+			}
+			// The export keeps every byte but column() and yang=.
+			got, _ := exportTTP(t, tc.tmpl)
+			if got != tc.tmpl {
+				t.Errorf("export changed the template:\n%s", got)
+			}
+		})
+	}
+}
+
+// Templates without code or host access get none of these warnings: a
+// <vars>, <lookup>, <input> or <output> body the export reads as name =
+// value lines with literal values, a body another loader reads, a group
+// input= naming an <input>, and a <doc> that only shows such tags.
+func TestExportTTPNoHostAccess(t *testing.T) {
+	const grp = "<group name=\"t\">\nhost {{ h | re(\"name\") }}\n</group>\n"
+	for name, tmpl := range map[string]string{
+		"plain":              "<group name=\"t\">\nhost {{ h }} {{ a | IP }}\n</group>\n",
+		"regex vars":         "<vars>\nname = r\"\\S+\"\nnum = \"\\d+\"\n</vars>\n" + grp,
+		"literal vars":       "<vars>\na = 1\nb = [1, \"x\"]\nc = {\"k\": \"v\"}\nd = a + 2\n</vars>\n" + grp,
+		"dict vars":          "<vars>\n{\"name\": \"\\\\S+\"}\n</vars>\n" + grp,
+		"yaml vars":          "<vars load=\"yaml\">\nname: x\n</vars>\n" + grp,
+		"named vars":         "<vars name=\"info\">\nhostname = \"edge-1\"\n</vars>\n" + grp,
+		"literal lookup":     grp + "<lookup name=\"codes\">\n{\"S\": \"static\", \"C\": \"connected\"}\n</lookup>\n",
+		"csv lookup":         grp + "<lookup name=\"codes\" load=\"csv\">\nkey,v\nS,static\n</lookup>\n",
+		"self returner":      grp + "<output returner=\"self\" format=\"json\"/>\n",
+		"output functions":   grp + "<output>\nformat = \"json\"\n</output>\n",
+		"jinja2 output":      grp + "<output format=\"jinja2\">\n{% for x in y %}import os{% endfor %}\n</output>\n",
+		"group input names":  "<input name=\"in\" load=\"text\">\nhost a\n</input>\n<group name=\"t\" input=\"in\">\nhost {{ h }}\n</group>\n",
+		"nested group input": "<group name=\"t\">\nhost {{ h }}\n<group name=\"u\" input=\"/nonexistent-dir/x\">\n peer {{ p }}\n</group>\n</group>\n",
+		"doc":                "<doc>\nNo <macro> here; see the docs.\n</doc>\n" + grp,
+		"comment":            "<!-- <macro>import os</macro> -->\n" + grp,
+		"print":              "<group name=\"t\">\nhost {{ h | print }}\n</group>\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if ws := hostWarnings(t, tmpl); len(ws) != 0 {
+				t.Fatalf("warnings %v", ws)
+			}
+		})
+	}
+}
+
+// A library parser's template, made to the template allowlist, exports
+// with no warning: no macro, and <vars> that hold only regex strings.
+func TestExportTTPLibraryTemplateNoWarning(t *testing.T) {
+	paths, err := filepath.Glob("../library/testdata/*/*/commands/*/templates/*.ttp")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no library templates: %v", err)
+	}
+	paths = append(paths, "")
+	for _, p := range paths {
+		tmpl := "<vars>\nentry = r\"\\S+\"\n</vars>\n<group name=\"entries*\">\n{{ address | IP }} {{ name | re(\"entry\") }}\n</group>\n"
+		if p != "" {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tmpl = string(b)
+		}
+		_, ws, err := parser.ExportTTP([]byte(tmpl))
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		for _, w := range ws {
+			if w.Kind != parser.TTPExportYANG && w.Kind != parser.TTPExportColumn {
+				t.Errorf("%s: warning %v", p, w)
+			}
+		}
+	}
+}
+
+// withoutHost returns ws without the #930 warnings.
+func withoutHost(ws []parser.TTPExportWarning) []parser.TTPExportWarning {
+	return slices.DeleteFunc(slices.Clone(ws), func(w parser.TTPExportWarning) bool { return slices.Contains(hostKinds, w.Kind) })
+}
+
+func hasKind(ws []parser.TTPExportWarning, kind string) bool {
+	return slices.ContainsFunc(ws, func(w parser.TTPExportWarning) bool { return w.Kind == kind })
+}

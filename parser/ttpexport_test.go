@@ -26,7 +26,7 @@ func exportTTP(t *testing.T, tmpl string) (string, []parser.TTPExportWarning) {
 		t.Fatalf("ExportTTP of the export: %v\n%s", err, out)
 	}
 	ws2 = slices.DeleteFunc(ws2, func(w parser.TTPExportWarning) bool {
-		return w.Kind == parser.TTPExportExtend || w.Kind == parser.TTPExportColumnInVars
+		return w.Kind == parser.TTPExportExtend || w.Kind == parser.TTPExportColumnInVars || slices.Contains(parser.TTPExportHostKinds, w.Kind)
 	})
 	if string(again) != string(out) || len(ws2) != 0 {
 		t.Fatalf("ExportTTP isn't idempotent:\nfirst:\n%s\nsecond:\n%s\nwarnings %v", out, again, ws2)
@@ -171,7 +171,8 @@ func TestExportTTPNoOp(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, ws := exportTTP(t, in)
-			if got != in || len(ws) != 0 {
+			// A macro's warning (#930) is TestExportTTPHostAccess's.
+			if got != in || len(withoutHost(ws)) != 0 {
 				t.Fatalf("changed:\n%q\nto\n%q\nwarnings %v", in, got, ws)
 			}
 		})
@@ -335,7 +336,8 @@ func TestExportTTPSideEffectTemplates(t *testing.T) {
 			if got != exported+tail {
 				t.Fatalf("got\n%s\nwant\n%s", got, exported+tail)
 			}
-			if len(ws) != 1 || ws[0].Kind != "column" {
+			// And what Python TTP does on the host (#930).
+			if c := withoutHost(ws); len(c) != 1 || c[0].Kind != "column" || len(ws) < 2 {
 				t.Fatalf("warnings %v", ws)
 			}
 		})
@@ -352,7 +354,7 @@ func TestExportTTPExtend(t *testing.T) {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 	var lines []string
-	for _, w := range ws {
+	for _, w := range withoutHost(ws) {
 		lines = append(lines, w.Kind+" "+w.Name+" "+strings.Fields(w.String())[2])
 	}
 	wantWs := []string{"extend /nonexistent-dir/base.ttp 1:", "column a 3:", "extend /nonexistent-dir/inner.ttp 4:"}
@@ -363,6 +365,7 @@ func TestExportTTPExtend(t *testing.T) {
 	// stays, since the extended template is not checked.
 	only := "<extend template=\"/nonexistent-dir/base.ttp\"/>\n"
 	got, ws = exportTTP(t, only)
+	ws = withoutHost(ws)
 	if got != only || len(ws) != 1 || ws[0].Kind != parser.TTPExportExtend {
 		t.Fatalf("got %q, warnings %v", got, ws)
 	}
@@ -394,6 +397,7 @@ func TestExportTTPExtendChainRefused(t *testing.T) {
 	// No chain(): exported, with the <extend> warning.
 	const none = "<vars>v = \"upper\"</vars>\n<extend template=\"/nonexistent-dir/base.ttp\"/>\n<group name=\"t\">\n{{ a | upper }} {{ b | column(\"B\") }}\n</group>\n"
 	got, ws := exportTTP(t, none)
+	ws = withoutHost(ws)
 	if got != strings.Replace(none, ` | column("B")`, "", 1) || len(ws) != 2 || ws[0].Kind != "extend" || ws[1].Kind != "column" {
 		t.Fatalf("got\n%s\nwarnings %v", got, ws)
 	}
