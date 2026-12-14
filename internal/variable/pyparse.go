@@ -75,6 +75,8 @@ type pyStmt struct {
 	exprs      []*pyNode // the other expressions it holds (headers, ...)
 	bound      []string  // names it binds directly (import, def, global, ...)
 	clauses    []pyClause
+	// deep: its expressions nest deeper than gottp runs (pyMaxDepth).
+	deep bool
 }
 
 // pyClause is a clause of a compound statement: its keyword, its test
@@ -133,7 +135,7 @@ func (p *pyParser) isOp(op string) bool {
 
 func (p *pyParser) isKw(kw string) bool {
 	t := p.tok()
-	return t.kind == tkName && t.text == kw
+	return t.kind == tkName && !t.uni && t.text == kw
 }
 
 func (p *pyParser) accept(op string) bool {
@@ -212,7 +214,52 @@ func pyParse(src string) (stmts []*pyStmt, unverified []pyUnverified, err error)
 		}
 		stmts = append(stmts, p.statement(pyCtx{})...)
 	}
+	for _, st := range stmts {
+		if pyStmtDepth(st) > pyMaxDepth {
+			// Python's parser and compiler fail a body nested deep enough
+			// (5967 nots, 2984 **s or lambdas: MemoryError; 9997 +s:
+			// RecursionError), by limits gottp doesn't follow: it doesn't
+			// run the statement.
+			st.deep = true
+			p.unverified = append(p.unverified, pyUnverified{line: st.line, text: strings.TrimSpace(strings.SplitN(p.src[st.start:st.end], "\n", 2)[0]), why: fmt.Sprintf("its expressions nest more than %d deep, and gottp doesn't check how deep Python's parser allows", pyMaxDepth)})
+		}
+	}
 	return stmts, p.unverified, nil
+}
+
+// pyMaxDepth is how deep a statement's expressions may nest for gottp to
+// run it (see pyParse): a third of the shallowest limit Python has.
+const pyMaxDepth = 1000
+
+// pyStmtDepth is how deep st's expressions nest, the statements in its
+// blocks included.
+func pyStmtDepth(st *pyStmt) int {
+	var node func(n *pyNode) int
+	node = func(n *pyNode) int {
+		if n == nil {
+			return 0
+		}
+		d := 0
+		for _, k := range n.kids {
+			if kd := node(k); kd > d {
+				d = kd
+			}
+		}
+		return d + 1
+	}
+	d := node(st.value)
+	for _, ns := range [][]*pyNode{st.targets, st.exprs} {
+		for _, n := range ns {
+			d = max(d, node(n))
+		}
+	}
+	for _, c := range st.clauses {
+		d = max(d, node(c.test))
+		for _, b := range c.body {
+			d = max(d, pyStmtDepth(b)+1)
+		}
+	}
+	return d
 }
 
 // pyParseExpr parses text, an f-string replacement field's expression.
@@ -266,7 +313,7 @@ func (p *pyParser) statement(ctx pyCtx) []*pyStmt {
 	case tkDedent:
 		p.fail("unindent does not match any outer indentation level")
 	case tkName:
-		switch t.text {
+		switch pyKw(t) {
 		case "if":
 			return []*pyStmt{p.ifStmt(ctx)}
 		case "while", "for", "try", "with", "def", "class":
@@ -437,7 +484,7 @@ func (p *pyParser) compound(ctx pyCtx) *pyStmt {
 	p.p++
 	loopCtx := ctx
 	loopCtx.loop = true
-	switch t.text {
+	switch pyKw(t) {
 	case "while":
 		st.exprs = append(st.exprs, p.namedExpression(ctx))
 		p.expect(":")
@@ -469,7 +516,13 @@ func (p *pyParser) compound(ctx pyCtx) *pyStmt {
 				p.failAt(line, "default 'except:' must be last")
 			}
 			if p.isOp("*") {
-				p.fail("gottp doesn't check except*")
+				// except* has rules gottp doesn't check (no bare except*,
+				// no except next to it, no break in it, ...).
+				p.p++
+				if p.isOp(":") {
+					p.fail("expected one or more exception types")
+				}
+				p.unverified = append(p.unverified, pyUnverified{line: line, text: "except*", why: "gottp doesn't check except* clauses"})
 			}
 			if p.isOp(":") {
 				bare = true
@@ -480,7 +533,7 @@ func (p *pyParser) compound(ctx pyCtx) *pyStmt {
 				}
 				if p.acceptKw("as") {
 					n := p.tok()
-					if n.kind != tkName || pyKeywordsAll[n.text] {
+					if n.kind != tkName || pyKeywordsAll[pyKw(n)] {
 						p.unexpected()
 					}
 					p.checkName(n.text, n.line)
@@ -524,7 +577,7 @@ func (p *pyParser) compound(ctx pyCtx) *pyStmt {
 		st.clauses = append(st.clauses, pyClause{word: "with", body: p.block(ctx)})
 	case "def":
 		n := p.tok()
-		if n.kind != tkName || pyKeywordsAll[n.text] {
+		if n.kind != tkName || pyKeywordsAll[pyKw(n)] {
 			p.unexpected()
 		}
 		p.p++
@@ -543,7 +596,7 @@ func (p *pyParser) compound(ctx pyCtx) *pyStmt {
 		st.clauses = append(st.clauses, pyClause{word: "def", body: p.block(pyCtx{fn: true})})
 	case "class":
 		n := p.tok()
-		if n.kind != tkName || pyKeywordsAll[n.text] {
+		if n.kind != tkName || pyKeywordsAll[pyKw(n)] {
 			p.unexpected()
 		}
 		p.p++
@@ -585,7 +638,7 @@ func (p *pyParser) params(ctx pyCtx, close string, annotated bool) []*pyNode {
 	count := 0
 	name := func() string {
 		t := p.tok()
-		if t.kind != tkName || pyKeywordsAll[t.text] {
+		if t.kind != tkName || pyKeywordsAll[pyKw(t)] {
 			p.unexpected()
 		}
 		p.checkName(t.text, t.line)
@@ -684,7 +737,7 @@ func (p *pyParser) smallStmt(ctx pyCtx) *pyStmt {
 	st := &pyStmt{kind: sSimple, start: t.start, line: t.line}
 	defer func() { st.end = p.lastEnd() }()
 	if t.kind == tkName {
-		switch t.text {
+		switch pyKw(t) {
 		case "pass":
 			p.p++
 			st.kind, st.word = sPass, "pass"
@@ -721,7 +774,7 @@ func (p *pyParser) smallStmt(ctx pyCtx) *pyStmt {
 			st.word = t.text
 			for {
 				n := p.tok()
-				if n.kind != tkName || pyKeywordsAll[n.text] {
+				if n.kind != tkName || pyKeywordsAll[pyKw(n)] {
 					p.unexpected()
 				}
 				st.bound = append(st.bound, n.text)
@@ -811,7 +864,7 @@ func (p *pyParser) smallStmt(ctx pyCtx) *pyStmt {
 			}
 			return st
 		case "type":
-			if n := p.peekAt(1); n.kind == tkName && !pyKeywordsAll[n.text] {
+			if n := p.peekAt(1); n.kind == tkName && !pyKeywordsAll[pyKw(n)] {
 				p.unverifiedSimple(st, "type")
 				return st
 			}
@@ -899,7 +952,7 @@ func (p *pyParser) atStmtEnd() bool {
 
 func (p *pyParser) plainName() string {
 	t := p.tok()
-	if t.kind != tkName || pyKeywordsAll[t.text] {
+	if t.kind != tkName || pyKeywordsAll[pyKw(t)] {
 		p.unexpected()
 	}
 	p.p++
@@ -1089,15 +1142,15 @@ func (p *pyParser) startsExpression() bool {
 	t := p.tok()
 	switch t.kind {
 	case tkName:
-		switch t.text {
+		switch pyKw(t) {
 		case "not", "lambda", "await", "True", "False", "None":
 			return true
 		}
-		return !pyKeywordsAll[t.text]
+		return !pyKeywordsAll[pyKw(t)]
 	case tkNumber, tkString:
 		return true
 	case tkOp:
-		switch t.text {
+		switch pyKw(t) {
 		case "(", "[", "{", "-", "+", "~", "*", "...":
 			return true
 		}
@@ -1127,7 +1180,7 @@ func (p *pyParser) yieldExpr(ctx pyCtx) *pyNode {
 // namedExpression is an expression or name := expression.
 func (p *pyParser) namedExpression(ctx pyCtx) *pyNode {
 	t := p.tok()
-	if t.kind == tkName && !pyKeywordsAll[t.text] && p.peekAt(1).kind == tkOp && p.peekAt(1).text == ":=" {
+	if t.kind == tkName && !pyKeywordsAll[pyKw(t)] && p.peekAt(1).kind == tkOp && p.peekAt(1).text == ":=" {
 		p.p += 2
 		p.checkName(t.text, t.line)
 		v := p.expression(ctx)
@@ -1209,7 +1262,7 @@ func (p *pyParser) inversion(ctx pyCtx) *pyNode {
 func (p *pyParser) compOp() (string, bool) {
 	t := p.tok()
 	if t.kind == tkOp {
-		switch t.text {
+		switch pyKw(t) {
 		case "==", "!=", "<", ">", "<=", ">=":
 			p.p++
 			return t.text, true
@@ -1217,7 +1270,7 @@ func (p *pyParser) compOp() (string, bool) {
 		return "", false
 	}
 	if t.kind == tkName {
-		switch t.text {
+		switch pyKw(t) {
 		case "in":
 			p.p++
 			return "in", true
@@ -1228,7 +1281,7 @@ func (p *pyParser) compOp() (string, bool) {
 			}
 			return "is", true
 		case "not":
-			if n := p.peekAt(1); n.kind == tkName && n.text == "in" {
+			if n := p.peekAt(1); n.kind == tkName && pyKw(n) == "in" {
 				p.p += 2
 				return "not in", true
 			}
@@ -1372,7 +1425,7 @@ func (p *pyParser) args(ctx pyCtx, call *pyNode) {
 			v := p.expression(ctx)
 			call.kids = append(call.kids, &pyNode{kind: nStarred, kids: []*pyNode{v}, start: t.start, end: v.end, line: t.line})
 		case t.kind == tkName && p.peekAt(1).kind == tkOp && p.peekAt(1).text == "=":
-			if pyKeywordsAll[t.text] {
+			if pyKeywordsAll[pyKw(t)] {
 				if t.text == "True" || t.text == "False" || t.text == "None" {
 					p.failAt(t.line, "cannot assign to %s", t.text)
 				}
@@ -1473,7 +1526,14 @@ func (p *pyParser) comprehension(ctx pyCtx, kind pyNodeKind, elt, value *pyNode)
 	defer func() { p.compDepth-- }()
 	for p.isKw("for") || p.isKw("async") {
 		if p.isKw("async") {
-			p.fail("gottp doesn't check async comprehensions")
+			// Python allows it in an async function only (and in some
+			// other places, by rules gottp doesn't check).
+			t := p.tok()
+			p.p++
+			if !p.isKw("for") {
+				p.unexpected()
+			}
+			p.unverified = append(p.unverified, pyUnverified{line: t.line, text: "async for", why: "gottp doesn't check async comprehensions"})
 		}
 		p.p++
 		target := p.starTargets(ctx)
@@ -1493,12 +1553,12 @@ func (p *pyParser) atom(ctx pyCtx) *pyNode {
 	t := p.tok()
 	switch t.kind {
 	case tkName:
-		switch t.text {
+		switch pyKw(t) {
 		case "True", "False", "None":
 			p.p++
 			return &pyNode{kind: nConst, name: t.text, start: t.start, end: t.end, line: t.line}
 		}
-		if pyKeywordsAll[t.text] {
+		if pyKeywordsAll[pyKw(t)] {
 			p.unexpected()
 		}
 		p.p++
@@ -1520,7 +1580,7 @@ func (p *pyParser) atom(ctx pyCtx) *pyNode {
 			if strings.Contains(prefix, "f") {
 				n.kind = nFString
 				for _, f := range s.fields {
-					if !p.fieldExpr(f, ctx) {
+					if f.unchecked || !p.fieldExpr(f, ctx) {
 						p.unverified = append(p.unverified, pyUnverified{line: f.line, text: strings.TrimSpace(s.text), why: fmt.Sprintf("gottp can't check the f-string field {%s}", f.text)})
 					}
 				}
@@ -1539,7 +1599,7 @@ func (p *pyParser) atom(ctx pyCtx) *pyNode {
 		n.end = p.lastEnd()
 		return n
 	case tkOp:
-		switch t.text {
+		switch pyKw(t) {
 		case "...":
 			p.p++
 			return &pyNode{kind: nEllipsis, start: t.start, end: t.end, line: t.line}
@@ -1724,4 +1784,15 @@ func pyWalkRun(n *pyNode, f func(*pyNode)) {
 	for _, k := range kids {
 		pyWalkRun(k, f)
 	}
+}
+
+// pyKw is t's text as Python's parser matches it against a keyword: none
+// for a name with a non-ASCII letter, which Python's NFKC normalization
+// may make a keyword's text (ｉｆ is the name if), and keywords are
+// matched before it.
+func pyKw(t pyTok) string {
+	if t.uni {
+		return ""
+	}
+	return t.text
 }

@@ -498,44 +498,55 @@ var pyVarsReview928a = []struct {
 func TestPythonVarsReview928a(t *testing.T) {
 	for _, c := range pyVarsReview928a {
 		t.Run(c.name, func(t *testing.T) {
-			l := NewLoader()
-			var got map[string]interface{}
-			var err error
-			func() {
-				defer func() {
-					if p := recover(); p != nil {
-						t.Fatalf("panic: %v", p)
-					}
-				}()
-				got, err = l.Load(c.body, "python")
-			}()
-			f := pyVarsFinding(l)
-			switch {
-			case c.syntax != "":
-				if err == nil || !strings.Contains(err.Error(), c.syntax) {
-					t.Fatalf("err = %v, want a %s (loaded %v, finding %q)", err, c.syntax, got, f)
-				}
-			case c.unread == nil:
-				if err != nil {
-					t.Fatalf("error %v", err)
-				}
-				if g := pyVarsJSON(t, got); g != c.want {
-					t.Errorf("got %s, want %s", g, c.want)
-				}
-				if f != "" {
-					t.Errorf("finding %q, want none", f)
-				}
-			default:
-				if err != nil {
-					t.Fatalf("error %v, want a finding", err)
-				}
-				for _, name := range c.unread {
-					if !regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`).MatchString(f) {
-						t.Errorf("finding %q doesn't name %s", f, name)
-					}
-				}
-			}
+			checkPyVarsCase(t, c.body, c.want, c.unread, c.syntax)
 		})
+	}
+}
+
+// checkPyVarsCase loads body and checks it: a syntax error holding
+// syntax; with unread nil, the variables want (JSON) and no finding;
+// else a finding naming each name in unread.
+func checkPyVarsCase(t *testing.T, body, want string, unread []string, syntax string) {
+	t.Helper()
+	l := NewLoader()
+	var got map[string]interface{}
+	var err error
+	func() {
+		defer func() {
+			if p := recover(); p != nil {
+				t.Fatalf("panic: %v", p)
+			}
+		}()
+		got, err = l.Load(body, "python")
+	}()
+	f := pyVarsFinding(l)
+	switch {
+	case syntax != "":
+		if err == nil || !strings.Contains(err.Error(), syntax) {
+			t.Fatalf("err = %v, want a %s (loaded %v, finding %q)", err, syntax, got, f)
+		}
+	case unread == nil:
+		if err != nil {
+			t.Fatalf("error %v", err)
+		}
+		if g := pyVarsJSON(t, got); g != want {
+			t.Errorf("got %s, want %s", g, want)
+		}
+		if f != "" {
+			t.Errorf("finding %q, want none", f)
+		}
+	default:
+		if err != nil {
+			t.Fatalf("error %v, want a finding", err)
+		}
+		if f == "" {
+			t.Fatalf("no finding (loaded %s)", pyVarsJSON(t, got))
+		}
+		for _, name := range unread {
+			if !regexp.MustCompile(`(^|[^\pL\pN_])` + regexp.QuoteMeta(name) + `($|[^\pL\pN_])`).MatchString(f) {
+				t.Errorf("finding %q doesn't name %s", f, name)
+			}
+		}
 	}
 }
 

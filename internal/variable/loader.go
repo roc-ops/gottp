@@ -30,7 +30,12 @@ type Loader struct {
 	// is not a Python literal, in order; it keeps such a value as its
 	// text (Python's exec would evaluate it, or fail).
 	NotLiteral []NotLiteralLine
-	fellBack   bool // set by parsePythonValue when it keeps a value as text
+	// unsureSet holds the names LoadPython set from a value read from a
+	// name whose value it can't tell (one a statement it skipped may set,
+	// or one it read as text), with the statement: a Warning each, and
+	// Python TTP may give them other values (#904).
+	unsureSet []NotLiteralLine
+	fellBack  bool // set by parsePythonValue when it keeps a value as text
 	// PyKeys holds the keys of the data LoadTag loaded that aren't Python
 	// strings (nil when there are none).
 	PyKeys PyKeys
@@ -192,7 +197,7 @@ func (l *Loader) LoadPythonLenient(data string) (map[string]interface{}, error) 
 	if !errors.As(err, &syn) {
 		return vals, err
 	}
-	l.Warnings, l.Skipped, l.skippedNames, l.skippedAny, l.NotLiteral = nil, nil, nil, nil, nil
+	l.Warnings, l.Skipped, l.skippedNames, l.skippedAny, l.NotLiteral, l.unsureSet = nil, nil, nil, nil, nil, nil
 	src := pyNormalize(data)
 	in, _ := l.runPython("", nil)
 	for _, line := range strings.Split(src, "\n") {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -69,11 +70,26 @@ type pyInterp struct {
 	// opaque: the body defines functions or classes, whose code a call,
 	// an attribute or an operator may run, setting any name.
 	opaque bool
+	// pos is each name's place in order; holders and sharers, by object
+	// id, the names whose value is it and whose value shares its items,
+	// so += and a skipped statement find them in time linear in them.
+	pos              map[string]int
+	holders, sharers map[int]map[string]bool
 }
 
 func (in *pyInterp) set(name string, v pyVal) {
 	if _, ok := in.vals[name]; !ok {
+		in.pos[name] = len(in.order)
 		in.order = append(in.order, name)
+	} else {
+		delete(in.holders[in.id[name]], name)
+		for _, id := range in.shares[name] {
+			delete(in.sharers[id], name)
+		}
+	}
+	pyIndex(in.holders, v.id, name)
+	for _, id := range v.shares {
+		pyIndex(in.sharers, id, name)
 	}
 	in.vals[name] = v.v
 	in.kind[name] = v.kind
@@ -116,7 +132,7 @@ func (in *pyInterp) skip(st *pyStmt) {
 func (in *pyInterp) skipText(text string, roots []string, any bool) {
 	names := in.touched(roots)
 	if any {
-		names = nil
+		// It may set any name, the ones it names (def f) among them.
 		in.anyUnsure = true
 	}
 	in.l.Skipped = append(in.l.Skipped, text)
@@ -125,6 +141,16 @@ func (in *pyInterp) skipText(text string, roots []string, any bool) {
 	for _, n := range names {
 		in.unsure[n] = true
 	}
+}
+
+func pyIndex(m map[int]map[string]bool, id int, name string) {
+	if id == 0 {
+		return
+	}
+	if m[id] == nil {
+		m[id] = map[string]bool{}
+	}
+	m[id][name] = true
 }
 
 // touched are roots and the names whose values share an object with one
@@ -139,36 +165,39 @@ func (in *pyInterp) touched(roots []string) []string {
 			out = append(out, n)
 		}
 	}
-	objs := map[int]bool{}
+	var more []string
 	for _, r := range roots {
 		add(r)
+		ids := in.shares[r]
 		if id := in.id[r]; id != 0 {
-			objs[id] = true
+			ids = append([]int{id}, ids...)
 		}
-		for _, id := range in.shares[r] {
-			objs[id] = true
+		for _, id := range ids {
+			for n := range in.holders[id] {
+				more = append(more, n)
+			}
+			for n := range in.sharers[id] {
+				more = append(more, n)
+			}
 		}
 	}
-	if len(objs) > 0 {
-		for _, n := range in.order {
-			if objs[in.id[n]] {
-				add(n)
-				continue
-			}
-			for _, id := range in.shares[n] {
-				if objs[id] {
-					add(n)
-					break
-				}
-			}
-		}
+	for _, n := range in.inOrder(more) {
+		add(n)
 	}
 	return out
+}
+
+// inOrder are names, without repeats, in the order the body set them.
+func (in *pyInterp) inOrder(names []string) []string {
+	names = uniqueNames(names)
+	sort.Slice(names, func(i, j int) bool { return in.pos[names[i]] < in.pos[names[j]] })
+	return names
 }
 
 // warnUnsure records that name's value, from statement text, was read
 // from variables a statement gottp didn't run may have set.
 func (in *pyInterp) warnUnsure(name, text string, from []string) {
+	in.l.unsureSet = append(in.l.unsureSet, NotLiteralLine{Key: name, Line: text})
 	in.l.Warnings = append(in.l.Warnings, fmt.Sprintf("<vars> %s: the value of %s is read from %s, whose value gottp can't tell (a statement it doesn't run may set it, or it reads its value as text); gottp can't read %s's value (Python TTP runs the text as Python code)", shorten(text, 80), name, strings.Join(uniqueNames(from), ", "), name))
 }
 
@@ -197,6 +226,10 @@ func (in *pyInterp) block(stmts []*pyStmt) error {
 func (in *pyInterp) stmt(st *pyStmt) error {
 	if testHookLine != nil {
 		testHookLine()
+	}
+	if st.deep {
+		in.skip(st)
+		return nil
 	}
 	switch st.kind {
 	case sPass:
@@ -311,15 +344,25 @@ func (in *pyInterp) augmented(st *pyStmt) error {
 	if a.kind == pyList && (v.kind == pyList || v.kind == pyTupleKind) {
 		// list += iterable extends the list in place: every name holding
 		// it sees it.
-		items := append(append([]interface{}{}, seqItems(a.v)...), seqItems(v.v)...)
+		// Every name holding the list holds its items: appending to them
+		// in place (amortized, as Python's list does) changes no other
+		// value.
+		items := append(seqItems(a.v), seqItems(v.v)...)
 		unsure := append(a.unsure, v.unsure...)
-		shares := pyJoinShares(a.shares, v.shares, v.id)
-		for _, other := range append([]string{}, in.order...) {
-			if other == name || (a.id != 0 && in.id[other] == a.id) {
-				in.set(other, pyVal{v: items, kind: pyList, id: a.id, shares: shares, unsure: unsure})
-				if len(unsure) > 0 {
-					in.warnUnsure(other, text, unsure)
-				}
+		shares := a.shares
+		if pyHasMutable(seqItems(v.v)) {
+			shares = pyJoinShares(a.shares, v.shares, v.id)
+		}
+		holders := []string{name}
+		if a.id != 0 {
+			for n := range in.holders[a.id] {
+				holders = append(holders, n)
+			}
+		}
+		for _, other := range in.inOrder(holders) {
+			in.set(other, pyVal{v: items, kind: pyList, id: a.id, shares: shares, unsure: unsure})
+			if len(unsure) > 0 {
+				in.warnUnsure(other, text, unsure)
 			}
 		}
 		return nil
@@ -341,14 +384,31 @@ func (in *pyInterp) augmented(st *pyStmt) error {
 }
 
 // pyJoinShares are the objects a sequence made from two shares: theirs,
-// and the items of the second (id).
+// and the items of the second (id), each once.
 func pyJoinShares(a, b []int, id int) []int {
 	out := append(append([]int{}, a...), b...)
 	if id != 0 {
 		out = append(out, id)
 	}
 	sort.Ints(out)
-	return out
+	return slices.Compact(out)
+}
+
+// pyHasMutable reports whether items hold a value a statement may change
+// in place (a list or a dict, or a tuple holding one): only then does a
+// sequence sharing them see a change to them.
+func pyHasMutable(items []interface{}) bool {
+	for _, it := range items {
+		switch x := it.(type) {
+		case []interface{}, map[string]interface{}:
+			return true
+		case pyTuple:
+			if pyHasMutable(x) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // expr runs a bare value: Python evaluates it and drops it.
@@ -459,7 +519,16 @@ func (in *pyInterp) effects(stmts []*pyStmt) (roots []string, any bool) {
 	walkStmts = func(stmts []*pyStmt) {
 		for _, st := range stmts {
 			if st.kind == sUnknown {
+				// A statement gottp doesn't parse (match, type): it may
+				// set any name, among them the names written in it.
 				any = true
+				if toks, err := pyTokenize(strings.TrimSpace(in.src[st.start:st.end])); err == nil {
+					for _, t := range toks {
+						if t.kind == tkName && !pyKeywordsAll[pyKw(t)] {
+							roots = append(roots, t.text)
+						}
+					}
+				}
 				continue
 			}
 			for _, t := range st.targets {
@@ -771,7 +840,10 @@ func pyAdd(a, b pyVal) (pyVal, error) {
 		if _, ok := a.v.(pyTuple); ok {
 			v = pyTuple(items)
 		}
-		shares := pyJoinShares(append(append([]int{}, a.shares...), a.id), b.shares, b.id)
+		var shares []int
+		if pyHasMutable(items) {
+			shares = pyJoinShares(append(append([]int{}, a.shares...), a.id), b.shares, b.id)
+		}
 		return pyVal{v: v, kind: a.kind, shares: shares, unsure: unsure}, nil
 	}
 	x, xok := pyNumber(a.v)
@@ -897,14 +969,17 @@ func pyDefines(stmts []*pyStmt) bool {
 // runPython runs stmts, a parsed body, for l.
 func (l *Loader) runPython(src string, stmts []*pyStmt) (*pyInterp, error) {
 	in := &pyInterp{
-		l:      l,
-		src:    src,
-		vals:   map[string]interface{}{},
-		kind:   map[string]pyKind{},
-		id:     map[string]int{},
-		shares: map[string][]int{},
-		unsure: map[string]bool{},
-		opaque: pyDefines(stmts),
+		l:       l,
+		src:     src,
+		vals:    map[string]interface{}{},
+		kind:    map[string]pyKind{},
+		id:      map[string]int{},
+		shares:  map[string][]int{},
+		unsure:  map[string]bool{},
+		opaque:  pyDefines(stmts),
+		pos:     map[string]int{},
+		holders: map[int]map[string]bool{},
+		sharers: map[int]map[string]bool{},
 	}
 	if pyHasAnnotations(stmts) {
 		in.nextID++
@@ -931,6 +1006,11 @@ func (l *Loader) runPython(src string, stmts []*pyStmt) (*pyInterp, error) {
 // SkippedNames are the names each statement in Skipped may set, in the
 // same order (nil for one that sets none gottp can tell).
 func (l *Loader) SkippedNames() [][]string { return l.skippedNames }
+
+// UnsureSet are the names LoadPython set from a value read from a name
+// whose value it can't tell (see Skipped and NotLiteral), each with the
+// statement that set it: Python TTP may give them other values.
+func (l *Loader) UnsureSet() []NotLiteralLine { return l.unsureSet }
 
 // SkippedAny reports, for each statement in Skipped, whether it may set
 // any variable (it calls a function, say), in the same order.

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/roc-ops/gottp/internal/runename"
 )
 
@@ -41,12 +43,18 @@ type pyTok struct {
 	unverified string
 	// fields, for an f-string, are its replacement fields' expressions.
 	fields []pyField
+	// uni, for a name, is whether it has a non-ASCII letter: its text is
+	// then the NFKC form Python reads it as (ﬁ is fi), and it is never a
+	// keyword (see pyKw).
+	uni bool
 }
 
 // pyField is an f-string replacement field's expression text and line.
 type pyField struct {
 	text string
 	line int
+	// unchecked: the field holds a comment, which gottp doesn't check.
+	unchecked bool
 }
 
 func pySyntaxErr(line int, format string, args ...interface{}) error {
@@ -127,6 +135,9 @@ func pyTokenize(src string) ([]pyTok, error) {
 			case col > top.col:
 				if alt <= top.alt {
 					return nil, pySyntaxErr(line, "TabError: inconsistent use of tabs and spaces in indentation")
+				}
+				if len(indents) >= pyMaxIndent {
+					return nil, pySyntaxErr(line, "IndentationError: too many levels of indentation")
 				}
 				indents = append(indents, level{col, alt})
 				toks = append(toks, pyTok{kind: tkIndent, start: i, end: i, line: line})
@@ -217,7 +228,12 @@ func pyTokenize(src string) ([]pyTok, error) {
 				i = t.end
 				continue
 			}
-			toks = append(toks, pyTok{kind: tkName, text: word, start: i, end: end, line: line})
+			tok := pyTok{kind: tkName, text: word, start: i, end: end, line: line}
+			if !pyASCII(word) {
+				// Python reads a name as its NFKC form.
+				tok.text, tok.uni = norm.NFKC.String(word), true
+			}
+			toks = append(toks, tok)
 			i = end
 			continue
 		case c >= utf8.RuneSelf:
@@ -307,13 +323,11 @@ func pyScanNumber(src string, i, line int) (int, error) {
 		return j, true
 	}
 	isDec := func(b byte) bool { return b >= '0' && b <= '9' }
-	end := func(j int, radix bool, kind string) (int, error) {
+	end := func(j int, kind string) (int, error) {
 		if j < n && (IdentStartAt(src, j) || isDec(src[j])) {
-			if !radix {
-				for _, kw := range pyNumberFollowers {
-					if strings.HasPrefix(src[j:], kw) && !(j+len(kw) < n && (IdentStartAt(src, j+len(kw)) || isDec(src[j+len(kw)]))) {
-						return j, nil
-					}
+			for _, kw := range pyNumberFollowers {
+				if strings.HasPrefix(src[j:], kw) && !(j+len(kw) < n && (IdentStartAt(src, j+len(kw)) || isDec(src[j+len(kw)]))) {
+					return j, nil
 				}
 			}
 			return 0, pySyntaxErr(line, "invalid %s literal", kind)
@@ -342,7 +356,7 @@ func pyScanNumber(src string, i, line int) (int, error) {
 		if !good || (j < n && isDec(src[j])) {
 			return 0, pySyntaxErr(line, "invalid %s literal", kind)
 		}
-		return end(j, true, kind)
+		return end(j, kind)
 	}
 	j := i
 	intPart := false
@@ -398,7 +412,7 @@ func pyScanNumber(src string, i, line int) (int, error) {
 			return 0, pySyntaxErr(line, "Exceeds the limit (4300 digits) for integer string conversion")
 		}
 	}
-	return end(j, false, "decimal")
+	return end(j, "decimal")
 }
 
 // pyScanString scans a string literal whose quote is at src[i] (prefix
@@ -553,6 +567,7 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int) (int, [
 		exprStart := j
 		exprEnd := -1
 		fieldLine := *line
+		unchecked := false
 		for j < n {
 			c := src[j]
 			switch {
@@ -597,7 +612,7 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int) (int, [
 				if exprEnd < 0 {
 					exprEnd = j
 				}
-				fields = append(fields, pyField{text: src[exprStart:exprEnd], line: fieldLine})
+				fields = append(fields, pyField{text: src[exprStart:exprEnd], line: fieldLine, unchecked: unchecked})
 				return j + 1, nil
 			case depth == 0 && c == '!' && !(j+1 < n && src[j+1] == '='):
 				if exprEnd < 0 {
@@ -623,7 +638,7 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int) (int, [
 				if err != nil {
 					return 0, err
 				}
-				fields = append(fields, pyField{text: src[exprStart:exprEnd], line: fieldLine})
+				fields = append(fields, pyField{text: src[exprStart:exprEnd], line: fieldLine, unchecked: unchecked})
 				return k, nil
 			case depth == 0 && c == '=' && exprEnd < 0:
 				prev := byte(0)
@@ -649,6 +664,14 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int) (int, [
 					continue
 				}
 				j++
+			case c == '#' && len(quote) == 3:
+				// Python 3.12 reads a comment in a field of a
+				// triple-quoted f-string, to the end of its line; gottp
+				// doesn't check such a field.
+				unchecked = true
+				for j < n && src[j] != '\n' {
+					j++
+				}
 			case c == '#':
 				return 0, pySyntaxErr(fieldLine, "f-string expression part cannot include '#'")
 			case c == '\\' && j+1 < n && src[j+1] == '\n':
@@ -672,7 +695,9 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int) (int, [
 				if j+1 < n && src[j+1] == '\n' {
 					*line++
 				}
-				if raw || j+1 >= n || (src[j+1] != '{' && src[j+1] != '}') {
+				// A { or } after a backslash is a field's or a literal
+				// brace's, raw (rf"\{k}") or not.
+				if j+1 >= n || (src[j+1] != '{' && src[j+1] != '}') {
 					j += 2
 				} else {
 					j++
@@ -715,4 +740,17 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int) (int, [
 	}
 	end, err := scanLiteral(j, false)
 	return end, fields, err
+}
+
+// pyMaxIndent is how many indentation levels Python's tokenizer allows,
+// the module's included (MAXINDENT).
+const pyMaxIndent = 100
+
+func pyASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }

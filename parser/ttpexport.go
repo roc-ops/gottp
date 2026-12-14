@@ -678,7 +678,7 @@ func varsNotRun(text string, cc *compiler.CompiledTemplate) ([]TTPExportWarning,
 	}
 	for _, c := range allChains(cc) {
 		for _, u := range unread {
-			if len(u.Names) == 0 || slices.Contains(u.Names, c.name) {
+			if u.Any || len(u.Names) == 0 || slices.Contains(u.Names, c.name) {
 				return nil, fmt.Errorf("the template line %q has chain(%q), and gottp doesn't run the <vars> statement %q, which may set that variable (Python TTP runs it, so the variable may hold a column() gottp doesn't see): remove the chain() by hand, or write the variable as name = value", c.line, c.name, u.Statement)
 			}
 		}
@@ -700,7 +700,7 @@ func varsNotRun(text string, cc *compiler.CompiledTemplate) ([]TTPExportWarning,
 			line = varsLine(text, name, nil)
 		}
 		what := "the variables it sets"
-		if len(u.Names) > 0 {
+		if len(u.Names) > 0 && !u.Any {
 			what = strings.Join(u.Names, ", ")
 		}
 		warnings = append(warnings, TTPExportWarning{

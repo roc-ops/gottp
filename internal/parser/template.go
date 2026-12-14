@@ -2524,7 +2524,7 @@ func PythonLineWarnings(tag string, loader *variable.Loader) []string {
 		}
 		clause := skippedNamesClause(ns)
 		if i < len(anyNames) && anyNames[i] {
-			clause = ", and it may set any variable, so gottp can't tell the value of a variable read after it"
+			clause += ", and it may set any variable, so gottp can't tell the value of a variable read after it"
 		}
 		out = append(out, fmt.Sprintf("<%s> %s is not a name = value line; gottp skips it%s (Python TTP runs the text as Python code)", tag, skippedStatement(line), clause))
 	}
@@ -2541,23 +2541,31 @@ func PythonLineWarnings(tag string, loader *variable.Loader) []string {
 // (#904).
 type VarsUnread struct {
 	Statement string
-	// Names are the variables it may set (empty when gottp can't tell).
+	// Names are the variables it may set; Any: it may set any variable
+	// (as when Names is empty).
 	Names []string
+	Any   bool
 }
 
 // varsUnread are the statements loader didn't run or read as text.
 func varsUnread(loader *variable.Loader) []VarsUnread {
 	var out []VarsUnread
 	names := loader.SkippedNames()
+	anyNames := loader.SkippedAny()
 	for i, s := range loader.Skipped {
 		u := VarsUnread{Statement: s}
 		if i < len(names) {
 			u.Names = names[i]
 		}
+		u.Any = i < len(anyNames) && anyNames[i]
 		out = append(out, u)
 	}
 	for _, nl := range loader.NotLiteral {
 		out = append(out, VarsUnread{Statement: nl.Line, Names: []string{nl.Key}})
+	}
+	// A name set from one of those may hold what Python TTP gives it.
+	for _, u := range loader.UnsureSet() {
+		out = append(out, VarsUnread{Statement: u.Line, Names: []string{u.Key}})
 	}
 	return out
 }

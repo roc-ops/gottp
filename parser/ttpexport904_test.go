@@ -102,3 +102,29 @@ func TestExportTTPVarsNotRunReview928a(t *testing.T) {
 		})
 	}
 }
+
+// TestExportTTPVarsNotRunReview928b: a name set from a value gottp can't
+// tell (read from a name a skipped statement may set, or read as text) is
+// unread too: a chain() of it fails the export (review r928b of #928).
+func TestExportTTPVarsNotRunReview928b(t *testing.T) {
+	loop := "m = \"upper\"\nfor i in [1]:\n    m = \"col\" + \"umn(\\\"A\\\")\"\n"
+	for name, c := range map[string]struct{ vars, chained string }{
+		"read from a skipped name": {loop + "k = m\n", "k"},
+		"conditional":              {loop + "k = upper if 0 else m\n", "k"},
+		"chained, first":           {loop + "k = n = m\n", "k"},
+		"chained, second":          {loop + "k = n = m\n", "n"},
+		"condition":                {loop + "k = \"a\" if m else \"b\"\n", "k"},
+		"read from text":           {"m = upper\nk = m\n", "k"},
+		"+=":                       {loop + "k = \"\"\nk += m\n", "k"},
+		"list += alias":            {loop + "k = []\nj = k\nk += [m]\n", "j"},
+		"def in an if":             {"if 1 == 1:\n    def f(): pass\n", "k"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := "<vars>\n" + c.vars + "</vars>\n<group name=\"g\">\n{{ a | chain(\"" + c.chained + "\") }} {{ b }}\n</group>\n"
+			_, _, err := parser.ExportTTP([]byte(in))
+			if err == nil || !strings.Contains(err.Error(), `chain("`+c.chained+`")`) {
+				t.Fatalf("err = %v, want the chain() refused", err)
+			}
+		})
+	}
+}
