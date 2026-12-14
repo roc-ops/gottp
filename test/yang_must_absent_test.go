@@ -75,6 +75,8 @@ const mxMod = `module mx { yang-version 1.1; namespace "urn:mx"; prefix mx;
     leaf a { type string; } leaf b { type string; } }
   container top { config false;
     container sys { must "boolean(a) = boolean(b)" { error-message "a and b or neither"; }
+      leaf a { type string; } leaf b { type string; } leaf c { type string; } }
+    container ns { must "not(a) or b = 'z'" { error-message "NA"; }
       leaf a { type string; } leaf b { type string; } }
     list ent { key k; must "boolean(a) = boolean(b)" { error-message "a and b or neither"; }
       leaf k { type string; } leaf a { type string; } leaf b { type string; } }
@@ -197,6 +199,64 @@ aa {{ a }}
 		{"an itemizing group", `<group name="top.sys" yang="mx:top/sys" itemize="a">
 aa {{ a }}
 </group>`, one("aa sys\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		// Another group's itemize path saves into the bound node, so the
+		// output holds b, which the record lacks (r951d M1).
+		{"another group itemizes into the node", `<group name="top.sys" yang="mx:top/sys">
+cc {{ c }}
+</group>
+<group name="oth" itemize="b, top.sys.b">
+bb {{ b }}
+</group>`, one("cc x\nbb y\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		{"another group itemizes into the node, a held", `<group name="top.sys" yang="mx:top/sys">
+aa {{ a }}
+</group>
+<group name="oth" itemize="b, top.sys.b">
+bb {{ b }}
+</group>`, one("aa x\nbb y\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		{"another group itemizes into the node, not(a) or b", `<group name="top.ns" yang="mx:top/ns">
+cc {{ a }}
+</group>
+<group name="oth" itemize="b, top.ns.b">
+bb {{ b }}
+</group>`, one("cc x\nbb z\n"), []string{`The record (mx:top/ns) has must "not(a) or b = 'z'", which gottp can't decide here`}},
+		{"another group itemizes into the node, from functions", `<group name="top.sys" yang="mx:top/sys">
+cc {{ c }}
+</group>
+<group name="oth" functions="itemize(key='b', path='top.sys.b')">
+bb {{ b }}
+</group>`, one("cc x\nbb y\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		{"another group itemizes above the node", `<group name="top.sys" yang="mx:top/sys">
+cc {{ c }}
+</group>
+<group name="oth" itemize="b, top">
+bb {{ b }}
+</group>`, one("cc x\nbb y\n"), []string{`'top[1]' in the output of input 'Default_Input' is "y", not a record`, `The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		{"a chain elsewhere in the template", `<vars>
+ch = "contains('b')"
+</vars>
+<group name="top.sys" yang="mx:top/sys">
+cc {{ c }}
+</group>
+<group name="oth" chain="ch">
+bb {{ b }}
+</group>`, one("cc x\nbb y\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		{"vars saved into the node", `<vars name="top.sys">
+b = "y"
+</vars>
+<group name="top.sys" yang="mx:top/sys">
+cc {{ c }}
+</group>`, one("cc x\n"), []string{"Container 'sys' is a list of 2 entries", `The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		// An itemize path elsewhere doesn't touch the node: decided.
+		{"an itemize path elsewhere decides", `<group name="top.sys" yang="mx:top/sys">
+cc {{ a }}
+</group>
+<group name="oth" itemize="b, items">
+bb {{ b }}
+</group>`, one("cc x\nbb y\n"), []string{`fails must "boolean(a) = boolean(b)"`}},
+		// A function whose argument names itemize isn't itemize (r951d N2).
+		{"an argument naming itemize isn't itemize", `<group name="top.sys" yang="mx:top/sys" functions="contains('a') | to_str('itemize')">
+cc {{ a }}
+</group>`, one("cc x\n"), []string{`fails must "boolean(a) = boolean(b)"`}},
 		// Known limit, as on base: output {"top":{"sys":{"b":"y"}}}
 		// breaks the must (yangson), but the record holds a and b, so
 		// gottp finds nothing. Pinned so a change shows up here.

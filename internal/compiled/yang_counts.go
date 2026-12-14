@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/yang"
 )
@@ -221,15 +222,81 @@ func (r *Runtime) sharedNode(g *compiler.CompiledGroup) bool {
 
 // itemizes reports whether the group may itemize its records: an
 // itemized record isn't an instance of the group's node (r951c). A chain
-// is taken as one that may.
+// is taken as one that may: its functions may come from a parse's vars.
 func itemizes(g *compiler.CompiledGroup) bool {
 	if g == nil {
 		return false
 	}
-	if _, ok := g.Attributes["itemize"]; ok || g.Chain != "" {
-		return true
+	calls, chain := itemizeCalls(g)
+	return chain || len(calls) > 0
+}
+
+// itemizeCalls returns g's itemize calls, from its itemize attribute and
+// its functions, as the group's pipeline reads them (buildPipeline,
+// addChain); chain reports that g has a chain, whose functions are known
+// only when it runs.
+func itemizeCalls(g *compiler.CompiledGroup) (calls []*call.Call, chain bool) {
+	if g.Chain != "" {
+		return nil, true
 	}
-	return strings.Contains(g.Functions, "itemize") || strings.Contains(g.Attributes["functions"], "itemize")
+	if v, ok := g.Attributes["itemize"]; ok {
+		if c, err := call.Parse("itemize(" + v + ")"); err == nil {
+			calls = append(calls, c)
+		}
+	}
+	fns := g.Functions
+	if fns == "" {
+		fns = g.Attributes["functions"]
+	}
+	for _, part := range call.Split(fns) {
+		if c, err := call.Parse(part); err == nil && c.Name == "itemize" {
+			calls = append(calls, c)
+		}
+	}
+	return calls, false
+}
+
+// pathWriters returns the paths, from the results' root, that the
+// template saves at other than its groups' own paths: each itemize path
+// (itemizeToPath) and each <vars name> path (storeVarsWithName); anywhere
+// reports a chain, which may itemize to any path (#931, r951d).
+func pathWriters(c *compiler.CompiledTemplate) (paths [][]string, anywhere bool) {
+	split := func(p string) []string {
+		segs := strings.Split(p, ".")
+		for i := range segs {
+			segs[i] = strings.TrimSpace(segs[i])
+		}
+		return segs
+	}
+	var visit func(g *compiler.CompiledGroup)
+	visit = func(g *compiler.CompiledGroup) {
+		calls, chain := itemizeCalls(g)
+		if chain {
+			anywhere = true
+		}
+		fs := groupSignatures["itemize"]
+		for _, c := range calls {
+			bound, _, err := fs.sig.Bind(fs.py, c.Args, c.Kwargs)
+			if err != nil {
+				continue
+			}
+			if p := call.Str(bound["path"]); p != "" {
+				paths = append(paths, split(p))
+			}
+		}
+		for _, ch := range g.Groups {
+			visit(ch)
+		}
+	}
+	for _, g := range c.Groups {
+		visit(g)
+	}
+	for _, vw := range c.VarsWithName {
+		if vw.Name != "" && len(vw.Vars) > 0 {
+			paths = append(paths, split(vw.Name))
+		}
+	}
+	return paths, anywhere
 }
 
 // yangListsOf returns the YANG lists of the template's groups.
@@ -295,7 +362,8 @@ func (r *Runtime) yangListsOf() *yangLists {
 	for _, g := range r.compiled.Groups {
 		visit(g, true, false)
 	}
-	ls.shared = sharedNodes(r.compiled.Groups)
+	writers, anywhere := pathWriters(r.compiled)
+	ls.shared = sharedNodes(r.compiled.Groups, writers, anywhere)
 	for _, o := range r.compiled.Outputs {
 		if strings.TrimSpace(o.Macro) != "" || strings.TrimSpace(o.Functions) != "" {
 			ls.outputsChange = true
@@ -315,8 +383,11 @@ func (r *Runtime) yangListsOf() *yangLists {
 // it matches any segment; one before a "_" or after it may move the keys
 // the path walks, so its group's node is taken as shared, and so is any
 // node such a group's path may reach. A group below b counts only when
-// its keys are b's own, as an unnamed child's are.
-func sharedNodes(tops []*compiler.CompiledGroup) map[*compiler.CompiledGroup]bool {
+// its keys are b's own, as an unnamed child's are. writers are the paths
+// the template saves at other than its groups' own (pathWriters): one at
+// the node, above it or below it marks it shared; anywhere marks every
+// bound group.
+func sharedNodes(tops []*compiler.CompiledGroup, writers [][]string, anywhere bool) map[*compiler.CompiledGroup]bool {
 	type placed struct {
 		g     *compiler.CompiledGroup
 		path  []string
@@ -359,16 +430,22 @@ func sharedNodes(tops []*compiler.CompiledGroup) map[*compiler.CompiledGroup]boo
 	for _, g := range tops {
 		visit(g, nil, true, nil)
 	}
+	// A path another route saves at (pathWriters) is a writer of no
+	// group: nothing is below it, and it is below no group, as its path
+	// starts at the results' root.
+	for _, w := range writers {
+		all = append(all, &placed{path: w, below: map[*compiler.CompiledGroup]bool{}})
+	}
 	same := func(a, b string) bool {
 		return dynPathVarRe.MatchString(a) || dynPathVarRe.MatchString(b) || a == b
 	}
 	shared := map[*compiler.CompiledGroup]bool{}
 	for _, b := range all {
-		if b.g.Attributes["yang"] == "" {
+		if b.g == nil || b.g.Attributes["yang"] == "" {
 			continue
 		}
 		bKeys, exact := resultKeys(b.path)
-		if !exact {
+		if !exact || anywhere {
 			shared[b.g] = true
 			continue
 		}
@@ -393,10 +470,16 @@ func sharedNodes(tops []*compiler.CompiledGroup) map[*compiler.CompiledGroup]boo
 				shared[b.g] = true
 				break
 			}
-			if len(oKeys) < len(bKeys) {
-				continue
+			n := len(bKeys)
+			if len(oKeys) < n {
+				if o.g != nil {
+					continue
+				}
+				// A value saved at a node above b's may turn the
+				// node b's records are in into a list (saveCurElements).
+				n = len(oKeys)
 			}
-			for i, s := range bKeys {
+			for i, s := range bKeys[:n] {
 				if !same(s, oKeys[i]) {
 					continue others
 				}
