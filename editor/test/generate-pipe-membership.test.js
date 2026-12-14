@@ -247,10 +247,15 @@ for (const w of [7, 10]) {
     for (const eq of [false, true]) {
         for (const first of ['Mgmt', 'fan1']) {
             for (const two of [true, false]) {
-                // One sample with first row "Mgmt": "Fan|Count" over
-                // capitalized rows is not found as a header at all, on base
-                // as well (review S4, a follow-up).
-                const todo = !two && first === 'Mgmt' ? 'S4: a header over capitalized rows is read as a row (pre-existing)' : false;
+                // One sample with first row "Mgmt": over a "+===+" rule,
+                // which nothing else in the table is drawn with, "Fan|Count"
+                // may be a header or rows over a totals rule: the block is
+                // loud (#918 item 1, r937a). Over a plain "+---+" rule it stands
+                // as "| Mgmt | up |" on top of a page does (r912a M3d, #918
+                // item 2): structure can't tell the two apart, and reading
+                // it as a header would drop M3d's first row silently. A
+                // known limit (#918 item 2), kept as todo.
+                const todo = !two && first === 'Mgmt' && !eq ? 'known limit (#918 item 2): over a plain "+---+" rule a header stands as a row on top of a page does' : false;
                 test(`#813 r912a H1 (width ${w}, ${eq ? '"="' : '"-"'} header rule, first row ${first}, ${two ? 2 : 1} samples): a header-only table's header is never read as a row`, { todo }, withEngine(async (t, bridge) => {
                     const tb = (h, rows) => [ruleW(w, 2, '-'), rowW(w, h), ruleW(w, 2, eq ? '=' : '-'), ...rows.map(R => rowW(w, R)), ...(rows.length ? [ruleW(w, 2, '-')] : [])];
                     const s1 = [...tb(['Fan', 'Count'], [[first, '00:07:13'], ['psu3', 'ok'], ['rear', 'auto']]), ...tb(['User', 'Type'], [])];

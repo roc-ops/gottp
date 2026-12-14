@@ -1,0 +1,334 @@
+// Silent wrong values on "|" tables and marked rows in the Generate
+// heuristic (#916, #918). Each case once gave a template that passed
+// gate 1 and read a value into the wrong place. Each is now read right,
+// left loud (an unmatched line, gate 1 fails), or, where structure can't
+// tell the cases apart, pinned below as a known limit with the reason.
+// Fixes are made by structure only (rules, frames, positions), never by
+// cell text or value kinds.
+// Run from the repo root:
+//   node --test editor/test/*.test.js
+// Every sample is invented.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const gc = require('../js/generate-core.js');
+const { engine } = require('./engine.js');
+
+/** withEngine runs fn with the real engine, or skips the test with the reason. */
+function withEngine(fn) {
+    return async t => {
+        const { bridge, skip } = await engine();
+        if (!bridge) {
+            t.skip(skip);
+            return;
+        }
+        await fn(t, bridge);
+    };
+}
+
+const sample = (name, lines) => ({ name, text: lines.join('\n') + '\n' });
+
+/**
+ * run builds a template from samples (arrays of lines) and checks it on
+ * them and on the unseen lines: { tpl, seen: gate 1 result and outputs,
+ * unseen: the same for the unseen sample }.
+ */
+async function run(bridge, samples, unseen) {
+    const ss = samples.map((l, i) => sample('s' + i, l));
+    const tpl = gc.heuristicTemplate(ss);
+    const seen = await gc.checkCandidate(bridge, { samples: ss }, tpl, { generator: 'heuristic' });
+    const u = await gc.checkCandidate(bridge, { samples: [sample('u', unseen)] }, tpl, { generator: 'heuristic' });
+    return { tpl, seen, unseen: { passed: u.gate1.passed, out: u.samples[0].output } };
+}
+
+// Records of out (nested lists and dicts) as [path, record] pairs.
+function records(v, path = '', out = []) {
+    if (Array.isArray(v)) v.forEach(x => records(x, path, out));
+    else if (v && typeof v === 'object') {
+        const leaves = Object.values(v).filter(x => typeof x !== 'object' || x === null);
+        if (leaves.length) out.push([path, v]);
+        Object.entries(v).forEach(([k, x]) => x && typeof x === 'object' && records(x, path + '/' + k, out));
+    }
+    return out;
+}
+const vals = rec => Object.values(rec).filter(x => typeof x !== 'object' || x === null).map(String);
+const has = (rec, cells) => cells.every(x => vals(rec).includes(String(x)));
+
+// --- #916 item 3: a marked row is a row, not a section -------------------
+
+// A row whose first word carries a mark ("*", "!", ">", glued on) one
+// column left of its unmarked neighbours: on base the marked row opened
+// a section and the rows under it were read as its children, so a value
+// ended up in the wrong record without a finding. Now each line is one
+// record of one table (or gate 1 fails).
+const mk = (m, a, b, c) => (m + a).padEnd(14) + b.padEnd(14) + c;
+const MARKED = [
+    {
+        name: 'no header, "!" marks',
+        samples: [[mk('!', 'eth481', 'auto', '1089'), mk(' ', 'te1/482', 'up', '21'), mk('!', 'te1/483', 'down', '199')]],
+        seenRows: [['481', 'auto', '1089'], ['482', 'up', '21'], ['483', 'down', '199']],
+        unseen: [mk('!', 'Gi0/484', 'up', '2753'), mk(' ', 'te1/485', 'up', '961'), mk(' ', 'eth486', 'down', '1995')],
+        rows: [['484', 'up', '2753'], ['485', 'up', '961'], ['486', 'down', '1995']],
+    },
+    {
+        name: 'header, first row ">" marked',
+        samples: [[' Port          Status        Vlan', '>eth461        auto          2062', ' Gi0/462       auto          2199', '>Gi0/463       full          1644', '>eth464        down          3358']],
+        seenRows: [['461', 'auto', '2062'], ['462', 'auto', '2199'], ['463', 'full', '1644'], ['464', 'down', '3358']],
+        unseen: [' Port          Status        Vlan', '>eth465        down          199', ' eth466        up            3961', ' eth467        auto          547'],
+        rows: [['465', 'down', '199'], ['466', 'up', '3961'], ['467', 'auto', '547']],
+    },
+];
+
+// Which rows (by index in rows) a record holds: the row's last two cells
+// and the digits of its first.
+function rowsIn(rec, rows) {
+    const v = vals(rec).join(' ');
+    return rows.map((r, k) => (v.includes(r[0]) && has(rec, r.slice(1)) ? k : -1)).filter(k => k >= 0);
+}
+// oneEach: every row is in exactly one record, alone, and all records sit
+// at one path (one table).
+function oneEach(out, rows, why) {
+    const recs = records(out);
+    const paths = new Set();
+    rows.forEach((row, k) => {
+        const at = recs.filter(([, rec]) => rowsIn(rec, rows).includes(k));
+        assert.equal(at.length, 1, `row ${k} in ${at.length} records\n${why}\n${JSON.stringify(out)}`);
+        assert.deepEqual(rowsIn(at[0][1], rows), [k], `row ${k} shares a record\n${why}\n${JSON.stringify(out)}`);
+        paths.add(at[0][0]);
+    });
+    assert.equal(paths.size, 1, `rows read at ${[...paths].join(', ')}\n${why}`);
+}
+
+for (const c of MARKED) {
+    test(`marked rows (#916 item 3): ${c.name}: each row one record, one table, or loud`, withEngine(async (t, bridge) => {
+        const r = await run(bridge, c.samples, c.unseen);
+        assert.equal(r.seen.gate1.passed, true, r.tpl);
+        oneEach(r.seen.samples[0].output, c.seenRows, r.tpl);
+        if (r.unseen.passed) oneEach(r.unseen.out, c.rows, r.tpl);
+    }));
+}
+
+// --- #918 item 1 / #932 note (a): a header proven by its own rule --------
+
+const W = 8;
+const prow = cs => '|' + cs.map(c => ' ' + c.padEnd(W - 1)).join('|') + '|';
+const prule = (n, ch, j) => j + Array(n).fill(ch.repeat(W)).join(j) + j;
+function table(style, head, rows) {
+    const n = head.length;
+    if (style === 'md') return [prow(head), prule(n, '-', '|'), ...rows.map(prow), ''];
+    const top = prule(n, '-', '+');
+    return [top, prow(head), prule(n, style === 'eq' ? '=' : '-', '+'), ...rows.map(prow), top, ''];
+}
+// wrongs: a header read as a row, or a row read where another table's
+// rows are.
+function wrongs(out, tables) {
+    const bad = [];
+    const recs = records(out);
+    tables.forEach(([h, rows], k) => {
+        recs.forEach(([p, rec]) => {
+            if (has(rec, h)) bad.push(`header ${h.join('|')} read as a row at ${p}`);
+        });
+        const own = new Set(recs.filter(([, rec]) => rows.some(R => has(rec, R))).map(([p]) => p));
+        tables.forEach(([, others], j) => {
+            if (j === k) return;
+            recs.forEach(([p, rec]) => {
+                if (own.has(p) && others.some(R => has(rec, R)) && !rows.some(R => has(rec, R))) bad.push(`row of table ${j} read with table ${k} at ${p}`);
+            });
+        });
+    });
+    return bad;
+}
+
+for (const style of ['md', 'eq']) {
+    for (const [pos, cap] of [['first', 'Mgmt'], ['last', 'Total']]) {
+        const P = (rows, v) => (pos === 'first' ? [[cap, v], ...rows] : [...rows, [cap, v]]);
+        const fans = [['fan1', 'ok'], ['fan2', 'failed']];
+        // A capitalized row under a header over its own rule: the same
+        // lines may be rows over a totals rule ("| Mgmt | ok |" / "| Psu
+        // | failed |" / "+===+" / "| Total | 2 |", r937a A4), so the
+        // block is in doubt: loud, never the header read as a row (base)
+        // nor rows dropped as a header.
+        test(`ruled header (#918 item 1): ${style} table, "${cap}" row ${pos}: loud, or every row read and no header as a row`, withEngine(async (t, bridge) => {
+            const seen = table(style, ['Fan', 'Status'], P(fans, '2'));
+            const unseen = table(style, ['Fan', 'Status'], P([['fan3', 'ok']], '1'));
+            const r = await run(bridge, [seen], unseen);
+            if (r.seen.gate1.passed) {
+                assert.deepEqual(wrongs(r.seen.samples[0].output, [[['Fan', 'Status'], fans]]), [], r.tpl);
+                const recs = records(r.seen.samples[0].output);
+                for (const R of [...fans, [cap, '2']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} not read\n${r.tpl}`);
+            }
+            if (r.unseen.passed) {
+                assert.deepEqual(wrongs(r.unseen.out, [[['Fan', 'Status'], [['fan3', 'ok']]]]), [], r.tpl);
+                const recs = records(r.unseen.out);
+                for (const R of [['fan3', 'ok'], [cap, '1']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} not read\n${r.tpl}`);
+            }
+        }));
+        test(`ruled header (#932 note a): two ${style} tables of one width, "${cap}" row ${pos} in both: never silent`, withEngine(async (t, bridge) => {
+            const a = [['Sensor', 'Temp'], [['inlet', '31'], ['outlet', '38']]];
+            const b = [['Fan', 'Status'], fans];
+            const mk = (x, y, vx, vy) => [...table(style, x[0], P(x[1], vx)), ...table(style, y[0], P(y[1], vy))];
+            const r = await run(bridge, [mk(a, b, '69', '2')], mk([a[0], [['cpu0', '40']]], [b[0], [['fan3', 'ok']]], '40', '1'));
+            const tables = [[a[0], [...a[1], ['cpu0', '40']]], [b[0], [...b[1], ['fan3', 'ok']]]];
+            if (r.seen.gate1.passed) assert.deepEqual(wrongs(r.seen.samples[0].output, tables), [], r.tpl);
+            if (r.unseen.passed) assert.deepEqual(wrongs(r.unseen.out, tables), [], r.tpl);
+        }));
+    }
+}
+
+// Rows right over a rule used once, a totals row under it (r937a A4, A5,
+// B6): no header there, the rows' words capitalized. A header can't be
+// told from these by structure, so the block is loud or read right, and
+// no row is dropped as a header line.
+const TOTALS = [
+    ['eq', ['+--------+--------+', '| Mgmt   | ok     |', '| Psu    | failed |', '+========+========+', '| Total  | 2      |', '+--------+--------+']],
+    ['md', ['| Mgmt   | ok     |', '| Psu    | failed |', '|--------|--------|', '| Total  | 2      |', '']],
+    ['eq one row', ['+--------+--------+', '| Mgmt   | ok     |', '+========+========+', '| Total  | 1      |', '+--------+--------+']],
+];
+for (const [name, lines] of TOTALS) {
+    test(`rows over a totals rule (r937a): ${name}: loud, or every row read`, withEngine(async (t, bridge) => {
+        const r = await run(bridge, [lines], lines);
+        if (!r.seen.gate1.passed) return;
+        const recs = records(r.seen.samples[0].output);
+        for (const L of lines.filter(x => /^\| [A-Z]/.test(x))) {
+            const cells = L.split('|').map(c => c.trim()).filter(Boolean);
+            assert.ok(recs.some(([, rec]) => has(rec, cells)), `${cells.join('|')} dropped\n${r.tpl}`);
+        }
+    }));
+}
+test('rows over a totals rule (r937a B6): two samples, the rule once in one and twice in the other: no row dropped', withEngine(async (t, bridge) => {
+    const s1 = ['+--------+--------+', '| Mgmt   | ok     |', '| Psu    | failed |', '+========+========+', '| Total  | 2      |', '+--------+--------+'];
+    const s2 = ['+--------+--------+', '| Mgmt   | ok     |', '+========+========+', '| Psu    | failed |', '+========+========+', '| Total  | 2      |', '+--------+--------+'];
+    const ss = [sample('a', s1), sample('b', s2)];
+    const tpl = gc.heuristicTemplate(ss);
+    const res = await gc.checkCandidate(bridge, { samples: ss }, tpl, { generator: 'heuristic' });
+    if (!res.gate1.passed) return;
+    res.samples.forEach(s => {
+        const recs = records(s.output);
+        for (const R of [['Mgmt', 'ok'], ['Psu', 'failed'], ['Total', '2']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped in ${s.name}\n${tpl}`);
+    });
+}));
+// An in-doubt block is no table, but a same-width table under another
+// header beside it, in the same sample or another, must not read its
+// rows: both stay loud, as on base (r937b D1-D9).
+{
+    const T = '+--------+--------+', E = '+========+========+', M = '|--------|--------|';
+    const r2 = (a, b) => '| ' + a.padEnd(7) + '| ' + b.padEnd(7) + '|';
+    const H = [T, r2('Fan', 'Status'), E, r2('Mgmt', 'ok'), r2('Psu', 'failed'), T];
+    const P = [T, r2('Port', 'State'), E, r2('rear', 'ok'), r2('side', 'failed'), T];
+    const cases = [
+        ['two samples, "+===+" both', [H, P]],
+        ['two samples, other one markdown', [H, [r2('Port', 'State'), M, r2('rear', 'ok'), r2('side', 'failed')]]],
+        ['two samples, other one "+---+"', [H, [T, r2('Port', 'State'), T, r2('rear', 'ok'), r2('side', 'failed'), T]]],
+        ['one sample, in-doubt block first', [[...H, '', ...P]]],
+        ['one sample, in-doubt block second', [[...P, '', ...H]]],
+        ['totals row in doubt', [[T, r2('Fan', 'Count'), E, r2('Total', '740'), T], [T, r2('Port', 'State'), E, r2('rear', 'ok'), T]]],
+    ];
+    for (const [name, samples] of cases) {
+        test(`in-doubt block beside a same-width table (r937b): ${name}: loud`, withEngine(async (t, bridge) => {
+            const ss = samples.map((l, i) => sample('s' + i, l));
+            const tpl = gc.heuristicTemplate(ss);
+            const res = await gc.checkCandidate(bridge, { samples: ss }, tpl, { generator: 'heuristic' });
+            assert.equal(res.gate1.passed, false, tpl);
+        }));
+    }
+}
+
+// A real two-line header over a markdown "|---|" rule, framed or not,
+// reads right (r937b S1-S4): the rule does not make stacked lines rows.
+{
+    const r3 = (...c) => '| ' + c.map(x => x.padEnd(7)).join('| ') + '|';
+    const M2 = '|--------|--------|', M3 = '|--------|--------|--------|', T3 = '+--------+--------+--------+';
+    const cases = [
+        ['two columns', [r3('Port', 'Admin'), r3('', 'Status'), M2, r3('eth0', 'up'), r3('eth1', 'down')], [['eth0', 'up'], ['eth1', 'down']]],
+        ['three columns', [r3('Port', 'Admin', 'Oper'), r3('Name', 'Status', 'Status'), M3, r3('eth0', 'up', 'down'), r3('eth1', 'down', 'up')], [['eth0', 'up', 'down'], ['eth1', 'down', 'up']]],
+        ['framed', [T3, r3('Port', 'Admin', 'Oper'), r3('Name', 'Status', 'Status'), M3, r3('eth0', 'up', 'down'), r3('eth1', 'down', 'up'), T3], [['eth0', 'up', 'down'], ['eth1', 'down', 'up']]],
+        ['units line', [r3('Slot', 'Temp', 'Fan'), r3('', '(C)', '(rpm)'), M3, r3('1', '41', '3200'), r3('2', '44', '3300')], [['1', '41', '3200'], ['2', '44', '3300']]],
+    ];
+    for (const [name, lines, rows] of cases) {
+        test(`stacked header over a markdown rule (r937b): ${name}: gate 1 passes, every row read, no header line a row`, withEngine(async (t, bridge) => {
+            const ss = [sample('s0', lines)];
+            const tpl = gc.heuristicTemplate(ss);
+            const res = await gc.checkCandidate(bridge, { samples: ss }, tpl, { generator: 'heuristic' });
+            assert.equal(res.gate1.passed, true, tpl);
+            const recs = records(res.samples[0].output);
+            for (const R of rows) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped\n${tpl}`);
+            assert.ok(!recs.some(([, rec]) => has(rec, ['Port']) || has(rec, ['Slot'])), tpl);
+        }));
+    }
+}
+
+// --- Known limits: structure can't tell the cases apart --------------------
+// Each pins today's result. A change that makes one loud or right should
+// update the pin; one that turns a right read here into a finding is a
+// regression elsewhere (the cases it can't be told from).
+
+// #918 item 2 (r912a M1d, M3d): under a plain "+---+" rule that also
+// frames the rows, a header line is drawn exactly as a capitalized row on
+// top of a page is. Reading it as a header would drop that row silently,
+// so it is read as a row.
+test('known limit (#918 item 2): plain "+---+" table with a "Mgmt" row: header read as a row', withEngine(async (t, bridge) => {
+    const seen = table('framed', ['Fan', 'Status'], [['Mgmt', '2'], ['fan1', 'ok'], ['fan2', 'failed']]);
+    const unseen = table('framed', ['Fan', 'Status'], [['Mgmt', '1'], ['fan3', 'ok']]);
+    const r = await run(bridge, [seen], unseen);
+    assert.equal(r.seen.gate1.passed, true, r.tpl);
+    assert.ok(records(r.seen.samples[0].output).some(([, rec]) => has(rec, ['Fan', 'Status'])), r.tpl);
+}));
+
+// #916 item 1: an unframed two-column "|" table without a rule. Nothing
+// but the cell text sets the first line apart from the rows, so it is
+// read as one more row.
+test('known limit (#916 item 1): unframed two-column "|" table, no rule: header read as a row', withEngine(async (t, bridge) => {
+    const r = await run(bridge, [['| Port | Speed |', '| eth0 | 1G    |', '| eth1 | 10G   |']], ['| Port | Speed |', '| eth7 | 1G    |']);
+    assert.equal(r.seen.gate1.passed, true, r.tpl);
+    assert.ok(records(r.seen.samples[0].output).some(([, rec]) => has(rec, ['Port', 'Speed'])), r.tpl);
+}));
+
+// #918 item 3: a one-row box under plain "+---+" frames, beside a headed
+// table of the same width, is the same lines as a header-only table; an
+// unseen row in that box is read under the other table's header.
+// Treating the box as loud made valid header-only tables fail gate 1.
+const N2_SEEN = ['+-------+-------+-------+', '| 1/3   | failed| 0     |', '+-------+-------+-------+', '',
+    '+-------+-------+-------+', '| Name  | Addr  | Speed |', '+-------+-------+-------+', '| 7/40  | 6396  | n/a   |',
+    '+-------+-------+-------+', '| eth5  | auto  | n/a   |', '+-------+-------+-------+', '| ge0   | 41    | 75G   |', '+-------+-------+-------+', ''];
+const N2_UNSEEN = [...N2_SEEN.slice(0, 3), '| eth3  | 0     | 10G   |', '+-------+-------+-------+', ...N2_SEEN.slice(3)];
+test('known limit (#918 item 3): one-row "+---+" box beside a same-width table: an unseen row in it is read as that table\'s', withEngine(async (t, bridge) => {
+    const r = await run(bridge, [N2_SEEN], N2_UNSEEN);
+    assert.equal(r.seen.gate1.passed, true, r.tpl);
+    assert.equal(r.unseen.passed, true, r.tpl);
+    assert.ok(records(r.unseen.out).some(([, rec]) => has(rec, ['eth3', '10G'])), r.tpl);
+}));
+
+// #918 item 4 and #932 note (b): a scoped group has no line of its own
+// at the end of its table, so it stays open over an unseen table of the
+// same width that follows; that table's rows are read into it. The
+// unseen table's header line is unmatched, so the input is still loud.
+test('known limit (#918 item 4): an unseen same-width table after a group: rows read into it, header line loud', withEngine(async (t, bridge) => {
+    const fans = ['| Fan    | Status |', '|--------|--------|', '| fan1   | ok     |', '| fan2   | failed |', ''];
+    const r = await run(bridge, [fans], [...fans, '| Psu    | State  |', '|--------|--------|', '| psu1   | ok     |', '']);
+    assert.equal(r.seen.gate1.passed, true, r.tpl);
+    assert.equal(r.unseen.passed, false, r.tpl);
+}));
+
+// #916 item 3 leftover (r937a, mark878 seed 2718): two marked rows over an
+// unmarked one whose first word is of another kind ("!eth604" over
+// " Gi0/605") aren't joined as one table, and the unmarked row is read
+// as more values of the marked row's record. Base reads it the same.
+// Left for a follow-up: pinned here so a change shows.
+// r937a B3: two rows stacked over a markdown "|---|" rule are drawn
+// exactly as a two-line header over one (r937b S1-S4, read right above),
+// so they are read as a header and dropped. Only cell text sets them apart.
+test('known limit (r937a B3): rows stacked over a markdown rule are read as a header', withEngine(async (t, bridge) => {
+    const lines = ['| mgmt   | up     |', '| lo0    | down   |', '|--------|--------|', '| Total  | 2      |', ''];
+    const r = await run(bridge, [lines], lines);
+    assert.equal(r.seen.gate1.passed, true, r.tpl);
+    const recs = records(r.seen.samples[0].output);
+    assert.ok(recs.some(([, rec]) => has(rec, ['Total', '2'])), r.tpl);
+    assert.ok(!recs.some(([, rec]) => has(rec, ['mgmt'])), r.tpl);
+}));
+
+test('known limit (#916 item 3 leftover): "!eth604" over " Gi0/605": the unmarked row is read into the marked row\'s record', withEngine(async (t, bridge) => {
+    const r = await run(bridge, [[mk('!', 'Gi0/603', 'full', '3712'), mk('!', 'eth604', 'down', '3983'), mk(' ', 'Gi0/605', 'down', '1864')]], [mk('!', 'eth606', 'auto', '1183')]);
+    assert.equal(r.seen.gate1.passed, true, r.tpl);
+    const recs = records(r.seen.samples[0].output);
+    assert.ok(recs.some(([, rec]) => vals(rec).includes('!eth604') && vals(rec).includes('Gi0/605')), r.tpl);
+}));
