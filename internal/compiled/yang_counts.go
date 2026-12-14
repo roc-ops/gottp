@@ -199,6 +199,9 @@ type yangLists struct {
 	shaped map[*compiler.CompiledGroup]string
 	// underBound holds the groups with a bound group above them.
 	underBound map[*compiler.CompiledGroup]bool
+	// shared holds the bound groups whose node another group of the
+	// template may write into (sharedNodes, #931).
+	shared map[*compiler.CompiledGroup]bool
 }
 
 // yangListsOf returns the YANG lists of the template's groups.
@@ -264,7 +267,82 @@ func (r *Runtime) yangListsOf() *yangLists {
 	for _, g := range r.compiled.Groups {
 		visit(g, true, false)
 	}
+	ls.shared = sharedNodes(r.compiled.Groups)
 	return ls
+}
+
+// sharedNodes returns the bound groups whose node in the results another
+// group of the template may write into: one that is neither the group nor
+// below it, whose path is the group's path or goes below it. Such a
+// group's records may lack what the other group writes, so a must reading
+// a node they lack is not decided from them (yang.RecordOptions.Shared,
+// #931). A dynamic segment may be any key, so it matches any segment.
+func sharedNodes(tops []*compiler.CompiledGroup) map[*compiler.CompiledGroup]bool {
+	type placed struct {
+		g     *compiler.CompiledGroup
+		path  []string
+		below map[*compiler.CompiledGroup]bool
+	}
+	var all []*placed
+	var visit func(g *compiler.CompiledGroup, parent []string, top bool, above []*placed)
+	visit = func(g *compiler.CompiledGroup, parent []string, top bool, above []*placed) {
+		// The group's path as buildTree forms it.
+		var path []string
+		_, named := g.Attributes["name"]
+		switch {
+		case top:
+			path = topPathSegments(g)
+		case g.Name == "" && !named:
+			path = parent
+		case strings.HasPrefix(g.Name, "/"):
+			abs := g.SplitPath(strings.TrimLeft(g.Name, "/"))
+			switch {
+			case containsSegment(parent, "_anonymous_"):
+				path = append([]string{"_anonymous_*"}, abs...)
+			case g.Name == "/":
+				path = []string{"_anonymous_*"}
+			default:
+				path = abs
+			}
+		default:
+			path = append(append([]string(nil), parent...), g.SplitPath(g.Name)...)
+		}
+		p := &placed{g: g, path: path, below: map[*compiler.CompiledGroup]bool{}}
+		all = append(all, p)
+		for _, a := range above {
+			a.below[g] = true
+		}
+		above = append(above, p)
+		for _, c := range g.Groups {
+			visit(c, path, false, above)
+		}
+	}
+	for _, g := range tops {
+		visit(g, nil, true, nil)
+	}
+	same := func(a, b string) bool {
+		return dynPathVarRe.MatchString(a) || dynPathVarRe.MatchString(b) || strings.TrimRight(a, "*") == strings.TrimRight(b, "*")
+	}
+	shared := map[*compiler.CompiledGroup]bool{}
+	for _, b := range all {
+		if b.g.Attributes["yang"] == "" {
+			continue
+		}
+	others:
+		for _, o := range all {
+			if o == b || b.below[o.g] || len(o.path) < len(b.path) {
+				continue
+			}
+			for i, s := range b.path {
+				if !same(s, o.path[i]) {
+					continue others
+				}
+			}
+			shared[b.g] = true
+			break
+		}
+	}
+	return shared
 }
 
 // staticPath reports whether a group's path has no dynamic, null or

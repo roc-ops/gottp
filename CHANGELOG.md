@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- **YANG: a `must` that reads an absent optional leaf of its record is decided** ([#931](https://github.com/roc-ops/gottp/issues/931)). As XPath and RFC 7950 7.5.3 say, an optional leaf the record doesn't hold, or a non-presence container holding only such leaves, is an empty node-set, so `must "not(ds/node) or ds/node = us/node"` passes on a record with neither leaf and fails with its `error-message` when only `ds/node` is there, where both gave a "can't decide here" warning. It stays undecided where the data may come from elsewhere: a path that leaves the record, a record that holds only part of its data, a node another group of the template saves at (or below), or several inputs merged into one `per_template` result. Mandatory leaves, keys, leaves with a default, leaf-lists, lists, presence containers and `when` are unchanged.
+
 ## [v0.5.5] - 2026-12-14
 
 Fewer silent wrong values, with `generate-core/53`. `gottp parse --strict` fails a parse that passes with warnings. Gate 1 accepts one header line as one group's `_start_` and another's `_end_`. Generate reads same-width `|` tables under the headers structure proves, makes a ruled `|` header over a capitalized row loud instead of misread, and leaves fewer silent wrong values in fixed-width tables. Python-style `<vars>` bodies are read as Python TTP runs them, or refused with a warning or error where gottp can't match it.

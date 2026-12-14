@@ -310,7 +310,14 @@ false or unknown in the same cases. False is an error, with the statement's
 ``error-message`` when it has one; unknown is a warning that the ``must``
 isn't checked (``Field 'hi' has must ". >= ../lo", which gottp can't decide
 here (...), so it isn't checked``), typically for a ``must`` that reads a
-node the record doesn't hold. This is yangson's check (``validate_yangson``
+node the record doesn't hold. An optional leaf the record doesn't hold, or a
+non-presence container holding only such leaves, is absent, an empty
+node-set, so ``not(ds/node) or ds/node = us/node`` is decided when neither
+leaf is there (#931). It stays unknown when the record holds only part of
+its data, when another group of the template saves at the record's path or
+below it, or when several inputs merge into one ``per_template`` result,
+and for a mandatory leaf, a key, a leaf with a default, a leaf-list, a
+list, a presence container and a node above the record. This is yangson's check (``validate_yangson``
 checks the same statements on the same nodes), except that gottp reports
 every false ``must``, where yangson stops at the first, and warns where it
 can't decide over a record, where yangson, which sees a whole instance and

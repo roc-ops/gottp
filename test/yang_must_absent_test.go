@@ -1,0 +1,169 @@
+package test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/roc-ops/gottp"
+)
+
+// #931: a list-level must that reads an optional leaf the record doesn't
+// hold is decided, the path being an empty node-set, through the whole
+// parse: a template whose child groups fill the leaves.
+const maMod = `module ma { yang-version 1.1; namespace "urn:ma"; prefix ma;
+  container top { config false;
+    leaf above { type uint16; }
+    list modems { key mac_address;
+      must "not(ds/node) or ds/node = us/node" { error-message "ds node differs from us node"; }
+      must "boolean(us/node) = boolean(ds/node)" { error-message "both nodes or neither"; }
+      must "not(../above) or ../above = 1";
+      leaf mac_address { type string; }
+      container us { leaf node { type uint16; } }
+      container ds { leaf node { type uint16; } } } } }`
+
+func TestYANGMustAbsentOptionalLeaf(t *testing.T) {
+	mods := map[string]string{"ma": maMod}
+	const tpl = `<group name="top">
+<group name="modems*" yang="ma:top/modems">
+modem {{ mac_address }}
+<group name="us">
+ us {{ node | to_int }}
+</group>
+<group name="ds">
+ ds {{ node | to_int }}
+</group>
+</group>
+</group>`
+	// The must that leaves the record (../above) stays undecided.
+	const leaves = `W modems*[0]  The record (ma:top/modems) has must "not(../above) or ../above = 1", which gottp can't decide here`
+	for _, tc := range []struct {
+		name, in string
+		want     []string
+	}{
+		{"neither node", "modem m1\n", []string{leaves}},
+		{"both equal", "modem m1\n us 3\n ds 3\n", []string{leaves}},
+		{"both differ", "modem m1\n us 3\n ds 4\n", []string{leaves, "ds node differs from us node"}},
+		{"only ds", "modem m1\n ds 4\n", []string{leaves, "ds node differs from us node", "both nodes or neither"}},
+		{"only us", "modem m1\n us 3\n", []string{leaves, "both nodes or neither"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := govFindingsIn(t, tpl, one(tc.in), mods)
+			bad := len(got) != len(tc.want)
+			for _, w := range tc.want {
+				n := 0
+				for _, g := range got {
+					if strings.Contains(g, w) {
+						n++
+					}
+				}
+				bad = bad || n != 1
+			}
+			if bad {
+				t.Errorf("findings:\n  %s\nwant one each of:\n  %s", strings.Join(got, "\n  "), strings.Join(tc.want, "\n  "))
+			}
+		})
+	}
+}
+
+// #931: where another group of the template may write into a bound
+// group's node, its records may lack what that group writes, so a must
+// reading an optional leaf they lack stays undecided: the output, which
+// holds both leaves, is valid and gets no "fails must". A group alone at
+// its node, with a child writing the other leaf, decides it.
+const mxMod = `module mx { yang-version 1.1; namespace "urn:mx"; prefix mx;
+  container sys { config false; must "boolean(a) = boolean(b)" { error-message "a and b or neither"; }
+    leaf a { type string; } leaf b { type string; } } }`
+
+func TestYANGMustAbsentSharedNode(t *testing.T) {
+	mods := map[string]string{"mx": mxMod}
+	const undecided = `The record (mx:sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`
+	for _, tc := range []struct {
+		name, tpl string
+		in        gottp.Inputs
+		want      []string
+	}{
+		{"an unbound group at the same path", `<group name="sys**" yang="mx:sys">
+aa {{ a | _start_ }}
+</group>
+<group name="sys**">
+bb {{ b | _start_ }}
+</group>`, one("aa x\nbb y\n"), []string{undecided}},
+		{"two bound groups at the same path", `<group name="sys**" yang="mx:sys">
+aa {{ a | _start_ }}
+</group>
+<group name="sys**" yang="mx:sys">
+bb {{ b | _start_ }}
+</group>`, one("aa x\nbb y\n"), []string{undecided}},
+		{"an unbound sibling at the same path", `<group name="sys">
+<group name="_" yang="mx:sys">
+aa {{ a }}
+</group>
+<group name="_">
+bb {{ b }}
+</group>
+</group>`, one("aa x\nbb y\n"), []string{undecided, "Field '_' not defined in YANG schema"}},
+		{"an unbound group writing below a dynamic path", `<group name="sys**" yang="mx:sys">
+aa {{ a | _start_ }}
+</group>
+<group name="{{ n }}**">
+bb {{ b | _start_ }} {{ n }}
+</group>`, one("aa x\nbb y sys\n"), []string{undecided}},
+		{"a child writing into the record decides", `<group name="sys" yang="mx:sys">
+aa {{ a | _start_ }}
+<group name="_">
+bb {{ b }}
+</group>
+</group>`, one("aa x\nbb y\n"), nil},
+		{"a lone group decides: valid", `<group name="sys**" yang="mx:sys">
+aa {{ a | _start_ }}
+</group>`, one("cc\n"), nil},
+		{"a lone group decides: invalid", `<group name="sys**" yang="mx:sys">
+aa {{ a | _start_ }}
+</group>`, one("aa x\n"), []string{`fails must "boolean(a) = boolean(b)": a and b or neither`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := govFindingsIn(t, tc.tpl, tc.in, mods)
+			bad := len(got) != len(tc.want)
+			for i, g := range got {
+				bad = bad || i < len(tc.want) && !strings.Contains(g, tc.want[i]) || strings.Contains(g, "fails must") && len(tc.want) != 1
+			}
+			if bad {
+				t.Errorf("findings:\n  %s\nwant, in order:\n  %s", strings.Join(got, "\n  "), strings.Join(tc.want, "\n  "))
+			}
+		})
+	}
+}
+
+// With per_template results a group's records from several inputs merge
+// into one node: one input holding a, another b, is valid output, and the
+// must stays undecided. With per_input results each input's output is its
+// own, so each fails.
+func TestYANGMustAbsentSeveralInputs(t *testing.T) {
+	mods := map[string]string{"mx": mxMod}
+	const group = `<group name="sys**" yang="mx:sys">
+aa {{ a | _start_ }}
+bb {{ b | _start_ }}
+</group>`
+	in := gottp.Inputs{"in1": "aa x\n", "in2": "bb y\n"}
+	for _, tc := range []struct {
+		name, tpl string
+		want      []string
+	}{
+		{"per_template", `<template results="per_template">` + group + `</template>`, []string{
+			`W sys**  The record (mx:sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		{"per_input", group, []string{
+			`E sys**  The record (mx:sys) fails must "boolean(a) = boolean(b)": a and b or neither @in1:1`,
+			`E sys**  The record (mx:sys) fails must "boolean(a) = boolean(b)": a and b or neither @in2:1`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := govFindingsIn(t, tc.tpl, in, mods)
+			bad := len(got) != len(tc.want)
+			for i := 0; !bad && i < len(got); i++ {
+				bad = !strings.HasPrefix(got[i], tc.want[i])
+			}
+			if bad {
+				t.Errorf("findings:\n  %s\nwant, in order:\n  %s", strings.Join(got, "\n  "), strings.Join(tc.want, "\n  "))
+			}
+		})
+	}
+}

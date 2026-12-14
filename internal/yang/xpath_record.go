@@ -645,6 +645,10 @@ func (c *xctx) children(n *xnode, qn xqname, kids []*xnode) ([]*xnode, bool) {
 		}
 	}
 	if !present {
+		if c.held != nil {
+			// A must over a record that holds all its data (#931).
+			return c.held.absent(c, n, holder, name, child, kids)
+		}
 		// An absent node is not known to be absent: another group, input
 		// or processing step may provide it, a leaf may have a default
 		// (yangson evaluates with it), and a non-presence container

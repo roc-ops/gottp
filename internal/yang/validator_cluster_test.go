@@ -92,8 +92,8 @@ func set(kv ...interface{}) func(map[string]interface{}) {
 var clusterCases = []clusterCase{
 	// #652: must statements are checked, on each data node: a false one
 	// is an error, with its error-message; one that reads a node the
-	// record doesn't hold is undecided, and a warning says it isn't
-	// checked.
+	// record doesn't hold (other than an optional leaf, #931) is
+	// undecided, and a warning says it isn't checked.
 	{name: "must true", edit: set("mx", 5.0)},
 	{name: "must false, with its error-message", edit: set("mx", 1.0),
 		errs: []string{`mx: Field 'mx' fails must ". > 2": mx must exceed 2`}},
@@ -102,9 +102,10 @@ var clusterCases = []clusterCase{
 		errs: []string{`mc: Field 'mc' fails must "lo <= hi"`}},
 	{name: "must on each leaf-list element", edit: set("mv", []interface{}{1.0, 0.0}),
 		errs: []string{`mv: Field 'mv' leaf-list element [1] fails must ". != 0"`}},
-	{name: "must reading a node the record lacks", edit: set("mn", "a"),
-		warns:          []string{`mn: Field 'mn' has must "../name = 'q'", which gottp can't decide here`},
-		yangsonInvalid: "the instance has no name, so the must is false; over a record another group may give it, so gottp warns that the must isn't checked"},
+	// #931: name is an optional leaf of the record, which holds all its
+	// data: absent, an empty node-set, so the must is false.
+	{name: "must reading an optional leaf the record lacks", edit: set("mn", "a"),
+		errs: []string{`mn: Field 'mn' fails must "../name = 'q'"`}},
 	{name: "must reading a present node, true", edit: set("mn", "a", "name", "q"), undecided: []string{"big", "eth", "up"}},
 	{name: "must reading a present node, false", edit: set("mn", "a", "name", "r"), undecided: []string{"big", "eth", "up"},
 		errs: []string{`mn: Field 'mn' fails must "../name = 'q'"`}},

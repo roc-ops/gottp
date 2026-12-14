@@ -1174,8 +1174,13 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		ls := r.yangListsOf()
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
+		// A must reading an optional leaf a record lacks takes it as
+		// absent only where no other group writes into the record's node,
+		// nor another input, whose per_template results merge into the
+		// same node (#931).
+		sharedNode := ls.shared[j.group] || r.compiled.ResultsMethod != "per_input" && len(r.datumNames) > 1
 		o := yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathLits: r.recordLits(j.group), DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: j.nesting}
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathLits: r.recordLits(j.group), DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: j.nesting, Shared: sharedNode}
 		r.checkOptions(&o, j.group)
 		res := r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, o)
 		if r.yangInput != "" && r.yangInputs > 1 {
