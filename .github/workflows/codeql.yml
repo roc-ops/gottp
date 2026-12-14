@@ -54,13 +54,15 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
 
-      # The root module and cmd/gottp (go.work), then editor/wasm, a module
-      # of its own: its bridge for the host, and main.go and engine.go,
-      # which build for js/wasm only.
+      # The root module and cmd/gottp (go.work; the root's ./... leaves out
+      # cmd/gottp, a module of its own), then editor/wasm, outside go.work:
+      # its bridge for the host, and main.go and engine.go, which build for
+      # js/wasm only.
       - if: matrix.language == 'go'
         name: Build the Go code
         run: |
           go build ./...
+          (cd cmd/gottp && go build ./...)
           cd editor/wasm
           GOWORK=off go build ./bridge/...
           GOWORK=off GOOS=js GOARCH=wasm go build ./...
