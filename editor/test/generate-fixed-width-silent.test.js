@@ -283,3 +283,54 @@ test('#917 item 2, known limit: an unpinned table whose end column no sample fil
     const row = recs.find(x => x.peer === 'e0a15');
     assert.equal(row.speed ?? row.configured_speed, 77, fail);
 }));
+
+// --- #917 item 1, review r938a: one-word rows are a list group of their own ---
+
+/** valuesOf runs tpl over text: the value records, the info records and the unmatched lines. */
+async function valuesOf(bridge, tpl, text) {
+    const { recs, unmatched } = await parse(bridge, tpl, text);
+    return { values: recs.filter(x => 'value' in x).map(x => x.value), recs, unmatched };
+}
+
+const TAG_HEAD = ['Tag Name                   Description', '------------------------------------------'];
+
+test('#917 item 1: two unseen one-word rows under label:value lines are each a value record, never one folded into the info record', withEngine(async (t, bridge) => {
+    const samples = named([lines('Number of Tags: 4', '', ...TAG_HEAD,
+        'TG_One                     TG_One', 'TG_Two', 'TG_Three                   TG_Three', 'other-tag                  other tag')]);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, true, fail);
+    assert.match(tpl, /<group name="records\*">\n\{\{ value /, fail);
+    const { values, recs, unmatched } = await valuesOf(bridge, tpl, lines('Number of Tags: 5', '', ...TAG_HEAD,
+        'TG_Ten                     TG_Ten', 'TG_Eleven', 'TG_Twelve', 'TG_Thirteen                TG_Thirteen'));
+    assert.deepEqual(unmatched, [], fail);
+    assert.deepEqual(values, ['TG_Eleven', 'TG_Twelve'], fail);
+    assert.equal(recs.find(x => 'number_of_tags' in x).number_of_tags, 5, fail);
+}));
+
+test('#917 item 1: a mid one-word row after Device:/Uptime: lines reads every unseen one-word row', withEngine(async (t, bridge) => {
+    const samples = named([
+        lines('Device: sw1', 'Uptime: 5d', '', IF_HEAD, 'Gi1/0/1          10     up       core', 'Gi1/0/2', 'Gi1/0/3          30     up       lab'),
+        lines('Device: sw2', 'Uptime: 7d', '', IF_HEAD, 'Gi1/0/1          10     up       core', 'Gi1/0/3          30     up       lab'),
+    ]);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, true, fail);
+    const { values, recs, unmatched } = await valuesOf(bridge, tpl, lines('Device: sw3', 'Uptime: 1d', '', IF_HEAD,
+        'Gi1/0/1          10     up       core', 'Po7', 'Po8', 'Gi1/0/3          30     up       lab'));
+    assert.deepEqual(unmatched, [], fail);
+    assert.deepEqual(values, ['Po7', 'Po8'], fail);
+    assert.equal(recs.find(x => 'device' in x).device, 'sw3', fail);
+}));
+
+test('#917 item 1: with no label lines, a lead one-word row and a mid one read every unseen one-word row', withEngine(async (t, bridge) => {
+    for (const rows of [
+        ['Gi1/0/9', 'Gi1/0/1          10     up       core', 'Gi1/0/3          30     up       lab'],
+        ['Gi1/0/1          10     up       core', 'Gi1/0/2', 'Gi1/0/3          30     up       lab'],
+    ]) {
+        const samples = named([lines(IF_HEAD, ...rows)]);
+        const { tpl, r, fail } = await check(bridge, samples);
+        assert.equal(r.gate1.passed, true, fail);
+        const { values, unmatched } = await valuesOf(bridge, tpl, lines(IF_HEAD, 'Po3', 'Gi1/0/1          10     up       core', 'Po4', 'Po5', 'Gi1/0/3          30     up       lab'));
+        assert.deepEqual(unmatched, [], fail);
+        assert.deepEqual(values, ['Po3', 'Po4', 'Po5'], fail);
+    }
+}));

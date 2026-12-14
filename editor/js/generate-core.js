@@ -263,9 +263,10 @@
     //    and same-width tables beside it are loud too; a marked row beside
     //    an unmarked one is a row, not a section over it (#916, #918).
     // 53: a table's one-word rows are records of their own word, by
-    //    position only; a forced cut proves no column edge; a header
-    //    line with a digit in a word is in doubt; "\r\r\n" is one line
-    //    break (#917, #919).
+    //    position only, in a list group of their own; a forced cut proves
+    //    no column edge; a line read as data whose word starts all start
+    //    words in every line of the block under it, which no data line
+    //    reads, is in doubt; "\r\r\n" is one line break (#917, #919).
     const GENERATOR_VERSION = 'generate-core/53';
 
     // ------------------------------------------------------------ samples
@@ -7159,6 +7160,29 @@
         });
         merged.forEach(rt => ordered.push({ order: rt.order, build: () => recordGroup(ctx, rt, parent) }));
 
+        // A table's one-word rows (cellRow, #917 item 1) are a list group of
+        // their own, never lines of an "info" group or a section: there TTP
+        // keeps the first match of a line only, so a second one-word row of
+        // an unseen table was dropped, and reported by nothing (review
+        // r938a).
+        [...stmts].forEach(([k, c]) => {
+            if (!c.lines.some(L => L.cellRow)) return;
+            stmts.delete(k);
+            stmtRuns.forEach((run, r) => {
+                for (let j = run.length - 1; j >= 0; j--) {
+                    if (run[j] !== k) continue;
+                    run.splice(j, 1);
+                    if (stmtRunLines[r]) stmtRunLines[r].splice(j, 1);
+                }
+            });
+            ordered.push({
+                order: c.order, build: () => {
+                    const g = newGroup(groupName(ctx, 'records'), true);
+                    g.lines = stmtLines(g, c);
+                    return g;
+                },
+            });
+        });
         if (stmts.size > 0) {
             if (parent) splitRepeats(stmts, stmtRuns, stmtRunLines);
             if (parent) {

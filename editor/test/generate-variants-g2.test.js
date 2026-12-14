@@ -59,12 +59,15 @@ test('a one-word row between rows under a header leaves the table whole, and is 
     const r = await gc.checkCandidate(bridge, { samples: [tags] }, tpl, { generator: 'heuristic' });
     assert.ok(r.gate1.passed, `gate 1: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
     // One table: no second group named from a value, no exclude() of a value.
-    assert.deepEqual(groupNames(tpl), ['info', 'tag_names*'], tpl);
-    assert.doesNotMatch(tpl, /exclude\(/, tpl);
     // The one-word row is no void literal (#917 item 1: the sample's row
-    // had no record): base's value line reads it, outside the table, as
-    // it reads the one-word rows of a table that starts with one (#875).
-    // No line of the table reads a lone word.
+    // had no record): a value line reads it, outside the table, as one
+    // reads the one-word rows of a table that starts with one (#875). It
+    // is a list group of its own ("records*"), never a line of "info":
+    // there TTP keeps the first match only, so a second one-word row of
+    // an unseen table was dropped in silence (review r938a). No line of
+    // the table reads a lone word.
+    assert.deepEqual(groupNames(tpl), ['info', 'records*', 'tag_names*'], tpl);
+    assert.doesNotMatch(tpl, /exclude\(/, tpl);
     assert.doesNotMatch(tpl, /^TG_Two \{\{ _start_ \}\}$/m, tpl);
     assert.deepEqual(records(r.samples[0].output, 'value').map(x => x.value), ['TG_Two'], tpl);
     const recs = records(r.samples[0].output, 'tag_name');
