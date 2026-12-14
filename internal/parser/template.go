@@ -33,6 +33,9 @@ type Template struct {
 	Inputs        []*Input
 	Outputs       []*Output
 	Lookups       []*Lookup
+	// VarsUnread are the statements of python <vars> bodies gottp
+	// doesn't run, or whose value it keeps as text (#904).
+	VarsUnread []VarsUnread
 	// goMacro is Options.GoMacro, for child templates' <extend> tags.
 	goMacro func(name string) bool
 	// skipFiles is Options.SkipFiles.
@@ -2336,6 +2339,9 @@ func (t *Template) parseVars(elem xmlElement) error {
 		top = loader.TopKeyOrder(vars)
 		t.Warnings = append(t.Warnings, loader.Warnings...)
 		t.Warnings = append(t.Warnings, PythonLineWarnings("vars", loader)...)
+		if strings.EqualFold(load, "python") {
+			t.VarsUnread = append(t.VarsUnread, varsUnread(loader)...)
+		}
 		var interp *variable.INIInterpolationError
 		if errors.Is(err, variable.ErrBytesVar) || errors.As(err, &interp) {
 			// Python TTP loads a bytes value, which gottp can't, and
@@ -2405,7 +2411,7 @@ func namedPythonVarsError(name, body string, vars map[string]interface{}, loadEr
 	}
 	what := ""
 	if len(loader.Skipped) > 0 {
-		what = fmt.Sprintf("line %q of its python body is not a name = value line gottp can read", loader.Skipped[0])
+		what = fmt.Sprintf("%s of its python body is not a name = value line gottp can read", skippedStatement(loader.Skipped[0]))
 	} else {
 		nl := loader.NotLiteral[0]
 		what = fmt.Sprintf("the value of %q in its python body, %s, is not a Python literal", nl.Key, nl.Value)
@@ -2509,13 +2515,67 @@ func varsLoadNone(content, load string) string {
 // body as Python code: lines it skipped, and values it kept as their text.
 func PythonLineWarnings(tag string, loader *variable.Loader) []string {
 	var out []string
-	for _, line := range loader.Skipped {
-		out = append(out, fmt.Sprintf("<%s> line %q is not a name = value line; gottp skips it (Python TTP runs the text as Python code)", tag, line))
+	names := loader.SkippedNames()
+	for i, line := range loader.Skipped {
+		var ns []string
+		if i < len(names) {
+			ns = names[i]
+		}
+		out = append(out, fmt.Sprintf("<%s> %s is not a name = value line; gottp skips it%s (Python TTP runs the text as Python code)", tag, skippedStatement(line), skippedNamesClause(ns)))
 	}
 	for _, nl := range loader.NotLiteral {
 		out = append(out, fmt.Sprintf("<%s> %s = %s is not a Python literal; gottp reads it as text (Python TTP evaluates it as Python code)", tag, nl.Key, nl.Value))
 	}
 	return out
+}
+
+// VarsUnread is a statement of a python <vars> body gottp doesn't run
+// (for, def, an if whose condition it can't evaluate, ...), or an
+// assignment whose value it keeps as its text where Python evaluates it:
+// Python TTP may give the variables Names other values than gottp's
+// (#904).
+type VarsUnread struct {
+	Statement string
+	// Names are the variables it may set (empty when gottp can't tell).
+	Names []string
+}
+
+// varsUnread are the statements loader didn't run or read as text.
+func varsUnread(loader *variable.Loader) []VarsUnread {
+	var out []VarsUnread
+	names := loader.SkippedNames()
+	for i, s := range loader.Skipped {
+		u := VarsUnread{Statement: s}
+		if i < len(names) {
+			u.Names = names[i]
+		}
+		out = append(out, u)
+	}
+	for _, nl := range loader.NotLiteral {
+		out = append(out, VarsUnread{Statement: nl.Line, Names: []string{nl.Key}})
+	}
+	return out
+}
+
+// skippedStatement names a python statement gottp doesn't run: line "x"
+// for one on one line, and lines "if x:\n..." for one over several (#904).
+func skippedStatement(stmt string) string {
+	if strings.Contains(stmt, "\n") {
+		return fmt.Sprintf("lines %q", stmt)
+	}
+	return fmt.Sprintf("line %q", stmt)
+}
+
+// skippedNamesClause tells which variables a statement gottp doesn't run
+// may set, whose values gottp therefore can't tell.
+func skippedNamesClause(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf(", so it can't tell the value of %s, which it may set", names[0])
+	}
+	return fmt.Sprintf(", so it can't tell the values of %s, which it may set", strings.Join(names, ", "))
 }
 
 // parseChildTemplate parses a child template element, the index-th child

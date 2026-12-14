@@ -103,8 +103,8 @@ func TestNamedVarsUnreadablePythonAndTextFailCompile(t *testing.T) {
 }
 
 // A named python <vars> body Python's compile rejects fails the compile
-// with TTP's AttributeError; one with Python code gottp's name = value
-// reading doesn't follow fails unless running it as a macro block gives
+// with TTP's AttributeError; one with Python code gottp's reading doesn't
+// run fails unless running it as a macro block gives
 // the variables gottp reads (#413). TTP 0.10.1 gives the "loads" results
 // and raises for the others.
 func TestNamedVarsPythonCodeAndSyntaxErrors(t *testing.T) {
@@ -116,11 +116,6 @@ func TestNamedVarsPythonCodeAndSyntaxErrors(t *testing.T) {
 		{"\nx = 1\nif x:\ny = 2\n", "SyntaxError: expected an indented block"},
 		{"\nx = 'a\n", "SyntaxError: unterminated string literal"},
 		{"\nx = 1 +\n", `the value of "x" in its python body, 1 +, is not a Python literal, and running the body as Python code in gottp fails`},
-		{"\nx = 1\nx += 1\n", `sets x to 2 where gottp's reading of its name = value lines gives 1`},
-		{"\nx = 1\nif not x:\n    y = 2\n", `sets y to no value where gottp's reading of its name = value lines gives 2`},
-		{"\nx = 1; y = 2\n", `sets x to 1 where gottp's reading of its name = value lines gives "1; y = 2"`},
-		{"\nx = y = 1\n", `sets x to 1 where gottp's reading`},
-		{"\ns = \"\"\"a\nb\"\"\"\n", `sets s to "a\nb" where gottp's reading of its name = value lines gives "a"`},
 		{"\ndef f():\n    return 1\nx = 1\n", `sets f to`},
 	} {
 		_, err := gottp.CompileTemplate("<vars name=\"v\">" + tt.body + "</vars>" + group)
@@ -135,6 +130,12 @@ func TestNamedVarsPythonCodeAndSyntaxErrors(t *testing.T) {
 		{"\nx = 1\n\"\"\"doc\"\"\"\n", `{"x":1}`},
 		{"\nx = 'a'\nx\n", `{"x":"a"}`},
 		{"\nx = 1\ny = x\n", `{"x":1,"y":1}`},
+		// gottp runs these statements as Python does (#904).
+		{"\nx = 1\nx += 1\n", `{"x":2}`},
+		{"\nx = 1\nif not x:\n    y = 2\n", `{"x":1}`},
+		{"\nx = 1; y = 2\n", `{"x":1,"y":2}`},
+		{"\nx = y = 1\n", `{"x":1,"y":1}`},
+		{"\ns = \"\"\"a\nb\"\"\"\n", `{"s":"a\nb"}`},
 	} {
 		ct, err := gottp.CompileTemplate("<vars name=\"v\">" + tt.body + "</vars>" + group)
 		if err != nil {

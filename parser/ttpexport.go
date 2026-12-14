@@ -15,6 +15,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/tmpllayout"
 )
@@ -130,6 +131,11 @@ func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 		return nil, nil, err
 	}
 	warnings = append(warnings, columnInVars(text, cc)...)
+	unread, err := varsNotRun(text, cc)
+	if err != nil {
+		return nil, nil, err
+	}
+	warnings = append(warnings, unread...)
 
 	// The template lines whose column() calls go, and the groups whose
 	// yang= goes.
@@ -647,6 +653,102 @@ func firstChain(cc *compiler.CompiledTemplate) (name, line string) {
 	}
 	walk(cc.Groups)
 	return name, line
+}
+
+// varsNotRun checks the statements of cc's python <vars> bodies gottp
+// doesn't run, or whose value it keeps as text (#904): Python TTP runs
+// them, and may give a variable a value with a column() that gottp
+// doesn't see. A chain() of a variable one of them may set (or of any,
+// for one whose variables gottp can't tell) fails the export, as for a
+// <vars include=...>; with no such chain(), a statement whose text holds
+// "column" is a TTPExportColumnInVars warning, as a value with column()
+// is.
+func varsNotRun(text string, cc *compiler.CompiledTemplate) ([]TTPExportWarning, error) {
+	var unread []parser.VarsUnread
+	var walk func(ct *compiler.CompiledTemplate)
+	walk = func(ct *compiler.CompiledTemplate) {
+		unread = append(unread, ct.VarsUnread...)
+		for _, child := range ct.Templates {
+			walk(child)
+		}
+	}
+	walk(cc)
+	if len(unread) == 0 {
+		return nil, nil
+	}
+	for _, c := range allChains(cc) {
+		for _, u := range unread {
+			if len(u.Names) == 0 || slices.Contains(u.Names, c.name) {
+				return nil, fmt.Errorf("the template line %q has chain(%q), and gottp doesn't run the <vars> statement %q, which may set that variable (Python TTP runs it, so the variable may hold a column() gottp doesn't see): remove the chain() by hand, or write the variable as name = value", c.line, c.name, u.Statement)
+			}
+		}
+	}
+	var warnings []TTPExportWarning
+	for _, u := range unread {
+		if !strings.Contains(u.Statement, "column") {
+			continue
+		}
+		name := ""
+		if len(u.Names) > 0 {
+			name = u.Names[0]
+		}
+		line := 0
+		first := strings.TrimSpace(strings.SplitN(u.Statement, "\n", 2)[0])
+		if i := strings.Index(text, first); first != "" && i >= 0 {
+			line = strings.Count(text[:i], "\n") + 1
+		} else {
+			line = varsLine(text, name, nil)
+		}
+		what := "the variables it sets"
+		if len(u.Names) > 0 {
+			what = strings.Join(u.Names, ", ")
+		}
+		warnings = append(warnings, TTPExportWarning{
+			Line:    line,
+			Kind:    TTPExportColumnInVars,
+			Name:    name,
+			Message: fmt.Sprintf("gottp doesn't run the <vars> statement %q, which may give %s a value with column(), kept: the export changes no <vars> value, so a chain() of such a variable, in a template that extends this one, may bring the check into Python TTP, which fails it; check the statement by hand", u.Statement, what),
+		})
+	}
+	return warnings, nil
+}
+
+type chainUse struct{ name, line string }
+
+// allChains returns every chain() of a template line of cc and its child
+// templates, as firstChain finds one.
+func allChains(cc *compiler.CompiledTemplate) []chainUse {
+	var out []chainUse
+	var walk func(groups []*compiler.CompiledGroup)
+	walk = func(groups []*compiler.CompiledGroup) {
+		for _, cg := range groups {
+			for _, cp := range cg.Patterns {
+				for _, m := range varRe.FindAllStringSubmatch(cp.Original, -1) {
+					for _, part := range strings.Split(m[1], "|") {
+						c, err := call.Parse(html.UnescapeString(strings.TrimSpace(part)))
+						if err != nil || c.Name != "chain" {
+							continue
+						}
+						u := chainUse{strings.TrimSpace(part), strings.TrimSpace(cp.Original)}
+						if len(c.Strs) > 0 {
+							u.name = c.Strs[0]
+						}
+						out = append(out, u)
+					}
+				}
+			}
+			walk(cg.Groups)
+		}
+	}
+	var tmpl func(ct *compiler.CompiledTemplate)
+	tmpl = func(ct *compiler.CompiledTemplate) {
+		walk(ct.Groups)
+		for _, child := range ct.Templates {
+			tmpl(child)
+		}
+	}
+	tmpl(cc)
+	return out
 }
 
 func firstExtend(s []string) string {

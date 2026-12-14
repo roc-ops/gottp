@@ -637,16 +637,16 @@ func TestShortTagInInputBodyIsData(t *testing.T) {
 }
 
 // F2: an <output> python body value that isn't a Python literal is kept
-// as text with a warning naming the line; one with quotes or ';' that
-// don't make a literal is skipped with a warning.
+// as text with a warning naming the line. Two statements on a line, split
+// by ';', read as Python runs them, with no warning (#904).
 func TestOutputBodyNotLiteralWarns(t *testing.T) {
 	for name, c := range map[string]struct {
 		line, want, warn string
+		n                int
 	}{
 		"bare_text": {"missing = not valid python", "not valid python",
-			`<output> body line "missing = not valid python" has a value that is not a Python literal; gottp reads it as the text "not valid python"`},
-		"semicolon": {`missing = "-"; sep = ";"`, "",
-			`<output> body line "missing = \"-\"; sep = \";\"" has a value that is not a Python literal; gottp can't read it, so it skips the line`},
+			`<output> body line "missing = not valid python" has a value that is not a Python literal; gottp reads it as the text "not valid python"`, 1},
+		"semicolon": {`missing = "-"; sep = ";"`, "-", "<output> body line", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ct, err := CompileTemplate("<group name=\"g\">\nName {{ name }}\n</group>\n<output>\nformat = \"csv\"\n" + c.line + "\n</output>")
@@ -667,8 +667,8 @@ func TestOutputBodyNotLiteralWarns(t *testing.T) {
 					n++
 				}
 			}
-			if n != 1 {
-				t.Errorf("want one warning with %q, got %q", c.warn, ct.GetWarnings())
+			if n != c.n {
+				t.Errorf("want %d warnings with %q, got %q", c.n, c.warn, ct.GetWarnings())
 			}
 		})
 	}
