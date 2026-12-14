@@ -46,6 +46,7 @@ type pyNode struct {
 	start, end int
 	line       int
 	paren      bool // written in parentheses
+	parens     int  // how many parentheses wrap it, (((x))) 3
 	bytes      bool // a bytes literal
 }
 
@@ -77,6 +78,8 @@ type pyStmt struct {
 	clauses    []pyClause
 	// deep: its expressions nest deeper than gottp runs (pyMaxDepth).
 	deep bool
+	// future: a from __future__ import.
+	future bool
 }
 
 // pyClause is a clause of a compound statement: its keyword, its test
@@ -106,7 +109,38 @@ type pyParser struct {
 	unverified []pyUnverified
 	compDepth  int
 	stmtStart  int // the start of the statement being parsed
+	// depth counts the expressions being parsed, nested: past
+	// pyMaxParseDepth, parsing stops (errPyTooDeep).
+	depth int
 }
+
+// pyMaxParseDepth is how deep gottp parses nested expressions (not not
+// ..., - - ..., lambda: lambda: ..., a if b else a if b else ...).
+// Python's parser fails before this ("Parser stack overflowed", a
+// MemoryError Python TTP doesn't catch), so no body Python TTP loads
+// stops here.
+const pyMaxParseDepth = 6000
+
+// errPyTooDeep stops parsing a body nested deeper than pyMaxParseDepth.
+type errPyTooDeep struct{ line int }
+
+// PythonTooDeepError is the error of a python body whose expressions
+// nest deeper than Python's parser allows.
+type PythonTooDeepError struct{ Line int }
+
+func (e *PythonTooDeepError) Error() string {
+	return fmt.Sprintf("line %d nests deeper than Python's parser allows (Python fails with MemoryError: Parser stack overflowed)", e.Line)
+}
+
+// nest counts an expression parsed inside another; done must follow.
+func (p *pyParser) nest() {
+	p.depth++
+	if p.depth > pyMaxParseDepth {
+		panic(errPyTooDeep{p.tok().line})
+	}
+}
+
+func (p *pyParser) done() { p.depth-- }
 
 // errPyParse is a syntax error found parsing.
 type errPyParse struct{ err error }
@@ -200,6 +234,10 @@ func pyParse(src string) (stmts []*pyStmt, unverified []pyUnverified, err error)
 	p := &pyParser{src: src, toks: toks}
 	defer func() {
 		if r := recover(); r != nil {
+			if d, ok := r.(errPyTooDeep); ok {
+				stmts, unverified, err = nil, nil, &PythonTooDeepError{Line: d.line}
+				return
+			}
 			e, ok := r.(errPyParse)
 			if !ok {
 				panic(r)
@@ -214,22 +252,140 @@ func pyParse(src string) (stmts []*pyStmt, unverified []pyUnverified, err error)
 		}
 		stmts = append(stmts, p.statement(pyCtx{})...)
 	}
+	p.checkFuture(stmts)
 	for _, st := range stmts {
-		if pyStmtDepth(st) > pyMaxDepth {
-			// Python's parser and compiler fail a body nested deep enough
-			// (5967 nots, 2984 **s or lambdas: MemoryError; 9997 +s:
-			// RecursionError), by limits gottp doesn't follow: it doesn't
-			// run the statement.
+		// Python's parser and compiler fail a body nested deep enough
+		// (5967 nots, 2984 **s or lambdas, 193 (1, 2, ...) tuples:
+		// MemoryError; 9997 +s: RecursionError; 22 list comprehensions
+		// each in the one before: a crash), by limits gottp doesn't
+		// follow: it doesn't run the statement.
+		why := ""
+		frames, comps := pyStmtCost(st)
+		switch {
+		case pyStmtDepth(st) > pyMaxDepth:
+			why = fmt.Sprintf("its expressions nest more than %d deep, and gottp doesn't check how deep Python's parser allows", pyMaxDepth)
+		case frames > pyMaxFrames:
+			why = "its brackets and expressions nest deep enough that Python's parser may overflow its stack (MemoryError), which gottp doesn't check"
+		case comps >= pyMaxComps:
+			why = fmt.Sprintf("it nests %d or more list, set or dict comprehensions, which can crash Python 3.12's compiler (it does at 22)", pyMaxComps)
+		}
+		if why != "" {
 			st.deep = true
-			p.unverified = append(p.unverified, pyUnverified{line: st.line, text: strings.TrimSpace(strings.SplitN(p.src[st.start:st.end], "\n", 2)[0]), why: fmt.Sprintf("its expressions nest more than %d deep, and gottp doesn't check how deep Python's parser allows", pyMaxDepth)})
+			p.unverified = append(p.unverified, pyUnverified{line: st.line, text: strings.TrimSpace(strings.SplitN(p.src[st.start:st.end], "\n", 2)[0]), why: why})
 		}
 	}
 	return stmts, p.unverified, nil
 }
 
+// pyFutureFeatures are the names Python 3.12 takes in a from __future__
+// import (but braces).
+var pyFutureFeatures = map[string]bool{
+	"nested_scopes": true, "generators": true, "division": true,
+	"absolute_import": true, "with_statement": true, "print_function": true,
+	"unicode_literals": true, "barry_as_FLUFL": true, "generator_stop": true,
+	"annotations": true,
+}
+
+// checkFuture fails a from __future__ import that isn't at the start of
+// the body: after a docstring and other future imports only, and not in a
+// block.
+func (p *pyParser) checkFuture(stmts []*pyStmt) {
+	lead := true
+	var walk func(sts []*pyStmt, top bool)
+	walk = func(sts []*pyStmt, top bool) {
+		for k, st := range sts {
+			if st.future && !(top && lead) {
+				p.failAt(st.line, "from __future__ imports must occur at the beginning of the file")
+			}
+			if top && !st.future && !(k == 0 && st.kind == sExpr && st.value != nil && st.value.kind == nStr && !st.value.bytes) {
+				lead = false
+			}
+			for _, c := range st.clauses {
+				walk(c.body, false)
+			}
+		}
+	}
+	walk(stmts, true)
+}
+
 // pyMaxDepth is how deep a statement's expressions may nest for gottp to
 // run it (see pyParse): a third of the shallowest limit Python has.
 const pyMaxDepth = 1000
+
+// pyMaxFrames is how many of Python's parser frames (its stack holds
+// 6000) pyStmtCost may count for gottp to run a statement.
+const pyMaxFrames = 5000
+
+// pyMaxComps is how many list, set and dict comprehensions, each inside
+// the one before, Python 3.12 is sure to compile (it crashes at 22).
+const pyMaxComps = 20
+
+// pyStmtCost is, along the deepest path of st's expressions (the
+// statements in its blocks included), at least how many frames Python's
+// parser stacks, and how many list, set and dict comprehensions nest in
+// one another (Python inlines them into one scope; a generator, a
+// lambda's body and a comprehension's first iterable start a new chain).
+func pyStmtCost(st *pyStmt) (frames, comps int) {
+	var node func(n *pyNode, chain int) (int, int)
+	node = func(n *pyNode, chain int) (int, int) {
+		if n == nil {
+			return 0, chain
+		}
+		// A bracket: Python's parser takes 23 to 36 frames to reach
+		// the next one inside.
+		w := 1
+		switch {
+		case n.paren && n.parens == 0, n.kind == nList, n.kind == nSet, n.kind == nDict, n.kind == nCall, n.kind == nSubscript, n.kind == nComp:
+			w = 36
+		case n.kind == nLambda, n.kind == nBinOp && n.op == "**":
+			w = 2
+		}
+		w += 36 * n.parens
+		inner := chain
+		first := -1
+		if n.kind == nComp {
+			first = 2
+			if n.op == "dict" {
+				first = 3
+			}
+			inner = 0
+			if n.op != "gen" {
+				inner = chain + 1
+			}
+		}
+		f, c := 0, inner
+		for k, kid := range n.kids {
+			kc := inner
+			switch {
+			case k == first:
+				kc = chain
+			case n.kind == nLambda && k == len(n.kids)-1:
+				kc = 0
+			}
+			kf, kcc := node(kid, kc)
+			f, c = max(f, kf), max(c, kcc)
+		}
+		return f + w, c
+	}
+	add := func(n *pyNode, base int) {
+		nf, nc := node(n, 0)
+		frames, comps = max(frames, nf+base), max(comps, nc)
+	}
+	add(st.value, 0)
+	for _, ns := range [][]*pyNode{st.targets, st.exprs} {
+		for _, n := range ns {
+			add(n, 0)
+		}
+	}
+	for _, c := range st.clauses {
+		add(c.test, 0)
+		for _, b := range c.body {
+			bf, bc := pyStmtCost(b)
+			frames, comps = max(frames, bf+1), max(comps, bc)
+		}
+	}
+	return frames, comps
+}
 
 // pyStmtDepth is how deep st's expressions nest, the statements in its
 // blocks included.
@@ -268,7 +424,7 @@ func (p *pyParser) fieldExpr(f pyField, ctx pyCtx) bool {
 	if err != nil {
 		return false
 	}
-	sub := &pyParser{src: "(" + f.text + ")", toks: toks}
+	sub := &pyParser{src: "(" + f.text + ")", toks: toks, depth: p.depth}
 	ok := true
 	func() {
 		defer func() {
@@ -581,6 +737,7 @@ func (p *pyParser) compound(ctx pyCtx) *pyStmt {
 			p.unexpected()
 		}
 		p.p++
+		p.checkName(n.text, n.line)
 		st.bound = append(st.bound, n.text)
 		if p.isOp("[") {
 			p.p = p.indexOf(t)
@@ -600,6 +757,7 @@ func (p *pyParser) compound(ctx pyCtx) *pyStmt {
 			p.unexpected()
 		}
 		p.p++
+		p.checkName(n.text, n.line)
 		st.bound = append(st.bound, n.text)
 		if p.isOp("[") {
 			p.p = p.indexOf(t)
@@ -607,7 +765,11 @@ func (p *pyParser) compound(ctx pyCtx) *pyStmt {
 		}
 		if p.accept("(") {
 			call := &pyNode{kind: nCall}
-			p.args(ctx, call)
+			if p.args(ctx, call) {
+				// class C(x for x in y): Python's grammar has no bare
+				// generator in a class's bases.
+				p.fail("invalid syntax")
+			}
 			p.expect(")")
 			st.exprs = append(st.exprs, call.kids...)
 		}
@@ -815,6 +977,7 @@ func (p *pyParser) smallStmt(ctx pyCtx) *pyStmt {
 				if p.acceptKw("as") {
 					bound = p.plainName()
 				}
+				p.checkName(bound, t.line)
 				st.bound = append(st.bound, bound)
 				if !p.accept(",") {
 					break
@@ -830,12 +993,17 @@ func (p *pyParser) smallStmt(ctx pyCtx) *pyStmt {
 				p.p++
 			}
 			if !p.isKw("import") {
-				p.dottedName()
+				// Python takes from __future__ (relative or not) as a
+				// future statement.
+				st.future = p.dottedName() == "__future__"
 			} else if dots == 0 {
 				p.unexpected()
 			}
 			p.expectKw("import")
 			if p.accept("*") {
+				if st.future {
+					p.failAt(t.line, "future feature * is not defined")
+				}
 				if ctx.fn || ctx.class {
 					p.failAt(t.line, "import * only allowed at module level")
 				}
@@ -845,9 +1013,18 @@ func (p *pyParser) smallStmt(ctx pyCtx) *pyStmt {
 			paren := p.accept("(")
 			for {
 				name := p.plainName()
+				if st.future {
+					if name == "braces" {
+						p.failAt(t.line, "not a chance")
+					}
+					if !pyFutureFeatures[name] {
+						p.failAt(t.line, "future feature %s is not defined", name)
+					}
+				}
 				if p.acceptKw("as") {
 					name = p.plainName()
 				}
+				p.checkName(name, t.line)
 				st.bound = append(st.bound, name)
 				if !p.accept(",") {
 					break
@@ -989,7 +1166,12 @@ func (p *pyParser) checkTarget(n *pyNode, kind string) {
 	case nName:
 		p.checkName(n.name, n.line)
 		return
-	case nAttr, nSubscript:
+	case nAttr:
+		if n.name == "__debug__" && kind != "aug" && kind != "del" {
+			p.failAt(n.line, "cannot assign to __debug__")
+		}
+		return
+	case nSubscript:
 		return
 	case nTuple, nList:
 		if kind == "aug" {
@@ -1197,6 +1379,8 @@ func (p *pyParser) namedExpression(ctx pyCtx) *pyNode {
 }
 
 func (p *pyParser) expression(ctx pyCtx) *pyNode {
+	p.nest()
+	defer p.done()
 	if p.isKw("lambda") {
 		return p.lambda(ctx)
 	}
@@ -1250,6 +1434,8 @@ func (p *pyParser) conjunction(ctx pyCtx) *pyNode {
 }
 
 func (p *pyParser) inversion(ctx pyCtx) *pyNode {
+	p.nest()
+	defer p.done()
 	if p.isKw("not") {
 		t := p.tok()
 		p.p++
@@ -1354,6 +1540,8 @@ func (p *pyParser) term(ctx pyCtx) *pyNode {
 }
 
 func (p *pyParser) factor(ctx pyCtx) *pyNode {
+	p.nest()
+	defer p.done()
 	t := p.tok()
 	if t.kind == tkOp && (t.text == "-" || t.text == "+" || t.text == "~") {
 		p.p++
@@ -1405,8 +1593,9 @@ func (p *pyParser) primary(ctx pyCtx) *pyNode {
 	}
 }
 
-// args parses a call's arguments into call.kids (after the callee).
-func (p *pyParser) args(ctx pyCtx, call *pyNode) {
+// args parses a call's arguments into call.kids (after the callee). It
+// tells whether they hold a generator expression without parentheses.
+func (p *pyParser) args(ctx pyCtx, call *pyNode) bool {
 	keywords := map[string]bool{}
 	sawKeyword, sawDStar := false, false
 	count := 0
@@ -1443,7 +1632,7 @@ func (p *pyParser) args(ctx pyCtx, call *pyNode) {
 		default:
 			v := p.namedExpression(ctx)
 			if p.isKw("for") || p.isKw("async") {
-				v = p.comprehension(ctx, nComp, v, nil)
+				v = p.comprehension(ctx, "gen", v, nil)
 				genexp = true
 			} else if p.isOp("=") {
 				p.failAt(t.line, "expression cannot contain assignment, perhaps you meant \"==\"?")
@@ -1460,10 +1649,15 @@ func (p *pyParser) args(ctx pyCtx, call *pyNode) {
 		if !p.accept(",") {
 			break
 		}
+		if genexp && p.isOp(")") {
+			// f(x for x in y,)
+			count++
+		}
 	}
 	if genexp && count > 1 {
 		p.fail("Generator expression must be parenthesized")
 	}
+	return genexp
 }
 
 // slices parses a subscript's slices.
@@ -1513,9 +1707,10 @@ func (p *pyParser) slice(ctx pyCtx) *pyNode {
 }
 
 // comprehension parses a comprehension's for and if clauses after its
-// element (and value, for a dict).
-func (p *pyParser) comprehension(ctx pyCtx, kind pyNodeKind, elt, value *pyNode) *pyNode {
-	n := &pyNode{kind: nComp, kids: []*pyNode{elt}, start: elt.start, line: elt.line}
+// element (and value, for a dict). Its op is its kind: list, set, dict or
+// gen (a generator expression).
+func (p *pyParser) comprehension(ctx pyCtx, op string, elt, value *pyNode) *pyNode {
+	n := &pyNode{kind: nComp, op: op, kids: []*pyNode{elt}, start: elt.start, line: elt.line}
 	if value != nil {
 		n.kids = append(n.kids, value)
 	}
@@ -1524,6 +1719,7 @@ func (p *pyParser) comprehension(ctx pyCtx, kind pyNodeKind, elt, value *pyNode)
 	}
 	p.compDepth++
 	defer func() { p.compDepth-- }()
+	var targets, iters, ifs []*pyNode
 	for p.isKw("for") || p.isKw("async") {
 		if p.isKw("async") {
 			// Python allows it in an async function only (and in some
@@ -1539,14 +1735,74 @@ func (p *pyParser) comprehension(ctx pyCtx, kind pyNodeKind, elt, value *pyNode)
 		target := p.starTargets(ctx)
 		p.checkTarget(target, "for")
 		n.kids = append(n.kids, target)
+		targets = append(targets, target)
 		p.expectKw("in")
-		n.kids = append(n.kids, p.disjunction(ctx))
+		iter := p.disjunction(ctx)
+		n.kids = append(n.kids, iter)
+		iters = append(iters, iter)
 		for p.acceptKw("if") {
-			n.kids = append(n.kids, p.disjunction(ctx))
+			cond := p.disjunction(ctx)
+			n.kids = append(n.kids, cond)
+			ifs = append(ifs, cond)
 		}
 	}
+	p.checkCompWalrus(ctx, elt, value, targets, iters, ifs)
 	n.end = p.lastEnd()
 	return n
+}
+
+// checkCompWalrus fails a := in a comprehension where Python's compile
+// does: in an iterable (even in a lambda there), rebinding an iteration
+// variable (in this comprehension or one it holds), or in a class body.
+// A lambda's body is its own scope for the last two.
+func (p *pyParser) checkCompWalrus(ctx pyCtx, elt, value *pyNode, targets, iters, ifs []*pyNode) {
+	for _, it := range iters {
+		pyWalkNamed(it, true, func(w *pyNode) {
+			p.failAt(w.line, "assignment expression cannot be used in a comprehension iterable expression")
+		})
+	}
+	vars := map[string]bool{}
+	var bind func(t *pyNode)
+	bind = func(t *pyNode) {
+		if t.kind == nName {
+			vars[t.name] = true
+		}
+		for _, k := range t.kids {
+			bind(k)
+		}
+	}
+	for _, t := range targets {
+		bind(t)
+	}
+	check := func(w *pyNode) {
+		if vars[w.name] {
+			p.failAt(w.line, "assignment expression cannot rebind comprehension iteration variable '%s'", w.name)
+		}
+		if ctx.class {
+			p.failAt(w.line, "assignment expression within a comprehension cannot be used in a class body")
+		}
+	}
+	for _, e := range append([]*pyNode{elt, value}, ifs...) {
+		pyWalkNamed(e, false, check)
+	}
+}
+
+// pyWalkNamed calls f on each := in n, in a lambda's body only when
+// lambdas is set.
+func pyWalkNamed(n *pyNode, lambdas bool, f func(*pyNode)) {
+	if n == nil {
+		return
+	}
+	if n.kind == nNamed {
+		f(n)
+	}
+	kids := n.kids
+	if n.kind == nLambda && !lambdas && len(kids) > 0 {
+		kids = kids[:len(kids)-1]
+	}
+	for _, k := range kids {
+		pyWalkNamed(k, lambdas, f)
+	}
 }
 
 func (p *pyParser) atom(ctx pyCtx) *pyNode {
@@ -1639,7 +1895,7 @@ func (p *pyParser) parenAtom(ctx pyCtx) *pyNode {
 	}
 	first := p.starNamed(ctx)
 	if p.isKw("for") || p.isKw("async") {
-		n := p.comprehension(ctx, nComp, first, nil)
+		n := p.comprehension(ctx, "gen", first, nil)
 		p.expect(")")
 		n.start, n.end, n.paren = t.start, p.lastEnd(), true
 		return n
@@ -1651,6 +1907,7 @@ func (p *pyParser) parenAtom(ctx pyCtx) *pyNode {
 		}
 		inner := *first
 		inner.paren = true
+		inner.parens++
 		inner.start, inner.end = t.start, p.lastEnd()
 		return &inner
 	}
@@ -1675,7 +1932,7 @@ func (p *pyParser) listAtom(ctx pyCtx) *pyNode {
 	}
 	first := p.starNamed(ctx)
 	if p.isKw("for") || p.isKw("async") {
-		c := p.comprehension(ctx, nComp, first, nil)
+		c := p.comprehension(ctx, "list", first, nil)
 		p.expect("]")
 		c.start, c.end = t.start, p.lastEnd()
 		return c
@@ -1703,13 +1960,17 @@ func (p *pyParser) dictAtom(ctx pyCtx) *pyNode {
 		n = &pyNode{kind: nDict, start: t.start, line: t.line}
 	} else {
 		first := p.starNamed(ctx)
+		if p.isOp(":") && first.kind == nNamed && !first.paren {
+			// {a := 1: 2}
+			p.fail("invalid syntax")
+		}
 		if p.accept(":") {
 			if first.kind == nStarred {
 				p.failAt(first.line, "cannot use a starred expression in a dictionary value")
 			}
 			v := p.expression(ctx)
 			if p.isKw("for") || p.isKw("async") {
-				c := p.comprehension(ctx, nComp, first, v)
+				c := p.comprehension(ctx, "dict", first, v)
 				p.expect("}")
 				c.start, c.end = t.start, p.lastEnd()
 				return c
@@ -1722,7 +1983,7 @@ func (p *pyParser) dictAtom(ctx pyCtx) *pyNode {
 			}
 		} else {
 			if p.isKw("for") || p.isKw("async") {
-				c := p.comprehension(ctx, nComp, first, nil)
+				c := p.comprehension(ctx, "set", first, nil)
 				p.expect("}")
 				c.start, c.end = t.start, p.lastEnd()
 				return c

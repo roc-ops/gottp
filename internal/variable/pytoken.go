@@ -3,6 +3,7 @@ package variable
 import (
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
@@ -230,7 +231,13 @@ func pyTokenize(src string) ([]pyTok, error) {
 			}
 			tok := pyTok{kind: tkName, text: word, start: i, end: end, line: line}
 			if !pyASCII(word) {
-				// Python reads a name as its NFKC form.
+				// Python takes a name's characters only from XID_Start and
+				// XID_Continue, and reads it as its NFKC form.
+				for k, r := range word {
+					if !pyXID(r, k == 0) {
+						return nil, pySyntaxErr(line, "invalid character '%c' (U+%04X)", r, r)
+					}
+				}
 				tok.text, tok.uni = norm.NFKC.String(word), true
 			}
 			toks = append(toks, tok)
@@ -255,6 +262,9 @@ func pyTokenize(src string) ([]pyTok, error) {
 		}
 		switch op {
 		case "(", "[", "{":
+			if len(brackets) >= pyMaxBrackets {
+				return nil, pySyntaxErr(line, "too many nested parentheses")
+			}
 			brackets = append(brackets, op[0])
 			bracketLine = append(bracketLine, line)
 		case ")", "]", "}":
@@ -419,6 +429,16 @@ func pyScanNumber(src string, i, line int) (int, error) {
 // before it) and returns its token (start at the quote; the caller sets
 // it to the prefix's start).
 func pyScanString(src string, i int, prefix string, line int) (pyTok, error) {
+	return pyScanStringIn(src, i, prefix, line, 0)
+}
+
+// pyMaxFStrings is how deep f-strings may nest in Python 3.12
+// (MAXFSTRINGLEVEL): the 150th is "too many nested f-strings".
+const pyMaxFStrings = 150
+
+// pyScanStringIn is pyScanString for a string nested in fstrings
+// f-strings' replacement fields.
+func pyScanStringIn(src string, i int, prefix string, line, fstrings int) (pyTok, error) {
 	lp := strings.ToLower(prefix)
 	raw := strings.Contains(lp, "r")
 	isBytes := strings.Contains(lp, "b")
@@ -434,7 +454,10 @@ func pyScanString(src string, i int, prefix string, line int) (pyTok, error) {
 	bodyStart := j
 	curLine := line
 	if isF {
-		end, fields, err := pyScanFString(src, j, quote, raw, &curLine)
+		if fstrings+1 >= pyMaxFStrings {
+			return t, pySyntaxErr(line, "too many nested f-strings")
+		}
+		end, fields, err := pyScanFString(src, j, quote, raw, &curLine, fstrings+1)
 		if err != nil {
 			return t, err
 		}
@@ -555,7 +578,7 @@ func pyCheckEscapes(body string, isBytes bool, line int, t *pyTok) error {
 // quote, as Python 3.12 does: a replacement field's expression may hold
 // strings with the same quote, and brackets. It returns the end (after
 // the quote) and the fields' expressions.
-func pyScanFString(src string, j int, quote string, raw bool, line *int) (int, []pyField, error) {
+func pyScanFString(src string, j int, quote string, raw bool, line *int, fstrings int) (int, []pyField, error) {
 	n := len(src)
 	startLine := *line
 	var fields []pyField
@@ -578,10 +601,9 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int) (int, [
 				*line++
 				j++
 			case c == '"' || c == '\'':
-				if strings.HasPrefix(src[j:], quote) && depth == 0 {
-					return 0, pySyntaxErr(startLine, "f-string: expecting '}'")
-				}
-				t, err := pyScanString(src, j, "", *line)
+				// A quote in a field starts a string, its own quote too
+				// (PEP 701: f"{"a"}").
+				t, err := pyScanStringIn(src, j, "", *line, fstrings)
 				if err != nil {
 					return 0, err
 				}
@@ -590,7 +612,7 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int) (int, [
 			case IdentStartAt(src, j):
 				e := IdentEnd(src, j)
 				if e < n && (src[e] == '"' || src[e] == '\'') && pyValidPrefix(src[j:e]) {
-					t, err := pyScanString(src, e, src[j:e], *line)
+					t, err := pyScanStringIn(src, e, src[j:e], *line, fstrings)
 					if err != nil {
 						return 0, err
 					}
@@ -746,9 +768,38 @@ func pyScanFString(src string, j int, quote string, raw bool, line *int) (int, [
 // the module's included (MAXINDENT).
 const pyMaxIndent = 100
 
+// pyMaxBrackets is how deep brackets may nest in Python 3.12 (MAXLEVEL).
+const pyMaxBrackets = 200
+
 func pyASCII(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// pyXID reports whether r is in XID_Start (start) or XID_Continue, the
+// characters Python takes for a name: ID_Start (ID_Continue) characters
+// whose NFKC form is a name's start (a name's characters), so a name's
+// NFKC form is a name too. U+037A, U+309B and U+0E33 (at the start) are
+// letters, or Other_ID_Start, that aren't.
+func pyXID(r rune, start bool) bool {
+	id := func(r rune, start bool) bool {
+		if unicode.In(r, unicode.Pattern_Syntax, unicode.Pattern_White_Space) {
+			return false
+		}
+		if start {
+			return IsIdentStartRune(r)
+		}
+		return IsIdentRune(r)
+	}
+	if !id(r, start) {
+		return false
+	}
+	for k, n := range norm.NFKC.String(string(r)) {
+		if !id(n, start && k == 0) {
 			return false
 		}
 	}

@@ -165,6 +165,15 @@ func (l *Loader) loadTag(body string, included []string, format, key string) (ma
 func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
 	src := pyNormalize(data)
 	stmts, unverified, err := pyParse(src)
+	var deep *PythonTooDeepError
+	if errors.As(err, &deep) {
+		// Python TTP fails (a MemoryError it doesn't catch); gottp
+		// loads nothing, and the body may set any variable.
+		l.Warnings = append(l.Warnings, fmt.Sprintf("<vars> %s, so gottp can't read the text and loads nothing from it; Python TTP fails on it", deep))
+		in, _ := l.runPython(src, nil)
+		in.skipText(shorten(strings.TrimSpace(src), 60), nil, true)
+		return map[string]interface{}{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
