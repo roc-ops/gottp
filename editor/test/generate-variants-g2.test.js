@@ -54,16 +54,19 @@ const tags = sample('tags', [
     'other-tag                  other tag',
 ]);
 
-test('a one-word row between rows under a header leaves the table whole, and is a literal line of its own (#593)', withEngine(async (t, bridge) => {
+test('a one-word row between rows under a header leaves the table whole, and is a record of its own (#593, #917)', withEngine(async (t, bridge) => {
     const tpl = gc.heuristicTemplate([tags]);
     const r = await gc.checkCandidate(bridge, { samples: [tags] }, tpl, { generator: 'heuristic' });
     assert.ok(r.gate1.passed, `gate 1: ${JSON.stringify(r.gate1.failures)}\n${tpl}`);
     // One table: no second group named from a value, no exclude() of a value.
     assert.deepEqual(groupNames(tpl), ['info', 'tag_names*'], tpl);
     assert.doesNotMatch(tpl, /exclude\(/, tpl);
-    // The one-word row is the void group's literal text, as on base: no
-    // line of the table reads a lone word.
-    assert.match(tpl, /^TG_Two \{\{ _start_ \}\}$/m, tpl);
+    // The one-word row is no void literal (#917 item 1: the sample's row
+    // had no record): base's value line reads it, outside the table, as
+    // it reads the one-word rows of a table that starts with one (#875).
+    // No line of the table reads a lone word.
+    assert.doesNotMatch(tpl, /^TG_Two \{\{ _start_ \}\}$/m, tpl);
+    assert.deepEqual(records(r.samples[0].output, 'value').map(x => x.value), ['TG_Two'], tpl);
     const recs = records(r.samples[0].output, 'tag_name');
     assert.deepEqual(recs.map(x => [x.tag_name, x.description || '']), [
         ['TG_One', 'TG_One'],
@@ -72,7 +75,7 @@ test('a one-word row between rows under a header leaves the table whole, and is 
     ], tpl);
 }));
 
-test('a template made with a one-word row reads no unseen one-word line: gate 1 fails on it (#593 review)', withEngine(async (t, bridge) => {
+test('a template made with a one-word row reads an unseen one-word line as a value of its own, never as a row of the table nor in silence (#593 review, #917)', withEngine(async (t, bridge) => {
     const seen = sample('seen', [
         'Port      Status    Vlan',
         '--------  --------  ----',
@@ -82,15 +85,19 @@ test('a template made with a one-word row reads no unseen one-word line: gate 1 
         'Gi0/4     up        40',
     ]);
     const tpl = gc.heuristicTemplate([seen]);
-    for (const lines of [
-        ['Port      Status    Vlan', '--------  --------  ----', 'Gi0/5     up        50', 'Po1', 'Gi0/6     up        60'],
-        ['Port      Status    Vlan', '--------  --------  ----', 'Gi0/5     up        50', 'Gi0/6     up        60', 'Te1/1'],
+    // (Before #917 the row was a void line of its text, and TTP's \d+ in
+    // that literal ate an unseen row of its shape in silence, "Gi0/9";
+    // one of another shape, "Po1", was unmatched. Now each is a value.)
+    for (const [lines, one] of [
+        [['Port      Status    Vlan', '--------  --------  ----', 'Gi0/5     up        50', 'Po1', 'Gi0/6     up        60'], 'Po1'],
+        [['Port      Status    Vlan', '--------  --------  ----', 'Gi0/5     up        50', 'Gi0/9', 'Gi0/6     up        60'], 'Gi0/9'],
     ]) {
         const unseen = sample('unseen', lines);
         const r = await gc.checkCandidate(bridge, { samples: [unseen] }, tpl, { generator: 'heuristic' });
-        assert.ok(!r.gate1.passed, `an unseen one-word line read in silence: ${JSON.stringify(r.samples[0].output)}\n${tpl}`);
         const ports = records(r.samples[0].output, 'port').map(x => x.port);
-        assert.ok(!ports.includes('Po1') && !ports.includes('Te1/1'), `${ports}\n${tpl}`);
+        assert.deepEqual(ports, ['Gi0/5', 'Gi0/6'], `${JSON.stringify(r.samples[0].output)}\n${tpl}`);
+        const values = records(r.samples[0].output, 'value').map(x => x.value);
+        assert.ok(values.includes(one) || !r.gate1.passed, `${one} read in silence: ${JSON.stringify(r.samples[0].output)}\n${tpl}`);
     }
 }));
 
