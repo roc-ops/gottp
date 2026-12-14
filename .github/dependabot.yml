@@ -16,6 +16,33 @@ updates:
     open-pull-requests-limit: 5
     ignore:
       - dependency-name: github.com/roc-ops/gottp
+      # These versions need Go 1.26, which the root module (Go 1.24) and
+      # cmd/gottp (Go 1.25) don't require yet, so an update would raise
+      # their go version and the grouped pull request would fail CI. Remove
+      # these ignores once the root module moves to Go 1.26 (the owner's
+      # call). Updates that need Go 1.25 still come, and raise the root
+      # module's go version: that pull request shows it in go.mod.
+      - dependency-name: github.com/xuri/excelize/v2
+        versions: [">= 2.11.1"]
+      - dependency-name: golang.org/x/text
+        versions: [">= 0.42.0"]
+      - dependency-name: golang.org/x/crypto
+        versions: [">= 0.56.0"]
+      - dependency-name: golang.org/x/net
+        versions: [">= 0.59.0"]
+      - dependency-name: golang.org/x/sys
+        versions: [">= 0.48.0"]
+      - dependency-name: golang.org/x/sync
+        versions: [">= 0.23.0"]
+      - dependency-name: golang.org/x/oauth2
+        versions: [">= 0.37.0"]
+      - dependency-name: golang.org/x/time
+        versions: [">= 0.16.0"]
+      # Untagged: commits from these dates on need Go 1.26.
+      - dependency-name: github.com/dop251/goja
+        versions: [">= 0.0.0-20261010000000-000000000000"]
+      - dependency-name: github.com/google/pprof
+        versions: [">= 0.0.0-20261006000000-000000000000"]
     groups:
       go-modules:
         patterns: ["*"]

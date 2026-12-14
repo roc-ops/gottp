@@ -123,9 +123,9 @@ The release workflow runs as a dry run (archives as a workflow artifact, no rele
 
 ### Security checks
 
-- `.github/workflows/govulncheck.yml` runs [govulncheck](https://go.dev/doc/security/vuln/) on the root module and `cmd/gottp` on each pull request, on `main` and weekly. A known vulnerability the code calls fails it, unless `.github/govulncheck-allow.txt` lists it with the reason. Run it locally with `govulncheck` on your `PATH`, from the module's folder: `.github/scripts/govulncheck.sh` (`GOWORK=off` for the root module).
+- `.github/workflows/govulncheck.yml` runs [govulncheck](https://go.dev/doc/security/vuln/) on the root module and `cmd/gottp` on each pull request, on `main` and weekly. A known vulnerability the code calls fails it, unless `.github/govulncheck-allow.txt` lists it for that module with the reason. Run it locally with `govulncheck` on your `PATH`, from the module's folder: `.github/scripts/govulncheck.sh` (`GOWORK=off` for the root module).
 - `.github/workflows/codeql.yml` runs CodeQL on the Go code and the editor's JavaScript; its findings are the repository's code scanning alerts.
-- Dependabot (`.github/dependabot.yml`) opens a weekly pull request into `main` for each of Go modules (root and `cmd/gottp`) and GitHub Actions, the updates grouped. It leaves `cmd/gottp`'s requirement on `github.com/roc-ops/gottp` to the release. An update that raises a module's `go` version is the owner's call.
+- Dependabot (`.github/dependabot.yml`) opens a weekly pull request into `main` for each of Go modules (root and `cmd/gottp`) and GitHub Actions, the updates grouped. It leaves `cmd/gottp`'s requirement on `github.com/roc-ops/gottp` to the release, and ignores the versions that need Go 1.26 (listed in the file) until the root module moves to Go 1.26: remove those ignores then. An update that raises a module's `go` version (Go 1.25 for the root module) is the owner's call.
 
 ### Comparison Tests
 
