@@ -124,14 +124,16 @@ func isListKey(list *yang.Entry, name string) bool {
 // holds it as a field. A must over the record then doesn't take an
 // optional leaf it lacks as absent, since the record isn't the output's
 // node: a must reading the held value would be decided from a value the
-// output doesn't hold (r951b). A key of the list the record is an entry
-// of doesn't count: the output holds it as the entry's key leaf.
-func (w *walker) notePathValues(item int, rec map[string]interface{}, entry *yang.Entry) {
+// output doesn't hold (r951b). A variable that fills the bound list's own
+// key segment and is named as that key leaf (PathKeys) doesn't count: the
+// output holds it as the entry's key leaf. One named as a key but sitting
+// elsewhere in the path (top.{{ k }}.entk) does (r951c).
+func (w *walker) notePathValues(item int, rec map[string]interface{}) {
 	if w.pathVar == nil && w.heldPath == nil {
 		return
 	}
 	for name := range rec {
-		if entry != nil && entry.IsList() && isListKey(entry, name) {
+		if w.ownKeyVar(name) {
 			continue
 		}
 		held := w.pathVar != nil && w.pathVar(rec, name)
@@ -146,4 +148,15 @@ func (w *walker) notePathValues(item int, rec map[string]interface{}, entry *yan
 			return
 		}
 	}
+}
+
+// ownKeyVar reports whether the path variable name fills the bound list's
+// own key segment, the key leaf being called name (PathKeys).
+func (w *walker) ownKeyVar(name string) bool {
+	for _, pk := range w.pathKeys[name] {
+		if pk.Own && pk.Leaf != nil && pk.Leaf.Name == name {
+			return true
+		}
+	}
+	return false
 }

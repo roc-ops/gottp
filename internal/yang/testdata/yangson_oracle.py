@@ -40,18 +40,32 @@ def expire(signum, frame):
 
 limit = int(os.environ.get("YANGSON_ORACLE_TIMEOUT", "30"))
 signal.signal(signal.SIGALRM, expire)
-for doc in docs:
-    signal.alarm(limit)
+
+
+def check(doc):
     try:
         dm.from_raw(doc).validate(ValidationScope.all, ContentType.all)
-        print("valid")
+        return "valid"
     except Timeout:
-        print("timeout: yangson didn't finish within %ds" % limit)
+        raise
+    except Exception as e:  # yangson's SchemaError, SemanticError, RawDataError, ...
+        return "invalid: %s: %s" % (type(e).__name__, str(e).replace("\n", " "))
+
+
+for doc in docs:
+    # One guarded place: an alarm anywhere in check, its handlers
+    # included, is a timeout, and the verdict is printed once, after the
+    # alarm is off, so one document never gives two lines.
+    try:
+        signal.alarm(limit)
+        verdict = check(doc)
+    except Timeout:
+        verdict = "timeout: yangson didn't finish within %ds" % limit
+    finally:
+        signal.alarm(0)
+    if verdict.startswith("timeout:"):
         # The interrupted validation may leave the model's state half
         # built: the next document gets a fresh one.
         dm = DataModel(json.dumps(library), [moddir])
-    except Exception as e:  # yangson's SchemaError, SemanticError, RawDataError, ...
-        print("invalid: %s: %s" % (type(e).__name__, str(e).replace("\n", " ")))
-    finally:
-        signal.alarm(0)
+    print(verdict)
     sys.stdout.flush()

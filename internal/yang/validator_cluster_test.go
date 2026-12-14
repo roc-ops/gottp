@@ -490,6 +490,24 @@ func TestFeaturesSupported(t *testing.T) {
 	}
 }
 
+// yangsonHangs holds the cluster cases whose documents yangson 1.6.7
+// doesn't finish validating (TestYangsonOracle).
+var yangsonHangs = map[string]bool{
+	"absent np container":             true,
+	"np container from a grouping":    true,
+	"config false np container":       true,
+	"container with a true when":      true,
+	"uses with a true when":           true,
+	"active case's np container":      true,
+	"list under min-elements, absent": true,
+}
+
+// yangsonTimedOut reports whether the oracle's verdict line is a timeout
+// (yangson_oracle.py): no verdict, never an agreement.
+func yangsonTimedOut(line string) bool {
+	return strings.HasPrefix(line, "timeout:")
+}
+
 // TestYangsonOracle checks the cases' verdicts against yangson. Set
 // GOTTP_YANGSON_PYTHON to a Python with yangson (1.6.7) installed.
 func TestYangsonOracle(t *testing.T) {
@@ -520,13 +538,20 @@ func TestYangsonOracle(t *testing.T) {
 		t.Fatalf("yangson gave %d verdicts for %d cases:\n%s", len(lines), len(clusterCases), out)
 	}
 	for i, c := range clusterCases {
-		if c.gottpOnly != "" {
+		if yangsonTimedOut(lines[i]) {
+			// yangson 1.6.7 doesn't finish on the seven documents
+			// yangsonHangs names (absent np container, np container from
+			// a grouping, config false np container, container with a true
+			// when, uses with a true when, active case's np container,
+			// list under min-elements, absent), each in a fresh process
+			// too, on base as well; the oracle gives up on them. Any other
+			// timeout is a lost verdict.
+			if !yangsonHangs[c.name] {
+				t.Errorf("%s: no yangson verdict: %s", c.name, lines[i])
+			}
 			continue
 		}
-		if strings.HasPrefix(lines[i], "timeout:") {
-			// yangson hangs on some documents (the np container from an
-			// augment, on base too); the oracle gives up on them.
-			t.Logf("%s: no yangson verdict: %s", c.name, lines[i])
+		if c.gottpOnly != "" {
 			continue
 		}
 		yangsonValid := lines[i] == "valid"
@@ -723,7 +748,14 @@ func TestEntryCountsYangsonOracle(t *testing.T) {
 		t.Fatalf("yangson oracle: %v\n%s", err, out)
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("yangson gave %d verdicts for 4 documents:\n%s", len(lines), out)
+	}
 	for n := 1; n <= 4; n++ {
+		if yangsonTimedOut(lines[n-1]) {
+			t.Errorf("%d entries: no yangson verdict: %s", n, lines[n-1])
+			continue
+		}
 		if valid, want := lines[n-1] == "valid", n >= 2 && n <= 3; valid != want {
 			t.Errorf("%d entries: yangson says %s, want valid=%v", n, lines[n-1], want)
 		}

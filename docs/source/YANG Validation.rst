@@ -301,34 +301,38 @@ under one is required there.
 must
 ~~~~
 
-A ``must`` (RFC 7950 7.5.3) on a data node, its own or one a ``refine`` adds,
-is evaluated with the node as the context node, on each data node of the
-record it is on: each list entry and leaf-list element, a leaf's value, a
-container, and the record itself when the node the ``yang`` path names has
-one. It is evaluated by the same XPath evaluator as a ``when``, so it is true,
-false or unknown in the same cases. False is an error, with the statement's
-``error-message`` when it has one; unknown is a warning that the ``must``
-isn't checked (``Field 'hi' has must ". >= ../lo", which gottp can't decide
-here (...), so it isn't checked``), typically for a ``must`` that reads a
-node the record doesn't hold. An optional leaf the record doesn't hold, or a
-non-presence container holding only such leaves, is absent, an empty
-node-set, so ``not(ds/node) or ds/node = us/node`` is decided when neither
-leaf is there (#931). It stays unknown when the record holds only part of
-its data, when another group of the template saves at the record's node or
-below it (a ``_`` segment is skipped, so a parent saves into its ``_``
-child's node, and an unnamed child into its parent's), when the record
-holds a path value (``a`` in ``top.{{ a }}``, which the output holds as a
-key rather than a leaf), when several inputs merge into one ``per_template`` result,
-or when an ``<output>`` has a macro or functions, which may change the
-results after they are validated,
-and for a mandatory leaf, a key, a leaf with a default, a leaf-list, a
-list, a presence container and a node above the record. This is yangson's check (``validate_yangson``
-checks the same statements on the same nodes), except that gottp reports
-every false ``must``, where yangson stops at the first, and warns where it
-can't decide over a record, where yangson, which sees a whole instance and
-supplies defaults, decides. A ``must`` a ``deviation`` adds, replaces or
-deletes is not applied; a warning says the node's ``must`` statements aren't
-checked.
+A ``must`` (RFC 7950 7.5.3) on a data node, its own or one a ``refine``
+adds, is evaluated with the node as the context node, on each data node of
+the record it is on: each list entry and leaf-list element, a leaf's value,
+a container, and the record itself when the node the ``yang`` path names has
+one. It is evaluated by the same XPath evaluator as a ``when``, so it is
+true, false or unknown in the same cases. False is an error, with the
+statement's ``error-message`` when it has one; unknown is a warning that the
+``must`` isn't checked (``Field 'hi' has must ". >= ../lo", which gottp
+can't decide here (...), so it isn't checked``), typically for a ``must``
+that reads a node the record doesn't hold. An optional leaf the record
+doesn't hold, or a non-presence container holding only such leaves, is
+absent, an empty node-set, so ``not(ds/node) or ds/node = us/node`` is
+decided when neither leaf is there (#931). A missing leaf isn't taken as
+absent, so a ``must`` that needs it stays unknown (one the held data decides
+on its own is still decided), when the record holds only part of its data,
+when another group of the template saves at the record's node or below it (a
+``_`` segment is skipped, so a parent saves into its ``_`` child's node, and
+an unnamed child into its parent's), when the record holds a path value
+(``a`` in ``top.{{ a }}``, which the output holds as a key rather than a
+leaf; a variable filling the bound list's own key segment and named as the
+key, ``k`` in ``top.ent.{{ k }}``, is the key leaf and doesn't count; #956
+tracks the remaining cases), when the group itemizes its records, when
+several inputs merge into one ``per_template`` result, or when an
+``<output>`` has a macro or functions, which may change the results after
+they are validated, and for a mandatory leaf, a key, a leaf with a default,
+a leaf-list, a list, a presence container and a node above the record. This
+is yangson's check (``validate_yangson`` checks the same statements on the
+same nodes), except that gottp reports every false ``must``, where yangson
+stops at the first, and warns where it can't decide over a record, where
+yangson, which sees a whole instance and supplies defaults, decides. A
+``must`` a ``deviation`` adds, replaces or deletes is not applied; a warning
+says the node's ``must`` statements aren't checked.
 
 List keys and unique
 ~~~~~~~~~~~~~~~~~~~~

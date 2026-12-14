@@ -195,6 +195,10 @@ func TestMustAbsentYangsonOracle(t *testing.T) {
 		t.Fatalf("yangson gave %d verdicts for %d cases:\n%s", len(lines), len(absentCases), out)
 	}
 	for i, c := range absentCases {
+		if yangsonTimedOut(lines[i]) {
+			t.Errorf("%s: no yangson verdict: %s", c.name, lines[i])
+			continue
+		}
 		if len(c.undecided) > 0 {
 			continue // gottp claims no verdict
 		}

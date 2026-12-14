@@ -77,7 +77,11 @@ const mxMod = `module mx { yang-version 1.1; namespace "urn:mx"; prefix mx;
     container sys { must "boolean(a) = boolean(b)" { error-message "a and b or neither"; }
       leaf a { type string; } leaf b { type string; } }
     list ent { key k; must "boolean(a) = boolean(b)" { error-message "a and b or neither"; }
-      leaf k { type string; } leaf a { type string; } leaf b { type string; } } } }`
+      leaf k { type string; } leaf a { type string; } leaf b { type string; } }
+    container wrap { list entk { key k;
+      must "boolean(k) = boolean(b)" { error-message "KB"; }
+      must "not(k = 'wrap') or b" { error-message "KW"; }
+      leaf k { type string; } leaf a { type string; } leaf b { type string; } } } } }`
 
 func TestYANGMustAbsentSharedNode(t *testing.T) {
 	mods := map[string]string{"mx": mxMod}
@@ -168,6 +172,31 @@ ea {{ k }} {{ a }}
 ea {{ k }} {{ a }}
 </group>`, one("ea e1 x\n"), []string{"List key 'k' is 'e1', but the path segment 'x' keys this entry in the output",
 			`The record (mx:top/ent) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		// A variable named as the list's key but filling a container's
+		// segment isn't in the output (r951c M1): output
+		// {"top":{"wrap":{"entk":[{"a":"x"}]}}}.
+		{"a key-named variable in a container's segment", `<group name="top.{{ k }}.entk*" yang="mx:top/wrap/entk">
+ea {{ k }} {{ a }}
+</group>`, one("ea wrap x\n"), []string{
+			`The record (mx:top/wrap/entk) has must "boolean(k) = boolean(b)", which gottp can't decide here`,
+			`The record (mx:top/wrap/entk) has must "not(k = 'wrap') or b", which gottp can't decide here`}},
+		// The same variable fills the list's own key segment too: the
+		// output keys the entry by it, so it holds k ("wrap"), and
+		// yangson rejects {"top":{"wrap":{"entk":[{"k":"wrap","a":"x"}]}}}
+		// on both musts.
+		{"a key-named variable in a container's segment and the key's", `<group name="top.{{ k }}.entk.{{ k }}" yang="mx:top/wrap/entk">
+ea {{ k }} {{ a }}
+</group>`, one("ea wrap x\n"), []string{`fails must "boolean(k) = boolean(b)": KB`, `fails must "not(k = 'wrap') or b": KW`}},
+		// An itemized record isn't an instance of the node (r951c S3).
+		{"an itemizing group, path value", `<group name="top.{{ a }}" yang="mx:top/sys" itemize="a">
+aa {{ a }}
+</group>`, one("aa sys\n"), []string{"Field 'sys' entry [0] has a string, expected an object",
+			"Field 'sys' is a container, which holds one instance, but its value is a list of 1 entry",
+			`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`,
+			`Field 'sys' has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		{"an itemizing group", `<group name="top.sys" yang="mx:top/sys" itemize="a">
+aa {{ a }}
+</group>`, one("aa sys\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
 		// Known limit, as on base: output {"top":{"sys":{"b":"y"}}}
 		// breaks the must (yangson), but the record holds a and b, so
 		// gottp finds nothing. Pinned so a change shows up here.
@@ -196,7 +225,7 @@ aa {{ a | _start_ }}
 			got := govFindingsIn(t, tc.tpl, tc.in, mods)
 			bad := len(got) != len(tc.want)
 			for i, g := range got {
-				bad = bad || i < len(tc.want) && !strings.Contains(g, tc.want[i]) || strings.Contains(g, "fails must") && len(tc.want) != 1
+				bad = bad || i < len(tc.want) && !strings.Contains(g, tc.want[i]) || strings.Contains(g, "fails must") && !strings.Contains(tc.want[i], "fails must")
 			}
 			if bad {
 				t.Errorf("findings:\n  %s\nwant, in order:\n  %s", strings.Join(got, "\n  "), strings.Join(tc.want, "\n  "))

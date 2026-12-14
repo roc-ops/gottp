@@ -211,12 +211,25 @@ type yangLists struct {
 // what is written into their node elsewhere: by another group of the
 // template (sharedNodes), by another input whose per_template results
 // merge into the same node, or by an output's macro or functions, which
-// change the results after they are validated. A must reading an optional
-// leaf the records lack is then not decided from them
-// (yang.RecordOptions.Shared, #931).
+// change the results after they are validated; or when g itemizes its
+// records (itemizes). A must reading an optional leaf the records lack is
+// then not decided from them (yang.RecordOptions.Shared, #931).
 func (r *Runtime) sharedNode(g *compiler.CompiledGroup) bool {
 	ls := r.yangListsOf()
-	return ls.shared[g] || ls.outputsChange || r.compiled != nil && r.compiled.ResultsMethod != "per_input" && len(r.datumNames) > 1
+	return ls.shared[g] || ls.outputsChange || itemizes(g) || r.compiled != nil && r.compiled.ResultsMethod != "per_input" && len(r.datumNames) > 1
+}
+
+// itemizes reports whether the group may itemize its records: an
+// itemized record isn't an instance of the group's node (r951c). A chain
+// is taken as one that may.
+func itemizes(g *compiler.CompiledGroup) bool {
+	if g == nil {
+		return false
+	}
+	if _, ok := g.Attributes["itemize"]; ok || g.Chain != "" {
+		return true
+	}
+	return strings.Contains(g.Functions, "itemize") || strings.Contains(g.Attributes["functions"], "itemize")
 }
 
 // yangListsOf returns the YANG lists of the template's groups.

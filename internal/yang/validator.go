@@ -786,13 +786,13 @@ func (w *walker) validate(data interface{}, yangPath string) {
 	var item map[string]interface{}
 	switch d := data.(type) {
 	case map[string]interface{}:
-		w.notePathValues(-1, d, schemaEntry)
+		w.notePathValues(-1, d)
 		d = w.litRecord(-1, w.pathVarRecord(-1, d, schemaEntry), schemaEntry)
 		item = w.localNames(d, schemaEntry, scope{path: yangPath, index: -1, item: -1})
 	case []map[string]interface{}:
 		var local []map[string]interface{}
 		for i, orig := range d {
-			w.notePathValues(i, orig, schemaEntry)
+			w.notePathValues(i, orig)
 			rec := w.litRecord(i, w.pathVarRecord(i, orig, schemaEntry), schemaEntry)
 			if m := w.localNames(rec, schemaEntry, scope{path: yangPath, index: i, item: i}); !sameMap(m, orig) {
 				if local == nil {
