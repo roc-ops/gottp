@@ -3,6 +3,7 @@ package test
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -173,6 +174,33 @@ func TestParseMemoryParseOptions(t *testing.T) {
 	// Without Sandbox there is no limit unless one is set.
 	ct = compileT(t, tmpl, &gottp.CompileOptions{MacroLimits: &gottp.MacroLimits{ParseMemory: smallMemory}})
 	_, err = ct.Parse(in, nil, nil)
+	wantMemoryError(t, err, "16 MiB")
+}
+
+// Earlier parses' results, live at the last collection and garbage when
+// the next parse begins, are not part of its starting point: a parse
+// that keeps 110 MiB under a 16 MiB ParseMemory still fails. (The live
+// heap the last collection found, 330 MiB of results, was taken as the
+// start, and the parse ran to the end; under -race on CI the third parse
+// of TestParseMemoryParseOptions did, #952.)
+func TestParseMemoryAfterResults(t *testing.T) {
+	in := gottp.Inputs{"Default_Input": manyLines(300000)}
+	tmpl := "<group name=\"intf*\">\ninterface {{ name }} description {{ desc | ORPHRASE }}\n</group>"
+	func() {
+		ct := compileT(t, tmpl, &gottp.CompileOptions{})
+		var res []any
+		for i := 0; i < 3; i++ {
+			r, err := ct.Parse(in, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res = append(res, r)
+		}
+		runtime.GC() // finds the results live
+		runtime.KeepAlive(res)
+	}()
+	ct := compileT(t, tmpl, &gottp.CompileOptions{MacroLimits: &gottp.MacroLimits{ParseMemory: smallMemory}})
+	_, err := ct.Parse(in, nil, nil)
 	wantMemoryError(t, err, "16 MiB")
 }
 

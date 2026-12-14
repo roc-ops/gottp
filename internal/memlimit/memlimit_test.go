@@ -40,6 +40,34 @@ func TestMeterLiveGrowth(t *testing.T) {
 	keep = nil
 }
 
+// What was live at the last collection but is garbage when the Meter
+// starts is not part of its base: the live heap the last collection
+// found is out of date, and a parse that keeps more than the limit
+// fails though the heap never grows past what it was.
+func TestMeterStaleLive(t *testing.T) {
+	keep = nil
+	for i := 0; i < 96; i++ {
+		keep = append(keep, make([]byte, 1<<20))
+	}
+	runtime.GC() // finds the 96 MiB live
+	keep = nil   // garbage now, which that live count still has
+	done := make(chan error, 1)
+	m := Start(0, 16<<20, func(err error) { done <- err })
+	defer m.Stop()
+	for i := 0; i < 64; i++ {
+		keep = append(keep, make([]byte, 1<<20))
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrLimit) {
+			t.Fatalf("err = %v, want ErrLimit", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no error from 64 MiB kept under a 16 MiB limit after 96 MiB became garbage")
+	}
+	keep = nil
+}
+
 // Garbage alone doesn't fail the meter.
 func TestMeterGarbage(t *testing.T) {
 	runtime.GC()

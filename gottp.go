@@ -241,7 +241,10 @@ type MacroLimits struct {
 	// collection at least 4 ms later finds that too, so garbage made
 	// fast doesn't fail it. A parse is stopped between records, or in a macro call as a
 	// ParseTimeout stops it, so it can go past ParseMemory by what it
-	// allocates in a few ms. The size-checked built-ins (see ParseAlloc)
+	// allocates in a few ms, and what it keeps while a collection runs.
+	// The heap is collected when the parse begins, so garbage left from
+	// before (an earlier parse's results) is not counted in its
+	// starting point. The size-checked built-ins (see ParseAlloc)
 	// also check the heap's room before they make a value. A ParseStream
 	// callback's memory doesn't count, nor does what was allocated before
 	// the parse began (the input). Since the heap is the process's, in a

@@ -19,9 +19,10 @@
 //     the process, count only when the budget has run out and the
 //     process's live heap is near it.
 //   - ParseMemory (MacroLimits.ParseMemory, only when the caller sets it)
-//     watches the process's Go heap. Every Tick it reads the bytes of
-//     heap objects; once they are more than the limit past the heap at
-//     the start (its base), it runs a garbage collection, and when what
+//     watches the process's Go heap. It collects the heap when it
+//     starts, so its base is what was live then; every Tick it reads
+//     the bytes of heap objects, and once they are more than the limit
+//     past the base it runs a garbage collection, and when what
 //     it surely found live (the live heap less what was allocated while
 //     it marked) is still more than the limit past the base, and a later
 //     collection, Confirm on, finds that too, the Meter calls its
@@ -30,7 +31,8 @@
 //     with the heap as it is now. The heap is the process's: other
 //     parses and other work in the process count, so a parse can fail
 //     for memory another took, and a parse can go past the limit by what
-//     it allocates in one Tick.
+//     it allocates in one Tick, and what it keeps while a collection
+//     runs (which the next one counts).
 package memlimit
 
 import (
@@ -152,14 +154,12 @@ func Start(alloc, limit int64, onExceed func(error)) *Meter {
 	if limit == 0 {
 		return m
 	}
-	objects, live := heap()
-	if objects > live && objects-live > uint64(limit/2) {
-		// Much of the heap may be garbage, which the base would let the
-		// parse take on top of its limit: collect it first. With a
-		// large limit that is rare.
-		runtime.GC()
-		objects, _ = heap()
-	}
+	// The heap may hold garbage, which the base would let the parse take
+	// on top of its limit: collect it first. The live heap the last
+	// collection found is no guide, as what it found live (a parse's
+	// results just handed back) may be garbage now.
+	collect()
+	objects, _ := heap()
 	m.base, m.trigger, m.done = objects, objects, make(chan struct{})
 	// The ticker and done are made before run starts and never change, so
 	// run shares no field with Stop but through m.mu.
