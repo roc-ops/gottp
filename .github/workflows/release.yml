@@ -172,14 +172,25 @@ jobs:
       # `go install github.com/roc-ops/gottp/cmd/gottp@vX.Y.Z` needs
       # cmd/gottp/go.sum to hold the hash of the root module at this tag.
       # The script tags a clone and runs that go install. A dry run checks it
-      # too when its version is a release version (vX.Y.Z), so a dry run with
-      # the coming version checks the commit before it's tagged.
+      # too when its version is a release version (vX.Y.Z) not yet tagged, so
+      # a dry run with the coming version checks the commit before it's
+      # tagged.
       - name: Check go install (cmd/gottp/go.sum)
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" != push && ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Dry run with $VERSION: not a release version, skipped."
+            exit 0
+          fi
+          # A dry run with a version already released (the default after a
+          # release: the version cmd/gottp/go.mod requires) would hash this
+          # commit as that version, which can't match the tagged one. A
+          # release pull request moves to an unreleased version, which is
+          # checked in full; a tag push is always checked.
+          if [[ "$GITHUB_EVENT_NAME" != push ]] &&
+            git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null; then
+            echo "::notice title=go install check skipped::$VERSION is already tagged: a dry run checks cmd/gottp/go.sum only for an unreleased version (the coming release's)."
             exit 0
           fi
           .github/scripts/release-sum.sh "$VERSION"
