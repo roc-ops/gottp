@@ -202,32 +202,6 @@ func TestGate1RuleIgnoreOutsideVoid(t *testing.T) {
 	}
 }
 
-// Rule 3's one exception (#944): a data group line that only ends its
-// group on a separator, {{ ignore("<separator>") }} {{ _end_ }}, captures
-// nothing, so it passes; any other variable or text on such a line, or an
-// ignore() of any word, still fails.
-func TestGate1IgnoreOnClosingSeparator(t *testing.T) {
-	sample := "| Fan    | Status |\n+========+========+\n| 1      | ok     |\n+--------+--------+\n"
-	void := "<group void=\"\">\n{{ ignore(\"\\\\++=+\\\\++=+\\\\++\") }}\n{{ ignore(\"\\\\++-+\\\\++-+\\\\++\") }}\n</group>\n"
-	tpl := func(end string) string {
-		return "<group name=\"_\">\n| Fan | Status | {{ _start_ }}\n" + end + "\n<group name=\"fans*\">\n| {{ fan | DIGIT }} | {{ status }} |\n</group>\n</group>\n" + void
-	}
-	pass := tpl(`{{ ignore("\\++-+\\++-+\\++") }} {{ _end_ }}`)
-	wantPass(t, gate1(t, generatedV2, pass, map[string]string{"s": sample}))
-	for name, end := range map[string]string{
-		"no _end_":      `{{ ignore("\\++-+\\++-+\\++") }}`,
-		"a capture":     `{{ ignore("\\++-+\\++-+\\++") }} {{ edge }} {{ _end_ }}`,
-		"other text":    `end {{ ignore("\\++-+\\++-+\\++") }} {{ _end_ }}`,
-		"any word":      `{{ ignore }} {{ _end_ }}`,
-		"a function":    `{{ ignore("\\++-+\\++-+\\++") | upper }} {{ _end_ }}`,
-		"not separator": `{{ ignore("\\S+") }} {{ _end_ }}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			wantFail(t, gate1(t, generatedV2, tpl(end), map[string]string{"s": sample}), parser.RuleIgnoreOutsideVoid)
-		})
-	}
-}
-
 // Rule 4: ignore lines are literal text or separator regexes and carry a
 // variable.
 func TestGate1RuleIgnorePattern(t *testing.T) {

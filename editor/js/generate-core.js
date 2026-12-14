@@ -277,10 +277,8 @@
     // 55: a line in a "|" header's place over a rule the block uses again
     //    (framed tables drawn back to back, a total by a rule) is in
     //    doubt, not a headerless table's row; a header whose rows are all
-    //    left unmatched is a header-only table for the tables beside it;
-    //    a scoped framed table's group ends on its closing frame too
-    //    (gate 1 lets a data line hold only _end_ and separator ignores),
-    //    unless its row lines read another of the tables' rows (#944).
+    //    left unmatched is a header-only table for the tables beside it
+    //    (#944).
     const GENERATOR_VERSION = 'generate-core/55';
 
     // ------------------------------------------------------------ samples
@@ -5465,20 +5463,10 @@
             });
         }
         scoped.forEach(s => {
-            const scope = { starts: new Map(), closes: new Map(), inner: new Set() };
+            const scope = { starts: new Map() };
             s.forEach(a => {
                 if (!scope.starts.has(a.key)) scope.starts.set(a.key, new Set());
                 scope.starts.get(a.key).add(a.header[0]);
-                // (The frame right under its last row, and the frames
-                // inside it, for its group to end on: #944 item 2.)
-                const b = a.block;
-                const z = b.indexOf(a.rows[a.rows.length - 1]);
-                const F = b[z + 1];
-                if (!scope.closes.has(a.key)) scope.closes.set(a.key, []);
-                scope.closes.get(a.key).push(F && isFrame(F) && !F.pipeRow ? F : null);
-                b.slice(b.indexOf(a.header[0]), z + 1).forEach(L => {
-                    if (!L.pipeRow) scope.inner.add(L);
-                });
                 a.scope = scope;
             });
         });
@@ -5809,36 +5797,10 @@
                 return;
             }
             texts.forEach(text => ctx.voids.delete(text));
-            // (Each table's group ends on its closing frame too, #944
-            // item 2: a frame line right under the last row of each of
-            // its tables, one void text for them all, a separator's,
-            // which no line inside its tables holds. Then the rows of an
-            // unseen same-width table after it, under another header,
-            // are left unmatched (loud), not read into its group. Gate 1
-            // lets a data group's line hold only _end_ and separator
-            // ignores: it captures nothing. A markdown table has no
-            // closing frame; it ends on the others' headers only. And
-            // not where its row lines read another table's rows: the
-            // frame's _end_ also matches that table's closing frame, so
-            // TTP runs its row lines over that table's rows, which gate 1
-            // counts as a double match; the group ends on the others'
-            // headers only, as before.)
-            const reads = (g, h) => g.lines.some(tl => tl.pipe && h.lines.some(hl => (hl.src || []).some(L => pipeMatch(tl, L.raw))));
-            const closeOf = (g, key) => {
-                if (gs.some(h => h !== g && reads(g, h))) return null;
-                const fs = set.closes.get(key) || [];
-                if (fs.length === 0 || fs.some(F => !F)) return null;
-                const ts = new Set(fs.map(F => ctx.voidTextOf && ctx.voidTextOf.get(F)));
-                const [text] = ts;
-                if (ts.size !== 1 || !text || !ctx.voids.has(text) || !/^\s*\{\{ ignore\("[^"]*"\) \}\}( \{\{ ignore\("[^"]*"\) \}\})*$/.test(text)) return null;
-                if ([...set.inner].some(L => ctx.voidTextOf.get(L) === text)) return null;
-                return text + ' {{ _end_ }}';
-            };
             gs.forEach(g => {
                 const own = texts.get(g.scope.key);
                 const ends = [...texts].filter(([key]) => key !== g.scope.key).map(([, text]) => text.replace(/ \{\{ _start_ \}\}$/, ' {{ _end_ }}'));
-                const close = closeOf(g, g.scope.key);
-                wrap.set(g, close ? [own, ...ends, close] : [own, ...ends]);
+                wrap.set(g, [own, ...ends]);
             });
         });
         return groups.map(g => (wrap.has(g) ? { name: '_', list: false, lines: [], raw: wrap.get(g), children: [g] } : g));
