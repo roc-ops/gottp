@@ -284,7 +284,11 @@
     //    after a page break reads as a row only where that header is read
     //    as one table's elsewhere and no other table of its width is
     //    beside it; else it is in doubt, loud (#955).
-    const GENERATOR_VERSION = 'generate-core/55';
+    // 56: in a sample laid out with spaces, a tab after a line's first
+    //    word is read at its 8-column stop, as the engine's column()
+    //    reads it, and a table's columns count a tab indent by its width
+    //    (#925).
+    const GENERATOR_VERSION = 'generate-core/56';
 
     // ------------------------------------------------------------ samples
 
@@ -2301,6 +2305,25 @@
      * row has a single space between them; else it is a column of its own,
      * col<i>.
      */
+    /**
+     * expandInnerTabs sets the tabs after a line's first word to the
+     * 8-column stops the line was laid out at, as the engine's column()
+     * reads them (#925): the line reads as the same line laid out with
+     * spaces. The indent stays as it is: a template line's indent is
+     * matched as written. Tabs are layout only in a sample laid out with
+     * spaces as well (laidOut: some line has a gap of two spaces, or a
+     * tab and a space in one gap); a sample whose gaps are tabs alone is
+     * tab-separated and stays as it is, as do "|" rows, "label: value"
+     * lines and lines of two or more "KEY - meaning" entries, where a tab
+     * parts entries (gate 1 reads legends as written).
+     */
+    function expandInnerTabs(raw) {
+        if (!/\S[^\S\n]*\t/.test(raw) || /[|]|:[ \t]/.test(raw) || legendPairs(raw).length >= 2) return raw;
+        const ind = raw.match(/^[ \t]*/)[0];
+        const w = expandTabs(ind).length;
+        return ind + expandTabs(' '.repeat(w) + raw.slice(ind.length)).slice(w);
+    }
+    const laidOut = raws => raws.some(raw => /\S[ \t]*(?: {2}| \t|\t )[ \t]*\S/.test(raw));
     /** expandTabs sets a line's tabs to the next 8-column stop, as a terminal shows them. */
     function expandTabs(raw) {
         let out = '';
@@ -2363,9 +2386,11 @@
     function tableColumns(header, rows, rule, drop) {
         // A tab inside a row ("interface1\t connected") lines its next
         // word up with the column as a terminal shows it: the columns are
-        // read at 8-column tab stops (#513). The cells keep their lines.
+        // read at 8-column tab stops (#513). A tab indent counts too: rows
+        // indented with a tab under a header indented with spaces are read
+        // at the columns they show at (#925). The cells keep their lines.
         const lineList = [].concat(header || [], rows, rule || []);
-        if (lineList.some(L => /\S[^\S\n]*\t/.test(L.raw))) {
+        if (lineList.some(L => /\t/.test(L.raw))) {
             const back = new Map();
             const view = L => {
                 const raw = expandTabs(L.raw);
@@ -4683,7 +4708,11 @@
      */
     function buildHeuristic(samples) {
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [], audits: [] };
-        const all = samples.map(s => splitLines(s.text).map((raw, i) => lineInfo(raw, s.name, i)));
+        const all = samples.map(s => {
+            const raws = splitLines(s.text);
+            const tabs = laidOut(raws) ? expandInnerTabs : raw => raw;
+            return raws.map((raw, i) => lineInfo(tabs(raw), s.name, i));
+        });
         undoDigitLabels(all);
         all.forEach(lines => lines.forEach(L => sampleLines.set(L, lines)));
         // Tables drawn with "|" borders (#600.4) are read first; the rest

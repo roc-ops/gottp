@@ -1,0 +1,206 @@
+// Tests for #925 item 1: rows laid out with tabs. The engine's column()
+// reads a tab as a move to the next 8-column stop, so Generate places a
+// row's words at those stops too: a tabbed table reads as the same table
+// laid out with spaces, and gate 1 does not call a cell off its column.
+// The end of the file pins the fixed-width leftovers of #925 and #923
+// that stay as they are (known limits). Run from the repo root:
+//   node --test editor/test/*.test.js
+// The inputs are invented (documentation IPs, made-up names).
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const gc = require('../js/generate-core.js');
+const { engine } = require('./engine.js');
+
+/** withEngine runs fn with the real engine, or skips the test with the reason. */
+function withEngine(fn) {
+    return async t => {
+        const { bridge, skip } = await engine();
+        if (!bridge) {
+            t.skip(skip);
+            return;
+        }
+        await fn(t, bridge);
+    };
+}
+
+const named = texts => texts.map((text, i) => ({ name: `s${i + 1}`, text }));
+
+/** expand sets each tab to the next 8-column stop, as a terminal shows it. */
+function expand(text) {
+    return text.split('\n').map(l => {
+        let out = '';
+        for (const ch of l) out += ch === '\t' ? ' '.repeat(8 - (out.length % 8)) : ch;
+        return out;
+    }).join('\n');
+}
+
+/** check generates a template from samples and runs gate 1 on them. */
+async function check(bridge, samples) {
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    return { tpl, r, fail: JSON.stringify(r.gate1.failures) + '\n' + tpl };
+}
+
+/** records is every record of a parse result's list groups, in order. */
+function records(data) {
+    const out = [];
+    const walk = x => {
+        if (Array.isArray(x)) x.forEach(walk);
+        else if (x && typeof x === 'object') {
+            if (Object.values(x).every(v => v === null || typeof v !== 'object')) out.push(x);
+            else Object.values(x).forEach(walk);
+        }
+    };
+    walk(data);
+    return out;
+}
+
+async function parse(bridge, tpl, text) {
+    const compiled = await bridge.compileTemplate(tpl);
+    const p = await bridge.parseTemplate(compiled, JSON.stringify({ Default_Input: text }), null, null, null, true);
+    return records(p.data);
+}
+
+// Rows with a tab after the first word, under a header laid out with
+// spaces. Each of these had a false position-doubt or double-match on
+// valid output before #925.
+const MID = {
+    'sparse speed and duplex': [
+        'Fan    CRC-ERR    Speed    Duplex\nethlo0\t          tx-only\npoip1\t          no-shut  95\ngxdn2\t          tx-only  298232\nzzkp3\t          no-shut  817576\npohv4\t          tx-only  597357\n',
+        'Fan    CRC-ERR    Speed    Duplex\ngxup5\t          tx-only\ne0ans6\t          tx-only  6922\ne0aui7\t          rx-only  9\ngxid8\t          rx-only  39\n',
+    ],
+    'tab then one space': [
+        'NAME     LINK-UPS  Vlan   IN-ERR\npoju0\t                  disabled\npozt1\t           63     full\ngxak2\t 19738     8793\ngxrn3\t           77\n',
+        'NAME     LINK-UPS  Vlan   IN-ERR\nethfd4\t                  on\nethmh5\t 5         127    enabled\n',
+        'NAME     LINK-UPS  Vlan   IN-ERR\ne0adp6\t                  down\nzzgq7\t 71        89170\n',
+    ],
+    'blank row cells': [
+        'Fan    LINK-UPS  Errors      Speed\nethek0\t                     half\ntera1  13\ntegs2  965350                off\ngxst3  4347                  full\npocn4  42                    enabled\n',
+        'Fan    LINK-UPS  Errors      Speed\ntelk5\t                     off\ntemg6  4                     half\nzzaf7  909432    off         on\n',
+        'Fan    LINK-UPS  Errors      Speed\ngxbs8\t                     enabled\nether9 5823\ne0aw10 79516\npowu11 561       err         up\n',
+    ],
+    'rows whose one gap is a tab': [
+        'NAME    Native-Vlan RX-PKTS    Oper Mode\nteyi0\t               8870\nzztf1\ton             2341    on\ngxca2\tup\n',
+        'NAME    Native-Vlan RX-PKTS    Oper Mode\nethlb3\ton\nzzpd4\t                947\ngxwc5\t                197\npogv6\tauto             40\n',
+    ],
+    'port-channel rows': [
+        'Port    F  Mtu  Address\nPo6/27\t-  44   192.0.2.204\nPo1     U  1500 192.0.2.1\nPo12/3\tD         192.0.2.17\n',
+        'Port    F  Mtu  Address\nPo2     U  1500 198.51.100.9\nPo7/14\t-         198.51.100.40\n',
+    ],
+};
+
+for (const [name, texts] of Object.entries(MID)) {
+    test(`#925.1 ${name}: a tab inside a row reads as its 8-column stop`, withEngine(async (t, bridge) => {
+        const tabbed = await check(bridge, named(texts));
+        assert.equal(tabbed.r.gate1.passed, true, tabbed.fail);
+        // The template is the one the same rows laid out with spaces get,
+        // and it reads each tabbed sample as the spaced one.
+        const spaced = await check(bridge, named(texts.map(expand)));
+        assert.equal(tabbed.tpl, spaced.tpl);
+        for (const text of texts) assert.deepEqual(await parse(bridge, tabbed.tpl, text), await parse(bridge, spaced.tpl, expand(text)));
+    }));
+}
+
+test('#925.1 a cell after a tab is read under its header', withEngine(async (t, bridge) => {
+    const { tpl, r, fail } = await check(bridge, named(MID['sparse speed and duplex']));
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = await parse(bridge, tpl, MID['sparse speed and duplex'][0]);
+    const poip1 = recs.find(x => Object.values(x).includes('poip1'));
+    assert.ok(poip1, tpl);
+    assert.equal(poip1.speed, 'no-shut', tpl);
+    assert.equal(String(poip1.duplex), '95', tpl);
+}));
+
+// Rows indented with a tab under a header indented with eight spaces: the
+// tab is the same eight columns, so the columns line up. Before #925 an
+// unseen row's value under Speed was read as CRC-ERR (silent wrong).
+const LEAD = [
+    '        Unit   CRC-ERR      Speed\n\te0anz0                905\n\tethif1                 77\n\tpotn2                9214\n',
+    '        Unit   CRC-ERR      Speed\n\ttegl3               54063\n\te0alt4                598\n\tgxwv5                 409\n\tethxf6                 68\n\tzzhx7               23485\n',
+    '        Unit   CRC-ERR      Speed\n\te0ans8                235\n\tgxoq9                  35\n\tpotx10              26874\n\tteuc11                 59\n\tpoev12                888\n',
+];
+
+test('#925.1 tab-indented rows under a space-indented header are read by its columns', withEngine(async (t, bridge) => {
+    const { tpl, r, fail } = await check(bridge, named(LEAD));
+    assert.equal(r.gate1.passed, true, fail);
+    // The rows keep their tab indent: the engine matches a template
+    // line's indent as written.
+    assert.match(tpl, /^\t\{\{ unit /m, tpl);
+    const unseen = '        Unit   CRC-ERR      Speed\n\tzqa13                  80\n\tethp14       0      15114\n\tpokw18     22          76\n';
+    const recs = await parse(bridge, tpl, unseen);
+    for (const x of recs) {
+        const u = Object.values(x).find(v => /^(zqa13|ethp14|pokw18)$/.test(String(v)));
+        assert.ok(u, `a record of a row: ${JSON.stringify(x)}\n${tpl}`);
+        // Each value sits under Speed (column 21); none is read as CRC-ERR.
+        assert.ok(!('crc_err' in x) || x.crc_err === null, `${JSON.stringify(x)}\n${tpl}`);
+        if ('speed' in x) assert.equal(String(x.speed), { zqa13: '80', ethp14: '15114', pokw18: '76' }[u], tpl);
+    }
+}));
+
+test('#925.1 a tab in the indent alone, under a tab-indented header, is unchanged', withEngine(async (t, bridge) => {
+    const texts = LEAD.map(s => s.replace(/^ {8}/, '\t'));
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, true, fail);
+}));
+
+// --- Known limits, left as they are (#925 items 2 and 6, #923 item 5) ---
+
+// #925.1 leftover: tab-indented rows under a header indented with spaces
+// are grouped by their indent as written, so the header and rows don't
+// make one table and no column is pinned. Fixing it means comparing
+// indents by width everywhere Generate keys lines by indent.
+test('#925.1 known limit: an unseen shifted row under a space-indented header with tab-indented rows', { todo: 'indents are compared as written, not by width' }, withEngine(async (t, bridge) => {
+    const texts = [
+        '        Peer   Duplex Native-Vlan Voice-Vlan\n\tethqk0\n\tgxiy1       0 903433\n\tpoff2  169670 6\n\tzzol3    2140 2\n\tpopw4     188 106544\n',
+        '        Peer   Duplex Native-Vlan Voice-Vlan\n\tzzry5\n\tpopp6   88226 58281\n\tgxyn7     289 3\n\tzzui8       8 64456\n\tethbq9      1 94\n',
+    ];
+    const { tpl, r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = await parse(bridge, tpl, '        Peer   Duplex Native-Vlan Voice-Vlan\n\tethw19        34123       2\n');
+    for (const x of recs) assert.ok(!Object.values(x).includes(34123) || x.native_vlan === 34123, `${JSON.stringify(x)}\n${tpl}`);
+}));
+
+// #925.2 (#829 item 6): RX-PKTS at the left edge gives a group of junk
+// names. Header positions are not used to find this table: fixing it
+// means changing table detection.
+test('#925.2 known limit: a table led by a numeric column is read under junk names', { todo: 'table detection does not find a table led by a numeric column' }, withEngine(async (t, bridge) => {
+    const texts = [
+        'RX-PKTS  NAME   MTU   TX-PKTS  STATE\n12345    eth0   1500  678      up\n         eth1   9000           down\n55       eth2   1500  9        up\n',
+        'RX-PKTS  NAME   MTU   TX-PKTS  STATE\n7        gi3    1500  12       up\n         gi4    9000  44       down\n',
+    ];
+    const { tpl, r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.match(tpl, /rx_pkts/, tpl);
+}));
+
+// #925.2 (#829 item 8): a sparse first ID column. Gate 1 fails (loud),
+// as on base.
+test('#925.2 known limit: a sparse first ID column fails gate 1, it is not read silently wrong', withEngine(async (t, bridge) => {
+    const texts = [
+        'ID   NAME    MTU   STATE\n1    eth0    1500  up\n     eth1    9000  down\n3    eth2    1500  up\n',
+        'ID   NAME    MTU   STATE\n     gi1     1500  up\n12   gi2     9000  down\n',
+    ];
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+// #925.6 (#831 item 2): a "#  # #" header names its columns col2/nr_nr/
+// col4; the values are right (cosmetic).
+test('#925.6 known limit: a "#  # #" header reads its values right under col names', withEngine(async (t, bridge) => {
+    const texts = ['Port   #  # #\neth0   1  2 3\neth1   4  5 6\n', 'Port   #  # #\ngi1    7  8 9\n'];
+    const { tpl, r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.deepEqual(await parse(bridge, tpl, texts[1]), [{ port: 'gi1', col2: 7, nr_nr: 8, col4: 9 }], fail);
+}));
+
+// #923.5: one-word rows of a table that starts with one are "value"
+// records outside the table, as on base; the table's rows are right.
+test('#923.5 known limit: one-word rows above table rows are value records, the rows are read right', withEngine(async (t, bridge) => {
+    const text = 'Name      Port   Mtu\nalpha\neth0      12     1500\neth1      13     9000\nbeta\neth2      14     1500\n';
+    const { tpl, r, fail } = await check(bridge, named([text]));
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = await parse(bridge, tpl, text);
+    assert.deepEqual(recs.filter(x => 'value' in x), [{ value: 'alpha' }, { value: 'beta' }], fail);
+    assert.deepEqual(recs.filter(x => 'name' in x).map(x => x.name), ['eth0', 'eth1', 'eth2'], fail);
+}));
