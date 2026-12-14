@@ -20,11 +20,22 @@ type Loader struct {
 	// Skipped holds the lines LoadPython skipped because they are not a
 	// name = value line (Python's exec would run them, or fail).
 	Skipped []string
+	// skippedNames holds, for each statement in Skipped, the names it
+	// may set (see SkippedNames).
+	skippedNames [][]string
+	// skippedAny holds, for each statement in Skipped, whether it may
+	// set any variable (see SkippedAny).
+	skippedAny []bool
 	// NotLiteral holds the name = value lines LoadPython read whose value
 	// is not a Python literal, in order; it keeps such a value as its
 	// text (Python's exec would evaluate it, or fail).
 	NotLiteral []NotLiteralLine
-	fellBack   bool // set by parsePythonValue when it keeps a value as text
+	// unsureSet holds the names LoadPython set from a value read from a
+	// name whose value it can't tell (one a statement it skipped may set,
+	// or one it read as text), with the statement: a Warning each, and
+	// Python TTP may give them other values (#904).
+	unsureSet []NotLiteralLine
+	fellBack  bool // set by parsePythonValue when it keeps a value as text
 	// PyKeys holds the keys of the data LoadTag loaded that aren't Python
 	// strings (nil when there are none).
 	PyKeys PyKeys
@@ -132,12 +143,19 @@ func (l *Loader) loadTag(body string, included []string, format, key string) (ma
 	return l.Load(text, format)
 }
 
-// LoadPython loads Python-formatted variables: name = value lines, whose
-// values are Python literals (see parsePythonValue). A value whose
-// brackets ({, [ or ( outside string literals) are still open at the end
-// of its line goes on over the next lines until they close, as Python
-// reads it: a dict, a list or a tuple can span several lines. A value that
-// is the name of an earlier variable is that variable's value.
+// LoadPython loads Python-formatted variables as Python TTP's exec does
+// (#904). It parses the whole text as Python's compile does: a text
+// Python can't compile (an unclosed string or bracket, a bad indent, a
+// syntax error in code that never runs) is a *PythonSyntaxError, as
+// Python TTP's load_python then loads nothing. It then runs name = value
+// (chained too), += and pass, and the if/elif/else blocks whose
+// conditions it can evaluate; values are literals (see parsePythonValue),
+// earlier names, +, conditional expressions, and, or and not (see
+// pyexec.go). A statement it doesn't run goes to Skipped, with the names
+// it may set, and a value it can't evaluate is read as a literal or text
+// and goes to NotLiteral. A first statement that is a string literal sets
+// __doc__, as in Python. A statement gottp can't check Python compiles
+// (match, global, an f-string field it can't parse) is a warning.
 //
 // Python TTP execs the text, and when that defines no names it evals it
 // (load_python_exec), so a text that is one dict literal loads as that
@@ -145,108 +163,92 @@ func (l *Loader) loadTag(body string, included []string, format, key string) (ma
 // literal (another literal, or code) is an error, and one with nothing but
 // comments loads as no variables.
 func (l *Loader) LoadPython(data string) (map[string]interface{}, error) {
-	result := make(map[string]interface{})
-	// order is the variables' assignment order: exec's dict keeps a
-	// name where it was first assigned.
-	var order []string
-	set := func(key string, v interface{}) {
-		if _, ok := result[key]; !ok {
-			order = append(order, key)
-		}
-		result[key] = v
+	src := pyNormalize(data)
+	stmts, unverified, err := pyParse(src)
+	var deep *PythonTooDeepError
+	if errors.As(err, &deep) {
+		// Python TTP fails (a MemoryError it doesn't catch); gottp
+		// loads nothing, and the body may set any variable.
+		l.Warnings = append(l.Warnings, fmt.Sprintf("<vars> %s, so gottp can't read the text and loads nothing from it; Python TTP fails on it", deep))
+		in, _ := l.runPython(src, nil)
+		in.skipText(shorten(strings.TrimSpace(src), 60), nil, true)
+		return map[string]interface{}{}, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range unverified {
+		l.Warnings = append(l.Warnings, fmt.Sprintf("<vars> line %d, %s: %s, so it can't tell that Python compiles the text; if Python doesn't, Python TTP loads nothing from the tag", u.line, shorten(u.text, 60), u.why))
+	}
+	in, err := l.runPython(src, stmts)
+	if err != nil {
+		return nil, err
+	}
+	// Python TTP evaluates the text as one expression when running it
+	// sets no variable. A statement gottp didn't run that sets names
+	// (its finding says which) sets them in Python too: then the text is
+	// not read as an expression.
+	if len(in.vals) == 0 && !l.skippedSetsNames() {
+		return l.loadPythonExpression(data)
+	}
+	l.top = in.order
+	return in.vals, nil
+}
 
-	lines := strings.Split(data, "\n")
-
-	var currentKey string
-	var currentValue strings.Builder
-	depth := 0
-
-	for _, line := range lines {
-		if testHookLine != nil {
-			testHookLine()
-		}
-		line = stripPythonComment(strings.TrimSpace(line))
-
-		// Skip empty lines and comments
-		if line == "" {
+// LoadPythonLenient is LoadPython for a tag body gottp reads line by
+// line where Python's compile fails (an <output> or <input> body, whose
+// settings gottp applies with a warning): on a syntax error it reads each
+// line on its own, a name = value line Python can't compile keeping its
+// value as text (NotLiteral) and another line skipped (Skipped).
+func (l *Loader) LoadPythonLenient(data string) (map[string]interface{}, error) {
+	vals, err := l.LoadPython(data)
+	var syn *PythonSyntaxError
+	if !errors.As(err, &syn) {
+		return vals, err
+	}
+	l.Warnings, l.Skipped, l.skippedNames, l.skippedAny, l.NotLiteral, l.unsureSet = nil, nil, nil, nil, nil, nil
+	src := pyNormalize(data)
+	in, _ := l.runPython("", nil)
+	for _, line := range strings.Split(src, "\n") {
+		text := strings.TrimSpace(line)
+		if text == "" || strings.HasPrefix(text, "#") {
 			continue
 		}
-
-		// Inside a value spanning several lines: add the line until the
-		// brackets close, then parse the whole value.
-		if depth > 0 {
-			currentValue.WriteString("\n")
-			currentValue.WriteString(line)
-			depth += pythonBracketDepth(line)
-			if depth <= 0 {
-				depth = 0
-				parsed, err := l.parsePythonValue(currentKey, currentValue.String())
-				if errors.Is(err, ErrBytesLiteral) {
-					return nil, bytesVarError(currentKey, currentValue.String(), err)
-				}
-				if err == nil {
-					set(currentKey, parsed)
-				}
-				currentKey = ""
-				currentValue.Reset()
+		stmts, _, perr := pyParse(text)
+		if perr == nil {
+			in.src = text
+			if err := in.block(stmts); err != nil {
+				return nil, err
 			}
 			continue
 		}
-
-		// Try to parse key = value
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 || !isPythonIdentifier(strings.TrimSpace(parts[0])) || strings.HasPrefix(parts[1], "=") {
-			l.Skipped = append(l.Skipped, line)
+		if errors.Is(perr, ErrBytesVar) {
+			return nil, perr
+		}
+		if eq := strings.Index(text, "="); eq > 0 && isPythonIdentifier(strings.TrimSpace(text[:eq])) && !strings.HasPrefix(text[eq:], "==") {
+			key, value := strings.TrimSpace(text[:eq]), strings.TrimSpace(text[eq+1:])
+			parsed, perr := l.parsePythonValue(key, value)
+			if errors.Is(perr, ErrBytesLiteral) {
+				return nil, bytesVarError(key, value, perr)
+			}
+			if perr != nil {
+				parsed = strings.Trim(value, `"'`)
+			}
+			in.set(key, pyVal{v: parsed})
+			l.NotLiteral = append(l.NotLiteral, NotLiteralLine{Key: key, Value: value, Line: text})
 			continue
 		}
-		key := strings.TrimSpace(parts[0])
-		value := strings.TrimSpace(parts[1])
-
-		if d := pythonBracketDepth(value); d > 0 {
-			// The value goes on over the next lines.
-			currentKey = key
-			currentValue.WriteString(value)
-			depth = d
-			continue
-		}
-
-		if v, ok := result[value]; ok && isPythonIdentifier(value) {
-			// b = a: the value of the variable a, as exec gives it.
-			set(key, v)
-			continue
-		}
-
-		l.fellBack = false
-		parsed, err := l.parsePythonValue(key, value)
-		switch {
-		case errors.Is(err, ErrBytesLiteral):
-			return nil, bytesVarError(key, value, err)
-		case err == nil:
-			set(key, parsed)
-		case strings.HasPrefix(value, "{"):
-			// A dictionary that doesn't parse is kept as its text.
-			set(key, value)
-		default:
-			// Remove quotes if present and use as string
-			set(key, strings.Trim(value, `"'`))
-		}
-		if err != nil || l.fellBack {
-			l.NotLiteral = append(l.NotLiteral, NotLiteralLine{Key: key, Value: value, Line: line})
-		}
+		in.skipText(text, nil, false)
 	}
-
-	if depth > 0 {
-		// A bracket still open at the end of the text: Python's compile
-		// raises SyntaxError, so Python TTP's load_python logs it and loads
-		// nothing from the tag (and a named tag then fails, see #413).
-		return nil, &PythonSyntaxError{Msg: fmt.Sprintf("%s = %s: a bracket is never closed", currentKey, shorten(currentValue.String(), 60))}
-	}
-	if len(result) == 0 {
+	// Python TTP evaluates the text as one expression when running it
+	// sets no variable. A statement gottp didn't run that sets names
+	// (its finding says which) sets them in Python too: then the text is
+	// not read as an expression.
+	if len(in.vals) == 0 && !l.skippedSetsNames() {
 		return l.loadPythonExpression(data)
 	}
-	l.top = order
-	return result, nil
+	l.top = in.order
+	return in.vals, nil
 }
 
 // PythonSyntaxError is the error of a python <vars> or <lookup> body that
@@ -288,7 +290,7 @@ var ErrBytesVar = errors.New("a bytes literal (b\"...\") is not supported: Pytho
 // with nothing but comments is none, and anything else is an error.
 // Its lines are not name = value lines, so none is reported as skipped.
 func (l *Loader) loadPythonExpression(data string) (map[string]interface{}, error) {
-	l.Skipped = nil
+	l.Skipped, l.skippedNames, l.skippedAny = nil, nil, nil
 	text := strings.TrimSpace(data)
 	v, err := parsePythonLiteralErr(text, l.keys, l.order)
 	if errors.Is(err, ErrMixedBytes) {
@@ -351,54 +353,6 @@ func shorten(s string, n int) string {
 		return s[:n-3] + "..."
 	}
 	return s
-}
-
-// pythonBracketDepth returns how many more brackets ({, [ and () s opens
-// than it closes, outside string literals and comments. A string literal
-// is taken to end on its line.
-func pythonBracketDepth(s string) int {
-	depth, _ := scanPythonLine(s)
-	return depth
-}
-
-// stripPythonComment cuts a # comment off s, ignoring a # inside a string
-// literal, as Python does: b = 5  # note is 5.
-func stripPythonComment(s string) string {
-	if _, at := scanPythonLine(s); at >= 0 {
-		return strings.TrimSpace(s[:at])
-	}
-	return s
-}
-
-// scanPythonLine walks s as one line of Python. It returns the bracket depth
-// s adds outside string literals and comments, and the index of the # that
-// starts a comment, or -1. Single, double and triple-quoted literals are
-// skipped; a literal is taken to end on its line.
-func scanPythonLine(s string) (depth, comment int) {
-	for i := 0; i < len(s); i++ {
-		switch c := s[i]; c {
-		case '"', '\'':
-			delim := string(c)
-			if strings.HasPrefix(s[i:], strings.Repeat(delim, 3)) {
-				delim = strings.Repeat(delim, 3)
-			}
-			i += len(delim)
-			for i < len(s) && !strings.HasPrefix(s[i:], delim) {
-				if s[i] == '\\' {
-					i++
-				}
-				i++
-			}
-			i += len(delim) - 1
-		case '#':
-			return depth, i
-		case '{', '[', '(':
-			depth++
-		case '}', ']', ')':
-			depth--
-		}
-	}
-	return depth, -1
 }
 
 // parsePythonValue parses the Python value of the variable key: a literal
@@ -623,4 +577,15 @@ func (l *Loader) LoadFromReader(reader io.Reader, format string) (map[string]int
 		return nil, fmt.Errorf("failed to read from reader: %w", err)
 	}
 	return l.Load(string(data), format)
+}
+
+// skippedSetsNames reports whether a statement gottp didn't run sets
+// names it can list.
+func (l *Loader) skippedSetsNames() bool {
+	for _, ns := range l.skippedNames {
+		if len(ns) > 0 {
+			return true
+		}
+	}
+	return false
 }

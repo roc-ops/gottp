@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/roc-ops/gottp/internal/runename"
 )
 
 // parsePythonLiteral evaluates s as a Python literal: a string (with
@@ -365,7 +367,9 @@ func (p *pyLiteralParser) number() (interface{}, error) {
 // strconv base 0 reads as octal.
 func isLeadingZeroInt(text string) bool {
 	t := strings.TrimLeft(text, "+-")
-	return len(t) > 1 && t[0] == '0' && t[1] >= '0' && t[1] <= '9'
+	// Python's 00 is the int 0: only a nonzero digit after a leading 0
+	// is refused.
+	return len(t) > 1 && t[0] == '0' && t[1] >= '0' && t[1] <= '9' && strings.Trim(t, "0") != ""
 }
 
 // stringLiterals parses one or more adjacent string literals, which Python
@@ -445,9 +449,8 @@ func (p *pyLiteralParser) stringBody(raw bool) (string, error) {
 			if raw {
 				return body, nil
 			}
-			if hasNamedEscape(body) {
-				// A named Unicode escape needs Python's name table.
-				return "", fmt.Errorf(`\N{...} escape is not supported`)
+			if err := pyEscapeUnread(body); err != nil {
+				return "", err
 			}
 			return decodePythonEscapes(body), nil
 		case c == '\n' && len(quote) == 1:
@@ -459,17 +462,33 @@ func (p *pyLiteralParser) stringBody(raw bool) (string, error) {
 	return "", fmt.Errorf("unterminated string")
 }
 
-// hasNamedEscape reports a \N{...} escape in a string body.
-func hasNamedEscape(body string) bool {
-	for i := 0; i+2 < len(body); i++ {
-		if body[i] == '\\' {
-			if body[i+1] == 'N' && body[i+2] == '{' {
-				return true
+// pyEscapeUnread is the error of an escape in a str literal's body that
+// gottp can't decode as Python does: a \N{...} naming a character it
+// doesn't know, and a surrogate (\ud800 to \udfff, as \u or \U), which
+// Python keeps as a lone code point that a Go string can't hold (#904).
+func pyEscapeUnread(body string) error {
+	for i := 0; i+1 < len(body); i++ {
+		if body[i] != '\\' {
+			continue
+		}
+		i++
+		switch body[i] {
+		case 'N':
+			if end := strings.IndexByte(body[i:], '}'); i+1 < len(body) && body[i+1] == '{' && end > 0 {
+				if _, ok := runename.Lookup(body[i+2 : i+end]); !ok {
+					return fmt.Errorf(`the \N{%s} escape names a character gottp doesn't know`, body[i+2:i+end])
+				}
 			}
-			i++
+		case 'u', 'U':
+			width := map[byte]int{'u': 4, 'U': 8}[body[i]]
+			if i+1+width <= len(body) {
+				if n, err := strconv.ParseUint(body[i+1:i+1+width], 16, 32); err == nil && n >= 0xD800 && n <= 0xDFFF {
+					return fmt.Errorf("the surrogate escape \\%s makes a str a Go string can't hold", body[i:i+1+width])
+				}
+			}
 		}
 	}
-	return false
+	return nil
 }
 
 // decodePythonEscapes applies Python's string escapes to body. Unknown
@@ -522,6 +541,15 @@ func decodePythonEscapes(body string) string {
 			n, _ := strconv.ParseUint(body[i+1:j], 8, 32)
 			b.WriteRune(rune(n))
 			i = j - 1
+		case 'N':
+			if end := strings.IndexByte(body[i:], '}'); i+2 < len(body) && body[i+2] == '{' && end > 0 {
+				if r, ok := runename.Lookup(body[i+3 : i+end]); ok {
+					b.WriteRune(r)
+					i += end
+					continue
+				}
+			}
+			b.WriteByte(c)
 		case 'x', 'u', 'U':
 			width := map[byte]int{'x': 2, 'u': 4, 'U': 8}[e]
 			if i+2+width <= len(body) {

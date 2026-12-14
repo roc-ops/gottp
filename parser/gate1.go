@@ -680,7 +680,23 @@ func (g *gate1) capture(sm *compiled.SourceMap, sample string, c sampleCapture) 
 			g.fail(f)
 		}
 		if len(groups) > 1 {
-			g.doubleMatch(at, voidLines, dataLines, others)
+			// A group whose only match here is an _end_ that took effect
+			// ends a record and makes none: beside another group's match
+			// it is no double match (#920), so one header line can be
+			// one table's _start_ and another's _end_.
+			vl, dl, ol := voidLines, dataLines, others
+			ends := g.endOnly(lm.Matches, unused[i], sm.Detail)
+			if len(ends) > 0 && len(ends) < len(groups) {
+				keep := func(ls []*tmplLine) []*tmplLine {
+					return slices.DeleteFunc(slices.Clone(ls), func(l *tmplLine) bool { return l != nil && ends[l.group.cg] })
+				}
+				vl, dl, ol = keep(vl), keep(dl), keep(ol)
+			} else {
+				ends = nil
+			}
+			if len(groups)-len(ends) > 1 {
+				g.doubleMatch(at, vl, dl, ol)
+			}
 		}
 		if len(data) == 0 {
 			g.ignored = append(g.ignored, ignoredLine{sample, line})
@@ -914,6 +930,67 @@ func (g *gate1) literalDigits() {
 			g.fail(t.f)
 		}
 	}
+}
+
+// endOnly is the set of groups whose every match on a line (matches, and
+// the unused ones TTP dropped) is an _end_ line (#920), when either one of
+// them took effect, or none did and no line of the group's own top group
+// matches there (the group was not open: TTP drops its _end_, which does
+// nothing). Such a group ends its record on the line, or nothing, and
+// makes none. An _end_ a start or row line of its own top group shadowed
+// (TTP prefers those) is unused and never counts: that line is read as a
+// record, and the group isn't ended.
+func (g *gate1) endOnly(matches []*compiled.MatchMapping, unused []compiled.UnusedMatch, detail map[*compiled.MatchMapping]*compiled.MatchDetail) map[*compiler.CompiledGroup]bool {
+	isEnd := func(cg *compiler.CompiledGroup, idx int) bool {
+		return cg != nil && cg.Profile().Pattern(idx).Action == compiler.ActionEnd
+	}
+	// top is cg's top-level group (cg itself when the template doesn't
+	// place it).
+	top := func(cg *compiler.CompiledGroup) *compiler.CompiledGroup {
+		tg := g.info.byGroup[cg]
+		if tg == nil {
+			return cg
+		}
+		for tg.parent != nil {
+			tg = tg.parent
+		}
+		return tg.cg
+	}
+	ended := map[*compiler.CompiledGroup]bool{}
+	dropped := map[*compiler.CompiledGroup]bool{}
+	other := map[*compiler.CompiledGroup]bool{}
+	busy := map[*compiler.CompiledGroup]bool{} // top groups with a line other than an _end_ matching
+	for _, m := range matches {
+		var cg *compiler.CompiledGroup
+		if d := detail[m]; d != nil {
+			cg = d.Group
+		}
+		if isEnd(cg, m.PatternIndex) {
+			ended[cg] = true
+		} else {
+			other[cg] = true
+			busy[top(cg)] = true
+		}
+	}
+	for _, u := range unused {
+		if isEnd(u.Group, u.PatternIndex) {
+			dropped[u.Group] = true
+		} else {
+			other[u.Group] = true
+			busy[top(u.Group)] = true
+		}
+	}
+	for cg := range dropped {
+		if !ended[cg] && !busy[top(cg)] {
+			ended[cg] = true
+		}
+	}
+	for cg := range ended {
+		if other[cg] {
+			delete(ended, cg)
+		}
+	}
+	return ended
 }
 
 // doubleMatch reports a sample line more than one group matched, at the

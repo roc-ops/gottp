@@ -77,7 +77,12 @@ func TestLoadPythonExpression(t *testing.T) {
 	if got, err := NewLoader().LoadPython("# only a comment\n"); err != nil || len(got) != 0 {
 		t.Errorf("comments: got %#v, %v; want no variables", got, err)
 	}
-	for _, text := range []string{"[1, 2]", `"abc"`, `{"a": 1 + 2}`, "dict(a=1)", "hello world"} {
+	// A text that is a string is its docstring: exec sets __doc__, as
+	// Python TTP gives it (#904).
+	if got, err := NewLoader().LoadPython(`"abc"`); err != nil || !reflect.DeepEqual(got, map[string]interface{}{"__doc__": "abc"}) {
+		t.Errorf(`LoadPython("abc") = %#v, %v; want __doc__ "abc"`, got, err)
+	}
+	for _, text := range []string{"[1, 2]", `{"a": 1 + 2}`, "dict(a=1)", "hello world"} {
 		if got, err := NewLoader().LoadPython(text); err == nil {
 			t.Errorf("LoadPython(%q) = %#v, want an error", text, got)
 		}

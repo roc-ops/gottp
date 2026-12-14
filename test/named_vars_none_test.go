@@ -57,8 +57,12 @@ func TestNamedVarsUnreadablePythonAndTextFailCompile(t *testing.T) {
 	for _, tt := range []struct{ vars, want string }{
 		{"<vars name=\"v\" load=\"python\">\nx = (\n</vars>", "AttributeError: 'NoneType' object has no attribute 'keys'"},
 		{"<vars name=\"v\">\na = 1\nb = [1,\n</vars>", "AttributeError: 'NoneType' object has no attribute 'keys'"},
-		{"<vars name=\"v\">\na = 1\nfoo bar\n</vars>", `line "foo bar" of its python body is not a name = value line`},
-		{"<vars name=\"v\">\na, b = 1, 2\n</vars>", "its python body doesn't load"},
+		// Python can't compile foo bar (#904: gottp checks the whole body).
+		{"<vars name=\"v\">\na = 1\nfoo bar\n</vars>", "its python body has a SyntaxError: invalid syntax (line 3)"},
+		{"<vars name=\"v\">\na = 1\nfoo(bar)\n</vars>", `line "foo(bar)" of its python body is not a name = value line`},
+		// Python TTP sets a and b (#904: gottp no longer reads the
+		// unpacking as one expression, which loaded nothing).
+		{"<vars name=\"v\">\na, b = 1, 2\n</vars>", `line "a, b = 1, 2" of its python body is not a name = value line`},
 		{"<vars name=\"v\" load=\"text\">\n</vars>", "ValueError: dictionary update sequence element #0 has length 1; 2 is required"},
 		{"<vars load=\"text\">ab</vars>", "ValueError: dictionary update sequence element #0 has length 1; 2 is required"},
 		{"<vars load=\"TEXT\">\nk v\n</vars>", "ValueError"},
@@ -103,8 +107,8 @@ func TestNamedVarsUnreadablePythonAndTextFailCompile(t *testing.T) {
 }
 
 // A named python <vars> body Python's compile rejects fails the compile
-// with TTP's AttributeError; one with Python code gottp's name = value
-// reading doesn't follow fails unless running it as a macro block gives
+// with TTP's AttributeError; one with Python code gottp's reading doesn't
+// run fails unless running it as a macro block gives
 // the variables gottp reads (#413). TTP 0.10.1 gives the "loads" results
 // and raises for the others.
 func TestNamedVarsPythonCodeAndSyntaxErrors(t *testing.T) {
@@ -115,12 +119,8 @@ func TestNamedVarsPythonCodeAndSyntaxErrors(t *testing.T) {
 		{"\n    x = 1\n    y = 2\n", "SyntaxError: unexpected indent (line 2)"},
 		{"\nx = 1\nif x:\ny = 2\n", "SyntaxError: expected an indented block"},
 		{"\nx = 'a\n", "SyntaxError: unterminated string literal"},
-		{"\nx = 1 +\n", `the value of "x" in its python body, 1 +, is not a Python literal, and running the body as Python code in gottp fails`},
-		{"\nx = 1\nx += 1\n", `sets x to 2 where gottp's reading of its name = value lines gives 1`},
-		{"\nx = 1\nif not x:\n    y = 2\n", `sets y to no value where gottp's reading of its name = value lines gives 2`},
-		{"\nx = 1; y = 2\n", `sets x to 1 where gottp's reading of its name = value lines gives "1; y = 2"`},
-		{"\nx = y = 1\n", `sets x to 1 where gottp's reading`},
-		{"\ns = \"\"\"a\nb\"\"\"\n", `sets s to "a\nb" where gottp's reading of its name = value lines gives "a"`},
+		{"\nx = 1 +\n", "its python body has a SyntaxError: invalid syntax (line 2)"},
+		{"\nx = 1 - y\n", `the value of "x" in its python body, 1 - y, is not a Python literal, and running the body as Python code in gottp fails`},
 		{"\ndef f():\n    return 1\nx = 1\n", `sets f to`},
 	} {
 		_, err := gottp.CompileTemplate("<vars name=\"v\">" + tt.body + "</vars>" + group)
@@ -135,6 +135,12 @@ func TestNamedVarsPythonCodeAndSyntaxErrors(t *testing.T) {
 		{"\nx = 1\n\"\"\"doc\"\"\"\n", `{"x":1}`},
 		{"\nx = 'a'\nx\n", `{"x":"a"}`},
 		{"\nx = 1\ny = x\n", `{"x":1,"y":1}`},
+		// gottp runs these statements as Python does (#904).
+		{"\nx = 1\nx += 1\n", `{"x":2}`},
+		{"\nx = 1\nif not x:\n    y = 2\n", `{"x":1}`},
+		{"\nx = 1; y = 2\n", `{"x":1,"y":2}`},
+		{"\nx = y = 1\n", `{"x":1,"y":1}`},
+		{"\ns = \"\"\"a\nb\"\"\"\n", `{"s":"a\nb"}`},
 	} {
 		ct, err := gottp.CompileTemplate("<vars name=\"v\">" + tt.body + "</vars>" + group)
 		if err != nil {

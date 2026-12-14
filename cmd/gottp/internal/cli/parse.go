@@ -27,6 +27,7 @@ func runParse(_ context.Context, e *env, args []string) error {
 	fl.Var(&inputs, "input", "a multi-input parser's capture, as `name=file`: give one for each declared input, in place of the sample file")
 	fl.Var(&emptyInputs, "expect-empty-input", "a multi-input parser's `input` whose capture legitimately has nothing to record (as a manifest's expect_empty list marks it); may be given more than once")
 	setName := fl.String("name", "set", "the sample set's name, with --input")
+	strict := fl.Bool("strict", false, "fail a parse that passes with warnings: exit 1 and say why, after printing the output and the warnings as without it")
 	sourceMap := fl.Bool("source-map", false, "add the output's source map to the parse result (needs --format json): for each sample line, the template lines that matched it")
 	yangFlag := yangDirFlag(fl)
 	pos, err := e.parse(fl, args, 2)
@@ -147,7 +148,66 @@ func runParse(_ context.Context, e *env, args []string) error {
 	if !res.Passed {
 		return &exitError{code: ExitCheckFailed}
 	}
+	// --strict fails a parse that passed with warnings (#903), as approve
+	// --strict refuses to approve one: the result is printed as without
+	// it, then the exit is 1.
+	if *strict {
+		return e.strictParse(p, res)
+	}
 	return nil
+}
+
+// strictParse is parse --strict's verdict on a parse that passed. It
+// fails on the parse's warnings and also on the warnings gate 1 gives on
+// the parser's library samples alone, which approve --strict refuses on:
+// some warnings hang on what the samples' ignored lines hold (a header an
+// exclude() keeps off, a lookup's legend), so a parsed sample can hide
+// one. Those extra warnings aren't in the parse's output, so they are
+// listed here, on stderr.
+func (e *env) strictParse(p *parser.Parser, res *parser.ParseResult) error {
+	lib, err := p.Gate1()
+	if err != nil {
+		return broken("%s: %v", res.Parser.Path, err)
+	}
+	seen := map[string]bool{}
+	for _, f := range res.Warnings {
+		seen[failureKey(f)] = true
+	}
+	var extra []parser.Failure
+	for _, f := range lib.Warnings {
+		if k := failureKey(f); !seen[k] {
+			seen[k] = true
+			extra = append(extra, f)
+		}
+	}
+	own := len(res.Warnings)
+	n := own + len(extra)
+	if n == 0 {
+		return nil
+	}
+	at := "listed above"
+	if e.format == "json" {
+		at = "in the JSON result on stdout, under warnings"
+	}
+	if len(extra) > 0 {
+		fmt.Fprintf(e.inv.Stderr, "gottp parse: --strict: %s has %d %s on the library's samples that this parse doesn't give (approve --strict refuses on it):\n", res.Parser.Path, len(extra), plural(len(extra), "warning", "warnings"))
+		for _, f := range extra {
+			fmt.Fprintf(e.inv.Stderr, "WARN %s\n", describeFailure(f))
+		}
+		switch {
+		case own == 0:
+			at = "on the library's samples, listed above"
+		case e.format == "json":
+			at += ", and on the library's samples, listed above"
+		}
+	}
+	return &exitError{code: ExitCheckFailed, msg: fmt.Sprintf("--strict: %s passed on %s with %d %s (%s); under --strict a parse with warnings fails: fix each one or report it", res.Parser.Path, res.Sample.Sample, n, plural(n, "warning", "warnings"), at)}
+}
+
+// failureKey tells identical failures apart from different ones.
+func failureKey(f parser.Failure) string {
+	b, _ := json.Marshal(f)
+	return string(b)
 }
 
 // printFailures lists a parse's failures and warnings on stderr, and
