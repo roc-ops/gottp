@@ -1,0 +1,31 @@
+# Reachable known vulnerabilities that .github/scripts/govulncheck.sh lets
+# through, each with the reason. An ID per line, then the reason; # starts a
+# comment. Remove an entry once the fix is in.
+#
+# github.com/xuri/excelize/v2 (the excel output). The excel formatter builds
+# a workbook from the results and, with update set, opens the existing
+# workbook at the path the template names first. These are panics, hangs or
+# memory exhaustion on a malformed workbook. The fixes are in excelize
+# v2.11.0 and later, which need Go 1.25 (v2.11.0) and Go 1.26 (v2.11.1, the
+# first release with all of them); the root module is on Go 1.24.
+# Raising the root module's Go version is the owner's call (follow-up).
+GO-2026-5960  excelize: unbounded row index in the worksheet parser
+GO-2026-6452  excelize: negative shared-string index
+GO-2026-6453  excelize: unbounded memory in the streaming row reader
+GO-2026-6674  excelize: negative style IDs in styles.xml
+GO-2026-6676  excelize: out-of-order cell column references
+GO-2026-6677  excelize: coordinate integer overflow
+GO-2026-6679  excelize: Zip64 uncompressed size
+GO-2026-6680  excelize: empty mergeCell ref
+GO-2026-6681  excelize: unbounded spinCount in decryption
+GO-2026-6684  excelize: malformed OLE/CFB encrypted workbook
+GO-2026-6685  excelize: unbounded row number in Rows.Columns
+GO-2026-6688  excelize: mutually referencing array formulas
+GO-2026-6689  excelize: unbounded CFB stream allocation
+#
+# golang.org/x/text: an infinite loop on invalid input in unicode/norm
+# (reached through goja's localeCompare in JavaScript macros and through
+# library.ExportZip's name folding). Fixed in v0.39.0, which needs Go 1.25:
+# cmd/gottp (Go 1.25) requires v0.41.0, so the gottp binaries have the fix;
+# the root module (Go 1.24) can't require it yet (same follow-up).
+GO-2026-5970  x/text: infinite loop in unicode/norm (root module only)

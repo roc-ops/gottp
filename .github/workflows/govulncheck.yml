@@ -1,0 +1,64 @@
+name: govulncheck
+
+# Known vulnerabilities (the Go vulnerability database) that the root module
+# or the gottp command reaches. A vulnerability the code calls fails the job
+# unless .github/govulncheck-allow.txt lists it with the reason; one only in
+# an imported package or a required module doesn't.
+#
+# Weekly as well: the database changes when the code doesn't.
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: govulncheck-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  govulncheck:
+    name: govulncheck (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The root module alone, as test.yml tests it.
+          - module: root
+            dir: .
+            gowork: "off"
+          # The command as the release builds it: with go.work, against
+          # this checkout's engine.
+          - module: cmd/gottp
+            dir: cmd/gottp
+            gowork: ""
+    env:
+      GOWORK: ${{ matrix.gowork }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The standard library is checked at this Go version: the one
+      # release.yml builds the binaries with. (govulncheck can't load these
+      # modules' packages with Go 1.27: their go.mod files say 1.24 and 1.25.)
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          check-latest: true
+          cache-dependency-path: |
+            go.sum
+            cmd/gottp/go.sum
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
+      - name: govulncheck
+        working-directory: ${{ matrix.dir }}
+        run: |
+          go version
+          "$GITHUB_WORKSPACE/.github/scripts/govulncheck.sh" ./...

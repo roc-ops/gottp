@@ -46,11 +46,13 @@ jobs:
           # release-sum.sh clones the repository to check go install.
           fetch-depth: 0
 
-      # The latest Go 1.25 patch release (cmd/gottp's go.mod says 1.25.0):
-      # the binaries get its fixes.
+      # The latest Go 1.26 patch release: the binaries get its fixes.
+      # cmd/gottp's go.mod says 1.25.0, but Go 1.25 no longer gets security
+      # fixes. govulncheck.yml checks the standard library at this version:
+      # change both together.
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version: "1.26"
           check-latest: true
           # No module or build cache: a release is built from scratch.
           cache: false
@@ -151,6 +153,20 @@ jobs:
             fi
             echo "::warning file=CHANGELOG.md::no '## [$VERSION]' section (a dry run's version needn't have one)"
           fi
+          # How to check the archives: the release job attests them.
+          cat >> "$notes" <<NOTES
+
+          ### Verify the archives
+
+          Each archive and SHA256SUMS has a build provenance attestation from this repository's release workflow. With the [GitHub CLI](https://cli.github.com/):
+
+          \`\`\`sh
+          gh attestation verify gottp_${VERSION}_linux_amd64.tar.gz --repo $GITHUB_REPOSITORY
+          sha256sum -c SHA256SUMS --ignore-missing
+          \`\`\`
+
+          See [Verify a release](https://github.com/$GITHUB_REPOSITORY/blob/$REF/README.md#verify-a-release).
+          NOTES
           wc -l "$notes"
 
       # `go install github.com/roc-ops/gottp/cmd/gottp@vX.Y.Z` needs
@@ -179,8 +195,8 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
 
-  # Creates the GitHub release, on a release tag only: the one job with a
-  # write token.
+  # Attests the archives and creates the GitHub release, on a release tag
+  # only: the one job with a write token.
   release:
     name: release
     needs: build
@@ -188,11 +204,26 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # The attestation: an OIDC token for the Sigstore signing certificate,
+      # and storing the attestation with the repository.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: gottp_${{ needs.build.outputs.version }}
           path: dist
+
+      # A signed SLSA build provenance attestation for each archive and
+      # SHA256SUMS (gh attestation verify checks one), before the release
+      # exists: a failure here creates no release. It names this workflow
+      # run, the tag and the commit.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/gottp_*
+            dist/SHA256SUMS
 
       # The title is "vX.Y.Z — <subject>", as earlier releases were titled,
       # the subject being the first line of the annotated tag's message

@@ -4,6 +4,14 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- **Release archives carry build provenance attestations, and CI checks for known vulnerabilities** ([#935](https://github.com/roc-ops/gottp/issues/935)). Each release archive and `SHA256SUMS` gets a signed build provenance attestation from the release workflow; `gh attestation verify <archive> --repo roc-ops/gottp` checks one (README, [Verify a release](README.md#verify-a-release); the release notes say so too). govulncheck checks the root module and `cmd/gottp` on each pull request, on `main` and weekly, and fails on a reachable known vulnerability that `.github/govulncheck-allow.txt` doesn't list with its reason; CodeQL analyzes the Go code and the editor's JavaScript; Dependabot opens weekly grouped updates for Go modules and GitHub Actions.
+
+### Security
+
+- **The gottp binaries are built with Go 1.26 and `golang.org/x/text` v0.41.0** ([#935](https://github.com/roc-ops/gottp/issues/935)). Go 1.25 gets no more security fixes, and govulncheck found 15 standard-library vulnerabilities that the command reaches, fixed in Go 1.26.9 to 1.26.12 only (11 in `net/http`, others in `crypto/tls`, `crypto/x509`, `net/textproto` and `os`); the release now builds with the latest Go 1.26 patch release. `cmd/gottp` requires `golang.org/x/text` v0.41.0 (GO-2026-5970, an infinite loop on invalid input in `unicode/norm`, reached through JavaScript macros' `localeCompare`). `cmd/gottp`'s `go.mod` still says Go 1.25. The Go library (the root module, on Go 1.24) still requires `golang.org/x/text` v0.30.0 and `github.com/xuri/excelize/v2` v2.10.0, whose fixes need Go 1.25 and 1.26; those findings (the excel output, which opens an existing workbook in update mode) are listed in `.github/govulncheck-allow.txt` until the library's Go version is raised.
+
 ## [v0.5.5] - 2026-12-14
 
 Fewer silent wrong values, with `generate-core/53`. `gottp parse --strict` fails a parse that passes with warnings. Gate 1 accepts one header line as one group's `_start_` and another's `_end_`. Generate reads same-width `|` tables under the headers structure proves, makes a ruled `|` header over a capitalized row loud instead of misread, and leaves fewer silent wrong values in fixed-width tables. Python-style `<vars>` bodies are read as Python TTP runs them, or refused with a warning or error where gottp can't match it.

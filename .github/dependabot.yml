@@ -1,0 +1,36 @@
+# Weekly dependency updates into main, one grouped pull request per
+# ecosystem so they don't flood. Security updates (Dependabot alerts) come
+# as they're published, outside these groups.
+version: 2
+updates:
+  # The root module and the gottp command. cmd/gottp requires the gottp
+  # release it ships with; the release process changes that, not Dependabot.
+  - package-ecosystem: gomod
+    directories:
+      - "/"
+      - "/cmd/gottp"
+    schedule:
+      interval: weekly
+      day: monday
+    target-branch: main
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: github.com/roc-ops/gottp
+    groups:
+      go-modules:
+        patterns: ["*"]
+    commit-message:
+      prefix: "build(deps)"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    target-branch: main
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
