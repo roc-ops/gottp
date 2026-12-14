@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- **Python TTP export: a `column-in-vars` warning in a python `<vars>` body is on the statement that last sets the name** ([#907](https://github.com/roc-ops/gottp/issues/907)). Where no line that reads like a definition gave the value with the others renamed (#888), the warning fell back to the last such line, and where the live definition didn't read like one, it went on another line: `k = k + " | column('A')"` after `k = "upper"`, `k += ...`, `if c: k = ...` on one line, `w = 1; k = ...`, and `k = k` after `k = "column('A')"`. In a python body gottp runs (no `load`, or `load="python"`, and no `include`), the warning is now on the statement that last sets the name, when that gives the value warned about, also in a CDATA body and in the fallback for a template whose tags the export can't read. The warning is always still given. Where gottp can't tell which statement set the name last (a later statement it doesn't run may set any name, such as a call; a YAML, JSON or ini body; a tag with `include`), the placement is as before: the last line that reads like a definition and gives the value with the others renamed, else the last such line, so a `+=` or a self-referencing redefinition there may still be placed on an earlier line. Other warnings are unchanged.
+
 ## [v0.5.5] - 2026-12-14
 
 Fewer silent wrong values, with `generate-core/53`. `gottp parse --strict` fails a parse that passes with warnings. Gate 1 accepts one header line as one group's `_start_` and another's `_end_`. Generate reads same-width `|` tables under the headers structure proves, makes a ruled `|` header over a capitalized row loud instead of misread, and leaves fewer silent wrong values in fixed-width tables. Python-style `<vars>` bodies are read as Python TTP runs them, or refused with a warning or error where gottp can't match it.

@@ -18,6 +18,7 @@ import (
 	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/tmpllayout"
+	"github.com/roc-ops/gottp/internal/variable"
 )
 
 // What a TTPExportWarning removed.
@@ -969,9 +970,18 @@ func (e varsElem) defLine(text, blank, name string, value any) int {
 // that, with the name of every other such line renamed, still gives the
 // name value in the element (matched), read in place; else, with matched
 // false, the last such line (#888).
+//
+// Before those, a python body gottp runs gives the line of the statement
+// that last sets the name, when that gives it value (pySetLine): the
+// live definition, though it doesn't read like one (k += ..., if c:
+// k = ..., a = 1; k = ...) or its value reads the name's earlier one
+// (k = k + ...), with matched true and n at least 1 (#907).
 func defIn(text, blank string, start, from, end int, name string, value any) (line, n int, matched bool) {
 	defs := varsDefRe(name).FindAllStringIndex(blank[from:end], -1)
 	lineOf := func(d []int) int { return strings.Count(blank[:from+d[0]], "\n") + 1 }
+	if line, ok := pySetLine(blank, start, from, end, name, value); ok {
+		return line, max(len(defs), 1), true
+	}
 	switch len(defs) {
 	case 0:
 		return 0, 0, false
@@ -1009,6 +1019,42 @@ func defIn(text, blank string, start, from, end int, name string, value any) (li
 		}
 	}
 	return lineOf(defs[len(defs)-1]), len(defs), false
+}
+
+// varsLoadRe finds a start tag's load attribute: its value is the
+// second or third submatch.
+var varsLoadRe = regexp.MustCompile(`(?i)\sload\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+
+// varsIncludeRe finds a start tag's include attribute.
+var varsIncludeRe = regexp.MustCompile(`(?i)\sinclude\s*=`)
+
+// pySetLine returns the line, in the template text (blank: with its
+// comments blanked), of the statement that last sets template variable
+// name in the <vars> element from start to end, whose start tag's ">" is
+// at from, when the element's body is python (no load, or load="python",
+// and no include) that gottp runs, setting name to value
+// (variable.PythonSetLine; a CDATA section's markers are blanked, so its
+// lines keep their places). It is false otherwise: the caller places the
+// definition by the lines that read like one (#907).
+func pySetLine(blank string, start, from, end int, name string, value any) (int, bool) {
+	tag := blank[start : from+1]
+	if m := varsLoadRe.FindStringSubmatch(tag); m != nil && !strings.EqualFold(strings.TrimSpace(m[1]+m[2]), "python") {
+		return 0, false
+	}
+	if varsIncludeRe.MatchString(tag) {
+		return 0, false
+	}
+	closeAt := strings.LastIndex(blank[from+1:end], "</")
+	if closeAt < 0 {
+		return 0, false
+	}
+	body := blank[from+1 : from+1+closeAt]
+	body = strings.NewReplacer("<![CDATA[", "         ", "]]>", "   ").Replace(body)
+	line, v, ok := variable.PythonSetLine(body, name)
+	if !ok || !reflect.DeepEqual(v, value) {
+		return 0, false
+	}
+	return strings.Count(blank[:from+1], "\n") + line, true
 }
 
 // readVarsScopes reads the template text's <vars> elements as Python TTP
