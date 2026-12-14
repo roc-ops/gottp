@@ -200,8 +200,23 @@ type yangLists struct {
 	// underBound holds the groups with a bound group above them.
 	underBound map[*compiler.CompiledGroup]bool
 	// shared holds the bound groups whose node another group of the
-	// template may write into (sharedNodes, #931).
-	shared map[*compiler.CompiledGroup]bool
+	// template may write into (sharedNodes, #931), and outputsChange is
+	// set when an output's macro or functions may change the results
+	// after they are validated.
+	shared        map[*compiler.CompiledGroup]bool
+	outputsChange bool
+}
+
+// sharedNode reports whether the records of g, a bound group, may lack
+// what is written into their node elsewhere: by another group of the
+// template (sharedNodes), by another input whose per_template results
+// merge into the same node, or by an output's macro or functions, which
+// change the results after they are validated. A must reading an optional
+// leaf the records lack is then not decided from them
+// (yang.RecordOptions.Shared, #931).
+func (r *Runtime) sharedNode(g *compiler.CompiledGroup) bool {
+	ls := r.yangListsOf()
+	return ls.shared[g] || ls.outputsChange || r.compiled != nil && r.compiled.ResultsMethod != "per_input" && len(r.datumNames) > 1
 }
 
 // yangListsOf returns the YANG lists of the template's groups.
@@ -268,15 +283,25 @@ func (r *Runtime) yangListsOf() *yangLists {
 		visit(g, true, false)
 	}
 	ls.shared = sharedNodes(r.compiled.Groups)
+	for _, o := range r.compiled.Outputs {
+		if strings.TrimSpace(o.Macro) != "" || strings.TrimSpace(o.Functions) != "" {
+			ls.outputsChange = true
+		}
+	}
 	return ls
 }
 
 // sharedNodes returns the bound groups whose node in the results another
 // group of the template may write into: one that is neither the group nor
-// below it, whose path is the group's path or goes below it. Such a
-// group's records may lack what the other group writes, so a must reading
-// a node they lack is not decided from them (yang.RecordOptions.Shared,
-// #931). A dynamic segment may be any key, so it matches any segment.
+// below it, whose path is the group's path or goes below it, both paths
+// as the results hold them (walkKeys: a "_" segment is skipped, so a
+// group "_" writes into its parent's node, and "top._.sys" at
+// "top.sys"). Such a group's records may lack what the other group
+// writes, so a must reading a node they lack is not decided from them
+// (yang.RecordOptions.Shared, #931). A dynamic segment may be any key, so
+// it matches any segment; one before a "_" or after it may move the keys
+// the path walks, so its group's node is taken as shared, and so is any
+// node such a group's path may reach.
 func sharedNodes(tops []*compiler.CompiledGroup) map[*compiler.CompiledGroup]bool {
 	type placed struct {
 		g     *compiler.CompiledGroup
@@ -321,20 +346,34 @@ func sharedNodes(tops []*compiler.CompiledGroup) map[*compiler.CompiledGroup]boo
 		visit(g, nil, true, nil)
 	}
 	same := func(a, b string) bool {
-		return dynPathVarRe.MatchString(a) || dynPathVarRe.MatchString(b) || strings.TrimRight(a, "*") == strings.TrimRight(b, "*")
+		return dynPathVarRe.MatchString(a) || dynPathVarRe.MatchString(b) || a == b
 	}
 	shared := map[*compiler.CompiledGroup]bool{}
 	for _, b := range all {
 		if b.g.Attributes["yang"] == "" {
 			continue
 		}
+		bKeys, exact := resultKeys(b.path)
+		if !exact {
+			shared[b.g] = true
+			continue
+		}
 	others:
 		for _, o := range all {
-			if o == b || b.below[o.g] || len(o.path) < len(b.path) {
+			if o == b || b.below[o.g] {
 				continue
 			}
-			for i, s := range b.path {
-				if !same(s, o.path[i]) {
+			oKeys, oExact := resultKeys(o.path)
+			if !oExact {
+				// Its keys may be anywhere: it may write into b's node.
+				shared[b.g] = true
+				break
+			}
+			if len(oKeys) < len(bKeys) {
+				continue
+			}
+			for i, s := range bKeys {
+				if !same(s, oKeys[i]) {
 					continue others
 				}
 			}
@@ -343,6 +382,31 @@ func sharedNodes(tops []*compiler.CompiledGroup) map[*compiler.CompiledGroup]boo
 		}
 	}
 	return shared
+}
+
+// resultKeys is the keys a group's path (its segments with formatters)
+// walks in the results, as walkKeys takes them: the formatters dropped, a
+// "_" skipped and the key after it taken as it is. exact is unset when a
+// dynamic segment sits next to a "_", where the value it takes may move
+// the keys.
+func resultKeys(path []string) (keys []string, exact bool) {
+	segs := make([]string, len(path))
+	for i, s := range path {
+		segs[i] = strings.TrimRight(s, "*")
+	}
+	for i := 0; i < len(segs); i++ {
+		if segs[i] == "_" {
+			if i > 0 && dynPathVarRe.MatchString(segs[i-1]) || i+1 < len(segs) && dynPathVarRe.MatchString(segs[i+1]) {
+				return nil, false
+			}
+			if i == len(segs)-1 {
+				break
+			}
+			i++
+		}
+		keys = append(keys, segs[i])
+	}
+	return keys, true
 }
 
 // staticPath reports whether a group's path has no dynamic, null or

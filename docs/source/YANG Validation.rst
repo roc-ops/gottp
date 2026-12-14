@@ -314,8 +314,11 @@ node the record doesn't hold. An optional leaf the record doesn't hold, or a
 non-presence container holding only such leaves, is absent, an empty
 node-set, so ``not(ds/node) or ds/node = us/node`` is decided when neither
 leaf is there (#931). It stays unknown when the record holds only part of
-its data, when another group of the template saves at the record's path or
-below it, or when several inputs merge into one ``per_template`` result,
+its data, when another group of the template saves at the record's node or
+below it (a ``_`` segment is skipped, so a parent saves into its ``_``
+child's node), when several inputs merge into one ``per_template`` result,
+or when an ``<output>`` has a macro or functions, which may change the
+results after they are validated,
 and for a mandatory leaf, a key, a leaf with a default, a leaf-list, a
 list, a presence container and a node above the record. This is yangson's check (``validate_yangson``
 checks the same statements on the same nodes), except that gottp reports

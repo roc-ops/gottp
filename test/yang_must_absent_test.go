@@ -72,7 +72,12 @@ modem {{ mac_address }}
 // its node, with a child writing the other leaf, decides it.
 const mxMod = `module mx { yang-version 1.1; namespace "urn:mx"; prefix mx;
   container sys { config false; must "boolean(a) = boolean(b)" { error-message "a and b or neither"; }
-    leaf a { type string; } leaf b { type string; } } }`
+    leaf a { type string; } leaf b { type string; } }
+  container top { config false;
+    container sys { must "boolean(a) = boolean(b)" { error-message "a and b or neither"; }
+      leaf a { type string; } leaf b { type string; } }
+    list ent { key k; must "boolean(a) = boolean(b)" { error-message "a and b or neither"; }
+      leaf k { type string; } leaf a { type string; } leaf b { type string; } } } }`
 
 func TestYANGMustAbsentSharedNode(t *testing.T) {
 	mods := map[string]string{"mx": mxMod}
@@ -108,6 +113,39 @@ aa {{ a | _start_ }}
 <group name="{{ n }}**">
 bb {{ b | _start_ }} {{ n }}
 </group>`, one("aa x\nbb y sys\n"), []string{undecided}},
+		// A "_" segment is skipped where the results are written (r951a
+		// item 1): a group "_" writes into its parent's node, and
+		// "top._.sys" into "top.sys".
+		{"a parent writing into a bound _ child's node", `<group name="sys">
+aa {{ a }}
+<group name="_" yang="mx:sys">
+bb {{ b }}
+</group>
+</group>`, one("aa x\nbb y\n"), []string{undecided}},
+		{"a list entry's parent writing into a bound _ child's node", `<group name="top.ent*">
+ea {{ k }} {{ a }}
+<group name="_" yang="mx:top/ent">
+eb {{ b }}
+</group>
+</group>`, one("ea e1 x\neb y\n"), []string{`The record (mx:top/ent) has must "boolean(a) = boolean(b)", which gottp can't decide here`,
+			// The child's records lack the key the parent's hold, as on base.
+			"List key 'k' is missing"}},
+		{"a group writing through a _ segment", `<group name="top.sys**" yang="mx:top/sys">
+aa {{ a | _start_ }}
+</group>
+<group name="top._.sys**">
+bb {{ b | _start_ }}
+</group>`, one("aa x\nbb y\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+		// An output's macro may fill b after the records are validated
+		// (r951a item 2).
+		{"an output macro", `<group name="sys**" yang="mx:sys">
+aa {{ a | _start_ }}
+</group>
+<macro>
+def fill(data):
+    return data
+</macro>
+<output macro="fill"/>`, one("aa x\n"), []string{undecided}},
 		{"a child writing into the record decides", `<group name="sys" yang="mx:sys">
 aa {{ a | _start_ }}
 <group name="_">
