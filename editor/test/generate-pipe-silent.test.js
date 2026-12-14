@@ -77,6 +77,25 @@ const MARKED = [
         unseen: [' Port          Status        Vlan', '>eth465        down          199', ' eth466        up            3961', ' eth467        auto          547'],
         rows: [['465', 'down', '199'], ['466', 'up', '3961'], ['467', 'auto', '547']],
     },
+    // #916 item 3 leftovers (r937a, mark878): a marked row over an
+    // unmarked one whose first word is of another kind ("!eth604" over
+    // " Gi0/605") was cut off from it, and the unmarked row was read as
+    // more values of the marked row's record; under a header, the last
+    // row ("eth848") was read into a group of its own.
+    {
+        name: 'no header, "!eth604" over " Gi0/605"',
+        samples: [[mk('!', 'Gi0/603', 'full', '3712'), mk('!', 'eth604', 'down', '3983'), mk(' ', 'Gi0/605', 'down', '1864')]],
+        seenRows: [['603', 'full', '3712'], ['604', 'down', '3983'], ['605', 'down', '1864']],
+        unseen: [mk('!', 'eth606', 'auto', '1183'), mk(' ', 'te1/607', '192.0.2.237', '3169'), mk(' ', 'te1/608', '192.0.2.161', '893')],
+        rows: [['606', 'auto', '1183'], ['607', '192.0.2.237', '3169'], ['608', '192.0.2.161', '893']],
+    },
+    {
+        name: 'header, "*" marked first row, "eth848" last',
+        samples: [[' Name          Mode          Speed         Vlan', '*Gi0/846       full          auto          1451', ' Gi0/847       down          192.0.2.235   1979', ' eth848        full          down          3694']],
+        seenRows: [['846', 'auto', '1451'], ['847', '192.0.2.235', '1979'], ['848', 'down', '3694']],
+        unseen: [' Name          Mode          Speed         Vlan', '*te1/849       192.0.2.69    up            295', ' Gi0/850       192.0.2.135   auto          429', ' te1/851       auto          full          3101'],
+        rows: [['849', 'up', '295'], ['850', 'auto', '429'], ['851', 'full', '3101']],
+    },
 ];
 
 // Which rows (by index in rows) a record holds: the row's last two cells
@@ -257,6 +276,63 @@ test('rows over a totals rule (r937a B6): two samples, the rule once in one and 
     }
 }
 
+// --- #942: a markdown header and rule, a blank line, then rows ------------
+
+// The rows sat in a block of their own, read as a title (dropped), and the
+// header alone matched as a header-only table: {} with gate 1 passing.
+// Rows of the header's "|" positions after the blank are its rows now.
+const MB = [
+    { name: 'two columns', head: ['Port', 'Status'], rows: [['eth0', 'up'], ['eth1', 'down']], unseen: [['eth5', 'up']] },
+    { name: 'three columns', head: ['Port', 'Status', 'Speed'], rows: [['eth0', 'up', '1G'], ['eth1', 'down', '10G']], unseen: [['eth6', 'up', '1G']] },
+];
+// The same with frames: a top frame and a "+===+" or "+---+" rule over the
+// header, a closing frame under the rows; and rows followed by a text line.
+const MB_STYLES = {
+    md: (h, rows) => [prow(h), prule(h.length, '-', '|'), '', ...rows.map(prow), ''],
+    'md, two blank lines': (h, rows) => [prow(h), prule(h.length, '-', '|'), '', '', ...rows.map(prow), ''],
+    'md, then a text line': (h, rows) => [prow(h), prule(h.length, '-', '|'), '', ...rows.map(prow), 'Total: ' + rows.length, ''],
+    '"+===+", no frames': (h, rows) => [prow(h), prule(h.length, '=', '+'), '', ...rows.map(prow), ''],
+    '"+===+" framed': (h, rows) => [prule(h.length, '-', '+'), prow(h), prule(h.length, '=', '+'), '', ...rows.map(prow), prule(h.length, '-', '+'), ''],
+};
+for (const [style, draw] of Object.entries(MB_STYLES)) for (const c of MB) {
+    const lines = rows => draw(c.head, rows);
+    test(`#942: ${style} header, rule, blank line, rows (${c.name}): rows read, or loud`, withEngine(async (t, bridge) => {
+        const r = await run(bridge, [lines(c.rows)], lines(c.unseen));
+        if (!r.seen.gate1.passed) return;
+        const recs = records(r.seen.samples[0].output);
+        for (const R of c.rows) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped\n${r.tpl}`);
+        assert.ok(!recs.some(([, rec]) => has(rec, [c.head[0]])), r.tpl);
+        if (r.unseen.passed) for (const R of c.unseen) assert.ok(records(r.unseen.out).some(([, rec]) => has(rec, R)), `${R.join('|')} dropped\n${r.tpl}`);
+    }));
+}
+
+test('#942: two samples of the blank-line shape read every row, or are loud', withEngine(async (t, bridge) => {
+    const lines = rows => [prow(['Port', 'Status']), prule(2, '-', '|'), '', ...rows.map(prow), ''];
+    const ss = [lines([['eth0', 'up'], ['eth1', 'down']]), lines([['eth2', 'up']])];
+    const r = await run(bridge, ss, lines([['eth3', 'down']]));
+    if (!r.seen.gate1.passed) return;
+    const recs = r.seen.samples.flatMap(x => records(x.output));
+    for (const R of [['eth0', 'up'], ['eth1', 'down'], ['eth2', 'up']]) assert.ok(recs.some(([, rec]) => has(rec, R)), `${R.join('|')} dropped\n${r.tpl}`);
+}));
+
+// A capitalized row after the blank line: right under the rule it would
+// be in doubt (a total under a totals rule, r937a), but a total sits
+// right under its rule, so the blank line proves the header.
+test('#942: "+===+" header, blank line, a capitalized row, two samples: read under the header', withEngine(async (t, bridge) => {
+    const lines = row => [prow(['Port', 'Status', 'Speed']), prule(3, '=', '+'), '', prow(row), ''];
+    const r = await run(bridge, [lines(['Psu', 'down', '72']), lines(['Core', 'up', '58'])], lines(['Rear', 'idle', '9']));
+    assert.equal(r.seen.gate1.passed, true, r.tpl);
+    r.seen.samples.forEach((x, q) => assert.ok(records(x.output).some(([, rec]) => has(rec, [['Psu', 'down', '72'], ['Core', 'up', '58']][q])), r.tpl));
+    assert.ok(!r.seen.samples.some(x => records(x.output).some(([, rec]) => has(rec, ['Port']))), r.tpl);
+}));
+
+test('#942: the same table without the blank line gives the same template', () => {
+    const rows = [['eth0', 'up'], ['eth1', 'down']];
+    const tight = [prow(['Port', 'Status']), prule(2, '-', '|'), ...rows.map(prow), ''];
+    const loose = [prow(['Port', 'Status']), prule(2, '-', '|'), '', ...rows.map(prow), ''];
+    assert.equal(gc.heuristicTemplate([sample('s', loose)]), gc.heuristicTemplate([sample('s', tight)]));
+});
+
 // --- Known limits: structure can't tell the cases apart --------------------
 // Each pins today's result. A change that makes one loud or right should
 // update the pin; one that turns a right read here into a finding is a
@@ -309,11 +385,6 @@ test('known limit (#918 item 4): an unseen same-width table after a group: rows 
     assert.equal(r.unseen.passed, false, r.tpl);
 }));
 
-// #916 item 3 leftover (r937a, mark878 seed 2718): two marked rows over an
-// unmarked one whose first word is of another kind ("!eth604" over
-// " Gi0/605") aren't joined as one table, and the unmarked row is read
-// as more values of the marked row's record. Base reads it the same.
-// Left for a follow-up: pinned here so a change shows.
 // r937a B3: two rows stacked over a markdown "|---|" rule are drawn
 // exactly as a two-line header over one (r937b S1-S4, read right above),
 // so they are read as a header and dropped. Only cell text sets them apart.
@@ -326,9 +397,47 @@ test('known limit (r937a B3): rows stacked over a markdown rule are read as a he
     assert.ok(!recs.some(([, rec]) => has(rec, ['mgmt'])), r.tpl);
 }));
 
-test('known limit (#916 item 3 leftover): "!eth604" over " Gi0/605": the unmarked row is read into the marked row\'s record', withEngine(async (t, bridge) => {
-    const r = await run(bridge, [[mk('!', 'Gi0/603', 'full', '3712'), mk('!', 'eth604', 'down', '3983'), mk(' ', 'Gi0/605', 'down', '1864')]], [mk('!', 'eth606', 'auto', '1183')]);
+// #943 (sweepA of #937): rows right over a header's own rule ("+===+" or
+// "|---|") are drawn exactly as a header over that rule is. In one sample
+// a lowercase header ("| name | state |") and its rows read right, and
+// these are the same lines with the same positions, rules and spacing, so
+// reading them as rows would drop a valid header's rows. Only the cell text
+// sets them apart, and that is never used. With a second sample (the
+// header repeats, the rows don't) or a capitalized row under the header
+// whose shape clashes, the block is loud.
+const KW = 8;
+const krow = cs => '|' + cs.map(c => ' ' + c.padEnd(KW - 1)).join('|') + '|';
+const krule = (ch, j) => j + Array(2).fill(ch.repeat(KW)).join(j) + j;
+const KT = krule('-', '+');
+const KE = krule('=', '+');
+const KNOWN_943 = [
+    { name: 'headerless "+===+" table', lines: [KT, krow(['mgmt', 'ok']), krow(['psu', 'up']), KE, krow(['Total', '2']), KT], dropped: ['mgmt', 'ok'] },
+    { name: 'headerless "|---|" table', lines: [krow(['mgmt', 'ok']), krule('-', '|'), krow(['Total', '2'])], dropped: ['mgmt', 'ok'] },
+    { name: 'second page over its own "+===+" after a blank line', lines: [KT, krow(['Fan', 'Status']), KE, krow(['mgmt', 'ok']), KT, '', KT, krow(['psu', 'up']), KE, krow(['Total', '2']), KT], dropped: ['psu', 'up'] },
+    { name: 'second table over its own "+===+" right after a frame', lines: [KT, krow(['Fan', 'Status']), KE, krow(['mgmt', 'ok']), KT, KT, krow(['psu', 'up']), KE, krow(['Total', '2']), KT], dropped: ['psu', 'up'] },
+];
+for (const c of KNOWN_943) {
+    test(`known limit (#943): ${c.name}, lowercase rows over the rule, one sample: read as a header`, withEngine(async (t, bridge) => {
+        const r = await run(bridge, [c.lines], c.lines);
+        assert.equal(r.seen.gate1.passed, true, r.tpl);
+        const recs = records(r.seen.samples[0].output);
+        assert.ok(recs.some(([, rec]) => has(rec, ['Total', '2'])), r.tpl);
+        assert.ok(!recs.some(([, rec]) => has(rec, c.dropped)), r.tpl);
+    }));
+}
+
+// #942 under a plain "+---+" rule: a framed header box, a blank line, then
+// rows and a closing frame. Under that rule a header is drawn as a row on
+// top of a page is (#918 item 2): joining the rows to it made valid tables
+// (a capitalized first row under the header) loud. Left as before: the
+// header box is a header-only table, and rows of names and words only are
+// read as a title, dropped; rows with numbers are read as rows. Unseen
+// rows are unmatched (loud).
+test('known limit (#942): plain "+---+" header box, blank line, rows: rows of words read as a title', withEngine(async (t, bridge) => {
+    const T0 = prule(2, '-', '+');
+    const lines = rows => [T0, prow(['Fan', 'State']), T0, '', ...rows.map(prow), T0, ''];
+    const r = await run(bridge, [lines([['front', 'down'], ['rear', 'idle']])], lines([['mgmt', 'ok'], ['psu', 'up'], ['core', 'down']]));
     assert.equal(r.seen.gate1.passed, true, r.tpl);
-    const recs = records(r.seen.samples[0].output);
-    assert.ok(recs.some(([, rec]) => vals(rec).includes('!eth604') && vals(rec).includes('Gi0/605')), r.tpl);
+    assert.ok(!records(r.seen.samples[0].output).some(([, rec]) => has(rec, ['front', 'down'])), r.tpl);
+    assert.equal(r.unseen.passed, false, r.tpl);
 }));

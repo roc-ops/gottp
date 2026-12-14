@@ -269,7 +269,11 @@
     //    no column edge; a line read as data whose word starts all start
     //    words in every line of the block under it, which no data line
     //    reads, is in doubt; "\r\r\n" is one line break (#917, #919).
-    const GENERATOR_VERSION = 'generate-core/53';
+    // 54: a "|" header over its own "|---|" or "+===+" rule, blank
+    //    lines, then rows at its "|" positions: its rows, the header
+    //    proven (#942); a marked row beside an unmarked one stays in its
+    //    run of table rows (#916).
+    const GENERATOR_VERSION = 'generate-core/54';
 
     // ------------------------------------------------------------ samples
 
@@ -1951,9 +1955,14 @@
             // of two or more cells: "Input/output error" over file sizes is
             // no header to read them by.)
             const right = (a, b) => (!head || cells.length >= 2) && rightAligned(a, b);
-            if (rows.length && r.indent.length !== rows[0].indent.length && !right(rows[0], r) && !nested(r)) break;
+            // (So does a marked row beside an unmarked one, markedRow: the
+            // mark sits in the space before the column, "!eth1" over "
+            // eth2", #916 item 3. By positions, never by the words' kinds
+            // or lengths.)
+            const marks = (a, b) => markedRow(a, b) || markedRow(b, a);
+            if (rows.length && r.indent.length !== rows[0].indent.length && !right(rows[0], r) && !marks(rows[0], r) && !nested(r)) break;
             const n = lines[j + 1];
-            if (n && n.kind !== 'blank' && n.indent.length > r.indent.length && !right(r, n) && !nested(n)) break;
+            if (n && n.kind !== 'blank' && n.indent.length > r.indent.length && !right(r, n) && !markedRow(r, n) && !nested(n)) break;
             rows.push(r);
             j++;
         }
@@ -4806,6 +4815,40 @@
                 let j = i;
                 while (j < lines.length && (lines[j].pipeRow || isFrame(lines[j])) && lines[j].indent === lines[i].indent) j++;
                 const block = lines.slice(i, j);
+                // A header over its own rule (a markdown "|---|" one or a
+                // "+===+" one, as a header-only table's below) and under a
+                // top frame, if any, all at the header's "|" positions,
+                // alone; then blank lines; then rows of those positions at
+                // its indent, with at most a closing frame of them, and
+                // nothing else of the block: the header's rows, read as if
+                // the blank lines were not there (#942), never a lone
+                // header over rows it drops as a title. Under a plain
+                // "+---+" rule a header is drawn as a row on top of a page
+                // is (#918 item 2), so that block is left as it was. By
+                // positions only.
+                // (gapAt: the first row after the blank lines. Rows over a
+                // totals rule have the total right under the rule, so
+                // there the header is proven, never in doubt, below.)
+                let gapAt = null;
+                const hk = block.findIndex(L => L.pipeRow);
+                if (hk >= 0 && hk <= 1 && block.length === hk + 2) {
+                    const H = block[hk];
+                    const at = L => [...L.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
+                    const own = L => isFrame(L) && !L.pipeRow && at(L) === H.pipeRow.layout;
+                    let b = j;
+                    while (b < lines.length && lines[b].kind === 'blank') b++;
+                    let e = b;
+                    while (e < lines.length && lines[e].pipeRow && lines[e].indent === H.indent && lines[e].pipeRow.layout === H.pipeRow.layout) e++;
+                    if (e > b && e < lines.length && lines[e].indent === H.indent && own(lines[e])) e++;
+                    const ends = e >= lines.length || lines[e].indent !== H.indent || !(lines[e].pipeRow || isFrame(lines[e]));
+                    const R = block[hk + 1];
+                    const ownRule = (/^\|[\s:|-]*\|$/.test(R.raw.trim()) && R.raw.includes('-')) || R.raw.includes('=');
+                    if (ownRule && block.every((L, q) => q === hk || own(L)) && b > j && e > b && ends) {
+                        block.push(...lines.slice(b, e));
+                        gapAt = lines[b];
+                        j = e;
+                    }
+                }
                 const over = lines[i - 1];
                 i = j;
                 const rows = block.filter(L => L.pipeRow);
@@ -4991,7 +5034,9 @@
                     if (clashShape && !ruled(s, k)) return false;
                     // (A ruled s the shape test reads as a row is in doubt
                     // where it would head: loud, never headed, r937a.)
-                    const doubt = clashShape ? { amb: true, doubt: true } : null;
+                    // (Not where blank lines part the rule from the rows
+                    // under it, #942: a total sits right under its rule.)
+                    const doubt = clashShape && next.rows[0] !== gapAt ? { amb: true, doubt: true } : null;
                     if (loose) return doubt || (ambiguous ? { amb: true } : true);
                     // (A one-row header has no bare number: "| Rack id | 0 |"
                     // is a row. A ruler of port numbers is a stacked
