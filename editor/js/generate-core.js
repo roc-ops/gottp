@@ -274,7 +274,17 @@
     //    proven, when the header is in every sample of two or more; in
     //    one sample, in doubt: loud (#942, #949); a marked row beside an
     //    unmarked one stays in its run of table rows (#916).
-    const GENERATOR_VERSION = 'generate-core/54';
+    // 55: a line in a "|" header's place over a rule the block uses again
+    //    (framed tables drawn back to back, a total by a rule) is in
+    //    doubt, not a headerless table's row; a header with no rows of
+    //    its own beside unmatched rows of its width is a header-only table
+    //    for the tables beside it (#944). A row right under its header's
+    //    rule, or under a frame drawn as an earlier header's "+===+" or
+    //    markdown rule, is in no header's place. A header printed again
+    //    after a page break reads as a row only where that header is read
+    //    as one table's elsewhere and no other table of its width is
+    //    beside it; else it is in doubt, loud (#955).
+    const GENERATOR_VERSION = 'generate-core/55';
 
     // ------------------------------------------------------------ samples
 
@@ -4802,6 +4812,41 @@
         // count. ("| Removable disks | | |" over "|---|---|---|" is a
         // section's title, not a header.)
         const lone = [];
+        // Blocks left unmatched ({indent, n, hs: their header lines'
+        // text}), and blocks read as a header printed again after a page
+        // break ({block, h, indent, n}): both settled after every block,
+        // below (#955).
+        const backW = [];
+        const pages = [];
+        // A line in a header's place (#944, #955): at its sample's (or
+        // block's) start, or under a blank, a line that is no "|" row or
+        // a frame line, right over a frame line with a "|" row under
+        // that. Not under a header's own rule (a row of a one-row table),
+        // nor under a frame line drawn as an earlier header's "+===+" or
+        // markdown rule since the last blank (a total under a totals
+        // rule): those are rows. By positions and rule text only.
+        const hpCache = new WeakMap();
+        const headPlaces = ls => {
+            if (hpCache.has(ls)) return hpCache.get(ls);
+            const hp = [];
+            let last = -1;
+            ls.forEach((L, q) => {
+                if (L.kind === 'blank' || (!L.pipeRow && !isFrame(L))) last = -1;
+                hp[q] = false;
+                if (!L.pipeRow || isFrame(L) || !ls[q + 1] || !isFrame(ls[q + 1]) || !ls[q + 2] || !ls[q + 2].pipeRow) return;
+                if (q === 0 || ls[q - 1].kind === 'blank' || (!ls[q - 1].pipeRow && !isFrame(ls[q - 1]))) hp[q] = true;
+                else if (isFrame(ls[q - 1])) {
+                    const F = ls[q - 1].raw.trim();
+                    hp[q] = !(last >= 0 && (last === q - 2 || (ls[last + 1].raw.trim() === F && (F.includes('=') || /^\|[\s:|-]*\|$/.test(F)))));
+                }
+                if (hp[q]) last = q;
+            });
+            hpCache.set(ls, hp);
+            return hp;
+        };
+        // (A header line's whole text: #813 and #942 compare headers so,
+        // never by what the cells hold.)
+        const hText = L => L.pipeRow.cells.map(c => c.value.replace(/\s+/g, ' ')).join('|');
         const GENERIC = L => /^(?:parameters?|keys?|fields?)$/i.test(L.pipeRow.cells[0].value) && /^values?$/i.test(L.pipeRow.cells[1].value);
         all.forEach(lines => lines.forEach(L => {
             if (L.kind !== 'blank' && L.kind !== 'sep') L.pipeRow = pipeCells(L.raw);
@@ -5317,16 +5362,96 @@
                     inDoubt = true;
                 }
                 let back = headless || amb;
+                // (When every line in a header's place of H's indent and
+                // cell count, in every sample, is H's own text, there is
+                // no other header of that width, #955.)
+                const headText = hText;
+                const inHeadPlace = (ls, q) => headPlaces(ls)[q];
+                const oneHead = H => {
+                    const h = headText(H);
+                    return all.every(ls => ls.every((L, q) => !L.pipeRow || L.indent !== H.indent || L.pipeRow.cells.length !== H.pipeRow.cells.length || !inHeadPlace(ls, q) || headText(L) === h));
+                };
+                // (Not a line in a header's place whose rule is used again
+                // in the block, #944 items 1 and 3: at the block's start
+                // or right under a frame line, over a header's own rule (a
+                // "+===+" one, or a markdown "|---|" one under one line)
+                // with rows of its cell count right under that, and a
+                // frame line of that rule's text further down: a second
+                // table drawn right under the first's closing frame, or a
+                // totals row between two such rules. It may be a header
+                // or a row, so the block is in doubt: loud, never read as
+                // a header-less table's row, which merged same-width
+                // tables under different headers into one group. By
+                // positions and rules only.)
+                const headPlace = L => {
+                    const k = segs.findIndex(x => x.rows.includes(L));
+                    const s = segs[k];
+                    if (!s || !segs[k + 1] || segs[k + 1].n !== s.n || s.rows.length > MAX_STACK) return false;
+                    const h0 = block.indexOf(s.rows[0]);
+                    const hz = block.indexOf(s.rows[s.rows.length - 1]);
+                    if (h0 > 0 && !isFrame(block[h0 - 1])) return false;
+                    const rule = block[hz + 1];
+                    if (!rule || !isFrame(rule) || block[hz + 2] !== segs[k + 1].rows[0]) return false;
+                    if (!(mdRule(rule) && s.rows.length === 1) && !rule.raw.includes('=')) return false;
+                    // (Between two frame lines of one text, right under
+                    // a header whose text every line in a header's place
+                    // of its indent and cell count has: a totals row of
+                    // that one table, a row. Under another header text
+                    // beside it, it stays in doubt.)
+                    if (h0 > 1 && block[h0 - 1].raw.trim() === rule.raw.trim() && block[h0 - 2].pipeRow && !isFrame(block[h0 - 2]) && oneHead(block[h0 - 2])) return false;
+                    return block.some((F, q) => q !== hz + 1 && isFrame(F) && !F.pipeRow && F.raw.trim() === rule.raw.trim());
+                };
+                // (A header printed again after a page break, #955: every
+                // doubted line is one text, every line of the block is of
+                // its cell count, and every line in a header's place or
+                // read as a header is that text (or a row right under that
+                // header's own rule). Such a block is kept, its line read
+                // as a row, only when the check after every block below
+                // finds that header read as one table's elsewhere and no
+                // other table of its width; else it is in doubt, as any
+                // other. By the lines' whole text, as #813 and #942.)
+                const doubt0 = inDoubt;
+                const hp0 = rows.filter(L => {
+                    if (role.get(L) !== 'stray') return false;
+                    const t = tables.find(x => !x.label && n(L) === x.n && pipeReads(x.rows, L));
+                    return t && !t.header && headPlace(L);
+                });
+                const pageH = !doubt0 && hp0.length && hp0.every(L => headText(L) === headText(hp0[0])) && rows.every(L => n(L) === n(hp0[0])) && block.every((L, q) => !L.pipeRow || isFrame(L) || (!(inHeadPlace(block, q) && !(q > 0 && block[q - 1].raw.trim() === block[block.indexOf(hp0[0]) + 1].raw.trim())) && role.get(L) !== 'header') || headText(L) === headText(hp0[0])) ? headText(hp0[0]) : null;
                 rows.filter(L => role.get(L) === 'stray').forEach(L => {
                     const t = tables.find(x => !x.label && n(L) === x.n && pipeReads(x.rows, L));
                     if (!t) return;
+                    if (!t.header && headPlace(L) && pageH !== null && headText(L) === pageH) {
+                        if (!pages.some(P => P.block === block)) pages.push({ block, h: pageH, indent: L.indent, n: n(L) });
+                    } else if (!t.header && headPlace(L)) {
+                        back = true;
+                        inDoubt = true;
+                        return;
+                    }
                     if (t.header) back = true;
                     role.delete(L);
                     t.rows.splice(t.rows.findIndex(R => block.indexOf(R) > block.indexOf(L)) >>> 0, 0, L);
                 });
+                // (A header with no rows of its own while rows of its cell
+                // count in its block are left unmatched (stray: "| rear |
+                // failed |" over a "+===+" rule and a total, #944 item 3,
+                // or rows under a plain "+---+" rule) is a header-only
+                // table's for the tables beside it, #813: a same-width
+                // table under another header would read those rows with
+                // gate 1 passing. Not where every line in a header's
+                // place of its indent and cell count is that header's
+                // text (oneHead, #955): there is no other header.)
+                if (!back) {
+                    found.filter(t => t.header && !t.label && t.rows.length === 0 && rows.some(L => role.get(L) === 'stray' && n(L) === t.n)).filter(t => {
+                        const H = t.header.find(L => n(L) === t.n);
+                        return H && !oneHead(H);
+                    }).forEach(t => {
+                        lone.push({ indent: t.header[0].indent, n: t.n, head: t.header.filter(L => n(L) === t.n).map(L => L.pipeRow.cells.map(c => c.value.replace(/\s+/g, ' ')).join('|')).join('/') });
+                    });
+                }
                 // (Then its rows are left unmatched, its frames and header
                 // lines the void group's: never read by guess.)
                 if (back) {
+                    new Set(rows.map(n)).forEach(w => backW.push({ indent: rows[0].indent, n: w, hs: rows.filter(L => n(L) === w && role.get(L) === 'header').map(hText) }));
                     block.forEach(L => {
                         taken.add(L);
                         if (!L.pipeRow) voids.set(L, 'sep');
@@ -5374,6 +5499,33 @@
             if (!clashes.has(k)) clashes.set(k, new Set());
             clashes.get(k).add(a).add(b);
         }));
+        // (A block read as a header printed again after a page break,
+        // #955, is kept only when its header is read as a header in
+        // some block, every table of its indent and cell count is under
+        // that header (or header-less, with only that header's text in
+        // header places), no line of that width is read as another
+        // header or left in another doubted block, and every line of
+        // that width is in a table. Else the block is in doubt, its
+        // width beside it left unmatched: loud. All pages are judged
+        // before any is put in doubt, so the order of blocks is no
+        // matter.)
+        const pageBad = pages.filter(P => {
+            const same = (ind, w) => ind === P.indent && w === P.n;
+            const hOnly = B => {
+                const hs = B.filter((L, q) => L.pipeRow && !isFrame(L) && same(L.indent, L.pipeRow.cells.length) && (voids.get(L) === 'header' || headPlaces(B)[q]));
+                return hs.length > 0 && hs.every(L => hText(L) === P.h);
+            };
+            const ok = all.some(ls => ls.some(L => L.pipeRow && voids.get(L) === 'header' && same(L.indent, L.pipeRow.cells.length) && hText(L) === P.h))
+                && insts.every(a => !same(a.rows[0].indent, a.n) || a.key === `${P.indent}|${P.n}|${P.h}` || pages.some(Q => Q.block === a.block && Q.h === P.h) || (a.key === `${P.indent}|${P.n}|` && hOnly(a.block)))
+                && all.every(ls => ls.every(L => !L.pipeRow || isFrame(L) || !voids.has(L) || voids.get(L) !== 'header' || !same(L.indent, L.pipeRow.cells.length) || hText(L) === P.h))
+                && backW.every(b => !same(b.indent, b.n) || (b.hs.length > 0 && b.hs.every(x => x === P.h)))
+                && all.every(ls => ls.every(L => !L.pipeRow || isFrame(L) || !same(L.indent, L.pipeRow.cells.length) || taken.has(L)));
+            return !ok;
+        });
+        pageBad.forEach(P => {
+            back.add(P.block);
+            lone.push({ indent: P.indent, n: P.n, head: '\u0000doubt' });
+        });
         // (So are a table's beside a header-only one of its indent and
         // cell count under another header.)
         insts.forEach(a => {
