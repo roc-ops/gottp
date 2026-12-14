@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- **Gate 1: one header line may be one group's `_start_` and another's `_end_`** ([#920](https://github.com/roc-ops/gottp/issues/920)). A template that scopes two tables, `_start_` on its own header and `_end_` on the other's, failed `double-match` on every header line, though gottp and Python TTP both read it right. A group whose only match on a line is an `_end_` that took effect is no longer counted beside another group's match there. A void line beside a data match still fails (the fake header record), as does an `_end_` a row of its own group shadowed (the header read as a row), and two groups that only end on one line. No gate 1 verdict of a Generate template in the editor tests, the ntc corpus or the randomized table sets changes; in TTP's own test suite, 69 nested `exit`/`end`/`}`/`!` lines lose a `double-match` failure, and those templates still fail gate 1 for other reasons.
+
 ## [v0.5.4] - 2026-12-13
 
 Generate fixes for silent wrong values in tables, with `generate-core/50`. Same-width `|` tables are tied to their headers by structure, and gate 1 fails where structure can't tell them apart. `|` header rows of units, slots, signs and stacked numbers are no longer read as data. In fixed-width tables, a multi-word cell is read as one cell only where its column's position proves it. A row another line reads a column off is now in doubt. `column()` ends a header's scope at a later table that shares a column, and keeps a group's first record when it has several start lines. Generate writes `notequal` for a table header cell under allowlist v6. Some templates that passed gate 1 now fail it on their samples, where a misread was possible.
