@@ -258,7 +258,10 @@
     //    rows unmatched whatever their values; a row in a header's
     //    place (block start, after a table break) is no value of a
     //    header's column, unless it may be a data row: then loud (#813).
-    const GENERATOR_VERSION = 'generate-core/51';
+    // 52: a "|" header over its own "|---|" or "+===+" rule heads a
+    //    capitalized row; a marked row beside an unmarked one is a row,
+    //    not a section over it (#916, #918).
+    const GENERATOR_VERSION = 'generate-core/52';
 
     // ------------------------------------------------------------ samples
 
@@ -1251,6 +1254,21 @@
     // ---------------------------------------------------------- structure
 
     /**
+     * markedRow: data line L is a marked row over row n of its table, not
+     * a section over it (#916 item 3): L's first word starts with a mark
+     * (markFlags': "*", "#", ">", "+" or "!", glued to a letter or digit)
+     * one column left of n's first word, n one space more indented, and
+     * every later word of L starts where n's does ("*eth0  up  10" over
+     * " eth1  up  20"). By positions: the mark sits in the space before
+     * the column, as markFlags reads it.
+     */
+    function markedRow(L, n) {
+        if (!n || L.kind !== 'data' || n.kind !== 'data' || L.tokens.length < 2 || L.tokens.length !== n.tokens.length) return false;
+        if (n.indent.length !== L.indent.length + 1 || !/^[*#>+!][A-Za-z0-9]/.test(L.tokens[0].text)) return false;
+        return L.tokens.every((t, k) => k === 0 || t.start === n.tokens[k].start);
+    }
+
+    /**
      * structure splits one sample's lines (at one level) into items:
      * {kind: 'void'|'sep', line}, {kind: 'section', start, body: items},
      * {kind: 'table', header, rows} and {kind: 'stmt', line}.
@@ -1348,7 +1366,7 @@
             const outdented = depth > 0 && L.kind === 'data' && p && n && /^ +$/.test(lines[0].indent) && /^ *$/.test(L.indent) &&
                 L.indent.length === lines[0].indent.length - 1 && p.indent.length > L.indent.length && n.indent === p.indent && !/:$/.test(L.tokens[L.tokens.length - 1].text) &&
                 lines.filter(x => x.kind !== 'blank' && x.indent === L.indent).length === 1;
-            if (depth < 3 && n && !outdented && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 && !(colonAligned(L, n) && runs[i] >= 3) && !paddedLabels(lines, i) && !rightAligned(L, n) &&
+            if (depth < 3 && n && !outdented && !markedRow(L, n) && n.kind !== 'blank' && n.kind !== 'sep' && !n.stack && n.indent.length > L.indent.length && L.tokens.length >= 1 && !(colonAligned(L, n) && runs[i] >= 3) && !paddedLabels(lines, i) && !rightAligned(L, n) &&
                 (L.kind === 'data' || (L.tokens.length >= 2 && !/\d/.test(n.tokens[0].text)))) {
                 let j = i + 1;
                 while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
@@ -4859,6 +4877,38 @@
                         if ((m === 0 || breakBefore(m)) && after && isFrame(after) && x.rows.length <= MAX_STACK) x.rows.forEach(L => placed.add(L));
                     });
                 }
+                // A header proven by its rule (#918 item 1, as scopeProven
+                // proves one): segment s stands at the block's start or
+                // right under a frame line, a header's own rule is right
+                // under it (a markdown "|---|" one or a "+===+" one) and
+                // the next segment's rows right under that, and no other
+                // frame line of the table (the one above s, those between
+                // its rows or right after them, up to a table break) is of
+                // that rule. Such a row heads whatever its rows hold: a
+                // capitalized row under it ("| Mgmt | up |", "| Total |
+                // 740 |") no longer makes the block headerless. Structure
+                // only: under a plain "+---+" rule, or one that frames rows
+                // too, a header stands as a row on top of a page does
+                // (r912a M1d, M3d), and the word-shape test decides as
+                // before.
+                const ruled = (s, k) => {
+                    const next = segs[k + 1];
+                    if (!next || next.n !== s.n || s.rows.length > MAX_STACK) return false;
+                    const h0 = block.indexOf(s.rows[0]);
+                    const hz = block.indexOf(s.rows[s.rows.length - 1]);
+                    if (h0 > 0 && !isFrame(block[h0 - 1])) return false;
+                    const rule = block[hz + 1];
+                    if (!rule || !isFrame(rule) || block[hz + 2] !== next.rows[0]) return false;
+                    const own = (/^\|[\s:|-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-')) || rule.raw.includes('=');
+                    if (!own) return false;
+                    const frames = h0 > 0 ? [block[h0 - 1]] : [];
+                    for (let q = hz + 2; q < block.length; q++) {
+                        if (block[q].pipeRow) continue;
+                        frames.push(block[q]);
+                        if (block[q + 1] && !block[q + 1].pipeRow) break;
+                    }
+                    return !frames.some(L => L.raw.trim() === rule.raw.trim());
+                };
                 // amb: a placed row alone made a header of s (below).
                 let amb = false;
                 const heads = (s, k, loose) => { const r = heads0(s, k, loose); if (r && r.amb) { if (!loose) amb = true; return true; } return !!r; };
@@ -4902,7 +4952,7 @@
                     // cells are mostly words.)
                     const words = cellsOf(s).filter(c => /[A-Za-z]{2}/.test(c.value) && !/\d/.test(c.value)).length * 2 > cellsOf(s).length;
                     const word0 = h0 && !/\d/.test(h0) && (/^[A-Za-z][A-Za-z .()/_-]*$/.test(h0) && /[A-Za-z]{2}/.test(h0) ? true : /^[^\sA-Za-z0-9]+$/.test(h0) && words);
-                    if (!word0 || b0.length === 0 || b0.some(v => shape(v) === shape(h0))) return false;
+                    if (!word0 || b0.length === 0 || (!ruled(s, k) && b0.some(v => shape(v) === shape(h0)))) return false;
                     if (loose) return ambiguous ? { amb: true } : true;
                     // (A one-row header has no bare number: "| Rack id | 0 |"
                     // is a row. A ruler of port numbers is a stacked
@@ -6877,10 +6927,15 @@
             const joins = new Set();
             const isPlain = x => x && (x.kind === 'table' ? !x.header && !x.eq : joins.has(x));
             const edge = (x, last) => (x.kind === 'table' ? x.rows[last ? x.rows.length - 1 : 0] : x.line);
+            // (A marked row, markedRow, is read by its words past the
+            // mark, over or under the unmarked row it sits beside:
+            // "*Gi0/3" right under " Gi0/2", "!eth1" over " eth2", #916
+            // item 3.)
+            const word0 = (L, R, ch, k) => (k === 0 && markedRow(L, R) ? ch[0].text.slice(1) : ch[0].text);
             const fitsRun = (L, R, after) => L.kind === 'data' && !L.kv && L.tokens.length >= 2 && L.sample === R.sample &&
-                L.index === R.index + (after ? 1 : -1) && (L.indent === R.indent || rightAligned(L, R)) && chunksOf(L).length >= 2 && chunksOf(L).length === chunksOf(R).length &&
-                /\d/.test(L.tokens[0].text) && tokType(L.tokens[0].text) === tokType(R.tokens[0].text) && L.vtokens.length === L.tokens.length &&
-                chunksOf(L).filter((ch, k) => !kindsFit(new Set([kindOf(ch[0].text)]), new Set([kindOf(chunksOf(R)[k][0].text)]))).length * 3 <= chunksOf(L).length;
+                L.index === R.index + (after ? 1 : -1) && (L.indent === R.indent || rightAligned(L, R) || markedRow(L, R) || markedRow(R, L)) && chunksOf(L).length >= 2 && chunksOf(L).length === chunksOf(R).length &&
+                /\d/.test(L.tokens[0].text) && tokType(word0(L, R, [L.tokens[0]], 0)) === tokType(word0(R, L, [R.tokens[0]], 0)) && L.vtokens.length === L.tokens.length &&
+                chunksOf(L).filter((ch, k) => !kindsFit(new Set([kindOf(word0(L, R, ch, k))]), new Set([kindOf(word0(R, L, chunksOf(R)[k], k))]))).length * 3 <= chunksOf(L).length;
             for (let changed = true; changed;) {
                 changed = false;
                 items.forEach((x, k) => {
