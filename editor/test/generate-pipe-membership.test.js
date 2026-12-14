@@ -101,15 +101,21 @@ for (const style of ['md', 'framed', 'eq']) {
     }
 }
 
-test('#813 same-width tables with different headers are left unmatched (loud), never read by value kind', withEngine(async (t, bridge) => {
+test('#813/#920 same-width tables with different headers: scoped by their proven headers, never read by value kind', withEngine(async (t, bridge) => {
     // Markdown tables, a blank line between: base read "| fan3 | 12 |"
-    // into sensors as well as fans with gate 1 passing.
+    // into sensors as well as fans with gate 1 passing. #912 left them
+    // unmatched; #920 scopes each table's group with _start_ on its own
+    // "|---|"-ruled header and _end_ on the other's, so "fan3 | 12" is
+    // read under fans only.
     const tables = CASES[0][2];
     const samples = [sample('s', draw('md', '', tables, null))];
     const tpl = gc.heuristicTemplate(samples);
+    assert.match(tpl, /\| Fan \| Status \| \{\{ _end_ \}\}/, tpl);
     const r = await check(bridge, samples, tpl);
-    assert.equal(r.gate1.passed, false, tpl);
-    assert.ok((r.gate1.failures || []).some(f => f.rule === 'unmatched-line'), JSON.stringify(r.gate1));
+    assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1) + '\n' + tpl);
+    const u = [sample('u', draw('md', '', tables, [1, ['fan3', '12']]))];
+    const ru = await check(bridge, u, tpl);
+    assert.deepEqual(wrongs(ru.samples[0].output, tables, 1, ['fan3', '12']), [], JSON.stringify(ru.samples[0].output) + '\n' + tpl);
 }));
 
 test('#813 item 4: both framed headers sharing a header word head their tables', withEngine(async (t, bridge) => {
