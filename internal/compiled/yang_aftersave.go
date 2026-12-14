@@ -1974,6 +1974,11 @@ func (r *Runtime) checkPlace(w *yangWrites, p *afterPlace, nullHeld map[uintptr]
 	run := func(data interface{}, items []map[string]interface{}) {
 		o := yang.RecordOptions{
 			Counted: true, Shaped: true, OneInstance: true,
+			// A place's check sees the values put there, some of them
+			// alone (a nesting place's target): a must reading a node it
+			// lacks is not decided here, but in the bound groups' records
+			// (#931).
+			Shared: true,
 			Visit: func(node, _ map[string]interface{}, schema uintptr) {
 				if p.entryUnder != nil && p.entryUnder[mapID(r.canonOf(node))] {
 					return // a bound path's place, judged there (#812)

@@ -1784,7 +1784,7 @@ func (r *Runtime) checkOwnDyn(root map[string]interface{}) {
 		if r.ownLitValue(o.group) != "" && shared[0].group != o.group {
 			continue // checked with the first literal group's map
 		}
-		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: o.nesting, StarKey: r.starRepeats(o.group), BoundRecord: r.boundRecord})
+		res := r.yangValidator.ValidateDynamicEntries(o.holder, o.container, o.group.Attributes["yang"], o.group.Name, o.key, r.ownDynSplit(o, now), yang.RecordOptions{DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: o.nesting, StarKey: r.starRepeats(o.group), BoundRecord: r.boundRecord, Shared: r.sharedNode(o.group)})
 		// A finding about entries only other groups saved is theirs, not
 		// this check's groups' (o's, or every literal group sharing the
 		// map): their own check reports it (#776 review).

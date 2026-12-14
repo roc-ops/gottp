@@ -17,7 +17,9 @@ import (
 // evaluates the same statements on the same nodes; it stops at the first
 // violation, where the validator reports each. Over a record, gottp
 // decides less than yangson does over a whole instance (it supplies no
-// default, and a node the record doesn't hold is unknown), and where
+// default, and a node the record doesn't hold is unknown, unless it is an
+// optional leaf of a record that holds all its data, which is absent:
+// must_absent.go, #931), and where
 // XPath 1.0 and yangson's Python semantics disagree it decides neither.
 
 // mustCond is a must statement.
@@ -79,7 +81,7 @@ func (w *walker) checkChildMusts(name string, entry *yang.Entry, s scope) {
 		w.checkMusts(nil, name, entry, s)
 		return
 	}
-	ctx := w.mustCtx(s.node, nil)
+	ctx := w.mustCtx(s.node, nil, s)
 	kids, known := ctx.children(s.node, xqname{kind: qnName, name: name, prefix: "\x00"}, nil)
 	if !known {
 		kids = nil
@@ -89,8 +91,8 @@ func (w *walker) checkChildMusts(name string, entry *yang.Entry, s scope) {
 	w.checkMusts(kids, name, entry, s)
 }
 
-// mustCtx sets the walker's evaluation context to context node n.
-func (w *walker) mustCtx(n *xnode, m *mustCond) *xctx {
+// mustCtx sets the walker's evaluation context to context node n, in s.
+func (w *walker) mustCtx(n *xnode, m *mustCond, s scope) *xctx {
 	if w.modules == nil {
 		w.modules = map[*yang.Entry]string{}
 	}
@@ -98,6 +100,12 @@ func (w *walker) mustCtx(n *xnode, m *mustCond) *xctx {
 	*ctx = xctx{node: n, origin: n, nodes: &w.whenNodes, modules: w.modules, free: &w.freeCtx, doc: w.doc}
 	if m != nil {
 		ctx.module, ctx.defNS = m.node, m.defNS
+	}
+	if w.doc == nil && !w.shared && !w.recordIncomplete(s) && !w.pathValues[max(s.item, 0)] {
+		// The record holds all its data: an optional leaf it doesn't
+		// hold is absent (#931).
+		w.held = xheld{v: w.v}
+		ctx.held = &w.held
 	}
 	w.whenNodes = 0
 	return ctx
@@ -128,7 +136,7 @@ func (w *walker) checkMusts(nodes []*xnode, name string, entry *yang.Entry, s sc
 			continue
 		}
 		for i, n := range nodes {
-			switch evalBool(m.expr, w.mustCtx(n, m)) {
+			switch evalBool(m.expr, w.mustCtx(n, m, s)) {
 			case triTrue:
 				continue
 			case triUnknown:

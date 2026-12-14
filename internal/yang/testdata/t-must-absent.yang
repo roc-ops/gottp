@@ -1,0 +1,127 @@
+module t-must-absent {
+  namespace "urn:t:t-must-absent"; prefix ma;
+  container top {
+    leaf above { type uint16; }
+    list modems {
+      key mac;
+      leaf mac { type string; }
+      must "not(ds/node) or ds/node = us/node" {
+        error-message "ds node differs from us node";
+      }
+      container us { leaf node { type uint16; } }
+      container ds { leaf node { type uint16; } }
+    }
+    list both {
+      key k;
+      leaf k { type string; }
+      must "boolean(us/node) = boolean(ds/node)" {
+        error-message "us and ds nodes are both present or both absent";
+      }
+      container us { leaf node { type uint16; } }
+      container ds { leaf node { type uint16; } }
+    }
+    list counted {
+      key k;
+      leaf k { type string; }
+      must "count(us/node) = count(ds/node)";
+      container us { leaf node { type uint16; } }
+      container ds { leaf node { type uint16; } }
+    }
+    list cmp {
+      key k;
+      leaf k { type string; }
+      leaf a { type uint16; }
+      must "not(a < 5)";
+      must "not(a >= 5)";
+      must "not(a = 5) and not(a != 5)";
+    }
+    list strs {
+      key k;
+      leaf k { type string; }
+      leaf s { type string; }
+      must "string(s) = ''";
+      must "string-length(s) = 0";
+      must "not(contains(s, 'x'))";
+      must "concat(s, 'a') = 'a'";
+      must "not(starts-with(s, 'x'))";
+    }
+    list onleaf {
+      key k;
+      leaf k { type string; }
+      leaf a {
+        type uint16;
+        must "not(../b) or ../b = ." { error-message "b differs from a"; }
+      }
+      leaf b { type uint16; }
+    }
+    list mand {
+      key k;
+      leaf k { type string; }
+      leaf req { type uint16; mandatory true; }
+      must "not(req) or req = 1";
+    }
+    list keyed {
+      key k;
+      leaf k { type string; }
+      must "not(k) or k = 'a'";
+    }
+    list dflt {
+      key k;
+      leaf k { type string; }
+      leaf d { type uint16; default 3; }
+      must "not(d) or d = 3";
+    }
+    list leaves {
+      key k;
+      leaf k { type string; }
+      leaf a { type uint16; }
+      must "not(../above) or ../above = a";
+      must "not(/ma:top/above) or /ma:top/above = a";
+    }
+    list held {
+      key k;
+      leaf k { type string; }
+      must "not(c/x) or c/x = 1";
+      container c {
+        leaf x { type uint16; }
+        leaf y { type uint16; mandatory true; }
+      }
+    }
+    list whenc {
+      key k;
+      leaf k { type string; }
+      leaf on { type boolean; }
+      must "not(c/x) or c/x = 1";
+      container c {
+        when "../on = 'true'";
+        leaf x { type uint16; }
+      }
+    }
+    list deep {
+      key k;
+      leaf k { type string; }
+      must "not(c/d/x) or c/d/x = 1";
+      container c {
+        container d { leaf x { type uint16; } }
+      }
+    }
+    list ll {
+      key k;
+      leaf k { type string; }
+      leaf-list tags { type string; }
+      must "not(tags) or tags = 'a'";
+    }
+    list outer {
+      key k;
+      leaf k { type string; }
+      leaf o { type uint16; }
+      list inner {
+        key i;
+        leaf i { type string; }
+        leaf v { type uint16; }
+        must "not(v) or v = ../o" { error-message "v differs from o"; }
+      }
+      must "count(inner[v]) = 0 or o";
+    }
+  }
+}

@@ -1671,7 +1671,7 @@ func (r *Runtime) siblingMap(w *yangWrites, gg *govGroup, at govAt, input string
 	if m, ok := container[key].(map[string]interface{}); !ok || mapID(m) != mapID(at.m) {
 		return
 	}
-	res := r.yangValidator.ValidateDynamicEntries(at.m, container, gg.yang, gg.cg.Name, key, "", yang.RecordOptions{DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: gg.nesting, StarKey: r.starRepeats(gg.cg)})
+	res := r.yangValidator.ValidateDynamicEntries(at.m, container, gg.yang, gg.cg.Name, key, "", yang.RecordOptions{DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: gg.nesting, StarKey: r.starRepeats(gg.cg), Shared: r.sharedNode(gg.cg)})
 	drop := func(e *yang.ValidationError) bool {
 		return !e.IsCount() && e.UniqueLeaves() == nil && len(e.EntryKeys()) == 0
 	}
@@ -3049,7 +3049,10 @@ func (r *Runtime) checkAsLeaf(w *yangWrites, gg *govGroup, gp *govPlace, parent,
 		val = []interface{}{v} // an element of it
 	}
 	probe := map[string]interface{}{gp.key: val}
-	res := r.yangValidator.ValidateRecordsWith(probe, parent, gg.cg.Name, yang.RecordOptions{Counted: true, Shaped: true, OneInstance: true})
+	res := r.yangValidator.ValidateRecordsWith(probe, parent, gg.cg.Name, yang.RecordOptions{Counted: true, Shaped: true, OneInstance: true,
+		// The probe holds only the one key: a must reading another of the
+		// parent's nodes is not decided from it (#931).
+		Shared: true})
 	out := &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{}}
 	for i, list := range [][]*yang.ValidationError{res.Errors, res.Warnings} {
 		for _, e := range list {

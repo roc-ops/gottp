@@ -1175,7 +1175,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		o := yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathLits: r.recordLits(j.group), DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: j.nesting}
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathLits: r.recordLits(j.group), DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: j.nesting, Shared: r.sharedNode(j.group)}
 		r.checkOptions(&o, j.group)
 		res := r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, o)
 		if r.yangInput != "" && r.yangInputs > 1 {
@@ -2373,7 +2373,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 
 		// Only create kwargs map if function needs it (chain, a user macro function, or functions that use vars)
 		// This avoids unnecessary map creation and copying for most functions
-		needsKwargs := funcName == "equal" || funcName == "notequal" || funcName == "macro" || funcName == "lookup" || funcName == "gpvlookup" || funcName == "rlookup" || funcName == "let" || funcName == "record" || funcName == "set" || funcName == "replaceall" || funcName == "resuball" || funcName == "unrange" || hasKeywordArgs
+		needsKwargs := matchCallGetsKwargs(funcName, c)
 		if needsKwargs {
 			if !needsVars {
 				kwargs = make(map[string]interface{}, len(vars)+len(keywordArgs)+3) // Pre-allocate with capacity
@@ -2962,6 +2962,19 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 // (#338), where TTP never sets the variable.
 func setExtensionLine(cp *pattern.CompiledPattern) bool {
 	return cp.SetMatchLine == "" && !cp.UnconditionalSet
+}
+
+// matchCallGetsKwargs reports whether the match function name, called as
+// c, gets the keyword map, which carries the datum's vars
+// (kwargs["_datum_vars"]): the functions that read the vars, by name, and
+// any call with keyword arguments. The YANG must check reads it too
+// (customMatchWrites).
+func matchCallGetsKwargs(name string, c *call.Call) bool {
+	switch name {
+	case "equal", "notequal", "macro", "lookup", "gpvlookup", "rlookup", "let", "record", "set", "replaceall", "resuball", "unrange":
+		return true
+	}
+	return len(c.Kwargs) > 0
 }
 
 // matchFuncOverridden reports whether a parse or compile option replaces
