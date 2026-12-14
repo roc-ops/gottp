@@ -148,7 +148,6 @@ const PORT1 = 'Port  Port1  State';
 for (const [what, rows] of [
     ['over rows of placeholders', ['-     -      -', '-     -      -', '-     -      -']],
     ['over one row of placeholders', ['-     -      -']],
-    ['over rows', ['Gi1   12     up', 'Gi2   13     down']],
 ]) {
     test(`#919 item 2: a header line with a digit in a word, ${what}, is never read as a record in silence`, withEngine(async (t, bridge) => {
         // Before, it was {port: "Port1"} with gate 1 passing.
@@ -159,6 +158,20 @@ for (const [what, rows] of [
         assert.ok(r.gate1.failures.some(f => f.lines.includes(1)), fail);
     }));
 }
+
+test('#919 item 2, known limit: a header line with a digit in a word over rows read as data is read as a record of its own', withEngine(async (t, bridge) => {
+    // "Port  Port1  State" over "Gi1  12  up": the first row of a table
+    // printed sideways ("Ports  5  23" over "Port Names  none  none"), a
+    // row over its table's rows, a "Name:  Management" line over
+    // "Status:  Active" have the same structure (a line read with values,
+    // each word starting where a word starts in the data lines under it)
+    // and are valid: position can't tell them apart, so this is left as
+    // it was. If this changes, the limit is gone: make it a test of the fix.
+    const samples = named([lines(PORT1, 'Gi1   12     up', 'Gi2   13     down')]);
+    const { r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, true, fail);
+    assert.ok(records(r.samples[0].output).some(x => x.port === 'Port1'), fail);
+}));
 
 test('#919 item 2: a header with a digit in a word that one group reads with a row under it fails gate 1, by the row over placeholders', withEngine(async (t, bridge) => {
     // "Port  Port1  State" over "-", "Gi1  12  up", "-": the header and
@@ -242,4 +255,31 @@ test('#919 item 1, known limit: an unpinned table with an empty column between c
     const { recs } = await parse(bridge, tpl, lines(BGP_HEAD, ' *> 198.51.100.0/26  0.0.0.0                  0         32768 i', ' *>i203.0.113.0/26   192.0.2.194              0         0 10 i'));
     const row = recs.find(x => x.next_hop === '192.0.2.194');
     assert.deepEqual([row.locprf, row.weight], [0, 10], fail);
+}));
+
+// --- #917 item 2: known limit ---
+
+const SPEED_HEAD = 'Peer  MTU  Configured Speed  LINK-UPS';
+
+test('#917 item 2, known limit: an unpinned table whose end column no sample fills reads an unseen end value under the column before it', withEngine(async (t, bridge) => {
+    // Configured Speed is a name of two words its values sit under only
+    // in part, so the table can't be pinned (ADR 0007), and no sample
+    // fills LINK-UPS. An unseen row with Configured Speed empty and a
+    // LINK-UPS value is read by word order: the value goes to speed.
+    // Rejecting this shape would fail the many valid tables whose last
+    // column is often empty (#875 item 4), and only the kinds of the
+    // values tell the two apart, so it is left as it is.
+    // If this changes, the limit is gone: make it a test of the fix.
+    const samples = named([
+        lines(SPEED_HEAD, 'zzdc0 on', 'ethq1 err              9304', 'tenn2 err               579', 'tedr3 up              67033', 'pogk4 up             835282'),
+        lines(SPEED_HEAD, 'poxa5 up', 'e0at6 err              1133', 'gxer7 off              4611'),
+        lines(SPEED_HEAD, 'e0av8 up', 'e0ad9 on              82039', 'e0a10 off            838763'),
+    ]);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, true, fail);
+    assert.doesNotMatch(tpl, /column\(/, fail);
+    const { recs, unmatched } = await parse(bridge, tpl, lines(SPEED_HEAD, 'e0a15 err                          77'));
+    assert.deepEqual(unmatched, [], fail);
+    const row = recs.find(x => x.peer === 'e0a15');
+    assert.equal(row.speed ?? row.configured_speed, 77, fail);
 }));

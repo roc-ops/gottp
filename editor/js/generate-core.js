@@ -8371,52 +8371,48 @@
 
     /**
      * headerDoubts puts in doubt a line read with values that stands over
-     * the lines below it as their header does (#919 item 2, #831 review
-     * S2): two or more words, each starting where a word starts in every
-     * line of the block right under it, up to a blank line, and no other
-     * line of its block read by its template line, above it, or by its
-     * group, under it. A header with a digit in a word
-     * ("Port  Port1  State") is no text line, so structure() reads no
-     * table under it: over rows of placeholders ("-  -  -") or rows read
-     * by another group, it was read as a record of its own, {port:
-     * "Port1"}, with gate 1 passing. Whether it is a header or a line of
-     * values is a guess: its rows are in doubt, by position alone.
+     * lines no data line reads as their header does (#919 item 2, #831
+     * review S2): two or more words, each starting where a word starts in
+     * every line of the block right under it, up to a blank line, every
+     * one of those lines read by no data line (a void line, rows of
+     * placeholders), and no other line of its block, above it, read by its
+     * template line. A header with a digit in a word ("Port  Port1
+     * State") is no text line, so structure() reads no table under it:
+     * over rows of placeholders ("-  -  -") it was read as a record of its
+     * own, {port: "Port1"}, with gate 1 passing. Whether it is a header or
+     * a line of values is a guess: it is in doubt, by position alone.
+     * (Over lines a data line reads it is left as it was: a row over the
+     * rows of its table ("admin  full  jun/30/2023" over "1  user1  full
+     * jul/18/2023"), the first row of a table printed sideways ("Ports  5
+     * 23" over "Port Names  none  none") and a "Name:  Management" line
+     * over "Status:  Active" have the same structure as a header over
+     * rows, and are valid.)
      */
     function headerDoubts(ctx, groups, all) {
         const by = new Map();
         const groupOf = new Map();
-        const gsOf = new Map(); // each line: the groups that read it
         dataEntries(groups).forEach(({ tl, g }) => {
             groupOf.set(tl, g);
-            (tl.src || []).forEach(L => {
-                (by.has(L) ? by.get(L).add(tl) : by.set(L, new Set([tl])));
-                (gsOf.has(L) ? gsOf.get(L).add(g) : gsOf.set(L, new Set([g])));
-            });
+            (tl.src || []).forEach(L => (by.has(L) ? by.get(L).add(tl) : by.set(L, new Set([tl]))));
         });
         all.forEach(lines => lines.forEach((L, i) => {
             if (!by.has(L) || L.kind === 'blank' || !L.tokens || L.tokens.length < 2) return;
             const starts = L.tokens.map(t => t.start);
             const ts = by.get(L);
-            const mine = R => by.has(R) && [...by.get(R)].some(tl => ts.has(tl));
-            // (Nor is a line over lines its own group reads: a record's
-            // first "label : value" line over the rest of its labels,
-            // their colons in one column, is no header.)
-            const gs = gsOf.get(L);
-            const kin = R => gsOf.has(R) && [...gsOf.get(R)].some(g => gs.has(g));
             // (Each line of the block checked in turn, up to the first
-            // that fails: a table's rows stop it at the second row.)
+            // that fails: a table's rows stop it at the first row.)
             let j = i + 1;
             for (; j < lines.length && lines[j].kind !== 'blank'; j++) {
                 const R = lines[j];
-                if (!R.tokens || !starts.every(st => R.tokens.some(t => t.start === st))) return;
-                if (kin(R)) return;
+                if (by.has(R) || !R.tokens || !starts.every(st => R.tokens.some(t => t.start === st))) return;
             }
             if (j === i + 1) return;
             // (Its line reads no line above it in the block either: a
-            // row of the table, "Gi2  300  400" over "Total  400  600",
-            // is no header. Checked last: the block under it stops most
-            // lines first.)
-            for (let k = i - 1; k >= 0 && lines[k].kind !== 'blank'; k--) if (mine(lines[k])) return;
+            // row of a table over a footer of placeholders is no header.
+            // Checked last: the block under it stops most lines first.)
+            for (let k = i - 1; k >= 0 && lines[k].kind !== 'blank'; k--) {
+                if (by.has(lines[k]) && [...by.get(lines[k])].some(tl => ts.has(tl))) return;
+            }
             ts.forEach(tl => ctx.doubts.push({ L, g: groupOf.get(tl) }));
         }));
     }
