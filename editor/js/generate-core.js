@@ -262,7 +262,14 @@
     //    capitalized row under it is in doubt (loud), not read as a row,
     //    and same-width tables beside it are loud too; a marked row beside
     //    an unmarked one is a row, not a section over it (#916, #918).
-    const GENERATOR_VERSION = 'generate-core/52';
+    // 53: a table's one-word rows (a lead row of one sample of many, or
+    //    one sharing its word with the row next to it, too) are records
+    //    of their own word, by position only, in a list group of their
+    //    own; a forced cut proves
+    //    no column edge; a line read as data whose word starts all start
+    //    words in every line of the block under it, which no data line
+    //    reads, is in doubt; "\r\r\n" is one line break (#917, #919).
+    const GENERATOR_VERSION = 'generate-core/53';
 
     // ------------------------------------------------------------ samples
 
@@ -296,7 +303,11 @@
     }
 
     function splitLines(text) {
-        const lines = text.replace(/\r\n?/g, '\n').split('\n');
+        // (A run of "\r" before a "\n" ends one line, as in the engine,
+        // which splits on "\n" only: lines that all end "\r\r\n" are
+        // rows of one table, not rows each with a blank line after it,
+        // #919 item 3. A lone "\r" still ends a line, #694.)
+        const lines = text.replace(/\r+\n|\r/g, '\n').split('\n');
         if (lines.length > 0 && lines[lines.length - 1] === '') {
             lines.pop();
         }
@@ -1386,17 +1397,17 @@
                 // A header: text with two or more words, then (past separators)
                 // rows of data that aren't label: value lines.
                 // (A one-word row among them, loneRow, stays inside the run
-                // but is no row: a void line of its literal text, so the
-                // table is one and no line reads a lone word, #593.)
-                // (A one-word row of a table that starts with one, #875
-                // review: a line of its own, read as base read it when
-                // the table went unrecognised, by a value line outside the
-                // table. A line of the table's first cell alone would read
-                // every one-word line of the input as a row, a title or a
-                // footer too.)
+                // so the table is one, #593, and is a line of its own
+                // (cellRow), its word a value, #917 item 1: as a void line
+                // of its literal text the sample's row had no record.)
+                // (So is a one-word row of a table that starts with one,
+                // #875 review: read as base read it when the table went
+                // unrecognised, by a value line outside the table. A line
+                // of the table's first cell alone would read every
+                // one-word line of the input as a row, a title or a footer
+                // too.)
                 const own = rs => {
-                    rs.forEach(r => rs.lone.has(r) && items.push({ kind: 'void', line: r, why: 'other' }));
-                    rs.forEach(r => rs.lead && rs.lead.has(r) && items.push({ kind: 'stmt', line: r }));
+                    rs.forEach(r => (rs.lone.has(r) || (rs.lead && rs.lead.has(r))) && items.push({ kind: 'stmt', line: Object.assign(r, { cellRow: true }) }));
                     return rs.filter(r => !rs.lone.has(r) && !(rs.lead && rs.lead.has(r)));
                 };
                 let j = i + 1;
@@ -1755,20 +1766,21 @@
      * loneRow: line R, between rows P and N of a table under header H, is
      * a one-word line inside the table (#593: "TG_Two" between "TG_One
      * TG_One" and "TG_Three  TG_Three"), not the table's end: the row after
-     * it heads no second table. It is no row either: structure() gives it
-     * to the void group as its literal text, as before, so no template
-     * line reads a lone word, and an unseen one-word line (a title, a
-     * divider, a last row) stays unmatched (review of #695). Its word starts where P's and N's first words do, under the
-     * header's first cell and ending before its second (H has two or more
-     * cells); it is no label ("Uplinks:"), rule or legend, and it looks
-     * like P's and N's first words (looks: value type and the case of its
-     * first letter, and the same kinds of characters), so a title among
-     * rows ("Uplinks" among "Gi1/0/1" rows) ends the run as before. It is
-     * neither of their first words: "fab0" alone under "fab0  ge-0/1/0  Up"
-     * (a second, empty child of that row) is no record, and is left as
-     * before. N
-     * holds two or more words at R's indent: a one-word line at the end
-     * of the rows is left as it was.
+     * it heads no second table. It is a row with its first cell alone:
+     * structure() gives it a line of its own that reads its word as a
+     * value (#917 item 1: as its literal text it gave the sample's row no
+     * record, and TTP's "\d+" in that literal ate an unseen "Gi1/0/18"
+     * in silence). Its word starts where P's and N's first words do, under
+     * the header's first cell and ending before its second (H has two or
+     * more cells); it is no label ("Uplinks:"), rule or legend. By
+     * position only: the kinds of its letters tell nothing (#917 item 4,
+     * "mgmt" or "lo" among "Gi1/0/1" rows was a title before, and read a
+     * row's values under its name), nor the text it shares with P's or N's
+     * first word (review r938b: "Po36" over "Po36  264  edge  lab" was
+     * left a line of "info" and lost an unseen "Po3"; "fab0" alone under
+     * "fab0  ge-0/1/0  Up" is now a value too, at worst a duplicate). N holds two or more
+     * words at R's indent: a one-word line at the end of the rows is left
+     * as it was.
      */
     function loneRow(R, H, P, N, slack) {
         if (!R || !P || !N || !H || R.tokens.length !== 1 || R.kv || R.legend || (R.kind !== 'text' && R.kind !== 'data')) return false;
@@ -1777,8 +1789,7 @@
         const w = R.tokens[0];
         if (cells.length < 2 || R.indent !== P.indent || N.indent !== R.indent || w.start !== P.tokens[0].start || w.start !== N.tokens[0].start) return false;
         if (w.start < cells[0].start - 1 || w.end >= cells[1].start - (slack ? 0 : 1) || /:$|^[-=*#~_.+|]+$/.test(w.text)) return false;
-        const chars = t => ['[A-Z]', '[a-z]', '\\d', '[^A-Za-z\\d]'].map(c => (new RegExp(c).test(t) ? 1 : 0)).join('');
-        return [P, N].every(X => X.tokens[0].text !== w.text && looks(X.tokens[0].text) === looks(w.text) && chars(X.tokens[0].text) === chars(w.text));
+        return true;
     }
 
     /** headerBody is a line's indent and words, one space apart. */
@@ -2797,12 +2808,15 @@
         // Per column, for #816: its cells of several words standing apart
         // from the cell before (wide), and where its cells end with the
         // next cell apart (endsApart) or start apart from the cell before
-        // (startsApart), each counted once per row.
+        // (startsApart; startsSpaced only where two spaces or more set it
+        // apart), each counted once per row.
         const wideApart = k => (row, i) => row[k] && row[k].flat().length > 1 && !touches[i][k];
         cols.forEach((c, k) => {
             c.wide = 0;
             c.endsApart = new Set();
             c.startsApart = new Set();
+            c.startsSpaced = new Set();
+            c.endsSpaced = new Set();
             sliced.forEach((row, i) => {
                 if (!row[k]) return;
                 if (wideApart(k)(row, i)) c.wide++;
@@ -2814,6 +2828,8 @@
                 const pv = (() => { for (let q = k - 1; q >= 0; q--) if (row[q]) return q; return -1; })();
                 if (m < 0 || !touches[i][m] || (one(row[k]) && one(row[m]))) c.endsApart.add(sp.end);
                 if (!touches[i][k] || (one(row[k]) && pv >= 0 && one(row[pv]))) c.startsApart.add(sp.start);
+                if (!touches[i][k]) c.startsSpaced.add(sp.start);
+                if (m < 0 || !touches[i][m]) c.endsSpaced.add(sp.end);
             });
         });
         // Per column: its cells' spans when each ends where its header
@@ -2957,8 +2973,8 @@
                 // standing apart at it, two spaces or more from its
                 // neighbour: rows that all touch set no edge of their own.)
                 // (Row i's own cells in the run touch, so they never count.)
-                const endApart = (k, e) => cols[k].endsApart.has(e);
-                const startApart = (k, st) => cols[k].startsApart.has(st);
+                const endApart = (k, e) => cols[k].endsSpaced.has(e);
+                const startApart = (k, st) => cols[k].startsSpaced.has(st);
                 // (One cell is enough where another column of the table
                 // is right-aligned too, a cell of it short of its header's
                 // start: "Current" under "Receive State".)
@@ -3002,7 +3018,12 @@
                     const h = spans[run[y]];
                     return !!h && h.words && h.words.length > 0 && span(row[run[x]]).end <= h.start && span(row[run[y]]).start >= h.start;
                 };
-                const cut = (x, y) => startApart(run[y], span(row[run[y]]).start) || atHead(x, y);
+                // (A start counts only where a cell stands two spaces or
+                // more from the cell before it, #917 item 3: "fault lab",
+                // "lab" one space before Peer, touches; its cut is forced
+                // by its word count alone, and proves no column start for
+                // "admin down core b".)
+                const cut = (x, y) => cols[run[y]].startsSpaced.has(span(row[run[y]]).start) || atHead(x, y);
                 const anchored = x => (x === 0 || cut(x - 1, x)) && (x + 1 === run.length || cut(x, x + 1));
                 const guess = run.filter((k, x) => row[k].flat().length > 1 && !(apartWide(k, i) && anchored(x)) && !((x === 0 || proven(x - 1, x)) && (x + 1 === run.length || proven(x, x + 1))));
                 // (A run pushed right, a cell before its last running past
@@ -4229,7 +4250,7 @@
                 const varies = q => ls.some(l => toksOf(l)[q].text !== toksOf(ls[0])[q].text);
                 const listed = q => NAMED_LIST.test(toksOf(ls[0]).slice(0, q + 1).map(t => t.text).join(' ') + ' x');
                 const family = p === 0 && constant && ls.length >= 2 && FAMILY_WORD.test(vals[0]) && n > 2 && !varies(1) && (listed(1) || listed(2)) && toksOf(ls[0]).some((t, q) => q > 0 && varies(q));
-                if (p < leadLen || (constant && (!/\d/.test(vals[0]) || family) && !UNSAFE.test(vals[0]) && !toks[0].span && everywhere(vals[0]))) {
+                if (p < leadLen || (constant && (!/\d/.test(vals[0]) || family) && !UNSAFE.test(vals[0]) && !toks[0].span && everywhere(vals[0]) && !ls.every(l => l.cellRow))) {
                     parts.push({ lit: vals[0] });
                 } else {
                     // (A list's name, its words before it literal: "ip
@@ -4554,7 +4575,7 @@
         // ("Tue May 10 …") is keyed by its type, not by its weekday.
         const toks = L.vtokens || L.tokens;
         const t0 = toks[0].text;
-        if (!toks[0].span && !/\d/.test(t0) && !UNSAFE.test(t0)) {
+        if (!toks[0].span && !/\d/.test(t0) && !UNSAFE.test(t0) && !L.cellRow) {
             return { key: `w|${L.indent}|${t0}`, leadLen: 1, leadText: t0.replace(/[,.:;]$/, '') };
         }
         // Led by a date-time: "v|", a heading line as a word is (stmtGroups).
@@ -6302,7 +6323,13 @@
                     }
                     headers.add(H);
                     H.notHeader = false;
-                    H.rowsFrom = lines[k];
+                    // (One-word rows only between, as tableRows reads them
+                    // before a table's first row, loneRow: they are its
+                    // lead rows, read as in a sample with no other, never
+                    // lines on their own between the header and its rows,
+                    // where they lost their mark and went into "info",
+                    // review r938b.)
+                    if (!lines.slice(j, k).every(L => L.tokens.length === 1 && loneRow(L, H, lines[k], lines[k], true))) H.rowsFrom = lines[k];
                     break;
                 }
             }
@@ -7142,6 +7169,29 @@
         });
         merged.forEach(rt => ordered.push({ order: rt.order, build: () => recordGroup(ctx, rt, parent) }));
 
+        // A table's one-word rows (cellRow, #917 item 1) are a list group of
+        // their own, never lines of an "info" group or a section: there TTP
+        // keeps the first match of a line only, so a second one-word row of
+        // an unseen table was dropped, and reported by nothing (review
+        // r938a).
+        [...stmts].forEach(([k, c]) => {
+            if (!c.lines.some(L => L.cellRow)) return;
+            stmts.delete(k);
+            stmtRuns.forEach((run, r) => {
+                for (let j = run.length - 1; j >= 0; j--) {
+                    if (run[j] !== k) continue;
+                    run.splice(j, 1);
+                    if (stmtRunLines[r]) stmtRunLines[r].splice(j, 1);
+                }
+            });
+            ordered.push({
+                order: c.order, build: () => {
+                    const g = newGroup(groupName(ctx, 'records'), true);
+                    g.lines = stmtLines(g, c);
+                    return g;
+                },
+            });
+        });
         if (stmts.size > 0) {
             if (parent) splitRepeats(stmts, stmtRuns, stmtRunLines);
             if (parent) {
@@ -8350,6 +8400,54 @@
         groups.forEach(g => {
             if (leftInDoubt(g, doubtful)) g.pin.rows.forEach(r => ctx.doubts.push({ L: r.line, g }));
         });
+    }
+
+    /**
+     * headerDoubts puts in doubt a line read with values that stands over
+     * lines no data line reads as their header does (#919 item 2, #831
+     * review S2): two or more words, each starting where a word starts in
+     * every line of the block right under it, up to a blank line, every
+     * one of those lines read by no data line (a void line, rows of
+     * placeholders), and no other line of its block, above it, read by its
+     * template line. A header with a digit in a word ("Port  Port1
+     * State") is no text line, so structure() reads no table under it:
+     * over rows of placeholders ("-  -  -") it was read as a record of its
+     * own, {port: "Port1"}, with gate 1 passing. Whether it is a header or
+     * a line of values is a guess: it is in doubt, by position alone.
+     * (Over lines a data line reads it is left as it was: a row over the
+     * rows of its table ("admin  full  jun/30/2023" over "1  user1  full
+     * jul/18/2023"), the first row of a table printed sideways ("Ports  5
+     * 23" over "Port Names  none  none") and a "Name:  Management" line
+     * over "Status:  Active" have the same structure as a header over
+     * rows, and are valid.)
+     */
+    function headerDoubts(ctx, groups, all) {
+        const by = new Map();
+        const groupOf = new Map();
+        dataEntries(groups).forEach(({ tl, g }) => {
+            groupOf.set(tl, g);
+            (tl.src || []).forEach(L => (by.has(L) ? by.get(L).add(tl) : by.set(L, new Set([tl]))));
+        });
+        all.forEach(lines => lines.forEach((L, i) => {
+            if (!by.has(L) || L.kind === 'blank' || !L.tokens || L.tokens.length < 2) return;
+            const starts = L.tokens.map(t => t.start);
+            const ts = by.get(L);
+            // (Each line of the block checked in turn, up to the first
+            // that fails: a table's rows stop it at the first row.)
+            let j = i + 1;
+            for (; j < lines.length && lines[j].kind !== 'blank'; j++) {
+                const R = lines[j];
+                if (by.has(R) || !R.tokens || !starts.every(st => R.tokens.some(t => t.start === st))) return;
+            }
+            if (j === i + 1) return;
+            // (Its line reads no line above it in the block either: a
+            // row of a table over a footer of placeholders is no header.
+            // Checked last: the block under it stops most lines first.)
+            for (let k = i - 1; k >= 0 && lines[k].kind !== 'blank'; k--) {
+                if (by.has(lines[k]) && [...by.get(lines[k])].some(tl => ts.has(tl))) return;
+            }
+            ts.forEach(tl => ctx.doubts.push({ L, g: groupOf.get(tl) }));
+        }));
     }
 
     function pinColumns(ctx, groups, all) {
@@ -11054,7 +11152,7 @@
                     const digitFree = rest.every(L => !/\d/.test(L.raw));
                     // A table's row is data: typed before it is left to the
                     // void group. A statement line with no digit is not.
-                    if ((!tl.from || !digitFree) && typeLine(left, sample, takenBy(tl))) return lines.concat([left]);
+                    if ((!tl.from || !digitFree || rest.every(L => L.cellRow)) && typeLine(left, sample, takenBy(tl))) return lines.concat([left]);
                     if (digitFree) {
                         // A line another data line reads already is that
                         // line's (folded into its group); the others go to
@@ -12901,10 +12999,10 @@
      * the two count alike.
      */
     function engineLines(text) {
-        if (!/\r(?!\n)/.test(text)) return null;
+        if (!/\r(?!\r*\n)/.test(text)) return null;
         const out = [];
         let n = 1;
-        const re = /\r\n|\r|\n/g;
+        const re = /\r+\n|\r|\n/g;
         out.push(n);
         let m;
         while ((m = re.exec(text)) !== null) {
@@ -13018,6 +13116,7 @@
                 splitDoubts(built.ctx, built.groups);
                 built.tables = addLookups(built.ctx, built.groups, built.all);
                 pinColumns(built.ctx, built.groups, built.all);
+                headerDoubts(built.ctx, built.groups, built.all);
             } catch (err) {
                 if (!(err instanceof BudgetExceeded)) throw err;
                 // Out of simulation steps: the same structure, built with
@@ -13029,6 +13128,7 @@
                 guardCatchAll(built.ctx, built.groups);
                 guardUntyped(built.ctx, built.groups, built.all);
                 unpinnedDoubts(built.ctx, built.groups);
+                headerDoubts(built.ctx, built.groups, built.all);
             }
         } finally {
             budget = null;
@@ -13468,7 +13568,7 @@
                 const seen = new Map();
                 // (A row the engine reads with a value under another
                 // column's header, auditFamily's: in doubt as well.)
-                const raws = String(s.text).split('\n').map(x => x.replace(/\r$/, ''));
+                const raws = String(s.text).split('\n').map(x => x.replace(/\r+$/, ''));
                 const off = auditsOf.get(i) || new Set();
                 Object.values(inputs).forEach(inp => (inp.Lines || []).forEach(L => {
                     const n = L.LineNumber + 1;
