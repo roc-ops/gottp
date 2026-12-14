@@ -144,6 +144,27 @@ test('#925.1 a tab in the indent alone, under a tab-indented header, is unchange
     assert.equal(r.gate1.passed, true, fail);
 }));
 
+// Rows indented alike but written differently, some "\t" and some eight
+// spaces: the engine matches a template line's indent as written, so no
+// one line reads them all. Generate does not count their tab indents
+// (#925 review): the table fails gate 1, as before #925, and is not read
+// with rows run together or lost.
+const MIXED = [
+    '        Duplex          Speed           Vlan    State\n\txxxxe15             6           973         7\n        ernet1/16          20           59          8\n',
+    '        Duplex          Speed           Vlan    State\n\tPo6/17            967           6           9\n\ternet1/18          53           38          9\n        Te1/0/19            3           5           2\n\tGi0/20             11           4           4\n        xxPo6/21           40           488         5\n',
+];
+
+test('#925.1 rows indented with a tab and with spaces in one table stay loud', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named(MIXED));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#925.1 rows indented with a tab in one sample and with spaces in another stay loud', withEngine(async (t, bridge) => {
+    const texts = [LEAD[0], LEAD[1].replace(/^\t/gm, '        ')];
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
 // --- Known limits, left as they are (#925 items 2 and 6, #923 item 5) ---
 
 // #925.1 leftover: tab-indented rows under a header indented with spaces
@@ -203,4 +224,21 @@ test('#923.5 known limit: one-word rows above table rows are value records, the 
     const recs = await parse(bridge, tpl, text);
     assert.deepEqual(recs.filter(x => 'value' in x), [{ value: 'alpha' }, { value: 'beta' }], fail);
     assert.deepEqual(recs.filter(x => 'name' in x).map(x => x.name), ['eth0', 'eth1', 'eth2'], fail);
+}));
+
+// #925 review leftover (as on base): a small table whose rows mix a tab
+// indent and eight spaces is read with two rows run into one record
+// ("name", "value" pairs) and gate 1 passes. The rows are grouped by
+// their indent as written before any column is read; fixing it means
+// comparing indents by width where lines are grouped.
+test('#925.1 known limit: a short table mixing tab and space indents runs rows together', { todo: 'indents are grouped as written, not by width' }, withEngine(async (t, bridge) => {
+    const H = '        Port            Speed           Vlan    State\n';
+    const texts = [
+        H + '\tGi0/1               6           973         7\n        Gi0/2              20           59          8\n',
+        H + '\tGi0/3             967           6           9\n        Gi0/4               3           5           2\n',
+    ];
+    const { tpl, r, fail } = await check(bridge, named(texts));
+    if (!r.gate1.passed) return;
+    const recs = await parse(bridge, tpl, texts[0]);
+    assert.equal(recs.length, 2, `${JSON.stringify(recs)}\n${fail}`);
 }));

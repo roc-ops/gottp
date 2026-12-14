@@ -286,8 +286,8 @@
     //    beside it; else it is in doubt, loud (#955).
     // 56: in a sample laid out with spaces, a tab after a line's first
     //    word is read at its 8-column stop, as the engine's column()
-    //    reads it, and a table's columns count a tab indent by its width
-    //    (#925).
+    //    reads it, and a table's columns count a tab indent by its width,
+    //    unless the samples write indents of one width two ways (#925).
     const GENERATOR_VERSION = 'generate-core/56';
 
     // ------------------------------------------------------------ samples
@@ -2323,6 +2323,14 @@
         const w = expandTabs(ind).length;
         return ind + expandTabs(' '.repeat(w) + raw.slice(ind.length)).slice(w);
     }
+    // laidOut decides for a whole sample, not line by line: one gap of two
+    // spaces anywhere (a banner "Router  sw1" over tab-separated lines)
+    // makes the sample's tabs layout, so its tabs after a first word are
+    // read at their stops. Deciding per line would read a row whose only
+    // gap is a tab apart from rows of the same table laid out with spaces
+    // (a new false finding in the #925 sweeps); a tab-separated sample
+    // with such a banner reads its tabs as stops, which places each value
+    // where the engine's column() finds it.
     const laidOut = raws => raws.some(raw => /\S[ \t]*(?: {2}| \t|\t )[ \t]*\S/.test(raw));
     /** expandTabs sets a line's tabs to the next 8-column stop, as a terminal shows them. */
     function expandTabs(raw) {
@@ -2383,14 +2391,55 @@
         return out;
     }
 
+    /**
+     * mixedIndents: the samples' paragraphs (lines between blank lines,
+     * less each one's first: a header's place) have indents of one width
+     * written two ways or more ("\t" and eight spaces, #925 review), in
+     * one sample or across them. Read by width, such rows line up; read by
+     * the engine, which matches an indent as written, they are not one
+     * template line, and rows read by one line in the other's place are
+     * lost or run together. A build over such samples counts no tab
+     * indent in a table's columns (tableColumns), as before #925, so their
+     * tables stay loud.
+     */
+    function mixedIndents(all) {
+        const seen = new Map();
+        return all.some(lines => {
+            let first = true;
+            return lines.some(L => {
+                if (L.kind === 'blank') {
+                    first = true;
+                    return false;
+                }
+                if (first) {
+                    first = false;
+                    return false;
+                }
+                const ind = L.raw.match(/^[ \t]*/)[0];
+                if (!ind) return false;
+                const w = expandTabs(ind).length;
+                if (seen.has(w) && seen.get(w) !== ind) return true;
+                seen.set(w, ind);
+                return false;
+            });
+        });
+    }
+    let indentsMixed = false;
+
     function tableColumns(header, rows, rule, drop) {
         // A tab inside a row ("interface1\t connected") lines its next
         // word up with the column as a terminal shows it: the columns are
         // read at 8-column tab stops (#513). A tab indent counts too: rows
         // indented with a tab under a header indented with spaces are read
         // at the columns they show at (#925). The cells keep their lines.
+        // (Not when the samples' lines under their headers are indented
+        // alike but written differently, "\t" and eight spaces: the engine
+        // matches an indent as written, so one template line can't read
+        // them all. Tab indents are not counted then, as before #925, and
+        // the tables stay loud: mixedIndents.)
         const lineList = [].concat(header || [], rows, rule || []);
-        if (lineList.some(L => /\t/.test(L.raw))) {
+        const tabAt = indentsMixed ? /\S[^\S\n]*\t/ : /\t/;
+        if (lineList.some(L => tabAt.test(L.raw))) {
             const back = new Map();
             const view = L => {
                 const raw = expandTabs(L.raw);
@@ -4715,6 +4764,7 @@
         });
         undoDigitLabels(all);
         all.forEach(lines => lines.forEach(L => sampleLines.set(L, lines)));
+        indentsMixed = mixedIndents(all);
         // Tables drawn with "|" borders (#600.4) are read first; the rest
         // of each sample sees a blank line in their place.
         const piped = pipeTables(ctx, all);
