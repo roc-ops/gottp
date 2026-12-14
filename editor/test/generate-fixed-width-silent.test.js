@@ -322,15 +322,61 @@ test('#917 item 1: a mid one-word row after Device:/Uptime: lines reads every un
 }));
 
 test('#917 item 1: with no label lines, a lead one-word row and a mid one read every unseen one-word row', withEngine(async (t, bridge) => {
-    for (const rows of [
-        ['Gi1/0/9', 'Gi1/0/1          10     up       core', 'Gi1/0/3          30     up       lab'],
-        ['Gi1/0/1          10     up       core', 'Gi1/0/2', 'Gi1/0/3          30     up       lab'],
+    // A guard, not a pin: these pass on 305fed53 too. Without label lines
+    // over the table each one-word row is a record already; the label-line
+    // cases of review r938b are pinned below.
+    for (const texts of [
+        [lines(IF_HEAD, 'Gi1/0/9', 'Gi1/0/1          10     up       core', 'Gi1/0/3          30     up       lab')],
+        [lines(IF_HEAD, 'Gi1/0/1          10     up       core', 'Gi1/0/2', 'Gi1/0/3          30     up       lab')],
+        [lines(IF_HEAD, 'Gi1/0/9', 'Gi1/0/1          10     up       core', 'Gi1/0/3          30     up       lab'),
+            lines(IF_HEAD, 'Gi1/0/1          10     up       core', 'Gi1/0/3          30     up       lab')],
     ]) {
-        const samples = named([lines(IF_HEAD, ...rows)]);
+        const samples = named(texts);
         const { tpl, r, fail } = await check(bridge, samples);
         assert.equal(r.gate1.passed, true, fail);
         const { values, unmatched } = await valuesOf(bridge, tpl, lines(IF_HEAD, 'Po3', 'Gi1/0/1          10     up       core', 'Po4', 'Po5', 'Gi1/0/3          30     up       lab'));
         assert.deepEqual(unmatched, [], fail);
         assert.deepEqual(values, ['Po3', 'Po4', 'Po5'], fail);
     }
+}));
+
+// --- #917 item 1, review r938b: a lead one-word row in one sample but not every one ---
+
+const ifRow = (n, v, st, d) => n.padEnd(17) + String(v).padEnd(7) + st.padEnd(9) + d;
+
+test('#917 item 1: a lead one-word row under a label line in one sample of two reads two unseen lead rows', withEngine(async (t, bridge) => {
+    const samples = named([
+        lines('Device: sw1', IF_HEAD, 'Gi1/0/9', ifRow('Gi1/0/1', 10, 'up', 'core'), ifRow('Gi1/0/3', 30, 'up', 'lab')),
+        lines('Device: sw2', IF_HEAD, ifRow('Gi1/0/1', 10, 'up', 'core')),
+    ]);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, true, fail);
+    const { values, recs, unmatched } = await valuesOf(bridge, tpl, lines('Device: sw3', IF_HEAD, 'Po7', 'Po8', ifRow('Gi1/0/1', 10, 'up', 'core')));
+    assert.deepEqual(unmatched, [], fail);
+    assert.deepEqual(values, ['Po7', 'Po8'], fail);
+    assert.equal(recs.find(x => 'device' in x).device, 'sw3', fail);
+}));
+
+test('#917 item 1: a lead one-word row in the first of two sections reads two unseen lead rows and one in the other section', withEngine(async (t, bridge) => {
+    const samples = named([lines('Switch 1', IF_HEAD, 'Gi1/0/9', ifRow('Gi1/0/1', 10, 'up', 'core'), ifRow('Gi1/0/3', 30, 'up', 'lab'), '',
+        'Switch 2', IF_HEAD, ifRow('Gi2/0/1', 10, 'up', 'core'), ifRow('Gi2/0/3', 30, 'up', 'lab'))]);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, true, fail);
+    const { values, unmatched } = await valuesOf(bridge, tpl, lines('Switch 1', IF_HEAD, 'Gi1/0/9', 'Gi1/0/8', ifRow('Gi1/0/1', 10, 'up', 'core'), '',
+        'Switch 2', IF_HEAD, 'Po2', ifRow('Gi2/0/1', 10, 'up', 'core')));
+    assert.deepEqual(unmatched, [], fail);
+    assert.deepEqual(values.slice().sort(), ['Gi1/0/8', 'Gi1/0/9', 'Po2'], fail);
+}));
+
+test('#917 item 1: a one-word row with the same text as the next row\'s first cell is a record by its place, and an unseen one is read', withEngine(async (t, bridge) => {
+    // (By its place, as any one-word row between rows: the text it shares
+    // with a row next to it is no evidence, so at worst a duplicate value.)
+    const samples = named([lines('Number of ports: 31', '', IF_HEAD, ifRow('te62', 35, 'spare', 'core'), 'Po36', ifRow('Po36', 264, 'edge', 'lab'), ifRow('gx22', 449, 'edge', 'down'))]);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, true, fail);
+    const { values, recs, unmatched } = await valuesOf(bridge, tpl, lines('Number of ports: 46', '', IF_HEAD, ifRow('Gi2/0/23', 340, 'core', 'lab'),
+        ifRow('Po30', 183, 'trunk', 'spare'), 'Po29', 'Po3', ifRow('Po23', 396, 'edge', 'core')));
+    assert.deepEqual(unmatched, [], fail);
+    assert.deepEqual(values, ['Po29', 'Po3'], fail);
+    assert.equal(recs.find(x => 'number_of_ports' in x).number_of_ports, 46, fail);
 }));

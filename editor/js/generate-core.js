@@ -262,8 +262,10 @@
     //    capitalized row under it is in doubt (loud), not read as a row,
     //    and same-width tables beside it are loud too; a marked row beside
     //    an unmarked one is a row, not a section over it (#916, #918).
-    // 53: a table's one-word rows are records of their own word, by
-    //    position only, in a list group of their own; a forced cut proves
+    // 53: a table's one-word rows (a lead row of one sample of many, or
+    //    one sharing its word with the row next to it, too) are records
+    //    of their own word, by position only, in a list group of their
+    //    own; a forced cut proves
     //    no column edge; a line read as data whose word starts all start
     //    words in every line of the block under it, which no data line
     //    reads, is in doubt; "\r\r\n" is one line break (#917, #919).
@@ -1773,9 +1775,10 @@
      * more cells); it is no label ("Uplinks:"), rule or legend. By
      * position only: the kinds of its letters tell nothing (#917 item 4,
      * "mgmt" or "lo" among "Gi1/0/1" rows was a title before, and read a
-     * row's values under its name). It is neither of their first words:
-     * "fab0" alone under "fab0  ge-0/1/0  Up" (a second, empty child of
-     * that row) is no record, and is left as before. N holds two or more
+     * row's values under its name), nor the text it shares with P's or N's
+     * first word (review r938b: "Po36" over "Po36  264  edge  lab" was
+     * left a line of "info" and lost an unseen "Po3"; "fab0" alone under
+     * "fab0  ge-0/1/0  Up" is now a value too, at worst a duplicate). N holds two or more
      * words at R's indent: a one-word line at the end of the rows is left
      * as it was.
      */
@@ -1786,7 +1789,7 @@
         const w = R.tokens[0];
         if (cells.length < 2 || R.indent !== P.indent || N.indent !== R.indent || w.start !== P.tokens[0].start || w.start !== N.tokens[0].start) return false;
         if (w.start < cells[0].start - 1 || w.end >= cells[1].start - (slack ? 0 : 1) || /:$|^[-=*#~_.+|]+$/.test(w.text)) return false;
-        return [P, N].every(X => X.tokens[0].text !== w.text);
+        return true;
     }
 
     /** headerBody is a line's indent and words, one space apart. */
@@ -6320,7 +6323,13 @@
                     }
                     headers.add(H);
                     H.notHeader = false;
-                    H.rowsFrom = lines[k];
+                    // (One-word rows only between, as tableRows reads them
+                    // before a table's first row, loneRow: they are its
+                    // lead rows, read as in a sample with no other, never
+                    // lines on their own between the header and its rows,
+                    // where they lost their mark and went into "info",
+                    // review r938b.)
+                    if (!lines.slice(j, k).every(L => L.tokens.length === 1 && loneRow(L, H, lines[k], lines[k], true))) H.rowsFrom = lines[k];
                     break;
                 }
             }
