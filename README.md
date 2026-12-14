@@ -42,9 +42,20 @@ With Go 1.25 or later:
 go install github.com/roc-ops/gottp/cmd/gottp@v0.5.5
 ```
 
-Or, with no Go, download the archive for your system (Linux, macOS or Windows, amd64 or arm64) from the [v0.5.5 release](https://github.com/roc-ops/gottp/releases/tag/v0.5.5), check it against `SHA256SUMS`, and put `gottp` on your `PATH`. The binaries aren't signed: on macOS, if a downloaded `gottp` won't open, run `xattr -d com.apple.quarantine gottp`. `gottp version` prints the version you have.
+Or, with no Go, download the archive for your system (Linux, macOS or Windows, amd64 or arm64) from the [v0.5.5 release](https://github.com/roc-ops/gottp/releases/tag/v0.5.5), check it against `SHA256SUMS` (and, from v0.5.6 on, its attestation: [Verify a release](#verify-a-release)), and put `gottp` on your `PATH`. The binaries aren't code-signed: on macOS, if a downloaded `gottp` won't open, run `xattr -d com.apple.quarantine gottp`. `gottp version` prints the version you have.
 
 <!-- The Go library alone needs only `go get github.com/roc-ops/gottp`. -->
+
+### Verify a release
+
+From v0.5.6 on, each release archive and its `SHA256SUMS` carry a signed [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds): a statement, signed through Sigstore, that this repository's release workflow built the file from the tagged commit. Check a download with the [GitHub CLI](https://cli.github.com/) (2.49 or later):
+
+```bash
+gh attestation verify gottp_v0.5.6_linux_amd64.tar.gz --repo roc-ops/gottp
+sha256sum -c SHA256SUMS --ignore-missing   # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+`gh attestation verify` fails unless the file's SHA-256 digest matches an attestation that the workflow in `roc-ops/gottp` signed; with `--format json` it prints the attestation, which names the workflow run, the tag and the commit. Add `--signer-workflow roc-ops/gottp/.github/workflows/release.yml` to accept only the release workflow's attestations. Releases before v0.5.6 have `SHA256SUMS` only.
 
 ## Start a library
 
