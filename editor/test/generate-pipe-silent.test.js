@@ -383,9 +383,17 @@ test('#942: the same table without the blank line, two samples, gives the same t
         }));
     }
     // The same data row leading every sample is repeated as a header is:
-    // repetition is the only evidence, so it is read as the header and
-    // dropped (sweepT seed 1949: two samples of 2 and 3 rows).
-    test('known limit (#949): the same data row over its totals rule in every sample: read as a header', withEngine(async (t, bridge) => {
+    // repetition is the only evidence, so it is taken as the header. Under
+    // a markdown rule (or a framed "+===+" one) it is dropped with gate 1
+    // passing (sweepT seed 1949: two samples of 2 and 3 rows); under an
+    // unframed "+===+" rule the line is unmatched, loud, though base read
+    // it right (a false finding, r949b).
+    test('known limit (#949): the same data row over its totals rule in every sample, unframed "+===+": loud', withEngine(async (t, bridge) => {
+        const draw = tot => [prow(['Mgmt', 'ok', '3']), prule(3, '=', '+'), '', prow(tot), ''];
+        const r = await run(bridge, [draw(['Total', '2', '9']), draw(['Total', '3', '9'])], draw(['Total', '4', '9']));
+        assert.equal(r.seen.gate1.passed, false, r.tpl);
+    }));
+    test('known limit (#949): the same data row over its totals rule in every sample, markdown rule: dropped with gate 1 passing', withEngine(async (t, bridge) => {
         const s1 = [prow(['Core', 'ok']), prule(2, '-', '|'), '', prow(['Total', '5']), ''];
         const s2 = [prow(['Core', 'ok']), prule(2, '-', '|'), '', prow(['Total', '5']), prow(['Avg', '1']), ''];
         const r = await run(bridge, [s1, s2], s1);
