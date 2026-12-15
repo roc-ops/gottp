@@ -326,6 +326,26 @@ for (const [what, texts] of [
     }));
 }
 
+// r961c: a row of such a table's indent and cell count anywhere in its
+// sample (not only right after blank lines under it) that no table reads
+// and that is no header is in doubt, so the info line that reads it fails
+// gate 1 (position-doubt). Base fails each with a double match.
+for (const [what, texts] of [
+    ["v2, \"|===|\" table, blank, a prose line, then the row", [["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |", "", "Neighbors", "| 192.0.2.39 | up   |"]]],
+    ["v3, \"|===|\" table, a prose line with no blank, then the row", [["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |", "Neighbors:", "| 192.0.2.39 | up   |"]]],
+    ["w3, three \"|===|\" columns, a prose line, then the row", [["| 1          | 2    | 3     |", "|============|======|=======|", "| Te0/0      | 4    | Te0/6 |", "| ok         | 7G   | down  |", "", "Peer", "| 192.0.2.39 | +9.6 | down  |"]]],
+    ["w4, \"+1\" header over \"|---|\", a \"-----\" line, then the row", [["| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |", "-----", "| 192.0.2.39 | up   |"]]],
+    ["y1, the row above a \"+1\" table", [["| 192.0.2.39 | up   |", "", "| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |"]]],
+    ["y2, the row several prose lines under a \"+1\" table", [["Ports", "| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |", "", "uptime 5 days", "last reload never", "", "| 192.0.2.39 | up   |"]]],
+    ["y3, the row, a prose line, then a \"|===|\" table", [["| 192.0.2.39 | up   |", "Ports", "| 1          | 2    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |"]]],
+    ["z2, a stacked \"| 1 | 2 |\" / \"| 3 | +4 |\" header, prose, then the row", [["| 1          | 2    |", "| 3          | +4   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |", "", "Neighbors", "| 192.0.2.39 | up   |"]]],
+    ["z3, two \"+1\" samples, prose and the row in one", [["| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |", "", "Neighbors", "| 192.0.2.39 | up   |"], ["| +1         | +2   |", "|------------|------|", "| Te0/1      | 5    |"]]],
+]) {
+    test(`#922 (r961c MF1, ${what}): a stray row of the table's width fails gate 1 (position-doubt)`, withEngine(async (t, bridge) => {
+        await expectLoud(bridge, texts.map((lines, i) => sample('s' + i, lines)), 'position-doubt');
+    }));
+}
+
 // ------------------------------------------------ known limits
 
 // #922 item 3: an unframed "|" row of numbers with no rule under it. Only

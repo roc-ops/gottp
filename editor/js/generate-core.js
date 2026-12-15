@@ -292,8 +292,8 @@
     //    table that each read another line's rows are in doubt (#916).
     //    A rule's joints count against the row's "|" only, never a "+"
     //    in a cell. Lines such a newly taken header leaves unmatched, and
-    //    rows of its width after a blank line under it, are in doubt in
-    //    every sample.
+    //    rows of its indent and width in its sample that no table reads,
+    //    are in doubt in every sample.
     const GENERATOR_VERSION = 'generate-core/56';
 
     // ------------------------------------------------------------ samples
@@ -4833,8 +4833,8 @@
         const backW = [];
         const pages = [];
         // Blocks under a numbered header of a shape #922 newly takes
-        // ({lines, end, block, n, indent, loud}): settled after every
-        // block, below.
+        // ({lines, block, n, indent, loud}): settled after every block,
+        // below.
         const fresh = [];
         // A line in a header's place (#944, #955): at its sample's (or
         // block's) start, or under a blank, a line that is no "|" row or
@@ -5263,7 +5263,7 @@
                     // #922 item 2, PR #961).)
                     return joints(rule) === top.pipeRow.layout ? 'head' : 'unaligned';
                 })();
-                if (numbered && newShape) fresh.push({ lines, end: i, block, n: segs[0].n, indent: segs[0].rows[0].indent, loud: numbered === 'loud' });
+                if (numbered && newShape) fresh.push({ lines, block, n: segs[0].n, indent: segs[0].rows[0].indent, loud: numbered === 'loud' });
                 if (numbered === 'loud') {
                     block.forEach(L => {
                         taken.add(L);
@@ -5624,13 +5624,14 @@
         });
         // A numbered header of a shape #922 newly takes reads only its own
         // rows. Lines it leaves unmatched would be read by another line's
-        // guess on gate 1 passing (r961b): the lines of its block when
-        // the block is left unmatched (loud, numberedGuard), a header row
-        // over rows of numbers read as a record by a line of the rows
-        // after a blank, or a rule's block read by another sample's
-        // table's line; and the rows of its cell count after a blank
-        // under it that no table reads (a row a line of its own shape
-        // reads, "| 192.0.2.39 | up |" by an info line). All are in
+        // guess on gate 1 passing (r961b, r961c): the lines of its block
+        // when the block is left unmatched (loud, numberedGuard), a
+        // header row over rows of numbers read as a record by a line of
+        // the rows after a blank, or a rule's block read by another
+        // sample's table's line; and every row of its indent and cell
+        // count in its sample that no table reads and that is no header,
+        // wherever it stands (under it after a blank or a prose line,
+        // above it: "| 192.0.2.39 | up |" read by an info line). All are in
         // doubt in every sample (ANY_GROUP), so a template line that
         // reads one fails gate 1. Shapes generate-core/55 took are left
         // as they were.
@@ -5639,12 +5640,9 @@
             const doubt = L => ctx.doubts.push({ L, g: ANY_GROUP });
             fresh.forEach(F => {
                 if (F.loud || back.has(F.block)) F.block.filter(L => L.pipeRow).forEach(doubt);
-                for (let q = F.end; q < F.lines.length; q++) {
-                    const L = F.lines[q];
-                    if (L.kind === 'blank') continue;
-                    if (L.indent !== F.indent || !(L.pipeRow || isFrame(L))) break;
-                    if (L.pipeRow && L.pipeRow.cells.length === F.n && !read.has(L) && voids.get(L) !== 'header') doubt(L);
-                }
+                F.lines.forEach(L => {
+                    if (L.pipeRow && L.indent === F.indent && L.pipeRow.cells.length === F.n && !read.has(L) && voids.get(L) !== 'header') doubt(L);
+                });
             });
         }
         // (Their rows are left unmatched; frames and headers stay void.)
