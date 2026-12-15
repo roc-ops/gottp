@@ -2468,20 +2468,36 @@
         const all = sampleSets.get(sampleLines.get(tops[0]));
         if (!all) return false;
         const keys = new Set(tops.map(words));
-        // The lines under a header line i: its paragraph, or the next one
-        // when a blank line parts them.
-        const under = (lines, i) => {
-            let j = i + 1;
-            while (j < lines.length && lines[j].kind === 'blank') j++;
+        // The lines under a header line i: its paragraph (or the next one
+        // when a blank line parts them), then each paragraph after that,
+        // past blank lines, with a line indented as the rows, up to the
+        // next copy of the header.
+        const para = (lines, j) => {
             const out = [];
             for (; j < lines.length && lines[j].kind !== 'blank'; j++) out.push(lines[j]);
             return out;
+        };
+        const under = (lines, i) => {
+            let j = i + 1;
+            while (j < lines.length && lines[j].kind === 'blank') j++;
+            const out = para(lines, j);
+            j += out.length;
+            for (;;) {
+                while (j < lines.length && lines[j].kind === 'blank') j++;
+                if (j >= lines.length || keys.has(words(lines[j]))) return out;
+                const p = para(lines, j);
+                if (!p.some(L => indentOf(L) === ind)) return out;
+                out.push(...p);
+                j += p.length;
+            }
         };
         for (const lines of all) {
             for (let i = 0; i < lines.length; i++) {
                 if (lines[i].kind === 'blank' || !keys.has(words(lines[i]))) continue;
                 if (indentOf(lines[i]) !== head) return false;
-                for (const L of under(lines, i)) {
+                const below = under(lines, i);
+                if (!below) return false;
+                for (const L of below) {
                     const own = indentOf(L);
                     if (/^[\s=_+-]+$/.test(L.raw)) continue;
                     if (own && own !== ind && expandTabs(own).length === w) return false;
@@ -7359,10 +7375,36 @@
             // "*Gi0/3" right under " Gi0/2", "!eth1" over " eth2", #916
             // item 3.)
             const word0 = (L, R, ch, k) => (k === 0 && markedRow(L, R) ? ch[0].text.slice(1) : ch[0].text);
-            const fitsRun = (L, R, after) => L.kind === 'data' && !L.kv && L.tokens.length >= 2 && L.sample === R.sample &&
-                L.index === R.index + (after ? 1 : -1) && (L.indent === R.indent || rightAligned(L, R) || markedRow(L, R) || markedRow(R, L)) && chunksOf(L).length >= 2 && chunksOf(L).length === chunksOf(R).length &&
-                /\d/.test(L.tokens[0].text) && tokType(word0(L, R, [L.tokens[0]], 0)) === tokType(word0(R, L, [R.tokens[0]], 0)) && L.vtokens.length === L.tokens.length &&
-                chunksOf(L).filter((ch, k) => !kindsFit(new Set([kindOf(word0(L, R, ch, k))]), new Set([kindOf(word0(R, L, chunksOf(R)[k], k))]))).length * 3 <= chunksOf(L).length;
+            // chunkMap pairs each chunk of L with the chunk of R it sits
+            // under: the k-th with the k-th when they have as many chunks;
+            // else, at one indent, a row with empty cells: each chunk
+            // starts or ends where a chunk of R does, in order, the first
+            // with R's first (#925: a sparse last row of a run, laid out
+            // by tab stops, "Po6/17      silver                54"). By
+            // position only. Null when they don't pair.
+            const chunkMap = (L, R) => {
+                const a = chunksOf(L);
+                const b = chunksOf(R);
+                if (a.length === b.length) return a.map((_, k) => k);
+                if (a.length > b.length || L.indent !== R.indent || !L.innerTab || !R.innerTab) return null;
+                const out = [];
+                let m = 0;
+                for (const ch of a) {
+                    const s0 = ch[0].start;
+                    const e0 = ch[ch.length - 1].end;
+                    while (m < b.length && b[m][0].start !== s0 && b[m][b[m].length - 1].end !== e0) m++;
+                    if (m >= b.length) return null;
+                    out.push(m++);
+                }
+                return out[0] === 0 ? out : null;
+            };
+            const fitsRun = (L, R, after) => {
+                const map = L.kind === 'data' && chunksOf(L).length >= 2 && chunkMap(L, R);
+                return !!map && !L.kv && L.tokens.length >= 2 && L.sample === R.sample &&
+                    L.index === R.index + (after ? 1 : -1) && (L.indent === R.indent || rightAligned(L, R) || markedRow(L, R) || markedRow(R, L)) &&
+                    /\d/.test(L.tokens[0].text) && tokType(word0(L, R, [L.tokens[0]], 0)) === tokType(word0(R, L, [R.tokens[0]], 0)) && L.vtokens.length === L.tokens.length &&
+                    chunksOf(L).filter((ch, k) => !kindsFit(new Set([kindOf(word0(L, R, ch, k))]), new Set([kindOf(word0(R, L, chunksOf(R)[map[k]], map[k]))]))).length * 3 <= chunksOf(L).length;
+            };
             for (let changed = true; changed;) {
                 changed = false;
                 items.forEach((x, k) => {

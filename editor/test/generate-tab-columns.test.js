@@ -261,6 +261,52 @@ test('#925.1 one sample with the header written again over a one-word line stays
     assert.equal(r.gate1.passed, false, fail);
 }));
 
+// Rows can go on past a blank line under the header. Those rows were
+// read as another table with no columns of their own; the header's
+// columns were never checked against them, so they stay loud.
+const PARA_H = '        Interface      Port     Cost    Vlan\n';
+
+test('#925.1 tab-indented rows past a blank line under the header stay loud', withEngine(async (t, bridge) => {
+    const texts = [
+        PARA_H + '\txTe1/0/23      4        half    27\n\tTe1/0/24       808      half    4401\n\n\txxxxxxe25      59               233086\n\txxe-0/0/26     236      auto\n\thernet1/27     714      full\n',
+        PARA_H + '\txe-0/0/28      337      auto    353\n\n\txGi0/29        762      full    566\n',
+        PARA_H + '\txTe1/0/30      325      full    131\n\n\txGi0/31        2        half\n\tTe1/0/32       5        full    383\n',
+    ];
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#925.1 rows past blank lines after a header copy over a one-word line are read as written, a sparse last row too', withEngine(async (t, bridge) => {
+    const H = '        Status            Peer          RX-PKTS         Name\n';
+    const texts = [
+        H + '\txxxxxe-0/0/8      gold       \ttun            \t30\n\txxxxe-0/0/9\t  silver    \tlag\t\t1\n\n' + H + '\txxPo9/900\n\n\n\txxxxe-0/0/10      bronze\ttun\t\t3\n\txxxxxxPo6/11\t  silver    \teth\t\t698\n\txxxxxxxxe12\t  gold\t\t\t\t28\n',
+        H + '\tethernet1/13\t  silver\tlag\t\t717\n\txxxxxxxxxe14\t  gold\t\tlag          \t32\n\n' + H + '\txxPo9/901\n\n\n\txxxxxxPo6/15      bronze   \teth\t\t89\n\txxxxxTe1/0/16     silver\teth\t\t83\n\txxxxxxPo6/17      silver\t\t\t54\n',
+    ];
+    const { tpl, r } = await check(bridge, named(texts));
+    if (!r.gate1.passed) return;
+    // The last row after the blank lines leaves a cell empty: it is a row
+    // of the rows over it, never one record with the one-word line.
+    for (const text of texts) {
+        for (const x of await parse(bridge, tpl, text)) {
+            const vals = Object.values(x).filter(v => v !== null && v !== '').map(String);
+            if (vals.some(v => /^xxPo9\/90\d$/.test(v))) assert.equal(vals.length, 1, `${JSON.stringify(x)}\n${tpl}`);
+        }
+    }
+    // The rows past the blank lines are no rows of the table, so the
+    // tab indent is read as written and no value is read off by a column.
+    const unseen = H + '\txxxxxxxxxxe18     gold         \teth\t\t23\n\tethernet1/19      bronze\teth        \t6\n\n' + H + '\txxPo9/902\n\n\n\tethernet1/21\t  gold\t\ttun      \t97\n';
+    const want = { xxxxxxxxxxe18: ['gold', 'eth', '23'], 'ethernet1/19': ['bronze', 'eth', '6'], 'ethernet1/21': ['gold', 'tun', '97'] };
+    const seen = new Set();
+    for (const x of await parse(bridge, tpl, unseen)) {
+        const vals = Object.values(x).filter(v => v !== null && v !== '').map(String);
+        const key = vals.find(v => v in want);
+        if (!key) continue;
+        seen.add(key);
+        assert.deepEqual(vals.filter(v => v !== key).sort(), [...want[key]].sort(), `${JSON.stringify(x)}\n${tpl}`);
+    }
+    assert.equal(seen.size, Object.keys(want).length, tpl);
+}));
+
 // --- Known limits, left as they are (#925 items 2 and 6, #923 item 5) ---
 
 // #925.1 leftover: tab-indented rows under a header indented with spaces
