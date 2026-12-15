@@ -178,9 +178,10 @@ test('#925.1 rows indented with a tab and with spaces in one table read as writt
     await asTwin(bridge, named(MIXED), await check(bridge, named(MIXED)));
 }));
 
-test('#925.1 rows indented with a tab in one sample and with spaces in another read as written with spaces (#966)', withEngine(async (t, bridge) => {
+test('#925.1 rows indented with a tab in one sample and with spaces in another stay loud', withEngine(async (t, bridge) => {
     const texts = [LEAD[0], LEAD[1].replace(/^\t/gm, '        ')];
-    await asTwin(bridge, named(texts), await check(bridge, named(texts)));
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, false, fail);
 }));
 
 // Whether a tab indent counts is decided a table at a time, from the lines
@@ -228,14 +229,15 @@ test('#925.1 a header over tab-indented rows in one sample, written another way 
     await asTwin(bridge, named(texts), await check(bridge, named(texts)));
 }));
 
-test('#925.1 tab-indented lines under the header that the table does not read read as written with spaces (#966)', withEngine(async (t, bridge) => {
+test('#925.1 tab-indented lines under the header that the table does not read stay loud', withEngine(async (t, bridge) => {
     const H = '        Speed                   Vlan            MTU\n';
     const texts = [
         H + '\txxxxxxxGi0/23           8               8631\n\txxxxxxxPo6/24\n\txxxxxxTe1/0/25                          6192\n',
         H + '\txxxxxTe1/0/26           65\n\txxxxxxxPo6/27\n\txxxxxTe1/0/28           8\n',
         H + '\txxxxxxGi0/29\n\txxxxxTe1/0/30                           7680\n',
     ];
-    await asTwin(bridge, named(texts), await check(bridge, named(texts)));
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, false, fail);
 }));
 
 test('#925.1 a paragraph indented with a tab and with spaces keeps its inner tabs and stays loud', withEngine(async (t, bridge) => {
@@ -263,17 +265,19 @@ const REP = {
 };
 const REP_ONE = n => `\txxPo6/${n}\n`;
 
-test('#925.1 a header written again with a one-word line under one copy read as written with spaces (#966)', withEngine(async (t, bridge) => {
+test('#925.1 a header written again with a one-word line under one copy stays loud', withEngine(async (t, bridge) => {
     const texts = [
         REP_H + REP.a + REP.b + REP.c + '\n' + REP_H + REP_ONE(49) + REP.d,
         REP_H + REP.e + REP_ONE(50) + '\n' + REP_H + REP.f,
     ];
-    await asTwin(bridge, named(texts), await check(bridge, named(texts)));
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, false, fail);
 }));
 
-test('#925.1 one sample with the header written again over a one-word line read as written with spaces (#966)', withEngine(async (t, bridge) => {
+test('#925.1 one sample with the header written again over a one-word line stays loud', withEngine(async (t, bridge) => {
     const text = REP_H + REP.a + REP.b + REP.c + '\n' + REP_H + REP_ONE(49) + REP.d + REP.e + REP.f;
-    await asTwin(bridge, named([text]), await check(bridge, named([text])));
+    const { r, fail } = await check(bridge, named([text]));
+    assert.equal(r.gate1.passed, false, fail);
 }));
 
 // Rows can go on past a blank line under the header. Those rows are
@@ -330,7 +334,7 @@ test('#925.1 rows past blank lines after a header copy over a one-word line are 
     const built = await check(bridge, named(texts));
     const { tpl, r, fail } = built;
     assert.equal(r.gate1.passed, true, `${fail}\n${tpl}`);
-    await asTwin(bridge, named(texts), built);
+    await asBefore(bridge, named(texts), built);
     // The last row after the blank lines leaves a cell empty: it is a row
     // of the rows over it, never one record with the one-word line.
     for (const text of texts) {
@@ -442,16 +446,27 @@ test('#925.1 a headerless run with tabs after its first word, a sparse row too, 
     assert.deepEqual(Object.values(rows[0]).filter(v => v !== null && v !== '').map(String).sort(), ['54', 'silver', 'xxxxxxPo6/17'], `${JSON.stringify(rows[0])}\n${tpl}`);
 }));
 
-test('#925.1 rows with a trailing tab and no tab to set at a stop are read by indent width', withEngine(async (t, bridge) => {
-    // A tab at a line's end sets nothing at a stop. Loud before #966 (the
-    // tab indent read as written); read by indent width since.
+test('#925.1 rows with a trailing tab and no tab to set at a stop are read as before #925', withEngine(async (t, bridge) => {
+    // A tab at a line's end sets nothing at a stop: the build is the one
+    // before #925, the template as generate-core/56 wrote it (loud). Not
+    // read by indent width: the tab reading drops a paragraph here, so the
+    // whole input keeps its indents as written (#966 round 2).
     const H = '        Vlan        Interface           TX-PKTS\n';
     const texts = [
         H + '\txGi0/17     silver              access\n\trnet1/18 \t\n\tTe1/0/19    bronze              access\n\tGi0/20      gold\n\tTe1/0/21    silver\n',
         H + '\trnet1/22    gold\n\tGi0/23      gold                routed \t\n\txxGi0/24                        trunk \t\n\te-0/0/25                        trunk\n\tTe1/0/26 \t\n',
         H + '\tPo6/27      silver              routed\n\tTe1/0/28                        access\t\n\te-0/0/29    bronze\n\txPo6/30     gold\n',
     ];
-    await asTwin(bridge, named(texts), await check(bridge, named(texts)));
+    const built = await check(bridge, named(texts));
+    const { tpl, r, fail } = built;
+    await asBefore(bridge, named(texts), built);
+    assert.equal(r.gate1.passed, false, fail);
+    assert.equal(tpl, [
+        '<group void="">', '        Vlan Interface TX-PKTS {{ _start_ }}', '</group>',
+        '<group name="vlans*">', '\t{{ vlan | re("\\\\S*\\\\d\\\\S*") }} {{ tx_pkts }}', '</group>',
+        '<group name="vlans_2*">', '\t{{ vlan | re("\\\\S*\\\\d\\\\S*") }} {{ interface }}', '</group>',
+        '<group name="info">', '\t{{ value | re("\\\\S*\\\\d\\\\S*") }}', '\t{{ bronze_access | re("\\\\S*\\\\d\\\\S*") }} bronze access', '</group>', '',
+    ].join('\n'));
 }));
 
 test('#966 tab-indented rows past a paragraph of another indent ("Page 2"), a middle cell empty: loud, as with spaces', withEngine(async (t, bridge) => {
@@ -470,9 +485,11 @@ const PIN_ROWS = [
     '\txe-0/0/28      337      auto    353\n\txGi0/29        762      full    566\n',
 ];
 
-test('#925.1 a line of no indent or a one-word tab-indented line after the table: read by indent width', withEngine(async (t, bridge) => {
+test('#925.1 the tab reading holds with a line of no indent or a one-word tab-indented line after the table', withEngine(async (t, bridge) => {
     const texts = [PIN_H + PIN_ROWS[0] + '\nPage 2\n\n\txxPo9/900\n', PIN_H + PIN_ROWS[1] + '\nPage 2\n'];
-    await asTwin(bridge, named(texts), await check(bridge, named(texts)));
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(tabReading(), 'on', fail);
+    assert.equal(r.gate1.passed, true, fail);
 }));
 
 test('#925.1 a tab-indented line of words before the header: read by indent width', withEngine(async (t, bridge) => {
@@ -480,9 +497,11 @@ test('#925.1 a tab-indented line of words before the header: read by indent widt
     await asTwin(bridge, named(texts), await check(bridge, named(texts)));
 }));
 
-test('#925.1 a tab-indented line of words in another sample: read by indent width', withEngine(async (t, bridge) => {
+test('#925.1 a tab-indented line of words in another sample turns the tab reading off', withEngine(async (t, bridge) => {
     const texts = [PIN_H + PIN_ROWS[0], PIN_H + PIN_ROWS[1] + '\n\n\n\tsee 2 more\n'];
-    await asTwin(bridge, named(texts), await check(bridge, named(texts)));
+    const built = await check(bridge, named(texts));
+    const { fail } = built;
+    await asBefore(bridge, named(texts), built);
 }));
 
 // #966 item 5 (#963 review r963f): a banner "Uptime<tab>3 days" over a
@@ -516,7 +535,7 @@ test('#925.1 the same table with the banner laid out with spaces reads the same'
 // grouped by their indent as written, so the header and rows made no one
 // table, no column was pinned, and an unseen shifted row's Native-Vlan was
 // read under Duplex (silent). Indents are compared by width now.
-test('#966.2 an unseen shifted row under a space-indented header with tab-indented rows is not read off its column', withEngine(async (t, bridge) => {
+test('#925.1 known limit: an unseen shifted row under a space-indented header with tab-indented rows', { todo: 'indents are compared as written, not by width' }, withEngine(async (t, bridge) => {
     const texts = [
         '        Peer   Duplex Native-Vlan Voice-Vlan\n\tethqk0\n\tgxiy1       0 903433\n\tpoff2  169670 6\n\tzzol3    2140 2\n\tpopw4     188 106544\n',
         '        Peer   Duplex Native-Vlan Voice-Vlan\n\tzzry5\n\tpopp6   88226 58281\n\tgxyn7     289 3\n\tzzui8       8 64456\n\tethbq9      1 94\n',

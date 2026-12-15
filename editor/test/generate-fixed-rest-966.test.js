@@ -61,13 +61,13 @@ async function parse(bridge, tpl, text) {
 const MODULES = lines(
     'Chassis Type: C9410R',
     '',
-    'Mod Ports Card Type                                   Model          Serial No.',
+    'Mod Ports Card Type                              Model          Serial No.',
     '---+-----+--------------------------------------+--------------+--------------',
-    '1   48   48-Port UPOE 10/100/1000 (RJ-45)            C9400-LC-48U     JAE00AAAAA1',
-    '2   48   48-Port UPOE 10/100/1000 (RJ-45)            C9400-LC-48U     JAE00AAAAA2',
-    '3   24   24-Port 10 Gigabit Ethernet (SFP+)          C9400-LC-24XS    JAE00AAAAA3',
-    '5   11   Supervisor 1 XL Module                      C9400-SUP-1XL    JAE00AAAAA4',
-    '7   48   48-Port UPOE w/ 24p mGig 24p RJ-45          C9400-LC-48UX    JAE00AAAAA5',
+    '  1   48  48-Port UPOE 10/100/1000 (RJ-45)       C9400-LC-48U   JAE00AAAAA1',
+    '  2   48  48-Port UPOE 10/100/1000 (RJ-45)       C9400-LC-48U   JAE00AAAAA2',
+    '  3   24  24-Port 10 Gigabit Ethernet (SFP+)     C9400-LC-24XS  JAE00AAAAA3',
+    '  5   11  Supervisor 1 XL Module                 C9400-SUP-1XL  JAE00AAAAA4',
+    '  7   48  48-Port UPOE w/ 24p mGig 24p RJ-45     C9400-LC-48UX  JAE00AAAAA5',
     ''
 );
 
