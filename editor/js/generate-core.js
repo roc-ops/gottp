@@ -2430,10 +2430,13 @@
      *   indent, every header and rule line with one indent of spaces or
      *   none;
      * - in every sample, every line that reads as this table's header
-     *   (its words, as written) is indented the same way, and no line of
-     *   the paragraph under it (the next one, past blank lines) is
-     *   indented as wide as the rows but written another way ("\t" and
-     *   eight spaces; a rule line under the header goes with the header);
+     *   (its words, as written) is indented the same way, and no line
+     *   under it is indented as wide as the rows but written another way
+     *   ("\t" and eight spaces; a rule line under the header goes with
+     *   the header). The lines under it: its paragraph (the next one,
+     *   past blank lines), then each paragraph after that, past blank
+     *   lines, with a line indented as the rows, up to the next copy of
+     *   the header (rows past a blank line, #963 review r963d);
      * - every line under any of those header lines, in every sample,
      *   indented as the rows is one of the table's rows or a one-word
      *   line (a value record of its own): a line of more words the table
@@ -2496,7 +2499,6 @@
                 if (lines[i].kind === 'blank' || !keys.has(words(lines[i]))) continue;
                 if (indentOf(lines[i]) !== head) return false;
                 const below = under(lines, i);
-                if (!below) return false;
                 for (const L of below) {
                     const own = indentOf(L);
                     if (/^[\s=_+-]+$/.test(L.raw)) continue;
