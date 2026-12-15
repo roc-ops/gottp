@@ -346,6 +346,24 @@ for (const [what, texts] of [
     }));
 }
 
+// r961d: the same holds for a row of such a table's indent and cell count
+// in another sample, one with no table: it is in doubt in every sample, so
+// the info line "| {{ value | IP }} | up |" that reads it (and loses "up")
+// fails gate 1 (position-doubt). Base fails each with a double match.
+for (const [what, texts] of [
+    ["a1, \"|===|\" table in one sample, the row under a prose line in another", [["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "| 192.0.2.39 | up   |"]]],
+    ["a1p, \"+1\" header over \"|---|\" in one sample, the row under a prose line in another", [["| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "| 192.0.2.39 | up   |"]]],
+    ["a2, \"|===|\" table in one sample, a sample of only the row", [["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |"], ["| 192.0.2.39 | up   |"]]],
+    ["a11, \"|===|\" table in one sample, the row between \"+---+\" frames in another", [["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "+------------+------+", "| 192.0.2.39 | up   |", "+------------+------+"]]],
+    ["b0, \"+1\" table in one sample, the row in another (an unseen row of the same width fails as unmatched)", [["| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "| 192.0.2.39 | up   |"]]],
+    ["b1, \"+1\" table in two samples, the row in a third", [["| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |"], ["| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "| 192.0.2.39 | up   |"]]],
+    ["b5, \"|===|\" table in one sample, two rows split by prose in another", [["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "| 192.0.2.39 | up   |", "", "Peers", "| 192.0.2.40 | down |"]]],
+]) {
+    test(`#922 (r961d MF1, ${what}): a stray row of the table's width in another sample fails gate 1 (position-doubt)`, withEngine(async (t, bridge) => {
+        await expectLoud(bridge, texts.map((lines, i) => sample('s' + i, lines)), 'position-doubt');
+    }));
+}
+
 // ------------------------------------------------ known limits
 
 // #922 item 3: an unframed "|" row of numbers with no rule under it. Only

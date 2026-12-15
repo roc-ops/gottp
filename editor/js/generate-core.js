@@ -292,7 +292,7 @@
     //    table that each read another line's rows are in doubt (#916).
     //    A rule's joints count against the row's "|" only, never a "+"
     //    in a cell. Lines such a newly taken header leaves unmatched, and
-    //    rows of its indent and width in its sample that no table reads,
+    //    rows of its indent and width in any sample that no table reads,
     //    are in doubt in every sample.
     const GENERATOR_VERSION = 'generate-core/56';
 
@@ -5263,7 +5263,7 @@
                     // #922 item 2, PR #961).)
                     return joints(rule) === top.pipeRow.layout ? 'head' : 'unaligned';
                 })();
-                if (numbered && newShape) fresh.push({ lines, block, n: segs[0].n, indent: segs[0].rows[0].indent, loud: numbered === 'loud' });
+                if (numbered && newShape) fresh.push({ block, n: segs[0].n, indent: segs[0].rows[0].indent, loud: numbered === 'loud' });
                 if (numbered === 'loud') {
                     block.forEach(L => {
                         taken.add(L);
@@ -5629,9 +5629,10 @@
         // header row over rows of numbers read as a record by a line of
         // the rows after a blank, or a rule's block read by another
         // sample's table's line; and every row of its indent and cell
-        // count in its sample that no table reads and that is no header,
+        // count in any sample that no table reads and that is no header,
         // wherever it stands (under it after a blank or a prose line,
-        // above it: "| 192.0.2.39 | up |" read by an info line). All are in
+        // above it, or in another sample with no table, r961d: "|
+        // 192.0.2.39 | up |" read by an info line). All are in
         // doubt in every sample (ANY_GROUP), so a template line that
         // reads one fails gate 1. Shapes generate-core/55 took are left
         // as they were.
@@ -5640,7 +5641,7 @@
             const doubt = L => ctx.doubts.push({ L, g: ANY_GROUP });
             fresh.forEach(F => {
                 if (F.loud || back.has(F.block)) F.block.filter(L => L.pipeRow).forEach(doubt);
-                F.lines.forEach(L => {
+                all.flat().forEach(L => {
                     if (L.pipeRow && L.indent === F.indent && L.pipeRow.cells.length === F.n && !read.has(L) && voids.get(L) !== 'header') doubt(L);
                 });
             });
