@@ -4819,8 +4819,8 @@
      * taken only when no sample holds a stray row of one of them: a row
      * of its indent and cell count outside its block that no table reads
      * and that is no header. Where one does, the input is read again with
-     * no such header taken (asBefore), exactly as generate-core/55 read
-     * it (#922, PR #961 round 7): a shape it can't read safely is left as
+     * no such header taken (asBefore): its | tables read exactly as generate-core/55
+     * read them (#922, PR #961 round 7): a shape it can't read safely is left as
      * it was. Line shapes and positions only, never a cell's text.
      */
     function pipeTables(ctx, all) {
