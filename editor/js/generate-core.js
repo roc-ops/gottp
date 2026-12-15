@@ -325,6 +325,8 @@
     //    stacked second line has at most half the top's cells; a "+" run
     //    over two header words is read as before; a one-word second header
     //    line over a rule is a header line (#966 round 3).
+    //    Generate keeps the width reading only where the build as
+    //    written passes gate 1 (heuristicChecked, #966 round 4).
     const GENERATOR_VERSION = 'generate-core/59';
 
     // ------------------------------------------------------------ samples
@@ -14115,15 +14117,60 @@
         const spaced = tabbedRun(normalizeSamples(samples).map(s => ({ name: s.name, text: s.text.split('\n').map(expandTabs).join('\n') })), opts, true);
         const written = tabbedRun(samples, opts, false);
         if (!narrowed && !intLost(out, spaced) && !intFewer(out, written)) {
-            if (kept.doubts) {
-                DOUBTS.delete(key);
-                DOUBTS.set(key, kept.doubts);
+            if (out !== written) {
+                widthAlt = { key, samples, width: { template: out, doubts: kept.doubts, reading: kept.reading }, written: { template: written, doubts: DOUBTS.get(key), reading: lastTabReading } };
             }
-            lastTabReading = kept.reading;
+            useReading(key, widthAlt ? widthAlt.width : kept);
             lastWidth = true;
             return out;
         }
         return written;
+    }
+
+    // The last heuristicTemplate call's two builds when it kept the build
+    // by width over a different build as written (heuristicChecked).
+    let widthAlt = null;
+
+    /** useReading makes a build's doubts and tab reading the ones positionDoubts and the notes give. */
+    function useReading(key, r) {
+        if (r.doubts) {
+            DOUBTS.delete(key);
+            DOUBTS.set(key, r.doubts);
+        }
+        lastTabReading = r.reading;
+    }
+
+    /**
+     * heuristicChecked builds the heuristic template (heuristicTemplate)
+     * and checks it (checkCandidate, generator heuristic), as Generate
+     * does. A build that read indents by width is kept only when the
+     * build as written passes gate 1 (#966 round 4): where the build as
+     * written is loud, the samples hold rows the reading as written can't
+     * place, and the build by width reads them as the same table laid
+     * out with spaces does, which can drop a new row of a shape the
+     * samples don't show (a row with an empty last cell) or read a second
+     * table into the first, with gate 1 passing. The build as written is
+     * then the one given, loud, as before #925. Resolves to the check
+     * (its template the one given).
+     */
+    async function heuristicChecked(engine, source, samples, opts = {}) {
+        widthAlt = null;
+        // (Through the module's heuristicTemplate, as the panel called it
+        // before, so a draft put in its place is the one checked.)
+        const template = api.heuristicTemplate(samples, opts);
+        const alt = widthAlt && widthAlt.width.template === template ? widthAlt : null;
+        widthAlt = null;
+        if (alt) {
+            useReading(alt.key, alt.written);
+            const asWritten = await checkCandidate(engine, source, alt.written.template, { generator: 'heuristic', allowlistVersion: opts.allowlistVersion });
+            if (asWritten.error || !asWritten.gate1.passed) {
+                lastWidth = false;
+                return asWritten;
+            }
+            useReading(alt.key, alt.width);
+            lastWidth = true;
+        }
+        return checkCandidate(engine, source, template, { generator: 'heuristic', allowlistVersion: opts.allowlistVersion });
     }
 
     /** intSeqs: per data line of a template (void groups aside), whether each capture is to_int. */
@@ -15244,6 +15291,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         FEWSHOT,
         normalizeSamples,
         heuristicTemplate,
+        heuristicChecked,
         positionDoubts,
         checkCandidate,
         latestAllowlistVersion,

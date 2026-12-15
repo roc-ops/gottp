@@ -28,10 +28,10 @@ function withEngine(fn) {
 const lines = (...ls) => ls.join('\n') + '\n';
 const named = texts => texts.map((text, i) => ({ name: `s${i + 1}`, text }));
 
-/** check generates a template from samples and runs gate 1 on them. */
+/** check generates a template from samples and runs gate 1 on them, as Generate does (heuristicChecked). */
 async function check(bridge, samples) {
-    const tpl = gc.heuristicTemplate(samples);
-    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    const r = await gc.heuristicChecked(bridge, { samples }, samples);
+    const tpl = r.template;
     return { tpl, r, fail: JSON.stringify(r.gate1.failures) + '\n' + tpl };
 }
 
@@ -318,20 +318,50 @@ for (const [name, c] of Object.entries(WIDTH_CASES)) {
     }));
 }
 
-// The same shape whose rows mix a tab and eight spaces: read by width as one
-// table, as laid out with spaces (the build as written reads the rows of
-// each indent apart, loud), every new row read with its numbers.
+// The same shape whose rows mix a tab and eight spaces: the build as
+// written reads the rows of each indent apart, loud. Read by width it is
+// one table, as laid out with spaces, and gate 1 passes; but such a build
+// can drop a new row of a shape the samples don't show (a row with an
+// empty last cell, LEAD_ROW) with gate 1 passing. Generate keeps a build
+// by width only where the build as written passes gate 1, so this input
+// stays loud (#966 round 4).
 const W_HEAD = '        Port    Status  Speed   Vlan';
 const W_FULL = lines(W_HEAD, '\tGi0/1   up      1000    10', '\tGi0/2   down    100     20', '        Gi0/3   up      10      30');
-const W_FULL_NEW = lines(W_HEAD, '\tGi0/7   up      1000    40', '        Gi0/8   down    10      50');
 
-test('#966 round 3: a space-indented header over rows indented with a tab and with eight spaces: one table, read by width', withEngine(async (t, bridge) => {
+test('#966 round 4: a space-indented header over rows indented with a tab and with eight spaces: loud as written, as before', withEngine(async (t, bridge) => {
     const samples = named([W_FULL]);
     const { tpl, r, fail } = await check(bridge, samples);
-    assert.ok(r.gate1.passed, fail);
-    const recs = await parse(bridge, tpl, W_FULL_NEW);
-    assert.equal(recs.length, 2, fail);
-    assert.deepEqual(recs.map(x => Object.values(x).filter(v => typeof v === 'number').sort((a, b) => a - b)), [[40, 1000], [10, 50]], `${JSON.stringify(recs)}\n${fail}`);
+    assert.equal(r.gate1.passed, false, fail);
+    assert.equal(gc._internal.lastWidth(), false, fail);
+    assert.notEqual(tpl, gc.heuristicTemplate(samples), 'not the build by width');
+}));
+
+// Rows all full in the samples, some indented with a tab, some with eight
+// spaces, under a header indented with eight spaces. Read by width, gate
+// 1 passes, and a new row with its last cell empty ("0/29  1") is read by
+// no template line: lost with gate 1 passing. The build as written is
+// loud: it is the one given (#966 round 4).
+const LEAD_ROW = [
+    '        Name    Status          Vlan\n\txe20         3          disabled\n\t1/21         7          enabled\n',
+    '        Name    Status          Vlan\n\t0/22         7          enabled\n        1/23         1          disabled\n',
+];
+const LEAD_ROW_NEW = '        Name    Status          Vlan\n        0/24         7          enabled\n\te25          8          enabled\n        0/29         1\n';
+
+test('#966 round 4: full rows of mixed indents, a new row with an empty last cell: loud as written, never lost with gate 1 passing', withEngine(async (t, bridge) => {
+    const samples = named(LEAD_ROW);
+    const wide = gc.heuristicTemplate(samples);
+    const w = await gc.checkCandidate(bridge, { samples }, wide, { generator: 'heuristic' });
+    const recsW = await parse(bridge, wide, LEAD_ROW_NEW);
+    // (The build by width: gate 1 passes and the row is lost.)
+    assert.equal(w.gate1.passed, true, wide);
+    assert.ok(!recsW.some(x => Object.values(x).includes('0/29')), `${JSON.stringify(recsW)}\n${wide}`);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, false, fail);
+    assert.equal(gc._internal.lastWidth(), false, fail);
+    assert.notEqual(tpl, wide, fail);
+    // (positionDoubts gives the doubts of the build given.)
+    const again = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.deepEqual(again.gate1.failures.map(f => f.rule), r.gate1.failures.map(f => f.rule), fail);
 }));
 
 // A row of words (no digit) right under a header, a rule under it: a row,
