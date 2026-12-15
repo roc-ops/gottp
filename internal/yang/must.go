@@ -98,6 +98,10 @@ func (w *walker) mustCtx(n *xnode, m *mustCond, s scope) *xctx {
 	}
 	ctx := &w.ctx
 	*ctx = xctx{node: n, origin: n, nodes: &w.whenNodes, modules: w.modules, free: &w.freeCtx, doc: w.doc}
+	if w.hideNames != nil && w.doc == nil {
+		// The path values the record holds aren't the output's (#956).
+		ctx.hide, ctx.hideData = w.hideNames, w.hideData
+	}
 	if m != nil {
 		ctx.module, ctx.defNS = m.node, m.defNS
 	}

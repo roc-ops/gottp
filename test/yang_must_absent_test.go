@@ -161,21 +161,22 @@ bb {{ b }}
 </group>
 </group>`, one("aa x\nbb y\n"), nil},
 		// A path value (#713) stays in the record while the output holds
-		// it as a key, so the record isn't the output's node: the must
-		// stays undecided (r951b). Output {"top":{"sys":{}}}, which
-		// yangson takes as valid.
+		// it as a key, not as a leaf: a must is decided over what the
+		// output holds, the value absent (#956). Output
+		// {"top":{"sys":{}}}, which yangson takes as valid.
 		{"a path value", `<group name="top.{{ a }}" yang="mx:top/sys">
 aa {{ a }}
-</group>`, one("aa sys\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+</group>`, one("aa sys\n"), nil},
 		// A list key from the path is the entry's key leaf in the output
 		// too: the must is decided.
 		{"a list key from the path decides", `<group name="top.ent.{{ k }}" yang="mx:top/ent">
 ea {{ k }} {{ a }}
 </group>`, one("ea e1 x\n"), []string{`fails must "boolean(a) = boolean(b)": a and b or neither`}},
+		// a is the entry's key in the output, not its leaf: the entry
+		// holds neither a nor b, so the must holds (#956).
 		{"a non-key leaf from a list path", `<group name="top.ent.{{ a }}" yang="mx:top/ent">
 ea {{ k }} {{ a }}
-</group>`, one("ea e1 x\n"), []string{"List key 'k' is 'e1', but the path segment 'x' keys this entry in the output",
-			`The record (mx:top/ent) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+</group>`, one("ea e1 x\n"), []string{"List key 'k' is 'e1', but the path segment 'x' keys this entry in the output"}},
 		// A variable named as the list's key but filling a container's
 		// segment isn't in the output (r951c M1): output
 		// {"top":{"wrap":{"entk":[{"a":"x"}]}}}.
@@ -200,7 +201,8 @@ aa {{ a }}
 			`Field 'sys' has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
 		{"an itemizing group", `<group name="top.sys" yang="mx:top/sys" itemize="a">
 aa {{ a }}
-</group>`, one("aa sys\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+</group>`, one("aa sys\n"), []string{`'top.sys[0]' in the output of input 'Default_Input' is "sys", not a record, where YANG has an instance of the container 'sys' there`,
+			`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
 		// Another group's itemize path saves into the bound node, so the
 		// output holds b, which the record lacks (r951d M1).
 		{"another group itemizes into the node", `<group name="top.sys" yang="mx:top/sys">
@@ -273,7 +275,8 @@ fx = "itemize('a')"
 </vars>
 <group name="top.sys" yang="mx:top/sys" functions="fx">
 cc {{ a }}
-</group>`, one("cc x\n"), []string{`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
+</group>`, one("cc x\n"), []string{`'top.sys[0]' in the output of input 'Default_Input' is "x", not a record, where YANG has an instance of the container 'sys' there`,
+			`The record (mx:top/sys) has must "boolean(a) = boolean(b)", which gottp can't decide here`}},
 		// A <vars name> path above the node reaches it only through a
 		// var named as the node's key (r951e S1).
 		{"vars saved above the node, other keys, decide", `<vars name="top">
@@ -306,15 +309,27 @@ bb {{ b }}
 		{"an argument naming itemize isn't itemize", `<group name="top.sys" yang="mx:top/sys" functions="contains('a') | to_str('itemize')">
 cc {{ a }}
 </group>`, one("cc x\n"), []string{`fails must "boolean(a) = boolean(b)"`}},
-		// Known limit, as on base: output {"top":{"sys":{"b":"y"}}}
-		// breaks the must (yangson), but the record holds a and b, so
-		// gottp finds nothing. Pinned so a change shows up here.
-		{"known limit: a path value hides a must violation", `<group name="top.{{ a }}" yang="mx:top/sys">
+		// The output, {"top":{"sys":{"b":"y"}}}, breaks the must
+		// (yangson): the record's a is the path's key, not a leaf of the
+		// output, so the must reads it as absent (#956).
+		{"a path value doesn't hide a must violation", `<group name="top.{{ a }}" yang="mx:top/sys">
 aa {{ a }} {{ b }}
-</group>`, one("aa sys y\n"), nil},
-		{"known limit: a path value hides a must violation (**)", `<group name="top.{{ a }}**" yang="mx:top/sys">
+</group>`, one("aa sys y\n"), []string{`fails must "boolean(a) = boolean(b)": a and b or neither`}},
+		{"a path value doesn't hide a must violation (**)", `<group name="top.{{ a }}**" yang="mx:top/sys">
 aa {{ a }} {{ b }}
-</group>`, one("aa sys y\n"), nil},
+</group>`, one("aa sys y\n"), []string{`fails must "boolean(a) = boolean(b)": a and b or neither`}},
+		// ... nor make a false one: {"top":{"ns":{"b":"y"}}} is valid
+		// (yangson), as the output holds no a (#956 r951c).
+		{"a path value makes no false must finding", `<group name="top.{{ a }}" yang="mx:top/ns">
+aa {{ a }} {{ b }}
+</group>`, one("aa ns y\n"), nil},
+		{"a path value makes no false must finding (**)", `<group name="top.{{ a }}**" yang="mx:top/ns">
+aa {{ a }} {{ b }}
+</group>`, one("aa ns y\n"), nil},
+		// The output holds b = 'z' and no a: valid either way.
+		{"a path value, must holds", `<group name="top.{{ a }}" yang="mx:top/ns">
+aa {{ a }} {{ b }}
+</group>`, one("aa ns z\n"), nil},
 		// An unnamed child saves its records beside its bound parent's,
 		// so neither holds the whole node (r951b item 6).
 		{"an unnamed child of a bound group", `<group name="sys" yang="mx:sys">

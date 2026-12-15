@@ -634,6 +634,9 @@ func (c *xctx) children(n *xnode, qn xqname, kids []*xnode) ([]*xnode, bool) {
 		}
 	}
 	v, present := m[name]
+	if present && c.hide[name] && dataIdentity(m) == c.hideData {
+		present = false // a path value: not in the output (#956)
+	}
 	if !present && c.doc != nil {
 		// A whole document: another module's data is as RFC 7951 has
 		// it, where a node of an augment's module is "<module>:<name>".
