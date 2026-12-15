@@ -25,31 +25,98 @@ import (
 // made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (check, fits, made, width, marks, encoded, normed) {
+const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
 	// spread: the growth's garbage included), measured on goja.
 	var small = 65536, elem = 16, grown = 128, spread = 640, big = 1e15, quick = 1 << 24, deepest = 4611686018427387904;
 	var apply = Reflect.apply, construct = Reflect.construct, defineProperty = Object.defineProperty,
-		getProto = Object.getPrototypeOf, objectKeys = Object.keys, isArray = Array.isArray,
-		mmax = Math.max, mmin = Math.min, trunc = Math.trunc, Num = Number, Str = String,
-		Prox = Proxy, MapC = Map, mapGet = Map.prototype.get, mapSet = Map.prototype.set,
+		getProto = Object.getPrototypeOf, objectKeys = Object.keys, isArray = Array.isArray, create = Object.create,
+		mmax = Math.max, mmin = Math.min, trunc = Math.trunc, Num = Number, Str = String, Obj = Object,
+		Prox = Proxy, MapC = Map, SetC = Set, mapGet = Map.prototype.get, mapSet = Map.prototype.set,
 		mapHas = Map.prototype.has, indexOf = String.prototype.indexOf,
 		RE = RegExp, RP = RegExp.prototype, reExec = RP.exec, reReplace = RP[Symbol.replace],
 		strReplace = String.prototype.replace, strReplaceAll = String.prototype.replaceAll,
 		strSlice = String.prototype.slice, arrJoin = Array.prototype.join, arrPush = Array.prototype.push,
 		ownDesc = Object.getOwnPropertyDescriptor, ownNames = Object.getOwnPropertyNames,
-		ownSymbols = Object.getOwnPropertySymbols,
+		ownSymbols = Object.getOwnPropertySymbols, reflectGet = Reflect.get,
 		reSource = Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get,
 		reFlags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags").get,
 		symIterator = Symbol.iterator, symReplace = Symbol.replace, symSplit = Symbol.split, symMatch = Symbol.match,
-		reSplit = RP[Symbol.split], TypeErr = TypeError,
-		call = Function.prototype.call, bind = Function.prototype.bind;
+		symSpreadable = Symbol.isConcatSpreadable,
+		reSplit = RP[Symbol.split], reMatch = RP[Symbol.match], TypeErr = TypeError,
+		call = Function.prototype.call, bind = Function.prototype.bind,
+		mapSize = ownDesc(Map.prototype, "size").get, setSize = ownDesc(Set.prototype, "size").get,
+		bufBytes = ownDesc(ArrayBuffer.prototype, "byteLength").get,
+		TA = getProto(Int8Array.prototype), taLength = ownDesc(TA, "length").get, taBytes = ownDesc(TA, "byteLength").get;
 	function define(obj, name, f) {
 		defineProperty(obj, name, { value: f, writable: true, configurable: true, enumerable: false });
 	}
 	function named(name, f) { defineProperty(f, "name", { value: name, configurable: true }); return f; }
+	// spent is what the prelude has counted so far (check and made): a
+	// built-in's share is what it grew by while the built-in ran.
+	var spent = 0;
+	function check(n, what) { spent += n; count(n, what); }
+	function made(n, what) { spent += n; record(n, what); }
+	// est is a check's size before it is counted: the size itself (scale
+	// 1), or less in a test that makes the checks miss on purpose, so
+	// that the backstop is what has to catch it.
+	function est(n) { return n * scale; }
+	// The backstop (#952 review r952h B1): once a built-in has made its
+	// result, the result's real size (measured, below) is counted when
+	// it is more than the built-in counted while it ran. Whatever a
+	// check before it got wrong (a value read twice, a conversion, a
+	// case no check knows), a call goes over by no more than its own
+	// result. Results under small are left to the Meter's own polls, as
+	// every value under small is.
+	function back(r, charged, what, measure) {
+		var m = (measure || measured)(r);
+		if (m >= small && m > charged) check(m - charged, what);
+	}
+	// measured is a string's bytes (a char's width each) or an array's
+	// items; anything else 0.
+	function measured(r) {
+		if (typeof r === "string") { var l = r.length; return 2 * l < small ? 0 : l * width(r); }
+		return isArray(r) ? len(r) * elem : 0;
+	}
+	// built is a string a builder made (a join, a replace), or an array
+	// grown an item at a time: its buffer may be up to twice its length.
+	function built(r) { return 2 * measured(r); }
+	// pieces is an array of strings (a split): an item and its string.
+	function pieces(r) { return isArray(r) ? len(r) * 3 * elem : 0; }
+	function sizeOf(getter, unit) {
+		return function (r) { try { return apply(getter, r, []) * unit; } catch (e) { return 0; } };
+	}
+	var mapBytes = sizeOf(mapSize, 88), setBytes = sizeOf(setSize, 88), bufferBytes = sizeOf(bufBytes, 1), typedBytes = sizeOf(taBytes, 1);
+	// A value a built-in reads twice is read once (#952 review r952h
+	// B2): an array a Proxy isn't (plainArr, in Go) has a length nothing
+	// can change, but another object's length (a getter, a Proxy's get)
+	// may give the check one size and the built-in another. Such an
+	// object is given to the built-in as locked: a Proxy of it whose
+	// length is the one the check read, and key, if given, the value
+	// read for it; everything else is the object's own.
+	// kind (in Go) is 1 for an array a Proxy isn't, 2 for a Proxy (3, 4:
+	// a Number or String object).
+	function plainArr(o) { return kind(o) === 1; }
+	function stable(o) { return !isObj(o) || kind(o) === 1; }
+	function locked(o, l, key, value) {
+		return new Prox(o, { get: function (t, k, r) {
+			if (k === "length") return l;
+			if (key !== undefined && k === key) return value;
+			return apply(reflectGet, null, [t, k, r]);
+		} });
+	}
+	// snap is an array-like's items in a new array, read once each (its
+	// length too), counted first; with holes, its missing items missing.
+	function snap(o, what, holes) {
+		var l = len(o), n = est(l * grown);
+		if (n >= small) check(n, what);
+		var out = [];
+		for (var i = 0; i < l; i++) if (!holes || i in o) out[i] = o[i];
+		out.length = l;
+		return out;
+	}
 	// The values a built-in converts, converted once (#952 review r952g
 	// M2): an object's toString or valueOf runs here, and both the check
 	// and the built-in get what it gave, so that an object small for the
@@ -75,22 +142,25 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded, norme
 	// wrap makes obj[name] check the size its arguments would make first;
 	// with peek, only that it fits, and with keep, the size of the value
 	// it makes that may be kept (an iterator's spread into an array).
-	// spec (convArgs) is what it converts.
-	function wrap(obj, owner, name, size, peek, keep, spec) {
+	// spec (convArgs) is what it converts. With lock, an array method's
+	// this is locked (stable); with same, its result is this (not
+	// measured).
+	function wrap(obj, owner, name, size, peek, keep, spec, lock, same) {
 		var orig = obj[name];
 		if (typeof orig !== "function") return;
-		// Made once, not a call: an array's iterator runs for every
-		// destructuring ([k, v] = e), and a closure and a string a call
-		// made it 2x slower (#952 review r952f).
-		var what = owner + (typeof name === "string" ? name : "[Symbol.iterator]");
-		function early(m) { if (m >= small) fits(m, what); }
-		var f = named(typeof name === "string" ? name : "[Symbol.iterator]", function () {
-			var self = this, a = arguments;
+		var what = owner + name;
+		function early(m) { if (est(m) >= small) fits(est(m), what); }
+		var f = named(name, function () {
+			var self = this, a = arguments, s0 = spent, o = self;
 			if (spec) { self = convThis(spec, self); a = convArgs(spec, a); }
-			var n = size(self, a, early);
+			if (lock && !stable(self)) self = locked(self, len(self));
+			var n = est(size(self, a, early));
 			if (n >= small) (peek ? fits : check)(n, what);
-			if (keep) { n = keep(self, a); if (n >= small) check(n, what); }
-			return apply(orig, self, a);
+			if (keep) { n = est(keep(self, a)); if (n >= small) check(n, what); }
+			var r = apply(orig, self, a);
+			if (same) return self === o ? r : o;
+			back(r, spent - s0, what);
+			return r;
 		});
 		define(obj, name, f);
 		return f;
@@ -264,11 +334,11 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded, norme
 	// flags or properties), which only the replace itself finds.
 	function substitute(s, repl, what) {
 		var L = s.length, parsed = [], pending = 0;
-		if (L >= small) check(L, what);
+		if (est(L) >= small) check(est(L), what);
 		return function () {
 			var a = arguments, k = a.length - 2, m = Str(a[0]), at = a[k];
 			var p = parsed[k] || (parsed[k] = subst(repl, k));
-			pending += 2 * size(p, L, at, m.length, a);
+			pending += est(2 * size(p, L, at, m.length, a));
 			if (pending >= small) { check(pending, what); pending = 0; }
 			var out = [], from = 0, rl = repl.length;
 			for (var i = apply(indexOf, repl, ["$", 0]); i >= 0 && i + 1 < rl; ) {
@@ -312,7 +382,7 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded, norme
 		var pending = 0;
 		return function () {
 			var r = apply(f, this, arguments);
-			pending += size(r);
+			pending += est(size(r));
 			if (pending >= small) { check(pending, what); pending = 0; }
 			return r;
 		};
@@ -332,22 +402,27 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded, norme
 	// code. via names the String.prototype method that called it.
 	var via = null;
 	define(RP, symReplace, named("[Symbol.replace]", function (str, repl) {
-		var re = this, what = via || "RegExp.prototype[Symbol.replace]";
+		var re = this, what = via || "RegExp.prototype[Symbol.replace]", s0 = spent;
 		via = null;
 		if (re === null || typeof re !== "object" && typeof re !== "function") return apply(reReplace, re, arguments);
-		var s = Str(str);
+		var s = Str(str), r;
 		if (typeof repl === "function") {
-			if (s.length >= small) check(s.length, what);
-			return apply(reReplace, re, [s, accumulate(repl, what, function (r) { return Str(r).length; })]);
+			if (est(s.length) >= small) check(est(s.length), what);
+			r = apply(reReplace, re, [s, accumulate(repl, what, function (r) { return Str(r).length; })]);
+		} else {
+			repl = Str(repl);
+			if (!plain(re)) r = apply(reReplace, re, [s, substitute(s, repl, what)]);
+			else {
+				var flags = apply(reFlags, re, []), global = apply(indexOf, flags, ["g"]) >= 0;
+				var li = re.lastIndex, start = !global && apply(indexOf, flags, ["y"]) >= 0 && li > 0 ? trunc(li) : 0;
+				// twice its text's size (measured)
+				var n = est(2 * replaced(s, re, repl, global, start, function (m) { if (est(2 * m) >= small) fits(est(2 * m), what); }));
+				if (n >= small) check(n, what);
+				r = apply(reReplace, re, [s, repl]);
+			}
 		}
-		repl = Str(repl);
-		if (!plain(re)) return apply(reReplace, re, [s, substitute(s, repl, what)]);
-		var flags = apply(reFlags, re, []), global = apply(indexOf, flags, ["g"]) >= 0;
-		var li = re.lastIndex, start = !global && apply(indexOf, flags, ["y"]) >= 0 && li > 0 ? trunc(li) : 0;
-		// twice its text's size (measured)
-		var n = 2 * replaced(s, re, repl, global, start, function (m) { if (2 * m >= small) fits(2 * m, what); });
-		if (n >= small) check(n, what);
-		return apply(reReplace, re, [s, repl]);
+		back(r, spent - s0, what, built);
+		return r;
 	}));
 	["replace", "replaceAll"].forEach(function (name) {
 		var orig = S[name], what = "String.prototype." + name;
@@ -368,162 +443,327 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded, norme
 					try { return apply(replacer, pat, [this, repl]); } finally { via = null; }
 				}
 			}
-			var s = Str(this);
+			var s = Str(this), s0 = spent;
 			pat = Str(pat);
 			if (typeof repl === "function") {
-				if (s.length >= small) check(s.length, what);
+				if (est(s.length) >= small) check(est(s.length), what);
 				repl = accumulate(repl, what, function (r) { return Str(r).length; });
 			} else {
 				repl = Str(repl);
-				var n = 2 * replaced(s, pat, repl, name === "replaceAll", 0, function (m) { if (2 * m >= small) fits(2 * m, what); });
+				var n = est(2 * replaced(s, pat, repl, name === "replaceAll", 0, function (m) { if (est(2 * m) >= small) fits(est(2 * m), what); }));
 				if (n >= small) check(n, what);
 			}
-			return apply(orig, s, [pat, repl]);
+			var r = apply(orig, s, [pat, repl]);
+			back(r, spent - s0, what, built);
+			return r;
 		}));
 	});
 	(function () {
+		// split: k pieces of s (3 values each), and a copy of s's text when
+		// it isn't ASCII. A regexp's [Symbol.split] is checked here, called
+		// by String.prototype.split or not (#952 review r952h B1); the
+		// limit and the text are converted once.
+		function splitSize(s, sep, limit, what) {
+			if ((s.length + 1) * 3 * elem < small) return;
+			var k = 1;
+			if (!isRegExp(sep) && Str(sep) === "") k = s.length;
+			else matches(s, isRegExp(sep) ? sep : Str(sep), true, function () { k++; });
+			if (limit !== undefined) k = mmin(k, num(limit, 0) >>> 0);
+			// A non-ASCII string's pieces are copies of its text.
+			var text = 2 * s.length >= small && chars(s) === 2 ? 2 * s.length : 0;
+			var n = est(k * 3 * elem + text);
+			if (n >= small) check(n, what);
+		}
+		define(RP, symSplit, named("[Symbol.split]", function (str, limit) {
+			var re = this, what = "RegExp.prototype[Symbol.split]";
+			if (!isRegExp(re)) return apply(reSplit, re, arguments);
+			var s = Str(str), s0 = spent;
+			if (isObj(limit)) limit = +limit;
+			splitSize(s, re, limit, what);
+			var r = apply(reSplit, re, [s, limit]);
+			back(r, spent - s0, what, pieces);
+			return r;
+		}));
 		var orig = S.split;
 		define(S, "split", named("split", function (sep, limit) {
 			if (this == null) return apply(orig, this, arguments);
 			// As goja reads them, each once: a separator's
-			// [Symbol.split] (another than a regexp's is the macro's own
-			// code), else this, the limit and the separator (#952 review
-			// r952g M2).
+			// [Symbol.split] (a regexp's is checked above; another's is
+			// the macro's own code), else this, the limit and the
+			// separator (#952 review r952g M2).
 			var splitter = isObj(sep) ? sep[symSplit] : undefined;
-			var re = splitter != null && splitter === reSplit && isRegExp(sep);
-			if (splitter != null && !re) return apply(splitter, sep, [this, limit]);
-			var s = Str(this);
+			if (splitter != null) return apply(splitter, sep, [this, limit]);
+			var s = Str(this), s0 = spent;
 			if (isObj(limit)) limit = +limit;
-			if (!re && sep !== undefined) sep = Str(sep);
-			if (sep !== undefined && (s.length + 1) * 3 * elem >= small) {
-				var k = 1;
-				if (!isRegExp(sep) && Str(sep) === "") k = s.length;
-				else matches(s, isRegExp(sep) ? sep : Str(sep), true, function () { k++; });
-				if (limit !== undefined) k = mmin(k, num(limit, 0) >>> 0);
-				// A non-ASCII string's pieces are copies of its text.
-				var text = 2 * s.length >= small && chars(s) === 2 ? 2 * s.length : 0;
-				if (k * 3 * elem + text >= small) check(k * 3 * elem + text, "String.prototype.split");
+			if (sep !== undefined) {
+				sep = Str(sep);
+				splitSize(s, sep, limit, "String.prototype.split");
 			}
-			return re ? apply(splitter, sep, [s, limit]) : apply(orig, s, [sep, limit]);
+			var r = apply(orig, s, [sep, limit]);
+			back(r, spent - s0, "String.prototype.split", pieces);
+			return r;
 		}));
 	})();
 	// fill sets the items of an array in place, but makes them first in a
-	// sparse one (new Array(n)), whose first or last item is missing.
+	// sparse one (new Array(n)), whose first or last item is missing. Its
+	// result is its this, made before the call: it has no backstop, and
+	// its size is the span it fills, read once (a locked this).
 	wrap(A, "Array.prototype.", "fill", function (o, a) {
 		var n = span(o, a, 1, 2), l = len(o);
 		return n * (l > 0 && 0 in o && (l - 1) in o ? elem : grown);
-	}, false, null, "--nn");
-	// goja's join takes about three times its text's size (measured).
-	wrap(A, "Array.prototype.", "join", function (o, a, early) { return joinSize(o, a[0] === undefined ? 1 : Str(a[0]).length, 3, early); }, false, null, "-s");
-	wrap(A, "Array.prototype.", "toString", function (o, a, early) { return joinSize(o, 1, 3, early); });
-	wrap(A, "Array.prototype.", "map", function (o) { return len(o) * 2 * elem; });
-	wrap(A, "Array.prototype.", "slice", function (o, a) { return span(o, a, 0, 1) * grown; }, false, null, "-nn");
-	wrap(A, "Array.prototype.", "concat", function (o, a) {
-		var n = isArray(o) ? len(o) : 1;
-		for (var i = 0; i < a.length && n < big; i++) n += isArray(a[i]) ? len(a[i]) : 1;
-		return n * grown;
-	});
-	(function () {
-		// flat: the items of the nested arrays, each array counted once
-		// for each place it is in.
-		function count(a, depth, memo) {
-			var l = len(a), n = 0;
-			for (var i = 0; i < l && n < big; i++) {
-				var e = a[i];
-				if (depth >= 1 && isArray(e)) {
-					var m = apply(mapGet, memo, [e]);
-					if (m === undefined) {
-						apply(mapSet, memo, [e, 0]); // an array inside itself: no more
-						m = count(e, depth - 1, memo);
-						apply(mapSet, memo, [e, m]);
-					}
-					n += m;
-				} else n++;
-			}
-			return n;
+	}, false, null, "--nn", true, true);
+	// join reads each item once and converts it once (#952 review r952h
+	// M2, S1): a length getter, a Proxy or an item's toString can't give
+	// the check one text and the join another. The items' texts are put
+	// together by the built-in join, which takes about three times the
+	// text's size (measured). toString is join (it calls this.join), and
+	// toLocaleString is join with each item's toLocaleString.
+	var origJoin = A.join;
+	function joinItems(o, l, sep, conv, what) {
+		var s0 = spent, parts = [], n = 0;
+		if (est(l * elem) >= small) check(est(l * elem), what);
+		for (var i = 0; i < l; i++) {
+			if ((i & 65535) === 65535) { var f = est(3 * n); if (f >= small) fits(f, what); }
+			var v = o[i], t = v == null ? "" : conv(v);
+			parts[i] = t;
+			n += t.length + sep.length;
 		}
-		wrap(A, "Array.prototype.", "flat", function (o, a) {
-			var d = a[0] === undefined ? 1 : num(a[0], 0);
-			return count(o, mmin(d, 1000), new MapC()) * grown;
-		}, false, null, "-n");
-		var orig = A.flatMap;
-		define(A, "flatMap", named("flatMap", function (f) {
-			var args = [typeof f === "function" ? accumulate(f, "Array.prototype.flatMap", function (r) { return (isArray(r) ? len(r) : 1) * grown; }) : f];
-			for (var i = 1; i < arguments.length; i++) args[i] = arguments[i];
-			if (len(this) * elem >= small) check(len(this) * elem, "Array.prototype.flatMap");
-			return apply(orig, this, args);
+		if (est(3 * n) >= small) check(est(3 * n), what);
+		var r = apply(arrJoin, parts, [sep]);
+		back(r, spent - s0, what, built);
+		return r;
+	}
+	function locale(v) { return Str(v.toLocaleString()); }
+	define(A, "join", named("join", function (sep) {
+		if (this == null) return apply(origJoin, this, arguments);
+		var o = Obj(this), l = len(o);
+		return joinItems(o, l, sep === undefined ? "," : Str(sep), Str, "Array.prototype.join");
+	}));
+	(function () {
+		var orig = A.toLocaleString;
+		if (typeof orig !== "function") return;
+		define(A, "toLocaleString", named("toLocaleString", function () {
+			if (this == null) return apply(orig, this, arguments);
+			var o = Obj(this);
+			return joinItems(o, len(o), ",", locale, "Array.prototype.toLocaleString");
 		}));
 	})();
-	wrap(Array, "Array.", "from", function (o, a) { return len(a[0]) * 2 * elem; });
-	// An iterator from entries/keys/values (and an array's) may have
-	// its results kept by hand (out[j] = it.next()), each a {value,
-	// done} object (measured 531 bytes), so next counts that too. The
-	// one [Symbol.iterator] makes, and one whose own [Symbol.iterator]
-	// is called (as for-of, a spread and Array.from do), counts only
-	// its items: their loops never show the result (#952 review r952g).
-	var result = 544, units = new WeakMap(), wmGet = WeakMap.prototype.get, wmSet = WeakMap.prototype.set,
-		wmDelete = WeakMap.prototype.delete, owned = new WeakMap(), pending = 0, last, lastUnit;
-	function add(n, what) {
-		pending += n;
-		if (pending >= small) { var c = pending; pending = 0; check(c, what); }
-	}
+	// A typed array's: its length from the built-in getter (a typed
+	// array's can't change), and its items' texts up to 4, 6 or 24 chars
+	// (by the bytes an item takes); its toLocaleString as an array's.
 	(function () {
-		var IP = getProto(getProto(apply(A[symIterator], [], [])));
-		var self = IP && IP[symIterator];
-		if (typeof self !== "function") return;
-		define(IP, symIterator, named("[Symbol.iterator]", function () {
-			if (isObj(this)) {
-				var o = apply(wmGet, owned, [this]);
-				if (o !== undefined) {
-					apply(wmDelete, owned, [this]);
-					if (o === 1) { apply(wmSet, units, [this, apply(wmGet, units, [this]) - result]); last = undefined; }
-					else delete this.next;
-				}
-			}
-			return apply(self, this, arguments);
+		var join = TA.join, toLocale = TA.toLocaleString;
+		function taLen(o) { try { return apply(taLength, o, []); } catch (e) { return -1; } }
+		if (typeof join === "function") define(TA, "join", named("join", function (sep) {
+			var l = taLen(this);
+			if (l < 0) return apply(join, this, arguments);
+			var s0 = spent, what = "%TypedArray%.prototype.join", u = l > 0 ? apply(taBytes, this, []) / l : 1;
+			sep = sep === undefined ? "," : Str(sep);
+			var n = est(3 * l * ((u === 1 ? 4 : u === 2 ? 6 : 24) + sep.length));
+			if (n >= small) check(n, what);
+			var r = apply(join, this, [sep]);
+			back(r, spent - s0, what, built);
+			return r;
 		}));
+		if (typeof toLocale === "function") define(TA, "toLocaleString", named("toLocaleString", function () {
+			var l = taLen(this);
+			if (l < 0) return apply(toLocale, this, arguments);
+			return joinItems(this, l, ",", locale, "%TypedArray%.prototype.toLocaleString");
+		}));
+	})();
+	wrap(A, "Array.prototype.", "map", function (o) { return len(o) * 2 * elem; }, false, null, null, true);
+	wrap(A, "Array.prototype.", "slice", function (o, a) { return span(o, a, 0, 1) * grown; }, false, null, "-nn", true);
+	// concat reads each piece's [Symbol.isConcatSpreadable] and length
+	// once: a piece whose reads may change (not a plain array, or one
+	// with its own spreadable) is given to the built-in locked with them.
+	(function () {
+		var orig = A.concat, what = "Array.prototype.concat";
+		// One that doesn't spread is an item: given in a box (an
+		// array-like of it, spread), so that the built-in can't read its
+		// spreadable again. A this that doesn't spread is a box after an
+		// empty array (its result is an Array, as for any non-array).
+		var boxed = false;
+		function box(e) {
+			var b = create(null);
+			b[0] = e; b.length = 1; b[symSpreadable] = true;
+			boxed = true;
+			return b;
+		}
+		function piece(e, out, at) {
+			if (!isObj(e)) return 1;
+			var sp = e[symSpreadable], spreads = sp !== undefined ? !!sp : isArray(e);
+			if (!spreads) { out[at] = box(e); return 1; }
+			var l = len(e);
+			if (sp !== undefined || !plainArr(e)) out[at] = locked(e, l, symSpreadable, true);
+			return l;
+		}
+		define(A, "concat", named("concat", function () {
+			if (this == null) return apply(orig, this, arguments);
+			var s0 = spent, self = [Obj(this)], args = [];
+			for (var i = 0; i < arguments.length; i++) args[i] = arguments[i];
+			boxed = false;
+			var n = piece(self[0], self, 0), first = self[0];
+			if (boxed) {
+				first = [];
+				define(first, "constructor", undefined);
+				var c = [self[0]];
+				for (var b = 0; b < args.length; b++) c[b + 1] = args[b];
+				args = c;
+			}
+			for (var j = first === self[0] ? 0 : 1; j < args.length && n < big; j++) n += piece(args[j], args, j);
+			n = est(n * grown);
+			if (n >= small) check(n, what);
+			var r = apply(orig, first, args);
+			back(r, spent - s0, what);
+			return r;
+		}));
+	})();
+	(function () {
+		// flat: the items of the nested arrays, flattened here, each
+		// array's length and each item read once (#952 review r952h B2).
+		// While it reads, the items so far must fit (an array inside
+		// itself fails once the copies are more than is left); the whole
+		// is counted once, at the end: a count made as it went would be
+		// forgiven at a rebase, which can't tell the part made from the
+		// rest still to come. A plain array's result is
+		// the flat array; any other this (a Proxy, a subclass) is given
+		// to the built-in as a view of it, so that the result is made by
+		// its constructor.
+		var orig = A.flat, symSpecies = Symbol.species, what = "Array.prototype.flat";
+		function isIndex(k) { return typeof k === "string" && Str(k >>> 0) === k && k !== "4294967295"; }
+		define(A, "flat", named("flat", function (depth) {
+			if (this == null) return apply(orig, this, arguments);
+			var o = Obj(this), d = depth === undefined ? 1 : num(depth, 0), s0 = spent, tot = 0, seen = 0;
+			var out = [], k = 0, arrs = [o], ls = [len(o)], is = [0], ds = [d], t = 0;
+			while (t >= 0) {
+				var i = is[t];
+				if (i >= ls[t]) { t--; continue; }
+				is[t] = i + 1;
+				var a = arrs[t];
+				if (!(i in a)) continue;
+				var e = a[i];
+				if (ds[t] >= 1 && isArray(e)) {
+					t++;
+					arrs[t] = e; ls[t] = len(e); is[t] = 0; ds[t] = ds[t - 1] - 1;
+				} else out[k++] = e;
+				tot += grown;
+				if (tot - seen >= small) { seen = tot; if (est(tot) >= small) fits(est(tot), what); }
+			}
+			if (est(tot) >= small) check(est(tot), what);
+			var c = plainArr(o) ? o.constructor : null;
+			if (c === undefined || c === Array && Array[symSpecies] === Array) {
+				back(out, spent - s0, what, built);
+				return out;
+			}
+			var view = new Prox(o, {
+				get: function (tg, key, rc) { return key === "length" ? k : isIndex(key) ? out[key] : apply(reflectGet, null, [tg, key, rc]); },
+				has: function (tg, key) { return isIndex(key) ? key in out : key in tg; }
+			});
+			var r = apply(orig, view, [0]);
+			back(r, spent - s0, what);
+			return r;
+		}));
+		// flatMap: this locked, and a callback's result that isn't a
+		// plain array read once (a copy of it, its holes kept).
+		var origMap = A.flatMap;
+		define(A, "flatMap", named("flatMap", function (f) {
+			var what = "Array.prototype.flatMap", s0 = spent, self = this;
+			if (self == null) return apply(origMap, self, arguments);
+			var args = [typeof f === "function" ? accumulate(function () {
+				var r = apply(f, this, arguments);
+				return isArray(r) && !plainArr(r) ? snap(r, what, true) : r;
+			}, what, function (r) { return (isArray(r) ? len(r) : 1) * grown; }) : f];
+			for (var i = 1; i < arguments.length; i++) args[i] = arguments[i];
+			if (!stable(self)) self = locked(self, len(self));
+			if (est(len(self) * elem) >= small) check(est(len(self) * elem), what);
+			var r = apply(origMap, self, args);
+			back(r, spent - s0, what);
+			return r;
+		}));
+	})();
+	// Array.from: its items' [Symbol.iterator] read once. An iterable is
+	// given to the built-in as one whose [Symbol.iterator] is the one
+	// read (its steps are each a call); an array-like is locked with the
+	// length read and no [Symbol.iterator], and checked with it.
+	(function () {
+		var orig = Array.from, what = "Array.from";
+		define(Array, "from", named("from", function (items) {
+			if (items == null) return apply(orig, this, arguments);
+			var s0 = spent, args = [], m = items[symIterator];
+			for (var i = 0; i < arguments.length; i++) args[i] = arguments[i];
+			// An array iterator made before the call counted what it
+			// keeps then: its steps are each a call (no backstop).
+			var stepped = m != null && isObj(items) && getProto(items) === AI;
+			if (m != null) {
+				var src = items, holder = {};
+				holder[symIterator] = function () { return apply(m, src, []); };
+				args[0] = holder;
+			} else {
+				var o = Obj(items), l = len(o), n = est(l * 2 * elem);
+				if (n >= small) check(n, what);
+				args[0] = locked(o, l, symIterator, undefined);
+			}
+			var r = apply(orig, this, args);
+			if (!stepped) back(r, spent - s0, what);
+			return r;
+		}));
+	})();
+	// An iterator from entries/keys/values may have its results kept by
+	// hand (out[j] = it.next()), each a {value, done} object (measured
+	// 544 bytes), so next counts that too. The one [Symbol.iterator]
+	// makes, and one whose own [Symbol.iterator] is called (as for-of, a
+	// spread and Array.from do), counts only its items: their loops never
+	// show the result (#952 review r952g). One whose this isn't a plain
+	// array (a Proxy, an array-like) counts each item too: its length is
+	// read at each step. Each next is its prototype's, wrapped once; an
+	// iterator's unit is kept where it is made (#952 review r952h S3,
+	// S4). These run for every loop and destructuring, so they are Go's
+	// (jsIters): a script's function is a frame and a scope a call.
+	var result = 544, nat = iters(check, fits, new WeakMap(), WeakMap.prototype.get, WeakMap.prototype.set,
+		WeakMap.prototype["delete"], small, grown, result);
+	function stepper(P, what) {
+		var next = P && P.next;
+		if (typeof next === "function") define(P, "next", named("next", nat.stepper(next, what)));
+	}
+	var AI = getProto(apply(A[symIterator], [], []));
+	stepper(AI, "Array Iterator");
+	(function () {
+		var IP = getProto(AI);
+		var self = IP && IP[symIterator];
+		if (typeof self === "function") define(IP, symIterator, named("[Symbol.iterator]", nat.own(self)));
 	})();
 	// An iterator makes no array, but a spread ([...a.keys()]) or an
 	// Array.from of it makes one in a single step: the array must fit.
 	// The array it makes is counted too, as a for-of loop's garbage if
-	// it is one (#952 review r952d M2).
-	// It is wrap, with no arguments: it runs for every destructuring of
-	// an array ([k, v] = e), so it makes nothing a call (#952 review
-	// r952f: 2x slower with a closure and an arguments object). unit
-	// is the array's size an item, and kept (no more) the part kept.
-	// A string's iterator (str) converts this once (convThis). One with
-	// full counts each result its next makes (an own next).
-	function iter(obj, owner, name, count, unit, kept, str, full) {
-		var orig = obj[name];
-		if (typeof orig !== "function") return;
-		var what = owner + (typeof name === "string" ? name : "[Symbol.iterator]");
-		var callOrig = apply(bind, call, [orig]);
-		var f = named(typeof name === "string" ? name : "[Symbol.iterator]", function () {
-			var self = str && isObj(this) ? Str(this) : this;
-			var l = count(self);
-			if (l * unit >= small) {
-				fits(l * unit, what);
-				if (l * kept >= small) check(l * kept, what);
-			}
-			if (!full) return callOrig(self);
-			var it = callOrig(self);
-			define(it, "next", named("next", function () {
-				var r = callNext(this);
-				if (!r.done) add(full, what);
-				return r;
-			}));
-			apply(wmSet, owned, [it, 2]);
-			return it;
-		});
-		define(obj, name, f);
+	// it is one (#952 review r952d M2). unit is the array's size an item,
+	// and kept (no more) the part kept. It makes nothing a call: an
+	// array's [Symbol.iterator] runs for every destructuring ([k, v] =
+	// e; #952 review r952f).
+	function arrayIter(key, name, unit, kept, results) {
+		var orig = A[key];
+		if (typeof orig === "function") define(A, key, named(name, nat.arrayIter(orig, "Array.prototype." + name, unit, kept, results)));
 	}
-	var callNext = apply(bind, call, [getProto(apply(A[symIterator], [], [])).next]);
-	iter(A, "Array.prototype.", symIterator, len, spread, elem);
-	iter(A, "Array.prototype.", "values", len, spread, elem, false, result);
-	iter(A, "Array.prototype.", "keys", len, spread, elem, false, result);
-	iter(A, "Array.prototype.", "entries", len, 2 * spread, spread, false, result);
-	// [...s]: a string of one char for each (measured: 43 bytes).
-	iter(S, "String.prototype.", symIterator, function (s) { return Str(s).length; }, spread, 3 * elem, true);
+	// Array.prototype[Symbol.iterator] is values (a function of its own
+	// here, named as values is).
+	arrayIter(symIterator, "values", spread, elem, false);
+	arrayIter("values", "values", spread, elem, true);
+	arrayIter("keys", "keys", spread, elem, true);
+	arrayIter("entries", "entries", 2 * spread, spread, true);
+	// [...s]: a string of one char for each (measured: 43 bytes), its
+	// this converted once.
+	(function () {
+		var orig = S[symIterator];
+		if (typeof orig !== "function") return;
+		var what = "String.prototype[Symbol.iterator]", callOrig = apply(bind, call, [orig]);
+		define(S, symIterator, named("[Symbol.iterator]", function () {
+			var self = isObj(this) ? Str(this) : this, l = self == null ? 0 : Str(self).length;
+			if (l * spread >= small) {
+				fits(l * spread, what);
+				if (l * 3 * elem >= small) check(l * 3 * elem, what);
+			}
+			return callOrig(self);
+		}));
+	})();
 	// A Map's or a Set's iterator: its items, or [key, value] pairs (an
 	// array each: measured 640 bytes). A for-of loop keeps none of them
 	// and a spread keeps all, so each is counted as next makes it, a
@@ -532,70 +772,87 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded, norme
 	// review r952e M1). An iterator's unit is set when it is made.
 	(function () {
 		[Map.prototype, Set.prototype].forEach(function (P) {
-			var owner = P === Map.prototype ? "Map.prototype." : "Set.prototype.";
-			var I = getProto(apply(P.entries, P === Map.prototype ? new MapC() : new Set(), []));
-			var next = I.next;
-			if (typeof next !== "function") return;
-			// No arguments object or array a call: this runs for every item.
-			var callNext = apply(bind, call, [next]), what = owner + "@@iterator";
-			define(I, "next", named("next", function () {
-				var r = callNext(this);
-				if (this !== last) { last = this; lastUnit = apply(wmGet, units, [this]); }
-				var u = lastUnit;
-				if (u !== undefined && !r.done) {
-					pending += u;
-					if (pending >= small) { var n = pending; pending = 0; check(n, what); }
-				}
-				return r;
-			}));
-			function tag(name, unit) {
-				var orig = P[name];
+			var isMap = P === Map.prototype, owner = isMap ? "Map.prototype." : "Set.prototype.";
+			stepper(getProto(apply(P.entries, isMap ? new MapC() : new SetC(), [])), owner + "@@iterator");
+			function tag(key, name, unit, results) {
+				var orig = P[key];
 				if (typeof orig !== "function") return;
-				var f = named(typeof name === "string" ? name : "[Symbol.iterator]", function () {
-					var it = apply(orig, this, arguments);
-					apply(wmSet, units, [it, unit]);
-					if (unit !== pairs) apply(wmSet, owned, [it, 1]);
-					return it;
-				});
-				define(P, name, f);
+				define(P, key, named(name, nat.tag(orig, unit, results)));
 			}
-			var pairs = P === Map.prototype ? spread : elem;
-			tag(P === Map.prototype ? "entries" : "values", pairs + result);
-			tag(symIterator, pairs);
-			if (P === Map.prototype) { tag("keys", elem + result); tag("values", elem + result); }
-			else { tag("keys", elem + result); tag("entries", spread + result); }
+			var pairs = isMap ? spread : elem;
+			// [Symbol.iterator] is entries (a Map's) or values (a Set's).
+			tag(isMap ? "entries" : "values", isMap ? "entries" : "values", pairs + result, true);
+			tag(symIterator, isMap ? "entries" : "values", pairs, false);
+			if (isMap) { tag("keys", "keys", elem + result, true); tag("values", "values", elem + result, true); }
+			else { tag("keys", "values", elem + result, true); tag("entries", "entries", spread + result, true); }
 		});
 	})();
 	// Function.prototype.apply and Reflect make a list of an array-like's
 	// items ({length: 50000000}), which the function may keep (Array.of).
-	wrap(Function.prototype, "Function.prototype.", "apply", function (f, a) { return len(a[1]) * 2 * grown; }, true, function (f, a) { return len(a[1]) * elem; });
-	wrap(Reflect, "Reflect.", "apply", function (r, a) { return len(a[2]) * 2 * grown; }, true, function (r, a) { return len(a[2]) * elem; });
-	wrap(Reflect, "Reflect.", "construct", function (r, a) { return len(a[1]) * 2 * grown; }, true, function (r, a) { return len(a[1]) * elem; });
+	// A list that isn't a plain array is read once, into a copy (#952
+	// review r952h B2). The result is the function's: it has no backstop.
+	function lister(obj, owner, name, at) {
+		var orig = obj[name];
+		if (typeof orig !== "function") return;
+		var what = owner + name;
+		define(obj, name, named(name, function () {
+			var a = arguments, list = a[at];
+			if (isObj(list) && !plainArr(list)) {
+				var c = [];
+				for (var i = 0; i < a.length; i++) c[i] = a[i];
+				c[at] = snap(list, what);
+				a = c;
+			}
+			var l = isObj(a[at]) ? len(a[at]) : 0, n = est(l * 2 * grown);
+			if (n >= small) {
+				fits(n, what);
+				if (est(l * elem) >= small) check(est(l * elem), what);
+			}
+			return apply(orig, this, a);
+		}));
+	}
+	lister(Function.prototype, "Function.prototype.", "apply", 1);
+	lister(Reflect, "Reflect.", "apply", 2);
+	lister(Reflect, "Reflect.", "construct", 1);
 	// new ArrayBuffer(n) and new Uint8Array(n) make n bytes (n items) at
-	// once: the constructors become proxies that check it first.
-	function sized(name, size, spec) {
+	// once: the constructors become proxies that check it first, and
+	// count the real size after (measure).
+	function sized(name, size, measure) {
 		var C = globalThis[name];
 		if (typeof C !== "function") return;
+		var what = "new " + name;
 		var P = new Prox(C, {
 			construct: function (t, args, nt) {
-				if (spec) args = convArgs(spec, args);
-				var n = size(args);
-				if (n >= small) check(n, "new " + name);
-				return construct(t, args, nt === P ? t : nt);
+				var s0 = spent, n = est(size(args));
+				if (n >= small) check(n, what);
+				var r = construct(t, args, nt === P ? t : nt);
+				back(r, spent - s0, what, measure);
+				return r;
 			}
 		});
 		globalThis[name] = P;
 		define(C.prototype, "constructor", P);
 	}
-	sized("ArrayBuffer", function (a) { return mmax(num(a[0], 0), 0); }, "-n");
-	// new Map(pairs) and new Set(items): 88 bytes an entry (measured).
-	function entries(a) {
-		var x = a[0];
-		if (x === null || typeof x !== "object") return 0;
-		return (isArray(x) ? len(x) : mmax(num(x.size, 0), 0)) * 88;
+	sized("ArrayBuffer", function (a) { if (isObj(a[0])) a[0] = +a[0]; return mmax(num(a[0], 0), 0); }, bufferBytes);
+	// new Map(pairs) and new Set(items): 88 bytes an entry (measured),
+	// read from the built-in size (a Map's or Set's), else 0: an
+	// iterable's steps are each a call.
+	function entries(getter) {
+		return function (a) {
+			var x = a[0];
+			if (!isObj(x)) return 0;
+			if (plainArr(x)) return len(x) * 88;
+			var n = 0;
+			try { n = apply(getter, x, []); } catch (e) {}
+			return n * 88;
+		};
 	}
-	sized("Map", entries);
-	sized("Set", entries);
+	sized("Map", entries(mapSize), mapBytes);
+	sized("Set", entries(setSize), setBytes);
+	// A typed array of a length, a typed array (its length getter's) or
+	// a plain array: n items; of a buffer: none (a view); of an iterable:
+	// read with the [Symbol.iterator] read (a step a call); of an
+	// array-like: locked with the length read.
 	["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array",
 		"Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"].forEach(function (name) {
 		var C = globalThis[name];
@@ -603,26 +860,42 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded, norme
 		var unit = C.BYTES_PER_ELEMENT;
 		sized(name, function (a) {
 			var x = a[0];
-			if (x === null || typeof x !== "object") return mmax(num(x, 0), 0) * unit;
-			return isArray(x) || !(symIterator in x) || typeof x.length === "number" ? len(x) * unit : 0;
-		});
+			if (!isObj(x)) return mmax(num(x, 0), 0) * unit;
+			try { return apply(taLength, x, []) * unit; } catch (e) {}
+			try { apply(bufBytes, x, []); return 0; } catch (e) {}
+			if (plainArr(x)) return len(x) * unit;
+			var m = x[symIterator];
+			if (m != null) {
+				var holder = {};
+				holder[symIterator] = function () { return apply(m, x, []); };
+				a[0] = holder;
+				return 0;
+			}
+			var l = len(x);
+			a[0] = locked(x, l, symIterator, undefined);
+			return l * unit;
+		}, typedBytes);
 	});
 	// Kept copies (#952 review r952d M2): a built-in whose result is a
 	// copy of its input, or sized by it, counts that result, before it is
 	// made where its size is known from the input, else as soon as it is
-	// made (an object's keys, an array's filter).
+	// made (an object's keys, an array's filter). One counted before has
+	// the backstop (measure: the result's real size).
 	function charge(n, what) { if (n >= small) check(n, what); }
-	// spec (convArgs) is what it converts.
-	function counted(obj, owner, name, before, after, spec) {
+	// spec (convArgs) is what it converts; with lock, an array's this is
+	// locked (stable).
+	function counted(obj, owner, name, before, after, spec, lock, measure) {
 		var orig = obj[name];
 		if (typeof orig !== "function") return;
 		var what = owner + name;
 		define(obj, name, named(name, function () {
-			var self = this, a = arguments;
+			var self = this, a = arguments, s0 = spent;
 			if (spec) { self = convThis(spec, self); a = convArgs(spec, a); }
-			if (before) charge(before(self, a), what);
+			if (lock && !stable(self)) self = locked(self, len(self));
+			if (before) charge(est(before(self, a)), what);
 			var r = apply(orig, self, a);
 			if (after) { var n = after(r, self, a); if (n >= small) made(n, what); }
+			else back(r, spent - s0, what, measure);
 			return r;
 		}));
 	}
@@ -675,68 +948,132 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded, norme
 			return 2 * l < small ? 0 : l * chars(r);
 		});
 	});
-	// An object's keys, values or [key, value] pairs: before, for an
-	// array or a string (its length), else after (the result's).
-	function keyed(unit) {
-		return [function (o, a) {
-			var x = a[0];
-			return isArray(x) || typeof x === "string" ? len(x) * unit : 0;
-		}, function (r, o, a) {
-			var x = a[0];
-			return isArray(x) || typeof x === "string" ? 0 : len(r) * unit;
-		}];
-	}
+	// An object's keys, values or [key, value] pairs: before, for a plain
+	// array or a string (its length, which can't change), else after (the
+	// result's: a Proxy's keys are what its ownKeys gives the built-in).
 	[["keys", 40], ["values", elem], ["entries", spread], ["getOwnPropertyNames", 40]].forEach(function (kv) {
-		var f = keyed(kv[1]);
-		counted(Object, "Object.", kv[0], f[0], f[1]);
+		var orig = Object[kv[0]], unit = kv[1], what = "Object." + kv[0];
+		if (typeof orig !== "function") return;
+		define(Object, kv[0], named(kv[0], function (x) {
+			var s0 = spent, known = typeof x === "string" || isObj(x) && plainArr(x);
+			if (known) charge(est(len(x) * unit), what);
+			var r = apply(orig, Object, arguments), n = len(r) * unit;
+			if (!known) { if (n >= small) made(n, what); }
+			else if (n >= small && n > spent - s0) check(n - (spent - s0), what);
+			return r;
+		}));
 	});
-	counted(Object, "Object.", "getOwnPropertyDescriptors", function (o, a) {
-		var x = a[0];
-		return x === null || x === undefined ? 0 : ownNames(Object(x)).length * spread;
+	// Each a descriptor (measured: about a pair's size) or a key: counted
+	// as soon as they are made, from what the built-in gave.
+	counted(Object, "Object.", "getOwnPropertyDescriptors", null, function (r) {
+		return isObj(r) ? (ownNames(r).length + ownSymbols(r).length) * spread : 0;
 	});
+	counted(Object, "Object.", "getOwnPropertySymbols", null, function (r) { return len(r) * 40; });
+	counted(Reflect, "Reflect.", "ownKeys", null, function (r) { return len(r) * 40; });
 	// Object.assign adds each source's properties to its target, and
 	// fromEntries makes an object of an iterable's pairs (measured: 102
-	// and 118 bytes each).
-	counted(Object, "Object.", "assign", function (o, a) {
-		var n = 0;
-		for (var i = 1; i < a.length && n < big; i++) {
-			var x = a[i];
-			if (x === null || x === undefined) continue;
-			n += isArray(x) || typeof x === "string" ? len(x) : objectKeys(x).length;
-		}
-		return n * 104;
-	});
+	// and 118 bytes each). assign's backstop, when a source is a Proxy
+	// (whose ownKeys may give the built-in other keys), is the keys its
+	// target gained: another source's keys are the ones counted, or ones
+	// a getter of the macro's added, a step at a time (and a walk of a
+	// big target at each call would make a loop of small assigns slow).
+	// fromEntries's backstop is the keys of the object it made.
+	function keysOf(x) { return isObj(x) ? ownNames(x).length + ownSymbols(x).length : 0; }
+	(function () {
+		var orig = Object.assign, what = "Object.assign";
+		define(Object, "assign", named("assign", function (target) {
+			var s0 = spent, a = arguments, n = 0, proxied = false;
+			for (var i = 1; i < a.length && n < big; i++) {
+				var x = a[i];
+				if (x === null || x === undefined) continue;
+				if (isObj(x) && kind(x) === 2) proxied = true;
+				n += typeof x === "string" || isObj(x) && plainArr(x) ? len(x) : isObj(x) ? objectKeys(x).length : 0;
+			}
+			charge(est(n * 104), what);
+			var before = proxied ? keysOf(target) : 0;
+			var r = apply(orig, Object, a);
+			if (proxied) {
+				var grew = (keysOf(r) - before) * 104;
+				if (grew >= small && grew > spent - s0) check(grew - (spent - s0), what);
+			}
+			return r;
+		}));
+	})();
 	counted(Object, "Object.", "fromEntries", function (o, a) {
 		var x = a[0];
-		if (x === null || typeof x !== "object") return 0;
-		return (isArray(x) ? len(x) : mmax(num(x.size, 0), 0)) * 104;
-	});
-	// Copies of an array, whole or in part.
+		if (!isObj(x)) return 0;
+		if (plainArr(x)) return len(x) * 104;
+		var n = 0;
+		try { n = apply(mapSize, x, []); } catch (e) {}
+		return n * 104;
+	}, null, null, false, function (r) { return keysOf(r) * 104; });
+	// Copies of an array, whole or in part, this locked.
 	counted(A, "Array.prototype.", "filter", null, function (r) { return len(r) * elem; });
 	["toReversed", "toSorted", "with"].forEach(function (name) {
-		counted(A, "Array.prototype.", name, function (o) { return len(o) * elem; });
+		counted(A, "Array.prototype.", name, function (o) { return len(o) * elem; }, null, null, true);
 	});
-	counted(A, "Array.prototype.", "toSpliced", function (o, a) { return (len(o) + mmax(a.length - 2, 0)) * elem; }, null, "-nn");
-	counted(A, "Array.prototype.", "splice", function (o, a) { return (a.length < 2 ? len(o) : mmin(mmax(num(a[1], 0), 0), len(o))) * elem; }, null, "-nn");
-	// match: a global regexp's matches (a string each: 32 bytes).
-	counted(S, "String.prototype.", "match", null, function (r) { return r === null ? 0 : len(r) * 2 * elem; });
-	// A typed array's copies (its own constructor, not the proxy).
+	counted(A, "Array.prototype.", "toSpliced", function (o, a) { return (len(o) + mmax(a.length - 2, 0)) * elem; }, null, "-nn", true);
+	counted(A, "Array.prototype.", "splice", function (o, a) { return (a.length < 2 ? len(o) : mmin(mmax(num(a[1], 0), 0), len(o))) * elem; }, null, "-nn", true);
+	// match: a global regexp's matches (a string each: 32 bytes), from
+	// the regexp's [Symbol.match], called by String.prototype.match or
+	// not.
 	(function () {
-		var T = getProto(Int8Array.prototype);
+		if (typeof reMatch !== "function") return;
+		define(RP, symMatch, named("[Symbol.match]", function () {
+			var r = apply(reMatch, this, arguments);
+			var n = isArray(r) ? len(r) * 2 * elem : 0;
+			if (n >= small) made(n, "RegExp.prototype[Symbol.match]");
+			return r;
+		}));
+	})();
+	// A typed array's copies (its own constructor, not the proxy): its
+	// length from the built-in getter.
+	(function () {
 		["toReversed", "toSorted", "with"].forEach(function (name) {
-			counted(T, "%TypedArray%.prototype.", name, function (o) {
-				var u = 1;
-				try { u = num(o.BYTES_PER_ELEMENT, 1); } catch (e) {}
-				return len(o) * u;
-			});
+			counted(TA, "%TypedArray%.prototype.", name, function (o) {
+				try { return apply(taBytes, o, []); } catch (e) { return 0; }
+			}, null, null, false, typedBytes);
 		});
+	})();
+	// String.raw: the template's raw strings and the substitutions read
+	// and converted once each, counted as they are (#952 review r952h
+	// S1), then put together.
+	(function () {
+		var orig = String.raw, what = "String.raw";
+		if (typeof orig !== "function") return;
+		define(String, "raw", named("raw", function (template) {
+			if (template == null) return apply(orig, String, arguments);
+			var raw = Obj(template).raw;
+			if (raw == null) return apply(orig, String, [raw]);
+			raw = Obj(raw);
+			var l = len(raw), s0 = spent, parts = [], k = 0, n = 0, a = arguments;
+			for (var i = 0; i < l; i++) {
+				// The pieces' list is counted as it grows; the text, which
+				// is made at the end, is checked whole before it is (a
+				// part counted early would be gone at a rebase).
+				if ((i & 127) === 127) { if (est(256 * grown) >= small) check(est(256 * grown), what); if (est(n) >= small) fits(est(n), what); }
+				var seg = Str(raw[i]);
+				parts[k++] = seg;
+				n += seg.length;
+				if (i + 1 < l && i + 1 < a.length) {
+					var sub = Str(a[i + 1]);
+					parts[k++] = sub;
+					n += sub.length;
+				}
+			}
+			if (est(n) >= small) check(est(n), what);
+			var r = apply(arrJoin, parts, [""]);
+			back(r, spent - s0, what, built);
+			return r;
+		}));
 	})();
 	// JSON.parse: what goja keeps of each array, object, string and
 	// number it makes, from a scan of the text's structure in Go
 	// (jsonCost: #952 review r952f M2), and its stack for a text nested
 	// deep. A text under 212 chars makes less than small: nested arrays
 	// ([[[]]]) are the most a char, 304 bytes (#952 review r952g S2).
-	// One nested too deep for goja's stack fails.
+	// One nested too deep for goja's stack fails. The count is exact: it
+	// has no backstop.
 	(function () {
 		var orig = JSON.parse;
 		define(JSON, "parse", named("parse", function (t, reviver) {
@@ -751,10 +1088,18 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded, norme
 			return apply(orig, JSON, [s, reviver]);
 		}));
 	})();
-	// JSON.stringify: the text of each value, each time it is in the
-	// value (one array 800 times in another is 800 copies of its text).
+	// JSON.stringify: counted as it builds the text (#952 review r952h
+	// M2, S1): through a replacer (the macro's, or one that gives each
+	// value as it is), which sees each value once, as the text will have
+	// it (after its toJSON, a getter or a Proxy's ownKeys and get), and
+	// adds up the chars it adds (twice: the text's buffer grows by
+	// doubling), which must fit as it goes and are counted whole when
+	// the text is made (a count made as it went would be forgiven at a
+	// rebase, before the text is). A String or Number object is converted there, once, and
+	// space before the call. An array replacer (the keys to keep) is
+	// checked with a walk first, as before, and the backstop.
 	(function () {
-		var orig = JSON.stringify;
+		var orig = JSON.stringify, what = "JSON.stringify";
 		function size(v, indent, depth, memo) {
 			if (typeof v === "string") return v.length + 2;
 			if (v === null || typeof v !== "object") return 24;
@@ -772,16 +1117,44 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded, norme
 			apply(mapSet, memo, [v, n]);
 			return n;
 		}
+		// A Number or String object, converted as goja does (its
+		// valueOf or toString): kind tells them from the rest.
+		function unbox(v) {
+			if (!isObj(v)) return v;
+			var k = kind(v);
+			return k === 3 ? +v : k === 4 ? Str(v) : v;
+		}
 		define(JSON, "stringify", named("stringify", function (v, replacer, space) {
-			var indent = typeof space === "number" ? mmin(mmax(trunc(space), 0), 10) : typeof space === "string" ? mmin(space.length, 10) : 0;
-			// The text is built in a buffer that grows by doubling.
-			var n = 2 * size(v, indent, 0, new MapC());
-			if (n >= small) check(n, "JSON.stringify");
-			var args = [v, replacer, space];
-			if (typeof replacer === "function") {
-				args[1] = accumulate(replacer, "JSON.stringify", function (r) { return size(r, indent, 0, new MapC()); });
+			var s0 = spent;
+			space = unbox(space);
+			var gap = typeof space === "number" ? mmin(mmax(num(space, 0), 0), 10) : typeof space === "string" ? mmin(space.length, 10) : 0;
+			if (isArray(replacer)) {
+				var n = est(2 * size(v, gap, 0, new MapC()));
+				if (n >= small) check(n, what);
+				var r0 = apply(orig, JSON, [v, replacer, space]);
+				back(r0, spent - s0, what, built);
+				return r0;
 			}
-			return apply(orig, JSON, args);
+			var user = typeof replacer === "function" ? replacer : null, stack = [], tot = 0, seen = 0;
+			var rep = function (key, value) {
+				if (user) value = apply(user, this, [key, value]);
+				value = unbox(value);
+				var top = stack.length;
+				while (top > 0 && stack[top - 1] !== this) top--;
+				stack.length = top;
+				var c = isArray(this) ? 1 : Str(key).length + 4;
+				if (gap > 0) c += 1 + gap * (top + 1);
+				if (typeof value === "string") c += 2 * value.length < small ? value.length + 2 : quoted(value);
+				else if (isObj(value) && typeof value !== "function") { c += 2; stack[top] = value; }
+				else c += 24;
+				tot += 2 * c;
+				if (tot - seen >= small) { seen = tot; if (est(tot) >= small) fits(est(tot), what); }
+				return value;
+			};
+			var r = apply(orig, JSON, [v, rep, space]);
+			if (est(tot) >= small) check(est(tot), what);
+			back(r, spent - s0, what, built);
+			return r;
 		}));
 	})();
 })`
@@ -836,8 +1209,86 @@ func jsMemoryChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string) error
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			return vm.ToValue(normalizedSize(call.Argument(0), call.Argument(1).String()))
-		}))
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsKind(call.Argument(0))) }),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(quotedLen(call.Argument(0))) }),
+		vm.ToValue(jsMemScale), vm.ToValue(func(call goja.FunctionCall) goja.Value { return newJSIters(vm, call) }))
 	return err
+}
+
+// jsMemScale is what the prelude's checks count of the sizes they
+// find (est): 1, or less in a test that makes them miss on purpose, so
+// that the backstop is what has to catch it.
+var jsMemScale = 1.0
+
+// jsArrayType is the type goja exports an array as (dense or sparse);
+// a Proxy's is another.
+var jsArrayType = reflect.TypeOf([]interface{}{})
+
+// jsKind is 1 for an array a Proxy isn't (its length can't be a getter
+// or a trap), 2 for a Proxy, 3 a Number object and 4 a String object
+// (which JSON.stringify converts), else 0.
+func jsKind(v goja.Value) int {
+	o, ok := v.(*goja.Object)
+	if !ok {
+		return 0
+	}
+	switch o.ExportType() {
+	case jsArrayType:
+		// A Set exports as an array too.
+		if o.ClassName() == "Array" {
+			return 1
+		}
+	case jsProxyType:
+		return 2
+	}
+	switch o.ClassName() {
+	case "Number":
+		return 3
+	case "String":
+		return 4
+	}
+	return 0
+}
+
+// jsProxyType is the type goja exports a Proxy as.
+var jsProxyType = reflect.TypeOf(goja.Proxy{})
+
+// quotedLen is the chars of JSON.stringify's quoted text of v (goja's
+// quote): \" and \\ and \b \t \n \f \r are 2, another control char 6 (\u00XX),
+// a lone surrogate 6, any other 1, and the quotes 2.
+func quotedLen(v goja.Value) int64 {
+	s, text, ascii := jsText(v)
+	n := int64(2)
+	esc := func(c uint16) int64 {
+		switch {
+		case c == '"' || c == '\\' || c == '\b' || c == '\t' || c == '\n' || c == '\f' || c == '\r':
+			return 2
+		case c < 0x20:
+			return 6
+		}
+		return 1
+	}
+	if ascii {
+		for i := 0; i < len(text); i++ {
+			n += esc(uint16(text[i]))
+		}
+		return n
+	}
+	l := s.Length()
+	for i := 0; i < l; i++ {
+		c := s.CharAt(i)
+		switch {
+		case c >= 0xd800 && c < 0xdc00 && i+1 < l && s.CharAt(i+1) >= 0xdc00 && s.CharAt(i+1) < 0xe000:
+			n += 2
+			i++
+		case c >= 0xd800 && c < 0xe000:
+			n += 6
+		default:
+			n += esc(c)
+		}
+	}
+	return n
 }
 
 // jsText is v as a goja string. Its kind tells goja's two forms apart:

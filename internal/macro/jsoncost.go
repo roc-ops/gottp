@@ -338,9 +338,22 @@ func (c *jsonCounter) strChar(ch uint16) {
 		}
 	case c.esc:
 		c.esc = false
-		if ch == 'u' {
+		// An escape is the char it stands for (#952 review r952h M1):
+		// "\n" is a different key from "n".
+		switch ch {
+		case 'u':
 			c.hex, c.code = 4, 0
-		} else {
+		case 'b':
+			c.unit('\b')
+		case 'f':
+			c.unit('\f')
+		case 'n':
+			c.unit('\n')
+		case 'r':
+			c.unit('\r')
+		case 't':
+			c.unit('\t')
+		default: // '"', '\\', '/' and (not JSON) any other char.
 			c.unit(rune(ch))
 		}
 	case ch == '\\':

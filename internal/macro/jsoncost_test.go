@@ -336,3 +336,39 @@ func TestJSONParseGateCoversShapes(t *testing.T) {
 		}
 	}
 }
+
+// An escaped key is the char it stands for (#952 review r952h M1: "\n"
+// was keyed as "n", so {"n": big, "\n": 0} was charged as one key that
+// took the small value): each escape's key is told apart from the
+// letter after its backslash, and is the same key as its char.
+func TestJSONCostEscapedKeys(t *testing.T) {
+	arr := "[" + strings.TrimSuffix(strings.Repeat("0,", 2000), ",") + "]"
+	cost := func(text string) int64 {
+		vm := goja.New()
+		vm.Set("src", text)
+		v, err := vm.RunString("('' + src).slice(0)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return jsonCost(v)
+	}
+	for _, tc := range []struct{ esc, letter, char string }{
+		{`\n`, "n", `\u000a`}, {`\t`, "t", `\u0009`}, {`\b`, "b", `\u0008`},
+		{`\f`, "f", `\u000c`}, {`\r`, "r", `\u000d`}, {`\/`, "Q", "/"},
+		{`\\`, "Q", `\u005c`}, {`\"`, "Q", `\u0022`},
+	} {
+		t.Run(tc.esc, func(t *testing.T) {
+			// Two keys: the letter's big value is kept.
+			two := cost(`{"` + tc.letter + `":` + arr + `,"` + tc.esc + `":0}`)
+			want := cost(`{"` + tc.letter + `":` + arr + `,"Z":0}`)
+			if two != want {
+				t.Errorf(`{"%s": big, "%s": 0} charged %d, want %d (two keys)`, tc.letter, tc.esc, two, want)
+			}
+			// One key: the escape and its char are the same key.
+			one := cost(`{"` + tc.esc + `":` + arr + `,"` + tc.char + `":0}`)
+			if dup := cost(`{"Z":` + arr + `,"Z":0}`); one != dup {
+				t.Errorf(`{"%s": big, "%s": 0} charged %d, want %d (one key)`, tc.esc, tc.char, one, dup)
+			}
+		})
+	}
+}

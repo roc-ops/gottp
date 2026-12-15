@@ -132,8 +132,16 @@ func TestParseAllocBuiltins(t *testing.T) {
 					t.Errorf("error %q doesn't name %q", err, tc.mention)
 				}
 				// Before the value is made: the heap grows by its inputs
-				// (up to 60 MiB above) and little more.
-				if grew > 200<<20 {
+				// (up to 60 MiB above) and little more. JSON.stringify
+				// and flat read each value once (#952 review r952h B2),
+				// so they check as they read, and fail once what they
+				// have made is more than is left: within the budget and
+				// an eighth.
+				max := int64(200 << 20)
+				if tc.mention == "stringify" || tc.mention == "flat" {
+					max = 1<<30 + 1<<27
+				}
+				if grew > max {
 					t.Errorf("the heap grew by %d MiB before the error", grew>>20)
 				}
 			})

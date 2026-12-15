@@ -324,7 +324,7 @@ type MacroLimits struct {
 	// are the few built-ins that copy what can't be sized without the
 	// cost of the copy: a JavaScript slice, substring or trim of a
 	// non-ASCII string shorter than an eighth of it (and ASCII itself),
-	// String.raw, Object.groupBy and Map.groupBy, and the spread of a
+	// Object.groupBy and Map.groupBy, and the spread of a
 	// generator or a matchAll iterator. A JavaScript string's +, += and
 	// template literal aren't counted either (#957 tracks counting them),
 	// and as JavaScript has no step limit only the time limits bound
@@ -343,14 +343,33 @@ type MacroLimits struct {
 	// loop, a spread and Array.from don't. JSON.parse counts each value
 	// it will make at about goja's size for it (within a tenth for the
 	// shapes tested), and each level it opens, from a scan of its text,
-	// so a text nested too deep fails before it parses; normalize
-	// counts its result within about 1% under to 3% over its length,
-	// but not goja's copies while it normalizes (up to 5 to 7 times it).
-	// A built-in converts an object argument once, for the check and
-	// itself. The results of next called by hand on a [Symbol.iterator]
-	// iterator, a generator's results, matchAll and exec matches and
-	// small Object.entries and split results are small values, and
-	// aren't counted.
+	// so a text nested too deep fails before it parses (past 1,048,576
+	// levels whatever the budget: goja parses a level on the Go stack);
+	// normalize counts its result within about 1% under to 3% over its
+	// length, but not goja's copies while it normalizes (up to 5 to 7
+	// times it).
+	// A built-in reads once what it builds from, for the check and
+	// itself: an object argument's toString or valueOf, an array-like's
+	// length (a getter or a Proxy's get), and the items, toJSONs and
+	// getters join, String.raw, concat, flat, flatMap and JSON.stringify
+	// build from as they read, failing once what they have read is more
+	// than is left (the part made by then is held meanwhile). Once a
+	// built-in has made its value, the value's real size (twice a
+	// builder-made string's length) is counted when it is more than the
+	// built-in counted, so a call passes the budget by no more than its
+	// own value; fill, apply,
+	// Reflect.apply and Reflect.construct, Object.assign (but for a
+	// Proxy source), the iterators and JSON.parse (exact) have no such
+	// count. The results of next called by hand on a [Symbol.iterator]
+	// iterator (about 547 bytes each, 16 counted; a Map's 1,171, 640
+	// counted), a generator's results, matchAll and exec matches and
+	// small Object.entries and split results aren't counted.
+	// With Sandbox these built-ins are functions of gottp's own:
+	// Array.prototype[Symbol.iterator] is a function named values, not
+	// values itself (likewise a Map's [Symbol.iterator], named entries,
+	// and a Set's [Symbol.iterator] and keys, named values), and join of
+	// an array inside itself fails at the call-stack limit (goja's own
+	// overflows the Go stack).
 	// The default of 1 GiB is below a common container's memory and far
 	// above what any macro of an ordinary template makes. With child
 	// templates it bounds them all together.
