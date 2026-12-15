@@ -5042,6 +5042,9 @@
         // count. ("| Removable disks | | |" over "|---|---|---|" is a
         // section's title, not a header.)
         const lone = [];
+        // Rows of a table with no header and no frame under them (#965
+        // item 11), left unmatched: checked against the tables below.
+        const bare = [];
         // Blocks left unmatched ({indent, n, hs: their header lines'
         // text}), and blocks read as a header printed again after a page
         // break ({block, h, indent, n}): both settled after every block,
@@ -5470,7 +5473,10 @@
                     // rule whose joints stand elsewhere, #922 items 1, 2.)
                     const oldWide = v => /^-\d+$|^\d+[A-Za-z]{1,2}$|^\d+(?:\/\d+)+$/.test(v);
                     const oldCells = s.rows.every(L => L.pipeRow.cells.every(c => c.value === '' || plain(c.value) || oldWide(c.value) || /^[A-Za-z][A-Za-z .()/_#-]*$/.test(c.value)));
-                    const oldRule = joints(rule) === top.pipeRow.layout && (framedTop || (/^\|[\s:|-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-')));
+                    // (An aligned "|----+----|" rule is the shape of its
+                    // "|----|----|" twin, read the same way, #965 item 13,
+                    // r967a MUST-FIX 4.)
+                    const oldRule = joints(rule) === top.pipeRow.layout && (framedTop || (/^\|[\s:|+-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-')));
                     newShape = !(oldCells && oldRule);
                     // (Not where such a header of the input has a stray
                     // row: read as generate-core/55 did, pipeTables.)
@@ -5602,9 +5608,20 @@
                             // with no frame under them: rows of a table
                             // with no header as well as a title, left
                             // unmatched rather than ignored, #965 item 11.)
+                            // (Nor a stacked header over its rows after
+                            // blank lines: "| Local | Remote |" / "| Port |
+                            // Port |", a blank, then "| 10 | 20 |", the
+                            // next line rows of its indent and cell count,
+                            // read as before, r967a MUST-FIX 2; a stack
+                            // under a rule or other rows is rows, genb
+                            // s55/b-0296.)
                             const after = block[block.indexOf(s.rows[s.rows.length - 1]) + 1];
-                            const role1 = s.rows.length > 1 && s.n > 1 && !(after && isFrame(after)) ? 'stray' : 'header';
+                            let q = j;
+                            while (q < lines.length && lines[q].kind === 'blank') q++;
+                            const below = !after && q > j && s.rows[0] === block[0] && !(over && (over.pipeRow || isFrame(over))) && lines[q] && lines[q].pipeRow && !isFrame(lines[q]) && lines[q].indent === block[0].indent && lines[q].pipeRow.cells.length === s.n;
+                            const role1 = s.rows.length > 1 && s.n > 1 && !(after && isFrame(after)) && !below ? 'stray' : 'header';
                             s.rows.forEach(L => role.set(L, role1));
+                            if (role1 === 'stray') bare.push(...s.rows);
                             return;
                         }
                         table = { n: s.n, header: null, rows: s.rows.slice() };
@@ -5884,6 +5901,24 @@
             all.forEach(ls => ls.forEach(L => {
                 if (heads.some(F => !F.block.includes(L) && (stray(F, L) || near(F, L)))) ctx.wholes.push(L);
             }));
+        }
+        // (A table whose first row stands between plain "+---+" frames
+        // is read with that row as a row, a header there being drawn as a
+        // row on top of a page is (#918 item 2): a known limit. Its line
+        // would read rows of its indent and cell count left after a blank
+        // line (#965 item 11), so a line that reads one of them fails gate
+        // 1: a header and rows apart from their table, or a table with no
+        // header and more rows, are not told apart (W1942 G3/plf, r967a
+        // MUST-FIX 3). Tables under a header's own rule are not such.)
+        if (ctx.doubts && bare.length) {
+            const plainTop = t => {
+                const b = all.find(ls => ls.includes(t.rows[0]));
+                const k = b ? b.indexOf(t.rows[0]) : -1;
+                const plain = L => L && isFrame(L) && !L.pipeRow && L.raw.trim()[0] === '+' && !L.raw.includes('=');
+                return k > 0 && plain(b[k - 1]) && plain(b[k + 1]) && t.rows.length > 1;
+            };
+            const open = insts.filter(t => !back.has(t.block) && !t.header && plainTop(t));
+            bare.filter(L => open.some(t => t.n === L.pipeRow.cells.length && t.rows[0].indent === L.indent)).forEach(L => ctx.doubts.push({ L, g: ANY_GROUP }));
         }
         // (Their rows are left unmatched; frames and headers stay void.)
         back.forEach(block => block.forEach(L => first.delete(L)));
@@ -14154,17 +14189,29 @@
     }
 
     /**
-     * readWhole: match m reads no value from row raw, or reads each of
-     * its non-empty cells (the text between its "|") whole, each by a
-     * variable of its own: no cell kept as template text, cut, or run
-     * into the next (#965 item 14).
+     * readWhole: match m reads no value from row raw, or reads a value
+     * from each of its non-empty cells (the text between its "|"), each
+     * variable a whole word or words of one cell: no cell kept as
+     * template text, no word cut, none run into the next cell (#965 item
+     * 14). A word beside a value may be kept as text: "| Total: 2 |
+     * errors: 0 |" read by "| Total: {{ total }} | errors: {{ errors }}
+     * |" passes, as at generate-core/57 (r967a MUST-FIX 1); "| 192.0.2.39
+     * | up" read with "up" as text, a value lost, and "| 192.0.2.39 |"
+     * read as "{{ a }}.{{ b }}", cut, don't. By positions and spacing
+     * only.
      */
     function readWhole(m, raw) {
         const vars = Object.values(m.Variables || {});
         if (raw === undefined || vars.length === 0) return true;
         const bytes = new TextEncoder().encode(raw);
         const idx = b => new TextDecoder().decode(bytes.slice(0, b)).length;
-        const spans = vars.map(v => [idx(v.StartCol), idx(v.EndCol)]);
+        const spans = vars.map(v => {
+            const x = idx(v.StartCol);
+            const y = idx(v.EndCol);
+            const t = raw.slice(x, y);
+            const s = x + (t.length - t.trimStart().length);
+            return [s, s + t.trim().length];
+        }).filter(([x, y]) => y > x);
         const cells = [];
         let at = 0;
         raw.split('|').forEach(piece => {
@@ -14173,11 +14220,10 @@
             if (text !== '') cells.push([at + lead, at + lead + text.length]);
             at += piece.length + 1;
         });
-        return cells.every(([a, b]) => spans.some(([x, y]) => {
-            const t = raw.slice(x, y).trim();
-            const s = x + (raw.slice(x, y).length - raw.slice(x, y).trimStart().length);
-            return s === a && s + t.length === b;
-        }));
+        const edge = q => q <= 0 || q >= raw.length || /[\s|]/.test(raw[q]);
+        const inCell = ([x, y]) => cells.some(([a, c]) => x >= a && y <= c);
+        if (!spans.every(([x, y]) => inCell([x, y]) && edge(x - 1) && edge(y))) return false;
+        return cells.every(([a, c]) => spans.some(([x, y]) => x >= a && y <= c));
     }
 
     async function positionFailures(engine, samples, template) {

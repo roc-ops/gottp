@@ -170,3 +170,154 @@ test('#965 item 14: a line that cuts a stray row\'s cell fails gate 1 (position-
     assert.equal(r.gate1.passed, false, tpl);
     assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt' && f.lines.includes(6)), JSON.stringify(r.gate1.failures));
 }));
+
+// ------------------------------------------------ review r967a
+
+const NUM = ['| 2          | 3    |', '|============|======|', '| Te0/0      | 4    |', '| ok         | down |'];
+
+// MUST-FIX 1: a footer missing its leading or trailing "|" under a
+// numbered table, read by its own line with each cell a value, passes as
+// at generate-core/57. A row whose line keeps a cell as text ("| {{ value
+// }} | up", p/f6, p/f7 above) is still in doubt.
+for (const [what, foot] of [
+    ['p/e1, no trailing "|"', ['| Total: 2   | errors: 0']],
+    ['p/e2, no leading "|"', ['Total 2 | errors 0 |']],
+    ['p/e4', ['Showing 2 of 2 | page 1 |']],
+    ['p/d6, after a blank line', ['', 'Total: 2 | errors: 0 |']],
+]) {
+    test(`r967a MUST-FIX 1 (${what}): a footer read by its own line passes gate 1`, withEngine(async (t, bridge) => {
+        const { r, recs, msg } = await generate(bridge, [[...NUM, ...foot]]);
+        assert.equal(r.gate1.passed, true, msg);
+        const got = new Set(recs.flatMap(x => Object.values(x)));
+        ['Te0/0', 'down'].forEach(w => assert.ok(got.has(w), w + '\n' + msg));
+    }));
+}
+
+test('r967a MUST-FIX 1 twin (p/d7): a stray row cut by an info line in another sample still fails gate 1', withEngine(async (t, bridge) => {
+    const { r, msg } = await generate(bridge, [NUM, ['| 2          | 3    |', '|============|======|', '| Te0/3      | 5    |', '| eth9 | down']]);
+    assert.equal(r.gate1.passed, false, msg);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), msg);
+}));
+
+// MUST-FIX 2: a two-row word header, a blank line, then rows under the
+// same "|" positions is a table (read as at generate-core/57), not a bare
+// box (item 11).
+for (const [what, texts, want] of [
+    ['p/b6', [['| Local  | Remote |', '| Port   | Port   |', '', '| 10 | 20 |', '| 11 | 21 |']], ['10', '20', '11', '21']],
+    ['p/c4, two samples', [['Port map', '', '| Local  | Remote |', '| Port   | Port   |', '', '| 10 | 20 |', '| 11 | 21 |'], ['Port map', '', '| Local  | Remote |', '| Port   | Port   |', '', '| 12 | 22 |']], ['10', '21', '12', '22']],
+]) {
+    test(`r967a MUST-FIX 2 (${what}): a stacked word header, a blank line, then rows reads every row`, withEngine(async (t, bridge) => {
+        const { r, recs, msg } = await generate(bridge, texts);
+        assert.equal(r.gate1.passed, true, msg);
+        const got = new Set(recs.flatMap(x => Object.values(x)));
+        want.forEach(w => assert.ok(got.has(w), w + '\n' + msg));
+    }));
+}
+
+// Only a stack with nothing over it: rows under a header and a rule not
+// at its "|" (here indented one more), then a blank line and a row, are
+// rows; at generate-core/57 they were dropped silently (genb s55/b-0296).
+test('r967a MUST-FIX 2 (genb s55/b-0296): rows under a rule, a blank line, then a row are not dropped as a header', withEngine(async (t, bridge) => {
+    const { r, msg } = await generate(bridge, [['| Slot  | 1    | 2   |', ' |----------|---------|--------|', '| down  | +0.5 | ok  |', '| rtr-c | +7   | up  |', '', '| eth2  | -8   | n/a |', '']]);
+    assert.equal(r.gate1.passed, false, msg);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'unmatched-line' && f.sample === 's0' && f.lines.includes(3)), msg);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'unmatched-line' && f.sample === 's0' && f.lines.includes(4)), msg);
+}));
+
+// Owner decision (2026-12-15): two word rows above other content, a box of
+// data, are left unmatched (loud); generate-core/57 dropped them silently.
+for (const [what, lines] of [
+    ['p/c2, over a table', ['| Chassis | Summary |', '| Model | Router |', '', '| Slot | Card | State |', '|------|------|-------|', '| 1 | lc-a | ok |', '| 2 | lc-b | failed |']],
+    ['p/c5, over info lines', ['| Device | Inventory |', '| Generated | Nightly |', '', 'hostname edge-1', 'uptime 5 days']],
+]) {
+    test(`r967a owner decision (${what}): a two-row word box is not dropped (loud)`, withEngine(async (t, bridge) => {
+        const { r, msg } = await generate(bridge, [lines]);
+        assert.equal(r.gate1.passed, false, msg);
+        assert.ok(r.gate1.failures.some(f => f.rule === 'unmatched-line' && f.sample === 's0' && f.lines.includes(1)), msg);
+    }));
+}
+
+// MUST-FIX 3 (W1942 G3/plf): a table between plain "+---+" frames reads
+// its first row as a row (#918 item 2, a known limit); its line would
+// read rows left after a blank line too, a header and rows apart from
+// their table not told apart: those rows fail gate 1.
+const PLF = ['+------------+------------+', '| Port       | Status     |', '+------------+------------+'];
+const BOT = '+------------+------------+';
+test('r967a MUST-FIX 3 (W1942 G3/plf): rows after a blank line under a plain "+---+" table fail gate 1', withEngine(async (t, bridge) => {
+    const { r, msg } = await generate(bridge, [
+        [...PLF, '| Front      | ok         |', '| Psu        | failed     |', BOT, '', '| Mgmt       | up         |', '| Core       | up         |', '| Psu        | up         |'],
+        [...PLF, '| Core       | failed     |', BOT, '', '| Mgmt       | ok         |', '| Psu        | ok         |'],
+    ]);
+    assert.equal(r.gate1.passed, false, msg);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), msg);
+}));
+
+// Twins: under a header's own rule ("+===+", "|---|") the rows after the
+// blank line are read under the header (#965 item 11's gain, W1942 G3/eqf
+// and md), and the plain table alone reads as before (the #918 item 2
+// limit, p/i1).
+test('r967a MUST-FIX 3 twin (W1942 G3/eqf): under a "+===+" rule the rows after a blank line are read', withEngine(async (t, bridge) => {
+    const T = '+----------+----------+';
+    const E = '+==========+==========+';
+    const row = (a, b) => '| ' + a.padEnd(9) + '| ' + b.padEnd(9) + '|';
+    const { r, recs, msg } = await generate(bridge, [
+        [T, row('Port', 'Status'), E, row('eth0', 'failed'), row('xe5', 'up'), row('eth1', 'ok'), T, '', row('eth1', 'up'), row('Gi0/2', 'ok')],
+        [T, row('Port', 'Status'), E, row('ge-0/0/4', 'up'), row('xe5', 'ok'), row('te1/3', 'up'), T, '', row('Gi0/2', 'up')],
+    ]);
+    assert.equal(r.gate1.passed, true, msg);
+    const got = new Set(recs.map(x => Object.values(x).join('|')));
+    ['eth0|failed', 'eth1|up', 'Gi0/2|ok', 'ge-0/0/4|up', 'Gi0/2|up'].forEach(w => assert.ok(got.has(w), w + '\n' + msg));
+    assert.ok(!got.has('Port|Status'), msg);
+}));
+
+test('r967a MUST-FIX 3 twin (p/i1, known limit #918 item 2): a plain "+---+" table alone reads its header as a row', withEngine(async (t, bridge) => {
+    const { r, recs, msg } = await generate(bridge, [[...PLF, '| Front      | ok         |', '| Psu        | failed     |', BOT], [...PLF, '| Core       | failed     |', BOT]]);
+    assert.equal(r.gate1.passed, true, msg);
+    assert.ok(recs.some(x => Object.values(x).join('|') === 'Port|Status'), msg);
+}));
+
+// MUST-FIX 4: a "|----+----|" rule reads exactly as its "|----|----|"
+// twin: same template, same gate 1 (genb s22 b-0765, b-0214).
+const G0765 = [
+    ['| 1     | 2     | 3          |', '+-------+-------+-------------+', '| Te0/2 | Te0/7 | 192.0.2.72 |', '| rtr-c | down  | n/a        |', '| up    | up    | 192.0.2.97 |', '| eth1  | up    | eth5       |', '', '| 1     | 2     | 3          |', '+-------+-------+-------------+', '| Te0/0 | down  | up         |'],
+    ['| 0.5   | 1.5        | 2.5        |', '|-------+------------+------------|   ', '| rtr-b | Te0/9      | ok         |', '| rtr-b | 192.0.2.65 | rtr-c      |', '| Te0/2 | n/a        | rtr-b      |', '|-------+------------+------------|   ', '| n/a   | up         | n/a        |', '| Te0/3 | eth4       | 192.0.2.27 |', '| down  | up         | 192.0.2.99 |'],
+];
+const G0214 = [
+    ['+------------+-----+-------+', '| +          | +1  | +2    |', '|---------- | --- | ----- |', '| rtr-b      | +1  | Te0/9 |', '| eth4       | +9  | up    |', '| ok         | 3.5 | rtr-a |', '+------------+-----+-------+', '', '+------------+-----+-------+', '| 192.0.2.27 | -1  | down  |', '| eth8       | 99  | up    |', '+------------+-----+-------+'],
+    ['| +1  | +2   | +3   |', '|-----+------+------|', '| 2G  | -3.5 | -6   |', '| 1/6 | -9.9 | +8.9 |', '|-----+------+------|', '| +9  | 0.8  | -7   |'],
+];
+for (const [what, texts, pass] of [['b-0765', G0765, true], ['b-0214', G0214, false]]) {
+    test(`r967a MUST-FIX 4 (${what}): a "|----+----|" rule reads as its "|----|----|" twin`, withEngine(async (t, bridge) => {
+        const plain = texts.map(ls => ls.map(l => (/^\|[-+ ]+\|\s*$/.test(l) ? l.replace(/\+/g, '|') : l)));
+        const a = await generate(bridge, texts);
+        const b = await generate(bridge, plain);
+        assert.equal(a.r.gate1.passed, pass, a.msg);
+        assert.equal(b.r.gate1.passed, pass, b.msg);
+        assert.deepEqual(a.r.gate1.failures, b.r.gate1.failures);
+        assert.deepEqual(sorted(a.recs), sorted(b.recs));
+    }));
+}
+
+// Known limit (r967a NIT, predates #965): one bare row of two or more
+// cells, no frame above or under it, is read as a title and dropped, gate
+// 1 passing (p/a1, a10, a11). A row of words alone is a line with no value
+// to every line reader; leaving it unmatched there would also leave a
+// "| Total: 2 | errors: 0 |" footer after a blank line unmatched, which
+// reads right today.
+for (const [what, texts] of [
+    ['p/a10, alone', [['| alice | admin |']]],
+    ['p/a1, under a prose line', [['Users', '| alice | admin |']]],
+    ['p/a11, two samples', [['Users', '| alice | admin |'], ['Users', '| bob | viewer |']]],
+]) {
+    test(`known limit (r967a NIT, ${what}): one bare "|" row is dropped as a title`, withEngine(async (t, bridge) => {
+        const { r, recs, msg } = await generate(bridge, texts);
+        assert.equal(r.gate1.passed, true, msg);
+        assert.equal(recs.length, 0, msg);
+    }));
+}
+
+test('known limit twin: a "| Total: 2 | errors: 0 |" footer after a blank line is read', withEngine(async (t, bridge) => {
+    const { r, recs, msg } = await generate(bridge, [[...NUM, '', '| Total: 2 | errors: 0 |']]);
+    assert.equal(r.gate1.passed, true, msg);
+    assert.ok(recs.some(x => String(x.total) === '2' && String(x.errors) === '0'), msg);
+}));
