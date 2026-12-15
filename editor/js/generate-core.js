@@ -289,7 +289,10 @@
     //    reads it (not in a paragraph of one indent width written two
     //    ways), and the columns of a table indented with a tab under a
     //    header indented with spaces or none count the tab by its width
-    //    (tabIndented) (#925).
+    //    (tabIndented) (#925). Only when every line so read is a line of
+    //    a table with a header, and one with a tab in its indent of a
+    //    tabIndented table; else the template, its doubts and gate 1 are
+    //    those of 55 (heuristicTemplate).
     const GENERATOR_VERSION = 'generate-core/56';
 
     // ------------------------------------------------------------ samples
@@ -2423,30 +2426,27 @@
     /**
      * tabIndented: a table whose rows are indented with a tab under a
      * header indented with spaces or none (#925), so its columns count the tab
-     * indent by its width (tableColumns). Only the lines under this
-     * table's header decide it, in every sample, so an unrelated block
-     * elsewhere changes nothing (#963 review):
+     * indent by its width (tableColumns). True only when:
      * - every instance has a header; every row is indented with one tab
      *   indent, every header and rule line with one indent of spaces or
      *   none;
-     * - in every sample, every line that reads as this table's header
-     *   (its words, as written) is indented the same way, and no line
-     *   under it is indented as wide as the rows but written another way
-     *   ("\t" and eight spaces; a rule line under the header goes with
-     *   the header). The lines under it: its paragraph (the next one,
-     *   past blank lines), then each paragraph after that, past blank
-     *   lines, with a line indented as the rows, up to the next copy of
-     *   the header (rows past a blank line, #963 review r963d);
-     * - every line under any of those header lines, in every sample,
-     *   indented as the rows is one of the table's rows or a one-word
-     *   line (a value record of its own): a line of more words the table
-     *   does not read, under a header copy a one-word line parted from
-     *   the table too, is no line the columns were checked against.
+     * - every line of every sample (not only the lines under the header:
+     *   a "Page 2" line or a second table's header between does not hide
+     *   the rows past it, #963 review r963e), blank lines and lines of
+     *   only "-", "=", "_" and "+" aside, is one of:
+     *   - a copy of the header's bottom line (its words), indented as the
+     *     header;
+     *   - a line indented neither as the rows nor as wide as them
+     *     ("\t" and eight spaces are as wide);
+     *   - a row of the table, or a line of one word indented as the rows
+     *     (a value record of its own).
      * Else the indents are read as written, as before. The engine
      * matches an indent as written, so only then does one template line
-     * read every row. Read from the lines as written.
+     * read every row, and no line the columns were not checked against
+     * has the rows' indent. Read from the lines as written.
      */
     function tabIndented(instances) {
+        if (!tabReading || !tabReading.on) return false;
         const indentOf = L => L.raw.match(/^[ \t]*/)[0];
         const words = L => L.raw.trim().split(/\s+/).join(' ');
         const rowInd = new Set();
@@ -2471,40 +2471,21 @@
         const all = sampleSets.get(sampleLines.get(tops[0]));
         if (!all) return false;
         const keys = new Set(tops.map(words));
-        // The lines under a header line i: its paragraph (or the next one
-        // when a blank line parts them), then each paragraph after that,
-        // past blank lines, with a line indented as the rows, up to the
-        // next copy of the header.
-        const para = (lines, j) => {
-            const out = [];
-            for (; j < lines.length && lines[j].kind !== 'blank'; j++) out.push(lines[j]);
-            return out;
-        };
-        const under = (lines, i) => {
-            let j = i + 1;
-            while (j < lines.length && lines[j].kind === 'blank') j++;
-            const out = para(lines, j);
-            j += out.length;
-            for (;;) {
-                while (j < lines.length && lines[j].kind === 'blank') j++;
-                if (j >= lines.length || keys.has(words(lines[j]))) return out;
-                const p = para(lines, j);
-                if (!p.some(L => indentOf(L) === ind)) return out;
-                out.push(...p);
-                j += p.length;
-            }
-        };
+        // Every line of every sample, not only those under the header: a
+        // line the walk from a header would not reach ("Page 2" between,
+        // a second table's header) could still be read by the rows'
+        // template line (#963 review r963e).
         for (const lines of all) {
-            for (let i = 0; i < lines.length; i++) {
-                if (lines[i].kind === 'blank' || !keys.has(words(lines[i]))) continue;
-                if (indentOf(lines[i]) !== head) return false;
-                const below = under(lines, i);
-                for (const L of below) {
-                    const own = indentOf(L);
-                    if (/^[\s=_+-]+$/.test(L.raw)) continue;
-                    if (own && own !== ind && expandTabs(own).length === w) return false;
-                    if (own === ind && !rows.has(L) && words(L).split(' ').length > 1) return false;
+            for (const L of lines) {
+                if (L.kind === 'blank') continue;
+                const own = indentOf(L);
+                if (keys.has(words(L))) {
+                    if (own !== head) return false;
+                    continue;
                 }
+                if (/^[\s=_+-]+$/.test(L.raw)) continue;
+                if (own && own !== ind && expandTabs(own).length === w) return false;
+                if (own === ind && !rows.has(L) && words(L).split(' ').length > 1) return false;
             }
         }
         return tops.every(top => {
@@ -2525,7 +2506,7 @@
             const back = new Map();
             const view = L => {
                 const raw = expandTabs(L.raw);
-                const v = Object.assign({}, L, { raw, indent: raw.match(/^\s*/)[0], tokens: tokensOf(raw), innerTab: false });
+                const v = Object.assign({}, L, { raw, indent: raw.match(/^\s*/)[0], tokens: tokensOf(raw) }, L.innerTab ? { innerTab: false } : {});
                 back.set(v, L);
                 return v;
             };
@@ -4834,6 +4815,17 @@
     const sampleLines = new WeakMap();
     // A sample's lines → every sample's lines of the build (tabIndented).
     const sampleSets = new WeakMap();
+    // The tab reading of the build under way (heuristicTemplate): on, the
+    // keys of the lines whose tabs were set to their stops, of the lines
+    // of the tables read tabIndented, and of the lines of the tables read
+    // under a header.
+    let tabReading = null;
+    let lastTabReading = 'off';
+    const lineKey = L => `${L.sample}\u0000${L.index}`;
+    const lineOfKey = (lines, k) => {
+        const [name, i] = k.split('\u0000');
+        return (lines.get(name) || [])[Number(i)] || '';
+    };
 
     /**
      * build turns the structure of every sample into the template. ctx
@@ -4841,16 +4833,29 @@
      */
     function buildHeuristic(samples) {
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [], audits: [] };
+        const reading = tabReading && tabReading.on ? tabReading : null;
+        if (reading) {
+            reading.set = new Set();
+            reading.read = new Set();
+            reading.headed = new Set();
+        }
         const all = samples.map(s => {
             const raws = splitLines(s.text);
+            if (!reading) return raws.map((raw, i) => lineInfo(raw, s.name, i));
             const tabs = laidOut(raws) ? expandInnerTabs : raw => raw;
             const mixed = mixedParagraphs(raws);
             return raws.map((raw, i) => {
-                const L = lineInfo(mixed[i] ? raw : tabs(raw), s.name, i);
-                // (Whether the line, as written, has a tab after its first
-                // word: tableColumns reads such a table at tab stops,
-                // #513.)
-                if (/\S[^\S\n]*\t/.test(raw)) L.innerTab = true;
+                const text = mixed[i] ? raw : tabs(raw);
+                const L = lineInfo(text, s.name, i);
+                // (A line whose tabs were set to their stops had a tab
+                // after its first word: tableColumns still reads its table
+                // at tab stops, as for the line as written, #513. Only
+                // such a line, so a build that set no tab is the one
+                // before #925.)
+                if (text !== raw) {
+                    L.innerTab = true;
+                    reading.set.add(lineKey(L));
+                }
                 return L;
             });
         });
@@ -7377,36 +7382,10 @@
             // "*Gi0/3" right under " Gi0/2", "!eth1" over " eth2", #916
             // item 3.)
             const word0 = (L, R, ch, k) => (k === 0 && markedRow(L, R) ? ch[0].text.slice(1) : ch[0].text);
-            // chunkMap pairs each chunk of L with the chunk of R it sits
-            // under: the k-th with the k-th when they have as many chunks;
-            // else, at one indent, a row with empty cells: each chunk
-            // starts or ends where a chunk of R does, in order, the first
-            // with R's first (#925: a sparse last row of a run, laid out
-            // by tab stops, "Po6/17      silver                54"). By
-            // position only. Null when they don't pair.
-            const chunkMap = (L, R) => {
-                const a = chunksOf(L);
-                const b = chunksOf(R);
-                if (a.length === b.length) return a.map((_, k) => k);
-                if (a.length > b.length || L.indent !== R.indent || !L.innerTab || !R.innerTab) return null;
-                const out = [];
-                let m = 0;
-                for (const ch of a) {
-                    const s0 = ch[0].start;
-                    const e0 = ch[ch.length - 1].end;
-                    while (m < b.length && b[m][0].start !== s0 && b[m][b[m].length - 1].end !== e0) m++;
-                    if (m >= b.length) return null;
-                    out.push(m++);
-                }
-                return out[0] === 0 ? out : null;
-            };
-            const fitsRun = (L, R, after) => {
-                const map = L.kind === 'data' && chunksOf(L).length >= 2 && chunkMap(L, R);
-                return !!map && !L.kv && L.tokens.length >= 2 && L.sample === R.sample &&
-                    L.index === R.index + (after ? 1 : -1) && (L.indent === R.indent || rightAligned(L, R) || markedRow(L, R) || markedRow(R, L)) &&
-                    /\d/.test(L.tokens[0].text) && tokType(word0(L, R, [L.tokens[0]], 0)) === tokType(word0(R, L, [R.tokens[0]], 0)) && L.vtokens.length === L.tokens.length &&
-                    chunksOf(L).filter((ch, k) => !kindsFit(new Set([kindOf(word0(L, R, ch, k))]), new Set([kindOf(word0(R, L, chunksOf(R)[map[k]], map[k]))]))).length * 3 <= chunksOf(L).length;
-            };
+            const fitsRun = (L, R, after) => L.kind === 'data' && !L.kv && L.tokens.length >= 2 && L.sample === R.sample &&
+                L.index === R.index + (after ? 1 : -1) && (L.indent === R.indent || rightAligned(L, R) || markedRow(L, R) || markedRow(R, L)) && chunksOf(L).length >= 2 && chunksOf(L).length === chunksOf(R).length &&
+                /\d/.test(L.tokens[0].text) && tokType(word0(L, R, [L.tokens[0]], 0)) === tokType(word0(R, L, [R.tokens[0]], 0)) && L.vtokens.length === L.tokens.length &&
+                chunksOf(L).filter((ch, k) => !kindsFit(new Set([kindOf(word0(L, R, ch, k))]), new Set([kindOf(word0(R, L, chunksOf(R)[k], k))]))).length * 3 <= chunksOf(L).length;
             for (let changed = true; changed;) {
                 changed = false;
                 items.forEach((x, k) => {
@@ -9535,6 +9514,12 @@
         const chunked = !header && chunkColumns(t.instances);
         const drops = emptyNames(t.instances);
         const tabbed = !chunked && tabIndented(t.instances);
+        // (Which lines the tab reading read in a table with a header, and
+        // in a tabIndented one: heuristicTemplate keeps the reading only
+        // for those.)
+        const linesOf = it => [].concat(it.headers || it.header || [], it.rows, it.rule || []);
+        if (tabReading && tabReading.on && t.instances.every(it => [].concat(it.headers || it.header || []).length)) t.instances.forEach(it => linesOf(it).forEach(L => tabReading.headed.add(lineKey(L))));
+        if (tabbed) t.instances.forEach(it => linesOf(it).forEach(L => tabReading.read.add(lineKey(L))));
         const cols = chunked || t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule, drops.get(it), tabbed));
         // (A stack's last line of words: a line of "#" marks under it is
         // no layout of cells, #818.)
@@ -13493,7 +13478,44 @@
         return DOUBTS.get(doubtKey(list)) || [];
     }
 
+    /**
+     * heuristicTemplate builds the template with the tab reading of #925
+     * (tabs after a line's first word at their 8-column stops, a tab
+     * indent by its width in a tabIndented table) and keeps it only when
+     * it is sound: every line whose tabs it set to their stops is a line
+     * of a table read under a header (whose columns column() checks), and
+     * one with a tab in its indent a line of a table tabIndented reads. A
+     * run of rows with no header, or a line of no table, is never read
+     * so: nothing there checks the columns the stops would give. Else, or when
+     * nothing was read so, it builds again as before #925, so the
+     * template, its doubts and gate 1 are those of generate-core/55, byte
+     * for byte (#963 review r963e).
+     */
     function heuristicTemplate(samples, opts = {}) {
+        const outer = tabReading;
+        try {
+            tabReading = { on: true, set: new Set(), read: new Set(), headed: new Set() };
+            const out = heuristicRun(samples, opts);
+            const lines = new Map(normalizeSamples(samples).map(s => [s.name, splitLines(s.text)]));
+            const loose = [...tabReading.set].filter(k => (/^[ \t]*\t/.test(lineOfKey(lines, k)) ? !tabReading.read.has(k) : !tabReading.headed.has(k)));
+            if (!tabReading.set.size && !tabReading.read.size) {
+                // (Nothing read so: the build is the one before #925.)
+                lastTabReading = 'none';
+                return out;
+            }
+            if (!loose.length) {
+                lastTabReading = 'on';
+                return out;
+            }
+            tabReading = { on: false };
+            lastTabReading = 'off';
+            return heuristicRun(samples, opts);
+        } finally {
+            tabReading = outer;
+        }
+    }
+
+    function heuristicRun(samples, opts = {}) {
         // (Again when "#" names clashed in a header after a header of
         // another sample had taken that name plainly, or a "#" column was
         // renamed to one it sits beside elsewhere, columnNames.)
@@ -14458,7 +14480,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { nearSynonyms, plural, simMatch, wordShape, notWordsRegex, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
+        _internal: { lastTabReading: () => lastTabReading, nearSynonyms, plural, simMatch, wordShape, notWordsRegex, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
