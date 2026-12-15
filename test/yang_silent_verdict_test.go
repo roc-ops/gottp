@@ -259,7 +259,9 @@ const mrMod = `module mr { yang-version 1.1; namespace "urn:mr"; prefix mr;
     container nm { must "not(a)" { error-message "NA"; }
       leaf a { type string; } leaf b { type string; } }
     container sys { must "boolean(a) = boolean(b)" { error-message "AB"; }
-      leaf a { type string; } leaf b { type string; } } } }`
+      leaf a { type string; } leaf b { type string; } }
+    container wrap { container nm { must "not(a)" { error-message "WNA"; }
+      leaf a { type string; } leaf b { type string; } } } } }`
 
 func mrSet(v string) string {
 	return "<macro>\ndef seta(data):\n    data[\"a\"] = " + v + "\n    return data\n</macro>\n"
@@ -315,11 +317,61 @@ aa {{ a }} {{ b }}
 	{"a variable part of a segment, valid", `<group name="top.n{{ a }}" yang="mr:top/nm">
 aa {{ a }} {{ b }}
 </group>`, "aa m y\n", nil},
+	// #956 review r962b: a "*" in a key value is the key's text, not a
+	// formatter; a path that stops below the module's top node saves the
+	// record elsewhere; a "*" or "**" on a container's segment makes the
+	// output's value a list. None names the bound node: undecided.
+	{"a key value nm* is not nm", `<group name="top.{{ a }}" yang="mr:top/nm">
+r {{ a }} {{ b }}
+</group>`, "r nm* y\n", []string{`can't decide`}},
+	{"a key value nm** is not nm", `<group name="top.{{ a }}" yang="mr:top/nm">
+r {{ a }} {{ b }}
+</group>`, "r nm** y\n", []string{`can't decide`}},
+	{"a key value sys* is not sys", `<group name="top.{{ a }}" yang="mr:top/sys">
+r {{ a }}
+</group>`, "r sys*\n", []string{`can't decide`}},
+	{"a path that stops below top", `<group name="{{ a }}" yang="mr:top/nm">
+r {{ a }} {{ b }}
+</group>`, "r nm y\n", []string{`can't decide`}},
+	{"a template variable path that stops below top", `<vars>
+t = "wrap"
+</vars>
+<group name="{{ t }}.{{ a }}" yang="mr:top/wrap/nm">
+r {{ a }} {{ b }}
+</group>`, "r nm y\n", []string{`can't decide`}},
+	{"a list marker on a container path, template variable", `<vars>
+t = "top"
+</vars>
+<group name="{{ t }}.{{ a }}*" yang="mr:top/nm">
+r {{ a }} {{ b }}
+</group>`, "r nm y\n", []string{`Container 'nm' is a list of 1 entry`, `can't decide`}},
+	{"a list marker on a container path, record variable", `<group name="{{ c }}.{{ a }}*" yang="mr:top/nm">
+r {{ c }} {{ a }} {{ b }}
+</group>`, "r top nm y\n", []string{`Container 'nm' is a list of 1 entry`, `can't decide`}},
+	{"a list marker on a container path, under _", `<group name="_.top.{{ a }}*" yang="mr:top/nm">
+r {{ a }} {{ b }}
+</group>`, "r nm y\n", []string{`can't decide`}},
+	{"the whole path names the node: decided", `<group name="top.wrap.{{ a }}" yang="mr:top/wrap/nm">
+r {{ a }} {{ b }}
+</group>`, "r nm y\n", nil},
+}
+
+// pathValuePrefixCases keep #785: segments above the module's top node
+// are a non-schema prefix, so the path below them names the node and
+// the must is decided. yangson reads the whole output, which has no
+// such prefix in the module, so these aren't run through it.
+var pathValuePrefixCases = []silentCase{
+	{"a prefix above top: must holds", `<group name="x.top.{{ a }}" yang="mr:top/nm">
+r {{ a }} {{ b }}
+</group>`, "r nm y\n", nil},
+	{"a prefix above top: must fails", `<group name="x.top.{{ a }}" yang="mr:top/sys">
+r {{ a }} {{ b }}
+</group>`, "r sys y\n", []string{`fails must "boolean(a) = boolean(b)": AB`}},
 }
 
 func TestYANGMustPathValueKey(t *testing.T) {
 	mods := map[string]string{"mr": mrMod}
-	for _, tc := range pathValueKeyCases {
+	for _, tc := range append(append([]silentCase{}, pathValueKeyCases...), pathValuePrefixCases...) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, data := silentFindings(t, tc.tpl, tc.in, mods)
 			checkSilentWant(t, got, tc.want)

@@ -335,6 +335,55 @@ func (v *Validator) exactVarPlan(yangPath string, segs []string) (PathKeys, bool
 	return out, true
 }
 
+// PathSeg is one segment of the path a record was saved at in the output
+// (RecordOptions.PathOf): the key as the output has it, and its formatter
+// ("*" or "**", or "") apart, so a key whose value holds a "*" is never
+// read as a formatter.
+type PathSeg struct {
+	Key, Marker string
+}
+
+// pathNamesNode reports whether segs, the path a record was saved at,
+// names the node at yangPath exactly, as exactVarPlan matches a path
+// bottom-up, but on keys as the output has them: a container's segment
+// is its name with no "*" (which makes the output's value there a list,
+// not the container; "**" keeps it a dict), a list's segment its name, and the
+// path reaches the module's top node (segments left above it are a
+// non-schema prefix, #785; a path that runs out below it saves the
+// record elsewhere in the output). Any key value fills a list's key
+// segment.
+func (v *Validator) pathNamesNode(yangPath string, segs []PathSeg) bool {
+	entry, err := v.moduleSet.FindSchemaByPath(yangPath)
+	if err != nil || entry == nil {
+		return false
+	}
+	names := make([]string, len(segs))
+	for i, s := range segs {
+		names[i] = s.Key
+	}
+	i := len(names) - 1
+	e := entry
+	for ; e != nil && e.Parent != nil; e = e.Parent {
+		if e.IsChoice() || e.IsCase() {
+			continue
+		}
+		if i < 0 {
+			return false
+		}
+		switch {
+		case e.IsList() && keySegs(e, names, i) > 0:
+			i -= keySegs(e, names, i) + 1
+		case names[i] == e.Name && e.IsList() && e == entry:
+			i--
+		case names[i] == e.Name && !e.IsList() && segs[i].Marker != "*":
+			i--
+		default:
+			return false
+		}
+	}
+	return e != nil
+}
+
 // keySegs is the number of key segments of the list e that end at
 // index i of the path names (formatters dropped), whose list name's
 // segment comes before them: all of its keys, one segment each in the

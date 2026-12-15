@@ -157,13 +157,12 @@ type RecordOptions struct {
 	PathKeys PathKeys
 	// PathOf is the path the record holder (one PathVar names fields of)
 	// was saved at in the output, by segment, each the key as the output
-	// has it followed by its formatter, or nil when it isn't known. A
-	// must over a record that holds a path value (PathVar) reads that
-	// value as absent, as the output has it, only where that path matches
-	// the schema of the bound node exactly (pathPlaced); otherwise the
-	// value is not known, and the must takes no leaf the record lacks as
-	// absent (#956).
-	PathOf func(holder map[string]interface{}) []string
+	// has it and its formatter apart, or nil when it isn't known. A must
+	// over a record that holds a path value (PathVar) reads that value as
+	// absent, as the output has it, only where that path names the bound
+	// node exactly (pathNamesNode); otherwise the value is not known, and
+	// the must takes no leaf the record lacks as absent (#956).
+	PathOf func(holder map[string]interface{}) []PathSeg
 	// PathLits is the group's literal path segments at a single-key
 	// list's key (PathPlan, #740), each with its key in the output.
 	PathLits []PathLit
@@ -481,7 +480,7 @@ type walker struct {
 	shared     bool
 	pathValues map[int]bool
 	hidden     map[int]map[string]bool
-	pathOf     func(map[string]interface{}) []string
+	pathOf     func(map[string]interface{}) []PathSeg
 	hideNames  map[string]bool
 	hideData   uintptr
 

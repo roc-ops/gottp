@@ -1445,16 +1445,16 @@ func (r *Runtime) noteFormed(m map[string]interface{}, taken map[string]interfac
 	if len(taken) == 0 {
 		return
 	}
-	segs := make([]string, len(parts))
+	segs := make([]yang.PathSeg, len(parts))
 	for i, p := range parts {
-		segs[i] = p.key + p.formatter
+		segs[i] = yang.PathSeg{Key: p.key, Marker: p.formatter}
 	}
 	r.yangFormed.set(m, segs)
 }
 
 // formedPath is RecordOptions.PathOf: the path the record holder was saved
 // at (noteFormed), or nil.
-func (r *Runtime) formedPath(holder map[string]interface{}) []string {
+func (r *Runtime) formedPath(holder map[string]interface{}) []yang.PathSeg {
 	return r.yangFormed.at(holder)
 }
 

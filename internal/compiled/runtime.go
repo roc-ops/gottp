@@ -66,7 +66,7 @@ type Runtime struct {
 	// yangFormed holds, per record YANG validates with path values put
 	// back (by identity: the saved record, then its copy), the path it was
 	// saved at, for RecordOptions.PathOf (noteFormed).
-	yangFormed mapTable[[]string]
+	yangFormed mapTable[[]yang.PathSeg]
 	// yangPathLits maps a bound group to its literal path segments at a
 	// single-key list's key, with their keys in the output (#740).
 	yangPathLits map[*compiler.CompiledGroup][]yang.PathLit

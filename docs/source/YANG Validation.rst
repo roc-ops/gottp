@@ -324,9 +324,12 @@ leaf; a variable filling the bound list's own key segment and named as the
 key, ``k`` in ``top.ent.{{ k }}``, is the key leaf and doesn't count; a
 path value is never read as the record holds it, since the output doesn't
 hold it as a leaf: where the path the record was saved at, its keys as the
-output has them, names the node exactly, the path value is absent there
-and the ``must`` is decided, and otherwise a ``must`` that reads it stays
-unknown, #956), when the group itemizes its records (with an
+output has them, names the node exactly from the module's top node down
+(a ``*`` in a key value is its text, a ``*`` on a container's segment makes
+a list there, and segments above the top node are a prefix, #785), the
+path value is absent there and the ``must`` is decided, and otherwise a
+``must`` that reads it stays unknown, #956), when the group itemizes its
+records (with an
 ``itemize`` attribute or function, any ``chain``, or a ``functions`` that
 names a variable whose value is known only when it runs: one the parse
 passes or the template is compiled with, a getter, or, when the group's
@@ -540,9 +543,8 @@ changes it:
   instance of the container 'sys' there``, #958). Values itemized into a
   leaf-list are checked as its elements on the records. When the group has
   child groups, their records have no dict to go into (the path holds the
-  itemized values), so only the fields
-  the record holds are checked: their types and restrictions, not the keys
-  and other nodes it lacks.
+  itemized values), so only the fields the record holds are checked: their
+  types and restrictions, not the keys and other nodes it lacks.
 
 Where an error came from
 ------------------------

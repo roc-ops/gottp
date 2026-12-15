@@ -190,8 +190,8 @@ func (w *walker) notePathValues(item int, rec map[string]interface{}) {
 
 // pathPlaced reports whether the path rec was saved at (PathOf: each key
 // as the output has it, a variable's value as the runtime wrote it, and
-// a segment only partly a variable whole) matches the schema of the bound
-// node exactly (exactVarPlan): the record is then the output's node, and
+// a segment only partly a variable whole) names the bound node exactly
+// (pathNamesNode): the record is then the output's node, and
 // a path value it holds is a key of the output's path, not a leaf of the
 // node. A path that names another node (top.{{ b }} with b "y" for
 // top/sys, or "True" for top/true), or one not known, can't be told.
@@ -203,8 +203,7 @@ func (w *walker) pathPlaced(rec map[string]interface{}) bool {
 	if len(segs) == 0 {
 		return false
 	}
-	_, ok := w.v.exactVarPlan(w.root, segs)
-	return ok
+	return w.v.pathNamesNode(w.root, segs)
 }
 
 // ownKeyVar reports whether the path variable name fills the bound list's
