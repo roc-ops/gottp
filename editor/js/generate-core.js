@@ -304,7 +304,16 @@
     //    a table with a header, and one with a tab in its indent of a
     //    tabIndented table; else the template, its doubts and gate 1 are
     //    those of 56 (heuristicTemplate).
-    const GENERATOR_VERSION = 'generate-core/57';
+    // 58: lines are grouped by indent width, a tab to its 8-column stop
+    //    (widthIndents; the template keeps each indent as written, and
+    //    tab-free input is grouped as at 57); the tab reading is kept or
+    //    dropped per paragraph, not for the whole input; a rule of dash
+    //    runs joined by "+" gives its header's columns; a two-line header
+    //    whose top lines up with the rows stacks; rows a group with no
+    //    header reads under two columns of the header above, and rows with
+    //    empty cells a one-record group joins with other lines, are in
+    //    doubt (strayDoubts, sparseDoubts) (#966, #923).
+    const GENERATOR_VERSION = 'generate-core/58';
 
     // ------------------------------------------------------------ samples
 
@@ -2107,8 +2116,12 @@
      * top line is lines[i] (#508): lines with no digit that aren't label:
      * value lines (separator lines may come between and under them), then
      * table rows with a digit. The bottom header line has two or more words
-     * and lines up with the first row, as a one-line header must (aligned).
-     * Every line above it must sit over the rows' columns (stackLineFits),
+     * and lines up with the first row, as a one-line header must (aligned);
+     * or, with two header lines, the top one does and the bottom one sits
+     * over the rows' columns ("Ethernet  VLAN  Type ... Port" over
+     * "Interface ... Ch #", #923 item 6; a bottom line of words one space
+     * apart is prose, never so). Every line above it must sit over the
+     * rows' columns (stackLineFits),
      * so a banner or a label value line above a table stays a line of its
      * own. No header line holds a ":", a ";" or a ".." run (a label: value,
      * comment or dot leader line) or a word glued to "," (a sentence,
@@ -2137,10 +2150,21 @@
         if (bodies && texts.slice(0, -1).some(h => varies(h, bodies))) return null;
         if (vary && texts.some(vary)) return null;
         const rows = stackRows(lines, j);
-        if (rows.length === 0 || !aligned(bottom, rows[0])) return null;
+        if (rows.length === 0) return null;
+        // (Or, with two text lines, the top one lines up with the first
+        // row and the bottom one sits over the rows' columns as well:
+        // NX-OS "Ethernet  VLAN … Port" over "Interface  …  Ch #", whose
+        // "Ch #" ends where "Port" does but no row word does, #923 item 6.
+        // By position alone; and the bottom line is set in columns, two
+        // or more spaces somewhere between its words, so a line of prose
+        // under a header ("Mode  Speed" over "Some other text", #508)
+        // stays a line of its own.)
+        const spaced = bottom.tokens.some((t, k) => k > 0 && t.start - bottom.tokens[k - 1].end >= 2);
+        const topAligned = !aligned(bottom, rows[0]) && texts.length === 2 && spaced && aligned(texts[0], rows[0]);
+        if (!aligned(bottom, rows[0]) && !topAligned) return null;
         const { cols } = rowColumns(rows);
         const rowIndent = rows[0].indent.length;
-        if (!headers.filter(h => h !== bottom).every(h => stackLineFits(h, cols, rowIndent))) return null;
+        if (!headers.filter(h => h !== bottom || topAligned).every(h => stackLineFits(h, cols, rowIndent))) return null;
         return { lines: lines.slice(i, j), headers, span: j - i };
     }
 
@@ -2641,7 +2665,11 @@
      *
      * - A rule line under the header ("---  ------  ----") of two or more
      *   dash runs gives the columns: one per run, named from the header
-     *   words over it (a word over no run names the nearest).
+     *   words over it (a word over no run names the nearest). So does a
+     *   rule of dash runs joined by "+" ("---+-----+------", #923 item 1),
+     *   each run from the "+" before it, unless a row has two words two or
+     *   more spaces apart inside one run (a flag column the rule doesn't
+     *   mark): then the header's cells give the columns, as before.
      * - Otherwise the columns are the header's cells (words one space
      *   apart), each split before a word where the rows split it: fewer
      *   rows have a word running across the space before it than have a
@@ -2664,8 +2692,27 @@
         const words = tokensOf(H.raw);
         // (A run of "~", xr's rule, marks a column as one of "-" does:
         // "~~~~~~~~~~" under "Time Stamp" is one column, #692.)
-        const runs = rule ? tokensOf(rule.raw).filter(t => /^(?:-+|~+)$/.test(t.text)) : [];
-        if (runs.length >= 2 && runs.length === rule.tokens.length) {
+        // (So does each run of a rule whose runs meet at "+", ios's
+        // "---+-----+------" under "Mod Ports Card Type", the "+" opening
+        // the run after it, where its values start, #923 item 1; unless a
+        // row has two words two or more spaces apart inside one run, a
+        // flag column the rule doesn't mark, nx-os's "G    100" under
+        // "------------+" over "VLAN", read by the header as before. By
+        // positions alone.)
+        const ruleToks = rule ? tokensOf(rule.raw) : [];
+        const plusRuns = ruleToks.every(t => /^(?:-+|~+)(?:\+(?:-+|~+))*$/.test(t.text)) ? ruleToks.flatMap(t => {
+            const out = [];
+            let at = t.start;
+            t.text.split('+').forEach((part, k) => {
+                out.push({ text: part, start: k ? at - 1 : at, end: at + part.length });
+                at += part.length + 1;
+            });
+            return out;
+        }) : [];
+        const plain = ruleToks.every(t => !t.text.includes('+'));
+        const loose = c => rows.some(r => r.tokens.some((t, k) => k > 0 && t.start >= c.start && t.end <= c.end && r.tokens[k - 1].start >= c.start && t.start - r.tokens[k - 1].end >= 2));
+        const runs = plain || !plusRuns.some(loose) ? plusRuns : [];
+        if (runs.length >= 2 && ruleToks.length > 0) {
             const out = runs.map(t => ({ start: t.start, end: t.end, words: [] }));
             const wordsOf = new Map(out.map(c => [c, []]));
             words.forEach(w => {
@@ -4846,6 +4893,7 @@
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [], audits: [] };
         const reading = tabReading && tabReading.on ? tabReading : null;
         if (reading) {
+            if (!reading.asWritten) reading.asWritten = new Set();
             reading.set = new Set();
             reading.read = new Set();
             reading.headed = new Set();
@@ -4856,7 +4904,8 @@
             const tabs = laidOut(raws) ? expandInnerTabs : raw => raw;
             const mixed = mixedParagraphs(raws);
             return raws.map((raw, i) => {
-                const text = mixed[i] ? raw : tabs(raw);
+                // (A paragraph heuristicTabbed reads as written keeps its tabs.)
+                const text = mixed[i] || reading.asWritten.has(`${s.name}\u0000${i}`) ? raw : tabs(raw);
                 const L = lineInfo(text, s.name, i);
                 // (A line whose tabs were set to their stops had a tab
                 // after its first word: tableColumns still reads its table
@@ -8938,6 +8987,159 @@
             }
             ts.forEach(tl => ctx.doubts.push({ L, g: groupOf.get(tl) }));
         }));
+    }
+
+    /**
+     * strayDoubts puts in doubt the rows a group with no header of its
+     * own reads with one variable under two columns of the header line
+     * nearest above them (#966): rows past a blank line or a "Page 2"
+     * line under a table's header, read as a table of their own. Such a
+     * table's lines read by order, not position, so a row that leaves a
+     * middle cell empty ("e25  59         233086" under "Interface  Port
+     * Cost  Vlan") reads its Vlan value as the Cost its other rows hold
+     * there, with gate 1 passing. Each value is placed under the header
+     * by position alone (columnPass, ADR 0007): a value under no single
+     * column of it leaves the row out of the check, so a table of another
+     * layout under the header is never put in doubt by it; nor is a row
+     * under a header of words one space apart. One variable
+     * under one column, in every row of every sample, is a reading by
+     * position, and is left as it was.
+     */
+    function strayDoubts(ctx, groups, all) {
+        const bySample = new Map(all.map(lines => [lines.length ? lines[0].sample : null, lines]));
+        const heads = [];
+        const walk = gs => gs.forEach(g => {
+            if (g.pin && g.pin.heads) {
+                const hs = [...new Set([...g.pin.heads.values()].filter(h => h && validHeader(h)))];
+                // (A header set in columns, two words two or more spaces
+                // apart: "Stateful Obj xmit xerr rcv rerr", words one space
+                // apart over "VPN IKE upd 15 0 0 0", lines up nothing by
+                // position, and its rows are read as before.)
+                const spaced = H => { const ts = tokensOf(expandTabs(H.raw)); return ts.some((t, k) => k > 0 && t.start - ts[k - 1].end >= 2); };
+                if (hs.length >= 2) (g.pin.headers || []).forEach(H => H && H.raw !== undefined && spaced(H) && heads.push({ H, hs }));
+            }
+            walk(g.children || []);
+        });
+        walk(groups);
+        if (!heads.length) return;
+        const nearest = L => {
+            let best = null;
+            heads.forEach(x => {
+                if (x.H.sample === L.sample && x.H.index < L.index && (!best || x.H.index > best.H.index)) best = x;
+            });
+            return best;
+        };
+        const seen = new Map();
+        dataEntries(groups).forEach(({ tl, g }) => {
+            if (g.pin || tl.pipe || tl.startIndicator) return;
+            const vars = tl.parts.filter(isVar);
+            if (vars.length < 2) return;
+            (tl.src || []).forEach(L => {
+                if (!L || L.raw === undefined || !bySample.has(L.sample)) return;
+                const at = nearest(L);
+                if (!at) return;
+                const cells = headerCellsOf(at.H.raw, at.hs);
+                if (!cells || cells === 'ambiguous') return;
+                const order = [...cells.named.values()].sort((a, b) => a.start - b.start);
+                const caps = simMatch(tl, L.raw);
+                if (!caps) return;
+                const spans = captureSpans(tl, L.raw, caps);
+                if (!spans) return;
+                const under = spans.map(v => {
+                    if (!v) return null;
+                    const js = order.map((c, j) => (overlap(v, c) > 0 ? j : -1)).filter(j => j >= 0);
+                    return js.length === 1 && cells.others.every(c => overlap(v, c) === 0) ? js[0] : -1;
+                });
+                if (under.some(j => j === -1)) return;
+                vars.forEach((p, k) => {
+                    if (under[k] === null) return;
+                    if (!seen.has(g)) seen.set(g, new Map());
+                    const per = seen.get(g);
+                    if (!per.has(p.name)) per.set(p.name, new Map());
+                    const cols = per.get(p.name);
+                    if (!cols.has(under[k])) cols.set(under[k], []);
+                    cols.get(under[k]).push(L);
+                });
+            });
+        });
+        seen.forEach((per, g) => per.forEach(cols => {
+            if (cols.size < 2) return;
+            cols.forEach(Ls => Ls.forEach(L => ctx.doubts.push({ L, g })));
+        }));
+    }
+
+    /**
+     * sparseDoubts puts in doubt a row of a table read into a group of one
+     * record (#966): a line no list group's line reads, read by a line of
+     * a group of one record with two lines or more, whose nearest line
+     * above or below, past blank lines only, is a row of a list group with
+     * rows of that line both above and below it in the sample (no line
+     * with as many words as its rows between), set in columns (each row
+     * has two words two or more spaces apart), and whose
+     * words sit at that table's columns, in order, each starting or ending
+     * where a word of that column does in its rows (the first at the first
+     * column's start), with fewer words than its rows have. (A title, a
+     * prompt or a footer, "sw1#" or "Total5", stands before a table's
+     * first row or after its last, #923 item 5, and is left as it was.)
+     * It is a row with empty cells ("xxPo9/900" under "Flaps  Status  Type" over rows of three
+     * cells, "o6/13          4" between "/0/12  tun  13" and "/0/14  lag
+     * 85"), and a group of one record joins it with lines that are no part
+     * of it ("Page 2", another such row) with gate 1 passing. By positions
+     * and adjacency alone, with tabs at 8-column stops.
+     */
+    function sparseDoubts(ctx, groups, all) {
+        const rowsTls = dataEntries(groups).filter(({ tl, g }) => g.list && !tl.pipe && tl.parts.filter(isVar).length >= 2);
+        if (!rowsTls.length) return;
+        const isBlank = x => !x || x.kind === 'blank' || !x.raw || !x.raw.trim();
+        // (Only a line a group of one record reads together with lines of
+        // its own: a one-word row read as a value record on its own, or by
+        // a list of such, is a record of its own, #923 item 5, and is left
+        // as it was.)
+        const joined = dataEntries(groups).filter(({ g }) => !g.list && g.lines.length >= 2);
+        if (!joined.length) return;
+        all.forEach(lines => {
+            const readBy = lines.map(L => (isBlank(L) ? null : rowsTls.find(({ tl }) => simMatch(tl, L.raw)) || null));
+            lines.forEach((L, i) => {
+                if (readBy[i] || isBlank(L) || !L.tokens || !L.tokens.length) return;
+                if (!joined.some(({ tl }) => simMatch(tl, L.raw))) return;
+                const near = new Set([-1, 1].map(d => {
+                    let j = i + d;
+                    while (j >= 0 && j < lines.length && isBlank(lines[j])) j += d;
+                    return j >= 0 && j < lines.length ? readBy[j] : null;
+                }).filter(Boolean));
+                const toks = tokensOf(expandTabs(L.raw));
+                const hit = [...near].some(({ tl }) => {
+                    const n = tl.parts.filter(isVar).length;
+                    if (toks.length >= n) return false;
+                    const rowAt = lines.map((x, k) => !!readBy[k] && readBy[k].tl === tl);
+                    // (Rows of that line on both sides of it, with no line
+                    // as wide as a row between, a header copy over the next
+                    // table's rows, "Accounting Servers" over "Idx  Type
+                    // ...": a title between two tables is no row of either.)
+                    const side = d => {
+                        for (let k = i + d; k >= 0 && k < lines.length; k += d) {
+                            if (rowAt[k]) return true;
+                            if (!isBlank(lines[k]) && tokensOf(expandTabs(lines[k].raw)).length >= n) return false;
+                        }
+                        return false;
+                    };
+                    if (!side(-1) || !side(1)) return false;
+                    const rowToks = lines.filter((x, k) => rowAt[k]).map(x => tokensOf(expandTabs(x.raw)));
+                    if (!rowToks.every(ts => ts.length === n) || toks[0].start !== rowToks[0][0].start) return false;
+                    // (A table set in columns: each row has two words two
+                    // or more spaces apart. Lines of words one space apart,
+                    // "132 GigabitEthernet/IEEE 802.3 interface(s)" over
+                    // "72 TenGigE", are prose, read as before.)
+                    if (!rowToks.every(ts => ts.some((t, k) => k > 0 && t.start - ts[k - 1].end >= 2))) return false;
+                    let j = 0;
+                    return toks.every(t => {
+                        while (j < n && !rowToks.some(ts => ts[j].start === t.start || ts[j].end === t.end)) j++;
+                        return j++ < n;
+                    });
+                });
+                if (hit) ctx.doubts.push({ L, g: [...near][0].g });
+            });
+        });
     }
 
     function pinColumns(ctx, groups, all) {
@@ -13475,7 +13677,18 @@
         if (g.raw && g.children.every(c => c.lines.length === 0 && c.children.length === 0)) return;
         out.push(`<group name="${g.name}${g.list ? '*' : ''}">`);
         (g.raw || []).forEach(text => out.push(text));
-        g.lines.forEach(tl => out.push(renderLine(tl)));
+        g.lines.forEach((tl, k) => {
+            const forms = indentForms && indentForms.get(tl.indent);
+            if (!forms) return out.push(renderLine(tl));
+            // (One copy per way the samples write this indent width, the
+            // engine matching an indent as written: a copy of a group's
+            // first line is a start of its own, widthIndents.)
+            forms.forEach((indent, n) => {
+                const copy = Object.assign({}, tl, { indent, parts: tl.parts.map(p => Object.assign({}, p)) });
+                if (k === 0 && n > 0) markStart(copy);
+                out.push(renderLine(copy));
+            });
+        });
         g.children.forEach(c => renderGroup(c, out));
         out.push('</group>');
     }
@@ -13584,33 +13797,111 @@
     /**
      * heuristicTemplate builds the template with the tab reading of #925
      * (tabs after a line's first word at their 8-column stops, a tab
-     * indent by its width in a tabIndented table) and keeps it only when
-     * it is sound: every line whose tabs it set to their stops is a line
-     * of a table read under a header (whose columns column() checks), and
-     * one with a tab in its indent a line of a table tabIndented reads. A
-     * run of rows with no header, or a line of no table, is never read
-     * so: nothing there checks the columns the stops would give. Else, or when
-     * nothing was read so, it builds again as before #925, so the
-     * template, its doubts and gate 1 are those of generate-core/56, byte
-     * for byte (#963 review r963e). The decision is for the whole input:
-     * a tabbed line the reading can't place anywhere in it turns the
-     * reading off for every table (a known limit, #963 review r963f).
+     * indent by its width in a tabIndented table), on the samples with
+     * their indents set by width where tab and space indents would order
+     * otherwise (widthIndents, #966 item 2; the template writes each
+     * indent back as the samples do). The tab reading is kept a paragraph
+     * at a time (heuristicTabbed, #966 item 5): a line whose tabs it set
+     * to their stops must be a line of a table read under a header (whose
+     * columns column() checks), and one with a tab in its indent a line
+     * of a table tabIndented reads. A run of rows with no header, or a
+     * line of no table, is never read so: nothing there checks the
+     * columns the stops would give, and its paragraph is read as written,
+     * as before #925, while the other paragraphs keep the reading. When
+     * nothing is read so, the template, its doubts and gate 1 are those
+     * heuristicBefore gives.
      */
+    // The indents a build on widthIndents' samples writes back as the
+    // samples write them (renderGroup): indent set from a tab -> its
+    // forms as written; null when the input is read as written.
+    let indentForms = null;
+    // Whether the last heuristicTemplate call read indents by width (for tests).
+    let lastWidth = false;
     function heuristicTemplate(samples, opts = {}) {
+        const wide = widthIndents(normalizeSamples(samples));
+        lastWidth = !!wide;
+        if (!wide) return heuristicTabbed(samples, opts);
+        const outer = indentForms;
+        let out;
+        try {
+            indentForms = wide.forms;
+            out = heuristicTabbed(wide.list, opts);
+        } finally {
+            indentForms = outer;
+        }
+        const got = DOUBTS.get(doubtKey(wide.list));
+        if (got) {
+            const key = doubtKey(normalizeSamples(samples));
+            DOUBTS.delete(key);
+            DOUBTS.set(key, got);
+        }
+        return out;
+    }
+
+    /**
+     * widthIndents: when the samples' indents as written order otherwise
+     * by length than by width (one width written two ways, "\t" and eight
+     * spaces; or "\t" beside a narrower indent of spaces), the samples
+     * with every indent that holds a tab set to spaces of its width
+     * (8-column stops), so lines are grouped and compared by indent width
+     * wherever Generate keys them by indent (#966). forms maps each
+     * indent so set to the indents as written it stands for, in the order
+     * the samples show them. Null otherwise (no tab in an indent, or tab
+     * indents whose lengths order as their widths): the input is read as
+     * written, byte for byte as before.
+     */
+    function widthIndents(list) {
+        const byWidth = new Map();
+        list.forEach(s => splitLines(s.text).forEach(raw => {
+            if (!raw.trim()) return;
+            const ind = raw.match(/^[ \t]*/)[0];
+            if (!ind) return;
+            const w = expandTabs(ind);
+            if (!byWidth.has(w)) byWidth.set(w, []);
+            if (!byWidth.get(w).includes(ind)) byWidth.get(w).push(ind);
+        }));
+        // (Indents as written compare as their widths do when no two
+        // order differently by length than by width: "\t" and "\t\t" alone,
+        // or spaces alone, are read as written.)
+        const all = [...byWidth].flatMap(([w, fs]) => fs.map(f => [f.length, w.length]));
+        if (!all.some(([n, w]) => all.some(([m, v]) => Math.sign(n - m) !== Math.sign(w - v)))) return null;
+        const forms = new Map([...byWidth].filter(([, fs]) => fs.some(f => /\t/.test(f))));
+        const setLine = raw => {
+            const ind = raw.match(/^[ \t]*/)[0];
+            return /\t/.test(ind) && raw.trim() ? expandTabs(ind) + raw.slice(ind.length) : raw;
+        };
+        return { list: list.map(s => Object.assign({}, s, { text: s.text.split('\n').map(setLine).join('\n') })), forms };
+    }
+
+    /**
+     * heuristicTabbed builds with the tab reading of #925 and keeps it a
+     * paragraph at a time (#966 item 5): a tabbed line the reading can't
+     * place (loose, heuristicTemplate) has its paragraph (its lines to a
+     * blank line) read as written, as before #925, and the build is made
+     * again, until no line is loose. A paragraph the reading places keeps
+     * it, so one stray tabbed line (a banner "Uptime<tab>3 days") no
+     * longer turns it off for every table. Past a few builds the whole
+     * input is read as before.
+     */
+    function heuristicTabbed(samples, opts = {}) {
         const outer = tabReading;
         try {
-            tabReading = { on: true, set: new Set(), read: new Set(), headed: new Set() };
-            const out = heuristicRun(samples, opts);
             const lines = new Map(normalizeSamples(samples).map(s => [s.name, splitLines(s.text)]));
-            const loose = [...tabReading.set].filter(k => (/^[ \t]*\t/.test(lineOfKey(lines, k)) ? !tabReading.read.has(k) : !tabReading.headed.has(k)));
-            if (!tabReading.set.size && !tabReading.read.size) {
-                // (Nothing read so: the build is the one before #925.)
-                lastTabReading = 'none';
-                return out;
-            }
-            if (!loose.length) {
-                lastTabReading = 'on';
-                return out;
+            const asWritten = new Set();
+            for (let pass = 0; pass < TAB_PASSES; pass++) {
+                tabReading = { on: true, set: new Set(), read: new Set(), headed: new Set(), asWritten };
+                const out = heuristicRun(samples, opts);
+                const loose = [...tabReading.set].filter(k => (/^[ \t]*\t/.test(lineOfKey(lines, k)) ? !tabReading.read.has(k) : !tabReading.headed.has(k)));
+                if (!tabReading.set.size && !tabReading.read.size) {
+                    // (Nothing read so: the build is the one before #925.)
+                    lastTabReading = asWritten.size ? 'off' : 'none';
+                    return out;
+                }
+                if (!loose.length) {
+                    lastTabReading = asWritten.size ? 'part' : 'on';
+                    return out;
+                }
+                loose.forEach(k => paragraphKeys(lines, k).forEach(x => asWritten.add(x)));
             }
             tabReading = { on: false };
             lastTabReading = 'off';
@@ -13618,6 +13909,22 @@
         } finally {
             tabReading = outer;
         }
+    }
+    // The most builds heuristicTabbed makes before it reads the whole
+    // input as before #925.
+    const TAB_PASSES = 4;
+
+    /** paragraphKeys is the line keys of the paragraph (its lines to a blank line) that holds the line of key k. */
+    function paragraphKeys(lines, k) {
+        const [name, i] = k.split('\u0000');
+        const raws = lines.get(name) || [];
+        let a = Number(i);
+        let b = a;
+        while (a > 0 && raws[a - 1].trim()) a--;
+        while (b + 1 < raws.length && raws[b + 1].trim()) b++;
+        const out = [];
+        for (let n = a; n <= b; n++) out.push(`${name}\u0000${n}`);
+        return out;
     }
 
     /** heuristicBefore builds the template with the tab reading of #925 off, as heuristicTemplate falls back to (for tests, #963 review r963f). */
@@ -13676,6 +13983,19 @@
                 built.tables = addLookups(built.ctx, built.groups, built.all);
                 pinColumns(built.ctx, built.groups, built.all);
                 headerDoubts(built.ctx, built.groups, built.all);
+                // (The doubt passes after the build read with their own
+                // steps: running out in them leaves the template as built,
+                // with the doubts found so far, #966.)
+                const spent = budget.steps;
+                budget.steps = 0;
+                try {
+                    strayDoubts(built.ctx, built.groups, built.all);
+                    sparseDoubts(built.ctx, built.groups, built.all);
+                } catch (err) {
+                    if (!(err instanceof BudgetExceeded)) throw err;
+                } finally {
+                    budget.steps = spent;
+                }
             } catch (err) {
                 if (!(err instanceof BudgetExceeded)) throw err;
                 // Out of simulation steps: the same structure, built with
@@ -13722,7 +14042,13 @@
             out.push('</vars>');
         }
         if (ctx.voids.size > 0) {
-            out.push('<group void="">', ...ctx.voids.keys(), '</group>');
+            // (Void lines with the indents as written, widthIndents.)
+            const voids = [...ctx.voids.keys()].flatMap(text => {
+                const ind = text.match(/^[ \t]*/)[0];
+                const forms = indentForms && indentForms.get(ind);
+                return forms ? forms.map(f => f + text.slice(ind.length)) : [text];
+            });
+            out.push('<group void="">', ...voids, '</group>');
         }
         shown.forEach(g => renderGroup(g, out));
         if (opts.explain && out.length) {
@@ -14596,7 +14922,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { lastTabReading: () => lastTabReading, heuristicBefore, nearSynonyms, plural, simMatch, wordShape, notWordsRegex, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
+        _internal: { lastTabReading: () => lastTabReading, lastWidth: () => lastWidth, heuristicBefore, nearSynonyms, plural, simMatch, wordShape, notWordsRegex, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
