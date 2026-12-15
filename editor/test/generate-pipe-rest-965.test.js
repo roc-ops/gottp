@@ -193,6 +193,24 @@ for (const [what, foot] of [
     }));
 }
 
+// Owner decision (2026-12-15, review r967b S1): a footer whose value is a
+// word only ("status: ok", "errors: n/a") keeps that word as text, so by
+// position alone it is a stray row whose value would be lost ("| 192.0.2.39
+// | up", p/f6): it fails gate 1 position-doubt on the footer line, by
+// design, where generate-core/57 passed it. A documented cost.
+const DASH = ['| 2          | 3    |', '|------------|------|', '| Te0/0      | 4    |', '| ok         | down |'];
+for (const [what, lines] of [
+    ['r967b A3, "status: ok", no trailing "|"', [...NUM, '| Total: 2   | status: ok']],
+    ['r967b A15, "errors: n/a"', [...NUM, '| Total: 2   | errors: n/a']],
+    ['r967b B1, under "|---|"', [...DASH, '| Total: 2   | status: ok']],
+]) {
+    test(`owner decision (${what}): a footer with a word-only value fails gate 1 position-doubt`, withEngine(async (t, bridge) => {
+        const { r, msg } = await generate(bridge, [lines]);
+        assert.equal(r.gate1.passed, false, msg);
+        assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt' && f.sample === 's0' && f.lines.includes(5)), msg);
+    }));
+}
+
 test('r967a MUST-FIX 1 twin (p/d7): a stray row cut by an info line in another sample still fails gate 1', withEngine(async (t, bridge) => {
     const { r, msg } = await generate(bridge, [NUM, ['| 2          | 3    |', '|============|======|', '| Te0/3      | 5    |', '| eth9 | down']]);
     assert.equal(r.gate1.passed, false, msg);
