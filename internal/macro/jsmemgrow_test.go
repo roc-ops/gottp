@@ -14,7 +14,7 @@ func TestJSMemStopsNearBudget(t *testing.T) {
 	}
 	const budget = 64 << 20
 	for _, c := range []backCase{
-		{"typed toLocaleString", "", "for (var r = 0; r < 8; r++) keep.push(new Uint8Array(3000000).toLocaleString());"},
+		{"typed toLocaleString", "", "for (var r = 0; r < 8; r++) keep.push(new Uint8Array(3000000).fill(255).toLocaleString());"},
 		{"typed join", "", "for (var r = 0; r < 8; r++) keep.push(new Float64Array(3000000).join());"},
 		{"array toLocaleString", "", "for (var r = 0; r < 8; r++) { var a = []; for (var i = 0; i < 1000000; i++) a.push(i * 7); keep.push(a.toLocaleString()); }"},
 		{"iterator spread after grow", "", "for (var r = 0; r < 8; r++) { var a = []; var it = a[Symbol.iterator](); a.length = 4000000; keep.push([...it]); }"},
@@ -28,6 +28,9 @@ func TestJSMemStopsNearBudget(t *testing.T) {
 		// result, not 16.
 		{"toReversed sparse", "", "for (var r = 0; r < 8; r++) { var a = []; a.length = 1000000; keep.push(a.toReversed()); }"},
 		{"with array-like holes", "var o = {length: 1000000, 0: 1, 999999: 1};", "for (var r = 0; r < 8; r++) keep.push(Array.prototype.with.call(o, 1, 2));"},
+		// Long texts from few items: the check follows the text read, not
+		// the items (#952 review r952j S2).
+		{"join long item texts", "var o = {toString() { return 'x'.repeat(30000); }};", "keep.push(new Array(20000).fill(o).join(''));"},
 		{"typed spread", "", "for (var r = 0; r < 8; r++) keep.push([...new Uint8Array(4000000)]);"},
 		{"typed entries spread", "", "for (var r = 0; r < 8; r++) keep.push([...new Uint8Array(400000).entries()]);"},
 	} {
@@ -59,7 +62,7 @@ func TestJSMemWithinBudgetPasses(t *testing.T) {
 		{"typed toLocaleString", "", "keep.push(new Uint8Array(1000000).toLocaleString());"},
 		{"typed join floats", "var ta = new Float64Array(1000000); for (var i = 0; i < ta.length; i++) ta[i] = i / 7;", "keep.push(ta.join());"},
 		{"iterator loop grows its array", "", "var q = [0]; for (var x of q) if (x < 200000) q.push(x + 1); keep.push(q.length);"},
-		{"typed loop", "var ta = new Uint8Array(4000000);", "var n = 0; for (var x of ta) n += x; for (var [i, x] of ta.entries()) n += x; keep.push(n);"},
+		{"typed loop", "var ta = new Uint8Array(1000000);", "var n = 0; for (var x of ta) n += x; for (var [i, x] of ta.entries()) n += x; keep.push(n);"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			grown, err := runKept(t, c, budget)

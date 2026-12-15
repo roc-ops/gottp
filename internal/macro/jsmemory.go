@@ -32,7 +32,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// spread: the growth's garbage included), measured on goja.
 	var small = 65536, elem = 16, grown = 128, spread = 640, big = 1e15, quick = 1 << 24, deepest = 4611686018427387904;
 	var apply = Reflect.apply, construct = Reflect.construct, defineProperty = Object.defineProperty,
-		getProto = Object.getPrototypeOf, objectKeys = Object.keys, isArray = Array.isArray, create = Object.create,
+		getProto = Object.getPrototypeOf, setProto = Object.setPrototypeOf, objectKeys = Object.keys, isArray = Array.isArray, create = Object.create,
 		mmax = Math.max, mmin = Math.min, trunc = Math.trunc, Num = Number, Str = String, Obj = Object,
 		Prox = Proxy, MapC = Map, SetC = Set, mapGet = Map.prototype.get, mapSet = Map.prototype.set,
 		mapHas = Map.prototype.has, indexOf = String.prototype.indexOf,
@@ -109,8 +109,20 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	function plainArr(o) { return kind(o) === 1; }
 	function stable(o) { return !isObj(o) || kind(o) === 1; }
 	function locked(o, l, key, value) {
-		var t = create(o);
-		defineProperty(t, "length", { value: l, writable: true, configurable: true });
+		// An array's stand-in (a Proxy of an Array subclass instance) is
+		// an array, so that the Proxy is one too: Array.isArray, and a
+		// result made by its constructor (species), as without the
+		// Sandbox (#952 review r952j 1). Its length is its own, which an
+		// array keeps unconfigurable.
+		var arr = isArray(o) && l <= 4294967295, t;
+		if (arr) {
+			t = [];
+			t.length = l;
+			setProto(t, o);
+		} else {
+			t = create(o);
+			defineProperty(t, "length", { value: l, writable: true, configurable: true });
+		}
 		if (key !== undefined) defineProperty(t, key, { value: value, writable: true, configurable: true });
 		return new Prox(t, {
 			set: function (_, k, v) { return apply(reflectSet, null, [o, k, v]); },
@@ -119,11 +131,24 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			ownKeys: function () { return apply(reflectOwnKeys, null, [o]); },
 			getOwnPropertyDescriptor: function (_, k) {
 				var d = apply(reflectOwnDesc, null, [o, k]);
-				if (d !== undefined) d.configurable = true;
+				if (d !== undefined && !(arr && k === "length")) d.configurable = true;
 				return d;
 			},
 			getPrototypeOf: function () { return getProto(o); },
 		});
+	}
+	// given is a callback for a built-in given p, the stand-in locked
+	// made of o: it is called with o where the built-in gives it p, so
+	// that the callback's array (map's third argument) is the object
+	// itself, as without the Sandbox: Object.freeze or
+	// preventExtensions of it act on it (#952 review r952j 2).
+	function given(f, p, o) {
+		if (typeof f !== "function" || p === o) return f;
+		return function () {
+			var b = [];
+			for (var i = 0; i < arguments.length; i++) b[i] = arguments[i] === p ? o : arguments[i];
+			return apply(f, this, b);
+		};
 	}
 	// snap is an array-like's items in a new array, read once each (its
 	// length too), counted first; with holes, its missing items missing.
@@ -161,8 +186,9 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// with peek, only that it fits, and with keep, the size of the value
 	// it makes that may be kept (an iterator's spread into an array).
 	// spec (convArgs) is what it converts. With lock, an array method's
-	// this is locked (stable); with same, its result is this (not
-	// measured).
+	// this is locked (stable), and with lock "cb" its callback (the first
+	// argument) is given the object, not the stand-in (given); with
+	// same, its result is this (not measured).
 	function wrap(obj, owner, name, size, peek, keep, spec, lock, same) {
 		var orig = obj[name];
 		if (typeof orig !== "function") return;
@@ -171,7 +197,10 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		var f = named(name, function () {
 			var self = this, a = arguments, s0 = spent, o = self;
 			if (spec) { self = convThis(spec, self); a = convArgs(spec, a); }
-			if (lock && !stable(self)) self = locked(self, len(self));
+			if (lock && !stable(self)) {
+				self = locked(self, len(self));
+				if (lock === "cb" && a.length > 0) { var b = []; for (var i = 0; i < a.length; i++) b[i] = a[i]; b[0] = given(b[0], self, o); a = b; }
+			}
 			var n = est(size(self, a, early));
 			if (n >= small) (peek ? fits : check)(n, what);
 			if (keep) { n = est(keep(self, a)); if (n >= small) check(n, what); }
@@ -541,14 +570,26 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// toLocaleString.
 	var origJoin = A.join;
 	function joinItems(o, l, sep, conv, what) {
-		var s0 = spent, chunks = [], parts = [], n = 0;
+		var s0 = spent, chunks = [], parts = [], n = 0, seen = 0;
+		// Its separators alone must fit, before the walk: a long array's
+		// (a.length = 9e8; a.join("abc")) failed only once its walk had
+		// read the budget's worth, past the macro's Timeout on CI (#952 r12).
+		var least = est(mmax(l - 1, 0) * sep.length);
+		if (least >= small) fits(least, what);
 		for (var i = 0; i < l; i++) {
 			var v = o[i], t = v == null ? "" : conv(v);
 			parts[parts.length] = t;
 			n += t.length + sep.length;
-			if (parts.length === 65536) {
+			// The text read so far must fit every small's worth of it, not
+			// every 65536 parts: 20000 items whose texts were 30000 chars
+			// each grew 9.8 times a 64 MiB budget before the first check
+			// (#952 review r952j S2).
+			if (n - seen >= small) {
+				seen = n;
 				var f = est(3 * n);
 				if (f >= small) fits(f, what);
+			}
+			if (parts.length === 65536) {
 				chunks[chunks.length] = apply(arrJoin, parts, [sep]);
 				parts = [];
 			}
@@ -600,7 +641,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			return joinItems(this, l, ",", locale, "%TypedArray%.prototype.toLocaleString");
 		}));
 	})();
-	wrap(A, "Array.prototype.", "map", function (o) { return len(o) * 2 * elem; }, false, null, null, true);
+	wrap(A, "Array.prototype.", "map", function (o) { return len(o) * 2 * elem; }, false, null, null, "cb");
 	wrap(A, "Array.prototype.", "slice", function (o, a) { return span(o, a, 0, 1) * grown; }, false, null, "-nn", true);
 	// concat reads each piece's [Symbol.isConcatSpreadable] and length
 	// once: a piece whose reads may change (not a plain array, or one
@@ -673,11 +714,13 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	(function () {
 		// flat: the items of the nested arrays, flattened here, each
 		// array's length and each item read once (#952 review r952h B2).
-		// While it reads, what it holds must fit: the items so far (a
-		// list grown an item at a time, up to twice an item each) and its
-		// stack of the arrays it is in (four lists, an item each a level),
-		// so that an array inside itself fails once the copies or the
-		// levels are more than is left. The items are counted as they are
+		// While it reads, what it holds must fit: the items so far (at
+		// three an item, the list and the copy its growing makes: at
+		// two, an array too big failed only once 48 million items were
+		// read, in a loop that ran past the macro's Timeout on CI, #952
+		// r12) and its stack of the arrays it is in (four lists, an item each
+		// a level), so that an array inside itself fails once the copies
+		// or the levels are more than is left. The items are counted as they are
 		// made, at twice an item each, so that the count sees the list
 		// grow and a rebase collects what its growing left behind (a
 		// check of what it holds alone never rebased until the list was
@@ -694,23 +737,46 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		define(A, "flat", named("flat", function (depth) {
 			if (this == null) return apply(orig, this, arguments);
 			var o = Obj(this), d = depth === undefined ? 1 : num(depth, 0), s0 = spent, tot = 0, kept = 0, seen = 0, deep = 0, made = 0, chg = 0;
-			var out = [], k = 0, arrs = [o], ls = [len(o)], is = [0], ds = [d], t = 0;
+			var out = [], k = 0, arrs = [o], ls = [len(o)], is = [0], ds = [d], t = 0, parts = [], ci = 0;
 			while (t >= 0) {
 				var i = is[t];
 				if (i >= ls[t]) { t--; continue; }
 				is[t] = i + 1;
 				var a = arrs[t];
 				if (!(i in a)) continue;
-				var e = a[i];
-				if (ds[t] >= 1 && isArray(e)) {
+				var e = a[i], n;
+				if (ds[t] >= 1 && ds[t] < 2 && plainArr(e) && (n = len(e)) * 3 * elem <= 64 * small) {
+					// A plain array whose items are the result's: copied
+					// by the built-in, its holes left out, each item
+					// read once; an item at a time took longer than the
+					// macro's Timeout on CI to reach a 1 GiB budget (#952
+					// r12). A longer one is walked, so that one mostly
+					// holes doesn't fail on its length.
+					if (est(tot + n * 3 * elem) >= small) fits(est(tot + n * 3 * elem), what);
+					var w = [e];
+					define(w, "constructor", undefined);
+					var p = apply(orig, w, [1]);
+					if (ci > 0) { parts[parts.length] = out; out = []; ci = 0; }
+					parts[parts.length] = p;
+					k += p.length; tot += 3 * elem * p.length; kept += grown * p.length; made += 2 * elem * p.length;
+					if (made - chg >= small) { check(est(made - chg), what); chg = made; }
+				} else if (ds[t] >= 1 && isArray(e)) {
 					t++;
 					arrs[t] = e; ls[t] = len(e); is[t] = 0; ds[t] = ds[t - 1] - 1;
 					if (t > deep) { deep = t; tot += 4 * elem; }
 				} else {
-					out[k++] = e; tot += 2 * elem; kept += grown; made += 2 * elem;
+					out[ci++] = e; k++; tot += 3 * elem; kept += grown; made += 2 * elem;
 					if (made - chg >= small) { check(est(made - chg), what); chg = made; }
 				}
 				if (tot - seen >= small) { seen = tot; if (est(tot) >= small) fits(est(tot), what); }
+			}
+			if (parts.length > 0) {
+				// The pieces made one by the built-in, as an array with
+				// no constructor makes a plain array.
+				if (ci > 0) parts[parts.length] = out;
+				define(parts, "constructor", undefined);
+				out = parts.length === 1 ? parts[0] : apply(orig, parts, [1]);
+				parts = null;
 			}
 			if (est(kept - chg) >= small) check(est(kept - chg), what);
 			var c = plainArr(o) ? o.constructor : null;
@@ -737,7 +803,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				return isArray(r) && !plainArr(r) ? snap(r, what, true) : r;
 			}, what, function (r) { return (isArray(r) ? len(r) : 1) * grown; }) : f];
 			for (var i = 1; i < arguments.length; i++) args[i] = arguments[i];
-			if (!stable(self)) self = locked(self, len(self));
+			if (!stable(self)) { var o = self; self = locked(self, len(self)); args[0] = given(args[0], self, o); }
 			if (est(len(self) * elem) >= small) check(est(len(self) * elem), what);
 			var r = apply(origMap, self, args);
 			back(r, spent - s0, what);

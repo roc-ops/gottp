@@ -1,6 +1,7 @@
 package macro
 
 import (
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -163,16 +164,58 @@ func TestJSMemChargeNearSize(t *testing.T) {
 		// 300k-item JavaScript values take about 15 minutes (#952 r952e).
 		t.Skip("unit sizes; runs without -race")
 	}
-	const setup = "var N = 300000; var a = []; for (var i = 0; i < N; i++) a.push(i);" +
-		" var pairs = a.map(function (i) { return [i, i]; }); var o = {}; for (var i = 0; i < N; i++) o['k' + i] = i;" +
-		" var m = new Map(pairs); var st = new Set(a); var js = JSON.stringify(o); var ja = JSON.stringify(a); var keep;" +
+	// Each expression's run makes only the values it reads (and theirs):
+	// the whole setup, made three times for each, took most of the
+	// macro package's time (#952 r12).
+	type val struct {
+		name, code string
+		deps       []string
+	}
+	vals := []val{
+		{"a", "var N = 300000; var a = []; for (var i = 0; i < N; i++) a.push(i);", nil},
+		{"pairs", "var pairs = a.map(function (i) { return [i, i]; });", []string{"a"}},
+		{"o", "var o = {}; for (var i = 0; i < 300000; i++) o['k' + i] = i;", nil},
+		{"m", "var m = new Map(pairs);", []string{"pairs"}},
+		{"st", "var st = new Set(a);", []string{"a"}},
+		{"js", "var js = JSON.stringify(o);", []string{"o"}},
+		{"ja", "var ja = JSON.stringify(a);", []string{"a"}},
 		// JSON whose strings hold commas and colons (#952 review r952e M2).
-		" var jc = JSON.stringify('a,'.repeat(3000000));" +
-		" var jt = JSON.stringify(a.map(function () { return '12:34:56 up 3 days, 4:05, 2 users'; }));" +
-		" var jm = JSON.stringify(a.map(function (i) { return '00:00:5e:00:' + (i >> 8 & 255).toString(16) + ':' + (i & 255).toString(16); }));" +
+		{"jc", "var jc = JSON.stringify('a,'.repeat(3000000));", nil},
+		{"jt", "var jt = JSON.stringify(a.map(function () { return '12:34:56 up 3 days, 4:05, 2 users'; }));", []string{"a"}},
+		{"jm", "var jm = JSON.stringify(a.map(function (i) { return '00:00:5e:00:' + (i >> 8 & 255).toString(16) + ':' + (i & 255).toString(16); }));", []string{"a"}},
 		// Text that isn't ASCII (#952 review r952e M4).
-		" var fdfa = '\\ufdfa'.repeat(150000); var fb2c = '\\ufb2c'.repeat(1000000); var hangul = '\\uac01'.repeat(1000000);" +
-		" var nf = '\\u00e9x'.repeat(1000000); var lat = '\\u00e9a'.repeat(1000000); var cjk = '\\u4e2d'.repeat(1000000);"
+		{"fdfa", "var fdfa = '\\ufdfa'.repeat(150000);", nil},
+		{"fb2c", "var fb2c = '\\ufb2c'.repeat(1000000);", nil},
+		{"hangul", "var hangul = '\\uac01'.repeat(1000000);", nil},
+		{"nf", "var nf = '\\u00e9x'.repeat(1000000);", nil},
+		{"lat", "var lat = '\\u00e9a'.repeat(1000000);", nil},
+		{"cjk", "var cjk = '\\u4e2d'.repeat(1000000);", nil},
+	}
+	word := regexp.MustCompile(`[A-Za-z_]\w*`)
+	setupFor := func(expr string) string {
+		need := map[string]bool{}
+		var add func(string)
+		add = func(n string) {
+			for _, v := range vals {
+				if v.name == n && !need[n] {
+					need[n] = true
+					for _, d := range v.deps {
+						add(d)
+					}
+				}
+			}
+		}
+		for _, w := range word.FindAllString(expr, -1) {
+			add(w)
+		}
+		code := "var keep;"
+		for _, v := range vals {
+			if need[v.name] {
+				code += " " + v.code
+			}
+		}
+		return code
+	}
 	// These iterate an array, which first asks that its spread (640
 	// bytes an item, growth's garbage included) fits: more than half
 	// again their size leaves, so only the undercount is tested (#959).
@@ -191,6 +234,7 @@ func TestJSMemChargeNearSize(t *testing.T) {
 		"fdfa.normalize('NFKC')", "fdfa.normalize('NFKD')", "fb2c.normalize()", "fb2c.normalize('NFD')", "hangul.normalize('NFD')", "hangul.normalize('NFKD')",
 		"encodeURIComponent(lat)", "encodeURI(lat)", "escape(lat)", "encodeURIComponent(cjk)", "escape(cjk)",
 	} {
+		setup := setupFor(expr)
 		t.Run(expr, func(t *testing.T) {
 			vm := goja.New()
 			if _, err := vm.RunString(setup); err != nil {

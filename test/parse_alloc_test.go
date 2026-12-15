@@ -124,6 +124,13 @@ func TestParseAllocBuiltins(t *testing.T) {
 	} {
 		for _, tc := range builtinCases {
 			t.Run(limits.name+"/"+tc.name, func(t *testing.T) {
+				// These two make the budget's worth (1 GiB) before they
+				// fail, a write at a time in goja, which the race
+				// detector slows about eightfold, past the Timeout (#952
+				// r12); the ParseMemory row runs them under it.
+				if raceEnabled && limits.name == "default Sandbox" && (tc.mention == "stringify" || tc.mention == "flat") {
+					t.Skip("makes 1 GiB a write at a time; runs without -race")
+				}
 				grew, err := parsePeak(t, tc.tmpl, limits.opts)
 				if !errors.Is(err, gottp.ErrMemoryLimit) || !errors.Is(err, gottp.ErrSandbox) {
 					t.Fatalf("error %v, want one matching ErrMemoryLimit and ErrSandbox", err)
@@ -144,6 +151,7 @@ func TestParseAllocBuiltins(t *testing.T) {
 				if grew > max {
 					t.Errorf("the heap grew by %d MiB before the error", grew>>20)
 				}
+				t.Logf("the heap grew by %d MiB before the error", grew>>20)
 			})
 		}
 	}

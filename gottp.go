@@ -379,7 +379,9 @@ type MacroLimits struct {
 	// one at the budget (goja's own overflow the Go stack); an
 	// array-like whose length a built-in reads once is given to it as a
 	// stand-in with that length that reads the rest through (its holes
-	// stay holes), which a map callback gets as its third argument.
+	// stay holes, and an array's is an array, so a subclass's species
+	// makes the result); a map callback's third argument is the
+	// array-like itself.
 	// The default of 1 GiB is below a common container's memory and far
 	// above what any macro of an ordinary template makes. With child
 	// templates it bounds them all together.

@@ -69,7 +69,9 @@ func TestJSMemBackstopCatchesUnderEstimate(t *testing.T) {
 		{"sized ArrayBuffer", big, "for (var r = 0; r < 80; r++) keep.push(new ArrayBuffer(1 << 21));"},
 		{"sized Float64Array", big, "for (var r = 0; r < 80; r++) keep.push(new Float64Array(1 << 18));"},
 		{"String.raw", big, "var raw = ['', '', '']; for (var r = 0; r < 20; r++) keep.push(String.raw({raw: raw}, s, s));"},
-		{"JSON.stringify", big, "for (var r = 0; r < 200; r++) keep.push(JSON.stringify(a));"},
+		// A long string, not a long array: each item is a call of its
+		// replacer, 262144 a round took a fifth of the package's time.
+		{"JSON.stringify", big, "for (var r = 0; r < 40; r++) keep.push(JSON.stringify([s, r]));"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			grown, err := runKept(t, c, budget)
@@ -189,6 +191,23 @@ func TestJSMemSameResults(t *testing.T) {
 		`(function () { var p = new Proxy({length: 3, [Symbol.isConcatSpreadable]: true}, {}); var q = new Proxy(p, {get: function(t,k,r){ return Reflect.get(t,k,r); }}); var r = [].concat(q); return r.length + ":" + (1 in r); })()`,
 		`(function () { Array.prototype[Symbol.isConcatSpreadable] = false; try { var o = {length: 3, 1: "b", [Symbol.isConcatSpreadable]: true}; var r = [].concat(o); return r.length + ":" + r[1]; } finally { delete Array.prototype[Symbol.isConcatSpreadable]; } })()`,
 		`(function () { Array.prototype[Symbol.isConcatSpreadable] = false; try { var r = [1].concat([2], 3); return r.length + ":" + JSON.stringify(r); } finally { delete Array.prototype[Symbol.isConcatSpreadable]; } })()`,
+		// #952 review r952j: a locked Proxy of an Array subclass is still
+		// an array (its results are the subclass), and a callback's array
+		// argument is the object itself (freeze, preventExtensions reach it).
+		`(function () { class A extends Array {} var p = new Proxy(A.from([1, , 3]), {}); return [p.slice() instanceof A, p.map(String) instanceof A, p.concat([1]) instanceof A, p.splice(0, 1) instanceof A, p.flatMap(function (x) { return [x]; }) instanceof A, p.filter(function () { return true; }) instanceof A, Array.isArray(p.slice()), 1 in p.slice()].join(); })()`,
+		`(function () { class A extends Array {} var p = new Proxy(A.from([1, 2]), {}); var r = []; p.map(function (v, i, a) { r.push(Array.isArray(a), a === p); }); p.forEach(function (v, i, a) { r.push(Array.isArray(a)); }); p.reduce(function (x, v, i, a) { r.push(a === p); }, 0); return r.join(); })()`,
+		`(function () { var o = {length: 2, 0: "a", 1: "b"}; var p = new Proxy(o, {}); var r = []; Array.prototype.map.call(p, function (v, i, a) { r.push(a === p, Array.isArray(a)); }); [].filter.call(p, function (v, i, a) { r.push(a === p); }); return r.join(); })()`,
+		`(function () { var p = new Proxy([1, 2], {}); var e; Array.prototype.map.call(p, function (v, i, a) { if (i === 0) { try { Object.freeze(a); e = "ok"; } catch (x) { e = x.name; } } return v; }); return e + ":" + Object.isFrozen(p) + ":" + Object.isExtensible(p); })()`,
+		`(function () { var p = new Proxy({length: 2, 0: 1, 1: 2}, {}); var e; Array.prototype.map.call(p, function (v, i, a) { if (i === 0) { Object.preventExtensions(a); try { Object.freeze(a); e = "ok"; } catch (x) { e = x.name; } } return v; }); return e + ":" + Object.isFrozen(p) + ":" + Object.isExtensible(p); })()`,
+		`(function () { var s = new String("ab"); var e; Array.prototype.map.call(s, function (v, i, a) { if (i === 0) { Object.preventExtensions(a); try { Object.freeze(a); e = "ok"; } catch (x) { e = x.name; } e += a === s; } return v; }); return e + ":" + Object.isFrozen(s) + ":" + Object.isExtensible(s); })()`,
+		`(function () { var t = new Uint8Array([1, 2]); var e; Array.prototype.map.call(t, function (v, i, a) { if (i === 0) { Object.preventExtensions(a); try { Object.freeze(a); e = "ok"; } catch (x) { e = x.name; } e += a === t; } return v; }); return e + ":" + Object.isFrozen(t) + ":" + Object.isExtensible(t); })()`,
+		`(function () { class A extends Array {} var p = new Proxy(A.from([1, 2]), {}); var e; p.map(function (v, i, a) { if (i === 0) { Object.preventExtensions(a); try { Object.freeze(a); e = "ok"; } catch (x) { e = x.name; } } return v; }); return e + ":" + Object.isFrozen(p) + ":" + Object.isExtensible(p); })()`,
+		// #952 r12: flat copies a plain array at its last level by the
+		// built-in: holes, getters, nested arrays, a subclass and a
+		// changed species give the same result as an item at a time.
+		`(function () { var g = [1, , 3]; Object.defineProperty(g, 1, {get: function () { g.push(9); return 2; }, configurable: true}); class S extends Array {} var a = [[1, , [2, [3]]], 4, , [], g, S.from([5, , 6]), [[7]], new Proxy([8, , 8], {})]; var r = a.flat(); return JSON.stringify(r) + r.length + (2 in r) + Array.isArray(r) + (r instanceof S) + JSON.stringify(a.flat(1.5)) + JSON.stringify(a.flat(0)) + JSON.stringify([[1, [2]], [[3]]].flat(2)); })()`,
+		`(function () { class S extends Array {} var a = S.from([[1, , 2], [3]]); var r = a.flat(); Object.defineProperty(Array, Symbol.species, {get: function () { return S; }, configurable: true}); var q = [[1], [2, , 3], 4].flat(); return [r instanceof S, JSON.stringify(r), q instanceof S, JSON.stringify(q), q.length].join(); })()`,
+		`(function () { Array.prototype[Symbol.isConcatSpreadable] = false; Object.defineProperty(Array.prototype, "constructor", {value: function () {}, writable: true, configurable: true}); var r = [[1, 2], 3, [4, [5]]].flat(); return JSON.stringify(r) + Array.isArray(r); })()`,
 		`(function () { var t = new Uint8Array([1, 2, 3]); var o = []; for (var x of t) o.push(x); for (var [i, x] of t.entries()) o.push(i * x); o.push([...t.keys()].join("")); var it = t.values(); o.push(JSON.stringify(it.next())); return o.join() + ":" + Uint8Array.prototype[Symbol.iterator].name; })()`,
 	} {
 		t.Run(expr, func(t *testing.T) {
