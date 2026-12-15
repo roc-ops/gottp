@@ -316,8 +316,8 @@
     //    rule closes it and its cells meet the top's words; rows a group
     //    with no header reads under two columns of the header above, and
     //    rows with empty cells a one-record group joins with other lines
-    //    (rows on both sides, or rows above and the paragraph's end), are
-    //    in doubt (strayDoubts, sparseDoubts) (#966, #923).
+    //    (rows on both sides, or rows above in its paragraph and its end),
+    //    are in doubt (strayDoubts, sparseDoubts) (#966, #923).
     const GENERATOR_VERSION = 'generate-core/59';
 
     // ------------------------------------------------------------ samples
@@ -9231,8 +9231,11 @@
                     // under it: the last row of a table with an empty
                     // cell, "Po6/27   2   rx-only  trunk" under rows of five
                     // cells, before a blank line or the sample's end,
-                    // #966 round 2.)
-                    const endsPara = i + 1 >= lines.length || isBlank(lines[i + 1]);
+                    // #966 round 2. Only a line in the rows' paragraph,
+                    // one with no blank line right above it: a title in a
+                    // paragraph of its own, "Accounting Servers" between
+                    // two tables, is no row of either.)
+                    const endsPara = i > 0 && !isBlank(lines[i - 1]) && (i + 1 >= lines.length || isBlank(lines[i + 1]));
                     if (!side(-1) || (!side(1) && !endsPara)) return false;
                     const rowToks = lines.filter((x, k) => rowAt[k]).map(x => tokensOf(expandTabs(x.raw)));
                     if (!rowToks.every(ts => ts.length === n) || toks[0].start !== rowToks[0][0].start) return false;

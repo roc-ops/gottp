@@ -240,7 +240,31 @@ const PROSE = lines(
     ''
 );
 
-for (const [name, text] of [['a title between two tables, a header copy over the second', TWO_TABLES], ['prose lines of words one space apart', PROSE]]) {
+// A title in a paragraph of its own after a table's last row, under
+// key-value lines a group of one record reads ("Accounting Servers" over
+// the second table): no row of the table above (#966 round 2).
+const TITLE_AFTER = lines(
+    'Vendor Id Backward Compatibility................. Disabled',
+    'Accounting Call Station Id Type.................. Mac Address',
+    'Aggressive Failover.............................. Disabled',
+    '',
+    'Authentication Servers',
+    '',
+    'Idx  Type  Server Address    Port    State     Tout  MgmtTout  RFC3576  IPSec - state/Profile Name',
+    '---  ----  ----------------  ------  --------  ----  --------  -------  ---------------------------',
+    '3  * NM    192.0.2.24       1812    Enabled   5     5         Disabled  Disabled - /none',
+    '4  * NM    192.0.2.25       1812    Enabled   5     5         Disabled  Disabled - /none',
+    '',
+    'Accounting Servers',
+    '',
+    'Idx  Type  Server Address    Port    State     Tout  MgmtTout  RFC3576  IPSec - state/Profile Name',
+    '---  ----  ----------------  ------  --------  ----  --------  -------  ---------------------------',
+    '3  * N     192.0.2.26       1813    Enabled   5     5         N/A       Disabled - /none',
+    '4  * N     192.0.2.27       1813    Enabled   5     5         N/A       Disabled - /none',
+    ''
+);
+
+for (const [name, text] of [['a title between two tables, a header copy over the second', TWO_TABLES], ['prose lines of words one space apart', PROSE], ['a title in a paragraph of its own after the last row', TITLE_AFTER]]) {
     test(`#966 ${name}: no doubt, gate 1 passes`, withEngine(async (t, bridge) => {
         const samples = named([text]);
         const { r, fail } = await check(bridge, samples);
