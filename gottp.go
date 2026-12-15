@@ -330,6 +330,12 @@ type MacroLimits struct {
 	// within those. An OS memory limit on the process bounds all of
 	// these; ParseMemory bounds a value built a little at a time, but
 	// not a string doubled in each step (see ParseMemory).
+	// A few charges are more than the value: iterating a JavaScript
+	// array (for...of, a spread, Array.from) asks that its spread would
+	// fit at 640 bytes an item, and an array's concat, slice and flat
+	// count about 8 times what they make (#959 tracks it). A Map's or
+	// Set's iterator counts each item as it makes it, so a loop over a
+	// large Map, whose items are garbage, goes on and a spread fails.
 	// The default of 1 GiB is below a common container's memory and far
 	// above what any macro of an ordinary template makes. With child
 	// templates it bounds them all together.

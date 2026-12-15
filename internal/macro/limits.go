@@ -130,11 +130,18 @@ func ResolveLimits(sandbox bool, layers ...Limits) Limits {
 	return l
 }
 
-// callLimits are l's per-call limits, without the per-parse ones, which a
-// ParseBudget enforces.
-func (l Limits) callLimits() Limits {
-	l.ParseSteps, l.ParseTimeout, l.ParseMemory, l.ParseAlloc = 0, 0, 0, 0
-	return l
+// callLimits are a Limits' per-call limits, without the per-parse ones,
+// which a ParseBudget enforces. A guard keeps these alone, so a guard
+// (in every module) doesn't grow with Limits' per-parse fields.
+type callLimits struct {
+	MaxSteps int64
+	Timeout  time.Duration
+	MaxDepth int
+}
+
+// callLimits are l's per-call limits.
+func (l Limits) callLimits() callLimits {
+	return callLimits{MaxSteps: l.MaxSteps, Timeout: l.Timeout, MaxDepth: l.MaxDepth}
 }
 
 // ParseBudget is what one parse's macro calls share (#363): the parse's
@@ -307,7 +314,7 @@ const timeEvery = 64
 // through the thread's OnMaxSteps hook. A guard may be armed again for
 // the next call once done; it isn't safe for concurrent use.
 type guard struct {
-	l         Limits
+	l         callLimits
 	b         *ParseBudget
 	left      int64  // the budget's steps left when the call began
 	base      uint64 // the thread's steps when the call began
@@ -322,17 +329,17 @@ type guard struct {
 // none), on thread for one call; done must follow when it returns.
 // Limits with no field set and no budget do nothing.
 func (g *guard) arm(thread *starlark.Thread, l Limits, b *ParseBudget) {
-	l = l.callLimits()
-	g.l, g.b, g.hit, g.checks = l, b, nil, 0
-	if l == (Limits{}) && b == nil {
+	c := l.callLimits()
+	g.l, g.b, g.hit, g.checks = c, b, nil, 0
+	if c == (callLimits{}) && b == nil {
 		return
 	}
 	if b != nil && b.limited {
 		g.left = b.steps.Load()
 	}
 	g.base, g.baseDepth = thread.Steps, thread.CallStackDepth()
-	if l.Timeout > 0 {
-		g.deadline = time.Now().Add(l.Timeout)
+	if c.Timeout > 0 {
+		g.deadline = time.Now().Add(c.Timeout)
 	}
 	if g.fn == nil {
 		g.fn = g.check
@@ -344,7 +351,7 @@ func (g *guard) arm(thread *starlark.Thread, l Limits, b *ParseBudget) {
 // done clears the limits off thread, so it can run another call, and
 // returns err, the call's error, or the limit's when the call hit one.
 func (g *guard) done(thread *starlark.Thread, err error) error {
-	if g.l == (Limits{}) && g.b == nil {
+	if g.l == (callLimits{}) && g.b == nil {
 		return err
 	}
 	if g.b != nil && g.b.limited {

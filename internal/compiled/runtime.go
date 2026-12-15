@@ -693,8 +693,21 @@ type ParseOptions struct {
 	// YANGStrictListKeys makes a missing list key an error, not a warning
 	// (yang.Validator.StrictListKeys).
 	YANGStrictListKeys bool
-	EnableSourceMap    bool                              // Enable source map collection
-	Lookups            map[string]map[string]interface{} // Runtime lookup tables
+	EnableSourceMap    bool // Enable source map collection
+	// (The bools sit together so the struct packs: a parse allocates it.)
+	//
+	// ClearedInputs parses as Python TTP does after clear_input: the
+	// template's <input> tags and its groups' input= files give no data,
+	// and an input passed under a tag's name gets none of the tag's
+	// groups= or functions. A group's input= still picks the inputs that
+	// group parses.
+	ClearedInputs bool
+	// SourceMapDetail, with EnableSourceMap, also records each match's
+	// compiled group and dropped variables (SourceMap.Detail) and the matches no record took
+	// (SourceMap.Unused), for gottp's
+	// parser package (internal/smhook).
+	SourceMapDetail bool
+	Lookups         map[string]map[string]interface{} // Runtime lookup tables
 	// LookupKeyOrders is the written key order of Lookups tables, by
 	// name, where the caller loaded the table from text and knows it
 	// (the Python-style API's AddLookup): rlookup and gpvlookup take a
@@ -729,12 +742,6 @@ type ParseOptions struct {
 	// before its outputs run (PriorResults included): what a later parse
 	// passes as PriorResults.
 	FormedResults func(results interface{})
-	// ClearedInputs parses as Python TTP does after clear_input: the
-	// template's <input> tags and its groups' input= files give no data,
-	// and an input passed under a tag's name gets none of the tag's
-	// groups= or functions. A group's input= still picks the inputs that
-	// group parses.
-	ClearedInputs bool
 	// GlobalVars, when not nil, is the map the parse's record() and
 	// count(globvar=) write and its functions and macros read (TTP's
 	// _ttp_["global_vars"]) in place of a new one: the parses of a
@@ -781,11 +788,6 @@ type ParseOptions struct {
 	// after them), made by the first; the caller releases it. A parse
 	// without one makes its own.
 	Shared *ParseShared
-	// SourceMapDetail, with EnableSourceMap, also records each match's
-	// compiled group and dropped variables (SourceMap.Detail) and the matches no record took
-	// (SourceMap.Unused), for gottp's
-	// parser package (internal/smhook).
-	SourceMapDetail bool
 }
 
 // Parse executes the compiled template with given inputs and variables.

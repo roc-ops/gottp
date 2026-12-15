@@ -363,6 +363,8 @@ The live heap is the process's, not the parse's (Go can't tell which values a pa
 
 With `Sandbox`, a JavaScript `replace` or `replaceAll` with a regexp takes about three times as long as without it, since gottp replaces with a function of its own that counts the result as it is built ([#960](https://github.com/roc-ops/gottp/issues/960) tracks making it faster).
 
+Most values are counted at their real size, or a little over it; a few are counted at more. Iterating a JavaScript array (a `for...of` loop, a spread, `Array.from`, `new Map(pairs)`, `new Set(a)`, `Object.fromEntries(pairs)`) first asks that a spread of it would fit, at 640 bytes an item, so a loop over a long array can fail though it keeps nothing, and an array's `concat`, `slice` and `flat` count about 8 times what they make ([#959](https://github.com/roc-ops/gottp/issues/959) tracks counting these at their real size). Iterating a `Map` or `Set` counts each item as the iterator makes it (640 bytes for a `[key, value]` pair, 16 for a key or a value): a loop's items are garbage, which the next collection finds, so a loop over a large `Map` goes on, while a spread of it, which keeps them, fails once they are more than is left. `JSON.parse` counts its text and its structure: its strings, and the commas and colons outside them, so a string full of commas counts as one string.
+
 These aren't counted:
 
 - What a macro builds from many small values: a comprehension, a loop of small appends, a JavaScript `push` loop or an object spread (`{...o}`). Starlark's step limit and the time limits bound it.

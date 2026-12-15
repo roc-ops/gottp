@@ -231,18 +231,20 @@ func pyIndexBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple
 		y, _ = boolNumber(y)
 	}
 	if s, ok := x.(starlark.String); ok && !isASCII(string(s)) {
-		r := []rune(string(s))
 		i, err := starlark.AsInt32(y)
 		if err != nil {
 			return nil, fmt.Errorf("TypeError: string indices must be integers, not '%s'", pyTypeName(y))
 		}
+		n := utf8.RuneCountInString(string(s))
 		if i < 0 {
-			i += len(r)
+			i += n
 		}
-		if i < 0 || i >= len(r) {
+		if i < 0 || i >= n {
 			return nil, fmt.Errorf("IndexError: string index out of range")
 		}
-		return starlark.String(string(r[i])), nil
+		var c rune
+		eachSliceRune(string(s), n, i, i+1, 1, func(r rune) { c = r })
+		return starlark.String(string(c)), nil
 	}
 	switch c := x.(type) {
 	case *starlark.Dict:
@@ -295,49 +297,76 @@ func pySliceBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.
 		return nil, fmt.Errorf("%s: want 4 arguments", pySliceName)
 	}
 	x := args[0]
+	if s, ok := x.(starlark.String); ok && !isASCII(string(s)) {
+		return runeSlice(thread, string(s), args[1], args[2], args[3])
+	}
 	sliceable, ok := x.(starlark.Sliceable)
 	if !ok {
 		return nil, fmt.Errorf("invalid slice operand %s", x.Type())
-	}
-	if s, ok := x.(starlark.String); ok && !isASCII(string(s)) {
-		sliceable = runeSeq([]rune(string(s)))
 	}
 	start, end, step, err := sliceIndices(args[1], args[2], args[3], sliceable.Len())
 	if err != nil {
 		return nil, err
 	}
-	if err := sliceCheck(thread, x, sliceable.Len(), start, end, step); err != nil {
+	if err := sliceCheck(thread, x, start, end, step); err != nil {
 		return nil, err
 	}
 	return sliceable.Slice(start, end, step), nil
 }
 
-// runeSeq is a string's characters, for slicing.
-type runeSeq []rune
-
-func (r runeSeq) Len() int { return len(r) }
-func (r runeSeq) Slice(start, end, step int) starlark.Value {
+// runeSlice is s[lo:hi:step] for a non-ASCII s, by characters (a bad
+// byte is one, and becomes U+FFFD), as a new string. It is checked at
+// its real size (#952 review r952e M4), and walks s rather than making
+// a []rune of it (4 bytes a character, which was not counted).
+func runeSlice(thread *starlark.Thread, s string, lo, hi, step starlark.Value) (starlark.Value, error) {
+	n := utf8.RuneCountInString(s)
+	start, end, st, err := sliceIndices(lo, hi, step, n)
+	if err != nil {
+		return nil, err
+	}
+	var size int
+	eachSliceRune(s, n, start, end, st, func(r rune) { size += utf8.RuneLen(r) })
+	if memOn(thread) {
+		if err := memCheck(thread, int64(size), func() string { return "a slice of a str" }); err != nil {
+			return nil, err
+		}
+	}
 	var b strings.Builder
-	if step == 1 {
-		return starlark.String(string(r[start:end]))
-	}
-	if step > 0 {
-		for i := start; i < end; i += step {
-			b.WriteRune(r[i])
-		}
-	} else {
-		for i := start; i > end; i += step {
-			b.WriteRune(r[i])
-		}
-	}
-	return starlark.String(b.String())
+	b.Grow(size)
+	eachSliceRune(s, n, start, end, st, func(r rune) { b.WriteRune(r) })
+	return starlark.String(b.String()), nil
 }
-func (r runeSeq) Index(i int) starlark.Value { return starlark.String(string(r[i])) }
-func (runeSeq) String() string               { return "runes" }
-func (runeSeq) Type() string                 { return "string" }
-func (runeSeq) Freeze()                      {}
-func (runeSeq) Truth() starlark.Bool         { return true }
-func (runeSeq) Hash() (uint32, error)        { return 0, fmt.Errorf("unhashable") }
+
+// eachSliceRune calls f with each character of s[start:end:step] (as
+// Slice takes them; n is s's character count), in order. A bad byte is
+// one character, utf8.RuneError, as []rune(s) has it.
+func eachSliceRune(s string, n, start, end, step int, f func(rune)) {
+	if step > 0 {
+		i := 0
+		for _, r := range s {
+			if i >= end {
+				return
+			}
+			if i >= start && (i-start)%step == 0 {
+				f(r)
+			}
+			i++
+		}
+		return
+	}
+	i := n
+	for j := len(s); j > 0; {
+		r, w := utf8.DecodeLastRuneInString(s[:j])
+		j -= w
+		i--
+		if i <= end {
+			return
+		}
+		if i <= start && (start-i)%(-step) == 0 {
+			f(r)
+		}
+	}
+}
 
 // sliceIndices are Python's (and Starlark's) slice indices of lo:hi:step
 // over n items, as Slice takes them.

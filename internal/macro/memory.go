@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/roc-ops/gottp/internal/memlimit"
 	"go.starlark.net/starlark"
@@ -182,14 +183,63 @@ func memResult(thread *starlark.Thread, x starlark.Value, name string, r starlar
 	if name == "codepoints" {
 		unit = boxedSize
 	}
-	return sizedIter{it, int64(len(s)), unit}
+	// Items are characters, not bytes (#952 review r952e M4: a CJK
+	// string's 3 bytes a character counted 3 items).
+	return sizedIter{it, int64(utf8.RuneCountInString(string(s))), int64(len(s)), unit}
+}
+
+// caseSize is the bytes s.name() makes for a non-ASCII s (name is
+// upper, lower, title or capitalize), and whether it is a new string:
+// upper() and lower() give s itself when no character changes (Go's
+// strings.Map), and a bad byte becomes U+FFFD's 3 bytes. title() and
+// capitalize() take the larger of a character's title and lower case.
+// A result longer than the buffer the method starts with (len(s), or
+// len(s)+4 for strings.Map) grows it by doubling, so counts twice.
+func caseSize(s, name string) (int64, bool) {
+	var size int64
+	changed := name == "title" || name == "capitalize"
+	for i := 0; i < len(s); {
+		c, w := utf8.DecodeRuneInString(s[i:])
+		i += w
+		if c == utf8.RuneError && w == 1 {
+			changed = true
+			size += 3
+			continue
+		}
+		var r rune
+		switch name {
+		case "upper":
+			r = unicode.ToUpper(c)
+		case "lower":
+			r = unicode.ToLower(c)
+		default:
+			r = unicode.ToTitle(c)
+			if l := unicode.ToLower(c); utf8.RuneLen(l) > utf8.RuneLen(r) {
+				r = l
+			}
+		}
+		if r != c {
+			changed = true
+		}
+		size += int64(utf8.RuneLen(r))
+	}
+	start := int64(len(s))
+	if !(name == "title" || name == "capitalize") {
+		start += utf8.UTFMax
+	}
+	if size > start {
+		size *= 2
+	} else {
+		size = start
+	}
+	return size, changed
 }
 
 // sizedIter is an iterator, with the most items it gives (lenOf): it
 // is the iterator in all else.
 type sizedIter struct {
 	starlark.Iterable
-	n, unit int64
+	n, text, unit int64 // items, the string's bytes, bytes an item takes
 }
 
 // boxedSize is the bytes a list's or tuple's item takes when it is a
@@ -505,7 +555,14 @@ func memMethodCheck(thread *starlark.Thread, x starlark.Value, name string, rest
 		n := int64(len(s))
 		switch {
 		case !isASCII(string(s)):
-			n += n / 2 // a letter's other case may take more bytes
+			// Its real size, from each character's case (#952 review
+			// r952e M4): é stays 2 bytes, and a lower() of a lower-case
+			// s is s itself.
+			var changed bool
+			n, changed = caseSize(string(s), name)
+			if !changed {
+				return nil
+			}
 		case name == "upper" && !strings.ContainsAny(string(s), "abcdefghijklmnopqrstuvwxyz"),
 			name == "lower" && !strings.ContainsAny(string(s), "ABCDEFGHIJKLMNOPQRSTUVWXYZ"):
 			return nil
@@ -574,7 +631,7 @@ func memMethodCheck(thread *starlark.Thread, x starlark.Value, name string, rest
 		}
 		if it, ok := rest[0].(sizedIter); ok {
 			// A string's codepoints: its text, and a sep between each.
-			size := it.n + sat(max(it.n-1, 0), int64(len(sep)))
+			size := it.text + sat(max(it.n-1, 0), int64(len(sep)))
 			return memCheck(thread, size, func() string { return fmt.Sprintf("str.join of %d characters", it.n) })
 		}
 		seq, ok := rest[0].(starlark.Indexable)
@@ -666,6 +723,18 @@ func ctorCheck(thread *starlark.Thread, pyName string, args starlark.Tuple, nkw 
 	case "str", "bytes":
 		if _, ok := args[0].(starlark.String); ok && pyName == "str" {
 			return nil // str(s) is s
+		}
+		if pyName == "bytes" {
+			// bytes(s) of valid UTF-8, and bytes(b), are s or b itself
+			// (#952 review r952e).
+			switch x := args[0].(type) {
+			case starlark.Bytes:
+				return nil
+			case starlark.String:
+				if utf8.ValidString(string(x)) {
+					return nil
+				}
+			}
 		}
 		if n := reprSize(args[0], 1<<62); n > 0 {
 			switch args[0].(type) {
@@ -871,12 +940,11 @@ func setOpCheck(thread *starlark.Thread, op syntax.Token, a, b starlark.Value) e
 	return memCheck(thread, sat(n, entrySize), func() string { return fmt.Sprintf("%s %s %s", typeWord(a), op, typeWord(b)) })
 }
 
-// sliceCheck checks the size of x[start:end:step] (as Slice takes them,
-// over n items) before it is made (#952 review r952d M2): a list's slice
-// is a copy, and so is a string's, bytes' or tuple's with a step other
-// than 1 (with 1, it is a part of x), and a non-ASCII string's, which is
-// sliced by characters.
-func sliceCheck(thread *starlark.Thread, x starlark.Value, n, start, end, step int) error {
+// sliceCheck checks the size of x[start:end:step] (as Slice takes them)
+// before it is made (#952 review r952d M2): a list's slice is a copy,
+// and so is an ASCII string's, bytes' or tuple's with a step other than
+// 1 (with 1, it is a part of x). runeSlice checks a non-ASCII string's.
+func sliceCheck(thread *starlark.Thread, x starlark.Value, start, end, step int) error {
 	if !memOn(thread) {
 		return nil
 	}
@@ -887,7 +955,7 @@ func sliceCheck(thread *starlark.Thread, x starlark.Value, n, start, end, step i
 		count = int64((start - end - step - 1) / -step)
 	}
 	var size int64
-	switch v := x.(type) {
+	switch x.(type) {
 	case *starlark.List:
 		size = sat(count, elemSize)
 	case starlark.Tuple:
@@ -899,11 +967,9 @@ func sliceCheck(thread *starlark.Thread, x starlark.Value, n, start, end, step i
 			size = count
 		}
 	case starlark.String:
-		if n < len(v) {
-			// Characters: as many bytes as the most a character of v
-			// takes on average.
-			size = sat(count, int64((len(v)+n-1)/max(n, 1)))
-		} else if step != 1 {
+		// ASCII (runeSlice checks the rest): s itself's bytes, shared
+		// when step is 1.
+		if step != 1 {
 			size = count
 		}
 	}

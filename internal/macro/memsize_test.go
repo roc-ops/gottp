@@ -2,6 +2,7 @@ package macro
 
 import (
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -24,44 +25,98 @@ func liveHeap() int64 {
 // meter with a budget of 0.75 times it (past the live heap) fails the
 // check, and one of 1.35 times it passes.
 func TestMemChargeNearSize(t *testing.T) {
+	method := func(name string) func(*starlark.Thread, starlark.StringDict) error {
+		return func(th *starlark.Thread, g starlark.StringDict) error {
+			return memMethodCheck(th, g["a"], name, nil, 0)
+		}
+	}
+	// A non-ASCII string's slice, made by runeSlice as a macro's x[i:j:k]
+	// is (plain Starlark slices bytes).
+	slice := func(lo, hi, step starlark.Value) func(*starlark.Thread, starlark.StringDict) (starlark.Value, error) {
+		return func(th *starlark.Thread, g starlark.StringDict) (starlark.Value, error) {
+			return runeSlice(th, string(g["a"].(starlark.String)), lo, hi, step)
+		}
+	}
+	checked := func(make func(*starlark.Thread, starlark.StringDict) (starlark.Value, error)) func(*starlark.Thread, starlark.StringDict) error {
+		return func(th *starlark.Thread, g starlark.StringDict) error {
+			v, err := make(th, g)
+			runtime.KeepAlive(v)
+			return err
+		}
+	}
+	codepoints := func(name string, sep starlark.Value) func(*starlark.Thread, starlark.StringDict) error {
+		return func(th *starlark.Thread, g starlark.StringDict) error {
+			it := memResult(th, g["a"], name, g["e"])
+			if sep != nil {
+				return memMethodCheck(th, sep, "join", starlark.Tuple{it}, 0)
+			}
+			return ctorCheck(th, "list", starlark.Tuple{it}, 0)
+		}
+	}
+	none, one, two, back := starlark.None, starlark.MakeInt(1), starlark.MakeInt(2), starlark.MakeInt(-1)
 	for _, tc := range []struct {
 		name, setup, expr string
 		check             func(*starlark.Thread, starlark.StringDict) error
+		// make makes the value, when expr can't (a slice by characters).
+		make func(*starlark.Thread, starlark.StringDict) (starlark.Value, error)
 	}{
 		{"dict(d) 1000000", "d = {i: i for i in range(1000000)}", "dict(d)", func(th *starlark.Thread, g starlark.StringDict) error {
 			return ctorCheck(th, "dict", starlark.Tuple{g["d"]}, 0)
-		}},
+		}, nil},
 		{"dict(d) 100000", "d = {i: i for i in range(100000)}", "dict(d)", func(th *starlark.Thread, g starlark.StringDict) error {
 			return ctorCheck(th, "dict", starlark.Tuple{g["d"]}, 0)
-		}},
+		}, nil},
 		{"set(l) 1000000", "l = list(range(1000000))", "set(l)", func(th *starlark.Thread, g starlark.StringDict) error {
 			return ctorCheck(th, "set", starlark.Tuple{g["l"]}, 0)
-		}},
+		}, nil},
 		{"list(a.elems())", "a = 'x' * 1000000\ne = a.elems()", "list(e)", func(th *starlark.Thread, g starlark.StringDict) error {
 			return ctorCheck(th, "list", starlark.Tuple{g["e"]}, 0)
-		}},
+		}, nil},
 		{"list(a.codepoints())", "a = 'x' * 1000000\ne = a.codepoints()", "list(e)", func(th *starlark.Thread, g starlark.StringDict) error {
 			it := memResult(th, g["a"], "codepoints", g["e"])
 			return ctorCheck(th, "list", starlark.Tuple{it}, 0)
-		}},
+		}, nil},
 		{"list(l)", "l = list(range(1000000))", "list(l)", func(th *starlark.Thread, g starlark.StringDict) error {
 			return ctorCheck(th, "list", starlark.Tuple{g["l"]}, 0)
-		}},
+		}, nil},
 		{"d.items()", "d = {i: i for i in range(1000000)}", "d.items()", func(th *starlark.Thread, g starlark.StringDict) error {
 			return memMethodCheck(th, g["d"], "items", nil, 0)
-		}},
+		}, nil},
 		{"s.union([])", "s = set(range(1000000))", "s.union([])", func(th *starlark.Thread, g starlark.StringDict) error {
 			return memMethodCheck(th, g["s"], "union", starlark.Tuple{starlark.NewList(nil)}, 0)
-		}},
+		}, nil},
+		// Non-ASCII text at its real size (#952 review r952e M4).
+		{"é upper", "a = 'é' * 3000000", "a.upper()", method("upper"), nil},
+		{"É lower", "a = 'É' * 3000000", "a.lower()", method("lower"), nil},
+		{"éa ascii+uni upper", "a = 'a' * 6000000 + 'é'", "a.upper()", method("upper"), nil},
+		{"é b title", "a = 'é b ' * 1000000", "a.title()", method("title"), nil},
+		{"é capitalize", "a = 'é' * 3000000", "a.capitalize()", method("capitalize"), nil},
+		{"list(cjk.codepoints())", "a = '中' * 1000000\ne = a.codepoints()", "list(e)", codepoints("codepoints", nil), nil},
+		{"list(cjk.codepoint_ords())", "a = '中' * 1000000\ne = a.codepoint_ords()", "list(e)", codepoints("codepoint_ords", nil), nil},
+		{"'-'.join(cjk.codepoints())", "a = '中' * 3000000\ne = a.codepoints()", "'-'.join(e)", codepoints("codepoints", starlark.String("-")), nil},
+		{"é[1:]", "a = 'é' * 3000000", "", checked(slice(one, none, none)), slice(one, none, none)},
+		{"é[::-1]", "a = 'é' * 3000000", "", checked(slice(none, none, back)), slice(none, none, back)},
+		{"cjk[1:]", "a = '中' * 3000000", "", checked(slice(one, none, none)), slice(one, none, none)},
+		{"cjk[::2]", "a = '中' * 3000000", "", checked(slice(none, none, two)), slice(none, none, two)},
+		{"cjk+ascii[::-1]", "a = '中a' * 2000000", "", checked(slice(none, none, back)), slice(none, none, back)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			th := &starlark.Thread{}
-			g, err := starlark.ExecFileOptions(fileOptions, th, "x.star", tc.setup+"\ndef f(): return "+tc.expr, nil)
+			expr := tc.expr
+			if expr == "" {
+				expr = "None"
+			}
+			g, err := starlark.ExecFileOptions(fileOptions, th, "x.star", tc.setup+"\ndef f(): return "+expr, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			before := liveHeap()
-			v, err := starlark.Call(th, g["f"], nil, nil)
+			var v starlark.Value
+			if tc.make != nil {
+				v, err = tc.make(th, g)
+			} else {
+				v, err = starlark.Call(th, g["f"], nil, nil)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -93,16 +148,36 @@ func TestMemChargeNearSize(t *testing.T) {
 
 // The same for the JavaScript built-ins' charges.
 func TestJSMemChargeNearSize(t *testing.T) {
+	if raceEnabled {
+		// Its sizes don't depend on the race detector, which makes its
+		// 300k-item JavaScript values take about 15 minutes (#952 r952e).
+		t.Skip("unit sizes; runs without -race")
+	}
 	const setup = "var N = 300000; var a = []; for (var i = 0; i < N; i++) a.push(i);" +
 		" var pairs = a.map(function (i) { return [i, i]; }); var o = {}; for (var i = 0; i < N; i++) o['k' + i] = i;" +
-		" var m = new Map(pairs); var js = JSON.stringify(o); var ja = JSON.stringify(a); var keep;"
+		" var m = new Map(pairs); var st = new Set(a); var js = JSON.stringify(o); var ja = JSON.stringify(a); var keep;" +
+		// JSON whose strings hold commas and colons (#952 review r952e M2).
+		" var jc = JSON.stringify('a,'.repeat(3000000));" +
+		" var jt = JSON.stringify(a.map(function () { return '12:34:56 up 3 days, 4:05, 2 users'; }));" +
+		" var jm = JSON.stringify(a.map(function (i) { return '00:00:5e:00:' + (i >> 8 & 255).toString(16) + ':' + (i & 255).toString(16); }));" +
+		// Text that isn't ASCII (#952 review r952e M4).
+		" var nf = '\\u00e9x'.repeat(1000000); var lat = '\\u00e9a'.repeat(1000000); var cjk = '\\u4e2d'.repeat(1000000);"
 	// These iterate an array, which first asks that its spread (640
 	// bytes an item, growth's garbage included) fits: more than half
 	// again their size leaves, so only the undercount is tested (#959).
 	iterated := map[string]bool{"new Map(pairs)": true, "new Set(a)": true, "Object.fromEntries(pairs)": true}
+	// A Set's spread is counted a batch at a time as its iterator makes
+	// it, so an undercount of it passes by the eighth of the budget a
+	// rebase allows, which is more than it: only the overcount is tested.
+	batched := map[string]bool{"[...st]": true}
 	for _, expr := range []string{
 		"new Map(pairs)", "new Set(a)", "Object.fromEntries(pairs)", "Object.assign({}, o)",
 		"Object.keys(o)", "Object.entries(o)", "[...m]", "JSON.parse(js)", "JSON.parse(ja)",
+		// A Map's or Set's: its new copy, not its iteration (#952 review r952e M1).
+		"new Map(m)", "new Set(st)", "Object.fromEntries(m)", "Array.from(m)", "[...st]",
+		"JSON.parse(jc)", "JSON.parse(jt)", "JSON.parse(jm)",
+		"nf.normalize('NFD')", "nf.normalize('NFKD')", "nf.normalize()",
+		"encodeURIComponent(lat)", "encodeURI(lat)", "escape(lat)", "encodeURIComponent(cjk)", "escape(cjk)",
 	} {
 		t.Run(expr, func(t *testing.T) {
 			vm := goja.New()
@@ -131,7 +206,7 @@ func TestJSMemChargeNearSize(t *testing.T) {
 					t.Fatal(err)
 				}
 				_, err := vm.RunString("keep = " + expr)
-				if f < 1 && err == nil {
+				if f < 1 && err == nil && !batched[expr] {
 					t.Errorf("budget %.2f of its %d bytes: passed, want an undercount to fail", f, size)
 				}
 				if f > 1 && err != nil && !iterated[expr] {
@@ -144,22 +219,106 @@ func TestJSMemChargeNearSize(t *testing.T) {
 	}
 }
 
-// textWidth and textCount read a goja string as the regexps they
-// replace did (#952 CI: a regexp walk of a long string was most of a
-// Sandbox call's time): 1 for all ASCII, else 2, and a char's count.
+// Iterating a Map or Set keeps nothing, so it fails no budget (#952
+// review r952e M1): a for-of loop over a Map far bigger, item by item,
+// than what is left passes, but a spread of it, which keeps every item,
+// fails.
+func TestJSMapIterationKeepsNothing(t *testing.T) {
+	const setup = "var m = new Map(); var st = new Set(); for (var i = 0; i < 500000; i++) { m.set(i, i); st.add(i); } var keep;"
+	for _, tc := range []struct {
+		expr string
+		pass bool
+	}{
+		{"var n = 0; for (var e of m) n++; n", true},
+		{"var n = 0; for (var e of m.keys()) n++; for (var e of m.values()) n++; for (var e of m.entries()) n++; n", true},
+		{"var n = 0; m.forEach(function () { n++; }); n", true},
+		{"var n = 0; for (var e of st) n++; for (var e of st.entries()) n++; n", true},
+		{"keep = [...m]", false},
+		{"keep = Array.from(m)", false},
+		{"keep = [...st.entries()]", false},
+	} {
+		t.Run(tc.expr, func(t *testing.T) {
+			vm := goja.New()
+			if _, err := vm.RunString(setup); err != nil {
+				t.Fatal(err)
+			}
+			alloc := liveHeap() + 16<<20
+			m := memlimit.Start(alloc, 0, nil)
+			if err := jsMemoryChecks(vm, m, "m"); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Check(alloc-1, func() string { return "fill" }); err != nil {
+				t.Fatal(err)
+			}
+			_, err := vm.RunString(tc.expr)
+			if tc.pass && err != nil {
+				t.Errorf("%v, want it to pass", err)
+			}
+			if !tc.pass && err == nil {
+				t.Errorf("passed, want it to fail")
+			}
+			runtime.KeepAlive(vm)
+		})
+	}
+}
+
+// A non-ASCII string's lower() when it is all lower case is the string
+// itself (Go's strings.Map), so it makes nothing to check (#952 review
+// r952e M4); caseSize sizes the rest by their characters.
+func TestCaseSize(t *testing.T) {
+	for _, tc := range []struct {
+		s, name string
+		size    int64
+		changed bool
+	}{
+		{"é" + "abc", "lower", 5 + 4, false},
+		{"é" + "abc", "upper", 5 + 4, true},
+		{"É", "lower", 2 + 4, true},
+		{"中", "upper", 3 + 4, false},
+		{"\xff", "lower", 1 + 4, true}, // a bad byte: U+FFFD's 3 bytes, in len+4
+		{"ǆ", "title", 2, true},
+		{"ⱥ", "upper", 3 + 4, true},      // U+2C65 (3 bytes) is U+023A (2) in upper case
+		{"ȿȿȿȿȿ", "upper", 2 * 15, true}, // U+023F (2 bytes) is U+2C7E (3): past len+4
+	} {
+		size, changed := caseSize(tc.s, tc.name)
+		if size != tc.size || changed != tc.changed {
+			t.Errorf("caseSize(%q, %s) = %d, %v, want %d, %v", tc.s, tc.name, size, changed, tc.size, tc.changed)
+		}
+	}
+	th := &starlark.Thread{}
+	m := memlimit.Start(liveHeap()+1<<20, 0, nil)
+	setMemory(th, m, "m")
+	defer setMemory(th, nil, "")
+	if err := memMethodCheck(th, starlark.String(strings.Repeat("é", 3000000)), "lower", nil, 0); err != nil {
+		t.Errorf("lower() of a lower-case string: %v, want nothing checked", err)
+	}
+	if err := ctorCheck(th, "bytes", starlark.Tuple{starlark.String(strings.Repeat("é", 3000000))}, 0); err != nil {
+		t.Errorf("bytes() of a str: %v, want nothing checked (it is the str's text)", err)
+	}
+}
+
+// textWidth reads a goja string as the regexp it replaces did (#952 CI:
+// a regexp walk of a long string was most of a Sandbox call's time): 1
+// for all ASCII, else 2. jsonMarks counts a JSON text's commas and
+// colons outside its strings only (#952 review r952e M2): a string's
+// count nothing.
 func TestJSTextScan(t *testing.T) {
 	vm := goja.New()
 	for _, tc := range []struct {
-		src           string
-		width, commas int64
+		src                         string
+		width, commas, colons, strs int64
 	}{
-		{`""`, 1, 0},
-		{`"a,b,,c"`, 1, 3},
-		{`"é,a"`, 2, 1},
-		{`"é".slice(1) + ",,"`, 1, 2},
-		{`"aĀ".slice(0, 1)`, 1, 0},
-		{`"x".repeat(100000) + "￿"`, 2, 0},
-		{`12345`, 1, 0},
+		{`""`, 1, 0, 0, 0},
+		{`"a,b,,c"`, 1, 3, 0, 0},
+		{`"é,a"`, 2, 1, 0, 0},
+		{`"é".slice(1) + ",,"`, 1, 2, 0, 0},
+		{`"aĀ".slice(0, 1)`, 1, 0, 0, 0},
+		{`"x".repeat(100000) + "\uffff"`, 2, 0, 0, 0},
+		{`12345`, 1, 0, 0, 0},
+		{`'{"a": 1, "b": [2, 3]}'`, 1, 2, 2, 2},
+		{`'["a,b", "c:d", "e\\"f,", "g\\\\", 1]'`, 1, 4, 0, 4},
+		{`'{"é,": "x:y", "k": "\\u00e9,"}'`, 2, 1, 2, 4},
+		{`JSON.stringify("a,".repeat(1000))`, 1, 0, 0, 1},
 	} {
 		v, err := vm.RunString(tc.src)
 		if err != nil {
@@ -168,8 +327,46 @@ func TestJSTextScan(t *testing.T) {
 		if w := textWidth(v); w != tc.width {
 			t.Errorf("width of %s = %d, want %d", tc.src, w, tc.width)
 		}
-		if c := textCount(v, ','); c != tc.commas {
-			t.Errorf("commas of %s = %d, want %d", tc.src, c, tc.commas)
+		if got, want := jsonMarks(v), (tc.commas+1)*24+tc.colons*88+(tc.strs-tc.colons)*24; got != want {
+			t.Errorf("jsonMarks of %s = %d, want %d (%d commas, %d colons, %d strings)", tc.src, got, want, tc.commas, tc.colons, tc.strs)
+		}
+	}
+}
+
+// runeSlice walks s for x[i:j:k] by characters, as []rune(s) sliced did
+// before it (#952 review r952e M4), bad bytes and all.
+func TestRuneSliceMatchesRunes(t *testing.T) {
+	idx := []starlark.Value{starlark.None, starlark.MakeInt(0), starlark.MakeInt(1), starlark.MakeInt(-1),
+		starlark.MakeInt(-3), starlark.MakeInt(2), starlark.MakeInt(5), starlark.MakeInt(100)}
+	steps := []starlark.Value{starlark.None, starlark.MakeInt(1), starlark.MakeInt(2), starlark.MakeInt(-1), starlark.MakeInt(-2), starlark.MakeInt(3)}
+	for _, s := range []string{"é", "aé中b", "中\xe4\xb8a\xffé", "\xe4中\xe4", "ab\xc3", "日本語のテキスト"} {
+		r := []rune(s)
+		for _, lo := range idx {
+			for _, hi := range idx {
+				for _, step := range steps {
+					got, err := runeSlice(nil, s, lo, hi, step)
+					if err != nil {
+						t.Fatal(err)
+					}
+					start, end, st, err := sliceIndices(lo, hi, step, len(r))
+					if err != nil {
+						t.Fatal(err)
+					}
+					var want []rune
+					if st > 0 {
+						for i := start; i < end; i += st {
+							want = append(want, r[i])
+						}
+					} else {
+						for i := start; i > end; i += st {
+							want = append(want, r[i])
+						}
+					}
+					if string(got.(starlark.String)) != string(want) {
+						t.Errorf("%q[%v:%v:%v] = %q, want %q", s, lo, hi, step, got, string(want))
+					}
+				}
+			}
 		}
 	}
 }

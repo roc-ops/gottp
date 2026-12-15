@@ -161,11 +161,6 @@ type ParseShared struct {
 	deadline time.Time
 	left     time.Duration
 	paused   int
-
-	// meter is the parse's ParseAlloc and ParseMemory (#929): with a
-	// ParseMemory it cancels the context with a memlimit.Error once the
-	// parse has gone over it.
-	meter *memlimit.Meter
 }
 
 // NewParseShared returns a new ParseShared.
@@ -182,7 +177,7 @@ func (s *ParseShared) Release() {
 		s.timer.Stop()
 	}
 	s.mu.Unlock()
-	s.meter.Stop()
+	s.budget.Meter().Stop()
 	s.budget.Release()
 	if s.cancel != nil {
 		s.cancel(nil)
@@ -205,17 +200,21 @@ func (s *ParseShared) init(ctx context.Context, l macro.Limits) {
 		}
 		// The parse's memory (#929): its ParseAlloc budget, and with a
 		// ParseMemory a Meter that watches the heap and cancels the
-		// parse's context when it goes over.
-		cancel := s.cancel
-		s.meter = memlimit.Start(l.ParseAlloc, l.ParseMemory, func(err error) { cancel(err) })
-		s.budget = macro.NewParseBudget(ctx, l.ParseSteps, s.meter)
+		// parse's context when it goes over. The budget holds it, so a
+		// parse without either costs nothing more.
+		var meter *memlimit.Meter
+		if l.ParseAlloc > 0 || l.ParseMemory > 0 {
+			cancel := s.cancel
+			meter = memlimit.Start(l.ParseAlloc, l.ParseMemory, func(err error) { cancel(err) })
+		}
+		s.budget = macro.NewParseBudget(ctx, l.ParseSteps, meter)
 	})
 }
 
 // pause stops the ParseTimeout clock and the ParseMemory Meter until
 // resume; pauses nest. On nil, or without either limit, it does nothing.
 func (s *ParseShared) pause() {
-	if s == nil || (s.timer == nil && s.meter == nil) {
+	if s == nil || (s.timer == nil && s.budget.Meter() == nil) {
 		return
 	}
 	s.mu.Lock()
@@ -224,7 +223,7 @@ func (s *ParseShared) pause() {
 	if s.paused > 1 {
 		return
 	}
-	s.meter.Pause()
+	s.budget.Meter().Pause()
 	s.left = 0
 	if s.timer == nil {
 		return
@@ -238,7 +237,7 @@ func (s *ParseShared) pause() {
 
 // resume starts the clock pause stopped again, with the time that was left.
 func (s *ParseShared) resume() {
-	if s == nil || (s.timer == nil && s.meter == nil) {
+	if s == nil || (s.timer == nil && s.budget.Meter() == nil) {
 		return
 	}
 	s.mu.Lock()
@@ -247,7 +246,7 @@ func (s *ParseShared) resume() {
 	if s.paused > 0 {
 		return
 	}
-	s.meter.Resume()
+	s.budget.Meter().Resume()
 	if s.timer == nil || s.left <= 0 {
 		return
 	}

@@ -3,7 +3,6 @@ package macro
 import (
 	"fmt"
 	"reflect"
-	"strings"
 	"sync"
 
 	"github.com/dop251/goja"
@@ -25,7 +24,7 @@ import (
 // made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (check, fits, made, width, count) {
+const jsMemPrelude = `(function (check, fits, made, width, marks, encoded) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
@@ -43,7 +42,8 @@ const jsMemPrelude = `(function (check, fits, made, width, count) {
 		ownSymbols = Object.getOwnPropertySymbols,
 		reSource = Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get,
 		reFlags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags").get,
-		symIterator = Symbol.iterator, symReplace = Symbol.replace, symSplit = Symbol.split;
+		symIterator = Symbol.iterator, symReplace = Symbol.replace, symSplit = Symbol.split,
+		call = Function.prototype.call, bind = Function.prototype.bind;
 	function define(obj, name, f) {
 		defineProperty(obj, name, { value: f, writable: true, configurable: true, enumerable: false });
 	}
@@ -408,17 +408,49 @@ const jsMemPrelude = `(function (check, fits, made, width, count) {
 	wrap(A, "Array.prototype.", "entries", items(2 * spread), true, items(spread));
 	// [...s]: a string of one char for each (measured: 43 bytes).
 	wrap(S, "String.prototype.", symIterator, function (s) { return Str(s).length * spread; }, true, function (s) { return Str(s).length * 3 * elem; });
-	// A Map's or a Set's: its items, or [key, value] pairs (an array
-	// each: measured 640 bytes).
-	[Map.prototype, Set.prototype].forEach(function (P) {
-		var owner = P === Map.prototype ? "Map.prototype." : "Set.prototype.";
-		function count(unit) { return function (o) { var n = 0; try { n = mmax(num(o.size, 0), 0); } catch (e) {} return n * unit; }; }
-		var pairs = P === Map.prototype ? spread : elem;
-		var it = wrap(P, owner, P === Map.prototype ? "entries" : "values", count(pairs), false);
-		if (it) define(P, symIterator, it);
-		if (P === Map.prototype) { wrap(P, owner, "keys", count(elem), false); wrap(P, owner, "values", count(elem), false); }
-		else { wrap(P, owner, "keys", count(elem), false); wrap(P, owner, "entries", count(spread), false); }
-	});
+	// A Map's or a Set's iterator: its items, or [key, value] pairs (an
+	// array each: measured 640 bytes). A for-of loop keeps none of them
+	// and a spread keeps all, so each is counted as next makes it, a
+	// batch at a time: what a loop drops is garbage the rebase finds,
+	// and what a spread keeps fails once it is more than is left (#952
+	// review r952e M1). An iterator's unit is set when it is made.
+	(function () {
+		var units = new WeakMap(), wmGet = WeakMap.prototype.get, wmSet = WeakMap.prototype.set, pending = 0;
+		[Map.prototype, Set.prototype].forEach(function (P) {
+			var owner = P === Map.prototype ? "Map.prototype." : "Set.prototype.";
+			var I = getProto(apply(P.entries, P === Map.prototype ? new MapC() : new Set(), []));
+			var next = I.next;
+			if (typeof next !== "function") return;
+			// No arguments object or array a call: this runs for every item.
+			var callNext = apply(bind, call, [next]), last, lastUnit;
+			define(I, "next", named("next", function () {
+				var r = callNext(this);
+				if (this !== last) { last = this; lastUnit = apply(wmGet, units, [this]); }
+				var u = lastUnit;
+				if (u !== undefined && !r.done) {
+					pending += u;
+					if (pending >= small) { var n = pending; pending = 0; check(n, owner + "@@iterator"); }
+				}
+				return r;
+			}));
+			function tag(name, unit) {
+				var orig = P[name];
+				if (typeof orig !== "function") return;
+				var f = named(name, function () {
+					var it = apply(orig, this, arguments);
+					apply(wmSet, units, [it, unit]);
+					return it;
+				});
+				define(P, name, f);
+				return f;
+			}
+			var pairs = P === Map.prototype ? spread : elem;
+			var it = tag(P === Map.prototype ? "entries" : "values", pairs);
+			if (it) define(P, symIterator, it);
+			if (P === Map.prototype) { tag("keys", elem); tag("values", elem); }
+			else { tag("keys", elem); tag("entries", spread); }
+		});
+	})();
 	// Function.prototype.apply and Reflect make a list of an array-like's
 	// items ({length: 50000000}), which the function may keep (Array.of).
 	wrap(Function.prototype, "Function.prototype.", "apply", function (f, a) { return len(a[1]) * 2 * grown; }, true, function (f, a) { return len(a[1]) * elem; });
@@ -481,10 +513,15 @@ const jsMemPrelude = `(function (check, fits, made, width, count) {
 	["toUpperCase", "toLowerCase", "toLocaleUpperCase", "toLocaleLowerCase"].forEach(function (name) {
 		counted(S, "String.prototype.", name, function (s) { return text(s, 2); });
 	});
-	// normalize: a decomposed char may be three.
+	// normalize: a composed form is checked before it is made, a
+	// decomposed one (a char may become several) counted from its real
+	// length once it is (#952 review r952e M4: 6 bytes a char was twice
+	// an NFD of "é" text).
+	function decomposed(a) { var f = a[0] === undefined ? "NFC" : Str(a[0]); return f === "NFD" || f === "NFKD"; }
 	counted(S, "String.prototype.", "normalize", function (s, a) {
-		var f = a[0] === undefined ? "NFC" : Str(a[0]);
-		return text(s, f === "NFD" || f === "NFKD" ? 6 : 2);
+		return decomposed(a) ? 0 : text(s, 2);
+	}, function (r, s, a) {
+		return decomposed(a) ? text(r, 2) : 0;
 	});
 	// A part of a string that isn't ASCII is a copy (an ASCII string's
 	// shares its text): counted when it is at least an eighth of s, so
@@ -498,22 +535,19 @@ const jsMemPrelude = `(function (check, fits, made, width, count) {
 			return 8 * l >= s.length && chars(s) === 2 ? l : 0;
 		});
 	});
-	// The %-escapes: an encoded ASCII char is 3 chars (escape's too), and
-	// one that isn't is up to 9 (escape's 6), counted with the built-in
-	// replace dropping the chars that stay as they are.
-	function escaped(keepRe, wide) {
-		return function (r, a) {
-			var s = Str(a[0]), l = s.length;
-			if (l * wide < small) return 0;
-			var rest = apply(reReplace, keepRe, [s, ""]), k = rest.length;
-			var nk = k === 0 ? 0 : apply(reReplace, /[\x00-\x7f]+/g, [rest, ""]).length;
-			return (l - k) + (k - nk) * 3 + nk * wide;
+	// The %-escapes: the result's exact length (ASCII, a byte a char),
+	// from a walk in Go (#952 review r952e M4): a kept char is 1, an
+	// encoded one 3 for each of its UTF-8 bytes (escape's: 3 up to
+	// U+00FF, else 6).
+	function escaped(kind, wide) {
+		return function (o, a) {
+			var s = Str(a[0]);
+			return s.length * wide < small ? 0 : encoded(s, kind);
 		};
 	}
-	function before(f) { return function (o, a) { return f(null, a); }; }
-	counted(globalThis, "", "encodeURIComponent", before(escaped(/[A-Za-z0-9\-_.!~*'()]+/g, 9)));
-	counted(globalThis, "", "encodeURI", before(escaped(/[A-Za-z0-9\-_.!~*'();\/?:@&=+$,#]+/g, 9)));
-	counted(globalThis, "", "escape", before(escaped(/[A-Za-z0-9@*_+\-.\/]+/g, 6)));
+	counted(globalThis, "", "encodeURIComponent", escaped(0, 9));
+	counted(globalThis, "", "encodeURI", escaped(1, 9));
+	counted(globalThis, "", "escape", escaped(2, 6));
 	// A decoded string's size isn't known until it is made (an escape is
 	// one char or none of a UTF-8 run): counted as soon as it is.
 	["decodeURIComponent", "decodeURI", "unescape"].forEach(function (name) {
@@ -580,15 +614,15 @@ const jsMemPrelude = `(function (check, fits, made, width, count) {
 	})();
 	// JSON.parse: its strings' text, a value for each item (a comma: 24
 	// bytes, a boxed number's 8 with its slot) and a property for each
-	// member (a colon), counted in Go (a regexp over the text costs more
-	// than the parse).
+	// member (a colon), counted in Go outside the text's strings (a
+	// regexp over the text costs more than the parse, and a string's
+	// commas and colons make nothing: #952 review r952e M2).
 	(function () {
 		var orig = JSON.parse;
 		define(JSON, "parse", named("parse", function (t) {
 			var s = Str(t), l = s.length;
 			if (l * 72 >= small) {
-				var commas = count(s, 44), colons = count(s, 58);
-				charge(l * chars(s) + (commas + 1) * 24 + colons * 88, "JSON.parse");
+				charge(l * chars(s) + marks(s), "JSON.parse");
 			}
 			return apply(orig, JSON, arguments);
 		}));
@@ -667,8 +701,9 @@ func jsMemoryChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string) error
 	}
 	_, err = fn(goja.Undefined(), vm.ToValue(checker(m.Check)), vm.ToValue(checker(m.Fits)), vm.ToValue(checker(m.Made)),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(textWidth(call.Argument(0))) }),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsonMarks(call.Argument(0))) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			return vm.ToValue(textCount(call.Argument(0), uint16(call.Argument(1).ToInteger())))
+			return vm.ToValue(escapedLen(call.Argument(0), int(call.Argument(1).ToInteger())))
 		}))
 	return err
 }
@@ -706,17 +741,101 @@ func textWidth(v goja.Value) int64 {
 	return 1
 }
 
-// textCount is how many of v's chars are c (an ASCII char).
-func textCount(v goja.Value, c uint16) int64 {
+// jsonMarks is the bytes JSON.parse of v makes for its items, past
+// their text: 24 for each value (a comma, and the first), 88 for each
+// member (a colon), and 24 for each string that is a value, not a key
+// (its own allocation), counting only the commas and colons outside
+// v's strings.
+func jsonMarks(v goja.Value) int64 {
 	s, text, ascii := jsText(v)
+	var m jsonScan
 	if ascii {
-		return int64(strings.Count(text, string(rune(c))))
-	}
-	var k int64
-	for i, n := 0, s.Length(); i < n; i++ {
-		if s.CharAt(i) == c {
-			k++
+		for i := 0; i < len(text); i++ {
+			m.char(uint16(text[i]))
+		}
+	} else {
+		for i, n := 0, s.Length(); i < n; i++ {
+			m.char(s.CharAt(i))
 		}
 	}
-	return k
+	return (m.commas+1)*24 + m.colons*88 + max(m.strs-m.colons, 0)*24
+}
+
+// jsonScan counts a JSON text's strings, and its commas and colons
+// outside them.
+type jsonScan struct {
+	commas, colons, strs int64
+	in, esc              bool
+}
+
+func (m *jsonScan) char(c uint16) {
+	switch {
+	case m.esc:
+		m.esc = false
+	case m.in:
+		m.esc = c == '\\'
+		m.in = c != '"'
+	case c == '"':
+		m.in = true
+		m.strs++
+	case c == ',':
+		m.commas++
+	case c == ':':
+		m.colons++
+	}
+}
+
+// escapeKeeps are the ASCII chars encodeURIComponent (0), encodeURI (1)
+// and escape (2) leave as they are.
+var escapeKeeps = [3]string{
+	"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()",
+	"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'();/?:@&=+$,#",
+	"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@*_+-./",
+}
+
+// escapedLen is the length of kind's (see escapeKeeps) result for v: a
+// kept char is 1; an encoded one is %XX for each of its UTF-8 bytes (a
+// surrogate pair's 4), or escape's %XX up to U+00FF and %uXXXX above.
+func escapedLen(v goja.Value, kind int) int64 {
+	if kind < 0 || kind >= len(escapeKeeps) {
+		return 0
+	}
+	var keep [128]bool
+	for i := 0; i < len(escapeKeeps[kind]); i++ {
+		keep[escapeKeeps[kind][i]] = true
+	}
+	s, text, ascii := jsText(v)
+	var n int64
+	if ascii {
+		for i := 0; i < len(text); i++ {
+			if c := text[i]; c < 0x80 && keep[c] {
+				n++
+			} else {
+				n += 3
+			}
+		}
+		return n
+	}
+	l := s.Length()
+	for i := 0; i < l; i++ {
+		c := s.CharAt(i)
+		switch {
+		case c < 0x80 && keep[c]:
+			n++
+		case c < 0x80:
+			n += 3
+		case kind == 2 && c < 0x100:
+			n += 3
+		case kind == 2:
+			n += 6
+		case c < 0x800:
+			n += 6
+		case c >= 0xd800 && c < 0xdc00 && i+1 < l && s.CharAt(i+1) >= 0xdc00 && s.CharAt(i+1) < 0xe000:
+			n += 12
+			i++
+		default:
+			n += 9
+		}
+	}
+	return n
 }
