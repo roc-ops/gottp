@@ -272,3 +272,141 @@ for (const [name, text] of [['a title between two tables, a header copy over the
         assert.ok(r.gate1.passed, fail);
     }));
 }
+
+// --- #966 round 3 (review r968b) ---
+
+// A table whose header is indented with eight spaces and its rows with a
+// tab (a header copy among the rows): read right as written. Read by
+// indent width, each line was written both ways, the rows on two
+// template lines whose values were typed by their characters, so a new
+// row ("e24", "Gi0/32") was lost and integers became strings.
+const WIDTH_CASES = {
+    'a two-digit interface column': {
+        samples: [
+            '        Interface  Errors       Peer            Cost\n\t6/14           92\t975006             7\n\t1/15           62\t42\t\t  81\n        Interface  Errors       Peer            Cost\n\t0/16         3500    \t277787\t\t  78\n',
+            '        Interface  Errors       Peer            Cost\n\t6/17\t      209      \t821                7\n\t0/18       948602\t391\t\t   4\n        Interface  Errors       Peer            Cost\n\t1/19        64341      \t38\t\t   6\n\t0/20\t\t3\t923033            57\n',
+        ],
+        unseen: '        Interface  Errors       Peer            Cost\n\t1/21\t\t5\t3                  4\n\t6/22\t     5054\t277203\t\t  54\n        Interface  Errors       Peer            Cost\n\t0/23         1884   \t182187\t\t  98\n\te24        834677   \t165                9\n\t0/25          845\t65746              6\n\t0/26\t    28776   \t634513\t\t  53\n',
+        rows: 6,
+    },
+    'a mode column of lower-case names': {
+        samples: [
+            '        Mode            Cost    Vlan\n\t-0/0/26\t\t886\t  67\n\tnet1/27\t\t279       56\n        Mode            Cost    Vlan\n\txxxxe28\t\t2\t   8\n\txxe29\t\t26        55\n',
+        ],
+        unseen: '        Mode            Cost    Vlan\n\te1/0/30\t\t4\t   2\n\t-0/0/31      \t268        5\n        Mode            Cost    Vlan\n\tGi0/32\t\t829        2\n\txxe33         \t2          2\n\tnet1/34\t\t4          9\n\tnet1/35\t\t3          7\n',
+        rows: 6,
+    },
+    'a duplex column of names led by "xxxx"': {
+        samples: [
+            '        Duplex          Name     Errors   MTU    Flaps\n\txxxxGi0/30\t  97\t 3        4         34\n\txxxxxe-0/0/31    856\t 2392     72\t     3\n        Duplex          Name     Errors   MTU    Flaps\n\txxxxTe1/0/32\t   3     7        7          9\n\txxxxPo6/33       293     695930   62         3\n',
+            '        Duplex          Name     Errors   MTU    Flaps\n\txxxxxxxxxe34      57     412      60        94\n\txxxxxxPo6/35\t 978     99798    1          5\n',
+        ],
+        unseen: '        Duplex          Name     Errors   MTU    Flaps\n\txxxxxxxxe36       51\t 77623\t  8          3\n\txxxxTe1/0/37      69     608      5          3\n        Duplex          Name     Errors   MTU    Flaps\n\txxxxxxPo6/38\t 184     8        136\t    75\n\txxxTe1/0/39\t 807\t 16310    7          9\n\txxxxxxxGi0/40      1     12933    7         99\n\txxxxPo6/41         1     739\t  811       68\n',
+        rows: 6,
+    },
+};
+
+for (const [name, c] of Object.entries(WIDTH_CASES)) {
+    test(`#966 round 3: a space-indented header over tab-indented rows, ${name}: read as written, every new row read, integers kept`, withEngine(async (t, bridge) => {
+        const samples = named(c.samples);
+        const { tpl, r, fail } = await check(bridge, samples);
+        assert.ok(r.gate1.passed, fail);
+        assert.equal(tpl, gc._internal.heuristicBefore(samples), 'the build as written');
+        const recs = await parse(bridge, tpl, c.unseen);
+        assert.equal(recs.length, c.rows, fail);
+        assert.ok(recs.every(x => Object.values(x).filter(v => typeof v === 'number').length >= 2), `integers stay integers\n${JSON.stringify(recs)}\n${fail}`);
+    }));
+}
+
+// The same shape whose rows mix a tab and eight spaces: read by width as one
+// table, as laid out with spaces (the build as written reads the rows of
+// each indent apart, loud), every new row read with its numbers.
+const W_HEAD = '        Port    Status  Speed   Vlan';
+const W_FULL = lines(W_HEAD, '\tGi0/1   up      1000    10', '\tGi0/2   down    100     20', '        Gi0/3   up      10      30');
+const W_FULL_NEW = lines(W_HEAD, '\tGi0/7   up      1000    40', '        Gi0/8   down    10      50');
+
+test('#966 round 3: a space-indented header over rows indented with a tab and with eight spaces: one table, read by width', withEngine(async (t, bridge) => {
+    const samples = named([W_FULL]);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.ok(r.gate1.passed, fail);
+    const recs = await parse(bridge, tpl, W_FULL_NEW);
+    assert.equal(recs.length, 2, fail);
+    assert.deepEqual(recs.map(x => Object.values(x).filter(v => typeof v === 'number').sort((a, b) => a - b)), [[40, 1000], [10, 50]], `${JSON.stringify(recs)}\n${fail}`);
+}));
+
+// A row of words (no digit) right under a header, a rule under it: a row,
+// not the header's second line (it has a cell under each header word).
+const WORD_ROW = lines(
+    'Interface    Status      Speed       Errors',
+    'mgmt         admin-dn    auto        none',
+    '---------    ------      -----       ------',
+    'Gi0/1            up       1000            0',
+    'Gi0/2          down        100           12',
+    'Gi0/3            up         10            7',
+);
+const WORD_ROW_NEW = lines(
+    'Interface    Status      Speed       Errors',
+    'oob          up          full        crc',
+    '---------    ------      -----       ------',
+    'Gi0/9            up       1000            4',
+);
+
+test('#966 round 3: a row of words with a rule under it is a row, not a second header line', withEngine(async (t, bridge) => {
+    const samples = named([WORD_ROW]);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.ok(r.gate1.passed, fail);
+    assert.ok(!/interface_mgmt|status_admin/.test(tpl), fail);
+    const recs = await parse(bridge, tpl, WORD_ROW);
+    assert.ok(recs.some(x => Object.values(x).includes('mgmt') && Object.values(x).includes('admin-dn')), `mgmt is a record\n${fail}`);
+    const more = await parse(bridge, tpl, WORD_ROW_NEW);
+    assert.ok(more.some(x => Object.values(x).includes('oob')), `oob is a record\n${JSON.stringify(more)}\n${fail}`);
+}));
+
+// A "+" rule whose run lies under two header words ("Status   Speed"),
+// each row filling one of them: read by the header, as before.
+const PLUS_TWO = lines(
+    'Port      Status   Speed    Vlan',
+    '---------+----------------+------',
+    'Gi0/1     up                10',
+    'Gi0/2              100      20',
+    'Gi0/3     down              30',
+);
+
+test('#966 round 3: a "+" rule run under two header words is read by the header', withEngine(async (t, bridge) => {
+    const samples = named([PLUS_TWO]);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.ok(r.gate1.passed, fail);
+    assert.ok(!/status_speed/.test(tpl), fail);
+    assert.match(tpl, /column\("Status"\)/, fail);
+    assert.match(tpl, /column\("Speed"\)/, fail);
+}));
+
+// NX-OS: a one-row table whose header's second line is one word
+// ("Interface") over a rule: the row's values are read, under the header.
+const BRIEF_PO = lines(
+    '--------------------------------------------------------------------------------',
+    'Ethernet      VLAN   Type Mode   Status  Reason                   Speed     Port',
+    'Interface                                                                   Ch #',
+    '--------------------------------------------------------------------------------',
+    'Eth1/1        401     eth  access down    Link not connected         auto(D) --',
+    'Eth1/2        401     eth  access up      none                       1000(D) --',
+    'Eth1/3        402     eth  trunk  up      none                       1000(D) 10',
+    '',
+    '--------------------------------------------------------------------------------',
+    'Port-channel VLAN    Type Mode   Status  Reason                    Speed   Protocol',
+    'Interface',
+    '--------------------------------------------------------------------------------',
+    'Po100        --      eth  routed down    No operational members      auto(I)  lacp',
+    '',
+);
+
+test('#966 round 3: NX-OS one-row port-channel table under a two-line header: its values are read', withEngine(async (t, bridge) => {
+    const samples = named([BRIEF_PO]);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.ok(r.gate1.passed, fail);
+    const recs = await parse(bridge, tpl, BRIEF_PO);
+    const po = recs.find(x => Object.values(x).includes('Po100'));
+    assert.ok(po, fail);
+    const vals = Object.values(po);
+    for (const v of ['routed', 'down', 'No operational members', 'auto(I)', 'lacp']) assert.ok(vals.includes(v), `${v} read\n${JSON.stringify(po)}\n${fail}`);
+}));

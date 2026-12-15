@@ -317,7 +317,14 @@
     //    with no header reads under two columns of the header above, and
     //    rows with empty cells a one-record group joins with other lines
     //    (rows on both sides, or rows above in its paragraph and its end),
-    //    are in doubt (strayDoubts, sparseDoubts) (#966, #923).
+    //    are in doubt (strayDoubts, sparseDoubts) (#966, #923). Where the
+    //    width reading types a line by its characters, reads as text a
+    //    number the tab-expanded text reads as one, or reads fewer numbers
+    //    on any line than a line as written does, the input is read as
+    //    written (heuristicTabbed); a
+    //    stacked second line has at most half the top's cells; a "+" run
+    //    over two header words is read as before; a one-word second header
+    //    line over a rule is a header line (#966 round 3).
     const GENERATOR_VERSION = 'generate-core/59';
 
     // ------------------------------------------------------------ samples
@@ -1460,6 +1467,10 @@
                     return rs.filter(r => !rs.lone.has(r) && !(rs.lead && rs.lead.has(r)));
                 };
                 let j = i + 1;
+                // (Past the header's one-word second line, promoteText's
+                // second, #966 round 3.)
+                const second = L.second && lines[j] === L.second ? 1 : 0;
+                j += second;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
                 // Its rows after other lines (promoteText's rowsFrom): those
                 // lines are read on their own, between the header and its
@@ -1481,9 +1492,10 @@
                 const rows = depth < 3 && L.tokens.length >= 2 && !L.notHeader && !title ? tableRows(lines, j, null, L) : [];
                 if (rows.length > 0) {
                     items.push({ kind: 'void', line: L, why: 'header' });
-                    for (let k = i + 1; k < j; k++) items.push({ kind: 'sep', line: lines[k] });
+                    if (second) items.push({ kind: 'void', line: lines[i + 1], why: 'header' });
+                    for (let k = i + 1 + second; k < j; k++) items.push({ kind: 'sep', line: lines[k] });
                     // A rule line right under the header marks its columns (#513).
-                    const rule = j === i + 2 ? lines[i + 1] : null;
+                    const rule = j === i + 2 + second ? lines[i + 1 + second] : null;
                     items.push({ kind: 'table', header: L, rows: own(rows), rule });
                     i = j + rows.length;
                     // A sentence among the rows (prose, #594) is a line of
@@ -2165,19 +2177,22 @@
         // under a header ("Mode  Speed" over "Some other text", #508)
         // stays a line of its own.)
         const spaced = bottom.tokens.some((t, k) => k > 0 && t.start - bottom.tokens[k - 1].end >= 2);
-        // (And it is closed by a rule right under it, and each of its
-        // cells, words one space apart, starts or ends where a word of the
-        // top line does: a note line ("   see  below   for   more") or a
-        // row of words ("mgmt  admin-down  auto") under a header is no
-        // header line, and is read as before, #966 round 2.)
+        // (And it is closed by a rule right under it, it has at most half
+        // as many cells (words one space apart) as the top line, and each
+        // starts or ends where a word of the top line does: a note line
+        // ("   see  below   for   more") or a row of words ("mgmt
+        // admin-down  auto  none", a cell under each header word, a rule
+        // under it or not) under a header is no header line, and is read
+        // as before, #966 rounds 2 and 3.)
         const B = lines.indexOf(bottom);
         const closed = B >= 0 && lines[B + 1] && lines[B + 1].kind === 'sep' && !markLine(lines[B + 1]);
-        const cells = bottom.tokens.reduce((acc, t, k) => {
-            if (k > 0 && t.start - bottom.tokens[k - 1].end < 2) acc[acc.length - 1].end = t.end;
+        const cellsOf = L => L.tokens.reduce((acc, t, k) => {
+            if (k > 0 && t.start - L.tokens[k - 1].end < 2) acc[acc.length - 1].end = t.end;
             else acc.push({ start: t.start, end: t.end });
             return acc;
         }, []);
-        const under = closed && cells.every(c => texts[0].tokens.some(t => t.start === c.start || t.end === c.end));
+        const cells = cellsOf(bottom);
+        const under = closed && cells.length * 2 <= cellsOf(texts[0]).length && cells.every(c => texts[0].tokens.some(t => t.start === c.start || t.end === c.end));
         const topAligned = !aligned(bottom, rows[0]) && texts.length === 2 && spaced && under && aligned(texts[0], rows[0]);
         if (!aligned(bottom, rows[0]) && !topAligned) return null;
         const { cols } = rowColumns(rows);
@@ -2736,7 +2751,11 @@
         const pluses = [];
         ruleToks.forEach(t => [...t.text].forEach((ch, k) => ch === '+' && pluses.push(t.start + k)));
         const plusInside = p => [words, ...rows.map(r => r.tokens)].some(ts => ts.some(t => t.start < p && p < t.end));
-        const runs = plain || (!plusRuns.some(loose) && !pluses.some(plusInside)) ? plusRuns : [];
+        // (Nor where a run lies under two header words two or more spaces
+        // apart ("Status   Speed" over one run): two columns the rule
+        // doesn't tell apart, read by the header as before, #966 round 3.)
+        const twoHeads = c => words.some((t, k) => k > 0 && t.start >= c.start && t.end <= c.end && words[k - 1].start >= c.start && t.start - words[k - 1].end >= 2);
+        const runs = plain || (!plusRuns.some(loose) && !plusRuns.some(twoHeads) && !pluses.some(plusInside)) ? plusRuns : [];
         if (runs.length >= 2 && ruleToks.length > 0) {
             const out = runs.map(t => ({ start: t.start, end: t.end, words: [] }));
             const wordsOf = new Map(out.map(c => [c, []]));
@@ -6896,6 +6915,14 @@
                     continue;
                 }
                 let j = i + 1;
+                // (A line of one word right under the header, where its
+                // first word starts, closed by a rule, is the header's
+                // second line, a void line: NX-OS "Port-channel  VLAN ..."
+                // over "Interface" over "-----", its one row read under
+                // the header, #966 round 3.)
+                const W = lines[j];
+                const second = W && W.kind === 'text' && W.tokens.length === 1 && W.tokens[0].start === H.tokens[0].start && lines[j + 1] && lines[j + 1].kind === 'sep' && !markLine(lines[j + 1]);
+                if (second) j++;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
                 // (Lines led by the header's own word are its records', as
                 // "ip-info interface wan-br" over "ip-info mtu 9216".)
@@ -6927,6 +6954,7 @@
                 // ("Auto-duplex, Auto-speed, media type is unknown", #518).
                 if (!isRow(lines[j]) || sentence(H)) continue;
                 headers.add(H);
+                if (second) H.second = W;
                 // (Past a row of one word, its other cells empty, between
                 // two rows: loneRow, #593. tableRows reads it.)
                 const j0 = j;
@@ -13105,6 +13133,7 @@
                 p.re = re;
                 delete p.words;
                 typed = true;
+                if (indentForms) widthNarrowed = true;
                 changed = true;
             });
             if (typed || read.some(L => /\d/.test(L.raw))) return;
@@ -13941,6 +13970,9 @@
     let indentForms = null;
     // Whether the last heuristicTemplate call read indents by width (for tests).
     let lastWidth = false;
+    // Whether anchorLoose typed a line by its characters in a build that
+    // read indents by width (heuristicTabbed).
+    let widthNarrowed = false;
     function heuristicTemplate(samples, opts = {}) {
         return heuristicTabbed(samples, opts);
     }
@@ -14053,11 +14085,79 @@
      * input is read as before.
      */
     function heuristicTabbed(samples, opts = {}) {
+        widthNarrowed = false;
+        const out = tabbedRun(samples, opts, true);
+        if (!lastWidth) return out;
+        // Read by width, a table whose header is indented with spaces and
+        // its rows with a tab ("        Port  Cost" over "\t0/16  78")
+        // has each line written once per indent form, its rows on two
+        // template lines, and a copy may then be typed by its characters
+        // ("[\d/]+" for "0/16") that a new row ("e24") no longer fits, or
+        // lose a number's to_int. The input is then read as written, as
+        // before #925 (#966 round 3):
+        //  - a build whose lines anchorLoose typed by their characters;
+        //  - a build that reads as text a number the same text with its
+        //    tabs set to their stops reads as one (to_int);
+        //  - a build none of whose lines reads as many numbers (to_int) as
+        //    a line of the build as written does (a repeated header over
+        //    rows that mix indents: by width "Flaps" is a value a row may
+        //    hold, so every cell is left text).
+        // A build by width is not compared with the build as written
+        // otherwise: where the two differ the build as written is often
+        // the one that reads the table wrong (a row of eight-space indent
+        // read apart from its tabbed rows, loud at gate 1), its captures
+        // named and typed by chance.
+        const key = doubtKey(normalizeSamples(samples));
+        const kept = { doubts: DOUBTS.get(key), reading: lastTabReading };
+        const narrowed = widthNarrowed;
+        // The same text with its tabs set to their stops, as a terminal
+        // shows it: what the width reading aims to read as.
+        const spaced = tabbedRun(normalizeSamples(samples).map(s => ({ name: s.name, text: s.text.split('\n').map(expandTabs).join('\n') })), opts, true);
+        const written = tabbedRun(samples, opts, false);
+        if (!narrowed && !intLost(out, spaced) && !intFewer(out, written)) {
+            if (kept.doubts) {
+                DOUBTS.delete(key);
+                DOUBTS.set(key, kept.doubts);
+            }
+            lastTabReading = kept.reading;
+            lastWidth = true;
+            return out;
+        }
+        return written;
+    }
+
+    /** intSeqs: per data line of a template (void groups aside), whether each capture is to_int. */
+    function intSeqs(tpl) {
+        const seqs = [];
+        let inVoid = false;
+        tpl.split('\n').forEach(line => {
+            if (/^<group void=/.test(line)) inVoid = true;
+            else if (/^<\/group>/.test(line)) inVoid = false;
+            if (inVoid || !/\{\{/.test(line)) return;
+            seqs.push((line.match(/\{\{.*?\}\}/g) || []).map(c => /\|\s*to_int\b/.test(c)));
+        });
+        return seqs;
+    }
+
+    /** intFewer: some data line of b reads more captures as to_int than any data line of a. */
+    function intFewer(a, b) {
+        const most = Math.max(0, ...intSeqs(a).map(w => w.filter(Boolean).length));
+        return intSeqs(b).some(w => w.filter(Boolean).length > most);
+    }
+
+    /** intLost: a line of b reads a capture as to_int where no line of a, as long, does at that place. */
+    function intLost(a, b) {
+        const x = intSeqs(a);
+        return intSeqs(b).some(w => w.some((int, i) => int && !x.some(z => z.length === w.length && z[i])));
+    }
+
+    /** tabbedRun is heuristicTabbed's build, its indents read by width first when byWidth. */
+    function tabbedRun(samples, opts, byWidth0) {
         const outer = tabReading;
         try {
             const lines = new Map(normalizeSamples(samples).map(s => [s.name, splitLines(s.text)]));
             let asWritten = new Set();
-            let byWidth = true;
+            let byWidth = byWidth0;
             for (let pass = 0; pass < TAB_PASSES; pass++) {
                 tabReading = { on: true, set: new Set(), read: new Set(), headed: new Set(), asWritten };
                 const { out, wide } = widthRun(samples, opts, byWidth);
