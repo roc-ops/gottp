@@ -284,7 +284,27 @@
     //    after a page break reads as a row only where that header is read
     //    as one table's elsewhere and no other table of its width is
     //    beside it; else it is in doubt, loud (#955).
-    const GENERATOR_VERSION = 'generate-core/55';
+    // 56: "+1" and "-1.5" cells are number cells of a "|"
+    //    numbered header ("plus_1", "minus_1_5"); a numbered header over
+    //    a "|===|" rule, or a "|---|" rule with a joint per "|" of the row
+    //    wherever its joints stand, heads (#922 items 1, 2); over a rule
+    //    whose joints are not the row's, its rows are in doubt. Lines of a
+    //    table that each read another line's rows are in doubt (#916).
+    //    A rule's joints count against the row's "|" only, never a "+"
+    //    in a cell. No such newly taken header is taken where a row of
+    //    one's indent and width outside its block, in any sample, is read
+    //    by no table (the input reads as at 55); lines of its block it leaves
+    //    unmatched are in doubt in every sample.
+    // 57: in a sample laid out with spaces, a tab after a line's first
+    //    word is read at its 8-column stop, as the engine's column()
+    //    reads it (not in a paragraph of one indent width written two
+    //    ways), and the columns of a table indented with a tab under a
+    //    header indented with spaces or none count the tab by its width
+    //    (tabIndented) (#925). Only when every line so read is a line of
+    //    a table with a header, and one with a tab in its indent of a
+    //    tabIndented table; else the template, its doubts and gate 1 are
+    //    those of 56 (heuristicTemplate).
+    const GENERATOR_VERSION = 'generate-core/57';
 
     // ------------------------------------------------------------ samples
 
@@ -2301,6 +2321,60 @@
      * row has a single space between them; else it is a column of its own,
      * col<i>.
      */
+    /**
+     * expandInnerTabs sets the tabs after a line's first word to the
+     * 8-column stops the line was laid out at, as the engine's column()
+     * reads them (#925): the line reads as the same line laid out with
+     * spaces. The indent stays as it is: a template line's indent is
+     * matched as written. Tabs are layout only in a sample laid out with
+     * spaces as well (laidOut: some line has a gap of two spaces, or a
+     * tab and a space in one gap); a sample whose gaps are tabs alone is
+     * tab-separated and stays as it is, as do "|" rows, "label: value"
+     * lines and lines of two or more "KEY - meaning" entries, where a tab
+     * parts entries (gate 1 reads legends as written).
+     */
+    function expandInnerTabs(raw) {
+        if (!/\S[^\S\n]*\t/.test(raw) || /[|]|:[ \t]/.test(raw) || legendPairs(raw).length >= 2) return raw;
+        const ind = raw.match(/^[ \t]*/)[0];
+        const w = expandTabs(ind).length;
+        return ind + expandTabs(' '.repeat(w) + raw.slice(ind.length)).slice(w);
+    }
+    // laidOut decides for a whole sample, not line by line: one gap of two
+    // spaces anywhere (a banner "Router  sw1" over tab-separated lines)
+    // makes the sample's tabs layout, so its tabs after a first word are
+    // read at their stops. Deciding per line would read a row whose only
+    // gap is a tab apart from rows of the same table laid out with spaces
+    // (a new false finding in the #925 sweeps); a tab-separated sample
+    // with such a banner reads its tabs as stops, which places each value
+    // where the engine's column() finds it.
+    const laidOut = raws => raws.some(raw => /\S[ \t]*(?: {2}| \t|\t )[ \t]*\S/.test(raw));
+    // mixedParagraphs marks the lines of each paragraph (lines to a blank
+    // line) whose indents are of one width written two ways ("\t" and
+    // eight spaces): such a paragraph reads as written, its tabs after a
+    // first word as before #925 too (#963 review). One template line
+    // matches one indent as written, so such rows are no one table at
+    // any stops; read as before, gate 1 stays loud on them.
+    function mixedParagraphs(raws) {
+        const out = raws.map(() => false);
+        for (let i = 0; i < raws.length;) {
+            if (!raws[i].trim()) {
+                i++;
+                continue;
+            }
+            let j = i;
+            const byWidth = new Map();
+            for (; j < raws.length && raws[j].trim(); j++) {
+                const ind = raws[j].match(/^[ \t]*/)[0];
+                if (!ind) continue;
+                const w = expandTabs(ind).length;
+                if (!byWidth.has(w)) byWidth.set(w, new Set());
+                byWidth.get(w).add(ind);
+            }
+            if ([...byWidth.values()].some(set => set.size > 1)) for (let k = i; k < j; k++) out[k] = true;
+            i = j;
+        }
+        return out;
+    }
     /** expandTabs sets a line's tabs to the next 8-column stop, as a terminal shows them. */
     function expandTabs(raw) {
         let out = '';
@@ -2360,16 +2434,90 @@
         return out;
     }
 
-    function tableColumns(header, rows, rule, drop) {
+    /**
+     * tabIndented: a table whose rows are indented with a tab under a
+     * header indented with spaces or none (#925), so its columns count the tab
+     * indent by its width (tableColumns). True only when:
+     * - every instance has a header; every row is indented with one tab
+     *   indent, every header and rule line with one indent of spaces or
+     *   none;
+     * - every line of every sample (not only the lines under the header:
+     *   a "Page 2" line or a second table's header between does not hide
+     *   the rows past it, #963 review r963e), blank lines and lines of
+     *   only "-", "=", "_" and "+" aside, is one of:
+     *   - a copy of the header's bottom line (its words), indented as the
+     *     header;
+     *   - a line indented neither as the rows nor as wide as them
+     *     ("\t" and eight spaces are as wide);
+     *   - a row of the table, or a line of one word indented as the rows
+     *     (a value record of its own).
+     * Else the indents are read as written, as before. The engine
+     * matches an indent as written, so only then does one template line
+     * read every row, and no line the columns were not checked against
+     * has the rows' indent. Read from the lines as written.
+     */
+    function tabIndented(instances) {
+        if (!tabReading || !tabReading.on) return false;
+        const indentOf = L => L.raw.match(/^[ \t]*/)[0];
+        const words = L => L.raw.trim().split(/\s+/).join(' ');
+        const rowInd = new Set();
+        const headInd = new Set();
+        const rows = new Set();
+        const tops = [];
+        for (const it of instances) {
+            const heads = [].concat(it.headers || it.header || []);
+            if (!heads.length || !it.rows.length) return false;
+            tops.push(heads[heads.length - 1]);
+            it.rows.forEach(r => {
+                rowInd.add(indentOf(r));
+                rows.add(r);
+            });
+            heads.concat(it.rule || []).forEach(h => headInd.add(indentOf(h)));
+        }
+        if (rowInd.size !== 1 || headInd.size !== 1) return false;
+        const ind = [...rowInd][0];
+        const head = [...headInd][0];
+        if (!/\t/.test(ind) || /\t/.test(head)) return false;
+        const w = expandTabs(ind).length;
+        const all = sampleSets.get(sampleLines.get(tops[0]));
+        if (!all) return false;
+        const keys = new Set(tops.map(words));
+        // Every line of every sample, not only those under the header: a
+        // line the walk from a header would not reach ("Page 2" between,
+        // a second table's header) could still be read by the rows'
+        // template line (#963 review r963e).
+        for (const lines of all) {
+            for (const L of lines) {
+                if (L.kind === 'blank') continue;
+                const own = indentOf(L);
+                if (keys.has(words(L))) {
+                    if (own !== head) return false;
+                    continue;
+                }
+                if (/^[\s=_+-]+$/.test(L.raw)) continue;
+                if (own && own !== ind && expandTabs(own).length === w) return false;
+                if (own === ind && !rows.has(L) && words(L).split(' ').length > 1) return false;
+            }
+        }
+        return tops.every(top => {
+            const lines = sampleLines.get(top);
+            return !!lines && lines[top.index] === top;
+        });
+    }
+
+    function tableColumns(header, rows, rule, drop, tabbed) {
         // A tab inside a row ("interface1\t connected") lines its next
         // word up with the column as a terminal shows it: the columns are
-        // read at 8-column tab stops (#513). The cells keep their lines.
+        // read at 8-column tab stops (#513). A tab indent counts too when
+        // the table is tabIndented, rows indented with a tab under a
+        // header indented with spaces or none, read at the columns they
+        // show at (#925). The cells keep their lines.
         const lineList = [].concat(header || [], rows, rule || []);
-        if (lineList.some(L => /\S[^\S\n]*\t/.test(L.raw))) {
+        if (lineList.some(L => L.innerTab || /\S[^\S\n]*\t/.test(L.raw)) || (tabbed && lineList.some(L => /\t/.test(L.raw)))) {
             const back = new Map();
             const view = L => {
                 const raw = expandTabs(L.raw);
-                const v = Object.assign({}, L, { raw, indent: raw.match(/^\s*/)[0], tokens: tokensOf(raw) });
+                const v = Object.assign({}, L, { raw, indent: raw.match(/^\s*/)[0], tokens: tokensOf(raw) }, L.innerTab ? { innerTab: false } : {});
                 back.set(v, L);
                 return v;
             };
@@ -4676,6 +4824,19 @@
     // A sample line → its sample's lines (recordLines: what stands
     // between two lines of a record).
     const sampleLines = new WeakMap();
+    // A sample's lines → every sample's lines of the build (tabIndented).
+    const sampleSets = new WeakMap();
+    // The tab reading of the build under way (heuristicTemplate): on, the
+    // keys of the lines whose tabs were set to their stops, of the lines
+    // of the tables read tabIndented, and of the lines of the tables read
+    // under a header.
+    let tabReading = null;
+    let lastTabReading = 'off';
+    const lineKey = L => `${L.sample}\u0000${L.index}`;
+    const lineOfKey = (lines, k) => {
+        const [name, i] = k.split('\u0000');
+        return (lines.get(name) || [])[Number(i)] || '';
+    };
 
     /**
      * build turns the structure of every sample into the template. ctx
@@ -4683,9 +4844,35 @@
      */
     function buildHeuristic(samples) {
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [], audits: [] };
-        const all = samples.map(s => splitLines(s.text).map((raw, i) => lineInfo(raw, s.name, i)));
+        const reading = tabReading && tabReading.on ? tabReading : null;
+        if (reading) {
+            reading.set = new Set();
+            reading.read = new Set();
+            reading.headed = new Set();
+        }
+        const all = samples.map(s => {
+            const raws = splitLines(s.text);
+            if (!reading) return raws.map((raw, i) => lineInfo(raw, s.name, i));
+            const tabs = laidOut(raws) ? expandInnerTabs : raw => raw;
+            const mixed = mixedParagraphs(raws);
+            return raws.map((raw, i) => {
+                const text = mixed[i] ? raw : tabs(raw);
+                const L = lineInfo(text, s.name, i);
+                // (A line whose tabs were set to their stops had a tab
+                // after its first word: tableColumns still reads its table
+                // at tab stops, as for the line as written, #513. Only
+                // such a line, so a build that set no tab is the one
+                // before #925.)
+                if (text !== raw) {
+                    L.innerTab = true;
+                    reading.set.add(lineKey(L));
+                }
+                return L;
+            });
+        });
         undoDigitLabels(all);
         all.forEach(lines => lines.forEach(L => sampleLines.set(L, lines)));
+        all.forEach(lines => sampleSets.set(lines, all));
         // Tables drawn with "|" borders (#600.4) are read first; the rest
         // of each sample sees a blank line in their place.
         const piped = pipeTables(ctx, all);
@@ -4758,6 +4945,10 @@
     // A frame line of a "|" table: a separator line drawn with "|" or "+"
     // ("+------+----+", "|------+----|", "|      |    |").
     const isFrame = L => L.kind === 'sep' && /[|+]/.test(L.body);
+    // A row in doubt with no group of its own (ctx.doubts' g): kept in
+    // doubt whatever groups the template keeps, so any template line
+    // that reads it, in any sample, fails gate 1 (pipeTables, #922).
+    const ANY_GROUP = Object.freeze({ anyGroup: true });
 
     // A "|" table cell's patterns: no "|" in a value (TTP reads "|" in an
     // argument as the end of a function, so it is written \x7c).
@@ -4799,8 +4990,24 @@
      * {taken: the lines read, first: Map of an instance's first row → the
      * instance {key, header, rows, label}, voids: Map of a frame, header
      * or title line → 'sep' | 'header'}, or null when there is no table.
+     *
+     * Numbered headers of a shape #922 newly takes (pipeRead's fresh) are
+     * taken only when no sample holds a stray row of one of them: a row
+     * of its indent and cell count outside its block that no table reads
+     * and that is no header. Where one does, the input is read again with
+     * no such header taken (asBefore): its | tables read exactly as generate-core/55
+     * read them (#922, PR #961 round 7): a shape it can't read safely is left as
+     * it was. Line shapes and positions only, never a cell's text.
      */
     function pipeTables(ctx, all) {
+        const out = pipeRead(ctx, all, false);
+        return out.fall ? pipeRead(ctx, all, true).result : out.result;
+    }
+
+    // pipeTables' reading: {result}, or {fall: true} with no line or
+    // ctx.doubts changed when a newly taken numbered header has a stray
+    // row. asBefore: take no newly taken shape.
+    function pipeRead(ctx, all, asBefore) {
         const taken = new Set();
         const first = new Map();
         const voids = new Map();
@@ -4818,6 +5025,10 @@
         // below (#955).
         const backW = [];
         const pages = [];
+        // Blocks under a numbered header of a shape #922 newly takes
+        // ({lines, block, n, indent, loud}): settled after every block,
+        // below.
+        const fresh = [];
         // A line in a header's place (#944, #955): at its sample's (or
         // block's) start, or under a blank, a line that is no "|" row or
         // a frame line, right over a frame line with a "|" row under
@@ -5184,6 +5395,7 @@
                 // every row is), it may as well be the first row, and the
                 // block is left unmatched (loud). Else (no such place) it
                 // is read as before.
+                let newShape = false;
                 const numbered = (() => {
                     const s = segs[0];
                     // (A label table stays one: "|Shelf id | 7|".)
@@ -5193,13 +5405,14 @@
                     if (labelBlock || !s || s.rows.length > MAX_STACK || block[0] !== s.rows[0]) return null;
                     const top = s.rows[s.rows.length - 1];
                     // (A number with a unit, a slot or a sign, "1G",
-                    // "1/1", "-1", is a number cell too, #825 item 1:
+                    // "1/1", "-1", "+1" or "-1.5" (#922 item 1), is a
+                    // number cell too, #825 item 1:
                     // each names its own column, cellName. Such a row,
                     // and each row of a stacked header, has no empty
                     // cell: "| Memory Total | 1.0G | | |" over a rule is
                     // a row, as before.)
                     const plain = v => /^\d+(?:\.\d+)?$/.test(v);
-                    const wide = v => /^-\d+$|^\d+[A-Za-z]{1,2}$|^\d+(?:\/\d+)+$/.test(v);
+                    const wide = v => /^[+-]\d+(?:\.\d+)?$|^\d+[A-Za-z]{1,2}$|^\d+(?:\/\d+)+$/.test(v);
                     if (!s.rows.every(L => {
                         const full = L.pipeRow.cells.filter(c => c.value !== '');
                         const strict = s.rows.length > 1 || full.some(c => wide(c.value));
@@ -5209,17 +5422,44 @@
                     if (heads(s, 0)) return null;
                     const rule = block[s.rows.length];
                     const joints = L => [...L.raw].map((ch, q) => (ch === '|' || ch === '+' ? q : -1)).filter(q => q >= 0).join(',');
-                    if (!rule || !isFrame(rule) || joints(rule) !== top.pipeRow.layout) return null;
+                    // (A rule of "|" and "-" or "=", "|---|---|" or
+                    // "|===|===|", heads with no top frame; one with a
+                    // joint per "|" of the row heads where its joints
+                    // stand elsewhere, "| 1    | 2    |" over "|---|---|",
+                    // #922 item 2. Any other rule's joints stand at the
+                    // row's "|". Such a rule and the row are counted by
+                    // their "|" alone: a "+" in a cell, "| +1 | 2 |", is
+                    // no joint.)
+                    const pipeRule = !!rule && /^\|[\s:|=-]*\|$/.test(rule.raw.trim()) && /[-=]/.test(rule.raw) && rule.indent === top.indent;
+                    const bars = L => [...L.raw].filter(ch => ch === '|').length;
+                    if (!rule || !isFrame(rule) || (joints(rule) !== top.pipeRow.layout && !(pipeRule && bars(rule) === bars(top)))) return null;
                     const framedTop = !!over && isFrame(over) && over.indent === top.indent;
-                    const markdown = /^\|[\s:|-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-');
-                    if (!framedTop && !markdown) return null;
+                    if (!framedTop && !pipeRule) return null;
                     if (!segs[1] || segs[1].n !== s.n || block[s.rows.length + 1] !== segs[1].rows[0]) return null;
                     let m = 1;
                     while (segs[m + 1] && segs[m + 1].n === s.n) m++;
                     const last = segs[m].rows[segs[m].rows.length - 1];
                     const between = block.slice(s.rows.length + 1, block.indexOf(last)).filter(L => !L.pipeRow);
-                    return between.some(L => L.raw.trim() === rule.raw.trim()) ? 'loud' : 'head';
+                    // (A shape generate-core/55 did not take for a numbered
+                    // header: a "+1" or "-1.5" cell, a "|===|" rule, or a
+                    // rule whose joints stand elsewhere, #922 items 1, 2.)
+                    const oldWide = v => /^-\d+$|^\d+[A-Za-z]{1,2}$|^\d+(?:\/\d+)+$/.test(v);
+                    const oldCells = s.rows.every(L => L.pipeRow.cells.every(c => c.value === '' || plain(c.value) || oldWide(c.value) || /^[A-Za-z][A-Za-z .()/_#-]*$/.test(c.value)));
+                    const oldRule = joints(rule) === top.pipeRow.layout && (framedTop || (/^\|[\s:|-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-')));
+                    newShape = !(oldCells && oldRule);
+                    // (Not where such a header of the input has a stray
+                    // row: read as generate-core/55 did, pipeTables.)
+                    if (newShape && asBefore) return null;
+                    if (between.some(L => L.raw.trim() === rule.raw.trim())) return 'loud';
+                    // (Over a rule whose joints stand elsewhere than the
+                    // row's "|", the row may as well be a first record
+                    // over a rule drawn by hand: "| -0.5 | 2G |" over
+                    // "|-|---|". It heads, and its rows are in doubt, so
+                    // neither reading passes gate 1 (owner decision,
+                    // #922 item 2, PR #961).)
+                    return joints(rule) === top.pipeRow.layout ? 'head' : 'unaligned';
                 })();
+                if (numbered && newShape) fresh.push({ block, n: segs[0].n, indent: segs[0].rows[0].indent, loud: numbered === 'loud' });
                 if (numbered === 'loud') {
                     block.forEach(L => {
                         taken.add(L);
@@ -5249,7 +5489,7 @@
                     segs.forEach((s, k) => {
                         if (k === 0 && numbered) {
                             s.rows.forEach(L => role.set(L, 'header'));
-                            table = { n: s.n, header: s.rows.slice(), rows: [], numbered: true };
+                            table = { n: s.n, header: s.rows.slice(), rows: [], numbered: true, unaligned: numbered === 'unaligned' };
                             found.push(table);
                             return;
                         }
@@ -5578,13 +5818,36 @@
                 a.scope = scope;
             });
         });
+        // A numbered header of a shape #922 newly takes reads only its own
+        // rows. A row of its indent and cell count anywhere else (its own
+        // sample or another) that no table reads and that is no header
+        // would be read by another line's guess on gate 1 passing (r961d:
+        // "| 192.0.2.39 | up |" read by an info line), and only its cells'
+        // text could tell it apart from a row read safely (r961e V1):
+        // then no such header of the input is taken (fall, pipeTables), so
+        // it reads as generate-core/55 read it. Lines of a taken
+        // one's own block it leaves unmatched are in doubt in every sample
+        // (ANY_GROUP), so a template line that reads one fails gate 1: its
+        // block's lines when the block is left unmatched (loud,
+        // numberedGuard), and rows of its block no table reads (r961b,
+        // r961c). Shapes generate-core/55 took are left as they were.
+        const read = new Set(insts.filter(t => !back.has(t.block)).flatMap(t => t.rows));
+        const stray = (F, L) => L.pipeRow && L.indent === F.indent && L.pipeRow.cells.length === F.n && !read.has(L) && voids.get(L) !== 'header';
+        if (fresh.some(F => all.some(ls => ls.some(L => !F.block.includes(L) && stray(F, L))))) return { fall: true };
+        if (ctx.doubts) {
+            const doubt = L => ctx.doubts.push({ L, g: ANY_GROUP });
+            fresh.forEach(F => {
+                if (F.loud || back.has(F.block)) F.block.filter(L => L.pipeRow).forEach(doubt);
+                F.block.filter(L => stray(F, L)).forEach(doubt);
+            });
+        }
         // (Their rows are left unmatched; frames and headers stay void.)
         back.forEach(block => block.forEach(L => first.delete(L)));
         if (taken.size === 0) {
             all.forEach(lines => lines.forEach(L => delete L.pipeRow));
-            return null;
+            return { result: null };
         }
-        return { taken, first, voids };
+        return { result: { taken, first, voids } };
     }
 
     /**
@@ -5703,7 +5966,7 @@
         const valsOf = q => rows.map(L => (L.pipeRow.cells[q] ? L.pipeRow.cells[q].value : '')).filter(Boolean);
         const ok = q => cellsOf(q).every(v => /^\S+$/.test(v)) && !!wordShape(pipeCapture('x', valsOf(q)));
         const qs = headers[0].pipeRow.cells.map((c, q) => q);
-        const bare = v => /^-?\d+(?:\.\d+)?$/.test(v);
+        const bare = v => /^[+-]?\d+(?:\.\d+)?$/.test(v);
         const word = qs.find(q => cellsOf(q).every(v => !bare(v)) && ok(q));
         if (word !== undefined) return word;
         const noNumber = q => pipeCapture('x', valsOf(q)).re === PIPE_WORD && valsOf(q).every(v => PIPE_NO_NUMBER_RE.test(v));
@@ -5811,7 +6074,8 @@
                 // "| 1 | 2 |" over rows is "n_1", "n_2".)
                 // ("| -1 | -2 |" is "minus_1", "minus_2": not "1"'s
                 // n_1, #825 item 1.)
-                if (t.instances[0].numbered) words = words.filter(w => /[A-Za-z0-9]/.test(w)).map(w => w.replace(/^-(?=\d)/, 'minus '));
+                // ("| +1 | +2 |" is "plus_1", "plus_2", #922 item 1.)
+                if (t.instances[0].numbered) words = words.filter(w => /[A-Za-z0-9]/.test(w)).map(w => w.replace(/^-(?=\d)/, 'minus ').replace(/^\+(?=\d)/, 'plus '));
                 else {
                     if (words.length && words.every(w => /^[\d ]+$/.test(w))) raw.add(k);
                     words = words.filter(w => /[A-Za-z]/.test(w));
@@ -5830,7 +6094,7 @@
             const q = numberedGuard(heads, rows);
             // (A number column reads no number, #820; a word column every
             // word but its header words.)
-            if (q >= 0 && /^-?\d+(?:\.\d+)?$/.test(cellOf(bottom, q))) parts[q].re = PIPE_NO_NUMBER;
+            if (q >= 0 && /^[+-]?\d+(?:\.\d+)?$/.test(cellOf(bottom, q))) parts[q].re = PIPE_NO_NUMBER;
             else if (q >= 0) heads.forEach(H => addExclude(parts[q], cellOf(H, q)));
         }
         rows.forEach(L => {
@@ -5853,6 +6117,9 @@
         });
         g.lines = [...byShape.values()];
         if (g.lines.length > 1) g.lines.forEach(markStart);
+        // (Rows under a numbered header over an unaligned rule are in
+        // doubt: pipeTables, #922 item 2.)
+        if (ctx.doubts) t.instances.filter(it => it.unaligned).forEach(it => it.rows.forEach(L => ctx.doubts.push({ L, g })));
         // (A table scoped by its header, #920: pipeScopes.)
         if (t.instances[0].scope) g.scope = { set: t.instances[0].scope, key: t.instances[0].key };
         return g;
@@ -7336,7 +7603,7 @@
             const rows = new Set(t.instances.flatMap(it => it.rows));
             const first = t.instances[0];
             const head = Array.isArray(first.headers) ? first.headers.filter(h => !markLine(h)).pop() : first.header;
-            const cols = tableColumns(first.headers || first.header, first.rows, first.rule, emptyNames(t.instances).get(first));
+            const cols = tableColumns(first.headers || first.header, first.rows, first.rule, emptyNames(t.instances).get(first), tabIndented(t.instances));
             // (A group tableGroup split keeps its own rows, header and columns.)
             [].concat(made).forEach(g => {
                 if (g.split) g.split.fam = fam;
@@ -9337,7 +9604,14 @@
         const header = t.instances[0].header;
         const chunked = !header && chunkColumns(t.instances);
         const drops = emptyNames(t.instances);
-        const cols = chunked || t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule, drops.get(it)));
+        const tabbed = !chunked && tabIndented(t.instances);
+        // (Which lines the tab reading read in a table with a header, and
+        // in a tabIndented one: heuristicTemplate keeps the reading only
+        // for those.)
+        const linesOf = it => [].concat(it.headers || it.header || [], it.rows, it.rule || []);
+        if (tabReading && tabReading.on && t.instances.every(it => [].concat(it.headers || it.header || []).length)) t.instances.forEach(it => linesOf(it).forEach(L => tabReading.headed.add(lineKey(L))));
+        if (tabbed) t.instances.forEach(it => linesOf(it).forEach(L => tabReading.read.add(lineKey(L))));
+        const cols = chunked || t.instances.map(it => tableColumns(it.headers || it.header, it.rows, it.rule, drops.get(it), tabbed));
         // (A stack's last line of words: a line of "#" marks under it is
         // no layout of cells, #818.)
         const headOf = it => (Array.isArray(it.headers) ? it.headers.filter(h => !markLine(h)).pop() : it.header);
@@ -9800,6 +10074,15 @@
         }
         // (The other shapes' tables follow, each a group of its own.)
         const withRest = out => (rest.length ? [].concat(out, ...rest.map(sub => tableGroup(ctx, sub))) : out);
+        // When every line is set apart, no order reads each row by the
+        // line it was sliced for: each line reads another's row off its
+        // columns ("SPF algorithm | executed 35480 times" under a line of
+        // a two-word first cell, #916 item 2). The rows the line TTP
+        // keeps misreads are in doubt, so gate 1 fails rather than a value
+        // going under another column's name in silence.
+        if (apart.size > 0 && apart.size === final.length && own.length === 0 && ctx.doubts) {
+            apart.misread.forEach(r => ctx.doubts.push({ L: r.line, g }));
+        }
         if ((apart.size === 0 || apart.size === final.length) && own.length === 0) return withRest(g);
         // Lines no order keeps from misreading a row are a group of their
         // own, so gate 1 reports the double match rather than the values
@@ -9920,6 +10203,8 @@
      */
     function orderLines(lines, rows, misread) {
         const apart = new Set();
+        // (The rows the line TTP keeps for them misreads, apart.misread.)
+        apart.misread = [];
         if (lines.length < 2 || (budget && budget.out)) return apart;
         const owner = new Map();
         lines.forEach(tl => tl.rows.forEach(r => owner.set(r, tl)));
@@ -9959,6 +10244,7 @@
             // own row is no better set apart.
             const o = owner.get(r);
             if (bad.has(win) && o && !bad.has(o)) apart.add(o);
+            if (bad.has(win)) apart.misread.push(r);
         });
         return apart;
     }
@@ -13295,7 +13581,57 @@
         return DOUBTS.get(doubtKey(list)) || [];
     }
 
+    /**
+     * heuristicTemplate builds the template with the tab reading of #925
+     * (tabs after a line's first word at their 8-column stops, a tab
+     * indent by its width in a tabIndented table) and keeps it only when
+     * it is sound: every line whose tabs it set to their stops is a line
+     * of a table read under a header (whose columns column() checks), and
+     * one with a tab in its indent a line of a table tabIndented reads. A
+     * run of rows with no header, or a line of no table, is never read
+     * so: nothing there checks the columns the stops would give. Else, or when
+     * nothing was read so, it builds again as before #925, so the
+     * template, its doubts and gate 1 are those of generate-core/56, byte
+     * for byte (#963 review r963e). The decision is for the whole input:
+     * a tabbed line the reading can't place anywhere in it turns the
+     * reading off for every table (a known limit, #963 review r963f).
+     */
     function heuristicTemplate(samples, opts = {}) {
+        const outer = tabReading;
+        try {
+            tabReading = { on: true, set: new Set(), read: new Set(), headed: new Set() };
+            const out = heuristicRun(samples, opts);
+            const lines = new Map(normalizeSamples(samples).map(s => [s.name, splitLines(s.text)]));
+            const loose = [...tabReading.set].filter(k => (/^[ \t]*\t/.test(lineOfKey(lines, k)) ? !tabReading.read.has(k) : !tabReading.headed.has(k)));
+            if (!tabReading.set.size && !tabReading.read.size) {
+                // (Nothing read so: the build is the one before #925.)
+                lastTabReading = 'none';
+                return out;
+            }
+            if (!loose.length) {
+                lastTabReading = 'on';
+                return out;
+            }
+            tabReading = { on: false };
+            lastTabReading = 'off';
+            return heuristicRun(samples, opts);
+        } finally {
+            tabReading = outer;
+        }
+    }
+
+    /** heuristicBefore builds the template with the tab reading of #925 off, as heuristicTemplate falls back to (for tests, #963 review r963f). */
+    function heuristicBefore(samples, opts = {}) {
+        const outer = tabReading;
+        try {
+            tabReading = { on: false };
+            return heuristicRun(samples, opts);
+        } finally {
+            tabReading = outer;
+        }
+    }
+
+    function heuristicRun(samples, opts = {}) {
         // (Again when "#" names clashed in a header after a header of
         // another sample had taken that name plainly, or a "#" column was
         // renamed to one it sits beside elsewhere, columnNames.)
@@ -13363,7 +13699,7 @@
             walk(x.children || []);
         });
         walk(groups);
-        rememberDoubts(list, ctx.doubts.filter(d => kept.has(d.g)).map(d => d.L));
+        rememberDoubts(list, ctx.doubts.filter(d => kept.has(d.g) || d.g === ANY_GROUP).map(d => d.L));
         const audited = ctx.audits.filter(d => kept.has(d.g)).map(d => d.L);
         releaseSplitNames(groups);
         renameFunctionNames(groups);
@@ -14260,7 +14596,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { nearSynonyms, plural, simMatch, wordShape, notWordsRegex, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
+        _internal: { lastTabReading: () => lastTabReading, heuristicBefore, nearSynonyms, plural, simMatch, wordShape, notWordsRegex, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
