@@ -484,6 +484,14 @@ test('known limit (r937a B3): rows stacked over a markdown rule are read as a he
 // sets them apart, and that is never used. With a second sample (the
 // header repeats, the rows don't) or a capitalized row under the header
 // whose shape clashes, the block is loud.
+// #943 closes as this documented known limit (owner, 2026-12-15). The
+// shape: one sample, lowercase rows of a table's cell count right over
+// its "+===+" or "|---|" rule, rows under it. Why it can't be told apart:
+// a lowercase header over its rule is the same lines, positions, rule
+// and spacing; only the cells' text differs. What a user sees: gate 1
+// passes, the rows over the rule are read as the header (their values
+// are missing from the output and their text names the columns), and
+// the rows under the rule are read.
 const KW = 8;
 const krow = cs => '|' + cs.map(c => ' ' + c.padEnd(KW - 1)).join('|') + '|';
 const krule = (ch, j) => j + Array(2).fill(ch.repeat(KW)).join(j) + j;
