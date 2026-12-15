@@ -291,9 +291,10 @@
     //    whose joints are not the row's, its rows are in doubt. Lines of a
     //    table that each read another line's rows are in doubt (#916).
     //    A rule's joints count against the row's "|" only, never a "+"
-    //    in a cell. Lines such a newly taken header leaves unmatched, and
-    //    rows of its indent and width in any sample that no table reads,
-    //    are in doubt in every sample.
+    //    in a cell. No such newly taken header is taken where a row of
+    //    one's indent and width outside its block, in any sample, is read
+    //    by no table (the input reads as at 55); lines of its block it leaves
+    //    unmatched are in doubt in every sample.
     const GENERATOR_VERSION = 'generate-core/56';
 
     // ------------------------------------------------------------ samples
@@ -4813,8 +4814,24 @@
      * {taken: the lines read, first: Map of an instance's first row → the
      * instance {key, header, rows, label}, voids: Map of a frame, header
      * or title line → 'sep' | 'header'}, or null when there is no table.
+     *
+     * Numbered headers of a shape #922 newly takes (pipeRead's fresh) are
+     * taken only when no sample holds a stray row of one of them: a row
+     * of its indent and cell count outside its block that no table reads
+     * and that is no header. Where one does, the input is read again with
+     * no such header taken (asBefore), exactly as generate-core/55 read
+     * it (#922, PR #961 round 7): a shape it can't read safely is left as
+     * it was. Line shapes and positions only, never a cell's text.
      */
     function pipeTables(ctx, all) {
+        const out = pipeRead(ctx, all, false);
+        return out.fall ? pipeRead(ctx, all, true).result : out.result;
+    }
+
+    // pipeTables' reading: {result}, or {fall: true} with no line or
+    // ctx.doubts changed when a newly taken numbered header has a stray
+    // row. asBefore: take no newly taken shape.
+    function pipeRead(ctx, all, asBefore) {
         const taken = new Set();
         const first = new Map();
         const voids = new Map();
@@ -5254,6 +5271,9 @@
                     const oldCells = s.rows.every(L => L.pipeRow.cells.every(c => c.value === '' || plain(c.value) || oldWide(c.value) || /^[A-Za-z][A-Za-z .()/_#-]*$/.test(c.value)));
                     const oldRule = joints(rule) === top.pipeRow.layout && (framedTop || (/^\|[\s:|-]*\|$/.test(rule.raw.trim()) && rule.raw.includes('-')));
                     newShape = !(oldCells && oldRule);
+                    // (Not where such a header of the input has a stray
+                    // row: read as generate-core/55 did, pipeTables.)
+                    if (newShape && asBefore) return null;
                     if (between.some(L => L.raw.trim() === rule.raw.trim())) return 'loud';
                     // (Over a rule whose joints stand elsewhere than the
                     // row's "|", the row may as well be a first record
@@ -5623,36 +5643,35 @@
             });
         });
         // A numbered header of a shape #922 newly takes reads only its own
-        // rows. Lines it leaves unmatched would be read by another line's
-        // guess on gate 1 passing (r961b, r961c): the lines of its block
-        // when the block is left unmatched (loud, numberedGuard), a
-        // header row over rows of numbers read as a record by a line of
-        // the rows after a blank, or a rule's block read by another
-        // sample's table's line; and every row of its indent and cell
-        // count in any sample that no table reads and that is no header,
-        // wherever it stands (under it after a blank or a prose line,
-        // above it, or in another sample with no table, r961d: "|
-        // 192.0.2.39 | up |" read by an info line). All are in
-        // doubt in every sample (ANY_GROUP), so a template line that
-        // reads one fails gate 1. Shapes generate-core/55 took are left
-        // as they were.
-        if (ctx.doubts && fresh.length) {
-            const read = new Set(insts.filter(t => !back.has(t.block)).flatMap(t => t.rows));
+        // rows. A row of its indent and cell count anywhere else (its own
+        // sample or another) that no table reads and that is no header
+        // would be read by another line's guess on gate 1 passing (r961d:
+        // "| 192.0.2.39 | up |" read by an info line), and only its cells'
+        // text could tell it apart from a row read safely (r961e V1):
+        // then no such header of the input is taken (fall, pipeTables), so
+        // it reads as generate-core/55 read it. Lines of a taken
+        // one's own block it leaves unmatched are in doubt in every sample
+        // (ANY_GROUP), so a template line that reads one fails gate 1: its
+        // block's lines when the block is left unmatched (loud,
+        // numberedGuard), and rows of its block no table reads (r961b,
+        // r961c). Shapes generate-core/55 took are left as they were.
+        const read = new Set(insts.filter(t => !back.has(t.block)).flatMap(t => t.rows));
+        const stray = (F, L) => L.pipeRow && L.indent === F.indent && L.pipeRow.cells.length === F.n && !read.has(L) && voids.get(L) !== 'header';
+        if (fresh.some(F => all.some(ls => ls.some(L => !F.block.includes(L) && stray(F, L))))) return { fall: true };
+        if (ctx.doubts) {
             const doubt = L => ctx.doubts.push({ L, g: ANY_GROUP });
             fresh.forEach(F => {
                 if (F.loud || back.has(F.block)) F.block.filter(L => L.pipeRow).forEach(doubt);
-                all.flat().forEach(L => {
-                    if (L.pipeRow && L.indent === F.indent && L.pipeRow.cells.length === F.n && !read.has(L) && voids.get(L) !== 'header') doubt(L);
-                });
+                F.block.filter(L => stray(F, L)).forEach(doubt);
             });
         }
         // (Their rows are left unmatched; frames and headers stay void.)
         back.forEach(block => block.forEach(L => first.delete(L)));
         if (taken.size === 0) {
             all.forEach(lines => lines.forEach(L => delete L.pipeRow));
-            return null;
+            return { result: null };
         }
-        return { taken, first, voids };
+        return { result: { taken, first, voids } };
     }
 
     /**
