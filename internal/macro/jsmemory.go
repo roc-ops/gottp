@@ -41,6 +41,8 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		strSlice = String.prototype.slice, arrJoin = Array.prototype.join, arrPush = Array.prototype.push,
 		ownDesc = Object.getOwnPropertyDescriptor, ownNames = Object.getOwnPropertyNames,
 		ownSymbols = Object.getOwnPropertySymbols, reflectGet = Reflect.get,
+		reflectSet = Reflect.set, reflectDelete = Reflect.deleteProperty, reflectDefine = Reflect.defineProperty,
+		reflectOwnKeys = Reflect.ownKeys, reflectOwnDesc = Reflect.getOwnPropertyDescriptor,
 		reSource = Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get,
 		reFlags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags").get,
 		symIterator = Symbol.iterator, symReplace = Symbol.replace, symSplit = Symbol.split, symMatch = Symbol.match,
@@ -95,17 +97,33 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// may give the check one size and the built-in another. Such an
 	// object is given to the built-in as locked: a Proxy of it whose
 	// length is the one the check read, and key, if given, the value
-	// read for it; everything else is the object's own.
+	// read for it; everything else is the object's own. Its target is
+	// a stand-in that has those two and inherits the rest from the
+	// object, with no get trap: goja takes an item a get trap gives as
+	// there, so that a hole would come back as an undefined that is
+	// there (slice, map and concat of {length: 3, 1: "b"} filled their
+	// holes). Writes, deletes and the object's own keys go to the
+	// object itself (#952 review r952i, found by its same-results test).
 	// kind (in Go) is 1 for an array a Proxy isn't, 2 for a Proxy (3, 4:
 	// a Number or String object).
 	function plainArr(o) { return kind(o) === 1; }
 	function stable(o) { return !isObj(o) || kind(o) === 1; }
 	function locked(o, l, key, value) {
-		return new Prox(o, { get: function (t, k, r) {
-			if (k === "length") return l;
-			if (key !== undefined && k === key) return value;
-			return apply(reflectGet, null, [t, k, r]);
-		} });
+		var t = create(o);
+		defineProperty(t, "length", { value: l, writable: true, configurable: true });
+		if (key !== undefined) defineProperty(t, key, { value: value, writable: true, configurable: true });
+		return new Prox(t, {
+			set: function (_, k, v) { return apply(reflectSet, null, [o, k, v]); },
+			deleteProperty: function (_, k) { return apply(reflectDelete, null, [o, k]); },
+			defineProperty: function (_, k, d) { return apply(reflectDefine, null, [o, k, d]); },
+			ownKeys: function () { return apply(reflectOwnKeys, null, [o]); },
+			getOwnPropertyDescriptor: function (_, k) {
+				var d = apply(reflectOwnDesc, null, [o, k]);
+				if (d !== undefined) d.configurable = true;
+				return d;
+			},
+			getPrototypeOf: function () { return getProto(o); },
+		});
 	}
 	// snap is an array-like's items in a new array, read once each (its
 	// length too), counted first; with holes, its missing items missing.
@@ -516,20 +534,28 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// M2, S1): a length getter, a Proxy or an item's toString can't give
 	// the check one text and the join another. The items' texts are put
 	// together by the built-in join, which takes about three times the
-	// text's size (measured). toString is join (it calls this.join), and
-	// toLocaleString is join with each item's toLocaleString.
+	// text's size (measured), a chunk (65536 items) at a time: a list of
+	// every item's text took about 32 bytes an item more than the text,
+	// uncounted (#952 review r952i 1). toString is join (it calls
+	// this.join), and toLocaleString is join with each item's
+	// toLocaleString.
 	var origJoin = A.join;
 	function joinItems(o, l, sep, conv, what) {
-		var s0 = spent, parts = [], n = 0;
-		if (est(l * elem) >= small) check(est(l * elem), what);
+		var s0 = spent, chunks = [], parts = [], n = 0;
 		for (var i = 0; i < l; i++) {
-			if ((i & 65535) === 65535) { var f = est(3 * n); if (f >= small) fits(f, what); }
 			var v = o[i], t = v == null ? "" : conv(v);
-			parts[i] = t;
+			parts[parts.length] = t;
 			n += t.length + sep.length;
+			if (parts.length === 65536) {
+				var f = est(3 * n);
+				if (f >= small) fits(f, what);
+				chunks[chunks.length] = apply(arrJoin, parts, [sep]);
+				parts = [];
+			}
 		}
 		if (est(3 * n) >= small) check(est(3 * n), what);
-		var r = apply(arrJoin, parts, [sep]);
+		if (parts.length > 0 || chunks.length === 0) chunks[chunks.length] = apply(arrJoin, parts, [sep]);
+		var r = chunks.length === 1 ? chunks[0] : apply(arrJoin, chunks, [sep]);
 		back(r, spent - s0, what, built);
 		return r;
 	}
@@ -549,8 +575,10 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		}));
 	})();
 	// A typed array's: its length from the built-in getter (a typed
-	// array's can't change), and its items' texts up to 4, 6 or 24 chars
-	// (by the bytes an item takes); its toLocaleString as an array's.
+	// array's can't change); a join of items of one or two bytes by their
+	// texts' most (4 or 6 chars), of more as an array's, by their texts
+	// (24 chars an item took 1.25 times the peak for a Float64Array's:
+	// #952 review r952i); its toLocaleString as an array's.
 	(function () {
 		var join = TA.join, toLocale = TA.toLocaleString;
 		function taLen(o) { try { return apply(taLength, o, []); } catch (e) { return -1; } }
@@ -559,7 +587,8 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			if (l < 0) return apply(join, this, arguments);
 			var s0 = spent, what = "%TypedArray%.prototype.join", u = l > 0 ? apply(taBytes, this, []) / l : 1;
 			sep = sep === undefined ? "," : Str(sep);
-			var n = est(3 * l * ((u === 1 ? 4 : u === 2 ? 6 : 24) + sep.length));
+			if (u > 2) return joinItems(this, l, sep, Str, what);
+			var n = est(3 * l * ((u === 1 ? 4 : 6) + sep.length));
 			if (n >= small) check(n, what);
 			var r = apply(join, this, [sep]);
 			back(r, spent - s0, what, built);
@@ -589,28 +618,51 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			boxed = true;
 			return b;
 		}
-		function piece(e, out, at) {
+		function piece(e, out, at, n) {
 			if (!isObj(e)) return 1;
 			var sp = e[symSpreadable], spreads = sp !== undefined ? !!sp : isArray(e);
 			if (!spreads) { out[at] = box(e); return 1; }
 			var l = len(e);
-			if (sp !== undefined || !plainArr(e)) out[at] = locked(e, l, symSpreadable, true);
+			if (sp !== undefined || !plainArr(e)) {
+				if (kind(e) !== 2 && est(l * grown) >= small) return present(e, l, out, at, n);
+				out[at] = locked(e, l, symSpreadable, true);
+			}
 			return l;
+		}
+		// An array-like's items are only those it has: {length: 1000000,
+		// 0: 1} makes one, not a million (#952 review r952i 3). They are
+		// read once, into an array of them (its holes kept) given to the
+		// built-in, and counted; its length must fit at an item each
+		// (elem) before they are read. A Proxy's are all it has: the
+		// built-in reads each.
+		function present(e, l, out, at, n) {
+			if (est(l * elem) >= small) fits(est(l * elem), what);
+			var c = [], m = 0;
+			for (var i = 0; i < l; i++) {
+				if (!(i in e)) continue;
+				c[i] = e[i];
+				if ((++m & 65535) === 0 && est((n + 2 * m) * grown) >= small) fits(est((n + 2 * m) * grown), what);
+			}
+			c.length = l;
+			define(c, symSpreadable, true);
+			out[at] = c;
+			return m;
 		}
 		define(A, "concat", named("concat", function () {
 			if (this == null) return apply(orig, this, arguments);
 			var s0 = spent, self = [Obj(this)], args = [];
 			for (var i = 0; i < arguments.length; i++) args[i] = arguments[i];
 			boxed = false;
-			var n = piece(self[0], self, 0), first = self[0];
+			var n = piece(self[0], self, 0, 0), first = self[0];
 			if (boxed) {
 				first = [];
 				define(first, "constructor", undefined);
+				define(first, symSpreadable, true);
 				var c = [self[0]];
 				for (var b = 0; b < args.length; b++) c[b + 1] = args[b];
 				args = c;
 			}
-			for (var j = first === self[0] ? 0 : 1; j < args.length && n < big; j++) n += piece(args[j], args, j);
+			for (var j = first === self[0] ? 0 : 1; j < args.length && n < big; j++) n += piece(args[j], args, j, n);
 			n = est(n * grown);
 			if (n >= small) check(n, what);
 			var r = apply(orig, first, args);
@@ -621,19 +673,27 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	(function () {
 		// flat: the items of the nested arrays, flattened here, each
 		// array's length and each item read once (#952 review r952h B2).
-		// While it reads, the items so far must fit (an array inside
-		// itself fails once the copies are more than is left); the whole
-		// is counted once, at the end: a count made as it went would be
-		// forgiven at a rebase, which can't tell the part made from the
-		// rest still to come. A plain array's result is
-		// the flat array; any other this (a Proxy, a subclass) is given
-		// to the built-in as a view of it, so that the result is made by
-		// its constructor.
+		// While it reads, what it holds must fit: the items so far (a
+		// list grown an item at a time, up to twice an item each) and its
+		// stack of the arrays it is in (four lists, an item each a level),
+		// so that an array inside itself fails once the copies or the
+		// levels are more than is left. The items are counted as they are
+		// made, at twice an item each, so that the count sees the list
+		// grow and a rebase collects what its growing left behind (a
+		// check of what it holds alone never rebased until the list was
+		// nearly the budget, by when its old copies had grown the heap
+		// to half as much again); the rest of grown an item is counted at
+		// the end. A nested array is no item of the result: it was
+		// counted as one, 48 MiB for a 200000-deep nesting that made 3
+		// (#952 review r952i 3).
+		// A plain array's result is the flat array; any other this (a
+		// Proxy, a subclass) is given to the built-in as a view of it, so
+		// that the result is made by its constructor.
 		var orig = A.flat, symSpecies = Symbol.species, what = "Array.prototype.flat";
 		function isIndex(k) { return typeof k === "string" && Str(k >>> 0) === k && k !== "4294967295"; }
 		define(A, "flat", named("flat", function (depth) {
 			if (this == null) return apply(orig, this, arguments);
-			var o = Obj(this), d = depth === undefined ? 1 : num(depth, 0), s0 = spent, tot = 0, seen = 0;
+			var o = Obj(this), d = depth === undefined ? 1 : num(depth, 0), s0 = spent, tot = 0, kept = 0, seen = 0, deep = 0, made = 0, chg = 0;
 			var out = [], k = 0, arrs = [o], ls = [len(o)], is = [0], ds = [d], t = 0;
 			while (t >= 0) {
 				var i = is[t];
@@ -645,11 +705,14 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				if (ds[t] >= 1 && isArray(e)) {
 					t++;
 					arrs[t] = e; ls[t] = len(e); is[t] = 0; ds[t] = ds[t - 1] - 1;
-				} else out[k++] = e;
-				tot += grown;
+					if (t > deep) { deep = t; tot += 4 * elem; }
+				} else {
+					out[k++] = e; tot += 2 * elem; kept += grown; made += 2 * elem;
+					if (made - chg >= small) { check(est(made - chg), what); chg = made; }
+				}
 				if (tot - seen >= small) { seen = tot; if (est(tot) >= small) fits(est(tot), what); }
 			}
-			if (est(tot) >= small) check(est(tot), what);
+			if (est(kept - chg) >= small) check(est(kept - chg), what);
 			var c = plainArr(o) ? o.constructor : null;
 			if (c === undefined || c === Array && Array[symSpecies] === Array) {
 				back(out, spent - s0, what, built);
@@ -720,13 +783,14 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// S4). These run for every loop and destructuring, so they are Go's
 	// (jsIters): a script's function is a frame and a scope a call.
 	var result = 544, nat = iters(check, fits, new WeakMap(), WeakMap.prototype.get, WeakMap.prototype.set,
-		WeakMap.prototype["delete"], small, grown, result);
-	function stepper(P, what) {
+		small, grown, result);
+	function stepper(P, what, lost) {
 		var next = P && P.next;
-		if (typeof next === "function") define(P, "next", named("next", nat.stepper(next, what)));
+		if (typeof next === "function") define(P, "next", named("next", nat.stepper(next, what, lost || 0)));
 	}
 	var AI = getProto(apply(A[symIterator], [], []));
-	stepper(AI, "Array Iterator");
+	// An array iterator the cache has lost counts each item (elem).
+	stepper(AI, "Array Iterator", elem);
 	(function () {
 		var IP = getProto(AI);
 		var self = IP && IP[symIterator];
@@ -738,7 +802,9 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// it is one (#952 review r952d M2). unit is the array's size an item,
 	// and kept (no more) the part kept. It makes nothing a call: an
 	// array's [Symbol.iterator] runs for every destructuring ([k, v] =
-	// e; #952 review r952f).
+	// e; #952 review r952f). Its length is read when it is made: each
+	// item past it is counted (kept) as next steps to it, an array grown
+	// after its iterator was made (#952 review r952i 2).
 	function arrayIter(key, name, unit, kept, results) {
 		var orig = A[key];
 		if (typeof orig === "function") define(A, key, named(name, nat.arrayIter(orig, "Array.prototype." + name, unit, kept, results)));
@@ -749,6 +815,20 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	arrayIter("values", "values", spread, elem, true);
 	arrayIter("keys", "keys", spread, elem, true);
 	arrayIter("entries", "entries", 2 * spread, spread, true);
+	// A typed array's iterators count each item (a number, or an [index,
+	// value] pair), as a Map's do: they made no count of their own, and
+	// a length the script gives the typed array is read at each step
+	// (#952 review r952i 2).
+	(function () {
+		function tag(key, name, unit, results) {
+			var orig = TA[key];
+			if (typeof orig === "function") define(TA, key, named(name, nat.tag(orig, unit, results)));
+		}
+		tag(symIterator, "values", elem, false);
+		tag("values", "values", elem + result, true);
+		tag("keys", "keys", elem + result, true);
+		tag("entries", "entries", spread + result, true);
+	})();
 	// [...s]: a string of one char for each (measured: 43 bytes), its
 	// this converted once.
 	(function () {
@@ -1009,8 +1089,13 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	}, null, null, false, function (r) { return keysOf(r) * 104; });
 	// Copies of an array, whole or in part, this locked.
 	counted(A, "Array.prototype.", "filter", null, function (r) { return len(r) * elem; });
+	// toReversed and with put an item missing from what they copy in
+	// their result as goja's own missing value, about 65 bytes, not 16:
+	// an item each is counted at that (#952 review r952i, once a locked
+	// this kept its holes; a sparse array's were so before).
 	["toReversed", "toSorted", "with"].forEach(function (name) {
-		counted(A, "Array.prototype.", name, function (o) { return len(o) * elem; }, null, null, true);
+		var unit = name === "toSorted" ? elem : 4 * elem;
+		counted(A, "Array.prototype.", name, function (o) { return len(o) * unit; }, null, null, true);
 	});
 	counted(A, "Array.prototype.", "toSpliced", function (o, a) { return (len(o) + mmax(a.length - 2, 0)) * elem; }, null, "-nn", true);
 	counted(A, "Array.prototype.", "splice", function (o, a) { return (a.length < 2 ? len(o) : mmin(mmax(num(a[1], 0), 0), len(o))) * elem; }, null, "-nn", true);

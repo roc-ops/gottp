@@ -351,6 +351,38 @@ func TestMeterFits(t *testing.T) {
 	runtime.KeepAlive(held)
 }
 
+// A Fits that rebases counts nothing, and leaves the next rebase where
+// a Check would: at the budget while the live heap is well under it. It
+// set the floor to the live heap and the value it asked about, so the
+// values kept after it went on unchecked (and the old copies of a list
+// grown an item at a time uncollected) an eighth past that (#952 review
+// r952i).
+func TestMeterFitsFloor(t *testing.T) {
+	const budget = 256 << 20
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	if err := m.Check(100<<20, what("100 MiB")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Fits(240<<20, what("240 MiB")); err != nil {
+		t.Fatalf("Fits of 240 MiB, little kept = %v", err)
+	}
+	if c := m.ceiling(); c != budget {
+		t.Fatalf("after a Fits that rebased, the next rebase is at %d MiB, want the budget, %d MiB", c>>20, budget>>20)
+	}
+	var held [][]byte
+	for {
+		if err := m.Check(4<<20, what("4 MiB kept")); err != nil {
+			break
+		}
+		held = append(held, make([]byte, 4<<20))
+		if len(held)*4<<20 > budget+8<<20 {
+			t.Fatalf("%d MiB kept after a Fits, and no error", len(held)*4)
+		}
+	}
+	runtime.KeepAlive(held)
+}
+
 func TestSize(t *testing.T) {
 	for n, want := range map[int64]string{100: "100 bytes", 1 << 30: "1 GiB", 1536: "1.5 KiB", 16 << 20: "16 MiB"} {
 		if got := Size(n); got != want {

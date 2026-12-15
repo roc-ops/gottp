@@ -328,7 +328,7 @@ func (m *Meter) Check(n int64, what func() string) error {
 	if m.alloc > 0 {
 		if used := m.used.Add(n); used > m.ceiling() || used < 0 {
 			m.used.Add(-n)
-			if !m.rebase(n, n) {
+			if !m.rebase(n, n, true) {
 				return &Error{Limit: m.alloc, Alloc: true, What: what()}
 			}
 		}
@@ -354,7 +354,7 @@ func (m *Meter) Made(n int64, what func() string) error {
 	if m.alloc > 0 {
 		if used := m.used.Add(n); used > m.ceiling() || used < 0 {
 			m.used.Add(-n)
-			if !m.rebase(n, 0) {
+			if !m.rebase(n, 0, true) {
 				return &Error{Limit: m.alloc, Alloc: true, What: what()}
 			}
 		}
@@ -362,11 +362,15 @@ func (m *Meter) Made(n int64, what func() string) error {
 	return nil
 }
 
-// rebase is for a value of n bytes (0 for Fits) that would take the
-// budget's count past it: it collects the heap, and when the process's
-// live heap and extra (n, or 0 for a value already made, which the live
-// heap holds) fit in the budget it counts from there instead, adding
-// extra, and reports true. The count is of what the parse's
+// rebase is for a value of n bytes that would take the budget's count
+// past it: it collects the heap, and when the process's live heap and
+// extra (n, or 0 for a value already made, which the live heap holds)
+// fit in the budget it counts from there instead, adding extra (when
+// count; Fits, which counts nothing, starts the count and the next
+// ceiling from the live heap alone: a floor that took in what Fits
+// asked about let a list grown an item at a time go on unchecked, and
+// its old copies uncollected, until it was most of the budget, #952
+// review r952i), and reports true. The count is of what the parse's
 // built-ins have made, and nothing is taken off it when a value is
 // freed, so a loop that makes a new value from the last (s = s + line)
 // would count every value along the way. But all the parse holds is in
@@ -390,7 +394,7 @@ func (m *Meter) Made(n int64, what func() string) error {
 // the room and the eighth both, so a value kept still fails within the
 // eighth past the budget. A rebase that finds the heap grown goes back
 // to the budget, so a parse that keeps what it makes fails at it.
-func (m *Meter) rebase(n, extra int64) bool {
+func (m *Meter) rebase(n, extra int64, count bool) bool {
 	live := int64(min(collect().live, uint64(m.alloc)+1))
 	if live > m.alloc-extra {
 		return false
@@ -401,10 +405,13 @@ func (m *Meter) rebase(n, extra int64) bool {
 		old := m.used.Load()
 		if old <= m.ceiling()-n {
 			// Another rebase made room meanwhile.
-			if m.used.CompareAndSwap(old, old+n) {
+			if !count || m.used.CompareAndSwap(old, old+n) {
 				return true
 			}
 			continue
+		}
+		if !count {
+			extra = 0
 		}
 		if m.used.CompareAndSwap(old, live+extra) {
 			m.floor.Store(live + extra)
@@ -464,10 +471,8 @@ func (m *Meter) Fits(n int64, what func() string) error {
 		return &Error{Limit: m.limit, What: what()}
 	}
 	if m.alloc > 0 {
-		if used := m.used.Load(); n > m.ceiling()-used && !m.rebase(n, n) {
+		if used := m.used.Load(); n > m.ceiling()-used && !m.rebase(n, n, false) {
 			return &Error{Limit: m.alloc, Alloc: true, What: what()}
-		} else if n > m.ceiling()-used {
-			m.used.Add(-n) // rebase counted it; Fits doesn't
 		}
 	}
 	return nil

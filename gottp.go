@@ -335,12 +335,19 @@ type MacroLimits struct {
 	// A few charges are more than the value: iterating a JavaScript
 	// array (for...of, a spread, Array.from) asks that its spread would
 	// fit at 640 bytes an item, and an array's concat, slice and flat
-	// count about 8 times what they make (#959 tracks it). A Map's or
-	// Set's iterator counts each item as it makes it, so a loop over a
-	// large Map, whose items are garbage, goes on and a spread fails;
-	// an iterator from entries, keys or values (a Map's, Set's or
-	// array's) also counts each result its next makes, which a for-of
-	// loop, a spread and Array.from don't. JSON.parse counts each value
+	// count about 8 times what they make, toReversed and with about 4
+	// times (a missing item takes 65 bytes in their result) (#959 tracks
+	// it; a nested array flat steps into is no item, and an array-like
+	// concat spreads counts only the items it has, though a plain
+	// array's holes count as items). A Map's, Set's or typed array's
+	// iterator counts each item as it makes it, so a loop over a large
+	// Map, whose items are garbage, goes on and a spread fails; an
+	// array's counts each item past the length its array had when the
+	// iterator was made (read then, once), so one made before its array
+	// grows can't pass the budget either. An iterator from entries,
+	// keys or values (a Map's, Set's or array's) also counts each
+	// result its next makes, which a for-of loop, a spread and
+	// Array.from don't. JSON.parse counts each value
 	// it will make at about goja's size for it (within a tenth for the
 	// shapes tested), and each level it opens, from a scan of its text,
 	// so a text nested too deep fails before it parses (past 1,048,576
@@ -368,8 +375,11 @@ type MacroLimits struct {
 	// Array.prototype[Symbol.iterator] is a function named values, not
 	// values itself (likewise a Map's [Symbol.iterator], named entries,
 	// and a Set's [Symbol.iterator] and keys, named values), and join of
-	// an array inside itself fails at the call-stack limit (goja's own
-	// overflows the Go stack).
+	// an array inside itself fails at the call-stack limit and flat of
+	// one at the budget (goja's own overflow the Go stack); an
+	// array-like whose length a built-in reads once is given to it as a
+	// stand-in with that length that reads the rest through (its holes
+	// stay holes), which a map callback gets as its third argument.
 	// The default of 1 GiB is below a common container's memory and far
 	// above what any macro of an ordinary template makes. With child
 	// templates it bounds them all together.
