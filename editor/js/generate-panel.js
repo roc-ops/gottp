@@ -5,7 +5,7 @@
  * failures, refines it with the model, binds an inferred schema (gate 2),
  * and in library mode saves it as a generated, unapproved parser.
  *
- * - The heuristic (GenerateCore.heuristicChecked: heuristicTemplate, checked) always runs.
+ * - The heuristic (GenerateCore.heuristicTemplate) always runs.
  * - The model is opt-in, from one of two sources: in this browser
  *   (Qwen2.5-Coder-3B through WebLLM, js/generate-webllm.js; nothing
  *   downloads until the person clicks Download), or a model server the
@@ -986,10 +986,8 @@
         } catch (err) {
             allowlistVersion = undefined;
         }
-        // (Built and checked together: a build that reads indents by
-        // width is kept only where the build as written passes gate 1,
-        // #966 round 4.)
-        const heuristic = withMeta(await GC.heuristicChecked(a.engine, a.source, a.samples, { explain: !!a.explain, allowlistVersion }), { label: 'heuristic' });
+        const heuristicTemplate = GC.heuristicTemplate(a.samples, { explain: !!a.explain, allowlistVersion });
+        const heuristic = withMeta(await GC.checkCandidate(a.engine, a.source, heuristicTemplate, { generator: 'heuristic' }), { label: 'heuristic' });
         const out = [heuristic];
         let blocked = null;
         const stale = a.runner ? await refreshRunner(a.runner, step) : '';
@@ -1013,7 +1011,7 @@
                 step('The model is refining the heuristic draft…');
                 const feedback = GC.buildFeedback(heuristic.gate1.failures, '', { samples: a.samples });
                 out.push(await modelRun(a.engine, a.source, a.runner, a.samples, 'hybrid',
-                    Object.assign({ label: candidateLabel('hybrid', a.runner), previous: { template: heuristic.template, feedback } }, common)));
+                    Object.assign({ label: candidateLabel('hybrid', a.runner), previous: { template: heuristicTemplate, feedback } }, common)));
             }
         }
         const candidates = GC.rankCandidates(out);

@@ -667,10 +667,7 @@
                     // (The draft is written for the allowlist check_template
                     // checks it against, the engine's latest: under version
                     // 6, notequal() for a header cell, #889.)
-                    // (Built as Generate builds it: a build that reads
-                    // indents by width is kept only where the build as
-                    // written passes gate 1, #966 round 4.)
-                    const { template } = await GC.heuristicChecked(page.engine, s.src.check, s.src.samples, { explain: true, allowlistVersion: await allowlistOf(page.engine) });
+                    const template = GC.heuristicTemplate(s.src.samples, { explain: true, allowlistVersion: await allowlistOf(page.engine) });
                     const t = await guard.checkText(template, 'template', snap);
                     if (!t.ok) return blockedResult(page, t, shown);
                     return { template, notes: docNotes(template) };

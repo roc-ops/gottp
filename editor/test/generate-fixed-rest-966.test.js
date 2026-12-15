@@ -28,10 +28,10 @@ function withEngine(fn) {
 const lines = (...ls) => ls.join('\n') + '\n';
 const named = texts => texts.map((text, i) => ({ name: `s${i + 1}`, text }));
 
-/** check generates a template from samples and runs gate 1 on them, as Generate does (heuristicChecked). */
+/** check generates a template from samples and runs gate 1 on them. */
 async function check(bridge, samples) {
-    const r = await gc.heuristicChecked(bridge, { samples }, samples);
-    const tpl = r.template;
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
     return { tpl, r, fail: JSON.stringify(r.gate1.failures) + '\n' + tpl };
 }
 
@@ -319,50 +319,69 @@ for (const [name, c] of Object.entries(WIDTH_CASES)) {
 }
 
 // The same shape whose rows mix a tab and eight spaces: the build as
-// written reads the rows of each indent apart, loud. Read by width it is
-// one table, as laid out with spaces, and gate 1 passes; but such a build
-// can drop a new row of a shape the samples don't show (a row with an
-// empty last cell, LEAD_ROW) with gate 1 passing. Generate keeps a build
-// by width only where the build as written passes gate 1, so this input
-// stays loud (#966 round 4).
+// written reads the rows of each indent apart, loud, as before #966.
+// Indents are never grouped by width (#966 round 5): read so, a template
+// line matched a row under either indent, and a line of another block
+// written with the header's indent was read as a row with gate 1 passing.
 const W_HEAD = '        Port    Status  Speed   Vlan';
 const W_FULL = lines(W_HEAD, '\tGi0/1   up      1000    10', '\tGi0/2   down    100     20', '        Gi0/3   up      10      30');
 
-test('#966 round 4: a space-indented header over rows indented with a tab and with eight spaces: loud as written, as before', withEngine(async (t, bridge) => {
-    const samples = named([W_FULL]);
-    const { tpl, r, fail } = await check(bridge, samples);
+test('#966 round 5: a space-indented header over rows indented with a tab and with eight spaces: loud, as before', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([W_FULL]));
     assert.equal(r.gate1.passed, false, fail);
-    assert.equal(gc._internal.lastWidth(), false, fail);
-    assert.notEqual(tpl, gc.heuristicTemplate(samples), 'not the build by width');
 }));
 
 // Rows all full in the samples, some indented with a tab, some with eight
 // spaces, under a header indented with eight spaces. Read by width, gate
-// 1 passes, and a new row with its last cell empty ("0/29  1") is read by
-// no template line: lost with gate 1 passing. The build as written is
-// loud: it is the one given (#966 round 4).
+// 1 passed and a new row with its last cell empty ("0/29  1") was read by
+// no template line. Read as written it is loud, and stays loud on every
+// re-check, whatever other samples were checked in between (#966 round 5:
+// the doubts a re-check reads are rebuilt from the samples when the cache
+// of 8 has let them go).
 const LEAD_ROW = [
     '        Name    Status          Vlan\n\txe20         3          disabled\n\t1/21         7          enabled\n',
     '        Name    Status          Vlan\n\t0/22         7          enabled\n        1/23         1          disabled\n',
 ];
-const LEAD_ROW_NEW = '        Name    Status          Vlan\n        0/24         7          enabled\n\te25          8          enabled\n        0/29         1\n';
-
-test('#966 round 4: full rows of mixed indents, a new row with an empty last cell: loud as written, never lost with gate 1 passing', withEngine(async (t, bridge) => {
+test('#966 round 5: full rows of mixed indents: loud, and loud again on a re-check after the doubt cache let them go', withEngine(async (t, bridge) => {
     const samples = named(LEAD_ROW);
-    const wide = gc.heuristicTemplate(samples);
-    const w = await gc.checkCandidate(bridge, { samples }, wide, { generator: 'heuristic' });
-    const recsW = await parse(bridge, wide, LEAD_ROW_NEW);
-    // (The build by width: gate 1 passes and the row is lost.)
-    assert.equal(w.gate1.passed, true, wide);
-    assert.ok(!recsW.some(x => Object.values(x).includes('0/29')), `${JSON.stringify(recsW)}\n${wide}`);
     const { tpl, r, fail } = await check(bridge, samples);
     assert.equal(r.gate1.passed, false, fail);
-    assert.equal(gc._internal.lastWidth(), false, fail);
-    assert.notEqual(tpl, wide, fail);
-    // (positionDoubts gives the doubts of the build given.)
+    // (Nine other sample sets through positionDoubts: more than the cache holds.)
+    for (let i = 0; i < 9; i++) gc.positionDoubts(named([LEAD_ROW[i % 2].slice(0, LEAD_ROW[i % 2].length - 1 - i)]));
     const again = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(again.gate1.passed, false, JSON.stringify(again.gate1.failures));
     assert.deepEqual(again.gate1.failures.map(f => f.rule), r.gate1.failures.map(f => f.rule), fail);
 }));
+
+// A second block after a tab-indented table under a header indented with
+// eight spaces, its lines indented with eight spaces (review r968c M2).
+// Read by width, the rows' template line matched an eight-space line too:
+// an unseen "slot3  bad  6  3" was read as a port, and a headed second
+// table's rows were read into the ports, gate 1 passing. Read as written
+// (#966 round 5), as before.
+const S8_H = '        Port    Status  Speed   Vlan\n';
+const S8_P = S8_H + '\tGi0/1   up      1000    10\n\tGi0/2   down    100     20\n';
+const S8_U = S8_H + '\tGi0/7   up      10      30\n';
+
+test('#966 round 5: an unseen eight-space line after a blank, under a tab-indented table, is not read as a row', withEngine(async (t, bridge) => {
+    const { tpl, r, fail } = await check(bridge, named([S8_P]));
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = await parse(bridge, tpl, S8_U + '\n        slot3   bad     6       3\n');
+    assert.deepEqual(recs.map(x => x.port), ['Gi0/7'], `${JSON.stringify(recs)}\n${fail}`);
+}));
+
+for (const [name, samples] of Object.entries({
+    'one sample': [S8_P + '\n        Slot    State   Cpu     Mem\n        slot1   ok      4       2\n'],
+    'two samples': [S8_P + '\n        Slot    State   Cpu     Mem\n        slot1   ok      4       2\n', S8_H + '\tGi0/3   up      10      30\n\n        Slot    State   Cpu     Mem\n        slot2   ok      4       2\n        slot5   ok      4       2\n'],
+})) {
+    test(`#966 round 5: a headed second table indented with eight spaces after a tab-indented table (${name}): its rows are its own`, withEngine(async (t, bridge) => {
+        const { tpl, r, fail } = await check(bridge, named(samples));
+        assert.equal(r.gate1.passed, true, fail);
+        const recs = await parse(bridge, tpl, S8_U + '\n        Slot    State   Cpu     Mem\n        slot3   bad     6       3\n        slot4   ok      1       1\n');
+        const slots = recs.filter(x => Object.values(x).some(v => /^slot\d$/.test(v)));
+        assert.deepEqual(slots, [{ slot: 'slot3', state: 'bad', cpu: 6, mem: 3 }, { slot: 'slot4', state: 'ok', cpu: 1, mem: 1 }], `${JSON.stringify(recs)}\n${fail}`);
+    }));
+}
 
 // A row of words (no digit) right under a header, a rule under it: a row,
 // not the header's second line (it has a cell under each header word).

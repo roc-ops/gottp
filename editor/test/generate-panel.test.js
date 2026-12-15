@@ -346,3 +346,28 @@ test('hybrid and refined candidates drop the heuristic\'s <doc>, never regenerat
     const kept = await gp.refineCandidate({ engine: bridge, source: { samples: VLAN_GROUPS }, samples: VLAN_GROUPS, runner: fakeRunner([fence(own)]), template: draft, generator: 'model', failures: [] });
     assert.equal(kept.template, own);
 }));
+
+// #966 round 5 (review r968c M1): a tabbed table whose header is indented
+// with eight spaces and whose rows are indented with a tab. Generate's
+// draft is loud; the panel re-checks it (generator heuristic) after each
+// edit to the input, and Save follows that check. After more edits than
+// the doubt cache holds, then an undo back to the text Generate saw, the
+// re-check is as loud as Generate was, and Save stays off.
+const EVICT = '        Flaps         Status    Type\n\t-----         ------    ----\n\tTe1/0/25      full      access\n\txGi0/26       half      access\n\txe-0/0/27     half      trunk\n\ternet1/28     full      routed\n';
+
+test('a loud tabbed draft stays loud on the panel\'s re-check after nine edits and an undo (#966 round 5)', withEngine(async (t, bridge) => {
+    const samples = [{ name: 's1', text: EVICT }];
+    const res = await gp.generateCandidates({ engine: bridge, source: { samples }, samples, runner: null });
+    const h = res.heuristic;
+    assert.equal(h.gate1.passed, false, h.template);
+    const rules = h.gate1.failures.map(f => f.rule);
+    for (let i = 0; i < 9; i++) {
+        const edited = [{ name: 's1', text: EVICT.slice(0, EVICT.length - 1 - i) }];
+        await gc.checkCandidate(bridge, { samples: edited }, h.template, { generator: 'heuristic' });
+    }
+    const again = await gc.checkCandidate(bridge, { samples }, h.template, { generator: 'heuristic' });
+    assert.equal(again.gate1.passed, false, JSON.stringify(again.gate1.failures));
+    assert.deepEqual(again.gate1.failures.map(f => f.rule), rules);
+    const save = gp.saveState({ libraryOpen: true, parserOpen: true, busy: false, check: again, template: h.template });
+    assert.equal(save.enabled, false, save.reason);
+}));

@@ -304,12 +304,7 @@
     //    a table with a header, and one with a tab in its indent of a
     //    tabIndented table; else the template, its doubts and gate 1 are
     //    those of 56 (heuristicTemplate).
-    // 59: lines are grouped by indent width, a tab to its 8-column stop
-    //    (widthIndents; the template keeps each indent as written, and
-    //    tab-free input is grouped as at 57), only when every line with a
-    //    tab under a header set in columns fills its cells and the tab
-    //    reading keeps every paragraph or reads none (else as written);
-    //    the tab reading is kept or dropped per paragraph, not for the
+    // 59: the tab reading is kept or dropped per paragraph, not for the
     //    whole input; a rule of dash runs joined by "+" gives its header's
     //    columns where each "+" is in a gap of the header and every row;
     //    a two-line header whose top lines up with the rows stacks where a
@@ -317,16 +312,11 @@
     //    with no header reads under two columns of the header above, and
     //    rows with empty cells a one-record group joins with other lines
     //    (rows on both sides, or rows above in its paragraph and its end),
-    //    are in doubt (strayDoubts, sparseDoubts) (#966, #923). Where the
-    //    width reading types a line by its characters, reads as text a
-    //    number the tab-expanded text reads as one, or reads fewer numbers
-    //    on any line than a line as written does, the input is read as
-    //    written (heuristicTabbed); a
-    //    stacked second line has at most half the top's cells; a "+" run
-    //    over two header words is read as before; a one-word second header
-    //    line over a rule is a header line (#966 round 3).
-    //    Generate keeps the width reading only where the build as
-    //    written passes gate 1 (heuristicChecked, #966 round 4).
+    //    are in doubt (strayDoubts, sparseDoubts) (#966, #923); a stacked
+    //    second line has at most half the top's cells; a "+" run over two
+    //    header words is read as before; a one-word second header line
+    //    over a rule is a header line (#966 round 3). Indents are read as
+    //    written, never grouped by width (#966 round 5).
     const GENERATOR_VERSION = 'generate-core/59';
 
     // ------------------------------------------------------------ samples
@@ -4950,7 +4940,7 @@
             const tabs = laidOut(raws) ? expandInnerTabs : raw => raw;
             const mixed = mixedParagraphs(raws);
             return raws.map((raw, i) => {
-                // (A paragraph heuristicTabbed reads as written keeps its tabs.)
+                // (A paragraph heuristicTemplate reads as written keeps its tabs.)
                 const text = mixed[i] || reading.asWritten.has(`${s.name}\u0000${i}`) ? raw : tabs(raw);
                 const L = lineInfo(text, s.name, i);
                 // (A line whose tabs were set to their stops had a tab
@@ -13135,7 +13125,6 @@
                 p.re = re;
                 delete p.words;
                 typed = true;
-                if (indentForms) widthNarrowed = true;
                 changed = true;
             });
             if (typed || read.some(L => /\d/.test(L.raw))) return;
@@ -13821,18 +13810,7 @@
         if (g.raw && g.children.every(c => c.lines.length === 0 && c.children.length === 0)) return;
         out.push(`<group name="${g.name}${g.list ? '*' : ''}">`);
         (g.raw || []).forEach(text => out.push(text));
-        g.lines.forEach((tl, k) => {
-            const forms = indentForms && indentForms.get(tl.indent);
-            if (!forms) return out.push(renderLine(tl));
-            // (One copy per way the samples write this indent width, the
-            // engine matching an indent as written: a copy of a group's
-            // first line is a start of its own, widthIndents.)
-            forms.forEach((indent, n) => {
-                const copy = Object.assign({}, tl, { indent, parts: tl.parts.map(p => Object.assign({}, p)) });
-                if (k === 0 && n > 0) markStart(copy);
-                out.push(renderLine(copy));
-            });
-        });
+        g.lines.forEach(tl => out.push(renderLine(tl)));
         g.children.forEach(c => renderGroup(c, out));
         out.push('</group>');
     }
@@ -13952,266 +13930,40 @@
     /**
      * heuristicTemplate builds the template with the tab reading of #925
      * (tabs after a line's first word at their 8-column stops, a tab
-     * indent by its width in a tabIndented table), on the samples with
-     * their indents set by width where tab and space indents would order
-     * otherwise (widthIndents, #966 item 2; the template writes each
-     * indent back as the samples do). The tab reading is kept a paragraph
-     * at a time (heuristicTabbed, #966 item 5): a line whose tabs it set
-     * to their stops must be a line of a table read under a header (whose
-     * columns column() checks), and one with a tab in its indent a line
-     * of a table tabIndented reads. A run of rows with no header, or a
-     * line of no table, is never read so: nothing there checks the
-     * columns the stops would give, and its paragraph is read as written,
-     * as before #925, while the other paragraphs keep the reading. When
+     * indent by its width in a tabIndented table), indents as written,
+     * and keeps the reading a paragraph at a time (#966 item 5): a line
+     * whose tabs it set to their stops must be a line of a table read
+     * under a header (whose columns column() checks), and one with a tab
+     * in its indent a line of a table tabIndented reads. A tabbed line
+     * the reading can't place has its paragraph (its lines to a blank
+     * line) read as written, as before #925, and the build is made
+     * again, until no line is loose; a paragraph the reading places
+     * keeps it, so one stray tabbed line (a banner "Uptime<tab>3 days")
+     * no longer turns it off for every table. Past a few builds, or when
      * nothing is read so, the template, its doubts and gate 1 are those
      * heuristicBefore gives.
+     *
+     * Indents are never grouped by width: a header indented with eight
+     * spaces over rows indented with a tab is two indents, read as
+     * before (#966 round 5). Grouping them, the template matched a row
+     * line under either indent, so a line of another block written with
+     * the header's indent (a second table, a line the samples don't
+     * show) was read as a row, with gate 1 passing.
      */
-    // The indents a build on widthIndents' samples writes back as the
-    // samples write them (renderGroup): indent set from a tab -> its
-    // forms as written; null when the input is read as written.
-    let indentForms = null;
-    // Whether the last heuristicTemplate call read indents by width (for tests).
-    let lastWidth = false;
-    // Whether anchorLoose typed a line by its characters in a build that
-    // read indents by width (heuristicTabbed).
-    let widthNarrowed = false;
     function heuristicTemplate(samples, opts = {}) {
-        return heuristicTabbed(samples, opts);
+        return tabbedRun(samples, opts);
     }
 
-    /**
-     * widthRun builds once on samples with their indents set by width
-     * (widthIndents) when byWidth, the template writing each indent back
-     * as the samples do; or on samples as written.
-     */
-    function widthRun(samples, opts, byWidth) {
-        const list = normalizeSamples(samples);
-        const wide = byWidth ? widthIndents(list) : null;
-        lastWidth = !!wide;
-        if (!wide) return { out: heuristicRun(samples, opts), wide };
-        const outer = indentForms;
-        let out;
-        try {
-            indentForms = wide.forms;
-            out = heuristicRun(wide.list, opts);
-        } finally {
-            indentForms = outer;
-        }
-        const got = DOUBTS.get(doubtKey(wide.list));
-        if (got) {
-            const key = doubtKey(list);
-            DOUBTS.delete(key);
-            DOUBTS.set(key, got);
-        }
-        return { out, wide };
-    }
-
-    /**
-     * widthIndents: when the samples' indents as written order otherwise
-     * by length than by width (one width written two ways, "\t" and eight
-     * spaces; or "\t" beside a narrower indent of spaces), the samples
-     * with every indent that holds a tab set to spaces of its width
-     * (8-column stops), so lines are grouped and compared by indent width
-     * wherever Generate keys them by indent (#966). forms maps each
-     * indent so set to the indents as written it stands for, in the order
-     * the samples show them. Null otherwise (no tab in an indent, or tab
-     * indents whose lengths order as their widths): the input is read as
-     * written, byte for byte as before.
-     */
-    function widthIndents(list) {
-        const byWidth = new Map();
-        list.forEach(s => splitLines(s.text).forEach(raw => {
-            if (!raw.trim()) return;
-            const ind = raw.match(/^[ \t]*/)[0];
-            if (!ind) return;
-            const w = expandTabs(ind);
-            if (!byWidth.has(w)) byWidth.set(w, []);
-            if (!byWidth.get(w).includes(ind)) byWidth.get(w).push(ind);
-        }));
-        // (Indents as written compare as their widths do when no two
-        // order differently by length than by width: "\t" and "\t\t" alone,
-        // or spaces alone, are read as written.)
-        const all = [...byWidth].flatMap(([w, fs]) => fs.map(f => [f.length, w.length]));
-        if (!all.some(([n, w]) => all.some(([m, v]) => Math.sign(n - m) !== Math.sign(w - v)))) return null;
-        // Only where every line with a tab (in its indent or a gap) under a
-        // header fills as many cells as the header has, no more and no
-        // fewer, cells told apart by gaps of two or more columns: the
-        // header is a paragraph's first line set in columns (a gap of two
-        // or more spaces), when it has no tab past its indent; past a
-        // sample's first header, only a line with no tab at all is one.
-        // A row indented less than its header is read as written too. A row with an
-        // empty cell (or a one-word line among the rows, or a row of more
-        // cells than the header names) is read by width as the same table
-        // laid out with spaces is, which can read a value under another
-        // column with gate 1 passing; such input is read as written, as
-        // before, and stays loud (#966 round 2).
-        const cellsOf = raw => expandTabs(raw).trim().split(/ {2,}/).length;
-        const filled = list.every(s => {
-            let head = 0;
-            let at = 0;
-            let first = true;
-            return splitLines(s.text).every(raw => {
-                if (!raw.trim()) {
-                    first = true;
-                    return true;
-                }
-                const ind = raw.match(/^[ \t]*/)[0];
-                const body = raw.slice(ind.length);
-                if (first && !/\t/.test(head ? raw : body) && /\S {2,}\S/.test(body)) {
-                    first = false;
-                    head = cellsOf(raw);
-                    at = expandTabs(ind).length;
-                    return true;
-                }
-                if (/\S {2,}\S/.test(expandTabs(raw).trim())) first = false;
-                return !head || !/\t/.test(raw) || (cellsOf(raw) === head && expandTabs(ind).length >= at);
-            });
-        });
-        if (!filled) return null;
-        const forms = new Map([...byWidth].filter(([, fs]) => fs.some(f => /\t/.test(f))));
-        const setLine = raw => {
-            const ind = raw.match(/^[ \t]*/)[0];
-            return /\t/.test(ind) && raw.trim() ? expandTabs(ind) + raw.slice(ind.length) : raw;
-        };
-        return { list: list.map(s => Object.assign({}, s, { text: s.text.split('\n').map(setLine).join('\n') })), forms };
-    }
-
-    /**
-     * heuristicTabbed builds with the tab reading of #925 and keeps it a
-     * paragraph at a time (#966 item 5): a tabbed line the reading can't
-     * place (loose, heuristicTemplate) has its paragraph (its lines to a
-     * blank line) read as written, as before #925, and the build is made
-     * again, until no line is loose. A paragraph the reading places keeps
-     * it, so one stray tabbed line (a banner "Uptime<tab>3 days") no
-     * longer turns it off for every table. Past a few builds the whole
-     * input is read as before.
-     */
-    function heuristicTabbed(samples, opts = {}) {
-        widthNarrowed = false;
-        const out = tabbedRun(samples, opts, true);
-        if (!lastWidth) return out;
-        // Read by width, a table whose header is indented with spaces and
-        // its rows with a tab ("        Port  Cost" over "\t0/16  78")
-        // has each line written once per indent form, its rows on two
-        // template lines, and a copy may then be typed by its characters
-        // ("[\d/]+" for "0/16") that a new row ("e24") no longer fits, or
-        // lose a number's to_int. The input is then read as written, as
-        // before #925 (#966 round 3):
-        //  - a build whose lines anchorLoose typed by their characters;
-        //  - a build that reads as text a number the same text with its
-        //    tabs set to their stops reads as one (to_int);
-        //  - a build none of whose lines reads as many numbers (to_int) as
-        //    a line of the build as written does (a repeated header over
-        //    rows that mix indents: by width "Flaps" is a value a row may
-        //    hold, so every cell is left text).
-        // A build by width is not compared with the build as written
-        // otherwise: where the two differ the build as written is often
-        // the one that reads the table wrong (a row of eight-space indent
-        // read apart from its tabbed rows, loud at gate 1), its captures
-        // named and typed by chance.
-        const key = doubtKey(normalizeSamples(samples));
-        const kept = { doubts: DOUBTS.get(key), reading: lastTabReading };
-        const narrowed = widthNarrowed;
-        // The same text with its tabs set to their stops, as a terminal
-        // shows it: what the width reading aims to read as.
-        const spaced = tabbedRun(normalizeSamples(samples).map(s => ({ name: s.name, text: s.text.split('\n').map(expandTabs).join('\n') })), opts, true);
-        const written = tabbedRun(samples, opts, false);
-        if (!narrowed && !intLost(out, spaced) && !intFewer(out, written)) {
-            if (out !== written) {
-                widthAlt = { key, samples, width: { template: out, doubts: kept.doubts, reading: kept.reading }, written: { template: written, doubts: DOUBTS.get(key), reading: lastTabReading } };
-            }
-            useReading(key, widthAlt ? widthAlt.width : kept);
-            lastWidth = true;
-            return out;
-        }
-        return written;
-    }
-
-    // The last heuristicTemplate call's two builds when it kept the build
-    // by width over a different build as written (heuristicChecked).
-    let widthAlt = null;
-
-    /** useReading makes a build's doubts and tab reading the ones positionDoubts and the notes give. */
-    function useReading(key, r) {
-        if (r.doubts) {
-            DOUBTS.delete(key);
-            DOUBTS.set(key, r.doubts);
-        }
-        lastTabReading = r.reading;
-    }
-
-    /**
-     * heuristicChecked builds the heuristic template (heuristicTemplate)
-     * and checks it (checkCandidate, generator heuristic), as Generate
-     * does. A build that read indents by width is kept only when the
-     * build as written passes gate 1 (#966 round 4): where the build as
-     * written is loud, the samples hold rows the reading as written can't
-     * place, and the build by width reads them as the same table laid
-     * out with spaces does, which can drop a new row of a shape the
-     * samples don't show (a row with an empty last cell) or read a second
-     * table into the first, with gate 1 passing. The build as written is
-     * then the one given, loud, as before #925. Resolves to the check
-     * (its template the one given).
-     */
-    async function heuristicChecked(engine, source, samples, opts = {}) {
-        widthAlt = null;
-        // (Through the module's heuristicTemplate, as the panel called it
-        // before, so a draft put in its place is the one checked.)
-        const template = api.heuristicTemplate(samples, opts);
-        const alt = widthAlt && widthAlt.width.template === template ? widthAlt : null;
-        widthAlt = null;
-        if (alt) {
-            useReading(alt.key, alt.written);
-            const asWritten = await checkCandidate(engine, source, alt.written.template, { generator: 'heuristic', allowlistVersion: opts.allowlistVersion });
-            if (asWritten.error || !asWritten.gate1.passed) {
-                lastWidth = false;
-                return asWritten;
-            }
-            useReading(alt.key, alt.width);
-            lastWidth = true;
-        }
-        return checkCandidate(engine, source, template, { generator: 'heuristic', allowlistVersion: opts.allowlistVersion });
-    }
-
-    /** intSeqs: per data line of a template (void groups aside), whether each capture is to_int. */
-    function intSeqs(tpl) {
-        const seqs = [];
-        let inVoid = false;
-        tpl.split('\n').forEach(line => {
-            if (/^<group void=/.test(line)) inVoid = true;
-            else if (/^<\/group>/.test(line)) inVoid = false;
-            if (inVoid || !/\{\{/.test(line)) return;
-            seqs.push((line.match(/\{\{.*?\}\}/g) || []).map(c => /\|\s*to_int\b/.test(c)));
-        });
-        return seqs;
-    }
-
-    /** intFewer: some data line of b reads more captures as to_int than any data line of a. */
-    function intFewer(a, b) {
-        const most = Math.max(0, ...intSeqs(a).map(w => w.filter(Boolean).length));
-        return intSeqs(b).some(w => w.filter(Boolean).length > most);
-    }
-
-    /** intLost: a line of b reads a capture as to_int where no line of a, as long, does at that place. */
-    function intLost(a, b) {
-        const x = intSeqs(a);
-        return intSeqs(b).some(w => w.some((int, i) => int && !x.some(z => z.length === w.length && z[i])));
-    }
-
-    /** tabbedRun is heuristicTabbed's build, its indents read by width first when byWidth. */
-    function tabbedRun(samples, opts, byWidth0) {
+    /** tabbedRun is heuristicTemplate's build (the tab reading kept a paragraph at a time). */
+    function tabbedRun(samples, opts) {
         const outer = tabReading;
         try {
             const lines = new Map(normalizeSamples(samples).map(s => [s.name, splitLines(s.text)]));
-            let asWritten = new Set();
-            let byWidth = byWidth0;
+            const asWritten = new Set();
             for (let pass = 0; pass < TAB_PASSES; pass++) {
                 tabReading = { on: true, set: new Set(), read: new Set(), headed: new Set(), asWritten };
-                const { out, wide } = widthRun(samples, opts, byWidth);
-                // (A line is judged as the build read it, its indent set
-                // by width or not.)
-                const runLines = wide ? new Map(wide.list.map(x => [x.name, splitLines(x.text)])) : lines;
-                const loose = [...tabReading.set].filter(k => (/^[ \t]*\t/.test(lineOfKey(runLines, k)) ? !tabReading.read.has(k) : !tabReading.headed.has(k)));
+                const out = heuristicRun(samples, opts);
+                const loose = [...tabReading.set].filter(k => (/^[ \t]*\t/.test(lineOfKey(lines, k)) ? !tabReading.read.has(k) : !tabReading.headed.has(k)));
                 if (!tabReading.set.size && !tabReading.read.size) {
                     // (Nothing read so: the build is the one before #925.)
                     lastTabReading = asWritten.size ? 'off' : 'none';
@@ -14221,27 +13973,16 @@
                     lastTabReading = asWritten.size ? 'part' : 'on';
                     return out;
                 }
-                if (wide) {
-                    // (A tabbed line the reading can't place, indents set
-                    // by width: the input is read with its indents as
-                    // written, so a paragraph read as written reads as
-                    // before #925, #966 round 2.)
-                    byWidth = false;
-                    asWritten = new Set();
-                    pass = -1;
-                    continue;
-                }
                 loose.forEach(k => paragraphKeys(lines, k).forEach(x => asWritten.add(x)));
             }
             tabReading = { on: false };
             lastTabReading = 'off';
-            lastWidth = false;
             return heuristicRun(samples, opts);
         } finally {
             tabReading = outer;
         }
     }
-    // The most builds heuristicTabbed makes before it reads the whole
+    // The most builds heuristicTemplate makes before it reads the whole
     // input as before #925.
     const TAB_PASSES = 4;
 
@@ -14373,13 +14114,7 @@
             out.push('</vars>');
         }
         if (ctx.voids.size > 0) {
-            // (Void lines with the indents as written, widthIndents.)
-            const voids = [...ctx.voids.keys()].flatMap(text => {
-                const ind = text.match(/^[ \t]*/)[0];
-                const forms = indentForms && indentForms.get(ind);
-                return forms ? forms.map(f => f + text.slice(ind.length)) : [text];
-            });
-            out.push('<group void="">', ...voids, '</group>');
+            out.push('<group void="">', ...ctx.voids.keys(), '</group>');
         }
         shown.forEach(g => renderGroup(g, out));
         if (opts.explain && out.length) {
@@ -15291,7 +15026,6 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         FEWSHOT,
         normalizeSamples,
         heuristicTemplate,
-        heuristicChecked,
         positionDoubts,
         checkCandidate,
         latestAllowlistVersion,
@@ -15310,7 +15044,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { lastTabReading: () => lastTabReading, lastWidth: () => lastWidth, heuristicBefore, nearSynonyms, plural, simMatch, wordShape, notWordsRegex, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
+        _internal: { lastTabReading: () => lastTabReading, heuristicBefore, nearSynonyms, plural, simMatch, wordShape, notWordsRegex, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
