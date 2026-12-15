@@ -99,16 +99,17 @@ async function expectLoud(bridge, samples, rule) {
 const NUMBERED = /\{\{ (?:n|plus|minus)_\d/;
 
 /**
- * expectAsBefore: a numbered header of a shape #922 newly takes, with a
+ * expectStrayLoud: a numbered header of a shape #922 newly takes, with a
  * stray row of its indent and cell count in some sample, is not taken:
- * the input reads as generate-core/55 read it (gate 1 fails with base's
- * double match, and no line reads the header's columns).
+ * the input reads as generate-core/55 read it (PR #961 round 7), loud with
+ * base's double match. The stray row is in doubt too (#965 item 14): a
+ * line that reads it but not each cell whole fails position-doubt.
  */
-async function expectAsBefore(bridge, samples) {
+async function expectStrayLoud(bridge, samples) {
     const { tpl, r } = await expectLoud(bridge, samples, 'double-match');
     const msg = JSON.stringify(r.gate1.failures) + '\n' + tpl;
     assert.ok(!NUMBERED.test(tpl), msg);
-    assert.ok(!r.gate1.failures.some(f => f.rule === 'position-doubt'), msg);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), msg);
 }
 
 const F = (n, w = 7) => '+' + Array(n).fill('-'.repeat(w)).join('+') + '+';
@@ -298,15 +299,17 @@ for (const [head, names] of [
 // r961a's gen961 tables (seeds 961 and 31337) labelled header-less: a
 // numbered first row over an unaligned rule, rows of words under it. Base
 // read the row as a record; a header reading would be as silent. Both
-// readings are possible, so gate 1 fails.
+// readings are possible, so gate 1 fails (pipe-0052, a header over its
+// own "|===|"-ended rule with one row under it, by #943's one-row rule:
+// unmatched-line).
 for (const [what, lines] of [
     ['seed 961 pipe-0132', ['| -1         | 2    | 2.5        | 4G   |', '| +1         | +4.6 | +9.1       | -8.2 |', '|=====|=====|-|---|', '| up         | 1/1  | up         | +4.8 |', '| 192.0.2.40 | n/a  | 192.0.2.14 | up   |']],
     ['seed 961 pipe-0241', ['| -1         | -2 |', '| ok         | 90 |', '|---|------------|', '| 2.9        | up |', '| up         | 4G |', '| 192.0.2.51 | 9G |']],
     ['seed 961 pipe-0052', ['| 1G   | -1.5 | 2.5 | 4   |', '| +5.9 | ok   | up  | +1  |', '|------------|-|---|=====|', '| up   | 3G   | -7  | n/a |']],
     ['seed 31337 pipe-0242', ['| -0.5 | 2G    |', '|-|---|', '| up   | rtr-a |', '| eth5 | -9    |', '| ok   | 7.6   |']],
 ]) {
-    test(`#922.2 (r961a ${what}): a numbered row over an unaligned rule fails gate 1 (position-doubt)`, withEngine(async (t, bridge) => {
-        await expectLoud(bridge, [sample('s', lines)], 'position-doubt');
+    test(`#922.2 (r961a ${what}): a numbered row over an unaligned rule fails gate 1`, withEngine(async (t, bridge) => {
+        await expectLoud(bridge, [sample('s', lines)]);
     }));
 }
 
@@ -314,26 +317,26 @@ for (const [what, lines] of [
 // a "+1" or "-1.5" cell, a rule whose joints stand elsewhere) reads only
 // its own rows. Where a row of its indent and cell count stands outside
 // its block, no table reads it and it is no header (a stray row), the
-// header is not taken: the input reads as generate-core/55 read it (PR
-// #961 round 7, option D). Lines a taken one leaves in its own block are
-// in doubt in every sample, so a line that guesses them fails gate 1
-// (position-doubt).
-// MF1: rows after a blank line under such a table: stray rows, so read as
-// before (base's double match).
+// header is not taken and the input reads as generate-core/55 read it
+// (PR #961 round 7). The stray row is in doubt too (#965 item 14): a line
+// that reads it but not each of its cells whole fails position-doubt.
+// MF1: rows after a blank line under such a table: stray rows, loud.
 for (const [what, lines] of [
     ['m5, "|===|" rule', ["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |", "", "| 192.0.2.39 | up   |"]],
     ['m1, "|===|" rule, three columns', ["| 1          | 2    | 3     |", "|============|======|=======|", "| Te0/0      | 4    | Te0/6 |", "| ok         | 7G   | down  |", "", "| 192.0.2.39 | +9.6 | down  |"]],
     ['m1p, "+1" header over "|---|"', ["| +1         | +2   | +3    |", "|------------|------|-------|", "| Te0/0      | 4    | Te0/6 |", "| ok         | 7G   | down  |", "", "| 192.0.2.39 | +9.6 | down  |"]],
 ]) {
-    test(`#922 (r961b MF1, ${what}): a row after a blank line under the table: the header is not taken, read as before (double-match)`, withEngine(async (t, bridge) => {
-        await expectAsBefore(bridge, [sample('s', lines)]);
+    test(`#922 (r961b MF1, ${what}): a row after a blank line under the table: read as before, the stray row in doubt (double-match, position-doubt)`, withEngine(async (t, bridge) => {
+        await expectStrayLoud(bridge, [sample('s', lines)]);
     }));
 }
 
 // MF2: a numbered header over rows of numbers, then a row after a blank
-// line (a stray row): read as before, loud with base's double match.
+// line (a stray row): read as before, loud with base's double match (the
+// stray row is read whole by its own line, so it raises no doubt).
 test('#922 (r961b MF2): "| -1 | -2 |" over "|-|-|" and number rows, then a row after a blank: read as before (double-match)', withEngine(async (t, bridge) => {
-    await expectAsBefore(bridge, [sample('s', ["| -1 | -2   |", "|-|-|", "| -7 | +3.9 |", "| +6 | 57   |", "", "| +6 | 2G   |"])]);
+    const { tpl } = await expectLoud(bridge, [sample('s', ["| -1 | -2   |", "|-|-|", "| -7 | +3.9 |", "| +6 | 57   |", "", "| +6 | 2G   |"])], 'double-match');
+    assert.doesNotMatch(tpl, NUMBERED);
 }));
 
 // MF3: a numbered block left unmatched (its unaligned rule runs between
@@ -348,9 +351,7 @@ for (const [what, texts] of [
 }
 
 // r961c: a stray row anywhere in the table's sample (not only right after
-// blank lines under it): the header is not taken, and each input reads
-// as before, loud with base's double match (round 6 failed each with
-// position-doubt).
+// blank lines under it): read as before, the stray row in doubt.
 for (const [what, texts] of [
     ["v2, \"|===|\" table, blank, a prose line, then the row", [["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |", "", "Neighbors", "| 192.0.2.39 | up   |"]]],
     ["v3, \"|===|\" table, a prose line with no blank, then the row", [["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |", "Neighbors:", "| 192.0.2.39 | up   |"]]],
@@ -362,14 +363,12 @@ for (const [what, texts] of [
     ["z2, a stacked \"| 1 | 2 |\" / \"| 3 | +4 |\" header, prose, then the row", [["| 1          | 2    |", "| 3          | +4   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |", "", "Neighbors", "| 192.0.2.39 | up   |"]]],
     ["z3, two \"+1\" samples, prose and the row in one", [["| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |", "", "Neighbors", "| 192.0.2.39 | up   |"], ["| +1         | +2   |", "|------------|------|", "| Te0/1      | 5    |"]]],
 ]) {
-    test(`#922 (r961c MF1, ${what}): a stray row of the table's width: read as before (double-match)`, withEngine(async (t, bridge) => {
-        await expectAsBefore(bridge, texts.map((lines, i) => sample('s' + i, lines)));
+    test(`#922 (r961c MF1, ${what}): a stray row of the table's width: read as before, in doubt (double-match, position-doubt)`, withEngine(async (t, bridge) => {
+        await expectStrayLoud(bridge, texts.map((lines, i) => sample('s' + i, lines)));
     }));
 }
 
-// r961d: the same holds for a stray row in another sample: the header is
-// not taken, and each input reads as before, loud with base's double
-// match (round 6 failed each with position-doubt).
+// r961d: the same holds for a stray row in another sample.
 for (const [what, texts] of [
     ["a1, \"|===|\" table in one sample, the row under a prose line in another", [["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "| 192.0.2.39 | up   |"]]],
     ["a1p, \"+1\" header over \"|---|\" in one sample, the row under a prose line in another", [["| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "| 192.0.2.39 | up   |"]]],
@@ -377,12 +376,21 @@ for (const [what, texts] of [
     ["a11, \"|===|\" table in one sample, the row between \"+---+\" frames in another", [["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "+------------+------+", "| 192.0.2.39 | up   |", "+------------+------+"]]],
     ["b0, \"+1\" table in one sample, the row in another", [["| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "| 192.0.2.39 | up   |"]]],
     ["b1, \"+1\" table in two samples, the row in a third", [["| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |"], ["| +1         | +2   |", "|------------|------|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "| 192.0.2.39 | up   |"]]],
-    ["b5, \"|===|\" table in one sample, two rows split by prose in another", [["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "| 192.0.2.39 | up   |", "", "Peers", "| 192.0.2.40 | down |"]]],
 ]) {
-    test(`#922 (r961d MF1, ${what}): a stray row of the table's width in another sample: read as before (double-match)`, withEngine(async (t, bridge) => {
-        await expectAsBefore(bridge, texts.map((lines, i) => sample('s' + i, lines)));
+    test(`#922 (r961d MF1, ${what}): a stray row of the table's width in another sample: read as before, in doubt (double-match, position-doubt)`, withEngine(async (t, bridge) => {
+        await expectStrayLoud(bridge, texts.map((lines, i) => sample('s' + i, lines)));
     }));
 }
+
+// b5: two stray rows split by prose in another sample, each read whole by
+// its own line: read as before, loud with base's double match, and no
+// position-doubt (each row is read whole).
+test('#922 (r961d MF1, b5, "|===|" table in one sample, two rows split by prose in another): read as before (double-match)', withEngine(async (t, bridge) => {
+    const samples = [["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |"], ["Neighbors", "| 192.0.2.39 | up   |", "", "Peers", "| 192.0.2.40 | down |"]].map((lines, i) => sample('s' + i, lines));
+    const { tpl, r } = await expectLoud(bridge, samples, 'double-match');
+    assert.doesNotMatch(tpl, NUMBERED);
+    assert.ok(!r.gate1.failures.some(f => f.rule === 'position-doubt'), JSON.stringify(r.gate1.failures));
+}));
 
 // r961e MF1: a stray row in another sample read whole by that sample's own
 // line ("| {{ value }} | {{ value_2 }} | {{ value_3 }} |") was failed by
@@ -461,11 +469,10 @@ test('known limit (#922 item 13): a header-less table\'s unseen mark is left unm
     assert.ok(!recs.some(x => Object.values(x).some(v => /Gi0\/9/.test(v))), msg);
 }));
 
-// r961b N2, as generate-core/55 reads it: under "| 1 | 2 | 3 |" over an
-// aligned "|---|" rule (a shape #922 doesn't touch), a row after a blank
-// line is read by an info line, gate 1 passing.
-test('known limit (r961b N2): a row after a blank line under an aligned "|---|" numbered table is read by an info line', withEngine(async (t, bridge) => {
-    const samples = [sample('s', ["| 1          | 2    | 3     |", "|------------|------|-------|", "| Te0/0      | 4    | Te0/6 |", "| ok         | 7G   | down  |", "", "| 192.0.2.39 | +9.6 | down  |"])];
-    const r = await check(bridge, samples, gc.heuristicTemplate(samples));
-    assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures));
+// r961b N2 (#965 item 12): under "| 1 | 2 | 3 |" over an aligned "|---|"
+// rule, a row after a blank line was read by an info line, gate 1
+// passing. The row is a stray row of the numbered table's indent and cell
+// count, so a line that doesn't read its cells whole fails gate 1.
+test('#965 item 12 (r961b N2): a row after a blank line under an aligned "|---|" numbered table fails gate 1 (position-doubt)', withEngine(async (t, bridge) => {
+    await expectLoud(bridge, [sample('s', ["| 1          | 2    | 3     |", "|------------|------|-------|", "| Te0/0      | 4    | Te0/6 |", "| ok         | 7G   | down  |", "", "| 192.0.2.39 | +9.6 | down  |"])], 'position-doubt');
 }));

@@ -304,7 +304,7 @@
     //    a table with a header, and one with a tab in its indent of a
     //    tabIndented table; else the template, its doubts and gate 1 are
     //    those of 56 (heuristicTemplate).
-    const GENERATOR_VERSION = 'generate-core/57';
+    const GENERATOR_VERSION = 'generate-core/58';
 
     // ------------------------------------------------------------ samples
 
@@ -4843,7 +4843,7 @@
      * collects the void lines (one void group at the top).
      */
     function buildHeuristic(samples) {
-        const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [], audits: [] };
+        const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [], audits: [], wholes: [] };
         const reading = tabReading && tabReading.on ? tabReading : null;
         if (reading) {
             reading.set = new Set();
@@ -4995,19 +4995,42 @@
      * taken only when no sample holds a stray row of one of them: a row
      * of its indent and cell count outside its block that no table reads
      * and that is no header. Where one does, the input is read again with
-     * no such header taken (asBefore): its | tables read exactly as generate-core/55
-     * read them (#922, PR #961 round 7): a shape it can't read safely is left as
-     * it was. Line shapes and positions only, never a cell's text.
+     * no such header taken (asBefore): its | tables read exactly as
+     * generate-core/55 read them (#922, PR #961 round 7).
+     *
+     * A stray row (of such a header, or of a numbered header taken, or
+     * such a row missing its leading or trailing "|") is in doubt for a
+     * template line that doesn't read each of its cells whole (ctx.wholes,
+     * readWhole; #965 items 10, 12, 14): the template is unchanged, only
+     * gate 1 can fail. Line shapes and positions only, never a cell's
+     * text.
      */
     function pipeTables(ctx, all) {
-        const out = pipeRead(ctx, all, false);
-        return out.fall ? pipeRead(ctx, all, true).result : out.result;
+        let out = pipeRead(ctx, all, false, false);
+        if (!out.fall) return out.result;
+        // (A header over a "|----+----|" rule that would send the input
+        // to that fallback isn't taken instead: the input reads as it did
+        // before #965 item 13 took that rule, genb s44/b-0865.)
+        out = pipeRead(ctx, all, false, true);
+        if (!out.fall) return out.result;
+        const result = pipeRead(ctx, all, true, true).result;
+        if (ctx.wholes) out.strays.forEach(L => { if (!ctx.wholes.includes(L)) ctx.wholes.push(L); });
+        return result;
     }
 
-    // pipeTables' reading: {result}, or {fall: true} with no line or
-    // ctx.doubts changed when a newly taken numbered header has a stray
-    // row. asBefore: take no newly taken shape.
-    function pipeRead(ctx, all, asBefore) {
+    // nearCells: the cell count of a "|" row that lacks its leading or
+    // its trailing "|" ("| 192.0.2.39 | up", "192.0.2.39 | up |"), or 0.
+    function nearCells(raw) {
+        const b = String(raw).trim();
+        if (!b.includes('|') || b.startsWith('|') === b.endsWith('|')) return 0;
+        return b.replace(/^\|/, '').replace(/\|$/, '').split('|').length;
+    }
+
+    // pipeTables' reading: {result}, or {fall: true, strays} with no line
+    // or ctx.doubts changed when a newly taken numbered header has a
+    // stray row. asBefore: take no newly taken shape. noPlus: no
+    // "|----+----|" rule heads a table (#965 item 13).
+    function pipeRead(ctx, all, asBefore, noPlus) {
         const taken = new Set();
         const first = new Map();
         const voids = new Map();
@@ -5430,7 +5453,9 @@
                     // row's "|". Such a rule and the row are counted by
                     // their "|" alone: a "+" in a cell, "| +1 | 2 |", is
                     // no joint.)
-                    const pipeRule = !!rule && /^\|[\s:|=-]*\|$/.test(rule.raw.trim()) && /[-=]/.test(rule.raw) && rule.indent === top.indent;
+                    // (So does an aligned "|----+----|" rule, its "+"
+                    // joints at the row's "|", #965 item 13.)
+                    const pipeRule = !!rule && (/^\|[\s:|=-]*\|$/.test(rule.raw.trim()) || (!noPlus && /^\|[\s:|+=-]*\|$/.test(rule.raw.trim()) && joints(rule) === top.pipeRow.layout)) && /[-=]/.test(rule.raw) && rule.indent === top.indent;
                     const bars = L => [...L.raw].filter(ch => ch === '|').length;
                     if (!rule || !isFrame(rule) || (joints(rule) !== top.pipeRow.layout && !(pipeRule && bars(rule) === bars(top)))) return null;
                     const framedTop = !!over && isFrame(over) && over.indent === top.indent;
@@ -5573,7 +5598,13 @@
                         // with a frame between are rows.)
                         const twin = segs.some((x, m) => m !== k && x.n === s.n);
                         if (!digits(s) && !cellsOf(s).some(c => /^\d/.test(c.value)) && !twin) {
-                            s.rows.forEach(L => role.set(L, 'header'));
+                            // (Not two or more rows of two or more cells
+                            // with no frame under them: rows of a table
+                            // with no header as well as a title, left
+                            // unmatched rather than ignored, #965 item 11.)
+                            const after = block[block.indexOf(s.rows[s.rows.length - 1]) + 1];
+                            const role1 = s.rows.length > 1 && s.n > 1 && !(after && isFrame(after)) ? 'stray' : 'header';
+                            s.rows.forEach(L => role.set(L, role1));
                             return;
                         }
                         table = { n: s.n, header: null, rows: s.rows.slice() };
@@ -5825,7 +5856,11 @@
         // "| 192.0.2.39 | up |" read by an info line), and only its cells'
         // text could tell it apart from a row read safely (r961e V1):
         // then no such header of the input is taken (fall, pipeTables), so
-        // it reads as generate-core/55 read it. Lines of a taken
+        // it reads as generate-core/55 read it, and those rows are in doubt
+        // for a line that doesn't read each of its cells whole (strays,
+        // ctx.wholes, readWhole, #965 item 14). So is a stray row of a
+        // numbered header taken (r961b N2, #965 item 12), and one missing
+        // its leading or trailing "|" (#965 item 10). Lines of a taken
         // one's own block it leaves unmatched are in doubt in every sample
         // (ANY_GROUP), so a template line that reads one fails gate 1: its
         // block's lines when the block is left unmatched (loud,
@@ -5833,13 +5868,22 @@
         // r961c). Shapes generate-core/55 took are left as they were.
         const read = new Set(insts.filter(t => !back.has(t.block)).flatMap(t => t.rows));
         const stray = (F, L) => L.pipeRow && L.indent === F.indent && L.pipeRow.cells.length === F.n && !read.has(L) && voids.get(L) !== 'header';
-        if (fresh.some(F => all.some(ls => ls.some(L => !F.block.includes(L) && stray(F, L))))) return { fall: true };
+        const near = (F, L) => !L.pipeRow && L.indent === F.indent && nearCells(L.raw) === F.n;
+        if (fresh.some(F => all.some(ls => ls.some(L => !F.block.includes(L) && stray(F, L))))) {
+            return { fall: true, strays: all.flatMap(ls => ls.filter(L => fresh.some(F => !F.block.includes(L) && (stray(F, L) || near(F, L))))) };
+        }
         if (ctx.doubts) {
             const doubt = L => ctx.doubts.push({ L, g: ANY_GROUP });
             fresh.forEach(F => {
                 if (F.loud || back.has(F.block)) F.block.filter(L => L.pipeRow).forEach(doubt);
                 F.block.filter(L => stray(F, L)).forEach(doubt);
             });
+        }
+        if (ctx.wholes) {
+            const heads = fresh.concat(insts.filter(t => t.numbered && t.block && t.header && t.header.length).map(t => ({ block: t.block, n: t.n, indent: t.header[0].indent })));
+            all.forEach(ls => ls.forEach(L => {
+                if (heads.some(F => !F.block.includes(L) && (stray(F, L) || near(F, L)))) ctx.wholes.push(L);
+            }));
         }
         // (Their rows are left unmatched; frames and headers stay void.)
         back.forEach(block => block.forEach(L => first.delete(L)));
@@ -13521,7 +13565,7 @@
         return out;
     }
 
-    function rememberDoubts(list, lines) {
+    function rememberDoubts(list, lines, wholes) {
         const at = new Map(list.map((s, i) => [s.name, i]));
         const maps = list.map(s => engineLines(s.text));
         const lineOf = (i, index) => (maps[i] ? maps[i][index] : index + 1);
@@ -13534,6 +13578,17 @@
             if (seen.has(k)) return;
             seen.add(k);
             out.push({ sample: at.get(L.sample), line });
+        });
+        // (Rows a match must read whole, cell by cell, #965 item 14:
+        // checked by positionFailures.)
+        out.wholes = [];
+        (wholes || []).forEach(L => {
+            if (!at.has(L.sample)) return;
+            const line = lineOf(at.get(L.sample), L.index);
+            const k = `${L.sample}|${line}`;
+            if (seen.has(k)) return;
+            seen.add(k);
+            out.wholes.push({ sample: at.get(L.sample), line });
         });
         const key = doubtKey(list);
         DOUBTS.delete(key);
@@ -13699,7 +13754,7 @@
             walk(x.children || []);
         });
         walk(groups);
-        rememberDoubts(list, ctx.doubts.filter(d => kept.has(d.g) || d.g === ANY_GROUP).map(d => d.L));
+        rememberDoubts(list, ctx.doubts.filter(d => kept.has(d.g) || d.g === ANY_GROUP).map(d => d.L), ctx.wholes);
         const audited = ctx.audits.filter(d => kept.has(d.g)).map(d => d.L);
         releaseSplitNames(groups);
         renameFunctionNames(groups);
@@ -14098,13 +14153,41 @@
         });
     }
 
+    /**
+     * readWhole: match m reads no value from row raw, or reads each of
+     * its non-empty cells (the text between its "|") whole, each by a
+     * variable of its own: no cell kept as template text, cut, or run
+     * into the next (#965 item 14).
+     */
+    function readWhole(m, raw) {
+        const vars = Object.values(m.Variables || {});
+        if (raw === undefined || vars.length === 0) return true;
+        const bytes = new TextEncoder().encode(raw);
+        const idx = b => new TextDecoder().decode(bytes.slice(0, b)).length;
+        const spans = vars.map(v => [idx(v.StartCol), idx(v.EndCol)]);
+        const cells = [];
+        let at = 0;
+        raw.split('|').forEach(piece => {
+            const lead = piece.length - piece.trimStart().length;
+            const text = piece.trim();
+            if (text !== '') cells.push([at + lead, at + lead + text.length]);
+            at += piece.length + 1;
+        });
+        return cells.every(([a, b]) => spans.some(([x, y]) => {
+            const t = raw.slice(x, y).trim();
+            const s = x + (raw.slice(x, y).length - raw.slice(x, y).trimStart().length);
+            return s === a && s + t.length === b;
+        }));
+    }
+
     async function positionFailures(engine, samples, template) {
         if (!engine || typeof engine.compileTemplate !== 'function' || typeof engine.parseTemplate !== 'function') return [];
         const out = [];
         try {
             const doubts = positionDoubts(samples);
             const audits = doubts.audits || [];
-            if (doubts.length === 0 && audits.length === 0) return [];
+            const wholes = doubts.wholes || [];
+            if (doubts.length === 0 && audits.length === 0 && wholes.length === 0) return [];
             const pins = doubts.pins || new Set();
             const tplLines = String(template).split('\n');
             const compiled = await engine.compileTemplate(template);
@@ -14118,6 +14201,12 @@
                 if (!bySample.has(d.sample)) bySample.set(d.sample, []);
                 if (!auditsOf.has(d.sample)) auditsOf.set(d.sample, new Set());
                 auditsOf.get(d.sample).add(d.line);
+            });
+            const wholesOf = new Map();
+            wholes.forEach(d => {
+                if (!bySample.has(d.sample)) bySample.set(d.sample, []);
+                if (!wholesOf.has(d.sample)) wholesOf.set(d.sample, new Set());
+                wholesOf.get(d.sample).add(d.line);
             });
             for (const [i, lines] of bySample) {
                 const s = samples[i];
@@ -14133,6 +14222,17 @@
                     const n = L.LineNumber + 1;
                     if (!off.has(n)) return;
                     if ((L.Matches || []).some(m => offColumn(m, raws, L.LineNumber, doubts.auditHeads || new Map()))) lines.push(n);
+                }));
+                // (A stray row of a numbered "|" table's width, or one
+                // that lacks its leading or trailing "|": in doubt when a
+                // match reads values from it but not each cell whole, as
+                // an info line that keeps "up" as text and loses it,
+                // #965 items 10, 12, 14.)
+                const whole = wholesOf.get(i) || new Set();
+                Object.values(inputs).forEach(inp => (inp.Lines || []).forEach(L => {
+                    const n = L.LineNumber + 1;
+                    if (!whole.has(n)) return;
+                    if ((L.Matches || []).some(m => !readWhole(m, raws[L.LineNumber]))) lines.push(n);
                 }));
                 // (A match that captures nothing, a void group's, reads no
                 // value: the line is ignored, not guessed.)
