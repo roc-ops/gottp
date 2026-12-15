@@ -293,6 +293,39 @@ for (const [what, lines] of [
     }));
 }
 
+// r961b: a shape #922 newly takes for a numbered header (a "|===|" rule,
+// a "+1" or "-1.5" cell, a rule whose joints stand elsewhere) reads only
+// its own rows. The lines it leaves are in doubt in every sample, so a
+// line that guesses them fails gate 1 (position-doubt).
+// MF1: rows after a blank line under such a table, read by an info line.
+for (const [what, lines] of [
+    ['m5, "|===|" rule', ["| 2          | 3    |", "|============|======|", "| Te0/0      | 4    |", "| ok         | down |", "", "| 192.0.2.39 | up   |"]],
+    ['m1, "|===|" rule, three columns', ["| 1          | 2    | 3     |", "|============|======|=======|", "| Te0/0      | 4    | Te0/6 |", "| ok         | 7G   | down  |", "", "| 192.0.2.39 | +9.6 | down  |"]],
+    ['m1p, "+1" header over "|---|"', ["| +1         | +2   | +3    |", "|------------|------|-------|", "| Te0/0      | 4    | Te0/6 |", "| ok         | 7G   | down  |", "", "| 192.0.2.39 | +9.6 | down  |"]],
+]) {
+    test(`#922 (r961b MF1, ${what}): a row after a blank line under the table fails gate 1 (position-doubt)`, withEngine(async (t, bridge) => {
+        await expectLoud(bridge, [sample('s', lines)], 'position-doubt');
+    }));
+}
+
+// MF2: a numbered header over rows of numbers, then a row after a blank
+// line: no capture keeps the header off, so it is loud, not read as a
+// record by the line of the row after the blank.
+test('#922 (r961b MF2): "| -1 | -2 |" over "|-|-|" and number rows, then a row after a blank, fails gate 1 (position-doubt)', withEngine(async (t, bridge) => {
+    await expectLoud(bridge, [sample('s', ["| -1 | -2   |", "|-|-|", "| -7 | +3.9 |", "| +6 | 57   |", "", "| +6 | 2G   |"])], 'position-doubt');
+}));
+
+// MF3: a numbered block left unmatched (its unaligned rule runs between
+// its rows) stays loud when another sample's table line could read it.
+for (const [what, texts] of [
+    ['b-0075', [["| -1    | -2    |", "|-------|-------|", "| up    | Te0/8 |", "| eth9  | eth2  |", "| ok    | rtr-b |", "| Te0/9 | n/a   |", "", "| -1    | -2    |", "|-------|-------|", "| rtr-a | n/a   |"], ["| Port  | 10         |", "|-------|--|", "| Te0/2 | n/a        |", "| n/a   | 192.0.2.15 |", "|-------|--|", "| up    | up         |", "| Te0/9 | up         |"]]],
+    ['r1 + r2', [["| -1    | -2    |", "|-------|-------|", "| up    | Te0/8 |", "| eth9  | eth2  |"], ["| Port  | 10         |", "|-------|--|", "| Te0/2 | n/a        |", "| n/a   | 192.0.2.15 |", "|-------|--|", "| up    | up         |"]]],
+]) {
+    test(`#922 (r961b MF3, ${what}): a loud numbered block is not read by another sample's line (position-doubt)`, withEngine(async (t, bridge) => {
+        await expectLoud(bridge, texts.map((lines, i) => sample('s' + i, lines)), 'position-doubt');
+    }));
+}
+
 // ------------------------------------------------ known limits
 
 // #922 item 3: an unframed "|" row of numbers with no rule under it. Only
@@ -333,4 +366,13 @@ test('known limit (#922 item 13): a header-less table\'s unseen mark is left unm
     const msg = JSON.stringify(recs) + ' unmatched ' + JSON.stringify(unmatched) + '\n' + tpl;
     assert.deepEqual(unmatched, [1], msg);
     assert.ok(!recs.some(x => Object.values(x).some(v => /Gi0\/9/.test(v))), msg);
+}));
+
+// r961b N2, as generate-core/55 reads it: under "| 1 | 2 | 3 |" over an
+// aligned "|---|" rule (a shape #922 doesn't touch), a row after a blank
+// line is read by an info line, gate 1 passing.
+test('known limit (r961b N2): a row after a blank line under an aligned "|---|" numbered table is read by an info line', withEngine(async (t, bridge) => {
+    const samples = [sample('s', ["| 1          | 2    | 3     |", "|------------|------|-------|", "| Te0/0      | 4    | Te0/6 |", "| ok         | 7G   | down  |", "", "| 192.0.2.39 | +9.6 | down  |"])];
+    const r = await check(bridge, samples, gc.heuristicTemplate(samples));
+    assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures));
 }));
