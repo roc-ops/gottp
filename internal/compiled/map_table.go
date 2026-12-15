@@ -41,3 +41,10 @@ func (t *mapTable[V]) set(m map[string]interface{}, v V) {
 func (t mapTable[V]) del(m map[string]interface{}) {
 	delete(t, mapID(m))
 }
+
+// copyTo records from's value for to, when from has one.
+func (t *mapTable[V]) copyTo(from, to map[string]interface{}) {
+	if v, ok := t.get(from); ok {
+		t.set(to, v)
+	}
+}

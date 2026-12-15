@@ -118,36 +118,92 @@ func isListKey(list *yang.Entry, name string) bool {
 	return false
 }
 
-// notePathValues notes that rec, the record of item item, holds a path
-// variable's value (RecordOptions.PathVar, HeldPathValue): a value the
-// output holds as a key of its path, or not at all, where the record
-// holds it as a field. A must over the record then doesn't take an
-// optional leaf it lacks as absent, since the record isn't the output's
-// node: a must reading the held value would be decided from a value the
-// output doesn't hold (r951b). A variable that fills the bound list's own
-// key segment and is named as that key leaf (PathKeys) doesn't count: the
-// output holds it as the entry's key leaf. One named as a key but sitting
-// elsewhere in the path (top.{{ k }}.entk) does (r951c).
+// notePathValues notes the path variables' values that rec, the record
+// of item item, holds as fields (RecordOptions.PathVar, HeldPathValue).
+//
+// A value the caller put back (PathVar) is a key of the output's path, or
+// not in it at all: the output's node doesn't hold it as a leaf, so a
+// must over the record never reads it as the record holds it (#956): it
+// is hidden from the evaluation (xctx.hide). Reading it as held decided a
+// must from a value the output doesn't hold, passing a real violation
+// (r951b) or failing a valid output. Where the path the record was saved
+// at names the bound node exactly (pathPlaced), the record is that node
+// and the value is absent there, as an optional leaf the record lacks
+// (#931). Otherwise (the path names another node, or isn't known) the
+// value is not known, and so is any leaf the record lacks (pathValues):
+// a must that reads it stays undecided.
+//
+// A value the record held itself (HeldPathValue, a "**" merge) is the
+// output's field, but the record isn't the output's whole node: a must
+// over it doesn't take an optional leaf it lacks as absent (pathValues).
+//
+// A variable that fills the bound list's own key segment and is named as
+// that key leaf (PathKeys) is neither: the output holds it as the entry's
+// key leaf. One named as a key but sitting elsewhere in the path
+// (top.{{ k }}.entk) is hidden (r951c).
 func (w *walker) notePathValues(item int, rec map[string]interface{}) {
 	if w.pathVar == nil && w.heldPath == nil {
 		return
 	}
+	item = max(item, 0)
+	placed := -1 // pathPlaced(rec), once needed
 	for name := range rec {
 		if w.ownKeyVar(name) {
 			continue
 		}
-		held := w.pathVar != nil && w.pathVar(rec, name)
-		if !held && w.heldPath != nil {
-			_, held = w.heldPath(rec, name)
-		}
-		if held {
-			if w.pathValues == nil {
-				w.pathValues = map[int]bool{}
+		if w.pathVar != nil && w.pathVar(rec, name) {
+			if placed < 0 {
+				placed = 0
+				if w.pathPlaced(rec) {
+					placed = 1
+				}
 			}
-			w.pathValues[max(item, 0)] = true
-			return
+			if placed == 0 {
+				// Not known to be the output's node.
+				if w.pathValues == nil {
+					w.pathValues = map[int]bool{}
+				}
+				w.pathValues[item] = true
+			}
+			if w.hidden == nil {
+				w.hidden = map[int]map[string]bool{}
+			}
+			if w.hidden[item] == nil {
+				w.hidden[item] = map[string]bool{}
+			}
+			w.hidden[item][name] = true
+			if _, local, ok := strings.Cut(name, ":"); ok {
+				w.hidden[item][local] = true
+			}
+			continue
+		}
+		if w.heldPath != nil {
+			if _, held := w.heldPath(rec, name); held {
+				if w.pathValues == nil {
+					w.pathValues = map[int]bool{}
+				}
+				w.pathValues[item] = true
+			}
 		}
 	}
+}
+
+// pathPlaced reports whether the path rec was saved at (PathOf: each key
+// as the output has it, a variable's value as the runtime wrote it, and
+// a segment only partly a variable whole) names the bound node exactly
+// (pathNamesNode): the record is then the output's node, and
+// a path value it holds is a key of the output's path, not a leaf of the
+// node. A path that names another node (top.{{ b }} with b "y" for
+// top/sys, or "True" for top/true), or one not known, can't be told.
+func (w *walker) pathPlaced(rec map[string]interface{}) bool {
+	if w.pathOf == nil {
+		return false
+	}
+	segs := w.pathOf(rec)
+	if len(segs) == 0 {
+		return false
+	}
+	return w.v.pathNamesNode(w.root, segs)
 }
 
 // ownKeyVar reports whether the path variable name fills the bound list's

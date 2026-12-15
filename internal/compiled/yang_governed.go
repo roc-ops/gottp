@@ -1890,7 +1890,11 @@ func (r *Runtime) judgePlace(w *yangWrites, gp *govPlace, acc *govResults) []*af
 			if writers == nil {
 				writers = w.itemWriters(gp.container, gp.key, x)
 			}
-			if wr := writers[i]; !w.boundItem(wr) {
+			// A bound itemize's value at a leaf (leaf-list) the place's
+			// key names had its check on the record it came from. At the
+			// node itself the output holds the value, not that record:
+			// it is judged (#958).
+			if wr := writers[i]; !w.boundItem(wr) || leaf == "" {
 				scalars = append(scalars, scalar{fmt.Sprintf("%s[%d]", gp.where, i), item, wr})
 			}
 		}
@@ -2979,7 +2983,9 @@ func scalarKey(v interface{}) string {
 
 // boundItem reports whether wr, an item's writer, is a bound group's
 // itemize (itemWriter matched it): its check ran on the record the item
-// came from.
+// came from. That proves the item only as an element of a leaf-list the
+// record held (the place's key names the leaf); at the node itself the
+// output holds the item, not that record, and it is judged (#958).
 func (w *yangWrites) boundItem(wr *yangWrite) bool {
 	return wr != nil && wr.item && wr.group != nil && wr.group.Attributes["yang"] != ""
 }

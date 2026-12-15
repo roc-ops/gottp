@@ -172,6 +172,12 @@ type xctx struct {
 	dummy     *xnode
 	dummyName string
 	dummyData uintptr
+	// hide, over a record, names the fields of the record's data (by its
+	// identity, hideData) that the output doesn't hold: path values put
+	// back into the record (notePathValues, #956). They are read as not
+	// there.
+	hide     map[string]bool
+	hideData uintptr
 	// nodes counts the nodes the evaluation has made, against
 	// maxWhenNodes (maxYsNodes over an instance).
 	nodes *int
