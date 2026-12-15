@@ -165,6 +165,73 @@ test('#925.1 rows indented with a tab in one sample and with spaces in another s
     assert.equal(r.gate1.passed, false, fail);
 }));
 
+// Whether a tab indent counts is decided a table at a time, from the lines
+// under its header in every sample (#963 review): a block indented with
+// spaces elsewhere changes nothing, and a header, or lines under it,
+// written another way somewhere keep the table as before #925 (loud).
+test('#925.1 a block indented with spaces elsewhere does not change a tab-indented table', withEngine(async (t, bridge) => {
+    const other = '\nSummary\n        alpha           1\n        beta            2\n';
+    const H = '        Interface     State          Errors\n';
+    const sample = H + '\tPo6/3         down\t     disabled\n\tPo6/4\t      up             disabled\n\tTe1/0/5       up             disabled\n' + other;
+    const unseen = H + '\tPo6/6         down\t     enabled\n\tGi0/7         admin-down     enabled\n\tGi0/8         up             disabled\n' + other;
+    const { tpl, r, fail } = await check(bridge, named([sample]));
+    assert.equal(r.gate1.passed, true, fail);
+    const want = { 'Po6/6': 'down', 'Gi0/7': 'admin-down', 'Gi0/8': 'up' };
+    const recs = (await parse(bridge, tpl, unseen)).filter(x => x.interface in want);
+    assert.equal(recs.length, 3, `${JSON.stringify(recs)}\n${tpl}`);
+    for (const x of recs) assert.equal(x.state, want[x.interface], `${JSON.stringify(x)}\n${tpl}`);
+}));
+
+test('#925.1 a header indented with a tab in one sample and with spaces in others stays loud', withEngine(async (t, bridge) => {
+    const texts = [
+        '        Vlan            Duplex   RX-PKTS        Mode\n        xPo6/27              4   eth            admin-down\n        xxPo6/28             6   eth            admin-down\n',
+        '\tVlan            Duplex   RX-PKTS        Mode\n        ernet1/29            3   eth            admin-down\n        Po6/30               7   eth            admin-down\n        Te1/0/31             9                  up\n        Gi0/32               5   lag            up\n',
+        '        Vlan            Duplex   RX-PKTS        Mode\n        Gi0/33               4   tun            admin-down\n        Po6/34               9   tun            admin-down\n        xxxxxe35             6                  admin-down\n        ernet1/36            7   tun            up\n',
+    ];
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#925.1 headers indented with a tab over rows indented with spaces stay loud', withEngine(async (t, bridge) => {
+    const H = '\tInterface  Speed        Mode            Port\n';
+    const texts = [
+        H + '        et1/36     92947        full            rx-only\n        Po6/37                  auto            tx-only\n        Po6/38                  half\n        Po6/39                  full\n        xe40       976          full            tx-only\n',
+        H + '        et1/41\n        et1/42     174          auto\n',
+        H + '        Po6/43                  auto            tx-only\n        et1/44\n        et1/45     7946         full\n        et1/46     67760        half            rx-only\n        0/0/47     2            half            tx-only\n        et1/48     3531         auto            tx-only\n',
+    ];
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#925.1 a header over tab-indented rows in one sample, written another way in others, stays loud', withEngine(async (t, bridge) => {
+    const texts = [
+        '\tPort         Speed  State\n\txe-0/0/40    16988  trunk\n\tTe1/0/41     53713  routed\n\txxGi0/42        86  routed\n        xe-0/0/43        2  trunk\n',
+        '        Port         Speed  State\n\txxxPo6/44    53371  access\n\tTe1/0/45     95020  access\n\txxxxxxe46    67774  routed\n',
+        '\tPort         Speed  State\n        xxxPo6/47      352  access\n        xPo6/48       3082  trunk\n\txxPo6/49     11287  routed\n\tTe1/0/50        11  trunk\n',
+    ];
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#925.1 tab-indented lines under the header that the table does not read stay loud', withEngine(async (t, bridge) => {
+    const H = '        Speed                   Vlan            MTU\n';
+    const texts = [
+        H + '\txxxxxxxGi0/23           8               8631\n\txxxxxxxPo6/24\n\txxxxxxTe1/0/25                          6192\n',
+        H + '\txxxxxTe1/0/26           65\n\txxxxxxxPo6/27\n\txxxxxTe1/0/28           8\n',
+        H + '\txxxxxxGi0/29\n\txxxxxTe1/0/30                           7680\n',
+    ];
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#925.1 a paragraph indented with a tab and with spaces keeps its inner tabs and stays loud', withEngine(async (t, bridge) => {
+    // The rows' paragraph mixes "\t" and eight spaces, so its tabs after a
+    // first word are read as before #925 too, not at their stops.
+    const text = '        Flaps                   Errors  Speed\n\n        xxxxxxxxe38\t\t 47734\tlag\n        xxxxxGi0/39                 46\n        xxxxxxxxxxe40               53\n\txxxxxGi0/41              31577\n\txxxxxTe1/0/42            52633\n';
+    const { r, fail } = await check(bridge, named([text]));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
 // --- Known limits, left as they are (#925 items 2 and 6, #923 item 5) ---
 
 // #925.1 leftover: tab-indented rows under a header indented with spaces
