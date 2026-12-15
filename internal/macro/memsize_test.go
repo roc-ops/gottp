@@ -21,9 +21,10 @@ func liveHeap() int64 {
 // A kept copy's charge is near what it takes (#952 review r952d M2): an
 // undercount lets the kept copies pass the budget by as much before a
 // rebase finds them, and an overcount fails a parse that fits. Each
-// charge must be within 0.75 to 1.35 times the value's measured size: a
-// meter with a budget of 0.75 times it (past the live heap) fails the
-// check, and one of 1.35 times it passes.
+// charge must be within 0.75 to 1.35 times the value's measured size,
+// or 0.9 to 1.1 where it counts the value's exact units (text: #952
+// review r952f): a meter with a budget of the lower times it (past the
+// live heap) fails the check, and one of the upper passes.
 func TestMemChargeNearSize(t *testing.T) {
 	method := func(name string) func(*starlark.Thread, starlark.StringDict) error {
 		return func(th *starlark.Thread, g starlark.StringDict) error {
@@ -123,7 +124,7 @@ func TestMemChargeNearSize(t *testing.T) {
 			size := liveHeap() - before
 			runtime.KeepAlive(v)
 			v = nil
-			for _, f := range []float64{0.75, 1.35} {
+			for _, f := range nearBounds(strings.ContainsAny(tc.name, "éÉ") || strings.Contains(tc.name, "cjk")) {
 				base := liveHeap()
 				alloc := base + int64(f*float64(size))
 				m := memlimit.Start(alloc, 0, nil)
@@ -146,6 +147,15 @@ func TestMemChargeNearSize(t *testing.T) {
 	}
 }
 
+// nearBounds are the budgets, in times a value's measured size, that its
+// charge must fail and pass: tighter for a charge of exact units.
+func nearBounds(exact bool) []float64 {
+	if exact {
+		return []float64{0.9, 1.1}
+	}
+	return []float64{0.75, 1.35}
+}
+
 // The same for the JavaScript built-ins' charges.
 func TestJSMemChargeNearSize(t *testing.T) {
 	if raceEnabled {
@@ -161,6 +171,7 @@ func TestJSMemChargeNearSize(t *testing.T) {
 		" var jt = JSON.stringify(a.map(function () { return '12:34:56 up 3 days, 4:05, 2 users'; }));" +
 		" var jm = JSON.stringify(a.map(function (i) { return '00:00:5e:00:' + (i >> 8 & 255).toString(16) + ':' + (i & 255).toString(16); }));" +
 		// Text that isn't ASCII (#952 review r952e M4).
+		" var fdfa = '\\ufdfa'.repeat(150000); var fb2c = '\\ufb2c'.repeat(1000000); var hangul = '\\uac01'.repeat(1000000);" +
 		" var nf = '\\u00e9x'.repeat(1000000); var lat = '\\u00e9a'.repeat(1000000); var cjk = '\\u4e2d'.repeat(1000000);"
 	// These iterate an array, which first asks that its spread (640
 	// bytes an item, growth's garbage included) fits: more than half
@@ -177,6 +188,7 @@ func TestJSMemChargeNearSize(t *testing.T) {
 		"new Map(m)", "new Set(st)", "Object.fromEntries(m)", "Array.from(m)", "[...st]",
 		"JSON.parse(jc)", "JSON.parse(jt)", "JSON.parse(jm)",
 		"nf.normalize('NFD')", "nf.normalize('NFKD')", "nf.normalize()",
+		"fdfa.normalize('NFKC')", "fdfa.normalize('NFKD')", "fb2c.normalize()", "fb2c.normalize('NFD')", "hangul.normalize('NFD')", "hangul.normalize('NFKD')",
 		"encodeURIComponent(lat)", "encodeURI(lat)", "escape(lat)", "encodeURIComponent(cjk)", "escape(cjk)",
 	} {
 		t.Run(expr, func(t *testing.T) {
@@ -192,7 +204,11 @@ func TestJSMemChargeNearSize(t *testing.T) {
 			if _, err := vm.RunString("keep = null"); err != nil {
 				t.Fatal(err)
 			}
-			for _, f := range []float64{0.75, 1.35} {
+			exact := false
+			for _, w := range []string{"normalize", "encodeURI", "escape(", "JSON.parse"} {
+				exact = exact || strings.Contains(expr, w)
+			}
+			for _, f := range nearBounds(exact) {
 				vm := goja.New()
 				if _, err := vm.RunString(setup); err != nil {
 					t.Fatal(err)
@@ -299,26 +315,36 @@ func TestCaseSize(t *testing.T) {
 
 // textWidth reads a goja string as the regexp it replaces did (#952 CI:
 // a regexp walk of a long string was most of a Sandbox call's time): 1
-// for all ASCII, else 2. jsonMarks counts a JSON text's commas and
-// colons outside its strings only (#952 review r952e M2): a string's
-// count nothing.
+// for all ASCII, else 2. jsonCost reads a JSON text's structure outside
+// its strings only (#952 review r952e M2): a string's commas, colons,
+// brackets and escaped quotes make nothing (#952 review r952f M2).
 func TestJSTextScan(t *testing.T) {
 	vm := goja.New()
 	for _, tc := range []struct {
-		src                         string
-		width, commas, colons, strs int64
+		src         string
+		width, cost int64
 	}{
-		{`""`, 1, 0, 0, 0},
-		{`"a,b,,c"`, 1, 3, 0, 0},
-		{`"é,a"`, 2, 1, 0, 0},
-		{`"é".slice(1) + ",,"`, 1, 2, 0, 0},
-		{`"aĀ".slice(0, 1)`, 1, 0, 0, 0},
-		{`"x".repeat(100000) + "\uffff"`, 2, 0, 0, 0},
-		{`12345`, 1, 0, 0, 0},
-		{`'{"a": 1, "b": [2, 3]}'`, 1, 2, 2, 2},
-		{`'["a,b", "c:d", "e\\"f,", "g\\\\", 1]'`, 1, 4, 0, 4},
-		{`'{"é,": "x:y", "k": "\\u00e9,"}'`, 2, 1, 2, 4},
-		{`JSON.stringify("a,".repeat(1000))`, 1, 0, 0, 1},
+		{`""`, 1, 0},
+		{`"a,b,,c"`, 1, 0},
+		{`"é,a"`, 2, 0},
+		{`"é".slice(1) + ",,"`, 1, 0},
+		{`"aĀ".slice(0, 1)`, 1, 0},
+		{`"x".repeat(100000) + "\uffff"`, 2, 0},
+		{`'12345'`, 1, 16},
+		{`'-256'`, 1, 0},
+		{`'255'`, 1, 0},
+		{`'256'`, 1, 16},
+		{`'-0'`, 1, 0},
+		{`'1e2'`, 1, 0},
+		{`'2.5'`, 1, 16},
+		{`'[true, false, null]'`, 1, 592 + 64},
+		{`'"x"'`, 1, 16},
+		// An object: its own 208, its key slice and map group.
+		{`'{"a": 1, "b": [2, 3]}'`, 1, 208 + 32 + 288 + 592 + 32},
+		{`'["a,b", "c:d", "e\\"f,", "g\\\\", 1]'`, 1, 592 + 128 + 4*32},
+		{`'{"é,": "x:y", "k": "\\u00e9,"}'`, 2, 208 + 32 + 288 + 16 + 32 + 40},
+		{`'["[{]}", "\\"]["]'`, 1, 592 + 32 + 32 + 32},
+		{`JSON.stringify("a,".repeat(1000))`, 1, 16 + 2048},
 	} {
 		v, err := vm.RunString(tc.src)
 		if err != nil {
@@ -327,8 +353,8 @@ func TestJSTextScan(t *testing.T) {
 		if w := textWidth(v); w != tc.width {
 			t.Errorf("width of %s = %d, want %d", tc.src, w, tc.width)
 		}
-		if got, want := jsonMarks(v), (tc.commas+1)*24+tc.colons*88+(tc.strs-tc.colons)*24; got != want {
-			t.Errorf("jsonMarks of %s = %d, want %d (%d commas, %d colons, %d strings)", tc.src, got, want, tc.commas, tc.colons, tc.strs)
+		if got := jsonCost(v); got != tc.cost {
+			t.Errorf("jsonCost of %s (%s) = %d, want %d", tc.src, v, got, tc.cost)
 		}
 	}
 }

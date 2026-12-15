@@ -24,7 +24,7 @@ import (
 // made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (check, fits, made, width, marks, encoded) {
+const jsMemPrelude = `(function (check, fits, made, width, marks, encoded, normed) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
@@ -54,9 +54,13 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded) {
 	function wrap(obj, owner, name, size, peek, keep) {
 		var orig = obj[name];
 		if (typeof orig !== "function") return;
+		// Made once, not a call: an array's iterator runs for every
+		// destructuring ([k, v] = e), and a closure and a string a call
+		// made it 2x slower (#952 review r952f).
+		var what = owner + (typeof name === "string" ? name : "[Symbol.iterator]");
+		function early(m) { if (m >= small) fits(m, what); }
 		var f = named(typeof name === "string" ? name : "[Symbol.iterator]", function () {
-			var what = owner + (typeof name === "string" ? name : "[Symbol.iterator]");
-			var n = size(this, arguments, function (m) { if (m >= small) fits(m, what); });
+			var n = size(this, arguments, early);
 			if (n >= small) (peek ? fits : check)(n, what);
 			if (keep) { n = keep(this, arguments); if (n >= small) check(n, what); }
 			return apply(orig, this, arguments);
@@ -401,13 +405,32 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded) {
 	// Array.from of it makes one in a single step: the array must fit.
 	// The array it makes is counted too, as a for-of loop's garbage if
 	// it is one (#952 review r952d M2).
-	function items(unit) { return function (o) { return len(o) * unit; }; }
-	var values = wrap(A, "Array.prototype.", "values", items(spread), true, items(elem));
+	// It is wrap, with no arguments: it runs for every destructuring of
+	// an array ([k, v] = e), so it makes nothing a call (#952 review
+	// r952f: 2x slower with a closure and an arguments object). unit
+	// is the array's size an item, and kept (no more) the part kept.
+	function iter(obj, owner, name, count, unit, kept) {
+		var orig = obj[name];
+		if (typeof orig !== "function") return;
+		var what = owner + (typeof name === "string" ? name : "[Symbol.iterator]");
+		var callOrig = apply(bind, call, [orig]);
+		var f = named(typeof name === "string" ? name : "[Symbol.iterator]", function () {
+			var l = count(this);
+			if (l * unit >= small) {
+				fits(l * unit, what);
+				if (l * kept >= small) check(l * kept, what);
+			}
+			return callOrig(this);
+		});
+		define(obj, name, f);
+		return f;
+	}
+	var values = iter(A, "Array.prototype.", "values", len, spread, elem);
 	if (values) define(A, symIterator, values);
-	wrap(A, "Array.prototype.", "keys", items(spread), true, items(elem));
-	wrap(A, "Array.prototype.", "entries", items(2 * spread), true, items(spread));
+	iter(A, "Array.prototype.", "keys", len, spread, elem);
+	iter(A, "Array.prototype.", "entries", len, 2 * spread, spread);
 	// [...s]: a string of one char for each (measured: 43 bytes).
-	wrap(S, "String.prototype.", symIterator, function (s) { return Str(s).length * spread; }, true, function (s) { return Str(s).length * 3 * elem; });
+	iter(S, "String.prototype.", symIterator, function (s) { return Str(s).length; }, spread, 3 * elem);
 	// A Map's or a Set's iterator: its items, or [key, value] pairs (an
 	// array each: measured 640 bytes). A for-of loop keeps none of them
 	// and a spread keeps all, so each is counted as next makes it, a
@@ -513,15 +536,15 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded) {
 	["toUpperCase", "toLowerCase", "toLocaleUpperCase", "toLocaleLowerCase"].forEach(function (name) {
 		counted(S, "String.prototype.", name, function (s) { return text(s, 2); });
 	});
-	// normalize: a composed form is checked before it is made, a
-	// decomposed one (a char may become several) counted from its real
-	// length once it is (#952 review r952e M4: 6 bytes a char was twice
-	// an NFD of "é" text).
-	function decomposed(a) { var f = a[0] === undefined ? "NFC" : Str(a[0]); return f === "NFD" || f === "NFKD"; }
+	// normalize: the result's exact size, from a walk in Go before it is
+	// made (normalizedSize: #952 review r952f M1, M3), whatever the form
+	// (NFKD makes up to 18 chars of one, NFKC up to 18 of a few). Only
+	// what it keeps: goja makes its UTF-8 copy of s and the result's
+	// UTF-8 on the way, which it frees (up to 5 to 7 times the result,
+	// while the call runs).
 	counted(S, "String.prototype.", "normalize", function (s, a) {
-		return decomposed(a) ? 0 : text(s, 2);
-	}, function (r, s, a) {
-		return decomposed(a) ? text(r, 2) : 0;
+		s = Str(s);
+		return 36 * s.length < small ? 0 : normed(s, a[0] === undefined ? "NFC" : Str(a[0]));
 	});
 	// A part of a string that isn't ASCII is a copy (an ASCII string's
 	// shares its text): counted when it is at least an eighth of s, so
@@ -612,18 +635,16 @@ const jsMemPrelude = `(function (check, fits, made, width, marks, encoded) {
 			});
 		});
 	})();
-	// JSON.parse: its strings' text, a value for each item (a comma: 24
-	// bytes, a boxed number's 8 with its slot) and a property for each
-	// member (a colon), counted in Go outside the text's strings (a
-	// regexp over the text costs more than the parse, and a string's
-	// commas and colons make nothing: #952 review r952e M2).
+	// JSON.parse: what goja keeps of each array, object, string and
+	// number it makes, from a scan of the text's structure in Go
+	// (jsonCost: #952 review r952f M2). A text under 328 chars makes
+	// less than small (an empty array, 3 chars with its comma, is 592
+	// bytes).
 	(function () {
 		var orig = JSON.parse;
 		define(JSON, "parse", named("parse", function (t) {
-			var s = Str(t), l = s.length;
-			if (l * 72 >= small) {
-				charge(l * chars(s) + marks(s), "JSON.parse");
-			}
+			var s = Str(t);
+			if (s.length * 200 >= small) charge(marks(s), "JSON.parse");
 			return apply(orig, JSON, arguments);
 		}));
 	})();
@@ -701,9 +722,12 @@ func jsMemoryChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string) error
 	}
 	_, err = fn(goja.Undefined(), vm.ToValue(checker(m.Check)), vm.ToValue(checker(m.Fits)), vm.ToValue(checker(m.Made)),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(textWidth(call.Argument(0))) }),
-		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsonMarks(call.Argument(0))) }),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsonCost(call.Argument(0))) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			return vm.ToValue(escapedLen(call.Argument(0), int(call.Argument(1).ToInteger())))
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return vm.ToValue(normalizedSize(call.Argument(0), call.Argument(1).String()))
 		}))
 	return err
 }
@@ -739,50 +763,6 @@ func textWidth(v goja.Value) int64 {
 		}
 	}
 	return 1
-}
-
-// jsonMarks is the bytes JSON.parse of v makes for its items, past
-// their text: 24 for each value (a comma, and the first), 88 for each
-// member (a colon), and 24 for each string that is a value, not a key
-// (its own allocation), counting only the commas and colons outside
-// v's strings.
-func jsonMarks(v goja.Value) int64 {
-	s, text, ascii := jsText(v)
-	var m jsonScan
-	if ascii {
-		for i := 0; i < len(text); i++ {
-			m.char(uint16(text[i]))
-		}
-	} else {
-		for i, n := 0, s.Length(); i < n; i++ {
-			m.char(s.CharAt(i))
-		}
-	}
-	return (m.commas+1)*24 + m.colons*88 + max(m.strs-m.colons, 0)*24
-}
-
-// jsonScan counts a JSON text's strings, and its commas and colons
-// outside them.
-type jsonScan struct {
-	commas, colons, strs int64
-	in, esc              bool
-}
-
-func (m *jsonScan) char(c uint16) {
-	switch {
-	case m.esc:
-		m.esc = false
-	case m.in:
-		m.esc = c == '\\'
-		m.in = c != '"'
-	case c == '"':
-		m.in = true
-		m.strs++
-	case c == ',':
-		m.commas++
-	case c == ':':
-		m.colons++
-	}
 }
 
 // escapeKeeps are the ASCII chars encodeURIComponent (0), encodeURI (1)

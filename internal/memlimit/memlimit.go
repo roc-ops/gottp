@@ -115,6 +115,8 @@ type Meter struct {
 	alloc int64        // ParseAlloc; 0 for none
 	used  atomic.Int64 // what Check has counted against alloc
 	floor atomic.Int64 // used as the last rebase left it; 0 for none
+	live  atomic.Int64 // the live heap the last rebase found; 0 for none
+	churn atomic.Bool  // the last rebase found the live heap no bigger
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
@@ -376,14 +378,25 @@ func (m *Meter) Made(n int64, what func() string) error {
 // When the live heap leaves little room (other work holds most of the
 // budget), the count would soon reach the budget again, and a loop of
 // garbage would collect the heap over and over (#952 review r952d M3):
-// so after a rebase the count may go an eighth of the budget past it
+// so after a rebase the count may go to an eighth of the budget past it
 // (ceiling) before the next. A value the parse keeps fails at that
 // rebase, so the parse can go past the budget by that eighth.
+//
+// When a rebase finds the live heap no bigger than the last one did
+// (within a sixteenth of the budget), what was counted in between was
+// garbage: a loop over a Map that fills most of the budget, whose items
+// the count counts as kept, collected once for the larger of the room
+// and that eighth (#952 review r952f). Then the next rebase waits for
+// the room and the eighth both, so a value kept still fails within the
+// eighth past the budget. A rebase that finds the heap grown goes back
+// to the budget, so a parse that keeps what it makes fails at it.
 func (m *Meter) rebase(n, extra int64) bool {
 	live := int64(min(collect().live, uint64(m.alloc)+1))
 	if live > m.alloc-extra {
 		return false
 	}
+	last := m.live.Swap(live)
+	m.churn.Store(last > 0 && live <= last+m.alloc/16)
 	for {
 		old := m.used.Load()
 		if old <= m.ceiling()-n {
@@ -401,8 +414,12 @@ func (m *Meter) rebase(n, extra int64) bool {
 }
 
 // ceiling is how far the count may go before a rebase: the budget, or
-// an eighth of it past where the last rebase left it.
+// an eighth of it past where the last rebase left it; after a rebase
+// that found the live heap no bigger, an eighth past the budget.
 func (m *Meter) ceiling() int64 {
+	if m.churn.Load() {
+		return m.alloc + m.alloc/8
+	}
 	return max(m.alloc, m.floor.Load()+m.alloc/8)
 }
 

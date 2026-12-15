@@ -195,6 +195,9 @@ func memResult(thread *starlark.Thread, x starlark.Value, name string, r starlar
 // capitalize() take the larger of a character's title and lower case.
 // A result longer than the buffer the method starts with (len(s), or
 // len(s)+4 for strings.Map) grows it by doubling, so counts twice.
+// That is the peak while the result is made, not the result: for a
+// string that grows (ȿ's 2 bytes upper-cased are 3) the kept result is
+// about half the count (#952 review r952f: 1.91x).
 func caseSize(s, name string) (int64, bool) {
 	var size int64
 	changed := name == "title" || name == "capitalize"

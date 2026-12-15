@@ -277,6 +277,53 @@ func TestMeterRebaseNearFullHeap(t *testing.T) {
 	_ = sink
 }
 
+// When the live heap leaves a quarter of the budget, a loop of garbage
+// (whose collections find the live heap no bigger) collects once for
+// that quarter and an eighth more, not once for the quarter (#952 review r952f: a loop over a Map that fills most of the
+// budget ran twice the collections). A value kept still fails within an
+// eighth past the budget.
+func TestMeterRebaseInterval(t *testing.T) {
+	const budget = 64 << 20
+	runtime.GC()
+	_, live := heap()
+	if live > budget/8 {
+		t.Skipf("the live heap, %d MiB, leaves too little of the budget", live>>20)
+	}
+	other := make([]*[1024]byte, (budget*3/4-int(live))/1024)
+	for i := range other {
+		other[i] = new([1024]byte)
+	}
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	s0 := gc.started.Load()
+	var sink []byte
+	for i := 0; i < 200; i++ {
+		if err := m.Check(4<<20, what("4 MiB")); err != nil {
+			t.Fatalf("Check %d of 4 MiB, none kept = %v", i, err)
+		}
+		sink = make([]byte, 4<<20)
+		sink[0] = 1
+	}
+	// 800 MiB counted, about 24 MiB between collections: 34 (and 50
+	// with 16 MiB).
+	if n := gc.started.Load() - s0; n > 40 {
+		t.Errorf("200 values of 4 MiB, none kept, collected %d times", n)
+	}
+	var held [][]byte
+	for i := 0; ; i++ {
+		if err := m.Check(4<<20, what("4 MiB kept")); err != nil {
+			break
+		}
+		if i*4<<20 > budget/4+budget/8+4<<20 {
+			t.Fatalf("%d values of 4 MiB kept, more than an eighth of the budget past it, and no error", i+1)
+		}
+		held = append(held, make([]byte, 4<<20))
+	}
+	runtime.KeepAlive(other)
+	runtime.KeepAlive(held)
+	_ = sink
+}
+
 // Fits tests a value against what is left of the budget without
 // spending it.
 func TestMeterFits(t *testing.T) {

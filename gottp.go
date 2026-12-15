@@ -280,8 +280,10 @@ type MacroLimits struct {
 	// (s = s + line) goes on, while one that keeps them fails. After a
 	// collection the count may pass the budget by an eighth of it before
 	// the next, so a process whose live heap is near the budget collects
-	// once for each eighth, not for each value; a kept value still fails
-	// within an eighth past the budget. The live heap is the process's:
+	// once for each eighth, not for each value (and, once a collection
+	// finds the live heap no bigger than the last, once for the room left
+	// and an eighth more); a kept value still fails within an eighth past
+	// the budget. The live heap is the process's:
 	// other parses' values, other work's and a large input count in it
 	// (though not in the count before the first collection), so a value
 	// fails, however small next to the budget, when the process's live
@@ -336,6 +338,9 @@ type MacroLimits struct {
 	// count about 8 times what they make (#959 tracks it). A Map's or
 	// Set's iterator counts each item as it makes it, so a loop over a
 	// large Map, whose items are garbage, goes on and a spread fails.
+	// JSON.parse counts each value it will make at goja's size for it,
+	// from a scan of its text; normalize counts its result exactly, but
+	// not goja's copies while it normalizes (up to 5 to 7 times it).
 	// The default of 1 GiB is below a common container's memory and far
 	// above what any macro of an ordinary template makes. With child
 	// templates it bounds them all together.
