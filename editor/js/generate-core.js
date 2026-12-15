@@ -13591,8 +13591,10 @@
      * run of rows with no header, or a line of no table, is never read
      * so: nothing there checks the columns the stops would give. Else, or when
      * nothing was read so, it builds again as before #925, so the
-     * template, its doubts and gate 1 are those of generate-core/55, byte
-     * for byte (#963 review r963e).
+     * template, its doubts and gate 1 are those of generate-core/56, byte
+     * for byte (#963 review r963e). The decision is for the whole input:
+     * a tabbed line the reading can't place anywhere in it turns the
+     * reading off for every table (a known limit, #963 review r963f).
      */
     function heuristicTemplate(samples, opts = {}) {
         const outer = tabReading;
@@ -13612,6 +13614,17 @@
             }
             tabReading = { on: false };
             lastTabReading = 'off';
+            return heuristicRun(samples, opts);
+        } finally {
+            tabReading = outer;
+        }
+    }
+
+    /** heuristicBefore builds the template with the tab reading of #925 off, as heuristicTemplate falls back to (for tests, #963 review r963f). */
+    function heuristicBefore(samples, opts = {}) {
+        const outer = tabReading;
+        try {
+            tabReading = { on: false };
             return heuristicRun(samples, opts);
         } finally {
             tabReading = outer;
@@ -14583,7 +14596,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         buildProvenance,
         referenceDocHash,
         // For tests only.
-        _internal: { lastTabReading: () => lastTabReading, nearSynonyms, plural, simMatch, wordShape, notWordsRegex, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
+        _internal: { lastTabReading: () => lastTabReading, heuristicBefore, nearSynonyms, plural, simMatch, wordShape, notWordsRegex, resolveDoubles, charShape, narrowLine, valueTokens, tokensOf, counterNames, markSequence, lineInfo, legendPairs, isLegendLine, markLegends, legendTables, alignSets },
     };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;

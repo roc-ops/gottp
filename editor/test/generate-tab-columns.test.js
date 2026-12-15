@@ -282,9 +282,10 @@ test('#925.1 rows past blank lines after a header copy over a one-word line are 
         H + '\txxxxxe-0/0/8      gold       \ttun            \t30\n\txxxxe-0/0/9\t  silver    \tlag\t\t1\n\n' + H + '\txxPo9/900\n\n\n\txxxxe-0/0/10      bronze\ttun\t\t3\n\txxxxxxPo6/11\t  silver    \teth\t\t698\n\txxxxxxxxe12\t  gold\t\t\t\t28\n',
         H + '\tethernet1/13\t  silver\tlag\t\t717\n\txxxxxxxxxe14\t  gold\t\tlag          \t32\n\n' + H + '\txxPo9/901\n\n\n\txxxxxxPo6/15      bronze   \teth\t\t89\n\txxxxxTe1/0/16     silver\teth\t\t83\n\txxxxxxPo6/17      silver\t\t\t54\n',
     ];
-    const { tpl, r, fail } = await check(bridge, named(texts));
+    const built = await check(bridge, named(texts));
+    const { tpl, r, fail } = built;
     assert.equal(r.gate1.passed, true, `${fail}\n${tpl}`);
-    asBefore(tpl);
+    await asBefore(bridge, named(texts), built);
     // The last row after the blank lines leaves a cell empty: it is a row
     // of the rows over it, never one record with the one-word line.
     for (const text of texts) {
@@ -311,9 +312,38 @@ test('#925.1 rows past blank lines after a header copy over a one-word line are 
 // #963 review r963e: when the tab reading is not sound for the samples
 // (lastTabReading "off"), or nothing is read by it ("none"), Generate
 // builds as before #925: the template, its doubts and gate 1 are those
-// of generate-core/55.
+// of generate-core/56.
 const tabReading = () => gc._internal.lastTabReading();
-const asBefore = fail => assert.notEqual(tabReading(), 'on', fail);
+
+/** plain copies a doubts list (Sets and Maps as arrays) so two can be compared. */
+const plain = x => JSON.parse(JSON.stringify(x, (k, v) => (v instanceof Set || v instanceof Map ? [...v] : v)));
+
+/** doubtsOf is the position doubts of the last build, with their pins, audits and audit heads. */
+function doubtsOf(samples) {
+    const d = gc.positionDoubts(samples);
+    return plain({ lines: [...d], pins: d.pins, audits: d.audits, auditHeads: d.auditHeads });
+}
+
+/**
+ * asBefore asserts that the tab reading was not kept for samples and that
+ * their build ({tpl, r} from check) equals the build with the reading
+ * forced off: the template, its position doubts, gate 1's failures and
+ * every sample's records (#963 review r963f), so a fallback that leaks
+ * any of the reading fails.
+ */
+async function asBefore(bridge, samples, { tpl, r }) {
+    const fail = JSON.stringify(r.gate1.failures) + '\n' + tpl;
+    assert.notEqual(tabReading(), 'on', fail);
+    const doubts = doubtsOf(samples);
+    const recs = [];
+    for (const s of samples) recs.push(await parse(bridge, tpl, s.text));
+    const off = gc._internal.heuristicBefore(samples);
+    assert.equal(tpl, off, 'template');
+    assert.deepEqual(doubts, doubtsOf(samples), 'position doubts');
+    const rOff = await gc.checkCandidate(bridge, { samples }, off, { generator: 'heuristic' });
+    assert.deepEqual(r.gate1.failures, rOff.gate1.failures, 'gate 1');
+    for (const [i, s] of samples.entries()) assert.deepEqual(recs[i], await parse(bridge, off, s.text), `records of ${s.name}`);
+}
 
 test('#925.1 a second table whose header is as wide as the rows\x27 tab gives the reading before #925', withEngine(async (t, bridge) => {
     // A second table after a blank line: its header, indented with eight
@@ -322,8 +352,9 @@ test('#925.1 a second table whose header is as wide as the rows\x27 tab gives th
     const texts = [
         '        Errors  Mode    State  Port\n\t6/20    1417    lag    1\n\te21     68      eth    1\n\n        Name            State   Port     Duplex     Uptime\n\ternet1/13       86237   access   half          159\n\txe-0/0/14       258     access   half            8\n',
     ];
-    const { r, fail } = await check(bridge, named(texts));
-    asBefore(fail);
+    const built = await check(bridge, named(texts));
+    const { r, fail } = built;
+    await asBefore(bridge, named(texts), built);
     assert.equal(r.gate1.passed, false, fail);
     assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
 }));
@@ -333,8 +364,9 @@ test('#925.1 headerless tab-indented rows with tabs between cells give the readi
         '\ti0/7         717           7         \ttx-only       22\n\tt1/8         817\t 989    \trx-only\t    8487\n\tt1/9                                  \ttx-only\t   14655\n\txxPo9/900\n\t0/10              \t1725\t\ttx-only      130\n\txxPo9/901\n\txxPo9/902\n',
         '\t0/11         87            6\t\trx-only       37\n\txxPo9/903\n\t0/12         6499\t\t\ttx-only\t       2\n\txe13                                               53756\n\te14          587          10\t\trx-only    98393\n\txxPo9/905\n\txxPo9/904\n',
     ];
-    const { r, fail } = await check(bridge, named(texts));
-    asBefore(fail);
+    const built = await check(bridge, named(texts));
+    const { r, fail } = built;
+    await asBefore(bridge, named(texts), built);
     assert.equal(r.gate1.passed, false, fail);
 }));
 
@@ -346,8 +378,9 @@ test('#925.1 headerless rows with tabs between cells and one-word lines between 
         'xxxTe1/0/13               6474\t\t     7\t\tbronze\nxxxxxxxxxe14\t\t    61               4       \tgold\nxxPo9/905\nxxPo9/904\nxxxTe1/0/15                  9               3\t\tgold\nxxPo9/903\nxxxxxxPo6/16\t\t    14               9  \tgold\n',
         'xxxxxxe-0/0/17             182\t\t\t\tgold\nxxxxxxGi0/18                61               2\t\tsilver\nethernet1/19\t\t937255               1        \tbronze\nxxPo9/906\nxxPo9/907\nxxPo9/908\n',
     ];
-    const { r, fail } = await check(bridge, named(texts));
-    asBefore(fail);
+    const built = await check(bridge, named(texts));
+    const { r, fail } = built;
+    await asBefore(bridge, named(texts), built);
     assert.equal(r.gate1.passed, true, fail);
 }));
 
@@ -359,8 +392,9 @@ test('#925.1 a headerless run with tabs after its first word, a sparse row too, 
         'xxxxxe-0/0/8      gold\t\ttun\t\t30\nxxPo9/901\nxxPo9/900\nxxxxe-0/0/9       silver\tlag\t\t1\nxxxxe-0/0/10      bronze\ttun\t\t3\nxxxxxxPo6/11      silver\teth\t\t698\nxxPo9/902\nxxxxxxxxe12       gold\t\t\t\t28\n',
         'xxPo9/903\nethernet1/13      silver\tlag\t\t717\nxxPo9/904\nxxxxxxxxxe14      gold\t\tlag\t\t32\nxxPo9/905\nxxxxxxPo6/15      bronze\teth\t\t89\nxxxxxTe1/0/16     silver\teth\t\t83\nxxxxxxPo6/17      silver\t\t\t54\n',
     ];
-    const { tpl, r, fail } = await check(bridge, named(texts));
-    asBefore(fail);
+    const built = await check(bridge, named(texts));
+    const { tpl, r, fail } = built;
+    await asBefore(bridge, named(texts), built);
     assert.equal(r.gate1.passed, true, fail);
     const rows = (await parse(bridge, tpl, texts[1])).filter(x => Object.values(x).map(String).includes('xxxxxxPo6/17'));
     assert.equal(rows.length, 1, tpl);
@@ -369,15 +403,16 @@ test('#925.1 a headerless run with tabs after its first word, a sparse row too, 
 
 test('#925.1 rows with a trailing tab and no tab to set at a stop are read as before #925', withEngine(async (t, bridge) => {
     // A tab at a line's end sets nothing at a stop: the build is the one
-    // before #925, the template as generate-core/55 wrote it (loud).
+    // before #925, the template as generate-core/56 wrote it (loud).
     const H = '        Vlan        Interface           TX-PKTS\n';
     const texts = [
         H + '\txGi0/17     silver              access\n\trnet1/18 \t\n\tTe1/0/19    bronze              access\n\tGi0/20      gold\n\tTe1/0/21    silver\n',
         H + '\trnet1/22    gold\n\tGi0/23      gold                routed \t\n\txxGi0/24                        trunk \t\n\te-0/0/25                        trunk\n\tTe1/0/26 \t\n',
         H + '\tPo6/27      silver              routed\n\tTe1/0/28                        access\t\n\te-0/0/29    bronze\n\txPo6/30     gold\n',
     ];
-    const { tpl, r, fail } = await check(bridge, named(texts));
-    asBefore(fail);
+    const built = await check(bridge, named(texts));
+    const { tpl, r, fail } = built;
+    await asBefore(bridge, named(texts), built);
     assert.equal(r.gate1.passed, false, fail);
     assert.equal(tpl, [
         '<group void="">', '        Vlan Interface TX-PKTS {{ _start_ }}', '</group>',
@@ -393,8 +428,9 @@ test('#925.1 tab-indented rows past a paragraph of another indent ("Page 2") giv
         '        Interface      Port     Cost    Vlan\n\txe-0/0/28      337      auto    353\n\nPage 2\n\n\txGi0/29        762      full    566\n',
         '        Interface      Port     Cost    Vlan\n\txTe1/0/30      325      full    131\n\nPage 2\n\n\txGi0/31        2        half\n\tTe1/0/32       5        full    383\n',
     ];
-    const { r, fail } = await check(bridge, named(texts));
-    asBefore(fail);
+    const built = await check(bridge, named(texts));
+    const { r, fail } = built;
+    await asBefore(bridge, named(texts), built);
     assert.equal(r.gate1.passed, false, fail);
     assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
 }));
@@ -415,14 +451,41 @@ test('#925.1 the tab reading holds with a line of no indent or a one-word tab-in
 
 test('#925.1 a tab-indented line of words before the header turns the tab reading off', withEngine(async (t, bridge) => {
     const texts = ['\tsummary for 2 ports\n\n' + PIN_H + PIN_ROWS[0], PIN_H + PIN_ROWS[1]];
-    const { fail } = await check(bridge, named(texts));
-    asBefore(fail);
+    const built = await check(bridge, named(texts));
+    const { fail } = built;
+    await asBefore(bridge, named(texts), built);
 }));
 
 test('#925.1 a tab-indented line of words in another sample turns the tab reading off', withEngine(async (t, bridge) => {
     const texts = [PIN_H + PIN_ROWS[0], PIN_H + PIN_ROWS[1] + '\n\n\n\tsee 2 more\n'];
-    const { fail } = await check(bridge, named(texts));
-    asBefore(fail);
+    const built = await check(bridge, named(texts));
+    const { fail } = built;
+    await asBefore(bridge, named(texts), built);
+}));
+
+// #963 review r963f: the tab reading is kept or dropped for the whole
+// input, not per table, so a tabbed line it can't place anywhere (a
+// banner "Uptime<tab>3 days" of no table) makes every table read as
+// before #925, a right reading of another table too. A per-table
+// decision is a follow-up.
+const BANNER_H = '        Port    Status  Vlan\n';
+const BANNER_ROWS = '\tGi0/1   up      10\n\tGi0/2   down    20\n\tGi0/3   up      30\n';
+
+test('#925.1 known limit: one tabbed line the reading can\x27t place makes the whole input read as before #925', withEngine(async (t, bridge) => {
+    const texts = ['Uptime\t3 days\n\n' + BANNER_H + BANNER_ROWS];
+    const built = await check(bridge, named(texts));
+    assert.equal(tabReading(), 'off', built.fail);
+    await asBefore(bridge, named(texts), built);
+}));
+
+test('#925.1 the same table with the banner laid out with spaces keeps the tab reading', withEngine(async (t, bridge) => {
+    const texts = ['Uptime  3 days\n\n' + BANNER_H + BANNER_ROWS];
+    const { tpl, r, fail } = await check(bridge, named(texts));
+    assert.equal(tabReading(), 'on', fail);
+    assert.equal(r.gate1.passed, true, fail);
+    const rows = (await parse(bridge, tpl, texts[0])).filter(x => Object.values(x).map(String).includes('Gi0/1'));
+    assert.equal(rows.length, 1, tpl);
+    assert.deepEqual(rows[0], { port: 'Gi0/1', status: 'up', vlan: 10 }, `${JSON.stringify(rows[0])}\n${tpl}`);
 }));
 
 // --- Known limits, left as they are (#925 items 2 and 6, #923 item 5) ---
