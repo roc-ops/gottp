@@ -337,10 +337,20 @@ type MacroLimits struct {
 	// fit at 640 bytes an item, and an array's concat, slice and flat
 	// count about 8 times what they make (#959 tracks it). A Map's or
 	// Set's iterator counts each item as it makes it, so a loop over a
-	// large Map, whose items are garbage, goes on and a spread fails.
-	// JSON.parse counts each value it will make at goja's size for it,
-	// from a scan of its text; normalize counts its result exactly, but
-	// not goja's copies while it normalizes (up to 5 to 7 times it).
+	// large Map, whose items are garbage, goes on and a spread fails;
+	// an iterator from entries, keys or values (a Map's, Set's or
+	// array's) also counts each result its next makes, which a for-of
+	// loop, a spread and Array.from don't. JSON.parse counts each value
+	// it will make at about goja's size for it (within a tenth for the
+	// shapes tested), and each level it opens, from a scan of its text,
+	// so a text nested too deep fails before it parses; normalize
+	// counts its result within about 1% under to 3% over its length,
+	// but not goja's copies while it normalizes (up to 5 to 7 times it).
+	// A built-in converts an object argument once, for the check and
+	// itself. The results of next called by hand on a [Symbol.iterator]
+	// iterator, a generator's results, matchAll and exec matches and
+	// small Object.entries and split results are small values, and
+	// aren't counted.
 	// The default of 1 GiB is below a common container's memory and far
 	// above what any macro of an ordinary template makes. With child
 	// templates it bounds them all together.

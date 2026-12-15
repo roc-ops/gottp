@@ -423,6 +423,30 @@ func (m *Meter) ceiling() int64 {
 	return max(m.alloc, m.floor.Load()+m.alloc/8)
 }
 
+// Budget is the most one value may take: the smaller of the ParseAlloc
+// budget and the ParseMemory (the one that is set), 0 for none. A value
+// bigger fails its Check whatever the parse holds, so a built-in that
+// sizes a value a step at a time may stop there.
+func (m *Meter) Budget() int64 {
+	switch {
+	case m == nil:
+		return 0
+	case m.alloc == 0:
+		return m.limit
+	case m.limit == 0:
+		return m.alloc
+	}
+	return min(m.alloc, m.limit)
+}
+
+// Counted is what Check has counted since the last rebase (0 for nil).
+func (m *Meter) Counted() int64 {
+	if m == nil {
+		return 0
+	}
+	return m.used.Load()
+}
+
 // Fits is Check without the charge: it returns the error of a value of n
 // bytes that would not fit in what is left of the parse's budget (and,
 // with a ParseMemory, the heap's room) now, but does not count n. It is

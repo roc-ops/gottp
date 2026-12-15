@@ -28,6 +28,25 @@ func jsonShapes() []struct{ name, text string } {
 		b.WriteString("}")
 		return b.String()
 	}
+	dup := func(m int) string {
+		return "{" + strings.TrimSuffix(strings.Repeat(`"key":0,`, m), ",") + "}"
+	}
+	// Three keys, each m/3 times, with values goja boxes (past 255) or
+	// arrays: only the last of each is kept.
+	dupVals := func(m int, val func(i int) string) string {
+		var b strings.Builder
+		b.WriteString("{")
+		for i := 0; i < m; i++ {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `"k%d":%s`, i%3, val(i))
+		}
+		b.WriteString("}")
+		return b.String()
+	}
+	num := func(i int) string { return fmt.Sprint(1000 + i) }
+	arr := func(i int) string { return "[1,2,3,[4]]" }
 	var ids strings.Builder
 	ids.WriteString("[")
 	for i := 0; i < 100000; i++ {
@@ -73,6 +92,13 @@ func jsonShapes() []struct{ name, text string } {
 		{`"é" * 1M`, `"` + strings.Repeat("é", 1000000) + `"`},
 		{`"x" * 200`, rep(`"`+strings.Repeat("x", 200)+`"`, 30000)},
 		{`"é" * 200`, rep(`"`+strings.Repeat("é", 200)+`"`, 30000)},
+		// A key more than once is one member (#952 review r952g S3).
+		{"dup 30", rep(dup(30), 10000)},
+		{"dup 3000", rep(dup(3000), 200)},
+		{"dup a b a", rep(`{"ab":0,"cd":0,"ab":0,"\u0061b":0}`, 100000)},
+		{"dup numbers 30", rep(dupVals(30, num), 20000)},
+		{"dup numbers 3000", rep(dupVals(3000, num), 200)},
+		{"dup arrays 300", rep(dupVals(300, arr), 2000)},
 	}
 }
 
@@ -145,5 +171,168 @@ func TestJSONParseKeptCopies(t *testing.T) {
 			}
 			runtime.KeepAlive(vm)
 		})
+	}
+}
+
+// growCap is the capacity append gives a slice of 16-byte values that
+// hold pointers, as goja's JSON.parse grows an array's items and an
+// object's keys (#952 review r952g M1: with Go's 8-byte header on a
+// block of pointers past 512 bytes, which the model left out, 257 items
+// were a capacity of 303, not 512), for each n up to 300,000.
+func TestGrowCapMatchesAppend(t *testing.T) {
+	var vals []goja.Value
+	var keys []string
+	for n := 1; n <= 300000; n++ {
+		vals = append(vals, nil)
+		keys = append(keys, "")
+		want := growCap(int64(n))
+		if int64(cap(vals)) != want || int64(cap(keys)) != want {
+			t.Fatalf("%d items: capacity %d ([]Value) and %d ([]string), growCap %d", n, cap(vals), cap(keys), want)
+		}
+	}
+	// On the heap, as goja's are (Go 1.25 starts a slice that stays in
+	// its function on the stack).
+	grownVals, grownKeys = vals, keys
+}
+
+var (
+	grownVals []goja.Value
+	grownKeys []string
+)
+
+// JSON.parse's charge for an array of n small ints, and an object of n
+// members, is within a tenth of the heap goja keeps for it, for n from
+// 1 to 300,000 (#952 review r952g M1), each measured on copies that add
+// up to at least 4 MiB.
+func TestJSONCostSizes(t *testing.T) {
+	if raceEnabled {
+		t.Skip("unit sizes; runs without -race")
+	}
+	rep := func(item string, n int) string {
+		return strings.TrimSuffix(strings.Repeat(item+",", n), ",")
+	}
+	var ns []int
+	for n := 1; n <= 300000; n += max(1, n/6) {
+		ns = append(ns, n)
+	}
+	ns = append(ns, 129, 257, 300, 1025, 1536, 1537, 3000, 300000)
+	lo, hi := map[string]float64{}, map[string]float64{}
+	defer func() {
+		t.Logf("charged/kept: arrays %.3f to %.3f, objects %.3f to %.3f", lo["array"], hi["array"], lo["object"], hi["object"])
+	}()
+	for _, n := range ns {
+		var o strings.Builder
+		o.WriteString("{")
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				o.WriteString(",")
+			}
+			fmt.Fprintf(&o, `"%d":0`, i)
+		}
+		o.WriteString("}")
+		for _, kind := range []struct{ name, one string }{{"array", "[" + rep("0", n) + "]"}, {"object", o.String()}} {
+			one := kind.one
+			vm := goja.New()
+			vm.Set("one", one)
+			if _, err := vm.RunString("var t1 = ('' + one).slice(0); var keep;"); err != nil {
+				t.Fatal(err)
+			}
+			copies := max(1, int(4<<20/max(jsonCost(vm.Get("t1")), 1)))
+			vm.Set("src", "["+rep(one, copies)+"]")
+			if _, err := vm.RunString("var t = ('' + src).slice(0); src = null; one = null;"); err != nil {
+				t.Fatal(err)
+			}
+			// The outer array is the model's too: take it away.
+			cost := jsonCost(vm.Get("t"))
+			before := liveHeap()
+			if _, err := vm.RunString("keep = JSON.parse(t)"); err != nil {
+				t.Fatal(err)
+			}
+			real := liveHeap() - before
+			runtime.KeepAlive(vm)
+			r := float64(cost) / float64(real)
+			if lo[kind.name] == 0 || r < lo[kind.name] {
+				lo[kind.name] = r
+			}
+			hi[kind.name] = max(hi[kind.name], r)
+			if r < 0.9 || r > 1.1 {
+				t.Errorf("%s of %d (%d copies): charged %d, kept %d: %.3f, want 0.9 to 1.1", kind.name, n, copies, cost, real, r)
+			}
+		}
+	}
+}
+
+// A text nested deep is the parse's stack as well as its containers,
+// and one it doesn't close is its containers all the same (#952 review
+// r952g S1: '['.repeat(3e6) was charged nothing and ended the process
+// with a stack overflow): it fails, and its scan stops at the budget,
+// taking little of it. One nested 20,000 deep passes.
+func TestJSONParseDeepFailsCleanly(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large texts; runs without -race")
+	}
+	for _, tc := range []struct {
+		name, text string
+		pass       bool
+	}{
+		{"[ * 3M", "'['.repeat(3000000)", false},
+		{"[ * 20M", "'['.repeat(20000000)", false},
+		{"[ * 3M, closed", "'['.repeat(3000000) + ']'.repeat(3000000)", false},
+		{`{"a": * 1M, closed`, `'{"a":'.repeat(1000000) + '0' + '}'.repeat(1000000)`, false},
+		{"[ * 20k, closed", "'['.repeat(20000) + ']'.repeat(20000)", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vm := goja.New()
+			if _, err := vm.RunString("var keep; var t = " + tc.text + ";"); err != nil {
+				t.Fatal(err)
+			}
+			live := liveHeap()
+			m := memlimit.Start(live+256<<20, 0, nil)
+			if err := jsMemoryChecks(vm, m, "m"); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Check(live, func() string { return "fill" }); err != nil {
+				t.Fatal(err)
+			}
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, err := vm.RunString("keep = JSON.parse(t)")
+			runtime.ReadMemStats(&after)
+			switch made := after.TotalAlloc - before.TotalAlloc; {
+			case tc.pass && err != nil:
+				t.Errorf("%v, want it to pass", err)
+			case !tc.pass && err == nil:
+				t.Errorf("passed, want it to fail")
+			case !tc.pass && made > 32<<20:
+				t.Errorf("made %d MiB before it failed, want little", made>>20)
+			}
+			runtime.KeepAlive(vm)
+		})
+	}
+	// Past what Go's stack can hold, whatever the budget.
+	vm := goja.New()
+	vm.Set("t", strings.Repeat("[", jsonDeepest+1)+strings.Repeat("]", jsonDeepest+1))
+	if got := jsonCost(vm.Get("t")); got != jsonTooDeep {
+		t.Errorf("%d levels: cost %d, want jsonTooDeep", jsonDeepest+1, got)
+	}
+}
+
+// A text too short for its cost to be checked makes less than small,
+// whatever its shape (#952 review r952g S2: nested arrays are 304 bytes
+// a char, and 320 chars of them, 97 KB, weren't counted): the longest
+// such text of nested arrays, and of empty ones, costs less than small.
+func TestJSONParseGateCoversShapes(t *testing.T) {
+	const gate = 310 // jsMemPrelude's bytes a char
+	n := (memlimit.Small+gate-1)/gate - 1
+	vm := goja.New()
+	for _, text := range []string{
+		strings.Repeat("[", n/2) + strings.Repeat("]", n/2),
+		"[" + strings.TrimSuffix(strings.Repeat("[],", n/3), ",") + "]",
+		"[" + strings.TrimSuffix(strings.Repeat("{},", n/3), ",") + "]",
+		strings.Repeat(`{"":`, n/5) + "0" + strings.Repeat("}", n/5),
+	} {
+		if c := jsonCost(vm.ToValue(text)); c >= memlimit.Small {
+			t.Errorf("%d chars of %.10s...: cost %d, want under %d", len(text), text, c, memlimit.Small)
+		}
 	}
 }
