@@ -1671,7 +1671,7 @@ func (r *Runtime) siblingMap(w *yangWrites, gg *govGroup, at govAt, input string
 	if m, ok := container[key].(map[string]interface{}); !ok || mapID(m) != mapID(at.m) {
 		return
 	}
-	res := r.yangValidator.ValidateDynamicEntries(at.m, container, gg.yang, gg.cg.Name, key, "", yang.RecordOptions{DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: gg.nesting, StarKey: r.starRepeats(gg.cg)})
+	res := r.yangValidator.ValidateDynamicEntries(at.m, container, gg.yang, gg.cg.Name, key, "", yang.RecordOptions{DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: gg.nesting, StarKey: r.starRepeats(gg.cg), Shared: r.sharedNode(gg.cg)})
 	drop := func(e *yang.ValidationError) bool {
 		return !e.IsCount() && e.UniqueLeaves() == nil && len(e.EntryKeys()) == 0
 	}
@@ -1890,7 +1890,11 @@ func (r *Runtime) judgePlace(w *yangWrites, gp *govPlace, acc *govResults) []*af
 			if writers == nil {
 				writers = w.itemWriters(gp.container, gp.key, x)
 			}
-			if wr := writers[i]; !w.boundItem(wr) {
+			// A bound itemize's value at a leaf (leaf-list) the place's
+			// key names had its check on the record it came from. At the
+			// node itself the output holds the value, not that record:
+			// it is judged (#958).
+			if wr := writers[i]; !w.boundItem(wr) || leaf == "" {
 				scalars = append(scalars, scalar{fmt.Sprintf("%s[%d]", gp.where, i), item, wr})
 			}
 		}
@@ -2979,7 +2983,9 @@ func scalarKey(v interface{}) string {
 
 // boundItem reports whether wr, an item's writer, is a bound group's
 // itemize (itemWriter matched it): its check ran on the record the item
-// came from.
+// came from. That proves the item only as an element of a leaf-list the
+// record held (the place's key names the leaf); at the node itself the
+// output holds the item, not that record, and it is judged (#958).
 func (w *yangWrites) boundItem(wr *yangWrite) bool {
 	return wr != nil && wr.item && wr.group != nil && wr.group.Attributes["yang"] != ""
 }
@@ -3049,7 +3055,10 @@ func (r *Runtime) checkAsLeaf(w *yangWrites, gg *govGroup, gp *govPlace, parent,
 		val = []interface{}{v} // an element of it
 	}
 	probe := map[string]interface{}{gp.key: val}
-	res := r.yangValidator.ValidateRecordsWith(probe, parent, gg.cg.Name, yang.RecordOptions{Counted: true, Shaped: true, OneInstance: true})
+	res := r.yangValidator.ValidateRecordsWith(probe, parent, gg.cg.Name, yang.RecordOptions{Counted: true, Shaped: true, OneInstance: true,
+		// The probe holds only the one key: a must reading another of the
+		// parent's nodes is not decided from it (#931).
+		Shared: true})
 	out := &yang.ValidationResult{Valid: true, Errors: []*yang.ValidationError{}, Warnings: []*yang.ValidationError{}}
 	for i, list := range [][]*yang.ValidationError{res.Errors, res.Warnings} {
 		for _, e := range list {

@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/pymethod"
 	"github.com/roc-ops/gottp/internal/variable"
 )
@@ -42,6 +43,28 @@ func lookupCallArgs(args []string, kwargs map[string]interface{}) (lookupArgs, b
 		out.addField = args[1]
 	}
 	return out, true
+}
+
+// recordKey is the variable gpvlookup's record saves its keys under: the
+// value as a key string (pyKeyString, so True is "true" and None "null"),
+// and none when record is False.
+func recordKey(record interface{}) (string, bool) {
+	if isFalse(record) {
+		return "", false
+	}
+	return pyKeyString(record), true
+}
+
+// LookupRecordName returns the variable a gpvlookup call c saves the keys
+// it finds under, as the runtime binds the call (BoundArgs) and gpvlookup
+// keys it (recordKey); false when c saves none, or Python's binding
+// rejects it, so that it never runs.
+func LookupRecordName(c *call.Call) (string, bool) {
+	bound := BoundArgs(c)
+	if bound == nil {
+		return "", false
+	}
+	return recordKey(bound["record"])
 }
 
 // isFalse is Python's v is False.
@@ -200,8 +223,7 @@ func gpvlookup(value interface{}, args []string, kwargs map[string]interface{}) 
 			found = found[:1]
 		}
 	}
-	if !isFalse(la.record) {
-		name := pyKeyString(la.record)
+	if name, ok := recordKey(la.record); ok {
 		for _, key := range []string{"_datum_vars", "_recorded_vars"} {
 			if m, ok := kwargs[key].(map[string]interface{}); ok && m != nil {
 				m[name] = append([]interface{}(nil), found...)

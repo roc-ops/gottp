@@ -634,6 +634,9 @@ func (c *xctx) children(n *xnode, qn xqname, kids []*xnode) ([]*xnode, bool) {
 		}
 	}
 	v, present := m[name]
+	if present && c.hide[name] && dataIdentity(m) == c.hideData {
+		present = false // a path value: not in the output (#956)
+	}
 	if !present && c.doc != nil {
 		// A whole document: another module's data is as RFC 7951 has
 		// it, where a node of an augment's module is "<module>:<name>".
@@ -645,6 +648,10 @@ func (c *xctx) children(n *xnode, qn xqname, kids []*xnode) ([]*xnode, bool) {
 		}
 	}
 	if !present {
+		if c.held != nil {
+			// A must over a record that holds all its data (#931).
+			return c.held.absent(c, n, holder, name, child, kids)
+		}
 		// An absent node is not known to be absent: another group, input
 		// or processing step may provide it, a leaf may have a default
 		// (yangson evaluates with it), and a non-presence container

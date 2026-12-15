@@ -24,6 +24,7 @@ type Validator struct {
 	propsMap  sync.Map // *yang.Entry -> *nodeProps
 	itemCache sync.Map // *yang.YangType -> the enums or bits SetFeatures supports
 	leafrefs  sync.Map // leafrefKey -> *leafrefInfo
+	absents   sync.Map // *yang.Entry -> bool (absentEmpty, must_absent.go)
 
 	// StrictListKeys makes a list entry without one of its key leaves an
 	// error ("List key 'k' is missing in item N", one per entry), as RFC
@@ -87,7 +88,12 @@ func (v *Validator) ValidateRecords(data interface{}, yangPath, groupName string
 type RecordOptions struct {
 	Loc        Locator
 	Incomplete func(item int) bool
-	Dynamic    bool
+	// Shared is set when another group of the template may write into the
+	// records' node: a record may then lack what that group writes, so a
+	// must reading an optional leaf the record lacks is not decided from
+	// it, as with an Incomplete record (#931).
+	Shared  bool
+	Dynamic bool
 	// Counted is set when the caller checks the entry counts of the
 	// path's list itself, per list instance in the results (EntryLimits):
 	// the records' count is then not warned about.
@@ -149,6 +155,14 @@ type RecordOptions struct {
 	// PathKeys maps the group's path variables to the key leaf of the
 	// list above the node their segment is the key of (PathVarPlan).
 	PathKeys PathKeys
+	// PathOf is the path the record holder (one PathVar names fields of)
+	// was saved at in the output, by segment, each the key as the output
+	// has it and its formatter apart, or nil when it isn't known. A must
+	// over a record that holds a path value (PathVar) reads that value as
+	// absent, as the output has it, only where that path names the bound
+	// node exactly (pathNamesNode); otherwise the value is not known, and
+	// the must takes no leaf the record lacks as absent (#956).
+	PathOf func(holder map[string]interface{}) []PathSeg
 	// PathLits is the group's literal path segments at a single-key
 	// list's key (PathPlan, #740), each with its key in the output.
 	PathLits []PathLit
@@ -230,7 +244,7 @@ type RecordOptions struct {
 // newWalker is a walker of a validation of yangPath for groupName with
 // the options o.
 func (v *Validator) newWalker(yangPath, groupName string, o RecordOptions) *walker {
-	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, starKey: o.StarKey, boundRec: o.BoundRecord, root: yangPath, res: &ValidationResult{
+	return &walker{v: v, group: groupName, loc: o.Loc, incomplete: o.Incomplete, dynamic: o.Dynamic, counted: o.Counted, shaped: o.Shaped, config: o.Config, strict: o.RFC7951, instance: o.Instance, secondary: o.Secondary, nullKey: o.NullKey, nesting: o.Nesting, pathVar: o.PathVar, heldPath: o.HeldPathValue, pathKeys: o.PathKeys, pathOf: o.PathOf, pathLits: o.PathLits, dynKeys: o.DynamicKeys, dynList: o.DynamicKeyList, locIn: o.LocateIn, visit: o.Visit, writtenBy: o.WrittenBy, foreign: o.Foreign, oneInstance: o.OneInstance, countOK: o.CountSeen, starKey: o.StarKey, boundRec: o.BoundRecord, shared: o.Shared, root: yangPath, res: &ValidationResult{
 		Valid:    true,
 		Errors:   []*ValidationError{},
 		Warnings: []*ValidationError{},
@@ -451,6 +465,24 @@ type walker struct {
 	freeCtx []*xctx
 	// doc is set when the record is a whole document (xdoc.go).
 	doc *xdoc
+	// held is the context a must is evaluated in over a record that
+	// holds all its data (must_absent.go).
+	held xheld
+	// shared is RecordOptions.Shared: a must doesn't take an optional
+	// leaf the record lacks as absent. pathValues holds the records (by
+	// item, 0 for a lone record) that hold a path variable's value the
+	// record held itself (HeldPathValue): neither does a must over them.
+	// hidden holds, by item, the fields that are path values the caller
+	// put back (PathVar), which the output doesn't hold as leaves: a must
+	// over the record reads them as absent, or as not known where the
+	// record's path doesn't name its node (notePathValues, #956).
+	// hideNames and hideData are the record being walked's (validateItem).
+	shared     bool
+	pathValues map[int]bool
+	hidden     map[int]map[string]bool
+	pathOf     func(map[string]interface{}) []PathSeg
+	hideNames  map[string]bool
+	hideData   uintptr
 
 	// opaqueKeys holds, by a record copy's identity (recordEntries),
 	// the key leaves a formatted path segment keys it by: present in the
@@ -771,11 +803,13 @@ func (w *walker) validate(data interface{}, yangPath string) {
 	var item map[string]interface{}
 	switch d := data.(type) {
 	case map[string]interface{}:
+		w.notePathValues(-1, d)
 		d = w.litRecord(-1, w.pathVarRecord(-1, d, schemaEntry), schemaEntry)
 		item = w.localNames(d, schemaEntry, scope{path: yangPath, index: -1, item: -1})
 	case []map[string]interface{}:
 		var local []map[string]interface{}
 		for i, orig := range d {
+			w.notePathValues(i, orig)
 			rec := w.litRecord(i, w.pathVarRecord(i, orig, schemaEntry), schemaEntry)
 			if m := w.localNames(rec, schemaEntry, scope{path: yangPath, index: i, item: i}); !sameMap(m, orig) {
 				if local == nil {
@@ -877,6 +911,14 @@ func (w *walker) validateItem(data map[string]interface{}, schemaEntry *yang.Ent
 		s.node = w.doc.root
 	} else if info.condsBelow || s.top == "" && w.v.props(schemaEntry).hasMusts() {
 		s.node = &xnode{value: data, entry: schemaEntry, parent: s.parent, index: -1}
+	}
+	if s.top == "" {
+		// A record: the path values it holds aren't the output's
+		// (notePathValues).
+		w.hideNames, w.hideData = w.hidden[max(s.item, 0)], 0
+		if w.hideNames != nil {
+			w.hideData = dataIdentity(data)
+		}
 	}
 	if s.top == "" && !s.node.isRoot() && w.v.props(schemaEntry).hasMusts() {
 		// The record is a node of its own: its must statements apply.

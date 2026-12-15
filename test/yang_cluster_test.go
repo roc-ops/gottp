@@ -217,7 +217,14 @@ func TestYANGValidatesItemizedRecordsAsParsed(t *testing.T) {
 				t.Fatalf("want one result, got %v", vrs)
 			}
 			for _, vr := range vrs {
-				wantErrors(t, vr, "load: Field 'load' value is out of range in item 1")
+				want := []string{"load: Field 'load' value is out of range in item 1"}
+				if !strings.Contains(tc.group, ",") {
+					// Without a path the output holds the itemized
+					// values where the list's entries are (#958).
+					want = append(want, ": 'cpu[0]' in the output of input 'Default_Input' is 5, not a record, where YANG has an entry of the list 'cpu' there, saved by group 'cpu'",
+						": 'cpu[1]' in the output of input 'Default_Input' is 900, not a record, where YANG has an entry of the list 'cpu' there, saved by group 'cpu'")
+				}
+				wantErrors(t, vr, want...)
 			}
 		})
 	}
@@ -294,6 +301,14 @@ func TestYANGRecordsAsParsedKeepChildData(t *testing.T) {
 					// validated once, as one map (#704).
 					want = append(want, "state: Field 'state' is a container, which holds one instance, but its value is a list of 2 entries")
 				}
+				if tc.name == "itemize" {
+					// The output holds the itemized names where the list's
+					// entries are (#958).
+					want = append(want, ": 'port[0]' in the output of input 'Default_Input' is \"P1\", not a record, where YANG has an entry of the list 'port' there, saved by group 'port'")
+					if strings.Contains(in, "P2") {
+						want = append(want, ": 'port[1]' in the output of input 'Default_Input' is \"P2\", not a record, where YANG has an entry of the list 'port' there, saved by group 'port'")
+					}
+				}
 				for _, vr := range vrs {
 					wantErrors(t, vr, want...)
 				}
@@ -316,7 +331,8 @@ CPU {{ id | to_int }} load {{ load | to_int }}
  x {{ x }}
  </group>
 </group>`, gottp.Inputs{"Default_Input": "CPU 3 load 900\n x 1\n"}, false)
-	wantErrors(t, vrs["cpu"], "load: Field 'load' value is out of range in item 0")
+	wantErrors(t, vrs["cpu"], "load: Field 'load' value is out of range in item 0",
+		": 'cpu[0]' in the output of input 'Default_Input' is 3, not a record, where YANG has an entry of the list 'cpu' there, saved by group 'cpu'") // #958
 }
 
 // #51: with source maps on, an error has the input line and column of

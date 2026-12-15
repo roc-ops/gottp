@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/compiler"
+	"github.com/roc-ops/gottp/internal/functions/match"
 	"github.com/roc-ops/gottp/internal/yang"
 )
 
@@ -199,6 +201,316 @@ type yangLists struct {
 	shaped map[*compiler.CompiledGroup]string
 	// underBound holds the groups with a bound group above them.
 	underBound map[*compiler.CompiledGroup]bool
+	// shared holds the bound groups whose node another group of the
+	// template may write into (sharedNodes, #931), and outputsChange is
+	// set when an output's macro or functions may change the results
+	// after they are validated.
+	shared        map[*compiler.CompiledGroup]bool
+	outputsChange bool
+	// recordable holds the names a record() of the template may save
+	// (recordable), and customWrites whether a custom match function of
+	// the template gets the datum's vars (customMatchWrites): 0 not yet
+	// found, 1 no, 2 yes.
+	recordable   map[string]bool
+	customWrites int
+}
+
+// sharedNode reports whether the records of g, a bound group, may lack
+// what is written into their node elsewhere: by another group of the
+// template (sharedNodes), by another input whose per_template results
+// merge into the same node, or by an output's macro or functions, which
+// change the results after they are validated; or when g itemizes its
+// records (itemizes). A must reading an optional leaf the records lack is
+// then not decided from them (yang.RecordOptions.Shared, #931).
+func (r *Runtime) sharedNode(g *compiler.CompiledGroup) bool {
+	ls := r.yangListsOf()
+	return ls.shared[g] || ls.outputsChange || r.itemizes(g) || r.compiled != nil && r.compiled.ResultsMethod != "per_input" && len(r.datumNames) > 1
+}
+
+// itemizes reports whether the group may itemize its records: an
+// itemized record isn't an instance of the group's node (r951c). A chain
+// is taken as one that may: its functions may come from a parse's vars.
+func (r *Runtime) itemizes(g *compiler.CompiledGroup) bool {
+	if g == nil {
+		return false
+	}
+	calls, chain := itemizeCalls(g, r.chainItems)
+	return chain || len(calls) > 0
+}
+
+// chainItems returns the functions g's functions value v stands for when
+// the group's pipeline is built, as addChain reads it: addChain looks the
+// whole value up in the vars the pipeline is built with (as
+// ResolveGroupChain does), and takes the variable's functions when there
+// is one, else v itself. known is false when the variable's value is
+// known only when the parse runs: a variable of the parse (Parse's vars,
+// ParseOptions.Vars or LateVars) or of the compile, a getter, whose value
+// comes from the input, or, when g's pipeline is built from the datum's
+// vars (datumPipeline), a name a record(), count() or gpvlookup() of the
+// template may save (recordable, r951f/r951g/r951h) or any name at all
+// when a custom match function of the template gets those vars
+// (customMatchWrites, r951h). A template variable none of these touch has
+// its own value.
+func (r *Runtime) chainItems(g *compiler.CompiledGroup, v string) (items []string, known bool) {
+	for _, m := range []map[string]interface{}{r.parseVars, r.parseOptVars, r.parseLateVars} {
+		if _, ok := m[v]; ok {
+			return nil, false
+		}
+	}
+	if r.compiled == nil {
+		return []string{v}, true
+	}
+	if _, ok := r.compiled.CompileVars[v]; ok {
+		return nil, false
+	}
+	if (r.recordable()[v] || r.customMatchWrites()) && r.datumPipeline(g) {
+		return nil, false
+	}
+	val, ok := r.compiled.Vars[v]
+	if !ok {
+		return []string{v}, true
+	}
+	if _, getter := r.templateGetter(v); getter {
+		return nil, false
+	}
+	switch val := val.(type) {
+	case string:
+		return []string{val}, true
+	case []interface{}:
+		for _, item := range val {
+			if s, ok := item.(string); ok {
+				items = append(items, s)
+			}
+		}
+		return items, true
+	}
+	return []string{v}, true
+}
+
+// datumPipeline reports whether g's pipeline is built from the datum's
+// vars, which the template's record()s and custom match functions add to
+// while the parse runs, rather than the one built once from the
+// template's vars, which none of them reach: exactly when pipelineFor
+// doesn't take the shared one (sharedPipeline).
+func (r *Runtime) datumPipeline(g *compiler.CompiledGroup) bool {
+	return r.sharedPipeline(g) == nil
+}
+
+// customMatchWrites reports whether a match function the parse or the
+// compile registers of its own (matchFuncOverridden), whether a new name
+// or one replacing a built-in, is called by the template so that it gets
+// the keyword map (matchCallGetsKwargs, as the runtime decides), which
+// carries the datum's vars (kwargs["_datum_vars"]): it may then save any
+// name there. The calls are the template's, as recordable finds them
+// (templateCalls). It is found once per parse (yangLists).
+func (r *Runtime) customMatchWrites() bool {
+	ls := r.yangListsOf()
+	if ls.customWrites == 0 {
+		ls.customWrites = 1
+		r.templateCalls(func(c *call.Call) {
+			if r.matchFuncOverridden(c.Name) && matchCallGetsKwargs(c.Name, c) {
+				ls.customWrites = 2
+			}
+		})
+	}
+	return ls.customWrites == 2
+}
+
+// recordable returns every name a record() of the template may save as a
+// variable, whatever its shape: the arguments of each record() and
+// count() the template calls (templateCalls), as written (call.Str, as
+// they save it), and gpvlookup()'s record, which saves the keys it finds
+// under the name the runtime binds and keys (match.LookupRecordName:
+// record=True saves "true", None "null"). A record() saves its target, or
+// its source without one; both are taken. It is found once per parse
+// (yangLists).
+func (r *Runtime) recordable() map[string]bool {
+	ls := r.yangListsOf()
+	if ls.recordable != nil {
+		return ls.recordable
+	}
+	names := map[string]bool{}
+	ls.recordable = names
+	r.templateCalls(func(c *call.Call) {
+		switch c.Name {
+		case "record", "count":
+		case "gpvlookup":
+			if name, ok := match.LookupRecordName(c); ok {
+				names[name] = true
+			}
+			return
+		default:
+			return
+		}
+		for _, a := range c.Args {
+			if s := call.Str(a); s != "" {
+				names[s] = true
+			}
+		}
+		for _, kw := range c.Kwargs {
+			if s := call.Str(kw.Value); s != "" {
+				names[s] = true
+			}
+		}
+	})
+	return names
+}
+
+// templateCalls calls add with every function call the template may run:
+// each call of a match variable, each group's record= (as a record()) and
+// each call in a group's functions or chain, in a template variable or in
+// a variable the parse passes (any of which a chain may run). Group calls
+// are taken as well as match calls (conservative: a name may be both).
+func (r *Runtime) templateCalls(add func(*call.Call)) {
+	addText := func(text string) {
+		for _, part := range call.Split(text) {
+			if c, err := call.Parse(part); err == nil {
+				add(c)
+			}
+		}
+	}
+	addValue := func(v interface{}) {
+		switch v := v.(type) {
+		case string:
+			addText(v)
+		case []interface{}:
+			for _, item := range v {
+				if s, ok := item.(string); ok {
+					addText(s)
+				}
+			}
+		}
+	}
+	var visit func(g *compiler.CompiledGroup)
+	visit = func(g *compiler.CompiledGroup) {
+		for _, p := range g.Patterns {
+			for _, mv := range p.Variables {
+				for _, c := range mv.Calls().All {
+					add(c)
+				}
+			}
+		}
+		if rec, ok := g.Attributes["record"]; ok {
+			if c, err := call.Parse("record(" + rec + ")"); err == nil {
+				add(c)
+			}
+		}
+		for _, attr := range [...]string{"functions", "chain"} {
+			addText(g.Attributes[attr])
+		}
+		addText(g.Functions)
+		addText(g.Chain)
+		for _, ch := range g.Groups {
+			visit(ch)
+		}
+	}
+	if r.compiled != nil {
+		for _, g := range r.compiled.Groups {
+			visit(g)
+		}
+		for _, m := range []map[string]interface{}{r.compiled.Vars, r.compiled.CompileVars} {
+			for _, v := range m {
+				addValue(v)
+			}
+		}
+	}
+	for _, m := range []map[string]interface{}{r.parseVars, r.parseOptVars, r.parseLateVars} {
+		for _, v := range m {
+			addValue(v)
+		}
+	}
+}
+
+// itemizeCalls returns g's itemize calls, from its itemize attribute and
+// its functions, as the group's pipeline reads them (buildPipeline,
+// addChain, with chainItems for what a functions value stands for);
+// chain reports that g has a chain, or functions naming a variable whose
+// value is known only when the parse runs (r951e, r951f).
+func itemizeCalls(g *compiler.CompiledGroup, chainItems func(*compiler.CompiledGroup, string) ([]string, bool)) (calls []*call.Call, chain bool) {
+	if g.Chain != "" {
+		return nil, true
+	}
+	fns := g.Functions
+	if fns == "" {
+		fns = g.Attributes["functions"]
+	}
+	var items []string
+	if fns != "" {
+		var known bool
+		if items, known = chainItems(g, fns); !known {
+			return nil, true
+		}
+	}
+	if v, ok := g.Attributes["itemize"]; ok {
+		if c, err := call.Parse("itemize(" + v + ")"); err == nil {
+			calls = append(calls, c)
+		}
+	}
+	for _, item := range items {
+		for _, part := range call.Split(item) {
+			if c, err := call.Parse(part); err == nil && c.Name == "itemize" {
+				calls = append(calls, c)
+			}
+		}
+	}
+	return calls, false
+}
+
+// pathWriter is a path, from the results' root, that the template saves
+// at other than its groups' own paths (pathWriters). vars marks a <vars
+// name> path, which saves keys, the names of its vars, at the path.
+type pathWriter struct {
+	path []string
+	vars bool
+	keys []string
+}
+
+// pathWriters returns the paths the template saves at other than its
+// groups' own paths: each itemize path (itemizeToPath) and each <vars
+// name> path (storeVarsWithName); anywhere reports a chain, or functions
+// that may name a variable, which may itemize to any path (#931, r951d,
+// r951e).
+func (r *Runtime) pathWriters() (writers []pathWriter, anywhere bool) {
+	split := func(p string) []string {
+		segs := strings.Split(p, ".")
+		for i := range segs {
+			segs[i] = strings.TrimSpace(segs[i])
+		}
+		return segs
+	}
+	var visit func(g *compiler.CompiledGroup)
+	visit = func(g *compiler.CompiledGroup) {
+		calls, chain := itemizeCalls(g, r.chainItems)
+		if chain {
+			anywhere = true
+		}
+		fs := groupSignatures["itemize"]
+		for _, c := range calls {
+			bound, _, err := fs.sig.Bind(fs.py, c.Args, c.Kwargs)
+			if err != nil {
+				continue
+			}
+			if p := call.Str(bound["path"]); p != "" {
+				writers = append(writers, pathWriter{path: split(p)})
+			}
+		}
+		for _, ch := range g.Groups {
+			visit(ch)
+		}
+	}
+	for _, g := range r.compiled.Groups {
+		visit(g)
+	}
+	for _, vw := range r.compiled.VarsWithName {
+		if vw.Name != "" && len(vw.Vars) > 0 {
+			w := pathWriter{path: split(vw.Name), vars: true}
+			for k := range vw.Vars {
+				w.keys = append(w.keys, k)
+			}
+			writers = append(writers, w)
+		}
+	}
+	return writers, anywhere
 }
 
 // yangListsOf returns the YANG lists of the template's groups.
@@ -264,7 +576,175 @@ func (r *Runtime) yangListsOf() *yangLists {
 	for _, g := range r.compiled.Groups {
 		visit(g, true, false)
 	}
+	writers, anywhere := r.pathWriters()
+	ls.shared = sharedNodes(r.compiled.Groups, writers, anywhere)
+	for _, o := range r.compiled.Outputs {
+		if strings.TrimSpace(o.Macro) != "" || strings.TrimSpace(o.Functions) != "" {
+			ls.outputsChange = true
+		}
+	}
 	return ls
+}
+
+// sharedNodes returns the bound groups whose node in the results another
+// group of the template may write into: one that is neither the group nor
+// below it, whose path is the group's path or goes below it, both paths
+// as the results hold them (walkKeys: a "_" segment is skipped, so a
+// group "_" writes into its parent's node, and "top._.sys" at
+// "top.sys"). Such a group's records may lack what the other group
+// writes, so a must reading a node they lack is not decided from them
+// (yang.RecordOptions.Shared, #931). A dynamic segment may be any key, so
+// it matches any segment; one before a "_" or after it may move the keys
+// the path walks, so its group's node is taken as shared, and so is any
+// node such a group's path may reach. A group below b counts only when
+// its keys are b's own, as an unnamed child's are. writers are the paths
+// the template saves at other than its groups' own (pathWriters): one at
+// the node, above it or below it marks it shared, though a <vars name>
+// path above it only when one of its vars is named as the node's next key
+// or the path is dynamic (r951e); anywhere marks every bound group.
+func sharedNodes(tops []*compiler.CompiledGroup, writers []pathWriter, anywhere bool) map[*compiler.CompiledGroup]bool {
+	type placed struct {
+		g     *compiler.CompiledGroup
+		path  []string
+		below map[*compiler.CompiledGroup]bool
+		w     *pathWriter
+	}
+	var all []*placed
+	var visit func(g *compiler.CompiledGroup, parent []string, top bool, above []*placed)
+	visit = func(g *compiler.CompiledGroup, parent []string, top bool, above []*placed) {
+		// The group's path as buildTree forms it.
+		var path []string
+		_, named := g.Attributes["name"]
+		switch {
+		case top:
+			path = topPathSegments(g)
+		case g.Name == "" && !named:
+			path = parent
+		case strings.HasPrefix(g.Name, "/"):
+			abs := g.SplitPath(strings.TrimLeft(g.Name, "/"))
+			switch {
+			case containsSegment(parent, "_anonymous_"):
+				path = append([]string{"_anonymous_*"}, abs...)
+			case g.Name == "/":
+				path = []string{"_anonymous_*"}
+			default:
+				path = abs
+			}
+		default:
+			path = append(append([]string(nil), parent...), g.SplitPath(g.Name)...)
+		}
+		p := &placed{g: g, path: path, below: map[*compiler.CompiledGroup]bool{}}
+		all = append(all, p)
+		for _, a := range above {
+			a.below[g] = true
+		}
+		above = append(above, p)
+		for _, c := range g.Groups {
+			visit(c, path, false, above)
+		}
+	}
+	for _, g := range tops {
+		visit(g, nil, true, nil)
+	}
+	// A path another route saves at (pathWriters) is a writer of no
+	// group: nothing is below it, and it is below no group, as its path
+	// starts at the results' root.
+	for i := range writers {
+		w := &writers[i]
+		all = append(all, &placed{path: w.path, below: map[*compiler.CompiledGroup]bool{}, w: w})
+	}
+	same := func(a, b string) bool {
+		return dynPathVarRe.MatchString(a) || dynPathVarRe.MatchString(b) || a == b
+	}
+	shared := map[*compiler.CompiledGroup]bool{}
+	for _, b := range all {
+		if b.g == nil || b.g.Attributes["yang"] == "" {
+			continue
+		}
+		bKeys, exact := resultKeys(b.path)
+		if !exact || anywhere {
+			shared[b.g] = true
+			continue
+		}
+	others:
+		for _, o := range all {
+			if o == b {
+				continue
+			}
+			oKeys, oExact := resultKeys(o.path)
+			if b.below[o.g] {
+				// A group below b writes into b's own node when its
+				// keys are b's (an unnamed child, or one named "_"):
+				// its records may sit beside b's there.
+				if oExact && slices.Equal(oKeys, bKeys) {
+					shared[b.g] = true
+					break
+				}
+				continue
+			}
+			if !oExact {
+				// Its keys may be anywhere: it may write into b's node.
+				shared[b.g] = true
+				break
+			}
+			n := len(bKeys)
+			if len(oKeys) < n {
+				if o.g != nil {
+					continue
+				}
+				// A value saved at a node above b's may turn the
+				// node b's records are in into a list (saveCurElements).
+				// <vars name> saves only its vars' names there: it
+				// reaches b's node when one of them is b's next key, or
+				// when its path is dynamic (r951e).
+				n = len(oKeys)
+				if o.w != nil && o.w.vars && !anyDynamic(oKeys) {
+					next := bKeys[n]
+					if !slices.ContainsFunc(o.w.keys, func(k string) bool { return same(k, next) }) {
+						continue
+					}
+				}
+			}
+			for i, s := range bKeys[:n] {
+				if !same(s, oKeys[i]) {
+					continue others
+				}
+			}
+			shared[b.g] = true
+			break
+		}
+	}
+	return shared
+}
+
+// resultKeys is the keys a group's path (its segments with formatters)
+// walks in the results, as walkKeys takes them: the formatters dropped, a
+// "_" skipped and the key after it taken as it is. exact is unset when a
+// dynamic segment sits next to a "_", where the value it takes may move
+// the keys.
+func resultKeys(path []string) (keys []string, exact bool) {
+	segs := make([]string, len(path))
+	for i, s := range path {
+		segs[i] = strings.TrimRight(s, "*")
+	}
+	for i := 0; i < len(segs); i++ {
+		if segs[i] == "_" {
+			if i > 0 && dynPathVarRe.MatchString(segs[i-1]) || i+1 < len(segs) && dynPathVarRe.MatchString(segs[i+1]) {
+				return nil, false
+			}
+			if i == len(segs)-1 {
+				break
+			}
+			i++
+		}
+		keys = append(keys, segs[i])
+	}
+	return keys, true
+}
+
+// anyDynamic reports whether a key is a dynamic segment.
+func anyDynamic(keys []string) bool {
+	return slices.ContainsFunc(keys, dynPathVarRe.MatchString)
 }
 
 // staticPath reports whether a group's path has no dynamic, null or
