@@ -261,7 +261,11 @@ const mrMod = `module mr { yang-version 1.1; namespace "urn:mr"; prefix mr;
     container sys { must "boolean(a) = boolean(b)" { error-message "AB"; }
       leaf a { type string; } leaf b { type string; } }
     container wrap { container nm { must "not(a)" { error-message "WNA"; }
-      leaf a { type string; } leaf b { type string; } } } } }`
+      leaf a { type string; } leaf b { type string; } } }
+    list ent { key k; must "boolean(a) = boolean(b)" { error-message "EAB"; }
+      leaf k { type string; } leaf a { type string; } leaf b { type string; } }
+    list ent2 { key "k j"; must "boolean(a) = boolean(b)" { error-message "E2AB"; }
+      leaf k { type string; } leaf j { type string; } leaf a { type string; } leaf b { type string; } } } }`
 
 func mrSet(v string) string {
 	return "<macro>\ndef seta(data):\n    data[\"a\"] = " + v + "\n    return data\n</macro>\n"
@@ -319,8 +323,8 @@ aa {{ a }} {{ b }}
 </group>`, "aa m y\n", nil},
 	// #956 review r962b: a "*" in a key value is the key's text, not a
 	// formatter; a path that stops below the module's top node saves the
-	// record elsewhere; a "*" or "**" on a container's segment makes the
-	// output's value a list. None names the bound node: undecided.
+	// record elsewhere; a "*" on a container's segment makes the output's
+	// value a list. None names the bound node: undecided.
 	{"a key value nm* is not nm", `<group name="top.{{ a }}" yang="mr:top/nm">
 r {{ a }} {{ b }}
 </group>`, "r nm* y\n", []string{`can't decide`}},
@@ -351,6 +355,20 @@ r {{ c }} {{ a }} {{ b }}
 	{"a list marker on a container path, under _", `<group name="_.top.{{ a }}*" yang="mr:top/nm">
 r {{ a }} {{ b }}
 </group>`, "r nm y\n", []string{`can't decide`}},
+	// #956 review r962c: a "*" on a list's name or key segment makes a
+	// list where the output has the keyed map (#713): not the node.
+	{"a list marker on a list's name segment", `<group name="top.{{ e }}*.{{ k }}" yang="mr:top/ent">
+aa {{ e }} {{ k }}
+</group>`, "aa ent e1\n", []string{`can't decide`}},
+	{"a list marker on a list's key segment", `<group name="top.{{ e }}.{{ k }}*" yang="mr:top/ent">
+aa {{ e }} {{ k }}
+</group>`, "aa ent e1\n", []string{`can't decide`}},
+	{"a list marker on a two-key list's name segment", `<group name="top.{{ e }}*.{{ k }}.{{ j }}" yang="mr:top/ent2">
+aa {{ e }} {{ k }} {{ j }}
+</group>`, "aa ent2 k1 j1\n", []string{`can't decide`}},
+	{"a list marker on a two-key list's last key segment", `<group name="top.{{ e }}.{{ k }}.{{ j }}*" yang="mr:top/ent2">
+aa {{ e }} {{ k }} {{ j }}
+</group>`, "aa ent2 k1 j1\n", []string{`can't decide`}},
 	{"the whole path names the node: decided", `<group name="top.wrap.{{ a }}" yang="mr:top/wrap/nm">
 r {{ a }} {{ b }}
 </group>`, "r nm y\n", nil},

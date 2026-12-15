@@ -325,8 +325,10 @@ key, ``k`` in ``top.ent.{{ k }}``, is the key leaf and doesn't count; a
 path value is never read as the record holds it, since the output doesn't
 hold it as a leaf: where the path the record was saved at, its keys as the
 output has them, names the node exactly from the module's top node down
-(a ``*`` in a key value is its text, a ``*`` on a container's segment makes
-a list there, and segments above the top node are a prefix, #785), the
+(a ``*`` in a key value is its text, a ``*`` on a container's segment or
+on a list's name or key segment makes a list where the output has the
+container or the list's keyed map, and segments above the top node are a
+prefix, #785), the
 path value is absent there and the ``must`` is decided, and otherwise a
 ``must`` that reads it stays unknown, #956), when the group itemizes its
 records (with an

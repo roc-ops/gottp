@@ -347,7 +347,9 @@ type PathSeg struct {
 // names the node at yangPath exactly, as exactVarPlan matches a path
 // bottom-up, but on keys as the output has them: a container's segment
 // is its name with no "*" (which makes the output's value there a list,
-// not the container; "**" keeps it a dict), a list's segment its name, and the
+// not the container; "**" keeps it a dict), a list's segment its name
+// and its key segments, none with a "*" (a list there, not the keyed
+// map gottp saves a list's entries as, #713), and the
 // path reaches the module's top node (segments left above it are a
 // non-schema prefix, #785; a path that runs out below it saves the
 // record elsewhere in the output). Any key value fills a list's key
@@ -372,7 +374,13 @@ func (v *Validator) pathNamesNode(yangPath string, segs []PathSeg) bool {
 		}
 		switch {
 		case e.IsList() && keySegs(e, names, i) > 0:
-			i -= keySegs(e, names, i) + 1
+			n := keySegs(e, names, i)
+			for _, s := range segs[i-n : i+1] {
+				if s.Marker == "*" {
+					return false
+				}
+			}
+			i -= n + 1
 		case names[i] == e.Name && e.IsList() && e == entry:
 			i--
 		case names[i] == e.Name && !e.IsList() && segs[i].Marker != "*":
