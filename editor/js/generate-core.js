@@ -288,7 +288,7 @@
     //    word is read at its 8-column stop, as the engine's column()
     //    reads it (not in a paragraph of one indent width written two
     //    ways), and the columns of a table indented with a tab under a
-    //    header indented with spaces count the tab by its width
+    //    header indented with spaces or none count the tab by its width
     //    (tabIndented) (#925).
     const GENERATOR_VERSION = 'generate-core/56';
 
@@ -2422,21 +2422,23 @@
 
     /**
      * tabIndented: a table whose rows are indented with a tab under a
-     * header indented with spaces (#925), so its columns count the tab
+     * header indented with spaces or none (#925), so its columns count the tab
      * indent by its width (tableColumns). Only the lines under this
      * table's header decide it, in every sample, so an unrelated block
      * elsewhere changes nothing (#963 review):
      * - every instance has a header; every row is indented with one tab
-     *   indent, every header and rule line with one indent of spaces;
+     *   indent, every header and rule line with one indent of spaces or
+     *   none;
      * - in every sample, every line that reads as this table's header
      *   (its words, as written) is indented the same way, and no line of
      *   the paragraph under it (the next one, past blank lines) is
      *   indented as wide as the rows but written another way ("\t" and
      *   eight spaces; a rule line under the header goes with the header);
-     * - every line under the table's own headers indented as its rows
-     *   is one of its rows or a one-word line (a value record of its
-     *   own): a line of more words the table does not read is no line
-     *   the columns were checked against.
+     * - every line under any of those header lines, in every sample,
+     *   indented as the rows is one of the table's rows or a one-word
+     *   line (a value record of its own): a line of more words the table
+     *   does not read, under a header copy a one-word line parted from
+     *   the table too, is no line the columns were checked against.
      * Else the indents are read as written, as before. The engine
      * matches an indent as written, so only then does one template line
      * read every row. Read from the lines as written.
@@ -2483,13 +2485,13 @@
                     const own = indentOf(L);
                     if (/^[\s=_+-]+$/.test(L.raw)) continue;
                     if (own && own !== ind && expandTabs(own).length === w) return false;
+                    if (own === ind && !rows.has(L) && words(L).split(' ').length > 1) return false;
                 }
             }
         }
         return tops.every(top => {
             const lines = sampleLines.get(top);
-            if (!lines || lines[top.index] !== top) return false;
-            return under(lines, top.index).every(L => indentOf(L) !== ind || rows.has(L) || words(L).split(' ').length === 1);
+            return !!lines && lines[top.index] === top;
         });
     }
 
@@ -2498,8 +2500,8 @@
         // word up with the column as a terminal shows it: the columns are
         // read at 8-column tab stops (#513). A tab indent counts too when
         // the table is tabIndented, rows indented with a tab under a
-        // header indented with spaces, read at the columns they show at
-        // (#925). The cells keep their lines.
+        // header indented with spaces or none, read at the columns they
+        // show at (#925). The cells keep their lines.
         const lineList = [].concat(header || [], rows, rule || []);
         if (lineList.some(L => L.innerTab || /\S[^\S\n]*\t/.test(L.raw)) || (tabbed && lineList.some(L => /\t/.test(L.raw)))) {
             const back = new Map();

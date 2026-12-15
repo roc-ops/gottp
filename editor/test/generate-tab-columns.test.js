@@ -232,6 +232,35 @@ test('#925.1 a paragraph indented with a tab and with spaces keeps its inner tab
     assert.equal(r.gate1.passed, false, fail);
 }));
 
+// #963 review r963c M1: the header written again, with a one-word line
+// under one copy. The rows under that copy belong to no instance of the
+// table, so its columns were never checked against them: they stay loud.
+const REP_H = '        Speed           Vlan           Mode     Flaps           Interface\n';
+const REP = {
+    a: '\tTe1/0/37        up             710      3766                   17\n',
+    b: '\txe-0/0/38       up                      3763                    8\n',
+    c: '\txTe1/0/39       up                      4892                    1\n',
+    d: '\tTe1/0/40        admin-down              861528                 66\n',
+    e: '\tTe1/0/41        admin-down     1        57152                   8\n',
+    f: '\txe-0/0/42       admin-down              429210                  1\n',
+};
+const REP_ONE = n => `\txxPo6/${n}\n`;
+
+test('#925.1 a header written again with a one-word line under one copy stays loud', withEngine(async (t, bridge) => {
+    const texts = [
+        REP_H + REP.a + REP.b + REP.c + '\n' + REP_H + REP_ONE(49) + REP.d,
+        REP_H + REP.e + REP_ONE(50) + '\n' + REP_H + REP.f,
+    ];
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#925.1 one sample with the header written again over a one-word line stays loud', withEngine(async (t, bridge) => {
+    const text = REP_H + REP.a + REP.b + REP.c + '\n' + REP_H + REP_ONE(49) + REP.d + REP.e + REP.f;
+    const { r, fail } = await check(bridge, named([text]));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
 // --- Known limits, left as they are (#925 items 2 and 6, #923 item 5) ---
 
 // #925.1 leftover: tab-indented rows under a header indented with spaces
