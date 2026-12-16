@@ -408,6 +408,7 @@ test('#925.1 a second table whose header is as wide as the rows\x27 tab stays lo
     ];
     const { r, fail } = await check(bridge, named(texts));
     assert.equal(r.gate1.passed, false, fail);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
 }));
 
 test('#925.1 headerless tab-indented rows with tabs between cells give the reading before #925', withEngine(async (t, bridge) => {

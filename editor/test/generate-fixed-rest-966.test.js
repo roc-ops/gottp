@@ -111,6 +111,53 @@ test('#923.1 a "+" rule over a flag column it does not mark: read by the header,
     ], fail);
 }));
 
+// Header words centred over the "+" runs ("Mod" over "-----", values at
+// the run's start): read by the header alone, "Mod" and "Ports" sit over
+// no value of their own, and the table was read twice and loud (#923
+// item 1, review r968d). The rule gives each its column.
+const CENTRED_ROW = (a, b, c, d) => (a.padEnd(6) + b.padEnd(8) + c.padEnd(21) + d).replace(/\s+$/, '') + '\n';
+const CENTRED_HEAD = '  Mod   Ports       Card Type          Model\n-----+-------+--------------------+---------\n';
+const CENTRED = [
+    CENTRED_HEAD + CENTRED_ROW('1', '48', 'Gig Ethernet x48', 'WS-X6748') + CENTRED_ROW('2', '16', 'Ten Gig Module', 'WS-X6816') + CENTRED_ROW('3', '2', 'Supervisor Engine', 'WS-SUP720'),
+    CENTRED_HEAD + CENTRED_ROW('4', '24', 'Fiber Module', 'WS-X6724'),
+];
+
+test('#923.1 header words centred over a "+" rule\'s runs: each run is a column, read right (loud before)', withEngine(async (t, bridge) => {
+    const samples = named(CENTRED);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.ok(r.gate1.passed, fail);
+    const unseen = CENTRED_HEAD + CENTRED_ROW('5', '8', 'Service Module', 'WS-SVC2') + CENTRED_ROW('6', '48', 'Gig Ethernet x48', 'WS-X6748');
+    const recs = await parse(bridge, tpl, unseen);
+    assert.deepEqual(recs.map(x => [x.mod, x.ports, x.card_type, x.model]), [
+        [5, 8, 'Service Module', 'WS-SVC2'],
+        [6, 48, 'Gig Ethernet x48', 'WS-X6748'],
+    ], fail);
+}));
+
+// A "+"-ruled table with a line of its block read outside its group: the
+// "*  777" row is fixed text of a group of its own and the "  2000" row,
+// one space less indented, a row under it. The rule names the last column
+// "ports", which the header alone can't (a doubt, loud), but those two
+// rows stay misread: the template is read without the "+" reading, as
+// before, and stays loud (review r968d M1).
+const MAC_PLUS = lines(
+    '  vlan   mac address     type    learn     age              ports',
+    '------+----------------+--------+-----+----------+--------------------------',
+    '   666  0200.0000.0001   dynamic  Yes       1200   Te1/30',
+    '   666  0200.0000.0002   dynamic  Yes          0   Po3',
+    '*  777  0000.0200.0003    static  No           -   Router',
+    '   664  0200.0000.0004   dynamic  Yes        180   Po6',
+    '  2000  0200.0000.0005   dynamic  Yes        300   Te3/20',
+);
+
+test('#923.1 a "+"-ruled table with a line of its block read by another group: loud, as before', withEngine(async (t, bridge) => {
+    const samples = named([MAC_PLUS]);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, false, fail);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
+    assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
+}));
+
 // --- #923 item 6: NX-OS "interface brief", a header of two lines ---
 
 const BRIEF = lines(
